@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import queue
+import re
 import shlex
 import shutil
 import subprocess
@@ -1806,6 +1807,7 @@ class _ClaudeStreamAccumulator:
         self.messages: list[HeadlessMessage] = []
         self.text_parts: list[str] = []
         self.usage: dict[str, Any] = {}
+        self.request_ids: set[str] = set()
         self.provider_session_id = ""
         self.result_text = ""
         self.is_error = False
@@ -1846,6 +1848,10 @@ class _ClaudeStreamAccumulator:
                 self._observe_stream_event(event)
             return
         if msg_type == "assistant":
+            request_id = msg.get("requestId")
+            if (len(self.request_ids) < 32 and isinstance(request_id, str)
+                    and re.fullmatch(r"req_[A-Za-z0-9_-]{16,120}", request_id)):
+                self.request_ids.add(request_id)
             assistant_message = (
                 msg.get("message")
                 if isinstance(msg.get("message"), dict)
@@ -1990,7 +1996,7 @@ class _ClaudeStreamAccumulator:
             provider_session_id=self.provider_session_id,
             reply=reply,
             messages=self.messages,
-            usage=self.usage,
+            usage={**self.usage, **({"_observed_request_ids": sorted(self.request_ids)} if self.request_ids else {})},
             is_error=self.is_error,
             error=self.error,
             incomplete=self.incomplete,

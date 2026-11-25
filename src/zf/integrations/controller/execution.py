@@ -377,6 +377,7 @@ def managed_turn(function):
             if result is not None:
                 # Preserve local cost counters; the aggregate Session event must not upload them twice.
                 result.usage['_controller_accounted'] = True
+                result.usage['_controller_execution_id'] = execution.id
     return invoke
 
 

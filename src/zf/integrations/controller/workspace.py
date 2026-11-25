@@ -213,7 +213,7 @@ def synchronize_workspace(config):
         contexts += project_contexts(config, credentials, sorted(retired))
         rows = []
         for context in contexts:
-            collector = Collector(context.state_dir, context.config)
+            collector = Collector(context.state_dir, context.config, turns="turn_observation_v1" in transport.hello.get("capabilities", []))
             try:
                 if receipt_only or collector.cloud.project_id in retired:
                     from zf.core.events import EventLog
