@@ -1505,6 +1505,7 @@ export interface RuntimeSummary {
     context_task_id?: string;
     backend: string;
     configured_backend?: string;
+    model_clients?: string[];
     default_backend?: string;
     backends?: Array<{
       id: string;

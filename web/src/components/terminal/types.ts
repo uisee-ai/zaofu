@@ -42,6 +42,7 @@ export interface TerminalSession {
   title: string;
   provider: TerminalProvider;
   provider_kind: string;
+  model?: string;
   project_id: string;
   state: "active" | "stopped" | "missing" | string;
   generation: number;
@@ -58,6 +59,7 @@ export interface TerminalSessionsPage {
   enabled: boolean;
   backend: string;
   allowed_providers: TerminalProvider[];
+  model_clients?: TerminalProvider[];
   allow_takeover: boolean;
   capability: TerminalCapability;
   sessions: TerminalSession[];

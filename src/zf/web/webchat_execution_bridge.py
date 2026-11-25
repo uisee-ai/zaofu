@@ -363,7 +363,11 @@ def handle_headless_kanban_agent_chat(
 ) -> dict[str, Any]:
     task_id = task_id_from_payload(payload)
     model = str(payload.get("model") or "").strip()
-    if model and (backend != "codex-headless" or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}", model)):
+    supports_model = backend == "codex-headless"
+    if model and backend == "claude-headless":
+        from zf.integrations.controller.model_catalog import configured_client
+        supports_model = configured_client(project_root, "claude-code")
+    if model and (not supports_model or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}", model)):
         return {"_status_code": 400, "ok": False, "status": "invalid_model", "reason": "model selection is not supported"}
     workflow_context = workflow_context_for_project(payload, project_root)
     thread_key = str(payload.get("thread_key") or "").strip()

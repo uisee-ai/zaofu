@@ -80,6 +80,10 @@ def _headless_subprocess_env(extra_env: dict[str, str] | None = None) -> dict[st
             env.pop(key, None)
     env[ZF_CLI_CMD_ENV] = _headless_zf_cli_cmd()
     env.update(extra_env or {})
+    from zf.integrations.controller.cpa_client import ACTIVE_GRANT, GRANT_ENV
+    grant = ACTIVE_GRANT.get()
+    if grant:
+        env[GRANT_ENV] = grant
     return env
 
 
@@ -380,6 +384,7 @@ class ClaudeHeadlessBackend:
         system_prompt: str = "",
         thinking_level: str = "",
         permission_profile: str = "read_only",
+        model: str = "",
     ) -> list[str]:
         args = shlex.split(self.command)
         permission_mode = os.environ.get(
@@ -417,7 +422,7 @@ class ClaudeHeadlessBackend:
             args.extend(["--tools", tools])
         if system_prompt:
             args.extend(["--append-system-prompt", system_prompt])
-        model = os.environ.get("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_MODEL", "").strip()
+        model = model or os.environ.get("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_MODEL", "").strip()
         if model:
             args.extend(["--model", model])
         if thinking_level:
@@ -448,8 +453,10 @@ class ClaudeHeadlessBackend:
         project_id: str = "",
         conversation_id: str = "",
         permission_profile: str = "read_only",
+        model: str = "",
     ) -> HeadlessTurnResult:
         args = self.build_args(
+            model=model,
             thread_id=thread_id,
             provider_session_id=provider_session_id,
             system_prompt=system_prompt,
@@ -981,7 +988,10 @@ class KanbanHeadlessAgent:
         permission_profile = normalize_kanban_permission_profile(permission_profile)
         if not backend or backend not in self.backends:
             return _backend_failure(backend or "unknown", "", "unsupported headless backend")
-        if model and backend != "codex-headless":
+        from zf.integrations.controller.model_catalog import configured_client
+        client = {"codex-headless": "codex", "claude-headless": "claude-code"}.get(backend)
+        managed_models = client and configured_client(self.project_root, client)
+        if model and backend != "codex-headless" and not managed_models:
             return _backend_failure(backend, "", "model selection is not supported for this provider")
         adapter = self.backends[backend]
         if not adapter.available():
@@ -1084,6 +1094,8 @@ class KanbanHeadlessAgent:
                 "model_restore": model_restore,
                 "on_model_baseline": save_model_baseline,
             } if backend == "codex-headless" and (model or thinking_level or model_restore) else {})
+            if managed_models:
+                model_options = {"model": model or provider.get("cpa_model", "")}
             result = adapter.run_turn(
                 prompt=prompt,
                 cwd=self.project_root,
@@ -1136,6 +1148,8 @@ class KanbanHeadlessAgent:
                     if telemetry_launch is not None else {}
                 ),
             )
+            if managed_models and model and result.ok:
+                provider["cpa_model"] = model
             if model_restore and not model and not thinking_level and result.ok:
                 provider.pop("one_turn_model_restore", None)
             self.store.record_turn(thread, result=result, workdir=str(self.project_root))

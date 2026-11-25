@@ -15,9 +15,36 @@ def managed_terminal(function):
         binding = project_binding(service.project_root)
         if binding is None:
             return function(service, *args, **kwargs)
+        from zf.core.state.locks import locked_path
+        from zf.integrations.controller.model_catalog import ModelAccessError, controller_error
+        from zf.web.terminal_backend import TerminalRuntimeError
+        import httpx2
+
+        try:
+            with locked_path(service.state_dir / 'managed-terminal-create', timeout_seconds=30):
+                return create(service, binding, args, kwargs)
+        except ModelAccessError as exc:
+            raise TerminalRuntimeError(exc.code, str(exc), status_code=exc.status) from exc
+        except ManagedDenied as exc:
+            raise TerminalRuntimeError('terminal_access_denied', str(exc), status_code=403) from exc
+        except httpx2.HTTPError as exc:
+            error = controller_error(exc)
+            raise TerminalRuntimeError(error.code, str(error), status_code=error.status) from exc
+
+    def create(service, binding, args, kwargs):
+        from zf.integrations.controller.model_catalog import ModelAccessError, resolve
+
+        client = kwargs['provider']
+        policy = binding[0].cpa_model_policy
+        strict = policy is not None and client in policy.defaults
+        requested = kwargs.get('model')
+        if requested and not strict:
+            raise ModelAccessError('model_policy_not_configured', 422)
         records = service.registry.read()['sessions']
         active = next((row for row in records if row.get('slot') == kwargs['slot'] and row.get('state') == 'active'), None)
         if active:
+            if active['provider'] != client or (requested and requested != active.get('model')):
+                raise ModelAccessError('terminal_slot_conflict', 409)
             from zf.integrations.controller.ledger import Ledger
             held = [row for row in Ledger(binding[0].state_dir).rows('execution')
                     if row['status'] == 'running' and row['body'].get('session_id') == active['session_id']]
@@ -28,7 +55,10 @@ def managed_terminal(function):
         def cancel():
             if holder.get('record'):
                 service.stop_session(holder['record'].session_id)
-        execution = Execution(binding, operation_id='', provider=kwargs['provider'], model='', source='terminal').begin(cancel)
+        model = resolve(binding, client, requested) if strict else ''
+        execution = Execution(binding, operation_id='', provider=client, model=model, source='terminal').begin(cancel)
+        if strict:
+            kwargs.update(model=model, model_grant=execution.body['budget']['id'])
         try:
             record = function(service, *args, **kwargs)
             holder['record'] = record

@@ -60,14 +60,23 @@ def stream_turn(call, *, root, context, role, session_id, cancel):
     binding = project_binding(root)
     if binding is None:
         return call()
+    from zf.integrations.controller.cpa_client import STREAM_MODEL_GRANT
+    from zf.integrations.controller.model_catalog import resolve
+
+    strict = binding[0].cpa_model_policy and 'claude-code' in binding[0].cpa_model_policy.defaults
+    model = getattr(role, 'model', '')
+    if strict:
+        model = resolve(binding, 'claude-code', '' if model == 'placeholder' else model)
     execution = Execution(binding, operation_id=context.operation_id or context.run_id or '',
-                          provider='claude-code', model=getattr(role, 'model', ''),
-                          session_id=session_id, source='workflow').begin(cancel)
+                          provider='claude-code', model=model, session_id=session_id, source='workflow').begin(cancel)
+    token = STREAM_MODEL_GRANT.set((model, execution.body['budget']['id'])) if strict else None
     result = None
     try:
         result = call()
         return result
     finally:
+        if token is not None:
+            STREAM_MODEL_GRANT.reset(token)
         messages = result[0] if result else []
         usage = next((getattr(message, 'usage') for message in reversed(messages)
                       if isinstance(getattr(message, 'usage', None), dict)), {})
@@ -81,6 +90,10 @@ class Execution:
         self.operation_id = operation_id
         self.provider, self.model = provider, model or 'unknown'
         self.mode = self.config.mode_for(provider)
+        self.billing_provider = provider
+        if self.config.cpa_model_policy and self.mode == 'managed_cpa':
+            from zf.core.config.backend_identity import catalog_backend_id
+            self.billing_provider = {'claude': 'anthropic', 'codex': 'openai'}.get(catalog_backend_id(provider), provider)
         self.session_id, self.source = session_id, source
         self.ledger = Ledger(self.config.state_dir)
         self.collector = Collector(self.context.state_dir, self.context.config)
@@ -137,9 +150,12 @@ class Execution:
                 self.body['budget_request'] = {
                     'protocol': 'zfc.control.v1', 'request_id': self.id, 'operation_id': self.id,
                     'project_id': self.body['project_id'], 'mode': self.mode,
-                    'provider': self.provider, 'model': self.model, 'policy_version': policy['version'],
+                    'provider': self.billing_provider, 'model': self.model, 'policy_version': policy['version'],
                     'max_tokens': self.config.request_tokens, 'max_money': self.config.request_money,
                     'price_version': self.config.price_version, 'expires_in': self.config.request_seconds}
+                policy = self.config.cpa_model_policy
+                if policy and self.mode == 'managed_cpa':
+                    self.body['budget_request']['model_policy_digest'] = policy.digest
                 self.ledger.put(self.id, 'preparing', self.body)
                 budget = transport.request('POST', '/internal/v1/me/budgets/reservations', self.body['budget_request'])
                 if not budget.get('executable') or budget.get('input', {}).get('operation_id') != self.id:
@@ -214,10 +230,15 @@ class Execution:
         payload = {'operation_id': self.id, 'run_id': self.operation_id or None,
                    'session_id': self.session_id or native_session or None,
                    'provider_session_id': native_session or None,
-                   'backend': self.provider, 'provider': self.provider, 'model': self.model,
+                   'backend': self.provider, 'provider': self.billing_provider, 'model': self.model,
                    'usage': usage or {}, 'usage_sample_id': self.id, 'usage_scope': 'exclusive',
                    'usage_completeness': 'complete' if usage_complete else 'partial',
                    'accounting_mode': accounting_mode, 'budget_reservation_id': self.body['budget']['id']}
+        if self.config.cpa_model_policy and self.mode == 'managed_cpa' and self.config.cpa_request_namespace:
+            from zf.integrations.controller.model_receipts import single_request
+            request_id = single_request(self.body['budget']['id'])
+            if request_id:
+                payload.update(source_request_id=request_id, request_namespace=self.config.cpa_request_namespace)
         if fresh_input:
             payload['input_semantics'] = 'fresh_plus_cache'
         payload['price_version'] = self.config.price_version
@@ -293,6 +314,17 @@ def managed_turn(function):
         from zf.integrations.controller.native import snapshot, delta
         previous_id = values.get('provider_session_id', '')
         before = snapshot(binding[2], native_provider, previous_id)
+        from zf.integrations.controller.model_catalog import resolve
+        model_policy = binding[0].cpa_model_policy
+        if model_policy and native_provider in model_policy.defaults:
+            requested = values.get('model') or (values.get('model_restore') or {}).get('model')
+            try:
+                values['model'] = resolve(binding, native_provider, requested)
+            except ManagedDenied as exc:
+                from zf.runtime.provider_usage import ProviderCallNotStarted
+                raise ProviderCallNotStarted(str(exc)) from exc
+            # The cloud contract supplies an explicit model on every turn, including resume.
+            values.pop('on_model_baseline', None)
         execution = Execution(binding, operation_id=operation, provider=provider,
                               model=values.get('model', ''),
                               session_id=values.get('run_thread_id') or values['thread_id'])
@@ -301,6 +333,9 @@ def managed_turn(function):
             execution.begin(lambda: cancel_agent_session_run(key))
         except Exception as exc:
             from zf.runtime.provider_usage import ProviderCallNotStarted
+            if getattr(exc, 'response', None) is not None:
+                from zf.integrations.controller.model_catalog import controller_error
+                raise ProviderCallNotStarted(str(controller_error(exc))) from exc
             raise ProviderCallNotStarted(str(exc)) from exc
         callback = values.get('on_session_id')
         def native_identified(identifier):
@@ -313,6 +348,8 @@ def managed_turn(function):
         budget_deadline = time.monotonic() + max(0, execution.body['budget']['expires_at'] - time.time())
         values['execution_deadline'] = min(values.get('execution_deadline') or budget_deadline, budget_deadline)
         result, provider_error = None, None
+        from zf.integrations.controller.cpa_client import ACTIVE_GRANT
+        token = ACTIVE_GRANT.set(execution.body['budget']['id']) if model_policy and native_provider in model_policy.defaults else None
         try:
             result = function(self, *args, **values)
             return result
@@ -320,6 +357,8 @@ def managed_turn(function):
             provider_error = exc
             raise
         finally:
+            if token is not None:
+                ACTIVE_GRANT.reset(token)
             usage = dict(getattr(result, 'usage', {}) or {})
             native_id = getattr(result, 'provider_session_id', '') or execution.body.get('native_session_id', '')
             after = snapshot(binding[2], native_provider, native_id)

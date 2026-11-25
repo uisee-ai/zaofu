@@ -49,6 +49,7 @@ export async function createTerminalSession(
   provider: TerminalProvider,
   slot: string,
   title: string,
+  model = "",
 ): Promise<TerminalMutationResponse> {
   const response = await fetch(projectTerminalPrefix(projectId), {
     method: "POST",
@@ -57,7 +58,7 @@ export async function createTerminalSession(
       "Content-Type": "application/json",
       ...actionHeaders(),
     },
-    body: JSON.stringify({ provider, slot, title }),
+    body: JSON.stringify({ provider, slot, title, ...(model ? { model } : {}) }),
   });
   return responseJson<TerminalMutationResponse>(response);
 }

@@ -185,6 +185,7 @@ class TerminalService:
         value = self.registry.read()
         records = [TerminalSessionRecord.from_mapping(item) for item in self._records(value)]
         records.sort(key=lambda item: (item.created_at, item.session_id))
+        from zf.integrations.controller.cpa_client import model_clients
         live = self._live_agents(records)
         records = self._refresh_pending_usage_bindings(records, live)
         return {
@@ -192,6 +193,7 @@ class TerminalService:
             "enabled": self.config.enabled,
             "backend": self.config.backend,
             "allowed_providers": list(self.allowed_providers),
+            "model_clients": model_clients(),
             "allow_takeover": self.config.allow_takeover,
             "capability": self.capability().projection(),
             "sessions": [
@@ -376,6 +378,8 @@ class TerminalService:
         provider: str,
         slot: str,
         title: str = "",
+        model: str = "",
+        model_grant: str = "",
     ) -> TerminalSessionRecord:
         self._require_capability()
         if provider not in self.allowed_providers:
@@ -427,6 +431,11 @@ class TerminalService:
             runtime = self.backend.ensure_project_runtime(self.herdr_session_name)
             runtime_state = self._runtime(value)
             registered_workspace = str(runtime_state.get("workspace_id") or "")
+            if model and not model_grant:
+                raise TerminalRuntimeError("model_policy_not_configured", "Model selection requires a managed Profile", status_code=422)
+            provider_args = launch.provider_args
+            if model_grant:
+                provider_args = (*provider_args, "--zf-cpa-grant", model_grant, "--model", model)
             resource = self.backend.create_terminal(
                 runtime=runtime,
                 workspace_id=registered_workspace,
@@ -434,7 +443,7 @@ class TerminalService:
                 label=_clean_title(title, f"{provider} · {slot}"),
                 agent_name=agent_name,
                 provider_kind=provider_kind,
-                provider_args=launch.provider_args,
+                provider_args=provider_args,
                 start_timeout_seconds=self.config.provider_start_timeout_seconds,
             )
             try:
@@ -456,6 +465,7 @@ class TerminalService:
                 session_id=session_id,
                 slot=slot,
                 title=_clean_title(title, f"{provider} · {slot}"),
+                model=model,
                 provider=provider,
                 provider_kind=provider_kind,
                 project_id=self.project_id,
