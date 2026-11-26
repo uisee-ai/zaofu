@@ -156,6 +156,8 @@ class Execution:
                 policy = self.config.cpa_model_policy
                 if policy and self.mode == 'managed_cpa':
                     self.body['budget_request']['model_policy_digest'] = policy.digest
+                if key := self.body.get('agent_command_id'):
+                    self.body['budget_request']['agent_command_id'] = key
                 self.ledger.put(self.id, 'preparing', self.body)
                 budget = transport.request('POST', '/internal/v1/me/budgets/reservations', self.body['budget_request'])
                 if not budget.get('executable') or budget.get('input', {}).get('operation_id') != self.id:

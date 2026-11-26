@@ -153,6 +153,9 @@ def _apply_policy(config, credentials, transport, installation):
         **({'settings_digest': policy['limits']['runtime_settings_digest']} if policy['limits'].get('runtime_settings') else {})})
     if error:
         raise PolicyNotApplied('Controller policy was not applied: ' + error)
+    if config.management == 'managed' and 'agent_releases' in result:
+        from zf.integrations.controller.team_agents import sync
+        sync(config, credentials, transport, policy, contexts, result['agent_releases'])
     return policy, contexts, result.get('commands', [])
 
 
