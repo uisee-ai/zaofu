@@ -77,16 +77,8 @@ amendment are separate role capabilities supplied by the workflow profile.
 - Prefer the rendered `result validate ... --submit` command when provided. A failed
   validation returns diagnostics without consuming submission; successful preflight
   goes through normal Kernel admission in that invocation.
-- 长验证在完成一组检查、切换阶段或发现新问题时，将已核验的命令、退出码、目标版本、
-  发现与原始证据引用增量写入当前授权 result scratch 的既有对应字段；无预算或预警为零
-  时也适用。不等最终交付才大范围回查历史；未检查的条款不提前填通过，也不提前提交。
-  续跑只使用既有授权记录位置，不新增 scratch 字段、产品文件或写权限。记录帮助恢复，
-  不替代当前必读正文、独立检查或正式准入；无新进展不重复抄录。
-- 必读材料完成后、每组检查完成后，使用当前 `artifact recover` 的
-  `work_record_publish` 入口保存有界语义进度；方法见 verification checklist。
-  不等待压缩通知才保存。恢复先读取已绑定WRC；`historical_missing=0` 时按具体
-  上下文缺口查原文并继续剩余检查，不因WRC缺失或unknown字段自动重读整套材料。
-  未发布成功不得声称已有检查点；既有scratch、读取和结果准入权限保持。
+- During long verification runs, after completing a set of checks, changing stages or discovering a new issue, incrementally record verified commands, exit codes, target versions, findings and raw evidence references in the existing corresponding fields of the currently authorized result scratch; this also applies when there is no budget or the warning is zero. Do not wait until final delivery to broadly revisit history; do not mark unchecked acceptance criteria as passed or submit early. Resume using only the existing authorized record location; do not add scratch fields, product files or write permissions. Records aid recovery but do not replace current required reading, independent checks or formal admission; do not repeat entries without new progress.
+- After completing required reading and after each set of checks, use the `work_record_publish` entry point of the current `artifact recover` to save bounded semantic progress; see the verification checklist for the method. Do not wait for a compaction notice to save. On recovery, first read the bound WRC; for `historical_missing=0`, consult the source for the specific context gap and continue the remaining checks. Do not automatically reread all materials because the WRC is missing or fields are unknown. Do not claim a checkpoint exists until publication succeeds; existing scratch, read and result admission permissions remain in effect.
 - For `verification-result.v1`, an environment/provider execution failure uses
   exactly `execution_status: failed` and `verdict: abstained`, with truthful
   failure_class and evidence. `blocked` and `inconclusive` are not execution_status
@@ -109,7 +101,7 @@ amendment are separate role capabilities supplied by the workflow profile.
 
 ## Dependency Triggers
 
-- 需要发布阶段工作记录时，按需读取 `zf-harness-evidence-collection` 的 WRC 正文与附件方法；不新增结果字段、写权限或完成要求。
+- When a release-stage work record is needed, read `zf-harness-evidence-collection`'s WRC body and attachment methods as needed; do not add result fields, write permissions, or completion requirements.
 
 - Always use `yoke/verify-review` for independent review order and evidence
   quality.
@@ -135,35 +127,35 @@ amendment are separate role capabilities supplied by the workflow profile.
    selectors with a single literal `/usr/bin/cat ABSOLUTE_PATH` per tool call.
    An ordinary checkout path has no mounted-read receipt. If the mount or its
    receipts are unavailable, use the briefing's authenticated CLI and exact selectors.
-   先按 required_reads 清单估算输出量，分批读取每行完整正文并保留本回合已读内容。
-   不因一个批量输出被截断而重读整个 `--required` 集合；只补读未完整呈现的行。
-   不用标题、摘要或截断片段替代完整必读正文，也不要重复打印已完整读过的大段 Plan/PAS。
-   使用 CLI 读法时，单项 `zf artifact read --source ... --artifact ...` 的stdout就是正文，不是带`.content`
-   字段的外壳；不要把正文JSON解析后再取不存在的`.content`而误判为空。`--required`
-   统一返回 `required-artifact-page.v2`；完整消费 `items[].content` 并按 `next_cursor`
-   续页到 null。原样返回每页及身份元数据，保留已完整呈现的正文，不重复dump。
-   `--required --page-bytes`支持1024—32768个UTF-8字节（含元数据，默认8192）。按工具实际输出预算选页长。大段中文可使用已有单项精确分页：保持当前source/artifact/json-path，
-   从上一完整页的page_end接`--page-start <下一位置> --page-size 8192`，之后跟随next_page_start；
-   这里8192是字符。新来源从0开始，不猜偏移；已读内容丢失则补读实际缺口。给工具足够输出
-   预算并逐页完整消费，不能以截断或摘要替代正文。该方式沿用同一授权与账本，不减少必读；
-   无需切换时继续原cursor，不为切换重读已保留正文或完整别名。
-   等待仍在运行的工具时采用与预计耗时相称的10—30秒等待（保持操作者可见的进度），
-   避免连续1秒轮询：每次模型往返都重带上下文，空输出也会消耗累计预算。
-   CLI 回退时，大体积正文使用 `zf artifact read --attempt <本次attempt> --required` 的有界分页，
-   完整读取每页 `items[].content`，按 `next_cursor` 继续直到为空；相同正文的 aliases
-   已分别鉴权和记账，无须按别名重复阅读。按上述有界批读方法减少往返；工具输出
-   预算较小时降低 `--pages` 或使用 `--page-bytes 2048`，截断时补读缺失正文，
-   不把全部页合并成超大输出。读取收据不证明模型理解；
-   未读完继续读取，不据此提交产品失败或要求删除必读来源。
+   First estimate output volume from required_reads, then read each row's full body in batches and retain what you have read this turn.
+   If a batch output is truncated, do not reread the entire `--required` set; fetch only rows not fully displayed.
+   Do not substitute titles, summaries, or truncated excerpts for required full text, or reprint large Plan/PAS sections already read in full.
+   When reading via CLI, stdout for a single `zf artifact read --source ... --artifact ...` is the body itself, not a wrapper with a `.content`
+   field; do not parse the body as JSON and then extract a nonexistent `.content`, incorrectly treating it as empty. `--required`
+   consistently returns `required-artifact-page.v2`; consume `items[].content` in full and paginate using `next_cursor`
+   until null. Return each page and its identity metadata unchanged, retain fully displayed bodies, and do not dump them again.
+   `--required --page-bytes` supports 1024–32768 UTF-8 bytes, including metadata, with a default of 8192. Choose page size according to the tool's actual output budget. For long Chinese text, use the existing precise pagination for individual items: keep the current source/artifact/json-path,
+   pass the previous complete page's page_end as `--page-start <next_offset> --page-size 8192`, then follow next_page_start;
+   here, 8192 means characters. Start new sources at 0; do not guess offsets. If previously read content is lost, reread only the actual gaps. Give the tool sufficient output
+   budget and consume every page in full; truncation or summaries cannot replace the body. This method uses the same authorization and ledger and does not reduce required reading;
+   when no switch is needed, continue with the original cursor. Do not reread retained bodies or complete aliases just to switch methods.
+   For tools still running, wait 10–30 seconds as appropriate for their expected duration, keeping progress visible to the operator.
+   Avoid repeated 1-second polling: every model round trip carries the context again, and even empty output consumes the cumulative budget.
+   When falling back to CLI, use bounded pagination via `zf artifact read --attempt <current_attempt> --required` for large bodies,
+   read each page's `items[].content` in full, and continue using `next_cursor` until empty; aliases of the same body
+   are separately authenticated and logged, so the body need not be reread for each alias. Use the bounded batch-reading method above to reduce round trips; when the tool output
+   budget is small, reduce `--pages` or use `--page-bytes 2048`. If output is truncated, fetch the missing body text;
+   do not combine all pages into one oversized output. Read receipts do not prove model comprehension;
+   continue reading unfinished material rather than submitting a product failure or requesting removal of required sources.
 3. Read the admitted Impl self-check. Reuse a passing command receipt only when
    the briefing marks it reusable for the exact target commit and command
    digest. Do not rerun that identical deterministic command merely to produce
    another receipt. A stale/different-target receipt is evidence only, not a
    reusable result.
-   命令原文是绑定合同经 JSON/YAML 解析后的字符串，不是展示转义。按 command ID
-   取值并直接传给执行 API（如 `subprocess.run(command, shell=True, ...)`），不要把
-   序列化展示手抄到另一层 shell 字符串。记录实际命令值/摘要；认定合同命令错误前，
-   先与冻结快照解码值逐字核对。转录错误应修正调用，不能要求 Planner 改动正确合同。
+   The literal command is the string obtained by parsing the binding contract as JSON/YAML, not its escaped display form. Retrieve it by command ID
+   and pass it directly to the execution API, such as `subprocess.run(command, shell=True, ...)`; do not manually copy
+   the serialized display into another shell-string layer. Record the actual command value/digest; before declaring the contract command incorrect,
+   compare it character for character with the decoded value in the frozen snapshot. Fix transcription errors in the invocation; do not ask Planner to change a correct contract.
 4. Add independent acceptance, regression, integration, browser, provider, or
    packaging probes required by the task's risk and verification tier. Receipt
    reuse never waives semantic AC review or an independent high-risk probe.
@@ -181,57 +173,57 @@ amendment are separate role capabilities supplied by the workflow profile.
    application, browser, provider, or simulation path. An analytical model,
    fixture replay, or mock-only run is not equivalent unless the contract
    explicitly authorizes it.
-   `not_applicable` 只表示当前阶段不签收该行，不改变 canonical mandatory 属性，
-   不可计入候选/产品通过。核对 `tdd-evidence` 中条款、测试、实现前失败及实现后通过
-   的绑定；环境失败不能证明功能 RED，缺证据时明确标记未认证 TDD。
-   对后续阶段验收命令，另查其程序生产者：若冻结合同把程序交付分给当前 Task，
-   独立审阅实现、真实调用/断言路径、前置输入及失败传播，用允许的预检/自测核验
-   程序已经可消费。固定退出的占位实现不因该命令属于 candidate_verify 就免责；
-   将发现绑定本任务的交付条款，保留后续 E2E 行的 not_applicable。不能以缺少最终
-   环境为由要求当前 Task 提前跑完 E2E，也不能只凭文件存在、脚本关键字或自测通过
-   断言真实验收成功。生产者属于后续任务或责任未明确时，记录 owner/合同缺口交 OA，
-   不扩大当前写域或凭推断新增拒绝条件。
+   `not_applicable` only means this stage does not sign off on the row; it does not change its canonical mandatory status
+   and cannot count toward candidate/product passage. Check the bindings in `tdd-evidence` between acceptance criteria, tests, failures before implementation, and passes after implementation;
+   environment failures do not prove functional RED. When evidence is missing, explicitly mark TDD as uncertified.
+   For acceptance commands assigned to later stages, also check who produces the program: if the frozen contract assigns program delivery to the current Task,
+   independently review the implementation, actual invocation/assertion paths, prerequisite inputs, and failure propagation. Use permitted prechecks/self-tests to verify
+   that the program is ready for consumption. A placeholder implementation with a fixed exit status is not exempt because its command belongs to candidate_verify;
+   bind the finding to this Task's delivery acceptance criterion and retain not_applicable for the later E2E row. Do not require the current Task to complete E2E early
+   because the final environment is unavailable, or claim actual acceptance success solely from file existence, script keywords, or passing self-tests.
+   If the producer belongs to a later task or responsibility is unclear, record the owner/contract gap and refer it to OA;
+   do not expand the current write scope or infer new rejection conditions.
 6. Separate verifier/environment execution failure from a product rejection.
    Only a successfully executed, evidence-backed rejection enters semantic
    rework.
 7. Record `reused_command_receipt_ids`, newly executed probes, exact findings,
    affected criteria, reproducible command ids, evidence refs, and the
    recommended semantic owner.
-   保存探针证据时复用当前回合持久化的工具结果。先查询一次
-   `zf events --index --type <provider>.hook.post_tool_use --actor <role_instance> --last 5 --json --state-dir <state_dir>`，
-   只返回事件索引，再用 `--id <event_id>` 读取必要原始结果及 raw_output 引用。
-   核对 actor、Run、派发 causation、命令与退出码；hook task_id 可能为空。
-   当前上下文中已完整消费的正文不重复读取，保留 ID/ref 与校验事实复用。
-   短输出可能只在事件正文中，没有 sidecar 不代表采集失败；若契约要求 sidecar
-   却缺失，应报告具体约束，不能伪造引用。截断的输出必须消费完整 sidecar。
-   对照当前 contract snapshot 的 `evidence_contract` 和声明输出逐项核验本阶段义务；
-   如接受等价证据，注明合同依据及对应关系。不能只检查 AC/命令就漏掉证据约束，
-   也不能因后续阶段证据尚不存在而拒绝当前任务。
-   核验 PRD 独立评审、Owner 确认、计划批准等前置流程证据时，注意事件可能早于 Task 创建，
-   `task_id` 为空；`--task` 精确筛选不能证明这些事件不存在。优先按已绑定 ID/ref 查询，
-   或按事件类型定位后核对 channel/thread、PRD ref/digest、计划代际及先后顺序；
-   不把其他版本的评审、成员签字或仅有命令退出码当作所需批准。
-   预算紧张时先收敛已完成检查的矩阵并预校验；证据确实缺失则如实阻断，不反复扩展
-   历史查询直到预算耗尽，不省略独立验收或伪造通过。
-   将实际发现、命令及这些引用写进已授权的 result scratch。不得虚构事件或引用其他回合，
-   scratch 位于 workdir 外时，用原生 Edit/Write 或 apply_patch 更新 Kernel 声明的确切文件；
-   不用 Python heredoc 或 shell 重定向写外部 scratch。Shell 的动态写入不享有该确切路径
-   能力例外；被 guard 拒绝时改用授权写入工具，不扩权限、不修改或绕过 guard。
-   不要为保存报告而在产品目录新增 `.verification-evidence/`、修改源码、扩张 allowed_paths，
-   或直接写 runtime ledger。若当前工具没有可核对的持久化结果，明确报告证据缺失。
+   When saving probe evidence, reuse tool results persisted during the current turn. First query
+   `zf events --index --type <provider>.hook.post_tool_use --actor <role_instance> --last 5 --json --state-dir <state_dir>` once,
+   returning only the event index, then use `--id <event_id>` to read the necessary raw results and raw_output references.
+   Check actor, Run, dispatch causation, command, and exit code; the hook task_id may be empty.
+   Do not reread bodies already fully consumed in the current context; retain their IDs/refs and verified facts for reuse.
+   Short output may exist only in the event body; the absence of a sidecar does not mean capture failed. If the contract requires a sidecar
+   and it is missing, report the specific constraint; do not fabricate references. For truncated output, consume the full sidecar.
+   Check this stage's obligations individually against `evidence_contract` and the declared outputs in the current contract snapshot;
+   if accepting equivalent evidence, state the contractual basis and mapping. Do not check only ACs/commands and overlook evidence constraints,
+   or reject the current task because later-stage evidence does not yet exist.
+   When verifying prerequisite process evidence such as independent PRD review, Owner confirmation, or plan approval, remember that events may predate Task creation
+   and `task_id` may be empty; an exact `--task` filter cannot prove those events do not exist. Prefer querying bound IDs/refs,
+   or locate events by type, then check channel/thread, PRD ref/digest, plan generation, and sequence;
+   do not treat reviews of other versions, member signatures, or command exit codes alone as the required approval.
+   When the budget is tight, first consolidate the matrix of completed checks and run prevalidation. If evidence is truly missing, report the block honestly; do not repeatedly expand
+   historical queries until the budget runs out, skip independent acceptance, or fabricate passes.
+   Write actual findings, commands, and these references into the authorized result scratch. Do not invent events or cite other turns.
+   If the scratch is outside workdir, use native Edit/Write or apply_patch to update the exact file declared by Kernel;
+   do not use a Python heredoc or shell redirection to write external scratch. Dynamic shell writes do not qualify for this exact-path
+   capability exception; if a guard rejects the write, switch to an authorized writing tool without expanding permissions, modifying the guard, or bypassing it.
+   Do not add `.verification-evidence/` to the product directory, modify source code, expand allowed_paths,
+   or write directly to the runtime ledger to save a report. If the current tools provide no verifiable persisted results, explicitly report missing evidence.
 8. For each rejected/blocked AC, emit a structured `rework_items[]` entry with
    `rework_item_id`, `status` (`missing|incomplete|incorrect|unverified|blocked`),
    `acceptance_id`, `expected`, `observed`, `required_delta`,
    `reproduction_command_ids`, `allowed_scope`, `done_when`, `next_gate`, and
    `owner`.
-   `allowed_scope`同时覆盖产品修复及其交付所需的证据更新，逐项对账原合同声明的
-   evidence_contract.required；路径必须已在原合同写入范围内。不要只列源码/测试，
-   使后继无法刷新本来就必须交付的证据；也不能借证据义务扩大权限。若原合同本身
-   不允许必需输出，列明真正冲突交 OA 受控修订，不改合同或补造历史通过记录。
-   候选冻结后外部协议或 Owner 决定使当前 Plan 无法授权所需实现时，独立核实冲突，
-   保留旧/新依据和 commit。将受阻的验收行及对应 rework item 标为 blocked，
-   allowed_scope 填 plan_ports:<实际工件名>，并按 verification checklist 提交 blocked
-   verdict。已运行通过的行保留证据，确有实现缺陷的行保留失败；关联产品旅程同样如实记录。
+   `allowed_scope` covers both product fixes and the evidence updates needed to deliver them. Reconcile each item against
+   evidence_contract.required declared in the original contract; paths must already be within that contract's write scope. Do not list only source/tests,
+   leaving successors unable to refresh evidence already required for delivery; do not use evidence obligations to expand permissions. If the original contract itself
+   disallows required outputs, document the actual conflict and refer it to OA for a controlled revision. Do not change the contract or fabricate historical pass records.
+   If an external protocol or Owner decision after candidate freeze prevents the current Plan from authorizing the required implementation, independently verify the conflict
+   and retain the old/new bases and commit. Mark the blocked acceptance rows and corresponding rework items as blocked,
+   set allowed_scope to plan_ports:<actual artifact name>, and submit a blocked
+   verdict according to the verification checklist. Retain evidence for rows that passed, preserve failures for rows with actual implementation defects, and accurately record related product journeys as well.
 9. Submit through the exact result profile and completion command in the
    briefing. Do not invent terminal events or mutate runtime truth.
    Treat content-addressed `completion-payloads/<kind>/<digest>.json` files as
@@ -247,16 +239,16 @@ amendment are separate role capabilities supplied by the workflow profile.
    before ending the turn. A transport retry does not invalidate valid same-
    target receipts: retain their original identity/time, mark reuse explicitly,
    and submit with the current retry envelope instead of rewriting receipts.
-   若 briefing 提供 `zf result validate`，先运行该精确预校验命令；按结构化诊断
-   原位修正同一 scratch，exit 0 后再提交。预校验不消耗 submit capability，
-   不代表正式准入或产品通过；不要用反复正式 submit 代替 schema 检查。
+   If the briefing provides `zf result validate`, run that exact prevalidation command first; use its structured diagnostics
+   to fix the same scratch in place, then submit after exit 0. Prevalidation does not consume the submit capability
+   or constitute formal admission or a product pass; do not substitute repeated formal submissions for schema checks.
 
 ## Product Acceptance Passes
 
 When Candidate Verify receives a current `product_acceptance_spec`:
 
 - Before scheduling probes, use “Parallel Candidate Testing” in `zf-harness-verification-checklist` to check frozen commands, reusable receipts, and this Reader’s acceptance responsibilities.
-- 派发带 `candidate_reader_scope` 时，仅对本路条款和分配的旅程提交判词，按已渲染的模板填写本路旅程结果。需独立双查时，先从合同、精确目标和允许的探针验证，再对照其他结论。发现跨域反例时保留原文、输入、观察与证据引用，交整体验收核对。下面的全量报告规则适用于未分工的派发。
+- When a dispatch includes `candidate_reader_scope`, issue verdicts only for this track’s acceptance criteria and assigned journeys, and fill in this track’s journey results using the rendered template. When an independent double-check is required, verify against the contract, exact target, and permitted probes first, then compare other conclusions. For cross-domain counterexamples, preserve the original text, inputs, observations, and evidence references, and hand them off for overall acceptance review. The full-report rules below apply to dispatches without divided responsibilities.
 - If an execution failure prevented product evaluation, submit exactly
   `execution_status: failed` + `verdict: abstained`, retain the actual failure
   and available tool evidence, and omit `product_acceptance_report`,
@@ -266,23 +258,23 @@ When Candidate Verify receives a current `product_acceptance_spec`:
   This reports an external wait, not product acceptance. If a product report is
   supplied, all its identity and evidence checks still apply. After recovery,
   independently complete the full mandatory product evaluation below.
-- 首次 Candidate 查看当前索引。已签宿主收据按职责核验；合同允许本地执行的命令直接运行。如果签名合同要求在预授权容器生成指定输出、当前索引尚无该来源，记录准确命令 ID、候选 SHA、输出路径和本次查询证据。继续处理能读取的必读项，以简报中的正式结果入口移交采证。已签来源确实读不出时，另记实际读取错误。
-- 环境探针（例如 Docker socket）失败时，不要等读完全部产品材料才上报环境等待。
-  使用 `failure_class: verifier_execution_failure`，填写具体 `summary` 和实际失败的
-  `evidence_refs`。可以引用本次实际工具调用 ID 或返回的输出/chunk ID，附原命令、
-  退出码和错误；工具已提供持久 ref 时使用该 ref。不需要为同一工具失败再创建
-  证据副本或查找账本 event ID。不得编造标识、将其他 attempt 的输出冒充本次
-  事实；工具未提供标识时如实说明限制。未执行的 `requirement_results`、`probe_receipts`、
-  `reused_command_receipt_ids` 留空，移除未执行的产品验收报告模板。保留 briefing
-  绑定的身份，在授权 scratch 原位填写，执行提供的 validate/submit 命令并确认
-  提交成功；只在聊天中说明失败、修改两个状态字段后结束，都不构成结果提交。
-  此路径只承认执行失败，不承认产品通过或拒绝；不扩大 sandbox 权限。恢复后
-  使用当前 operation 的身份继续必读材料和独立验收，不能将旧失败当作通过证据。
-- 核验调度或并发要求时，先从本次 Candidate 的 `milestone-task-lifecycles` 读取 `$.summary`，按索引取对应成员的 `$.tasks[i]`。保留原 Plan generation、entry mode、真实 operation 起止事件和计时口径。任务级只读 Verify、开发后的 Task Verify 与最终 Candidate Reader 各有独立派发。工具调用回执不能独立证明一组操作的并发。缺少同一组的完整时间边界时，记录缺失的证据。
-- 以派发的 `output_profile_id=candidate-verify` 识别产品验收义务。兼容流程的任务快照
-  可能仍绑定 `verification_owner=task_verify`；保持该不可变身份及任务矩阵责任，
-  同时完成独立的 `product_acceptance_report`。任务行的 `not_applicable` 不豁免
-  产品规格中的任何 mandatory journey/assertion，也不意味着还有另一个阶段替你执行它。
+- On the first Candidate review, check the current index. Verify signed host receipts according to your responsibilities; directly run commands the contract permits locally. If the signed contract requires specified outputs to be generated in a preauthorized container and the current index lacks that source, record the exact command ID, candidate SHA, output path, and evidence from this query. Continue with readable required materials, and hand off evidence collection through the formal results entry point in the briefing. If a signed source truly cannot be read, separately record the actual read error.
+- When an environment probe (such as the Docker socket) fails, report the environment wait without waiting to finish reading all product materials.
+  Use `failure_class: verifier_execution_failure`, specifying the concrete `summary` and the actual failed
+  `evidence_refs`. You may reference the actual tool call ID or returned output/chunk ID from this attempt, along with the original command,
+  exit code, and error; use the persistent ref if the tool provides one. You need not create
+  another evidence copy or look up a ledger event ID for the same tool failure. Do not invent identifiers or pass off output from another attempt as facts
+  from this one; if the tool provides no identifier, state that limitation. Leave unexecuted `requirement_results`, `probe_receipts`,
+  and `reused_command_receipt_ids` blank, and remove the unexecuted product acceptance report template. Preserve the identity bound by the briefing,
+  fill in the authorized scratch in place, run the supplied validate/submit commands, and confirm
+  successful submission; merely describing the failure in chat or changing two status fields and stopping does not constitute a result submission.
+  This path acknowledges execution failure only, not product acceptance or rejection; it does not expand sandbox permissions. After recovery,
+  continue the required reading and independent acceptance evaluation using the current operation’s identity; do not treat the old failure as evidence of a pass.
+- When verifying scheduling or concurrency requirements, first read `$.summary` from this Candidate’s `milestone-task-lifecycles`, then use the index to retrieve each corresponding member’s `$.tasks[i]`. Preserve the original Plan generation, entry mode, actual operation start/end events, and timing conventions. Task-level read-only Verify, post-development Task Verify, and final Candidate Reader each have separate dispatches. Tool call receipts alone cannot prove that a group of operations ran concurrently. If complete time boundaries for the same group are unavailable, record the missing evidence.
+- Identify product acceptance obligations from the dispatched `output_profile_id=candidate-verify`. A task snapshot from the compatibility workflow
+  may still be bound to `verification_owner=task_verify`; preserve that immutable identity and the task-matrix responsibilities,
+  while also independently completing `product_acceptance_report`. A task row’s `not_applicable` does not exempt
+  any mandatory journey/assertion in the product specification, nor does it mean another stage will execute it for you.
 - With no admitted Product Acceptance Report for the current generation,
   execute the complete mandatory journey/assertion matrix against the pinned
   candidate target.
@@ -294,8 +286,8 @@ When Candidate Verify receives a current `product_acceptance_spec`:
   journey and assertion. Every row must carry current-target evidence; reuse is
   allowed only when the briefing/admission marks a receipt reusable for that
   exact identity.
-- 产品证据每项使用当前工具结果提供的 `{ref, sha256}` 描述符；事件字符串不能替代
-  该结构，不伪造摘要。任务切片范围不豁免已绑定产品规格所需的跨切片只读检查。
+- For each item of product evidence, use the `{ref, sha256}` descriptor supplied by the current tool result; an event string cannot replace
+  that structure, and summaries must not be fabricated. Task-slice scope does not exempt cross-slice read-only checks required by the bound product specification.
 - Deterministic product failure is semantic rework. Provider/environment
   execution failure is an external wait (`verification-result.v1`: `failed` +
   `abstained`) and must not be reported as a
@@ -319,41 +311,18 @@ Runtime owns schema validation, result admission/repair, attempt accounting,
 affinity routing, stale/replay checks, and terminal state. This Skill owns how
 to perform a meaningful independent evaluation.
 
-## Task 范围与独立证据
+## Task Scope and Independent Evidence
 
-以当前 attempt 输入索引定位本任务的 contract、原始约束、目标版本、验证命令和
-依赖接口，完整消费 required reads；索引/命中摘要不算正文已读。Impl 自检用于
-确定复核线索；仅按上述第3条复用合同允许的同版确定性收据，其他必需独立探测
-仍由 Verify 执行并绑定当前 target，不能被自检替代。共享
-规则必须保留失败语义、权限、边界值和跨任务接口反例；不因本任务切片较小而
-缩减验收。Candidate Verify 读取本次候选派发绑定的选择；旧计划按完整包策略读取。
-压缩/换会话后先核对 task/attempt/target/ref/digest，再补读当前不再掌握的正文；
-`--resume` 只适用于仍能使用当前会话已交付材料时，不是记忆或理解证明。
+Use the current attempt's input index to locate this task's contract, original constraints, target version, verification commands, and dependency interfaces, and read all required reads in full; an index or match summary does not count as reading the source text. Impl self-checks identify leads for review; reuse only same-version deterministic receipts permitted by the contract under item 3 above. Verify must still perform all other required independent probes and bind them to the current target; self-checks cannot replace them. Shared rules must retain failure semantics, permissions, boundary values, and cross-task interface counterexamples; do not reduce acceptance requirements because this task's slice is small. Candidate Verify reads the selection bound to this candidate dispatch; read older plans under the full-package policy.
+After compaction or a session change, first check task/attempt/target/ref/digest, then reread any source text no longer retained in context; `--resume` applies only while materials delivered in the current session remain usable, and is not proof of memory or understanding.
 
-恢复时使用当前 Verify attempt 的 `artifact recover`；检查点、Impl 历史已读和关系
-命中都不能抵扣独立 Verify 必读。声明关系只定位授权正文；superseded/rejected 输入
-必须交回受控重绑定路径，不能自行切到新包继续验收。
+When resuming, use the current Verify attempt's `artifact recover`; checkpoints, Impl's historical reads, and relationship matches cannot count toward independent Verify's required reads. Declared relationships only locate authorized source text; superseded/rejected inputs must return to the controlled rebinding path. Do not switch to a new package on your own and continue acceptance checks.
 
-`artifact recover` 的 `authorizes_execution=false` 表示报告本身不授予执行权限，
-不是对当前合法派发的否决；`current_memory=unknown` 和 `required_scope_count`
-范围总数不会因读取变为已知或零。不要等这些字段变化或检查点自动出现。先核验当前
-身份/租约/版本及真实暂停要求，再补足缺失必读和遗忘正文，按当前角色推进检查；
-来源不可读或需要重绑定仍走受控恢复。历史收据不能证明当前理解。
+`artifact recover`'s `authorizes_execution=false` means the report itself grants no execution authority; it does not veto a currently valid dispatch. The scope totals for `current_memory=unknown` and `required_scope_count` do not become known or zero through reading. Do not wait for these fields to change or for checkpoints to appear automatically. First verify the current identity/lease/version and any actual pause requirements, then complete missing required reads and reread forgotten source text, and proceed with checks for the current role; unreadable sources or required rebinding still follow controlled recovery. Historical receipts cannot prove current understanding.
 
-## 受控宿主测试回执
+## Controlled Host Test Receipts
 
-先核对冻结合同与 reusable_command_receipts：允许复用的同版确定性命令沿现有
-reused_command_receipt_ids 明确引用，不伪称本次独立执行，也不因其沙箱重跑失败
-否定有效宿主事实。其余必需命令无法执行时报告技术阻塞，不修改权限或删除验收。
-操作员可针对该已结束的 Verify operation 审阅并执行原合同命令，保留独立的一次宿主
-采证。恢复时核对账本 `runtime.action.attempt.completed`、receipt_ref/output_ref摘要、
-Run/Task/合同、固定 target、命令、source_stable与退出码，并重新独立审查业务断言。
-如需新探测仍提出具体需求；不能用 Impl 的宿主回执冒充 Verify 自己的独立执行证据。
-结果按真实回执注明 execution_origin：人工授权为 operator_authorized_host，预授权
-容器为 preauthorized_container；保留原执行身份，新结果使用当前派发身份。命令
-reusable=false 限制的是 Impl 命令缓存抵扣，不能据此抹去当前候选恢复链上内核授权
-执行的独立宿主事实。多路 Reader 或受控接续消费这些事实时，仍须逐项核对候选、
-合同、命令、授权、来源与摘要，注明引用而非声称亲自重跑；仅同 Run 或退出码为零
-不足以通过验收。历史缺证结论与新收据并列保留，独立判断缺口是否已补足；分歧交
-给有权语义角色裁决，不擅自扩大原始验收范围。宿主动作不发 test.passed/task.done，
-也不代替 Verify/Judge 的语义判断。
+First check the frozen contract and reusable_command_receipts: explicitly reference reusable same-version deterministic commands through the existing reused_command_receipt_ids. Do not claim they were independently executed this time, or invalidate valid host facts because a sandbox rerun fails. If other required commands cannot run, report a technical blocker; do not change permissions or remove acceptance criteria.
+An operator may review and execute the original contract commands for that completed Verify operation, preserving one independent host evidence collection. On resumption, check the ledger's `runtime.action.attempt.completed`, receipt_ref/output_ref digests, Run/Task/contract, fixed target, command, source_stable, and exit code, and independently review the business assertions again. If new probes are needed, specify concrete requirements; do not pass off Impl's host receipts as evidence of Verify's own independent execution.
+Set execution_origin according to the actual receipt: operator_authorized_host for manually authorized execution, and preauthorized_container for a preauthorized container. Preserve the original execution identity and use the current dispatch identity for new results. A command's reusable=false restricts credit from Impl's command cache; it does not erase independent host facts from kernel-authorized execution on the current candidate's recovery chain. When multiple Readers or controlled continuations consume these facts, they must still check the candidate, contract, command, authorization, source, and digest individually, and state that they are citing them rather than claiming a personal rerun; sharing a Run or having a zero exit code is insufficient for acceptance.
+Retain historical findings of missing evidence alongside new receipts, and independently determine whether the gaps have been filled. Refer disagreements to the authorized semantic role for adjudication; do not expand the original acceptance scope on your own. Host actions do not emit test.passed/task.done or replace Verify/Judge's semantic judgment.
