@@ -7,6 +7,38 @@ from typing import Any
 
 from zf.runtime.sidecar_refs import SidecarRefError
 
+# A revised method needs its own behavioral qualification before its body can be omitted.
+PHASE_V1_DIGESTS = {
+    "skills/zf-document-reading/SKILL.md": "234220425cb14f9957d56dd7a1e7dd6a69ca546c2431edddb6c35ad688799cd7",
+    "skills/zf-browser-e2e-contract/SKILL.md": "3c9d15ff14b7e664e0a5da8ed93c4580043a1247cd930e37c3f6608b7500cc56",
+    "skills/zf-channel-discussion-synthesizer/SKILL.md": "c7f6ca54b4a8dacacf0daaf751047eb7a785e697675ff8817d9bc8a360a56a0d",
+}
+_PHASE_OMISSIONS = {
+    "question_dedup_request_id": {"skills/zf-document-reading/SKILL.md", "skills/zf-browser-e2e-contract/SKILL.md"},
+    "cross_review_request_id": {"skills/zf-channel-discussion-synthesizer/SKILL.md"},
+    "synthesis_request_id": set(),
+    "consensus_review_id": set(),
+    "evaluation_request_id": set(),
+}
+
+
+def phase_omissions(
+    mode: object, role: str, member: dict, trigger_refs: dict, bindings: list[dict],
+) -> set[str]:
+    if (mode, role, member.get("profile_provenance"), member.get("provider")) != (
+        "multi_lens", "synthesizer", "template_inline", "codex",
+    ):
+        return set()
+    stages = [key for key in _PHASE_OMISSIONS if trigger_refs.get(key)]
+    if len(stages) != 1:
+        return set()
+    return {
+        row["logical_ref"] for row in bindings
+        if row.get("guidance_policy") == "phase-v1"
+        and row.get("logical_ref") in _PHASE_OMISSIONS[stages[0]]
+        and row.get("sha256") == PHASE_V1_DIGESTS[row["logical_ref"]]
+    }
+
 
 def load_channel_skill_guidance(
     refs: list[dict[str, Any]], *, state_dir: Path,
