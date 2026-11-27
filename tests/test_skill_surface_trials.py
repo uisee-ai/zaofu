@@ -66,7 +66,7 @@ def test_protocol_requires_current_ledger_and_exact_source_coverage(tmp_path):
         request = {"context_pack_id": pack["context_pack_id"]}
         if case["stage"] == "cross_review":
             field, valid, wrong = "consumed_message_digests", pack["semantic_source_required_digests"], []
-            body = {"outcome": "unresolved"}
+            body = {"outcome": "unresolved", "summary": "Only a reducer check is available."}
         else:
             field, valid, wrong = "ledger_digest", pack["question_ledger_digest"], "stale"
             body = {"groups": [{"canonical_question_id": "q2", "merge_question_ids": ["q1"]}]}

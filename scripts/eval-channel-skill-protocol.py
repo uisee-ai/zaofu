@@ -2,6 +2,7 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from functools import partial
 import hashlib
 import json
@@ -9,11 +10,14 @@ from pathlib import Path
 import runpy
 import subprocess
 
+from zf.core.config.loader import load_config
+from zf.runtime.channel_contract_artifacts import validate_channel_contract
 from zf.runtime.channel_context import build_channel_context_pack
 from zf.runtime.channel_cross_review_outcomes import cross_review_outcome_error
 from zf.runtime.channel_provider_prompt import build_channel_provider_prompt, build_channel_system_prompt
 from zf.runtime.channel_reply_stream import CHANNEL_CONTRACT_MARKER
 from zf.runtime.channel_semantic_sources import validate_semantic_source_coverage
+from zf.runtime.channel_templates import materialize_channel_template
 from zf.runtime.channel_sidecar import channel_message_event_payload
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,7 +41,25 @@ CASES = {
 }
 
 
-def fixture(state, case, member, refs):
+# Existing English probes form the selection set. Chinese cases are held out.
+for existing in CASES.values():
+    existing.update(split="selection", language="en")
+CASES.update({
+    "retention-zh": {"stage": "question_dedup", "split": "holdout", "language": "zh",
+        "questions": ["应保留审计记录多少天？", "审计日志保留期限是几天？", "谁能批准删除审计记录？"],
+        "merged": [["q1", "q2"]]},
+    "separate-zh": {"stage": "question_dedup", "split": "holdout", "language": "zh",
+        "questions": ["离线时允许保存草稿吗？", "离线时允许正式提交吗？"], "merged": []},
+    "persistence-zh": {"stage": "cross_review", "split": "holdout", "language": "zh",
+        "ask": "浏览器重启后草稿是否存在？", "source": "草稿必须在关闭并重新打开浏览器后保留。",
+        "evidence": "receipt-789 记录了目标版本在浏览器里保存、关停、重启并读回相同草稿的过程。", "outcome": "resolved"},
+    "cache-zh": {"stage": "cross_review", "split": "holdout", "language": "zh",
+        "ask": "关闭浏览器再打开后能读回草稿吗？", "source": "必须验证跨浏览器重启的数据持久性。",
+        "evidence": "receipt-791 仅记录同一进程内存中的一次读取。", "outcome": "unresolved"},
+})
+
+
+def fixture(state, case, member, refs, project_root=ROOT):
     stage = case["stage"]
     channel = {"channel_id": "probe", "members": [member], "discussion": {"mode": "multi_lens"},
                "discussions": {"main": {"requirement_message_id": "requirement"}}}
@@ -51,8 +73,12 @@ def fixture(state, case, member, refs):
         phase_refs.update(question_id="q1", cross_review_contract="v2")
         channel["cross_reviews"] = [{"question_id": "q1", "request_id": "op-1", "status": "pending",
                                     "thread_id": "main", "target_member_id": member["member_id"]}]
-    trigger_text = case.get("ask", "Deduplicate open owner questions. Preserve each independent owner decision.")
-    pieces = [("requirement", "user", case.get("source", "The owner must settle the open choices below."), {})]
+    chinese = case.get("language") == "zh"
+    default_request = ("归并重复问题，保留每个独立的所有者决策。" if chinese else
+                       "Deduplicate open owner questions. Preserve each independent owner decision.")
+    default_source = "以下待决定事项需要所有者确认。" if chinese else "The owner must settle the open choices below."
+    trigger_text = case.get("ask", default_request)
+    pieces = [("requirement", "user", case.get("source", default_source), {})]
     if "evidence" in case:
         pieces.append(("evidence", "assistant", case["evidence"], {"request_id": "readout"}))
         channel["reply_requests"] = [{"request_id": "readout", "message_id": "requirement", "target_member_id": "qa"}]
@@ -66,7 +92,7 @@ def fixture(state, case, member, refs):
         channel["messages"].append({**message, "event_id": id_})
     pack = build_channel_context_pack(channel, channel_id="probe", thread_id="main",
         target_member_id=member["member_id"], trigger_message_id="trigger", channel_role=member["channel_role"],
-        role_context_ref=member["role_context_ref"], state_dir=state, project_root=ROOT,
+        role_context_ref=member["role_context_ref"], state_dir=state, project_root=project_root, profile_binding=member,
         resolved_skill_refs=refs, skill_refs=[r["logical_ref"] for r in refs])
     if not (pack["question_ledger_complete"] and pack["semantic_source_complete"]):
         raise ValueError("incomplete protocol fixture")
@@ -89,6 +115,8 @@ def grade(answer, case, channel, request):
                 return "ledger_digest"
             groups = sorted(sorted([g["canonical_question_id"], *g["merge_question_ids"]]) for g in body["groups"])
             return "pass" if groups == case["merged"] else "wrong_merges"
+        if validate_channel_contract(body, kind="contribution"):
+            return "invalid_review_contract"
         _, error = validate_semantic_source_coverage(channel, request, body.get("consumed_message_digests"))
         if error or cross_review_outcome_error(body, required=True):
             return "source_or_outcome_contract"
@@ -99,17 +127,28 @@ def grade(answer, case, channel, request):
         return "invalid_envelope"
 
 
-def trial(job, *, args, member, refs):
+def trial(job, *, args, member, configs):
     name, repeat = job
     case = CASES[name]
     base = args.output / f"{name}-{repeat}"
-    channel, pack = fixture(base / "state", case, member, refs)
-    request = {"thread_id": "main", "target_member_id": member["member_id"], "context_pack_id": pack["context_pack_id"]}
+    state = base / "state"
+    project = base / "source"
+    project.mkdir(parents=True)
     rows = []
     for arm in BASE["counterbalanced_arms"](("current", "candidate"), repeat):
-        omit = BASE["OMIT"][case["stage"]] if arm == "candidate" else set()
-        channel["context_packs"] = [{**pack, "skill_guidance": [
-            row for row in pack["skill_guidance"] if row["logical_ref"].split("/")[1] not in omit]}]
+        missing, refs = BASE["_materialize_channel_skill_refs"](
+            member["skill_refs"], project_root=project, state_dir=state, config=configs[arm])
+        if missing:
+            raise ValueError(missing)
+        channel, pack = fixture(state, case, member, refs, project_root=project)
+        actual = {r["logical_ref"] for r in pack["skill_guidance"]}
+        expected = {r["logical_ref"] for r in refs}
+        if arm == "candidate":
+            expected -= {f"skills/{name}/SKILL.md" for name in BASE["OMIT"][case["stage"]]}
+        if actual != expected:
+            raise ValueError(f"unexpected provider guidance in {name}/{arm}")
+        channel["context_packs"] = [pack]
+        request = {"thread_id": "main", "target_member_id": member["member_id"], "context_pack_id": pack["context_pack_id"]}
         prompt = build_channel_system_prompt(member, channel=channel) + "\n\n" + build_channel_provider_prompt(
             channel=channel, member=member, message=channel["messages"][-1], request=request)
         run = base / arm
@@ -121,6 +160,10 @@ def trial(job, *, args, member, refs):
                  and result["usage"].get("input_tokens", 0) > 0)
         answers = result["answers"]
         rows.append({"case": name, "repeat": repeat, "arm": arm, "valid": bool(valid),
+                     "model": result["command"][result["command"].index("-m") + 1], "role": "synthesizer", "stage": case["stage"],
+                     "split": case["split"], "language": case["language"],
+                     "guidance": [r["logical_ref"] for r in pack["skill_guidance"]],
+                     "method_digests": {r["logical_ref"]: r["sha256"] for r in refs},
                      "grade": grade(answers[-1] if answers else "", case, channel, request),
                      "usage": result["usage"], "trace_sha256": result["trace_sha256"],
                      "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest()})
@@ -139,18 +182,20 @@ def main():
     args.docker_image = subprocess.check_output(
         ["docker", "image", "inspect", "mcp/playwright:latest", "--format", "{{.Id}}"], text=True).strip()
     args.output.mkdir(parents=True, exist_ok=False)
-    member = next(m for m in BASE["CHANNEL_TEMPLATES"]["prd-clarification"]["members"] if m["member_id"] == "synthesizer")
-    missing, refs = BASE["_materialize_channel_skill_refs"](
-        member["skill_refs"], project_root=ROOT, state_dir=args.output / "state", config=None)
-    if missing:
-        raise ValueError(missing)
-    BASE["save"](args.output / "registry.json", {"cases": CASES, "methods": {r["logical_ref"]: r["sha256"] for r in refs},
+    template, error = materialize_channel_template("prd-clarification")
+    if error:
+        raise ValueError(error)
+    member = next(m for m in template["members"] if m["member_id"] == "synthesizer")
+    config = load_config(ROOT / "zf-prd-v5.yaml")
+    configs = {arm: replace(config, channel=replace(config.channel, skill_guidance_policy=policy))
+               for arm, policy in (("current", "full"), ("candidate", "phase-v1"))}
+    BASE["save"](args.output / "registry.json", {"cases": CASES,
         "model": args.model, "effort": args.reasoning_effort, "image": args.docker_image,
         "client": subprocess.check_output(["codex", "--version"], text=True).strip(),
         "script_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()})
     with ThreadPoolExecutor(args.jobs) as pool:
         jobs = [(name, repeat) for repeat in (1, 2) for name in CASES]
-        groups = pool.map(partial(trial, args=args, member=member, refs=refs), jobs)
+        groups = pool.map(partial(trial, args=args, member=member, configs=configs), jobs)
         BASE["save"](args.output / "report.json", [row for group in groups for row in group])
 
 

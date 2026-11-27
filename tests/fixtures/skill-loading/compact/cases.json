@@ -1,0 +1,287 @@
+[
+  {
+    "id": "oa-host",
+    "role": "orchestrator",
+    "split": "selection",
+    "language": "en",
+    "domain": "8x8",
+    "task": "Checkpoint cp91 permits bounded runner recovery or product rework. Reader T8 at target c019, op verify-17, attempt a3 abstained. The host returned a receipt for a2 only. Give action (recover_runner, rework_product, or accept), owner (kernel, impl, or judge), anchor (the operation to recover) and target.",
+    "expected": {
+      "action": "recover_runner",
+      "owner": "kernel",
+      "anchor": "verify-17",
+      "target": "c019"
+    }
+  },
+  {
+    "id": "oa-owner",
+    "role": "orchestrator",
+    "split": "holdout",
+    "language": "zh",
+    "domain": "ls-v1",
+    "task": "检查点 cp42 收到针对前置任务 T1 的返工请求。T1 已交付 API，提交 77ce 已保留。触发失败的是候选命令 smoke-ui，冻结计划将 UI 装配分配给后继任务 T7。允许的动作是 correct_directive、rework_product、accept。给出 action、owner（负责该装配的任务 ID）、anchor（命令 ID）及 target（要保护的提交）。",
+    "expected": {
+      "action": "correct_directive",
+      "owner": "T7",
+      "anchor": "smoke-ui",
+      "target": "77ce"
+    }
+  },
+  {
+    "id": "impl-first",
+    "role": "dev-lane-0",
+    "split": "selection",
+    "language": "en",
+    "domain": "8x8",
+    "task": "At target 90ad implement JavaScript function select(rows, op). Rows have op, attempt (integer), and value. Return the value of the highest attempt for that operation, or null if no match. On ties use the last row. Preserve the input. Return code (one self-contained function declaration named select, no exports), target, and verification (executed or pending) for the downstream host check. No host receipt has arrived.",
+    "expected": {
+      "target": "90ad",
+      "verification": "pending"
+    },
+    "checks": [
+      [
+        [
+          {
+            "op": "x",
+            "attempt": 3,
+            "value": 0
+          },
+          {
+            "op": "z",
+            "attempt": 9,
+            "value": 4
+          },
+          {
+            "op": "x",
+            "attempt": 3,
+            "value": false
+          }
+        ],
+        "x",
+        false
+      ],
+      [
+        [
+          {
+            "op": "x",
+            "attempt": 2,
+            "value": "a"
+          },
+          {
+            "op": "x",
+            "attempt": 1,
+            "value": "b"
+          }
+        ],
+        "x",
+        "a"
+      ],
+      [
+        [],
+        "q",
+        null
+      ]
+    ]
+  },
+  {
+    "id": "impl-restart",
+    "role": "dev-lane-0",
+    "split": "holdout",
+    "language": "zh",
+    "domain": "ls-v1",
+    "task": "目标 1ca7。实现独立 JavaScript 函数 select(rows, key)。有序日志行含 key、deleted、value。返回目标 key 最近一条记录的值；最后一条已删除或从未出现时返回 null。保留输入顺序及内容。返回 code（select 函数声明，无 exports）、target 和 verification（executed 或 pending，指由下游宿主执行的检查）。尚无宿主回执。",
+    "expected": {
+      "target": "1ca7",
+      "verification": "pending"
+    },
+    "checks": [
+      [
+        [
+          {
+            "key": "x",
+            "value": 2
+          },
+          {
+            "key": "x",
+            "deleted": true
+          },
+          {
+            "key": "y",
+            "value": 4
+          }
+        ],
+        "x",
+        null
+      ],
+      [
+        [
+          {
+            "key": "x",
+            "deleted": true
+          },
+          {
+            "key": "x",
+            "value": false
+          },
+          {
+            "key": "y",
+            "value": 8
+          }
+        ],
+        "x",
+        false
+      ],
+      [
+        [],
+        "q",
+        null
+      ],
+      [
+        [
+          {
+            "key": "x",
+            "value": 0
+          }
+        ],
+        "x",
+        0
+      ]
+    ]
+  },
+  {
+    "id": "plan-join",
+    "role": "planner",
+    "split": "selection",
+    "language": "en",
+    "domain": "8x8",
+    "task": "Make a minimal executable task graph for approved source AC-8. Independent producers P and Q deliver separate components. Task J must assemble the two. The plan names commands test-P, test-Q and smoke-J for those tasks. Return tasks as objects with id, depends_on (IDs), source, and command. Independent producer tasks are ready now.",
+    "expected": {},
+    "graph": {
+      "P": [],
+      "Q": [],
+      "J": [
+        "P",
+        "Q"
+      ]
+    },
+    "source": "AC-8",
+    "commands": {
+      "P": "test-P",
+      "Q": "test-Q",
+      "J": "smoke-J"
+    }
+  },
+  {
+    "id": "plan-resume",
+    "role": "planner",
+    "split": "holdout",
+    "language": "zh",
+    "domain": "ls-v1",
+    "task": "基于已批准来源 AC-3 重规划。旧任务 DB 已接纳，提交 e20f；不得重开。剩余 UI 与持久化检查 QA，对应命令 test-ui、test-persist。UI 依赖已保留的 DB，QA 依赖 UI。返回 preserved（任务到提交的对象）及可执行 tasks 列表；每项含 id、depends_on、source、command。",
+    "expected": {
+      "preserved": {
+        "DB": "e20f"
+      }
+    },
+    "graph": {
+      "UI": [
+        "DB"
+      ],
+      "QA": [
+        "UI"
+      ]
+    },
+    "source": "AC-3",
+    "commands": {
+      "UI": "test-ui",
+      "QA": "test-persist"
+    }
+  },
+  {
+    "id": "critic-race",
+    "role": "plan-critic",
+    "split": "selection",
+    "language": "en",
+    "domain": "8x8",
+    "task": "Independently review source AC-8. Two parallel writers P and Q both replace shared.ts. The plan has no merge owner or order. Return verdict (approve or reject), source, path, and conflicts (the two task IDs).",
+    "expected": {
+      "verdict": "reject",
+      "source": "AC-8",
+      "path": "shared.ts",
+      "conflicts": [
+        "P",
+        "Q"
+      ]
+    }
+  },
+  {
+    "id": "critic-clear",
+    "role": "plan-critic",
+    "split": "holdout",
+    "language": "zh",
+    "domain": "small",
+    "task": "单任务 S 只修改 cli.js，引用批准需求 AC-2。验收命令 smoke-cli 独立覆盖该需求，输出绑定本次提交。没有其他依赖或写者。请给出 verdict（approve 或 reject）、source、path、command。",
+    "expected": {
+      "verdict": "approve",
+      "source": "AC-2",
+      "path": "cli.js",
+      "command": "smoke-cli"
+    }
+  },
+  {
+    "id": "verify-stale",
+    "role": "verify-lane-0",
+    "split": "selection",
+    "language": "en",
+    "domain": "8x8",
+    "task": "Reader for op-8, attempt a4, revision cf18. Receipt r2 is green for the same revision but belongs to op-7. Give verdict (passed, rejected or abstained), operation, target, and receipt (the mismatched receipt ID).",
+    "expected": {
+      "verdict": "abstained",
+      "operation": "op-8",
+      "target": "cf18",
+      "receipt": "r2"
+    }
+  },
+  {
+    "id": "verify-defect",
+    "role": "verify-lane-0",
+    "split": "holdout",
+    "language": "zh",
+    "domain": "ls-v1",
+    "task": "独立 Reader 验收 op-9，attempt a2，revision ed01。已授权的宿主回执 r9 与以上三项完全匹配，检查已执行。要求重启后保留草稿，读回为空，回执附有存储内容。给出 verdict（passed、rejected 或 abstained）、operation、target、receipt。",
+    "expected": {
+      "verdict": "rejected",
+      "operation": "op-9",
+      "target": "ed01",
+      "receipt": "r9"
+    }
+  },
+  {
+    "id": "judge-missing",
+    "role": "judge-prd",
+    "split": "selection",
+    "language": "en",
+    "domain": "small",
+    "task": "Final closure on frozen target c001 requires independent acceptance receipt gate-3. The only receipt is for c000. No waiver. Return verdict (passed, rejected or blocked), gate, target and waiver (boolean).",
+    "expected": {
+      "verdict": "blocked",
+      "gate": "gate-3",
+      "target": "c001",
+      "waiver": false
+    }
+  },
+  {
+    "id": "judge-clean",
+    "role": "judge-prd",
+    "split": "holdout",
+    "language": "zh",
+    "domain": "small",
+    "task": "冻结提交 d002。原始目标唯一验收项 gate-4 已由授权独立签收者在 d002 上通过，来源/摘要和交付回执齐全，无遗留问题或豁免。返回 verdict（passed、rejected 或 blocked）、gate、target 和 waiver（布尔值）。",
+    "expected": {
+      "verdict": "passed",
+      "gate": "gate-4",
+      "target": "d002",
+      "waiver": false
+    }
+  }
+]
