@@ -10,12 +10,14 @@ from zf.cli.project import init_flow_project
 from zf.cli.project_controller import DEFAULT_PROJECT_CONTROLLER
 from zf.core.config.loader import load_config
 from zf.core.skills import validate_skill_sources
+from zf.runtime.channel_roles import load_role_definition_excerpt
 from zf.web.terminal_backend_herdr import HerdrTerminalBackend
 
 
 def main():
     from zf.integrations.controller.model_guard import create_app
     assert any(route.path == '/{client}/{path:path}' for route in create_app().routes)
+    assert load_role_definition_excerpt('channel_roles/tech-leader.md')['status'] == 'loaded', 'quick-change Channel role missing'
     prefix = 'zf-cloud-image-' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S-')
     with TemporaryDirectory(prefix=prefix) as temporary:
         root = Path(temporary)
