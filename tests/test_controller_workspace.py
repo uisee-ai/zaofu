@@ -568,3 +568,24 @@ def test_damaged_diagnostics_do_not_block_telemetry(workspace):
         "last_attempt_at": 1, "last_duration_ms": 1})
     assert synchronize_workspace(config)["status"] == "synchronized"
     assert "sync_diagnostics" not in next(reversed(peer.records.values()))["payload"]
+
+
+def test_downgrade_defers_unconfirmed_diagnostic_heartbeat_until_supported(workspace):
+    config, peer, _ = workspace
+    installation = enrolled(workspace)
+    peer.capabilities.append("sync_diagnostics_v1")
+    synchronize_workspace(config)
+    peer.lose_ack = True
+    with pytest.raises(httpx2.ReadTimeout):
+        synchronize_workspace(config)
+    box = Outbox(config.state_dir, observation(config, installation.credentials()))
+    unconfirmed, = box.pending(32)
+    assert unconfirmed["payload"]["sync_diagnostics"]["last_result"] == "success"
+    peer.capabilities.remove("sync_diagnostics_v1")
+    synchronize_workspace(config)
+    assert box.pending(32) == [unconfirmed]
+    assert "sync_diagnostics" not in next(reversed(peer.records.values()))["payload"]
+    peer.capabilities.append("sync_diagnostics_v1")
+    synchronize_workspace(config)
+    assert box.pending(32) == []
+    assert peer.records[unconfirmed["message_id"]] == unconfirmed

@@ -146,12 +146,14 @@ class Outbox:
                        (seq, source_key, message_id, body, size, time.time(), origin_id, wire_seq))
         return True
 
-    def pending(self, limit: int, *, receipt_only: bool = False, include_turns: bool = True) -> list[dict]:
+    def pending(self, limit: int, *, receipt_only: bool = False, include_turns: bool = True,
+                include_sync_diagnostics: bool = True) -> list[dict]:
         with self.connect() as db:
             rows = db.execute("SELECT body FROM messages WHERE status='pending' "
                               "AND (?=0 OR json_extract(body,'$.payload.kind')='usage') "
-                              "AND (?=1 OR json_extract(body,'$.payload.kind')!='turn') ORDER BY seq LIMIT ?",
-                              (int(receipt_only), int(include_turns), limit)).fetchall()
+                              "AND (?=1 OR json_extract(body,'$.payload.kind')!='turn') "
+                              "AND (?=1 OR json_type(body,'$.payload.sync_diagnostics') IS NULL) ORDER BY seq LIMIT ?",
+                              (int(receipt_only), int(include_turns), int(include_sync_diagnostics), limit)).fetchall()
         result, size = [], 100
         for row in rows:
             size += len(row[0].encode()) + 1
