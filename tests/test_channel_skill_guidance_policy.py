@@ -17,7 +17,7 @@ SYNTH = "skills/zf-channel-discussion-synthesizer/SKILL.md"
 
 def materialize(root, policy):
     config = ZfConfig(project=ProjectConfig(name="test"), channel=_build_channel({"skill_guidance_policy": policy}))
-    missing, refs = _materialize_channel_skill_refs([SYNTH, DOC], project_root=root, state_dir=root / "state", config=config)
+    missing, refs = _materialize_channel_skill_refs(["skills/zf-channel-discussion-participant/SKILL.md", SYNTH], project_root=root, state_dir=root / "state", config=config)
     assert not missing
     return refs
 
@@ -30,7 +30,7 @@ def build(root, refs, *, stage="question_dedup_request_id", mode="multi_lens", r
     ]}
     return build_channel_context_pack(channel, channel_id="ch", thread_id="main", target_member_id="synthesizer",
         trigger_message_id="msg1", state_dir=root / "state", project_root=root, channel_role=role,
-        resolved_skill_refs=refs, skill_refs=[b["logical_ref"] for b in refs],
+        role_context_ref="channel_roles/synthesizer.md", resolved_skill_refs=refs, skill_refs=[b["logical_ref"] for b in refs],
         profile_binding={"profile_provenance": provenance, "provider": provider})
 
 
@@ -77,4 +77,12 @@ def test_project_copy_preserves_full_method_even_for_studied_bytes(tmp_path):
     refs = materialize(tmp_path, "phase-v1")
     project_entry = next(b for b in refs if b["logical_ref"] == DOC)
     assert project_entry["source"] == "project" and "guidance_policy" not in project_entry
-    assert DOC in methods(build(tmp_path, refs))
+    assert methods(build(tmp_path, refs)) == {r["logical_ref"] for r in refs}
+
+
+def test_project_role_definition_keeps_full_companions(tmp_path):
+    role = tmp_path / "channel_roles/synthesizer.md"
+    role.parent.mkdir()
+    role.write_text("Consult the full document method for every handoff.")
+    refs = materialize(tmp_path, "phase-v1")
+    assert methods(build(tmp_path, refs)) == {r["logical_ref"] for r in refs}

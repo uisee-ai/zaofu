@@ -117,7 +117,7 @@ def build_channel_context_pack(
         discussion = (channel or {}).get("discussion") or {}
         omitted = phase_omissions(
             session.get("product_mode") or discussion.get("mode"),
-            channel_role, member_profile, trigger_refs, safe_resolved_skill_refs,
+            channel_role, member_profile, role_definition, trigger_refs, safe_resolved_skill_refs,
         )
         skill_guidance = [row for row in skill_guidance if row["logical_ref"] not in omitted]
     visible_messages = list((channel or {}).get("messages") or (channel or {}).get("recent_messages") or [])
