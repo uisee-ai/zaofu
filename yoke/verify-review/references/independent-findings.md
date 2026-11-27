@@ -1,24 +1,23 @@
-# 独立发现与逐项分诊
+# Independent discovery and individual triage
 
-先读本次原始需求、完整 AC、目标版本及代码/测试，形成自己的失败假设和探针，
-再用实现者总结核对遗漏。作者说明是待核查的主张；它不改变验收分母。
-若 briefing 已包含作者结论，如实记录已暴露，仍从入口和断言重新验证，不宣称盲审。
-不为此跳过 required read、隐藏必要需求，或额外启动未经授权的 reviewer。
+First read the original requirements for this review, all acceptance criteria, the target version, and the code/tests; develop your own failure hypotheses and probes,
+then check the implementer's summary for omissions. The author's explanation is a claim to verify; it does not change the acceptance denominator.
+If the briefing already includes the author's conclusions, record that exposure honestly and still revalidate from entry points and assertions; do not claim a blind review.
+Do not use this as a reason to skip required reading, hide necessary requirements, or launch an additional unauthorized reviewer.
 
-在当前报告正文或已允许的 evidence sidecar 中保留原始发现，再填写既有 gap_findings：
+Preserve the original findings in the current report body or an already permitted evidence sidecar, then fill in the existing gap_findings:
 
-1. 每个发现给局部 ID、来源、具体主张、文件/入口和 AC；先不合并相似措辞。
-2. 验证触发状态是否可达、上游 guard 是否排除它，沿真实消费者检查。
-   同一文件上的另一个缺陷或相近主张，不能替代本项验证。
-3. 记为已证实、已反证或未决，并附探针/代码证据；未决说明缺什么证据。
-   只有测试数量少、覆盖率低或作者说已测过，都不足以作出缺口结论。
-4. 对已证实问题按一次发生的实际损害判断，映射现有 Critical/必改/Nit/Consider。
-   罕见不等于无害；修复困难不增加严重性。无具体损害的个人偏好不触发返工。
-5. 最后按同一根因归并，保留原始 ID 和驳回理由；每个阻断项给最小修复范围和验证。
+1. Give each finding a local ID, source, specific claim, file/entry point, and AC; do not merge similar wording yet.
+2. Verify whether the triggering state is reachable and whether upstream guards exclude it; trace actual consumers.
+   Another defect in the same file or a similar claim cannot substitute for verifying this finding.
+3. Mark it confirmed, refuted, or unresolved, with probe/code evidence; for unresolved findings, state what evidence is missing.
+   Few tests, low coverage, or the author's claim that testing is complete are each insufficient to conclude that a gap exists.
+4. Assess confirmed issues by the actual harm from a single occurrence, mapping them to the existing Critical/must-fix/Nit/Consider categories.
+   Rare does not mean harmless; difficulty of fixing does not increase severity. Personal preferences without concrete harm do not trigger rework.
+5. Finally, merge findings with the same root cause, retaining original IDs and reasons for dismissal; give each blocking issue a minimal fix scope and verification.
 
-这是语义审阅记录，不增加 schema 枚举或第二份 verdict。未决问题若使 mandatory AC
-无法证明，则报告证据缺口；没有证据时不能宣称存在产品缺陷，也不能宣告验收通过。
-读取失败、探针没运行和实际检查无发现分别说明；不能以“零 finding”掩盖未检查。
+This is a semantic review record; it adds no schema enum values or second verdict. If unresolved questions prevent proving a mandatory acceptance criterion, report the evidence gap. Without evidence, neither claim a product defect nor declare acceptance passed.
+Distinguish read failures, probes not run, and completed checks with no findings; do not hide unperformed checks behind “zero findings.”
 
-复核历史驳回时，只有主张、触发路径及相关版本仍一致才可引用原理由。
-代码或前置改变后重验；不得因“上次说过”永久忽略一个重新出现的真实缺陷。
+When reviewing past rejections, cite the original rationale only if the claim, trigger path, and relevant versions still match.
+Revalidate after code or prerequisites change; never permanently ignore a recurring real defect because “we covered it last time.”

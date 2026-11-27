@@ -1,63 +1,34 @@
-# 最小完备场景集
+# Minimal Complete Scenario Set
 
-使用既有 `test_matrix.tests[]` 字段与 command registry；本方法不引入新 schema 或
-运行时“相似度去重”。由 Planner 判断等价性，Critic 检查反例。
+Use the existing `test_matrix.tests[]` field and command registry; this method introduces no new schema or
+runtime “similarity deduplication.” The Planner determines equivalence, and the Critic checks counterexamples.
 
-1. 先列来源规则、失败不变项、边界与各片/最终验收责任；每项有稳定 source/AC ID。
-2. 一行测试表达一个有区别的行为结果。相同 owner、tier、command、前态与结果的
-   参数可在 `when` 明确列举，`then` 明确要求逐项验证；保留每项具体值/边界，不能
-   只写“若干非法输入”。不同错误码、前态、清理结果、权限或验证阶段分别保留。
-3. `given/when/then` 写本例可观察条件和结果，不复制整段来源 AC、整篇 Scenario
-   或所有兄弟场景。source_ids/source_refs 指向同版原文；命令通过 command_ids 引用。
-   引用不是留空场景的理由，交给执行者的本例仍须独立可理解。
-4. 同一规则被 CLI 与 HTTP 验证时，分别保留两入口责任；共享失败语义在 Plan 的
-   共享合同只解释一次，各片写其入口特有结果。不能把两个尚未同时存在的入口放进
-   首片 mandatory task_verify。最终跨入口互读/集成另有 owner 与时点。
-5. 不从所有输入维度生成无依据的笛卡尔积。列出必须组合的状态/权限/失败条件和
-   原因，其余等价类明确列值；临界值、恢复/重试及“已有目标/不存在目标”不能消失。
-6. replan 先核对实际变更与原 finding；未受影响的稳定 ID、命令和场景保持原样。
-   共享合同改变时，重审所有受影响场景，不能凭作者“无影响”继承旧结论。
-7. 完成后独立读回实际矩阵，抽查首/中/末及每类失败。记录每项来源的覆盖位置、
-   独有反例、任务 owner/tier 和命令。行数/字节只做诊断，不设必须达成的缩短比例。
-8. 同一 AC 在 Task Map、命令登记、验收矩阵和产品验收规格的 owner/tier/阶段须表达
-   同一责任；人工阅读不能统一贴为 E2E。互补的自动断言与人工阅读分别标明生产者、
-   断言及证据；既不遗漏人工义务，也不把合法的多种验证误判为矛盾。
-9. 从来源中拆出当前任务实际承担的子断言，再写入序列化 AC 和测试行。整段双入口
-   要求前加“本任务范围内”不会消除后继义务：CLI 片不能因此要求尚未生产的 HTTP
-   实际监听或最终 README。将这些义务保留在真实生产者，稳定来源 ID 仍可共享。
-   交付前读回实际 Task Map 的每条 mandatory AC 和对应测试行；只解析 JSON 或
-   阅读已局部化的 Markdown 不构成一致性核对。When 写触发动作，Then 写可观察结果，
-   不把同一结果句复制进各字段；参数列明实际取值及前态，不再复制上级 AC 全句。
+1. First list source rules, failure invariants, boundaries, and acceptance responsibilities for each slice and the final deliverable; give each a stable source/AC ID.
+2. Each test row expresses one distinct behavioral outcome. Parameters with the same owner, tier, command, prior state, and outcome may be explicitly enumerated in `when`, with `then` explicitly requiring each to be verified. Preserve every concrete value/boundary; do not write only “various invalid inputs.” Keep different error codes, prior states, cleanup outcomes, permissions, or validation stages separate.
+3. `given/when/then` states this case’s observable conditions and outcomes; do not copy the entire source acceptance criterion, full Scenario, or all sibling scenarios. source_ids/source_refs point to the same version of the source text; reference commands through command_ids. References do not justify leaving scenarios empty: each case handed to the executor must still be understandable on its own.
+4. When CLI and HTTP verify the same rule, preserve each entry point’s responsibilities separately. Explain shared failure semantics once in the Plan’s shared contract; each slice states its entry-specific outcomes. Do not put two entry points that do not yet both exist into the first slice’s mandatory task_verify. Assign a separate owner and timing for final cross-entry read compatibility/integration.
+5. Do not generate an unsupported Cartesian product of all input dimensions. List the state/permission/failure combinations that must be tested and why; explicitly enumerate values for the remaining equivalence classes. Boundary values, recovery/retry, and “target exists/target does not exist” must not disappear.
+6. For replan, first compare the actual changes with the original finding; leave unaffected stable IDs, commands, and scenarios unchanged. When a shared contract changes, reassess all affected scenarios; do not carry forward old conclusions solely on the author’s claim of “no impact.”
+7. After completion, independently read back the actual matrix, sampling the first/middle/last rows and every failure category. Record each source item’s coverage locations, distinct counterexamples, task owner/tier, and commands. Use row/byte counts only for diagnosis; do not impose a required reduction percentage.
+8. The owner/tier/stage for the same acceptance criterion must express the same responsibility across the Task Map, command registry, acceptance matrix, and product acceptance specification. Do not label all human reading as E2E. For complementary automated assertions and human reading, identify their respective producers, assertions, and evidence; neither omit human obligations nor mistake valid multiple verification methods for contradictions.
+9. Extract the sub-assertions the current task actually owns from the source, then write them into serialized acceptance criteria and test rows. Prefixing an entire dual-entry requirement with “within this task’s scope” does not remove downstream obligations: a CLI slice cannot thereby require an HTTP listener or final README that has not yet been produced. Keep these obligations with their actual producers; stable source IDs may still be shared. Before delivery, read back every mandatory acceptance criterion in the actual Task Map and its corresponding test rows; merely parsing JSON or reading scope-adjusted Markdown does not constitute a consistency check. When states the triggering action; Then states the observable outcome. Do not copy the same outcome sentence into every field. Parameters list actual values and prior states without repeating the full parent acceptance criterion.
 
-例：同一 CLI 校验阶段拒绝未知字段 `extra` 与错误类型 `body: []`，均返回非零、
-保留原 bytes 且不创建临时文件，可同一行明确列两例并逐一验收。HTTP 的相应用例
-仍单列 HTTP 400 与响应体规则；临时写入失败/替换失败/损坏源文件的保护分别保留。
+Example: Unknown field `extra` and incorrect type `body: []` are rejected at the same CLI validation stage, both returning nonzero, preserving the original bytes, and creating no temporary file. Both cases may be explicitly listed in one row and verified individually. The corresponding HTTP cases still separately specify HTTP 400 and response-body rules; preserve separate protections for temporary-write failure, replacement failure, and a corrupted source file.
 
-反例：把“缺失/非法角色被拒绝”和“合法 editor/reader 读取当前值”放进同一
-Given/When，却统一写 Then=`CLI 非零` 或 `HTTP 403`，会把成功读取也写成失败。
-应分开成功/拒绝行，或逐个参数分支明确对应的 0/200、非零/403、返回值和文件不变项；
-不能让执行者自行猜测哪段预期适用于哪个输入。
+Counterexample: Combining “missing/invalid roles are rejected” and “valid editor/reader reads the current value” in the same Given/When, but assigning Then=`nonzero CLI exit` or `HTTP 403` throughout, incorrectly describes successful reads as failures. Separate success and rejection rows, or explicitly map each parameter branch to its corresponding 0/200, nonzero/403, return value, and file invariants; do not leave executors to guess which expectation applies to which input.
 
-Critic 发现合并掩盖不同责任或结果时给具体反例；作者缩短文本本身不构成通过证据。
+When Critic finds that merging obscures distinct responsibilities or outcomes, provide concrete counterexamples; the author’s shorter text is not itself evidence of passing.
 
 
-## 生成前先确定唯一正文
+## Establish a single canonical body before generation
 
-先建立来源义务 → 生产 Task/AC → 验证 owner/tier/时点的责任表，再生成各文件。
-`source_index.traceability[]` 保存原始义务及定位；`tasks[]` 保存任务来源映射。
-本仓库的消费者不要求额外 `stage_projections`：没有客户配置/实际消费者时不要再
-复制阶段 AC 正文。阶段责任保留在 Task Map 的 AC 和验证命令中，覆盖账本用稳定 ID
-引用。未知字段或显式 required 的客户合同不能据此删掉。
+Before generating files, build a responsibility table mapping source obligations → producing Task/AC → verification owner/tier/timing.
+`source_index.traceability[]` stores original obligations and their locations; `tasks[]` stores task-to-source mappings.
+This repository’s consumers do not require an additional `stage_projections`: without customer configuration/actual consumers, do not duplicate stage acceptance criterion text. Keep stage responsibilities in the Task Map’s acceptance criteria and verification commands; reference them by stable ID in the coverage ledger. This does not justify removing unknown fields or customer contracts explicitly marked required.
 
-`test_matrix.tests[]` 的 `given`、`when`、`then` 保存可读场景；结果完整写在 `then`。
-不要另外生成与其完全相同的 `expected_result`。`parameter_coverage` 仅在确有未在
-When 表达的具体参数值/边界时保留，不能复制 Then。不能删除独有预期、错误码、前态、
-文件不变项或已配置消费者需要的字段；本规则不追溯修改已准入包。
+`given`, `when`, and `then` in `test_matrix.tests[]` store readable scenarios; write complete outcomes in `then`.
+Do not additionally generate an identical `expected_result`. Retain `parameter_coverage` only for concrete parameter values/boundaries not already expressed in When; it must not duplicate Then. Do not delete unique expectations, error codes, prior states, file invariants, or fields required by configured consumers; this rule does not retroactively modify already admitted packages.
 
-作者提交前可运行本 skill 的 `scripts/inspect_representation.py <test_matrix.json>
---source-index <source_index.json>`。它只报告精确重复值和字节，不改文件，不给出
-覆盖/审批结论。逐条核对报告中的位置；保留独有语义，再由 Critic 做现有独立核验。
+Before submission, the author may run this skill’s `scripts/inspect_representation.py <test_matrix.json> --source-index <source_index.json>`. It reports only exact duplicate values and byte counts; it neither modifies files nor reaches coverage/approval conclusions. Check every reported location individually; preserve unique semantics, then have Critic perform the existing independent verification.
 
-首稿核对必须包含：当前任务/需求身份；生产者尚未完成时不提前索要其产物；人工阅读
-与自动断言各自有责任；成功与拒绝参数有各自预期；候选集成后每个任务命令仍可运行。
-不要为此生成第二套重复检查清单；在现有阅读/评审证据中引用实际序列化位置和反例。
+The first-draft check must cover: the current task/requirement identity; no premature demands for artifacts from producers that have not finished; separate responsibilities for human reading and automated assertions; separate expectations for success and rejection parameters; and continued executability of every task command after candidate integration. Do not generate a second, duplicate checklist for this; cite actual serialized locations and counterexamples in the existing reading/review evidence.

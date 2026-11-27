@@ -255,7 +255,7 @@ amendment are separate role capabilities supplied by the workflow profile.
 
 When Candidate Verify receives a current `product_acceptance_spec`:
 
-- 安排探测前，按 `zf-harness-verification-checklist` 的「Candidate 测试并行」核对冻结命令、可复用回执及本 Reader 的验收责任。
+- Before scheduling probes, use “Parallel Candidate Testing” in `zf-harness-verification-checklist` to check frozen commands, reusable receipts, and this Reader’s acceptance responsibilities.
 - 派发带 `candidate_reader_scope` 时，仅对本路条款和分配的旅程提交判词，按已渲染的模板填写本路旅程结果。需独立双查时，先从合同、精确目标和允许的探针验证，再对照其他结论。发现跨域反例时保留原文、输入、观察与证据引用，交整体验收核对。下面的全量报告规则适用于未分工的派发。
 - If an execution failure prevented product evaluation, submit exactly
   `execution_status: failed` + `verdict: abstained`, retain the actual failure

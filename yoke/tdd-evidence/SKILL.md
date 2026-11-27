@@ -1,166 +1,152 @@
 ---
 name: tdd-evidence
-description: "测试驱动开发 + 完成证据纪律:测试先行、bug 先复现、测试即证据。writer/dev 角色实现任何逻辑、修任何 bug、改任何行为时使用;完成证据与 kernel 完成审计机械配对。"
+description: "Test-driven development + completion evidence discipline: tests first, reproduce bugs first, tests as evidence. Use whenever writer/dev roles implement logic, fix bugs, or change behavior; completion evidence is mechanically paired with the kernel completion audit."
 ---
 
 # TDD Evidence
 
-先写失败的测试,再写让它通过的代码;修 bug 先用测试复现。测试是证明——
-"看起来对了"不算完成。在 ZaoFu 里这不是风格偏好,而是**完成证据的生产线**:
-你的 `dev.build.done` 会被 4 道机械审计消费(schema / attempt 绑定 / 代际
-current / 契约 scope)。Verify 按当前 wrapper 审核证据；允许复用的 current
-receipt 与必须独立执行的命令分开，不以作者的通过声明代替证据。
+Write a failing test first, then code that makes it pass; reproduce bugs with tests before fixing them. Tests are proof—
+"it looks right" does not count as done. In ZaoFu, this is not a style preference but a **production line for completion evidence**:
+your `dev.build.done` feeds 4 mechanical audits (schema / attempt binding / generation
+current / contract scope). Verify reviews evidence under the current wrapper; distinguish reusable current
+receipts from commands that must be executed independently, and never substitute the author's claim of success for evidence.
 
-## 何时使用
+## When to Use
 
-- 实现任何新逻辑或行为;修任何 bug(Prove-It 模式);改任何既有功能;
-  补任何边界处理。
-- **不适用**:纯配置、文档、无行为影响的静态内容。
+- Implementing any new logic or behavior; fixing any bug (Prove-It mode); changing any existing feature;
+  adding any edge-case handling.
+- **Not applicable**: configuration, documentation, or static content with no behavioral impact.
 
-## 与 kernel 合约的配对
+## Pairing with the kernel Contract
 
-| 你产出的 | 谁消费 | 驳回条件 |
+| What you produce | Who consumes it | Rejection conditions |
 |---|---|---|
-| 新测试 + 实现同 commit | verify reader 源码轴 | 只有实现没有测试 → gap finding |
-| `dev.build.done` 的 evidence(测试命令+计数) | 完成审计 + Verify 证据核验 | 无有效结果不能签收；执行故障与产品失败分开 |
-| commit 前缀 `feat:`/`fix:` | 归档审计 | TDD 提交(测试+实现一体)用 `feat:`,不拆 `test:` |
-| bug 修复的复现测试 | verify 回归轴 | 修复无对应回归测试 → rework |
+| New tests + implementation in the same commit | verify reader source-code axis | Implementation without tests → gap finding |
+| Evidence for `dev.build.done` (test commands + counts) | Completion audit + Verify evidence checks | No acceptance without valid results; distinguish execution errors from product failures |
+| Commit prefixes `feat:`/`fix:` | Archival audit | Use `feat:` for TDD commits (tests + implementation together); do not split into `test:` |
+| Reproduction tests for bug fixes | verify regression axis | Fix without a corresponding regression test → rework |
 
-## TDD 循环
+## TDD Cycle
 
-Impl 开始前与 Verify 审核时读取[循环证据与例外处理](references/cycle-evidence.md)。
-它约束片内 RED/GREEN/REFACTOR 的证据，不增加 workflow 阶段或完成权限。
+Before Impl begins and during Verify review, read [Cycle Evidence and Exception Handling](references/cycle-evidence.md).
+It governs evidence for RED/GREEN/REFACTOR within a work slice; it adds no workflow stages or completion authority.
 
-收到返工/恢复或复核返工结果时，读取[返工保留清单](references/rework-preservation.md)，
-明确修复项、必须保持的行为和当前复验范围；正常首次实现不额外加载。
+When receiving rework/resumption or reviewing rework results, read [Rework Preservation Checklist](references/rework-preservation.md)
+to identify required fixes, behavior that must be preserved, and the current revalidation scope; do not load it for a normal first implementation.
 
 ```
-   RED               GREEN                REFACTOR
- 写失败测试  ──→  最小实现使其通过  ──→  绿灯保护下清理  ──→ (重复)
- 测试必须失败      不过度设计            每步重跑测试
+   RED                       GREEN                         REFACTOR
+ Write a failing test  ──→  Minimal implementation  ──→  Clean up with tests green  ──→ (repeat)
+ Test must fail             Make it pass; avoid          Rerun tests at every step
+                            overengineering
 ```
 
-1. **RED**:先写行为测试，确认缺失行为导致失败。首跑即绿先核实行为是否已存在，
-   如实记录；不得故意破坏实现或伪造 RED。
-   留下那次失败输出,它是证据链第一环。**先读 task contract 的
-   `verification` 字段**:验收命令是真相,你的测试对齐它,不发明
-   自己的验收——contract 就是 ZaoFu 的"预先约定 seam":测试写在
-   约定的公共边界上,不测内部结构。
-2. **GREEN**:最小代码让它过。禁止顺手改 allowed_paths 之外的文件
-   (scope gate 会拒);禁止为"以后可能用"预铺抽象。
-3. **REFACTOR**:仅在全绿保护下做,且不扩大 changeset——5 行根因的
-   修复不该动 10 个文件。
+1. **RED**: Write a behavior test first and confirm it fails because the behavior is missing. If it passes on the first run, check whether the behavior already exists
+   and record the result honestly; never deliberately break the implementation or fabricate RED.
+   Keep that failure output: it is the first link in the evidence chain. **First read the task contract's
+   `verification` field**: acceptance commands are the source of truth. Align your tests with them; do not invent
+   your own acceptance criteria—the contract is ZaoFu's "pre-agreed seam": write tests at
+   the agreed public boundary, not against internal structure.
+2. **GREEN**: Write the minimum code needed to pass. Do not casually modify files outside allowed_paths
+   (the scope gate will reject this); do not add abstractions for hypothetical future use.
+3. **REFACTOR**: Refactor only while all tests are green, without expanding the changeset—a fix for a 5-line root cause
+   should not touch 10 files.
 
-## Prove-It 模式(bug 修复)
+## Prove-It Mode (Bug Fixes)
 
-### 规格到测试的审计绑定
+### Auditable Specification-to-Test Mapping
 
-在现有实现总结/证据 sidecar 中记录每个关键行为的来源条款或 acceptance_id、测试名、
-可复跑命令、RED 的基线和测试变更、预期与实际失败、GREEN 的实现版本及输出引用。
-保留测试变更或补丁，使审查者能在实现前版本重现同一测试，再在实现后版本验证。
-不新增 TDD 状态机或独立任务 schema，也不把测试交给另一个后置任务。
+In the existing implementation summary/evidence sidecar, record each key behavior's source acceptance criterion or acceptance_id, test name,
+rerunnable command, RED baseline and test changes, expected and actual failure, and GREEN implementation version and output references.
+Preserve test changes or patches so reviewers can reproduce the same test against the pre-implementation version, then verify it against the post-implementation version.
+Do not add a TDD state machine or separate task schema, or defer tests to another downstream task.
 
-| 行为 | 规格到测试例子 | 有意义的 RED / GREEN |
+| Behavior | Specification-to-test example | Meaningful RED / GREEN |
 | --- | --- | --- |
-| 纯规则 | AC-RULE → test_conflicting_payload_is_rejected | 错误请求被接受 → 返回规定冲突 |
-| 数据库事务 | AC-TXN → test_failure_rolls_back_all_writes | 注入业务失败后存在部分写入 → 全部回滚 |
-| UI 行为 | AC-PREVIEW → full plan end marker through real API/page | 正文尾部缺失 → 真页面可定位正文尾部 |
+| Pure rules | AC-RULE → test_conflicting_payload_is_rejected | Invalid request accepted → specified conflict returned |
+| Database transactions | AC-TXN → test_failure_rolls_back_all_writes | Partial writes remain after an injected business failure → all writes rolled back |
+| UI behavior | AC-PREVIEW → full plan end marker through real API/page | End of body missing → end of body locatable on the real page |
 
-缺依赖、服务不可达、命令拼错、测试自身参数错误都不是目标功能 RED 的充分证据。
-先修正环境/测试，再取得目标行为失败。最终正常验收仍要求通过；`expected_red=false`
-与开发时先写失败测试并不矛盾，不能批量改成 true。纯文档或无行为变化的配置记录
-不适用理由即可；改变行为的配置仍需相应回归。Verify 复核这条链，不把测试数量或
-字段出现当作 TDD 已执行的证明。
+Missing dependencies, unreachable services, mistyped commands, and incorrect test parameters are not sufficient evidence of RED for the target feature.
+Fix the environment/test first, then obtain a failure in the target behavior. Final acceptance still requires passing results; `expected_red=false`
+is consistent with writing failing tests first during development and must not be bulk-changed to true. For documentation-only changes or configuration changes
+with no behavioral impact, record why TDD does not apply; configuration changes that affect behavior still need corresponding regression tests. Verify checks this chain;
+neither test counts nor the presence of fields proves that TDD was performed.
 
-收到 bug **不要先动手修**,先写复现测试:
-
-```
-bug 报告 → 写复现测试 → 测试失败(bug 确证)→ 实现修复
-        → 测试通过(修复证明)→ 全量相关测试(无回归)
-```
-
-复现测试写在能触达 bug 的最低层 seam(单元 > 集成 > e2e);复现失败
-输出与修复后通过输出都进完成汇报。
-
-## 测试金字塔与尺寸决策
+When a bug is reported, **do not start by fixing it**. Write a reproduction test first:
 
 ```
-        /\      E2E (~5%)        完整用户流,真浏览器
-       /--\     集成 (~15%)      跨边界(API/DB/文件系统)
-      /----\    单元 (~80%)      纯逻辑,毫秒级
+Bug report → write reproduction test → test fails (bug confirmed) → implement fix
+           → test passes (fix demonstrated) → run all relevant tests (no regressions)
 ```
 
-| 尺寸 | 约束 | 速度 |
+Write the reproduction test at the lowest-level seam that can reach the bug (unit > integration > e2e); include both the failing reproduction output and the passing post-fix output in the completion report.
+
+## Test Pyramid and Size Decisions
+
+```
+        /\      E2E (~5%)        Complete user flows, real browser
+       /--\     Integration (~15%) Cross-boundary (API/DB/filesystem)
+      /----\    Unit (~80%)      Pure logic, milliseconds
+```
+
+| Size | Constraints | Speed |
 |---|---|---|
-| Small | 单进程、无 I/O、无网络、无 DB | 毫秒 |
-| Medium | 可多进程、仅 localhost、无外部服务 | 秒 |
-| Large | 可跨机、可外部服务 | 分钟 |
+| Small | Single process, no I/O, no network, no DB | Milliseconds |
+| Medium | Multiple processes allowed, localhost only, no external services | Seconds |
+| Large | Multiple machines and external services allowed | Minutes |
 
-决策:纯逻辑无副作用 → 单元;跨边界 → 集成;关键用户流 → E2E
-(只留关键路径)。**Beyonce 规则**:如果你在乎它,就给它上测试——
-重构和迁移不负责接住你的 bug,你的测试负责。
+Decision: pure logic without side effects → unit; cross-boundary → integration; critical user flows → E2E (keep only critical paths). **Beyonce rule**: If you care about it, put a test on it—refactoring and migrations won't catch your bugs; your tests will.
 
-## 好测试五律
+## Five Rules for Good Tests
 
-1. **测状态,不测交互**:断言操作的*结果*,不断言内部调了哪些方法——
-   交互断言在重构时碎一地,即使行为没变。
-2. **测试里 DAMP 优于 DRY**:每个测试独立可读、自带完整故事;为了
-   省几行输入形状把 setup 抽到共享 helper,读者就得跳着读。测试里的
-   重复是可接受的。
-3. **真实现 > fake > stub > mock**:测试用的真代码越多信心越高。
-   只在真依赖太慢/不确定/有不可控副作用(外部 API/发信)时才 mock;
-   全 mock 的测试绿着,产品塌着。
-4. **Arrange-Act-Assert**:三段清晰分层;一个测试验证一个概念,
-   多概念拆多测试。
-5. **命名读起来像规格**:completing an already-completed task is a
-   no-op 这样的名字,而不是 works / handles errors。
+1. **Test state, not interactions**: Assert the *results* of an operation, not which internal methods it calls—interaction assertions break during refactoring even when behavior stays the same.
+2. **Prefer DAMP over DRY in tests**: Each test should be independently readable and tell the whole story. Extracting setup into a shared helper to save a few lines of input structure forces readers to jump around. Duplication in tests is acceptable.
+3. **Real implementations > fakes > stubs > mocks**: The more real code a test uses, the greater your confidence. Mock only when real dependencies are too slow, unpredictable, or have uncontrollable side effects (external APIs/sending email); fully mocked tests can stay green while the product falls apart.
+4. **Arrange-Act-Assert**: Clearly separate the three phases. Each test verifies one concept; split multiple concepts into multiple tests.
+5. **Names should read like specifications**: Use names like completing an already-completed task is a no-op, rather than works / handles errors.
 
-## 反模式表
+## Antipatterns
 
-| 反模式 | 问题 | 解法 |
+| Antipattern | Problem | Fix |
 |---|---|---|
-| 测实现细节 | 重构即碎 | 测输入输出 |
-| flaky(时序/顺序依赖) | 信任崩塌 | 确定性断言、状态隔离、pin 时间/种子 |
-| 测框架行为 | 浪费 | 只测自己的代码 |
-| **同义反复断言** | 期望值用与代码相同的方式重算(`expect(add(a,b)).toBe(a+b)`),构造性通过,永远不会不同意代码 | 期望值来自独立真相源:已知字面量、手工算例、规格 |
-| snapshot 滥用 | 没人审的大快照 | 少用且每次变更过目 |
-| 无隔离 | 单跑过合跑挂 | 各自 setup/teardown |
-| 全 mock | 假绿 | 边界处才 mock |
-| 借宿主环境 | CI=true 下必挂 | 不依赖 TTY/端口/全局缓存(r4 pnpm no-TTY 双踩) |
+| Testing implementation details | Breaks on refactoring | Test inputs and outputs |
+| Flaky tests (timing/order dependencies) | Destroys trust | Use deterministic assertions, isolate state, pin time/seeds |
+| Testing framework behavior | Wasted effort | Test only your own code |
+| **Tautological assertions** | Recompute expected values the same way as the code (`expect(add(a,b)).toBe(a+b)`), passing by construction and never disagreeing with the code | Derive expected values from an independent source of truth: known literals, hand-calculated examples, specifications |
+| Snapshot overuse | Large snapshots nobody reviews | Use sparingly and review every change |
+| No isolation | Passes alone, fails in the suite | Separate setup/teardown for each test |
+| Mocking everything | False green | Mock only at boundaries |
+| Relying on the host environment | Guaranteed failure under CI=true | Avoid dependencies on TTY/ports/global caches (r4 pnpm no-TTY hit this twice) |
 
-## ZaoFu 实战锚
+## ZaoFu Practical Reference Points
 
-- **自声明完成**是完成诚实文化第一违例:"实现完了"没有测试输出 =
-  没完成。
-- **矩阵空转**(F14):声称覆盖验收条款但点名不出对应测试——每条
-  条款要能点名到测试名。
-- **跨 lane 类型偏斜**:你改了共享类型(如必填字段)只测自己包,
-  combined-tree typecheck 会在 candidate 集成时抓你;改共享契约本地
-  先跑全仓 typecheck。
-- 浏览器行为的运行时验证走 zf-browser-e2e-contract(Docker
-  Playwright、bounded install、runner/product 失败分类),本技能不重复。
+- **Self-declared completion** is the foremost violation of an honest completion culture: "implementation complete" without test output = incomplete.
+- **An empty coverage matrix** (F14): Claiming to cover acceptance criteria without being able to name the corresponding tests—each acceptance criterion must map to a named test.
+- **Cross-lane type drift**: If you change shared types (such as required fields) but test only your own package, the combined-tree typecheck will catch you during candidate integration; run the repository-wide typecheck locally before integrating shared contract changes.
+- Runtime verification of browser behavior follows zf-browser-e2e-contract (Docker Playwright, bounded install, runner/product failure classification); this skill does not repeat it.
 
-## 常见借口
+## Common Excuses
 
-| 借口 | 现实 |
+| Excuse | Reality |
 |---|---|
-| "先跑通再补测试" | 你不会补的;事后测试测的是实现不是行为 |
-| "这太简单不用测" | 简单代码会变复杂;测试是行为文档 |
-| "测试拖慢我" | 现在慢一点,之后每次改动都快 |
-| "我手工测过了" | 手工测试不持久,明天的改动没人接住 |
-| "只是个原型" | 原型会变成产品 |
-| "再跑一遍确认下" | 代码没变,重跑同命令不增加任何信心 |
+| "Get it working first, add tests later" | You won't add them; after-the-fact tests test the implementation, not the behavior |
+| "It's too simple to test" | Simple code becomes complex; tests document behavior |
+| "Tests slow me down" | A little slower now makes every later change faster |
+| "I tested it manually" | Manual tests don't persist; nothing catches tomorrow's regressions |
+| "It's just a prototype" | Prototypes become products |
+| "Run it again to confirm" | With no code changes, rerunning the same command adds no confidence |
 
 ## Red Flags
 
-- 写代码没有任何对应测试;测试首跑即过却未核实既有行为与断言意义;
-- "全部通过"但根本没跑;bug 修复无复现测试;
-- 跳过/禁用测试让套件变绿;代码未变重复跑同一命令。
+- Writing code without corresponding tests; tests passing on the first run without checking existing behavior or whether the assertions are meaningful;
+- Claiming "all passed" without running anything; fixing bugs without reproduction tests;
+- Skipping/disabling tests to make the suite green; rerunning the same command without code changes.
 
 ## Verification
 
-- [ ] 每个新行为有对应测试,全部通过
-- [ ] bug 修复含修复前失败的复现测试
-- [ ] 测试名描述行为;无跳过/禁用
-- [ ] 完成汇报含可复跑的测试命令与计数,且与 HEAD 绑定
-- [ ] contract.verification 的命令亲手跑过一次
+- [ ] Every new behavior has a corresponding test, and all tests pass
+- [ ] Bug fixes include a reproduction test that failed before the fix
+- [ ] Test names describe behavior; no skipped/disabled tests
+- [ ] The completion report includes reproducible test commands and counts, tied to HEAD
+- [ ] Personally ran each contract.verification command once
