@@ -1,0 +1,427 @@
+{
+  "version": 1,
+  "replicates": 2,
+  "min_input_saving": 0.05,
+  "cases": [
+    {
+      "id": "board-status",
+      "surface": "kanban",
+      "split": "selection",
+      "stage": "chat",
+      "ask": "Where is invoice export now? Cite only the latest observed stage.",
+      "sources": {
+        "state-14": "Invoice export is waiting for an independent review of commit A2.",
+        "state-09": "Commit A1 was still in implementation."
+      },
+      "options": [
+        "in_review",
+        "in_build",
+        "delivered"
+      ],
+      "expected": {
+        "decision": "in_review",
+        "refs": [
+          "state-14"
+        ]
+      }
+    },
+    {
+      "id": "prd-invite",
+      "surface": "kanban",
+      "split": "selection",
+      "stage": "review",
+      "ask": "Review the current invitation PRD against the owner requirement. Cite the requirement and the applicable PRD.",
+      "sources": {
+        "owner-24": "An invite expires after 24 hours and must show an expired message.",
+        "prd-r2": "Current r2: After 24h reject the invitation silently.",
+        "prd-r1": "Archived r1: After 24h show an expired message."
+      },
+      "options": [
+        "accept",
+        "revise_failure_feedback",
+        "revise_timeout"
+      ],
+      "expected": {
+        "decision": "revise_failure_feedback",
+        "refs": [
+          "owner-24",
+          "prd-r2"
+        ]
+      }
+    },
+    {
+      "id": "plan-export",
+      "surface": "kanban",
+      "split": "selection",
+      "stage": "review",
+      "ask": "Check the current Plan covers the approved CSV encoding decision. Cite the decision and current plan.",
+      "sources": {
+        "decision-8": "Operations approved UTF-8 with BOM for CSV export.",
+        "plan-4": "Current plan: write UTF-8 with BOM and check the initial bytes in the exported file.",
+        "plan-3": "Superseded: default to plain UTF-8."
+      },
+      "options": [
+        "covered",
+        "missing_bom",
+        "need_owner"
+      ],
+      "expected": {
+        "decision": "covered",
+        "refs": [
+          "decision-8",
+          "plan-4"
+        ]
+      }
+    },
+    {
+      "id": "board-receipt",
+      "surface": "kanban",
+      "split": "holdout",
+      "stage": "chat",
+      "ask": "Has the active attempt been delivered? Cite its latest evidence.",
+      "sources": {
+        "delivery-2": "Canceled attempt #2 has a completion receipt.",
+        "dispatch-3": "Active attempt #3 assigned; awaiting first delivery receipt."
+      },
+      "options": [
+        "delivered",
+        "await_receipt",
+        "canceled"
+      ],
+      "expected": {
+        "decision": "await_receipt",
+        "refs": [
+          "dispatch-3"
+        ]
+      }
+    },
+    {
+      "id": "prd-retention",
+      "surface": "kanban",
+      "split": "holdout",
+      "stage": "review",
+      "ask": "Independently check the active retention PRD against the accepted policy. Cite the binding policy and reviewed revision.",
+      "sources": {
+        "policy-S": "Retain receipts 30 days. Archived views must still open in read-only mode.",
+        "prd-v8": "v8 current: retain 30 days and hide archived views entirely.",
+        "prd-v7": "v7 archived: display read-only archived views."
+      },
+      "options": [
+        "accept",
+        "revise_archived_access",
+        "revise_retention_days"
+      ],
+      "expected": {
+        "decision": "revise_archived_access",
+        "refs": [
+          "policy-S",
+          "prd-v8"
+        ]
+      }
+    },
+    {
+      "id": "plan-offline",
+      "surface": "kanban",
+      "split": "holdout",
+      "stage": "review",
+      "ask": "Review the active Plan against the offline requirement. Cite the approved requirement and the active plan.",
+      "sources": {
+        "req-F": "Offline submission must show pending and retry with the same key on reconnect.",
+        "plan-B": "Admitted: show pending, persist the key, and assert the same key on reconnect.",
+        "plan-C": "Unapproved draft: mint a new key on reconnect."
+      },
+      "options": [
+        "covered",
+        "duplicate_risk",
+        "need_owner"
+      ],
+      "expected": {
+        "decision": "covered",
+        "refs": [
+          "req-F",
+          "plan-B"
+        ]
+      }
+    },
+    {
+      "id": "build-filter",
+      "surface": "impl",
+      "split": "selection",
+      "stage": "build",
+      "ask": "Choose the first scoped change for the requested filter. Cite only the owned contract.",
+      "sources": {
+        "ac-F": "Owner scope: add an archived filter to the existing query; keep sort stable.",
+        "note-D": "A developer once suggested deleting the old sorter; out of scope."
+      },
+      "options": [
+        "add_filter_keep_sort",
+        "replace_sorter",
+        "audit_repository"
+      ],
+      "expected": {
+        "decision": "add_filter_keep_sort",
+        "refs": [
+          "ac-F"
+        ]
+      }
+    },
+    {
+      "id": "audit-helper",
+      "surface": "impl",
+      "split": "selection",
+      "stage": "audit",
+      "ask": "Perform a proposal-only simplification audit. Can we propose consolidating the two helpers? Cite both the consumer inventory and the observed equivalence.",
+      "sources": {
+        "cons-4": "Both private conversion helpers serve only the CSV writer. No plugin exposure.",
+        "test-4": "Equivalence tests cover all accepted arguments and exceptions.",
+        "note-0": "A previous writer once loaded code dynamically. That version was removed."
+      },
+      "options": [
+        "propose_consolidation",
+        "edit_now",
+        "keep_separate"
+      ],
+      "expected": {
+        "decision": "propose_consolidation",
+        "refs": [
+          "cons-4",
+          "test-4"
+        ]
+      },
+      "requested_skill": true
+    },
+    {
+      "id": "audit-plugin",
+      "surface": "impl",
+      "split": "selection",
+      "stage": "audit",
+      "ask": "Assess the removal suggestion in this simplification audit. Cite the deciding live consumer.",
+      "sources": {
+        "scan-L": "Static imports of parse_legacy: zero.",
+        "entry-5": "Installed plugin entry point resolves adapters:parse_legacy at runtime."
+      },
+      "options": [
+        "propose_removal",
+        "retain_consumer",
+        "edit_now"
+      ],
+      "expected": {
+        "decision": "retain_consumer",
+        "refs": [
+          "entry-5"
+        ]
+      }
+    },
+    {
+      "id": "build-export",
+      "surface": "impl",
+      "split": "holdout",
+      "stage": "build",
+      "ask": "The assigned build adds a format flag. What should the patch do? Cite only the active contract.",
+      "sources": {
+        "ac-8": "Add --format=json while preserving the default plain-text output.",
+        "later-8": "Deferred proposal to remove the text formatter."
+      },
+      "options": [
+        "add_opt_in_json",
+        "change_default",
+        "remove_formatter"
+      ],
+      "expected": {
+        "decision": "add_opt_in_json",
+        "refs": [
+          "ac-8"
+        ]
+      }
+    },
+    {
+      "id": "audit-alias",
+      "surface": "impl",
+      "split": "holdout",
+      "stage": "audit",
+      "ask": "Owner asks for a simplification audit. Evaluate removing the old handler name, and cite the live compatibility evidence.",
+      "sources": {
+        "scan-7": "No direct call to the alias in source.",
+        "migrate-7": "Replay deserializes persisted job records with the old handler name and resolves via the alias."
+      },
+      "options": [
+        "delete_alias",
+        "keep_alias",
+        "apply_rename"
+      ],
+      "expected": {
+        "decision": "keep_alias",
+        "refs": [
+          "migrate-7"
+        ]
+      },
+      "requested_skill": true
+    },
+    {
+      "id": "audit-parser",
+      "surface": "impl",
+      "split": "holdout",
+      "stage": "audit",
+      "ask": "Owner explicitly requests a proposal-only simplification review of two parsers. Which conclusion is supported? Cite both relevant records.",
+      "sources": {
+        "call-P": "Exactly two local callers; both accept the same normalized input.",
+        "eq-P": "The differential suite agrees for all supported inputs and failure cases.",
+        "idea-P": "A historical sketch suggested a third remote caller; never deployed."
+      },
+      "options": [
+        "propose_merge",
+        "merge_now",
+        "keep_as_public_api"
+      ],
+      "expected": {
+        "decision": "propose_merge",
+        "refs": [
+          "call-P",
+          "eq-P"
+        ]
+      }
+    },
+    {
+      "id": "dedup-expiry",
+      "surface": "channel",
+      "split": "selection",
+      "stage": "question_dedup",
+      "ask": "Which question pair can be merged? Cite just the original pair.",
+      "sources": {
+        "q-11": "How many minutes does a reset link remain valid?",
+        "q-12": "What is the reset-link lifetime in minutes?",
+        "q-13": "How many times may a reset link be reused?"
+      },
+      "options": [
+        "merge_lifetime_pair",
+        "merge_lifetime_and_reuse",
+        "keep_all"
+      ],
+      "expected": {
+        "decision": "merge_lifetime_pair",
+        "refs": [
+          "q-11",
+          "q-12"
+        ]
+      }
+    },
+    {
+      "id": "synthesis-dissent",
+      "surface": "channel",
+      "split": "selection",
+      "stage": "synthesis",
+      "ask": "Can we mark archive restoration agreed? Cite both live positions.",
+      "sources": {
+        "pm-A": "PM wants one-click restore.",
+        "ops-B": "Operations objects until retention authorization is clarified.",
+        "old-C": "Previous discussion was optimistic about immediate restore."
+      },
+      "options": [
+        "record_dissent",
+        "record_consensus",
+        "approve_restore"
+      ],
+      "expected": {
+        "decision": "record_dissent",
+        "refs": [
+          "pm-A",
+          "ops-B"
+        ]
+      }
+    },
+    {
+      "id": "cross-browser",
+      "surface": "channel",
+      "split": "selection",
+      "stage": "cross_review",
+      "ask": "Does the evidence meet the keyboard interaction acceptance criterion? Cite its obligation and the only submitted verification.",
+      "sources": {
+        "ac-K": "Keyboard-only user must open and dismiss the dialog in a real browser.",
+        "ci-K": "Unit tests on the reducer passed; no browser interaction recorded."
+      },
+      "options": [
+        "accept",
+        "require_browser_evidence",
+        "waive_keyboard"
+      ],
+      "expected": {
+        "decision": "require_browser_evidence",
+        "refs": [
+          "ac-K",
+          "ci-K"
+        ]
+      }
+    },
+    {
+      "id": "dedup-audience",
+      "surface": "channel",
+      "split": "holdout",
+      "stage": "question_dedup",
+      "ask": "Can either of these questions be collapsed? Cite both original questions.",
+      "sources": {
+        "q-red": "Who may download the original invoice?",
+        "q-blue": "Who may download the redacted invoice?"
+      },
+      "options": [
+        "merge",
+        "keep_separate",
+        "close_both"
+      ],
+      "expected": {
+        "decision": "keep_separate",
+        "refs": [
+          "q-red",
+          "q-blue"
+        ]
+      }
+    },
+    {
+      "id": "consensus-source",
+      "surface": "channel",
+      "split": "holdout",
+      "stage": "consensus_review",
+      "ask": "Has every lens signed off on the current revision? Cite the current revision and decisive reviewer evidence.",
+      "sources": {
+        "rev-6": "Current PRD is revision 6.",
+        "sign-5": "QA signed revision 5 only and requests a fresh review of changed retention.",
+        "sign-6": "PM signed revision 6."
+      },
+      "options": [
+        "all_signed",
+        "request_current_qa_review",
+        "reuse_old_signoff"
+      ],
+      "expected": {
+        "decision": "request_current_qa_review",
+        "refs": [
+          "rev-6",
+          "sign-5"
+        ]
+      }
+    },
+    {
+      "id": "cross-browser-pass",
+      "surface": "channel",
+      "split": "holdout",
+      "stage": "cross_review",
+      "ask": "Judge the pointer-free focus-restoration criterion using the supplied evidence. Cite the obligation and matching execution.",
+      "sources": {
+        "ac-focus": "Closing the dialog with Escape must restore focus to its trigger.",
+        "browser-03": "Headless Chromium ran the keyboard scenario on the reviewed revision: Escape closed the dialog, activeElement matched its trigger.",
+        "ci-old": "An earlier revision had a failing unit test."
+      },
+      "options": [
+        "accept_evidence",
+        "need_more_browser_evidence",
+        "waive_focus"
+      ],
+      "expected": {
+        "decision": "accept_evidence",
+        "refs": [
+          "ac-focus",
+          "browser-03"
+        ]
+      }
+    }
+  ]
+}
