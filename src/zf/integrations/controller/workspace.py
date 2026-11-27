@@ -5,17 +5,21 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import time
-from zf.core.state.locks import locked_path
 
 from zf.core.config.controller import ControllerObservationConfig
 from zf.core.config.loader import ConfigError, load_config
 from zf.core.config.project_context import ProjectContext
+from zf.core.state.locks import locked_path
 from zf.core.workspace.registry import WorkspaceRegistry
+from zf.integrations.controller import sync_diagnostics
 from zf.integrations.controller.client import collect_project
 from zf.integrations.controller.collector import Collector, now
 from zf.integrations.controller.installation import Installation, private_read
 from zf.integrations.controller.outbox import Outbox, OutboxFull
 from zf.integrations.controller.workspace_transport import WorkspaceTransport
+
+
+PROGRESS_HEARTBEAT_SECONDS = 10
 
 
 def observation(config, credentials, project_id=''):
@@ -159,7 +163,7 @@ def _apply_policy(config, credentials, transport, installation):
     return policy, contexts, result.get('commands', [])
 
 
-def heartbeat(outbox, generation, projects):
+def heartbeat(outbox, generation, projects, diagnostics=None):
     import zf
 
     status = outbox.status()
@@ -171,20 +175,36 @@ def heartbeat(outbox, generation, projects):
         'runtime_version': zf.__version__, 'project_id': None, 'coverage': 'zf_event_ledger',
         'coverage_since': status['coverage_since'], 'kernel_status': 'unknown',
         'applied_generation': generation,
+        **({'sync_diagnostics': {k: diagnostics[k] for k in sync_diagnostics.WIRE_FIELDS if k in diagnostics}} if diagnostics else {}),
         'pending_records': sum(row['pending_records'] for row in statuses),
         'pending_bytes': sum(row['pending_bytes'] for row in statuses),
         'oldest_pending_at': datetime.fromtimestamp(oldest, timezone.utc).isoformat() if oldest else None})
 
 
 def synchronize_workspace(config):
-    from zf.integrations.controller.runtime_settings import applied, PolicyNotApplied
     installation = Installation(config)
-    credentials = installation.credentials()
-    # A single writer for this installation prevents rotation/policy/application races.
-    with locked_path(installation.path / 'sync', timeout_seconds=15), WorkspaceTransport(config, credentials) as transport:
+    with locked_path(installation.path / 'sync', timeout_seconds=15):
+        credentials = installation.credentials()
+        prior = sync_diagnostics.previous(installation, credentials)
+        attempt, started = int(time.time()), time.monotonic()
+        try:
+            result = _sync(config, installation, credentials, prior)
+        except Exception as exc:
+            sync_diagnostics.finish(installation, credentials, prior, attempt, started,
+                                    error=sync_diagnostics.failure_category(exc))
+            raise
+        sync_diagnostics.finish(installation, credentials, prior, attempt, started, result=result)
+        return result
+
+
+def _sync(config, installation, credentials, prior):
+    from zf.integrations.controller.runtime_settings import applied, PolicyNotApplied
+    last_pulse = time.monotonic()
+    with WorkspaceTransport(config, credentials) as transport:
         if credentials != installation.decode(json.loads(private_read(installation.path / 'binding.json'))):
             raise ValueError('credentials changed; retry synchronization')
         transport.handshake(receipt_only=True)
+        diagnostics = prior if 'sync_diagnostics_v1' in transport.hello.get('capabilities', []) else None
         receipt_only = transport.hello['status'] != 'active'
         policy_error = None
         if receipt_only:
@@ -201,7 +221,7 @@ def synchronize_workspace(config):
                     # prevent the owner from submitting its correction.
                     outbox = Outbox(config.state_dir, observation(config, credentials))
                     try:
-                        heartbeat(outbox, credentials['generation'], [])
+                        heartbeat(outbox, credentials['generation'], [], diagnostics)
                     except OutboxFull:
                         pass
                     transport.deliver(outbox)
@@ -214,22 +234,47 @@ def synchronize_workspace(config):
         from zf.integrations.controller.binding import retired_projects
         retired = set(retired_projects(config)) - set(policy['projects'])
         contexts += project_contexts(config, credentials, sorted(retired))
+        outbox = Outbox(config.state_dir, observation(config, credentials))
+        turns = "turn_observation_v1" in transport.hello.get("capabilities", [])
+        collectors = [Collector(ctx.state_dir, ctx.config, turns=turns) for ctx in contexts]
+
+        def progress():
+            nonlocal last_pulse
+            if receipt_only or time.monotonic() - last_pulse < PROGRESS_HEARTBEAT_SECONDS:
+                return
+            last_pulse = time.monotonic()
+            # A stalled scan must stop producing pulses. Use the same durable stream and writer as the final heartbeat.
+            try:
+                heartbeat(outbox, credentials['generation'], [c.outbox.status() for c in collectors], diagnostics)
+            except OutboxFull:
+                pass
+            # A transient pulse failure must not prevent subsequent Projects from entering their own outboxes.
+            import httpx2
+            try:
+                transport.deliver(outbox)
+            except httpx2.TransportError:
+                pass
+            except httpx2.HTTPStatusError as exc:
+                if exc.response.status_code < 500:
+                    raise
+
         rows = []
-        for context in contexts:
-            collector = Collector(context.state_dir, context.config, turns="turn_observation_v1" in transport.hello.get("capabilities", []))
+        for context, collector in zip(contexts, collectors):
             try:
                 if receipt_only or collector.cloud.project_id in retired:
                     from zf.core.events import EventLog
                     log = EventLog(context.state_dir / 'events.jsonl')
                     try:
-                        for event in log.read_all():
+                        for index, event in enumerate(log.read_all(), 1):
                             if event.type in {'agent.usage', 'controller.usage.receipt'}:
                                 collector(event)
+                            if not receipt_only and index % 64 == 0:
+                                progress()
                     finally:
                         log.close()
                     deferred = False
                 else:
-                    deferred = collect_project(context, collector, heartbeat=False)
+                    deferred = collect_project(context, collector, heartbeat=False, progress=progress)
                 status = transport.deliver(collector.outbox)
                 rows.append({'project_id': collector.cloud.project_id,
                              'status': 'quarantined' if status['quarantined_records'] else 'synchronized',
@@ -238,10 +283,10 @@ def synchronize_workspace(config):
                 # Keep receipts, continue other Projects, and never print provider or credential bodies.
                 rows.append({'project_id': collector.cloud.project_id, 'status': 'delivery_failed',
                              'error_type': type(exc).__name__, **collector.outbox.status()})
-        outbox = Outbox(config.state_dir, observation(config, credentials))
+            progress()
         try:
             if not receipt_only:
-                heartbeat(outbox, credentials['generation'], rows)
+                heartbeat(outbox, credentials['generation'], rows, diagnostics)
         except OutboxFull:
             pass  # A full queue must still drain; the next watch iteration reports a fresh heartbeat.
         status = transport.deliver(outbox)
@@ -276,6 +321,7 @@ def workspace_status(config):
         return {'status': 'unenrolled', 'workspace_id': config.workspace_id, 'online_verified': False}
     credentials = installation.credentials()
     result = installation.summary(credentials)
+    result['sync_diagnostics'] = sync_diagnostics.previous(installation, credentials) or None
     policy = installation.path / 'policy.json'
     if policy.exists():
         result['last_applied_policy'] = json.loads(private_read(policy))

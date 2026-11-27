@@ -1,12 +1,13 @@
 """OAuth Client Credentials transport; secrets stay in environment, never in outbox."""
 
+from collections.abc import Callable
 import os
 
 from zf.integrations.controller.collector import Collector
 from zf.integrations.controller.outbox import OutboxFull
 
 
-def collect_project(context, collector, *, heartbeat=True) -> bool:
+def collect_project(context, collector, *, heartbeat=True, progress: Callable[[], None] | None = None) -> bool:
     """Replay sanctioned sources; never write Kernel or provider state."""
     from zf.core.events.factory import event_log_from_project
     from zf.integrations.controller.terminal import collect_terminal
@@ -16,8 +17,10 @@ def collect_project(context, collector, *, heartbeat=True) -> bool:
         collector.project()
         log = event_log_from_project(context.state_dir, config=context.config)
         try:
-            for event in log.read_all():
+            for index, event in enumerate(log.read_all(), 1):
                 collector(event)  # Stable source identity repairs append-before-outbox crash windows.
+                if progress and index % 64 == 0:
+                    progress()
         finally:
             log.close()
         collect_terminal(context, collector)
