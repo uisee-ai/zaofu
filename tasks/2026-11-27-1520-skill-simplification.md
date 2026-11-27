@@ -1,6 +1,8 @@
 # 214 角色卡与 Channel 加载策略
 
-> 状态: active
+> 状态: done
+
+实现见 `8f990ecb fix: preserve guidance for project companions and customized synthesizer roles`，评估工具见 `d511fc3e test: qualify compact role packages with paired Astra and Luna handoffs`。按角色结果及发布判断见[试点评估](../docs/impl/214-skill-simplification-rollout.md)。
 
 实施 [精简规范](../docs/spec/214-skill-simplification-proposal.md) 的隔离试点。
 

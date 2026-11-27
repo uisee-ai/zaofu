@@ -32,7 +32,7 @@
 | 212 | [Workflow artifact 读取与 Agent session 恢复规格](212-workflow-artifact-reading-and-session-resume.md) | candidate | 规定冻结输入的工作区读取、严格交付证据、断点选择和会话续行，以同合同三组对照及 8×8 中断场景验收。 |
 | 212 | [多会话 Web Terminal 与 Agent 待处理体验](212-ovis-web-terminal-and-agent-workflows.md) | implemented (A/B、C5) | 终端协作及宿主探测已接入。真实 PTY 慢端压测、Safari 真机待验范围和其余候选见规格。 |
 | 213 | [里程碑交接、独立验收与定时唤醒](specs/213-zaofu-antigravity-borrowings.md) | candidate | 根据 [Antigravity 调研](specs/antigravity-orchestration-review.zh-CN.md)，定义里程碑接手、验收缺口、事件与超时竞争，以及持久作业的重试和去重。 |
-| 214 | [Workflow Skill 任务评估与按需加载优化](../spec/214-workflow-skill-evaluation-and-optimization.md) | implemented（Task Verify 与 Planner 试点） | 项目决策表、客户端兼容性、加载与交互试验已接入。[8×8 与 Loshu FMS 复盘](../impl/214-workflow-skill-field-audit.md)覆盖 39 项当前方法及长契约读取对照。 |
+| 214 | [Workflow Skill 任务评估与按需加载优化](../spec/214-workflow-skill-evaluation-and-optimization.md) | implemented（Task Verify 与 Planner 试点） | 项目决策表、客户端兼容性、加载与交互试验已接入。[8×8 与 Loshu FMS 复盘](../impl/214-workflow-skill-field-audit.md)覆盖 39 项当前方法及长契约读取对照。[精简规范](../spec/214-skill-simplification-proposal.md)及[分角色实测](../impl/214-skill-simplification-rollout.md)记录 Channel 试点和 Workflow 候选。 |
 | 215 | [OA 按需组队与阶段执行工作台](specs/215-oa-stage-teams-and-execution-workbench.md) | 工程已实施，真实试点待验 | OA 按需组队与独立验收、阶段工作台和按需诊断已接入。固定与按需 Plan、两组真实 8×8 的对照待验。[实施与验收](../impl/215-oa-stage-team-implementation.md)。 |
 | 216 | [Agent 持久收件箱与责任交接](specs/216-durable-agent-mailbox-and-handoff.md) | candidate | 基于 Orca mailbox 源码审查，补充 OA/Worker 稳定义务寻址、消费者隔离、交付与问题回执、未知恢复及 215 工作台接线；保留 WRC 与正式结果准入权威。 |
 | 217 | [需求调研、候选产品对标与任务执行看板](../sepcs/217-reference-guided-product-acceptance.md) | [实施与实测](../impl/217-reference-acceptance-validation.md) | 让采纳决定贯通 PRD、Plan 与候选实测，明确原始漏项、补证和范围外机会的去向，在 Task 卡面展示实际执行与等待条件。 |
