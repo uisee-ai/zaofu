@@ -43,6 +43,7 @@ def synchronize(context) -> dict:
     if not secret:
         raise ValueError("Controller client secret environment variable is unset")
     collector = Collector(context.state_dir, config)
+    collector.turns = collector.outbox.turn_observation()
     deferred = collect_project(context, collector)
     with OAuth2Client(client_id=cloud.client_id, client_secret=secret, timeout=5, trust_env=False) as oauth:
         token = oauth.fetch_token(cloud.issuer + '/protocol/openid-connect/token', grant_type='client_credentials')
@@ -54,10 +55,15 @@ def synchronize(context) -> dict:
         if (hello.get('protocol') != 'zfc.telemetry.v1' or hello.get('workspace_id') != cloud.workspace_id
                 or hello.get('deployment_id') != cloud.deployment_id):
             raise ValueError('Controller protocol or identity mismatch')
+        supports_turns = "turn_observation_v1" in hello.get("capabilities", [])
+        if supports_turns != collector.turns:
+            collector.turns = collector.outbox.turn_observation(supports_turns)
+            if supports_turns:
+                deferred = collect_project(context, collector, heartbeat=False) or deferred
         response = client.get('/internal/v1/schema')
         response.raise_for_status()
         validator = Draft202012Validator(response.json(), format_checker=FormatChecker())
-        batch = collector.outbox.pending(min(cloud.batch_size, hello['max_batch']))
+        batch = collector.outbox.pending(min(cloud.batch_size, hello['max_batch']), include_turns=collector.turns)
         if any(message['payload'].get('baseline_only') for message in batch) and 'cumulative_baseline' not in hello.get('capabilities', []):
             raise ValueError('Controller cumulative baseline capability is required')
         for message in batch:

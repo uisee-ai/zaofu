@@ -24,7 +24,8 @@ def now():
 
 
 class Collector:
-    def __init__(self, state_dir, config):
+    def __init__(self, state_dir, config, *, turns=False):
+        self.turns = turns
         self.state_dir = state_dir
         self.config = config
         self.cloud = config.observability.controller
@@ -45,6 +46,12 @@ class Collector:
             "task_id": identifier(event.task_id or data.get("task_id")),
             "attempt_id": identifier(data.get("active_attempt_id") or data.get("attempt_id")),
             "agent_id": identifier(event.actor)}
+        source = data.get("observation_source")
+        if source in {"kanban", "channel"} and event.type.startswith("agent.session.run."):
+            attribution["agent_id"] = identifier(data.get("target_member_id")) or attribution["agent_id"]
+            if self.turns and data.get("turn_observation") and attribution["agent_id"]:
+                from zf.integrations.controller.turns import stream_turn
+                stream_turn(self, event, attribution, binding)
         if event.type in {'agent.usage', 'controller.usage.receipt'}:
             if not data.get('_controller_accounted'):
                 self._usage(event, attribution, binding)
@@ -60,10 +67,14 @@ class Collector:
                 phase = "completed" if data.get("status") in {"completed", "not_started"} else "cancelled" if data.get("status") in {"cancelled", "stopped"} else "failed"
             session_id = identifier(data.get("thread_id") or data.get("provider_session_id"))
             operation_id = identifier(data.get("operation_id") or data.get("run_id"))
+            if (source == "channel" and operation_id and not data.get("operation_id")
+                    and type(data.get("run_generation")) is int and data["run_generation"] > 1):
+                # Channel retries reuse the run ID; a closed operation cannot return to running.
+                operation_id = "channel-" + stable(f"{session_id}:{operation_id}:{data['run_generation']}")
             # Native terminal lifecycle belongs to TerminalRegistry. A later execution
             # receipt must not overwrite its stopped state with reusable-Session idle.
             if session_id and data.get("source") != "terminal":
-                source = data.get("source")
+                source = source or data.get("source")
                 if source not in {"workflow", "kanban", "channel", "operator", "helper"}:
                     source = "unknown"
                 # A completed turn leaves its reusable Session idle; it is not a terminal Session.

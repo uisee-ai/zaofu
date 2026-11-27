@@ -28,6 +28,12 @@ def managed_dispatch(function):
         role = role or next((role for role in project.config.roles if role.instance_id == role_name), None)
         if role is None:
             raise ManagedDenied('TUI role is not declared in the managed Project')
+        from zf.core.config.backend_identity import catalog_backend_id
+        client = {'claude': 'claude-code'}.get(catalog_backend_id(role.backend), catalog_backend_id(role.backend))
+        if binding[0].cpa_model_policy and client in binding[0].cpa_model_policy.defaults:
+            # Resident processes outlive individual dispatch grants. A new headless turn or
+            # managed Web Terminal has a native process bound to the correct grant.
+            raise ManagedDenied('model-bound workflow requires a per-turn transport')
         registry = RoleSessionRegistry(project.state_dir / 'role_sessions.yaml', project.project_root)
         native = str(registry.get(role_name) or '')
         before = role_snapshot(project, role, native, cwd=root)

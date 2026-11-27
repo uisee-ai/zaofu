@@ -1,5 +1,6 @@
 // Backend bodies and protocol identifiers retain their source language.
 export const CHINESE_MESSAGES: Record<string, string> = {
+  "Team agents": "团队 Agent",
   "Security": "安全",
   "Password": "密码",
   "Local account": "本地账号",

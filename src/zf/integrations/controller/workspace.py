@@ -153,6 +153,9 @@ def _apply_policy(config, credentials, transport, installation):
         **({'settings_digest': policy['limits']['runtime_settings_digest']} if policy['limits'].get('runtime_settings') else {})})
     if error:
         raise PolicyNotApplied('Controller policy was not applied: ' + error)
+    if config.management == 'managed' and 'agent_releases' in result:
+        from zf.integrations.controller.team_agents import sync
+        sync(config, credentials, transport, policy, contexts, result['agent_releases'])
     return policy, contexts, result.get('commands', [])
 
 
@@ -213,7 +216,7 @@ def synchronize_workspace(config):
         contexts += project_contexts(config, credentials, sorted(retired))
         rows = []
         for context in contexts:
-            collector = Collector(context.state_dir, context.config)
+            collector = Collector(context.state_dir, context.config, turns="turn_observation_v1" in transport.hello.get("capabilities", []))
             try:
                 if receipt_only or collector.cloud.project_id in retired:
                     from zf.core.events import EventLog

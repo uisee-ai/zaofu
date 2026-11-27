@@ -37,6 +37,12 @@ def run_provider(command, *, backend, state_dir=None, model='', runner=None,
                 os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+    from zf.core.config.backend_identity import catalog_backend_id
+    from zf.integrations.controller.model_catalog import resolve
+    client = {'claude': 'claude-code'}.get(catalog_backend_id(backend), catalog_backend_id(backend))
+    strict = config.cpa_model_policy and client in config.cpa_model_policy.defaults
+    if strict:
+        model = resolve(binding, client, model)
     execution = Execution(binding, operation_id='', provider=backend, model=model).begin(cancel)
     result, usage, native, provider_error = None, {}, '', None
     args = list(command)
@@ -46,6 +52,10 @@ def run_provider(command, *, backend, state_dir=None, model='', runner=None,
         else:
             args.extend(['--output-format', 'json'])
     options = dict(kwargs)
+    if strict:
+        if '--model' not in args and '-m' not in args:
+            args[1:1] = ['--model', model]
+        options['env'] = {**(options.get('env') or os.environ), 'ZF_CPA_RESERVATION_ID': execution.body['budget']['id']}
     timeout, data = options.pop('timeout', 300), options.pop('input', None)
     options.pop('capture_output', None)
     options.pop('check', None)

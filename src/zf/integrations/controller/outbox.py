@@ -96,6 +96,15 @@ class Outbox:
                         result['request_namespace'] = routes[1]
             return result
 
+    def turn_observation(self, enabled: bool | None = None) -> bool:
+        key = "turn-observation:" + self.config.deployment_id
+        with self.connect() as db:
+            if enabled is not None:
+                db.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES (?,?)", (key, str(int(enabled))))
+                return enabled
+            row = db.execute("SELECT value FROM metadata WHERE key=?", (key,)).fetchone()
+            return bool(row and row[0] == "1")
+
     def has_reservations(self):
         with self.connect() as db:
             return db.execute('SELECT 1 FROM capacity LIMIT 1').fetchone() is not None
@@ -137,11 +146,12 @@ class Outbox:
                        (seq, source_key, message_id, body, size, time.time(), origin_id, wire_seq))
         return True
 
-    def pending(self, limit: int, *, receipt_only: bool = False) -> list[dict]:
+    def pending(self, limit: int, *, receipt_only: bool = False, include_turns: bool = True) -> list[dict]:
         with self.connect() as db:
             rows = db.execute("SELECT body FROM messages WHERE status='pending' "
-                              "AND (?=0 OR json_extract(body,'$.payload.kind')='usage') ORDER BY seq LIMIT ?",
-                              (int(receipt_only), limit)).fetchall()
+                              "AND (?=0 OR json_extract(body,'$.payload.kind')='usage') "
+                              "AND (?=1 OR json_extract(body,'$.payload.kind')!='turn') ORDER BY seq LIMIT ?",
+                              (int(receipt_only), int(include_turns), limit)).fetchall()
         result, size = [], 100
         for row in rows:
             size += len(row[0].encode()) + 1

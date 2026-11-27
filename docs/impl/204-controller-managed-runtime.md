@@ -198,3 +198,13 @@ uv run --extra dev --extra web --extra controller --with /path/to/zaofu-controll
 备份恢复和容量验收仍待目标环境。未合并或推送。
 
 后续三项复盘补齐见 [205 审批开通、健康与集中配置](205-controller-policy-health-settings.md)。
+
+## 团队代码评审版本
+
+已接管实例从控制策略的 `agent_releases` 读取分配，验证本地 Project、部署代次、模型策略和内置处理器的提示词摘要。安装目录原子保存完整分配快照，再按修订回传 `applied`、`unsupported` 或 `withdrawn`。启动依据快照以及 Controller 的实时命令授权。
+
+成员从固定工作台当前 Project 的「团队 Agent」发起评审。Connector 从绑定仓库读取已提交的 HEAD，复制 diff 上限为 48 KiB，发送到当前 Profile 选定的受管模型。请求沿用执行租约、预算预占、逐请求模型授权和用量导出。工作台通过带签名的 Gateway 上下文提供原发起人的实例内报告。Controller 收到摘要与耗时。
+
+草稿 MR 经 Controller 独立审批后才可执行。Connector 传递获准命令 ID，由 Controller 核对当前授权并访问绑定仓库。重放已有命令时复用持久化回执；遇到未确认的外部写结果，在有效期内按原批准记录查询。预算和执行回执归集到实际发布版本。
+
+本仓的 `tests/test_team_agent_releases.py` 使用隔离的仓库、模型和控制端验证真实 Connector 和报告访问。Controller 仓库的 `tests/qualify_agent_governance_interop.py` 覆盖网络协议、重复投递、模型授权及 CPA 主回执到版本结算的链路。
