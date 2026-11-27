@@ -311,6 +311,7 @@ def build_orchestrator_agent_operation_briefing(
         "## Objective",
         "",
         str(context.input_body["objective"]),
+        *(f"- {hint}" for hint in context.input_body.get("role_guardrails", [])),
         "",
         "Submit semantic intent only. Do not write Task/Feature/Session state, "
         "dispatch a provider, or declare terminal completion.",

@@ -74,11 +74,13 @@ def test_fresh_project_can_consume_prepared_card_via_normal_config(tmp_path):
     project.mkdir()
     overlay = tmp_path / "trial/templates/orchestrator/card/overlay"
     wrapper = TRIAL["WRAPPERS"]["orchestrator"]
+    controller = load_config(ROOT / "zf-prd-v5.yaml")
+    source_role = next(r for r in controller.roles if r.instance_id == "orchestrator")
     config_path = project / "zf.yaml"
     config_path.write_text(yaml.safe_dump({
         "project": {"name": "fixture"},
         "skill_sources": [{"name": "compact", "path": str(overlay)}, {"name": "full", "path": str(ROOT / "skills")}],
-        "roles": [{"name": "orchestrator", "backend": "codex", "skills": [wrapper, "zf-harness-state-sync"]}],
+        "roles": [{"name": "orchestrator", "backend": "codex", "skills": source_role.skills, "skill_loading": source_role.skill_loading}],
     }))
     config = load_config(config_path)
     role = next(r for r in config.roles if r.name == "orchestrator")

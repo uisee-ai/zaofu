@@ -132,3 +132,30 @@ def test_v5_runtime_does_not_block_on_previous_token_or_time_caps(tmp_path):
     assert not any(event.type == "workflow.budget.exceeded" for event in emitted)
     assert not transport.terminated
     assert load_workflow_operation(runtime.event_log, operation_id)["status"] == "running"
+
+
+def test_default_oa_uses_the_checkpoint_profile_and_preserves_explicit_skill_loading(tmp_path):
+    from dataclasses import replace
+    from zf.core.skills.materialize import materialize_role_skills
+    from zf.runtime.injection import generate_role_instructions
+
+    root = Path(__file__).parents[1]
+    config = load_config(root / "zf-prd-v5.yaml")
+    role = next(r for r in config.roles if r.instance_id == "orchestrator")
+    method = "zf-yoke-orchestrator-role-context"
+    sync = "zf-harness-state-sync"
+    pack = materialize_role_skills(config=config, role=role, project_root=root, state_dir=tmp_path / "new")
+    entries = {e.name: e for e in pack.skills}
+    assert method in entries and not entries[method].auto_inject
+    assert sync not in entries and not any(e.auto_inject for e in entries.values())
+    manual = pack.materialized_paths_under(root)[method] / "SKILL.md"
+    assert manual.is_file()
+    instructions = generate_role_instructions(config, role, skill_entries=pack.skills)
+    assert all(hint in instructions for hint in role.guardrails)
+    assert f"`/{method}`" in instructions.partition("## Load-On-Demand Skills")[2]
+
+    explicit = replace(role, skills=[method, sync], skill_loading={method: "required"}, guardrails=[])
+    old = materialize_role_skills(config=config, role=explicit, project_root=root, state_dir=tmp_path / "explicit")
+    old_entries = {e.name: e for e in old.skills}
+    assert old_entries[method].auto_inject and old_entries[sync].status == "resolved"
+    assert old_entries[method].sha256 == entries[method].sha256

@@ -209,7 +209,28 @@ spec:
         - orchestrator.rework.triage.requested
         - orchestrator.semantic.checkpoint.requested
       publishes: [orchestrator.rework.triage.recorded]
-      skills: [zf-yoke-orchestrator-role-context, zf-harness-state-sync]
+      guardrails:
+        - >-
+          Advise at the admitted checkpoint using its allowed actions, source evidence,
+          task, operation, attempt and frozen target. Preserve the field names and types of
+          the checkpoint output schema. The kernel
+          owns dispatch and state transitions, Run Manager owns recovery, and independent
+          Readers and the final Judge own their verdicts.
+        - >-
+          Report conflicting state with the role and instance, phase, task or feature,
+          current dispatch, observed and expected state, intended next event, evidence
+          and blockers. Use the
+          controlled reporting path. A diagnostic pane missing its binding can report
+          the gap but cannot complete work or edit the ledger.
+        - >-
+          Route an execution failure to bounded recovery. Attribute product rework to
+          the frozen acceptance owner and keep accepted commits. Handle routine status
+          reconciliation, unbound receipts and owner corrections directly from this card
+          and the checkpoint sources. Open `zf-yoke-orchestrator-role-context` only for
+          candidate repair directives, changes to the approved plan, disputed authority,
+          multi-generation exceptions or unresolved delivery effects.
+      skills: [zf-yoke-orchestrator-role-context]
+      skill_loading: {zf-yoke-orchestrator-role-context: on_demand}
   skill_sources:
     - name: zaofu-skills
       path: skills

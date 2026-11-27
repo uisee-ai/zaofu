@@ -18,6 +18,7 @@ from zf.runtime.artifact_read_ledger import (
 from zf.runtime.call_result_envelope import write_immutable_json_sidecar
 from zf.runtime.oa_verify_role_config import SOURCE as VERIFY_ROLE_CONFIG_SOURCE, pin_verify_role_config
 from zf.runtime.plan_artifact_package import hydrate_plan_artifact_package
+from zf.runtime.orchestrator_agent_role import orchestrator_instance_id
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 
 
@@ -50,7 +51,7 @@ def build_orchestrator_agent_context(
     source_event_id: str,
     payload: Mapping[str, Any],
 ) -> OrchestratorAgentContext:
-    effective_config_ref = _effective_config_ref(runtime, payload)
+    effective_config_ref, frozen_config = _effective_config(runtime, payload)
     from zf.runtime.orchestrator_agent_policy import checkpoint_risk_signals
 
     risk_signals = checkpoint_risk_signals(checkpoint, payload)
@@ -235,6 +236,15 @@ def build_orchestrator_agent_context(
         input_body["checkpoint_context"]["verify_specialist_source_event_id"] = incident["source_event_id"]
     if execution_ref:
         input_body["execution_context_ref"] = execution_ref
+    # Freeze the dispatched instance's reporting instructions with this operation.
+    instance = orchestrator_instance_id(runtime)
+    frozen_roles = frozen_config.get("roles")
+    for role in frozen_roles if isinstance(frozen_roles, list) else []:
+        if isinstance(role, Mapping) and (role.get("instance_id") or role.get("name")) == instance:
+            hints = role.get("guardrails")
+            if isinstance(hints, list) and all(isinstance(hint, str) for hint in hints) and hints:
+                input_body["role_guardrails"] = hints
+            break
     input_ref = write_immutable_json_sidecar(
         runtime.state_dir,
         input_body,
@@ -550,16 +560,17 @@ def _append_descriptor(
     })
 
 
-def _effective_config_ref(
+def _effective_config(
     runtime: Any,
     payload: Mapping[str, Any],
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], Mapping[str, Any]]:
     explicit = payload.get("effective_config_ref")
     if isinstance(explicit, Mapping) and str(explicit.get("ref") or "") and str(
         explicit.get("sha256") or ""
     ):
-        hydrate_sidecar_ref(runtime.state_dir, dict(explicit))
-        return dict(explicit)
+        body = hydrate_sidecar_ref(runtime.state_dir, dict(explicit)).payload
+        config = body.get("config") if isinstance(body, Mapping) else None
+        return dict(explicit), config if isinstance(config, Mapping) else {}
     body = {
         "schema_version": "effective-config-snapshot.v1",
         "source": "runtime-loaded-zf-config",
@@ -572,7 +583,7 @@ def _effective_config_ref(
         kind="effective_config_snapshot",
         schema_version="effective-config-snapshot.v1",
         created_by="orchestrator-agent-context",
-    )
+    ), body["config"]
 
 
 def _effective_config_summary_ref(
