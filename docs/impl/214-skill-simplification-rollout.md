@@ -1,8 +1,30 @@
 # 214 Skill 精简实施与分角色评估
 
-2026-11-27。在 ZaoFu 独立 worktree 实施。**Codex Channel 的多视角综合者可以对两个阶段开启试点。8×8 Workflow 的 29 个配置角色合计仍可发现 37 个不同 ID，其中 7 个至少对一个角色必读。** 已把五份英文短职责卡做成可物化、可重放的候选。当前证据支持继续试验 OA，支持维持普通 Impl、Planner、Critic、Reader 和 Judge 的现行默认配置。18 个独立项是后续目标。[实施规范](../spec/214-skill-simplification-proposal.md) · [逐次评分、模型及证据摘要](214-skill-phase-v1-results.json)
+2026-11-27。首轮在独立 worktree 验证了 Codex Channel 多视角综合者的两个阶段，并生成五份英文 Workflow 职责卡候选。随后将 OA 的状态接力义务并入已配置的角色说明，完成第一项 **8×8 默认 Skill 数量削减，37 → 36**。[实施规范](../spec/214-skill-simplification-proposal.md) · [首轮 70 次观察](214-skill-phase-v1-results.json)
 
-## 已实施的加载行为
+## 首项默认精简
+
+新生成的 v5 Codex 项目直接使用这项配置。OA 在角色说明和已绑定的检查点中收到状态不一致、受阻交接与权限边界的指引，独立的 `zf-harness-state-sync` 退出默认索引。`zf-yoke-orchestrator-role-context` 降为按需，在候选修复、已批准计划变更、权限争议、跨代异常及交付副作用不明时查阅。旧控制器和显式声明仍可按原 ID 解析方法。仓库的 84 个规范方法仍可供相应项目选用。[v5 控制器](../../zf-prd-v5.yaml) · [当前和显式加载测试](../../tests/test_prd_v5_config.py)
+
+| 指标 | 上轮基线 | 本轮默认 |
+|---|---:|---:|
+| 29 个角色可发现的不同 Skill ID | 37 | 36 |
+| 至少在一个角色必读的不同 ID | 7 | 6 |
+| OA 可发现 / 必读 | 4 / 1 | 3 / 0 |
+| 各角色的可见入口数之和 | 223 | 222 |
+
+按角色核对了名称、摘要和加载模式，变化只发生在 OA。Reader 矩阵和独立 Judge 合同仍由各自的角色必读。OA 的检查点从已校验的有效配置提取该实例的说明，随 operation 输入固定并重放；没有该说明的历史操作沿用原输入。[冻结与重放测试](../../tests/test_orchestrator_config_read_scope.py)
+
+在隔离项目中对 10 个中英文任务成对调用 `gpt-6-astra`，共 20 次。对照使用 `dbd213d0` 的 v5 配置，实验组使用新默认。两组均经生产角色包物化器和角色说明渲染器。选择集和留出集都涵盖普通检查与复杂例外。比较的是该角色对有界任务的提供方总输入，包括缓存输入。该数字不能直接换算成整个 8×8 的节省。[夹具](../../tests/fixtures/skill-loading/oa-loading.json) · [评估脚本](../../scripts/eval-oa-skill-loading.py) · [逐项分数、输入与 trace 摘要](214-oa-default-loading-results.json)
+
+| 分组 | 精确通过（原 → 新） | 原输入 token | 新输入 token | 节省 |
+|---|---:|---:|---:|---:|
+| 选择，4 对 | 3/4 → 3/4 | 166,580 | 71,531 | 57.06% |
+| 留出，6 对 | 6/6 → 6/6 | 230,670 | 117,010 | 49.27% |
+
+原配置 10/10 次读了完整 OA 手册；新配置在 7 个普通任务中均未读取，在 3 个需深入处理的例外中全部读取。两组均有同一个精确匹配失分样本 `bound-event`：结果给出了正确状态、回执、阻塞项和下一事件，但几个字段在原值旁附加了解释。首次探索还观察到笼统的“按需”提示会让模型在例行报告时仍打开全文，最终职责卡明确列出了直接处理与查手册的触发情形。67 项定向和模拟端到端测试、53 项哨兵测试通过。本轮未操作实际 Run。
+
+## 首轮试点的加载行为
 
 | 入口 | 实际变化 | 有效范围 |
 |---|---|---|
@@ -18,7 +40,7 @@ channel:
   skill_guidance_policy: phase-v1
 ```
 
-## 评估范围与判据
+## 首轮评估范围与判据
 
 正式实验包含 70 次真实 Codex CLI 调用，OA 用 `gpt-6-astra` 8 次，其他角色用 `gpt-6-luna` 62 次，reasoning effort 均为 high。32 次 Channel 调用覆盖 8 个不同讨论，各自对照两种配置并重复两次。38 次 Workflow 调用覆盖 16 个不同任务，其中 4 个是随后增加的 OA/Planner 确认案例。Judge 只有现行组。CLI 为 0.172.0。本地原始证据目录为 `reports/skill-phase-v1-roles-b/`、`reports/skill-phase-v1-confirmation/` 和 `reports/skill-phase-v1-channel-bound/`；逐次摘要随报告入库。每条记录均核对实际发出的模型参数、原始 trace、输入工作区摘要、最终答复、用量和输出合同。[英文及中文基础任务](../../tests/fixtures/skill-loading/compact/cases.json) · [确认案例](../../tests/fixtures/skill-loading/compact/confirmation.json)
 
@@ -70,4 +92,4 @@ PYTHONPATH=src python scripts/eval-channel-skill-protocol.py --output reports/ch
 PYTHONPATH=src python scripts/report-skill-phase-trials.py --roles reports/role-cards --confirmation reports/role-confirmation --channel reports/channel-phase --output reports/phase-results.json
 ```
 
-只需检查物化内容时，可给角色评估器加 `--prepare-only`。例如 `templates/orchestrator/card/overlay` 可作为新项目 ZfConfig 的第一项 `skill_sources`，随后列出原规范来源。已在临时项目通过正常配置加载验证，该方式交付的 OA 文件摘要与受测候选完全相同。本轮没有将这个外部来源加入任何实际 Workflow 配置。
+只需检查物化内容时，可给角色评估器加 `--prepare-only`。例如 `templates/orchestrator/card/overlay` 可作为新项目 ZfConfig 的第一项 `skill_sources`，随后列出原规范来源。已在临时项目通过正常配置加载验证，该方式交付的 OA 文件摘要与受测候选完全相同。该历史对照使用 `dbd213d0` 的控制器。复现首轮时请使用该提交；复现上面的默认精简对照时运行 `PYTHONPATH=src python scripts/eval-oa-skill-loading.py --output reports/oa-default --jobs 2`。

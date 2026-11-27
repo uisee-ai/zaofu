@@ -1,6 +1,8 @@
 # 214 减少默认 OA Skill
 
-> 状态: active
+> 状态: done
+
+实现提交 `fee1f039 feat: reduce default OA skills and freeze checkpoint guidance on admission`。结果见[首项默认精简](../docs/impl/214-skill-simplification-rollout.md#首项默认精简)。
 
 将 v5 OA 的状态同步职责放入已绑定的角色说明，从默认方法清单移出独立状态同步入口。复杂检查点仍可调取完整 OA 手册。
 
