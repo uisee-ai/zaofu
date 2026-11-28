@@ -116,3 +116,21 @@ def test_writer_replays_approved_candidate_obligations_and_fences_changes(tmp_pa
         admit_plan_artifact_package_for_payload(events=events, **kwargs)
     assert service.writer.event_log.read_all() == events
     assert frozen_path.read_bytes() == frozen
+
+
+def test_package_rejects_unconfigured_reader_without_an_approved_stage_team(tmp_path):
+    service, payload, kwargs, _ = _admit(tmp_path)
+    kwargs["metadata"]["task_pipeline"] = {
+        "mode": "blocking", "pools": {"verify": {"role_instances": ["verify-lane-0"]}},
+    }
+    spec = payload["plan_ports"][0]["body"]
+    row = {"role_instance": "candidate-reader", "acceptance": [{"task_id": "TASK-ASSEMBLY", "acceptance_id": "AC-1"}],
+           "journey_ids": ["journey-create"], "plan_reads": {"task_map": ["$.unbound"]}}
+    spec["candidate_reader_assignments"] = [row]
+    counts_before = sum(e.type == "plan.artifact_package.admitted" for e in service.writer.event_log.read_all())
+    with pytest.raises(PlanArtifactPackageError) as failed:
+        admit_plan_artifact_package_for_payload(events=[], **kwargs)
+    assert "candidate-reader" in str(failed.value) and "$.unbound" in str(failed.value)
+    assert sum(e.type == "plan.artifact_package.admitted" for e in service.writer.event_log.read_all()) == counts_before
+    row.update(role_instance="verify-lane-0", plan_reads={"task_map": ["$.tasks[0]"]})
+    assert admit_plan_artifact_package_for_payload(events=[], **kwargs)["plan_artifact_package_digest"]

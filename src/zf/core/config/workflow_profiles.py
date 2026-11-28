@@ -1395,6 +1395,9 @@ def expand_issue_flow(params: dict) -> dict[str, Any]:
     if task_pipeline is not None:
         metadata["controller_profile"] = task_pipeline["profile_id"]
         metadata["task_pipeline"] = task_pipeline
+        if task_pipeline["mode"] == "blocking":
+            width = task_pipeline["candidate"].get("verify_width", lanes)
+            metadata["candidate_reader_stage_roles"] = [verify_pattern.format(lane=i) for i in range(width)]
         semantic_profiles = metadata["result_protocol"][
             "semantic_submit_profiles"
         ]
@@ -1779,6 +1782,9 @@ def expand_prd_flow(params: dict) -> dict[str, Any]:
     if task_pipeline is not None:
         metadata["controller_profile"] = task_pipeline["profile_id"]
         metadata["task_pipeline"] = task_pipeline
+        if task_pipeline["mode"] == "blocking":
+            width = task_pipeline["candidate"].get("verify_width", lanes)
+            metadata["candidate_reader_stage_roles"] = [verify_pattern.format(lane=i) for i in range(width)]
         semantic_profiles = metadata["result_protocol"][
             "semantic_submit_profiles"
         ]

@@ -21,7 +21,7 @@
 | 当前目标的产品断言失败 | 非零退出与输出进入独立 Verify，保留语义判断 | [反例与恢复](../../tests/test_task_host_verification_handoff.py) |
 | 错命令、缺少当前任务回执、伪造通过 | 实际结果入口拒绝不合格声明 | [正式结果准入](../../tests/test_typed_result_admission.py) |
 | 重新启动、重复投递、接收时改派 | 当前接力验证身份和耐久读取证据，旧尝试不会签收新目标 | [接力签收](../../tests/test_task_handoff_receipt.py) |
-| 共用 Provider home 的角色缩减或清空绑定 | 上一绑定的受管目录移出发现路径，单独保存。保留其他来源的目录及旧任务清单；显式绑定可再次物化 | [复制与符号链接回归](../../tests/test_skill_provenance.py) |
+| 共用 Provider home 的角色缩减或清空绑定 | 上一绑定的受管目录移出发现路径，单独保存。保留其他来源的目录及旧任务清单。显式绑定可再次物化 | [复制与符号链接回归](../../tests/test_skill_provenance.py) |
 
 在相同隔离 state 中先冻结基线 Impl 包，再用新绑定复用该 lane。旧包的物化清单仍包含原 Git ID，旧阶段方法包通过完整性校验。持有冻结尝试的部署需要保留其版本化来源，原阶段的来源漂移继续触发受控修订。[冻结方法校验](../../src/zf/runtime/stage_method_binding.py)
 
@@ -40,4 +40,20 @@
 
 合并组再次在两次中断恢复题上选对幂等处置，但没有交出可解析的原始回执 ID。分立组有一次同类失败，另有两次会撤销其他驱动程序的暂存。选错 Git 操作和编造证据引用都有可见的下游后果。固定套件 SHA-256 为 `f36d829bf9f0550f9d4c074a76b6a42e9f403a7e0ad79456cb748502536d3faa`。这些是同一小样本的重复观测，不代表所有项目的发生率。
 
-**发布决定：保留独立 Git 入口的现行基线，35 项配置仅用于本 worktree 的候选验证。** 留出组同时未达到正确率和输入节省门槛。真实 PRD 检验完整交接，不能抵消留出失败。模型路由独立在 `3507904b`，可以与实验候选分别审核。对恢复结果进一步优化时，优先从当前 operation 提供结构化、可直接选用的准入事件引用，再用新留出任务复验。
+**现行基线保留独立 Git 入口，35 项配置仅用于本 worktree 的候选验证。** 留出组同时未达到正确率和输入节省门槛。真实 PRD 检验完整交接，不能抵消留出失败。模型路由独立在 `3507904b`，可以与实验候选分别审核。对恢复结果进一步优化时，优先从当前 operation 提供结构化、可直接选用的准入事件引用，再用新留出任务复验。
+
+## 最小 PRD 的第一次真实执行
+
+在全新本地 Git 项目中提交一份 PRD。交付物是一个标准库 Python CLI，将单个有符号十进制整数翻倍并输出换行。冻结的黑盒测试通过独立子进程覆盖 4、0 和 −3。初始版本三个输入全部失败。模板保持 8×8、严格证据、自动 Plan 准入、串行候选整合和独立 Judge。项目化配置只调整路径、会话以及与这份 Python 项目相符的静态检查，真实点火使用 `zf flow submit --apply`。
+
+| Run `signed-integer-double` 中的观测 | 结果 |
+|---|---|
+| 正式启动 | `workflow.invoke.requested` 对应 `evt-5f1fe16da8bb`。两个扫描、Planner 和 Critic 均有真实 Luna 记录。OA 使用 Astra。 |
+| Impl | `dev-lane-0` 的冻结包有 8 项、1 项必读。首次提交因两项必读收据缺失被拒，补读后获准入。交付提交为 `3fa91a97a2cd34c72c3727b427b7c0b8e2f75ca4`，仅修改 `double_value.py`。 |
+| 独立 Task Verify | `verify-lane-0` 签收同一提交，运行原始命令并通过，随后 Kernel 整合并冻结候选 `7fe8dfdd0ebdc2429f602cca47c5801624fd5154`。候选与工作提交的 tree 相同。离线检出的原始验收程序再次以 0 退出。 |
+| 候选验证 | `evt-3345e19e5f9f` 拒绝了计划中不存在的 `candidate-reader`。原计划还引用了不存在的 `$.acceptance_criteria[0]`。工作流的恢复预览显示 0 个可续跑的交接点，冻结后的角色和端口引用保留原样。 |
+| 准入改动 | Planner 接收配置编译出的 Reader 实例名。在 Task Map 预校验和正式包准入时，同一规则检查候选座位、所需端口、选择器和可读范围。无 `stageTeams` 的阻塞工作流也经过检查，已批准团队的宽度和具体责任仍受原门控约束。 |
+
+Task Verify 的运行时技能记分卡有 2 项通过、2 项未知，另 1 项不适用，观测覆盖率 50%。可观察项的正确率与整条工作流能否完成需分别记录。
+
+将第一次 Run 的原始 Plan 包输入新校验器，可同时复现错误座位和错误路径。内存重放改用 `verify-lane-0` 和真实的 `$.acceptance[0]` 后通过。第一次 Run 保留失败记录，框架从同样的 PRD、初始产品和验收套件重新正式点火。[Plan 预检](../../src/zf/runtime/plan_candidate_preflight.py) · [正式包准入](../../src/zf/runtime/plan_artifact_package.py) · [回归用例](../../tests/test_product_acceptance_plan_replay.py)

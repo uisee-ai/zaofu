@@ -710,10 +710,19 @@ def prepare_plan_artifact_package(
                 "task_map_generation": generation,
             },
         )
-        from zf.runtime.candidate_reader_assignments import bind_reader_obligations
+        from zf.runtime.candidate_reader_assignments import bind_reader_obligations, validate_candidate_reader_inputs
+        bound_ports = {port["logical_name"]: port for port in [*inherited, *explicit_ports.values()]}
+
+        def candidate_port_body(name: str):
+            if name == "task_map":
+                return task_map
+            port = bound_ports.get(name)
+            return hydrate_sidecar_ref(state_dir, port).payload if port else None
+
         try:
             product_acceptance_spec = bind_reader_obligations(product_acceptance_spec, candidate_team,
                 frozen="product_acceptance_spec" not in explicit_ports)
+            validate_candidate_reader_inputs(product_acceptance_spec, metadata or {}, candidate_port_body)
         except ValueError as exc:
             raise PlanArtifactPackageError(str(exc)) from exc
         if "product_acceptance_spec" in explicit_ports:
@@ -732,11 +741,6 @@ def prepare_plan_artifact_package(
                 "ref": str(descriptor.get("ref") or ""),
                 "sha256": str(descriptor.get("sha256") or ""),
             }
-        if candidate_team:
-            rows = product_acceptance_spec.get("candidate_reader_assignments") or []
-            pool = metadata["task_pipeline"]["pools"]["verify"]["role_instances"]
-            if len(rows) != candidate_team["width"] or any(r["role_instance"] not in pool for r in rows):
-                raise PlanArtifactPackageError("Candidate Reader roster must match the approved width and Reader seats")
         if "candidate_reader_assignments" in product_acceptance_spec:
             from zf.runtime.candidate_reader_assignments import validate_plan_assignment_coverage
 

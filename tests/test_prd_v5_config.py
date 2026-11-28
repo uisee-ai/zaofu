@@ -180,3 +180,18 @@ def test_v5_codex_launch_and_resume_use_the_configured_role_model():
         for resume in (False, True):
             argv = adapter.build_command(role, is_resume=resume, session_id="model-replay")
             assert argv[argv.index("--model") + 1] == expected
+
+
+
+def test_candidate_seats_follow_the_stage_pattern_even_when_the_role_pool_is_reordered():
+    from zf.core.config.workflow_profiles import expand_prd_flow
+    from zf.runtime.candidate_reader_assignments import configured_candidate_reader_seats
+
+    source = Path(__file__).parents[1] / "zf-prd-v5.yaml"
+    flow, _ = yaml.safe_load_all(source.read_text())
+    spec = flow["spec"]
+    spec["verifyRolePattern"] = "reviewer-{lane}"
+    spec["taskPipeline"]["candidate"]["verifyWidth"] = 2
+    spec["taskPipeline"]["pools"]["verify"]["roleInstances"] = ["reviewer-7", "custom-reader"]
+    metadata = expand_prd_flow(spec)["metadata"]
+    assert configured_candidate_reader_seats(metadata) == ["reviewer-0", "reviewer-1"]

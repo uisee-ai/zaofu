@@ -1375,3 +1375,33 @@ def test_plan_candidate_preflight_returns_skills_required_diagnostic(tmp_path) -
     assert result["status"] == "failed"
     assert len(writer_errors) == 1
     assert "skills_required must be a list" in writer_errors[0]["message"]
+
+
+def test_blocking_plan_checks_candidate_reader_seats_and_paths_before_critic(tmp_path):
+    spec = _product_acceptance_spec()
+    row = {"role_instance": "candidate-reader", "acceptance": [{"task_id": "TASK-1", "acceptance_id": "AC-1"}],
+           "journey_ids": ["journey-cli"], "plan_reads": {"task_map": ["$.missing[0]"]}}
+    spec["candidate_reader_assignments"] = [row]
+    metadata = {"flow_kind": "prd", "candidate_reader_stage_roles": ["verify-lane-0"],
+                "task_pipeline": {"mode": "blocking",
+                "pools": {"verify": {"role_instances": ["verify-lane-1", "verify-lane-0"]}},
+                "candidate": {"verify_width": 1}}}
+
+    def reader_errors():
+        result = evaluate_plan_candidate_preflight(
+            state_dir=tmp_path / ".zf", project_root=tmp_path, metadata=metadata,
+            manifest={"stage_id": "prd-plan", "workflow_run_id": "one-cli",
+                      "trigger_payload": {"flow_kind": "prd"}},
+            reports=[{"report": {"task_map": _task_map(), "source_index": _source_index(),
+                       "plan_md": "# CLI plan", "plan_ports": [{"logical_name": "product_acceptance_spec",
+                                                               "body": spec}]}}],
+        )
+        return [item for item in result["errors"] if item["code"] == "product_acceptance_spec_invalid"]
+
+    errors = reader_errors()
+    assert any("verify-lane-0" in e["message"] and "candidate-reader" in e["message"] for e in errors)
+    assert any("$.missing" in e["message"] and "plan_reads" in e["field"] for e in errors)
+    row.update(role_instance="verify-lane-1", plan_reads={"task_map": ["$.tasks[0]"]})
+    assert len(reader_errors()) == 1
+    row["role_instance"] = "verify-lane-0"
+    assert reader_errors() == []
