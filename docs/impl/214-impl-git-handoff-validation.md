@@ -71,3 +71,5 @@ Run `signed-integer-double-retry` 使用独立项目、状态目录和 Provider 
 | OA → 产品返工 | Astra 在 `evt-94e7b4462425` 确认合同不变，要求从失败候选建立后继任务。原框架更新了 Task Map，却让产品验收合同里的 Reader 继续认领前任任务，`evt-76c1f45df532` 因 AC 归属不匹配拒绝了修订。 |
 
 在真实状态的独立副本上重放被拒事件 `evt-d0f835ce461f`。修复后的正式包构建器核对原代、原包和复制后的任务后，将 `AC-SIGNED-DOUBLE` 的当前责任由 `TASK-DOUBLE-CLI` 改为 `TASK-DOUBLE-CLI-REPAIR-1`。Reader 座位、选择器、验收内容与原工件摘要均可复核，新包返回 `ready`，目标声明连续性为 `passed`。同一规则覆盖入口所有者、跨任务检查及 Reader 所读的 E2E 场景行。[后继任务所有权](../../src/zf/runtime/plan_gap_task_owners.py) · [产品验收合同继承](../../src/zf/runtime/plan_acceptance_rework.py) · [准入与重放用例](../../tests/test_plan_gap_task_owners.py)
+
+已发生拒绝的 Run 会走重规划路径。真实触发 `evt-cfbdf4012419` 带有新任务 ID 及已准入的旧计划，原保留检查在旧计划中查找新 ID，返回 `preserved_task_scope_unresolved`。现在保留检查从同一 Run 的 Kernel 修订事件核对父代、工件引用、复制的任务行和选择范围，再以旧 ID 识别可以返工的前任。写入方仍按当前计划验证派发对象。外部事件、错误父代、改写验收义务和篡改已完成的其他任务均有反向用例。[保留范围检查](../../src/zf/runtime/plan_preserved_tasks_preflight.py) · [准入回归](../../tests/test_plan_preserved_tasks_preflight.py)
