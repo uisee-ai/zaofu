@@ -145,12 +145,29 @@ def test_global_discovery_materializes_complete_report_without_changing_result_s
     assert stored["schema_version"] == bound.schema_version
     assert "product_acceptance_report" not in stored
     assert stored["product_acceptance_report_digest"]
+    assert stored["evidence_refs"] == [stored["product_acceptance_report_ref"]]
+    from zf.runtime.report_evidence_gate import report_evidence_gap
+    assert not report_evidence_gap(stored)
     replayed = bind_product_acceptance_report(
         bound, state_dir=tmp_path, operation=_discovery_operation(package),
         source_event_id="discovery-result",
     )
     assert not replayed.issues
     assert replayed.payload["product_acceptance_report_digest"] == stored["product_acceptance_report_digest"]
+
+
+@pytest.mark.parametrize("persist", [False, True])
+def test_discovery_catches_untouched_result_before_handoff(tmp_path, persist):
+    package, spec = _package(tmp_path)
+    result = _discovery_result(_report(spec))
+    result.payload["summary"] = "Short outcome summary."
+    args = dict(state_dir=tmp_path, operation=_discovery_operation(package), source_event_id="source", persist=persist)
+    rejected = bind_product_acceptance_report(result, **args)
+    assert "Replace the discovery scratch summary" in rejected.issues[-1]["message"]
+    result.payload.update(summary="Observed the requested journey on the frozen Candidate.", evidence_refs=["existing-ref"])
+    accepted = bind_product_acceptance_report(result, **args)
+    assert not accepted.issues
+    assert accepted.payload["evidence_refs"] == ["existing-ref"]
 
 
 def test_ordinary_scan_is_not_promoted_to_product_acceptance(tmp_path: Path) -> None:

@@ -79,3 +79,14 @@ Run `signed-integer-double-retry` 使用独立项目、状态目录和 Provider 
 ## 最终版本的全新 PRD 执行
 
 Run `signed-integer-double-final` 在同一份整数翻倍需求、同一行待修产品代码上正式点火。将上一次 Reader 提供的 5,000 位反例加入文字示例与跟踪的黑盒套件。四个输入在新项目的起点均失败，验收套件在派发前冻结。本次保留 8×8 模板，仅派发一个产品任务。
+
+| 阶段 | 实际观测 |
+|---|---|
+| Plan 与首次派发 | `evt-d58997d0a2d1` 启动。Planner 自行修正工件错误，正式预检返回零错误，Critic 通过。计划在 `evt-fb141f7ef250` 获准。 |
+| 实际加载 | `evt-e991e44af800` 给 `dev-lane-0` 物化 9 项。唯一必读角色卡摘要与分立确认组一致。`git-evidence` 为按需，`evt-ea38ea743d31` 同时记录了读取命令和返回正文。 |
+| 产品与 Task Verify | Impl 提交 `6ac155c45013156bc21c0ff0bd1c21ad7dcdbc83`。独立 Task Verify 通过，`evt-04397adb1b25` 冻结候选 `4d1f21953877ce3cf4bdc539a0aeca51a9aaa5b3`。独立导出使用原始测试 blob，四例退出码为 0，5,000 位结果逐字节匹配。 |
+| 额外产品探针 | 对同一产品提交独立检查，`+4` 得到 `/08`，`004` 得到 `008`，`-00` 得到 `-00`，`-0` 正确输出 `0`。前两种词法形式和负零表示揭示了四例之外的产品缺口。 |
+| 候选派发宽度 | 本次计划没有声明 `candidate_reader_assignments`。生产拓扑按其 8 个 Verify 席位派发，所有席位均产生真实 Luna 用量记录。前一轮计划显式指派了一个 Reader。 |
+| 候选汇总与流程检查 | 8 份候选判词汇总为 `test.passed`（`evt-2cade965ee5f`）。流程检查的第一次提交附带带摘要的逐断言验收报告，但保留了草稿原文 `Short outcome summary.`；下游报告缺少该工件引用，因 `report_evidence_missing` 被拒（`evt-4fd7d1d16efa`）。 |
+
+将这次流程检查的原始提交送入新的预检，模板摘要在本次 operation 内返回可修正错误。在状态副本中只替换为陈述已执行四例的摘要，框架把经过目标和验收校验的原报告引用传给汇总器，工件摘要一致，原先的证据缺口消失。额外的用户旅程或新发现仍由 Reader 与 Judge 给出语义判词。[产品证据绑定](../../src/zf/runtime/product_acceptance.py) · [预检与持久化测试](../../tests/test_scoped_candidate_verify.py)

@@ -605,6 +605,11 @@ def bind_product_acceptance_report(
             raise ProductAcceptanceError(
                 "rejected Candidate Verify cannot carry passed Product Acceptance"
             )
+        if is_discovery and verification_verdict == "passed" and result.get("summary") == "Short outcome summary.":
+            raise ProductAcceptanceError(
+                "Replace the discovery scratch summary with your observed outcome for this Candidate. "
+                "Report any open gaps or explicitly record zero when justified by the evidence."
+            )
 
         if not persist:
             return adapted
@@ -650,6 +655,13 @@ def bind_product_acceptance_report(
             "provider_qualification_status": str(provider["status"]),
             "provider_qualification_receipt_refs": receipt_refs,
         })
+        if is_discovery and verification_verdict == "passed" and _objects(persisted_report.get("journey_results")):
+            from zf.runtime.report_evidence_gate import report_evidence_gap
+
+            if report_evidence_gap(result):
+                # The current Reader supplied a validated, target-bound report with
+                # evidence on its journeys. Expose its immutable ref to the aggregate.
+                result["evidence_refs"] = [report_descriptor["ref"]]
         descriptor = write_immutable_json_sidecar(
             Path(state_dir),
             result,

@@ -614,6 +614,10 @@ def prepare_profiled_stage_result(
             "sidecar descriptor. Task-row not_applicable does not waive product coverage.",
             "",
         ])
+        if is_discovery:
+            lines.append("- Replace the root `summary` with your discovery outcome. Record the observed "
+                         "`open_p0_p1_gap_count` and any bounded `gap_tasks`. The aggregate can read your "
+                         "accepted Product Acceptance report. Cite any additional evidence in root `evidence_refs`.")
     if output_names:
         output_fields = ", ".join(f"`outputs.{name}`" for name in output_names)
         lines[7:7] = [
