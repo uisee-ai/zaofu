@@ -239,6 +239,33 @@ def test_sealed_credentials_cannot_retarget_installation(workspace, field, value
     assert not (installation.path / 'binding.json').exists()
 
 
+def test_repeated_credential_reads_reuse_only_the_same_validated_key(workspace, monkeypatch):
+    from cryptography.hazmat.primitives import serialization
+
+    original = serialization.load_pem_private_key
+    calls = []
+
+    def counting_load(*args, **kwargs):
+        calls.append(None)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(serialization, "load_pem_private_key", counting_load)
+    installation = enrolled(workspace)
+    calls.clear()
+    first = installation.credentials()
+    assert Installation(installation.config).credentials() == first
+    assert not calls
+    key_path = installation.path / "private.pem"
+    key_path.chmod(0o644)
+    with pytest.raises(ValueError, match="owner-only"):
+        installation.credentials()
+    key_path.chmod(0o600)
+    key_path.write_text("invalid replacement")
+    with pytest.raises(ValueError):
+        installation.credentials()
+    assert len(calls) == 1
+
+
 def test_private_input_permissions_symlinks_and_missing_key_fail_closed(workspace, tmp_path):
     config, _, code = workspace
     installation = Installation(config)
