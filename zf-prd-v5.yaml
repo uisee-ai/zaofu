@@ -22,7 +22,7 @@ spec:
     model: gpt-6-luna
     model_reasoning_effort: medium
     contextWindowTokens: ${ZF_CODEX_CONTEXT_WINDOW_TOKENS:-120000}
-  # Impl reads its boundary at dispatch and opens the handoff method at completion.
+  # The role card is mandatory. Its Git and handoff methods are available on demand.
   roleSkillBundles:
     impl: [zf-yoke-dev-worker-role-context]
   prdRef: ${ZF_PRD_REF:-docs/prd/TODO.md}

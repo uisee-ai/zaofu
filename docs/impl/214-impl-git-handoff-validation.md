@@ -1,16 +1,16 @@
 # 214 · Impl Git 交接、加载策略与 v5 最小 PRD 验证
 
-在从 `dev@aff84064` 创建的独立 worktree 上，先接入已验证的 214 基线 `83d37dc3`，再实施本轮合并。对照按同一份 v5 配置分别解析所有角色。在已绑定的旧工作包与新工作包之间各自保留摘要。[演进 spec 和字段责任表](../spec/214-agent-contracts-and-skill-reduction-roadmap.md#v5-首轮实施与验收)
+在从 `dev@aff84064` 创建的独立 worktree 上，先接入已验证的 214 基线 `83d37dc3`，再试验 Git 方法合并。对照按同一份 v5 配置分别解析所有角色。最终生产模板依据留出集保留独立 Git 入口。[演进 spec 和字段责任表](../spec/214-agent-contracts-and-skill-reduction-roadmap.md#v5-首轮实施与验收)
 
-| 生产 v5 指标 | 214 基线 | 本轮候选 |
-|---|---:|---:|
-| 角色数 | 29 | 29 |
-| 独立可见 Skill ID | 36 | 35 |
-| 所有角色的索引项之和 | 222 | 214 |
-| 每个 Impl lane 的可见项 | 9 | 8 |
-| 至少一个角色必读的不同 ID | 6 | 6 |
+| 生产 v5 指标 | 214 基线 | 合并试验 | 最终默认 |
+|---|---:|---:|---:|
+| 角色数 | 29 | 29 | 29 |
+| 独立可见 Skill ID | 36 | 35 | 36 |
+| 所有角色的索引项之和 | 222 | 214 | 222 |
+| 每个 Impl lane 的可见项 | 9 | 8 | 9 |
+| 至少一个角色必读的不同 ID | 6 | 6 | 6 |
 
-仅八个 Impl lane 的成员清单改变。角色边界接收首次 Git 写入约束，按需完工合同接收实际提交、宿主证据来源和冻结版本核对。旧 `git-evidence` 仍可显式绑定。仓库规范 ID 总数为 84。入口数、正文读取和模型输入分别计量。[角色说明](../../skills/zf-yoke-dev-worker-role-context/SKILL.md) · [完工合同](../../skills/zf-harness-done-contract/SKILL.md)
+合并试验仅改变八个 Impl lane 的成员清单。正式角色卡在首次 Git 写入或交接时指向按需的 `git-evidence`，按需完工合同承接实际提交、宿主证据来源和冻结版本核对。仓库规范 ID 总数为 84。入口数、正文读取和模型输入分别计量。[角色说明](../../skills/zf-yoke-dev-worker-role-context/SKILL.md) · [完工合同](../../skills/zf-harness-done-contract/SKILL.md)
 
 ## 准入与恢复用例
 
@@ -40,7 +40,7 @@
 
 合并组再次在两次中断恢复题上选对幂等处置，但没有交出可解析的原始回执 ID。分立组有一次同类失败，另有两次会撤销其他驱动程序的暂存。选错 Git 操作和编造证据引用都有可见的下游后果。固定套件 SHA-256 为 `f36d829bf9f0550f9d4c074a76b6a42e9f403a7e0ad79456cb748502536d3faa`。这些是同一小样本的重复观测，不代表所有项目的发生率。
 
-**现行基线保留独立 Git 入口，35 项配置仅用于本 worktree 的候选验证。** 留出组同时未达到正确率和输入节省门槛。真实 PRD 检验完整交接，不能抵消留出失败。模型路由独立在 `3507904b`，可以与实验候选分别审核。对恢复结果进一步优化时，优先从当前 operation 提供结构化、可直接选用的准入事件引用，再用新留出任务复验。
+**工作树的生产默认保留 36 项，35 项仅在配对评估器的 `merged` 组加载。** 留出组未达到正确率和输入节省门槛。真实 PRD 单独检验完整交接。将正式分立包和隔离合并包重新物化后，两个包的所有 Skill 内容摘要均与确认轮逐项相同。角色卡 SHA-256 分别为 `70482a1a3776737fdd35d891c5344a450e7b3916678c03cd3ef22a80a38ce519` 和 `2767968de8214caa9a02916e0061db036fd895b4c7377a7708471913fc5563ed`。模型路由独立在 `3507904b`。对恢复结果进一步优化时，优先从当前 operation 提供结构化、可直接选用的准入事件引用，再用新留出任务复验。
 
 ## 最小 PRD 的第一次真实执行
 
@@ -73,3 +73,9 @@ Run `signed-integer-double-retry` 使用独立项目、状态目录和 Provider 
 在真实状态的独立副本上重放被拒事件 `evt-d0f835ce461f`。修复后的正式包构建器核对原代、原包和复制后的任务后，将 `AC-SIGNED-DOUBLE` 的当前责任由 `TASK-DOUBLE-CLI` 改为 `TASK-DOUBLE-CLI-REPAIR-1`。Reader 座位、选择器、验收内容与原工件摘要均可复核，新包返回 `ready`，目标声明连续性为 `passed`。同一规则覆盖入口所有者、跨任务检查及 Reader 所读的 E2E 场景行。[后继任务所有权](../../src/zf/runtime/plan_gap_task_owners.py) · [产品验收合同继承](../../src/zf/runtime/plan_acceptance_rework.py) · [准入与重放用例](../../tests/test_plan_gap_task_owners.py)
 
 已发生拒绝的 Run 会走重规划路径。真实触发 `evt-cfbdf4012419` 带有新任务 ID 及已准入的旧计划，原保留检查在旧计划中查找新 ID，返回 `preserved_task_scope_unresolved`。现在保留检查从同一 Run 的 Kernel 修订事件核对父代、工件引用、复制的任务行和选择范围，再以旧 ID 识别可以返工的前任。写入方仍按当前计划验证派发对象。外部事件、错误父代、改写验收义务和篡改已完成的其他任务均有反向用例。[保留范围检查](../../src/zf/runtime/plan_preserved_tasks_preflight.py) · [准入回归](../../tests/test_plan_preserved_tasks_preflight.py)
+
+现场 Planner 随后得到零错误预检，Critic 也通过了重规划。在 `evt-76fddce82bdf`，正式准入发现 Planner 的新任务行与 OA 授权的精确复制任务不同。`evt-1cb5c63d26d0` 记录重规划次数耗尽后的人工升级。第二次 Run 在此留存现场，未取得 Judge 判词。离线精确复制重放与现场重新编制计划的结论分别记录。
+
+## 最终版本的全新 PRD 执行
+
+Run `signed-integer-double-final` 在同一份整数翻倍需求、同一行待修产品代码上正式点火。将上一次 Reader 提供的 5,000 位反例加入文字示例与跟踪的黑盒套件。四个输入在新项目的起点均失败，验收套件在派发前冻结。本次保留 8×8 模板，仅派发一个产品任务。

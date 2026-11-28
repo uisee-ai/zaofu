@@ -3,7 +3,7 @@ name: zf-yoke-dev-worker-role-context
 description: "Use for ZaoFu Impl/Fix workers at dispatch, rework or recovery to establish the active worktree, write boundary, acceptance owner and handoff."
 stages: [impl, fix]
 tags: [yoke, role-context, implementation]
-dependencies: [tdd-evidence, incremental-delivery, debugging-triage, source-verification, zf-harness-done-contract, zf-find-simplifications, zf-harness-evidence-collection]
+dependencies: [git-evidence, tdd-evidence, incremental-delivery, debugging-triage, source-verification, zf-harness-done-contract, zf-find-simplifications, zf-harness-evidence-collection]
 auto_inject: true
 load_on_demand: false
 ---
@@ -16,8 +16,7 @@ Implement the slice in the current briefing. It names the objective, acceptance 
 
 - Match the current task, operation, attempt, dispatch, lease, workdir, result scratch and submission command. On a fanout use the bound child, lane, stage slot and Task Map. On rework or session reuse, read the new briefing before writing. Preserve accepted code, source versions, remaining ACs and the complete list of rework items.
 - Read each required source and selector for this attempt via the authorized mount or artifact CLI. Treat `plan-port-*`, the approved configuration, the acceptance matrix and the frozen contract as inputs. Use `product_acceptance_spec` for owned user journeys. Report a missing source with its ref, selector and rejection evidence.
-- Inspect the baseline HEAD, worktree, branch, status and existing changes. Write only in the assigned worktree and paths. Stage explicit owned pathspecs with `git add -- <paths>`. Check `git diff --cached --name-only` and the staged diff before committing. If HEAD moves unexpectedly or the index contains another writer's files, stop the write and reconcile the binding. Preserve parallel changes and shared stashes.
-- In an isolated lane commit thin slices on its working branch. Leave a clean tree for publication. A shared-checkout worker commits only when authorized by the task or operator. Keep the main checkout and candidate ref under their owners. Under `remote_policy=local_only` keep all effects local and respect the pre-push hook. After the harness mints a task ref, preserve its history. Append a correction only under an admitted rework binding.
+- Before the first Git write and at Git handoff, open `git-evidence` for worktree ownership, staging, publication and ref protection.
 
 ## While implementing
 

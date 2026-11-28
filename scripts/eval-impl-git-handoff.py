@@ -27,14 +27,17 @@ def prepare(directory, arm):
     config = load_config(ROOT / "zf-prd-v5.yaml")
     role = next(role for role in config.roles if role.instance_id == "dev-lane-0")
     overrides = {}
-    if arm == "separate":
-        # Same English cards as the candidate. Only the Git entry and where its rules
-        # are read change, avoiding a language or unrelated role-instruction contrast.
+    if arm == "merged":
+        # The deployed arm keeps the Git method. Change only its location in the trial.
         source = ROOT / "skills" / ROLE / "SKILL.md"
-        text = source.read_text().replace("dependencies: [", "dependencies: [git-evidence, ", 1)
-        start = text.index("- Inspect the baseline HEAD")
-        end = text.index("\n\n", start)
-        text = text[:start] + "- Before the first Git write and at Git handoff, open `git-evidence` for worktree ownership, staging, publication and ref protection." + text[end:]
+        text = source.read_text()
+        standalone = ("- Before the first Git write and at Git handoff, open `git-evidence` for "
+                      "worktree ownership, staging, publication and ref protection.")
+        dependency = "dependencies: [git-evidence, "
+        if text.count(standalone) != 1 or text.count(dependency) != 1:
+            raise ValueError("Impl role changed; review the experimental Git handoff against its current contract")
+        merged = (SUITE.parent / "impl-git-merged-before-write.md").read_text().strip()
+        text = text.replace(dependency, "dependencies: [").replace(standalone, merged)
         entry = directory / "overlay" / ROLE / "SKILL.md"
         entry.parent.mkdir(parents=True)
         entry.write_text(text)
