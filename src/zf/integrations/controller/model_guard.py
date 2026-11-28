@@ -130,7 +130,7 @@ def create_app(
             if not is_codex:
                 headers["x-api-key"] = key
             if grant:
-                await run_in_threadpool(model_receipts.begin_request, receipt_db, grant)
+                attempt = await run_in_threadpool(model_receipts.begin_request, receipt_db, grant)
             upstream = app.state.upstream
             params = (
                 {"beta": "true"}
@@ -144,12 +144,10 @@ def create_app(
         except (OSError, ValueError, sqlite3.Error, httpx2.HTTPError):
             return JSONResponse({"error": "cpa_inference_unavailable"}, 503)
         if grant and response.is_success:
-            upstream_id = response.headers.get(
-                "openai-request-id" if is_codex else "request-id"
-            ) or response.headers.get("x-request-id")
+            upstream_id = model_receipts.response_id(response.headers, is_codex)
             try:
                 await run_in_threadpool(
-                    model_receipts.observe_response, receipt_db, grant, upstream_id
+                    model_receipts.observe_response, receipt_db, grant, attempt, upstream_id, key
                 )
             except sqlite3.Error:
                 pass  # The upstream call occurred. An absent request ID keeps the receipt pending.

@@ -47,6 +47,8 @@ def upstream():
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("X-Request-Id", "req_" + "a" * 20)
+            if self.headers.get("user-agent") == "provider-id-fixture":
+                self.send_header("X-OAI-Request-Id", str(uuid4()))
             self.end_headers()
             self.wfile.write(content)
 
@@ -318,3 +320,40 @@ def test_channel_member_choice_survives_projection_and_permission_updates(
     )
     assert update(model="")["ok"]
     assert project_channel(state, channel_id)["members"][0]["model"] == ""
+
+
+def test_guard_retains_individual_attempts_even_if_replies_arrive_out_of_order(tmp_path):
+    db = tmp_path / "requests.sqlite"
+    grant = str(uuid4())
+    first, second = (model_receipts.begin_request(db, grant) for _ in range(2))
+    assert first != second
+    a, b = str(uuid4()), str(uuid4())
+    model_receipts.observe_response(db, grant, second, b, "fixture-key")
+    assert not model_receipts.request_proofs(grant, db)
+    model_receipts.observe_response(db, grant, first, a, "fixture-key")
+    proofs = model_receipts.request_proofs(grant, db)
+    assert {p["request_id"] for p in proofs} == {a, b}
+    assert all(len(p["proof"]) == 64 for p in proofs)
+    assert model_receipts.single_request(grant, db) is None
+    model_receipts.observe_response(db, grant, first, b, "fixture-key")
+    assert model_receipts.request_proofs(grant, db) == proofs
+
+
+@pytest.mark.parametrize("client,path", [("codex", "responses"), ("claude", "messages")])
+def test_guard_matches_codex_executor_header_for_both_client_protocols(upstream, tmp_path, monkeypatch, client, path):
+    origin, _ = upstream
+    key, db = tmp_path / "key", tmp_path / "receipts"
+    key.write_text("fixture-key")
+    monkeypatch.setenv("ZF_CPA_CODEX_URL", origin + "/v1")
+    monkeypatch.setenv("ZF_CPA_CLAUDE_URL", origin)
+    grant = str(uuid4())
+    with TestClient(model_guard.create_app(check=lambda *args: True, receipt_db=db, key_file=key)) as web:
+        for _ in range(2):
+            result = web.post(f"/{client}/v1/{path}", json={"model": next(iter(MODELS))}, headers={
+                "Authorization": "Bearer " + grant, "User-Agent": "provider-id-fixture",
+                "X-OAI-Request-Id": "untrusted-input"})
+            assert result.status_code == 200
+    proofs = model_receipts.request_proofs(grant, db)
+    assert len(proofs) == 2 and len({item["request_id"] for item in proofs}) == 2
+    assert all(model_receipts.CODEX_ID.fullmatch(item["request_id"]) for item in proofs)
+    assert model_receipts.response_id({"x-request-id": str(uuid4())}, True) is None

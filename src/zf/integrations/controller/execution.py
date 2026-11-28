@@ -236,7 +236,10 @@ class Execution:
                    'usage': usage or {}, 'usage_sample_id': self.id, 'usage_scope': 'exclusive',
                    'usage_completeness': 'complete' if usage_complete else 'partial',
                    'accounting_mode': accounting_mode, 'budget_reservation_id': self.body['budget']['id']}
-        if self.config.cpa_model_policy and self.mode == 'managed_cpa' and self.config.cpa_request_namespace:
+        if self.body['budget'].get('guard_source'):
+            from zf.integrations.controller.model_receipts import request_proofs
+            self.body['guard_proofs'] = request_proofs(self.body['budget']['id'])
+        elif self.config.cpa_model_policy and self.mode == 'managed_cpa' and self.config.cpa_request_namespace:
             from zf.integrations.controller.model_receipts import single_request
             request_id = single_request(self.body['budget']['id'])
             if request_id:
@@ -458,11 +461,22 @@ def reconcile_executions(config, credentials, transport, contexts):
                     'action': 'release', 'policy_version': body['policy_version'],
                     'result_ref': 'connector:' + row['id'], 'digest': proof})
                 ledger.put(row['id'], 'settlement_pending', body)
-            if body.get('receipt', {}).get('usage_completeness') == 'partial':
+            extra = {}
+            if body['budget'].get('guard_source'):
+                from zf.integrations.controller.model_receipts import request_proofs
+                proofs = body.get('guard_proofs') or request_proofs(body['budget']['id'])
+                if not proofs:
+                    unresolved += 1
+                    continue
+                extra['guard_receipts'] = proofs
+                if not body.get('guard_proofs'):
+                    body['guard_proofs'] = proofs
+                    ledger.put(row['id'], 'settlement_pending', body)
+            elif body.get('receipt', {}).get('usage_completeness') == 'partial':
                 unresolved += 1
                 continue
             result = transport.request('POST', '/internal/v1/me/budgets/reservations/' + body['budget']['id'] + '/settle', {
-                'protocol': 'zfc.control.v1', 'origin_id': body['deployment_id'], 'record_id': body['record_id']})
+                'protocol': 'zfc.control.v1', 'origin_id': body['deployment_id'], 'record_id': body['record_id'], **extra})
             if result.get('status') != 'settled':
                 raise ManagedDenied('budget settlement was not acknowledged')
             body['settlement'] = result
