@@ -2,6 +2,8 @@
 
 在从 `dev@aff84064` 创建的独立 worktree 上，先接入已验证的 214 基线 `83d37dc3`，再试验 Git 方法合并。对照按同一份 v5 配置分别解析所有角色。最终生产模板依据留出集保留独立 Git 入口。[演进 spec 和字段责任表](../spec/214-agent-contracts-and-skill-reduction-roadmap.md#v5-首轮实施与验收)
 
+最终真实 PRD 已在临时产品库完成本地交付。冻结的四个 CLI 用例全部通过，额外四个输入中发现三个输出错误。代码与配置回归以及所有真实判词均列在下文。
+
 | 生产 v5 指标 | 214 基线 | 合并试验 | 最终默认 |
 |---|---:|---:|---:|
 | 角色数 | 29 | 29 | 29 |
@@ -94,3 +96,25 @@ Run `signed-integer-double-final` 在同一份整数翻倍需求、同一行待�
 现场第二次流程检查成功，旧的终审准入随后将重试的直接原因（一次失败）与候选批次发布 ID 比较，因而拒绝了同一候选。修复从 Kernel 重试请求，经失败的同一 fanout 和唯一的开始记录，追溯到原请求与候选发布，并核对提交、候选引用、任务代和 Plan 摘要。更新隔离进程后，受控恢复请求 `evt-125efde51900` 从原收据重建了汇总。`evt-377864206084` 将 8 份候选准入与 1 份流程检查准入绑定至 `test.passed` 的原始发布。`evt-14827f8ebbfc` 正式派发 `judge-prd`，Provider 用量记录为 Luna。[Judge 准入](../../src/zf/runtime/goal_judge_admissions.py) · [同一发布与错误父代回归](../../tests/test_goal_judge_admissions.py)
 
 Luna Judge 提交通过，形成 `goal.closure.synthesized`（`evt-32ce36ad4bfd`）与 `judge.passed`（`evt-baaa8eaa59a9`）。Run Manager 发出完成声明 `evt-58d9b36ec450`。终态检查另行执行了只认直接父事件的旧规则，以 `verification_evidence_missing` 拒绝该声明并重新派发同一冻结提交。终态检查与 Judge 准入现共用一条 Discovery 来源校验。按真实事件在原拒绝时刻回放，可找回原发布及 8 份准入，原有恢复动作失败仍单独阻挡完成。一个使用旧候选作为祖先的反例仍得到拒绝。[终态证据绑定](../../src/zf/runtime/goal_candidate_batch.py) · [准入与终态回归](../../tests/test_goal_candidate_batch.py)
+
+本次独立 Task Verify 的任务级 Skill 评分含 2 项通过、2 项证据未知、1 项不适用。评分器报告可观测项 2/2，通过率 100%，覆盖率 50%。该分母描述这一次 Task Verify。八人候选汇总与 Judge 裁决另取自各自的准入记录。带加号、前导零和负零的探针另在冻结候选导出目录执行，保存了输入、预期标准输出、实际输出及退出码。这三份证据回答的分别是方法使用、正式验收与产品输入覆盖。
+
+### 正式完成及交付范围
+
+| 终态链 | 同一隔离 Run 的正式收据 |
+|---|---|
+| 同一候选复验 | 第二批 8 个 Reader 均通过，汇总为 `evt-75adc36c10d3`。新的 Discovery `evt-043402bee1bc` 完成，第二次 Judge 给出 `judge.passed`（`evt-1d6775244fe6`）。 |
+| 完成门与恢复 | 首次检查本轮完成声明时，已绑定 Reader 证据，但一项常驻 Run Manager 的恢复动作仍在等待。其建议 `evt-98aac1d189b8` 到达后，`evt-9d79fe883837` 记录动作生效。另有一项历史失败关闭请求需要 owner 授权，`evt-9cabc2faeb0e` 记录该请求，未授予该授权。 |
+| 本地交付 | `run.delivery.requested` → `ship.completed`（`evt-6002daae779f`）→ `run.delivery.settled`（`evt-94599be5812f`）→ `run.goal.completed`（`evt-913512691aa4`）。只在无 remote 的临时产品库创建了本地合并提交 `569be479ae54b0781b7c1f14dd282d79055eb262`。 |
+| 最终重放 | 用当前工作树从原始事件重建成功收据 `goal-completion-receipt.v1`，其中终态绑定 `4d1f2195` 与第二批的 8 份准入；`zf runs` 显示 `completed`。从候选再次导出，测试文件与初始提交相同，四个冻结用例全过，额外输入中相同的三个仍失败。 |
+
+生产 YAML 展开 29 个角色，1 个 OA 使用 Astra，其余 28 个使用 Luna。真实 Run 共 16 个角色报告了带模型名的用量，OA 是唯一报告 Astra 的角色，另外 15 个均报告 Luna，包含 Planner、Impl、8 个 Verify 席位、Discovery 与 Judge。可以用现场事件验证实际调用的角色，用配置和启动／恢复测试验证其余席位。[配置断言](../../tests/test_prd_v5_config.py)
+
+## 代码与配置验证范围
+
+| 检查 | 结果 |
+|---|---|
+| 配置和恢复时的模型路由、Skill 物化、工件准入、Reader 接力、Judge 与完成收据的选定合同回归 | 511 项通过，1 项跳过。缺少历史可选目录 `./skills/external` 和 `./skills/critic` 的用例报告跳过。 |
+| 合并前哨兵 `scripts/dev-premerge-gate.sh` | 手册一致性检查通过，53 项测试通过。 |
+| 三流冒烟 `scripts/run-flow-smoke.sh` | 10 项通过。 |
+| 仓库级影响面 | `dev-verify.py plan --base dev` 列出 1,366 个测试文件。按此次验证范围中止了该宽泛扫描，退出码 2。以上三组报告分别记录，覆盖有交集。 |
