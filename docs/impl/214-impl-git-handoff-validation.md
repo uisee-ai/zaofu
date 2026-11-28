@@ -90,3 +90,5 @@ Run `signed-integer-double-final` 在同一份整数翻倍需求、同一行待�
 | 候选汇总与流程检查 | 8 份候选判词汇总为 `test.passed`（`evt-2cade965ee5f`）。流程检查的第一次提交附带带摘要的逐断言验收报告，但保留了草稿原文 `Short outcome summary.`；下游报告缺少该工件引用，因 `report_evidence_missing` 被拒（`evt-4fd7d1d16efa`）。 |
 
 将这次流程检查的原始提交送入新的预检，模板摘要在本次 operation 内返回可修正错误。在状态副本中只替换为陈述已执行四例的摘要，框架把经过目标和验收校验的原报告引用传给汇总器，工件摘要一致，原先的证据缺口消失。额外的用户旅程或新发现仍由 Reader 与 Judge 给出语义判词。[产品证据绑定](../../src/zf/runtime/product_acceptance.py) · [预检与持久化测试](../../tests/test_scoped_candidate_verify.py)
+
+现场第二次流程检查成功，旧的终审准入随后将重试的直接原因（一次失败）与候选批次发布 ID 比较，因而拒绝了同一候选。修复从 Kernel 重试请求，经失败的同一 fanout 和唯一的开始记录，追溯到原请求与候选发布，并核对提交、候选引用、任务代和 Plan 摘要。更新隔离进程后，受控恢复请求 `evt-125efde51900` 从原收据重建了汇总。`evt-377864206084` 将 8 份候选准入与 1 份流程检查准入绑定至 `test.passed` 的原始发布。`evt-14827f8ebbfc` 正式派发 `judge-prd`，Provider 用量记录为 Luna。[Judge 准入](../../src/zf/runtime/goal_judge_admissions.py) · [同一发布与错误父代回归](../../tests/test_goal_judge_admissions.py)

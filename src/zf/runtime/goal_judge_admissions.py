@@ -11,6 +11,39 @@ class JudgeAdmissionError(ValueError):
     """A declared batch cannot be bound to this closure's evidence."""
 
 
+def _follows_publication(events: list[ZfEvent], by_id: dict[str, ZfEvent], request: ZfEvent | None,
+                         request_type: str, publication: str) -> bool:
+    """Follow a retried Discovery through its failed batch to the original publication."""
+    while request and request.origin == "kernel" and request.type == request_type:
+        explicit = request.payload.get("verification_event_id")
+        if explicit or request.causation_id == publication:
+            return (explicit or request.causation_id) == publication
+        if request_type != "flow.discovery.requested" or request.payload.get("source_event_id") != publication:
+            return False
+        failure = by_id.get(request.causation_id)
+        aggregate = by_id.get(failure.causation_id) if failure else None
+        if (not failure or failure.origin != "kernel" or failure.type != "flow.discovery.failed"
+                or not aggregate or aggregate.origin != "kernel" or aggregate.type != "fanout.aggregate.completed"
+                or aggregate.payload.get("status") != "failed" or not failure.payload.get("fanout_id")
+                or aggregate.payload.get("fanout_id") != failure.payload["fanout_id"]
+                or not events.index(aggregate) < events.index(failure) < events.index(request)):
+            return False
+        starts = [e for e in events[:events.index(aggregate)] if e.origin == "kernel" and e.type == "fanout.started"
+                  and e.payload.get("fanout_id") == failure.payload["fanout_id"]]
+        if len(starts) != 1:
+            return False
+        parent = by_id.get(starts[0].payload.get("trigger_event_id"))
+        if (not parent or events.index(parent) >= events.index(starts[0])
+                or request.payload.get("rework_of") not in (failure.id, parent.id)):
+            return False
+        identity = ("candidate_ref", "candidate_head_commit", "task_map_generation", "plan_artifact_package_digest")
+        if any(not parent.payload.get(k) or parent.payload[k] != failure.payload.get(k)
+               or parent.payload[k] != request.payload.get(k) for k in identity):
+            return False
+        request = parent
+    return False
+
+
 def current_judge_admissions(events: list[ZfEvent], source: ZfEvent, *, run: str,
                              candidate_ref: str, target: str, generation: str,
                              required_specialists: tuple[dict, ...] = (),
@@ -51,8 +84,7 @@ def current_judge_admissions(events: list[ZfEvent], source: ZfEvent, *, run: str
             request_type = "verify.parity_scan.requested"
         fanout = source.payload.get("fanout_id")
         request = reader_fanout_trigger(scoped, by_id, fanout)
-        if (not request_type or not request or request.origin != "kernel" or request.type != request_type
-                or (request.payload.get("verification_event_id") or request.causation_id) != batch.verification_batch_event_id):
+        if not _follows_publication(scoped, by_id, request, request_type, batch.verification_batch_event_id):
             raise JudgeAdmissionError("Discovery does not follow the current Candidate publication")
         discovery = _discovery_admissions(scoped, by_id, source, request, fanout, required_specialists)
         if advisory_specialists:

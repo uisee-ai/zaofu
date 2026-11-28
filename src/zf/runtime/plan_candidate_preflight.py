@@ -374,8 +374,9 @@ def _product_acceptance_spec_errors(
     task_map: Mapping[str, Any],
     manifest: Mapping[str, Any],
     flow_kind: str,
-    flow_metadata: Mapping[str, Any],
-    port_bodies: Mapping[str, Any],
+    candidate_team: Mapping[str, Any] | None = None,
+    flow_metadata: Mapping[str, Any] | None = None,
+    port_bodies: Mapping[str, Any] | None = None,
 ) -> list[dict[str, str]]:
     """Run the same structural Product Acceptance checks before submit.
 
@@ -440,8 +441,10 @@ def _product_acceptance_spec_errors(
             },
         )
         from zf.runtime.candidate_reader_assignments import bind_reader_obligations, validate_candidate_reader_inputs
-        bind_reader_obligations(normalized, (flow_metadata.get("stage_teams") or {}).get("candidate_verify") or {})
-        validate_candidate_reader_inputs(normalized, flow_metadata, {**port_bodies, "task_map": task_map}.get)
+        teams = (flow_metadata or {}).get("stage_teams") or {}
+        bind_reader_obligations(normalized, teams.get("candidate_verify") or candidate_team or {})
+        if port_bodies is not None:
+            validate_candidate_reader_inputs(normalized, flow_metadata or {}, {**port_bodies, "task_map": task_map}.get)
         if "candidate_reader_assignments" in normalized:
             from zf.runtime.candidate_reader_assignments import validate_plan_assignment_coverage
 
