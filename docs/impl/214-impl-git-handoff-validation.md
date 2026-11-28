@@ -57,3 +57,17 @@
 Task Verify 的运行时技能记分卡有 2 项通过、2 项未知，另 1 项不适用，观测覆盖率 50%。可观察项的正确率与整条工作流能否完成需分别记录。
 
 将第一次 Run 的原始 Plan 包输入新校验器，可同时复现错误座位和错误路径。内存重放改用 `verify-lane-0` 和真实的 `$.acceptance[0]` 后通过。第一次 Run 保留失败记录，框架从同样的 PRD、初始产品和验收套件重新正式点火。[Plan 预检](../../src/zf/runtime/plan_candidate_preflight.py) · [正式包准入](../../src/zf/runtime/plan_artifact_package.py) · [回归用例](../../tests/test_product_acceptance_plan_replay.py)
+
+## 修复后的同题真实复验
+
+Run `signed-integer-double-retry` 使用独立项目、状态目录和 Provider 会话。起点仍是三个输入均失败的原始产品。事件 `evt-0f5784ed353c` 记录了正式调用。真实 Planner 选择配置中的 `verify-lane-0`，给出可解析的 `$.acceptance[0]`、`$.tests[0..2]`（三个独立选择器）与 `$.scenarios[0]`。修正另外两项产物来源字段后，最终预检错误数为零，独立 Critic 批准了计划。
+
+| 交接 | 可核对的结果 |
+|---|---|
+| Impl → Task Verify | 开发提交 `89bf3be7d68343229a192f1ad77634baabca5ab5` 只改一行产品代码。独立 Task Verify 对同一提交给出通过，事件为 `evt-5fe92f24728d`。 |
+| Kernel → 候选 Reader | 串行整合后，`evt-89b27c137922` 冻结候选 `2769dbe2869c9426e6dea9cae5eaacf60b4f01da`。`evt-c07ac12dedf9` 将候选正式派给计划指定的 `verify-lane-0`。 |
+| 独立导出复跑 | 从候选 Git 对象导出 CLI 和原始黑盒套件到独立目录。候选 tree 与工作提交相同，测试文件 blob 与初始版本相同。子进程对 4、0、−3 的精确输出及换行断言全部通过，命令退出码为 0。 |
+| 候选 Reader 的独立反例 | Reader 增验由 5,000 个 9 组成的合法十进制参数。当前实现触发 Python 默认的 4,300 位整数转换限制，退出码为 1。`evt-cd83153c1d78` 准入 Reader 结果，`evt-6cef213fb712` 汇总为 `test.failed`。从同一候选独立导出也能复现。 |
+| OA → 产品返工 | Astra 在 `evt-94e7b4462425` 确认合同不变，要求从失败候选建立后继任务。原框架更新了 Task Map，却让产品验收合同里的 Reader 继续认领前任任务，`evt-76c1f45df532` 因 AC 归属不匹配拒绝了修订。 |
+
+在真实状态的独立副本上重放被拒事件 `evt-d0f835ce461f`。修复后的正式包构建器核对原代、原包和复制后的任务后，将 `AC-SIGNED-DOUBLE` 的当前责任由 `TASK-DOUBLE-CLI` 改为 `TASK-DOUBLE-CLI-REPAIR-1`。Reader 座位、选择器、验收内容与原工件摘要均可复核，新包返回 `ready`，目标声明连续性为 `passed`。同一规则覆盖入口所有者、跨任务检查及 Reader 所读的 E2E 场景行。[后继任务所有权](../../src/zf/runtime/plan_gap_task_owners.py) · [产品验收合同继承](../../src/zf/runtime/plan_acceptance_rework.py) · [准入与重放用例](../../tests/test_plan_gap_task_owners.py)

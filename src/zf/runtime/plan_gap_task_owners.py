@@ -12,7 +12,7 @@ _OWNER_ROWS = {
     "capability_matrix": ("capabilities",),
     "acceptance_matrix": ("acceptance", "acceptances"),
     "test_matrix": ("tests", "commands"),
-    "real_e2e_matrix": ("rows",),
+    "real_e2e_matrix": ("rows", "scenarios"),
     "source_index": ("tasks", "traceability"),
     "source_inventory": ("sources",),
     "execution_spec": ("tasks",),
@@ -24,11 +24,11 @@ def rebind_gap_task_owners(
     *, state_dir: Path, payload: Mapping[str, Any], task_map: Mapping[str, Any],
     prior: Mapping[str, Any] | None, flow_kind: str, run_contract_digest: str,
     explicit: dict, inherited: list[dict], source_event_id: str,
-) -> None:
+) -> dict[str, str]:
     summary = payload.get("rework_summary") or {}
     if (payload.get("resume_scope") != "gap_tasks_only" or not isinstance(summary, Mapping)
             or summary.get("preserve_task_rows") is not True):
-        return
+        return {}
     from zf.runtime.module_gap_plan import build_gap_task_map_amend
     from zf.runtime.module_gap_replacement import select_successor_base_commit
 
@@ -88,3 +88,4 @@ def rebind_gap_task_owners(
             explicit[name] = {**port, "ref": descriptor["ref"], "sha256": descriptor["sha256"],
                               "rebound_from_ref": port["ref"], "rebound_from_digest": port["sha256"]}
             inherited.remove(port)
+    return owners

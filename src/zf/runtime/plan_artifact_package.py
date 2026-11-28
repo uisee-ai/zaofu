@@ -622,9 +622,11 @@ def prepare_plan_artifact_package(
     from zf.runtime.plan_gap_task_owners import rebind_gap_task_owners
     from zf.runtime.plan_package_matrix_admission import validate_package_matrix_closure
 
-    rebind_gap_task_owners(state_dir=state_dir, payload=payload, task_map=task_map, prior=prior_body,
-                           flow_kind=flow_kind, run_contract_digest=run_contract["contract_digest"],
-                           explicit=explicit_ports, inherited=inherited, source_event_id=source_event_id)
+    copied_task_owners = rebind_gap_task_owners(
+        state_dir=state_dir, payload=payload, task_map=task_map, prior=prior_body,
+        flow_kind=flow_kind, run_contract_digest=run_contract["contract_digest"],
+        explicit=explicit_ports, inherited=inherited, source_event_id=source_event_id,
+    )
 
     validate_package_matrix_closure(
         state_dir=state_dir, task_map=task_map,
@@ -641,10 +643,10 @@ def prepare_plan_artifact_package(
         raise PlanArtifactPackageError("invalid task plan inputs: " + "; ".join(input_errors))
     from zf.runtime.plan_acceptance_rework import rebind_inherited_gap_acceptance
 
-    rebind_inherited_gap_acceptance(
+    inherited_acceptance = rebind_inherited_gap_acceptance(
         state_dir=state_dir, project_root=project_root, payload=payload,
         workflow_run_id=workflow_run_id, flow_kind=flow_kind,
-        explicit_ports=explicit_ports, inherited=inherited,
+        explicit_ports=explicit_ports, inherited=inherited, copied_task_owners=copied_task_owners,
     )
     from zf.runtime.plan_gap_input_partitions import rebind_gap_port_partitions
 
@@ -681,18 +683,14 @@ def prepare_plan_artifact_package(
             validate_product_acceptance_spec,
         )
 
-        hydrated = hydrate_sidecar_ref(
-            state_dir,
-            {
-                "ref": str(product_acceptance_port.get("ref") or ""),
-                "sha256": str(product_acceptance_port.get("sha256") or ""),
-            },
-        )
-        if not isinstance(hydrated.payload, Mapping):
+        acceptance_body = inherited_acceptance
+        if acceptance_body is None:
+            acceptance_body = hydrate_sidecar_ref(state_dir, product_acceptance_port).payload
+        if not isinstance(acceptance_body, Mapping):
             raise PlanArtifactPackageError(
                 "product_acceptance_spec must contain a JSON object"
             )
-        product_acceptance_spec = dict(hydrated.payload)
+        product_acceptance_spec = dict(acceptance_body)
         candidate_team = ((metadata or {}).get("stage_teams") or {}).get("candidate_verify") or {}
         if "product_acceptance_spec" in explicit_ports:
             from zf.runtime.plan_artifact_package_ports import bind_product_acceptance_identity

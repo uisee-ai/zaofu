@@ -20,7 +20,8 @@ def _successor(case):
     for name in ("execution_spec", "task_execution_input"):
         case.ports.append({"logical_name": name, "artifact_kind": name,
                            "body": {"schema_version": "task-scoped-plan-input.v1", "shared": {"units": "bytes"},
-                                    "tasks": [{"task_id": "TASK-1", "body": {"identity_example": "TASK-1"}}]}})
+                                    "tasks": [{"task_id": t["task_id"], "body": {"identity_example": t["task_id"]}}
+                                              for t in case.body["tasks"]]}})
         case.body["required_plan_ports"].append(name)
     admitted = _admit(case, _ready(case))
     assert admitted is not None, _rejections(case)
@@ -59,6 +60,54 @@ def test_exact_gap_rebinds_current_owner_and_preserves_source_and_predecessor(ca
             assert body["tasks"][0]["body"]["identity_example"] == "TASK-1"
     assert hydrate_sidecar_ref(case.state, ports["acceptance_matrix"]).payload["acceptance"][0]["statement"] == "Historical TASK-1 behavior"
     assert _admit(case, evt).payload["plan_artifact_package_digest"] == descriptor["sha256"]
+
+
+def test_copied_task_rebinds_candidate_reader_without_changing_frozen_contract(case):
+    from tests.test_product_acceptance import _spec
+
+    other = deepcopy(case.body["tasks"][0])
+    other.update(task_id="TASK-2", title="Second command", allowed_paths=["src/second.py"])
+    other["validation"]["commands"][0].update(id="test-2", command="pytest -q tests/test_second.py", acceptance_ids=["AC-2"])
+    other["acceptance_criteria"][0].update(id="AC-2", verification_command_ids=["test-2"])
+    case.body["tasks"].append(other)
+    case.ports[0]["body"]["capabilities"].append({"id": "CAP-2", "task_ids": ["TASK-2"], "acceptance_ids": ["AC-2"]})
+    case.ports[1]["body"]["acceptance"].append({"id": "AC-2", "capability_id": "CAP-2", "task_id": "TASK-2",
+                                               "verification_command_ids": ["test-2"]})
+    case.ports[2]["body"]["commands"].append(other["validation"]["commands"][0])
+    spec = _spec()
+    spec["assembly_owner"] = "TASK-1"
+    spec["entrypoints"][0]["owner"] = "TASK-1"
+    spec["user_journeys"][0]["assertions"][0]["statement"] = "Preserve literal TASK-1."
+    spec["integration_checks"] = [{"check_id": "connected", "task_ids": ["TASK-2", "TASK-1"], "assertion": "TASK-1 output"}]
+    spec["candidate_reader_assignments"] = [{
+        "role_instance": "verify-lane-0", "integration_check_ids": ["connected"],
+        "acceptance": [{"task_id": "TASK-1", "acceptance_id": "AC-1"}, {"task_id": "TASK-2", "acceptance_id": "AC-2"}],
+        "journey_ids": ["journey-create"], "plan_reads": {"real_e2e_matrix": ["$.scenarios[0]"]},
+    }]
+    case.ports.append({"logical_name": "product_acceptance_spec", "body": spec})
+    case.ports.append({"logical_name": "real_e2e_matrix", "body": {"schema_version": "real-e2e-matrix.v1",
+        "scenarios": [{"task_id": "TASK-1", "expected": "TASK-1 output"}]}})
+    evt, parents = _successor(case)
+    parent = parents["product_acceptance_spec"]
+    before = hydrate_sidecar_ref(case.state, parent).payload
+    admitted = _admit(case, evt)
+    assert admitted is not None, _rejections(case)
+    package = hydrate_plan_artifact_package(case.state, {"ref": admitted.payload["plan_artifact_package_ref"],
+                                                         "sha256": admitted.payload["plan_artifact_package_digest"]})
+    port = next(p for p in package["produced"] if p["logical_name"] == "product_acceptance_spec")
+    after = hydrate_sidecar_ref(case.state, port).payload
+    expected = deepcopy(before)
+    expected["assembly_owner"] = expected["entrypoints"][0]["owner"] = "TASK-REPAIR"
+    expected["candidate_reader_assignments"][0]["acceptance"][0]["task_id"] = "TASK-REPAIR"
+    expected["integration_checks"][0]["task_ids"] = ["TASK-2", "TASK-REPAIR"]
+    expected.update(plan_revision=package["plan_revision"], task_map_generation=package["task_map_generation"])
+    assert after == expected
+    scenario_port = next(p for p in package["produced"] if p["logical_name"] == "real_e2e_matrix")
+    assert hydrate_sidecar_ref(case.state, scenario_port).payload["scenarios"] == [
+        {"task_id": "TASK-REPAIR", "expected": "TASK-1 output"}]
+    assert (port["rebound_from_ref"], port["rebound_from_digest"]) == (parent["ref"], parent["sha256"])
+    assert hydrate_sidecar_ref(case.state, parent).payload == before
+    assert _admit(case, evt).payload["plan_artifact_package_digest"] == admitted.payload["plan_artifact_package_digest"]
 
 
 @pytest.mark.parametrize("fault", ["changed_contract", "changed_parent"])

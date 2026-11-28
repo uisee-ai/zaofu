@@ -60,7 +60,8 @@ def rebind_inherited_gap_acceptance(
     flow_kind: str,
     explicit_ports: dict[str, dict[str, Any]],
     inherited: list[dict[str, Any]],
-) -> None:
+    copied_task_owners: Mapping[str, str],
+) -> dict[str, Any] | None:
     from zf.runtime.artifact_read_ledger import materialize_attempt_source_ref
     from zf.runtime.plan_artifact_package import hydrate_plan_artifact_package
     from zf.runtime.product_acceptance import (
@@ -101,17 +102,34 @@ def rebind_inherited_gap_acceptance(
     ):
         raise ProductAcceptanceError("gap acceptance inheritance requires exact prior plan lineage")
     spec = hydrate_sidecar_ref(state_dir, port).payload
-    if not isinstance(spec, Mapping):
+    if not isinstance(spec, dict):
         raise ProductAcceptanceError("inherited Product Acceptance spec must be an object")
     validate_product_acceptance_spec(spec, expected={
         key: previous[key]
         for key in ("workflow_run_id", "flow_kind", "plan_revision", "task_map_generation")
     })
-    # The ordinary explicit-port binder writes a new immutable spec containing
-    # the same semantic body and the new plan identity; old reports stay stale.
+    # Only an exact, verified copied-contract replacement supplies new Task IDs.
+    # Update typed ownership fields in the freshly loaded body, preserving the
+    # old sidecar, Reader seats, selectors, AC IDs and assertion text.
+    if copied_task_owners:
+        def rebind(row: dict[str, Any], field: str) -> None:
+            current = row.get(field)
+            if isinstance(current, str) and current in copied_task_owners:
+                row[field] = copied_task_owners[current]
+
+        rebind(spec, "assembly_owner")
+        for entrypoint in spec["entrypoints"]:
+            if isinstance(entrypoint, dict):
+                rebind(entrypoint, "owner")
+        for reader in spec.get("candidate_reader_assignments", []):
+            for item in reader["acceptance"]:
+                rebind(item, "task_id")
+        for check in spec.get("integration_checks", []):
+            check["task_ids"] = [copied_task_owners.get(task, task) for task in check["task_ids"]]
     explicit_ports[name] = {
         **port,
         "rebound_from_ref": port["ref"],
         "rebound_from_digest": port["sha256"],
     }
     inherited.remove(port)
+    return spec
