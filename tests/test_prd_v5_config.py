@@ -9,6 +9,7 @@ def test_versioned_prd_v5_production_config_loads_the_blocking_pipeline(
     monkeypatch,
 ) -> None:
     monkeypatch.setenv("ZF_TASK_PIPELINE_MODE", "shadow")
+    monkeypatch.setenv("ZF_CODEX_MODEL", "unrelated-host-default")
     source = Path(__file__).parents[1] / "zf-prd-v5.yaml"
     config = load_config(source)
     documents = list(yaml.safe_load_all(source.read_text(encoding="utf-8")))
@@ -19,7 +20,7 @@ def test_versioned_prd_v5_production_config_loads_the_blocking_pipeline(
     assert documents[1]["metadata"]["zaofu"]["catalog"]["preferred"] is True
     assert documents[0]["spec"]["backend"] == "codex"
     assert documents[0]["spec"]["lanes"] == 8
-    assert documents[0]["spec"]["roleDefaults"]["model"] == "${ZF_CODEX_MODEL:-gpt-6.1-sol}"
+    assert documents[0]["spec"]["roleDefaults"]["model"] == "gpt-6-luna"
     assert documents[0]["spec"]["roleDefaults"]["model_reasoning_effort"] == "medium"
     assert documents[1]["metadata"]["zaofu"]["catalog"]["backend"] == "codex"
     assert config.project.name == "zaofu"
@@ -29,6 +30,14 @@ def test_versioned_prd_v5_production_config_loads_the_blocking_pipeline(
     assert config.orchestrator.backend == "codex"
     assert config.runtime.run_manager.backend == "codex"
     assert {role.backend for role in config.roles} == {"codex"}
+    oa = config.workflow.orchestration.oa_profile
+    assert {role.instance_id for role in config.roles if role.model == "gpt-6-astra"} == {oa}
+    assert {role.model for role in config.roles if role.instance_id != oa} == {"gpt-6-luna"}
+    assert config.orchestrator.model == "gpt-6-astra"
+    assert config.runtime.run_manager.resident_agent.model == "gpt-6-luna"
+    assert config.runtime.run_manager.source_repair.model == "gpt-6-luna"
+    assert config.runtime.evolution.model == "gpt-6-luna"
+    assert config.channel.codex_model == "gpt-6-luna"
     assert {
         next(role for role in config.roles if role.instance_id == instance).model_reasoning_effort
         for instance in {"product-scan", "tech-scan", "planner", "plan-critic", "dev-lane-0", "verify-lane-0"}
@@ -159,3 +168,15 @@ def test_default_oa_uses_the_checkpoint_profile_and_preserves_explicit_skill_loa
     old_entries = {e.name: e for e in old.skills}
     assert old_entries[method].auto_inject and old_entries[sync].status == "resolved"
     assert old_entries[method].sha256 == entries[method].sha256
+
+
+def test_v5_codex_launch_and_resume_use_the_configured_role_model():
+    from zf.runtime.backend import get_adapter
+
+    config = load_config(Path(__file__).parents[1] / "zf-prd-v5.yaml")
+    for role in config.roles:
+        expected = "gpt-6-astra" if role.instance_id == "orchestrator" else "gpt-6-luna"
+        adapter = get_adapter(role.backend)
+        for resume in (False, True):
+            argv = adapter.build_command(role, is_resume=resume, session_id="model-replay")
+            assert argv[argv.index("--model") + 1] == expected

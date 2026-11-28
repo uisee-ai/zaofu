@@ -19,9 +19,12 @@ spec:
     # children. A caller can raise effort for a dedicated role override.
     stuck_threshold_seconds: 600
     lifecycle: {mode: on_demand, idle_seconds: 600}
-    model: ${ZF_CODEX_MODEL:-gpt-6.1-sol}
+    model: gpt-6-luna
     model_reasoning_effort: medium
     contextWindowTokens: ${ZF_CODEX_CONTEXT_WINDOW_TOKENS:-120000}
+  # Impl reads its boundary at dispatch and opens the handoff method at completion.
+  roleSkillBundles:
+    impl: [zf-yoke-dev-worker-role-context]
   prdRef: ${ZF_PRD_REF:-docs/prd/TODO.md}
   targetRoot: .
   qualityFloor: product-demo
@@ -106,8 +109,11 @@ spec:
   project:
     name: zaofu
     state_dir: .zf
+  channel:
+    codex_model: gpt-6-luna
   orchestrator:
     backend: codex
+    model: gpt-6-astra
     max_turns: 80
     wake_min_interval_s: 5
   roles:
@@ -119,6 +125,7 @@ spec:
       instance_id: research_root
       role_kind: reader
       backend: codex
+      model: gpt-6-luna
       model_reasoning_effort: high
       permission_mode: bypass
       transport: tmux
@@ -131,6 +138,7 @@ spec:
       instance_id: source_researcher
       role_kind: reader
       backend: codex
+      model: gpt-6-luna
       model_reasoning_effort: high
       permission_mode: bypass
       transport: tmux
@@ -143,6 +151,7 @@ spec:
       instance_id: product_analyst
       role_kind: reader
       backend: codex
+      model: gpt-6-luna
       model_reasoning_effort: high
       permission_mode: bypass
       transport: tmux
@@ -155,6 +164,7 @@ spec:
       instance_id: technical_analyst
       role_kind: reader
       backend: codex
+      model: gpt-6-luna
       model_reasoning_effort: high
       permission_mode: bypass
       transport: tmux
@@ -167,6 +177,7 @@ spec:
       instance_id: risk_critic
       role_kind: reader
       backend: codex
+      model: gpt-6-luna
       model_reasoning_effort: high
       permission_mode: bypass
       transport: tmux
@@ -179,6 +190,7 @@ spec:
       instance_id: synthesizer
       role_kind: reader
       backend: codex
+      model: gpt-6-luna
       model_reasoning_effort: high
       permission_mode: bypass
       transport: tmux
@@ -193,6 +205,7 @@ spec:
       instance_id: orchestrator
       role_kind: reader
       backend: codex
+      model: gpt-6-astra
       model_reasoning_effort: high
       context_window_tokens: ${ZF_CODEX_CONTEXT_WINDOW_TOKENS:-200000}
       permission_mode: bypass
@@ -249,6 +262,12 @@ spec:
       provision_paths: [.venv, web/node_modules]
     run_manager:
       backend: codex
+      resident_agent:
+        model: gpt-6-luna
+      source_repair:
+        model: gpt-6-luna
+    evolution:
+      model: gpt-6-luna
     git:
       candidate_base_ref: dev
       ship_target_branch: dev
