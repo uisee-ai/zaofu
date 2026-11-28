@@ -144,7 +144,7 @@ def test_same_sha_history_and_replaced_vote_are_inspectable_only(tmp_path):
 
 @pytest.mark.parametrize("fault", ["", "prior-publication", "wrong-plan", "non-kernel", "ambiguous-roster", "wrong-failure"])
 def test_discovery_retry_preserves_the_exact_candidate_publication(fault):
-    from zf.runtime.goal_judge_admissions import _follows_publication
+    from zf.runtime.goal_candidate_batch import discovery_follows_publication
 
     identity = dict(candidate_ref=REF, candidate_head_commit=TARGET, task_map_generation=GEN, plan_artifact_package_digest="d" * 64)
     parent = event("flow.discovery.requested", "request", cause="old" if fault == "prior-publication" else "publication", **identity)
@@ -161,7 +161,7 @@ def test_discovery_retry_preserves_the_exact_candidate_publication(fault):
         events.insert(2, event("fanout.started", "other", fanout_id="initial", trigger_event_id=parent.id))
     elif fault == "wrong-failure":
         retry.causation_id = start.id
-    assert _follows_publication(events, {e.id: e for e in events}, retry, retry.type, "publication") == (fault == "")
+    assert discovery_follows_publication(events, {e.id: e for e in events}, retry, retry.type, "publication") == (fault == "")
 
 
 def test_old_independent_verify_contract_retains_its_admitted_results(tmp_path):
