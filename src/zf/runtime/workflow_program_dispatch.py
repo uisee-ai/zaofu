@@ -6,30 +6,10 @@ import json
 from pathlib import Path
 
 from zf.core.workflow.flow_metadata import flow_metadata_for
+from zf.core.workflow.run_program_frontier import expression_value
 from zf.core.workflow.run_program_schema import RunProgramError, validate_value
 from zf.runtime.call_result_envelope import hydrate_call_result_envelope, write_immutable_json_sidecar
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
-
-
-def expression_value(expr, values):
-    if "var" in expr:
-        return values[expr["var"]]
-    if "field" in expr:
-        return expression_value(expr["of"], values)[expr["field"]]
-    if "literal" in expr:
-        return expr["literal"]
-    if "list" in expr:
-        return [expression_value(item, values) for item in expr["list"]]
-    if "object" in expr:
-        return {key: expression_value(item, values) for key, item in expr["object"].items()}
-    if "not" in expr:
-        return not expression_value(expr["not"], values)
-    if "compare" in expr:
-        lhs, rhs = (expression_value(item, values) for item in expr["values"])
-        return (lhs == rhs) if expr["compare"] == "eq" else (lhs != rhs)
-    if "range" in expr:
-        return list(range(expr["range"]))
-    raise RunProgramError("unknown expression in compiled instructions")
 
 
 def _prior_outputs(runtime, refs, *, run_id, contract_digest, required):

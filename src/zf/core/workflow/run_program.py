@@ -209,6 +209,8 @@ def compile_run_program(source: str, contract: dict, *, capabilities: dict[str, 
         raise RunProgramError("program expression nesting exceeds the compiler limit") from exc
     if not instructions or instructions[-1]["kind"] != "return" or not compiler.steps:
         reject(main, "program requires operations and a final structured return")
+    from zf.core.workflow.run_program_frontier import assert_control_bound
+    assert_control_bound(instructions)
     if worst > checked["max_operations"]:
         reject(main, f"worst-case operation count {worst} exceeds max_operations")
     ir = {"schema_version": "run-program.v1", "compiler": COMPILER, "interface": INTERFACE,

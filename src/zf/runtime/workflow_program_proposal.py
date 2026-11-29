@@ -130,4 +130,9 @@ def review_program(state_dir: Path, request: Mapping) -> dict:
         return {}
     short = hydrate_sidecar_ref(state_dir, synthesis["short_flow_spec_ref"]).payload
     ref = short.get("program_ref")
-    return {"reference": ref, **read_program(state_dir, ref, request=request)} if ref else {}
+    if not ref:
+        return {}
+    from zf.core.workflow.run_program_frontier import project_frontier
+    frozen = read_program(state_dir, ref, request=request)
+    preview = project_frontier(frozen["ir"], frozen["draft"]["inputs"], run_id="proposal-preview")
+    return {"reference": ref, **frozen, "initial_frontier": preview}
