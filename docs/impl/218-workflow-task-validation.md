@@ -90,3 +90,15 @@ PYTHONPATH=src python -m pytest -q --no-cov -m 'host or not host' tests/e2e/test
 - `tests/e2e/test_program_frontier_handoff.py` 的四组隔离场景通过。3 项时复核 3 项，0 项时跳过成员复核，重建 Orchestrator 后继续未完成的成员。缺一份回执和取消均阻止交付。在完整运行上，每次只有一个 `workflow.program.returned`、一个 `artifact.delivery.verified` 和一个 `run.goal.completed`。这些场景的 Reader 使用确定性测试提供方。
 - 编译、前沿、旧操作恢复、正式宿主、语义提交和 Run 准入的定向组通过 163 项；另行选择真实 Docker 标记的探测通过 1 项。仓库合并前合同、文档和结构门通过 53 项。
 - T12 的独立观测中，真实 Astra 又生成一份 CLI 版本比对提案，首稿为两次宿主探测、差异发现、按成员复核、合成及独立验收。请求 `workflow-ce2bcee2a9ac2695`，程序编译摘要 `6fd89468139141a33b24f74b7f4cf457a2a214eaa5389b46d00be6e22aa582e4`。真实来源和可批准状态已确认，产品交付的分母另计。
+
+## T12 · 真实 Reader 的两个独立交付
+
+[真实执行与工件回执](218-real-program-results.json)保留逐步骤成本、重试、原始宿主摘要、正式交付回执和实际报告。OA 使用 Astra，Reader 全部使用 Codex/Luna。Reader 在一次性容器里打开隔离工件，每项记账的读取都与提供方轨迹的真实返回正文比对。原生 kernel 保留准入、最终核验和完成门。
+
+- CLI 三项行为变化为 `list: items → rows`、`status: ready → available` 和 `config: text → json`。两个真实 Docker 宿主回执绑定两个提交，3 项均由独立席位复核。共 10 次 Reader 模型调用，输入 1,084,689 token（含缓存）。报告与 Run 各有一份完成回执。
+- 日历交付报告说明了第二版新增的可选 `timezone` 字段。上游第二位 Reader 的结构化结果为空。报告明确记录这个缺口，合成者和最终 Reader 都打开原始 `records.txt` 复核结论。共 7 次 Reader 调用，输入 530,797 token（含缓存）。这表明结构合法本身不能保证语义完整。
+- 两个最终 Reader 各需 101 和 69 页输入。保留各次漏页和无效 JSON 的结果。最终提交复用了同一 Run、角色与 attempt 先前完整交付的配置页，分别为 41 页和 1 页。对业务产物和宿主回执的独立复核仍用本次实际读取。这里的成本只统计 Reader，不能据此计算整份 PRD 的成本或通过率。
+
+## T12 · 零差异、缺回执和重启的实测结果
+
+第三个项目仅修改文档，保留两次真实 Git 探测的原始输出。重放前例 Astra 程序并按新目标重新批准，编译摘要完全相同。暂扣差异清单时有 2 次宿主操作、1 次在途清单操作、0 份完成回执。重新交接给新的 Orchestrator 后，0 项成员复核、1 项已验收工件、1 份 Run 完成回执。7 次 Luna 调用合计 453,482 输入 token（其中 340,096 为缓存）、9,509 输出 token；前三次报告提交失败，最后两次调用使用原生结构化输出。三例共 24 次 Reader 模型调用。全部逐次成本、原文、读页回执、结构化输出标记和工件摘要见[实测工件账本](218-real-program-results.json)。该组统计不含 OA 成本。
