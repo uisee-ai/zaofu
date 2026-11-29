@@ -88,6 +88,22 @@ def summary(project, preview):
         configured_run_limits={},
         aliases=run_aliases(events),
     )
+    from zf.runtime.workflow_program_pipeline import plan_generation
+    from zf.runtime.product_acceptance import product_acceptance_binding_from_package
+    from zf.runtime.product_milestones import milestones
+
+    plan = plan_generation(
+        state, events, request, contract_digest=admission.payload["run_contract_digest"]
+    )
+    product = (
+        product_acceptance_binding_from_package(state, plan["plan_package_ref"]).get(
+            "spec"
+        )
+        or {}
+        if plan
+        else {}
+    )
+    named = milestones(product)
     ops = reduce_workflow_operations(events, workflow_run_id=request)
     return {
         "schema_version": "spec218-prd-trial.v1",
@@ -101,6 +117,12 @@ def summary(project, preview):
         "workers": "gpt-6-luna",
         "snapshot_at": events[-1].ts,
         "checkpoints": transitions,
+        "formal_product_plan": {
+            "generation_id": plan["generation_id"] if plan else None,
+            "journeys": len(product.get("user_journeys", [])),
+            "named_milestones": len(named),
+            "interim_review_eligible": bool(named),
+        },
         "operations_by_status": dict(Counter(o["status"] for o in ops.values())),
         "dispatched_readers_by_stage": dict(
             Counter(

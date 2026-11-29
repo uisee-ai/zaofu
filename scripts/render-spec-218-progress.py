@@ -18,6 +18,7 @@ VALIDATION = Path("docs/impl/218-workflow-task-validation.md")
 TRIAL = Path("docs/impl/218-stage-method-results.json")
 DELIVERIES = Path("docs/impl/218-real-program-results.json")
 PRD_TRIAL = Path("docs/impl/218-parcel-prd-trial.json")
+MATRIX = Path("docs/impl/218-prd-qualification-matrix.json")
 STATES = ("待执行", "进行中", "待实测", "阻塞", "已完成")
 
 
@@ -75,7 +76,8 @@ def sections(rows: list[list[str]]) -> tuple[str, str]:
                f'<p><a href="../../impl/{VALIDATION.name}">逐项验证记录</a> · '
                f'<a href="../../impl/{TRIAL.name}">28 次 Skill 评测明细</a> · '
                f'<a href="../../impl/{DELIVERIES.name}">真实执行与工件回执</a> · '
-               f'<a href="../../impl/{PRD_TRIAL.name}">Parcel PRD 实测与计量</a></p>\n'
+               f'<a href="../../impl/{PRD_TRIAL.name}">Parcel PRD 实测与计量</a> · '
+               f'<a href="../../impl/{MATRIX.name}">整份 PRD 验收矩阵</a></p>\n'
                f'<details open><summary>查看 {len(rows)} 项任务、依赖和验收指标</summary>\n'
                + "\n".join(cards) + "\n</details></section>")
     return "\n\n".join(markdown), webpage
@@ -117,7 +119,8 @@ def main() -> None:
         for source, destination in ((VALIDATION, Path("impl") / VALIDATION.name),
                                     (TRIAL, Path("impl") / TRIAL.name),
                                     (DELIVERIES, Path("impl") / DELIVERIES.name),
-                                    (PRD_TRIAL, Path("impl") / PRD_TRIAL.name), (REGISTER, REGISTER)):
+                                    (PRD_TRIAL, Path("impl") / PRD_TRIAL.name), (MATRIX, Path("impl") / MATRIX.name),
+                                    (REGISTER, REGISTER)):
             target = args.site_dir / destination
             if not args.check:
                 target.parent.mkdir(parents=True, exist_ok=True)
