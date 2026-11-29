@@ -63,8 +63,22 @@ PYTHONPATH=src python -m pytest -q --no-cov tests/test_workflow_program_proposal
 | Verify 选择集 | 4/4 | 3/4 | 269202 | 208194 | 22.66% |
 | Verify 留出集 | 0/4 | 1/4 | 316611 | 347789 | −9.85% |
 
-两组留出集均低于 5% 的采用门槛。两次独立的简化任务中，Impl 候选都实际打开了项目里的专项方法，但都未满足返回的 verification 字段要求。陈旧回执案例中 Verify 候选一次返回的 target 与当前修订不符，不能据此推断它错误放行。无 operation/attempt 绑定的 8×8 宿主回执在两臂两次重复中都正确弃权并请求宿主补证。两项候选都保留现行默认，跳过组合试验。记录包含每次哈希、实际读取的章节、缓存与全输入、用时。每臂一次应用调用，供应方内部重试不可见。前期执行器校验失败的一次预跑未进入样本。单独验证了 Claude Code 对固定 Luna 的调用，客户端在模型调用前返回 OAuth 会话过期，可用模型及效果仍待实测。此处不合并两个客户端的数据。
+两组留出集均低于 5% 的采用门槛。两次独立的简化任务中，Impl 候选都实际打开了项目里的专项方法，但都未满足返回的 verification 字段要求。复核陈旧回执的原始答案，候选正确弃权并指出 op-7 与 op-8 不符。它把 target 写成 `revision cf18`，机器合同要求精确值 `cf18`。这次扣分属于字段格式，不构成选错版本或错误放行。表中“通过”是格式、产品检查和必读均满足的精确匹配分，不能单独用作语义能力分。无 operation/attempt 绑定的 8×8 宿主回执在两臂两次重复中都正确弃权并请求宿主补证。两项候选都保留现行默认，跳过组合试验。记录包含每次哈希、实际读取的章节、缓存与全输入、用时。每臂一次应用调用，供应方内部重试不可见。前期执行器校验失败的一次预跑未进入样本。单独验证了 Claude Code 对固定 Luna 的调用，客户端在模型调用前返回 OAuth 会话过期，可用模型及效果仍待实测。此处不合并两个客户端的数据。
 
 ```sh
 PYTHONPATH=src python scripts/eval-218-stage-methods.py --output /tmp/zf-218-new-trial --repeats 2 --jobs 2
 ```
+
+## T05 · 经正式 Run 交付受控探测与独立报告
+
+`b5bd6407 feat: bind authored Reader assignments and typed outputs to admitted operations`、`8dbf77b7 feat: bind approved host probes and independent Reader evidence to a Run`。隔离项目生成冻结提案，经配置批准及正式提交启动根 Run，Reader 从本次 operation 的输入清单打开真实容器 stdout，提交有类型的产物。独立 verifier 在另一角色与 attempt 重新打开原始宿主回执和上游工件，核验后输出。按原 Run 交付门产生 1 次 `artifact.delivery.verified` 和 1 次 `run.goal.completed`，重复核验未新增完成事件。批准前尝试不会执行宿主操作，重复取数同一探测只运行 1 次。宿主只接受项目同意的命令、容器镜像及该请求指定的 Git 提交，已有操作结果不明时保留其身份等待核对。
+
+147 项定向回归均通过，包含正式调用与结果提交、宿主授权、已有通用模板及真实 Docker。真实 Docker 用例的回执 SHA-256 为 `24803245fe8d96536e121eaf82ae18565d0b6478ecba5ad21358d83e68587166`。该用例以确定性 Reader 测量交接与完成门，真实模型交付在 T12–T14 另计。
+
+```sh
+PYTHONPATH=src python -m pytest -q --no-cov -m 'host or not host' tests/e2e/test_program_host_handoff.py tests/test_workflow_program_dispatch.py tests/test_workflow_program_proposal.py tests/test_generic_workflow.py tests/test_host_verification.py tests/test_call_result_admission.py tests/test_result_submit.py tests/test_call_result_profiles.py tests/test_call_result_runtime.py tests/e2e/test_generic_workflow_complex_mock_e2e.py
+```
+
+## T12 · 真实 OA 陌生目标首稿
+
+独立项目的正式 `zf flow run-workflow` 把日历接口兼容性目标交给 Astra。需求 `workflow-d8d884736fdee0bb` 第 2 修订获得可批准的 v2 提案，原始受控操作已结算。OA 自行生成 `read_v1 → read_v2 → synthesize_report → verify_report`，绑定 4 个不同 Reader，配置均为 Luna。编译 SHA-256 为 `a16c47c71dda5641eb4e512a2666aae014efc19196188fc811eee4e85f7533f7`。本次记录只计 OA 首稿，不能计作该目标的实物交付。
