@@ -35,6 +35,7 @@ from zf.runtime.workflow_task_input_artifacts import (
     materialize_task_workflow_input,
 )
 from zf.runtime.workflow_paths import project_path
+from zf.runtime.workflow_request_io import compact_text as _compact_text
 
 def build_flow_intake(
     *,
@@ -124,7 +125,7 @@ def build_flow_intake(
     requested_kind = str(kind or "").strip().lower()
     objective_text = str(objective or source_text or source_ref or "").strip()
     if requested_kind != "workflow":
-        objective_text = " ".join(objective_text.split())
+        objective_text = _compact_text(objective_text)
     # Parent checkout names are transport context, not request semantics.
     source_hint = Path(source_ref).name if source_ref else ""
     inferred_kind = _infer_request_kind(
