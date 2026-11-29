@@ -134,6 +134,7 @@ def test_formal_intake_synthesis_proposal_pins_frozen_body(tmp_path, monkeypatch
     from zf.core.events.writer import EventWriter
     from zf.runtime.workflow_requests import revise_workflow_request
 
+    monkeypatch.chdir(tmp_path)
     path = tmp_path / "zf.yaml"
     _write_base_config(path)
     state = tmp_path / ".zf"

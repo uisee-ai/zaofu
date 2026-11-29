@@ -75,6 +75,27 @@ def _prior_outputs(runtime, refs, *, run_id, contract_digest, required):
     return values, evidence
 
 
+def require_approved_program(runtime, payload, run_id, events):
+    from zf.runtime.artifact_delivery_result import load_bound_run_contract
+    from zf.runtime.pause_lifecycle import is_dispatch_paused
+    from zf.runtime.run_admission import build_run_admission_projection
+
+    entry = build_run_admission_projection(events).runs.get(run_id)
+    if not entry or entry.status != "running" or not entry.admitted_event_id or is_dispatch_paused(runtime.state_dir, events=events):
+        raise RunProgramError("program dispatch requires an active admitted Run")
+    admitted = next(e for e in events if e.id == entry.admitted_event_id)
+    if (admitted.origin != "kernel" or admitted.actor != "orchestrator"
+            or not payload.get("run_contract_digest") or admitted.payload.get("run_contract_digest") != payload["run_contract_digest"]):
+        raise RunProgramError("program dispatch is not bound to this Run contract")
+    contract = load_bound_run_contract(runtime.state_dir, payload)
+    workflow = contract["workflow"]
+    if (not workflow.get("proposal_digest") or workflow.get("proposal_digest") != payload.get("workflow_generation")
+            or workflow.get("generic_workflow_contract_digest") != payload.get("generic_workflow_contract_digest")
+            or Path(contract["project"]["root"]).resolve() != Path(runtime.project_root).resolve()):
+        raise RunProgramError("program proposal, registered contract or project changed")
+    return workflow["generic_workflow_contract"]
+
+
 def pin_program_step(runtime, payload, *, run_id, stage_id, operation_id, attempt_id):
     payload.pop("program_step_ref", None)
     if payload.get("flow_kind") != "workflow":
@@ -86,11 +107,20 @@ def pin_program_step(runtime, payload, *, run_id, stage_id, operation_id, attemp
     if stage_id not in steps or payload.get("generic_workflow_contract_digest") != metadata["generic_workflow_contract_digest"]:
         raise RunProgramError("program dispatch does not match the approved stage or contract")
     step = steps[stage_id]
+    approved = require_approved_program(runtime, payload, run_id, runtime.event_log.read_all())
+    if approved.get("program_steps", {}).get(stage_id) != step:
+        raise RunProgramError("stage differs from its signed program")
     ins = step["instruction"]
     required = {p["source"]: p for p in payload["workflow_input_ports"] if p["source"] != "external.request"}
     values, evidence = _prior_outputs(runtime, payload.get("input_result_refs") or [], run_id=run_id,
                                       contract_digest=metadata["generic_workflow_contract_digest"], required=required)
     values["request"] = step["request"]
+    for call in step.get("host_calls", []):
+        from zf.runtime.workflow_program_host import fulfil
+        body, receipt = fulfil(runtime, payload, run_id=run_id, step=step, call=call,
+                               arguments=expression_value(call.get("inputs", {"list":[]}), values))
+        values[call["bind"]] = body
+        evidence.append(receipt)
     bound = {"schema_version": "workflow-program-step.v1", "workflow_run_id": run_id, "stage_id": stage_id,
              "operation_id": operation_id, "attempt_id": attempt_id, "source_sha256": step["source_sha256"],
              "compiled_sha256": step["compiled_sha256"], "capability": ins["capability"], "task": ins.get("task", ""),
@@ -114,6 +144,26 @@ def read_step(state_dir: Path, ref: dict) -> dict:
     return item
 
 
+def authorized_host_receipts(state_dir, result, events):
+    from zf.runtime.workflow_operation import reduce_workflow_operations
+    ref, op = result.get("program_step_ref"), result.get("operation_id")
+    if not ref or not op:
+        return set()
+    operation = reduce_workflow_operations(events).get(op) or {}
+    if not operation.get("request_ref") or operation.get("workflow_run_id") != result.get("workflow_run_id"):
+        return set()
+    request = hydrate_sidecar_ref(state_dir, operation["request_ref"]).payload["request"]
+    if (request.get("result_identity") or {}).get("program_step_ref") != ref:
+        return set()
+    bound = read_step(state_dir, ref)
+    recorded = {e.payload["receipt_ref"]["ref"] for e in events if
+                e.type == "runtime.action.attempt.completed" and e.origin == "kernel" and e.actor == "workflow-host"
+                and e.payload.get("workflow_run_id") == bound["workflow_run_id"]
+                and e.payload.get("compiled_sha256") == bound["compiled_sha256"]
+                and isinstance(e.payload.get("receipt_ref"), dict)}
+    return recorded & {a["ref"] for a in bound["evidence"] if a["kind"] == "program_host_receipt"}
+
+
 def semantic_issues(state_dir, ref, result):
     try:
         step = read_step(state_dir, ref)
@@ -121,6 +171,11 @@ def semantic_issues(state_dir, ref, result):
         if not isinstance(outputs, dict) or set(outputs) != {"result"}:
             raise RunProgramError("return the single declared outputs.result field")
         validate_value(outputs["result"], step["output_schema"], step["stage_id"] + ".result")
+        receipts = {a["ref"] for a in step["evidence"] if a["kind"] == "program_host_receipt"}
+        field = "verification_evidence_refs" if step["capability"] == "agent.verify" else "evidence_refs"
+        cited = result.get(field, [])
+        if receipts and (not isinstance(cited, list) or not receipts <= {x for x in cited if isinstance(x, str)}):
+            raise RunProgramError(f"open and cite the bound raw host receipts in {field}")
     except (OSError, ValueError) as exc:
         return [{"field": "outputs.result", "code": "program_output_invalid", "message": str(exc)}]
     return []
@@ -134,4 +189,7 @@ def briefing(state_dir, ref):
     return ["## Assigned program step", bound["task"], "Inputs: " + inputs,
             "Frozen assignment: " + ref["ref"], "Admitted input evidence: " + json.dumps(
                 [a["ref"] for a in bound["evidence"]], ensure_ascii=False),
+            *(["Open each raw host receipt and cite it in " + ("verification_evidence_refs" if
+                bound["capability"] == "agent.verify" else "evidence_refs") + "."] if
+                any(a["kind"] == "program_host_receipt" for a in bound["evidence"]) else []),
             "Return outputs.result with this exact schema: " + json.dumps(bound["output_schema"], ensure_ascii=False)]

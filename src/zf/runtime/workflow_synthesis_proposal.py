@@ -57,7 +57,9 @@ def build_synthesis_proposal(
         from zf.runtime.workflow_requests import load_workflow_request
         frozen = read_program(state_dir, short_spec["program_ref"],
                               request=load_workflow_request(state_dir, result["request_id"]))
-        generic_entry = frozen["ir"]["steps"][0]["step"]
+        from zf.core.workflow.run_program_graph import stage_graph
+        graph, _ = stage_graph(frozen)
+        generic_entry = graph["entry"]
     return build_flow_submit_preview(
         config_path=Path(str(operation_context.get("config_ref") or "")),
         intake_path=Path(str(operation_context.get("intake_ref") or "")),

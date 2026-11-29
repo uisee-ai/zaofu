@@ -17,6 +17,13 @@ from zf.runtime.workflow_requests import load_workflow_request
 from zf.runtime.workflow_synthesis import run_workflow_synthesis
 
 
+@pytest.fixture(autouse=True)
+def compiled_authority(monkeypatch):
+    # The formal approval and pre-admission denial are exercised through Orchestrator in the host E2E.
+    monkeypatch.setattr("zf.runtime.workflow_program_dispatch.require_approved_program",
+                        lambda runtime, *_: flow_metadata_for(runtime.config, "workflow"))
+
+
 def workflow(tmp_path):
     state, req, args = setup(tmp_path)
     result = run_workflow_synthesis(**args, candidate_result=candidate(req))

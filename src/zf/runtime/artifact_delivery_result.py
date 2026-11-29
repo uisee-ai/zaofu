@@ -795,9 +795,10 @@ def _runtime_binding_issues(
         artifact_delivery_evidence_binding_issues,
     )
 
+    from zf.runtime.workflow_program_dispatch import authorized_host_receipts
     issues.extend(artifact_delivery_evidence_binding_issues(
-        result,
-        admitted_envelopes=admitted_envelopes,
+        result, admitted_envelopes=admitted_envelopes,
+        host_receipts=authorized_host_receipts(state_dir, result, events),
     ))
 
     current_generation = ""

@@ -55,21 +55,43 @@ def stage_graph(frozen: Mapping[str, Any]) -> tuple[dict, dict]:
     except (KeyError, ValueError, TypeError) as exc:
         raise GenericWorkflowError(f"invalid program: {exc}") from exc
     rows = ir["instructions"]
-    if any(i["kind"] != "agent" for i in rows[:-1]):
+    if any(i["kind"] not in {"agent", "tool"} for i in rows[:-1]):
         raise GenericWorkflowError("program preview available; this instruction needs a runtime continuation")
     roles = draft["roles"]
     if (len(rows) < 3 or rows[-2].get("capability") != "agent.verify"
             or rows[-1]["value"]["object"].get("verdict") != {"var": rows[-2]["bind"]}
-            or set(roles) != {item["step"] for item in rows[:-1]}):
+            or set(roles) != {item["step"] for item in rows[:-1] if item["kind"] == "agent"}):
         raise GenericWorkflowError("program requires complete role bindings and a final independent verifier")
     tasks, producers, instructions = [], {}, {}
+    host_values, pending_hosts = {}, []
     for item in rows[:-1]:
         step, capability = item["step"], item["capability"]
+        if item["kind"] == "tool":
+            if (capability != "host.probe" or not policy.get("host_verification")
+                    or ir["contract"]["outputs"][item["output"]] != {
+                        "type":"object", "properties":{"receipt":{"type":"string"}}}):
+                raise GenericWorkflowError("host.probe requires a registered probe and a typed receipt reference")
+            if item["bind"] in producers or item["bind"] in host_values:
+                raise GenericWorkflowError("host bindings require distinct variables")
+            host_values[item["bind"]] = item
+            pending_hosts.append(item["bind"])
+            continue
         if step not in roles or roles[step] not in policy["reader_roles"]:
             raise GenericWorkflowError(f"{step} lacks a registered Reader")
         role = bounded_identifier(roles[step], "reader")
         symbol = item["bind"]
-        names = sorted(_sources(item["inputs"]) if "inputs" in item else [])
+        reads = _sources(item.get("inputs", {"list": []}))
+        needed_hosts = set(pending_hosts) | (reads & host_values.keys())
+        if item is rows[-2]:
+            needed_hosts.update(host_values)
+        for host_name in reversed(host_values):
+            if host_name in needed_hosts:
+                deps = _sources(host_values[host_name].get("inputs", {"list": []}))
+                reads.update(deps)
+                needed_hosts.update(deps & host_values.keys())
+        ordered_hosts = [value for key, value in host_values.items() if key in needed_hosts]
+        names = sorted(reads - host_values.keys())
+        pending_hosts.clear()
         inputs = []
         for name in names:
             if name == "request":
@@ -87,6 +109,11 @@ def stage_graph(frozen: Mapping[str, Any]) -> tuple[dict, dict]:
         instructions[step] = {"instruction": item, "request": draft["inputs"],
                               "result_schema": ir["contract"]["outputs"][item["output"]],
                               "source_sha256": ir["source_sha256"], "compiled_sha256": ir["compiled_sha256"]}
+        if ordered_hosts:
+            instructions[step]["host_calls"] = ordered_hosts
+            instructions[step]["host_policy_digest"] = digest(policy["host_verification"])
+        if symbol in host_values:
+            raise GenericWorkflowError("Agent and host bindings cannot alias")
         producers[symbol] = (step, kind)
     returned = rows[-1]["value"]["object"]
     required = frozen.get("required_artifacts")
@@ -118,5 +145,5 @@ def validate_program_config(config) -> None:
             readers[task["name"]] = role.instance_id
         verifier = readers[contract["tasks"][-1]["name"]]
         for ref in contract["completion_profile"]["required_artifacts"]:
-            if readers[ref.split(".")[0]] == verifier:
+            if readers[ref.rsplit(".", 1)[0]] == verifier:
                 raise GenericWorkflowError("producer and independent verifier resolve to the same instance")
