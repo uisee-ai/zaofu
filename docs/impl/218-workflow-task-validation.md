@@ -41,3 +41,30 @@ PYTHONPATH=src python -m pytest -q --no-cov tests/test_writer_stage_skills.py \
 ```
 
 上述 237 项通过。通用图和 Task Pipeline 的两份确定性端到端测试文件共 7 项通过。仓库哨兵 53 项通过。全输入 token 与用户交付质量由 T11 和 T14 分开实测。
+
+## T04 · 从 OA 合成到可复查的提案
+
+实现提交 `43b8961e feat: freeze authored synthesis programs and verify their proposal bindings`。正式入口的显式请求可使用 v2，旧 v1 合成照原合同恢复。程序冻结需求修订、原始源码、闭合数据类型、编译产物、成员与调用预算、项目能力、Reader 绑定和最终产物。提案比较返回名称与实际生产端口，检查冻结正文摘要。预检覆盖独立 Reader、错误能力、伪造源与同权自验，并模拟纠正回复已落盘时重启。正式 intake → synthesis → proposal 的预检获得可批准结果，业务派发为零。此结果只验收提案，后续执行由 T05、T06 单独验收。
+
+```sh
+PYTHONPATH=src python -m pytest -q --no-cov tests/test_workflow_program_proposal.py tests/test_workflow_synthesis.py tests/test_workflow_synthesis_input_correction.py tests/test_workflow_synthesis_support.py tests/test_workflow_synthesis_stop.py tests/test_generic_workflow.py tests/e2e/test_generic_workflow_complex_mock_e2e.py tests/test_run_program.py tests/test_run_workflow_intake.py tests/test_structure_discipline.py
+```
+
+上述 130 项全部通过。
+
+## T11 · 已取得的 Codex 配对结果
+
+`da19a2ea test: measure stage method discovery and verifier reading on paired Luna turns`。7 个固定交接案例，每例 2 次独立重复，两臂交替先后，共 28 个有效 Codex CLI 0.172.0 / gpt-6-luna 调用。对照使用 v5 实际分派的阶段包。Impl 候选把专项简化方法移出 9 项可见清单（变为 8），仍可从项目库发现，两臂必读均为 1。Verify 候选保留 9 项可见、2 项必读，将角色正文按 Task、Candidate、恢复分读。只核对当前已实现的单阶段试验；多里程碑程序与真实 PRD 资格独立计数。[逐次结果与可见章节](218-stage-method-results.json)
+
+| 阶段与样本 | 当前通过 | 候选通过 | 当前总输入 | 候选总输入 | 候选节省 |
+| --- | --- | --- | ---: | ---: | ---: |
+| Impl 选择集 | 0/2 | 1/2 | 176443 | 168130 | 4.71% |
+| Impl 留出集 | 2/4 | 1/4 | 298759 | 354814 | −18.76% |
+| Verify 选择集 | 4/4 | 3/4 | 269202 | 208194 | 22.66% |
+| Verify 留出集 | 0/4 | 1/4 | 316611 | 347789 | −9.85% |
+
+两组留出集均低于 5% 的采用门槛。两次独立的简化任务中，Impl 候选都实际打开了项目里的专项方法，但都未满足返回的 verification 字段要求。陈旧回执案例中 Verify 候选一次返回的 target 与当前修订不符，不能据此推断它错误放行。无 operation/attempt 绑定的 8×8 宿主回执在两臂两次重复中都正确弃权并请求宿主补证。两项候选都保留现行默认，跳过组合试验。记录包含每次哈希、实际读取的章节、缓存与全输入、用时。每臂一次应用调用，供应方内部重试不可见。前期执行器校验失败的一次预跑未进入样本。单独验证了 Claude Code 对固定 Luna 的调用，客户端在模型调用前返回 OAuth 会话过期，可用模型及效果仍待实测。此处不合并两个客户端的数据。
+
+```sh
+PYTHONPATH=src python scripts/eval-218-stage-methods.py --output /tmp/zf-218-new-trial --repeats 2 --jobs 2
+```
