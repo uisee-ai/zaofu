@@ -102,3 +102,9 @@ PYTHONPATH=src python -m pytest -q --no-cov -m 'host or not host' tests/e2e/test
 ## T12 · 零差异、缺回执和重启的实测结果
 
 第三个项目仅修改文档，保留两次真实 Git 探测的原始输出。重放前例 Astra 程序并按新目标重新批准，编译摘要完全相同。暂扣差异清单时有 2 次宿主操作、1 次在途清单操作、0 份完成回执。重新交接给新的 Orchestrator 后，0 项成员复核、1 项已验收工件、1 份 Run 完成回执。7 次 Luna 调用合计 453,482 输入 token（其中 340,096 为缓存）、9,509 输出 token；前三次报告提交失败，最后两次调用使用原生结构化输出。三例共 24 次 Reader 模型调用。全部逐次成本、原文、读页回执、结构化输出标记和工件摘要见[实测工件账本](218-real-program-results.json)。该组统计不含 OA 成本。
+
+## T07、T08、T12 · OA 修订、原生任务代和工件资格
+
+`c703d895` 在正式工作流提交后，以内核 Run 准入事件的 source_event_id、causation_id 和合同摘要识别原始请求。确定性回归 271 项通过；真实容器回归 1 项通过；抽离 OA provider 后相关 62 项通过，仓库哨兵 53 项通过。7 个聚焦接力用例包括修订竞争、越权原线程、未知宿主效果、重启，以及冻结候选先于等待。软件案例中的 Plan 和任务代由原生 API 生成，集成和冻结事实使用合同夹具；真实软件产品交付另计 T13/T14。CLI 三差异、零差异及日历的真实运行结果见 `a81b9dcc` 和[模型、原始回执与工件](218-real-program-results.json)。
+
+可重放命令为 `pytest --no-cov tests/e2e/test_program_revision_handoff.py tests/e2e/test_software_program_wait_handoff.py tests/test_software_program_pipeline.py`，另执行 `pytest --no-cov -m host tests/e2e/test_program_host_handoff.py`。
