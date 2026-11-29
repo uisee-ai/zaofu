@@ -3,7 +3,7 @@
 > 本文件由 `src/zf/cli/main.py::build_parser()` 生成，禁止手工修改。
 > 重新生成：`uv run python scripts/manual-docs.py generate`。
 
-当前共 **70** 个顶层命令 family、**350** 条可寻址命令路径。
+当前共 **70** 个顶层命令 family、**352** 条可寻址命令路径。
 命令描述直接取自 argparse parser，因此描述语言以代码中的 help 为准。
 
 ## `zf agents`
@@ -374,6 +374,8 @@ Draft and preflight short IssueFlow/PrdFlow/RefactorFlow specs
 | `zf flow draft` | Draft a short controller flow YAML |
 | `zf flow intake` | Create a workflow intake artifact |
 | `zf flow preflight` | Check start readiness |
+| `zf flow program-preview` | Check authored source and print its frozen instructions |
+| `zf flow run-workflow` | Prepare a workflow proposal for a new objective |
 | `zf flow start` | Build a safe flow-start proposal; use --dry-run for now |
 | `zf flow submit` | Build a workflow submit event preview; use --dry-run for now |
 

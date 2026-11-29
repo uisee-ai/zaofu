@@ -121,8 +121,10 @@ def build_flow_intake(
     intake_markdown_path.parent.mkdir(parents=True, exist_ok=True)
     workflow_dir.mkdir(parents=True, exist_ok=True)
     source_text = _read_text_ref(source_ref)
-    objective_text = _compact_text(objective or source_text or source_ref)
     requested_kind = str(kind or "").strip().lower()
+    objective_text = str(objective or source_text or source_ref or "").strip()
+    if requested_kind != "workflow":
+        objective_text = " ".join(objective_text.split())
     # Parent checkout names are transport context, not request semantics.
     source_hint = Path(source_ref).name if source_ref else ""
     inferred_kind = _infer_request_kind(
@@ -373,9 +375,6 @@ def _read_text_ref(source_ref: str) -> str:
         return path.read_text(encoding="utf-8")
     except UnicodeDecodeError:
         return path.read_text(encoding="utf-8", errors="replace")
-
-def _compact_text(value: object) -> str:
-    return " ".join(str(value or "").strip().split())
 
 def _render_intake_markdown(payload: dict[str, Any], *, source_text: str = "") -> str:
     lines = [

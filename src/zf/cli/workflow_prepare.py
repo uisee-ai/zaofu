@@ -161,6 +161,8 @@ def run_prepare(args: argparse.Namespace) -> int:
             "allow_missing_env": args.allow_missing_env,
             "retry_failed": getattr(args, "retry_failed", False),
         }
+        if getattr(args, "author_program", False):
+            payload["author_program"] = True
         for key in ("source_root", "target_root"):
             if getattr(args, key):
                 payload[key] = getattr(args, key)

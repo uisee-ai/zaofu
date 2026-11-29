@@ -177,7 +177,7 @@ def prepare_request_revision(
             )
 
     backend = str(payload.get("synthesis_backend") or previous.get("backend") or "")
-    if automatic and not backend:
+    if (automatic or payload.get("author_program") is True) and not backend:
         backend = str(
             payload.get("backend") or config.runtime.run_manager.backend or "codex"
         )
@@ -260,6 +260,7 @@ def prepare_request_revision(
                 "intake_ref": payload.get("intake_ref"),
                 "task_id": payload.get("task_id"),
                 "pattern_id": payload.get("pattern_id"),
+                "author_program": payload.get("author_program") is True,
             }.items()
             if value
         }

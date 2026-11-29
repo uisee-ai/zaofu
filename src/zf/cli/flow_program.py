@@ -14,6 +14,14 @@ def register_preview(subparsers: argparse._SubParsersAction) -> None:
     command.add_argument("--source", required=True, type=Path)
     command.add_argument("--contract", required=True, type=Path, help="JSON request/result schemas and bounds")
     command.set_defaults(func=run_preview)
+    from zf.cli.workflow_prepare import run_prepare
+    intake = subparsers.add_parser("run-workflow", help="Prepare a workflow proposal for a new objective")
+    intake.add_argument("objective")
+    intake.add_argument("--state-dir")
+    intake.add_argument("--enqueue-only", action="store_true")
+    intake.add_argument("--format", choices=["md", "json"], default="md")
+    intake.set_defaults(func=run_prepare, kind="workflow", author_program=True, request=None,
+                        task=None, backend="", allow_missing_env=False, source_root=None, target_root=None)
 
 
 def run_preview(args: argparse.Namespace) -> int:
