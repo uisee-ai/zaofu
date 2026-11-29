@@ -550,6 +550,8 @@ def prepare_call_operation(
             payload.get("effective_config_digest") or ""
         ),
         **({"review_scope_ref": payload["review_scope_ref"]} if payload.get("review_scope_ref") else {}),
+        **({"product_milestone_scope_ref": payload["product_milestone_scope_ref"]}
+           if stage_id == "product-milestone-review" and payload.get("product_milestone_scope_ref") else {}),
         **({"native_input_cgroup": pinned_group} if pinned_group else {}),
         **({"worker_model_planner": payload["worker_model_planner"]} if payload.get("worker_model_planner") else {}),
         "source_manifest_digest": str(source_descriptor.get("sha256") or ""),

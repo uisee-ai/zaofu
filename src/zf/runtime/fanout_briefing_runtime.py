@@ -849,10 +849,13 @@ class FanoutBriefingMixin:
                 "evidence_refs": [],
                 "plan_ports": [],
             })
+            from zf.runtime.plan_port_briefing import software_plan_options
+
             result_guidance.extend(self._plan_artifact_contract_lines())
-            result_guidance.extend(
-                self._plan_port_contract_lines(flow_kind=flow_kind)
-            )
+            result_guidance.extend(self._plan_port_contract_lines(
+                flow_kind=flow_kind,
+                **software_plan_options(self, child_payload.get("workflow_run_id") or context.trace_id),
+            ))
             if produces_task_map:
                 result_guidance.extend([
                     "THIS stage's success event is `task_map.ready`: write the JSON "

@@ -358,6 +358,13 @@ class SemanticResultSubmitService:
                     or any(error["code"] not in {"required_read_missing", "required_input_delivery_missing"}
                            for error in delivery_errors)):
                 return delivery_failure
+        if request.get("product_milestone_scope_ref"):
+            from zf.runtime.product_milestone_review import validate_submission as validate_milestone
+            try:
+                validate_milestone(self.state_dir, request, semantic)
+            except (ValueError, OSError, KeyError, TypeError) as exc:
+                return {"schema_version":"semantic-result-preflight.v1","status":"failed","profile_id":profile_id,
+                        "profile_revision":_revision,"errors":[{"field":"outputs.result","code":"invalid_milestone_review","message":str(exc)}]}
         if request.get("reassessment_scope_ref"):
             from zf.runtime.candidate_reader_reassessment import validate_submission
             issues = []
@@ -468,6 +475,12 @@ class SemanticResultSubmitService:
                 validate_submission(self.state_dir, request, semantic, self.event_log.read_all())
             except (ValueError, OSError, KeyError, TypeError) as exc:
                 raise ResultSubmitError("reader_evidence_scope_invalid", str(exc)) from exc
+        if request.get("product_milestone_scope_ref"):
+            from zf.runtime.product_milestone_review import validate_submission as validate_milestone
+            try:
+                validate_milestone(self.state_dir, request, semantic)
+            except (ValueError, OSError, KeyError, TypeError) as exc:
+                raise ResultSubmitError("invalid_milestone_review", str(exc)) from exc
         profile = self.registry.profile(profile_id, revision)
         assigned_step = (request.get("result_identity") or {}).get("program_step_ref")
         if assigned_step:

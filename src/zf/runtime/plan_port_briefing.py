@@ -3,7 +3,17 @@
 from __future__ import annotations
 
 
-def plan_port_contract_lines(*, flow_kind: str = "") -> list[str]:
+def software_plan_options(runtime, run_id):
+    """Read the approved invocation when preparing a Planner, Critic or retry."""
+    from zf.runtime.workflow_program_run_binding import admitted_program_sources
+
+    if not run_id or not getattr(runtime, "event_log", None):
+        return {}
+    root = admitted_program_sources(runtime.event_log.read_all()).get(run_id)
+    return {"software_program": True} if root and root.payload.get("software_program_ref") else {}
+
+
+def plan_port_contract_lines(*, flow_kind: str = "", software_program: bool = False) -> list[str]:
     lines = [
         "Plan-port contract: when Controlled Artifact Inputs include portable "
         "matrix drafts, enrich them before success and return each ready body "
@@ -63,6 +73,11 @@ def plan_port_contract_lines(*, flow_kind: str = "") -> list[str]:
         "Register. Do not claim `derived_plan_full` when these are only implied "
         "by task titles, source excerpts, or command names.",
     ]
+    if software_program:
+        lines.append("For separable product journeys, declare product_milestones in the Product Acceptance spec. "
+                     "Each milestone names milestone_id, task_ids, journey_ids, and interfaces (formal Plan port name to SHA-256). "
+                     "Assign every journey to a Candidate Reader. Independent interim review uses integrated commits and original "
+                     "smoke receipts. Preserve mandatory journeys and assertions on successor Plans and retest the final candidate.")
     if str(flow_kind or "").strip().lower() == "issue":
         lines.append(
             "Issue compatibility: regression coverage belongs in the canonical "

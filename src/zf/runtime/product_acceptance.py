@@ -154,6 +154,13 @@ def validate_product_acceptance_spec(
                 "required provider qualification must declare ttl_seconds"
             )
 
+    if "product_milestones" in spec:
+        from zf.runtime.product_milestones import milestones
+        try:
+            milestones(spec)
+        except ValueError as exc:
+            raise ProductAcceptanceError(str(exc)) from exc
+
     if "candidate_reader_assignments" in spec or "integration_checks" in spec:
         from zf.runtime.candidate_reader_assignments import validate_reader_assignments
 
@@ -323,6 +330,12 @@ def validate_product_acceptance_report(
                 f"journey_results[{index}] blocked without a blocked assertion"
             )
 
+    if "product_milestones" in spec:
+        from zf.runtime.product_milestones import verify_signed_journeys
+        try:
+            verify_signed_journeys(report, spec)
+        except ValueError as exc:
+            raise ProductAcceptanceError(str(exc)) from exc
     if verdict == "passed" and statuses - {"passed", "waived"}:
         raise ProductAcceptanceError("passed Product Acceptance contains failed journeys")
     if verdict == "rejected" and "failed" not in statuses:

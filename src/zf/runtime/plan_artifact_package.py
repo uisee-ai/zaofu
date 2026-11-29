@@ -677,6 +677,10 @@ def prepare_plan_artifact_package(
         ),
         None,
     )
+    if not product_acceptance_port and prior_body:
+        from zf.runtime.product_milestones import contract_from_package
+        if contract_from_package(state_dir, prior_body).get("product_milestones"):
+            raise PlanArtifactPackageError("A successor Plan omitted the approved product milestone contract")
     if isinstance(product_acceptance_port, Mapping):
         from zf.runtime.product_acceptance import (
             PRODUCT_ACCEPTANCE_SPEC_SCHEMA,
@@ -721,6 +725,10 @@ def prepare_plan_artifact_package(
             product_acceptance_spec = bind_reader_obligations(product_acceptance_spec, candidate_team,
                 frozen="product_acceptance_spec" not in explicit_ports)
             validate_candidate_reader_inputs(product_acceptance_spec, metadata or {}, candidate_port_body)
+            from zf.runtime.product_milestones import check_plan_continuity
+            check_plan_continuity(state_dir, product_acceptance_spec, prior_package=prior_body,
+                ports=bound_ports, task_ids=[t.get("task_id") for t in (task_map or {}).get("tasks", [])],
+                run_id=workflow_run_id)
         except ValueError as exc:
             raise PlanArtifactPackageError(str(exc)) from exc
         if "product_acceptance_spec" in explicit_ports:

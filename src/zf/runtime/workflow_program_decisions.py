@@ -68,6 +68,8 @@ def add_program_nodes(node, edge, run, run_id, rows):
             "needs_decision",
             "等待需求负责人",
         ),
+        "workflow.program.milestones.updated": ("milestone", "active", "产品里程碑接力"),
+        "workflow.program.milestone.review_requested": ("review", "ready", "里程碑等待独立验证"),
         "workflow.program.plan.bound": ("plan", "admitted", "绑定正式任务代"),
         "workflow.program.candidate.bound": ("candidate", "ready", "绑定冻结候选"),
         "workflow.program.blocked": ("decision", "blocked", "程序受阻"),
@@ -84,6 +86,8 @@ def add_program_nodes(node, edge, run, run_id, rows):
         ):
             continue
         kind, status, title = kinds[event.type]
+        if event.type == "workflow.program.milestones.updated":
+            status = p.get("status", status)
         step = (
             p.get("program_logical_step") or p.get("stage_id") or p.get("step_id") or ""
         )
@@ -107,6 +111,13 @@ def add_program_nodes(node, edge, run, run_id, rows):
                 "revision_ref",
                 "generation_ref",
                 "freeze_receipt_ref",
+                "milestones",
+                "handoff_ref",
+                "milestone_id",
+                "scope_ref",
+                "progress_id",
+                "reviews",
+                "target_commit",
             )
             if k in p
         }

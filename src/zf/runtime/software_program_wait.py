@@ -107,6 +107,10 @@ def _resolve(runtime, source, events):
         "workflow.program.plan.bound",
         {"step_id": stages[0]["step"], "generation_ref": current},
     )
+    from zf.runtime.product_milestone_frontier import handoff
+    milestones = handoff(runtime, source, events, current)
+    if milestones and milestones["status"] != "ready":
+        return milestones
     outcome = await_task_pipeline(
         runtime.state_dir, events, run_id=run_id, generation_ref=current
     )
@@ -121,7 +125,7 @@ def _resolve(runtime, source, events):
     return outcome
 
 
-def reconcile(runtime, *, candidate=None):
+def reconcile(runtime, *, candidate=None, resume_readers=False):
     events = runtime.event_log.read_all()
     sources = _invocations(events)
     if candidate is not None:
@@ -131,6 +135,7 @@ def reconcile(runtime, *, candidate=None):
             return True
         sources = {run_id: source}
     for run_id, source in sources.items():
+        released = None
         with locked_path(
             runtime.state_dir / "locks" / ("software-program-" + digest(run_id)[:24])
         ):
@@ -139,6 +144,8 @@ def reconcile(runtime, *, candidate=None):
                 outcome = _resolve(runtime, source, events)
                 if candidate is not None:
                     return outcome.get("candidate_event_id") == candidate.id
+                if resume_readers and outcome.get("candidate_event_id"):
+                    released = next(e for e in events if e.id == outcome["candidate_event_id"])
             except (ValueError, OSError, KeyError, TypeError) as exc:
                 _emit(
                     runtime,
@@ -149,4 +156,12 @@ def reconcile(runtime, *, candidate=None):
                 )
                 if candidate is not None:
                     return False
+        # Native dispatch checks the software gate again. Release the per-Run lock first.
+        if released is not None:
+            stages = {s.id for s in runtime.config.workflow.stages if s.trigger == "candidate.ready"
+                      and s.topology == "fanout_reader" and runtime._fanout_stage_matches_trigger_event(s, released)}
+            started = {e.payload.get("stage_id") for e in runtime.event_log.query(type="fanout.started")
+                       if e.origin == "kernel" and e.payload.get("trigger_event_id") == released.id}
+            if stages - started:
+                runtime._maybe_start_reader_fanout(released)
     return True

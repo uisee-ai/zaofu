@@ -30,9 +30,7 @@ from zf.runtime.workflow_requests import revise_workflow_request
 from zf.runtime.workflow_synthesis import run_workflow_synthesis
 
 
-def test_submitted_software_program_joins_native_plan_and_late_candidate(
-    assembly, monkeypatch
-):
+def submitted_software_program(assembly, monkeypatch):
     base, state, _, body, writer = assembly
     root = base.parent
     monkeypatch.chdir(root)
@@ -140,6 +138,12 @@ def test_submitted_software_program_joins_native_plan_and_late_candidate(
     assert reconcile(runtime) and not writer.event_log.query(
         type="workflow.program.plan.bound"
     )
+    return state, run, inv, runtime, base
+
+
+def test_submitted_software_program_joins_native_plan_and_late_candidate(assembly, monkeypatch):
+    state, run, inv, runtime, base = submitted_software_program(assembly, monkeypatch)
+    root = base.parent
     contract = inv.payload["run_contract_ref"]
     port = _fixture_port(state, "task_map", {"tasks": [{"task_id": "PARCEL-A"}]})
     package = build_plan_artifact_package(
@@ -271,3 +275,16 @@ def test_submitted_software_program_joins_native_plan_and_late_candidate(
     (result,) = writer.event_log.query(type="workflow.program.candidate.bound")
     assert result.payload["candidate_event_id"] == candidate.id
     assert result.payload["freeze_receipt_ref"] == desc
+    # The WRC tick redelivers the original candidate after downtime, then observes its native fanout.
+    released = []
+    monkeypatch.setattr(restarted, "_fanout_stage_matches_trigger_event", lambda *_: True)
+    def start(original):
+        released.append(original.id)
+        assert reconcile(restarted,candidate=original)
+        for stage in restarted.config.workflow.stages:
+            if stage.trigger == "candidate.ready" and stage.topology == "fanout_reader":
+                writer.append(ZfEvent(type="fanout.started", origin="kernel", actor="zf-cli",
+                                      payload={"stage_id":stage.id,"trigger_event_id":original.id}))
+    monkeypatch.setattr(restarted, "_maybe_start_reader_fanout", start)
+    assert reconcile(restarted,resume_readers=True) and reconcile(restarted,resume_readers=True)
+    assert released == [candidate.id]
