@@ -24,10 +24,14 @@ def _root(runtime, events, run_id):
     source = admitted_program_sources(events).get(run_id)
     if not source:
         raise RunProgramError("No submitted root Run for this program revision")
-    approved = require_approved_program(runtime, source.payload, run_id, events)
     _, grant_error = current_run_grant(runtime.config, events, run_id)
     if grant_error:
         raise RunProgramError(grant_error)
+    if source.payload.get("software_program_ref"):
+        from zf.runtime.software_program_revisions import revision_root
+
+        return revision_root(runtime, events, source)
+    approved = require_approved_program(runtime, source.payload, run_id, events)
     control = approved.get("program_control") or {}
     if control.get("revision_mode") != "bounded":
         raise RunProgramError("This Run was approved with a frozen program")
@@ -171,6 +175,12 @@ def admit_revision(runtime, *, run_id, parent, feedback, draft):
     ):
         events = runtime.event_log.read_all()
         source, approved, root, request = _root(runtime, events, run_id)
+        if source.payload.get("software_program_ref"):
+            from zf.runtime.software_program_revisions import admit
+
+            return admit(
+                runtime, events, source, root, request, parent, feedback, draft
+            )
         contract_digest = source.payload["generic_workflow_contract_digest"]
         current = active_revision(
             runtime.state_dir,
@@ -350,45 +360,74 @@ def admit_revision(runtime, *, run_id, parent, feedback, draft):
                 return decide(
                     "An in-flight operation would change identity or dependencies"
                 )
-        payload = {
-            "workflow_run_id": run_id,
-            "contract_digest": contract_digest,
-            "parent": parent,
-            "successor": successor,
-            "draft_digest": draft_digest,
-        }
         evidence = {key: row["result_ref"] for key, row in records.items()}
-        record = {
-            **payload,
-            "schema_version": "workflow-program-revision.v1",
-            "feedback": feedback,
-            "draft_digest": draft_digest,
-            "changed_steps": sorted(changed | (set(after) - set(before))),
-            "inherited_evidence": evidence,
-            "frozen_program_ref": ref,
-            "control": child_control,
-        }
-        descriptor = write_immutable_json_sidecar(
-            runtime.state_dir,
-            record,
-            root="workflow/program/revisions",
-            kind="program_revision",
-            schema_version=record["schema_version"],
-            created_by=ACTOR,
+        return persist_revision(
+            runtime,
+            source,
+            contract_digest,
+            parent,
+            successor,
+            feedback,
+            draft_digest,
+            child_control,
+            sorted(changed | (set(after) - set(before))),
+            evidence,
+            ref,
         )
-        runtime.event_writer.append(
-            ZfEvent(
-                type=ADMITTED,
-                actor=ACTOR,
-                origin="kernel",
-                causation_id=source.id,
-                correlation_id=run_id,
-                payload={
-                    **payload,
-                    "revision_ref": descriptor,
-                    "changed_steps": record["changed_steps"],
-                    "inherited_evidence": evidence,
-                },
-            )
+
+
+def persist_revision(
+    runtime,
+    source,
+    contract_digest,
+    parent,
+    successor,
+    feedback,
+    draft_digest,
+    child_control,
+    changed_steps,
+    evidence,
+    ref=None,
+):
+    run_id = source.payload["workflow_run_id"]
+    payload = {
+        "workflow_run_id": run_id,
+        "contract_digest": contract_digest,
+        "parent": parent,
+        "successor": successor,
+        "draft_digest": draft_digest,
+    }
+    record = {
+        **payload,
+        "schema_version": "workflow-program-revision.v1",
+        "feedback": feedback,
+        "draft_digest": draft_digest,
+        "changed_steps": changed_steps,
+        "inherited_evidence": evidence,
+        **({"frozen_program_ref": ref} if ref else {}),
+        "control": child_control,
+    }
+    descriptor = write_immutable_json_sidecar(
+        runtime.state_dir,
+        record,
+        root="workflow/program/revisions",
+        kind="program_revision",
+        schema_version=record["schema_version"],
+        created_by=ACTOR,
+    )
+    runtime.event_writer.append(
+        ZfEvent(
+            type=ADMITTED,
+            actor=ACTOR,
+            origin="kernel",
+            causation_id=source.id,
+            correlation_id=run_id,
+            payload={
+                **payload,
+                "revision_ref": descriptor,
+                "changed_steps": record["changed_steps"],
+                "inherited_evidence": evidence,
+            },
         )
-        return {"status": "admitted", **payload, "revision_ref": descriptor}
+    )
+    return {"status": "admitted", **payload, "revision_ref": descriptor}

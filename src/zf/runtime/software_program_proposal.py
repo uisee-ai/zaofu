@@ -62,6 +62,14 @@ def freeze_software_program(state_dir, result, *, request, parameters, catalog):
         "completion_profile": selected["completion_profile"],
         "policy_digest": digest(catalog["effective_policy_digest"]),
     }
+    policy = catalog.get("run_program") or {}
+    if policy.get("revision_mode") == "bounded":
+        frozen["revision_policy"] = {
+            "revision_mode": "bounded",
+            "max_program_revisions": 3,
+            "max_supplemental_checks": 3,
+            "capability": "software.review-milestone",
+        }
     return write_immutable_json_sidecar(
         state_dir,
         frozen,

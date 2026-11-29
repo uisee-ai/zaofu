@@ -68,7 +68,7 @@ def integrated_members(state, events, run):
     return result
 
 
-def handoff(runtime, source, events, generation, *, dispatch=True):
+def handoff(runtime, source, events, generation, *, dispatch=True, supplemental=None):
     from zf.runtime.software_program_wait import _emit
 
     state = runtime.state_dir
@@ -77,6 +77,13 @@ def handoff(runtime, source, events, generation, *, dispatch=True):
     )
     spec = binding.get("spec") or {}
     rows = milestones(spec)
+    if supplemental:
+        name = supplemental["milestone_id"]
+        if name not in rows:
+            raise ValueError(
+                "The active Plan no longer covers a required supplemental milestone"
+            )
+        rows = {name: rows[name]}
     if not rows:
         return {}
     run = generation["workflow_run_id"]
@@ -130,6 +137,7 @@ def handoff(runtime, source, events, generation, *, dispatch=True):
                     role,
                     ids,
                     [m["receipt"]["sha256"] for m in members],
+                    *([supplemental] if supplemental else []),
                 ]
             )
             review = reviewed.get(key)
@@ -143,6 +151,7 @@ def handoff(runtime, source, events, generation, *, dispatch=True):
                     "pdd_id": pdd,
                     "milestone_id": name,
                     "review_key": key,
+                    **({"supplemental_check": supplemental} if supplemental else {}),
                     "role": role,
                     "journey_ids": ids,
                     "source_event_id": last["event"],
@@ -180,6 +189,7 @@ def handoff(runtime, source, events, generation, *, dispatch=True):
         if o.get("status") in {"running", "reserved", "requested"}
     ]
     summary = {
+        **({"supplemental_check": supplemental} if supplemental else {}),
         "generation_ref": generation,
         "milestones": states,
         "in_flight": sorted(pending_ops),
@@ -263,6 +273,7 @@ def handoff(runtime, source, events, generation, *, dispatch=True):
             {
                 "handoff_ref": descriptor,
                 "progress_id": progress_id,
+                **({"step_id": supplemental["step_id"]} if supplemental else {}),
                 "next_owner": summary["next_owner"],
                 "status": summary["status"],
                 "milestones": [

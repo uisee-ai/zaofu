@@ -37,7 +37,11 @@ def revise(runtime, *, run_id, parent, feedback, agent=None):
     ):
         events = runtime.event_log.read_all()
         source, approved, original, request = _root(runtime, events, run_id)
-        digest_id = source.payload["generic_workflow_contract_digest"]
+        digest_id = (
+            source.payload["run_contract_digest"]
+            if source.payload.get("software_program_ref")
+            else source.payload["generic_workflow_contract_digest"]
+        )
         current = active_revision(
             runtime.state_dir, events, run_id, approved["program_control"], digest_id
         )
@@ -149,6 +153,10 @@ def revise(runtime, *, run_id, parent, feedback, agent=None):
                 "original_source": original["draft"]["source"],
                 "capability_policy": original["policy"],
             }
+            if source.payload.get("software_program_ref"):
+                from zf.runtime.software_program_revisions import authoring_context
+
+                context.update(authoring_context(runtime, events, run_id, digest_id))
             prompt = (
                 "Propose a bounded future revision of this already running program. Return exactly source, roles and impact. "
                 "impact is within_contract, change_goal, weaken_acceptance or expand_effect. Preserve approved delivery "

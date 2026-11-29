@@ -14,20 +14,27 @@ OUTPUTS = {
 }
 
 
-def compile_software_program(source):
+def compile_software_program(source, *, supplemental=False):
     contract = {
         "request": {"type": "object", "properties": {}},
         "outputs": OUTPUTS,
-        "max_operations": 2,
+        "max_operations": 5 if supplemental else 2,
         "max_members": 1,
     }
-    ir = compile_run_program(source, contract, capabilities=SOFTWARE_OPERATIONS)
+    capabilities = dict(SOFTWARE_OPERATIONS)
+    if supplemental:
+        capabilities["software.review-milestone"] = "read_only"
+    ir = compile_run_program(source, contract, capabilities=capabilities)
     rows = ir["instructions"]
-    if len(rows) != 3 or [r["kind"] for r in rows] != ["tool", "tool", "return"]:
+    if (
+        len(rows) < 3
+        or rows[-1]["kind"] != "return"
+        or any(r["kind"] != "tool" for r in rows[:-1])
+    ):
         raise RunProgramError(
             "The software program must obtain the formal Plan generation and await its candidate"
         )
-    plan, wait, returned = rows
+    plan, *reviews, wait, returned = rows
     if (
         plan["capability"] != "software.plan-generation"
         or plan["output"] != "generation"
@@ -42,4 +49,19 @@ def compile_software_program(source):
         raise RunProgramError(
             "The candidate must come from the same formal Plan generation"
         )
+    if len({row["bind"] for row in rows[:-1]}) != len(rows) - 1:
+        raise RunProgramError("Supplemental checks must bind distinct results")
+    for check in reviews:
+        inputs = check.get("inputs", {}).get("list", [])
+        if (
+            check["capability"] != "software.review-milestone"
+            or check["output"] != "generation"
+            or len(inputs) != 2
+            or inputs[0] != {"var": plan["bind"]}
+            or not isinstance(inputs[1].get("literal"), str)
+            or not inputs[1]["literal"].strip()
+        ):
+            raise RunProgramError(
+                "A supplemental review must reference the approved generation and a named product milestone"
+            )
     return ir

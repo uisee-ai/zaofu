@@ -250,8 +250,18 @@ def schedule(runtime, events, scope):
         }
         for v in inputs
     ]
+    from zf.runtime.plan_artifact_package import hydrate_plan_artifact_package
+
+    plan_ref = scope["plan_package_ref"]
+    package = hydrate_plan_artifact_package(runtime.state_dir, plan_ref)
     child.payload.update(
         workflow_run_id=run,
+        plan_artifact_package_ref=plan_ref["ref"],
+        plan_artifact_package_digest=plan_ref["sha256"],
+        plan_artifact_package_id="planpkg-" + plan_ref["sha256"],
+        plan_revision=package["plan_revision"],
+        run_contract_ref=package["run_contract_ref"],
+        run_contract_digest=package["run_contract_digest"],
         flow_kind="prd",
         task_id=scope["pdd_id"],
         pdd_id=scope["pdd_id"],

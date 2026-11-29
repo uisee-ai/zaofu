@@ -30,7 +30,7 @@ from zf.runtime.workflow_requests import revise_workflow_request
 from zf.runtime.workflow_synthesis import run_workflow_synthesis
 
 
-def submitted_software_program(assembly, monkeypatch):
+def submitted_software_program(assembly, monkeypatch, *, allow_revision=False):
     base, state, _, body, writer = assembly
     root = base.parent
     monkeypatch.chdir(root)
@@ -70,7 +70,10 @@ def submitted_software_program(assembly, monkeypatch):
         request_id=run,
         actor="test",
         candidate_result=body,
-        operation_context={"author_program": True},
+        operation_context={
+            "author_program": True,
+            "allow_program_revision": allow_revision,
+        },
     )
     preview = build_flow_submit_preview(
         config_path=base,
@@ -141,11 +144,10 @@ def submitted_software_program(assembly, monkeypatch):
     return state, run, inv, runtime, base
 
 
-def test_submitted_software_program_joins_native_plan_and_late_candidate(assembly, monkeypatch):
-    state, run, inv, runtime, base = submitted_software_program(assembly, monkeypatch)
-    root = base.parent
+def bind_software_plan(runtime, inv, tasks, extra_ports=()):
+    state, run = runtime.state_dir, inv.payload["workflow_run_id"]
     contract = inv.payload["run_contract_ref"]
-    port = _fixture_port(state, "task_map", {"tasks": [{"task_id": "PARCEL-A"}]})
+    port = _fixture_port(state, "task_map", {"tasks": tasks})
     package = build_plan_artifact_package(
         workflow_run_id=run,
         flow_kind="prd",
@@ -157,7 +159,7 @@ def test_submitted_software_program_joins_native_plan_and_late_candidate(assembl
         },
         plan_revision="r1",
         task_map_generation="g1",
-        produced=[port],
+        produced=[port, *extra_ports],
         required_ports=["task_map"],
     )
     ref = write_plan_artifact_package(state, package)
@@ -200,13 +202,23 @@ def test_submitted_software_program_joins_native_plan_and_late_candidate(assembl
         "stage_id": "prd-lanes-impl",
         "trace_id": run,
         "loaded": data,
-        "task_items": [{"task_id": "PARCEL-A"}],
+        "task_items": tasks,
     }
     mapping = emit_task_map_admitted(runtime, **args)
     gen = admit_task_pipeline_generation(
         runtime, task_map_admitted_event=mapping, **args
     )
     assert gen is not None
+    return context, gen, port
+
+
+def test_submitted_software_program_joins_native_plan_and_late_candidate(
+    assembly, monkeypatch
+):
+    state, run, inv, runtime, base = submitted_software_program(assembly, monkeypatch)
+    root = base.parent
+    context, gen, port = bind_software_plan(runtime, inv, [{"task_id": "PARCEL-A"}])
+    writer = runtime.event_writer
     assert reconcile(runtime)
     (bound,) = writer.event_log.query(type="workflow.program.plan.bound")
     assert bound.payload["generation_ref"]["generation_event_id"] == gen.id
@@ -277,14 +289,26 @@ def test_submitted_software_program_joins_native_plan_and_late_candidate(assembl
     assert result.payload["freeze_receipt_ref"] == desc
     # The WRC tick redelivers the original candidate after downtime, then observes its native fanout.
     released = []
-    monkeypatch.setattr(restarted, "_fanout_stage_matches_trigger_event", lambda *_: True)
+    monkeypatch.setattr(
+        restarted, "_fanout_stage_matches_trigger_event", lambda *_: True
+    )
+
     def start(original):
         released.append(original.id)
-        assert reconcile(restarted,candidate=original)
+        assert reconcile(restarted, candidate=original)
         for stage in restarted.config.workflow.stages:
             if stage.trigger == "candidate.ready" and stage.topology == "fanout_reader":
-                writer.append(ZfEvent(type="fanout.started", origin="kernel", actor="zf-cli",
-                                      payload={"stage_id":stage.id,"trigger_event_id":original.id}))
+                writer.append(
+                    ZfEvent(
+                        type="fanout.started",
+                        origin="kernel",
+                        actor="zf-cli",
+                        payload={"stage_id": stage.id, "trigger_event_id": original.id},
+                    )
+                )
+
     monkeypatch.setattr(restarted, "_maybe_start_reader_fanout", start)
-    assert reconcile(restarted,resume_readers=True) and reconcile(restarted,resume_readers=True)
+    assert reconcile(restarted, resume_readers=True) and reconcile(
+        restarted, resume_readers=True
+    )
     assert released == [candidate.id]

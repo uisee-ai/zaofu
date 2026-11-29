@@ -132,11 +132,16 @@ def evidence(runtime, run, task, head):
 def submit(runtime, request_event, status):
     state = runtime.state_dir
     scope = hydrate_sidecar_ref(state, request_event.payload["scope_ref"]).payload
-    dispatch = [
+    (started,) = [
+        e
+        for e in runtime.event_log.query(type="fanout.started")
+        if e.payload.get("trigger_event_id") == request_event.id
+    ]
+    (dispatch,) = [
         e
         for e in runtime.event_log.query(type="fanout.child.dispatched")
-        if e.payload.get("stage_id") == "product-milestone-review"
-    ][-1]
+        if e.payload["fanout_id"] == started.payload["fanout_id"]
+    ]
     fanout = json.loads(
         (
             state / "fanouts" / dispatch.payload["fanout_id"] / "manifest.json"
@@ -220,6 +225,12 @@ def submit(runtime, request_event, status):
         credential=key,
         semantic_result=semantic,
     )
+    (event,) = [
+        e
+        for e in runtime.event_log.query(type="workflow.child.completed")
+        if e.payload.get("operation_id") == child["operation_id"]
+    ]
+    runtime._maybe_update_reader_fanout(event)
     return report
 
 
@@ -278,24 +289,23 @@ def test_same_run_new_session_preserves_A_and_requires_the_second_journey(
             "plan_package_ref": write_plan_artifact_package(state, pkg),
         }
 
-    generation = plan_generation(spec)
-    runtime.event_writer.append(
-        ZfEvent(
-            type="task.pipeline.generation.admitted",
-            actor="zf-cli",
-            origin="kernel",
-            correlation_id=run,
-            payload={
-                "workflow_run_id": run,
-                "schema_version": "task-pipeline-generation.v1",
-                "task_map_generation": "g1",
-                "generation_id": "g1",
-                "pdd_id": run,
-                "task_ids": ["A", "B"],
-                "flow_kind": "prd",
-                "frontier_owner": "wrc",
-            },
-        )
+    from tests.e2e.test_software_program_wait_handoff import bind_software_plan
+    from zf.runtime.workflow_program_pipeline import (
+        plan_generation as admitted_generation,
+    )
+
+    item = {
+        **put(state, spec, "product_acceptance_spec"),
+        "logical_name": "product_acceptance_spec",
+        "artifact_kind": "product_acceptance_spec",
+        "producer_stage_id": "prd-plan",
+    }
+    bind_software_plan(runtime, source, [{"task_id": "A"}, {"task_id": "B"}], [item])
+    generation = admitted_generation(
+        state,
+        runtime.event_log.read_all(),
+        run,
+        contract_digest=source.payload["run_contract_digest"],
     )
     head = subprocess.check_output(
         ["git", "-C", str(base.parent), "rev-parse", "HEAD"], text=True
