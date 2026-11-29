@@ -82,3 +82,11 @@ PYTHONPATH=src python -m pytest -q --no-cov -m 'host or not host' tests/e2e/test
 ## T12 · 真实 OA 陌生目标首稿
 
 独立项目的正式 `zf flow run-workflow` 把日历接口兼容性目标交给 Astra。需求 `workflow-d8d884736fdee0bb` 第 2 修订获得可批准的 v2 提案，原始受控操作已结算。OA 自行生成 `read_v1 → read_v2 → synthesize_report → verify_report`，绑定 4 个不同 Reader，配置均为 Luna。编译 SHA-256 为 `a16c47c71dda5641eb4e512a2666aae014efc19196188fc811eee4e85f7533f7`。本次记录只计 OA 首稿，不能计作该目标的实物交付。
+
+## T06 · 结果决定派发、断点和幂等性
+
+冻结程序由 WRC 根据已准入的输入、宿主回执与 Reader 判词决定下一步。逻辑调用键绑定 Run、编译摘要、步骤、成员路径和输入摘要。每个成员仍经原生业务操作、证据读取与结果准入。缺少回执时保持等待，遇到已失败的步骤会发出可诊断的阻塞事件。重复对账复用原操作。
+
+- `tests/e2e/test_program_frontier_handoff.py` 的四组隔离场景通过。3 项时复核 3 项，0 项时跳过成员复核，重建 Orchestrator 后继续未完成的成员。缺一份回执和取消均阻止交付。在完整运行上，每次只有一个 `workflow.program.returned`、一个 `artifact.delivery.verified` 和一个 `run.goal.completed`。这些场景的 Reader 使用确定性测试提供方。
+- 编译、前沿、旧操作恢复、正式宿主、语义提交和 Run 准入的定向组通过 163 项；另行选择真实 Docker 标记的探测通过 1 项。仓库合并前合同、文档和结构门通过 53 项。
+- T12 的独立观测中，真实 Astra 又生成一份 CLI 版本比对提案，首稿为两次宿主探测、差异发现、按成员复核、合成及独立验收。请求 `workflow-ce2bcee2a9ac2695`，程序编译摘要 `6fd89468139141a33b24f74b7f4cf457a2a214eaa5389b46d00be6e22aa582e4`。真实来源和可批准状态已确认，产品交付的分母另计。
