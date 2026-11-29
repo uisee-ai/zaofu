@@ -1,0 +1,137 @@
+"""Bind authored Agent inputs to the current Run's admitted result envelopes."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from zf.core.workflow.flow_metadata import flow_metadata_for
+from zf.core.workflow.run_program_schema import RunProgramError, validate_value
+from zf.runtime.call_result_envelope import hydrate_call_result_envelope, write_immutable_json_sidecar
+from zf.runtime.sidecar_refs import hydrate_sidecar_ref
+
+
+def expression_value(expr, values):
+    if "var" in expr:
+        return values[expr["var"]]
+    if "field" in expr:
+        return expression_value(expr["of"], values)[expr["field"]]
+    if "literal" in expr:
+        return expr["literal"]
+    if "list" in expr:
+        return [expression_value(item, values) for item in expr["list"]]
+    if "object" in expr:
+        return {key: expression_value(item, values) for key, item in expr["object"].items()}
+    if "not" in expr:
+        return not expression_value(expr["not"], values)
+    if "compare" in expr:
+        lhs, rhs = (expression_value(item, values) for item in expr["values"])
+        return (lhs == rhs) if expr["compare"] == "eq" else (lhs != rhs)
+    if "range" in expr:
+        return list(range(expr["range"]))
+    raise RunProgramError("unknown expression in compiled instructions")
+
+
+def _prior_outputs(runtime, refs, *, run_id, contract_digest, required):
+    if not required:
+        return {}, []
+    accepted = {}
+    for event in runtime.event_log.query(type="workflow.call.result.admitted"):
+        record = event.payload
+        if (event.origin == "kernel" and record.get("workflow_run_id") == run_id
+                and record.get("mode") == "blocking" and record.get("admission_status") == "admitted"):
+            ref = record["envelope_ref"]
+            accepted[ref["ref"]] = ref
+    available = {}
+    for ref in dict.fromkeys(refs):
+        descriptor = accepted.get(ref)
+        if not descriptor:
+            raise RunProgramError("an input has no blocking admission for this Run")
+        envelope = hydrate_call_result_envelope(runtime.state_dir, descriptor)
+        identity = envelope["identity"]
+        if identity.get("workflow_run_id") != run_id or identity.get("generic_workflow_contract_digest") != contract_digest:
+            raise RunProgramError("program input belongs to a different Run or contract")
+        result = hydrate_sidecar_ref(runtime.state_dir, envelope["control_result"]).payload
+        for artifact in result.get("output_artifacts", []):
+            source = artifact.get("source_ref")
+            if source not in required:
+                continue
+            if (source != identity["producer_stage_id"] + ".result" or artifact.get("name") != "result"
+                    or artifact.get("kind") != required[source]["kind"]):
+                raise RunProgramError("program input does not match its producer port")
+            if source in available and available[source]["sha256"] != artifact["sha256"]:
+                raise RunProgramError("conflicting admitted values for the same input")
+            available[source] = artifact
+    if set(available) != set(required):
+        raise RunProgramError("missing admitted program inputs: " + ", ".join(sorted(set(required) - set(available))))
+    values, evidence = {}, []
+    for source, port in required.items():
+        artifact = available[source]
+        value = hydrate_sidecar_ref(runtime.state_dir, artifact).payload
+        if not isinstance(value, dict) or value.get("schema_version") != "program-output.v1" or "value" not in value:
+            raise RunProgramError("missing typed program output")
+        values[port["name"]] = value["value"]
+        evidence.append(artifact)
+    return values, evidence
+
+
+def pin_program_step(runtime, payload, *, run_id, stage_id, operation_id, attempt_id):
+    payload.pop("program_step_ref", None)
+    if payload.get("flow_kind") != "workflow":
+        return
+    metadata = flow_metadata_for(runtime.config, "workflow")
+    steps = metadata.get("program_steps") or {}
+    if not steps:
+        return
+    if stage_id not in steps or payload.get("generic_workflow_contract_digest") != metadata["generic_workflow_contract_digest"]:
+        raise RunProgramError("program dispatch does not match the approved stage or contract")
+    step = steps[stage_id]
+    ins = step["instruction"]
+    required = {p["source"]: p for p in payload["workflow_input_ports"] if p["source"] != "external.request"}
+    values, evidence = _prior_outputs(runtime, payload.get("input_result_refs") or [], run_id=run_id,
+                                      contract_digest=metadata["generic_workflow_contract_digest"], required=required)
+    values["request"] = step["request"]
+    bound = {"schema_version": "workflow-program-step.v1", "workflow_run_id": run_id, "stage_id": stage_id,
+             "operation_id": operation_id, "attempt_id": attempt_id, "source_sha256": step["source_sha256"],
+             "compiled_sha256": step["compiled_sha256"], "capability": ins["capability"], "task": ins.get("task", ""),
+             "inputs": expression_value(ins.get("inputs", {"list": []}), values),
+             "evidence": evidence, "output_schema": step["result_schema"]}
+    ref = write_immutable_json_sidecar(runtime.state_dir, bound, root="workflow/program/steps", kind="program_step",
+                     schema_version=bound["schema_version"], created_by="workflow-operation")
+    payload["program_step_ref"] = ref
+    controlled = [p for p in payload.get("input_refs") or [] if not (
+        isinstance(p, dict) and (p.get("source_id") == "program-step" or str(p.get("source_id","")).startswith("program-output-")))]
+    payload["input_refs"] = [*controlled, {**ref, "source_id": "program-step", "artifact_id": "assignment.json",
+                                          "allowed_paths": ["$"]},
+                             *({**item, "source_id": f"program-output-{i}", "artifact_id": f"output-{i}.json",
+                                "allowed_paths": ["$"]} for i, item in enumerate(evidence, 1))]
+
+
+def read_step(state_dir: Path, ref: dict) -> dict:
+    item = hydrate_sidecar_ref(state_dir, ref).payload
+    if not isinstance(item, dict) or item.get("schema_version") != "workflow-program-step.v1":
+        raise RunProgramError("invalid program step reference")
+    return item
+
+
+def semantic_issues(state_dir, ref, result):
+    try:
+        step = read_step(state_dir, ref)
+        outputs = result.get("outputs")
+        if not isinstance(outputs, dict) or set(outputs) != {"result"}:
+            raise RunProgramError("return the single declared outputs.result field")
+        validate_value(outputs["result"], step["output_schema"], step["stage_id"] + ".result")
+    except (OSError, ValueError) as exc:
+        return [{"field": "outputs.result", "code": "program_output_invalid", "message": str(exc)}]
+    return []
+
+
+def briefing(state_dir, ref):
+    bound = read_step(state_dir, ref)
+    inputs = json.dumps(bound["inputs"], ensure_ascii=False)
+    if len(inputs.encode()) > 8192:
+        inputs = "Open the program step reference for the complete typed inputs."
+    return ["## Assigned program step", bound["task"], "Inputs: " + inputs,
+            "Frozen assignment: " + ref["ref"], "Admitted input evidence: " + json.dumps(
+                [a["ref"] for a in bound["evidence"]], ensure_ascii=False),
+            "Return outputs.result with this exact schema: " + json.dumps(bound["output_schema"], ensure_ascii=False)]

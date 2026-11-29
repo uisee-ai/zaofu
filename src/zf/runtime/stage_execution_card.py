@@ -702,6 +702,9 @@ def prepare_profiled_stage_result(
             "reverse-engineer the harness.",
             "",
         ])
+    if child_payload.get("program_step_ref"):
+        from zf.runtime.workflow_program_dispatch import briefing
+        lines[:0] = [*briefing(state_dir, child_payload["program_step_ref"]), ""]
     return command, lines
 
 

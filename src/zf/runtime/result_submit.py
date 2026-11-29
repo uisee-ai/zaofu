@@ -468,6 +468,12 @@ class SemanticResultSubmitService:
             except (ValueError, OSError, KeyError, TypeError) as exc:
                 raise ResultSubmitError("reader_evidence_scope_invalid", str(exc)) from exc
         profile = self.registry.profile(profile_id, revision)
+        assigned_step = (request.get("result_identity") or {}).get("program_step_ref")
+        if assigned_step:
+            from zf.runtime.workflow_program_dispatch import semantic_issues
+            issues = semantic_issues(self.state_dir, assigned_step, semantic)
+            if issues:
+                raise ResultSubmitError("program_output_invalid", issues[0]["message"], details={"issues": issues})
         if profile_id == "orchestrator-semantic-decision":
             from zf.runtime.orchestrator_directive_refs import validate_orchestrator_submission
 

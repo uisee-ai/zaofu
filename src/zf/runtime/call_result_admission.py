@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -115,6 +115,12 @@ class CallResultAdmissionService(CallResultAuthorityMixin):
         if mode not in VALID_PROTOCOL_MODES:
             mode = "shadow"
         payload = dict(event.payload) if isinstance(event.payload, dict) else {}
+        step_ref = ((operation or {}).get("result_identity") or {}).get("program_step_ref")
+        if step_ref or "program_step_ref" in payload:
+            payload.pop("program_step_ref", None)
+            if step_ref:
+                payload["program_step_ref"] = step_ref
+            event = replace(event, payload=payload)
         try:
             adapted = adapt_control_result_for_operation(
                 self.adapters, self.state_dir, event, operation
@@ -200,6 +206,9 @@ class CallResultAdmissionService(CallResultAuthorityMixin):
             execution_status="failed" if reader_failed else "",
         )
         issues = [dict(item) for item in adapted.issues] + policy_issues
+        if step_ref and adapted.schema_version != "workflow-read-result.v1":
+            from zf.runtime.workflow_program_dispatch import semantic_issues
+            issues.extend(semantic_issues(self.state_dir, step_ref, adapted.payload))
         from zf.runtime.task_input_failure import recovery_input_issues
 
         if policy and ledger_descriptor:

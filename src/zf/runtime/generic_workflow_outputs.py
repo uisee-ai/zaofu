@@ -78,6 +78,13 @@ def materialize_declared_workflow_outputs(
             })
             continue
         body = _output_body(result, name=name)
+        if event_payload.get("program_step_ref"):
+            from zf.runtime.workflow_program_dispatch import semantic_issues
+            invalid = semantic_issues(state_dir, event_payload["program_step_ref"], result)
+            if invalid:
+                issues.extend(invalid)
+                continue
+            body = {"schema_version": "program-output.v1", "value": result["outputs"][name]}
         if body in (None, "", [], {}) or (
             isinstance(body, str) and body.strip() in _PLACEHOLDER_BODIES
         ):

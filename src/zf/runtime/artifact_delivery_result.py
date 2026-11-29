@@ -50,6 +50,7 @@ def artifact_delivery_success_payload(
         field
         for field in _BRIEFING_IDENTITY_FIELDS
         if child_payload.get(field) in (None, "", [], {})
+        and not (field == "workflow_template" and child_payload.get("program_step_ref"))
     ]
     if missing:
         raise ArtifactDeliveryResultError(

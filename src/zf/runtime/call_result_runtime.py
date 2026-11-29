@@ -255,6 +255,11 @@ def prepare_call_operation(
         semantic_submit_mode = "blocking"
     payload["semantic_result_submit_mode"] = semantic_submit_mode
 
+    if operation_type == "fanout_reader_child":
+        from zf.runtime.workflow_program_dispatch import pin_program_step
+        pin_program_step(runtime, payload, run_id=workflow_run_id, stage_id=stage_id,
+                         operation_id=operation_id, attempt_id=attempt_id)
+
     if output_profile_id == "artifact-delivery":
         from zf.runtime.generic_workflow_outputs import (
             resolve_declared_output_artifacts,
@@ -371,15 +376,15 @@ def prepare_call_operation(
         "attempt_source_manifest": source_descriptor,
     })
     explicit_required_reads = payload.get("required_reads")
-    if payload.get("workflow_template") == "bounded-agent-v1":
-        # The bounded executor must consume its admitted request, just as its
-        # verifier consumes the admitted report. Pin this before registration.
+    if payload.get("workflow_template") == "bounded-agent-v1" or payload.get("program_step_ref"):
+        # Programs pin the authored assignment and upstream evidence at operation registration.
         explicit_required_reads = [
             *(explicit_required_reads if isinstance(explicit_required_reads, list) else []),
             *({"source_id": source["source_id"], "artifact_id": source["artifact_id"],
                "artifact_sha256": source["sha256"], "json_path": path,
                "min_returned_bytes": 1, "allow_truncated": False}
               for source in source_manifest.get("sources", [])
+              if not payload.get("program_step_ref") or str(source.get("source_id", "")).startswith(("program-", "admitted-input-"))
               for path in source.get("allowed_paths", ["$"])),
         ]
     required_reads = canonical_required_reads(
@@ -632,6 +637,7 @@ def prepare_call_operation(
                 "workflow_dependencies",
                 "workflow_input_ports",
                 "workflow_output_ports",
+                "program_step_ref",
                 "workflow_dependency_barrier_id",
                 "workflow_dependency_barrier_digest",
                 "plan_artifact_package_id",
