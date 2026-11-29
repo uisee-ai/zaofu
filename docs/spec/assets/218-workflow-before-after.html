@@ -177,8 +177,8 @@
 
     <!-- 218-progress:start -->
 <section id="tasks" class="case-review" aria-labelledby="task-status-title">
-<h2 id="task-status-title">实施任务与验收</h2><p><strong>共 14 项，已完成 10 项。</strong> 待执行 1，进行中 2，待实测 1，阻塞 0。真实运行验收任务已完成 1/3。</p>
-<p><a href="../../impl/218-workflow-task-validation.md">逐项验证记录</a> · <a href="../../impl/218-stage-method-results.json">28 次 Skill 评测明细</a> · <a href="../../impl/218-real-program-results.json">真实执行与工件回执</a></p>
+<h2 id="task-status-title">实施任务与验收</h2><p><strong>共 14 项，已完成 10 项。</strong> 待执行 1，进行中 1，待实测 1，阻塞 1。真实运行验收任务已完成 1/3。</p>
+<p><a href="../../impl/218-workflow-task-validation.md">逐项验证记录</a> · <a href="../../impl/218-stage-method-results.json">28 次 Skill 评测明细</a> · <a href="../../impl/218-real-program-results.json">真实执行与工件回执</a> · <a href="../../impl/218-parcel-prd-trial.json">Parcel PRD 实测与计量</a></p>
 <details open><summary>查看 14 项任务、依赖和验收指标</summary>
 <details><summary>T01 · 固定 v5 对照和旧合同回归 · 已完成</summary><p>批次 基线，依赖 —。既有模板、结果修正、重启、里程碑、并发和 v5 Skill 包的定向用例通过，记录源码版本和实际数量</p><p>证据　<code>e8092c96</code>，6 个测试文件共 62 项通过，见 218 实施验证记录 T01</p></details>
 <details><summary>T02 · 三个入口接收显式通用目标 · 已完成</summary><p>批次 1，依赖 T01。CLI、Kanban、Channel 均保留原文、来源和请求版本，常规 PRD 沿原预设，普通聊天不误启动</p><p>证据　<code>10a4ac00</code>、<code>53cdcd09</code>，44 项验证覆盖三个正式入口、重发和旧预设</p></details>
@@ -192,7 +192,7 @@
 <details><summary>T10 · 按执行阶段绑定专项方法 · 已完成</summary><p>批次 Skill，依赖 T01。同任务 Impl 专用方法不进入 Verify，旧任务级必读仍由两阶段继承，重派复用冻结清单，未声明和无效阶段有明确处理</p><p>证据　<code>015593e5</code>，237 项定向回归、7 个确定性端到端用例及 53 项哨兵通过</p></details>
 <details><summary>T11 · 配对评估普通席位的减量目标 · 待实测</summary><p>批次 Skill，依赖 T10。固定交接和程序，分测 Impl 与 Verify，单项通过后组合。8×8、ls-v1 和留出项目按客户端报告关键错误、实际读取、全输入与重试，选择集和留出集分别至少省 5% 才采纳</p><p>证据　<code>da19a2ea</code>，Codex/Luna 28 次已判定两项均保留现行策略。Claude Code 的 OAuth 会话过期，独立客户端结果待实测</p></details>
 <details><summary>T12 · 陌生目标与动态执行的独立验收 · 已完成</summary><p>批次 1–2 实测，依赖 T06、T07。从正式入口由 OA 为陌生目标写首稿，记录三差异、零差异、缺回执和重启配对，再验证一种不同拓扑，独立验收能打开工件</p><p>证据　<code>a81b9dcc</code>。真实 Astra 首稿两种拓扑；三次工件试验各有一份正式回执。同一程序派发 3/0 次成员复核，暂扣回执未交付，重启后补齐。累计 24 次 Luna 调用，逐次成本及失败可查</p></details>
-<details><summary>T13 · 真实最小 PRD 三组对照 · 进行中</summary><p>批次 3 实测，依赖 T07、T08。v5、同一初稿冻结、可修订三组在隔离项目重复，核对 A 先验、B 在途、错目标、迟到尝试、重复批准与丢失确认，并做原预设回归</p><p>证据　隔离 Parcel PRD 的冻结组已从正式 CLI 通过真实 Astra 合成、批准、提交和活跃 Run 准入。等待正式 Plan、三组配对与重复</p></details>
+<details><summary>T13 · 真实最小 PRD 三组对照 · 阻塞</summary><p>批次 3 实测，依赖 T07、T08。v5、同一初稿冻结、可修订三组在隔离项目重复，核对 A 先验、B 在途、错目标、迟到尝试、重复批准与丢失确认，并做原预设回归</p><p>证据　真实 Parcel 冻结组已通过 Astra 合成、批准、Run 准入及 Planner 提交，当前停在 Plan 复核。隔离检查点记录 189 条未定价用量共 11,536,001 token、0 份终态回执；补齐可执行预算后可从原 Run 继续</p></details>
 <details><summary>T14 · 整份 PRD 工厂资格与推广判定 · 待执行</summary><p>批次 4 实测，依赖 T09、T12、T13。历史 build 加一个新项目，三组同题比较，覆盖换会话、接口变更、干净安装和留出旅程。关键误放行和重复交付均为零，记录合格 PRD 数、总成本及适用范围</p><p>证据　待回填</p></details>
 </details></section>
 <!-- 218-progress:end -->

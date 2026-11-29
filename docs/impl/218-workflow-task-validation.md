@@ -108,3 +108,7 @@ PYTHONPATH=src python -m pytest -q --no-cov -m 'host or not host' tests/e2e/test
 `c703d895` 在正式工作流提交后，以内核 Run 准入事件的 source_event_id、causation_id 和合同摘要识别原始请求。确定性回归 271 项通过；真实容器回归 1 项通过；抽离 OA provider 后相关 62 项通过，仓库哨兵 53 项通过。7 个聚焦接力用例包括修订竞争、越权原线程、未知宿主效果、重启，以及冻结候选先于等待。软件案例中的 Plan 和任务代由原生 API 生成，集成和冻结事实使用合同夹具；真实软件产品交付另计 T13/T14。CLI 三差异、零差异及日历的真实运行结果见 `a81b9dcc` 和[模型、原始回执与工件](218-real-program-results.json)。
 
 可重放命令为 `pytest --no-cov tests/e2e/test_program_revision_handoff.py tests/e2e/test_software_program_wait_handoff.py tests/test_software_program_pipeline.py`，另执行 `pytest --no-cov -m host tests/e2e/test_program_host_handoff.py`。
+
+## T13 · Parcel 冻结组检查点与成本边界
+
+真实冻结组已通过正式 CLI 提案、配置批准、提交和 Run 准入，8 个 Scan 子派发及正式 Planner 已有事件，独立 Plan Critic 已被唤起。原 Run `workflow-255b4bdd73030880` 的控制事件 `evt-f9f97f7c2d7a` 保存了暂停检查点。本机账本快照记录 189 条用量，11,536,001 token（10,928,512 为缓存读取）。全部 189 条都缺少模型费率，实际美元费用未知。项目名义上限为每 Run 40 美元，token 上限为 0，并允许缺价时继续，因而美元值无法限定新调用。先保留该 Run，等待明确 token 上限或适用费率。三组配对、重复、干净安装和整份软件交付均未验收。详见[可重建的 PRD 试验快照](218-parcel-prd-trial.json)。
