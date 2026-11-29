@@ -26,15 +26,16 @@ def milestones(spec):
         raise ValueError("Declare between 1 and 32 product milestones")
     journeys = {j["journey_id"]: j for j in spec["user_journeys"]}
     result, covered = {}, set()
-    for row in rows:
-        if not isinstance(row, Mapping) or set(row) != {
-            "milestone_id",
-            "task_ids",
-            "journey_ids",
-            "interfaces",
-        }:
+    fields = {"milestone_id", "task_ids", "journey_ids", "interfaces"}
+    for index, row in enumerate(rows):
+        if not isinstance(row, Mapping):
+            raise ValueError(f"product_milestones[{index}] must be an object")
+        if row.keys() != fields:
+            missing = sorted(fields - row.keys())
+            unexpected = sorted(str(key) for key in row.keys() - fields)
             raise ValueError(
-                "Product milestones require milestone_id, task_ids, journey_ids and interfaces"
+                f"product_milestones[{index}] field mismatch: missing={missing}, "
+                f"unexpected={unexpected}. Assign Readers in candidate_reader_assignments."
             )
         name = row["milestone_id"]
         if (

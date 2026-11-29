@@ -75,8 +75,8 @@ def plan_port_contract_lines(*, flow_kind: str = "", software_program: bool = Fa
     ]
     if software_program:
         lines.append("For separable product journeys, declare product_milestones in the Product Acceptance spec. "
-                     "Each milestone names milestone_id, task_ids, journey_ids, and interfaces (formal Plan port name to SHA-256). "
-                     "Assign every journey to a Candidate Reader. Independent interim review uses integrated commits and original "
+                     "Each milestone has exactly four fields: milestone_id, task_ids, journey_ids, and interfaces (formal Plan port name to SHA-256). "
+                     "Put each journey's Reader role_instance in candidate_reader_assignments. Independent interim review uses integrated commits and original "
                      "smoke receipts. Preserve mandatory journeys and assertions on successor Plans and retest the final candidate.")
     if str(flow_kind or "").strip().lower() == "issue":
         lines.append(

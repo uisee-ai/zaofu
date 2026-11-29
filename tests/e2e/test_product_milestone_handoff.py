@@ -75,6 +75,18 @@ def product_spec(run):
     return spec
 
 
+def test_planner_gets_the_location_of_a_misplaced_reader_assignment():
+    from zf.runtime.product_acceptance import validate_product_acceptance_spec
+
+    spec = product_spec("example")
+    spec["product_milestones"][1]["reader_role_instance"] = "verify-lane-1"
+    detail = r"product_milestones\[1\].*unexpected=.*reader_role_instance.*candidate_reader_assignments"
+    with pytest.raises(ValueError, match=detail):
+        validate_product_acceptance_spec(spec)
+    del spec["product_milestones"][1]["reader_role_instance"]
+    validate_product_acceptance_spec(spec)
+
+
 def put(state, body, kind):
     return write_immutable_json_sidecar(
         state,
