@@ -26,7 +26,20 @@ def summary(project, preview):
         )
     admission = next(e for e in events if e.id == runs[request].admitted_event_id)
     transitions = [
-        {"event": e.type, "id": e.id, "at": e.ts, "cause": e.causation_id}
+        {
+            "event": e.type,
+            "id": e.id,
+            "at": e.ts,
+            "cause": e.causation_id,
+            **(
+                {
+                    "task_count": len(e.payload["task_ids"]),
+                    "frontier_owner": e.payload["frontier_owner"],
+                }
+                if e.type == "task.pipeline.generation.admitted"
+                else {}
+            ),
+        }
         for e in events
         if (e.payload.get("workflow_run_id") == request or e.correlation_id == request)
         and e.type
@@ -35,6 +48,7 @@ def summary(project, preview):
             "run.paused",
             "run.resumed",
             "plan.artifact_package.admitted",
+            "plan.approved",
             "task.pipeline.generation.admitted",
             "workflow.program.plan.bound",
             "workflow.program.candidate.bound",
@@ -63,6 +77,17 @@ def summary(project, preview):
         )
     }
     unpriced = int(counts.get("unpriced_entries") or 0) > 0
+    partial = int(counts.get("partial_entries") or 0) > 0
+    from zf.runtime.run_scope import run_aliases
+    from zf.runtime.workflow_budget_guard import _effective_run_limits
+
+    limits, budget_revision = _effective_run_limits(
+        events,
+        admitted_event=admission,
+        workflow_run_id=request,
+        configured_run_limits={},
+        aliases=run_aliases(events),
+    )
     ops = reduce_workflow_operations(events, workflow_run_id=request)
     return {
         "schema_version": "spec218-prd-trial.v1",
@@ -85,17 +110,26 @@ def summary(project, preview):
                 and e.payload.get("workflow_run_id") == request
             )
         ),
-        "workflow_limits": admission.payload["run_limits"],
+        "workflow_limits": limits,
+        "latest_budget_amendment": budget_revision or None,
         "fail_closed_on_missing_prices": config.budget_fail_closed,
         "runtime_meter": counts,
         "actual_cost_usd": None
-        if unpriced or not counts.get("billed_usd")
+        if unpriced or partial or not counts.get("billed_usd")
         else counts["billed_usd"],
-        "pricing_status": "unpriced" if unpriced else "reported",
+        "pricing_status": "unpriced"
+        if unpriced
+        else "partial"
+        if partial
+        else "reported"
+        if counts["entries"]
+        else "unavailable",
         "terminal_success_receipts": sum(
             t["event"] == "run.goal.completed" for t in transitions
         ),
-        "qualified_full_prds": None if any(t["event"]=="run.goal.completed" for t in transitions) else 0,
+        "qualified_full_prds": None
+        if any(t["event"] == "run.goal.completed" for t in transitions)
+        else 0,
         "qualification_status": "product acceptance, clean installation and retained journeys require independent evaluation",
     }
 

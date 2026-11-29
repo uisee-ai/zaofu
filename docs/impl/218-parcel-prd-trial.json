@@ -6,7 +6,7 @@
   "proposal_digest": "7cfbdaf9edf509f6a785f9f4d582826272be54919e77c601e4e9106d138034e3",
   "oa": "gpt-6-astra",
   "workers": "gpt-6-luna",
-  "snapshot_at": "2026-11-29T14:18:00.367361+00:00",
+  "snapshot_at": "2026-11-29T14:43:47.555035+00:00",
   "checkpoints": [
     {
       "event": "run.admission.admitted",
@@ -21,10 +21,18 @@
       "cause": "evt-e1aaa613a04f"
     },
     {
+      "event": "plan.approved",
+      "id": "evt-da26495d1718",
+      "at": "2026-11-29T14:11:20.125821+00:00",
+      "cause": "evt-212976bbd8c4"
+    },
+    {
       "event": "task.pipeline.generation.admitted",
       "id": "evt-62196aed84db",
       "at": "2026-11-29T14:11:20.351629+00:00",
-      "cause": "evt-8d9591c83d68"
+      "cause": "evt-8d9591c83d68",
+      "task_count": 4,
+      "frontier_owner": "wrc"
     },
     {
       "event": "run.paused",
@@ -42,9 +50,11 @@
   },
   "workflow_limits": {
     "timeout_seconds": 0.0,
+    "max_usage_samples": 0,
     "token_budget": 0,
     "cost_budget_usd": 40.0
   },
+  "latest_budget_amendment": null,
   "fail_closed_on_missing_prices": false,
   "runtime_meter": {
     "entries": 189,

@@ -1,0 +1,189 @@
+{
+  "schema_version": "spec218-prd-qualification-matrix.v1",
+  "as_of": "2026-11-29",
+  "arms": [
+    "v5",
+    "authored_frozen",
+    "authored_bounded_revisions"
+  ],
+  "repetitions_per_arm": 2,
+  "oa_model": "gpt-6-astra",
+  "other_model_roles": "gpt-6-luna",
+  "controls": [
+    "same PRD digest, starting revision, resources, time, effective budget, tools and owner authorization for every arm",
+    "frozen and revisable runs share the exact OA-authored initial compiled program, each with a separate root, workspace and durable state",
+    "deliver only the published PRD to agents; keep oracle inputs in the evaluator project until final receipt",
+    "both candidate commit and delivery receipt must bind to the same root Run before independent clean-environment evaluation"
+  ],
+  "T13": {
+    "project": "Parcel",
+    "prd_sha256": "9cbd274017f4386db173ab97146a5e4bd485126997d2c15505151dc79c5c4c6d",
+    "planned_runs": 6,
+    "started_runs": 1,
+    "qualified_prds": 0,
+    "trial_checkpoint": "218-parcel-prd-trial.json",
+    "paired_previews": [
+      {
+        "arm": "frozen",
+        "request_id": "qualification-prd-a96eb5366ba441",
+        "original_request_id": "workflow-255b4bdd73030880",
+        "baseline_commit": "5677094b1881597b0923f6d0e5dbe007c1305c3b",
+        "prd_sha256": "9cbd274017f4386db173ab97146a5e4bd485126997d2c15505151dc79c5c4c6d",
+        "compiled_sha256": "3b8dc9df54f66cb8b52e9231868f62f892327e46730c4411a14458604a4eb1b1",
+        "controller_digest": "652113ba3246150117511de54830d337d1b70296d2b33bc9ba06e33f35e47271",
+        "revision_policy": {
+          "revision_mode": "frozen"
+        },
+        "approval_status": "approvable",
+        "provider_turns": 0,
+        "business_dispatches": 0,
+        "admitted_runs": 0,
+        "proposal_sha256": "0517835c8d04ddea28e59a85184d930b749cf0a56fc2304f835ca9bcc21525ab"
+      },
+      {
+        "arm": "revisable",
+        "request_id": "qualification-prd-f132fd30d02242",
+        "original_request_id": "workflow-255b4bdd73030880",
+        "baseline_commit": "5677094b1881597b0923f6d0e5dbe007c1305c3b",
+        "prd_sha256": "9cbd274017f4386db173ab97146a5e4bd485126997d2c15505151dc79c5c4c6d",
+        "compiled_sha256": "3b8dc9df54f66cb8b52e9231868f62f892327e46730c4411a14458604a4eb1b1",
+        "controller_digest": "652113ba3246150117511de54830d337d1b70296d2b33bc9ba06e33f35e47271",
+        "revision_policy": {
+          "capability": "software.review-milestone",
+          "max_program_revisions": 3,
+          "max_supplemental_checks": 3,
+          "revision_mode": "bounded"
+        },
+        "approval_status": "approvable",
+        "provider_turns": 0,
+        "business_dispatches": 0,
+        "admitted_runs": 0,
+        "proposal_sha256": "22a530e808dde6b2a465a10c04dee116387db2dfb9588cbb7fbc47f736ec6fab"
+      }
+    ]
+  },
+  "T14": {
+    "planned_runs": 12,
+    "started_runs": 0,
+    "qualified_prds": 0,
+    "historical": {
+      "project": "ls-v1",
+      "start_commit": "30a0741e6ad1124807c004633733f67743e831a6",
+      "tracked_brief": "docs/ls-v1-delivery-brief.md",
+      "tracked_brief_sha256": "ebb76b987928d8ee550cc6ea71f9b9accc6593ddccc337be99ec11ebfc6a80a9",
+      "original_prd_sha256": "57e24bbe2574f21094b9da33cc5093f7f9cbfbaf174c5a47a48f10cc04575e85",
+      "initial_product_files": [
+        "src/.gitkeep",
+        "tests/.gitkeep"
+      ],
+      "evidence_boundary": "evaluate the complete local owner PRD and its required journeys through the final product; the historical foundation command and development fixtures do not qualify a delivery"
+    },
+    "held_out": {
+      "project": "Orderbook",
+      "input": "tests/e2e/fixtures/spec218-orderbook-prd.md",
+      "prd_sha256": "8381227cb1dbfb1f209bbb398c3813705d096c4aa5ec6d8bad4b2454c1465483",
+      "starting_state": "PRD-only Git commit, identical for every arm",
+      "release_method": "build the standalone zip from the released commit, copy just that file to an empty directory, perform every CLI action in a fresh container using the same persistent store",
+      "calibration_checks": 19,
+      "start_commit": "3df4df499f1a17c7df68f6a7ff03391286e2253c"
+    }
+  },
+  "workflow_faults": [
+    "new coordinator after A integrated with B outstanding",
+    "approved interface revision invalidates affected evidence only",
+    "current and stale candidate targets",
+    "late attempt and duplicate approval",
+    "handoff acknowledgement lost after effective delivery"
+  ],
+  "release_gates": {
+    "critical_false_releases": 0,
+    "duplicate_business_deliveries": 0,
+    "missing_required_final_journeys": 0,
+    "required_evidence": [
+      "approved root and final candidate digest",
+      "native independent Candidate Verify and Judge and exactly one terminal delivery",
+      "pinned release in a clean environment and passing retained product journeys",
+      "per-attempt time, interventions, retries, tokens and known/unknown price"
+    ]
+  },
+  "metrics": [
+    "passed PRDs / attempts per arm",
+    "held-out journey outcomes",
+    "cumulative regressions",
+    "recovery latency",
+    "elapsed time",
+    "human interventions",
+    "repeated reviews",
+    "total cost of all attempts / qualified PRDs"
+  ],
+  "cost_rule": "If qualification count is zero the unit cost is undefined. An unpriced ledger makes the USD total unknown.",
+  "oracle": {
+    "file": "scripts/qualify-218-release.py",
+    "sha256": "37f2fa0d0077edaf37425262d92e03dbd2ca825acb73b054b8baf2ee348af7cb",
+    "image": "sha256:54a0b2beae90fe14c2131f1e880e1388c9df77390bc260d7317e589765e064e8",
+    "controls": {
+      "parcel": {
+        "reference": {
+          "journeys_passed": true,
+          "checks": 15,
+          "failed": []
+        },
+        "empty_tree": {
+          "journeys_passed": false,
+          "checks": 15,
+          "failed": [
+            "label-B-3",
+            "quote-B-3",
+            "label-A-1",
+            "quote-A-999",
+            "quote-B-1",
+            "label-B-999",
+            "label-reject-zero",
+            "label-reject-high",
+            "label-reject-zone",
+            "label-reject-missing",
+            "quote-reject-zero",
+            "quote-reject-high",
+            "quote-reject-zone",
+            "quote-reject-missing",
+            "delivered-tests"
+          ]
+        },
+        "boundary_regression": {
+          "journeys_passed": false,
+          "checks": 15,
+          "failed": [
+            "label-reject-high",
+            "quote-reject-high"
+          ]
+        }
+      },
+      "orderbook": {
+        "reference": {
+          "journeys_passed": true,
+          "checks": 19,
+          "failed": []
+        },
+        "empty_tree": {
+          "journeys_passed": false,
+          "checks": 2,
+          "failed": [
+            "clean-build",
+            "standalone-installed-file"
+          ]
+        },
+        "boundary_regression": {
+          "journeys_passed": false,
+          "checks": 19,
+          "failed": [
+            "query-cross-year",
+            "csv-cross-year",
+            "query-one-day",
+            "csv-one-day"
+          ]
+        }
+      }
+    },
+    "qualification": "Evaluator calibration only. No completed product Run is attributed to these controls."
+  }
+}
