@@ -1,0 +1,114 @@
+"""Project the approved Spec 218 sprint register into its two review documents."""
+
+from __future__ import annotations
+
+import argparse
+import html
+import os
+from pathlib import Path
+import re
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+REGISTER = Path("tasks/2026-11-29-1210-218-run-workflows.md")
+SPEC = Path("docs/spec/218-oa-authored-run-workflows.md")
+PAGE = Path("docs/spec/assets/218-workflow-before-after.html")
+STATES = ("待执行", "进行中", "待实测", "阻塞", "已完成")
+
+
+def bounds(body: str, name: str) -> tuple[int, int]:
+    start, end = (f"<!-- {name}:{tag} -->" for tag in ("start", "end"))
+    if body.count(start) != 1 or body.count(end) != 1:
+        raise ValueError(f"expected one {name} block")
+    i, j = body.index(start) + len(start), body.index(end)
+    if j < i:
+        raise ValueError(f"reversed {name} block")
+    return i, j
+
+
+def task_rows(body: str) -> list[list[str]]:
+    i, j = bounds(body, "218-task-register")
+    lines = body[i:j].strip().splitlines()
+    rows = [[cell.strip() for cell in line.strip().strip("|").split("|")] for line in lines[2:]]
+    statuses: dict[str, str] = {}
+    for cells in rows:
+        if len(cells) != 7:
+            raise ValueError(f"task needs seven columns: {cells!r}")
+        key, _, _, dependencies, status, gate, proof = cells
+        if not re.fullmatch(r"T[0-9]{2}", key) or key in statuses or status not in STATES:
+            raise ValueError(f"invalid or duplicate task: {key} {status}")
+        deps = [] if dependencies == "—" else dependencies.split("、")
+        if not gate or any(dep not in statuses for dep in deps):
+            raise ValueError(f"{key}: missing gate or preceding dependency")
+        if status == "已完成" and (not re.search(r"`[0-9a-f]{7,40}`", proof)
+                                or any(statuses[dep] != "已完成" for dep in deps)):
+            raise ValueError(f"{key}: completion requires a commit, evidence and completed dependencies")
+        statuses[key] = status
+    if not rows:
+        raise ValueError("empty task register")
+    return rows
+
+
+def sections(rows: list[list[str]]) -> tuple[str, str]:
+    done = sum(r[4] == "已完成" for r in rows)
+    summary = f"共 {len(rows)} 项，已完成 {done} 项。"
+    counts = "，".join(f"{status} {sum(r[4] == status for r in rows)}" for status in STATES[:-1])
+    real = [r for r in rows if "实测" in r[1]]
+    qualification = f"真实运行验收任务已完成 {sum(r[4] == '已完成' for r in real)}/{len(real)}。"
+    markdown = [f"**{summary}** {counts}。{qualification}",
+                f"任务状态以[实施账本](../../{REGISTER.as_posix()})为准。[逐项验证记录](../impl/218-workflow-task-validation.md) · [HTML 审核视图](assets/218-workflow-before-after.html#tasks)",
+                "| 任务 | 批次 | 工作项 | 依赖 | 状态 | 验收指标 | 证据 |\n| --- | --- | --- | --- | --- | --- | --- |\n"
+                + "\n".join("| " + " | ".join(r) + " |" for r in rows)]
+    cards = []
+    for key, batch, name, deps, status, gate, proof in rows:
+        title = html.escape(f"{key} · {name} · {status}")
+        info = html.escape(f"批次 {batch}，依赖 {deps}。{gate}")
+        evidence = re.sub(r"`([^`]+)`", r"<code>\1</code>", html.escape(proof))
+        cards.append(f"<details><summary>{title}</summary><p>{info}</p><p>证据　{evidence}</p></details>")
+    webpage = (f'<section id="tasks" class="case-review" aria-labelledby="task-status-title">\n'
+               f'<h2 id="task-status-title">实施任务与验收</h2><p><strong>{summary}</strong> {counts}。{qualification}</p>\n'
+               f'<details><summary>查看 {len(rows)} 项任务、依赖和验收指标</summary>\n'
+               + "\n".join(cards) + "\n</details></section>")
+    return "\n\n".join(markdown), webpage
+
+
+def write_if_changed(path: Path, data: bytes, check: bool) -> None:
+    if path.exists() and path.read_bytes() == data:
+        return
+    if check:
+        raise ValueError(f"stale projection: {path}")
+    mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        candidate = Path(f.name)
+        f.write(data)
+    try:
+        candidate.chmod(mode)
+        os.replace(candidate, path)
+    finally:
+        candidate.unlink(missing_ok=True)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("--site-dir", type=Path, help="existing local 218 static review directory")
+    args = parser.parse_args()
+    rows = task_rows((ROOT / REGISTER).read_text(encoding="utf-8"))
+    rendered = {}
+    for path, section in zip((SPEC, PAGE), sections(rows), strict=True):
+        original = (ROOT / path).read_text(encoding="utf-8")
+        i, j = bounds(original, "218-progress")
+        rendered[path] = (original[:i] + "\n" + section + "\n" + original[j:]).encode()
+        write_if_changed(ROOT / path, rendered[path], args.check)
+    if args.site_dir:
+        live = args.site_dir / "index.html"
+        if not live.is_file() or 'id="architecture-graph"' not in live.read_text(encoding="utf-8"):
+            raise ValueError("expected an existing local Spec 218 review site")
+        write_if_changed(args.site_dir / SPEC.name, rendered[SPEC], args.check)
+        write_if_changed(live, rendered[PAGE], args.check)
+    print(f"Spec 218: {sum(row[4] == '已完成' for row in rows)}/{len(rows)} complete")
+
+
+if __name__ == "__main__":
+    main()
