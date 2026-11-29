@@ -3224,7 +3224,9 @@ def load_config(path: Path, *, source_text: str | None = None) -> ZfConfig:
     if cfg.workflow.generic_workflows:
         from zf.core.workflow.bounded_agent import validate_bounded_agent_config
         try:
+            from zf.core.workflow.run_program_graph import validate_program_config
             validate_bounded_agent_config(cfg)
+            validate_program_config(cfg)
         except ValueError as exc:
             raise ConfigError(str(exc)) from exc
         from zf.core.config.schema_profiles import (

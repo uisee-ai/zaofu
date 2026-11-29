@@ -52,6 +52,12 @@ def build_synthesis_proposal(
         if isinstance(generic_workflow_spec, Mapping)
         else ""
     )
+    if short_spec.get("program_ref"):
+        from zf.runtime.workflow_program_proposal import read_program
+        from zf.runtime.workflow_requests import load_workflow_request
+        frozen = read_program(state_dir, short_spec["program_ref"],
+                              request=load_workflow_request(state_dir, result["request_id"]))
+        generic_entry = frozen["ir"]["steps"][0]["step"]
     return build_flow_submit_preview(
         config_path=Path(str(operation_context.get("config_ref") or "")),
         intake_path=Path(str(operation_context.get("intake_ref") or "")),

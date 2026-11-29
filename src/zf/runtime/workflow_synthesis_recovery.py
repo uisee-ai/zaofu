@@ -52,6 +52,10 @@ def reusable_synthesis_candidate(
     result = {k: v for k, v in body.items() if k in _RESULT_KEYS}
     short_spec = hydrate_sidecar_ref(state_dir, body["short_flow_spec_ref"]).payload
     result["short_flow_spec"] = {k: v for k, v in short_spec.items() if k in _FLOW_SPEC_KEYS}
+    if short_spec.get("program_ref"):
+        from zf.runtime.workflow_program_proposal import DRAFT_REF, read_program
+        result["returned_program"] = read_program(state_dir, short_spec["program_ref"], request=request)["draft"]
+        result["short_flow_spec"]["program_ref"] = DRAFT_REF
     # The normal admission path rechecks today's controller/catalog digest and
     # capabilities, then binds the result to the new operation. No failed event
     # is erased, no old operation is reopened, and no provider turn is needed.

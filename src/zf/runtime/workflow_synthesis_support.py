@@ -117,6 +117,7 @@ def admission_catalog(config: Any, project_root: Path) -> dict[str, Any]:
 def admission_contract(catalog: Mapping[str, Any]) -> dict[str, Any]:
     """Pin the same effective catalog in the provider prompt and request hash."""
     return {
+        **({"run_program": catalog["run_program"]} if "run_program" in catalog else {}),
         "effective_policy_digest": catalog["effective_policy_digest"],
         "execution_catalog": catalog["execution_catalog"],
         "template_contracts": catalog["template_contracts"],
@@ -152,6 +153,9 @@ def synthesis_prompt(
         **admission_contract(catalog),
         "requirement": dict(requirement),
     }
+    if "run_program" in catalog:
+        from zf.runtime.workflow_program_proposal import program_prompt
+        return program_prompt(contract)
     return (
         "Use the zf-workflow-synthesis method. Return exactly one JSON object "
         "with no prose or code fence. Do not emit expanded config, handlers, "

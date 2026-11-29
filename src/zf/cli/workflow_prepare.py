@@ -75,6 +75,9 @@ def request_preview(
                 artifacts[name] = hydrate_sidecar_ref(
                     state_dir, proposal[f"{name}_ref"]
                 ).payload
+    from zf.runtime.workflow_program_proposal import review_program
+    if authored := review_program(state_dir, request):
+        artifacts["run_program"] = authored
     from zf.runtime.workflow_git_readiness import preparation_git_diagnostics
     from zf.runtime.workflow_operation import reduce_workflow_operations
     from zf.runtime.workflow_preparation_view import preparation_view, proposal_failure

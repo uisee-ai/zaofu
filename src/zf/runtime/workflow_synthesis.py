@@ -12,6 +12,7 @@ from zf.core.events.writer import EventWriter
 from zf.runtime.call_result_envelope import write_immutable_json_sidecar
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 from zf.runtime.workflow_request_routing import synthesis_request_is_ready
+from zf.runtime.workflow_program_proposal import DRAFT_REF, SYNTHESIS_V2, freeze_program
 from zf.runtime.workflow_synthesis_support import (
     ALLOWED_FLOW_FAMILIES,
     COMPLETION_KEYS as _COMPLETION_KEYS,
@@ -307,7 +308,7 @@ def run_workflow_synthesis(
             admitted,
             root=f"workflow/synthesis/{_safe_component(request_id)}/results",
             kind="workflow_synthesis_result",
-            schema_version=WORKFLOW_SYNTHESIS_RESULT_SCHEMA,
+            schema_version=admitted["schema_version"],
             created_by="workflow-synthesis-admission",
             source_event_id=causation_id,
         )
@@ -407,8 +408,7 @@ def _prepared_synthesis_result(
             "prepared workflow synthesis result is unreadable"
         )
     if (
-        str(result.get("schema_version") or "")
-        != WORKFLOW_SYNTHESIS_RESULT_SCHEMA
+        result.get("schema_version") not in {WORKFLOW_SYNTHESIS_RESULT_SCHEMA, SYNTHESIS_V2}
         or str(result.get("operation_id") or "") != operation_id
         or str(result.get("request_id") or "")
         != str(request.get("request_id") or "")
@@ -552,6 +552,9 @@ def _prepare_synthesis_operation(
         operation_type=WORKFLOW_SYNTHESIS_OPERATION_TYPE,
     )
     catalog = _admission_catalog(config, project_root)
+    if (operation_context or {}).get("author_program") is True:
+        from zf.runtime.workflow_program_proposal import program_policy
+        catalog["run_program"] = program_policy(catalog, config)
     operation_request = {
         "request_id": request_id,
         "request_revision": revision,
@@ -706,13 +709,17 @@ def _admit_result(
     project_root: Path,
     operation_id: str,
 ) -> dict[str, Any]:
-    unknown = sorted(set(result) - _RESULT_KEYS)
+    version = result.get("schema_version")
+    v2 = version == SYNTHESIS_V2
+    if v2 and not catalog.get("run_program"):
+        raise WorkflowSynthesisError("authored program synthesis was not requested")
+    unknown = sorted(set(result) - (_RESULT_KEYS | {"returned_program"} if v2 else _RESULT_KEYS))
     if unknown:
         raise WorkflowSynthesisError(
             "workflow synthesis result has unsupported fields: "
             + ", ".join(unknown)
         )
-    if str(result.get("schema_version") or "") != WORKFLOW_SYNTHESIS_RESULT_SCHEMA:
+    if not v2 and version != WORKFLOW_SYNTHESIS_RESULT_SCHEMA:
         raise WorkflowSynthesisError(
             f"workflow synthesis schema_version must be "
             f"{WORKFLOW_SYNTHESIS_RESULT_SCHEMA}"
@@ -743,7 +750,7 @@ def _admit_result(
         raise WorkflowSynthesisError(
             "workflow synthesis short_flow_spec must be an object"
         )
-    unknown_spec = sorted(set(short_spec) - _FLOW_SPEC_KEYS)
+    unknown_spec = sorted(set(short_spec) - (_FLOW_SPEC_KEYS | {"program_ref"} if v2 else _FLOW_SPEC_KEYS))
     if unknown_spec:
         raise WorkflowSynthesisError(
             "short FlowSpec has unsupported fields: "
@@ -856,8 +863,20 @@ def _admit_result(
         )
     intent = str(short_spec.get("intent") or "").strip()
     template = str(short_spec.get("template") or "").strip()
+    program_ref = None
+    if v2:
+        if flow_family != "Workflow" or bool(template) == ("program_ref" in short_spec):
+            raise WorkflowSynthesisError("Workflow v2 requires exactly one template or program_ref")
+        if "program_ref" in short_spec:
+            if (short_spec["program_ref"] != DRAFT_REF or intent != "artifact_delivery" or parameters
+                    or any(key in completion for key in ("delivery_policy", "completion_threshold"))):
+                raise WorkflowSynthesisError("invalid program reference, intent, parameters, or completion policy")
+            program_ref = freeze_program(result.get("returned_program"), policy=catalog["run_program"], request=request,
+                                         completion=completion, roles=requested_roles, state_dir=state_dir)
+        elif "returned_program" in result:
+            raise WorkflowSynthesisError("template cannot carry a returned program")
     try:
-        generic_spec, completion, generic_digest = (
+        generic_spec, completion, generic_digest = (({}, dict(completion), "") if program_ref else
             admit_generic_workflow_selection(
                 flow_family=flow_family,
                 intent=intent,
@@ -880,6 +899,7 @@ def _admit_result(
         "parameters": dict(parameters),
         **({"intent": intent} if intent else {}),
         **({"template": template} if template else {}),
+        **({"program_ref": program_ref} if program_ref else {}),
         **({
             "generic_workflow_spec": generic_spec,
             "generic_workflow_contract_source_digest": generic_digest,
@@ -894,7 +914,7 @@ def _admit_result(
         created_by="workflow-synthesis-admission",
     )
     return {
-        "schema_version": WORKFLOW_SYNTHESIS_RESULT_SCHEMA,
+        "schema_version": version,
         "operation_id": operation_id,
         "request_id": request_id,
         "request_revision": revision,
