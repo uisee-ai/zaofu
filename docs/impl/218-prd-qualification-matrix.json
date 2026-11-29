@@ -9,6 +9,21 @@
   "repetitions_per_arm": 2,
   "oa_model": "gpt-6-astra",
   "other_model_roles": "gpt-6-luna",
+  "historical_model_scope": "The Parcel records and original three-arm matrix above use the historical model envelope. Compare only within each model envelope.",
+  "fast_pilot": {
+    "project": "Pocket Sudoku",
+    "input": "tests/e2e/fixtures/spec218-sudoku-prd.md",
+    "run_id": "workflow-cd47b0dfe62c7091",
+    "start_commit": "153bedeffe354464e9c4b226fdfa55e21c0d2fda",
+    "oa_model": "gpt-6-astra",
+    "other_model_roles": "gpt-6.1-sol",
+    "reasoning_effort": "high",
+    "arm": "authored_bounded_revisions",
+    "release_method": "Use the commit bound to the unique native delivery. Play a full game from CLI stdout across fresh networkless containers. Check held-out rules, a second valid solution and the shipped tests.",
+    "trial_report": "218-sudoku-prd-trial.json",
+    "qualification": "running",
+    "promotion_matrix_credited_runs": 0
+  },
   "controls": [
     "same PRD digest, starting revision, resources, time, effective budget, tools and owner authorization for every arm",
     "frozen and revisable runs share the exact OA-authored initial compiled program, each with a separate root, workspace and durable state",
