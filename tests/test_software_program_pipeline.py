@@ -49,6 +49,12 @@ def test_native_prd_program_is_frozen_and_keeps_controller_and_software_gates(as
     info = review_program(state, latest)
     assert info["initial_frontier"]["next_owner"] == "planner"
     assert info["ir"] == compile_software_program(SOURCE)
+    from zf.runtime.workflow_synthesis_recovery import read_synthesis_candidate
+    recovered = read_synthesis_candidate(state, latest["synthesis_ref"], latest)
+    assert recovered["returned_program"]["source"] == SOURCE
+    assert recovered["short_flow_spec"]["program_ref"] == DRAFT_REF
+    with pytest.raises(ValueError, match="binding is stale"):
+        read_synthesis_candidate(state, latest["synthesis_ref"], {**latest, "revision":latest["revision"]+1})
     path = materialize_synthesized_workflow_candidate(
         state,
         request=latest,
