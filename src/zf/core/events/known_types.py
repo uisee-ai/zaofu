@@ -545,6 +545,8 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset({
     "workflow.generation.superseded",
     "workflow.dependency_barrier.satisfied",
     "workflow.dependency_barrier.blocked",
+    "workflow.program.step.ready", "workflow.program.branch.selected",
+    "workflow.program.blocked", "workflow.program.returned",
     "flow.roles.activation.requested", "flow.roles.activation.applied",
     "flow.roles.activation.failed", "flow.roles.activation.recovered",
     "workflow.research.adopted", "workflow.result.available",

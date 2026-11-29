@@ -54,9 +54,15 @@ def stage_graph(frozen: Mapping[str, Any]) -> tuple[dict, dict]:
             raise ValueError("missing role bindings")
     except (KeyError, ValueError, TypeError) as exc:
         raise GenericWorkflowError(f"invalid program: {exc}") from exc
+    required = frozen.get("required_artifacts")
+    if (not isinstance(required, list) or not required or not all(isinstance(k, str) and k for k in required)
+            or len(set(required)) != len(required) or "verdict" in required):
+        raise GenericWorkflowError("required artifacts must be distinct named delivery outputs")
     rows = ir["instructions"]
-    if any(i["kind"] not in {"agent", "tool"} for i in rows[:-1]):
-        raise GenericWorkflowError("program preview available; this instruction needs a runtime continuation")
+    from zf.core.workflow.run_program_stages import data_dependent, stage_definitions
+    if data_dependent(ir):
+        graph, steps, control = stage_definitions(frozen)
+        return {**graph, "program_control": control}, steps
     roles = draft["roles"]
     if (len(rows) < 3 or rows[-2].get("capability") != "agent.verify"
             or rows[-1]["value"]["object"].get("verdict") != {"var": rows[-2]["bind"]}

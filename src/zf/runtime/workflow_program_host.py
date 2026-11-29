@@ -75,14 +75,16 @@ def fulfil(runtime, payload, *, run_id, step, call, arguments):
         raise RunProgramError("host.probe needs one version, command and stable probe_id")
     policy = runtime.config.runtime.host_verification
     op = stable_operation_id(workflow_run_id=run_id, parent_stage_id=call["step"], operation_type="host.probe",
-                             operation_key=digest([step["compiled_sha256"], spec["probe_id"]]))
+                             operation_key=call.get("invocation_key") or digest([step["compiled_sha256"], spec["probe_id"]]))
     attempt = op + "-1"
     with locked_path(runtime.state_dir / "locks" / "preauthorized-container-probe"):
         events = runtime.event_log.read_all()
         _authorize(runtime, payload, step, spec, policy, run_id, events)
         identity = {"workflow_run_id":run_id, "operation_id":op, "attempt_id":attempt,
                     "compiled_sha256":step["compiled_sha256"], "stage_id":call["step"],
-                    "target_commit":spec["version"], "approval_ref":policy.approval_ref}
+                    "target_commit":spec["version"], "approval_ref":policy.approval_ref,
+                    **({k:call[k] for k in ("invocation_key","input_digest")} | {"contract_digest":payload["generic_workflow_contract_digest"]}
+                       if call.get("invocation_key") else {})}
         service = WorkflowOperationService(state_dir=runtime.state_dir, event_log=runtime.event_log,
                                            event_writer=runtime.event_writer)
         prepared = service.ensure_operation(workflow_run_id=run_id, operation_id=op, operation_type="host.probe",
@@ -108,7 +110,10 @@ def fulfil(runtime, payload, *, run_id, step, call, arguments):
             fact = {**identity, "request_hash":prepared.request_hash, "action":"workflow-program-probe"}
             runtime.event_writer.append(ZfEvent(type="runtime.action.attempt.started", origin="kernel", actor="workflow-host",
                                                 correlation_id=run_id, payload=fact))
-            descriptor = _capture(runtime, spec, policy, {**identity, "request_hash":prepared.request_hash})
+            try:
+                descriptor = _capture(runtime, spec, policy, {**identity, "request_hash":prepared.request_hash})
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise RunProgramError("host capture interrupted; reconcile the original operation") from exc
             runtime.event_writer.append(ZfEvent(type="runtime.action.attempt.completed", origin="kernel", actor="workflow-host",
                     correlation_id=run_id, payload={**fact, "receipt_ref":descriptor}))
         receipt = hydrate_sidecar_ref(runtime.state_dir, descriptor).payload

@@ -20,16 +20,24 @@ from zf.runtime.workflow_runtime_types import WorkflowRuntimeDecision
 def consume_wrc_normal_frontier(runtime: Any) -> list[WorkflowRuntimeDecision]:
     """Consume current registered frontier actions when WRC owns them."""
 
-    if normal_frontier_owner(runtime.config) != "wrc":
+    from zf.core.workflow.flow_metadata import flow_metadata_for
+    metadata = flow_metadata_for(runtime.config, "workflow")
+    owner = normal_frontier_owner(runtime.config)
+    if not metadata.get("program_control") and owner != "wrc":
         return []
     if runtime._dispatch_globally_paused():
         return []
+    decisions: list[WorkflowRuntimeDecision] = []
+    if metadata.get("program_control"):
+        from zf.runtime.workflow_program_frontier import reconcile
+        decisions.extend(reconcile(runtime,metadata))
+    if owner != "wrc":
+        return decisions
     actions = pending_read_only_continuation_actions(
         runtime.state_dir,
         config=runtime.config,
         events=runtime.event_log.read_all(),
     )
-    decisions: list[WorkflowRuntimeDecision] = []
     for action in actions:
         result = execute_read_only_continuation(
             runtime.state_dir,

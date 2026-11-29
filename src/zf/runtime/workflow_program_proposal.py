@@ -44,6 +44,9 @@ def program_prompt(contract: dict) -> str:
         "registered reader instances as appropriate in roles. Use actual request input values in inputs. "
         "Return a dict of named artifact results plus verdict from a final independent agent.verify consuming "
         "the delivered artifacts. completion_profile is {id:'artifact_delivery',required_artifacts:[return keys]}. "
+        "If host.probe is registered, pass inputs=[{version,command,probe_id}] or map those records using "
+        "item_key='probe_id'. version must be a full Git commit listed in request.versions or request.target_commit. "
+        "Use one exact command from the frozen host policy. Its output schema is an object with one string field receipt. "
         "Use only listed operations. Do not improvise host facts or request approval. JSON input:\n"
         + json.dumps({**contract, "schema_version": SYNTHESIS_V2}, ensure_ascii=False, sort_keys=True)
     )
@@ -70,28 +73,18 @@ def freeze_program(draft: dict, *, policy: dict, request: Mapping[str, Any], com
     if (not isinstance(bindings, dict) or set(bindings) != agent_steps
             or any(not isinstance(r, str) or r not in roles or r not in policy["reader_roles"] for r in bindings.values())):
         raise RunProgramError("each agent step requires a declared, registered reader instance")
-    if completion.get("id") != "artifact_delivery" or not completion.get("required_artifacts"):
-        raise RunProgramError("program requires artifact_delivery with named required artifacts")
+    required = completion.get("required_artifacts")
+    if (completion.get("id") != "artifact_delivery" or not isinstance(required, list) or not required
+            or not all(isinstance(key, str) and key for key in required) or len(set(required)) != len(required)):
+        raise RunProgramError("program requires artifact_delivery with distinct named required artifacts")
     body = ir["instructions"]
     result = body[-1]["value"]["object"]
     final = body[-2] if len(body) >= 2 else {}
     if (final.get("kind") != "agent" or final["capability"] != "agent.verify" or
             result.get("verdict") != {"var": final.get("bind")}):
         raise RunProgramError("verdict must be returned from the final independent agent.verify")
-    # Track only unconditional, unsuperseded producer bindings for required output.
-    producers = {}
-    for item in body[:-2]:
-        if item["kind"] in {"for", "if"}:
-            def writes(ins):
-                for child in ins:
-                    if "bind" in child:
-                        yield child["bind"]
-                    for block in ("then", "else", "body"):
-                        yield from writes(child.get(block, []))
-            for name in writes([item]):
-                producers.pop(name, None)
-        elif "bind" in item:
-            producers[item["bind"]] = item
+    from zf.core.workflow.run_program_stages import unconditional_producers
+    producers = unconditional_producers(body[:-2])
     for key in completion["required_artifacts"]:
         value = result.get(key) or {}
         producer_name = value.get("var")

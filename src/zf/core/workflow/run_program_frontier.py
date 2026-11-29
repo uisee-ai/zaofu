@@ -97,26 +97,27 @@ def project_frontier(ir, request, *, run_id, admissions=(), cancelled=False):
         validate_value(row["value"], ir["contract"]["outputs"][ins["output"]], ins["step"])
         return key, row["value"]
 
-    def walk(instructions, path, controls):
-        for ins in instructions:
+    def walk(instructions, path, controls, location=()):
+        for index, ins in enumerate(instructions):
+            cursor = (*location,index)
             kind = ins["kind"]
             if kind == "assign":
                 env[ins["bind"]] = expression_value(ins["value"],env)
                 dependencies[ins["bind"]] = sources(ins["value"]) | controls
             elif kind == "if":
                 selected = "then" if expression_value(ins["test"],env) else "else"
-                branches.append({"condition":ins["test"],"path":path,"selected":selected})
-                done, _ = walk(ins[selected], path, controls | sources(ins["test"]))
+                branches.append({"condition":ins["test"],"path":path,"instruction":list(cursor),"selected":selected})
+                done, _ = walk(ins[selected], path, controls | sources(ins["test"]), (*cursor,selected))
                 if not done:
                     return False, None
             elif kind == "for":
                 items = expression_value(ins["items"],env)
                 if not isinstance(items,list) or len(items)>ins["bound"]:
                     raise RunProgramError("loop input exceeds its admitted bound")
-                for index,item in enumerate(items):
+                for member_index,item in enumerate(items):
                     env[ins["item"]] = item
                     dependencies[ins["item"]] = sources(ins["items"]) | controls
-                    done, _ = walk(ins["body"], [*path,["for",ins["item"],index]], dependencies[ins["item"]])
+                    done, _ = walk(ins["body"], [*path,["for",ins["item"],member_index]], dependencies[ins["item"]], (*cursor,"body"))
                     if not done:
                         return False, None
                 env.pop(ins["item"],None)
@@ -151,4 +152,6 @@ def project_frontier(ir, request, *, run_id, admissions=(), cancelled=False):
         return True, None
 
     done, value = walk(ir["instructions"], [], set())
+    if stored.keys() - visited:
+        raise RunProgramError("admitted operation is unreachable on the current path")
     return {"status":"returned" if done else "ready", "ready":ready, "branches":branches, "result":value}

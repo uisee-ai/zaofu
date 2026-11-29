@@ -91,20 +91,26 @@ def pin_program_step(runtime, payload, *, run_id, stage_id, operation_id, attemp
     if approved.get("program_steps", {}).get(stage_id) != step:
         raise RunProgramError("stage differs from its signed program")
     ins = step["instruction"]
-    required = {p["source"]: p for p in payload["workflow_input_ports"] if p["source"] != "external.request"}
-    values, evidence = _prior_outputs(runtime, payload.get("input_result_refs") or [], run_id=run_id,
-                                      contract_digest=metadata["generic_workflow_contract_digest"], required=required)
-    values["request"] = step["request"]
-    for call in step.get("host_calls", []):
-        from zf.runtime.workflow_program_host import fulfil
-        body, receipt = fulfil(runtime, payload, run_id=run_id, step=step, call=call,
-                               arguments=expression_value(call.get("inputs", {"list":[]}), values))
-        values[call["bind"]] = body
-        evidence.append(receipt)
+    if metadata.get("program_control"):
+        from zf.runtime.workflow_program_frontier import dynamic_assignment
+        inputs, evidence, invocation = dynamic_assignment(runtime,payload,run_id,step,metadata["program_control"],
+                                                          metadata["generic_workflow_contract_digest"])
+    else:
+        required = {p["source"]: p for p in payload["workflow_input_ports"] if p["source"] != "external.request"}
+        values, evidence = _prior_outputs(runtime, payload.get("input_result_refs") or [], run_id=run_id,
+                                          contract_digest=metadata["generic_workflow_contract_digest"], required=required)
+        values["request"] = step["request"]
+        for call in step.get("host_calls", []):
+            from zf.runtime.workflow_program_host import fulfil
+            body, receipt = fulfil(runtime, payload, run_id=run_id, step=step, call=call,
+                                   arguments=expression_value(call.get("inputs", {"list":[]}), values))
+            values[call["bind"]] = body
+            evidence.append(receipt)
+        inputs, invocation = expression_value(ins.get("inputs", {"list": []}), values), {}
     bound = {"schema_version": "workflow-program-step.v1", "workflow_run_id": run_id, "stage_id": stage_id,
              "operation_id": operation_id, "attempt_id": attempt_id, "source_sha256": step["source_sha256"],
              "compiled_sha256": step["compiled_sha256"], "capability": ins["capability"], "task": ins.get("task", ""),
-             "inputs": expression_value(ins.get("inputs", {"list": []}), values),
+             "inputs": inputs, **invocation,
              "evidence": evidence, "output_schema": step["result_schema"]}
     ref = write_immutable_json_sidecar(runtime.state_dir, bound, root="workflow/program/steps", kind="program_step",
                      schema_version=bound["schema_version"], created_by="workflow-operation")

@@ -99,11 +99,12 @@ def prepare_generic_workflow(
 ) -> PreparedGenericWorkflow:
     from zf.core.workflow.run_program_graph import VERSION, stage_graph
     authored = spec.get("contractVersion") == VERSION
-    program_steps = {}
+    program_steps, program_control = {}, {}
     if authored:
         if set(spec) != {"contractVersion", "program"}:
             raise GenericWorkflowError("authored Workflow requires exactly contractVersion and program")
         spec, program_steps = stage_graph(spec["program"])
+        program_control = spec.pop("program_control", {})
     unknown = sorted(str(key) for key in spec if str(key) not in _TOP_LEVEL_KEYS)
     if unknown:
         raise GenericWorkflowError(
@@ -280,6 +281,10 @@ def prepare_generic_workflow(
             legacy["dependencies"] = dependencies
         else:
             legacy["trigger"] = DEPENDENCY_BARRIER_EVENT
+        if program_control:
+            from zf.core.workflow.run_program_stages import READY
+            legacy.pop("dependencies", None)
+            legacy["trigger"] = READY
         legacy_tasks.append(legacy)
 
         dependency_events = [
@@ -316,6 +321,7 @@ def prepare_generic_workflow(
 
     contract_body = {
         "schema_version": GENERIC_WORKFLOW_CONTRACT_VERSION,
+        **({"program_control": program_control} if program_control else {}),
         "intent": intent,
         "template": template,
         **({"program_steps": program_steps} if authored else {}),
@@ -351,6 +357,7 @@ def prepare_generic_workflow(
         "flow_kind": "workflow",
         "intent": intent,
         "workflow_template": template,
+        **({"program_control": program_control} if program_control else {}),
         **({"program_steps": program_steps} if authored else {}),
         "generic_workflow_contract_digest": contract["contract_digest"],
         "completion_profile": completion["id"],
