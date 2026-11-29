@@ -1,4 +1,4 @@
-"""Check a released Parcel or Orderbook commit against evaluator-owned clean-container journeys."""
+"""Check a pinned release against evaluator-owned journeys in fresh Python containers."""
 
 from __future__ import annotations
 
@@ -15,6 +15,76 @@ import subprocess
 import tempfile
 
 IMAGE = "sha256:54a0b2beae90fe14c2131f1e880e1388c9df77390bc260d7317e589765e064e8"
+
+
+def sudoku_journeys(invoke, exact, rejects):
+    """Play from public inputs and verify the exact board passed between fresh processes."""
+    start = "1004040000404001"
+    solution = "1234341221434321"
+
+    def run(name, args, expect):
+        return invoke(name, args, expect, needs_source=True)
+
+    def rejects_board(code, out, err):
+        return rejects(code, out, err) and not re.search(
+            r"^(?:[0-4]{16}|won|playing)$", out, re.M
+        )
+
+    def read_board(name, args, expected):
+        board = None
+
+        def capture(code, out, err):
+            nonlocal board
+            if exact(expected)(code, out, err):
+                board = out.rstrip("\r\n")
+            return board is not None
+
+        run(name, args, capture)
+        return board
+
+    def move(board, row, col, digit):
+        return ["play.py", "move", board, str(row), str(col), str(digit)]
+
+    board = read_board("new-puzzle", ["play.py", "new"], start)
+    run("classify-initial", ["check.py", start], exact("playing"))
+    first = start[:2] + "2" + start[3:]
+    run("legal-alternative", move(start, 1, 3, 2), exact(first))
+    run("classify-an-intermediate-board", ["check.py", first], exact("playing"))
+    run("box-only-conflict", move(first, 2, 4, 2), rejects_board)
+    run(
+        "checker-rejects-box-only-conflict",
+        ["check.py", first[:7] + "2" + first[8:]],
+        rejects_board,
+    )
+    run("clue-overwrite", move(start, 1, 1, 2), rejects_board)
+    run("filled-cell-overwrite", move(first, 1, 3, 3), rejects_board)
+    run("row-only-conflict", move(start, 1, 3, 1), rejects_board)
+    run("column-only-conflict", move(start, 3, 1, 1), rejects_board)
+    run("out-of-range-coordinate", move(start, 0, 2, 3), rejects_board)
+    run("bad-digit", move(start, 1, 2, 5), rejects_board)
+    run("malformed-board", ["check.py", start[:-1]], rejects_board)
+    run("changed-given", ["check.py", "0" + start[1:]], rejects_board)
+    run("move-on-malformed-board", move(start[:-1], 1, 2, 3), rejects_board)
+    for index, digit in enumerate(solution):
+        if board is None:
+            break
+        if board[index] == "0":
+            updated = board[:index] + digit + board[index + 1 :]
+            board = read_board(
+                f"play-{index + 1}",
+                move(board, index // 4 + 1, index % 4 + 1, digit),
+                updated,
+            )
+    run("classify-played-board-as-won", ["check.py", board or ""], exact("won"))
+    alternate = solution.translate(str.maketrans("23", "32"))
+    run("classify-another-valid-completion", ["check.py", alternate], exact("won"))
+    run(
+        "shipped-tests",
+        ["-m", "unittest", "discover", "-s", "tests", "-v"],
+        lambda code, out, err: (
+            code == 0 and re.search(r"Ran [1-9][0-9]* tests? in", err)
+        ),
+    )
 
 
 def check_release(project, commit, case):
@@ -149,7 +219,9 @@ def check_release(project, commit, case):
                 and not re.search(r"^(?:[AB]-\d{3}|\d+\.\d{2})$", out, re.M)
             )
 
-        if case == "parcel":
+        if case == "sudoku":
+            sudoku_journeys(invoke, exact, rejects)
+        elif case == "parcel":
             for command, weight, zone, expected in (
                 ("label", 3, "B", "B-003"),
                 ("quote", 3, "B", "9.00"),
@@ -286,7 +358,7 @@ def check_release(project, commit, case):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("case", choices=("parcel", "orderbook"))
+    parser.add_argument("case", choices=("sudoku", "parcel", "orderbook"))
     parser.add_argument("--project", type=Path, required=True)
     parser.add_argument("--commit", required=True)
     args = parser.parse_args()
