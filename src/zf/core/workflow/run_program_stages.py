@@ -84,6 +84,8 @@ def stage_definitions(frozen):
             "type":"object","properties":{"receipt":{"type":"string"}}}):
             raise GenericWorkflowError("host.probe requires the registered receipt schema and policy")
     control = {"ir":ir,"request":draft["inputs"],"roles":roles,"host_policy_digest":digest(host)}
+    if frozen["policy"].get("revision_mode") == "bounded":
+        control["revision_mode"] = "bounded"
     return ({"contractVersion":"generic-workflow.v1","intent":"artifact_delivery","entry":tasks[0]["name"],
              "completionProfile":{"id":"artifact_delivery","independentVerify":True,"requiredArtifacts":list(outputs.values())},
              "tasks":tasks}, steps, control)

@@ -15,6 +15,10 @@ from zf.runtime.task_pipeline_reconciler import task_pipeline_blocking
 def candidate_reader_stages(runtime: Any, event: ZfEvent) -> list[WorkflowStageConfig]:
     from zf.runtime.stage_definition_binding import bound_stage
 
+    if event.type == "candidate.ready":
+        from zf.runtime.software_program_wait import reconcile
+        if not reconcile(runtime,candidate=event):
+            return []
     frozen = bound_stage(runtime, event.payload or {})
     if frozen is not None:
         stages = [frozen] if frozen.trigger == event.type else []

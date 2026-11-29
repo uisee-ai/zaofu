@@ -153,6 +153,9 @@ def synthesis_prompt(
         **admission_contract(catalog),
         "requirement": dict(requirement),
     }
+    if catalog.get("run_program", {}).get("software_request"):
+        from zf.runtime.software_program_proposal import software_prompt
+        return software_prompt(contract)
     if "run_program" in catalog:
         from zf.runtime.workflow_program_proposal import program_prompt
         return program_prompt(contract)

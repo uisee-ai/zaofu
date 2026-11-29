@@ -93,7 +93,17 @@ def pin_program_step(runtime, payload, *, run_id, stage_id, operation_id, attemp
     ins = step["instruction"]
     if metadata.get("program_control"):
         from zf.runtime.workflow_program_frontier import dynamic_assignment
-        inputs, evidence, invocation = dynamic_assignment(runtime,payload,run_id,step,metadata["program_control"],
+        from zf.runtime.workflow_program_revisions import active_revision, lookup_step
+        control = active_revision(runtime.state_dir,runtime.event_log.read_all(),run_id,metadata["program_control"],
+                                  metadata["generic_workflow_contract_digest"])
+        logical = payload.get("program_logical_step") or stage_id
+        if control.get("stage_aliases",{}).get(logical,logical) != stage_id:
+            raise RunProgramError("Program step is not bound to this execution seat")
+        if control.get("step_versions"):
+            step = lookup_step(control,logical)
+            ins = step["instruction"]
+        stage_id = logical
+        inputs, evidence, invocation = dynamic_assignment(runtime,payload,run_id,step,control,
                                                           metadata["generic_workflow_contract_digest"])
     else:
         required = {p["source"]: p for p in payload["workflow_input_ports"] if p["source"] != "external.request"}
@@ -142,12 +152,19 @@ def authorized_host_receipts(state_dir, result, events):
     if (request.get("result_identity") or {}).get("program_step_ref") != ref:
         return set()
     bound = read_step(state_dir, ref)
-    recorded = {e.payload["receipt_ref"]["ref"] for e in events if
-                e.type == "runtime.action.attempt.completed" and e.origin == "kernel" and e.actor == "workflow-host"
-                and e.payload.get("workflow_run_id") == bound["workflow_run_id"]
-                and e.payload.get("compiled_sha256") == bound["compiled_sha256"]
-                and isinstance(e.payload.get("receipt_ref"), dict)}
-    return recorded & {a["ref"] for a in bound["evidence"] if a["kind"] == "program_host_receipt"}
+    receipts = {a["ref"]:a["sha256"] for a in bound["evidence"] if a["kind"] == "program_host_receipt"}
+    if not receipts:
+        return set()
+    # The kernel pins evidence only after replaying the certified per-step versions.
+    # A supplemental Reader can legitimately have a later version than its host probe.
+    expected_contract = (request.get("result_identity") or {}).get("generic_workflow_contract_digest")
+    return {receipt["ref"] for event in events if event.type == "runtime.action.attempt.completed"
+            and event.origin == "kernel" and event.actor == "workflow-host"
+            and event.payload.get("workflow_run_id") == bound["workflow_run_id"]
+            and (event.payload.get("compiled_sha256") == bound["compiled_sha256"]
+                 or expected_contract and event.payload.get("contract_digest") == expected_contract)
+            and isinstance(receipt := event.payload.get("receipt_ref"),dict)
+            and receipt.get("sha256") and receipts.get(receipt.get("ref")) == receipt["sha256"]}
 
 
 def semantic_issues(state_dir, ref, result):

@@ -33,6 +33,8 @@ def consume_wrc_normal_frontier(runtime: Any) -> list[WorkflowRuntimeDecision]:
         decisions.extend(reconcile(runtime,metadata))
     if owner != "wrc":
         return decisions
+    from zf.runtime.software_program_wait import reconcile as reconcile_software_programs
+    reconcile_software_programs(runtime)
     actions = pending_read_only_continuation_actions(
         runtime.state_dir,
         config=runtime.config,

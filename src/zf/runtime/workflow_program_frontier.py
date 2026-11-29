@@ -22,7 +22,8 @@ def _history(runtime, events, run_id, control, contract_digest):
         if e.origin != "kernel" or not isinstance(p, dict) or p.get("workflow_run_id") != run_id:
             continue
         if e.type == "runtime.action.attempt.completed" and e.actor == "workflow-host" and p.get("invocation_key"):
-            if p.get("compiled_sha256") != control["ir"]["compiled_sha256"] or p.get("contract_digest") != contract_digest:
+            expected = control.get("step_versions",{}).get(p.get("stage_id"),control["ir"]["compiled_sha256"])
+            if p.get("compiled_sha256") != expected or p.get("contract_digest") != contract_digest:
                 continue
             desc = p["receipt_ref"]
             op = ops.get(p["operation_id"]) or {}
@@ -45,7 +46,8 @@ def _history(runtime, events, run_id, control, contract_digest):
             if not pin:
                 continue
             step = read_step(runtime.state_dir,pin)
-            if step.get("compiled_sha256") != control["ir"]["compiled_sha256"] or not step.get("invocation_key"):
+            expected = control.get("step_versions",{}).get(step.get("stage_id"),control["ir"]["compiled_sha256"])
+            if step.get("compiled_sha256") != expected or not step.get("invocation_key"):
                 continue
             if (step["operation_id"] != p["operation_id"] or step["attempt_id"] != p["attempt_id"]
                     or step["workflow_run_id"] != run_id):
@@ -66,7 +68,8 @@ def _history(runtime, events, run_id, control, contract_digest):
 
 def _snapshot(runtime, events, run_id, control, contract_digest):
     records = _history(runtime,events,run_id,control,contract_digest)
-    frontier = project_frontier(control["ir"],control["request"],run_id=run_id,admissions=records.values())
+    frontier = project_frontier(control["ir"],control["request"],run_id=run_id,admissions=records.values(),
+                                step_versions=control.get("step_versions"))
     return frontier, records
 
 
@@ -105,10 +108,9 @@ def reconcile(runtime, metadata):
     for run_id, entry in runs.items():
         if entry.status != "running" or not entry.admitted_event_id:
             continue
-        source = next((e for e in reversed(current) if e.type == "workflow.invoke.requested"
-                    and e.payload.get("workflow_run_id") == run_id
-                    and e.payload.get("generic_workflow_contract_digest") == metadata["generic_workflow_contract_digest"]),None)
-        if source is None:
+        from zf.runtime.workflow_program_run_binding import admitted_program_sources
+        source = admitted_program_sources(current).get(run_id)
+        if source is None or source.payload.get("generic_workflow_contract_digest") != metadata["generic_workflow_contract_digest"]:
             continue
         with locked_path(runtime.state_dir/"locks"/("program-frontier-"+digest(run_id)[:24])):
             try:
@@ -124,6 +126,8 @@ def _advance(runtime, source, run_id, control, contract_digest):
     approved = require_approved_program(runtime,source.payload,run_id,events)
     if approved.get("program_control") != control:
         raise RunProgramError("approved Run program differs from the active control instructions")
+    from zf.runtime.workflow_program_revisions import active_revision
+    control = active_revision(runtime.state_dir,events,run_id,control,contract_digest)
     frontier, _ = _snapshot(runtime,events,run_id,control,contract_digest)
     base = {**source.payload, "workflow_run_id":run_id, "flow_kind":"workflow"}
     for branch in frontier["branches"]:
@@ -139,15 +143,16 @@ def _advance(runtime, source, run_id, control, contract_digest):
         if call["capability"] == "host.probe":
             from zf.runtime.workflow_program_host import fulfil
             step = {"host_policy_digest":control["host_policy_digest"],"request":control["request"],
-                    "compiled_sha256":control["ir"]["compiled_sha256"]}
+                    "compiled_sha256":call["compiled_sha256"]}
             fulfil(runtime,base,run_id=run_id,step=step,call=call,
                    arguments=call["member"] if call["member"] is not None else call["inputs"])
             continue
         role = control["roles"][call["step"]]
         if role in used_roles:
             continue
+        slot = control.get("stage_aliases",{}).get(call["step"],call["step"])
         body = {**base,"program_invocation_key":call["invocation_key"],"program_input_digest":call["input_digest"],
-                "stage_id":call["step"],"pattern_id":call["step"]}
+                "program_logical_step":call["step"],"stage_id":slot,"pattern_id":slot}
         dispatch = _emit(runtime,READY,run_id,call["invocation_key"],body,source.id)
         if runtime._maybe_start_reader_fanout(dispatch):
             used_roles.add(role)

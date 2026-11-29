@@ -3,7 +3,7 @@
 > Generated from `src/zf/cli/main.py::build_parser()`; do not edit by hand.
 > Regenerate with `uv run python scripts/manual-docs.py generate`.
 
-The parser currently exposes **70** top-level families and **352** addressable command paths.
+The parser currently exposes **70** top-level families and **353** addressable command paths.
 Descriptions come directly from argparse help text.
 
 ## `zf agents`
@@ -375,6 +375,7 @@ Draft and preflight short IssueFlow/PrdFlow/RefactorFlow specs
 | `zf flow intake` | Create a workflow intake artifact |
 | `zf flow preflight` | Check start readiness |
 | `zf flow program-preview` | Check authored source and print its frozen instructions |
+| `zf flow program-revise` | Ask the configured OA to revise an approved active program |
 | `zf flow run-workflow` | Prepare a workflow proposal for a new objective |
 | `zf flow start` | Build a safe flow-start proposal; use --dry-run for now |
 | `zf flow submit` | Build a workflow submit event preview; use --dry-run for now |

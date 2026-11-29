@@ -166,6 +166,10 @@ def run_prepare(args: argparse.Namespace) -> int:
         }
         if getattr(args, "author_program", False):
             payload["author_program"] = True
+            if getattr(args, "allow_revision", False):
+                payload["allow_program_revision"] = True
+            if getattr(args, "source_ref", None):
+                payload["source_ref"] = args.source_ref
         for key in ("source_root", "target_root"):
             if getattr(args, key):
                 payload[key] = getattr(args, key)

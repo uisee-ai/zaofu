@@ -43,16 +43,18 @@ def assert_control_bound(body):
     cost(body)
 
 
-def project_frontier(ir, request, *, run_id, admissions=(), cancelled=False):
+def project_frontier(ir, request, *, run_id, admissions=(), cancelled=False, step_versions=None):
     """Evaluate data only. The caller supplies verified Kernel admissions for this Run."""
     if not isinstance(run_id, str) or not run_id:
         raise RunProgramError("frontier requires a Run identity")
     validate_value(request, ir["contract"]["request"], "request")
     if cancelled:
         return {"status":"cancelled","ready":[],"branches":[],"result":None}
+    versions = {s["step"]:ir["compiled_sha256"] for s in ir["steps"]}
+    versions.update(step_versions or {})
     stored = {}
     for row in admissions:
-        if (row.get("workflow_run_id") != run_id or row.get("compiled_sha256") != ir["compiled_sha256"]
+        if (row.get("workflow_run_id") != run_id or row.get("compiled_sha256") not in versions.values()
                 or not row.get("result_ref") or not row.get("invocation_key")):
             raise RunProgramError("unbound program admission")
         key = row["invocation_key"]
@@ -77,8 +79,9 @@ def project_frontier(ir, request, *, run_id, admissions=(), cancelled=False):
         return set().union(*(sources(part) for part in parts))
 
     def invoke(ins, path, arguments, observed, member=None):
-        key = digest([run_id, ir["compiled_sha256"], ins["step"], path])
-        body = {"workflow_run_id":run_id, "compiled_sha256":ir["compiled_sha256"], "step":ins["step"],
+        step_hash = versions[ins["step"]]
+        key = digest([run_id, step_hash, ins["step"], path])
+        body = {"workflow_run_id":run_id, "compiled_sha256":step_hash, "step":ins["step"],
                 "invocation_key":key, "member_path":path, "member":member, "inputs":arguments,
                 "capability":ins["capability"], "task":ins.get("task",""), "output":ins["output"],
                 "depends_on":sorted(observed)}
@@ -90,7 +93,7 @@ def project_frontier(ir, request, *, run_id, admissions=(), cancelled=False):
             ready.append(body)
             return key, missing
         row = stored[key]
-        if row.get("input_digest") != body["input_digest"]:
+        if row.get("compiled_sha256") != step_hash or row.get("input_digest") != body["input_digest"]:
             raise RunProgramError("admitted result does not match the current operation inputs")
         if "value" not in row:
             raise RunProgramError("admitted program result is missing its typed value")

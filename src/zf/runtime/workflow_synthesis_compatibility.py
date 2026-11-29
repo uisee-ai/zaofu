@@ -132,7 +132,7 @@ def synthesis_compatibility_blockers(
         "required_artifacts": "required_delivery_artifacts",
     }
     program_ref = short_spec.get("program_ref")
-    if isinstance(program_ref, Mapping):
+    if isinstance(program_ref, Mapping) and family == "Workflow":
         program = source_spec.get("program")
         if (not isinstance(program, Mapping) or hashlib.sha256(canonical_json_bytes(dict(program))).hexdigest()
                 != program_ref.get("sha256")):

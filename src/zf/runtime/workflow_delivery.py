@@ -899,6 +899,7 @@ def _submit_payload_to_workflow_invoke(payload: dict[str, Any]) -> dict[str, Any
         "requested_by": str(payload.get("requested_by") or "zf-cli"),
         "reason": str(payload.get("reason") or "workflow submit accepted"),
         "source": "workflow-submit",
+        **({"software_program_ref": dict(payload["software_program_ref"])} if payload.get("software_program_ref") else {}),
         "source_refs": dict(source_refs),
         "workflow_input_manifest_ref": str(payload.get("workflow_input_manifest_ref") or ""),
         "workflow_prompt_ref": str(payload.get("workflow_prompt_ref") or ""),

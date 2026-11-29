@@ -83,6 +83,17 @@ class _Compiler:
         self.steps: dict[str, dict] = {}
 
     def invoke(self, call: ast.Call, env: dict[str, dict]) -> tuple[dict, dict, int]:
+        if (isinstance(call.func, ast.Attribute) and isinstance(call.func.value, ast.Name)
+                and call.func.value.id == "run" and call.func.attr == "await_task_pipeline"):
+            kws = {kw.arg: kw.value for kw in call.keywords}
+            if (call.args or len(call.keywords) != 2 or set(kws) != {"step", "generation_ref"}
+                    or "software.await-task-pipeline" not in self.capabilities):
+                reject(call, "await_task_pipeline needs an authorized software profile, step and generation_ref")
+            call = ast.copy_location(ast.Call(
+                func=ast.Attribute(value=call.func.value, attr="tool", ctx=ast.Load()),
+                args=[ast.Constant("software.await-task-pipeline")],
+                keywords=[ast.keyword(arg="step", value=kws["step"]), ast.keyword(arg="output",value=ast.Constant("candidate")),
+                          ast.keyword(arg="inputs",value=ast.List(elts=[kws["generation_ref"]],ctx=ast.Load()))]), call)
         if (not isinstance(call.func, ast.Attribute) or not isinstance(call.func.value, ast.Name)
                 or call.func.value.id != "run" or call.func.attr not in {"agent", "tool", "map"}
                 or len(call.args) != 1):

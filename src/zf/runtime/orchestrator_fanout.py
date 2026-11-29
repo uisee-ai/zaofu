@@ -2947,6 +2947,7 @@ class FanoutCoordinationMixin(
             if event.type == "workflow.program.step.ready":
                 for child in context.expected_children:
                     child.payload["program_invocation_key"] = trigger_payload.get("program_invocation_key")
+                    child.payload["program_logical_step"] = trigger_payload.get("program_logical_step")
             apply_generic_workflow_stage_payload(
                 self.config,
                 stage,

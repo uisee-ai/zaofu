@@ -52,7 +52,7 @@ def build_synthesis_proposal(
         if isinstance(generic_workflow_spec, Mapping)
         else ""
     )
-    if short_spec.get("program_ref"):
+    if family == "Workflow" and short_spec.get("program_ref"):
         from zf.runtime.workflow_program_proposal import read_program
         from zf.runtime.workflow_requests import load_workflow_request
         frozen = read_program(state_dir, short_spec["program_ref"],

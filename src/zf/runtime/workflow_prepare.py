@@ -261,6 +261,7 @@ def prepare_request_revision(
                 "task_id": payload.get("task_id"),
                 "pattern_id": payload.get("pattern_id"),
                 "author_program": payload.get("author_program") is True,
+                "allow_program_revision": payload.get("allow_program_revision") is True,
             }.items()
             if value
         }

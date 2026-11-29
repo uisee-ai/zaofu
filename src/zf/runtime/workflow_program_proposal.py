@@ -125,6 +125,12 @@ def review_program(state_dir: Path, request: Mapping) -> dict:
     ref = short.get("program_ref")
     if not ref:
         return {}
+    if ref.get("kind") == "software_run_program":
+        from zf.runtime.software_program_proposal import read_software_program
+        frozen = read_software_program(state_dir,ref,request_id=request["request_id"],revision=request["revision"],
+                                       requirement_digest=request["requirement_spec_digest"])
+        return {"reference":ref,**frozen,"initial_frontier":{"status":"waiting","next_owner":"planner",
+                                                            "reason":"formal_plan_required"}}
     from zf.core.workflow.run_program_frontier import project_frontier
     frozen = read_program(state_dir, ref, request=request)
     preview = project_frontier(frozen["ir"], frozen["draft"]["inputs"], run_id="proposal-preview")

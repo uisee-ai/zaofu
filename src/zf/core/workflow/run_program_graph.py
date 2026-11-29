@@ -60,7 +60,7 @@ def stage_graph(frozen: Mapping[str, Any]) -> tuple[dict, dict]:
         raise GenericWorkflowError("required artifacts must be distinct named delivery outputs")
     rows = ir["instructions"]
     from zf.core.workflow.run_program_stages import data_dependent, stage_definitions
-    if data_dependent(ir):
+    if data_dependent(ir) or policy.get("revision_mode") == "bounded":
         graph, steps, control = stage_definitions(frozen)
         return {**graph, "program_control": control}, steps
     roles = draft["roles"]

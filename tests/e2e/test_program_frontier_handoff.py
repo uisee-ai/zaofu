@@ -32,16 +32,22 @@ SOURCE = '''async def main(run, request):
 '''
 
 
-def setup(root):
+def setup(root, *, revisable=False, origin=None):
     path = root/"zf.yaml"
     _write_base_config(path)
+    if revisable:
+        import yaml
+        doc = yaml.safe_load(path.read_text())
+        doc["spec"]["roles"].append({"name":"orchestrator","instance_id":"orchestrator","backend":"mock","role_kind":"reader"})
+        doc["spec"]["workflow"]["orchestration"]={"oa_profile":"orchestrator"}
+        path.write_text(yaml.safe_dump(doc))
     state=root/".zf"
     state.mkdir()
     for p in ("kanban.json","feature_list.json"):
         (state/p).write_text("[]")
     writer=EventWriter(EventLog(state/"events.jsonl"))
     intake=build_flow_intake(kind="workflow",objective="Compare the interface changes",project_id="demo",request_id=REQUEST_ID,
-                             acceptance=["Assess every difference"],output=root/"docs/intake.md",backend="mock")
+                             acceptance=["Assess every difference"],output=root/"docs/intake.md",backend="mock",**(origin or {}))
     current=revise_workflow_request(state,Path(intake["workflow_input_manifest_ref"]),actor="test",confirm=True,writer=writer)
     body=candidate(current)
     draft=body["returned_program"]
@@ -52,7 +58,7 @@ def setup(root):
     draft["contract"]["outputs"]={"delta":{"type":"object","properties":{"changes":{"type":"array","maxItems":3,
                 "items":{"type":"object","properties":{"id":text}}}}},"note":{"type":"object","properties":{"text":text}}}
     result=run_workflow_synthesis(state_dir=state,writer=writer,project_root=root,config=load_config(path),request_id=REQUEST_ID,
-                 actor="test",candidate_result=body,operation_context={"author_program":True})
+                 actor="test",candidate_result=body,operation_context={"author_program":True,"allow_program_revision":revisable})
     preview=build_flow_submit_preview(config_path=path,intake_path=Path(intake["intake_ref"]),flow_kind="workflow",
                           requested_by="test",pattern_id="inventory",allow_missing_env=True,synthesis_result_ref=result.result_ref)
     assert preview["status"] in {"GO","WARN"},preview.get("blockers")
@@ -74,6 +80,9 @@ def answer(state,writer,child,count,keys):
         value={"changes":[{"id":str(i)} for i in range(count)]}
     elif stage=="review-change":
         value={"text":"reviewed "+assignment["inputs"]["member"]["id"]}
+    elif stage=="extra":
+        assert assignment["inputs"] == [{"changes":[]}]
+        value={"text":"independently rechecked inventory"}
     elif stage=="report":
         reviews=assignment["inputs"][1]
         assert [v["text"] for v in reviews]==["reviewed "+str(n) for n in range(count)]
