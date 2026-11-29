@@ -26,7 +26,7 @@ from zf.runtime.task_contract_normalize import (
     canonical_verification_tiers,
     owner_fields_from_task_map_item,
 )
-from zf.runtime.writer_task_skills import validated_writer_task_skills
+from zf.runtime.writer_task_skills import validated_stage_skills, validated_writer_task_skills
 
 TERMINAL_TASK_STATUSES = {"done", "cancelled", "superseded"}
 
@@ -665,6 +665,7 @@ def writer_task_items(data: object) -> list[dict[str, Any]]:
             "context_group": str(raw.get("context_group") or "").strip(),
             "root_owner_class": str(raw.get("root_owner_class") or "").strip(),
             "skills_required": validated_writer_task_skills(raw, task_id=task_id),
+            "stage_skills_required": validated_stage_skills(raw, task_id=task_id),
             "pipeline_declared_task_id": str(
                 raw.get("pipeline_declared_task_id") or ""
             ).strip(),

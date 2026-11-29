@@ -276,3 +276,4 @@ class Task:
     # the task to status=blocked. Surfaced in `zf kanban show` + the
     # Layer 2 briefing so the human/LLM knows why the task stalled.
     blocked_reason: str = ""
+    stage_skills_required: dict[str, list[str]] = field(default_factory=dict)

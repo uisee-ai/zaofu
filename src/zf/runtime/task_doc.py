@@ -706,6 +706,7 @@ def _canonical_contract_payload(task: Task) -> dict[str, Any]:
         "contract": data,
         "blocked_by": list(task.blocked_by),
         "skills_required": list(task.skills_required),
+        **({"stage_skills_required": task.stage_skills_required} if task.stage_skills_required else {}),
     }
 
 

@@ -151,6 +151,7 @@ def refresh_writer_task_contract(
     task_updates: dict[str, Any] = {
         "title": refreshed_task.title,
         "skills_required": list(refreshed_task.skills_required),
+        "stage_skills_required": dict(refreshed_task.stage_skills_required),
         "blocked_by": list(refreshed_task.blocked_by),
     }
     if reset_for_replan:

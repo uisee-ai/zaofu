@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 
@@ -35,4 +36,17 @@ def validated_writer_task_skills(
     return skills
 
 
-__all__ = ["validated_writer_task_skills"]
+def validated_stage_skills(task: dict[str, Any], *, task_id: str) -> dict[str, list[str]]:
+    stages = task.get("stage_skills_required", {})
+    if not isinstance(stages, dict) or set(stages) - {"impl", "verify", "acceptance_review"}:
+        raise RuntimeError(f"task {task_id} stage_skills_required requires valid task pipeline stages")
+    result = {}
+    for stage, names in stages.items():
+        skills = validated_writer_task_skills({"skills_required": names}, task_id=f"{task_id}/{stage}")
+        if any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", name) for name in skills):
+            raise RuntimeError(f"task {task_id}/{stage} requires Skill identifiers")
+        result[stage] = skills
+    return result
+
+
+__all__ = ["validated_stage_skills", "validated_writer_task_skills"]
