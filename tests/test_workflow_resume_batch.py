@@ -409,6 +409,31 @@ def test_candidate_semantic_rejection_is_not_runtime_reemitted(
     assert projection["batch_checkpoints"] == []
 
 
+def test_blocked_milestone_reader_does_not_republish_a_task_map(tmp_path):
+    run = "example"
+    shared = {"workflow_run_id": run, "pdd_id": "FEATURE", "task_map_ref": "artifacts/plan.json"}
+    ready = ZfEvent(
+        type="task_map.ready", actor="zf-cli", origin="kernel", correlation_id=run, payload=shared
+    )
+    failure = ZfEvent(
+        type="fanout.aggregate.completed",
+        actor="zf-cli",
+        origin="kernel",
+        correlation_id=run,
+        causation_id=ready.id,
+        payload={
+            **shared,
+            "fanout_id": "fanout-milestone",
+            "stage_id": "product-milestone-review",
+            "status": "failed",
+            "failure_event": "workflow.program.milestone.unresolved",
+            "failed_children": [{"child_id": "reader", "task_id": "FEATURE"}],
+        },
+    )
+
+    assert _projection(tmp_path, [ready, failure])["batch_checkpoints"] == []
+
+
 def test_candidate_dependency_failure_does_not_reopen_quality_gate_owners(
     tmp_path: Path,
 ) -> None:

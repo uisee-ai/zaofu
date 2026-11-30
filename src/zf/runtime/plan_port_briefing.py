@@ -77,7 +77,9 @@ def plan_port_contract_lines(*, flow_kind: str = "", software_program: bool = Fa
         lines.append("For separable product journeys, declare product_milestones in the Product Acceptance spec. "
                      "Each milestone has exactly four fields: milestone_id, task_ids, journey_ids, and interfaces (formal Plan port name to SHA-256). "
                      "Put each journey's Reader role_instance in candidate_reader_assignments. Independent interim review uses integrated commits and original "
-                     "smoke receipts. Preserve mandatory journeys and assertions on successor Plans and retest the final candidate.")
+                     "smoke receipts. For each slice, mark the reusable commands that actually exercise its mandatory "
+                     "user-facing assertions as rolling_smoke; check their entrypoint, selected tests and expected observable output. "
+                     "Task Verify runs on a different commit. Preserve mandatory journeys and assertions on successor Plans and retest the final candidate.")
     if str(flow_kind or "").strip().lower() == "issue":
         lines.append(
             "Issue compatibility: regression coverage belongs in the canonical "

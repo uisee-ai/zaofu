@@ -311,7 +311,7 @@ def schedule(runtime, events, scope):
         started = context.started_event()
         started.origin = "kernel"
         started.payload.update(
-            workflow_run_id=run, pdd_id=scope["pdd_id"], aggregate_config=aggregate
+            workflow_run_id=run, pdd_id=scope["pdd_id"], aggregate=aggregate
         )
         runtime.event_writer.append(started)
     runtime._dispatch_reader_fanout_child(

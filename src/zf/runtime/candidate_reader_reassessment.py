@@ -727,7 +727,7 @@ def _dispatch(runtime, event, scope, role, events):
         started.payload.update(
             workflow_run_id=context.trace_id,
             pdd_id=scope["pdd_id"],
-            aggregate_config=aggregate,
+            aggregate=aggregate,
         )
         runtime.event_writer.append(started)
     runtime.event_writer.append(

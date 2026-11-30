@@ -76,6 +76,31 @@ def test_fanout_context_scopes_colliding_trigger_prefixes():
     assert first.fanout_id == replay.fanout_id
 
 
+def test_replay_recovers_outcome_routes_from_legacy_dynamic_fanout(tmp_path):
+    state = tmp_path / ".zf"
+    state.mkdir()
+    writer = EventWriter(EventLog(state / "events.jsonl"))
+    context = FanoutContext.create(
+        stage_id="product-milestone-review",
+        topology="fanout_reader",
+        trace_id="run",
+        trigger_event_id="evt-1",
+        target_ref="commit",
+        role_instances=["reader"],
+    )
+    started = context.started_event()
+    started.payload["aggregate_config"] = {
+        "mode": "wait_for_all",
+        "success_event": "workflow.program.milestone.reviewed",
+        "failure_event": "workflow.program.milestone.unresolved",
+    }
+    writer.append(started)
+
+    manifest = json.loads((state / "fanouts" / context.fanout_id / "manifest.json").read_text())
+    assert manifest["aggregate_config"]["success_event"] == "workflow.program.milestone.reviewed"
+    assert manifest["aggregate_config"]["failure_event"] == "workflow.program.milestone.unresolved"
+
+
 def test_event_writer_rebuilds_fanout_manifest(tmp_path: Path):
     state_dir = tmp_path / ".zf"
     state_dir.mkdir()
