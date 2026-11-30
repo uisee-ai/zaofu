@@ -304,6 +304,36 @@ def test_new_judge_execution_against_old_discovery_cannot_close_the_new_batch():
     assert proof.status == "missing"
 
 
+@pytest.mark.parametrize("case", ["after_batch", "copy_dispatched", "new_publication", "ambiguous", "changed_body", "untrusted"])
+def test_goal_uses_one_admitted_batch_of_the_exact_native_freeze_after_stall(case):
+    rows = batch("native", NEW)
+    native = rows[0]
+    native.payload.update(schema_version="candidate-freeze-receipt.v1", freeze_id="f", freeze_receipt_ref="receipt")
+    copy = event("candidate.ready", "redelivery", **native.payload, original_trigger_event_id=native.id,
+                 redispatch_attempt=1, redispatch_fingerprint="recorded")
+    copy.actor = "zf-stall-redispatch"
+    if case == "copy_dispatched":
+        rows.insert(1, copy)
+        rows[2].payload["trigger_event_id"] = copy.id
+        rows[2].causation_id = copy.id
+    else:
+        rows.append(copy)
+    if case == "new_publication":
+        rows.append(event("candidate.ready", "separate-freeze", **native.payload))
+    elif case == "ambiguous":
+        rows.append(event("fanout.started", "new-batch", **{**rows[1].payload, "trigger_event_id": copy.id}))
+    elif case == "changed_body":
+        copy.payload["freeze_id"] = "another-freeze"
+    elif case == "untrusted":
+        copy.origin = "agent"
+    proof = bind_canonical_goal_verification(rows, claim_payload=IDENTITY)
+    if case in {"after_batch", "copy_dispatched"}:
+        assert (proof.status, proof.candidate_event_id, proof.verification_batch_event_id) == (
+            "exact", native.id, "pub-native")
+    else:
+        assert proof.status == "missing"
+
+
 def test_reverification_uses_the_original_native_freeze_and_the_current_batch():
     old = batch("native", OLD)
     old[0].payload.update(

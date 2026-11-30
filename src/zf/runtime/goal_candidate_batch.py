@@ -54,23 +54,36 @@ def bind_goal_candidate_batch(
         candidate_event_id=candidate.id,
         candidate_payload=dict(candidate.payload),
     )
-    starts = [e for e in declarations if e.payload["trigger_event_id"] == candidate.id]
-    if len(starts) != 1:
-        return missing
     verified_candidate = candidate
     if candidate.payload.get("freeze_receipt_ref"):
         from zf.runtime.candidate_verification_authority import frozen_candidate_for_payload
+        from zf.runtime.fanout_retrigger_guard import is_stall_trigger_copy, stall_trigger_original
 
+        # A structural redelivery belongs to one dispatch cohort; an explicit
+        # re-verification remains a distinct cohort even on the same native freeze.
+        dispatch = stall_trigger_original(events, candidate)
+        if candidate.origin != "kernel" or not dispatch or dispatch.origin != "kernel":
+            return missing
+        starts = [
+            e for e in declarations
+            if e.payload["trigger_event_id"] == dispatch.id
+            or is_stall_trigger_copy(by_id[e.payload["trigger_event_id"]], dispatch)
+        ]
+        history = list(events)
         try:
-            pinned = frozen_candidate_for_payload(
-                list(events), run, payload={"candidate_event_id": candidate.id}
-            )
-            latest = frozen_candidate_for_payload(list(events), run, payload={})
+            pinned = frozen_candidate_for_payload(history, run, payload={"candidate_event_id": dispatch.id})
+            latest = frozen_candidate_for_payload(history, run, payload={})
         except ValueError:
             return missing
-        if not pinned or not latest or pinned.id != latest.id:
+        root = stall_trigger_original(events, pinned) if pinned else None
+        active_root = stall_trigger_original(events, latest) if latest else None
+        if not root or not active_root or root.origin != "kernel" or root.id != active_root.id:
             return missing
-        verified_candidate = pinned
+        verified_candidate = root
+    else:
+        starts = [e for e in declarations if e.payload["trigger_event_id"] == candidate.id]
+    if len(starts) != 1:
+        return missing
     start = starts[0]
     fanout = start.payload.get("fanout_id")
     scoped = [e for e in events[events.index(start) + 1 :] if e.payload.get("fanout_id") == fanout]
