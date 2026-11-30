@@ -199,6 +199,8 @@ def write_fanout_retry_briefing(
             "evidence_refs": [],
             "plan_ports": [],
         })
+        from zf.runtime.plan_port_briefing import software_plan_options
+
         retry_contract_lines = [
             "",
             "## Planning Retry Contract",
@@ -209,7 +211,8 @@ def write_fanout_retry_briefing(
                     child_payload.get("flow_kind")
                     or current_trigger.get("flow_kind")
                     or ""
-                )
+                ),
+                **software_plan_options(runtime, child_payload.get("workflow_run_id") or manifest.get("trace_id")),
             ),
         ]
         if task_map_ref:

@@ -5718,6 +5718,18 @@ def _web_action(
         x_zf_web_token=x_zf_web_token, web_session_token=web_session_token)
     if auth_error is not None:
         return auth_error
+    from zf.web.run_workflow_command import workflow_command
+    try:
+        command = workflow_command(action_name, payload)
+    except ValueError as exc:
+        return {"_status_code": 422, "ok": False, "status": "invalid_payload", "reason": str(exc)}
+    if command is not None:
+        prepared, replay_key = command
+        return _web_action(state_dir, "workflow-request", payload=prepared, authorization=authorization,
+                           x_zf_web_token=x_zf_web_token, web_session_token=web_session_token,
+                           x_idempotency_key=x_idempotency_key or replay_key, config=config,
+                           project_root=project_root, project_id=project_id, legacy_route=legacy_route,
+                           source_session_id=source_session_id)
     configured_token = os.environ.get("ZF_WEB_ACTION_TOKEN", "")
     supplied = x_zf_web_token or _bearer_token(authorization)
     token_ok = bool(configured_token and supplied == configured_token)

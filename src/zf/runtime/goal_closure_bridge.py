@@ -708,6 +708,12 @@ class GoalClosureBridgeMixin:
             source_id="goal-closure-target",
             kind="goal_closure_target_snapshot",
         )
+        for evidence in ("product_milestone_evidence", "task_verify_team_evidence"):
+            if identity.get("has_" + evidence):
+                fact = hydrate_sidecar_ref(self.state_dir, {"ref": identity["closure_fact_ref"],
+                    "sha256": identity["closure_fact_digest"]}).payload
+                for source in fact[evidence]["read_sources"]:
+                    add_descriptor(ref=source["ref"], digest=source["sha256"], source_id=source["source_id"], kind=source["kind"])
         required_reads = [
             {
                 "source_id": str(item.get("source_id") or ""),

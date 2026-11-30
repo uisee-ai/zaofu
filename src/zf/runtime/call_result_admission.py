@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -115,6 +115,12 @@ class CallResultAdmissionService(CallResultAuthorityMixin):
         if mode not in VALID_PROTOCOL_MODES:
             mode = "shadow"
         payload = dict(event.payload) if isinstance(event.payload, dict) else {}
+        step_ref = ((operation or {}).get("result_identity") or {}).get("program_step_ref")
+        if step_ref or "program_step_ref" in payload:
+            payload.pop("program_step_ref", None)
+            if step_ref:
+                payload["program_step_ref"] = step_ref
+            event = replace(event, payload=payload)
         try:
             adapted = adapt_control_result_for_operation(
                 self.adapters, self.state_dir, event, operation
@@ -200,6 +206,9 @@ class CallResultAdmissionService(CallResultAuthorityMixin):
             execution_status="failed" if reader_failed else "",
         )
         issues = [dict(item) for item in adapted.issues] + policy_issues
+        if step_ref and adapted.schema_version != "workflow-read-result.v1":
+            from zf.runtime.workflow_program_dispatch import semantic_issues
+            issues.extend(semantic_issues(self.state_dir, step_ref, adapted.payload))
         from zf.runtime.task_input_failure import recovery_input_issues
 
         if policy and ledger_descriptor:
@@ -360,38 +369,9 @@ class CallResultAdmissionService(CallResultAuthorityMixin):
                     causation_id=reported.id,
                     correlation_id=event.correlation_id,
                 ))
-            current_operation = (
-                load_workflow_operation(self.event_log, key[0])
-                if self.operation_service
-                else None
+            self._reconcile_stale_result_operation(
+                event, invalid, task_id=str(event.task_id or payload.get("task_id") or ""),
             )
-            if (
-                self.operation_service is not None
-                and current_operation is not None
-                and str(current_operation.get("status") or "") == "settled"
-                and invalid is not None
-            ):
-                self.operation_service.supersede(
-                    operation_id=key[0],
-                    request_hash=key[1],
-                    workflow_run_id=operation_identity["workflow_run_id"],
-                    reservation_id=str(
-                        current_operation.get("reservation_id") or ""
-                    ),
-                    task_id=str(
-                        event.task_id or payload.get("task_id") or ""
-                    ),
-                    reason="stale_call_result_superseded",
-                    causation_id=invalid.id,
-                    correlation_id=event.correlation_id or "",
-                )
-            if (self.operation_service is not None and current_operation is not None
-                    and current_operation.get("operation_type") == "orchestrator_agent_semantic"):
-                from zf.runtime.orchestrator_agent_obsolete import reconcile_obsolete_checkpoint_operations
-
-                reconcile_obsolete_checkpoint_operations(
-                    self.operation_service, operation_id=key[0],
-                )
             return CallResultAdmissionOutcome(
                 status="superseded",
                 mode=mode,

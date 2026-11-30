@@ -147,7 +147,8 @@ def judge_inputs(judge, closed, epoch):
     return [request, discovery_start, discovery_done, report, closed, judge_start, judge_done, judge]
 
 
-def test_completion_gate_requires_current_admitted_batch_and_replay_retains_its_votes():
+@pytest.mark.parametrize("discovery", ["direct", "retry", "wrong-parent"])
+def test_completion_gate_requires_current_admitted_batch_and_replay_retains_its_votes(discovery):
     rows = [event("run.goal.started", "run-start", run_id=RUN_ID, goal_id=GOAL_ID)]
     rows += batch("old", OLD) + batch("new", NEW)
     closed = event(
@@ -173,11 +174,29 @@ def test_completion_gate_requires_current_admitted_batch_and_replay_retains_its_
         },
         admitted_call_result_ref={"ref": "judgment", "sha256": "d" * 64},
     )
-    rows.extend(judge_inputs(judge, closed, "new"))
+    inputs = judge_inputs(judge, closed, "new")
+    if discovery != "direct":
+        identity = dict(candidate_ref=REF, candidate_head_commit=TARGET, task_map_generation=GEN,
+                        plan_artifact_package_digest="2" * 64)
+        request = inputs[0]
+        request.payload.update(identity)
+        predecessor = event("flow.discovery.requested", "original-request",
+                            cause="pub-old" if discovery == "wrong-parent" else "pub-new", **identity)
+        start = event("fanout.started", "first-discovery", fanout_id="first", trigger_event_id=predecessor.id)
+        failed = event("fanout.aggregate.completed", "failed-aggregate", fanout_id="first", status="failed")
+        failure = event("flow.discovery.failed", "old-failure", cause=failed.id, fanout_id="first", **identity)
+        request.causation_id = failure.id
+        request.payload.update(rework_of=failure.id, source_event_id="pub-new")
+        rows.extend([predecessor, start, failed, failure])
+    rows.extend(inputs)
     claim = run_goal_completion_claim_event(rows, cause=judge)
     assert claim is not None
     rows.append(claim)
     outcome = run_goal_completion_gate_event(rows, claim=claim)
+    if discovery == "wrong-parent":
+        assert outcome and outcome.type == "run.goal.completion.rejected"
+        assert outcome.payload["invalid_reasons"] == ["verification_evidence_missing"]
+        return
     assert outcome and outcome.type == "run.goal.completed", outcome and outcome.payload
     assert outcome.payload["verification_batch_event_id"] == "pub-new"
     assert outcome.payload["verification_event_id"] == "child-new-0"
@@ -283,6 +302,36 @@ def test_new_judge_execution_against_old_discovery_cannot_close_the_new_batch():
     rows.extend(judge_inputs(judge, event("flow.goal.closed", "closing"), "old"))
     proof = bind_canonical_goal_verification(rows, claim_payload={**IDENTITY, "source_event_id": judge.id})
     assert proof.status == "missing"
+
+
+@pytest.mark.parametrize("case", ["after_batch", "copy_dispatched", "new_publication", "ambiguous", "changed_body", "untrusted"])
+def test_goal_uses_one_admitted_batch_of_the_exact_native_freeze_after_stall(case):
+    rows = batch("native", NEW)
+    native = rows[0]
+    native.payload.update(schema_version="candidate-freeze-receipt.v1", freeze_id="f", freeze_receipt_ref="receipt")
+    copy = event("candidate.ready", "redelivery", **native.payload, original_trigger_event_id=native.id,
+                 redispatch_attempt=1, redispatch_fingerprint="recorded")
+    copy.actor = "zf-stall-redispatch"
+    if case == "copy_dispatched":
+        rows.insert(1, copy)
+        rows[2].payload["trigger_event_id"] = copy.id
+        rows[2].causation_id = copy.id
+    else:
+        rows.append(copy)
+    if case == "new_publication":
+        rows.append(event("candidate.ready", "separate-freeze", **native.payload))
+    elif case == "ambiguous":
+        rows.append(event("fanout.started", "new-batch", **{**rows[1].payload, "trigger_event_id": copy.id}))
+    elif case == "changed_body":
+        copy.payload["freeze_id"] = "another-freeze"
+    elif case == "untrusted":
+        copy.origin = "agent"
+    proof = bind_canonical_goal_verification(rows, claim_payload=IDENTITY)
+    if case in {"after_batch", "copy_dispatched"}:
+        assert (proof.status, proof.candidate_event_id, proof.verification_batch_event_id) == (
+            "exact", native.id, "pub-native")
+    else:
+        assert proof.status == "missing"
 
 
 def test_reverification_uses_the_original_native_freeze_and_the_current_batch():

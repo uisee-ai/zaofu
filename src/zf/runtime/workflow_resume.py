@@ -853,6 +853,11 @@ def build_workflow_batch_resume_checkpoints(
                 )
             continue
         if event.type == "fanout.aggregate.completed":
+            from zf.runtime.product_milestone_review import STAGE as milestone_review_stage
+
+            # The software program owns this Reader's recovery on its integrated target.
+            if payload.get("stage_id") == milestone_review_stage:
+                continue
             status = str(payload.get("status") or "completed")
             if status == "completed":
                 continue

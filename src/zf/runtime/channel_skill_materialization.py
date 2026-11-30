@@ -14,6 +14,8 @@ from zf.core.skills.provenance import (
 )
 from zf.core.state.atomic_io import atomic_write_text
 from zf.core.state.locks import locked_path
+from zf.runtime.channel_skill_context import qualify_phase_bindings
+
 
 def _materialize_channel_skill_refs(
     skill_refs: list[str],
@@ -75,12 +77,10 @@ def _materialize_channel_skill_refs(
                     bundle.replace(target.parent)
             if hashlib.sha256(target.read_bytes()).hexdigest() != digest:
                 raise ValueError(f"channel skill snapshot digest mismatch: {ref}")
-        resolved.append(_resolved_channel_skill(
-            logical_ref=ref,
-            path=target,
-            source=str(source),
-        ))
+        resolved.append(_resolved_channel_skill(logical_ref=ref, path=target, source=str(source)))
         pending.extend(_dependency_refs(target, name))
+    if not unresolved and getattr(getattr(config, "channel", None), "skill_guidance_policy", "full") == "phase-v1":
+        qualify_phase_bindings(resolved)
     if resolved:
         _write_runtime_skill_manifest(state_dir, resolved)
     return unresolved, resolved

@@ -257,10 +257,15 @@ def _read_latest_role_usage(
     )
     if path is None:
         return None
-    return reader.read_latest_usage(
-        path,
-        fallback_window=role.context_window_tokens,
-    )
+    usage = reader.read_latest_usage(path, fallback_window=role.context_window_tokens)
+    if role.backend == "codex" and usage is not None:
+        # At shutdown a retired slot may retain only its seed UUID. A shared
+        # project cwd can resolve another role's rollout, including a pre-run preview.
+        if session_id and usage.provider_session_id != session_id:
+            return None
+        if not session_id and (path != cached_path or not usage.provider_session_id):
+            return None
+    return usage
 
 
 def _disk_usage_sample_id(

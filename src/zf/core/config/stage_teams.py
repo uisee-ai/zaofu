@@ -131,6 +131,7 @@ def team_roles(teams: dict) -> set[str]:
         if stage.get("author"):
             selected.add(stage["author"])
         selected.update(stage.get("reserve_roles", []))
+        selected.update(stage.get("specialist_roles", []))
         selected.update(member["role"] for member in stage.get("members", []) if not member.get("disposition"))
     return selected
 
@@ -152,8 +153,9 @@ def scope_team_roles(expansion: dict, role_map: dict[str, str]) -> None:
     bind(metadata, "registered_judge_role")
     for team in teams.values():
         bind(team, "author")
-        if "reserve_roles" in team:
-            team["reserve_roles"] = [role_map[name] for name in team["reserve_roles"]]
+        for group in ("reserve_roles", "specialist_roles"):
+            if group in team:
+                team[group] = [role_map[name] for name in team[group]]
         for item in team.get("members", []):
             bind(item, "role", "coverage_owner")
     for stage in expansion["stages"]:
@@ -302,6 +304,11 @@ def validate_effective_teams(config: Any, metadata: dict, project_root: Path) ->
                     or len(primary) != int(key == "judge") or team["author"] in primary):
                 raise ValueError(f"stage_teams.{key} specialist contracts differ from the effective stage")
     if {"task_verify", "candidate_verify"} & teams.keys():
+        from zf.core.config.verification_stage_teams import registered_opinion_patterns
+
+        for role in teams.get("task_verify", {}).get("specialist_roles", []):
+            if not any(registered_opinion_patterns(config, role)):
+                raise ValueError(f"Task Verify specialist {role!r} requires an effective single-Reader opinion pattern")
         policy = verification_delegation_policy(config)
         if policy.checkpoint_policies.get("pre_impl", "blocking") != "blocking":
             raise ValueError("OA verification requires a registered blocking pre_impl OA delegation")

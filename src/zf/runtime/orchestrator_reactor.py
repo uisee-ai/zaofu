@@ -5647,6 +5647,9 @@ class EventReactorMixin(
             return None
         pattern_id = stage.id
         trigger = str(getattr(stage, "trigger", "") or "").strip()
+        from zf.core.workflow.run_program_stages import READY
+        if trigger == READY:
+            return WorkflowRuntimeDecision(action="wait",task_id=task_id,reason="WRC owns the approved program frontier")
         if not trigger:
             return None
         stage_payload = dict(payload)

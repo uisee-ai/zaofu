@@ -135,9 +135,6 @@ class RoleLifecycleRuntimeMixin:
             project_root=self.project_root,
         ) if task_id else None
         overlay_paths = overlays.paths if overlays is not None else {}
-        if not role.skills and not overlay_paths:
-            return []
-
         materialized = materialize_role_skills(
             config=self.config,
             project_root=self.project_root,
@@ -148,10 +145,9 @@ class RoleLifecycleRuntimeMixin:
             execution_runtime_root=execution_runtime_root,
             skill_overrides=overlay_paths,
         )
-        materialized_paths = (
-            materialized.materialized_paths_under(self.project_root)
-            if materialized is not None else {}
-        )
+        if materialized is None:
+            return []
+        materialized_paths = materialized.materialized_paths_under(self.project_root)
         entries = build_skill_lock_entries(
             project_root=self.project_root,
             state_dir=self.state_dir,
@@ -163,47 +159,46 @@ class RoleLifecycleRuntimeMixin:
             skill_overrides=overlay_paths,
         )
         upsert_skills_lockfile(state_dir=self.state_dir, entries=entries)
-        if materialized is not None:
-            manifest_payload = materialized.to_payload()
-            treatment = freeze_skill_dispatch_treatment(
-                state_dir=self.state_dir,
-                role_instance=role.instance_id,
-                task_id=str(task_id or ""),
-                run_id=str(self._current_run_id() or ""),
-                selected_overlays=overlays.selected if overlays else (),
-                lock_entries=entries,
-                manifest_payload=manifest_payload,
+        manifest_payload = materialized.to_payload()
+        treatment = freeze_skill_dispatch_treatment(
+            state_dir=self.state_dir,
+            role_instance=role.instance_id,
+            task_id=str(task_id or ""),
+            run_id=str(self._current_run_id() or ""),
+            selected_overlays=overlays.selected if overlays else (),
+            lock_entries=entries,
+            manifest_payload=manifest_payload,
+        )
+        if task_id:
+            active_tasks = getattr(
+                self,
+                "_active_skill_treatment_tasks",
+                None,
             )
-            if task_id:
-                active_tasks = getattr(
-                    self,
-                    "_active_skill_treatment_tasks",
-                    None,
-                )
-                if active_tasks is None:
-                    active_tasks = {}
-                    self._active_skill_treatment_tasks = active_tasks
-                active_tasks[role.instance_id] = str(task_id)
-            occurrence = self.event_writer.append(ZfEvent(
-                type="skills.materialized",
-                actor="zf-cli",
-                task_id=task_id,
-                payload={
-                    **manifest_payload,
-                    "skill_dispatch_treatment_ref": str(
-                        treatment.get("ref") or ""
-                    ),
-                    "skill_dispatch_treatment_digest": str(
-                        treatment.get("sha256") or ""
-                    ),
-                    "overlay": {
-                        "selected": list(overlays.selected) if overlays else [],
-                        "excluded_count": len(overlays.excluded) if overlays else 0,
-                    },
+            if active_tasks is None:
+                active_tasks = {}
+                self._active_skill_treatment_tasks = active_tasks
+            active_tasks[role.instance_id] = str(task_id)
+        occurrence = self.event_writer.append(ZfEvent(
+            type="skills.materialized",
+            actor="zf-cli",
+            task_id=task_id,
+            payload={
+                **manifest_payload,
+                "skill_dispatch_treatment_ref": str(
+                    treatment.get("ref") or ""
+                ),
+                "skill_dispatch_treatment_digest": str(
+                    treatment.get("sha256") or ""
+                ),
+                "overlay": {
+                    "selected": list(overlays.selected) if overlays else [],
+                    "excluded_count": len(overlays.excluded) if overlays else 0,
                 },
-            ))
-            if occurrence.type == "skills.materialized" and task_id:
-                self._skill_materialization_events[role.instance_id] = (str(task_id), occurrence.id)
+            },
+        ))
+        if occurrence.type == "skills.materialized" and task_id:
+            self._skill_materialization_events[role.instance_id] = (str(task_id), occurrence.id)
         return entries
 
     def _role_is_on_demand(self, role: RoleConfig) -> bool:

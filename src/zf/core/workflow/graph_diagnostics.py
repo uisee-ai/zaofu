@@ -8,6 +8,7 @@ from zf.core.workflow.topology import (
     EXTERNAL_EVENTS,
     KERNEL_SWEPT_FAILURE_EVENTS,
     derive_kernel_swept_events,
+    is_invocation_only_reader,
 )
 from zf.core.workflow.lane_pipeline import lane_pipeline_rework_events
 
@@ -108,6 +109,9 @@ def _append_aggregate_diagnostics(
 ) -> None:
     aggregate = getattr(stage, "aggregate", None)
     topology = str(getattr(stage, "topology", "") or "")
+    if getattr(stage, "result_semantics", "") == "artifact_production" and is_invocation_only_reader(stage):
+        # The caller waits on the operation's admitted result. No workflow transition is published.
+        return
     for key in ("success_event", "failure_event"):
         event = str(getattr(aggregate, key, "") or "")
         if topology.startswith("fanout") and not event:

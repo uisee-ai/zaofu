@@ -1,0 +1,146 @@
+{
+  "method": "Read-only validation of digest-verified admitted Plan packages",
+  "work_dispatched": 0,
+  "samples": {
+    "parcel": {
+      "run": "workflow-255b4bdd73030880",
+      "admission_event": "evt-b1a2ccfd6335",
+      "package_digest": "bdc27c4b2f992e194cad8ef3aa69bb312a88f830a93d700017ff1a985a40da62",
+      "outcome": "failed",
+      "diagnostics": [
+        "product_acceptance_spec.product_milestones requires at least 1, found 0"
+      ],
+      "final_only": [
+        "AC-LABEL",
+        "AC-QUOTE",
+        "AC-DELIVERY"
+      ],
+      "policy_under_test": {
+        "minimum_milestones": 1
+      }
+    },
+    "sudoku_first": {
+      "run": "workflow-cd47b0dfe62c7091",
+      "admission_event": "evt-2e202d4536cb",
+      "package_digest": "838029a0f12265d29189462766bc4cd07a2853e4e0a7133d371116ed665effd9",
+      "outcome": "failed",
+      "diagnostics": [
+        "moves.SUDOKU-MOVES.AC-M-NEW lacks a task-local rolling_smoke command with reciprocal acceptance_ids (declared=['moves-cli', 'full-suite'], rolling=['moves-smoke'])",
+        "moves.SUDOKU-MOVES.AC-M-PLAY lacks a task-local rolling_smoke command with reciprocal acceptance_ids (declared=['moves-cli', 'full-suite'], rolling=['moves-smoke'])",
+        "status.SUDOKU-STATUS.AC-S-CHECK lacks a task-local rolling_smoke command with reciprocal acceptance_ids (declared=['status-cli', 'full-suite'], rolling=['status-smoke'])",
+        "status.SUDOKU-STATUS.AC-S-RESUME lacks a task-local rolling_smoke command with reciprocal acceptance_ids (declared=['playthrough', 'full-suite'], rolling=['status-smoke'])",
+        "product_milestones[moves,status] require distinct tasks without cross-slice dependencies"
+      ],
+      "final_only": [],
+      "policy_under_test": {
+        "required_milestones": [
+          "moves",
+          "status"
+        ],
+        "independent_milestones": [
+          "moves",
+          "status"
+        ]
+      }
+    },
+    "sudoku_second": {
+      "run": "workflow-52fd7f272d380103",
+      "admission_event": "evt-1784fc03e176",
+      "package_digest": "96319b1e6f078d987cc52d5c305df377057614a789125550df16c1a93e697d2e",
+      "outcome": "passed",
+      "diagnostics": [],
+      "final_only": [
+        "AC-FINAL"
+      ],
+      "policy_under_test": {
+        "required_milestones": [
+          "moves",
+          "status"
+        ],
+        "independent_milestones": [
+          "moves",
+          "status"
+        ]
+      }
+    }
+  },
+  "stage_and_assembled_journeys": {
+    "scope": "Read-only native Plan package replay, followed by an in-memory fixture for the failed Plan; zero provider calls or business dispatches.",
+    "cases": [
+      {
+        "run": "workflow-cb57fb6d84f4bca9",
+        "sealed_plan_sha256": "bb78c60fcc1be007eb22962da689f797c7e5915423a857e9e9a3cf5d1e396385",
+        "original": {
+          "admitted": true,
+          "diagnostics": []
+        }
+      },
+      {
+        "run": "workflow-52fd7f272d380103",
+        "sealed_plan_sha256": "96319b1e6f078d987cc52d5c305df377057614a789125550df16c1a93e697d2e",
+        "original": {
+          "admitted": true,
+          "diagnostics": []
+        }
+      },
+      {
+        "run": "workflow-b94425a40eb2fb09",
+        "sealed_plan_sha256": "eda29f512df7c190eb3e7cc18315151aee17fdeebb48b57bbd676f2ef455dba3",
+        "original": {
+          "admitted": false,
+          "diagnostics": [
+            "user_journeys[J-MOVES].assertions[A-M-START]: use a unique Task Map acceptance ID as assertion_id or supply acceptance_refs as [{task_id, acceptance_id}]",
+            "user_journeys[J-MOVES].assertions[A-M-RESUME]: use a unique Task Map acceptance ID as assertion_id or supply acceptance_refs as [{task_id, acceptance_id}]",
+            "user_journeys[J-MOVES].assertions[A-M-REJECT]: use a unique Task Map acceptance ID as assertion_id or supply acceptance_refs as [{task_id, acceptance_id}]",
+            "user_journeys[J-MOVES].assertions[A-M-CLEAN]: use a unique Task Map acceptance ID as assertion_id or supply acceptance_refs as [{task_id, acceptance_id}]",
+            "user_journeys[J-STATUS].assertions[A-S-PLAYING]: use a unique Task Map acceptance ID as assertion_id or supply acceptance_refs as [{task_id, acceptance_id}]",
+            "user_journeys[J-STATUS].assertions[A-S-WON]: use a unique Task Map acceptance ID as assertion_id or supply acceptance_refs as [{task_id, acceptance_id}]",
+            "user_journeys[J-STATUS].assertions[A-S-REJECT]: use a unique Task Map acceptance ID as assertion_id or supply acceptance_refs as [{task_id, acceptance_id}]",
+            "user_journeys[J-PLAYTHROUGH].assertions[A-I-RESUME]: use a unique Task Map acceptance ID as assertion_id or supply acceptance_refs as [{task_id, acceptance_id}]",
+            "user_journeys[J-PLAYTHROUGH].assertions[A-I-FULL]: use a unique Task Map acceptance ID as assertion_id or supply acceptance_refs as [{task_id, acceptance_id}]",
+            "product_milestones[moves] needs at least one mandatory, stage-owned observable assertion",
+            "product_milestones[status] needs at least one mandatory, stage-owned observable assertion",
+            "T-MOVES.AC-M-START needs a mandatory stage assertion referencing this Task Map acceptance",
+            "T-MOVES.AC-M-RESUME needs a mandatory stage assertion referencing this Task Map acceptance",
+            "T-MOVES.AC-M-REJECT needs a mandatory stage assertion referencing this Task Map acceptance",
+            "T-MOVES.AC-M-CLEAN needs a mandatory stage assertion referencing this Task Map acceptance",
+            "T-STATUS.AC-S-PLAYING needs a mandatory stage assertion referencing this Task Map acceptance",
+            "T-STATUS.AC-S-WON needs a mandatory stage assertion referencing this Task Map acceptance",
+            "T-STATUS.AC-S-REJECT needs a mandatory stage assertion referencing this Task Map acceptance"
+          ]
+        },
+        "explicit_mapping_with_original_stages": {
+          "admitted": false,
+          "diagnostics": [
+            "user_journeys[J-PLAYTHROUGH].assertions[A-I-RESUME]: ('T-STATUS', 'AC-I-RESUME') is outside the milestone's mandatory stage evidence. Keep assembled checks as a mandatory journey with verification_owner=candidate_verify outside product_milestones and assigned to a final Candidate Reader.",
+            "user_journeys[J-PLAYTHROUGH].assertions[A-I-FULL]: ('T-STATUS', 'AC-I-FULL') is outside the milestone's mandatory stage evidence. Keep assembled checks as a mandatory journey with verification_owner=candidate_verify outside product_milestones and assigned to a final Candidate Reader."
+          ]
+        },
+        "assembled_journey_assigned_to_final_only": {
+          "admitted": true,
+          "diagnostics": []
+        },
+        "final_mandatory_journey": "J-PLAYTHROUGH",
+        "milestone_journeys": {
+          "moves": [
+            "J-MOVES"
+          ],
+          "status": [
+            "J-STATUS"
+          ]
+        },
+        "all_mandatory_assertions": [
+          "A-M-START",
+          "A-M-RESUME",
+          "A-M-REJECT",
+          "A-M-CLEAN",
+          "A-S-PLAYING",
+          "A-S-WON",
+          "A-S-REJECT",
+          "A-I-RESUME",
+          "A-I-FULL"
+        ]
+      }
+    ]
+  }
+}

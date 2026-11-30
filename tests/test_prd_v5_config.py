@@ -9,6 +9,7 @@ def test_versioned_prd_v5_production_config_loads_the_blocking_pipeline(
     monkeypatch,
 ) -> None:
     monkeypatch.setenv("ZF_TASK_PIPELINE_MODE", "shadow")
+    monkeypatch.setenv("ZF_CODEX_MODEL", "unrelated-host-default")
     source = Path(__file__).parents[1] / "zf-prd-v5.yaml"
     config = load_config(source)
     documents = list(yaml.safe_load_all(source.read_text(encoding="utf-8")))
@@ -19,7 +20,7 @@ def test_versioned_prd_v5_production_config_loads_the_blocking_pipeline(
     assert documents[1]["metadata"]["zaofu"]["catalog"]["preferred"] is True
     assert documents[0]["spec"]["backend"] == "codex"
     assert documents[0]["spec"]["lanes"] == 8
-    assert documents[0]["spec"]["roleDefaults"]["model"] == "${ZF_CODEX_MODEL:-gpt-6.1-sol}"
+    assert documents[0]["spec"]["roleDefaults"]["model"] == "gpt-6-luna"
     assert documents[0]["spec"]["roleDefaults"]["model_reasoning_effort"] == "medium"
     assert documents[1]["metadata"]["zaofu"]["catalog"]["backend"] == "codex"
     assert config.project.name == "zaofu"
@@ -29,6 +30,14 @@ def test_versioned_prd_v5_production_config_loads_the_blocking_pipeline(
     assert config.orchestrator.backend == "codex"
     assert config.runtime.run_manager.backend == "codex"
     assert {role.backend for role in config.roles} == {"codex"}
+    oa = config.workflow.orchestration.oa_profile
+    assert {role.instance_id for role in config.roles if role.model == "gpt-6-astra"} == {oa}
+    assert {role.model for role in config.roles if role.instance_id != oa} == {"gpt-6-luna"}
+    assert config.orchestrator.model == "gpt-6-astra"
+    assert config.runtime.run_manager.resident_agent.model == "gpt-6-luna"
+    assert config.runtime.run_manager.source_repair.model == "gpt-6-luna"
+    assert config.runtime.evolution.model == "gpt-6-luna"
+    assert config.channel.codex_model == "gpt-6-luna"
     assert {
         next(role for role in config.roles if role.instance_id == instance).model_reasoning_effort
         for instance in {"product-scan", "tech-scan", "planner", "plan-critic", "dev-lane-0", "verify-lane-0"}
@@ -132,3 +141,57 @@ def test_v5_runtime_does_not_block_on_previous_token_or_time_caps(tmp_path):
     assert not any(event.type == "workflow.budget.exceeded" for event in emitted)
     assert not transport.terminated
     assert load_workflow_operation(runtime.event_log, operation_id)["status"] == "running"
+
+
+def test_default_oa_uses_the_checkpoint_profile_and_preserves_explicit_skill_loading(tmp_path):
+    from dataclasses import replace
+    from zf.core.skills.materialize import materialize_role_skills
+    from zf.runtime.injection import generate_role_instructions
+
+    root = Path(__file__).parents[1]
+    config = load_config(root / "zf-prd-v5.yaml")
+    role = next(r for r in config.roles if r.instance_id == "orchestrator")
+    method = "zf-yoke-orchestrator-role-context"
+    sync = "zf-harness-state-sync"
+    pack = materialize_role_skills(config=config, role=role, project_root=root, state_dir=tmp_path / "new")
+    entries = {e.name: e for e in pack.skills}
+    assert method in entries and not entries[method].auto_inject
+    assert sync not in entries and not any(e.auto_inject for e in entries.values())
+    manual = pack.materialized_paths_under(root)[method] / "SKILL.md"
+    assert manual.is_file()
+    instructions = generate_role_instructions(config, role, skill_entries=pack.skills)
+    assert all(hint in instructions for hint in role.guardrails)
+    assert f"`/{method}`" in instructions.partition("## Load-On-Demand Skills")[2]
+
+    explicit = replace(role, skills=[method, sync], skill_loading={method: "required"}, guardrails=[])
+    old = materialize_role_skills(config=config, role=explicit, project_root=root, state_dir=tmp_path / "explicit")
+    old_entries = {e.name: e for e in old.skills}
+    assert old_entries[method].auto_inject and old_entries[sync].status == "resolved"
+    assert old_entries[method].sha256 == entries[method].sha256
+
+
+def test_v5_codex_launch_and_resume_use_the_configured_role_model():
+    from zf.runtime.backend import get_adapter
+
+    config = load_config(Path(__file__).parents[1] / "zf-prd-v5.yaml")
+    for role in config.roles:
+        expected = "gpt-6-astra" if role.instance_id == "orchestrator" else "gpt-6-luna"
+        adapter = get_adapter(role.backend)
+        for resume in (False, True):
+            argv = adapter.build_command(role, is_resume=resume, session_id="model-replay")
+            assert argv[argv.index("--model") + 1] == expected
+
+
+
+def test_candidate_seats_follow_the_stage_pattern_even_when_the_role_pool_is_reordered():
+    from zf.core.config.workflow_profiles import expand_prd_flow
+    from zf.runtime.candidate_reader_assignments import configured_candidate_reader_seats
+
+    source = Path(__file__).parents[1] / "zf-prd-v5.yaml"
+    flow, _ = yaml.safe_load_all(source.read_text())
+    spec = flow["spec"]
+    spec["verifyRolePattern"] = "reviewer-{lane}"
+    spec["taskPipeline"]["candidate"]["verifyWidth"] = 2
+    spec["taskPipeline"]["pools"]["verify"]["roleInstances"] = ["reviewer-7", "custom-reader"]
+    metadata = expand_prd_flow(spec)["metadata"]
+    assert configured_candidate_reader_seats(metadata) == ["reviewer-0", "reviewer-1"]

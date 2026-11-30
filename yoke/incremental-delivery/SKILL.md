@@ -1,94 +1,76 @@
 ---
 name: incremental-delivery
-description: "增量交付纪律:薄切片实现→测试→验证→提交循环,每个增量保持系统可用。writer 在 lane/worktree 语义下使用;与 candidate patch-id 幂等集成、attempt 绑定、allowed_paths scope gate 机械配对。"
+description: "Incremental delivery discipline: repeat the implement → test → verify → commit cycle in thin slices, keeping the system usable after each increment. Use writer within lane/worktree semantics, mechanically paired with candidate patch-id idempotent integration, attempt binding, and the allowed_paths scope gate."
 ---
 
 # Incremental Delivery
 
-按薄切片构建:实现一片、测一片、验一片、提交一片,再扩展。禁止一把梭
-整个特性。在 ZaoFu 里这不只是好习惯,是**集成机械的输入格式**:candidate
-按 patch-id 从你的 task 分支摘补丁(cherry-pick 幂等),提交粒度直接决定
-集成质量与返工成本。
+Build in thin slices: implement, test, verify, and commit one slice, then expand. Do not implement the entire feature in one go. In ZaoFu, this is more than good practice: it is the **input format for the integration machinery**. candidate cherry-picks patches from your task branch by patch-id (idempotent cherry-picking), so commit granularity directly determines integration quality and rework cost.
 
-## 何时使用
+## When to Use
 
-- 任何多文件变更、从 task 拆分构建特性、重构既有代码;
-- 任何"想一次写超过 ~100 行再测"的冲动出现时。
-- **不适用**:单文件单函数的最小变更。
+- Any multi-file change, feature built from decomposed tasks, or refactoring of existing code;
+- Whenever you feel tempted to write more than ~100 lines before testing.
+- **Not applicable**: minimal changes to a single function in a single file.
 
-## 与 kernel 合约的配对
+## Pairing with the kernel Contract
 
-| 你的行为 | 消费它的机械 | 违约后果 |
+| Your action | Machinery that consumes it | Consequence of violation |
 |---|---|---|
-| 一个关注点一个 commit | candidate patch-id 幂等集成(FIX-10) | 大杂烩 commit 冲突时整包回滚 |
-| 只动 allowed_paths | 契约 scope gate | 越界文件 → task.contract.invalid |
-| 在自己 worktree 的任务分支工作 | task_ref 铸造 + attempt 绑定 | 碰主 checkout = 破坏集成真相 |
-| 每增量绿(typecheck+相关测试) | combined-tree quality gate | 红增量进 candidate → integration.failed 冻结全 pdd |
-| rework 叠加修复不重写 | 同 lane 同 worktree 续做语义 | git reset 重来 → attempt 断裂,完成判 stale |
+| One concern per commit | candidate patch-id idempotent integration (FIX-10) | A conflict in a mixed-purpose commit rolls back the whole bundle |
+| Modify only allowed_paths | Contract scope gate | Out-of-scope files → task.contract.invalid |
+| Work on the task branch in your own worktree | task_ref minting + attempt binding | Touching the main checkout = corrupting integration truth |
+| Keep every increment green (typecheck + relevant tests) | combined-tree quality gate | A failing increment enters candidate → integration.failed freezes the entire pdd |
+| Add rework fixes without rewriting history | Same-lane, same-worktree continuation semantics | Starting over with git reset → broken attempt continuity; completion judged stale |
 
-## 增量循环
+## Incremental Loop
 
 ```
-实现最小完整片 → 测试 → 验证(测试过/构建过) → 提交 → 下一片
-(承接推进,不重启)
+Implement the smallest complete slice → Test → Verify (tests/build passed) → Commit → Next slice
+(Continue from existing progress; do not restart)
 ```
 
-## 切片策略
+## Slicing Strategies
 
-- **纵切(默认)**:每片打穿栈的一条完整路径(建任务=DB+API+UI 一条
-  线),片片可演示——task 级的纵切哲学见 vertical-slicing,本技能管
-  task 内的执行;
-- **契约先行**:前后端并行时,片 0 定契约(类型/接口),1a 后端对
-  契约、1b 前端对 mock,片 2 集成——**共享契约变更单独成片且前置**:
-  跨 lane 类型偏斜 per-lane verify 看不见,candidate 集成才炸(r4
-  `PresentationPath.rendering` 实锚);
-- **风险先行**:最不确定的片最先做(先证明 WebSocket 能通,再在
-  上面盖楼)——片 1 失败时你还没投入片 2-3。
+- **Vertical slicing (default)**: each slice completes one end-to-end path through the stack (creating a task = one DB + API + UI path), and every slice is demonstrable—see vertical-slicing for task-level vertical slicing; this skill governs execution within a task;
+- **Contract first**: when frontend and backend work in parallel, slice 0 defines the contract (types/interfaces), 1a implements the backend against the contract, 1b implements the frontend against mocks, and slice 2 integrates them—**shared contract changes must be a separate, upfront slice**: per-lane verify cannot detect type mismatches across lanes; they surface only during candidate integration (concrete reference: r4 `PresentationPath.rendering`);
+- **Risk first**: tackle the most uncertain slice first (prove WebSocket connectivity before building on it)—if slice 1 fails, you have not yet invested in slices 2-3.
 
-## 实现规则
+## Implementation Rules
 
-### 规则 0:简洁优先
-写之前问"能工作的最简单做法是什么"。写完自查:能更少行数吗?抽象
-配得上复杂度吗?在为假想的未来需求造东西吗?三行相似代码优于过早
-抽象;第三个用例出现前不泛化;先写朴素明显正确的版本,正确性有测试
-证明后才优化。**第一片必须接线**(有真实调用方)——写了没人 import
-的类不是交付,是 library-without-callers。
+### Rule 0: Simplicity First
+Before writing, ask: "What is the simplest approach that works?" Afterward, review: could this take fewer lines? Does the complexity justify the abstraction? Am I building for hypothetical future requirements? Three similar lines are better than premature abstraction; do not generalize before the third use case appears. Write the straightforward, obviously correct version first; optimize only after tests establish correctness. **The first slice must be wired in** (with a real caller)—a class nobody imports is not a delivery; it is library-without-callers.
 
-### 规则 0.5:scope 纪律
-只碰任务要求的。不许:顺手清理邻近代码、重构没在改的文件的 import、
-删不完全理解的注释、加规格外"看着有用"的功能、给只读文件现代化语法。
-发现 scope 外值得改的,**记下不动手**,进完成汇报的 noticed 清单。
-**根因在 scope 外时拒单**(dev.failed + out-of-scope),拒单理由回流
-replan 作归因反证(FIX-11)。
+### Rule 0.5: Scope Discipline
+Touch only what the task requires. Do not clean up nearby code, refactor imports in files you are not changing, delete comments you do not fully understand, add seemingly useful features outside the specification, or modernize syntax in read-only files. If you notice worthwhile changes outside scope, **record them without making them**, and include them in the completion report's noticed list. **Reject the task when the root cause is outside scope** (dev.failed + out-of-scope); feed the rejection reason back into replan as counterevidence to the attribution (FIX-11).
 
-### 规则 1-5
-**一次一件事**:组件新增/既有重构/构建配置 = 三个 commit,不混;
-**始终可编译**:片间不留碎状态;
-**未完成特性上 flag**:没准备好见用户但要合入时用 feature flag 圈住
-(r4 的 WebGPU 开关即实例)——flag 现在加,不是"以后";
-**安全默认**:新行为默认关闭、opt-in;
-**可回滚**:每片可独立 revert;删除与替换分开成片;迁移带回滚。
+### Rules 1-5
+**One thing at a time**: adding a component / refactoring existing code / changing build configuration = three commits; do not mix them;
+**Always compilable**: leave no broken intermediate state between slices;
+**Flag unfinished features**: when merging something that is not ready for users, put it behind a feature flag (r4's WebGPU switch is an example)—add the flag now, not "later";
+**Safe defaults**: new behavior is disabled by default and requires opt-in;
+**Reversible**: each slice can be reverted independently; put deletion and replacement in separate slices; include rollback with migrations.
 
-## 常见借口
+## Common Excuses
 
-| 借口 | 现实 |
+| Excuse | Reality |
 |---|---|
-| "最后一起测" | bug 复利:片 1 的 bug 让片 2-5 全错 |
-| "一把梭更快" | 感觉快,直到 500 行里找不到哪行炸了 |
-| "太小不值得单独提交" | 小提交免费;大提交藏 bug、回滚疼 |
-| "flag 以后加" | 没完成就不该用户可见,现在加 |
-| "这点重构顺手带上" | 重构混特性,评审与排错双倍难 |
-| "再跑一遍构建确认" | 代码没变,重跑不产生信息 |
+| "Test everything at the end" | Bugs compound: a bug in slice 1 makes slices 2-5 wrong |
+| "Doing it all at once is faster" | It feels fast until you cannot find the failing line among 500 lines |
+| "Too small for its own commit" | Small commits cost nothing; large commits hide bugs and make rollbacks painful |
+| "Add the flag later" | Unfinished work should not be user-visible; add it now |
+| "Include this refactor while we're here" | Mixing refactoring with features makes review and debugging twice as hard |
+| "Run the build again to confirm" | The code has not changed; rerunning adds no information |
 
 ## Red Flags
 
-- 100+ 行没跑过测试;一个增量多个无关变更;"顺手把这个也加了";
-- 片间构建/测试红着;大量未提交改动堆积;第三个用例前造抽象;
-- 为一次性操作新建 util 文件;scope 外文件"路过顺手改"。
+- 100+ lines without running tests; multiple unrelated changes in one increment; "added this while I was here";
+- Builds/tests failing between slices; large piles of uncommitted changes; abstractions before the third use case;
+- A new util file for a one-off operation; "drive-by edits" to files outside scope.
 
 ## Verification
 
-- [ ] 每片单独测过、提交过,消息说明覆盖哪条验收
-- [ ] 相关全量测试过、构建净、类型检查过
-- [ ] 特性按规格端到端可用;无未提交残留
-- [ ] 共享契约变更片前置且全仓 typecheck 过
+- [ ] Each slice tested and committed separately, with a message identifying the acceptance criterion it covers
+- [ ] Full relevant test suite passed, build clean, type checks passed
+- [ ] Feature works end to end as specified; no uncommitted changes remain
+- [ ] Slices changing shared contracts come first and pass repository-wide typecheck

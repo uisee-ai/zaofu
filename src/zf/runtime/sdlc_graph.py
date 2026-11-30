@@ -136,6 +136,8 @@ def build_sdlc_graph(source: dict[str, Any], *, execution_only: bool = False, te
     planned = {str(t.get("task_id") or t.get("id")): t for t in task_map.get("tasks", []) if isinstance(t, dict)}
     tasks = source["tasks"]
     event_rows = source["events"]
+    from zf.runtime.workflow_program_decisions import add_program_nodes
+    add_program_nodes(node, edge, run, scope["run_id"], event_rows)
     latest_generation = max((seq for seq, e in event_rows if e.type in {
         "task.pipeline.generation.admitted", "task_map.materialization.committed", "task_map.admitted",
     }), default=0)

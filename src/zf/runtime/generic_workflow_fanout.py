@@ -68,6 +68,8 @@ def fanout_stage_matches_trigger_event(
     if stage_kind and flow_kind_from_payload(payload) != stage_kind:
         return False
     event_type = str(getattr(event, "type", "") or "")
+    if event_type == "workflow.program.step.ready":
+        return event.origin == "kernel" and event.actor == "wrc" and payload.get("stage_id") == stage.id
     if event_type == "workflow.dependency_barrier.satisfied":
         return (
             str(payload.get("stage_id") or "")

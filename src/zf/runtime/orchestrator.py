@@ -3834,6 +3834,7 @@ class WorkflowRuntimeCoordinator(
             refreshed_task = Task(
                 id=task_id, title=scope, status="backlog",
                 skills_required=list(item.get("skills_required") or []),
+                stage_skills_required=dict(item.get("stage_skills_required") or {}),
                 blocked_by=blocked_by,
                 contract=contract,
             )

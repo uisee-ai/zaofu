@@ -1049,6 +1049,8 @@ class WorkflowConfig:
     # plan.approval.requested 等 operator 批。fanout 触发语义恒挂
     # plan.approved —— 开关只决定这枚事件由谁铸。
     plan_approval_enabled: bool = False
+    # Owner policy, frozen into an authored PRD program before approval.
+    product_milestone_policy: dict = field(default_factory=dict)
 
     # 2026-07-08(controller review ⑤c):多 lane fanout_writer 无
     # quality_gates 时 `zf start`/`zf validate` fail-closed(candidate
@@ -1868,8 +1870,11 @@ class ChannelConfig:
     provider_timeout_seconds: int = 0  # 0 preserves the existing runtime default.
     codex_model: str = ""  # Empty preserves the provider default; member model takes precedence.
     codex_reasoning_effort: str = ""
+    skill_guidance_policy: str = "full"
 
     def __post_init__(self) -> None:
+        if self.skill_guidance_policy not in ("full", "phase-v1"):
+            raise ValueError("channel.skill_guidance_policy must be full or phase-v1")
         if (not isinstance(self.codex_model, str) or len(self.codex_model) > 200
                 or any(char.isspace() for char in self.codex_model)):
             raise ValueError("channel.codex_model must be a model identifier without whitespace")

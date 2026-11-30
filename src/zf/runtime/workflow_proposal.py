@@ -650,6 +650,7 @@ def _synthesis_input(
     if descriptor is None:
         return {}, {}, {}
     from zf.runtime.sidecar_refs import SidecarRefError, hydrate_sidecar_ref
+    from zf.runtime.workflow_program_proposal import SYNTHESIS_V2
     from zf.runtime.workflow_synthesis import WORKFLOW_SYNTHESIS_RESULT_SCHEMA
 
     current_ref = request.get("synthesis_ref")
@@ -675,7 +676,7 @@ def _synthesis_input(
         )
     synthesis = dict(payload)
     if (
-        synthesis.get("schema_version") != WORKFLOW_SYNTHESIS_RESULT_SCHEMA
+        synthesis.get("schema_version") not in {WORKFLOW_SYNTHESIS_RESULT_SCHEMA, SYNTHESIS_V2}
         or str(synthesis.get("request_id") or "")
         != str(request.get("request_id") or "")
         or int(synthesis.get("request_revision") or 0)
@@ -799,6 +800,15 @@ def _materialize_generic_candidate(
     short_spec: Mapping[str, Any],
 ) -> Path:
     generic_spec = short_spec.get("generic_workflow_spec")
+    if short_spec.get("program_ref"):
+        from zf.runtime.workflow_program_proposal import read_program
+        from zf.runtime.workflow_requests import load_workflow_request
+        frozen = read_program(state_dir, short_spec["program_ref"], request=load_workflow_request(state_dir, request_id))
+        from zf.core.workflow.run_program_graph import authored_workflow_spec
+        try:
+            generic_spec = authored_workflow_spec(frozen)
+        except ValueError as exc:
+            raise WorkflowProposalError(str(exc)) from exc
     if not isinstance(generic_spec, Mapping):
         raise WorkflowProposalError(
             "admitted Generic Workflow short spec has no expanded template"
@@ -839,11 +849,17 @@ def _materialize_generic_candidate(
         sort_keys=False,
         allow_unicode=True,
     )
-    content = (
-        base_path.read_text(encoding="utf-8").rstrip()
-        + "\n---\n"
-        + generated_yaml
-    )
+    base_text = base_path.read_text(encoding="utf-8").rstrip()
+    if len(documents) == 1 and isinstance(documents[0], dict) and "kind" not in documents[0]:
+        base_text = yaml.safe_dump({"apiVersion": "zaofu.dev/v1", "kind": "ZfConfig",
+                                    "metadata": {"name": "legacy"}, "spec": documents[0]},
+                                   sort_keys=False, allow_unicode=True).rstrip()
+    if short_spec.get("program_ref"):
+        # The config loader expands environment variables before parsing YAML.
+        # Encode literal dollar signs inside quoted scalars in the authored document.
+        generated_yaml = yaml.safe_dump(generated_doc, sort_keys=False, allow_unicode=True,
+                                        default_style='"').replace("$", r"\x24")
+    content = base_text + "\n---\n" + generated_yaml
     digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
     path = (
         base_path.parent

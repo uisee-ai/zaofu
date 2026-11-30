@@ -622,9 +622,11 @@ def prepare_plan_artifact_package(
     from zf.runtime.plan_gap_task_owners import rebind_gap_task_owners
     from zf.runtime.plan_package_matrix_admission import validate_package_matrix_closure
 
-    rebind_gap_task_owners(state_dir=state_dir, payload=payload, task_map=task_map, prior=prior_body,
-                           flow_kind=flow_kind, run_contract_digest=run_contract["contract_digest"],
-                           explicit=explicit_ports, inherited=inherited, source_event_id=source_event_id)
+    copied_task_owners = rebind_gap_task_owners(
+        state_dir=state_dir, payload=payload, task_map=task_map, prior=prior_body,
+        flow_kind=flow_kind, run_contract_digest=run_contract["contract_digest"],
+        explicit=explicit_ports, inherited=inherited, source_event_id=source_event_id,
+    )
 
     validate_package_matrix_closure(
         state_dir=state_dir, task_map=task_map,
@@ -639,9 +641,9 @@ def prepare_plan_artifact_package(
     )
     if input_errors:
         raise PlanArtifactPackageError("invalid task plan inputs: " + "; ".join(input_errors))
-    from zf.runtime.plan_acceptance_rework import rebind_inherited_gap_acceptance
+    from zf.runtime.plan_acceptance_rework import rebind_copied_acceptance_owners, rebind_inherited_gap_acceptance
 
-    rebind_inherited_gap_acceptance(
+    acceptance_inherited = rebind_inherited_gap_acceptance(
         state_dir=state_dir, project_root=project_root, payload=payload,
         workflow_run_id=workflow_run_id, flow_kind=flow_kind,
         explicit_ports=explicit_ports, inherited=inherited,
@@ -675,24 +677,28 @@ def prepare_plan_artifact_package(
         ),
         None,
     )
+    from zf.runtime.product_milestone_admission import approved_policy, requires_milestones, validate_milestone_plan
+    milestone_policy = approved_policy(state_dir, workflow_run_id, events=event_list) if flow_kind == "prd" else {}
+    if not product_acceptance_port and requires_milestones(milestone_policy):
+        raise PlanArtifactPackageError("plan_ports.product_acceptance_spec is required by the approved milestone policy")
+    if not product_acceptance_port and prior_body:
+        from zf.runtime.product_milestones import contract_from_package
+        if contract_from_package(state_dir, prior_body).get("product_milestones"):
+            raise PlanArtifactPackageError("A successor Plan omitted the approved product milestone contract")
     if isinstance(product_acceptance_port, Mapping):
         from zf.runtime.product_acceptance import (
             PRODUCT_ACCEPTANCE_SPEC_SCHEMA,
             validate_product_acceptance_spec,
         )
 
-        hydrated = hydrate_sidecar_ref(
-            state_dir,
-            {
-                "ref": str(product_acceptance_port.get("ref") or ""),
-                "sha256": str(product_acceptance_port.get("sha256") or ""),
-            },
-        )
-        if not isinstance(hydrated.payload, Mapping):
+        acceptance_body = hydrate_sidecar_ref(state_dir, product_acceptance_port).payload
+        if not isinstance(acceptance_body, Mapping):
             raise PlanArtifactPackageError(
                 "product_acceptance_spec must contain a JSON object"
             )
-        product_acceptance_spec = dict(hydrated.payload)
+        product_acceptance_spec = dict(acceptance_body)
+        if acceptance_inherited and copied_task_owners:
+            rebind_copied_acceptance_owners(product_acceptance_spec, copied_task_owners)
         candidate_team = ((metadata or {}).get("stage_teams") or {}).get("candidate_verify") or {}
         if "product_acceptance_spec" in explicit_ports:
             from zf.runtime.plan_artifact_package_ports import bind_product_acceptance_identity
@@ -710,10 +716,24 @@ def prepare_plan_artifact_package(
                 "task_map_generation": generation,
             },
         )
-        from zf.runtime.candidate_reader_assignments import bind_reader_obligations
+        from zf.runtime.candidate_reader_assignments import bind_reader_obligations, validate_candidate_reader_inputs
+        bound_ports = {port["logical_name"]: port for port in [*inherited, *explicit_ports.values()]}
+
+        def candidate_port_body(name: str):
+            if name == "task_map":
+                return task_map
+            port = bound_ports.get(name)
+            return hydrate_sidecar_ref(state_dir, port).payload if port else None
+
         try:
             product_acceptance_spec = bind_reader_obligations(product_acceptance_spec, candidate_team,
                 frozen="product_acceptance_spec" not in explicit_ports)
+            validate_candidate_reader_inputs(product_acceptance_spec, metadata or {}, candidate_port_body)
+            validate_milestone_plan(milestone_policy, product_acceptance_spec, task_map, metadata or {})
+            from zf.runtime.product_milestones import check_plan_continuity
+            check_plan_continuity(state_dir, product_acceptance_spec, prior_package=prior_body,
+                ports=bound_ports, task_ids=[t.get("task_id") for t in (task_map or {}).get("tasks", [])],
+                run_id=workflow_run_id)
         except ValueError as exc:
             raise PlanArtifactPackageError(str(exc)) from exc
         if "product_acceptance_spec" in explicit_ports:
@@ -732,11 +752,6 @@ def prepare_plan_artifact_package(
                 "ref": str(descriptor.get("ref") or ""),
                 "sha256": str(descriptor.get("sha256") or ""),
             }
-        if candidate_team:
-            rows = product_acceptance_spec.get("candidate_reader_assignments") or []
-            pool = metadata["task_pipeline"]["pools"]["verify"]["role_instances"]
-            if len(rows) != candidate_team["width"] or any(r["role_instance"] not in pool for r in rows):
-                raise PlanArtifactPackageError("Candidate Reader roster must match the approved width and Reader seats")
         if "candidate_reader_assignments" in product_acceptance_spec:
             from zf.runtime.candidate_reader_assignments import validate_plan_assignment_coverage
 
@@ -826,9 +841,13 @@ def admit_plan_artifact_package_for_payload(
     """
 
     mode = artifact_package_mode(metadata)
+    event_list = list(events)
+    if mode != "blocking" and flow_kind == "prd":
+        from zf.runtime.product_milestone_admission import approved_policy, requires_milestones
+        if requires_milestones(approved_policy(state_dir, workflow_run_id, events=event_list)):
+            raise PlanArtifactPackageError("Signed product milestones require blocking Plan package admission")
     if mode == "off":
         return {"artifact_package_mode": "off"}
-    event_list = list(events)
     reduced_before = reduce_plan_artifact_packages(
         event_list,
         workflow_run_id=workflow_run_id,
@@ -868,6 +887,13 @@ def admit_plan_artifact_package_for_payload(
                 "sha256": reusable["package_digest"],
             },
         )
+        if flow_kind == "prd":
+            from zf.runtime.product_milestone_admission import approved_policy, requires_milestones, validate_milestone_plan
+            policy = approved_policy(state_dir, workflow_run_id, events=event_list)
+            if requires_milestones(policy):
+                ports = {p["logical_name"]: p for p in [*current_body["inherited"], *current_body["produced"]]}
+                spec = hydrate_sidecar_ref(state_dir, ports["product_acceptance_spec"]).payload if "product_acceptance_spec" in ports else {}
+                validate_milestone_plan(policy, spec, hydrate_sidecar_ref(state_dir, ports["task_map"]).payload, metadata or {})
         from zf.runtime.plan_output_lineage import (
             assert_package_explicit_ports_match, assert_package_task_map_matches,
         )

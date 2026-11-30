@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 from typing import Any, Mapping
+
+from zf.runtime.call_result_envelope import canonical_json_bytes
 
 from zf.core.config.plan_review import resolve_plan_review
 from zf.runtime.workflow_proposal_projection import selected_flow_spec
@@ -128,6 +131,19 @@ def synthesis_compatibility_blockers(
         "completion_threshold": "completion_threshold",
         "required_artifacts": "required_delivery_artifacts",
     }
+    program_ref = short_spec.get("program_ref")
+    if isinstance(program_ref, Mapping) and family == "Workflow":
+        program = source_spec.get("program")
+        if (not isinstance(program, Mapping) or hashlib.sha256(canonical_json_bytes(dict(program))).hexdigest()
+                != program_ref.get("sha256")):
+            mismatches.append("compiled program differs from the admitted program")
+        elif program.get("required_artifacts") == requested_completion.get("required_artifacts"):
+            # The OA names return values. The compiled completion gate names producer ports.
+            from zf.core.workflow.run_program_graph import stage_graph
+            graph, _ = stage_graph(program)
+            requested_completion = {**requested_completion, "required_artifacts": graph["completionProfile"]["requiredArtifacts"]}
+        else:
+            mismatches.append("required return values differ from the admitted program")
     for requested_key, compiled_key in completion_aliases.items():
         requested_value = requested_completion.get(requested_key)
         if requested_value in (None, "", []):

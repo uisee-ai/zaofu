@@ -48,6 +48,39 @@ def preflight(harness, trigger):
         reports=harness.reports, manifest={"trigger_payload": trigger}, metadata={"flow_kind": "issue"})
 
 
+@pytest.mark.parametrize("fault", ["", "foreign", "non_kernel", "wrong_parent", "changed_obligation"])
+def test_copied_successor_scope_only_exempts_its_kernel_bound_predecessor(tmp_path, fault):
+    from zf.core.events import EventLog, ZfEvent
+    from zf.runtime.plan_preserved_tasks_preflight import preserved_task_errors
+    from zf.runtime.sidecar_refs import hydrate_sidecar_ref
+
+    harness, trigger, previous, _ = fixture(tmp_path)
+    package = hydrate_sidecar_ref(harness.state_dir, {"ref": trigger["plan_artifact_package_ref"],
+                                                     "sha256": trigger["plan_artifact_package_digest"]}).payload
+    parent_ref = next(p["ref"] for p in package["produced"] if p["logical_name"] == "task_map")
+    gap = {**deepcopy(previous["tasks"][0]), "task_id": "REPAIR", "supersedes_task_ids": ["TASK-1"], "base_commit": "a" * 40}
+    if fault == "changed_obligation":
+        gap["acceptance_criteria"][0]["statement"] = "A different result"
+    event = ZfEvent(type="task_map.ready", origin="kernel" if fault != "non_kernel" else "agent", payload={
+        "workflow_run_id": "foreign" if fault == "foreign" else "run-1", "resume_scope": "gap_tasks_only",
+        "task_ids": ["REPAIR"], "source_commit": gap["base_commit"], "amend_of": parent_ref,
+        "supersedes_task_map_generation": "unrelated" if fault == "wrong_parent" else "g1",
+        "rework_summary": {"gap_tasks": [gap], "preserve_task_rows": True},
+    })
+    EventLog(harness.state_dir / "events.jsonl").append(event)
+    trigger.update(resume_scope="gap_tasks_only", rework_of=event.id, task_ids=["REPAIR"],
+                   task_map_ref=parent_ref, task_map_generation="g1")
+    candidate = deepcopy(previous)
+    candidate["tasks"][0] = gap
+    kwargs = dict(state_dir=harness.state_dir, previous=previous, current=candidate, trigger=trigger)
+    if fault:
+        assert [e["code"] for e in preserved_task_errors(**kwargs)] == ["preserved_task_scope_unresolved"]
+    else:
+        assert preserved_task_errors(**kwargs) == []
+        candidate["tasks"][1]["title"] = "Unauthorized change to the completed sibling"
+        assert [e["code"] for e in preserved_task_errors(**kwargs)] == ["preserved_task_changed"]
+
+
 @pytest.mark.parametrize("change", ["owner", "command", "delete"])
 def test_preserved_task_drift_stops_before_critic(tmp_path, change):
     harness, trigger, candidate, _ = fixture(tmp_path)

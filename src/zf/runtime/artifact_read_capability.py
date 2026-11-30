@@ -177,7 +177,10 @@ def authorize_artifact_read_from_environment(
             use_artifact_context=use_artifact_context,
         )
     except ArtifactReadCapabilityError as exc:
-        _record_denial(event_log, manifest=manifest, code=exc.code)
+        event_id = _record_denial(event_log, manifest=manifest, code=exc.code)
+        if exc.code == "capability_unbound":
+            raise ArtifactReadCapabilityError(exc.code, f"{exc}. If this blocks the review, cite [{event_id}] "
+                                               "in its artifact_read_binding_unavailable finding.") from exc
         raise
 
 
@@ -324,10 +327,10 @@ def _record_denial(
     *,
     manifest: Mapping[str, Any],
     code: str,
-) -> None:
+) -> str:
     workflow_run_id = str(manifest.get("workflow_run_id") or "")[:160]
-    event_log.append(ZfEvent(
-        type="artifact.read.denied",
+    event = ZfEvent(
+        type="artifact.read.denied", origin="kernel",
         actor="kernel",
         task_id=str(manifest.get("task_id") or "")[:160] or None,
         correlation_id=workflow_run_id or None,
@@ -336,7 +339,26 @@ def _record_denial(
             "attempt_id": str(manifest.get("attempt_id") or "")[:160],
             "denial_code": str(code or "capability_denied")[:160],
         },
-    ))
+    )
+    event_log.append(event)
+    return event.id
+
+
+def restored_attempt_binding(state_dir, *, manifest, operation_id, role, run, task, attempt):
+    """Probe current host-owned metadata for the exact previously unbound Reader."""
+    binding = _read_json(_binding_path(state_dir, attempt))
+    credential = _credential_metadata(state_dir, role)
+    expected = {"workflow_run_id": run, "operation_id": operation_id, "role_instance": role,
+                "task_id": task, "attempt_id": attempt, "manifest_digest": canonical_source_manifest_digest(manifest),
+                "credential_generation": credential.get("generation")}
+    if (not credential.get("generation") or credential.get("role_instance") != role
+            or any(binding.get(k) != v for k, v in expected.items())):
+        return {}
+    try:
+        _require_not_expired(binding)
+    except ArtifactReadCapabilityError:
+        return {}
+    return expected
 
 
 def _require_not_expired(binding: Mapping[str, Any]) -> None:

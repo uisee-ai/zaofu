@@ -9,6 +9,7 @@ def artifact_delivery_evidence_binding_issues(
     result: Mapping[str, Any],
     *,
     admitted_envelopes: Mapping[str, Mapping[str, Any]],
+    host_receipts: set[str] | None = None,
 ) -> list[dict[str, str]]:
     input_result_refs = _strings(result.get("input_result_refs"))
     authorized = {
@@ -16,6 +17,7 @@ def artifact_delivery_evidence_binding_issues(
         for item in result.get("artifacts") or []
         if isinstance(item, Mapping) and str(item.get("ref") or "").strip()
     }
+    authorized.update(host_receipts or ())
     authorized.update(input_result_refs)
     authorized.update(_strings(result.get("open_gap_refs")))
     for ref in input_result_refs:

@@ -139,6 +139,9 @@ def generate_role_instructions(
         sections.append("  Advisory method budget; runtime execution limits come from the admitted operation/run policy.")
     sections.append("")
 
+    if guardrails := render_guardrails_block(role):
+        sections.extend([guardrails.rstrip(), ""])
+
     # Tools
     if role.allowed_tools:
         sections.append("## Allowed Tools")

@@ -63,6 +63,20 @@ def report_evidence_gap(report: Any) -> str:
     )
 
 
+def fanout_report_evidence_gap(state_dir, report, *, stage_id, event_type, control_schema, request, admitted):
+    if control_schema in {"goal-closure-result.v1", "artifact-delivery-result.v1"} or not is_verification_stage(
+        stage_id=stage_id, event_type=event_type,
+    ):
+        return ""
+    gap = report_evidence_gap(report)
+    if gap and admitted and stage_id == "product-milestone-review" and request.get("product_milestone_scope_ref"):
+        from zf.runtime.product_milestone_review import admitted_observation_refs
+
+        refs = admitted_observation_refs(state_dir, request, report)
+        return report_evidence_gap({**report, "evidence_refs": refs})
+    return gap
+
+
 def _has_evidence(value: dict[str, Any]) -> bool:
     for key in _EVIDENCE_KEYS:
         evidence = value.get(key)
@@ -76,6 +90,7 @@ def _has_evidence(value: dict[str, Any]) -> bool:
 
 __all__ = [
     "REPORT_EVIDENCE_MISSING_EVENT",
+    "fanout_report_evidence_gap",
     "is_verification_stage",
     "report_evidence_gap",
 ]

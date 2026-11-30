@@ -1125,7 +1125,7 @@ def run(args: argparse.Namespace) -> int:
                     spawn_cwd = project_path
 
             skill_entries = []
-            if role.skills and not defer_spawn and not control_plane_only:
+            if not defer_spawn and not control_plane_only:
                 from zf.core.skills import (
                     build_skill_lock_entries,
                     materialize_role_skills,
@@ -1149,7 +1149,8 @@ def run(args: argparse.Namespace) -> int:
                     config=config,
                     materialized_paths=materialized_paths,
                 )
-                upsert_skills_lockfile(state_dir=state_dir, entries=skill_entries)
+                if skill_entries:
+                    upsert_skills_lockfile(state_dir=state_dir, entries=skill_entries)
                 if materialized is not None:
                     _append_event(event_log, ZfEvent(
                         type="skills.materialized",

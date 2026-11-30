@@ -312,13 +312,25 @@ def evaluate_plan_candidate_preflight(
         ))
 
     product_acceptance = port_bodies.get("product_acceptance_spec")
+    if flow_kind in {"prd", "issue", "refactor"}:
+        from zf.runtime.product_milestone_admission import approved_policy, requires_milestones, validate_milestone_plan
+        run_id = str(manifest.get("workflow_run_id") or trigger.get("workflow_run_id") or trigger.get("run_id") or "")
+        try:
+            policy = approved_policy(state_dir, run_id)
+            from zf.runtime.plan_artifact_package import artifact_package_mode
+            if requires_milestones(policy) and artifact_package_mode(metadata) != "blocking":
+                raise ValueError("Signed product milestones require blocking Plan package admission")
+            validate_milestone_plan(policy, product_acceptance, task_map or {}, metadata or {})
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            _error(errors, "product_milestone_obligation", "plan_ports.product_acceptance_spec", str(exc))
     if isinstance(product_acceptance, Mapping):
         errors.extend(_product_acceptance_spec_errors(
             product_acceptance,
             task_map=task_map,
             manifest=manifest,
             flow_kind=flow_kind,
-            candidate_team=((metadata or {}).get("stage_teams") or {}).get("candidate_verify", {}),
+            flow_metadata=metadata or {},
+            port_bodies=port_bodies,
         ))
 
     if not _has_plan_markdown(
@@ -374,6 +386,8 @@ def _product_acceptance_spec_errors(
     manifest: Mapping[str, Any],
     flow_kind: str,
     candidate_team: Mapping[str, Any] | None = None,
+    flow_metadata: Mapping[str, Any] | None = None,
+    port_bodies: Mapping[str, Any] | None = None,
 ) -> list[dict[str, str]]:
     """Run the same structural Product Acceptance checks before submit.
 
@@ -437,8 +451,11 @@ def _product_acceptance_spec_errors(
                 "task_map_generation": generation,
             },
         )
-        from zf.runtime.candidate_reader_assignments import bind_reader_obligations
-        bind_reader_obligations(normalized, candidate_team or {})
+        from zf.runtime.candidate_reader_assignments import bind_reader_obligations, validate_candidate_reader_inputs
+        teams = (flow_metadata or {}).get("stage_teams") or {}
+        bind_reader_obligations(normalized, teams.get("candidate_verify") or candidate_team or {})
+        if port_bodies is not None:
+            validate_candidate_reader_inputs(normalized, flow_metadata or {}, {**port_bodies, "task_map": task_map}.get)
         if "candidate_reader_assignments" in normalized:
             from zf.runtime.candidate_reader_assignments import validate_plan_assignment_coverage
 

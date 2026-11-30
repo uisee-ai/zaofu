@@ -546,6 +546,8 @@ class DurableCallWorkflowMixin:
                 fanout_request.payload[key] = value
         if payload.get("verify_specialist_obligation"):
             fanout_request.payload.update(result_protocol_mode="blocking", durable_operation=True,
+                attempt_domain="task", task_map_generation=payload["task_map_generation"],
+                target_commit=payload["verify_specialist_obligation"]["target_commit"],
                 input_refs=[specialist_input], required_reads=[{"source_id": specialist_input["source_id"],
                     "artifact_id": specialist_input["artifact_id"], "json_path": "$",
                     "artifact_sha256": specialist_input["sha256"], "min_returned_bytes": 1}])

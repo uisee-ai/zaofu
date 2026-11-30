@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from zf.runtime.call_result_envelope import canonical_json_sha256
 
@@ -167,6 +167,66 @@ def validate_reader_assignments(spec: Mapping[str, Any]) -> None:
     required = {j["journey_id"] for j in spec["user_journeys"] if j.get("mandatory", True)}
     if journeys - known or required - journeys:
         raise ValueError("Candidate Reader journey assignments do not cover the frozen product spec")
+
+
+def configured_candidate_reader_seats(metadata: Mapping[str, Any]) -> list[str]:
+    pipeline = metadata.get("task_pipeline") or {}
+    team = (metadata.get("stage_teams") or {}).get("candidate_verify") or {}
+    if not team and pipeline.get("mode") != "blocking":
+        return []
+    seats = ((pipeline.get("pools") or {}).get("verify") or {}).get("role_instances") or []
+    # Approved named evidence owners are bound to the configured Verify pool.
+    # Width-only teams may choose any seat in it. Ordinary stages use their
+    # compiled lane pattern and width, independent of pool order.
+    if team:
+        members = {member["role"] for member in team.get("members", [])}
+        return [seat for seat in seats if not members or seat in members]
+    return list(metadata.get("candidate_reader_stage_roles", seats))
+
+
+def validate_candidate_reader_inputs(spec: Mapping[str, Any], metadata: Mapping[str, Any],
+                                     port_body: Callable[[str], Any]) -> None:
+    """Reject an unreachable seat or input while the plan producer can still repair it."""
+    from zf.runtime.artifact_read_ledger import _select_json_path
+    from zf.runtime.product_acceptance import ReaderPlanReadsError
+    from zf.runtime.task_scoped_plan_inputs import task_input_paths
+
+    team = (metadata.get("stage_teams") or {}).get("candidate_verify") or {}
+    seats = configured_candidate_reader_seats(metadata)
+    rows = spec.get("candidate_reader_assignments") or []
+    if team and len(rows) != team["width"]:
+        raise ValueError("Candidate Reader roster must match the approved width and Reader seats")
+    if not seats and not team:
+        return
+    issues = []
+    bodies = {}
+    for i, row in enumerate(rows):
+        prefix = f"candidate_reader_assignments[{i}]"
+        if row["role_instance"] not in seats:
+            issues.append((f"{prefix}.role_instance",
+                           f"{row['role_instance']!r} is not a configured Candidate Reader seat. Eligible: {', '.join(seats)}"))
+        for port, paths in row.get("plan_reads", {}).items():
+            if port not in bodies:
+                bodies[port] = port_body(port)
+            body = bodies[port]
+            field = f"{prefix}.plan_reads.{port}"
+            if body is None:
+                issues.append((field, "referenced Plan port is unavailable"))
+                continue
+            try:
+                grants = task_input_paths(body, task_id="", candidate=True)
+            except ValueError as exc:
+                issues.append((field, str(exc)))
+                continue
+            for path in paths:
+                try:
+                    if "$" not in grants and path not in grants:
+                        raise ValueError("outside the Candidate read grant")
+                    _select_json_path(body, path)
+                except ValueError as exc:
+                    issues.append((field, f"{path}: {exc}"))
+    if issues:
+        raise ReaderPlanReadsError(issues)
 
 
 def bind_reader_obligations(spec: Mapping[str, Any], team: Mapping[str, Any], *, frozen: bool = False) -> dict:

@@ -26,6 +26,7 @@ from zf.runtime.plan_candidate_submit_validation import (
     validate_plan_candidate_semantic,
     validate_plan_synth_result,
 )
+from zf.runtime.result_compatibility_projection import compatibility_projection as _compatibility_projection
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 from zf.runtime.workflow_operation import (
     WorkflowOperationService,
@@ -118,6 +119,11 @@ def bind_operation_submit_capability(
     if not metadata:
         return
     path = _binding_path(Path(state_dir), operation_id)
+    existing = _read_json(path)
+    if (existing.get("role_instance") == role_instance and existing.get("attempt_id") == attempt_id
+            and existing.get("lease_id") == lease_id
+            and (existing.get("used") or existing.get("credential_generation") == metadata.get("generation"))):
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(
         path,
@@ -357,6 +363,13 @@ class SemanticResultSubmitService:
                     or any(error["code"] not in {"required_read_missing", "required_input_delivery_missing"}
                            for error in delivery_errors)):
                 return delivery_failure
+        if request.get("product_milestone_scope_ref"):
+            from zf.runtime.product_milestone_review import validate_submission as validate_milestone
+            try:
+                validate_milestone(self.state_dir, request, semantic)
+            except (ValueError, OSError, KeyError, TypeError) as exc:
+                return {"schema_version":"semantic-result-preflight.v1","status":"failed","profile_id":profile_id,
+                        "profile_revision":_revision,"errors":[{"field":"outputs.result","code":"invalid_milestone_review","message":str(exc)}]}
         if request.get("reassessment_scope_ref"):
             from zf.runtime.candidate_reader_reassessment import validate_submission
             issues = []
@@ -405,7 +418,9 @@ class SemanticResultSubmitService:
             return delivery_failure
         if profile_id in {"implementation", "task-verify", "candidate-verify", "thin-judge-goal-closure"} or (
             profile_id == "workflow-read"
-            and request.get("canonical_success_event") == "flow.discovery.child.completed"
+            and (request.get("canonical_success_event") == "flow.discovery.child.completed"
+                 or request.get("product_milestone_scope_ref")
+                 or (request.get("result_identity") or {}).get("require_specialist_evidence"))
         ):
             from zf.runtime.verification_submit_validation import validate_verification_submission
 
@@ -467,7 +482,19 @@ class SemanticResultSubmitService:
                 validate_submission(self.state_dir, request, semantic, self.event_log.read_all())
             except (ValueError, OSError, KeyError, TypeError) as exc:
                 raise ResultSubmitError("reader_evidence_scope_invalid", str(exc)) from exc
+        if request.get("product_milestone_scope_ref"):
+            from zf.runtime.product_milestone_review import validate_submission as validate_milestone
+            try:
+                validate_milestone(self.state_dir, request, semantic)
+            except (ValueError, OSError, KeyError, TypeError) as exc:
+                raise ResultSubmitError("invalid_milestone_review", str(exc)) from exc
         profile = self.registry.profile(profile_id, revision)
+        assigned_step = (request.get("result_identity") or {}).get("program_step_ref")
+        if assigned_step:
+            from zf.runtime.workflow_program_dispatch import semantic_issues
+            issues = semantic_issues(self.state_dir, assigned_step, semantic)
+            if issues:
+                raise ResultSubmitError("program_output_invalid", issues[0]["message"], details={"issues": issues})
         if profile_id == "orchestrator-semantic-decision":
             from zf.runtime.orchestrator_directive_refs import validate_orchestrator_submission
 
@@ -573,6 +600,12 @@ class SemanticResultSubmitService:
             )
         except ControlResultAdapterError as exc:
             raise ResultSubmitError("profile_adapter_invalid", str(exc)) from exc
+        if identity.get("require_specialist_evidence"):
+            issues = [issue for issue in adapted.issues if issue.get("code") == "specialist_evidence_required"]
+            if issues:
+                raise ResultSubmitError("specialist_evidence_required", issues[0]["message"],
+                    details={"status": "repair_required", "attempt_domain": "protocol_repair",
+                             "semantic_rework_cost": 0, "issues": issues})
         compatibility = _compatibility_projection(profile.semantic_field, {profile.semantic_field: adapted.payload})
         if profile_id == "workflow-read":
             # Admission checks the original Reader input. A producer can fail while
@@ -887,67 +920,6 @@ def _parse_result(raw: bytes) -> dict[str, Any]:
         raise ResultSubmitError("result_shape_invalid", "semantic result must be a JSON object")
     return value
 
-
-def _compatibility_projection(field: str, payload: Mapping[str, Any]) -> dict[str, Any]:
-    result = payload.get(field)
-    result = result if isinstance(result, Mapping) else {}
-    verdict = str(result.get("verdict") or "passed").lower()
-    status = "passed" if verdict == "passed" else "failed"
-    report = (
-        dict(result)
-        if field == "report"
-        else {
-            "status": status,
-            "summary": str(result.get("summary") or ""),
-            "findings": list(result.get("findings") or []),
-            "fix_items": list(result.get("fix_items") or []),
-            "evidence_refs": list(
-                result.get("verification_evidence_refs")
-                or result.get("evidence_refs")
-                or []
-            ),
-            "recommendation": "approve" if verdict == "passed" else "reject",
-        }
-    )
-    artifact_evidence = (
-        [
-            str(item.get("ref") or "")
-            for item in result.get("artifacts") or []
-            if isinstance(item, Mapping)
-            and str(item.get("ref") or "").strip()
-        ]
-        if field == "artifact_delivery_result"
-        else []
-    )
-    evidence_refs = list(
-        result.get("verification_evidence_refs")
-        or result.get("evidence_refs")
-        or []
-    )
-    unique_evidence: list[Any] = []
-    for ref in [*evidence_refs, *artifact_evidence]:
-        if ref not in unique_evidence:
-            unique_evidence.append(ref)
-    evidence_refs = unique_evidence
-    return {
-        "status": "completed",
-        "summary": str(result.get("summary") or ""),
-        "report": {**report, "evidence_refs": evidence_refs},
-        **(
-            {
-                "source_commit": str(result.get("target_commit") or ""),
-                "changed_files": list(result.get("changed_files") or []),
-                "files_touched": list(result.get("changed_files") or []),
-                "evidence_refs": list(result.get("evidence_refs") or []),
-                "impl_self_check": dict(result.get("self_check") or {}),
-                "known_gaps": list(result.get("known_gaps") or []),
-                "failure_class": str(result.get("failure_class") or ""),
-                "blocker_kind": str(result.get("blocker_kind") or ""),
-                "reason": str(result.get("summary") or ""),
-            }
-            if field == "implementation_result" else {}
-        ),
-    }
 
 
 def _credential_metadata(state_dir: Path, role_instance: str) -> dict[str, Any]:

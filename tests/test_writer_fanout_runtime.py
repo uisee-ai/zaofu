@@ -2305,6 +2305,7 @@ def test_writer_fanout_canonicalizes_semantic_task_map_owner_role(tmp_path: Path
     data["tasks"][0]["owner_role"] = "dev-core"
     data["tasks"][0]["acceptance"] = ["core module parity is implemented"]
     data["tasks"][0]["skills_required"] = ["can-domain"]
+    data["tasks"][0]["stage_skills_required"] = {"impl": ["diagnose"]}
     task_map.write_text(json.dumps(data), encoding="utf-8")
     for role in orch.config.roles:
         if role.name == "dev":
@@ -2325,6 +2326,7 @@ def test_writer_fanout_canonicalizes_semantic_task_map_owner_role(tmp_path: Path
     assert task.contract.evidence_contract["semantic_owner_role"] == "dev-core"
     assert task.contract.acceptance_criteria == ["core module parity is implemented"]
     assert task.skills_required == ["can-domain"]
+    assert task.stage_skills_required == {"impl": ["diagnose"]}
     assert validate_task_contract(task, config=orch.config, project_root=tmp_path) == []
     assert [sent[0] for sent in transport.sent if sent[0].startswith("dev-")]
 
@@ -2747,6 +2749,7 @@ def test_replan_contract_refresh_resets_blocked_task_generation(tmp_path: Path):
         )
     )
     next_data["tasks"][0]["skills_required"] = ["replanned-domain"]
+    next_data["tasks"][0]["stage_skills_required"] = {"verify": ["new-method"]}
     next_path.write_text(json.dumps(next_data), encoding="utf-8")
     trigger = ZfEvent(
         type="task_map.ready",
@@ -2780,6 +2783,7 @@ def test_replan_contract_refresh_resets_blocked_task_generation(tmp_path: Path):
     assert refreshed.retry_count == 0
     assert refreshed.blocked_reason == ""
     assert refreshed.skills_required == ["replanned-domain"]
+    assert refreshed.stage_skills_required == {"verify": ["new-method"]}
     assert refreshed.contract.evidence_contract["source_refs"]["task_map_ref"] == next_ref
 
 

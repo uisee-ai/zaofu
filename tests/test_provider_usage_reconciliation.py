@@ -274,6 +274,36 @@ def test_non_force_shutdown_reconciles_final_provider_usage_once(
     assert CostTracker(state_dir / "cost.jsonl")._read_entries() == entries_before
 
 
+@pytest.mark.parametrize("phase", ["shutdown_tail", "session_boundary"])
+@pytest.mark.parametrize("wrong_cached_path", [False, True])
+def test_shared_cwd_rollout_is_charged_only_to_its_registered_owner(tmp_path, monkeypatch, phase, wrong_cached_path):
+    from zf.runtime import backend_session_reader
+    from zf.runtime.provider_usage_reconciliation import reconcile_provider_usage_tail
+
+    state = tmp_path / ".zf"
+    state.mkdir()
+    root = tmp_path / "sessions"
+    directory = root / "2026" / "08" / "11"
+    directory.mkdir(parents=True)
+    rollout = directory / f"rollout-2026-08-11T07-30-00-{SESSION_ID}.jsonl"
+    _write_rollout(tmp_path).rename(rollout)
+    monkeypatch.setattr(backend_session_reader, "CODEX_SESSIONS_ROOT", root)
+    owner = RoleConfig(name="orchestrator", instance_id="orchestrator", backend="codex")
+    retired = RoleConfig(name="dev-0", instance_id="dev-0", backend="codex")
+    registry = RoleSessionRegistry(state / "role_sessions.yaml", project_root=str(tmp_path))
+    registry.bind_codex_session(owner.instance_id, SESSION_ID, session_path=rollout, observed_from="test")
+    seed = registry.get_or_create(retired.instance_id, backend="codex")
+    if wrong_cached_path:
+        registry.bind_codex_session(retired.instance_id, str(seed), session_path=rollout, observed_from="test")
+    log = EventLog(state / "events.jsonl")
+    cfg = ZfConfig(roles=[retired, owner])
+    for _ in range(2):
+        reconcile_provider_usage_tail(state_dir=state, project_root=tmp_path, config=cfg, event_log=log,
+                                      capture_phase=phase)
+    assert [(e.actor, e.payload["provider_session_id"]) for e in log.query(type="agent.usage")] == [
+        (owner.instance_id, SESSION_ID)]
+
+
 def test_shutdown_tail_capture_failure_is_auditable_and_bounded(
     tmp_path: Path,
     monkeypatch,

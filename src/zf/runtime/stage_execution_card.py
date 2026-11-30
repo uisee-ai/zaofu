@@ -614,6 +614,10 @@ def prepare_profiled_stage_result(
             "sidecar descriptor. Task-row not_applicable does not waive product coverage.",
             "",
         ])
+        if is_discovery:
+            lines.append("- Replace the root `summary` with your discovery outcome. Record the observed "
+                         "`open_p0_p1_gap_count` and any bounded `gap_tasks`. The aggregate can read your "
+                         "accepted Product Acceptance report. Cite any additional evidence in root `evidence_refs`.")
     if output_names:
         output_fields = ", ".join(f"`outputs.{name}`" for name in output_names)
         lines[7:7] = [
@@ -698,6 +702,9 @@ def prepare_profiled_stage_result(
             "reverse-engineer the harness.",
             "",
         ])
+    if child_payload.get("program_step_ref"):
+        from zf.runtime.workflow_program_dispatch import briefing
+        lines[:0] = [*briefing(state_dir, child_payload["program_step_ref"]), ""]
     return command, lines
 
 

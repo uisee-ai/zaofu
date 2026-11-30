@@ -5,54 +5,54 @@ description: "Use when a build or scan relies on a version-specific API, a proto
 
 # Source Verification
 
-对外部框架、API、协议写代码或做扫描结论之前,先验证来源。**训练记忆
-不是来源**——它没有版本号,而框架每个大版本都在改 API。凭记忆写出的
-"看起来对"的调用,是 verify 驳单和线上静默错误的高发源。
+Before writing code or scan conclusions about external frameworks, APIs, or protocols, verify sources. **Training memory
+is not a source**—it has no version number, and frameworks change APIs with every major release. Calls written from memory that
+"look right" are a common cause of verify rejections and silent production errors.
 
-## 判定:什么时候必须查
+## Decision: when lookup is required
 
-- 调用**外部框架/库的 API**(参数、返回值、生命周期、默认值);
-- 依赖**协议/格式细节**(HTTP 语义、JSONL、SDK 事件流);
-- 做**版本相关**判断(某特性从哪个版本可用、废弃了什么);
-- 扫描报告里写"X 系统支持/不支持 Y"这类事实宣称。
+- Calling **external framework/library APIs** (parameters, return values, lifecycle, defaults);
+- Relying on **protocol/format details** (HTTP semantics, JSONL, SDK event streams);
+- Making **version-dependent** judgments (which version introduced a feature, what was deprecated);
+- Making factual claims in scan reports such as "system X supports/does not support Y."
 
-**不用查**:语言基础语法、仓内自有代码的行为(直接读代码/跑测试,
-那是更高一级的权威)。
+**No lookup needed**: basic language syntax or behavior of the repo's own code (read the code/run tests directly;
+that is a higher authority).
 
-## 权威层级(高 → 低)
+## Authority hierarchy (high → low)
 
-1. **目标仓现有代码与测试**——项目怎么用就怎么用;改约定要先上报;
-2. **依赖清单钉住的版本 + 该版本的官方文档/CHANGELOG**;
-3. **依赖源码**(文档缺失时直接读 node_modules / site-packages 实现);
-4. 维护良好的社区资料(注明出处);
-5. 训练记忆——**只配当假设,不配当依据**;用它起草可以,落盘前按
-   1-3 验证。
+1. **Existing code and tests in the target repo**—follow the project's usage; report proposed convention changes first;
+2. **The version pinned in the dependency manifest + official documentation/CHANGELOG for that version**;
+3. **Dependency source code** (when documentation is missing, read the implementation in node_modules / site-packages directly);
+4. Well-maintained community resources (cite sources);
+5. Training memory—**fit only for hypotheses, never evidence**; use it to draft, but verify against
+   1-3 before writing to disk.
 
-## 流程
+## Workflow
 
-1. **定版本**:从依赖清单读(package.json / pyproject.toml / lockfile),
-   不猜、不用"最新版"代替;
-2. **先 grep 现网**:要引入的能力目标仓是否已有(符号/近似实现)——
-   已有就复用或说明为何不用,别平行造轮子(借鉴类任务的高频翻车点);
-3. **查权威来源**:按上面层级取证,记下出处;
-4. **照来源实现**:用文档写明的模式,不混搭版本;
-5. **冲突上报**:官方推荐与仓内惯例矛盾时,列出两边证据交决策
-   (grill 的事实/决策分流),不静默择一。
+1. **Identify the version**: read the dependency manifest (package.json / pyproject.toml / lockfile);
+   do not guess or substitute "the latest version";
+2. **Grep existing code first**: check whether the target repo already has the capability you intend to introduce (symbols/similar implementations)—
+   reuse it or explain why not; do not build a parallel implementation (a frequent failure in tasks that adapt existing work);
+3. **Consult authoritative sources**: gather evidence using the hierarchy above and record sources;
+4. **Implement from sources**: use documented patterns without mixing versions;
+5. **Escalate conflicts**: when official recommendations conflict with repo conventions, present evidence for both sides for a decision
+   (grill's fact/decision routing); do not silently choose one.
 
-## 宣称与出处(对接 evidence_refs)
+## Claims and sources (integration with evidence_refs)
 
-- 非显然的外部用法,报告/完成事件里给出处:仓内证据用真实路径,
-  外部证据用 `<scheme>:<value>` 语法(如 `url:https://...`、
-  `doc:express@5-migration`),与 done-contract 的 ref 约定一致;
-- 查不到权威来源又必须落盘的判断,显式标 **UNVERIFIED** 并说明
-  依据什么假设——标注过的假设可以被 verify 定点复核,编造的"事实"
-  只能靠事后炸。
+- For non-obvious external usage, cite sources in reports/completion events: use actual paths for repo evidence
+  and `<scheme>:<value>` syntax for external evidence (e.g., `url:https://...`,
+  `doc:express@5-migration`), consistent with the done-contract ref convention;
+- If a judgment must be written to disk without an authoritative source, explicitly mark it **UNVERIFIED** and state
+  the assumptions behind it—labeled assumptions allow targeted verify checks; fabricated "facts"
+  are exposed only when something breaks later.
 
-## 反合理化
+## Countering rationalizations
 
-| 借口 | 现实 |
+| Excuse | Reality |
 |---|---|
-| "这个框架我熟" | 你熟的是训练截止时的版本。先对依赖清单里的版本号。 |
-| "查文档太慢" | verify 驳一轮返工比查一次文档慢得多,而且烧真金。 |
-| "大概率是这个 API" | 大概率 = evidence_refs 里没有出处。写 UNVERIFIED 或去查。 |
-| "社区都这么写" | 社区写法常绑旧版本。有官方来源先用官方。 |
+| "I know this framework" | You know the version from your training cutoff. Check the version in the dependency manifest first. |
+| "Looking up docs takes too long" | A verify rejection and rework cycle takes far longer than one documentation lookup—and costs real money. |
+| "This is probably the API" | Probably = no source in evidence_refs. Write UNVERIFIED or look it up. |
+| "Everyone in the community writes it this way" | Community patterns often depend on old versions. Prefer official sources when available. |

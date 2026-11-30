@@ -136,6 +136,9 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     )
     sub = parser.add_subparsers(dest="flow_cmd")
 
+    from zf.cli.flow_program import register_preview
+    register_preview(sub)
+
     intake = sub.add_parser("intake", help="Create a workflow intake artifact")
     intake.add_argument("--kind", required=True, choices=_REQUEST_KIND_CHOICES)
     intake.add_argument("--from", dest="source_ref", default="")
@@ -266,7 +269,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
 def _no_sub(args: argparse.Namespace) -> int:
     print(
         "Error: `zf flow` requires a subcommand: "
-        "intake | classify | clarify | draft | preflight | submit | start",
+        "intake | classify | clarify | draft | preflight | submit | start | program-preview",
         file=sys.stderr,
     )
     return 2

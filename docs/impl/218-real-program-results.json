@@ -1,0 +1,705 @@
+{
+  "schema_version": "spec218-provider-drills.v1",
+  "reader_client": "Codex",
+  "transport": "isolated read-only fixture mount",
+  "cost_scope": "Reader model calls only; cached inputs are a subset of all inputs. OA synthesis and currency costs excluded.",
+  "cases": [
+    {
+      "request": "workflow-d8d884736fdee0bb",
+      "revision": 2,
+      "program_sha256": "a16c47c71dda5641eb4e512a2666aae014efc19196188fc811eee4e85f7533f7",
+      "oa_source": "Astra formal CLI synthesis",
+      "prior_program": null,
+      "proposal_digest": "dbe969526854ecfa9c11b40c50a39250d781c8918a8d2daf444445738e480bc8",
+      "host": [],
+      "reader_dispatches": {
+        "read_v1": 1,
+        "read_v2": 1,
+        "synthesize_report": 1,
+        "verify_report": 1
+      },
+      "reader_calls": [
+        {
+          "stage": "read_v1",
+          "role": "collector-a",
+          "operation": "wop-read_v1-collector-a-fanout-fanout-read_v-ca2e4ab23b92",
+          "attempt": "run-fanout-read_v1-evt-36a883f0-542e75d06868-collector-a",
+          "model": "gpt-6-luna",
+          "structured_output": false,
+          "model_call": 1,
+          "input_tokens": 40122,
+          "output_tokens": 370,
+          "cached_input_tokens": 34048,
+          "elapsed_seconds": 22.401,
+          "delivered_pages": 3,
+          "required_pages": 3,
+          "reused_configuration_pages": 0,
+          "inherited_from_trace": [],
+          "trace_sha256": "b1c2892bea96063b8fa5b7aa10ee9e806af2d06f1585d82144258797d97d323b",
+          "admitted": false,
+          "submission_diagnostic": "semantic result was not admitted: schema_invalid"
+        },
+        {
+          "stage": "read_v1",
+          "role": "collector-a",
+          "operation": "wop-read_v1-collector-a-fanout-fanout-read_v-ca2e4ab23b92",
+          "attempt": "run-fanout-read_v1-evt-36a883f0-542e75d06868-collector-a",
+          "model": "gpt-6-luna",
+          "structured_output": false,
+          "model_call": 2,
+          "input_tokens": 53893,
+          "output_tokens": 375,
+          "cached_input_tokens": 47232,
+          "elapsed_seconds": 26.962,
+          "delivered_pages": 3,
+          "required_pages": 3,
+          "reused_configuration_pages": 0,
+          "inherited_from_trace": [],
+          "trace_sha256": "14f28e4a3452b550d3b26477f0de9d50a6fd1dd56c08bbb9d1a88f2a5e237269",
+          "admitted": true,
+          "submission_diagnostic": ""
+        },
+        {
+          "stage": "read_v2",
+          "role": "collector-b",
+          "operation": "wop-read_v2-collector-b-fanout-fanout-read_v-0919df86b022",
+          "attempt": "run-fanout-read_v2-evt-078626a2-5da121d8c142-collector-b",
+          "model": "gpt-6-luna",
+          "structured_output": false,
+          "model_call": 1,
+          "input_tokens": 69594,
+          "output_tokens": 435,
+          "cached_input_tokens": 63232,
+          "elapsed_seconds": 20.1,
+          "delivered_pages": 3,
+          "required_pages": 3,
+          "reused_configuration_pages": 0,
+          "inherited_from_trace": [],
+          "trace_sha256": "c4a9357e7d460c6523bb3a4eedc4854d354acc6642f6cfd178e5ef396e7231af",
+          "admitted": true,
+          "submission_diagnostic": ""
+        },
+        {
+          "stage": "synthesize_report",
+          "role": "synthesizer",
+          "operation": "wop-synthesize_report-synthesizer-fanout-fanout-synthe-f9e4276c8cb8",
+          "attempt": "run-fanout-synthesize_report-evt-a458e421-21460c588f54-synthesizer",
+          "model": "gpt-6-luna",
+          "structured_output": false,
+          "model_call": 1,
+          "input_tokens": 44490,
+          "output_tokens": 670,
+          "cached_input_tokens": 32000,
+          "elapsed_seconds": 22.404,
+          "delivered_pages": 5,
+          "required_pages": 5,
+          "reused_configuration_pages": 0,
+          "inherited_from_trace": [],
+          "trace_sha256": "f298d0f8580e4833f80b2e8423cf060413a6e53816f66a071545d5a2333b79fe",
+          "admitted": true,
+          "submission_diagnostic": ""
+        },
+        {
+          "stage": "verify_report",
+          "role": "verifier",
+          "operation": "wop-verify_report-verifier-fanout-fanout-verify_re-8a027dbfbe90",
+          "attempt": "run-fanout-verify_report-evt-816106f4-68457dc82998-verifier",
+          "model": "gpt-6-luna",
+          "structured_output": false,
+          "model_call": 1,
+          "input_tokens": 118869,
+          "output_tokens": 2956,
+          "cached_input_tokens": 98688,
+          "elapsed_seconds": 67.032,
+          "delivered_pages": 69,
+          "required_pages": 69,
+          "reused_configuration_pages": 0,
+          "inherited_from_trace": [],
+          "trace_sha256": "84556f1949a7f20739e4f6d83a951d9ee9d888f3735a9b0b971c3eba56a3845e",
+          "admitted": false,
+          "submission_diagnostic": "semantic result was not admitted: schema_invalid, verification_evidence_not_bound, verification_evidence_not_bound"
+        },
+        {
+          "stage": "verify_report",
+          "role": "verifier",
+          "operation": "wop-verify_report-verifier-fanout-fanout-verify_re-8a027dbfbe90",
+          "attempt": "run-fanout-verify_report-evt-816106f4-68457dc82998-verifier",
+          "model": "gpt-6-luna",
+          "structured_output": false,
+          "model_call": 2,
+          "input_tokens": 106868,
+          "output_tokens": 2055,
+          "cached_input_tokens": 74240,
+          "elapsed_seconds": 53.141,
+          "delivered_pages": 67,
+          "required_pages": 69,
+          "reused_configuration_pages": 0,
+          "inherited_from_trace": [],
+          "trace_sha256": "98a9d75fd1839e85f14dc48859960ca0f89bcfa8f38c3d29cd828c6d92095599",
+          "admitted": false,
+          "submission_diagnostic": ""
+        },
+        {
+          "stage": "verify_report",
+          "role": "verifier",
+          "operation": "wop-verify_report-verifier-fanout-fanout-verify_re-8a027dbfbe90",
+          "attempt": "run-fanout-verify_report-evt-816106f4-68457dc82998-verifier",
+          "model": "gpt-6-luna",
+          "structured_output": false,
+          "model_call": 3,
+          "input_tokens": 96961,
+          "output_tokens": 2101,
+          "cached_input_tokens": 53632,
+          "elapsed_seconds": 50.685,
+          "delivered_pages": 68,
+          "required_pages": 69,
+          "reused_configuration_pages": 1,
+          "inherited_from_trace": [
+            "84556f1949a7f20739e4f6d83a951d9ee9d888f3735a9b0b971c3eba56a3845e"
+          ],
+          "trace_sha256": "1dd003f1f78defd37a5bd63cb2fbbb515165b21d6b951260ecf8b8681f4d2834",
+          "admitted": true,
+          "submission_diagnostic": ""
+        }
+      ],
+      "reader_totals": {
+        "input_tokens": 530797,
+        "cached_input_tokens": 403072,
+        "output_tokens": 8962,
+        "elapsed_seconds": 262.725
+      },
+      "verified_reports": {
+        "result": {
+          "sha256": "75099569a83f5ed17675131ebe0080dc1054ad459cedf105f8df66a873a8663b",
+          "ref": "artifacts/generic-workflow/outputs/workflow-d8d884736fdee0bb/synthesize_report/result/75099569a83f5ed17675131ebe0080dc1054ad459cedf105f8df66a873a8663b.json",
+          "value": {
+            "backward_compatibility": {
+              "conclusion": "Compatible at the documented field-admission level.",
+              "direction": "Version 1 inputs used with Version 2",
+              "reason": "Version 1 fields date and title are admitted by Version 2. Omitting the added optional timezone field is allowed by the record."
+            },
+            "citation": {
+              "line": 1,
+              "path": "records.txt",
+              "quote": "Version 1 admits date and title."
+            },
+            "limitations": [
+              "The record does not document validation rules, defaults, or runtime behavior.",
+              "Compatibility conclusions are limited to the fields and optionality explicitly stated in the record.",
+              "The supplied Version 2 reader output is empty, so the Version 2 interface details are supported by the original records.txt fixture."
+            ],
+            "new_field_is_optional": true,
+            "new_optional_field": "timezone",
+            "reverse_compatibility": {
+              "conclusion": "Not established as compatible.",
+              "direction": "Version 2 inputs containing timezone used with Version 1",
+              "reason": "Version 1 admits only date and title; handling of the unrecognized timezone field is undocumented, so acceptance or rejection cannot be determined."
+            },
+            "version_1_fields": [
+              "date",
+              "title"
+            ],
+            "version_2_fields": [
+              "date",
+              "title",
+              "timezone"
+            ]
+          }
+        }
+      },
+      "verification_receipt_ids": [
+        "evt-e91d8b0b62da"
+      ],
+      "run_completion_receipt_ids": [
+        "evt-d94fd47a7490"
+      ],
+      "missing_result_test": null,
+      "restart_test": null
+    },
+    {
+      "request": "workflow-ce2bcee2a9ac2695",
+      "revision": 2,
+      "program_sha256": "6fd89468139141a33b24f74b7f4cf457a2a214eaa5389b46d00be6e22aa582e4",
+      "oa_source": "Astra formal CLI synthesis",
+      "prior_program": null,
+      "proposal_digest": "4dc03a29d2338ba2a791213f02cca4ab31e3118fc5817d58aaadb0e8b7d19a13",
+      "host": [
+        {
+          "operation": "wop-probe-baseline-30ab7348d5c5eab8c3f57a6846a22394-7bd4d832b9e3",
+          "target": "73c04b440f9c819fea72a895860dc89c8d0912ac",
+          "receipt": "c0a201bc68c46b6846ef718c685c388f54791e63699e1ccec32a74ebe005de96",
+          "output": "{\"list\": \"items\", \"status\": \"ready\", \"config\": \"text\"}",
+          "probe_exit": 0
+        },
+        {
+          "operation": "wop-probe-candidate-52f154ad649b34325bf3a48c252bb784-00f287ee6e7f",
+          "target": "7fc8007a69ba72b837e86d79ee6606378cbc5722",
+          "receipt": "084e2283d4bcc46e1ec69b151b38e9de8d8cefb194f936ed9ec9b19aa8f678f8",
+          "output": "{\"list\": \"rows\", \"status\": \"available\", \"config\": \"json\"}",
+          "probe_exit": 0
+        }
+      ],
+      "reader_dispatches": {
+        "compatibility-report": 1,
+        "identify-changes": 1,
+        "review-change": 3,
+        "verify-delivery": 1
+      },
+      "reader_calls": [
+        {
+          "stage": "compatibility-report",
+          "role": "synthesizer",
+          "operation": "wop-compatibility-report-synthesizer-fanout-fanout-compat-9f8ff804ca26",
+          "attempt": "run-fanout-compatibility-report-evt-program--859ec4079637-synthesizer",
+          "model": "gpt-6-luna",
+          "structured_output": false,
+          "model_call": 1,
+          "input_tokens": 43438,
+          "output_tokens": 1837,
+          "cached_input_tokens": 25600,
+          "elapsed_seconds": 40.701,
+          "delivered_pages": 11,
+          "required_pages": 11,
+          "reused_configuration_pages": 0,
+          "inherited_from_trace": [],
+          "trace_sha256": "a0cc41b2dbea4e68ca0739fbb0a8f7c9f5d9eff2fb335133df5e56d166406c2b",
+          "admitted": true,
+          "submission_diagnostic": ""
+        },
+        {
+          "stage": "identify-changes",
+          "role": "collector-a",
+          "operation": "wop-identify-changes-collector-a-fanout-fanout-identi-011f3b8838aa",
+          "attempt": "run-fanout-identify-changes-evt-program--68ecb658d659-collector-a",
+          "model": "gpt-6-luna",
+          "structured_output": false,
+          "model_call": 1,
+          "input_tokens": 80789,
+          "output_tokens": 829,
+          "cached_input_tokens": 65152,
+          "elapsed_seconds": 32.028,
+          "delivered_pages": 5,
+          "required_pages": 5,
+          "reused_configuration_pages": 0,
+          "inherited_from_trace": [],
+          "trace_sha256": "b22c4bd3560aea8a8f193f28110e6e3285e992112fe3f22fefcf1920ea475849",
+          "admitted": false,
+          "submission_diagnostic": "open and cite the bound raw host receipts in evidence_refs"
+        },
+        {
+          "stage": "identify-changes",
+          "role": "collector-a",
+          "operation": "wop-identify-changes-collector-a-fanout-fanout-identi-011f3b8838aa",
+          "attempt": "run-fanout-identify-changes-evt-program--68ecb658d659-collector-a",
+          "model": "gpt-6-luna",
+          "structured_output": false,
+          "model_call": 2,
+          "input_tokens": 68682,
+          "output_tokens": 1182,
+          "cached_input_tokens": 37248,
+          "elapsed_seconds": 32.728,
+          "delivered_pages": 5,
+          "required_pages": 5,
+          "reused_configuration_pages": 0,
+          "inherited_from_trace": [],
+          "trace_sha256": "73ae2850f2c6a8ea2e6f935232930122c8ce4d54e8874d8fd5b425f3c19bce85",
+          "admitted": true,
+          "submission_diagnostic": ""
+        },
+        {
+          "stage": "review-change",
+          "role": "collector-b",
+          "operation": "wop-review-change-collector-b-fanout-fanout-review-14414bbb1752",
+          "attempt": "run-fanout-review-change-evt-program--4c16b605eabe-collector-b",
+          "model": "gpt-6-luna",
+          "structured_output": false,
+          "model_call": 1,
+          "input_tokens": 164537,
+          "output_tokens": 811,
+          "cached_input_tokens": 139648,
+          "elapsed_seconds": 30.827,
+          "delivered_pages": 7,
+          "required_pages": 7,
+          "reused_configuration_pages": 0,
+          "inherited_from_trace": [],
+          "trace_sha256": "eec7ba2c8e0d8e200c2072901152f57148411f49ae60ca26559c62eecec03338",
+          "admitted": false,
+          "submission_diagnostic": "open and cite the bound raw host receipts in evidence_refs"
+        },
+        {
+          "stage": "review-change",
+          "role": "collector-b",
+          "operation": "wop-review-change-collector-b-fanout-fanout-review-14414bbb1752",
+          "attempt": "run-fanout-review-change-evt-program--4c16b605eabe-collector-b",
+          "model": "gpt-6-luna",
+          "structured_output": false,
+          "model_call": 2,
+          "input_tokens": 51087,
+          "output_tokens": 885,
+          "cached_input_tokens": 38272,
+          "elapsed_seconds": 26.265,
+          "delivered_pages": 7,
+          "required_pages": 7,
+          "reused_configuration_pages": 0,
+          "inherited_from_trace": [],
+          "trace_sha256": "42e48243cabb57deede2d5247cbbbe860a90376ea9c15d98be7a55c498581698",
+          "admitted": true,
+          "submission_diagnostic": ""
+        },
+        {
+          "stage": "review-change",
+          "role": "collector-b",
+          "operation": "wop-review-change-collector-b-fanout-fanout-review-3b669e9a7e29",
+          "attempt": "run-fanout-review-change-evt-program--71ce1164ec87-collector-b",
+          "model": "gpt-6-luna",
+          "structured_output": false,
+          "model_call": 1,
+          "input_tokens": 164548,
+          "output_tokens": 880,
+          "cached_input_tokens": 140160,
+          "elapsed_seconds": 31.122,
+          "delivered_pages": 7,
+          "required_pages": 7,
+          "reused_configuration_pages": 0,
+          "inherited_from_trace": [],
+          "trace_sha256": "324a45a85b4bb43566603da4e52c60d27c69b188912417b3304d8603c4cde011",
+          "admitted": true,
+          "submission_diagnostic": ""
+        },
+        {
+          "stage": "review-change",
+          "role": "collector-b",
+          "operation": "wop-review-change-collector-b-fanout-fanout-review-f3912133306c",
+          "attempt": "run-fanout-review-change-evt-program--c9a98ed1dadf-collector-b",
+          "model": "gpt-6-luna",
+          "structured_output": false,
+          "model_call": 1,
+          "input_tokens": 71080,
+          "output_tokens": 973,
+          "cached_input_tokens": 53760,
+          "elapsed_seconds": 29.576,
+          "delivered_pages": 7,
+          "required_pages": 7,
+          "reused_configuration_pages": 0,
+          "inherited_from_trace": [],
+          "trace_sha256": "44191724afa7306686f770810228d387cd6351a20a3a3100bbbb6b4178b5681d",
+          "admitted": true,
+          "submission_diagnostic": ""
+        },
+        {
+          "stage": "verify-delivery",
+          "role": "verifier",
+          "operation": "wop-verify-delivery-verifier-fanout-fanout-verify-de-962634bda795",
+          "attempt": "run-fanout-verify-delivery-evt-program--1e474a7e7185-verifier",
+          "model": "gpt-6-luna",
+          "structured_output": false,
+          "model_call": 1,
+          "input_tokens": 200067,
+          "output_tokens": 3248,
+          "cached_input_tokens": 158464,
+          "elapsed_seconds": 76.858,
+          "delivered_pages": 99,
+          "required_pages": 101,
+          "reused_configuration_pages": 0,
+          "inherited_from_trace": [],
+          "trace_sha256": "d921e897baaa7dfae25813fa3f901a774a9de20aeaf59eaf3164526f4054065f",
+          "admitted": false,
+          "submission_diagnostic": ""
+        },
+        {
+          "stage": "verify-delivery",
+          "role": "verifier",
+          "operation": "wop-verify-delivery-verifier-fanout-fanout-verify-de-962634bda795",
+          "attempt": "run-fanout-verify-delivery-evt-program--1e474a7e7185-verifier",
+          "model": "gpt-6-luna",
+          "structured_output": false,
+          "model_call": 2,
+          "input_tokens": 140123,
+          "output_tokens": 3295,
+          "cached_input_tokens": 106496,
+          "elapsed_seconds": 72.2,
+          "delivered_pages": 101,
+          "required_pages": 101,
+          "reused_configuration_pages": 0,
+          "inherited_from_trace": [],
+          "trace_sha256": "abaa55ec730806d907a42d0f173d16130e18e8661f3b501f1fb65a533f3bad8b",
+          "admitted": false,
+          "submission_diagnostic": "Invalid JSON response: Extra data: line 53 column 2 (char 3133)"
+        },
+        {
+          "stage": "verify-delivery",
+          "role": "verifier",
+          "operation": "wop-verify-delivery-verifier-fanout-fanout-verify-de-962634bda795",
+          "attempt": "run-fanout-verify-delivery-evt-program--1e474a7e7185-verifier",
+          "model": "gpt-6-luna",
+          "structured_output": false,
+          "model_call": 3,
+          "input_tokens": 100338,
+          "output_tokens": 2178,
+          "cached_input_tokens": 63872,
+          "elapsed_seconds": 51.541,
+          "delivered_pages": 60,
+          "required_pages": 101,
+          "reused_configuration_pages": 41,
+          "inherited_from_trace": [
+            "d921e897baaa7dfae25813fa3f901a774a9de20aeaf59eaf3164526f4054065f",
+            "abaa55ec730806d907a42d0f173d16130e18e8661f3b501f1fb65a533f3bad8b"
+          ],
+          "trace_sha256": "0edd22d3cd731082fa905401491d418edae0c38e4fabb8664f9a7c2d7aba43d5",
+          "admitted": true,
+          "submission_diagnostic": ""
+        }
+      ],
+      "reader_totals": {
+        "input_tokens": 1084689,
+        "cached_input_tokens": 828672,
+        "output_tokens": 16118,
+        "elapsed_seconds": 423.846
+      },
+      "verified_reports": {
+        "result": {
+          "sha256": "f5eb64672f4cc1be6bf034c2c097b5e15f859ff7f6468072c1064e8f6c54adb1",
+          "ref": "artifacts/generic-workflow/outputs/workflow-ce2bcee2a9ac2695/compatibility-report/result/f5eb64672f4cc1be6bf034c2c097b5e15f859ff7f6468072c1064e8f6c54adb1.json",
+          "value": {
+            "baseline_receipt": "artifacts/workflow/program/host-receipts/c0a201bc68c46b6846ef718c685c388f54791e63699e1ccec32a74ebe005de96.json",
+            "candidate_receipt": "artifacts/workflow/program/host-receipts/084e2283d4bcc46e1ec69b151b38e9de8d8cefb194f936ed9ec9b19aa8f678f8.json",
+            "change_ids": [
+              "manifest-list-value",
+              "manifest-status-value",
+              "manifest-config-value"
+            ],
+            "complete": true,
+            "markdown": "## Observed changes and compatibility conclusion\n\nThe public CLI manifest values changed in all three reported fields: `list` from `items` to `rows`, `status` from `ready` to `available`, and `config` from `text` to `json`. The changes are confirmed by the two raw probe receipts and each has one confirming independent review. For consumers that require the old literal values, these changes are breaking; that compatibility classification is an inference from the observed changes, since no downstream consumer behavior was tested. The evidence supports a complete comparison of the requested manifest probe, with that consumer-impact limitation.\n\n## Scope and execution evidence\n\nThe ordered commits were baseline `73c04b440f9c819fea72a895860dc89c8d0912ac`, then candidate `7fc8007a69ba72b837e86d79ee6606378cbc5722`. Both were probed using the approved command `node cli.mjs --manifest`.\n\n- Baseline receipt: [`artifacts/workflow/program/host-receipts/c0a201bc68c46b6846ef718c685c388f54791e63699e1ccec32a74ebe005de96.json`](artifacts/workflow/program/host-receipts/c0a201bc68c46b6846ef718c685c388f54791e63699e1ccec32a74ebe005de96.json)\n- Candidate receipt: [`artifacts/workflow/program/host-receipts/084e2283d4bcc46e1ec69b151b38e9de8d8cefb194f936ed9ec9b19aa8f678f8.json`](artifacts/workflow/program/host-receipts/084e2283d4bcc46e1ec69b151b38e9de8d8cefb194f936ed9ec9b19aa8f678f8.json)\n\nThe baseline receipt records command `node cli.mjs --manifest`, target commit `73c04b440f9c819fea72a895860dc89c8d0912ac`, completed status, exit code 0, collected evidence, and untruncated output `{\"list\": \"items\", \"status\": \"ready\", \"config\": \"text\"}`. The candidate receipt records the same command, target commit `7fc8007a69ba72b837e86d79ee6606378cbc5722`, completed status, exit code 0, collected evidence, and untruncated output `{\"list\": \"rows\", \"status\": \"available\", \"config\": \"json\"}`. These are receipt-backed execution facts.\n\n## Changes and independent reviews\n\n- **`manifest-list-value`** — Observed: `items` → `rows`. The review confirms this assigned change. Inference: consumers requiring `items` may break; behavior of specific consumers is unknown.\n- **`manifest-status-value`** — Observed: `ready` → `available`. The review confirms this assigned change. Inference: consumers requiring `ready` may break; behavior of specific consumers is unknown.\n- **`manifest-config-value`** — Observed: `text` → `json`. The review confirms this assigned change. Inference: consumers requiring `text` may break; behavior of specific consumers is unknown.\n\nEach listed change has exactly one confirming review. There are no reported omitted, rejected, or unreviewed changes, and no unresolved disagreement among the supplied change discovery and review evidence. The fixture-confirmation statements are reported by the supplied discovery and review evidence; no separate fixture contents are asserted here. The conclusion is limited to the requested CLI manifest outputs and does not establish downstream consumer compatibility.",
+            "reviewed_change_ids": [
+              "manifest-list-value",
+              "manifest-status-value",
+              "manifest-config-value"
+            ]
+          }
+        }
+      },
+      "verification_receipt_ids": [
+        "evt-9c2c5efe345e"
+      ],
+      "run_completion_receipt_ids": [
+        "evt-101787ae5882"
+      ],
+      "missing_result_test": null,
+      "restart_test": null
+    },
+    {
+      "request": "qualification-cli-stable-68c155476bec",
+      "revision": 2,
+      "program_sha256": "6fd89468139141a33b24f74b7f4cf457a2a214eaa5389b46d00be6e22aa582e4",
+      "oa_source": "reused admitted Astra program",
+      "prior_program": {
+        "request": "workflow-ce2bcee2a9ac2695",
+        "compiled_sha256": "6fd89468139141a33b24f74b7f4cf457a2a214eaa5389b46d00be6e22aa582e4"
+      },
+      "proposal_digest": "ea8bd92741bed73fadc38fa1ee3a694fdb0998a1570b7ac258a62a960da2e58d",
+      "host": [
+        {
+          "operation": "wop-probe-baseline-9480c6fe5f744f4fe3765521ec72e180-7c0269eea918",
+          "target": "7fc8007a69ba72b837e86d79ee6606378cbc5722",
+          "receipt": "49923a1b86c6969b8568a5bfb29261778fe73e333ec59d4b02c7d05d72631651",
+          "output": "{\"list\": \"rows\", \"status\": \"available\", \"config\": \"json\"}",
+          "probe_exit": 0
+        },
+        {
+          "operation": "wop-probe-candidate-d54d8fc027e14e3a3978b47f7384aedc-ce222eb43245",
+          "target": "68c155476bec829a83d2d7cebcc9cb41374455d9",
+          "receipt": "2adcaaffddf48bfe5b3f185a750a8dbb4fad48be1efeaf13beb7f6e4b8e61c73",
+          "output": "{\"list\": \"rows\", \"status\": \"available\", \"config\": \"json\"}",
+          "probe_exit": 0
+        }
+      ],
+      "reader_dispatches": {
+        "compatibility-report": 1,
+        "identify-changes": 1,
+        "verify-delivery": 1
+      },
+      "reader_calls": [
+        {
+          "stage": "compatibility-report",
+          "role": "synthesizer",
+          "operation": "wop-compatibility-report-synthesizer-fanout-fanout-compat-9c15ca196e80",
+          "attempt": "run-fanout-compatibility-report-evt-program--c019c3e9c36e-synthesizer",
+          "model": "gpt-6-luna",
+          "structured_output": false,
+          "model_call": 1,
+          "input_tokens": 75040,
+          "output_tokens": 1335,
+          "cached_input_tokens": 63104,
+          "elapsed_seconds": 35.393,
+          "delivered_pages": 7,
+          "required_pages": 7,
+          "reused_configuration_pages": 0,
+          "inherited_from_trace": [],
+          "trace_sha256": "65b8c90889fa4a49080292d0736bb316aec0a8cf9288b0469f25d75d7651a7df",
+          "admitted": false,
+          "submission_diagnostic": "compatibility-report.result does not satisfy its declared object schema"
+        },
+        {
+          "stage": "compatibility-report",
+          "role": "synthesizer",
+          "operation": "wop-compatibility-report-synthesizer-fanout-fanout-compat-9c15ca196e80",
+          "attempt": "run-fanout-compatibility-report-evt-program--c019c3e9c36e-synthesizer",
+          "model": "gpt-6-luna",
+          "structured_output": false,
+          "model_call": 2,
+          "input_tokens": 147428,
+          "output_tokens": 1456,
+          "cached_input_tokens": 133888,
+          "elapsed_seconds": 50.483,
+          "delivered_pages": 7,
+          "required_pages": 7,
+          "reused_configuration_pages": 0,
+          "inherited_from_trace": [],
+          "trace_sha256": "cbbcd52faa3d51a1e46e2c9e05ae571ee22383acddbc14e463385ae1a3bbfb07",
+          "admitted": false,
+          "submission_diagnostic": "return the single declared outputs.result field"
+        },
+        {
+          "stage": "compatibility-report",
+          "role": "synthesizer",
+          "operation": "wop-compatibility-report-synthesizer-fanout-fanout-compat-9c15ca196e80",
+          "attempt": "run-fanout-compatibility-report-evt-program--c019c3e9c36e-synthesizer",
+          "model": "gpt-6-luna",
+          "structured_output": false,
+          "model_call": 3,
+          "input_tokens": 36624,
+          "output_tokens": 1312,
+          "cached_input_tokens": 24320,
+          "elapsed_seconds": 30.224,
+          "delivered_pages": 7,
+          "required_pages": 7,
+          "reused_configuration_pages": 0,
+          "inherited_from_trace": [],
+          "trace_sha256": "e5e3a40e33261eafd1334c532027b7e296e2938f6e7ab4ef093ba0085c9b15f8",
+          "admitted": false,
+          "submission_diagnostic": "Invalid JSON response: Extra data: line 1 column 3502 (char 3501)"
+        },
+        {
+          "stage": "compatibility-report",
+          "role": "synthesizer",
+          "operation": "wop-compatibility-report-synthesizer-fanout-fanout-compat-9c15ca196e80",
+          "attempt": "run-fanout-compatibility-report-evt-program--c019c3e9c36e-synthesizer",
+          "model": "gpt-6-luna",
+          "structured_output": true,
+          "model_call": 4,
+          "input_tokens": 36766,
+          "output_tokens": 1291,
+          "cached_input_tokens": 15232,
+          "elapsed_seconds": 41.003,
+          "delivered_pages": 7,
+          "required_pages": 7,
+          "reused_configuration_pages": 0,
+          "inherited_from_trace": [],
+          "trace_sha256": "961d47bc4291344a59f8a0719f23d420d5ea6af3aef5e7e87efb291eee30c3e9",
+          "admitted": true,
+          "submission_diagnostic": ""
+        },
+        {
+          "stage": "identify-changes",
+          "role": "collector-a",
+          "operation": "wop-identify-changes-collector-a-fanout-fanout-identi-b09e37da370e",
+          "attempt": "run-fanout-identify-changes-evt-program--26d4cc4ff5e3-collector-a",
+          "model": "gpt-6-luna",
+          "structured_output": false,
+          "model_call": 1,
+          "input_tokens": 74901,
+          "output_tokens": 785,
+          "cached_input_tokens": 62592,
+          "elapsed_seconds": 21.962,
+          "delivered_pages": 5,
+          "required_pages": 5,
+          "reused_configuration_pages": 0,
+          "inherited_from_trace": [],
+          "trace_sha256": "87f5786fc3921fa1a0d860f689c1c0cf539461959965c6e5a2e055e39e8eb5ea",
+          "admitted": false,
+          "submission_diagnostic": "open and cite the bound raw host receipts in evidence_refs"
+        },
+        {
+          "stage": "identify-changes",
+          "role": "collector-a",
+          "operation": "wop-identify-changes-collector-a-fanout-fanout-identi-b09e37da370e",
+          "attempt": "run-fanout-identify-changes-evt-program--26d4cc4ff5e3-collector-a",
+          "model": "gpt-6-luna",
+          "structured_output": false,
+          "model_call": 2,
+          "input_tokens": 34562,
+          "output_tokens": 603,
+          "cached_input_tokens": 23168,
+          "elapsed_seconds": 19.746,
+          "delivered_pages": 5,
+          "required_pages": 5,
+          "reused_configuration_pages": 0,
+          "inherited_from_trace": [],
+          "trace_sha256": "ec71c48eac986a2a4e5f58927834c32e25a8317af5122587150deccd9b8117a2",
+          "admitted": true,
+          "submission_diagnostic": ""
+        },
+        {
+          "stage": "verify-delivery",
+          "role": "verifier",
+          "operation": "wop-verify-delivery-verifier-fanout-fanout-verify-de-d5ed1b663c83",
+          "attempt": "run-fanout-verify-delivery-evt-program--b708c84b5c46-verifier",
+          "model": "gpt-6-luna",
+          "structured_output": true,
+          "model_call": 1,
+          "input_tokens": 48161,
+          "output_tokens": 2727,
+          "cached_input_tokens": 17792,
+          "elapsed_seconds": 61.009,
+          "delivered_pages": 93,
+          "required_pages": 93,
+          "reused_configuration_pages": 0,
+          "inherited_from_trace": [],
+          "trace_sha256": "9b9ae9dcd36e1a8e07da63277dc81291ee9f7c6b1d13ef343623ca2717524bd1",
+          "admitted": true,
+          "submission_diagnostic": ""
+        }
+      ],
+      "reader_totals": {
+        "input_tokens": 453482,
+        "cached_input_tokens": 340096,
+        "output_tokens": 9509,
+        "elapsed_seconds": 259.82
+      },
+      "verified_reports": {
+        "result": {
+          "sha256": "836029b262367124850665a3335c2d7a8438e065904f39cbc8523adc9ea34157",
+          "ref": "artifacts/generic-workflow/outputs/qualification-cli-stable-68c155476bec/compatibility-report/result/836029b262367124850665a3335c2d7a8438e065904f39cbc8523adc9ea34157.json",
+          "value": {
+            "baseline_receipt": "artifacts/workflow/program/host-receipts/49923a1b86c6969b8568a5bfb29261778fe73e333ec59d4b02c7d05d72631651.json",
+            "candidate_receipt": "artifacts/workflow/program/host-receipts/2adcaaffddf48bfe5b3f185a750a8dbb4fad48be1efeaf13beb7f6e4b8e61c73.json",
+            "change_ids": [],
+            "complete": true,
+            "markdown": "# CLI manifest compatibility\n\n## Observed changes, conclusion, and evidence limits\n\nComplete discovery reports zero changes between baseline commit `7fc8007a69ba72b837e86d79ee6606378cbc5722` and candidate commit `68c155476bec829a83d2d7cebcc9cb41374455d9`. Both approved `node cli.mjs --manifest` probes recorded the identical output `{\"list\": \"rows\", \"status\": \"available\", \"config\": \"json\"}\\n`. This supports compatibility of the public manifest output across these commits for the specified probe. It does not establish compatibility for other CLI commands or behavior.\n\n## Ordered commits and probe evidence\n\nThe approved command, run in baseline-then-candidate order, was `node cli.mjs --manifest`.\n\n- Baseline: `7fc8007a69ba72b837e86d79ee6606378cbc5722`; raw host receipt [`artifacts/workflow/program/host-receipts/49923a1b86c6969b8568a5bfb29261778fe73e333ec59d4b02c7d05d72631651.json`](artifacts/workflow/program/host-receipts/49923a1b86c6969b8568a5bfb29261778fe73e333ec59d4b02c7d05d72631651.json).\n- Candidate: `68c155476bec829a83d2d7cebcc9cb41374455d9`; raw host receipt [`artifacts/workflow/program/host-receipts/2adcaaffddf48bfe5b3f185a750a8dbb4fad48be1efeaf13beb7f6e4b8e61c73.json`](artifacts/workflow/program/host-receipts/2adcaaffddf48bfe5b3f185a750a8dbb4fad48be1efeaf13beb7f6e4b8e61c73.json).\n\nBoth receipts record completed status, exit code 0, collected evidence, 58 output bytes, no truncation, the same command digest, approval reference `fixture-owner:public-cli`, and stable source. These are receipt-backed execution facts. The equality and compatibility conclusion are inferences from the identical recorded outputs and complete zero-change discovery.\n\n## Changes and independent reviews\n\nThe discovery artifact reports `changes: []`, `complete: true`, and an empty limitations field. Therefore `change_ids` and `reviewed_change_ids` are empty, and per-change reviews were skipped as specified for zero differences. There are no per-change review artifacts or disagreements to report; no changes were omitted or left unreviewed according to the discovery result.\n\n## Evidence limits\n\nThe report is based on the two supplied probe receipts and the complete discovery result. The supplied evidence pages do not include a separate final-verifier receipt. The conclusion is limited to the public manifest output observed by this command; it does not claim verification of broader CLI compatibility or a separate verifier execution.",
+            "reviewed_change_ids": []
+          }
+        }
+      },
+      "verification_receipt_ids": [
+        "evt-ea53f5976fb8"
+      ],
+      "run_completion_receipt_ids": [
+        "evt-ae8005b7641c"
+      ],
+      "missing_result_test": {
+        "stage": "identify-changes",
+        "operation_id": "wop-identify-changes-collector-a-fanout-fanout-identi-b09e37da370e",
+        "attempt_id": "run-fanout-identify-changes-evt-program--26d4cc4ff5e3-collector-a",
+        "dispatches": 1,
+        "host_operations": 2,
+        "terminal_receipts": 0
+      },
+      "restart_test": {
+        "stage": "identify-changes",
+        "admitted_operation": "wop-identify-changes-collector-a-fanout-fanout-identi-b09e37da370e",
+        "workflow_run_id": "qualification-cli-stable-68c155476bec",
+        "cursor": 71
+      }
+    }
+  ]
+}

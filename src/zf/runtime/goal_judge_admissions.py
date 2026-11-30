@@ -3,7 +3,7 @@ from zf.core.events import ZfEvent
 from zf.core.events.module_parity import is_module_parity_scan_completed_event
 from zf.runtime.candidate_reader_report import reader_fanout_trigger
 from zf.runtime.candidate_result_binding import same_task_map_generation
-from zf.runtime.goal_candidate_batch import bind_goal_candidate_batch
+from zf.runtime.goal_candidate_batch import bind_goal_candidate_batch, discovery_follows_publication
 from zf.runtime.goal_verification import current_goal_candidate
 
 
@@ -51,8 +51,7 @@ def current_judge_admissions(events: list[ZfEvent], source: ZfEvent, *, run: str
             request_type = "verify.parity_scan.requested"
         fanout = source.payload.get("fanout_id")
         request = reader_fanout_trigger(scoped, by_id, fanout)
-        if (not request_type or not request or request.origin != "kernel" or request.type != request_type
-                or (request.payload.get("verification_event_id") or request.causation_id) != batch.verification_batch_event_id):
+        if not discovery_follows_publication(scoped, by_id, request, request_type, batch.verification_batch_event_id):
             raise JudgeAdmissionError("Discovery does not follow the current Candidate publication")
         discovery = _discovery_admissions(scoped, by_id, source, request, fanout, required_specialists)
         if advisory_specialists:

@@ -132,6 +132,12 @@ def normalize_workflow_read_result(
             "field": "control_result.summary",
             "code": "missing_required",
         })
+    if payload.get("require_specialist_evidence") and execution_status == "completed":
+        from zf.runtime.report_evidence_gate import report_evidence_gap
+
+        if report_evidence_gap(report):
+            issues.append({"field": "control_result.evidence_refs", "code": "specialist_evidence_required",
+                           "message": "Cite the pinned target and the inspected file/line or command result in evidence_refs."})
     issues.extend(workflow_read_finding_issues(report.get("findings")))
     from zf.runtime.task_map_required_ports import plan_input_selection_shape_errors
 

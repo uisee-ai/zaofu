@@ -240,7 +240,9 @@ def build_orchestrator_agent_operation_briefing(
                                         "its declared owner and available Task Verify commands. Candidate-owned criteria "
                                         "remain with Candidate. Preserve the independent local command evidence.")
                 if strategy.get("verify_specialist_patterns"):
-                    output_rules.append("- For independent evidence add work_unit.specialists using the registered "
+                    output_rules.append("- Use the approved verify_team_reason and each task's admitted local acceptance scope "
+                        "to choose optional independent evidence. Keep self-contained work with its signer. For a "
+                        "distinct obligation, add work_unit.specialists using the registered "
                         "verify_specialist_patterns in checkpoint-input. Each member names obligation_id, role, pattern_id, "
                         "question, expected_output, and input_refs (task-contract or contract:$.field). "
                         "Keep the specialist independent of the signing verify_assignment_seats for that work unit.")
@@ -311,6 +313,7 @@ def build_orchestrator_agent_operation_briefing(
         "## Objective",
         "",
         str(context.input_body["objective"]),
+        *(f"- {hint}" for hint in context.input_body.get("role_guardrails", [])),
         "",
         "Submit semantic intent only. Do not write Task/Feature/Session state, "
         "dispatch a provider, or declare terminal completion.",
