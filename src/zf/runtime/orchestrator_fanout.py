@@ -543,6 +543,10 @@ class FanoutCoordinationMixin(
                     prompt_kind="fanout_child",
                 ):
                     return False
+                if prepared_call is not None:
+                    if prepared_call.role_instance != role.instance_id:
+                        raise ValueError("Reader activation differs from the registered role")
+                    prepared_call.bind_worker_capabilities(self.state_dir)
                 briefing_path = self._write_fanout_briefing(
                     role=role,
                     context=context,

@@ -119,6 +119,11 @@ def bind_operation_submit_capability(
     if not metadata:
         return
     path = _binding_path(Path(state_dir), operation_id)
+    existing = _read_json(path)
+    if (existing.get("role_instance") == role_instance and existing.get("attempt_id") == attempt_id
+            and existing.get("lease_id") == lease_id
+            and (existing.get("used") or existing.get("credential_generation") == metadata.get("generation"))):
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(
         path,

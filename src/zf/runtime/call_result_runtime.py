@@ -60,6 +60,25 @@ class PreparedCallOperation:
     provider_session_id: str = ""
     context_delivery_envelope: dict[str, Any] = field(default_factory=dict)
     context_delivery_envelope_ref: dict[str, Any] = field(default_factory=dict)
+    source_manifest_ref: dict[str, Any] = field(default_factory=dict)
+
+    def bind_worker_capabilities(self, state_dir: Path, manifest: Mapping[str, Any] | None = None) -> None:
+        """Bind the activated worker to the same inputs and lease frozen at registration."""
+        from zf.runtime.artifact_read_capability import bind_attempt_artifact_read_capability
+        from zf.runtime.result_submit import bind_operation_submit_capability
+
+        if manifest is None:
+            manifest = hydrate_sidecar_ref(state_dir, self.source_manifest_ref).payload
+        if manifest.get("workflow_run_id") != self.workflow_run_id or manifest.get("attempt_id") != self.attempt_id:
+            raise WorkflowOperationError("worker capability binding differs from the prepared call")
+        bind_attempt_artifact_read_capability(
+            state_dir, operation_id=self.operation_id, attempt_id=self.attempt_id,
+            role_instance=self.role_instance, manifest=manifest,
+        )
+        bind_operation_submit_capability(
+            state_dir, operation_id=self.operation_id, attempt_id=self.attempt_id,
+            role_instance=self.role_instance, lease_id=self.lease_id,
+        )
 
 
 def prepare_call_operation(
@@ -787,26 +806,6 @@ def prepare_call_operation(
     if ensured.admitted_call_result_ref:
         payload["admitted_call_result_ref"] = ensured.admitted_call_result_ref
         payload["admitted_call_result_digest"] = ensured.admitted_call_result_digest
-    if role_instance:
-        from zf.runtime.artifact_read_capability import (
-            bind_attempt_artifact_read_capability,
-        )
-        from zf.runtime.result_submit import bind_operation_submit_capability
-
-        bind_attempt_artifact_read_capability(
-            runtime.state_dir,
-            operation_id=operation_id,
-            attempt_id=attempt_id,
-            role_instance=role_instance,
-            manifest=source_manifest,
-        )
-        bind_operation_submit_capability(
-            runtime.state_dir,
-            operation_id=operation_id,
-            role_instance=role_instance,
-            attempt_id=attempt_id,
-            lease_id=str(payload.get("lease_id") or dispatch_id or attempt_id),
-        )
     # A settled operation is immutable and must never be dispatched again.
     # A running replay is left to provider-session resume rather than a second
     # prompt. A requested operation may have crashed before send and is safe to
@@ -831,7 +830,7 @@ def prepare_call_operation(
             role_instance=role_instance,
             causation_id=causation_id,
         )
-    return PreparedCallOperation(
+    prepared = PreparedCallOperation(
         mode=mode,
         workflow_run_id=workflow_run_id,
         operation_id=operation_id,
@@ -852,7 +851,11 @@ def prepare_call_operation(
         provider_session_id=provider_session_id,
         context_delivery_envelope=context_envelope,
         context_delivery_envelope_ref=context_envelope_descriptor,
+        source_manifest_ref=source_descriptor,
     )
+    if role_instance and ensured.status in {"requested", "running"}:
+        prepared.bind_worker_capabilities(runtime.state_dir, source_manifest)
+    return prepared
 
 
 def _pin_plan_candidate_validation_context(

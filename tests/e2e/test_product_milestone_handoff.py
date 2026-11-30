@@ -1,6 +1,7 @@
 """Two approved journeys share a Run; only actual target-bound evidence can travel between milestones."""
 
 from copy import deepcopy
+from unittest.mock import patch
 import hashlib
 import json
 import subprocess
@@ -13,6 +14,10 @@ from tests.test_product_acceptance import _spec
 from tests.test_workflow_registered_controller import assembly
 from zf.core.config.loader import load_config
 from zf.core.events.model import ZfEvent
+from zf.runtime.artifact_read_capability import (
+    authorize_artifact_read_from_environment,
+    provision_role_artifact_read_credential,
+)
 from zf.runtime.artifact_read_ledger import read_attempt_artifact
 from zf.runtime.call_result_envelope import write_immutable_json_sidecar
 from zf.runtime.orchestrator import Orchestrator
@@ -163,6 +168,10 @@ def submit(runtime, request_event, status):
     p = child["payload"]
     role = scope["role"]
     manifest = hydrate_sidecar_ref(state, p["attempt_source_manifest"]).payload
+    token_file = state / "private" / "artifact-read" / "roles" / f"{role}.token"
+    with patch.dict("os.environ", {"ZF_ROLE_INSTANCE": role, "ZF_ARTIFACT_READ_TOKEN_FILE": str(token_file)}):
+        identity = authorize_artifact_read_from_environment(state, manifest=manifest, event_log=runtime.event_log)
+    assert identity["operation_id"] == child["operation_id"] and identity["attempt_id"] == manifest["attempt_id"]
     for row in p["required_reads"]:
         read_attempt_artifact(
             state,
@@ -258,8 +267,17 @@ def test_same_run_new_session_preserves_A_and_requires_the_second_journey(
         assembly, monkeypatch
     )
     cfg = load_config(base)
-    for role in ("verify-lane-0", "verify-lane-1"):
-        provision_role_submit_credential(state, role, rotate=False)
+    ensure_dispatchable = Orchestrator._ensure_fanout_role_dispatchable
+
+    def activate_reader(runtime, *, role, **options):
+        ready = ensure_dispatchable(runtime, role=role, **options)
+        if ready and not options.get("prepare_only"):
+            # With the recording transport, issue the two credentials at real lazy activation time.
+            provision_role_artifact_read_credential(state, role.instance_id, role_name=role.name, provider="mock", rotate=False)
+            provision_role_submit_credential(state, role.instance_id, rotate=False)
+        return ready
+
+    monkeypatch.setattr(Orchestrator, "_ensure_fanout_role_dispatchable", activate_reader)
     spec = product_spec(run)
 
     def plan_generation(product, interface=None):
