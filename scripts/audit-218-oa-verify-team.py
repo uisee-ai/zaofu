@@ -196,6 +196,63 @@ def approved_team(state, preview, events, admission):
                                     and set(team) == {"mode", "specialist_roles", "reason"})}
 
 
+def judge_team_receipt(state, events, results, plans, opinions, run):
+    judges = [e for e in results.values() if e.payload["control_result_schema"] == "goal-closure-result.v1"]
+    if not judges:
+        return {"verdict": None, "originals": [], "all_originals_read": False}
+    event = judges[-1]
+    p = event.payload
+    body = hydrate_sidecar_ref(state, p["control_result_ref"]).payload
+    fact = hydrate_sidecar_ref(state, {"ref": body["closure_fact_ref"], "sha256": body["closure_fact_digest"]}).payload
+    team = fact.get("task_verify_team_evidence", {})
+    originals = team.get("read_sources", [])
+    before = events[:events.index(event)]
+    freeze = next((e for e in reversed(before) if e.type == "candidate.ready" and e.origin == "kernel"), None)
+    target = body.get("target_commit")
+    bound = bool(freeze and target and target == fact["candidate_head_commit"] == freeze.payload.get("candidate_head_commit")
+                 and run == body["workflow_run_id"] == fact["workflow_run_id"] == freeze.payload["workflow_run_id"]
+                 and all(body.get(k) and body[k] == fact.get(k) == freeze.payload.get(k)
+                         for k in ("task_map_generation", "plan_artifact_package_digest"))
+                 and all(body.get(k) == p.get(k) for k in ("operation_id", "attempt_id", "request_hash")))
+    required = {}
+    tasks = set()
+    eligible = set(freeze.payload["completed_task_ids"]) if freeze else set()
+    for plan in plans.values():
+        if not plan["applied"] or plan["package_sha256"] != body.get("plan_artifact_package_digest"):
+            continue
+        required["verify-team-decision-" + plan["semantic_result"]] = results[plan["operation"]].payload["control_result_ref"]["sha256"]
+        required["verify-team-plan-" + plan["plan_admission"]] = plan["execution_plan_sha256"]
+        required["verify-team-scope-" + plan["checkpoint_request"]] = plan["scope_sha256"]
+        tasks.update(t for unit in plan["verify_units"] for t in unit["task_ids"] if t in eligible)
+    signed_tasks = {r["task_id"]: r for r in fact.get("task_verify_evidence", [])}
+    for task in tasks:
+        row = signed_tasks.get(task, {})
+        signer = results.get(row.get("operation_id"))
+        required["task-verify-" + task] = (signer.payload["control_result_ref"]["sha256"]
+                if signer and signer.id == row["admitted_event_id"] and signer.payload["control_result_schema"] == "verification-result.v1" else None)
+    current_signers = True
+    for op in opinions:
+        for transfer in op["transfers"]:
+            if (op["task"] in tasks and transfer["child_identity_bound"] and transfer["returned_by_parent"] and transfer["sealed_reads"]):
+                if transfer["signer_result"] != signed_tasks.get(op["task"], {}).get("admitted_event_id"):
+                    current_signers = False
+                required["verify-team-opinion-" + transfer["opinion_result"]] = transfer["opinion_sha256"]
+    provided = {s["source_id"]: s["sha256"] for s in originals}
+    reads = []
+    for source, digest in sorted(required.items()):
+        observed = ledger_reads(state, event, source=source, digest=digest, consumer=body["role_instance"]) if provided.get(source) == digest else []
+        rows = [r for r in observed if r["consumer_purpose"] == "thin-judge-goal-closure"]
+        reads.append({"source": source, "sha256": digest, "granted": bool(digest and provided.get(source) == digest),
+                      "provider_observations": len(rows), "returned_bytes": sum(r["returned_bytes"] for r in rows)})
+    complete = bool(bound and tasks and current_signers and any(k.startswith("verify-team-opinion-") for k in required)
+                    and provided == required and len(provided) == len(originals)
+                    and all(r["granted"] and r["provider_observations"] for r in reads))
+    return {"admission": event.id, "role": body["role_instance"], "verdict": body["verdict"], "summary": body["summary"],
+            "target": target, "frozen_target_bound": bound, "fact_sha256": body["closure_fact_digest"],
+            "read_ledger_sha256": (p.get("read_ledger_ref") or {}).get("sha256"),
+            "originals": reads, "granted_originals": len(originals), "all_originals_read": complete}
+
+
 def audit(home):
     project = home / "project"
     state = project / load_config(project / "zf.yaml").project.state_dir
@@ -239,7 +296,7 @@ def audit(home):
                         and any(r["consumer_purpose"] == "task-verify" for r in t["sealed_reads"]) for t in op["transfers"])):
             dispatched.append([op["execution_plan_sha256"], op["task"], op["unit"], op["obligation"]])
     return {"schema": "spec218-oa-verify-team.v1", "run": run, "admission": admissions[0].id, "root_task": root_task, "approved": registered,
-            "post_admission_controls": controls,
+            "post_admission_controls": controls, "judge_team_evidence": judge_team_receipt(state, events, results, plans, opinions, run),
             "checkpoints": decisions, "opinions": opinions, "expected_obligations": expected, "verified_transfers": dispatched,
             "dynamic_team_proven": bool(registered["open_assignment"] and expected and sorted(expected) == sorted(dispatched) and not controls),
             "settlements": [e.id for e in events if e.type == "run.delivery.settled" and e.origin == "kernel"],
