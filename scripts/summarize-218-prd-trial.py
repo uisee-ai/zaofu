@@ -152,11 +152,13 @@ def final_gate_operations(state, events, run_id, operations):
             continue
         request = hydrate_sidecar_ref(state, op["request_ref"]).payload["request"]
         profile = request.get("output_profile_id")
-        if profile not in {"candidate-verify", "thin-judge-goal-closure"}:
+        if (profile not in {"candidate-verify", "thin-judge-goal-closure"}
+                and request.get("canonical_success_event") != "flow.discovery.child.completed"):
             continue
         event = admitted.get(op["operation_id"])
         gates.append({
-            "profile": profile, "role": op["role_instance"], "status": op["status"],
+            "stage": request.get("stage_id"), "profile": profile,
+            "role": op["role_instance"], "status": op["status"],
             "operation_id": op["operation_id"], "target_commit": request.get("target_commit"),
             "journeys": (request.get("candidate_reader_scope") or {}).get("journey_ids", []),
             "semantic_verdict": op.get("semantic_verdict") or None,
@@ -197,6 +199,17 @@ def summary(project, preview):
         }
         for role in effective["roles"]
     }
+    runtime = effective.get("runtime") or {}
+    manager = runtime.get("run_manager") or {}
+    channel = effective.get("channel") or {}
+    auxiliary = {
+        name: {"model": item.get("model"), "effort": item.get("model_reasoning_effort")}
+        for name, item in (("run_manager", manager.get("resident_agent")),
+                           ("source_repair", manager.get("source_repair")), ("evolution", runtime.get("evolution")))
+        if item and item.get("model")
+    }
+    if channel.get("codex_model"):
+        auxiliary["channel"] = {"model": channel["codex_model"], "effort": channel.get("codex_reasoning_effort")}
     worker_models = {role: spec["model"] for role, spec in roles.items() if role != oa}
     model_names = set(worker_models.values())
     observed_models = {}
@@ -307,7 +320,9 @@ def summary(project, preview):
         "proposal_digest": preview["proposal"]["proposal_digest"],
         "oa": roles[oa]["model"],
         "workers": next(iter(model_names)) if len(model_names) == 1 else worker_models,
+        "effective_config_digest": admission.payload["effective_config_digest"],
         "configured_role_models": roles,
+        "configured_auxiliary_models": auxiliary,
         "isolated_project_codex_launches": codex_launches(state, events),
         "provider_usage_models": {
             role: sorted(models) for role, models in sorted(observed_models.items())

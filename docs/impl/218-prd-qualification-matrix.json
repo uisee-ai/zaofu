@@ -1,6 +1,6 @@
 {
   "schema_version": "spec218-prd-qualification-matrix.v1",
-  "as_of": "2026-11-29",
+  "as_of": "2026-11-30",
   "arms": [
     "v5",
     "authored_frozen",
@@ -28,8 +28,36 @@
     "arm": "authored_bounded_revisions",
     "release_method": "Use the commit bound to the unique native delivery. Play a full game from CLI stdout across fresh networkless containers. Check held-out rules, a second valid solution and the shipped tests.",
     "trial_report": "218-sudoku-prd-trial.json",
-    "qualification": "running",
-    "promotion_matrix_credited_runs": 0
+    "qualification": "passed_clean_release",
+    "promotion_matrix_credited_runs": 0,
+    "qualified_small_products": 1,
+    "native_deliveries": 1,
+    "candidate_commit": "d332629dc433b3c25a874585814e3fc80fa66298",
+    "native_terminal_event": "evt-2adcdb41f2d0",
+    "native_terminal_at": "2026-11-30T01:56:46.685980+00:00",
+    "delivery": {
+      "policy": "ship_candidate",
+      "status": "settled",
+      "event_id": "evt-7902632e2c27"
+    },
+    "product_checks": {
+      "passed": 28,
+      "total": 28
+    },
+    "candidate_reader_admissions": [
+      "evt-f14946c9c9d2",
+      "evt-e4de038d2b57"
+    ],
+    "discovery_admission": "evt-c0c0191d1018",
+    "judge_admission": "evt-745cc6d2816f",
+    "milestone_recovery": {
+      "live": "successfully resumed the original operations; sibling integrated before first Reader passed",
+      "delayed_acknowledgement_replay": "first milestone verified while sibling was in progress, then both verified"
+    },
+    "isolated_runs_started": 2,
+    "total_native_tokens_across_both_attempts": 38834239,
+    "tokens_after_removing_identified_misattributions": 38214925,
+    "actual_cost_usd": null
   },
   "controls": [
     "same PRD digest, starting revision, resources, time, effective budget, tools and owner authorization for every arm",
