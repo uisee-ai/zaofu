@@ -7,36 +7,21 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from zf.core.config.stage_teams import team_member
+from zf.core.config.verification_stage_teams import registered_opinion_patterns
 from zf.core.events.model import ZfEvent
 from zf.core.state.locks import locked_path
+from zf.core.workflow.flow_metadata import flow_metadata_for
 from zf.runtime.artifact_access import require_artifact_access
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 from zf.runtime.workflow_operation import operation_request_hash, reduce_workflow_operations, stable_operation_id
 
 
 def _patterns(config, role_id, requested):
-    for stage in config.workflow.stages:
-        if requested and stage.id != requested:
-            continue
-        # A Judge, Candidate or Plan reader can publish privileged workflow transitions.
-        # A specialist only submits generic evidence to one independent Task verifier.
-        aggregate = stage.aggregate
-        if (stage.flow_kind not in {"", "prd"} or stage.trigger != "workflow.invoke.requested" or stage.topology != "fanout_reader"
-                or aggregate.mode != "wait_for_all" or aggregate.synth_role or aggregate.success_event
-                or aggregate.failure_event or aggregate.pending_event or stage.operation
-                or aggregate.child_success_event != "workflow.child.completed"
-                or aggregate.child_failure_event != "workflow.child.failed"
-                or len(stage.children or stage.roles) != 1):
-            continue
-        refs = set(stage.roles)
-        if stage.children:
-            child = stage.children[0]
-            if child.task_id:
-                continue
-            refs.add(child.role_instance or child.role)
-        instances = {role.instance_id for role in config.roles if {role.name, role.instance_id} & refs}
-        if instances == {role_id}:
-            yield stage.id
+    team = (flow_metadata_for(config, flow_kind="prd").get("stage_teams") or {}).get("task_verify", {})
+    offered = team.get("specialist_roles")
+    if offered is not None and role_id not in offered:
+        return
+    yield from registered_opinion_patterns(config, role_id, requested)
 
 
 def specialist_catalog(config) -> dict[str, list[str]]:

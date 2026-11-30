@@ -208,7 +208,9 @@ def synthesis_prompt(
         "previous_proposal_digest and previous_run_id, for a newly approved successor Proposal. "
 
         "Optional stage_teams.task_verify={mode:'oa_run_plan',reason} assigns independent verification "
-        "at pre_impl; candidate_verify={width,reason} assigns bounded Reader seats and requires "
+        "at pre_impl. Its optional specialist_roles lists eligible Reader instances from requested_roles. "
+        "The OA chooses individual obligations and seats only after reading the approved Plan. "
+        "candidate_verify={width,reason} assigns bounded Reader seats and requires "
         "complete freeze-bound coverage. For distinct evidence owners declare candidate_verify.members using "
         "one existing stage obligation per selected verification pool seat in requested_roles. Its input_refs reserve Plan IDs "
         "(acceptance:TASK/AC, journey:ID, integration:ID) for that seat. judge={reason,author,members} chooses a named authorized_judges instance as formal "

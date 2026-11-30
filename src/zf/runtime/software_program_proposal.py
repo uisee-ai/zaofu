@@ -24,6 +24,7 @@ def software_prompt(contract):
         "PrdFlow, short_flow_spec with flow_family PrdFlow, purpose, intent software_delivery, "
         "program_ref='result.returned_program', and parameters for one registered blocking WRC controller. Select its "
         "exact controller_id and controller_digest, project verification_commands and approval_requirements. "
+        "Use the registered stage teams unless the requirement asks you to override their composition. "
         "Copy its completion_profile unchanged. Declare requested_roles, requested_skills, requested_profiles, "
         "assumptions, decision_rationale, open_questions and risk_hints. returned_program contains only source. "
         "Write async def main(run, request) with a first call to await run.tool('software.plan-generation',"

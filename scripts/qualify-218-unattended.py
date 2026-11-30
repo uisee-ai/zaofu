@@ -54,14 +54,30 @@ def git(project, *args):
     return subprocess.check_output(["git", *args], cwd=project, text=True).strip()
 
 
-def configure(docs):
+TEAM_REASON = (
+    "Use the admitted Task Map and local acceptance evidence to decide which Task Verify units need an "
+    "independent contract opinion. Where separate slices produce and consume the same representation, "
+    "assign a specialist to assess an interface obligation the local signer alone cannot establish. "
+    "Identify the concrete obligation and choose its Reader at this checkpoint. Keep self-contained checks with their signer."
+)
+TEAM_ROLES = ["product-scan", "tech-scan"]
+
+
+def configure(docs, *, oa_verify_team=False):
     for doc in docs:
         spec = doc["spec"]
         if doc["kind"] == "PrdFlow":
             model(spec["roleDefaults"], WORKER)
             spec["taskPipeline"]["candidate"]["verifyWidth"] = 2
             spec["stageTeams"] = {"plan": {"author": "planner", "members": [], "reason": "Direct plan for a two-journey PRD."}}
+            if oa_verify_team:
+                spec["stageTeams"]["task_verify"] = {
+                    "mode": "oa_run_plan", "reason": TEAM_REASON, "specialist_roles": TEAM_ROLES,
+                }
         if doc["kind"] == "ZfConfig":
+            if oa_verify_team:
+                policy = spec["workflow"]["orchestration"]["flow_policies"]["prd"]
+                policy["checkpoint_policies"]["pre_impl"] = "blocking"
             for role in spec["roles"]:
                 model(role, OA if role["instance_id"] == "orchestrator" else WORKER)
             spec.setdefault("channel", {}).update(codex_model=WORKER, codex_reasoning_effort="high")
@@ -73,7 +89,7 @@ def configure(docs):
             spec["workflow"].update(product_milestone_policy=POLICY, run_limits=LIMITS)
 
 
-def check_config(config):
+def check_config(config, *, oa_verify_team=False):
     oa = config.workflow.orchestration.oa_profile
     roles = {r.instance_id: [r.model, r.model_reasoning_effort] for r in config.roles}
     require(oa in roles and all(v == [OA if k == oa else WORKER, "high"] for k, v in roles.items()), "role models")
@@ -84,6 +100,16 @@ def check_config(config):
     require(not config.runtime.autoresearch_resident.enabled, "unregistered autonomous research helper")
     require(config.workflow.product_milestone_policy == POLICY, "owner milestone policy")
     require(all(getattr(config.workflow.run_limits, k) == v for k, v in LIMITS.items()), "native budgets")
+    if oa_verify_team:
+        from zf.core.workflow.flow_metadata import flow_metadata_for
+        from zf.runtime.task_verify_specialists import specialist_catalog
+
+        flow = flow_metadata_for(config, flow_kind="prd")
+        policy = config.workflow.orchestration.flow_policies["prd"]
+        require(policy.checkpoint_policies["pre_impl"] == "blocking", "OA team decision must be binding")
+        require(flow["task_pipeline"].get("verify_assignment_mode") == "oa_run_plan", "OA verification authority")
+        require(flow["stage_teams"]["task_verify"]["reason"] == TEAM_REASON, "approved Task Verify mandate")
+        require(set(specialist_catalog(config)) == set(TEAM_ROLES), "optional independent Reader catalog")
     return roles
 
 
@@ -109,6 +135,7 @@ def oa_meter(project, state, operation):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--oa-verify-team", action="store_true", help="Exercise a binding, evidence-based OA Verify team choice")
     args = parser.parse_args()
     home = args.directory.resolve()
     engine = Path(__file__).resolve().parents[1]
@@ -123,7 +150,7 @@ def main():
     shutil.copytree(engine / "examples/prod/controller/common", catalog / "examples/prod/controller/common")
     shutil.copytree(engine / "skills", catalog / "skills")
     docs = list(yaml.safe_load_all((engine / "zf-prd-v5.yaml").read_text()))
-    configure(docs)
+    configure(docs, oa_verify_team=args.oa_verify_team)
     (catalog / "zf-prd-v5.yaml").write_text(yaml.safe_dump_all(docs, sort_keys=False, allow_unicode=True))
     os.environ.pop("TMUX", None)
     for key in ("ZF_PROJECT_ROOT", "ZF_STATE_DIR"):
@@ -140,7 +167,7 @@ def main():
     oa = cfg.workflow.orchestration.oa_profile
     require(intake_roles.get(oa) == (OA, "high") and all(v == (WORKER, "high") for name, v in intake_roles.items() if name != oa),
             "clean intake config model assignments")
-    check_config(load_config(catalog / "zf-prd-v5.yaml"))
+    roles = check_config(load_config(catalog / "zf-prd-v5.yaml"), oa_verify_team=args.oa_verify_team)
     registered = controller_catalog()
     require(len(registered) == 1, "qualification requires one registered controller")
     controller = next(iter(registered.values()))
@@ -165,11 +192,14 @@ def main():
     require(meter["meter_available"] and meter["total_tokens"] == 0, "expected clean native meter")
     dump(home / "preflight.json", {"engine": git(engine, "rev-parse", "HEAD"), "baseline": BASE,
          "prd_sha256": hashlib.sha256((project / "prd.md").read_bytes()).hexdigest(), "policy": POLICY,
-         "controller_digest": controller["digest"], "skill_digests": skills, "roles": check_config(load_config(catalog / "zf-prd-v5.yaml")),
+         "controller_digest": controller["digest"], "skill_digests": skills, "roles": roles, "oa_verify_team": args.oa_verify_team,
          "budget": {"oa_tokens": OA_TOKENS, "oa_seconds": OA_SECONDS, "run": LIMITS}, "meter": meter})
     objective = ("Deliver prd.md using this project's registered Codex v5 blocking controller and its two "
                  "Candidate Verify seats, automatic Plan approval and independent Judge. Use the documented "
                  "python3 -m unittest discover -s tests -v command and honor the approved milestone policy.")
+    if args.oa_verify_team:
+        objective += (" Use the registered controller's approved blocking pre_impl Task Verify team mandate and "
+                      "offered Reader catalog. Leave concrete specialist assignments to the checkpoint after Plan approval.")
     start = monotonic()
     with (home / "preview.json").open("w") as output:
         subprocess.run(["zf", "flow", "run-workflow", objective, "--kind", "prd", "--source-ref", str(project / "prd.md"),
@@ -181,7 +211,7 @@ def main():
     signed = hydrate_sidecar_ref(state, preview["artifacts"]["run_program"]["reference"]).payload
     require(signed["product_milestone_policy"] == POLICY and signed["controller_digest"] == controller["digest"],
             "signed program disagrees with qualification policy")
-    check_config(load_config(Path(p["private_config_candidate_ref"])))
+    check_config(load_config(Path(p["private_config_candidate_ref"])), oa_verify_team=args.oa_verify_team)
     usage = oa_meter(project, state, request["synthesis_operation_id"])
     require(monotonic() - start < OA_SECONDS, "OA preparation exceeded its fixed allocation")
     dump(home / "oa-meter.json", usage)
@@ -200,7 +230,7 @@ def main():
         require(result.get("ok"), f"{name} failed: {result.get('reason') or result.get('error')}")
     action("workflow-config-apply", {"proposal_id": p["proposal_id"], "validation_result_ref": p["validation_result_ref"],
                                      "approval_ref": "owner:unattended-sudoku:" + p["proposal_digest"]})
-    check_config(load_config(project / "zf.yaml"))
+    check_config(load_config(project / "zf.yaml"), oa_verify_team=args.oa_verify_team)
     started = ensure_project_runtime(project_root=project, state_dir=state, writer=writer, timeout_seconds=40)
     require(started.get("ok") or started.get("status") == "starting", f"runtime startup: {started.get('reason')}")
     intake = json.loads(Path(request["workflow_input_manifest_ref"]).read_text())["intake_ref"]

@@ -230,6 +230,11 @@ def build_orchestrator_agent_context(
     if checkpoint == "plan_source":
         input_body["checkpoint_context"]["source_rejection"] = payload["source_rejection"]
     if "verify_specialist_patterns" in payload:
+        from zf.core.workflow.flow_metadata import flow_metadata_for
+
+        team = (flow_metadata_for(runtime.config, flow_kind="prd").get("stage_teams") or {}).get("task_verify", {})
+        if team.get("reason"):
+            input_body["checkpoint_context"]["verify_team_reason"] = team["reason"]
         input_body["checkpoint_context"]["verify_specialist_patterns"] = payload["verify_specialist_patterns"]
         input_body["checkpoint_context"]["verify_assignment_seats"] = payload.get("verify_assignment_seats", [])
     if incident:

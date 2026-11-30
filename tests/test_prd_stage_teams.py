@@ -131,6 +131,49 @@ def test_registered_task_verification_selects_an_existing_blocking_oa_checkpoint
         load_config(path)
 
 
+@pytest.mark.parametrize("offered", [[], ["tech-scan", "product-scan"]])
+def test_task_verify_offers_inert_patterns_until_the_oa_selects_an_obligation(assembly, offered):
+    from zf.runtime.task_verify_specialists import specialist_catalog, validate_specialists
+    from types import SimpleNamespace
+
+    body = assembly[3]
+    team = {"mode": "oa_run_plan", "reason": "Assess independent interface evidence.", "specialist_roles": offered}
+    body["short_flow_spec"]["parameters"]["stage_teams"] = {"task_verify": team}
+    body["requested_roles"] = list(offered)
+    _, _, path = _candidate(assembly)
+    config = load_config(path)
+    assert config.workflow.flow_metadata["stage_teams"]["task_verify"] == team
+    assert specialist_catalog(config) == {r: [f"prd-task-verify-opinion-{r}"] for r in offered}
+    specialist = {**member("tech-scan"), "input_refs": ["task-contract"]}
+    assert bool(validate_specialists(SimpleNamespace(config=config), {"specialists": [specialist]}, ["verify-lane-0"])) == ("tech-scan" not in offered)
+    assert validate_specialists(SimpleNamespace(config=config), {"specialists": [specialist]}, ["tech-scan"])
+
+
+def test_override_cannot_turn_an_offered_opinion_into_a_workflow_gate(assembly):
+    body = assembly[3]
+    body["short_flow_spec"]["parameters"]["stage_teams"] = {
+        "task_verify": {"mode": "oa_run_plan", "reason": "Check a shared contract.", "specialist_roles": ["tech-scan"]}}
+    body["requested_roles"] = ["tech-scan"]
+    _, _, path = _candidate(assembly)
+    docs = list(yaml.safe_load_all(path.read_text()))
+    workflow = next(doc["spec"]["workflow"] for doc in docs if doc["kind"] == "ZfConfig")
+    workflow.setdefault("stages", []).append({
+        "id": "prd-task-verify-opinion-tech-scan", "trigger": "workflow.invoke.requested", "topology": "fanout_reader",
+        "roles": ["tech-scan"], "aggregate": {"mode": "wait_for_all", "success_event": "workflow.child.completed"}})
+    path.write_text(yaml.safe_dump_all(docs))
+    with pytest.raises(ConfigError, match="effective single-Reader opinion pattern"):
+        load_config(path)
+
+
+def test_unrequested_optional_reader_cannot_enter_the_approved_catalog(assembly):
+    body = assembly[3]
+    body["short_flow_spec"]["parameters"]["stage_teams"] = {
+        "task_verify": {"mode": "oa_run_plan", "reason": "Evidence review.", "specialist_roles": ["tech-scan"]}}
+    body["requested_roles"] = ["planner"]
+    with pytest.raises(WorkflowSynthesisError, match="requested_roles"):
+        _admit(assembly)
+
+
 def test_multi_kind_preserves_shared_reader_and_namespaces_generated_planner(tmp_path):
     from zf.cli.flow import draft_multi_kind_project_spec
 

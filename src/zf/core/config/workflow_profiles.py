@@ -1916,13 +1916,18 @@ def merge_expansion_into_body(body: dict, expansion: dict) -> None:
         for s in stages if isinstance(s, dict)
     }
     emitted_triggers = set(hand_triggers)
+    stage_ids = {stage["id"] for stage in stages if isinstance(stage, dict) and stage.get("id")}
     for stage in expansion["stages"]:
         stage_key = (
             str(stage.get("trigger") or ""),
             str(stage.get("flow_kind") or "").strip().lower(),
         )
         triggers = hand_triggers if stage["id"] == "prd-judge-advisory" else emitted_triggers
-        if stage_key in triggers or (stage_key[0], "") in triggers:
+        if stage_key[0] == "workflow.invoke.requested":
+            # An invocation addresses one registered pattern by ID, never all listeners.
+            if stage["id"] in stage_ids:
+                continue
+        elif stage_key in triggers or (stage_key[0], "") in triggers:
             print(
                 f"Warning: flowProfile stage {stage['id']!r} skipped; "
                 f"hand-written stage already covers trigger "
@@ -1931,6 +1936,7 @@ def merge_expansion_into_body(body: dict, expansion: dict) -> None:
             )
             continue
         stages.append(stage)
+        stage_ids.add(stage["id"])
         emitted_triggers.add(stage_key)
 
     workflow.setdefault("pipelines", []).extend(expansion["pipelines"])
