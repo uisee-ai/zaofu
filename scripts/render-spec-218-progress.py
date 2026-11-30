@@ -23,6 +23,9 @@ MATRIX = Path("docs/impl/218-prd-qualification-matrix.json")
 PLAN_REPLAY = Path("docs/impl/218-milestone-plan-replay.json")
 ACK_PROOF = Path("docs/impl/218-integration-ack-proof.json")
 UNATTENDED = Path("docs/impl/218-sudoku-unattended-trial.json")
+SCOPE_BLOCK = Path("docs/impl/218-sudoku-final-runtime-trial.json")
+STAGE_SCOPE = Path("docs/impl/218-sudoku-stage-scope-trial.json")
+JUDGE_HANDOFF = Path("docs/impl/218-judge-milestone-handoff.json")
 STATES = ("待执行", "进行中", "待实测", "阻塞", "已完成")
 
 
@@ -82,7 +85,10 @@ def sections(rows: list[list[str]]) -> tuple[str, str]:
                f'<a href="../../impl/{DELIVERIES.name}">真实执行与工件回执</a> · '
                f'<a href="../../impl/{PRD_TRIAL.name}">Parcel PRD 实测与计量</a> · '
                f'<a href="../../impl/{SUDOKU_TRIAL.name}">数独 Run、模型与独立验收</a> · '
-               f'<a href="../../impl/{UNATTENDED.name}">无人值守数独实测</a> · '
+               f'<a href="../../impl/{UNATTENDED.name}">无人值守数独首轮</a> · '
+               f'<a href="../../impl/{SCOPE_BLOCK.name}">阶段归属缺陷现场</a> · '
+               f'<a href="../../impl/{STAGE_SCOPE.name}">阶段归属修复复验</a> · '
+               f'<a href="../../impl/{JUDGE_HANDOFF.name}">Judge 原始阶段证据回放</a> · '
                f'<a href="../../impl/{ACK_PROOF.name}">Git 确认丢失恢复实测</a> · '
                f'<a href="../../impl/{PLAN_REPLAY.name}">历史 Plan 回放</a> · '
                f'<a href="../../impl/{MATRIX.name}">整份 PRD 验收矩阵</a></p>\n'
@@ -131,7 +137,10 @@ def main() -> None:
                                     (SUDOKU_TRIAL, Path("impl") / SUDOKU_TRIAL.name),
                                     (PLAN_REPLAY, Path("impl") / PLAN_REPLAY.name),
                                     (ACK_PROOF, Path("impl") / ACK_PROOF.name),
-                                    (UNATTENDED, Path("impl") / UNATTENDED.name), (REGISTER, REGISTER)):
+                                    (UNATTENDED, Path("impl") / UNATTENDED.name),
+                                    (SCOPE_BLOCK, Path("impl") / SCOPE_BLOCK.name),
+                                    (STAGE_SCOPE, Path("impl") / STAGE_SCOPE.name),
+                                    (JUDGE_HANDOFF, Path("impl") / JUDGE_HANDOFF.name), (REGISTER, REGISTER)):
             target = args.site_dir / destination
             if not args.check:
                 target.parent.mkdir(parents=True, exist_ok=True)

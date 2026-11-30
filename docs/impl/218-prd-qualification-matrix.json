@@ -18,7 +18,10 @@
       "run_id": "workflow-cd47b0dfe62c7091",
       "status": "paused_after_milestone_evidence_gap",
       "candidate_commit": "4e2fda0a760e30cc07761b81d3c543b34ad6cbdc",
-      "frozen_candidate_independent_checks": {"passed": 28, "total": 28},
+      "frozen_candidate_independent_checks": {
+        "passed": 28,
+        "total": 28
+      },
       "native_deliveries": 0
     },
     "start_commit": "153bedeffe354464e9c4b226fdfa55e21c0d2fda",
@@ -62,11 +65,109 @@
   "unattended_sudoku": {
     "prd_sha256": "9f46bd54e37cebc1b004a5de4f114d76ef0330d53fb5ceec8bbc4d517468bc3c",
     "start_commit": "153bedeffe354464e9c4b226fdfa55e21c0d2fda",
-    "model_envelope": {"oa": "gpt-6-astra/high", "others": "gpt-6.1-sol/high"},
-    "first": {"run": "workflow-cb57fb6d84f4bca9", "engine": "6beda9cc", "source": "218-sudoku-unattended-trial.json", "result": "native_delivery_and_independent_oracle_passed", "stage_assertions": [7, 7], "final_only_task_criteria": [2, 2], "fixed_release_oracle": [28, 28], "shipped_tests": [27, 27], "natural_sibling_in_flight": true, "operator_interventions": 0},
-    "second": {"run": "workflow-b94425a40eb2fb09", "engine": "dd8c3a18", "source": "218-sudoku-final-runtime-trial.json", "result": "product_milestone_blocked_by_two_assembled_journey_assertions_on_a_partial_target", "local_journey_assertions": [7, 7], "assembled_assertions_blocked": 2, "promotion_credits": 0},
+    "model_envelope": {
+      "oa": "gpt-6-astra/high",
+      "others": "gpt-6.1-sol/high"
+    },
+    "first": {
+      "run": "workflow-cb57fb6d84f4bca9",
+      "engine": "6beda9cc",
+      "candidate": "94f78ec2d8b15753de52e39d8d4b6566e5c198a8",
+      "landed": "870488c58790cd7c597e326919847b4e05cf8099",
+      "landed_oracle": [
+        28,
+        28
+      ],
+      "source": "218-sudoku-unattended-trial.json",
+      "result": "native_delivery_and_independent_oracle_passed",
+      "stage_assertions": [
+        7,
+        7
+      ],
+      "final_only_task_criteria": [
+        2,
+        2
+      ],
+      "fixed_release_oracle": [
+        28,
+        28
+      ],
+      "shipped_tests": [
+        27,
+        27
+      ],
+      "natural_sibling_in_flight": true,
+      "operator_interventions": 0
+    },
+    "second": {
+      "run": "workflow-b94425a40eb2fb09",
+      "engine": "dd8c3a18",
+      "source": "218-sudoku-final-runtime-trial.json",
+      "result": "product_milestone_blocked_by_two_assembled_journey_assertions_on_a_partial_target",
+      "local_journey_assertions": [
+        7,
+        7
+      ],
+      "assembled_assertions_blocked": 2,
+      "native_terminal": "run.goal.blocked",
+      "native_terminal_event": "evt-f150684b0ed0",
+      "tokens_including_oa": 14227265,
+      "promotion_credits": 0
+    },
     "kernel_ack_loss_experiment": "218-integration-ack-proof.json",
-    "promotion_matrix_credited_runs": 0
+    "promotion_matrix_credited_runs": 0,
+    "third": {
+      "run": "workflow-f291c331f1930c25",
+      "engine": "d60fd02e",
+      "source": "218-sudoku-stage-scope-trial.json",
+      "result": "judge_blocked_missing_original_milestone_evidence",
+      "candidate": "f8b87b953f48a1e6df6edc88438d0fd657423265",
+      "stage_assertions": [
+        7,
+        7
+      ],
+      "final_task_criteria": [
+        9,
+        9
+      ],
+      "final_product_journeys": [
+        4,
+        4
+      ],
+      "original_stage_artifacts_authorized": 0,
+      "judge": "evt-2d8721f29010",
+      "native_terminal": "evt-1caae5346869",
+      "tokens_including_oa": 22851779,
+      "operator_interventions": 0,
+      "native_deliveries": 0,
+      "promotion_credits": 0
+    },
+    "judge_handoff_replay": {
+      "source": "218-judge-milestone-handoff.json",
+      "required_and_read": [
+        6,
+        6
+      ],
+      "negative_controls_rejected": [
+        6,
+        6
+      ]
+    },
+    "preparation_only": [
+      {
+        "outcome": "missing_versioned_skill_source",
+        "tokens": 0
+      },
+      {
+        "outcome": "dirty_controller_configuration",
+        "tokens": 176866
+      },
+      {
+        "outcome": "OA_v2_response_had_unsupported_source_ref",
+        "request": "workflow-99324d10d8821345",
+        "tokens": 141686
+      }
+    ]
   },
   "controls": [
     "same PRD digest, starting revision, resources, time, effective budget, tools and owner authorization for every arm",
@@ -243,6 +344,7 @@
         }
       }
     },
-    "qualification": "Evaluator calibration only. No completed product Run is attributed to these controls."
+    "qualification": "Evaluator calibration only. No completed product Run is attributed to these controls.",
+    "landed_release_identity_checker_sha256": "d606467fd1005a1e9de96e913e85a4b9b8cc5624e612b85034ca624f332ea5ef"
   }
 }

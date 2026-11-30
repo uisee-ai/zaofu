@@ -22,16 +22,26 @@
 | --- | --- |
 | 正式 Plan 与阶段证据 | 两个独立任务，`moves` 的 5 项与 `status` 的 2 项阶段断言全部通过。最终候选专属的 `AC-S-GUIDE`、`AC-S-PLAYTHROUGH` 也通过，两名 Candidate Verify 合计覆盖当轮 Task Map 全部 9 项。 |
 | 自然并发 | `status` Verify 03:51:47 启动（`evt-ad5a7cc8e3c4`），`moves` Reader 03:56:26 通过（`evt-7d0a1960f3d6`），`status` 03:57:12 才集成（`evt-c67862d9a51d`）。原生操作、尝试及任务代可溯源。 |
-| 交付与独立实玩 | 两名 Candidate Verify、Discovery 和 Judge 在 `94f78ec2d8b1` 全部通过。唯一交付 `evt-e06eaabd0f69`、唯一成功终态 `evt-3323bb53379b`。断网实玩 28/28，随附测试 27/27，另外用两个新容器对相同棋盘重复校验，均返回 `playing`。 |
+| 交付与独立实玩 | 两名 Candidate Verify、Discovery 和 Judge 在 `94f78ec2d8b1` 全部通过。唯一交付 `evt-e06eaabd0f69`、唯一成功终态 `evt-3323bb53379b`。候选与实际落地的合并提交 `870488c58790` 的 Git 文件树相同。两次分别独立检出并断网实玩，各通过 28/28，随附测试 27/27，另外用两个新容器对相同棋盘重复校验，均返回 `playing`。 |
 | 计量与恢复 | 准入到终态 61 分 04 秒。准入前 OA 145,421 token，原生运行 18,908,347 token，合计 19,053,768 token，费率缺失。Reader 技术复核 0 次。内核对同一候选冻结发出 1 次续派通知，只有一组最终验收和一次交付。 |
 
 此前有监工一轮的九项行为可在本次交付的走子、拒绝、状态、续玩和两份使用说明中找到对应证据。两个状态共用本轮的 `AC-S-STATE`，文档归最终 Candidate Verify。保留评审稿中固定“阶段 9/9”的口径，本轮实际为阶段 7/7、最终专属 2/2。[逐项映射、模型与原生回执](218-sudoku-unattended-trial.json)
 
 ### Git 恢复修复版揭示的阶段归属缺陷
 
-引擎 `dd8c3a18` 的无人值守 Run `workflow-b94425a40eb2fb09` 从相同 PRD 和起点运行。04:48:53 UTC 自动批准的 Plan 把 `J-PLAYTHROUGH` 放在 `status` 里程碑，同时把关联的两个任务条件分给最终验收。05:03:38 集成 `status` 后，Reader 固定在仅含 `check.py` 的 `666b03a8563b`。5 秒后 `moves` 集成，产生包含两个入口的 `6701cd4e35ae`。05:07:10，`status` 的三项本地断言通过、两个完整通关断言阻塞，回执为 `evt-3f0fcd6cc0ea`。另一里程碑四项均已通过。WRC 将具体阻塞交给 Run Manager。阶段证据不足不能触发“读取能力已恢复”的技术复核。[本轮独立判词与原生事件](218-sudoku-final-runtime-trial.json)
+引擎 `dd8c3a18` 的无人值守 Run `workflow-b94425a40eb2fb09` 从相同 PRD 和起点运行。04:48:53 UTC 自动批准的 Plan 把 `J-PLAYTHROUGH` 放在 `status` 里程碑，同时把关联的两个任务条件分给最终验收。05:03:38 集成 `status` 后，Reader 固定在仅含 `check.py` 的 `666b03a8563b`。5 秒后 `moves` 集成，产生包含两个入口的 `6701cd4e35ae`。05:07:10，`status` 的三项本地断言通过、两个完整通关断言阻塞，回执为 `evt-3f0fcd6cc0ea`。另一里程碑四项均已通过。WRC 将具体阻塞交给 Run Manager。阶段证据不足不能触发“读取能力已恢复”的技术复核。06:19:48 UTC，预设时限触发原生阻塞终态 `evt-f150684b0ed0`，交付回执为 0。总用量含 OA 为 14,227,265 token，人工介入为 0。[本轮独立判词与原生事件](218-sudoku-final-runtime-trial.json)
 
 补充的 Plan 准入把每个必验里程碑断言关联到实际 Task Map 条件。ID 不同时，Planner 用 `acceptance_refs` 声明任务和条件。需要组装产品的必验旅程可使用 `verification_owner=candidate_verify`，保留最终 Reader 并离开阶段列表。正式提交与预检共用校验。回放中，两个先前可运行的正式 Plan 继续通过，本轮错误 Plan 会在 Impl 前被拒。给原 Plan 补齐显式映射后，诊断准确定位两项越过阶段的断言。在内存副本中将该旅程归到最终候选，全部九项产品断言得以保留。111 项定向回归和 53 项仓库哨兵通过。[三个封存 Plan 的逐项重放](218-milestone-plan-replay.json)
+
+### 阶段修复复验与最终 Judge 缺证
+
+第三轮 `workflow-f291c331f1930c25` 使用 `d60fd02e`。Plan Critic 在第一稿指出四项决策未登记，Planner 自行修正，05:58:40 UTC 自动批准。06:11:05，`status` 集成到仅有 `check.py` 的 `5919b3c3`。24.4 秒后才集成 `moves`。与上一轮相同的提交顺序再次自然出现，本轮 `status` 的 3/3 和 `moves` 的 4/4 分别在自己的目标通过。后续两名 Candidate Verify 和 Discovery 在 `f8b87b95` 通过，覆盖两个最终专属条件和全部九项产品条件，随附测试 23 项通过。
+
+06:42:16 UTC，Judge 在 `evt-2d8721f29010` 明确认可九项产品条件，但指出正式 Plan 还要求读取独立里程碑判词和原始集成 smoke。其卷宗缺少这六份原件，因而阻塞。预设时限于 07:10:37 UTC 触发原生终态 `evt-1caae5346869`。本轮交付 0，人工介入 0，含 OA 共 22,851,779 token，406 条用量无费率。[第三轮正式判词与时间线](218-sudoku-stage-scope-trial.json)
+
+修复 `86624b72` 从最终冻结候选反查同一 Run 的已就绪里程碑交接，逐一绑定其实际提交、集成回执、原始 smoke 和独立 Reader 准入结果。Judge 的必读清单得到原件，产品条件沿用最终候选的合格证据。用第三轮账本副本重建卷宗，旧清单能读 0/6，新清单必读且实际取到 6/6。替换任务代、替换提交、缺失冻结回执、迟到交接、游离 Reader 请求和摘要损坏六种情况均被拦截。31 项阶段与卷宗回归、74 项最终准入、读取账本及仓库哨兵通过。[原件、阶段提交与六个反例](218-judge-milestone-handoff.json)
+
+后续一次 OA 准备在准入前被拒绝。引擎 `86624b72` 的软件程序提示写了“source ref”，嵌入的数据又使用 v1 的输出版本。OA 返回额外的顶层 `source_ref`，原有严格准入拒绝了它。本次使用 141,686 个 OA token，业务派发 0 次。`fc87a62e` 从准入表生成允许字段，明确 `requirement_ref` 和 PRD 来源的作用，并发送 v2 版本。18 项准备与纠错回归通过。
 
 任务、依赖与状态见[实施账本](../../tasks/2026-11-29-1210-218-run-workflows.md)。各项证据区分现行基线、隔离回归和真实产品交付。
 

@@ -1,0 +1,769 @@
+{
+  "schema": "spec218-unattended-sudoku.v1",
+  "snapshot_utc": "2026-11-30T07:11:42.953373+00:00",
+  "run": "workflow-f291c331f1930c25",
+  "engine": "d60fd02ed7145b9c505dd1c8c6249b2ce594a0a3",
+  "product_git_baseline": "153bedeffe354464e9c4b226fdfa55e21c0d2fda",
+  "prd_sha256": "9f46bd54e37cebc1b004a5de4f114d76ef0330d53fb5ceec8bbc4d517468bc3c",
+  "run_status": "blocked",
+  "preparation_attempts": [
+    {
+      "outcome": "native Run admitted from clean Git baseline",
+      "oa_tokens": 117970,
+      "admitted": true,
+      "request": "workflow-f291c331f1930c25"
+    }
+  ],
+  "approved": {
+    "controller_digest": "bca7d8f553e0aec979ae3dc2f5a5c6465f41f78b30cc7933722a30b365b53ed3",
+    "program_digest": "bc33e94c36475f0b306941e0c5502d751140c699ee1f27d509d078dbffa39c95",
+    "run_contract_digest": "6bc8d0098f19a98aea1b9f5bd008ae4d462f935a7272c182ed28a437a2c860e9",
+    "workflow_policy": {
+      "required_milestones": [
+        "moves",
+        "status"
+      ],
+      "independent": true,
+      "retry_reader_execution_once": true
+    },
+    "registered_skill_closure_count": 36,
+    "oa": {
+      "tokens": 117970,
+      "model": "gpt-6-astra",
+      "effort": "high"
+    },
+    "non_oa": "gpt-6.1-sol/high",
+    "upfront_budget": {
+      "oa_tokens": 500000,
+      "oa_seconds": 300,
+      "run": {
+        "token_budget": 29500000,
+        "timeout_seconds": 6900,
+        "cost_budget_usd": 0
+      }
+    }
+  },
+  "operations": {
+    "post_admission_control_requests": [],
+    "milestone_retries": [],
+    "native_goal_count": 0,
+    "native_delivery_count": 0,
+    "candidate_freeze_ids": [
+      "4a0c1cb2780908f344c576b50223abb94172def675413825b1236b499698b9ef"
+    ],
+    "native_wakeups": [],
+    "admission_event": {
+      "id": "evt-ab1ea0498ceb",
+      "at": "2026-11-30T05:15:34.169315+00:00",
+      "type": "run.admission.admitted"
+    },
+    "wall_seconds_admission_to_terminal": 6902.961059,
+    "manual_control_to_terminal": [],
+    "terminal": {
+      "id": "evt-1caae5346869",
+      "at": "2026-11-30T07:10:37.130374+00:00",
+      "type": "run.goal.blocked"
+    }
+  },
+  "plan": {
+    "admission": {
+      "id": "evt-0cc5483c8dd2",
+      "at": "2026-11-30T05:58:39.020761+00:00",
+      "type": "plan.artifact_package.admitted"
+    },
+    "formal_milestones": {
+      "moves": {
+        "interfaces": {
+          "execution_spec": "8ee1a150c1e01923a7f15349e7774acf6cb760ada5e735bef1dad0489b5bc544"
+        },
+        "journey_ids": [
+          "journey-moves"
+        ],
+        "milestone_id": "moves",
+        "task_ids": [
+          "TASK-MOVES"
+        ]
+      },
+      "status": {
+        "interfaces": {
+          "execution_spec": "8ee1a150c1e01923a7f15349e7774acf6cb760ada5e735bef1dad0489b5bc544"
+        },
+        "journey_ids": [
+          "journey-status"
+        ],
+        "milestone_id": "status",
+        "task_ids": [
+          "TASK-STATUS"
+        ]
+      }
+    },
+    "mandatory_task_criteria": [
+      {
+        "task": "TASK-MOVES",
+        "acceptance_id": "AC-M1",
+        "stage": "task_verify",
+        "stage_smoke_required": true,
+        "candidate_observations": [
+          {
+            "role": "verify-lane-0",
+            "status": "passed",
+            "evidence_count": 2,
+            "target": "f8b87b953f48a1e6df6edc88438d0fd657423265",
+            "event": "evt-e86de1c8701f"
+          }
+        ]
+      },
+      {
+        "task": "TASK-MOVES",
+        "acceptance_id": "AC-M2",
+        "stage": "task_verify",
+        "stage_smoke_required": true,
+        "candidate_observations": [
+          {
+            "role": "verify-lane-0",
+            "status": "passed",
+            "evidence_count": 2,
+            "target": "f8b87b953f48a1e6df6edc88438d0fd657423265",
+            "event": "evt-e86de1c8701f"
+          }
+        ]
+      },
+      {
+        "task": "TASK-MOVES",
+        "acceptance_id": "AC-M3",
+        "stage": "task_verify",
+        "stage_smoke_required": true,
+        "candidate_observations": [
+          {
+            "role": "verify-lane-0",
+            "status": "passed",
+            "evidence_count": 2,
+            "target": "f8b87b953f48a1e6df6edc88438d0fd657423265",
+            "event": "evt-e86de1c8701f"
+          }
+        ]
+      },
+      {
+        "task": "TASK-MOVES",
+        "acceptance_id": "AC-M4",
+        "stage": "task_verify",
+        "stage_smoke_required": true,
+        "candidate_observations": [
+          {
+            "role": "verify-lane-0",
+            "status": "passed",
+            "evidence_count": 2,
+            "target": "f8b87b953f48a1e6df6edc88438d0fd657423265",
+            "event": "evt-e86de1c8701f"
+          }
+        ]
+      },
+      {
+        "task": "TASK-STATUS",
+        "acceptance_id": "AC-S1",
+        "stage": "task_verify",
+        "stage_smoke_required": true,
+        "candidate_observations": [
+          {
+            "role": "verify-lane-1",
+            "status": "passed",
+            "evidence_count": 4,
+            "target": "f8b87b953f48a1e6df6edc88438d0fd657423265",
+            "event": "evt-c17252568453"
+          }
+        ]
+      },
+      {
+        "task": "TASK-STATUS",
+        "acceptance_id": "AC-S2",
+        "stage": "task_verify",
+        "stage_smoke_required": true,
+        "candidate_observations": [
+          {
+            "role": "verify-lane-1",
+            "status": "passed",
+            "evidence_count": 4,
+            "target": "f8b87b953f48a1e6df6edc88438d0fd657423265",
+            "event": "evt-c17252568453"
+          }
+        ]
+      },
+      {
+        "task": "TASK-STATUS",
+        "acceptance_id": "AC-S3",
+        "stage": "task_verify",
+        "stage_smoke_required": true,
+        "candidate_observations": [
+          {
+            "role": "verify-lane-1",
+            "status": "passed",
+            "evidence_count": 3,
+            "target": "f8b87b953f48a1e6df6edc88438d0fd657423265",
+            "event": "evt-c17252568453"
+          }
+        ]
+      },
+      {
+        "task": "TASK-STATUS",
+        "acceptance_id": "AC-S4",
+        "stage": "candidate_verify",
+        "stage_smoke_required": false,
+        "candidate_observations": [
+          {
+            "role": "verify-lane-0",
+            "status": "passed",
+            "evidence_count": 2,
+            "target": "f8b87b953f48a1e6df6edc88438d0fd657423265",
+            "event": "evt-e86de1c8701f"
+          }
+        ]
+      },
+      {
+        "task": "TASK-STATUS",
+        "acceptance_id": "AC-S5",
+        "stage": "candidate_verify",
+        "stage_smoke_required": false,
+        "candidate_observations": [
+          {
+            "role": "verify-lane-1",
+            "status": "passed",
+            "evidence_count": 3,
+            "target": "f8b87b953f48a1e6df6edc88438d0fd657423265",
+            "event": "evt-c17252568453"
+          }
+        ]
+      }
+    ],
+    "product_journeys": [
+      {
+        "journey_id": "journey-moves",
+        "mandatory": true,
+        "verification_owner": "task_verify",
+        "assertions": [
+          {
+            "id": "AC-M1",
+            "acceptance_refs": [
+              {
+                "acceptance_id": "AC-M1",
+                "task_id": "TASK-MOVES"
+              }
+            ]
+          },
+          {
+            "id": "AC-M2",
+            "acceptance_refs": [
+              {
+                "acceptance_id": "AC-M2",
+                "task_id": "TASK-MOVES"
+              }
+            ]
+          },
+          {
+            "id": "AC-M3",
+            "acceptance_refs": [
+              {
+                "acceptance_id": "AC-M3",
+                "task_id": "TASK-MOVES"
+              }
+            ]
+          },
+          {
+            "id": "AC-M4",
+            "acceptance_refs": [
+              {
+                "acceptance_id": "AC-M4",
+                "task_id": "TASK-MOVES"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "journey_id": "journey-status",
+        "mandatory": true,
+        "verification_owner": "task_verify",
+        "assertions": [
+          {
+            "id": "AC-S1",
+            "acceptance_refs": [
+              {
+                "acceptance_id": "AC-S1",
+                "task_id": "TASK-STATUS"
+              }
+            ]
+          },
+          {
+            "id": "AC-S2",
+            "acceptance_refs": [
+              {
+                "acceptance_id": "AC-S2",
+                "task_id": "TASK-STATUS"
+              }
+            ]
+          },
+          {
+            "id": "AC-S3",
+            "acceptance_refs": [
+              {
+                "acceptance_id": "AC-S3",
+                "task_id": "TASK-STATUS"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "journey_id": "journey-complete-game",
+        "mandatory": true,
+        "verification_owner": "candidate_verify",
+        "assertions": [
+          {
+            "id": "AC-S4",
+            "acceptance_refs": [
+              {
+                "acceptance_id": "AC-S4",
+                "task_id": "TASK-STATUS"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "journey_id": "journey-clean-delivery",
+        "mandatory": true,
+        "verification_owner": "candidate_verify",
+        "assertions": [
+          {
+            "id": "AC-S5",
+            "acceptance_refs": [
+              {
+                "acceptance_id": "AC-S5",
+                "task_id": "TASK-STATUS"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "milestone_reviews": [
+    {
+      "milestone": "status",
+      "role": "verify-lane-1",
+      "operation_id": "wop-product-milestone-review-evt-milestone-request-7d22f0914d-6c397cc2c246",
+      "target_commit": "5919b3c3f62e685c0d99c3493ca46f693ee59f91",
+      "verdict": "passed",
+      "admission_event": "evt-390bd963034f",
+      "input_consumption": "satisfied",
+      "read_ledger_digest": "8b05ef61add8b691fc0d68c527ccff4364eca721c48949dfd8bef0818c2e611a",
+      "assertions": [
+        {
+          "journey_id": "journey-status",
+          "assertion_id": "AC-S1",
+          "status": "passed"
+        },
+        {
+          "journey_id": "journey-status",
+          "assertion_id": "AC-S2",
+          "status": "passed"
+        },
+        {
+          "journey_id": "journey-status",
+          "assertion_id": "AC-S3",
+          "status": "passed"
+        }
+      ]
+    },
+    {
+      "milestone": "moves",
+      "role": "verify-lane-0",
+      "operation_id": "wop-product-milestone-review-evt-milestone-request-220d649357-e3db937936d6",
+      "target_commit": "f8b87b953f48a1e6df6edc88438d0fd657423265",
+      "verdict": "passed",
+      "admission_event": "evt-e7c967ef92b6",
+      "input_consumption": "satisfied",
+      "read_ledger_digest": "d02b51d0b25068c60ea95a62f2c1394dbaf459140784aae543214a3fd436de34",
+      "assertions": [
+        {
+          "journey_id": "journey-moves",
+          "assertion_id": "AC-M1",
+          "status": "passed"
+        },
+        {
+          "journey_id": "journey-moves",
+          "assertion_id": "AC-M2",
+          "status": "passed"
+        },
+        {
+          "journey_id": "journey-moves",
+          "assertion_id": "AC-M3",
+          "status": "passed"
+        },
+        {
+          "journey_id": "journey-moves",
+          "assertion_id": "AC-M4",
+          "status": "passed"
+        }
+      ]
+    }
+  ],
+  "sibling_work_at_reader_pass": [],
+  "final_gate_operations": [
+    {
+      "stage": "prd-lanes-verify",
+      "profile": "candidate-verify",
+      "role": "verify-lane-1",
+      "status": "settled",
+      "operation_id": "wop-prd-lanes-verify-verify-lane-1-trig-evt-361046ca-0fd4bae9a21c",
+      "target_commit": "f8b87b953f48a1e6df6edc88438d0fd657423265",
+      "journeys": [
+        "journey-status",
+        "journey-clean-delivery"
+      ],
+      "semantic_verdict": "passed",
+      "admission_event": "evt-c17252568453",
+      "envelope_sha256": "d935268e9fae4bfecbf7977190f513ebb2b2d6949180fe9525fc89c35726a48b"
+    },
+    {
+      "stage": "prd-lanes-verify",
+      "profile": "candidate-verify",
+      "role": "verify-lane-0",
+      "status": "settled",
+      "operation_id": "wop-prd-lanes-verify-verify-lane-0-trig-evt-361046ca-aba5aa334791",
+      "target_commit": "f8b87b953f48a1e6df6edc88438d0fd657423265",
+      "journeys": [
+        "journey-moves",
+        "journey-complete-game"
+      ],
+      "semantic_verdict": "passed",
+      "admission_event": "evt-e86de1c8701f",
+      "envelope_sha256": "21df0ed79e18305213dba0fcc9cb2f93fc5456ed9a2770363e63eb91c9c7cb91"
+    },
+    {
+      "stage": "prd-post-verify-discovery",
+      "profile": "workflow-read",
+      "role": "flow-discovery",
+      "status": "settled",
+      "operation_id": "wop-prd-post-verify-discovery-flow-discovery-trig-evt-2d377c35-09fa48ec7491",
+      "target_commit": "f8b87b953f48a1e6df6edc88438d0fd657423265",
+      "journeys": [],
+      "semantic_verdict": "passed",
+      "admission_event": "evt-70182c108735",
+      "envelope_sha256": "088ab5a755d6f4672f09bdfce0763d37a2dc0eb877b52dae3b4cfe4fe1543366"
+    },
+    {
+      "stage": "prd-lanes-final",
+      "profile": "thin-judge-goal-closure",
+      "role": "judge-prd",
+      "status": "settled",
+      "operation_id": "wop-prd-lanes-final-judge-prd-trig-evt-7d9ffab6-438d765cb1f3",
+      "target_commit": "f8b87b953f48a1e6df6edc88438d0fd657423265",
+      "journeys": [],
+      "semantic_verdict": "blocked",
+      "admission_event": "evt-2d8721f29010",
+      "envelope_sha256": "ed62a7ec596745dba57e26c92b6ed553aa88fb2b4cc4f0f9d8db1de3eac95b62"
+    }
+  ],
+  "checkpoints": [
+    {
+      "id": "evt-ab1ea0498ceb",
+      "at": "2026-11-30T05:15:34.169315+00:00",
+      "type": "run.admission.admitted",
+      "task_id": "PRD-WORKFLOW-F291C331F1930C25"
+    },
+    {
+      "id": "evt-7244836ce190",
+      "at": "2026-11-30T05:58:40.458558+00:00",
+      "type": "plan.approved"
+    },
+    {
+      "id": "evt-d5bab3129e7e",
+      "at": "2026-11-30T05:58:40.571090+00:00",
+      "type": "task.pipeline.generation.admitted"
+    },
+    {
+      "id": "evt-45fd8df98e78",
+      "at": "2026-11-30T06:11:05.915221+00:00",
+      "type": "integration.queue.integrated",
+      "task_id": "TASK-STATUS"
+    },
+    {
+      "id": "evt-milestone-request-7d22f0914d73b20afb920c346ccaacae",
+      "at": "2026-11-30T06:11:09.033806+00:00",
+      "type": "workflow.program.milestone.review_requested",
+      "milestone_id": "status",
+      "target_commit": "5919b3c3f62e685c0d99c3493ca46f693ee59f91"
+    },
+    {
+      "id": "evt-4fbc5289eab1",
+      "at": "2026-11-30T06:11:30.322069+00:00",
+      "type": "integration.queue.integrated",
+      "task_id": "TASK-MOVES"
+    },
+    {
+      "id": "evt-361046caea9e",
+      "at": "2026-11-30T06:11:32.824904+00:00",
+      "type": "candidate.ready",
+      "target_commit": "f8b87b953f48a1e6df6edc88438d0fd657423265"
+    },
+    {
+      "id": "evt-milestone-request-220d64935750d0ecdcf773d564bd96d0",
+      "at": "2026-11-30T06:11:33.207183+00:00",
+      "type": "workflow.program.milestone.review_requested",
+      "milestone_id": "moves",
+      "target_commit": "f8b87b953f48a1e6df6edc88438d0fd657423265"
+    },
+    {
+      "id": "evt-software-program-f021fff9351eb8c1e2b9eecb6677f59d",
+      "at": "2026-11-30T06:14:42.829384+00:00",
+      "type": "workflow.program.candidate.bound"
+    },
+    {
+      "id": "evt-f3b12c495744",
+      "at": "2026-11-30T06:42:18.590240+00:00",
+      "type": "judge.failed",
+      "target_commit": "f8b87b953f48a1e6df6edc88438d0fd657423265",
+      "reason": "compatibility projection of admitted Goal closure result"
+    },
+    {
+      "id": "evt-a390912b0eee",
+      "at": "2026-11-30T07:10:37.029291+00:00",
+      "type": "workflow.budget.exceeded",
+      "task_id": "PRD-WORKFLOW-F291C331F1930C25"
+    },
+    {
+      "id": "evt-1caae5346869",
+      "at": "2026-11-30T07:10:37.130374+00:00",
+      "type": "run.goal.blocked",
+      "task_id": "PRD-WORKFLOW-F291C331F1930C25",
+      "reason": "workflow_budget_exceeded:wall_clock"
+    }
+  ],
+  "provider_launches": [
+    {
+      "instance": "orchestrator",
+      "model": "gpt-6-astra",
+      "effort": "high",
+      "event_id": "evt-1ed0521c9f11",
+      "attempt": 1
+    },
+    {
+      "instance": "planner",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "event_id": "evt-e4963232a301",
+      "attempt": 1
+    },
+    {
+      "instance": "plan-critic",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "event_id": "evt-c1d38b560619",
+      "attempt": 1
+    },
+    {
+      "instance": "plan-critic",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "event_id": "evt-ad56004eed1c",
+      "attempt": 2
+    },
+    {
+      "instance": "dev-lane-0",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "event_id": "evt-0451c1888db7",
+      "attempt": 1
+    },
+    {
+      "instance": "dev-lane-1",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "event_id": "evt-4fdd59046900",
+      "attempt": 1
+    },
+    {
+      "instance": "verify-lane-0",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "event_id": "evt-1dff8ced58e3",
+      "attempt": 1
+    },
+    {
+      "instance": "verify-lane-1",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "event_id": "evt-948e685ef0ca",
+      "attempt": 1
+    },
+    {
+      "instance": "verify-lane-1",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "event_id": "evt-6a02bfbd3bcf",
+      "attempt": 2
+    },
+    {
+      "instance": "verify-lane-0",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "event_id": "evt-c8309f13479b",
+      "attempt": 2
+    },
+    {
+      "instance": "verify-lane-1",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "event_id": "evt-3efca4dd892b",
+      "attempt": 3
+    },
+    {
+      "instance": "verify-lane-0",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "event_id": "evt-fc3f91cbc9db",
+      "attempt": 3
+    },
+    {
+      "instance": "flow-discovery",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "event_id": "evt-56b56fba09ff",
+      "attempt": 1
+    },
+    {
+      "instance": "judge-prd",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "event_id": "evt-0a00c63886ce",
+      "attempt": 1
+    }
+  ],
+  "usage": {
+    "run_tokens": 22733809,
+    "oa_tokens_before_admission": 117970,
+    "total_this_run_including_oa": 22851779,
+    "priced_usd": null,
+    "unpriced_entries": 406,
+    "samples": 406
+  },
+  "delivered_head": null,
+  "fixed_release_oracle": null,
+  "t14_formal_matrix_credits": 0,
+  "trial_group": "Pocket Sudoku uncontrolled schedule with an approved, fixed starting budget",
+  "paired_predecessor": {
+    "file": "218-sudoku-final-runtime-trial.json",
+    "engine": "dd8c3a18",
+    "run": "workflow-b94425a40eb2fb09"
+  },
+  "native_integration_intents": [
+    {
+      "id": "evt-0be5991d6487",
+      "at": "2026-11-30T06:11:05.832208+00:00",
+      "type": "integration.queue.prepared",
+      "operation_id": "wop-integration-tp-TASK-STATUS-288e78367b0770ec--da886259fbac",
+      "request_hash": "cfc5a53f9fb46b89fbca37d7a9c81698d9dc41ca2453e6f8ea003601828e9901",
+      "task": "TASK-STATUS"
+    },
+    {
+      "id": "evt-38be5d193c56",
+      "at": "2026-11-30T06:11:30.288859+00:00",
+      "type": "integration.queue.prepared",
+      "operation_id": "wop-integration-tp-TASK-MOVES-8d4a980ee5c517da-i-ecdd01bff62a",
+      "request_hash": "a5f72927cc8e3a01f84822f8434133064ad01f13a3fa0be7d89698d3166f484f",
+      "task": "TASK-MOVES"
+    }
+  ],
+  "program_block_receipts": [],
+  "plan_critic_votes": [
+    {
+      "id": "evt-ff6ffd6de913",
+      "at": "2026-11-30T05:41:38.696729+00:00",
+      "type": "workflow.call.result.admitted",
+      "verdict": "rejected",
+      "summary": "Full independent Plan synthesis completed. Request Planner rework for PC-DECISION-HANDOFF-001: synchronize the four existing prose decisions DR-001–DR-004 into the complete Task Map decision register, currently empty. The two user journeys, disjoint task scopes, independent integrated milestone evidence and mandatory final Candidate Verify/Judge gates otherwise remain covered. Existing automatic approval authorization is preserved; no owner clarification is required. Product execution remains NOT_RUN."
+    },
+    {
+      "id": "evt-206ff56fea9f",
+      "at": "2026-11-30T05:58:38.458232+00:00",
+      "type": "workflow.call.result.admitted",
+      "verdict": "passed",
+      "summary": "Approve the independently reviewed full current plan. PC-DECISION-HANDOFF-001 is closed by the synchronized four-entry decision register and downstream handoff. Exact two-task scope, independent milestone verification and final Candidate/Judge gates remain intact; product execution is NOT_RUN."
+    }
+  ],
+  "planner_dispatches": [
+    {
+      "id": "evt-9adf57a7dcc7",
+      "at": "2026-11-30T05:15:40.228070+00:00",
+      "type": "fanout.child.dispatched"
+    },
+    {
+      "id": "evt-0c09ebc03702",
+      "at": "2026-11-30T05:41:42.904542+00:00",
+      "type": "fanout.child.dispatched"
+    }
+  ],
+  "per_scope_evidence": {
+    "stage_rechecks": {
+      "status": {
+        "target": "5919b3c3f62e685c0d99c3493ca46f693ee59f91",
+        "entrypoints_at_target": {
+          "play.py": false,
+          "check.py": true
+        },
+        "reader_event": "evt-390bd963034f",
+        "verdict": "passed",
+        "passed_assertions": 3,
+        "total_assertions": 3
+      },
+      "moves": {
+        "target": "f8b87b953f48a1e6df6edc88438d0fd657423265",
+        "entrypoints_at_target": {
+          "play.py": true,
+          "check.py": true
+        },
+        "reader_event": "evt-e7c967ef92b6",
+        "verdict": "passed",
+        "passed_assertions": 4,
+        "total_assertions": 4
+      }
+    },
+    "integration_events": [
+      {
+        "at": "2026-11-30T06:11:05.915221+00:00",
+        "id": "evt-45fd8df98e78",
+        "task": "TASK-STATUS"
+      },
+      {
+        "at": "2026-11-30T06:11:30.322069+00:00",
+        "id": "evt-4fbc5289eab1",
+        "task": "TASK-MOVES"
+      }
+    ],
+    "seconds_between_integrations": 24.406848,
+    "prior_blocked_run": "workflow-b94425a40eb2fb09",
+    "final_only_journeys": [
+      "journey-complete-game",
+      "journey-clean-delivery"
+    ]
+  },
+  "judge_evidence": [
+    {
+      "id": "evt-2d8721f29010",
+      "at": "2026-11-30T06:42:16.734171+00:00",
+      "type": "workflow.call.result.admitted",
+      "verdict": "blocked",
+      "summary": "At pinned candidate f8b87b953f48a1e6df6edc88438d0fd657423265, all nine canonical product claims are closed by current Candidate and Discovery results, corroborated for AC-M1-M4 and AC-S1-S3 by independent Task Verify. Product Acceptance passes all four journeys; the documented full discovery command executes all 23 tests without skips. The original Goal also requires honoring the approved milestone policy. Plan decisions DR-002 and DR-004 require independent milestone reports and original integrated rolling-smoke receipts before Judge. Those admitted reports and receipts are absent from this bound bundle; task-local verification and final Candidate probes do not establish historical milestone compliance. Discovery explicitly leaves historical rolling-milestone scheduling unverified, and no admitted waiver closes that obligation. Hold for missing milestone evidence; no product defect or failed product claim is asserted.",
+      "operation_id": "wop-prd-lanes-final-judge-prd-trig-evt-7d9ffab6-438d765cb1f3",
+      "closure_event": "evt-7d9ffab6d9a8",
+      "consumption": {
+        "policy_ref": "",
+        "read_ledger_digest": "6493b989f62989c14e0a901e05733d95e63b03e2920dbb36d5c29db4733886e2",
+        "read_ledger_ref": "artifacts/attempts/run-fanout-prd-lanes-final-evt-7d9ffab6-judge-prd/read-ledger-6493b989f62989c1.jsonl",
+        "status": "satisfied"
+      },
+      "milestone_originals": [],
+      "stage_targets": {}
+    }
+  ]
+}
