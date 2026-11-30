@@ -1,0 +1,79 @@
+from copy import deepcopy
+
+import pytest
+import yaml
+
+from zf.core.workflow.product_milestone_policy import parse_policy
+from zf.runtime.product_milestone_admission import approved_policy, validate_milestone_plan
+from tests.e2e.test_product_milestone_handoff import product_spec
+from tests.e2e.test_software_program_wait_handoff import submitted_software_program
+from tests.test_workflow_registered_controller import assembly
+
+
+POLICY = {"required_milestones": ["A", "B"], "independent": True, "retry_reader_execution_once": True}
+META = {"task_pipeline": {"mode": "blocking", "pools": {"verify": {"role_instances": ["verify-lane-0", "verify-lane-1"]}}}}
+
+
+def task(name):
+    return {"task_id": name, "acceptance_criteria": [{"id": name, "verification_command_ids": [name]}],
+            "validation": {"commands": [{"id": name, "command": "python -m unittest", "acceptance_ids": [name],
+                                        "tier": "runtime", "rolling_smoke": True}]}}
+
+
+@pytest.mark.parametrize("raw", [{"independent": True}, {"required_milestones": ["x", "x"]},
+                                 {"retry_reader_execution_once": "yes"}, {"minimum_milestones": True}, {"surprise": 1}])
+def test_invalid_policy(raw):
+    with pytest.raises(ValueError):
+        parse_policy(raw)
+
+
+def test_signed_gate_scopes_and_dependencies():
+    policy = {**POLICY, "independent_milestones": ["A", "B"]}
+    spec = product_spec("run")
+    plan = {"tasks": [task("A"), task("B")]}
+    a = plan["tasks"][0]
+    for owner in ("human", "candidate_verify"):
+        a["acceptance_criteria"].append({"id": owner, "verification_owner": owner})
+    a["acceptance_criteria"].append({"id": "informational", "mandatory": False})
+    validate_milestone_plan(policy, spec, plan, META)
+    validate_milestone_plan({}, {}, {}, {})
+    with pytest.raises(ValueError, match="required"):
+        validate_milestone_plan(policy, {}, plan, META)
+    without = {k: v for k, v in spec.items() if k != "product_milestones"}
+    with pytest.raises(ValueError, match="at least 2, found 0"):
+        validate_milestone_plan({"minimum_milestones": 2}, without, plan, META)
+    with pytest.raises(ValueError, match="registered independent Reader"):
+        validate_milestone_plan(policy, spec, plan, {})
+    a["validation"]["commands"][0]["rolling_smoke"] = False
+    b = plan["tasks"][1]
+    b["validation"]["commands"][0]["acceptance_ids"].append("A")
+    with pytest.raises(ValueError, match="A.A.A lacks"):
+        validate_milestone_plan(policy, spec, plan, META)
+    a["validation"]["commands"][0]["rolling_smoke"] = True
+    a["blocked_by"] = ["middle"]
+    plan["tasks"].append({**task("middle"), "blocked_by": ["B"]})
+    with pytest.raises(ValueError, match="cross-slice"):
+        validate_milestone_plan(policy, spec, plan, META)
+
+
+def test_approved_software_policy_and_preflight_survive_config_change(assembly, monkeypatch):
+    from zf.runtime.plan_candidate_preflight import evaluate_plan_candidate_preflight
+    from zf.runtime.plan_artifact_package import admit_plan_artifact_package_for_payload, PlanArtifactPackageError
+    base, _, _, _, writer = assembly
+    docs = list(yaml.safe_load_all(base.read_text()))
+    config = next(d["spec"] for d in docs if d.get("kind") == "ZfConfig") if "kind" in docs[0] else docs[0]
+    config.setdefault("workflow", {})["product_milestone_policy"] = deepcopy(POLICY)
+    base.write_text(yaml.safe_dump_all(docs, sort_keys=False))
+    state, run, source, runtime, _ = submitted_software_program(assembly, monkeypatch)
+    root = approved_policy(state, run)
+    assert root["required_milestones"] == ["A", "B"] and root["retry_reader_execution_once"] is True
+    assert root["program_ref"] == source.payload["software_program_ref"]
+    assert not approved_policy(state, run + "-other")
+    flow = {"flow_kind": "prd", "artifact_package": {"mode": "blocking"}}
+    result = evaluate_plan_candidate_preflight(state_dir=state, project_root=base.parent, reports=[],
+                manifest={"workflow_run_id": run}, metadata=flow)
+    assert any(e["code"] == "product_milestone_obligation" for e in result["errors"])
+    with pytest.raises(PlanArtifactPackageError, match="blocking"):
+        admit_plan_artifact_package_for_payload(state_dir=state, project_root=base.parent, event_writer=writer,
+            events=runtime.event_log.read_all(), payload={}, workflow_run_id=run, flow_kind="prd",
+            producer_stage_id="plan", goal_id="goal", metadata={"artifact_package": {"mode": "off"}})

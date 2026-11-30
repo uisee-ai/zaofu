@@ -554,6 +554,9 @@ def _prepare_synthesis_operation(
             catalog["run_program"].update(revision_mode="bounded", max_program_revisions=3)
         if request.get("kind") == "prd":
             catalog["run_program"]["software_request"] = True
+            policy = getattr(getattr(config, "workflow", None), "product_milestone_policy", {})
+            if policy:
+                catalog["run_program"]["product_milestone_policy"] = policy
     operation_request = {
         "request_id": request_id,
         "request_revision": revision,

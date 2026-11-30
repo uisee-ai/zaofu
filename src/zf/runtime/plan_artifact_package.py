@@ -677,6 +677,10 @@ def prepare_plan_artifact_package(
         ),
         None,
     )
+    from zf.runtime.product_milestone_admission import approved_policy, requires_milestones, validate_milestone_plan
+    milestone_policy = approved_policy(state_dir, workflow_run_id, events=event_list) if flow_kind == "prd" else {}
+    if not product_acceptance_port and requires_milestones(milestone_policy):
+        raise PlanArtifactPackageError("plan_ports.product_acceptance_spec is required by the approved milestone policy")
     if not product_acceptance_port and prior_body:
         from zf.runtime.product_milestones import contract_from_package
         if contract_from_package(state_dir, prior_body).get("product_milestones"):
@@ -725,6 +729,7 @@ def prepare_plan_artifact_package(
             product_acceptance_spec = bind_reader_obligations(product_acceptance_spec, candidate_team,
                 frozen="product_acceptance_spec" not in explicit_ports)
             validate_candidate_reader_inputs(product_acceptance_spec, metadata or {}, candidate_port_body)
+            validate_milestone_plan(milestone_policy, product_acceptance_spec, task_map, metadata or {})
             from zf.runtime.product_milestones import check_plan_continuity
             check_plan_continuity(state_dir, product_acceptance_spec, prior_package=prior_body,
                 ports=bound_ports, task_ids=[t.get("task_id") for t in (task_map or {}).get("tasks", [])],
@@ -836,9 +841,13 @@ def admit_plan_artifact_package_for_payload(
     """
 
     mode = artifact_package_mode(metadata)
+    event_list = list(events)
+    if mode != "blocking" and flow_kind == "prd":
+        from zf.runtime.product_milestone_admission import approved_policy, requires_milestones
+        if requires_milestones(approved_policy(state_dir, workflow_run_id, events=event_list)):
+            raise PlanArtifactPackageError("Signed product milestones require blocking Plan package admission")
     if mode == "off":
         return {"artifact_package_mode": "off"}
-    event_list = list(events)
     reduced_before = reduce_plan_artifact_packages(
         event_list,
         workflow_run_id=workflow_run_id,
@@ -878,6 +887,13 @@ def admit_plan_artifact_package_for_payload(
                 "sha256": reusable["package_digest"],
             },
         )
+        if flow_kind == "prd":
+            from zf.runtime.product_milestone_admission import approved_policy, requires_milestones, validate_milestone_plan
+            policy = approved_policy(state_dir, workflow_run_id, events=event_list)
+            if requires_milestones(policy):
+                ports = {p["logical_name"]: p for p in [*current_body["inherited"], *current_body["produced"]]}
+                spec = hydrate_sidecar_ref(state_dir, ports["product_acceptance_spec"]).payload if "product_acceptance_spec" in ports else {}
+                validate_milestone_plan(policy, spec, hydrate_sidecar_ref(state_dir, ports["task_map"]).payload, metadata or {})
         from zf.runtime.plan_output_lineage import (
             assert_package_explicit_ports_match, assert_package_task_map_matches,
         )

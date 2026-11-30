@@ -312,6 +312,17 @@ def evaluate_plan_candidate_preflight(
         ))
 
     product_acceptance = port_bodies.get("product_acceptance_spec")
+    if flow_kind == "prd":
+        from zf.runtime.product_milestone_admission import approved_policy, requires_milestones, validate_milestone_plan
+        run_id = str(manifest.get("workflow_run_id") or trigger.get("workflow_run_id") or trigger.get("run_id") or "")
+        try:
+            policy = approved_policy(state_dir, run_id)
+            from zf.runtime.plan_artifact_package import artifact_package_mode
+            if requires_milestones(policy) and artifact_package_mode(metadata) != "blocking":
+                raise ValueError("Signed product milestones require blocking Plan package admission")
+            validate_milestone_plan(policy, product_acceptance, task_map or {}, metadata or {})
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            _error(errors, "product_milestone_obligation", "plan_ports.product_acceptance_spec", str(exc))
     if isinstance(product_acceptance, Mapping):
         errors.extend(_product_acceptance_spec_errors(
             product_acceptance,

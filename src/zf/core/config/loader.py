@@ -361,7 +361,7 @@ _KNOWN_WORKFLOW_KEYS = frozenset({
     "run_limits",
     "allow_unverified_candidate",  # ⑤c 合并候选树门显式豁免(2026-07-08)
     "candidate_quality_source",
-    "impl_self_check_required",
+    "impl_self_check_required", "product_milestone_policy",
     "orchestration",
 })
 _KNOWN_ROLE_KEYS = frozenset({
@@ -635,6 +635,14 @@ def _build_inline_overrides(data: dict | None) -> "WorkflowInlineOverrides":
             data.get("audit_event") or "workflow.inline_override"
         ),
     )
+
+
+def _product_milestone_policy(raw: object) -> dict:
+    from zf.core.workflow.product_milestone_policy import parse_policy
+    try:
+        return parse_policy(raw)
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
 
 
 def _parse_plan_approval_enabled(raw: object, *, default: bool = False) -> bool:
@@ -3009,6 +3017,7 @@ def load_config(path: Path, *, source_text: str | None = None) -> ZfConfig:
             impl_self_check_required=bool(
                 workflow_data.get("impl_self_check_required", False)
             ),
+            product_milestone_policy=_product_milestone_policy(workflow_data.get("product_milestone_policy", {})),
             orchestration=_build_workflow_orchestration(
                 workflow_data.get("orchestration")
             ),

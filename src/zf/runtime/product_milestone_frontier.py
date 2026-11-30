@@ -289,6 +289,23 @@ def handoff(runtime, source, events, generation, *, dispatch=True, supplemental=
             },
         )
     for row in states:
+        if dispatch and not supplemental and row["status"] == "blocked":
+            from zf.runtime.product_milestone_retry import request_retry
+            for role, review in row["reviews"].items():
+                if not review.get("execution_failure") or role in row.get("retried_reviews", {}):
+                    continue
+                op = next((o for o in active.values()
+                           if o.get("call_result_admitted_event_id") == review["source_event_id"]
+                           and o.get("status") == "settled"), None)
+                if op:
+                    # A concurrent newer generation or terminal may have retired this handoff.
+                    try:
+                        request_retry(state, runtime.event_log, runtime.event_writer, op["operation_id"],
+                                      apply=True, runtime=runtime)
+                    except ValueError as exc:
+                        if str(exc) not in {"The failed milestone review is no longer the active handoff",
+                                            "The original Run must be active"}:
+                            raise
         if row["status"] in {"rework_required", "blocked"}:
             _emit(
                 runtime,

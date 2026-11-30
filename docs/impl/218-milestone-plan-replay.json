@@ -1,0 +1,67 @@
+{
+  "method": "Read-only validation of digest-verified admitted Plan packages",
+  "work_dispatched": 0,
+  "samples": {
+    "parcel": {
+      "run": "workflow-255b4bdd73030880",
+      "admission_event": "evt-b1a2ccfd6335",
+      "package_digest": "bdc27c4b2f992e194cad8ef3aa69bb312a88f830a93d700017ff1a985a40da62",
+      "outcome": "failed",
+      "diagnostics": [
+        "product_acceptance_spec.product_milestones requires at least 1, found 0"
+      ],
+      "final_only": [
+        "AC-LABEL",
+        "AC-QUOTE",
+        "AC-DELIVERY"
+      ],
+      "policy_under_test": {
+        "minimum_milestones": 1
+      }
+    },
+    "sudoku_first": {
+      "run": "workflow-cd47b0dfe62c7091",
+      "admission_event": "evt-2e202d4536cb",
+      "package_digest": "838029a0f12265d29189462766bc4cd07a2853e4e0a7133d371116ed665effd9",
+      "outcome": "failed",
+      "diagnostics": [
+        "moves.SUDOKU-MOVES.AC-M-NEW lacks a task-local rolling_smoke command with reciprocal acceptance_ids (declared=['moves-cli', 'full-suite'], rolling=['moves-smoke'])",
+        "moves.SUDOKU-MOVES.AC-M-PLAY lacks a task-local rolling_smoke command with reciprocal acceptance_ids (declared=['moves-cli', 'full-suite'], rolling=['moves-smoke'])",
+        "status.SUDOKU-STATUS.AC-S-CHECK lacks a task-local rolling_smoke command with reciprocal acceptance_ids (declared=['status-cli', 'full-suite'], rolling=['status-smoke'])",
+        "status.SUDOKU-STATUS.AC-S-RESUME lacks a task-local rolling_smoke command with reciprocal acceptance_ids (declared=['playthrough', 'full-suite'], rolling=['status-smoke'])",
+        "product_milestones[moves,status] require distinct tasks without cross-slice dependencies"
+      ],
+      "final_only": [],
+      "policy_under_test": {
+        "required_milestones": [
+          "moves",
+          "status"
+        ],
+        "independent_milestones": [
+          "moves",
+          "status"
+        ]
+      }
+    },
+    "sudoku_second": {
+      "run": "workflow-52fd7f272d380103",
+      "admission_event": "evt-1784fc03e176",
+      "package_digest": "96319b1e6f078d987cc52d5c305df377057614a789125550df16c1a93e697d2e",
+      "outcome": "passed",
+      "diagnostics": [],
+      "final_only": [
+        "AC-FINAL"
+      ],
+      "policy_under_test": {
+        "required_milestones": [
+          "moves",
+          "status"
+        ],
+        "independent_milestones": [
+          "moves",
+          "status"
+        ]
+      }
+    }
+  }
+}

@@ -1049,6 +1049,8 @@ class WorkflowConfig:
     # plan.approval.requested 等 operator 批。fanout 触发语义恒挂
     # plan.approved —— 开关只决定这枚事件由谁铸。
     plan_approval_enabled: bool = False
+    # Owner policy, frozen into an authored PRD program before approval.
+    product_milestone_policy: dict = field(default_factory=dict)
 
     # 2026-07-08(controller review ⑤c):多 lane fanout_writer 无
     # quality_gates 时 `zf start`/`zf validate` fail-closed(candidate

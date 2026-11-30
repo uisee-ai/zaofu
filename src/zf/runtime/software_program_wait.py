@@ -40,7 +40,12 @@ def _program(runtime, source, events):
         raise PipelineBindingError(
             "Active software program lacks its approved root Run binding"
         )
-    contract = load_bound_run_contract(runtime.state_dir, source.payload)
+    return approved_software_program(runtime.state_dir, source)
+
+
+def approved_software_program(state, source):
+    """Read the immutable program through its admitted invocation and proposal."""
+    contract = load_bound_run_contract(state, source.payload)
     workflow = contract["workflow"]
     ref = workflow.get("software_program_ref")
     if (
@@ -50,9 +55,9 @@ def _program(runtime, source, events):
         or workflow["proposal_digest"] != source.payload["workflow_generation"]
     ):
         raise PipelineBindingError("Software program and approved Run contract differ")
-    proposal = hydrate_sidecar_ref(runtime.state_dir, workflow["proposal_ref"]).payload
+    proposal = hydrate_sidecar_ref(state, workflow["proposal_ref"]).payload
     return read_software_program(
-        runtime.state_dir,
+        state,
         ref,
         request_id=proposal["request_id"],
         revision=proposal["request_revision"],
