@@ -62,6 +62,8 @@ def controller_catalog() -> dict[str, dict[str, Any]]:
         completion = completion_profile({}, {"effective_flow_metadata": config.workflow.flow_metadata})
         result[entry.id] = {
             "id": entry.id, "digest": _digest(documents),
+            **({"product_milestone_policy": config.workflow.product_milestone_policy}
+               if config.workflow.product_milestone_policy else {}),
             "label": entry.label, "description": entry.description,
             "flow_family": flow["kind"], "version": flow.get("metadata", {}).get("version", ""),
             "lanes": flow["spec"].get("lanes"),

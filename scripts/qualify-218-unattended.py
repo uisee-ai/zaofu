@@ -122,10 +122,9 @@ def main():
     catalog.mkdir()
     shutil.copytree(engine / "examples/prod/controller/common", catalog / "examples/prod/controller/common")
     shutil.copytree(engine / "skills", catalog / "skills")
-    for source, dest in [(engine / "zf-prd-v5.yaml", catalog / "zf-prd-v5.yaml"), (project / "zf.yaml", project / "zf.yaml")]:
-        docs = list(yaml.safe_load_all(source.read_text()))
-        configure(docs)
-        dest.write_text(yaml.safe_dump_all(docs, sort_keys=False, allow_unicode=True))
+    docs = list(yaml.safe_load_all((engine / "zf-prd-v5.yaml").read_text()))
+    configure(docs)
+    (catalog / "zf-prd-v5.yaml").write_text(yaml.safe_dump_all(docs, sort_keys=False, allow_unicode=True))
     os.environ.pop("TMUX", None)
     for key in ("ZF_PROJECT_ROOT", "ZF_STATE_DIR"):
         os.environ.pop(key, None)
@@ -137,11 +136,16 @@ def main():
     cfg = load_config(project / "zf.yaml")
     state = project / cfg.project.state_dir
     require(not state.exists(), "runtime state already exists")
-    for path in (catalog / "zf-prd-v5.yaml", project / "zf.yaml"):
-        check_config(load_config(path))
+    intake_roles = {r.instance_id: (r.model, r.model_reasoning_effort) for r in cfg.roles}
+    oa = cfg.workflow.orchestration.oa_profile
+    require(intake_roles.get(oa) == (OA, "high") and all(v == (WORKER, "high") for name, v in intake_roles.items() if name != oa),
+            "clean intake config model assignments")
+    check_config(load_config(catalog / "zf-prd-v5.yaml"))
     registered = controller_catalog()
     require(len(registered) == 1, "qualification requires one registered controller")
     controller = next(iter(registered.values()))
+    require(controller.get("product_milestone_policy") == POLICY, "registered policy visible before OA")
+    require(not git(project, "status", "--porcelain", "--untracked-files=no"), "intake dirtied the delivery baseline")
     require(controller["task_pipeline"]["mode"] == "blocking" and controller["completion_profile"]["id"] == "software_delivery",
             "expected blocking registered controller")
     pending = [name for r in load_config(catalog / "zf-prd-v5.yaml").roles for name in r.skills]

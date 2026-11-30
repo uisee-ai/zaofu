@@ -56,6 +56,26 @@ def test_signed_gate_scopes_and_dependencies():
         validate_milestone_plan(policy, spec, plan, META)
 
 
+def test_registered_policy_binds_the_unchanged_project_baseline(assembly):
+    from zf.runtime.software_program_proposal import freeze_software_program
+    from zf.runtime.sidecar_refs import hydrate_sidecar_ref
+    from zf.runtime.workflow_registered_controller import controller_catalog
+    from tests.test_software_program_pipeline import SOURCE
+
+    _, state, request, body, _ = assembly
+    parameters = body["short_flow_spec"]["parameters"]
+    controllers = controller_catalog()
+    controllers[parameters["controller_id"]]["product_milestone_policy"] = POLICY
+    result = {**body, "returned_program": {"source": SOURCE}}
+    catalog = {"registered_controllers": controllers, "effective_policy_digest": "fixture"}
+    def freeze():
+        return freeze_software_program(state, result, request=request, parameters=parameters, catalog=catalog)
+    assert hydrate_sidecar_ref(state, freeze()).payload["product_milestone_policy"] == POLICY
+    catalog["run_program"] = {"product_milestone_policy": {"minimum_milestones": 1}}
+    with pytest.raises(ValueError, match="conflicts"):
+        freeze()
+
+
 def test_approved_software_policy_and_preflight_survive_config_change(assembly, monkeypatch):
     from zf.runtime.plan_candidate_preflight import evaluate_plan_candidate_preflight
     from zf.runtime.plan_artifact_package import admit_plan_artifact_package_for_payload, PlanArtifactPackageError

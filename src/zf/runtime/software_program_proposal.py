@@ -63,9 +63,13 @@ def freeze_software_program(state_dir, result, *, request, parameters, catalog):
         "policy_digest": digest(catalog["effective_policy_digest"]),
     }
     policy = catalog.get("run_program") or {}
-    if policy.get("product_milestone_policy"):
+    owner_policy = policy.get("product_milestone_policy")
+    controller_policy = selected.get("product_milestone_policy")
+    if owner_policy and controller_policy and owner_policy != controller_policy:
+        raise RunProgramError("The selected controller conflicts with the project milestone policy")
+    if owner_policy or controller_policy:
         from zf.core.workflow.product_milestone_policy import parse_policy
-        frozen["product_milestone_policy"] = parse_policy(policy["product_milestone_policy"])
+        frozen["product_milestone_policy"] = parse_policy(owner_policy or controller_policy)
     if policy.get("revision_mode") == "bounded":
         frozen["revision_policy"] = {
             "revision_mode": "bounded",
