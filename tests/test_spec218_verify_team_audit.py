@@ -64,7 +64,7 @@ def test_judge_must_read_the_frozen_teams_originals_in_its_own_attempt(tmp_path)
     event = ZfEvent(type="workflow.call.result.admitted", origin="kernel", payload={
         **invocation, "control_result_schema": "goal-closure-result.v1", "control_result_ref": signed})
     reads = [{**invocation, "consumer_actor": "judge", "consumer_purpose": "thin-judge-goal-closure", "source_id": k,
-              "artifact_sha256": v, "provider_delivery_status": "observed_in_transcript", "returned_bytes": 40, "status": "read"}
+              "artifact_sha256": v, "json_path": "$", "provider_delivery_status": "observed_in_transcript", "returned_bytes": 40, "status": "read"}
              for k, v in expected.items()]
     def audit():
         event.payload["read_ledger_ref"] = write_sidecar_text(tmp_path, "artifacts/test/reads.jsonl",
@@ -73,6 +73,9 @@ def test_judge_must_read_the_frozen_teams_originals_in_its_own_attempt(tmp_path)
                                   {"plan": plan}, [{"task": "A", "transfers": [transfer]}], "run")
 
     assert audit()["all_originals_read"]
+    reads[-1]["json_path"] = "$.summary"
+    assert not audit()["all_originals_read"]
+    reads[-1]["json_path"] = "$"
     reads[-1]["consumer_purpose"] = "task-verify"
     assert not audit()["all_originals_read"]
     reads[-1]["consumer_purpose"] = "thin-judge-goal-closure"

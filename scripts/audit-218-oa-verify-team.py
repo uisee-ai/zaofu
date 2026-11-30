@@ -241,9 +241,10 @@ def judge_team_receipt(state, events, results, plans, opinions, run):
     reads = []
     for source, digest in sorted(required.items()):
         observed = ledger_reads(state, event, source=source, digest=digest, consumer=body["role_instance"]) if provided.get(source) == digest else []
-        rows = [r for r in observed if r["consumer_purpose"] == "thin-judge-goal-closure"]
+        rows = [r for r in observed if r["consumer_purpose"] == "thin-judge-goal-closure" and r["json_path"] == "$"]
         reads.append({"source": source, "sha256": digest, "granted": bool(digest and provided.get(source) == digest),
-                      "provider_observations": len(rows), "returned_bytes": sum(r["returned_bytes"] for r in rows)})
+                      "provider_observations": len(rows), "returned_bytes": sum(r["returned_bytes"] for r in rows),
+                      "root_pages": [[r["page_start"], r["page_end"], r["page_total"]] for r in rows]})
     complete = bool(bound and tasks and current_signers and any(k.startswith("verify-team-opinion-") for k in required)
                     and provided == required and len(provided) == len(originals)
                     and all(r["granted"] and r["provider_observations"] for r in reads))
