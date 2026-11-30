@@ -76,21 +76,30 @@ def test_reader_scoped_admission_rejects_wrong_scope_or_unverified_results(tmp_p
 
 
 @pytest.mark.parametrize("fault", ["", "missing_owner", "stale_freeze", "pending_input", "unadmitted",
-                                    "wrong_role_verdict", "global_assertion_missing", "duplicate", "valid_redrive"])
+                                    "wrong_role_verdict", "global_assertion_missing", "duplicate", "valid_redrive",
+                                    "stall_after_verification", "new_freeze_after_stall", "seat_used_stall"])
 def test_only_full_current_scoped_group_reaches_discovery_report(tmp_path: Path, plan, fault: str):
     spec, package, descriptor = plan
     freeze = _event("candidate.ready", schema_version="candidate-freeze-receipt.v1", status="frozen",
                     candidate_head_commit=product.TARGET, plan_artifact_package_digest=package["sha256"])
+    freeze.payload["freeze_id"] = "original-freeze"
     events = [freeze]
     if fault == "valid_redrive":
         events.append(_event("candidate.ready", candidate_snapshot_event_id=freeze.id))
-    events.append(_event("fanout.started", fanout_id="readers", trigger_event_id=events[-1].id))
+    trigger = events[-1]
+    seat_freeze = freeze
+    if fault == "seat_used_stall":
+        seat_freeze = _event("candidate.ready", **freeze.payload, original_trigger_event_id=freeze.id,
+                             redispatch_attempt=1, redispatch_fingerprint="stall")
+        seat_freeze.actor = "zf-stall-redispatch"
+        events.append(seat_freeze)
+    events.append(_event("fanout.started", fanout_id="readers", trigger_event_id=trigger.id))
     for role in ("behavior", "boundary"):
         if fault == "missing_owner" and role == "boundary":
             continue
         child = _event("verify.child.completed", fanout_id="readers", target_commit=product.TARGET,
                        task_map_generation=product.GENERATION)
-        result, op = _reader(plan, role, freeze.id)
+        result, op = _reader(plan, role, seat_freeze.id)
         if fault == "wrong_role_verdict" and role == "boundary":
             result.payload.update(verdict="rejected", requirement_results=[
                 {**result.payload["requirement_results"][0], "status":"failed"}])
@@ -123,14 +132,19 @@ def test_only_full_current_scoped_group_reaches_discovery_report(tmp_path: Path,
     if fault == "pending_input":
         discovery.payload["result_refs"] = []
     events.extend([success, discovery, _event("fanout.started", fanout_id="discovery", trigger_event_id=discovery.id)])
-    if fault == "stale_freeze":
+    if fault in {"stall_after_verification", "new_freeze_after_stall"}:
+        copy = _event("candidate.ready", **freeze.payload, original_trigger_event_id=freeze.id,
+                      redispatch_attempt=1, redispatch_fingerprint="stall")
+        copy.actor = "zf-stall-redispatch"
+        events.append(copy)
+    if fault in {"stale_freeze", "new_freeze_after_stall"}:
         events.append(_event("candidate.ready", **freeze.payload))
     formal = bind_product_acceptance_report(
         _discovery_result(product._report(descriptor, include_visual=fault != "global_assertion_missing")),
         state_dir=tmp_path, operation={**_discovery_operation(package), "fanout_id": "discovery"},
         events=events, source_event_id="whole",
     )
-    passed = fault in {"", "valid_redrive"}
+    passed = fault in {"", "valid_redrive", "stall_after_verification", "seat_used_stall"}
     assert bool(formal.issues) != passed, formal.issues
     if passed:
         assert formal.payload["product_acceptance_report_digest"]

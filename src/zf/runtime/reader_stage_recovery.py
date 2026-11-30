@@ -119,6 +119,17 @@ def repaired_reader_stage_trigger(
     if semantic_recovery:
         trigger.payload['candidate_verification_recovery_key'] = payload['candidate_verification_recovery_key']
         trigger.payload['orchestrator_decision_event_id'] = semantic_recovery
+    if trigger.type == "flow.discovery.requested" and trigger.payload.get("candidate_head_commit"):
+        from zf.runtime.goal_candidate_batch import discovery_follows_publication
+
+        by_id = {e.id: e for e in events}
+        original = by_id.get(starts[matches[0]].payload.get("trigger_event_id"))
+        publication = by_id.get(trigger.payload.get("source_event_id") or "")
+        if (not publication or publication.origin != "kernel" or publication.type not in {"test.passed", "verify.passed"}
+                or _event_run_id(publication) != run_id
+                or not discovery_follows_publication(events, by_id, original, trigger.type, publication.id)):
+            raise ValueError("Discovery retry lacks the original successful Candidate Verify publication")
+        trigger.payload["verification_event_id"] = publication.id
     if trigger.type == 'candidate.ready':
         from zf.runtime.candidate_verification_authority import frozen_candidate_for_payload
         native = frozen_candidate_for_payload(events, run_id, payload=trigger.payload)

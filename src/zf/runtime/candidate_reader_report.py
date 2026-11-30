@@ -113,6 +113,7 @@ def validate_integration_readers(
     """Require admitted results of all and only the owners in this discovery's predecessor."""
     from zf.runtime.candidate_verification_authority import frozen_candidate_for_payload
     from zf.runtime.flow_discovery_context import _admitted_verify_results
+    from zf.runtime.fanout_retrigger_guard import stall_trigger_original
 
     run = expected["workflow_run_id"]
     fanout = operation.get("fanout_id") or (operation.get("result_identity") or {}).get("fanout_id")
@@ -135,10 +136,16 @@ def validate_integration_readers(
     history = list(events)
     freeze = frozen_candidate_for_payload(history, run, payload={"candidate_event_id": trigger.id})
     current = frozen_candidate_for_payload(history, run, payload={})
-    if (not freeze or not current or freeze.id != current.id or freeze.origin != "kernel"
+    # A Stall redelivery has its own dispatch ID, but the accepted results still own
+    # the original freeze. A genuinely new publication, even at the same Git SHA, must differ.
+    source_freeze = stall_trigger_original(history, freeze) if freeze else None
+    active_freeze = stall_trigger_original(history, current) if current else None
+    if (not source_freeze or not active_freeze or source_freeze.id != active_freeze.id
+            or freeze.origin != "kernel" or source_freeze.origin != "kernel"
             or freeze.payload.get("candidate_head_commit") != expected["target_commit"]
             or freeze.payload.get("plan_artifact_package_digest") != package_digest):
-        raise ValueError("Candidate integration results are not bound to the current freeze")
+        raise ValueError("Candidate Reader fanout does not match the active freeze event, Git target or Plan digest; "
+                         "the kernel must reconcile its receipts before this report can pass")
     admissions = [e for e in events if e.type != "workflow.call.result.admitted" or e.origin == "kernel"]
     refs = _admitted_verify_results(admissions, payload=discovery.payload, fanout_id=readers)
     offered = {(row.get("ref"), row.get("sha256")) for row in discovery.payload.get("result_refs") or []
@@ -153,8 +160,10 @@ def validate_integration_readers(
         role = body.get("role_instance")
         scope = body.get("candidate_reader_scope") or {}
         _verify_assignment(spec, scope, role, expected["target_commit"], package_digest)
+        seat = by_id.get(scope["candidate_event_id"])
+        seat_freeze = stall_trigger_original(history, seat) if seat and seat.type == "candidate.ready" and seat.origin == "kernel" else None
         if (role in by_role or body.get("fanout_id") != readers
-                or scope["candidate_event_id"] != freeze.id or body.get("target_commit") != expected["target_commit"]
+                or not seat_freeze or seat_freeze.id != source_freeze.id or body.get("target_commit") != expected["target_commit"]
                 or body.get("workflow_run_id") != run or body.get("task_map_generation") != expected["task_map_generation"]
                 or body.get("product_acceptance_spec_digest") != expected["product_acceptance_spec_digest"]
                 or body.get("execution_status") != "completed" or body.get("verdict") != "passed"):
