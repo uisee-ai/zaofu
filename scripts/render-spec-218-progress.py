@@ -65,6 +65,13 @@ def task_rows(body: str) -> list[list[str]]:
     return rows
 
 
+def judge_reads(receipt: dict) -> str:
+    sources = receipt.get("originals", [])
+    if not sources:
+        return "—"
+    return f"{sum(bool(s.get('complete_root')) for s in sources)}/{len(sources)}"
+
+
 def team_comparison(trial: dict) -> str:
     proof = trial["proof"]
     baseline = trial["shadow_control"]
@@ -75,18 +82,18 @@ def team_comparison(trial: dict) -> str:
         outcome = "Judge 暂停交付" if receipt.get("verdict") == "blocked" else (
             "汇总回执被拒" if previous["aggregate_rejections"] else "派发取消")
         rows.append((f"正式运行 {index}", previous["run"], "已采用", len(previous["child_dispatches"]),
-                     len(previous["verified_transfers"]), sum(bool(s["provider_observations"]) for s in receipt.get("originals", [])), outcome))
+                     len(previous["verified_transfers"]), judge_reads(receipt), outcome))
     selected = any(c["applied"] for c in proof["checkpoints"])
     qualified = trial["qualification"]["unattended_release_and_oracles"]
     judge = proof.get("judge_team_evidence", {})
     current_outcome = "交付与独立实玩通过" if qualified else ("Judge 暂停交付" if judge.get("verdict") == "blocked" else "等待交付验收")
     rows.append(("当前实测", proof["run"], "已采用" if selected else "待决策",
                  sum(len(o["child_dispatches"]) for o in proof["opinions"]), len(proof["verified_transfers"]),
-                 sum(bool(s["provider_observations"]) for s in judge.get("originals", [])), current_outcome))
+                 judge_reads(judge), current_outcome))
     cells = "".join("<tr>" + "".join(f"<td>{html.escape(str(value))}</td>" for value in row) + "</tr>" for row in rows)
     return ('<h3 id="oa-team">OA 根据 Plan 证据调整 Task Verify 分工</h3>'
             '<table class="skill-table"><thead><tr><th>样本</th><th>Run</th><th>OA 分工</th>'
-            '<th>额外 Reader 派发</th><th>主验证者已签收</th><th>Judge 实读组队原件</th><th>结果</th></tr></thead>'
+            '<th>额外 Reader 派发</th><th>主验证者已签收</th><th>Judge 完整读取的组队原件</th><th>结果</th></tr></thead>'
             f'<tbody>{cells}</tbody></table>')
 
 def sections(rows: list[list[str]], trial: dict) -> tuple[str, str]:
