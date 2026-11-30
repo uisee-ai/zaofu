@@ -34,8 +34,11 @@ def native_command(client, args, env, key_file=KEY_FILE):
     env = dict(env)
     url = env.get(URL_VARIABLE[client])
     direct = env.get('ZF_CPA_ACCESS_PATH') == 'direct'
-    if direct and (not url or env.get('ZF_CPA_MODEL_GUARD') == '1'):
-        raise ValueError('direct CPA endpoint unavailable')
+    if direct:
+        if env.get('ZF_CPA_MODEL_GUARD') == '1':
+            raise ValueError('conflicting CPA access paths')
+        if not url and env.get('ZF_CPA_PERSONAL_CLIENT') != client:
+            raise ValueError('direct CPA endpoint unavailable')
     if url:
         if env.get('ZF_CPA_MODEL_GUARD') == '1':
             from uuid import UUID

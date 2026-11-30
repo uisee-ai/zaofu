@@ -202,6 +202,12 @@ def test_direct_cli_surfaces_revocation_on_the_current_turn(tmp_path):
     assert effective["ANTHROPIC_AUTH_TOKEN"] == key.read_text()
     with pytest.raises(ValueError):
         cpa_client.native_command("codex", [], env, key_file=key)
+    mixed = {**env, "ZF_CPA_PERSONAL_CLIENT": "codex"}
+    argv, effective = cpa_client.native_command("codex", ["--version"], mixed, key_file=tmp_path / "absent")
+    assert argv == [str(cpa_client.NATIVE_BIN / "codex"), "--version"]
+    assert effective == mixed
+    with pytest.raises(ValueError, match="endpoint unavailable"):
+        cpa_client.native_command("claude", [], {**mixed, "ZF_CPA_CLAUDE_URL": ""}, key_file=key)
 
 
 def test_direct_turns_and_terminal_use_profile_model_without_reserving(managed, monkeypatch):
