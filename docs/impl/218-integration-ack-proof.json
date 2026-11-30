@@ -90,5 +90,61 @@
       ],
       "scope": "isolated Git repository"
     }
-  ]
+  ],
+  "final_ship_acknowledgement": {
+    "engine": "dd8c3a18",
+    "scope": "Isolated real Git and native final ShipService, accepted goal inputs supplied by a fixture. No live Run or model was used.",
+    "cases": [
+      {
+        "interrupt_before_append": "run.delivery.settled",
+        "child_exit": 86,
+        "delivery_operation_id": "delivery-qualification-claim",
+        "request": "evt-8d63b66717b9",
+        "claim_target": "35d521000aed74d9aab7a758a9ec114dfef6a193",
+        "target_branch": "main",
+        "original_head": "7989ad4b36466650ddb23afb9a7957dcaa825d9f",
+        "head_after_crash": "a0f8b5191a18ccccf063952ea08b9bf6a89f8412",
+        "head_after_two_reconciliations": "a0f8b5191a18ccccf063952ea08b9bf6a89f8412",
+        "first_parent_landed_commits": 1,
+        "final_tags": [
+          "pdd/QUAL-DELIVERY-final"
+        ],
+        "native_effect_state": "confirmed",
+        "audit_counts": {
+          "run.delivery.requested": 1,
+          "ship.started": 1,
+          "ship.completed": 1,
+          "run.delivery.settled": 1,
+          "run.delivery.blocked": 0,
+          "run.goal.completed": 1
+        },
+        "recovery_event": "evt-688bca5ae39a"
+      },
+      {
+        "interrupt_before_append": "ship.completed",
+        "child_exit": 86,
+        "delivery_operation_id": "delivery-qualification-claim",
+        "request": "evt-936b1385a5bc",
+        "claim_target": "79bc07934bb44c2809d81f846d0ca871b7b9859c",
+        "target_branch": "main",
+        "original_head": "1543034721f378cb939c1ea96151391b8ae9af22",
+        "head_after_crash": "aec6dec6fb3774849367aa6220c133d7400d02c3",
+        "head_after_two_reconciliations": "aec6dec6fb3774849367aa6220c133d7400d02c3",
+        "first_parent_landed_commits": 1,
+        "final_tags": [
+          "pdd/QUAL-DELIVERY-final"
+        ],
+        "native_effect_state": "unknown",
+        "audit_counts": {
+          "run.delivery.requested": 1,
+          "ship.started": 1,
+          "ship.completed": 0,
+          "run.delivery.settled": 0,
+          "run.delivery.blocked": 1,
+          "run.goal.completed": 0
+        },
+        "recovery_event": "evt-643980856166"
+      }
+    ]
+  }
 }

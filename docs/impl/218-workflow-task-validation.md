@@ -10,6 +10,8 @@
 
 历史回放中，Parcel 的正式 Plan 有零个产品里程碑。首轮数独准确返回四项未绑定的阶段条件，还发现两个切片之间存在任务依赖。第二轮数独通过，`AC-FINAL` 仍归 Candidate Verify。三个样本的正式派发次数均为零。[逐项回放记录](218-milestone-plan-replay.json)
 
+在最终交付边界，另用真实 Git 和原生 ShipService 在子进程中写目标分支与最终标签。若 `ship.completed` 已落账、`run.delivery.settled` 尚未写入，恢复两次得到原操作的唯一结算和成功终态。若进程在 Git 生效后、`ship.completed` 落账前退出，恢复记录一次 `effect_state=unknown`，成功终态为 0。两种情况下目标分支均只有 1 个新提交、1 个最终标签。这两项实验使用隔离的已验收输入夹具，真实 PRD 的自然调度另行计量。[最终交付与集成中断回执](218-integration-ack-proof.json)
+
 真实无人值守试验使用 `scripts/qualify-218-unattended.py` 和同一数独 Git 起点。启动前固定总计 3,000 万 token 和 2 小时，其中 OA 预留 50 万 token、5 分钟，原生 Run 使用 2,950 万 token、115 分钟。OA 的实际用量从对应的原生 provider 会话读取。检查已批准的摘要、全部角色及辅助模型后，启动器通过受控入口提交一次。最终验收用交付提交在独立环境实玩。[当轮原生回执与计量](218-sudoku-unattended-trial.json)
 
 ### 首轮无人值守交付
