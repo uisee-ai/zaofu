@@ -17,7 +17,7 @@ URL_VARIABLE = {'codex': 'ZF_CPA_CODEX_URL', 'claude': 'ZF_CPA_CLAUDE_URL'}
 
 def model_clients():
     """UI capability hint. The catalog and the reservation endpoints authorize each choice."""
-    if os.environ.get('ZF_CPA_MODEL_GUARD') != '1':
+    if os.environ.get('ZF_CPA_MODEL_GUARD') != '1' and os.environ.get('ZF_CPA_ACCESS_PATH') != 'direct':
         return []
     return [client for cli, client in [('codex', 'codex'), ('claude', 'claude-code')] if os.environ.get(URL_VARIABLE[cli])]
 
@@ -33,6 +33,9 @@ def native_command(client, args, env, key_file=KEY_FILE):
     argv = [str(NATIVE_BIN / client)]
     env = dict(env)
     url = env.get(URL_VARIABLE[client])
+    direct = env.get('ZF_CPA_ACCESS_PATH') == 'direct'
+    if direct and (not url or env.get('ZF_CPA_MODEL_GUARD') == '1'):
+        raise ValueError('direct CPA endpoint unavailable')
     if url:
         if env.get('ZF_CPA_MODEL_GUARD') == '1':
             from uuid import UUID
@@ -58,6 +61,8 @@ def native_command(client, args, env, key_file=KEY_FILE):
             settings = {'model_provider': 'zaofu_cpa', 'model_providers.zaofu_cpa.name': 'ZaoFu CPA',
                         'model_providers.zaofu_cpa.base_url': url, 'model_providers.zaofu_cpa.wire_api': 'responses',
                         'model_providers.zaofu_cpa.env_key': 'ZF_CPA_INFERENCE_KEY'}
+            if direct:
+                settings['model_providers.zaofu_cpa.supports_websockets'] = False
             for name, value in settings.items():
                 argv.extend(['-c', name + '=' + json.dumps(value)])
     return argv + list(args), env

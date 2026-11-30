@@ -380,6 +380,7 @@ class TerminalService:
         title: str = "",
         model: str = "",
         model_grant: str = "",
+        direct_cpa: bool = False,
     ) -> TerminalSessionRecord:
         self._require_capability()
         if provider not in self.allowed_providers:
@@ -431,10 +432,12 @@ class TerminalService:
             runtime = self.backend.ensure_project_runtime(self.herdr_session_name)
             runtime_state = self._runtime(value)
             registered_workspace = str(runtime_state.get("workspace_id") or "")
-            if model and not model_grant:
+            if model and not (model_grant or direct_cpa):
                 raise TerminalRuntimeError("model_policy_not_configured", "Model selection requires a managed Profile", status_code=422)
             provider_args = launch.provider_args
-            if model_grant:
+            if direct_cpa:
+                provider_args = (*provider_args, "--model", model)
+            elif model_grant:
                 provider_args = (*provider_args, "--zf-cpa-grant", model_grant, "--model", model)
             resource = self.backend.create_terminal(
                 runtime=runtime,

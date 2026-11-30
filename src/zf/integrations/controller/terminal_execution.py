@@ -48,7 +48,15 @@ def managed_terminal(function):
             from zf.integrations.controller.ledger import Ledger
             held = [row for row in Ledger(binding[0].state_dir).rows('execution')
                     if row['status'] == 'running' and row['body'].get('session_id') == active['session_id']]
-            if not held or held[0]['body']['budget']['expires_at'] <= time.time():
+            if held and held[0]['body'].get('cpa_access_path') == 'direct':
+                from zf.integrations.controller.workspace_transport import WorkspaceTransport
+                body = held[0]['body']
+                with WorkspaceTransport(binding[0], binding[1]) as transport:
+                    renewed = transport.request('POST', '/internal/v1/me/execution-leases/' + body['lease']['id'], {
+                        'action': 'renew', 'policy_version': body['policy_version'], 'seconds': binding[0].lease_seconds})
+                if renewed.get('status') != 'held' or renewed.get('execution_id') != body['operation_id']:
+                    raise ManagedDenied('existing terminal has no current execution lease')
+            elif not held or held[0]['body']['budget']['expires_at'] <= time.time():
                 raise ManagedDenied('existing terminal has no current managed grant')
             return function(service, *args, **kwargs)
         holder = {}
@@ -58,7 +66,7 @@ def managed_terminal(function):
         model = resolve(binding, client, requested) if strict else ''
         execution = Execution(binding, operation_id='', provider=client, model=model, source='terminal').begin(cancel)
         if strict:
-            kwargs.update(model=model, model_grant=execution.body['budget']['id'])
+            kwargs.update(model=model, model_grant=execution.grant_id, direct_cpa=policy.direct)
         try:
             record = function(service, *args, **kwargs)
             holder['record'] = record
@@ -82,7 +90,8 @@ def observe(service, record, execution):
     while True:
         current = service.get_session(record.session_id)
         counters = service.usage.snapshot(current)
-        if counters.get('total_tokens', 0) is not None and counters.get('total_tokens', 0) >= execution.config.request_tokens:
+        if (execution.grant_id and counters.get('total_tokens') is not None
+                and counters['total_tokens'] >= execution.config.request_tokens):
             current = service.stop_session(record.session_id)
         if current.state != 'active':
             from zf.runtime.codex_turn_boundary import completed_session

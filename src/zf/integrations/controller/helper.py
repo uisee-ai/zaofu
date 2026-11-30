@@ -55,7 +55,8 @@ def run_provider(command, *, backend, state_dir=None, model='', runner=None,
     if strict:
         if '--model' not in args and '-m' not in args:
             args[1:1] = ['--model', model]
-        options['env'] = {**(options.get('env') or os.environ), 'ZF_CPA_RESERVATION_ID': execution.body['budget']['id']}
+        if execution.grant_id:
+            options['env'] = {**(options.get('env') or os.environ), 'ZF_CPA_RESERVATION_ID': execution.grant_id}
     timeout, data = options.pop('timeout', 300), options.pop('input', None)
     options.pop('capture_output', None)
     options.pop('check', None)

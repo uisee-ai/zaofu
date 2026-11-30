@@ -11,13 +11,16 @@ class CPAModelPolicy:
     models: dict[str, list[str]]
     defaults: dict[str, str]
 
+    direct: bool = False
+
     @classmethod
     def parse(cls, value, clients):
         if (
             not isinstance(value, dict)
-            or set(value) != {"version", "models", "defaults"}
-            or type(value["version"]) is not int
-            or value["version"] != 1
+            or type(value.get("version")) is not int
+            or value["version"] not in (1, 2)
+            or set(value) != ({"version", "models", "defaults", "access_path"} if value["version"] == 2 else {"version", "models", "defaults"})
+            or (value["version"] == 2 and value.get("access_path") != "direct")
         ):
             raise ValueError("unsupported CPA model policy version")
         models, defaults = value["models"], value["defaults"]
@@ -45,12 +48,13 @@ class CPAModelPolicy:
             for client, model in defaults.items()
         ):
             raise ValueError("invalid CPA default model")
-        return cls(models, defaults)
+        return cls(models, defaults, value["version"] == 2)
 
     @property
     def digest(self):
         raw = json.dumps(
-            {"version": 1, "models": self.models, "defaults": self.defaults},
+            {"version": 2 if self.direct else 1, "models": self.models, "defaults": self.defaults,
+             **({"access_path": "direct"} if self.direct else {})},
             sort_keys=True,
             separators=(",", ":"),
         )

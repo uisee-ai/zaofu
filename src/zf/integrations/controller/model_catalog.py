@@ -37,6 +37,14 @@ def controller_error(exc):
         "model_policy_version_mismatch",
         "budget_policy_mismatch",
         "budget_frozen",
+        "cpa_key_frozen",
+        "cpa_key_pending",
+        "cpa_key_retired",
+        "cpa_previous_key_pending",
+        "cpa_usage_stale",
+        "cpa_observed_limit_reached",
+        "cpa_limit_unconfigured",
+        "cpa_policy_requires_guard",
         "model_access_mode_mismatch",
         "model_policy_deployment_mismatch",
         "budget_exceeded",
@@ -162,7 +170,10 @@ def options(binding, client, selection=None):
 
 def resolve(binding, client, requested):
     policy = binding[0].cpa_model_policy
-    if os.environ.get("ZF_CPA_MODEL_GUARD") != "1":
+    if policy.direct:
+        if os.environ.get("ZF_CPA_ACCESS_PATH") != "direct" or os.environ.get("ZF_CPA_MODEL_GUARD") == "1":
+            raise ModelAccessError("cpa_access_path_mismatch", 503)
+    elif os.environ.get("ZF_CPA_MODEL_GUARD") != "1":
         raise ModelAccessError("model_guard_required", 503)
     model = requested or policy.defaults[client]
     allowed, _ = options(binding, client, model)

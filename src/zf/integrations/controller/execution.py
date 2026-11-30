@@ -69,7 +69,7 @@ def stream_turn(call, *, root, context, role, session_id, cancel):
         model = resolve(binding, 'claude-code', '' if model == 'placeholder' else model)
     execution = Execution(binding, operation_id=context.operation_id or context.run_id or '',
                           provider='claude-code', model=model, session_id=session_id, source='workflow').begin(cancel)
-    token = STREAM_MODEL_GRANT.set((model, execution.body['budget']['id'])) if strict else None
+    token = STREAM_MODEL_GRANT.set((model, execution.grant_id)) if strict else None
     result = None
     try:
         result = call()
@@ -105,6 +105,13 @@ class Execution:
                      'model': self.model, 'mode': self.mode, 'session_id': session_id, 'source': source,
                      'deployment_id': self.credentials['deployment_id'], 'generation': self.credentials['generation'],
                      'owner': process_identity(os.getpid())}
+
+        if self.config.cpa_model_policy and self.config.cpa_model_policy.direct and self.mode == 'managed_cpa':
+            self.body['cpa_access_path'] = 'direct'
+
+    @property
+    def grant_id(self):
+        return self.body.get('budget', {}).get('id', '')
 
     def begin(self, cancel):
         try:
@@ -146,33 +153,8 @@ class Execution:
                 raise ManagedDenied('execution lease is not executable')
             self.body['lease'] = lease
             self.ledger.put(self.id, 'preparing', self.body)
-            try:
-                self.body['budget_request'] = {
-                    'protocol': 'zfc.control.v1', 'request_id': self.id, 'operation_id': self.id,
-                    'project_id': self.body['project_id'], 'mode': self.mode,
-                    'provider': self.billing_provider, 'model': self.model, 'policy_version': policy['version'],
-                    'max_tokens': self.config.request_tokens, 'max_money': self.config.request_money,
-                    'price_version': self.config.price_version, 'expires_in': self.config.request_seconds}
-                policy = self.config.cpa_model_policy
-                if policy and self.mode == 'managed_cpa':
-                    self.body['budget_request']['model_policy_digest'] = policy.digest
-                if key := self.body.get('agent_command_id'):
-                    self.body['budget_request']['agent_command_id'] = key
-                self.ledger.put(self.id, 'preparing', self.body)
-                budget = transport.request('POST', '/internal/v1/me/budgets/reservations', self.body['budget_request'])
-                if not budget.get('executable') or budget.get('input', {}).get('operation_id') != self.id:
-                    raise ManagedDenied('budget reservation is not executable')
-            except Exception as exc:
-                # No provider has started, so freeing the execution slot is provable. A lost
-                # reservation response remains an unknown financial liability on Controller.
-                self.body['result'] = 'not_started'
-                denied = getattr(getattr(exc, 'response', None), 'status_code', 0) in {400, 401, 403, 409, 422}
-                self.ledger.put(self.id, 'not_started' if denied else 'preparing', self.body)
-                if denied:
-                    self.collector.outbox.release_capacity(self.id)
-                self.release(transport)
-                raise
-            self.body['budget'] = budget
+            if self.body.get('cpa_access_path') != 'direct':
+                self._reserve_budget(transport)
             self.body['started_at'] = time.time()
             self.ledger.put(self.id, 'running', self.body)
         self.lifecycle('started')
@@ -181,10 +163,41 @@ class Execution:
         self.thread.start()
         return self
 
+    def _reserve_budget(self, transport):
+        try:
+            self.body['budget_request'] = {
+                'protocol': 'zfc.control.v1', 'request_id': self.id, 'operation_id': self.id,
+                'project_id': self.body['project_id'], 'mode': self.mode,
+                'provider': self.billing_provider, 'model': self.model, 'policy_version': self.body['policy_version'],
+                'max_tokens': self.config.request_tokens, 'max_money': self.config.request_money,
+                'price_version': self.config.price_version, 'expires_in': self.config.request_seconds}
+            policy = self.config.cpa_model_policy
+            if policy and self.mode == 'managed_cpa':
+                self.body['budget_request']['model_policy_digest'] = policy.digest
+            if key := self.body.get('agent_command_id'):
+                self.body['budget_request']['agent_command_id'] = key
+            self.ledger.put(self.id, 'preparing', self.body)
+            budget = transport.request('POST', '/internal/v1/me/budgets/reservations', self.body['budget_request'])
+            if not budget.get('executable') or budget.get('input', {}).get('operation_id') != self.id:
+                raise ManagedDenied('budget reservation is not executable')
+        except Exception as exc:
+            # No provider has started, so freeing the execution slot is provable. A lost
+            # reservation response remains an unknown financial liability on Controller.
+            self.body['result'] = 'not_started'
+            denied = getattr(getattr(exc, 'response', None), 'status_code', 0) in {400, 401, 403, 409, 422}
+            self.ledger.put(self.id, 'not_started' if denied else 'preparing', self.body)
+            if denied:
+                self.collector.outbox.release_capacity(self.id)
+            self.release(transport)
+            raise
+        self.body['budget'] = budget
+
     def watch(self, cancel):
         # Budget liability cannot be extended without a new reservation. Stop at its expiry;
         # execution lease renewal never turns an expired budget into an executable grant.
-        budget_deadline = time.monotonic() + min(self.config.request_seconds, self.body['budget']['expires_at'] - time.time())
+        budget_deadline = float('inf')
+        if self.grant_id:
+            budget_deadline = time.monotonic() + min(self.config.request_seconds, self.body['budget']['expires_at'] - time.time())
         deadline = min(time.monotonic() + min(self.config.lease_seconds, self.body['lease']['expires_at'] - time.time()), budget_deadline)
         while not self.stop.wait(min(5, max(0.05, deadline - time.monotonic()))):
             if time.monotonic() >= deadline:
@@ -235,11 +248,13 @@ class Execution:
                    'backend': self.provider, 'provider': self.billing_provider, 'model': self.model,
                    'usage': usage or {}, 'usage_sample_id': self.id, 'usage_scope': 'exclusive',
                    'usage_completeness': 'complete' if usage_complete else 'partial',
-                   'accounting_mode': accounting_mode, 'budget_reservation_id': self.body['budget']['id']}
-        if self.body['budget'].get('guard_source'):
+                   'accounting_mode': accounting_mode}
+        if self.grant_id:
+            payload['budget_reservation_id'] = self.grant_id
+        if self.body.get('budget', {}).get('guard_source'):
             from zf.integrations.controller.model_receipts import request_proofs
             self.body['guard_proofs'] = request_proofs(self.body['budget']['id'])
-        elif self.config.cpa_model_policy and self.mode == 'managed_cpa' and self.config.cpa_request_namespace:
+        elif self.grant_id and self.config.cpa_model_policy and self.mode == 'managed_cpa' and self.config.cpa_request_namespace:
             from zf.integrations.controller.model_receipts import single_request
             request_id = single_request(self.body['budget']['id'])
             if request_id:
@@ -350,11 +365,12 @@ def managed_turn(function):
                 callback(identifier)
         values['on_session_id'] = native_identified
         # Provider deadline and registry cancellation both bound a lost control channel.
-        budget_deadline = time.monotonic() + max(0, execution.body['budget']['expires_at'] - time.time())
+        budget_deadline = time.monotonic() + (max(0, execution.body['budget']['expires_at'] - time.time())
+                                              if execution.grant_id else execution.config.request_seconds)
         values['execution_deadline'] = min(values.get('execution_deadline') or budget_deadline, budget_deadline)
         result, provider_error = None, None
         from zf.integrations.controller.cpa_client import ACTIVE_GRANT
-        token = ACTIVE_GRANT.set(execution.body['budget']['id']) if model_policy and native_provider in model_policy.defaults else None
+        token = ACTIVE_GRANT.set(execution.grant_id) if execution.grant_id and model_policy and native_provider in model_policy.defaults else None
         try:
             result = function(self, *args, **values)
             return result
@@ -461,6 +477,9 @@ def reconcile_executions(config, credentials, transport, contexts):
                     'action': 'release', 'policy_version': body['policy_version'],
                     'result_ref': 'connector:' + row['id'], 'digest': proof})
                 ledger.put(row['id'], 'settlement_pending', body)
+            if body.get('cpa_access_path') == 'direct':
+                ledger.put(row['id'], 'settled', body)
+                continue
             extra = {}
             if body['budget'].get('guard_source'):
                 from zf.integrations.controller.model_receipts import request_proofs

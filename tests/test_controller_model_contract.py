@@ -192,6 +192,56 @@ def test_discovery_budget_and_default_intersection(upstream, monkeypatch):
     assert model_catalog.resolve(binding, "codex", "gpt-6-astra") == "gpt-6-astra"
 
 
+def test_direct_turns_and_terminal_use_profile_model_without_reserving(managed, monkeypatch):
+    from tests.test_web_terminal_runtime import FakeBackend, _config
+    from zf.web.terminal_service import TerminalService
+
+    config, peer, context, credentials = managed
+    policy = CPAModelPolicy.parse({"version": 2, "access_path": "direct", "models": MODELS,
+                                   "defaults": dict.fromkeys(CLIENTS, "gpt-6-astra")}, CLIENTS)
+    config = replace(config, cpa_model_policy=policy, provider_modes=dict.fromkeys(CLIENTS, "managed_cpa"))
+    binding = config, credentials, context
+    monkeypatch.setenv("ZF_CPA_ACCESS_PATH", "direct")
+    monkeypatch.delenv("ZF_CPA_MODEL_GUARD", raising=False)
+    monkeypatch.setattr(execution, "project_binding", lambda _: binding)
+    monkeypatch.setattr(terminal_execution, "project_binding", lambda _: binding)
+    monkeypatch.setattr(model_catalog, "options", lambda *_: (list(MODELS), "checked"))
+
+    class Agent:
+        backend_id = "codex-headless"
+
+        @execution.managed_turn
+        def run_turn(self, **values):
+            assert values["model"] == "gpt-6-astra" and cpa_client.ACTIVE_GRANT.get() is None
+            return SimpleNamespace(status="completed", provider_session_id="", usage={})
+
+    for thread in ("kanban", "channel"):
+        Agent().run_turn(cwd=context.project_root, thread_id=thread)
+    backend = FakeBackend()
+    service = TerminalService(project_id=context.config.observability.controller.project_id,
+        project_root=context.project_root, state_dir=context.state_dir, config=_config(),
+        allowed_providers=["codex"], backend=backend, usage_binding_wait_seconds=0)
+    term = service.create_session(slot="qa", provider="codex", model="gpt-6-astra")
+    try:
+        assert backend.provider_args[-1][-2:] == ("--model", "gpt-6-astra")
+        assert "--zf-cpa-grant" not in backend.provider_args[-1]
+        assert service.create_session(slot="qa", provider="codex").session_id == term.session_id
+        assert not peer.budgets
+    finally:
+        service.stop_session(term.session_id)
+    import time
+    deadline = time.monotonic() + 5
+    while any(r["status"] == "running" for r in execution.Ledger(config.state_dir).rows("execution")):
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+    with execution.WorkspaceTransport(config, credentials) as transport:
+        assert execution.reconcile_executions(config, credentials, transport, [context]) == 0
+    rows = execution.Ledger(config.state_dir).rows("execution")
+    assert all(r["status"] == "settled" and "budget" not in r["body"] for r in rows)
+    assert not peer.budgets
+
+
+
 def test_managed_turn_and_terminal_use_same_selected_model(managed, monkeypatch):
     from tests.test_web_terminal_runtime import FakeBackend, _config
     from zf.web.terminal_service import TerminalService
