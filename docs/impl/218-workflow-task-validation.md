@@ -6,6 +6,8 @@
 
 一次技术复核需要原生 Reader 执行失败回执。当前支持的故障是同一尝试的读取能力尚未绑定。Reader 应在唯一类别 `artifact_read_binding_unavailable` 的 finding 中引用内核拒读事件。WRC 在原生结算后重新核对原卷宗、主机绑定、预算、当前 Plan 和目标提交，再决定是否签发一次复核。业务反例、缺少业务证据、无可核实修复证据的格式失败继续留在原有决策入口。技术复核产生新的独立判词。
 
+在独立 Git 仓库中，旧版本于分支更新后、回执写入前退出，恢复得到 `candidate_head_cas_mismatch`，集成回执为零。修复后在更新前、更新后、原操作结算后、集成事件发布后分别终止进程。每次重启都经正常 Task Pipeline 入口恢复到同一操作，分支更新、集成回执、`candidate.updated` 各一次。另一个用例在工作停止时从外部改变分支，恢复拒绝覆盖该提交。这些试验使用真实 Git 和进程退出，独立于数独的 provider 运行。[进程中断证据](218-integration-ack-proof.json)
+
 历史回放中，Parcel 的正式 Plan 有零个产品里程碑。首轮数独准确返回四项未绑定的阶段条件，还发现两个切片之间存在任务依赖。第二轮数独通过，`AC-FINAL` 仍归 Candidate Verify。三个样本的正式派发次数均为零。[逐项回放记录](218-milestone-plan-replay.json)
 
 真实无人值守试验使用 `scripts/qualify-218-unattended.py` 和同一数独 Git 起点。启动前固定总计 3,000 万 token 和 2 小时，其中 OA 预留 50 万 token、5 分钟，原生 Run 使用 2,950 万 token、115 分钟。OA 的实际用量从对应的原生 provider 会话读取。检查已批准的摘要、全部角色及辅助模型后，启动器通过受控入口提交一次。最终验收用交付提交在独立环境实玩。

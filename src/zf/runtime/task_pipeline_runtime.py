@@ -615,6 +615,7 @@ def reconcile_task_pipeline_runtime(
         )
         decisions.extend(reconcile_task_pipeline_integration(
             runtime,
+            events=events,
             projection=projection,
             generation_contexts=group_contexts,
             operation_rows=group_operations,

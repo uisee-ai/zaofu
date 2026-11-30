@@ -367,7 +367,7 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset({
     "candidate.ready", "candidate.freeze.blocked", "integration.failed",
     "candidate.integration.duplicate_suppressed",
     "candidate.rework.capped",
-    "integration.queue.integrating", "integration.queue.integrated",
+    "integration.queue.integrating", "integration.queue.prepared", "integration.queue.integrated",
     "integration.queue.needs_review", "integration.queue.retry_requested",
     "integration.queue.discarded", "integration.arbiter.decision",
     # TR-DISPATCH-SILENT-STALL-001 (2026-05-21): kernel reactor watchdog

@@ -1,0 +1,94 @@
+{
+  "method": "Real child process exits with code 86 at each boundary. Restart calls the ordinary Task Pipeline reconciler with an empty ready queue. No model was used.",
+  "before": {
+    "engine": "6beda9cc",
+    "subprocess_exit": 86,
+    "git_effect_before_ack": "34f7d6459ec343473c85df4f8b96071e489096d9",
+    "resumed_head": "34f7d6459ec343473c85df4f8b96071e489096d9",
+    "same_head": true,
+    "resume": {
+      "status": "needs_review",
+      "reason": "CandidateIncrementalError: candidate_head_cas_mismatch"
+    },
+    "native_integration_receipts": 0
+  },
+  "after": [
+    {
+      "scenario": "before_ref",
+      "operation_id": "wop-integration-tp-TASK-A-60f1162f376898e6-integ-c600fcafd3fc",
+      "prepared_event": "evt-58cbc98f72bc",
+      "request_hash": "ca9db84d14f736a1a73fbb20ced76ed5f7c4b29f2e439efbd85ed67940820389",
+      "integrated_event_ids": [
+        "evt-12797343ef66"
+      ],
+      "candidate_updated_events": [
+        "evt-a5d0aba87a09"
+      ],
+      "reflog": [
+        "ece479ccfaeea3935ea5d003d59f556fe887c831"
+      ],
+      "scope": "isolated Git repository"
+    },
+    {
+      "scenario": "after_ref",
+      "operation_id": "wop-integration-tp-TASK-A-60f1162f376898e6-integ-c600fcafd3fc",
+      "prepared_event": "evt-fa6093dc115b",
+      "request_hash": "ca9db84d14f736a1a73fbb20ced76ed5f7c4b29f2e439efbd85ed67940820389",
+      "integrated_event_ids": [
+        "evt-98715c36333b"
+      ],
+      "candidate_updated_events": [
+        "evt-9561c2e55282"
+      ],
+      "reflog": [
+        "ece479ccfaeea3935ea5d003d59f556fe887c831"
+      ],
+      "scope": "isolated Git repository"
+    },
+    {
+      "scenario": "after_settlement",
+      "operation_id": "wop-integration-tp-TASK-A-60f1162f376898e6-integ-c600fcafd3fc",
+      "prepared_event": "evt-51f9462ec30f",
+      "request_hash": "ca9db84d14f736a1a73fbb20ced76ed5f7c4b29f2e439efbd85ed67940820389",
+      "integrated_event_ids": [
+        "evt-ca8cdd520726"
+      ],
+      "candidate_updated_events": [
+        "evt-7527d7d9d4af"
+      ],
+      "reflog": [
+        "e85850390e44abeb54918ff7f56cd469ad594abf"
+      ],
+      "scope": "isolated Git repository"
+    },
+    {
+      "scenario": "after_integrated",
+      "operation_id": "wop-integration-tp-TASK-A-60f1162f376898e6-integ-c600fcafd3fc",
+      "prepared_event": "evt-c8ea328c81b7",
+      "request_hash": "26700f7fff125a21e2435b70ec6e138a656aaebf49cbbd5d4bd8805b3a4d7d19",
+      "integrated_event_ids": [
+        "evt-04d0c67ce47e"
+      ],
+      "candidate_updated_events": [
+        "evt-424823f4ec14"
+      ],
+      "reflog": [
+        "386dbfa657024346c17f2ac32065e2797cd911c4"
+      ],
+      "scope": "isolated Git repository"
+    },
+    {
+      "scenario": "unknown_head",
+      "operation_id": "wop-integration-tp-TASK-A-60f1162f376898e6-integ-c600fcafd3fc",
+      "prepared_event": "evt-200da3636262",
+      "request_hash": "26700f7fff125a21e2435b70ec6e138a656aaebf49cbbd5d4bd8805b3a4d7d19",
+      "integrated_event_ids": [],
+      "candidate_updated_events": [],
+      "reflog": [
+        "9e68051c0f10c21afce48d39fecfddc4a7e1ee4a",
+        "386dbfa657024346c17f2ac32065e2797cd911c4"
+      ],
+      "scope": "isolated Git repository"
+    }
+  ]
+}
