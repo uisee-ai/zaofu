@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from zf.core.config.stage_teams import _text, active_members, author_team, member_child, team_member
 from zf.core.config.task_pipeline_profile import profile_digest
+from zf.core.workflow.topology import is_invocation_only_reader
 
 
 def normalize_validation_teams(teams: dict) -> dict:
@@ -57,19 +58,11 @@ def registered_opinion_patterns(config, role_id, requested=None):
             continue
         # A Judge, Candidate or Plan reader can publish privileged workflow transitions.
         # A specialist only submits generic evidence to one independent Task verifier.
-        aggregate = stage.aggregate
-        if (stage.flow_kind not in {"", "prd"} or stage.trigger != "workflow.invoke.requested" or stage.topology != "fanout_reader"
-                or aggregate.mode != "wait_for_all" or aggregate.synth_role or aggregate.success_event
-                or aggregate.failure_event or aggregate.pending_event or stage.operation
-                or aggregate.child_success_event != "workflow.child.completed"
-                or aggregate.child_failure_event != "workflow.child.failed"
-                or len(stage.children or stage.roles) != 1):
+        if stage.flow_kind not in {"", "prd"} or not is_invocation_only_reader(stage):
             continue
         refs = set(stage.roles)
         if stage.children:
             child = stage.children[0]
-            if child.task_id:
-                continue
             refs.add(child.role_instance or child.role)
         instances = {role.instance_id for role in config.roles if {role.name, role.instance_id} & refs}
         if instances == {role_id}:

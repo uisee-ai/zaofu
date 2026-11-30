@@ -8,6 +8,22 @@ from typing import Any
 from zf.core.config.schema import ZfConfig
 
 
+def is_invocation_only_reader(stage: Any) -> bool:
+    """A named call may return one Reader's opinion directly to its invoking operation."""
+    if getattr(stage, "trigger", "") != "workflow.invoke.requested" or stage.topology != "fanout_reader":
+        return False
+    aggregate = stage.aggregate
+    return (
+        aggregate.mode == "wait_for_all"
+        and not any((stage.operation, aggregate.synth_role, aggregate.success_event,
+                     aggregate.failure_event, aggregate.pending_event))
+        and aggregate.child_success_event == "workflow.child.completed"
+        and aggregate.child_failure_event == "workflow.child.failed"
+        and len(stage.children or stage.roles) == 1
+        and not (stage.children and stage.children[0].task_id)
+    )
+
+
 # Events produced by kernel / external sources (CLI, hooks, Layer 1
 # housekeeping), not by any role.publishes declaration. When checking
 # topology integrity these should be excluded from "orphan" / "dead-end"

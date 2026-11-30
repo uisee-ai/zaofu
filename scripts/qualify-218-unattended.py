@@ -167,7 +167,14 @@ def main():
     oa = cfg.workflow.orchestration.oa_profile
     require(intake_roles.get(oa) == (OA, "high") and all(v == (WORKER, "high") for name, v in intake_roles.items() if name != oa),
             "clean intake config model assignments")
-    roles = check_config(load_config(catalog / "zf-prd-v5.yaml"), oa_verify_team=args.oa_verify_team)
+    registered_config = load_config(catalog / "zf-prd-v5.yaml")
+    roles = check_config(registered_config, oa_verify_team=args.oa_verify_team)
+    if args.oa_verify_team:
+        from zf.core.workflow.inspection import build_workflow_inspection_report
+
+        report = build_workflow_inspection_report(registered_config, project_root=catalog)
+        blockers = [d["message"] for d in report["diagnostics"] if d["severity"] == "STOP"]
+        require(not blockers, f"registered workflow failed proposal preflight: {blockers}")
     registered = controller_catalog()
     require(len(registered) == 1, "qualification requires one registered controller")
     controller = next(iter(registered.values()))
@@ -202,19 +209,21 @@ def main():
                       "offered Reader catalog. Leave concrete specialist assignments to the checkpoint after Plan approval.")
     start = monotonic()
     with (home / "preview.json").open("w") as output:
-        subprocess.run(["zf", "flow", "run-workflow", objective, "--kind", "prd", "--source-ref", str(project / "prd.md"),
-                        "--target-root", str(project), "--allow-revision", "--format", "json"], cwd=project,
-                       stdout=output, check=True, timeout=OA_SECONDS)
+        result = subprocess.run(["zf", "flow", "run-workflow", objective, "--kind", "prd", "--source-ref", str(project / "prd.md"),
+                                 "--target-root", str(project), "--allow-revision", "--format", "json"], cwd=project,
+                                stdout=output, timeout=OA_SECONDS)
     preview = json.loads((home / "preview.json").read_text())
-    p, request = preview["proposal"], preview["request"]
-    require(preview["ok"] and p["approval_status"] == "approvable", "prepare did not produce an approvable proposal")
+    p, request = preview.get("proposal") or {}, preview.get("request") or {}
+    if request.get("synthesis_operation_id"):
+        dump(home / "oa-meter.json", oa_meter(project, state, request["synthesis_operation_id"]))
+    require(result.returncode == 0 and preview["ok"] and p.get("approval_status") == "approvable",
+            f"prepare did not produce an approvable proposal: {preview.get('preparation', {}).get('blockers', [])}")
     signed = hydrate_sidecar_ref(state, preview["artifacts"]["run_program"]["reference"]).payload
     require(signed["product_milestone_policy"] == POLICY and signed["controller_digest"] == controller["digest"],
             "signed program disagrees with qualification policy")
     check_config(load_config(Path(p["private_config_candidate_ref"])), oa_verify_team=args.oa_verify_team)
-    usage = oa_meter(project, state, request["synthesis_operation_id"])
-    require(monotonic() - start < OA_SECONDS, "OA preparation exceeded its fixed allocation")
-    dump(home / "oa-meter.json", usage)
+    require((home / "oa-meter.json").is_file() and monotonic() - start < OA_SECONDS,
+            "OA preparation lacks native metering or exceeded its fixed allocation")
     log = EventLog(state / "events.jsonl")
     writer = EventWriter(log)
     rid = request["request_id"]

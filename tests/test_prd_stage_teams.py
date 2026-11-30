@@ -142,6 +142,11 @@ def test_task_verify_offers_inert_patterns_until_the_oa_selects_an_obligation(as
     body["requested_roles"] = list(offered)
     _, _, path = _candidate(assembly)
     config = load_config(path)
+    from zf.core.workflow.inspection import build_workflow_inspection_report
+
+    report = build_workflow_inspection_report(config, project_root=assembly[0].parent)
+    assert not [d for d in report["diagnostics"] if d["stage_id"].startswith("prd-task-verify-opinion")
+                and d["severity"] == "STOP"]
     assert config.workflow.flow_metadata["stage_teams"]["task_verify"] == team
     assert specialist_catalog(config) == {r: [f"prd-task-verify-opinion-{r}"] for r in offered}
     specialist = {**member("tech-scan"), "input_refs": ["task-contract"]}
