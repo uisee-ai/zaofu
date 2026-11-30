@@ -4754,24 +4754,13 @@ class FanoutCoordinationMixin(
         # LB-4(2026-07-08):verification.report_evidence_gate=fail_closed
         # 时升级为 child 失败,并入既有 malformed-report 返工轨道(一次
         # rework 语义与上限由既有 rework cap/升级链承担,不新造循环)。
-        from zf.runtime.report_evidence_gate import (
-            REPORT_EVIDENCE_MISSING_EVENT,
-            is_verification_stage,
-            report_evidence_gap,
-        )
+        from zf.runtime.report_evidence_gate import REPORT_EVIDENCE_MISSING_EVENT, fanout_report_evidence_gap
 
-        evidence_gap = ""
-        if (
-            base_payload.get("control_result_schema") not in {
-                "goal-closure-result.v1",
-                "artifact-delivery-result.v1",
-            }
-            and is_verification_stage(
-                stage_id=str(manifest.get("stage_id") or ""),
-                event_type=event.type,
-            )
-        ):
-            evidence_gap = report_evidence_gap(report_payload["report"])
+        evidence_gap = fanout_report_evidence_gap(
+            self.state_dir, report_payload["report"], stage_id=str(manifest.get("stage_id") or ""),
+            event_type=event.type, control_schema=base_payload.get("control_result_schema"), request=child_payload,
+            admitted=call_outcome.admitted and call_mode in {"warning", "blocking"},
+        )
         if evidence_gap:
             self.event_writer.append(ZfEvent(
                 type=REPORT_EVIDENCE_MISSING_EVENT,

@@ -232,7 +232,9 @@ def submit(runtime, request_event, status):
         provision_role_submit_credential(state, role, rotate=False).read_text().strip()
     )
     if status == "passed":
-        # Use the native Reader scratch spelling seen in an actual provider session.
+        # The native scoped report carries the original receipts beside its observations.
+        runtime.config.verification.report_evidence_gate = "fail_closed"
+        semantic.pop("evidence_refs", None)
         semantic.pop("verdict")
         semantic.update(status="passed", recommendation="approve")
         for override in ({"recommendation": "abstain"}, {"status": "failed"},
@@ -254,12 +256,23 @@ def submit(runtime, request_event, status):
                 credential=key,
                 semantic_result=bad,
             )
-    api.submit(
+    receipt = api.submit(
         operation_id=child["operation_id"],
         role_instance=role,
         credential=key,
         semantic_result=semantic,
     )
+    if status == "passed":
+        from zf.runtime.report_evidence_gate import fanout_report_evidence_gap
+
+        signed = hydrate_sidecar_ref(state, receipt.control_result_ref).payload
+        bound = dict(stage_id="product-milestone-review", event_type="workflow.child.completed",
+                     control_schema="workflow-read-result.v1")
+        assert fanout_report_evidence_gap(state, signed, request=p, admitted=False, **bound)
+        assert fanout_report_evidence_gap(state, signed, request={**p, "target_commit": "0"*40}, admitted=True, **bound)
+        wrong = deepcopy(signed)
+        wrong["outputs"]["result"]["journey_results"][0]["assertion_results"][0]["evidence_refs"] = []
+        assert fanout_report_evidence_gap(state, wrong, request=p, admitted=True, **bound)
     (event,) = [
         e
         for e in runtime.event_log.read_all()
@@ -267,6 +280,11 @@ def submit(runtime, request_event, status):
         and e.payload.get("operation_id") == child["operation_id"]
     ]
     runtime._maybe_update_reader_fanout(event)
+    if status == "passed":
+        assert not any(e.payload.get("fanout_id") == event.payload["fanout_id"]
+                       for e in runtime.event_log.query(type="stage.report.evidence_missing"))
+        assert any(e.payload.get("fanout_id") == event.payload["fanout_id"] and e.payload["status"] == "completed"
+                   for e in runtime.event_log.query(type="fanout.aggregate.completed"))
     return report
 
 

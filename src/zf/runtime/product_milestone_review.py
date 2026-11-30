@@ -86,7 +86,7 @@ def review_result(state, scope, semantic, *, admitted=False):
     return verdict
 
 
-def validate_submission(state, request, semantic, *, admitted=False):
+def _submission_scope(state, request):
     ref = request["product_milestone_scope_ref"]
     scope = hydrate_sidecar_ref(state, ref).payload
     if (
@@ -99,7 +99,25 @@ def validate_submission(state, request, semantic, *, admitted=False):
         raise ValueError(
             "Milestone review has a different Run, target or assigned Reader"
         )
-    return review_result(state, scope, semantic, admitted=admitted)
+    return scope
+
+
+def validate_submission(state, request, semantic, *, admitted=False):
+    return review_result(state, _submission_scope(state, request), semantic, admitted=admitted)
+
+
+def admitted_observation_refs(state, request, report):
+    """Recover only original scoped receipts cited by the signed journey or assertion."""
+    try:
+        scope = _submission_scope(state, request)
+        review_result(state, scope, report, admitted=True)
+        journeys = report["outputs"]["result"]["journey_results"]
+        cited = {(ref["ref"], ref["sha256"]) for journey in journeys
+                 for observation in (journey, *journey.get("assertion_results", []))
+                 for ref in observation.get("evidence_refs", [])}
+        return [ref for ref in scope["target_evidence"] if (ref["ref"], ref["sha256"]) in cited]
+    except (KeyError, OSError, TypeError, ValueError):
+        return []
 
 
 def prior_reviews(state, events, run):
