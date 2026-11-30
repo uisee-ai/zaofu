@@ -27,6 +27,12 @@
 
 此前有监工一轮的九项行为可在本次交付的走子、拒绝、状态、续玩和两份使用说明中找到对应证据。两个状态共用本轮的 `AC-S-STATE`，文档归最终 Candidate Verify。保留评审稿中固定“阶段 9/9”的口径，本轮实际为阶段 7/7、最终专属 2/2。[逐项映射、模型与原生回执](218-sudoku-unattended-trial.json)
 
+### Git 恢复修复版揭示的阶段归属缺陷
+
+引擎 `dd8c3a18` 的无人值守 Run `workflow-b94425a40eb2fb09` 从相同 PRD 和起点运行。04:48:53 UTC 自动批准的 Plan 把 `J-PLAYTHROUGH` 放在 `status` 里程碑，同时把关联的两个任务条件分给最终验收。05:03:38 集成 `status` 后，Reader 固定在仅含 `check.py` 的 `666b03a8563b`。5 秒后 `moves` 集成，产生包含两个入口的 `6701cd4e35ae`。05:07:10，`status` 的三项本地断言通过、两个完整通关断言阻塞，回执为 `evt-3f0fcd6cc0ea`。另一里程碑四项均已通过。WRC 将具体阻塞交给 Run Manager。阶段证据不足不能触发“读取能力已恢复”的技术复核。[本轮独立判词与原生事件](218-sudoku-final-runtime-trial.json)
+
+补充的 Plan 准入把每个必验里程碑断言关联到实际 Task Map 条件。ID 不同时，Planner 用 `acceptance_refs` 声明任务和条件。需要组装产品的必验旅程可使用 `verification_owner=candidate_verify`，保留最终 Reader 并离开阶段列表。正式提交与预检共用校验。回放中，两个先前可运行的正式 Plan 继续通过，本轮错误 Plan 会在 Impl 前被拒。给原 Plan 补齐显式映射后，诊断准确定位两项越过阶段的断言。在内存副本中将该旅程归到最终候选，全部九项产品断言得以保留。111 项定向回归和 53 项仓库哨兵通过。[三个封存 Plan 的逐项重放](218-milestone-plan-replay.json)
+
 任务、依赖与状态见[实施账本](../../tasks/2026-11-29-1210-218-run-workflows.md)。各项证据区分现行基线、隔离回归和真实产品交付。
 
 ## T01 · v5 与旧合同基线

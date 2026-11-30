@@ -56,6 +56,46 @@ def test_signed_gate_scopes_and_dependencies():
         validate_milestone_plan(policy, spec, plan, META)
 
 
+def test_milestone_assertions_cannot_request_assembled_evidence_on_a_partial_target():
+    from zf.runtime.product_milestones import milestones
+
+    spec = product_spec("run")
+    plan = {"tasks": [task("A"), task("B")]}
+    final = {"task_id": "B", "acceptance_id": "assembled"}
+    plan["tasks"][1]["acceptance_criteria"].append({"id": "assembled", "verification_owner": "candidate_verify"})
+    journey = deepcopy(spec["user_journeys"][1])
+    journey["journey_id"] = "assembled-product"
+    assertion = journey["assertions"][0]
+    assertion.update(assertion_id="full-product-observation", acceptance_refs=[final])
+    spec["user_journeys"].append(journey)
+    spec["candidate_reader_assignments"][1]["journey_ids"].append(journey["journey_id"])
+    spec["candidate_reader_assignments"][1]["acceptance"].append(final)
+    spec["product_milestones"][1]["journey_ids"].append(journey["journey_id"])
+    with pytest.raises(ValueError, match="outside the milestone's mandatory stage evidence"):
+        validate_milestone_plan(POLICY, spec, plan, META)
+
+    journey["verification_owner"] = "candidate_verify"
+    with pytest.raises(ValueError, match="outside product_milestones"):
+        validate_milestone_plan(POLICY, spec, plan, META)
+    spec["product_milestones"][1]["journey_ids"].remove(journey["journey_id"])
+    validate_milestone_plan(POLICY, spec, plan, META)
+    assert milestones(spec)["B"]["journey_ids"] == ["JB"]
+    assert journey["mandatory"] and journey["journey_id"] in spec["candidate_reader_assignments"][1]["journey_ids"]
+
+    local = spec["user_journeys"][0]["assertions"][0]
+    local["assertion_id"] = "distinct-observation-id"
+    with pytest.raises(ValueError, match="acceptance_refs"):
+        validate_milestone_plan(POLICY, spec, plan, META)
+    local["acceptance_refs"] = [{"task_id": "B", "acceptance_id": "B"}]
+    with pytest.raises(ValueError, match="outside the milestone"):
+        validate_milestone_plan(POLICY, spec, plan, META)
+    local["acceptance_refs"] = [{"task_id": "A", "acceptance_id": "A"}]
+    validate_milestone_plan(POLICY, spec, plan, META)
+    spec["candidate_reader_assignments"][1]["journey_ids"].remove(journey["journey_id"])
+    with pytest.raises(ValueError, match="needs a final Candidate Reader"):
+        validate_milestone_plan(POLICY, spec, plan, META)
+
+
 def test_registered_policy_binds_the_unchanged_project_baseline(assembly):
     from zf.runtime.software_program_proposal import freeze_software_program
     from zf.runtime.sidecar_refs import hydrate_sidecar_ref
@@ -89,10 +129,11 @@ def test_approved_software_policy_and_preflight_survive_config_change(assembly, 
     assert root["required_milestones"] == ["A", "B"] and root["retry_reader_execution_once"] is True
     assert root["program_ref"] == source.payload["software_program_ref"]
     assert not approved_policy(state, run + "-other")
-    flow = {"flow_kind": "prd", "artifact_package": {"mode": "blocking"}}
-    result = evaluate_plan_candidate_preflight(state_dir=state, project_root=base.parent, reports=[],
-                manifest={"workflow_run_id": run}, metadata=flow)
-    assert any(e["code"] == "product_milestone_obligation" for e in result["errors"])
+    for kind in ("prd", "issue", "refactor"):
+        flow = {"flow_kind": kind, "artifact_package": {"mode": "blocking"}}
+        result = evaluate_plan_candidate_preflight(state_dir=state, project_root=base.parent, reports=[],
+                    manifest={"workflow_run_id": run}, metadata=flow)
+        assert any(e["code"] == "product_milestone_obligation" for e in result["errors"])
     with pytest.raises(PlanArtifactPackageError, match="blocking"):
         admit_plan_artifact_package_for_payload(state_dir=state, project_root=base.parent, event_writer=writer,
             events=runtime.event_log.read_all(), payload={}, workflow_run_id=run, flow_kind="prd",

@@ -8,6 +8,7 @@ from zf.core.events.model import ZfEvent
 from zf.runtime.artifact_context_events import artifact_context_events
 from zf.runtime.candidate_reader_assignments import configured_candidate_reader_seats
 from zf.runtime.product_milestones import milestones
+from zf.runtime.product_milestone_assertions import journey_evidence_errors
 from zf.runtime.task_map_evidence import dependency_closure
 from zf.runtime.verification_commands import acceptance_required_for_stage, task_map_verification_commands
 from zf.runtime.workflow_program_run_binding import admitted_program_sources
@@ -66,7 +67,7 @@ def validate_milestone_plan(policy, spec, task_map, metadata):
     dependencies = {name: set(t.get("blocked_by") or []) for name, t in tasks.items()}
     seats = set(configured_candidate_reader_seats(metadata))
     assigned = spec.get("candidate_reader_assignments", [])
-    issues = []
+    issues = journey_evidence_errors(spec, required, rows, tasks, seats)
     for name in required:
         row = rows[name]
         readers = [r for r in assigned if set(r.get("journey_ids", [])) & set(row["journey_ids"])]

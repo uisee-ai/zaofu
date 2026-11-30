@@ -113,6 +113,8 @@ def validate_product_acceptance_spec(
         subject="user journey",
     )
     for index, journey in enumerate(journeys):
+        if journey.get("verification_owner", "task_verify") not in ("task_verify", "candidate_verify"):
+            raise ProductAcceptanceError(f"user_journeys[{index}] has invalid verification_owner")
         tier = str(journey.get("verification_tier") or "")
         if tier not in {"runtime", "e2e", "manual_evidence"}:
             raise ProductAcceptanceError(

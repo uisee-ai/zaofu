@@ -312,7 +312,7 @@ def evaluate_plan_candidate_preflight(
         ))
 
     product_acceptance = port_bodies.get("product_acceptance_spec")
-    if flow_kind == "prd":
+    if flow_kind in {"prd", "issue", "refactor"}:
         from zf.runtime.product_milestone_admission import approved_policy, requires_milestones, validate_milestone_plan
         run_id = str(manifest.get("workflow_run_id") or trigger.get("workflow_run_id") or trigger.get("run_id") or "")
         try:

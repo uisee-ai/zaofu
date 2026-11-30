@@ -34,6 +34,13 @@ a complete `candidate_reader_assignments` row. Bind each acceptance to both
 `task_id` and `acceptance_id`; bind `plan_reads` to port-specific JSON paths.
 Use the roster authorized for the actual project.
 
+For signed product milestones, bind each mandatory stage assertion to a task-local
+AC by identical ID or by `acceptance_refs` (a list of `task_id`, `acceptance_id` pairs).
+Mark a journey requiring the assembled product with `verification_owner: candidate_verify`.
+Keep it mandatory in the Product Acceptance spec, outside `product_milestones`, with
+its final Candidate Reader assignment. Both the stage journeys and final-only journeys
+are checked on the frozen candidate.
+
 ## Mechanical Closure Before Output
 
 Before emitting a plan result, reconcile the final serialized artifacts as

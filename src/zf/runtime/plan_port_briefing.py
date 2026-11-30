@@ -79,7 +79,11 @@ def plan_port_contract_lines(*, flow_kind: str = "", software_program: bool = Fa
                      "Put each journey's Reader role_instance in candidate_reader_assignments. Independent interim review uses integrated commits and original "
                      "smoke receipts. For each slice, mark the reusable commands that actually exercise its mandatory "
                      "user-facing assertions as rolling_smoke; check their entrypoint, selected tests and expected observable output. "
-                     "Task Verify runs on a different commit. Preserve mandatory journeys and assertions on successor Plans and retest the final candidate.")
+                     "Task Verify runs on a different commit. Use the matching Task Map AC ID as the assertion_id or bind assertions with acceptance_refs "
+                     "([{\"task_id\":\"T1\",\"acceptance_id\":\"AC1\"}]). Only use that slice’s stage-owned ACs in a milestone. "
+                     "Keep journeys requiring the assembled product mandatory with verification_owner=candidate_verify, "
+                     "outside product_milestones and assigned to a final Candidate Reader. Preserve mandatory journeys and assertions "
+                     "on successor Plans and retest them on the final candidate.")
     if str(flow_kind or "").strip().lower() == "issue":
         lines.append(
             "Issue compatibility: regression coverage belongs in the canonical "

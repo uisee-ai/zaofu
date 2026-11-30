@@ -70,8 +70,16 @@ def milestones(spec):
         raise ValueError(
             "Each milestone journey requires a Plan-assigned independent Reader"
         )
-    if {i for i, j in journeys.items() if j.get("mandatory", True)} - covered:
-        raise ValueError("Product milestones omit mandatory journeys")
+    final_only = {i for i, j in journeys.items() if j.get("verification_owner") == "candidate_verify"}
+    if final_only & covered:
+        raise ValueError(f"Final-only journeys {sorted(final_only & covered)} must stay outside product_milestones; "
+                         "keep them in candidate_reader_assignments for the assembled candidate")
+    mandatory = {i for i, j in journeys.items() if j.get("mandatory", True)}
+    if mandatory - final_only - covered:
+        raise ValueError("Product milestones omit mandatory journeys; assign a stage journey to a milestone or "
+                         "mark an assembled journey verification_owner=candidate_verify")
+    if (mandatory & final_only) - assigned:
+        raise ValueError("Each mandatory final-only journey needs a final Candidate Reader")
     return result
 
 
@@ -133,6 +141,8 @@ def check_plan_continuity(state, spec, *, prior_package, ports, task_ids, run_id
         new_assertions = {
             a["assertion_id"]: a for a in new["assertions"] if a.get("mandatory", True)
         }
+        if old.get("verification_owner", "task_verify") != new.get("verification_owner", "task_verify"):
+            raise ValueError("A successor Plan must preserve the mandatory journey's verification owner")
         if old["verification_tier"] != new["verification_tier"]:
             raise ValueError(
                 "A successor Plan must preserve the mandatory journey's verification tier"
