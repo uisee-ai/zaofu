@@ -152,62 +152,694 @@
         "effort": "high",
         "event_id": "evt-741368b72c01",
         "attempt": 1
+      },
+      {
+        "instance": "dev-lane-0",
+        "model": "gpt-6.1-sol",
+        "effort": "high",
+        "event_id": "evt-4ab9b8d4893e",
+        "attempt": 1
+      },
+      {
+        "instance": "dev-lane-1",
+        "model": "gpt-6.1-sol",
+        "effort": "high",
+        "event_id": "evt-4736acde0589",
+        "attempt": 1
+      },
+      {
+        "instance": "verify-lane-0",
+        "model": "gpt-6.1-sol",
+        "effort": "high",
+        "event_id": "evt-10cb735ee987",
+        "attempt": 1
+      },
+      {
+        "instance": "verify-lane-1",
+        "model": "gpt-6.1-sol",
+        "effort": "high",
+        "event_id": "evt-4b8815e2ed9b",
+        "attempt": 1
+      },
+      {
+        "instance": "verify-lane-0",
+        "model": "gpt-6.1-sol",
+        "effort": "high",
+        "event_id": "evt-27036b9c86b3",
+        "attempt": 2
+      },
+      {
+        "instance": "verify-lane-0",
+        "model": "gpt-6.1-sol",
+        "effort": "high",
+        "event_id": "evt-534103a8339b",
+        "attempt": 3
+      },
+      {
+        "instance": "verify-lane-1",
+        "model": "gpt-6.1-sol",
+        "effort": "high",
+        "event_id": "evt-7cba912e356a",
+        "attempt": 2
+      },
+      {
+        "instance": "verify-lane-0",
+        "model": "gpt-6.1-sol",
+        "effort": "high",
+        "event_id": "evt-1523de84e389",
+        "attempt": 4
+      },
+      {
+        "instance": "verify-lane-1",
+        "model": "gpt-6.1-sol",
+        "effort": "high",
+        "event_id": "evt-3cee927cc17e",
+        "attempt": 3
+      },
+      {
+        "instance": "flow-discovery",
+        "model": "gpt-6.1-sol",
+        "effort": "high",
+        "event_id": "evt-e474d5657a8f",
+        "attempt": 1
       }
     ],
     "provider_usage_models": {
+      "dev-lane-0": [
+        "gpt-6.1-sol"
+      ],
+      "dev-lane-1": [
+        "gpt-6.1-sol"
+      ],
       "plan-critic": [
         "gpt-6.1-sol"
       ],
       "planner": [
         "gpt-6.1-sol"
-      ]
-    },
-    "isolated_project_usage_models_without_run_tag": {
-      "planner": [
+      ],
+      "verify-lane-0": [
+        "gpt-6.1-sol"
+      ],
+      "verify-lane-1": [
         "gpt-6.1-sol"
       ]
     },
-    "snapshot_at": "2026-11-30T00:28:57.072224+00:00",
+    "isolated_project_usage_models_without_run_tag": {
+      "dev-lane-0": [
+        "gpt-6.1-sol"
+      ],
+      "dev-lane-1": [
+        "gpt-6.1-sol"
+      ],
+      "orchestrator": [
+        "gpt-6-astra"
+      ],
+      "plan-critic": [
+        "gpt-6.1-sol"
+      ],
+      "planner": [
+        "gpt-6.1-sol"
+      ],
+      "verify-lane-0": [
+        "gpt-6.1-sol"
+      ],
+      "verify-lane-1": [
+        "gpt-6.1-sol"
+      ]
+    },
+    "snapshot_at": "2026-11-30T01:16:23.317369+00:00",
     "checkpoints": [
       {
         "event": "run.admission.admitted",
         "id": "evt-b7f968e1c818",
         "at": "2026-11-30T00:13:13.296925+00:00",
         "cause": "evt-c5bf4f01f26f"
+      },
+      {
+        "event": "plan.artifact_package.admitted",
+        "id": "evt-1784fc03e176",
+        "at": "2026-11-30T00:35:20.883981+00:00",
+        "cause": "evt-7460a5ee5a6f"
+      },
+      {
+        "event": "plan.approved",
+        "id": "evt-377eb9e2ac69",
+        "at": "2026-11-30T00:35:22.220030+00:00",
+        "cause": "evt-e876e39c8ca0"
+      },
+      {
+        "event": "task.pipeline.generation.admitted",
+        "id": "evt-1fb619a29275",
+        "at": "2026-11-30T00:35:22.294898+00:00",
+        "cause": "evt-6bce10c686e0",
+        "task_count": 2,
+        "frontier_owner": "wrc"
+      },
+      {
+        "event": "workflow.program.plan.bound",
+        "id": "evt-software-program-32b199d149757b2bb6fb2a7df25c33aa",
+        "at": "2026-11-30T00:35:22.309727+00:00",
+        "cause": "evt-c5bf4f01f26f"
+      },
+      {
+        "event": "workflow.program.milestones.updated",
+        "id": "evt-software-program-b96b04305a86b180603b61a040b2eceb",
+        "at": "2026-11-30T00:35:22.318997+00:00",
+        "cause": "evt-c5bf4f01f26f"
+      },
+      {
+        "event": "workflow.program.milestones.updated",
+        "id": "evt-software-program-387030dd5029a1ac3c50fc2de01c0618",
+        "at": "2026-11-30T00:35:35.165645+00:00",
+        "cause": "evt-c5bf4f01f26f"
+      },
+      {
+        "event": "workflow.program.milestones.updated",
+        "id": "evt-software-program-1a3a2b35c3ef0eb8e7fdadf4f2ad88d4",
+        "at": "2026-11-30T00:40:02.960330+00:00",
+        "cause": "evt-c5bf4f01f26f"
+      },
+      {
+        "event": "workflow.program.milestones.updated",
+        "id": "evt-software-program-7efee7105a26d1b9cce570fb3cbc7e1c",
+        "at": "2026-11-30T00:40:47.972719+00:00",
+        "cause": "evt-c5bf4f01f26f"
+      },
+      {
+        "event": "workflow.program.milestones.updated",
+        "id": "evt-software-program-1a21f73fdb64b96f27c9e022f6b3f17d",
+        "at": "2026-11-30T00:41:02.953732+00:00",
+        "cause": "evt-c5bf4f01f26f"
+      },
+      {
+        "event": "workflow.program.milestones.updated",
+        "id": "evt-software-program-25c4c36e27a5406064e0843a6a8b51fa",
+        "at": "2026-11-30T00:43:34.528288+00:00",
+        "cause": "evt-c5bf4f01f26f"
+      },
+      {
+        "event": "workflow.program.milestones.updated",
+        "id": "evt-software-program-5752ac1a5a64feb3437d2bc50d4a1e24",
+        "at": "2026-11-30T00:43:46.688700+00:00",
+        "cause": "evt-c5bf4f01f26f"
+      },
+      {
+        "event": "workflow.program.milestones.updated",
+        "id": "evt-software-program-038ef97db85773ea7b16fd7fbd3058be",
+        "at": "2026-11-30T00:46:48.419447+00:00",
+        "cause": "evt-c5bf4f01f26f"
+      },
+      {
+        "event": "integration.queue.integrated",
+        "id": "evt-4a5ad4c6d128",
+        "at": "2026-11-30T00:46:49.887368+00:00",
+        "cause": "evt-0d777c8c629d"
+      },
+      {
+        "event": "workflow.program.milestones.updated",
+        "id": "evt-software-program-8958ed7a1e021e4d3d0df86355533f84",
+        "at": "2026-11-30T00:46:52.731815+00:00",
+        "cause": "evt-c5bf4f01f26f"
+      },
+      {
+        "event": "workflow.program.milestone.review_requested",
+        "id": "evt-milestone-request-02763ef39b5ce0ccd76578248f4c1201",
+        "at": "2026-11-30T00:46:52.734768+00:00",
+        "cause": "evt-4a5ad4c6d128"
+      },
+      {
+        "event": "workflow.program.milestones.updated",
+        "id": "evt-software-program-91ab459da4eb8233ff0fcfe6deb9fb88",
+        "at": "2026-11-30T00:46:57.380751+00:00",
+        "cause": "evt-c5bf4f01f26f"
+      },
+      {
+        "event": "run.paused",
+        "id": "evt-7b2027a45bb2",
+        "at": "2026-11-30T00:47:04.768422+00:00",
+        "cause": "evt-61d02b246731"
+      },
+      {
+        "event": "integration.queue.integrated",
+        "id": "evt-81511f9d2e6e",
+        "at": "2026-11-30T00:48:42.024063+00:00",
+        "cause": "evt-3e7f88cbfba7"
+      },
+      {
+        "event": "candidate.ready",
+        "id": "evt-a3c24f0f9d1f",
+        "at": "2026-11-30T00:48:46.307318+00:00",
+        "cause": "evt-81511f9d2e6e"
+      },
+      {
+        "event": "run.resumed",
+        "id": "evt-b76318dcc07d",
+        "at": "2026-11-30T00:49:23.569640+00:00",
+        "cause": "evt-2c8107c4ec9b"
+      },
+      {
+        "event": "workflow.program.milestones.updated",
+        "id": "evt-software-program-5e7ebf9d91cabc15ddaa363087e12a9f",
+        "at": "2026-11-30T00:49:24.613084+00:00",
+        "cause": "evt-c5bf4f01f26f"
+      },
+      {
+        "event": "workflow.program.milestone.review_requested",
+        "id": "evt-milestone-request-e0a476e56182ef4ec86f8e9823ee7661",
+        "at": "2026-11-30T00:49:24.622580+00:00",
+        "cause": "evt-81511f9d2e6e"
+      },
+      {
+        "event": "workflow.program.milestones.updated",
+        "id": "evt-software-program-773dbc19ee0f9c8c501d51b5787bc593",
+        "at": "2026-11-30T00:49:29.446579+00:00",
+        "cause": "evt-c5bf4f01f26f"
+      },
+      {
+        "event": "candidate.ready",
+        "id": "evt-0728d9fe3d74",
+        "at": "2026-11-30T00:52:11.418363+00:00",
+        "cause": null
+      },
+      {
+        "event": "workflow.program.milestones.updated",
+        "id": "evt-software-program-9670d506f288ad927f12874005f1c471",
+        "at": "2026-11-30T00:54:38.966408+00:00",
+        "cause": "evt-c5bf4f01f26f"
+      },
+      {
+        "event": "workflow.program.milestones.updated",
+        "id": "evt-software-program-73352d94630e2911d8d79d6e2cef4bcd",
+        "at": "2026-11-30T00:55:23.594523+00:00",
+        "cause": "evt-c5bf4f01f26f"
+      },
+      {
+        "event": "candidate.ready",
+        "id": "evt-135d1f62a541",
+        "at": "2026-11-30T00:57:13.199784+00:00",
+        "cause": null
+      },
+      {
+        "event": "workflow.program.milestones.updated",
+        "id": "evt-software-program-951509199e3ad7be6e80288554cfbc66",
+        "at": "2026-11-30T01:01:39.359925+00:00",
+        "cause": "evt-c5bf4f01f26f"
+      },
+      {
+        "event": "workflow.program.milestone.review_requested",
+        "id": "evt-milestone-request-09bbb6e6abe752f5bce9b1c192212317",
+        "at": "2026-11-30T01:01:39.367367+00:00",
+        "cause": "evt-4a5ad4c6d128"
+      },
+      {
+        "event": "workflow.program.milestones.updated",
+        "id": "evt-software-program-84d76ed6d6e47e5cf556be6b65745142",
+        "at": "2026-11-30T01:01:40.720958+00:00",
+        "cause": "evt-c5bf4f01f26f"
+      },
+      {
+        "event": "candidate.ready",
+        "id": "evt-8156c95da41f",
+        "at": "2026-11-30T01:01:48.444093+00:00",
+        "cause": null
+      },
+      {
+        "event": "workflow.program.milestones.updated",
+        "id": "evt-software-program-4cf2f52987a811d2cb06e8931367b666",
+        "at": "2026-11-30T01:07:42.190673+00:00",
+        "cause": "evt-c5bf4f01f26f"
+      },
+      {
+        "event": "workflow.program.candidate.bound",
+        "id": "evt-software-program-6237dc0f74dea2dd8a4530e355820fea",
+        "at": "2026-11-30T01:07:42.194957+00:00",
+        "cause": "evt-c5bf4f01f26f"
+      },
+      {
+        "event": "workflow.program.milestones.updated",
+        "id": "evt-software-program-9ce6139b7eeaf30597dce72ec0c60557",
+        "at": "2026-11-30T01:07:57.696012+00:00",
+        "cause": "evt-c5bf4f01f26f"
+      },
+      {
+        "event": "workflow.program.milestones.updated",
+        "id": "evt-software-program-4defdd326daff74aaa87eaae9716f3ab",
+        "at": "2026-11-30T01:08:49.971212+00:00",
+        "cause": "evt-c5bf4f01f26f"
+      },
+      {
+        "event": "workflow.program.milestones.updated",
+        "id": "evt-software-program-c315637a4d40d5522917cbab5055cdf3",
+        "at": "2026-11-30T01:14:45.011340+00:00",
+        "cause": "evt-c5bf4f01f26f"
+      },
+      {
+        "event": "workflow.program.milestones.updated",
+        "id": "evt-software-program-f7aafeef385696f26755d67632bd8f6d",
+        "at": "2026-11-30T01:16:07.335503+00:00",
+        "cause": "evt-c5bf4f01f26f"
+      },
+      {
+        "event": "workflow.program.milestones.updated",
+        "id": "evt-software-program-86d36518ae250dd7bd7a83f37ff8c32e",
+        "at": "2026-11-30T01:16:13.888693+00:00",
+        "cause": "evt-c5bf4f01f26f"
       }
     ],
     "formal_product_plan": {
-      "generation_id": null,
-      "journeys": 0,
-      "named_milestones": 0,
-      "milestones": [],
-      "reader_assignments": [],
-      "interim_review_eligible": false,
-      "milestone_smoke_links": {}
+      "generation_id": "tpg-a70231dafd65ac2e6119",
+      "journeys": 2,
+      "named_milestones": 2,
+      "milestones": [
+        {
+          "interfaces": {
+            "execution_spec": "bdd188c37925e2e7db5680a28b1baf8c023071777388aece944afc1967c101e0",
+            "requirement_spec": "b42e40ca15884829bd7fb4e70f0b83893d637a7caef8d06e8d771add19c89aa9"
+          },
+          "journey_ids": [
+            "J-MOVES"
+          ],
+          "milestone_id": "moves",
+          "task_ids": [
+            "TASK-PRD-PRODUCT"
+          ]
+        },
+        {
+          "interfaces": {
+            "execution_spec": "bdd188c37925e2e7db5680a28b1baf8c023071777388aece944afc1967c101e0",
+            "requirement_spec": "b42e40ca15884829bd7fb4e70f0b83893d637a7caef8d06e8d771add19c89aa9"
+          },
+          "journey_ids": [
+            "J-STATUS"
+          ],
+          "milestone_id": "status",
+          "task_ids": [
+            "TASK-PRD-CLI"
+          ]
+        }
+      ],
+      "reader_assignments": [
+        {
+          "acceptance": [
+            {
+              "acceptance_id": "AC-M-NEW",
+              "task_id": "TASK-PRD-PRODUCT"
+            },
+            {
+              "acceptance_id": "AC-M-MOVE",
+              "task_id": "TASK-PRD-PRODUCT"
+            },
+            {
+              "acceptance_id": "AC-M-REJECT",
+              "task_id": "TASK-PRD-PRODUCT"
+            },
+            {
+              "acceptance_id": "AC-M-USAGE",
+              "task_id": "TASK-PRD-PRODUCT"
+            },
+            {
+              "acceptance_id": "AC-FINAL",
+              "task_id": "TASK-PRD-CLI"
+            }
+          ],
+          "integration_check_ids": [
+            "IC-BOARD-HANDOFF",
+            "IC-FINAL-REGRESSION"
+          ],
+          "journey_ids": [
+            "J-MOVES"
+          ],
+          "plan_reads": {
+            "acceptance_matrix": [
+              "$.acceptance"
+            ],
+            "execution_spec": [
+              "$.shared",
+              "$.tasks[0]",
+              "$.tasks[1]"
+            ],
+            "real_e2e_matrix": [
+              "$.scenarios"
+            ],
+            "requirement_spec": [
+              "$"
+            ],
+            "task_execution_input": [
+              "$.shared",
+              "$.tasks[0]",
+              "$.tasks[1]"
+            ],
+            "task_map": [
+              "$.shared_conventions",
+              "$.tasks[0]",
+              "$.tasks[1]",
+              "$.owner_decision_items"
+            ],
+            "test_matrix": [
+              "$.commands",
+              "$.tests"
+            ]
+          },
+          "role_instance": "verify-lane-0"
+        },
+        {
+          "acceptance": [
+            {
+              "acceptance_id": "AC-S-PLAYING",
+              "task_id": "TASK-PRD-CLI"
+            },
+            {
+              "acceptance_id": "AC-S-WON",
+              "task_id": "TASK-PRD-CLI"
+            },
+            {
+              "acceptance_id": "AC-S-REJECT",
+              "task_id": "TASK-PRD-CLI"
+            },
+            {
+              "acceptance_id": "AC-S-RESUME",
+              "task_id": "TASK-PRD-CLI"
+            },
+            {
+              "acceptance_id": "AC-S-DOCS",
+              "task_id": "TASK-PRD-CLI"
+            },
+            {
+              "acceptance_id": "AC-FINAL",
+              "task_id": "TASK-PRD-CLI"
+            }
+          ],
+          "integration_check_ids": [
+            "IC-BOARD-HANDOFF",
+            "IC-FINAL-REGRESSION"
+          ],
+          "journey_ids": [
+            "J-STATUS"
+          ],
+          "plan_reads": {
+            "acceptance_matrix": [
+              "$.acceptance"
+            ],
+            "execution_spec": [
+              "$.shared",
+              "$.tasks[0]",
+              "$.tasks[1]"
+            ],
+            "real_e2e_matrix": [
+              "$.scenarios"
+            ],
+            "requirement_spec": [
+              "$"
+            ],
+            "task_execution_input": [
+              "$.shared",
+              "$.tasks[0]",
+              "$.tasks[1]"
+            ],
+            "task_map": [
+              "$.shared_conventions",
+              "$.tasks[0]",
+              "$.tasks[1]",
+              "$.owner_decision_items"
+            ],
+            "test_matrix": [
+              "$.commands",
+              "$.tests"
+            ]
+          },
+          "role_instance": "verify-lane-1"
+        }
+      ],
+      "interim_review_eligible": true,
+      "milestone_smoke_links": {
+        "moves": {
+          "rolling_commands": [
+            {
+              "task_id": "TASK-PRD-PRODUCT",
+              "command_id": "test-prd-product",
+              "command": "python3 -m unittest discover -s tests -p test_moves_cli.py -v",
+              "acceptance_ids": [
+                "AC-M-NEW",
+                "AC-M-MOVE",
+                "AC-M-REJECT",
+                "AC-M-USAGE"
+              ]
+            }
+          ],
+          "assigned_criteria_without_rolling_command": []
+        },
+        "status": {
+          "rolling_commands": [
+            {
+              "task_id": "TASK-PRD-CLI",
+              "command_id": "test-prd-cli",
+              "command": "python3 -m unittest discover -s tests -p test_status_cli.py -v",
+              "acceptance_ids": [
+                "AC-S-PLAYING",
+                "AC-S-WON",
+                "AC-S-REJECT",
+                "AC-S-RESUME",
+                "AC-S-DOCS"
+              ]
+            }
+          ],
+          "assigned_criteria_without_rolling_command": [
+            {
+              "task_id": "TASK-PRD-CLI",
+              "acceptance_id": "AC-FINAL"
+            }
+          ]
+        }
+      }
     },
     "operations_by_status": {
-      "running": 2,
-      "settled": 1
+      "settled": 15,
+      "running": 1
     },
+    "admitted_milestone_reviews": [
+      {
+        "milestone": "status",
+        "journeys": [
+          "J-STATUS"
+        ],
+        "role": "verify-lane-1",
+        "operation_id": "wop-product-milestone-review-evt-milestone-request-e0a476e561-af50badd2aea",
+        "target_commit": "d332629dc433b3c25a874585814e3fc80fa66298",
+        "verdict": "passed",
+        "admission_event": "evt-6dbe8bbd11f3",
+        "result_sha256": "245defbd632f01ce7fb037202560a67569b363f556e06894ba5acbfd9e20d45a",
+        "input_consumption": "satisfied",
+        "read_ledger_digest": "9a677212e83de19039e649febd11bb00f7431ad35e7ee607dd5f56022537cd79",
+        "pinned_evidence": [
+          {
+            "kind": "task_integration_receipt",
+            "sha256": "64089a222a2c97b04ef3d73a54df97f861ba197ced44280ba7c39a108d0328b6"
+          },
+          {
+            "kind": "rolling_smoke_command_receipt",
+            "sha256": "bad6204b10a967550d29a166ab5dd8c663263537dac7ea227a5b724a9b882686"
+          }
+        ]
+      },
+      {
+        "milestone": "moves",
+        "journeys": [
+          "J-MOVES"
+        ],
+        "role": "verify-lane-0",
+        "operation_id": "wop-product-milestone-review-evt-milestone-request-02763ef39b-ca3ee28462a5",
+        "target_commit": "703706292be9f0007f295decd616539719ee3093",
+        "verdict": "blocked",
+        "admission_event": "evt-97f142788e44",
+        "result_sha256": "04555658d6a0ef67f4bbe07893d8178ddd06a282b5e46282ada8e8d22ce197ff",
+        "input_consumption": "satisfied",
+        "read_ledger_digest": "868be8bff1e4258a8e464cea652df64a3443faaa4e2325cad0a037013755a2ca",
+        "pinned_evidence": [
+          {
+            "kind": "task_integration_receipt",
+            "sha256": "02712abb1977cd0b9a43473a21390f99b3f95aa09f8879fa89f7116db1b0474c"
+          },
+          {
+            "kind": "rolling_smoke_command_receipt",
+            "sha256": "ea55ba39684c1d5964ffe927a64454071e6b5a7c4eec875b3aad38b7429aca87"
+          }
+        ]
+      },
+      {
+        "milestone": "moves",
+        "journeys": [
+          "J-MOVES"
+        ],
+        "role": "verify-lane-0",
+        "operation_id": "wop-product-milestone-review-evt-milestone-request-09bbb6e6ab-9755c8c54ae3",
+        "target_commit": "703706292be9f0007f295decd616539719ee3093",
+        "verdict": "passed",
+        "admission_event": "evt-950ca8a447cd",
+        "result_sha256": "ac82032fea921889c84c971c4caa9bf0ae0bf64128528d5a79b958b5efb53742",
+        "input_consumption": "satisfied",
+        "read_ledger_digest": "8a203efee2e7282aa4f5444cbf2275ae39afaf5ec7e493959cdb0cbe943b6958",
+        "pinned_evidence": [
+          {
+            "kind": "task_integration_receipt",
+            "sha256": "02712abb1977cd0b9a43473a21390f99b3f95aa09f8879fa89f7116db1b0474c"
+          },
+          {
+            "kind": "rolling_smoke_command_receipt",
+            "sha256": "ea55ba39684c1d5964ffe927a64454071e6b5a7c4eec875b3aad38b7429aca87"
+          }
+        ]
+      }
+    ],
+    "final_gate_operations": [
+      {
+        "profile": "candidate-verify",
+        "role": "verify-lane-0",
+        "status": "settled",
+        "operation_id": "wop-prd-lanes-verify-verify-lane-0-trig-evt-a3c24f0f-9c9c016ec8ad",
+        "target_commit": "d332629dc433b3c25a874585814e3fc80fa66298",
+        "journeys": [
+          "J-MOVES"
+        ],
+        "semantic_verdict": "passed",
+        "admission_event": "evt-f14946c9c9d2",
+        "envelope_sha256": "5477cce0189164b849902d95eac920577ce467052ced9243134e103ca97a8bd9"
+      },
+      {
+        "profile": "candidate-verify",
+        "role": "verify-lane-1",
+        "status": "settled",
+        "operation_id": "wop-prd-lanes-verify-verify-lane-1-trig-evt-a3c24f0f-209e1fd68936",
+        "target_commit": "d332629dc433b3c25a874585814e3fc80fa66298",
+        "journeys": [
+          "J-STATUS"
+        ],
+        "semantic_verdict": "passed",
+        "admission_event": "evt-e4de038d2b57",
+        "envelope_sha256": "2b30735e68a6f6c648301052e016a485353d798ca167a6000a51ee9b7ae7a6ae"
+      }
+    ],
     "artifact_read_denials": [],
     "dispatched_readers_by_stage": {
-      "prd-plan": 1
+      "prd-plan": 1,
+      "product-milestone-review": 4,
+      "prd-lanes-verify": 2,
+      "prd-post-verify-discovery": 1
     },
     "workflow_limits": {
       "timeout_seconds": 7200.0,
       "max_usage_samples": 0,
-      "token_budget": 20000000,
+      "token_budget": 30000000,
       "cost_budget_usd": 40.0
     },
-    "latest_budget_amendment": null,
+    "latest_budget_amendment": "evt-be23d15e7dfc",
     "fail_closed_on_missing_prices": false,
     "runtime_meter": {
-      "entries": 39,
-      "total_tokens": 2597629,
-      "input_tokens": 285754,
-      "output_tokens": 27971,
-      "cache_read_tokens": 2283904,
-      "unpriced_entries": 39,
+      "entries": 339,
+      "total_tokens": 21250914,
+      "input_tokens": 1447662,
+      "output_tokens": 128884,
+      "cache_read_tokens": 19674368,
+      "unpriced_entries": 339,
       "partial_entries": 0,
       "billed_usd": 0.0,
       "provider_reported_usd": 0.0,
@@ -219,7 +851,93 @@
     "qualified_full_prds": 0,
     "qualification_status": "product acceptance, clean installation and retained journeys require independent evaluation"
   },
-  "milestone_handoffs": [],
+  "milestone_handoffs": [
+    {
+      "at": "2026-11-30T00:35:22.318997+00:00",
+      "event_id": "evt-software-program-b96b04305a86b180603b61a040b2eceb",
+      "ref_sha256": "c64b995f96c65917465fd0272e5ae226d8ee58361098b0fed57e2929f3c90e2a",
+      "milestones": {
+        "moves": "in_progress",
+        "status": "in_progress"
+      },
+      "next_owner": "wrc",
+      "in_flight": [
+        "wop-orchestrator-agent-pre_impl-checkpoint-revision-9a741019d6e5-7b811021f577"
+      ]
+    },
+    {
+      "at": "2026-11-30T00:46:52.731815+00:00",
+      "event_id": "evt-software-program-8958ed7a1e021e4d3d0df86355533f84",
+      "ref_sha256": "f7beb30068f066499a8392789679f0849da68eb403399174d5fb06e883c717d2",
+      "milestones": {
+        "moves": "awaiting_reader",
+        "status": "in_progress"
+      },
+      "next_owner": "verify-lane-0",
+      "in_flight": [
+        "wop-verify-tp-TASK-PRD-CLI-ad7e4732a198d250-848699727539"
+      ]
+    },
+    {
+      "at": "2026-11-30T00:49:24.613084+00:00",
+      "event_id": "evt-software-program-5e7ebf9d91cabc15ddaa363087e12a9f",
+      "ref_sha256": "0ad5c974a175e91b114454ff8111bf0239f91c267bb10cd332da271a4adaff92",
+      "milestones": {
+        "moves": "awaiting_reader",
+        "status": "awaiting_reader"
+      },
+      "next_owner": "verify-lane-0",
+      "in_flight": [
+        "wop-product-milestone-review-evt-milestone-request-02763ef39b-ca3ee28462a5"
+      ]
+    },
+    {
+      "at": "2026-11-30T00:54:38.966408+00:00",
+      "event_id": "evt-software-program-9670d506f288ad927f12874005f1c471",
+      "ref_sha256": "4892c16e4516c05ebccb2a9ec3d7bb9ddcfac2fc24c9b64c84d5319f74480233",
+      "milestones": {
+        "moves": "awaiting_reader",
+        "status": "verified"
+      },
+      "next_owner": "verify-lane-0",
+      "in_flight": [
+        "wop-product-milestone-review-evt-milestone-request-02763ef39b-ca3ee28462a5"
+      ]
+    },
+    {
+      "at": "2026-11-30T00:55:23.594523+00:00",
+      "event_id": "evt-software-program-73352d94630e2911d8d79d6e2cef4bcd",
+      "ref_sha256": "c93d78ad027f1c6863ebdb753c42c637461bc9b0c172c162a0089b8094a96735",
+      "milestones": {
+        "moves": "blocked",
+        "status": "verified"
+      },
+      "next_owner": "run_manager",
+      "in_flight": []
+    },
+    {
+      "at": "2026-11-30T01:01:39.359925+00:00",
+      "event_id": "evt-software-program-951509199e3ad7be6e80288554cfbc66",
+      "ref_sha256": "51f662e5e576298cb0b984e63583527c4f11b99d84547026d15d1fcc19ac922e",
+      "milestones": {
+        "moves": "awaiting_reader",
+        "status": "verified"
+      },
+      "next_owner": "verify-lane-0",
+      "in_flight": []
+    },
+    {
+      "at": "2026-11-30T01:07:42.190673+00:00",
+      "event_id": "evt-software-program-4cf2f52987a811d2cb06e8931367b666",
+      "ref_sha256": "95d69a3f195a01fdce7cf4e988715ae7ccb8c1f24856536eaa9c16a45f364a24",
+      "milestones": {
+        "moves": "verified",
+        "status": "verified"
+      },
+      "next_owner": "candidate_verify",
+      "in_flight": []
+    }
+  ],
   "calibration": {
     "empty_project": {
       "commit": "153bedeffe354464e9c4b226fdfa55e21c0d2fda",
@@ -274,6 +992,67 @@
   "released_product_oracle": null,
   "qualified_small_products": 0,
   "promotion_matrix_credited_runs": 0,
+  "independent_recovery": {
+    "run_id": "workflow-52fd7f272d380103",
+    "handoff_event": "evt-software-program-8958ed7a1e021e4d3d0df86355533f84",
+    "handoff_sha256": "f7beb30068f066499a8392789679f0849da68eb403399174d5fb06e883c717d2",
+    "milestones": {
+      "moves": "awaiting_reader",
+      "status": "in_progress"
+    },
+    "remaining_tasks": [
+      "TASK-PRD-CLI"
+    ],
+    "original_epoch": "cf8f642bcbb24f719ed33ab550e3eff2",
+    "original_pid": 3726522,
+    "active_operations_before": {
+      "wop-verify-tp-TASK-PRD-CLI-ad7e4732a198d250-848699727539": {
+        "active_attempt_id": "ta-80b9e7a807b8fe77aadf",
+        "status": "running",
+        "dispatch_id": "tpd-198d250-848699727539-p1",
+        "lease_id": "lease-4f5caafde2efa9e09023",
+        "request_hash": "591e5137e7317e9f1712823c2ab2e0d27fc55252cfafc974f7a513af91d2baa3"
+      },
+      "wop-product-milestone-review-evt-milestone-request-02763ef39b-ca3ee28462a5": {
+        "active_attempt_id": "run-fanout-product-milestone-review-evt-mileston-a71a203fc031-verify-lane-0",
+        "status": "requested",
+        "dispatch_id": "",
+        "lease_id": "run-fanout-product-milestone-review-evt-mileston-a71a203fc031-verify-lane-0",
+        "request_hash": "9ca5fbe12e11665560f267b58303e8033763e0e2c6c14cc53bba21654e1c810a"
+      }
+    },
+    "panes_before": [
+      "%0 3670529",
+      "%1 3670732",
+      "%7 3774479",
+      "%8 3784650"
+    ],
+    "new_epoch": "1b6f16408518445eb7b5c9a2c15c16f4",
+    "new_pid": 3784869,
+    "panes_after": [
+      "%0 3670529",
+      "%1 3670732",
+      "%7 3774479",
+      "%9 3785325"
+    ],
+    "active_operations_after": {
+      "wop-verify-tp-TASK-PRD-CLI-ad7e4732a198d250-848699727539": {
+        "active_attempt_id": "ta-80b9e7a807b8fe77aadf",
+        "status": "running",
+        "dispatch_id": "tpd-198d250-848699727539-p1",
+        "lease_id": "lease-4f5caafde2efa9e09023",
+        "request_hash": "591e5137e7317e9f1712823c2ab2e0d27fc55252cfafc974f7a513af91d2baa3"
+      },
+      "wop-product-milestone-review-evt-milestone-request-02763ef39b-ca3ee28462a5": {
+        "active_attempt_id": "run-fanout-product-milestone-review-evt-mileston-a71a203fc031-verify-lane-0",
+        "status": "running",
+        "dispatch_id": "run-fanout-product-milestone-review-evt-mileston-a71a203fc031-verify-lane-0",
+        "lease_id": "run-fanout-product-milestone-review-evt-mileston-a71a203fc031-verify-lane-0",
+        "request_hash": "9ca5fbe12e11665560f267b58303e8033763e0e2c6c14cc53bba21654e1c810a"
+      }
+    },
+    "worker_panes_survived": false
+  },
   "runtime_source_refresh": {
     "run_id": "workflow-52fd7f272d380103",
     "purpose": "Load the verified cold Reader capability fix before its first activation.",
@@ -324,6 +1103,217 @@
         "dispatch_id": "run-fanout-prd-plan-evt-1cf644c9-synth"
       }
     }
+  },
+  "partial_window": {
+    "run_id": "workflow-52fd7f272d380103",
+    "reader_operation": "wop-product-milestone-review-evt-milestone-request-02763ef39b-ca3ee28462a5",
+    "reader_dispatch": "evt-2c850cade78c",
+    "milestone": "moves",
+    "integrated_at_hold": [
+      "TASK-PRD-PRODUCT"
+    ],
+    "pause_events": [
+      "evt-7b2027a45bb2"
+    ],
+    "resume_events": [
+      "evt-b76318dcc07d"
+    ]
+  },
+  "operator_reader_retry": {
+    "status": "requested",
+    "event_id": "evt-milestone-retry-ffc9c68cc25a0b0ecfbbd9f8b2d5546a",
+    "workflow_run_id": "workflow-52fd7f272d380103",
+    "operation_id": "wop-product-milestone-review-evt-milestone-request-02763ef39b-ca3ee28462a5",
+    "review_key": "dab7148c9290c37f06154f5ca49ec864911c95f6eb3c75133b19ca82944ecdd9",
+    "envelope_ref": {
+      "ref_schema_version": "sidecar-ref.v1",
+      "kind": "call_result_envelope",
+      "ref": "artifacts/call-results/envelopes/04555658d6a0ef67f4bbe07893d8178ddd06a282b5e46282ada8e8d22ce197ff.json",
+      "sha256": "04555658d6a0ef67f4bbe07893d8178ddd06a282b5e46282ada8e8d22ce197ff",
+      "byte_count": 3351,
+      "content_type": "application/json",
+      "schema_version": "call-result-envelope.v1",
+      "encoding": "utf-8",
+      "created_by": "call-result-admission",
+      "source_event_id": "evt-73faacbf617d",
+      "access_scope": {},
+      "retention": {
+        "class": "audit_required"
+      },
+      "required": true,
+      "preview": ""
+    },
+    "scope_ref": {
+      "access_scope": {},
+      "byte_count": 2886,
+      "content_type": "application/json",
+      "created_by": "wrc",
+      "encoding": "utf-8",
+      "kind": "product_milestone_scope",
+      "preview": "",
+      "ref": "artifacts/workflow/program/milestones/scopes/8db3006c94f7e83c4c6e2600c5fc90459640bbd09d7024ba161c97181001d6ab.json",
+      "ref_schema_version": "sidecar-ref.v1",
+      "required": true,
+      "retention": {
+        "class": "audit_required"
+      },
+      "schema_version": "product-milestone-scope.v1",
+      "sha256": "8db3006c94f7e83c4c6e2600c5fc90459640bbd09d7024ba161c97181001d6ab",
+      "source_event_id": ""
+    }
+  },
+  "milestone_contract_repair": {
+    "revision": "189e9002",
+    "old_epoch": "1b6f16408518445eb7b5c9a2c15c16f4",
+    "new_epoch": "1beae73deb574aa0aec2752df21e30bf"
+  },
+  "offline_handoff_replay": {
+    "test": "delay delivery of the sibling integration acknowledgement to an offline coordinator",
+    "live_run_id": "workflow-52fd7f272d380103",
+    "source_review_verdict": "passed",
+    "reader_admission": "evt-950ca8a447cd",
+    "reader_admitted_at": "2026-11-30T01:07:38.579998+00:00",
+    "sibling_integration_event": "evt-81511f9d2e6e",
+    "sibling_integrated_at": "2026-11-30T00:48:42.024063+00:00",
+    "native_order": "sibling_integrated_first",
+    "original_late_records_used": [
+      "evt-e51b9f6415c9",
+      "evt-fb068c61d1d5",
+      "evt-1fb23bb82a42",
+      "evt-bf174d885f0c",
+      "evt-d4c95c290b73",
+      "evt-d1d7f22baba3",
+      "evt-f7f54b6e1a97",
+      "evt-447c482f5c51",
+      "evt-dd6a0ac411f8",
+      "evt-4bfcefc21ba6",
+      "evt-4d2f9c4de5c8",
+      "evt-a54eb659849d",
+      "evt-ebefcfd8ddb7",
+      "evt-d7a9a369cfb3",
+      "evt-dea50e6e0d50",
+      "evt-98be377ed796",
+      "evt-2b280675029c",
+      "evt-f78193b4a186",
+      "evt-b2b164bd3abb",
+      "evt-06b5740e7540",
+      "evt-93f89db45a67",
+      "evt-56155ae055a1",
+      "evt-78935a0b488d",
+      "evt-0280ae120008",
+      "evt-caf5b55ca88b",
+      "evt-bc4e247348a8",
+      "evt-98fd48b60248",
+      "evt-e4cc24b284ff",
+      "evt-6597550c573c",
+      "evt-58eae9747580",
+      "evt-6bdc281c139d",
+      "evt-ad52fe42ef88",
+      "evt-8d5fbe49072c",
+      "evt-1e272bfc210a",
+      "evt-97a9cd07425e",
+      "evt-eb5847e6b173",
+      "evt-2f85e0c1df74",
+      "evt-836d02a518f2",
+      "evt-9c3f0f7824a9",
+      "evt-9fbfdff32ad5",
+      "evt-ae39684501a9",
+      "evt-afc9c3d08d16",
+      "evt-e6505e9b4199",
+      "evt-af2279423e91",
+      "evt-9767b90e6740",
+      "evt-1dfbb1642e74",
+      "evt-b316b737ff10",
+      "evt-25e5ebd08c4c",
+      "evt-bdb7d91cd3bc",
+      "evt-1d078291ef26",
+      "evt-820ca84dbd4e",
+      "evt-70171c2ebb2c",
+      "evt-cb0cb55f6c5b",
+      "evt-b40b03d8e4d8",
+      "evt-83cd8264f91f",
+      "evt-c27672e0d5d1",
+      "evt-ba1bc12fcc3c",
+      "evt-5c7f7f626563",
+      "evt-2e2587223aa2",
+      "evt-3fee32255ad2",
+      "evt-44386b0abb6b",
+      "evt-08935dadff1c",
+      "evt-1fb0a9c65c61",
+      "evt-0fcf3dd26e61",
+      "evt-e23d0bd1ef12",
+      "evt-c11c085b0799",
+      "evt-ef6a7e033094",
+      "evt-feb0c93ca14e",
+      "evt-bcb17d3f1862",
+      "evt-803f94d8ee3a",
+      "evt-b7494053ca68",
+      "evt-f24e6f0274a0",
+      "evt-94bfc1a55e04",
+      "evt-1edc086a2ff2",
+      "evt-dc0b99cfed4b",
+      "evt-97f142788e44",
+      "evt-27c81bf8f9cc",
+      "evt-73faacbf617d",
+      "evt-81d2b6602cff",
+      "evt-7d195b196164",
+      "evt-5ac1b61bb697",
+      "evt-milestone-retry-ffc9c68cc25a0b0ecfbbd9f8b2d5546a",
+      "evt-aa59c29b4b92",
+      "evt-163f3bce3f9f",
+      "evt-aee1d11cc7a4",
+      "evt-f0cbdfbee9c9",
+      "evt-00debda32432",
+      "evt-ee5adb492a58",
+      "evt-7292e0d7b5f2",
+      "evt-36f5019579f3",
+      "evt-5946090be4be",
+      "evt-de797fd7a177",
+      "evt-f9917b277485",
+      "evt-9cf328a751eb",
+      "evt-7557c20a8f88",
+      "evt-e5d1d1d14802",
+      "evt-220f1b69e33e",
+      "evt-50daea3797be",
+      "evt-11279d657269",
+      "evt-0fd281811ece",
+      "evt-950ca8a447cd"
+    ],
+    "held_acknowledgement": {
+      "status": "waiting",
+      "milestones": {
+        "moves": "verified",
+        "status": "in_progress"
+      },
+      "moves_review_sha256": "ac82032fea921889c84c971c4caa9bf0ae0bf64128528d5a79b958b5efb53742",
+      "handoff_sha256": "4dcabd431c4171bd821c97ebdf162874d8b85cf4dab842d6333673a27e0bb7a3"
+    },
+    "acknowledgement_restored": {
+      "status": "ready",
+      "milestones": {
+        "moves": "verified",
+        "status": "verified"
+      },
+      "moves_review_sha256": "ac82032fea921889c84c971c4caa9bf0ae0bf64128528d5a79b958b5efb53742",
+      "handoff_sha256": "64b7c5c1e91d821a63766306caa9e6895075a3d59a7c69c6d936ce4f210c015f"
+    },
+    "live_state_writes": 0,
+    "provider_calls": 0,
+    "promoted_product_runs": 0
+  },
+  "reader_schema_guidance": {
+    "at": "2026-11-30T01:07:08.899535+00:00",
+    "operation": "wop-product-milestone-review-evt-milestone-request-09bbb6e6ab-9755c8c54ae3",
+    "role": "verify-lane-0",
+    "message": "Operator protocol clarification on your existing operation only: product_acceptance_report.v1 requires evidence_refs directly on every journey and on every assertion_results item. Each entry is an object with ref and sha256 copied from the original pinned target_evidence descriptor in your scope. Use the exact case-sensitive keys. The generic workflow-read scratch accepts status and recommendation at top level. Preserve your own verdict. Use zf result validate --operation wop-product-milestone-review-evt-milestone-request-09bbb6e6ab-9755c8c54ae3 --scratch to check the structure, then submit the same approved operation if valid."
+  },
+  "frozen_candidate_diagnostic_only": {
+    "commit": "d332629dc433b3c25a874585814e3fc80fa66298",
+    "passed": 28,
+    "checks": 28,
+    "failures": [],
+    "journeys_passed": true,
+    "evidence_sha256": "1833fdf04eebea73337a3b348410060f412279551e81a11bcc9d7f8b9337c891"
   },
   "previous_attempt": {
     "schema_version": "spec218-sudoku-pilot.v1",
@@ -922,6 +1912,33 @@
         "settled": 11,
         "suspended": 1
       },
+      "admitted_milestone_reviews": [
+        {
+          "milestone": "moves",
+          "journeys": [
+            "J-MOVES"
+          ],
+          "role": "verify-lane-0",
+          "operation_id": "wop-product-milestone-review-evt-milestone-request-2de1c8312b-ee845acd955d",
+          "target_commit": "882c97f74632cd211c11df36411e1c77b34c94e7",
+          "verdict": "blocked",
+          "admission_event": "evt-ee1da0841a5d",
+          "result_sha256": "9ff5c5c27f2b8510e8d3607711b4504c4726ba86596f82c97736e8d05968f873",
+          "input_consumption": "satisfied",
+          "read_ledger_digest": "f6404c3e4f7a0ebe3e56aef5b048c2e2370676c6fca7371feab81f384fe01945",
+          "pinned_evidence": [
+            {
+              "kind": "task_integration_receipt",
+              "sha256": "e7f814b443ab2d70e8dac07c546848932daf551dac055b455422ee18734ac938"
+            },
+            {
+              "kind": "rolling_smoke_command_receipt",
+              "sha256": "d2e3e3b43550ea6dce92ea6bf2a308acee24f2f655275c0c93e7b4f7bc707cd2"
+            }
+          ]
+        }
+      ],
+      "final_gate_operations": [],
       "artifact_read_denials": [
         {
           "event_id": "evt-54373e20dc01",
@@ -1152,6 +2169,6 @@
     }
   },
   "isolated_runs_started": 2,
-  "total_native_tokens_across_both_attempts": 14259199,
+  "total_native_tokens_across_both_attempts": 32912484,
   "trial_design": "Same starting Git commit, published product PRD and model envelope. The retry adds explicit workflow evidence guidance following the first Reader abstention; results are not a paired performance comparison."
 }

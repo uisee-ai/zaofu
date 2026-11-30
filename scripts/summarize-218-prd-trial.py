@@ -109,6 +109,63 @@ def milestone_smoke_links(state, plan, milestones, assignments):
     return links
 
 
+def admitted_milestone_reviews(state, events, run_id):
+    from zf.runtime.call_result_envelope import hydrate_call_result_envelope
+    from zf.runtime.product_milestone_review import prior_reviews
+    from zf.runtime.sidecar_refs import hydrate_sidecar_ref
+
+    results = []
+    for review in prior_reviews(state, events, run_id).values():
+        scope = hydrate_sidecar_ref(state, review["scope_ref"]).payload
+        envelope = hydrate_call_result_envelope(state, review["envelope_ref"])
+        consumption = envelope["input_consumption"]
+        results.append({
+            "milestone": scope["milestone_id"],
+            "journeys": scope["journey_ids"],
+            "role": scope["role"],
+            "operation_id": envelope["identity"]["operation_id"],
+            "target_commit": scope["target_commit"],
+            "verdict": review["status"],
+            "admission_event": review["source_event_id"],
+            "result_sha256": review["envelope_ref"]["sha256"],
+            "input_consumption": consumption["status"],
+            "read_ledger_digest": consumption.get("read_ledger_digest"),
+            "pinned_evidence": [
+                {"kind": item["kind"], "sha256": item["sha256"]}
+                for item in scope["raw_evidence"]
+            ],
+        })
+    return results
+
+
+def final_gate_operations(state, events, run_id, operations):
+    from zf.runtime.sidecar_refs import hydrate_sidecar_ref
+
+    admitted = {
+        e.payload["operation_id"]: e for e in events
+        if e.type == "workflow.call.result.admitted" and e.origin == "kernel"
+        and e.payload.get("workflow_run_id") == run_id and e.payload.get("admission_status") == "admitted"
+    }
+    gates = []
+    for op in operations.values():
+        if not op.get("role_instance") or not op.get("request_ref"):
+            continue
+        request = hydrate_sidecar_ref(state, op["request_ref"]).payload["request"]
+        profile = request.get("output_profile_id")
+        if profile not in {"candidate-verify", "thin-judge-goal-closure"}:
+            continue
+        event = admitted.get(op["operation_id"])
+        gates.append({
+            "profile": profile, "role": op["role_instance"], "status": op["status"],
+            "operation_id": op["operation_id"], "target_commit": request.get("target_commit"),
+            "journeys": (request.get("candidate_reader_scope") or {}).get("journey_ids", []),
+            "semantic_verdict": op.get("semantic_verdict") or None,
+            "admission_event": event.id if event else None,
+            "envelope_sha256": event.payload["envelope_ref"]["sha256"] if event else None,
+        })
+    return gates
+
+
 def summary(project, preview):
     config = load_config(project / "zf.yaml")
     state = project / config.project.state_dir
@@ -272,6 +329,8 @@ def summary(project, preview):
             ),
         },
         "operations_by_status": dict(Counter(o["status"] for o in ops.values())),
+        "admitted_milestone_reviews": admitted_milestone_reviews(state, events, request),
+        "final_gate_operations": final_gate_operations(state, events, request, ops),
         "artifact_read_denials": [
             {"event_id": e.id, "at": e.ts, "attempt_id": e.payload.get("attempt_id"), "code": e.payload.get("denial_code")}
             for e in events if e.type == "artifact.read.denied" and e.payload.get("workflow_run_id") == request

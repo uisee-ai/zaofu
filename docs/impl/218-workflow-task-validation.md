@@ -162,3 +162,15 @@ Orderbook 的公开输入为单文件初始提交 `3df4df499f1a17c7df68f6a7ff033
 新 Run `workflow-52fd7f272d380103` 从相同 PRD 及起始 Git 提交复验。针对第一轮的缺口，为 Planner 和 Critic 明确了滚动 smoke 需要实际覆盖用户入口、匹配测试选择器并留下断言的原始输出。两次运行的原始用量、模型与归因分开保存。
 
 首轮另一个里程碑的 `verify-lane-1` 首次被唤起后发生 3 次 `artifact.read.denied`，三次均为 `capability_unbound`。任务预登记早于角色凭据签发。`bfc25c52` 在原操作、原尝试和原租约上，于 Reader 实际激活后、发送任务前完成输入与提交绑定，并保留已消费的提交权。冷启动、恢复、错误凭据与重放相关的 82 项检查通过，合并前哨兵 53 项通过。首轮保留暂停状态和完整证据，已停止其宿主。第二轮在 Plan Critic 工作时单独重载控制进程，原有 tmux 角色进程保留。
+
+第二轮在 00:35 UTC 批准正式 Plan `tpg-a70231dafd65ac2e6119`。`test-prd-product` 和 `test-prd-cli` 分别在集成目标运行 `test_moves_cli.py` 和 `test_status_cli.py`。`AC-FINAL` 单列为跨脚本最终验收。上述是计划绑定，执行结果见各阶段的原始回执。
+
+第二轮 `moves` 先集成，`status` 的 Verify 同时在途。控制进程换届后保留了二者的 operation、attempt 和 request hash。00:47:04 UTC 使用原生暂停后，已经在途的 `status` Verify 仍能结算、集成，00:49:23 恢复派发。该次实测覆盖等待 Reader 时的换届；`moves` 的正式通过早于 `status` 集成这一顺序尚未在现场发生。冻结候选 `d332629dc433b3c25a874585814e3fc80fa66298` 的独立实玩 28/28 项通过。
+
+第二个 Reader `verify-lane-1` 在原目标上实读并通过 `J-STATUS` 的五项断言。`moves` 使用默认 workflow-read 的 `status=passed`、`recommendation=approve`，旧校验误要求额外的顶层 verdict，最后留下了技术性阻塞回执 `evt-97f142788e44`。`189e9002` 修正投票格式，并提供一次受控复核。它只接受已结算且有原始回执的执行故障，已拒绝的产品、已经消费的资格、目标或评审范围变化均不适用。复核保留原操作和回执，重新绑定同一 Reader、目标、计划和证据。65 项定向回归、53 项仓库哨兵通过。受控申请 `evt-milestone-retry-ffc9c68cc25a0b0ecfbbd9f8b2d5546a` 已产生新的原生 Reader 派发。
+
+01:07:42 UTC，`moves` 复核由同一独立席位依据原有 11 项 CLI 测试、绑定 Git 对象和逐项证据通过。WRC 记录两个里程碑 `ready`、绑定候选，两名 Candidate Verify 随后在 `d332629d` 上启动。复核时监工给出了 `evidence_refs` 的结构说明；业务判定和提交由 Reader 自己作出。`85169bef` 已将层级、证据字段和绑定要求写入派发说明，`zf result validate` 现对有效的里程碑报告执行和提交相同的适配器预检，相关 48 项回归通过。
+
+真实时间轴里 B 先于 A 的正式判词集成。另在隔离副本内延迟 B 的集成确认，给新协调器重放原始 A 操作、原始复核、受控恢复事件和最终通过回执，得到 `moves=verified, status=in_progress`；释放原 B 确认后，两项均 `verified`，A 的判词摘要相同。该实验仅使用既有原始证据，没有发布生产事件或调用模型。第二轮在 1,835 万累计 token（其中 1,710 万缓存读取）处，通过原生预算修订 `evt-be23d15e7dfc` 将上限从 2,000 万改为 3,000 万，时限仍为两小时，名义金额上限 40 美元，实际价格未报告。
+
+两个 Candidate Verify 在同一冻结目标的正式结果均为 `passed`，准入事件为 `evt-e4de038d2b57` 和 `evt-f14946c9c9d2`。完整测试含跨进程 CLI 通关共 22 项。两份有独立封存结果的主判与早先冻结候选的外部实玩分列。

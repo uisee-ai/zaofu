@@ -192,8 +192,8 @@
 <details><summary>T10 · 按执行阶段绑定专项方法 · 已完成</summary><p>批次 Skill，依赖 T01。同任务 Impl 专用方法不进入 Verify，旧任务级必读仍由两阶段继承，重派复用冻结清单，未声明和无效阶段有明确处理</p><p>证据　<code>015593e5</code>，237 项定向回归、7 个确定性端到端用例及 53 项哨兵通过</p></details>
 <details><summary>T11 · 配对评估普通席位的减量目标 · 待实测</summary><p>批次 Skill，依赖 T10。固定交接和程序，分测 Impl 与 Verify，单项通过后组合。8×8、ls-v1 和留出项目按客户端报告关键错误、实际读取、全输入与重试，选择集和留出集分别至少省 5% 才采纳</p><p>证据　<code>da19a2ea</code>，Codex/Luna 28 次已判定两项均保留现行策略。Claude Code 的 OAuth 会话过期，独立客户端结果待实测</p></details>
 <details><summary>T12 · 陌生目标与动态执行的独立验收 · 已完成</summary><p>批次 1–2 实测，依赖 T06、T07。从正式入口由 OA 为陌生目标写首稿，记录三差异、零差异、缺回执和重启配对，再验证一种不同拓扑，独立验收能打开工件</p><p>证据　<code>a81b9dcc</code>。真实 Astra 首稿两种拓扑；三次工件试验各有一份正式回执。同一程序派发 3/0 次成员复核，暂扣回执未交付，重启后补齐。累计 24 次 Luna 调用，逐次成本及失败可查</p></details>
-<details><summary>T13 · 真实最小 PRD 三组对照 · 进行中</summary><p>批次 3 实测，依赖 T07、T08。v5、同一初稿冻结、可修订三组在隔离项目重复，核对 A 先验、B 在途、错目标、迟到尝试、重复批准与丢失确认，并做原预设回归</p><p>证据　首轮在真实部分交接点完成控制进程换届，Reader 对缺少 CLI 证据正确弃权。已修复失败后的流程路由和冷启动 Reader 绑定。第二轮 <code>workflow-52fd7f272d380103</code> 已进入 Plan 复核，重载修复后原有角色会话保留。</p></details>
-<details><summary>T14 · 整份 PRD 工厂资格与推广判定 · 进行中</summary><p>批次 4 实测，依赖 T09、T12、T13。历史 build 加一个新项目，三组同题比较，覆盖换会话、接口变更、干净安装和留出旅程。关键误放行和重复交付均为零，记录合格 PRD 数、总成本及适用范围</p><p>证据　首轮冻结提交 <code>4e2fda0a</code> 在断网干净检出通过 28/28 项，无 Judge 与交付终态，合格数 0。第二轮将核对原生交付提交并独立实玩。</p></details>
+<details><summary>T13 · 真实最小 PRD 三组对照 · 进行中</summary><p>批次 3 实测，依赖 T07、T08。v5、同一初稿冻结、可修订三组在隔离项目重复，核对 A 先验、B 在途、错目标、迟到尝试、重复批准与丢失确认，并做原预设回归</p><p>证据　两个真实里程碑的 4+5 项断言均已获独立验收。真实换届保留原操作；延迟确认重放得到 A 已验、B 在途，随后两项均已验。三组各两次的推广对照待实测。</p></details>
+<details><summary>T14 · 整份 PRD 工厂资格与推广判定 · 进行中</summary><p>批次 4 实测，依赖 T09、T12、T13。历史 build 加一个新项目，三组同题比较，覆盖换会话、接口变更、干净安装和留出旅程。关键误放行和重复交付均为零，记录合格 PRD 数、总成本及适用范围</p><p>证据　冻结提交 <code>d332629d</code> 独立实玩 28/28，两名原生 Candidate Verify 均已在该目标正式通过；完整产品测试 22 项通过。验证后复查进行中，待 Judge 和唯一交付回执。</p></details>
 </details></section>
 <!-- 218-progress:end -->
     <section id="architecture" class="map-section" aria-labelledby="arch-review-title">
