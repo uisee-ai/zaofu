@@ -298,6 +298,9 @@ def schedule(runtime, events, scope):
         product_milestone_scope_ref=ref,
         instruction="Check only the pinned milestone journeys against the original integration and smoke receipts. "
         "Return outputs.result as a product_acceptance_report.v1 for the supplied Run, target, specification and assigned journeys. "
+        "Copy workflow_run_id, task_map_generation, candidate_ref, target_commit, product_acceptance_spec_ref and "
+        "product_acceptance_spec_digest from the scope. Every journey_results item and each nested assertion_results "
+        "item needs its own evidence_refs array of {ref, sha256} objects; passing items cite the original target_evidence. "
         "When the evidence passes, return the matching workflow-read status=passed and recommendation=approve. "
         "Report an observed counterexample as rejected, and missing business evidence as blocked. Cite the original receipts.",
     )

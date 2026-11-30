@@ -240,6 +240,9 @@ def submit(runtime, request_event, status):
             with pytest.raises(ValueError, match="matching workflow-read vote"):
                 api.submit(operation_id=child["operation_id"], role_instance=role,
                            credential=key, semantic_result={**semantic, **override})
+        checked = api.validate_plan_candidate(operation_id=child["operation_id"], role_instance=role,
+                                              credential=key, semantic_result=semantic)
+        assert checked["status"] == "passed" and not checked["errors"]
         bad = deepcopy(semantic)
         bad["outputs"]["result"]["journey_results"][0]["assertion_results"][0][
             "evidence_refs"

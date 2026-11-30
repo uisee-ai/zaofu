@@ -418,7 +418,8 @@ class SemanticResultSubmitService:
             return delivery_failure
         if profile_id in {"implementation", "task-verify", "candidate-verify", "thin-judge-goal-closure"} or (
             profile_id == "workflow-read"
-            and request.get("canonical_success_event") == "flow.discovery.child.completed"
+            and (request.get("canonical_success_event") == "flow.discovery.child.completed"
+                 or request.get("product_milestone_scope_ref"))
         ):
             from zf.runtime.verification_submit_validation import validate_verification_submission
 
