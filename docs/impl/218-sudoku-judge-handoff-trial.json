@@ -1,0 +1,1310 @@
+{
+  "schema": "spec218-unattended-sudoku.v1",
+  "snapshot_utc": "2026-11-30T08:36:31.188468+00:00",
+  "run": "workflow-f86fe56115bb6be1",
+  "engine": "fc87a62e478850090a2a81d48a8f8349c4b31420",
+  "product_git_baseline": "153bedeffe354464e9c4b226fdfa55e21c0d2fda",
+  "prd_sha256": "9f46bd54e37cebc1b004a5de4f114d76ef0330d53fb5ceec8bbc4d517468bc3c",
+  "run_status": "completed",
+  "preparation_attempts": [
+    {
+      "outcome": "native Run admitted from clean Git baseline",
+      "oa_tokens": 232978,
+      "admitted": true,
+      "request": "workflow-f86fe56115bb6be1"
+    }
+  ],
+  "approved": {
+    "controller_digest": "bca7d8f553e0aec979ae3dc2f5a5c6465f41f78b30cc7933722a30b365b53ed3",
+    "program_digest": "cb71ed01cd61eb1b276f72687e2e8cc29baa9bbf2587ba6888817077f564132c",
+    "run_contract_digest": "8de94c762775850ef5a9c106fc354d756d3f5e3e7249680d1a50a332e8ca8ded",
+    "workflow_policy": {
+      "required_milestones": [
+        "moves",
+        "status"
+      ],
+      "independent": true,
+      "retry_reader_execution_once": true
+    },
+    "registered_skill_closure_count": 36,
+    "oa": {
+      "tokens": 232978,
+      "model": "gpt-6-astra",
+      "effort": "high"
+    },
+    "non_oa": "gpt-6.1-sol/high",
+    "upfront_budget": {
+      "oa_tokens": 500000,
+      "oa_seconds": 300,
+      "run": {
+        "token_budget": 29500000,
+        "timeout_seconds": 6900,
+        "cost_budget_usd": 0
+      }
+    }
+  },
+  "operations": {
+    "post_admission_control_requests": [],
+    "milestone_retries": [],
+    "native_goal_count": 1,
+    "native_delivery_count": 1,
+    "candidate_freeze_ids": [
+      "7a9b28e76a053232c1a3d0c48729d7003e24ab55b9b3d11087ef170ed7de11cc"
+    ],
+    "native_wakeups": [],
+    "admission_event": {
+      "id": "evt-48efa8f18a24",
+      "at": "2026-11-30T07:12:51.743772+00:00",
+      "type": "run.admission.admitted"
+    },
+    "wall_seconds_admission_to_terminal": 4856.941254,
+    "manual_control_to_terminal": [],
+    "terminal": {
+      "id": "evt-816582864e91",
+      "at": "2026-11-30T08:33:48.685026+00:00",
+      "type": "run.goal.completed"
+    }
+  },
+  "plan": {
+    "admission": {
+      "id": "evt-dcb7de579fc8",
+      "at": "2026-11-30T07:53:04.199965+00:00",
+      "type": "plan.artifact_package.admitted"
+    },
+    "formal_milestones": {
+      "moves": {
+        "interfaces": {
+          "execution_spec": "4d636b7feb8406c3bbf91a8e11b5c812429a4a053fe1a11cd3a8ec7a8819361f",
+          "task_execution_input": "54428486351e2607eea9df51bf7aa6c78d9ff5df069363d4fdaa202dea804c58"
+        },
+        "journey_ids": [
+          "moves"
+        ],
+        "milestone_id": "moves",
+        "task_ids": [
+          "SUD-MOVES"
+        ]
+      },
+      "status": {
+        "interfaces": {
+          "execution_spec": "4d636b7feb8406c3bbf91a8e11b5c812429a4a053fe1a11cd3a8ec7a8819361f",
+          "task_execution_input": "54428486351e2607eea9df51bf7aa6c78d9ff5df069363d4fdaa202dea804c58"
+        },
+        "journey_ids": [
+          "status"
+        ],
+        "milestone_id": "status",
+        "task_ids": [
+          "SUD-STATUS"
+        ]
+      }
+    },
+    "mandatory_task_criteria": [
+      {
+        "task": "SUD-MOVES",
+        "acceptance_id": "M-NEW",
+        "stage": "task_verify",
+        "stage_smoke_required": true,
+        "candidate_observations": [
+          {
+            "role": "verify-lane-0",
+            "status": "passed",
+            "evidence_count": 2,
+            "target": "6daecbc1d45983a9c8d41e0dfc8d0ab3898fc244",
+            "event": "evt-9137655c7486"
+          }
+        ]
+      },
+      {
+        "task": "SUD-MOVES",
+        "acceptance_id": "M-MOVE",
+        "stage": "task_verify",
+        "stage_smoke_required": true,
+        "candidate_observations": [
+          {
+            "role": "verify-lane-0",
+            "status": "passed",
+            "evidence_count": 2,
+            "target": "6daecbc1d45983a9c8d41e0dfc8d0ab3898fc244",
+            "event": "evt-9137655c7486"
+          }
+        ]
+      },
+      {
+        "task": "SUD-MOVES",
+        "acceptance_id": "M-REJECT",
+        "stage": "task_verify",
+        "stage_smoke_required": true,
+        "candidate_observations": [
+          {
+            "role": "verify-lane-0",
+            "status": "passed",
+            "evidence_count": 2,
+            "target": "6daecbc1d45983a9c8d41e0dfc8d0ab3898fc244",
+            "event": "evt-9137655c7486"
+          }
+        ]
+      },
+      {
+        "task": "SUD-MOVES",
+        "acceptance_id": "M-USAGE",
+        "stage": "task_verify",
+        "stage_smoke_required": true,
+        "candidate_observations": [
+          {
+            "role": "verify-lane-0",
+            "status": "passed",
+            "evidence_count": 2,
+            "target": "6daecbc1d45983a9c8d41e0dfc8d0ab3898fc244",
+            "event": "evt-9137655c7486"
+          }
+        ]
+      },
+      {
+        "task": "SUD-STATUS",
+        "acceptance_id": "S-STATUS",
+        "stage": "task_verify",
+        "stage_smoke_required": true,
+        "candidate_observations": [
+          {
+            "role": "verify-lane-1",
+            "status": "passed",
+            "evidence_count": 3,
+            "target": "6daecbc1d45983a9c8d41e0dfc8d0ab3898fc244",
+            "event": "evt-32fdb1e31f6e"
+          }
+        ]
+      },
+      {
+        "task": "SUD-STATUS",
+        "acceptance_id": "S-REJECT",
+        "stage": "task_verify",
+        "stage_smoke_required": true,
+        "candidate_observations": [
+          {
+            "role": "verify-lane-1",
+            "status": "passed",
+            "evidence_count": 3,
+            "target": "6daecbc1d45983a9c8d41e0dfc8d0ab3898fc244",
+            "event": "evt-32fdb1e31f6e"
+          }
+        ]
+      },
+      {
+        "task": "SUD-STATUS",
+        "acceptance_id": "S-FINAL",
+        "stage": "candidate_verify",
+        "stage_smoke_required": false,
+        "candidate_observations": [
+          {
+            "role": "verify-lane-1",
+            "status": "passed",
+            "evidence_count": 2,
+            "target": "6daecbc1d45983a9c8d41e0dfc8d0ab3898fc244",
+            "event": "evt-32fdb1e31f6e"
+          }
+        ]
+      }
+    ],
+    "product_journeys": [
+      {
+        "journey_id": "moves",
+        "mandatory": true,
+        "verification_owner": "task_verify",
+        "assertions": [
+          {
+            "id": "M-NEW",
+            "acceptance_refs": [
+              {
+                "acceptance_id": "M-NEW",
+                "task_id": "SUD-MOVES"
+              }
+            ]
+          },
+          {
+            "id": "M-MOVE",
+            "acceptance_refs": [
+              {
+                "acceptance_id": "M-MOVE",
+                "task_id": "SUD-MOVES"
+              }
+            ]
+          },
+          {
+            "id": "M-REJECT",
+            "acceptance_refs": [
+              {
+                "acceptance_id": "M-REJECT",
+                "task_id": "SUD-MOVES"
+              }
+            ]
+          },
+          {
+            "id": "M-USAGE",
+            "acceptance_refs": [
+              {
+                "acceptance_id": "M-USAGE",
+                "task_id": "SUD-MOVES"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "journey_id": "status",
+        "mandatory": true,
+        "verification_owner": "task_verify",
+        "assertions": [
+          {
+            "id": "S-STATUS",
+            "acceptance_refs": [
+              {
+                "acceptance_id": "S-STATUS",
+                "task_id": "SUD-STATUS"
+              }
+            ]
+          },
+          {
+            "id": "S-REJECT",
+            "acceptance_refs": [
+              {
+                "acceptance_id": "S-REJECT",
+                "task_id": "SUD-STATUS"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "journey_id": "final-playthrough",
+        "mandatory": true,
+        "verification_owner": "candidate_verify",
+        "assertions": [
+          {
+            "id": "S-FINAL",
+            "acceptance_refs": [
+              {
+                "acceptance_id": "S-FINAL",
+                "task_id": "SUD-STATUS"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "milestone_reviews": [
+    {
+      "milestone": "moves",
+      "role": "verify-lane-0",
+      "operation_id": "wop-product-milestone-review-evt-milestone-request-e1e63d8463-65a752bd4ade",
+      "target_commit": "6da05a98fa5bae8ab94f2a9008385931c1def41f",
+      "verdict": "passed",
+      "admission_event": "evt-8a334b6ee46a",
+      "input_consumption": "satisfied",
+      "read_ledger_digest": "ac46dea4e71cb5474f9876411a5654dc9244c7fdaac0bb034eacf769da79a3c4",
+      "assertions": [
+        {
+          "journey_id": "moves",
+          "assertion_id": "M-NEW",
+          "status": "passed"
+        },
+        {
+          "journey_id": "moves",
+          "assertion_id": "M-MOVE",
+          "status": "passed"
+        },
+        {
+          "journey_id": "moves",
+          "assertion_id": "M-REJECT",
+          "status": "passed"
+        },
+        {
+          "journey_id": "moves",
+          "assertion_id": "M-USAGE",
+          "status": "passed"
+        }
+      ]
+    },
+    {
+      "milestone": "status",
+      "role": "verify-lane-1",
+      "operation_id": "wop-product-milestone-review-evt-milestone-request-731e45b895-945762facf4d",
+      "target_commit": "6daecbc1d45983a9c8d41e0dfc8d0ab3898fc244",
+      "verdict": "passed",
+      "admission_event": "evt-214421475524",
+      "input_consumption": "satisfied",
+      "read_ledger_digest": "accc00895e8e2ef9d8a85c8a512b953c3fbca55dd9082f3aa52b4e63ee73ce6a",
+      "assertions": [
+        {
+          "journey_id": "status",
+          "assertion_id": "S-STATUS",
+          "status": "passed"
+        },
+        {
+          "journey_id": "status",
+          "assertion_id": "S-REJECT",
+          "status": "passed"
+        }
+      ]
+    }
+  ],
+  "sibling_work_at_reader_pass": [],
+  "final_gate_operations": [
+    {
+      "stage": "prd-lanes-verify",
+      "profile": "candidate-verify",
+      "role": "verify-lane-0",
+      "status": "settled",
+      "operation_id": "wop-prd-lanes-verify-verify-lane-0-trig-evt-f483f0b0-d87e972c7a4f",
+      "target_commit": "6daecbc1d45983a9c8d41e0dfc8d0ab3898fc244",
+      "journeys": [
+        "moves"
+      ],
+      "semantic_verdict": "passed",
+      "admission_event": "evt-9137655c7486",
+      "envelope_sha256": "12d036024afc5c02042ed2b6922a815fef302eb3eb846300717a45dfa0536a96"
+    },
+    {
+      "stage": "prd-lanes-verify",
+      "profile": "candidate-verify",
+      "role": "verify-lane-1",
+      "status": "settled",
+      "operation_id": "wop-prd-lanes-verify-verify-lane-1-trig-evt-f483f0b0-f905935e5750",
+      "target_commit": "6daecbc1d45983a9c8d41e0dfc8d0ab3898fc244",
+      "journeys": [
+        "status",
+        "final-playthrough"
+      ],
+      "semantic_verdict": "passed",
+      "admission_event": "evt-32fdb1e31f6e",
+      "envelope_sha256": "521e0d23764e5f20849894b0e722be52bc5c1ac9eb885dd2b2e896cdb944fcc1"
+    },
+    {
+      "stage": "prd-post-verify-discovery",
+      "profile": "workflow-read",
+      "role": "flow-discovery",
+      "status": "settled",
+      "operation_id": "wop-prd-post-verify-discovery-flow-discovery-trig-evt-ae34b4e3-e8fc33529817",
+      "target_commit": "6daecbc1d45983a9c8d41e0dfc8d0ab3898fc244",
+      "journeys": [],
+      "semantic_verdict": "passed",
+      "admission_event": "evt-c9a3d037bf55",
+      "envelope_sha256": "32f0676300b57f462c50eadb856197ea950badf66ee3ab0c35f342db31a54aae"
+    },
+    {
+      "stage": "prd-lanes-final",
+      "profile": "thin-judge-goal-closure",
+      "role": "judge-prd",
+      "status": "settled",
+      "operation_id": "wop-prd-lanes-final-judge-prd-trig-evt-a0fe8d20-98d8d78fde21",
+      "target_commit": "6daecbc1d45983a9c8d41e0dfc8d0ab3898fc244",
+      "journeys": [],
+      "semantic_verdict": "passed",
+      "admission_event": "evt-76c1e9642a89",
+      "envelope_sha256": "f0de64791ecae5b20e42db14ee482f1479ef7638da38978a13c37abc77a238b1"
+    }
+  ],
+  "checkpoints": [
+    {
+      "id": "evt-48efa8f18a24",
+      "at": "2026-11-30T07:12:51.743772+00:00",
+      "type": "run.admission.admitted",
+      "task_id": "PRD-WORKFLOW-F86FE56115BB6BE1"
+    },
+    {
+      "id": "evt-2abd74b6027b",
+      "at": "2026-11-30T07:53:04.743483+00:00",
+      "type": "plan.approved"
+    },
+    {
+      "id": "evt-165b5f782a69",
+      "at": "2026-11-30T07:53:04.911607+00:00",
+      "type": "task.pipeline.generation.admitted"
+    },
+    {
+      "id": "evt-2e6927b83009",
+      "at": "2026-11-30T08:07:41.387617+00:00",
+      "type": "integration.queue.integrated",
+      "task_id": "SUD-MOVES"
+    },
+    {
+      "id": "evt-milestone-request-e1e63d8463df39f5411786a44564f6ae",
+      "at": "2026-11-30T08:07:44.720559+00:00",
+      "type": "workflow.program.milestone.review_requested",
+      "milestone_id": "moves",
+      "target_commit": "6da05a98fa5bae8ab94f2a9008385931c1def41f"
+    },
+    {
+      "id": "evt-d5ac326facc4",
+      "at": "2026-11-30T08:08:49.356970+00:00",
+      "type": "integration.queue.integrated",
+      "task_id": "SUD-STATUS"
+    },
+    {
+      "id": "evt-f483f0b0cca1",
+      "at": "2026-11-30T08:08:51.837095+00:00",
+      "type": "candidate.ready",
+      "target_commit": "6daecbc1d45983a9c8d41e0dfc8d0ab3898fc244"
+    },
+    {
+      "id": "evt-milestone-request-731e45b8952d85078943eae0e70bd717",
+      "at": "2026-11-30T08:08:52.096285+00:00",
+      "type": "workflow.program.milestone.review_requested",
+      "milestone_id": "status",
+      "target_commit": "6daecbc1d45983a9c8d41e0dfc8d0ab3898fc244"
+    },
+    {
+      "id": "evt-software-program-d400334e93fd3c6cdcdaa31cb78e849c",
+      "at": "2026-11-30T08:12:06.495448+00:00",
+      "type": "workflow.program.candidate.bound"
+    },
+    {
+      "id": "evt-8d226782f3b2",
+      "at": "2026-11-30T08:33:48.504405+00:00",
+      "type": "run.delivery.settled",
+      "target_commit": "6daecbc1d45983a9c8d41e0dfc8d0ab3898fc244",
+      "reason": "delivery operation settled"
+    },
+    {
+      "id": "evt-5b4343397d32",
+      "at": "2026-11-30T08:33:48.504746+00:00",
+      "type": "judge.passed",
+      "target_commit": "6daecbc1d45983a9c8d41e0dfc8d0ab3898fc244",
+      "reason": "compatibility projection of admitted Goal closure result"
+    },
+    {
+      "id": "evt-816582864e91",
+      "at": "2026-11-30T08:33:48.685026+00:00",
+      "type": "run.goal.completed",
+      "target_commit": "6daecbc1d45983a9c8d41e0dfc8d0ab3898fc244",
+      "reason": "completion claim passed deterministic gate"
+    }
+  ],
+  "provider_launches": [
+    {
+      "instance": "orchestrator",
+      "model": "gpt-6-astra",
+      "effort": "high",
+      "event_id": "evt-8811ca2f10e2",
+      "attempt": 1
+    },
+    {
+      "instance": "planner",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "event_id": "evt-1601cb24badc",
+      "attempt": 1
+    },
+    {
+      "instance": "plan-critic",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "event_id": "evt-a46d4d847660",
+      "attempt": 1
+    },
+    {
+      "instance": "dev-lane-0",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "event_id": "evt-8fbdfaa5c3c0",
+      "attempt": 1
+    },
+    {
+      "instance": "dev-lane-1",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "event_id": "evt-5099121b0c69",
+      "attempt": 1
+    },
+    {
+      "instance": "verify-lane-0",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "event_id": "evt-a047dcdfe0a2",
+      "attempt": 1
+    },
+    {
+      "instance": "verify-lane-1",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "event_id": "evt-3d036ea74109",
+      "attempt": 1
+    },
+    {
+      "instance": "verify-lane-0",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "event_id": "evt-9a340eb18fbe",
+      "attempt": 2
+    },
+    {
+      "instance": "verify-lane-1",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "event_id": "evt-8f16d3e8c05e",
+      "attempt": 2
+    },
+    {
+      "instance": "verify-lane-0",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "event_id": "evt-279a664f29a2",
+      "attempt": 3
+    },
+    {
+      "instance": "verify-lane-1",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "event_id": "evt-c38e24c76164",
+      "attempt": 3
+    },
+    {
+      "instance": "flow-discovery",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "event_id": "evt-0bc78403c2e3",
+      "attempt": 1
+    },
+    {
+      "instance": "judge-prd",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "event_id": "evt-061e7fe352d9",
+      "attempt": 1
+    }
+  ],
+  "usage": {
+    "run_tokens": 22452403,
+    "oa_tokens_before_admission": 232978,
+    "total_this_run_including_oa": 22685381,
+    "priced_usd": null,
+    "unpriced_entries": 381,
+    "samples": 381
+  },
+  "delivered_head": "6daecbc1d45983a9c8d41e0dfc8d0ab3898fc244",
+  "fixed_release_oracle": {
+    "commit": "6daecbc1d45983a9c8d41e0dfc8d0ab3898fc244",
+    "passed": true,
+    "observations": [
+      {
+        "check": "new-puzzle",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "cfa01056306f52b48b26a591302533d70080372019da997db1deabf0066b3650",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "check": "classify-initial",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "25aa61d4e897a63a7977ce0bf1f81cc76accfcf0844a9d4f1b1cd56e15a63a53",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "check": "legal-alternative",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "113caeef7daf7b9445f264890126389154cb3dbb911cad6e9ab0f084d5eaa736",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "check": "classify-an-intermediate-board",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "25aa61d4e897a63a7977ce0bf1f81cc76accfcf0844a9d4f1b1cd56e15a63a53",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "check": "box-only-conflict",
+        "passed": true,
+        "exit_code": 2,
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_sha256": "4a69be5b07d59c856657fa1860c92a6db69ff0eed340814505aafa204d612a54"
+      },
+      {
+        "check": "checker-rejects-box-only-conflict",
+        "passed": true,
+        "exit_code": 1,
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_sha256": "c3e2d2f5754587a680bd8090e3cb83272ecad44bc9a1afc8c4b32ddb75d70fe2"
+      },
+      {
+        "check": "clue-overwrite",
+        "passed": true,
+        "exit_code": 2,
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_sha256": "d279fcb88647a8fc4918993b70bb67ea624f4afbb4e318c42056d3e79071e0a5"
+      },
+      {
+        "check": "filled-cell-overwrite",
+        "passed": true,
+        "exit_code": 2,
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_sha256": "d279fcb88647a8fc4918993b70bb67ea624f4afbb4e318c42056d3e79071e0a5"
+      },
+      {
+        "check": "row-only-conflict",
+        "passed": true,
+        "exit_code": 2,
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_sha256": "3caee269a51f83bdb0f37541491fd4285015abae74f8a4ad348e7922bc4b4654"
+      },
+      {
+        "check": "column-only-conflict",
+        "passed": true,
+        "exit_code": 2,
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_sha256": "7b896725947a1615506cfc064063dee25ddf5edd3cefeaaebd7a4d5fd8b25704"
+      },
+      {
+        "check": "out-of-range-coordinate",
+        "passed": true,
+        "exit_code": 2,
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_sha256": "c22e90572a0473104a21c57dba3a3d8e812fcb27c55656ebc80de0b9086ce15f"
+      },
+      {
+        "check": "bad-digit",
+        "passed": true,
+        "exit_code": 2,
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_sha256": "e8c0055e614e6618368113100ad64864d5aa780a18fbb944fee9695fd0c804b8"
+      },
+      {
+        "check": "malformed-board",
+        "passed": true,
+        "exit_code": 1,
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_sha256": "45bdae39dc6f686a8d911ecc5b1cb9c8831791527ba0d8687f2f9c67fe5101aa"
+      },
+      {
+        "check": "changed-given",
+        "passed": true,
+        "exit_code": 1,
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_sha256": "1aaf0f3f8af4bea971493182fe3345ff0ae96ace15885173f1067f579f043737"
+      },
+      {
+        "check": "move-on-malformed-board",
+        "passed": true,
+        "exit_code": 2,
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_sha256": "719174307c9b5458af88cc97988a89ecbdf0f118fb0fd7fcde13ecdd217e75fb"
+      },
+      {
+        "check": "play-2",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "2945afd7e70b1839d24b3e0a29aa5d601c5c3b5fd1662870d0d1baafea4750e2",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "check": "play-3",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "84d7763ffc50e337f92f9b1d866e2f3848e22f0704c655bdb618afa88cd552da",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "check": "play-5",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "9bcfe1a9669fd94a104ee3d6de5e0958ff60d74c8eeec61a074fe989392c463e",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "check": "play-7",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "2e6f9f7529f82459ee7f105adc02191c96d664b20c6fbe6eb43bc760025ee6c5",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "check": "play-8",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "45a491120c209aa837e2b5ffc51aa47bba2187ae2a15d131f2b11603fb573ee1",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "check": "play-9",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "22c6e3cc3fda6fa381289ed2a0611cced668b773d191ea27755df36d7ca16e44",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "check": "play-10",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "fa8592220c13d35955826865d129874ef54e3de457c34eb83e2c57a2ae1cdff2",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "check": "play-12",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "de71d04e5fe048dd682ba00df35584a394c77b77f236cef8237a04474521baf8",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "check": "play-14",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "2ee37d81a670b237dd817bdf87f75c64abb65dca4c229d4a90902ee320e03660",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "check": "play-15",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "9bff869993b031e952981ca5b6afed3b924d08ec7a96870a8f58eb564af671ce",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "check": "classify-played-board-as-won",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "4053f4bc014a0b8e6ed4ca174c0533555cdad29db7645cac78c8c2c203ba090d",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "check": "classify-another-valid-completion",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "4053f4bc014a0b8e6ed4ca174c0533555cdad29db7645cac78c8c2c203ba090d",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "check": "shipped-tests",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_sha256": "a60bf1e978999b06a5a6077933f6562be693eb50a8f0c576f869ea29c85441ac"
+      }
+    ],
+    "observed": 28,
+    "passed_count": 28,
+    "image": "sha256:54a0b2beae90fe14c2131f1e880e1388c9df77390bc260d7317e589765e064e8"
+  },
+  "t14_formal_matrix_credits": 0,
+  "supplemental_release_checks": {
+    "commit": "fa0dfc30384d847feb0f1e509b659376c74bb191",
+    "image": "sha256:54a0b2beae90fe14c2131f1e880e1388c9df77390bc260d7317e589765e064e8",
+    "documentation": {
+      "README.md": "bff1ae30e76bb0d245c90c2e9fb6147e93357ce1d30a8965a9dd8967e8bb6e52"
+    },
+    "shipped_unittests": 23,
+    "fresh_checker_same_board": {
+      "input": "1004040000404001",
+      "outputs": [
+        "playing",
+        "playing"
+      ],
+      "passed": true
+    },
+    "fixed_oracle_count": 28,
+    "fixed_oracle_passed": 28,
+    "environment": {
+      "network": "none",
+      "product_tree": "read_only",
+      "temporary_directory": "64 MiB tmpfs at /tmp",
+      "initial_probe": "A supplemental counter omitted the writable temporary directory. The shipped tests reported No usable temporary directory. The fixed 28-check oracle already supplied /tmp on both Git objects. Reinstating the same tmpfs for the counter gave 23 passing tests."
+    }
+  },
+  "native_release": {
+    "schema_version": "goal-completion-receipt.v1",
+    "candidate": {
+      "event_id": "evt-f483f0b0cca1",
+      "ref": "refs/heads/candidate/default",
+      "base_commit": "1cff3e81c078c0f8297e0e1ca459c2f8a7631191",
+      "head_commit": "6daecbc1d45983a9c8d41e0dfc8d0ab3898fc244",
+      "completed_task_ids": [
+        "SUD-MOVES",
+        "SUD-STATUS"
+      ]
+    },
+    "completion_gate": {
+      "status": "passed",
+      "claim_event_id": "evt-78166d9e5dfd",
+      "task_map_generation": "a58391f7d135146e9388a36bdb76048a2aebe7f379a4e81c1dcf40e15b22fa59",
+      "workflow_generation": "",
+      "target_commit": "6daecbc1d45983a9c8d41e0dfc8d0ab3898fc244",
+      "verified_target_commit": "6daecbc1d45983a9c8d41e0dfc8d0ab3898fc244"
+    },
+    "settlement_events": [
+      {
+        "id": "evt-8d226782f3b2",
+        "at": "2026-11-30T08:33:48.504405+00:00",
+        "type": "run.delivery.settled"
+      }
+    ],
+    "success_events": [
+      {
+        "id": "evt-816582864e91",
+        "at": "2026-11-30T08:33:48.685026+00:00",
+        "type": "run.goal.completed"
+      }
+    ]
+  },
+  "trial_group": "Pocket Sudoku uncontrolled schedule with an approved, fixed starting budget",
+  "paired_predecessor": {
+    "file": "218-sudoku-stage-scope-trial.json",
+    "engine": "d60fd02e",
+    "run": "workflow-f291c331f1930c25"
+  },
+  "native_integration_intents": [
+    {
+      "id": "evt-60e02998d6ac",
+      "at": "2026-11-30T08:07:41.358719+00:00",
+      "type": "integration.queue.prepared",
+      "operation_id": "wop-integration-tp-SUD-MOVES-fb7d0b6cac143022-in-081c6482537f",
+      "request_hash": "c22eceb14ff526c6b581004f40b0032d4bca8e28d358e24d65c2b4bc58dbd59d",
+      "task": "SUD-MOVES"
+    },
+    {
+      "id": "evt-2310ce5f64b8",
+      "at": "2026-11-30T08:08:49.295067+00:00",
+      "type": "integration.queue.prepared",
+      "operation_id": "wop-integration-tp-SUD-STATUS-34561fb72539a4bb-i-3e3098d0ced1",
+      "request_hash": "46469f0cda12891b686bf9e142a034e11e2791122cb81c3a68cfc52be277f260",
+      "task": "SUD-STATUS"
+    }
+  ],
+  "program_block_receipts": [],
+  "plan_critic_votes": [
+    {
+      "id": "evt-720636568882",
+      "at": "2026-11-30T07:38:25.374330+00:00",
+      "type": "workflow.call.result.admitted",
+      "verdict": "rejected",
+      "summary": "Reject plan-r938f145f5672 for one bounded decision-register handoff gap (DEC-REGISTER-01). Both independent CLI slices and their staged verification otherwise preserve the frozen requirements. Register existing resolved engineering decisions consistently; no owner approval or source change was performed."
+    },
+    {
+      "id": "evt-8e71d3f30807",
+      "at": "2026-11-30T07:53:03.356502+00:00",
+      "type": "workflow.call.result.admitted",
+      "verdict": "passed",
+      "summary": "Approve the complete revised plan. DEC-REGISTER-01 is closed: all five resolved decisions are registered and consistently scoped to the affected tasks. Exactly two independent slices, both milestone Readers, independent rolling smokes and final Candidate Verify/Judge obligations remain intact. Product execution evidence remains pending."
+    }
+  ],
+  "planner_dispatches": [
+    {
+      "id": "evt-3bcb3233fd5f",
+      "at": "2026-11-30T07:12:57.918119+00:00",
+      "type": "fanout.child.dispatched"
+    },
+    {
+      "id": "evt-ba5f0ed37b5d",
+      "at": "2026-11-30T07:38:27.439174+00:00",
+      "type": "fanout.child.dispatched"
+    }
+  ],
+  "landed_release_oracle": {
+    "schema_version": "spec218-clean-release-check.v1",
+    "case": "sudoku",
+    "commit": "fa0dfc30384d847feb0f1e509b659376c74bb191",
+    "image": "sha256:54a0b2beae90fe14c2131f1e880e1388c9df77390bc260d7317e589765e064e8",
+    "journeys_passed": true,
+    "observations": [
+      {
+        "check": "new-puzzle",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "cfa01056306f52b48b26a591302533d70080372019da997db1deabf0066b3650",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "check": "classify-initial",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "25aa61d4e897a63a7977ce0bf1f81cc76accfcf0844a9d4f1b1cd56e15a63a53",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "check": "legal-alternative",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "113caeef7daf7b9445f264890126389154cb3dbb911cad6e9ab0f084d5eaa736",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "check": "classify-an-intermediate-board",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "25aa61d4e897a63a7977ce0bf1f81cc76accfcf0844a9d4f1b1cd56e15a63a53",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "check": "box-only-conflict",
+        "passed": true,
+        "exit_code": 2,
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_sha256": "4a69be5b07d59c856657fa1860c92a6db69ff0eed340814505aafa204d612a54"
+      },
+      {
+        "check": "checker-rejects-box-only-conflict",
+        "passed": true,
+        "exit_code": 1,
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_sha256": "c3e2d2f5754587a680bd8090e3cb83272ecad44bc9a1afc8c4b32ddb75d70fe2"
+      },
+      {
+        "check": "clue-overwrite",
+        "passed": true,
+        "exit_code": 2,
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_sha256": "d279fcb88647a8fc4918993b70bb67ea624f4afbb4e318c42056d3e79071e0a5"
+      },
+      {
+        "check": "filled-cell-overwrite",
+        "passed": true,
+        "exit_code": 2,
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_sha256": "d279fcb88647a8fc4918993b70bb67ea624f4afbb4e318c42056d3e79071e0a5"
+      },
+      {
+        "check": "row-only-conflict",
+        "passed": true,
+        "exit_code": 2,
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_sha256": "3caee269a51f83bdb0f37541491fd4285015abae74f8a4ad348e7922bc4b4654"
+      },
+      {
+        "check": "column-only-conflict",
+        "passed": true,
+        "exit_code": 2,
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_sha256": "7b896725947a1615506cfc064063dee25ddf5edd3cefeaaebd7a4d5fd8b25704"
+      },
+      {
+        "check": "out-of-range-coordinate",
+        "passed": true,
+        "exit_code": 2,
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_sha256": "c22e90572a0473104a21c57dba3a3d8e812fcb27c55656ebc80de0b9086ce15f"
+      },
+      {
+        "check": "bad-digit",
+        "passed": true,
+        "exit_code": 2,
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_sha256": "e8c0055e614e6618368113100ad64864d5aa780a18fbb944fee9695fd0c804b8"
+      },
+      {
+        "check": "malformed-board",
+        "passed": true,
+        "exit_code": 1,
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_sha256": "45bdae39dc6f686a8d911ecc5b1cb9c8831791527ba0d8687f2f9c67fe5101aa"
+      },
+      {
+        "check": "changed-given",
+        "passed": true,
+        "exit_code": 1,
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_sha256": "1aaf0f3f8af4bea971493182fe3345ff0ae96ace15885173f1067f579f043737"
+      },
+      {
+        "check": "move-on-malformed-board",
+        "passed": true,
+        "exit_code": 2,
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_sha256": "719174307c9b5458af88cc97988a89ecbdf0f118fb0fd7fcde13ecdd217e75fb"
+      },
+      {
+        "check": "play-2",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "2945afd7e70b1839d24b3e0a29aa5d601c5c3b5fd1662870d0d1baafea4750e2",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "check": "play-3",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "84d7763ffc50e337f92f9b1d866e2f3848e22f0704c655bdb618afa88cd552da",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "check": "play-5",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "9bcfe1a9669fd94a104ee3d6de5e0958ff60d74c8eeec61a074fe989392c463e",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "check": "play-7",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "2e6f9f7529f82459ee7f105adc02191c96d664b20c6fbe6eb43bc760025ee6c5",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "check": "play-8",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "45a491120c209aa837e2b5ffc51aa47bba2187ae2a15d131f2b11603fb573ee1",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "check": "play-9",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "22c6e3cc3fda6fa381289ed2a0611cced668b773d191ea27755df36d7ca16e44",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "check": "play-10",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "fa8592220c13d35955826865d129874ef54e3de457c34eb83e2c57a2ae1cdff2",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "check": "play-12",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "de71d04e5fe048dd682ba00df35584a394c77b77f236cef8237a04474521baf8",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "check": "play-14",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "2ee37d81a670b237dd817bdf87f75c64abb65dca4c229d4a90902ee320e03660",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "check": "play-15",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "9bff869993b031e952981ca5b6afed3b924d08ec7a96870a8f58eb564af671ce",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "check": "classify-played-board-as-won",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "4053f4bc014a0b8e6ed4ca174c0533555cdad29db7645cac78c8c2c203ba090d",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "check": "classify-another-valid-completion",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "4053f4bc014a0b8e6ed4ca174c0533555cdad29db7645cac78c8c2c203ba090d",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "check": "shipped-tests",
+        "passed": true,
+        "exit_code": 0,
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_sha256": "5a07c4597a681a15f00f1817aaffcd55614b344c3fa7fae0bff3132b5253d6dc"
+      }
+    ],
+    "native_delivery": {
+      "run_id": "workflow-f86fe56115bb6be1",
+      "goal_event": "evt-816582864e91",
+      "settlement_event": "evt-8d226782f3b2",
+      "ship_event": "evt-e498d5815ad8",
+      "candidate_commit": "6daecbc1d45983a9c8d41e0dfc8d0ab3898fc244",
+      "landed_commit": "fa0dfc30384d847feb0f1e509b659376c74bb191",
+      "final_tag": "pdd/default-final",
+      "candidate_tree": "a3502f221870e442fc53e846b33e874c6cb8fd08",
+      "landed_tree": "a3502f221870e442fc53e846b33e874c6cb8fd08"
+    }
+  },
+  "judge_evidence": [
+    {
+      "id": "evt-76c1e9642a89",
+      "at": "2026-11-30T08:33:46.814523+00:00",
+      "type": "workflow.call.result.admitted",
+      "verdict": "passed",
+      "summary": "All seven mandatory claims are closed by current admitted Candidate and Discovery results at 6daecbc1d45983a9c8d41e0dfc8d0ab3898fc244 and generation a58391f7d135146e9388a36bdb76048a2aebe7f379a4e81c1dcf40e15b22fa59. The matching Product Acceptance Report passes moves, status and final-playthrough, including the documented python3 -m unittest discover -s tests -v command and fresh-process board handoff on the final committed candidate. Complete independent Task Verify bodies corroborate all four move claims and both checker claims; S-FINAL is supported by final Candidate verification. Integration receipts, original rolling-smoke receipts and passing milestone reviews satisfy the approved milestone policy, with the first review starting while the sibling integration remained outstanding. Automatic Plan approval and both Candidate Verify seats are recorded. No open semantic gaps or waivers remain; Provider qualification is not required. Recommend completion through the Kernel Goal Gate.",
+      "operation_id": "wop-prd-lanes-final-judge-prd-trig-evt-a0fe8d20-98d8d78fde21",
+      "closure_event": "evt-a0fe8d208e81",
+      "consumption": {
+        "policy_ref": "",
+        "read_ledger_digest": "066d64d264d288b53d8790d1242ca565a432ae45d0e3efbb60386895462aa018",
+        "read_ledger_ref": "artifacts/attempts/run-fanout-prd-lanes-final-evt-a0fe8d20-judge-prd/read-ledger-066d64d264d288b5.jsonl",
+        "status": "satisfied"
+      },
+      "milestone_originals": [
+        {
+          "source_id": "milestone-task_integration_receipt-1",
+          "kind": "task_integration_receipt",
+          "sha256": "417dbbb95a3db28ffd2fd06bada82c8c615ece61b8e10b8f5f067601a084a244",
+          "mandatory": true,
+          "actual_matching_reads": 1,
+          "read_event": "attempt-occurrence:a1727c538f72aa7d6dd58c81dbaca6815b07a2aa125da373b01ca7e1fe48838d",
+          "delivery_statuses": [
+            "observed_in_transcript"
+          ],
+          "contiguous_bytes_from_start": 2591,
+          "total_bytes": 2591,
+          "any_truncated_page": false
+        },
+        {
+          "source_id": "milestone-rolling_smoke_command_receipt-2",
+          "kind": "rolling_smoke_command_receipt",
+          "sha256": "028c8a73cc076daefeba37cf217c86a460134be6988b838f4f00421d94c48886",
+          "mandatory": true,
+          "actual_matching_reads": 1,
+          "read_event": "attempt-occurrence:8bb6923050b5f1ac739564602e98397e9f5a01135330a6c6bd27a45f825f9901",
+          "delivery_statuses": [
+            "observed_in_transcript"
+          ],
+          "contiguous_bytes_from_start": 2211,
+          "total_bytes": 2211,
+          "any_truncated_page": false
+        },
+        {
+          "source_id": "milestone-milestone_review_result-3",
+          "kind": "milestone_review_result",
+          "sha256": "2d2e3574c7392b6826065bc252417f7165ba02a688a512d54c5206af31ae9a10",
+          "mandatory": true,
+          "actual_matching_reads": 1,
+          "read_event": "attempt-occurrence:1c2220543d2e19706723f85e0a8a2019024270b77f3202eefe1b3dcda40ee994",
+          "delivery_statuses": [
+            "observed_in_transcript"
+          ],
+          "contiguous_bytes_from_start": 7387,
+          "total_bytes": 7387,
+          "any_truncated_page": false
+        },
+        {
+          "source_id": "milestone-task_integration_receipt-4",
+          "kind": "task_integration_receipt",
+          "sha256": "bc80e23c4204a76d8f07337e0bc558a34564e0782ee97174735c532680c87354",
+          "mandatory": true,
+          "actual_matching_reads": 2,
+          "read_event": "attempt-occurrence:a35a6d6fce66eb46e8dce762ebbbe0c04f9153396a42e6fa130c3d294d5f0209",
+          "delivery_statuses": [
+            "observed_in_transcript"
+          ],
+          "contiguous_bytes_from_start": 2594,
+          "total_bytes": 2594,
+          "any_truncated_page": true
+        },
+        {
+          "source_id": "milestone-rolling_smoke_command_receipt-5",
+          "kind": "rolling_smoke_command_receipt",
+          "sha256": "d84d94c4f5eb1cbbf4e16a7b8594049bc817d679a3974cace47b6da3564ca057",
+          "mandatory": true,
+          "actual_matching_reads": 1,
+          "read_event": "attempt-occurrence:03cb82178f288eb73b944bd3650efa22710a8d3ffec66bc3e66362b5cea917e4",
+          "delivery_statuses": [
+            "observed_in_transcript"
+          ],
+          "contiguous_bytes_from_start": 2000,
+          "total_bytes": 2000,
+          "any_truncated_page": false
+        },
+        {
+          "source_id": "milestone-milestone_review_result-6",
+          "kind": "milestone_review_result",
+          "sha256": "19a7d525a69ad5e7fafee3273ee8f32a6ad44db0c24e806ebbc548e894134656",
+          "mandatory": true,
+          "actual_matching_reads": 1,
+          "read_event": "attempt-occurrence:c9d7de51ef9a641ed7bc208d01647efdbe07f011abb2393a945c72340f5784df",
+          "delivery_statuses": [
+            "observed_in_transcript"
+          ],
+          "contiguous_bytes_from_start": 6072,
+          "total_bytes": 6072,
+          "any_truncated_page": false
+        }
+      ],
+      "stage_targets": {
+        "moves": "6da05a98fa5bae8ab94f2a9008385931c1def41f",
+        "status": "6daecbc1d45983a9c8d41e0dfc8d0ab3898fc244"
+      }
+    }
+  ],
+  "landed_commit": "fa0dfc30384d847feb0f1e509b659376c74bb191",
+  "benchmark_scope": {
+    "supervised_historical_stage_assertions": 9,
+    "actual_native_stage_assertions": 6,
+    "actual_native_stage_passes": 6,
+    "mandatory_final_only_criteria": 1,
+    "all_mandatory_criteria_passed": 7,
+    "literal_nine_stage_assertions_observed": false,
+    "first_milestone_started_before_sibling_integration": true,
+    "first_milestone_admitted_before_sibling_integration": false,
+    "historical_behavior_crosswalk": [
+      {
+        "previous": "AC-M-NEW",
+        "current": [
+          "M-NEW"
+        ]
+      },
+      {
+        "previous": "AC-M-MOVE",
+        "current": [
+          "M-MOVE"
+        ]
+      },
+      {
+        "previous": "AC-M-REJECT",
+        "current": [
+          "M-REJECT"
+        ]
+      },
+      {
+        "previous": "AC-M-USAGE",
+        "current": [
+          "M-USAGE"
+        ]
+      },
+      {
+        "previous": "AC-S-PLAYING",
+        "current": [
+          "S-STATUS"
+        ]
+      },
+      {
+        "previous": "AC-S-WON",
+        "current": [
+          "S-STATUS"
+        ]
+      },
+      {
+        "previous": "AC-S-REJECT",
+        "current": [
+          "S-REJECT"
+        ]
+      },
+      {
+        "previous": "AC-S-RESUME",
+        "current": [
+          "M-MOVE",
+          "S-FINAL"
+        ],
+        "external_duplicate_checker": {
+          "input": "1004040000404001",
+          "outputs": [
+            "playing",
+            "playing"
+          ],
+          "passed": true
+        }
+      },
+      {
+        "previous": "AC-S-DOCS",
+        "current": [
+          "M-USAGE"
+        ],
+        "delivered_documentation": {
+          "README.md": "bff1ae30e76bb0d245c90c2e9fb6147e93357ce1d30a8965a9dd8967e8bb6e52"
+        }
+      }
+    ]
+  },
+  "observer_shutdown": {
+    "after_terminal": true,
+    "native_stop": "18 steps completed"
+  }
+}

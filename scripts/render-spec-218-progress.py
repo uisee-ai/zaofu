@@ -26,6 +26,7 @@ UNATTENDED = Path("docs/impl/218-sudoku-unattended-trial.json")
 SCOPE_BLOCK = Path("docs/impl/218-sudoku-final-runtime-trial.json")
 STAGE_SCOPE = Path("docs/impl/218-sudoku-stage-scope-trial.json")
 JUDGE_HANDOFF = Path("docs/impl/218-judge-milestone-handoff.json")
+JUDGE_TRIAL = Path("docs/impl/218-sudoku-judge-handoff-trial.json")
 STATES = ("待执行", "进行中", "待实测", "阻塞", "已完成")
 
 
@@ -89,6 +90,7 @@ def sections(rows: list[list[str]]) -> tuple[str, str]:
                f'<a href="../../impl/{SCOPE_BLOCK.name}">阶段归属缺陷现场</a> · '
                f'<a href="../../impl/{STAGE_SCOPE.name}">阶段归属修复复验</a> · '
                f'<a href="../../impl/{JUDGE_HANDOFF.name}">Judge 原始阶段证据回放</a> · '
+               f'<a href="../../impl/{JUDGE_TRIAL.name}">第四轮无人值守实测</a> · '
                f'<a href="../../impl/{ACK_PROOF.name}">Git 确认丢失恢复实测</a> · '
                f'<a href="../../impl/{PLAN_REPLAY.name}">历史 Plan 回放</a> · '
                f'<a href="../../impl/{MATRIX.name}">整份 PRD 验收矩阵</a></p>\n'
@@ -140,7 +142,8 @@ def main() -> None:
                                     (UNATTENDED, Path("impl") / UNATTENDED.name),
                                     (SCOPE_BLOCK, Path("impl") / SCOPE_BLOCK.name),
                                     (STAGE_SCOPE, Path("impl") / STAGE_SCOPE.name),
-                                    (JUDGE_HANDOFF, Path("impl") / JUDGE_HANDOFF.name), (REGISTER, REGISTER)):
+                                    (JUDGE_HANDOFF, Path("impl") / JUDGE_HANDOFF.name),
+                                    (JUDGE_TRIAL, Path("impl") / JUDGE_TRIAL.name), (REGISTER, REGISTER)):
             target = args.site_dir / destination
             if not args.check:
                 target.parent.mkdir(parents=True, exist_ok=True)

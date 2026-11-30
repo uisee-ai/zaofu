@@ -167,7 +167,67 @@
         "request": "workflow-99324d10d8821345",
         "tokens": 141686
       }
-    ]
+    ],
+    "fourth": {
+      "source": "218-sudoku-judge-handoff-trial.json",
+      "run": "workflow-f86fe56115bb6be1",
+      "engine": "fc87a62e",
+      "candidate": "6daecbc1d45983a9c8d41e0dfc8d0ab3898fc244",
+      "landed": "fa0dfc30384d847feb0f1e509b659376c74bb191",
+      "result": "native_delivery_and_independent_oracles_passed",
+      "stage_assertions": [
+        6,
+        6
+      ],
+      "final_only_task_criteria": [
+        1,
+        1
+      ],
+      "all_mandatory_task_criteria": [
+        7,
+        7
+      ],
+      "judge_originals_required_and_read": [
+        6,
+        6
+      ],
+      "fixed_release_oracle": [
+        28,
+        28
+      ],
+      "landed_oracle": [
+        28,
+        28
+      ],
+      "shipped_tests": [
+        23,
+        23
+      ],
+      "elapsed_seconds_from_admission": 4856.941254,
+      "native_plan_revisions": 1,
+      "manual_interventions": 0,
+      "milestone_retries": 0,
+      "native_terminal_event": "evt-816582864e91",
+      "native_delivery_event": "evt-8d226782f3b2",
+      "tokens_including_oa": 22685381,
+      "promotion_credits": 0
+    },
+    "cohort_totals": {
+      "engines_changed_between_attempts": true,
+      "same_prd_and_git_baseline": true,
+      "admitted_runs": 4,
+      "qualified_minimal_deliveries": 2,
+      "qualified_run_ids": [
+        "workflow-cb57fb6d84f4bca9",
+        "workflow-f86fe56115bb6be1"
+      ],
+      "native_blocked_runs": 2,
+      "admitted_runs_including_oa_tokens": 78818193,
+      "preparation_only_attempts": 3,
+      "preparation_only_tokens": 318552,
+      "all_attempts_including_preparation_tokens": 79136745,
+      "billed_usd": null
+    }
   },
   "controls": [
     "same PRD digest, starting revision, resources, time, effective budget, tools and owner authorization for every arm",
