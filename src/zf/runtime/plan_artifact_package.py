@@ -641,12 +641,12 @@ def prepare_plan_artifact_package(
     )
     if input_errors:
         raise PlanArtifactPackageError("invalid task plan inputs: " + "; ".join(input_errors))
-    from zf.runtime.plan_acceptance_rework import rebind_inherited_gap_acceptance
+    from zf.runtime.plan_acceptance_rework import rebind_copied_acceptance_owners, rebind_inherited_gap_acceptance
 
-    inherited_acceptance = rebind_inherited_gap_acceptance(
+    acceptance_inherited = rebind_inherited_gap_acceptance(
         state_dir=state_dir, project_root=project_root, payload=payload,
         workflow_run_id=workflow_run_id, flow_kind=flow_kind,
-        explicit_ports=explicit_ports, inherited=inherited, copied_task_owners=copied_task_owners,
+        explicit_ports=explicit_ports, inherited=inherited,
     )
     from zf.runtime.plan_gap_input_partitions import rebind_gap_port_partitions
 
@@ -691,14 +691,14 @@ def prepare_plan_artifact_package(
             validate_product_acceptance_spec,
         )
 
-        acceptance_body = inherited_acceptance
-        if acceptance_body is None:
-            acceptance_body = hydrate_sidecar_ref(state_dir, product_acceptance_port).payload
+        acceptance_body = hydrate_sidecar_ref(state_dir, product_acceptance_port).payload
         if not isinstance(acceptance_body, Mapping):
             raise PlanArtifactPackageError(
                 "product_acceptance_spec must contain a JSON object"
             )
         product_acceptance_spec = dict(acceptance_body)
+        if acceptance_inherited and copied_task_owners:
+            rebind_copied_acceptance_owners(product_acceptance_spec, copied_task_owners)
         candidate_team = ((metadata or {}).get("stage_teams") or {}).get("candidate_verify") or {}
         if "product_acceptance_spec" in explicit_ports:
             from zf.runtime.plan_artifact_package_ports import bind_product_acceptance_identity

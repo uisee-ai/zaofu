@@ -84,6 +84,11 @@ def test_copied_task_rebinds_candidate_reader_without_changing_frozen_contract(c
         "acceptance": [{"task_id": "TASK-1", "acceptance_id": "AC-1"}, {"task_id": "TASK-2", "acceptance_id": "AC-2"}],
         "journey_ids": ["journey-create"], "plan_reads": {"real_e2e_matrix": ["$.scenarios[0]"]},
     }]
+    spec["task_input_policy"] = {
+        "schema_version": "task-input-policy.v1",
+        "shared_paths": [f"$.{key}" for key in spec if key != "user_journeys"],
+        "tasks": [{"task_id": "TASK-1", "paths": ["$.user_journeys[0]"]}],
+    }
     case.ports.append({"logical_name": "product_acceptance_spec", "body": spec})
     case.ports.append({"logical_name": "real_e2e_matrix", "body": {"schema_version": "real-e2e-matrix.v1",
         "scenarios": [{"task_id": "TASK-1", "expected": "TASK-1 output"}]}})
@@ -100,6 +105,7 @@ def test_copied_task_rebinds_candidate_reader_without_changing_frozen_contract(c
     expected["assembly_owner"] = expected["entrypoints"][0]["owner"] = "TASK-REPAIR"
     expected["candidate_reader_assignments"][0]["acceptance"][0]["task_id"] = "TASK-REPAIR"
     expected["integration_checks"][0]["task_ids"] = ["TASK-2", "TASK-REPAIR"]
+    expected["task_input_policy"]["tasks"].append({"task_id": "TASK-REPAIR", "paths": ["$.user_journeys[0]"]})
     expected.update(plan_revision=package["plan_revision"], task_map_generation=package["task_map_generation"])
     assert after == expected
     scenario_port = next(p for p in package["produced"] if p["logical_name"] == "real_e2e_matrix")
