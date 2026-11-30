@@ -59,6 +59,56 @@ def codex_launches(state, events):
     return launches
 
 
+def milestone_smoke_links(state, plan, milestones, assignments):
+    """Describe declared coverage; the independent Reader determines sufficiency."""
+    if not milestones:
+        return {}
+    from zf.runtime.plan_artifact_package import hydrate_plan_artifact_package
+    from zf.runtime.sidecar_refs import hydrate_sidecar_ref
+    from zf.runtime.verification_commands import task_map_verification_commands
+
+    package = hydrate_plan_artifact_package(state, plan["plan_package_ref"])
+    task_port = next(
+        port
+        for port in [*package["produced"], *package["inherited"]]
+        if port["logical_name"] == "task_map"
+    )
+    tasks = {
+        (row.get("task_id") or row["id"]): row
+        for row in hydrate_sidecar_ref(state, task_port).payload["tasks"]
+    }
+    links = {}
+    for name, milestone in milestones.items():
+        subjects = set(milestone["journey_ids"])
+        assigned = {
+            (ac["task_id"], ac["acceptance_id"])
+            for reader in assignments
+            if subjects.intersection(reader["journey_ids"])
+            for ac in reader["acceptance"]
+            if ac["task_id"] in milestone["task_ids"]
+        }
+        commands = [
+            {
+                "task_id": key,
+                "command_id": c["id"],
+                "command": c["command"],
+                "acceptance_ids": c["acceptance_ids"],
+            }
+            for key in milestone["task_ids"]
+            for c in task_map_verification_commands(tasks[key])
+            if c.get("rolling_smoke") is True
+        ]
+        covered = {(c["task_id"], ac) for c in commands for ac in c["acceptance_ids"]}
+        links[name] = {
+            "rolling_commands": commands,
+            "assigned_criteria_without_rolling_command": [
+                {"task_id": key, "acceptance_id": ac}
+                for key, ac in sorted(assigned - covered)
+            ],
+        }
+    return links
+
+
 def summary(project, preview):
     config = load_config(project / "zf.yaml")
     state = project / config.project.state_dir
@@ -93,7 +143,14 @@ def summary(project, preview):
     worker_models = {role: spec["model"] for role, spec in roles.items() if role != oa}
     model_names = set(worker_models.values())
     observed_models = {}
+    unscoped_models = {}
     for event in events:
+        if (
+            event.type == "agent.usage"
+            and not event.payload.get("workflow_run_id")
+            and event.payload.get("model")
+        ):
+            unscoped_models.setdefault(event.actor, set()).add(event.payload["model"])
         if (
             event.type == "agent.usage"
             and event.payload.get("workflow_run_id") == request
@@ -198,6 +255,9 @@ def summary(project, preview):
         "provider_usage_models": {
             role: sorted(models) for role, models in sorted(observed_models.items())
         },
+        "isolated_project_usage_models_without_run_tag": {
+            role: sorted(models) for role, models in sorted(unscoped_models.items())
+        },
         "snapshot_at": events[-1].ts,
         "checkpoints": transitions,
         "formal_product_plan": {
@@ -207,8 +267,15 @@ def summary(project, preview):
             "milestones": list(named.values()),
             "reader_assignments": product.get("candidate_reader_assignments", []),
             "interim_review_eligible": bool(named),
+            "milestone_smoke_links": milestone_smoke_links(
+                state, plan, named, product.get("candidate_reader_assignments", [])
+            ),
         },
         "operations_by_status": dict(Counter(o["status"] for o in ops.values())),
+        "artifact_read_denials": [
+            {"event_id": e.id, "at": e.ts, "attempt_id": e.payload.get("attempt_id"), "code": e.payload.get("denial_code")}
+            for e in events if e.type == "artifact.read.denied" and e.payload.get("workflow_run_id") == request
+        ],
         "dispatched_readers_by_stage": dict(
             Counter(
                 e.payload["stage_id"]

@@ -152,3 +152,13 @@ Orderbook 的公开输入为单文件初始提交 `3df4df499f1a17c7df68f6a7ff033
 独立评测在运行目录之外用三种输入校准。正确对照通过 28/28 项，去掉宫格检查后通过 26/28 项，两处失败分别是落子与棋盘判定对宫格单独冲突的处理。空项目通过 0/18 项，无法开局时后续十个落子步骤不会执行。真实交付另按其终态提交验收。里程碑接力、软件程序等待、修订和恢复四份定向测试共 12 项通过。[数独 Run、模型与校准回执](218-sudoku-prd-trial.json)
 
 `0937fe03` 修正了里程碑格式错误的位置提示。真实 Planner 草案多写了 `reader_role_instance`；Reader 已在独立分配表里。校验现指出行号、缺失字段及多余字段，Planner 提示也明确列出四个允许字段。原 Planner 同时修正关联任务的写入者，原 operation 的结果在 `23:47:11 UTC` 准入，随后独立 Plan Critic 接手。相同草案的错误此前可复现，修正后通过 `milestones()`，两个里程碑、两份 Reader 分配仍在。修复后定向接力组 13 项、产品和 Plan 预检组 32 项、仓库哨兵 53 项通过。
+
+同一 Run 的正式 Plan 于 `23:51:58 UTC` 批准，任务代为 `tpg-94b2a71007f4f994811e`。`moves` 绑定 `SUDOKU-MOVES`、`J-MOVES`、`verify-lane-0`；`status` 绑定 `SUDOKU-STATUS`、`J-STATUS`、`verify-lane-1`。WRC 已派发第一项实现。Plan 准入时原生计量为 3,200,817 token，包含缓存读取，价格未知。
+
+隔离 Run `workflow-cd47b0dfe62c7091` 的 `moves` 首次集成固定在 `882c97f74632cd211c11df36411e1c77b34c94e7`。此时 `status` 尚未集成，监工实际更换该项目的控制进程，约 14 秒后新进程就绪。原始 Reader operation 的请求、启动、派发最终各 1 次，同一根 Run 准入仅 1 次。OA 窗格仍然在，激活中的一个临时 Reader 窗格被替换。随后 `moves` Reader 与 `status` Impl 并行。
+
+`moves` 的原始集成 smoke 仅运行棋盘库的 10 项测试，实际 CLI 的 `moves-cli` 在另一提交上运行。3 项 CLI 断言缺本目标的原始输出，Reader 提交弃权。旧动态 fanout 的汇总字段未能回放，Run Manager 又错误地把这个失败续行为 `task_map.ready`。修正后，使用当时的同一段真实日志做无副作用回放，原始失败路由恢复为 `workflow.program.milestone.unresolved`，Plan 批次恢复数为 0。最终冻结提交 `4e2fda0a760e30cc07761b81d3c543b34ad6cbdc` 的独立实玩通过 28/28 项，本轮没有终态成功回执，保留为暂停的诊断样本。
+
+新 Run `workflow-52fd7f272d380103` 从相同 PRD 及起始 Git 提交复验。针对第一轮的缺口，为 Planner 和 Critic 明确了滚动 smoke 需要实际覆盖用户入口、匹配测试选择器并留下断言的原始输出。两次运行的原始用量、模型与归因分开保存。
+
+首轮另一个里程碑的 `verify-lane-1` 首次被唤起后发生 3 次 `artifact.read.denied`，三次均为 `capability_unbound`。任务预登记早于角色凭据签发。`bfc25c52` 在原操作、原尝试和原租约上，于 Reader 实际激活后、发送任务前完成输入与提交绑定，并保留已消费的提交权。冷启动、恢复、错误凭据与重放相关的 82 项检查通过，合并前哨兵 53 项通过。首轮保留暂停状态和完整证据，已停止其宿主。第二轮在 Plan Critic 工作时单独重载控制进程，原有 tmux 角色进程保留。

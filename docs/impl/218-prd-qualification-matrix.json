@@ -13,7 +13,14 @@
   "fast_pilot": {
     "project": "Pocket Sudoku",
     "input": "tests/e2e/fixtures/spec218-sudoku-prd.md",
-    "run_id": "workflow-cd47b0dfe62c7091",
+    "run_id": "workflow-52fd7f272d380103",
+    "previous_attempt": {
+      "run_id": "workflow-cd47b0dfe62c7091",
+      "status": "paused_after_milestone_evidence_gap",
+      "candidate_commit": "4e2fda0a760e30cc07761b81d3c543b34ad6cbdc",
+      "frozen_candidate_independent_checks": {"passed": 28, "total": 28},
+      "native_deliveries": 0
+    },
     "start_commit": "153bedeffe354464e9c4b226fdfa55e21c0d2fda",
     "oa_model": "gpt-6-astra",
     "other_model_roles": "gpt-6.1-sol",

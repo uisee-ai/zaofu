@@ -7,10 +7,10 @@
   "model_envelope": "OA gpt-6-astra/high, all other roles gpt-6.1-sol/high",
   "trial": {
     "schema_version": "spec218-prd-trial.v1",
-    "run_id": "workflow-cd47b0dfe62c7091",
+    "run_id": "workflow-52fd7f272d380103",
     "status": "running",
-    "program_sha256": "cc3d9cf5a32d23ab0c1ed300ff9b191dd535773071967b3bfd59abe349020e05",
-    "proposal_digest": "70bc380342f3f853c0880a2de1e7f5b11cf1b6c7ce86ccfb8541c8f3ef3fd0c8",
+    "program_sha256": "d40eaae57632509e211964d80b2dc09d36fe19123e191097048a5e43d331d459",
+    "proposal_digest": "99542d32f510a0b058cc482089366c2ca8e3031cc7635626820f83fa3bc5cf45",
     "oa": "gpt-6-astra",
     "workers": "gpt-6.1-sol",
     "configured_role_models": {
@@ -136,21 +136,21 @@
         "instance": "orchestrator",
         "model": "gpt-6-astra",
         "effort": "high",
-        "event_id": "evt-4b04fcbfebd0",
+        "event_id": "evt-72b161949b22",
         "attempt": 1
       },
       {
         "instance": "planner",
         "model": "gpt-6.1-sol",
         "effort": "high",
-        "event_id": "evt-be36236b99f8",
+        "event_id": "evt-b0802f44ecb4",
         "attempt": 1
       },
       {
         "instance": "plan-critic",
         "model": "gpt-6.1-sol",
         "effort": "high",
-        "event_id": "evt-ae1bf360d785",
+        "event_id": "evt-741368b72c01",
         "attempt": 1
       }
     ],
@@ -162,13 +162,18 @@
         "gpt-6.1-sol"
       ]
     },
-    "snapshot_at": "2026-11-29T23:47:35.997342+00:00",
+    "isolated_project_usage_models_without_run_tag": {
+      "planner": [
+        "gpt-6.1-sol"
+      ]
+    },
+    "snapshot_at": "2026-11-30T00:28:57.072224+00:00",
     "checkpoints": [
       {
         "event": "run.admission.admitted",
-        "id": "evt-a48a1ee2d6fc",
-        "at": "2026-11-29T23:24:47.562217+00:00",
-        "cause": "evt-e83a38d03caf"
+        "id": "evt-b7f968e1c818",
+        "at": "2026-11-30T00:13:13.296925+00:00",
+        "cause": "evt-c5bf4f01f26f"
       }
     ],
     "formal_product_plan": {
@@ -177,12 +182,14 @@
       "named_milestones": 0,
       "milestones": [],
       "reader_assignments": [],
-      "interim_review_eligible": false
+      "interim_review_eligible": false,
+      "milestone_smoke_links": {}
     },
     "operations_by_status": {
       "running": 2,
       "settled": 1
     },
+    "artifact_read_denials": [],
     "dispatched_readers_by_stage": {
       "prd-plan": 1
     },
@@ -195,12 +202,12 @@
     "latest_budget_amendment": null,
     "fail_closed_on_missing_prices": false,
     "runtime_meter": {
-      "entries": 37,
-      "total_tokens": 2227333,
-      "input_tokens": 236395,
-      "output_tokens": 42138,
-      "cache_read_tokens": 1948800,
-      "unpriced_entries": 37,
+      "entries": 39,
+      "total_tokens": 2597629,
+      "input_tokens": 285754,
+      "output_tokens": 27971,
+      "cache_read_tokens": 2283904,
+      "unpriced_entries": 39,
       "partial_entries": 0,
       "billed_usd": 0.0,
       "provider_reported_usd": 0.0,
@@ -267,27 +274,884 @@
   "released_product_oracle": null,
   "qualified_small_products": 0,
   "promotion_matrix_credited_runs": 0,
-  "supervised_interventions": [
-    {
-      "phase": "before_business_run",
-      "actor": "supervisor",
-      "issue": "Isolated registered controller lacked the shared skill adapter policy and skill catalog.",
-      "repair": "Provision the version-matched controller dependencies and create a fresh intake binding.",
-      "result": "New intake audit has no missing skills and the kernel admitted one Run."
+  "runtime_source_refresh": {
+    "run_id": "workflow-52fd7f272d380103",
+    "purpose": "Load the verified cold Reader capability fix before its first activation.",
+    "revision": "bfc25c52",
+    "previous_epoch": "f1bdbfefb2024c4d87dbc8169bd2fdd5",
+    "panes_before": [
+      "%0 3670529",
+      "%1 3670732",
+      "%2 3671815",
+      "%3 3723633"
+    ],
+    "operations_before": {
+      "wop-prd-plan-PRD-WORKFLOW-52FD7F272D380103-ge-6436bf6b0b28": {
+        "role_instance": "",
+        "request_hash": "71b696e082c94d1ae907d070ebb7de3eee464ff010c3e73a325dd7b2c07139a1",
+        "active_attempt_id": "",
+        "status": "running",
+        "dispatch_id": "evt-1cf644c9574b"
+      },
+      "wop-prd-plan-synth-trig-evt-1cf644c9-cae2da031c44": {
+        "role_instance": "plan-critic",
+        "request_hash": "88b15935bf6c3449206aea42b631305b40ca9e71e544111e2fc5fc2cb7a35a5b",
+        "active_attempt_id": "run-fanout-prd-plan-evt-1cf644c9-synth",
+        "status": "running",
+        "dispatch_id": "run-fanout-prd-plan-evt-1cf644c9-synth"
+      }
     },
-    {
-      "phase": "plan_draft",
-      "actor": "supervisor",
-      "role": "planner",
-      "at": "2026-11-29T23:43:16.664723+00:00",
-      "source_sha256": "e272457a282e49ccb1b63a6634c4207307c439beac5057554d9a22642bd7f53f",
-      "native_error": "product_milestones[0] field mismatch: missing=[], unexpected=['reader_role_instance']. Assign Readers in candidate_reader_assignments.",
-      "guidance": "Qualification supervisor observation on your current draft: the native product_milestones validator reports product_milestones[0] field mismatch: missing=[], unexpected=['reader_role_instance']. Assign Readers in candidate_reader_assignments. Please correct your own Plan port, refresh its affected hashes, and continue through the original preflight and submit. All business requirements, both Readers and final gates still apply.",
-      "authority": "Schema guidance delivered to the existing planner session; planner owns the repair and native submission.",
-      "outcome": "Original planner corrected the misplaced keys and the assembly writer assignment. Original operation admitted its child result; independent Plan Critic dispatched.",
-      "after_sha256": "b5bd23a93101018adb032ae11a6e9c4bf9c9018b87e88c502dc90f3dfd3c2353",
-      "admitted_result_id": "evt-4ade99dea32a",
-      "framework_fix": "0937fe03"
+    "new_epoch": "cf8f642bcbb24f719ed33ab550e3eff2",
+    "panes_after": [
+      "%0 3670529",
+      "%1 3670732",
+      "%2 3671815",
+      "%3 3723633"
+    ],
+    "operations_after": {
+      "wop-prd-plan-PRD-WORKFLOW-52FD7F272D380103-ge-6436bf6b0b28": {
+        "role_instance": "",
+        "request_hash": "71b696e082c94d1ae907d070ebb7de3eee464ff010c3e73a325dd7b2c07139a1",
+        "active_attempt_id": "",
+        "status": "running",
+        "dispatch_id": "evt-1cf644c9574b"
+      },
+      "wop-prd-plan-synth-trig-evt-1cf644c9-cae2da031c44": {
+        "role_instance": "plan-critic",
+        "request_hash": "88b15935bf6c3449206aea42b631305b40ca9e71e544111e2fc5fc2cb7a35a5b",
+        "active_attempt_id": "run-fanout-prd-plan-evt-1cf644c9-synth",
+        "status": "running",
+        "dispatch_id": "run-fanout-prd-plan-evt-1cf644c9-synth"
+      }
     }
-  ]
+  },
+  "previous_attempt": {
+    "schema_version": "spec218-sudoku-pilot.v1",
+    "project": "Pocket Sudoku",
+    "source_prd": "tests/e2e/fixtures/spec218-sudoku-prd.md",
+    "prd_sha256": "9f46bd54e37cebc1b004a5de4f114d76ef0330d53fb5ceec8bbc4d517468bc3c",
+    "start_commit": "153bedeffe354464e9c4b226fdfa55e21c0d2fda",
+    "model_envelope": "OA gpt-6-astra/high, all other roles gpt-6.1-sol/high",
+    "trial": {
+      "schema_version": "spec218-prd-trial.v1",
+      "run_id": "workflow-cd47b0dfe62c7091",
+      "status": "paused",
+      "program_sha256": "cc3d9cf5a32d23ab0c1ed300ff9b191dd535773071967b3bfd59abe349020e05",
+      "proposal_digest": "70bc380342f3f853c0880a2de1e7f5b11cf1b6c7ce86ccfb8541c8f3ef3fd0c8",
+      "oa": "gpt-6-astra",
+      "workers": "gpt-6.1-sol",
+      "configured_role_models": {
+        "research_root": {
+          "model": "gpt-6.1-sol",
+          "effort": "high"
+        },
+        "source_researcher": {
+          "model": "gpt-6.1-sol",
+          "effort": "high"
+        },
+        "product_analyst": {
+          "model": "gpt-6.1-sol",
+          "effort": "high"
+        },
+        "technical_analyst": {
+          "model": "gpt-6.1-sol",
+          "effort": "high"
+        },
+        "risk_critic": {
+          "model": "gpt-6.1-sol",
+          "effort": "high"
+        },
+        "synthesizer": {
+          "model": "gpt-6.1-sol",
+          "effort": "high"
+        },
+        "orchestrator": {
+          "model": "gpt-6-astra",
+          "effort": "high"
+        },
+        "product-scan": {
+          "model": "gpt-6.1-sol",
+          "effort": "high"
+        },
+        "tech-scan": {
+          "model": "gpt-6.1-sol",
+          "effort": "high"
+        },
+        "planner": {
+          "model": "gpt-6.1-sol",
+          "effort": "high"
+        },
+        "plan-critic": {
+          "model": "gpt-6.1-sol",
+          "effort": "high"
+        },
+        "flow-discovery": {
+          "model": "gpt-6.1-sol",
+          "effort": "high"
+        },
+        "judge-prd": {
+          "model": "gpt-6.1-sol",
+          "effort": "high"
+        },
+        "dev-lane-0": {
+          "model": "gpt-6.1-sol",
+          "effort": "high"
+        },
+        "dev-lane-1": {
+          "model": "gpt-6.1-sol",
+          "effort": "high"
+        },
+        "dev-lane-2": {
+          "model": "gpt-6.1-sol",
+          "effort": "high"
+        },
+        "dev-lane-3": {
+          "model": "gpt-6.1-sol",
+          "effort": "high"
+        },
+        "dev-lane-4": {
+          "model": "gpt-6.1-sol",
+          "effort": "high"
+        },
+        "dev-lane-5": {
+          "model": "gpt-6.1-sol",
+          "effort": "high"
+        },
+        "dev-lane-6": {
+          "model": "gpt-6.1-sol",
+          "effort": "high"
+        },
+        "dev-lane-7": {
+          "model": "gpt-6.1-sol",
+          "effort": "high"
+        },
+        "verify-lane-0": {
+          "model": "gpt-6.1-sol",
+          "effort": "high"
+        },
+        "verify-lane-1": {
+          "model": "gpt-6.1-sol",
+          "effort": "high"
+        },
+        "verify-lane-2": {
+          "model": "gpt-6.1-sol",
+          "effort": "high"
+        },
+        "verify-lane-3": {
+          "model": "gpt-6.1-sol",
+          "effort": "high"
+        },
+        "verify-lane-4": {
+          "model": "gpt-6.1-sol",
+          "effort": "high"
+        },
+        "verify-lane-5": {
+          "model": "gpt-6.1-sol",
+          "effort": "high"
+        },
+        "verify-lane-6": {
+          "model": "gpt-6.1-sol",
+          "effort": "high"
+        },
+        "verify-lane-7": {
+          "model": "gpt-6.1-sol",
+          "effort": "high"
+        }
+      },
+      "isolated_project_codex_launches": [
+        {
+          "instance": "orchestrator",
+          "model": "gpt-6-astra",
+          "effort": "high",
+          "event_id": "evt-4b04fcbfebd0",
+          "attempt": 1
+        },
+        {
+          "instance": "planner",
+          "model": "gpt-6.1-sol",
+          "effort": "high",
+          "event_id": "evt-be36236b99f8",
+          "attempt": 1
+        },
+        {
+          "instance": "plan-critic",
+          "model": "gpt-6.1-sol",
+          "effort": "high",
+          "event_id": "evt-ae1bf360d785",
+          "attempt": 1
+        },
+        {
+          "instance": "dev-lane-0",
+          "model": "gpt-6.1-sol",
+          "effort": "high",
+          "event_id": "evt-4e6983e87dfd",
+          "attempt": 1
+        },
+        {
+          "instance": "verify-lane-0",
+          "model": "gpt-6.1-sol",
+          "effort": "high",
+          "event_id": "evt-559b0edbe5af",
+          "attempt": 1
+        },
+        {
+          "instance": "verify-lane-0",
+          "model": "gpt-6.1-sol",
+          "effort": "high",
+          "event_id": "evt-73d17c015a40",
+          "attempt": 2
+        },
+        {
+          "instance": "verify-lane-0",
+          "model": "gpt-6.1-sol",
+          "effort": "high",
+          "event_id": "evt-ab7cf86dbf23",
+          "attempt": 3
+        },
+        {
+          "instance": "dev-lane-0",
+          "model": "gpt-6.1-sol",
+          "effort": "high",
+          "event_id": "evt-1edead8ebf22",
+          "attempt": 2
+        },
+        {
+          "instance": "planner",
+          "model": "gpt-6.1-sol",
+          "effort": "high",
+          "event_id": "evt-157ced09ecc9",
+          "attempt": 2
+        },
+        {
+          "instance": "verify-lane-0",
+          "model": "gpt-6.1-sol",
+          "effort": "high",
+          "event_id": "evt-13c792040169",
+          "attempt": 4
+        },
+        {
+          "instance": "verify-lane-1",
+          "model": "gpt-6.1-sol",
+          "effort": "high",
+          "event_id": "evt-3e9dc9e58ce3",
+          "attempt": 1
+        }
+      ],
+      "provider_usage_models": {
+        "dev-lane-0": [
+          "gpt-6.1-sol"
+        ],
+        "plan-critic": [
+          "gpt-6.1-sol"
+        ],
+        "planner": [
+          "gpt-6.1-sol"
+        ],
+        "verify-lane-0": [
+          "gpt-6.1-sol"
+        ],
+        "verify-lane-1": [
+          "gpt-6.1-sol"
+        ]
+      },
+      "isolated_project_usage_models_without_run_tag": {
+        "dev-lane-0": [
+          "gpt-6-astra",
+          "gpt-6.1-sol"
+        ],
+        "orchestrator": [
+          "gpt-6-astra"
+        ],
+        "plan-critic": [
+          "gpt-6.1-sol"
+        ],
+        "planner": [
+          "gpt-6.1-sol"
+        ],
+        "verify-lane-0": [
+          "gpt-6-astra",
+          "gpt-6.1-sol"
+        ]
+      },
+      "snapshot_at": "2026-11-30T00:26:36.791090+00:00",
+      "checkpoints": [
+        {
+          "event": "run.admission.admitted",
+          "id": "evt-a48a1ee2d6fc",
+          "at": "2026-11-29T23:24:47.562217+00:00",
+          "cause": "evt-e83a38d03caf"
+        },
+        {
+          "event": "plan.artifact_package.admitted",
+          "id": "evt-2e202d4536cb",
+          "at": "2026-11-29T23:51:57.466938+00:00",
+          "cause": "evt-24909c368547"
+        },
+        {
+          "event": "plan.approved",
+          "id": "evt-ce63a39188df",
+          "at": "2026-11-29T23:51:58.808390+00:00",
+          "cause": "evt-5af33a444318"
+        },
+        {
+          "event": "task.pipeline.generation.admitted",
+          "id": "evt-f4e973f02c97",
+          "at": "2026-11-29T23:51:58.913832+00:00",
+          "cause": "evt-eb84664d9857",
+          "task_count": 2,
+          "frontier_owner": "wrc"
+        },
+        {
+          "event": "workflow.program.plan.bound",
+          "id": "evt-software-program-1e49c9e482e3971f9820c99f2c5ab128",
+          "at": "2026-11-29T23:51:58.926611+00:00",
+          "cause": "evt-e83a38d03caf"
+        },
+        {
+          "event": "workflow.program.milestones.updated",
+          "id": "evt-software-program-9beb0d632644965c18466faa006d09a4",
+          "at": "2026-11-29T23:51:58.934586+00:00",
+          "cause": "evt-e83a38d03caf"
+        },
+        {
+          "event": "workflow.program.milestones.updated",
+          "id": "evt-software-program-287bfaeba94b111b6761ecb5374bcae3",
+          "at": "2026-11-29T23:52:06.715237+00:00",
+          "cause": "evt-e83a38d03caf"
+        },
+        {
+          "event": "workflow.program.milestones.updated",
+          "id": "evt-software-program-d11863089ba60c0617ae48f5c67c5a67",
+          "at": "2026-11-29T23:55:30.094005+00:00",
+          "cause": "evt-e83a38d03caf"
+        },
+        {
+          "event": "workflow.program.milestones.updated",
+          "id": "evt-software-program-dc526f6ea0ce39be9f88efa837c5413c",
+          "at": "2026-11-29T23:57:09.977179+00:00",
+          "cause": "evt-e83a38d03caf"
+        },
+        {
+          "event": "workflow.program.milestones.updated",
+          "id": "evt-software-program-0cc7809dc9ca031aba890d05492f3283",
+          "at": "2026-11-29T23:57:23.705405+00:00",
+          "cause": "evt-e83a38d03caf"
+        },
+        {
+          "event": "integration.queue.integrated",
+          "id": "evt-2e42742e4b2b",
+          "at": "2026-11-30T00:02:52.239107+00:00",
+          "cause": "evt-65f68d1fee16"
+        },
+        {
+          "event": "workflow.program.milestones.updated",
+          "id": "evt-software-program-3cbc1c3cf8023e2e2142500c3ab446ab",
+          "at": "2026-11-30T00:02:55.696176+00:00",
+          "cause": "evt-e83a38d03caf"
+        },
+        {
+          "event": "workflow.program.milestone.review_requested",
+          "id": "evt-milestone-request-2de1c8312be0f4c1adbbedf6f0a949ee",
+          "at": "2026-11-30T00:02:55.727879+00:00",
+          "cause": "evt-2e42742e4b2b"
+        },
+        {
+          "event": "workflow.program.milestones.updated",
+          "id": "evt-software-program-abcc62d87441594699f62b75ab0be27a",
+          "at": "2026-11-30T00:02:59.642116+00:00",
+          "cause": "evt-e83a38d03caf"
+        },
+        {
+          "event": "workflow.program.milestones.updated",
+          "id": "evt-software-program-03219829faceaad310fb86b23462238d",
+          "at": "2026-11-30T00:03:10.068060+00:00",
+          "cause": "evt-e83a38d03caf"
+        },
+        {
+          "event": "workflow.program.milestones.updated",
+          "id": "evt-software-program-e053b6da1d4608ef96c5f0ccdb68ba23",
+          "at": "2026-11-30T00:06:36.505280+00:00",
+          "cause": "evt-e83a38d03caf"
+        },
+        {
+          "event": "workflow.program.milestones.updated",
+          "id": "evt-software-program-8a92adeae78e30fe3d4592795bf28da5",
+          "at": "2026-11-30T00:10:31.779702+00:00",
+          "cause": "evt-e83a38d03caf"
+        },
+        {
+          "event": "workflow.program.milestones.updated",
+          "id": "evt-software-program-649ce527a181d08eddee1438ea2f7eaf",
+          "at": "2026-11-30T00:10:44.599819+00:00",
+          "cause": "evt-e83a38d03caf"
+        },
+        {
+          "event": "integration.queue.integrated",
+          "id": "evt-deaebb5e936d",
+          "at": "2026-11-30T00:15:39.590165+00:00",
+          "cause": "evt-d90ced1f2313"
+        },
+        {
+          "event": "candidate.ready",
+          "id": "evt-067c577e3cf2",
+          "at": "2026-11-30T00:15:41.917165+00:00",
+          "cause": "evt-deaebb5e936d"
+        },
+        {
+          "event": "workflow.program.milestones.updated",
+          "id": "evt-software-program-1901cb27e1ad90a5d6ad916f14161574",
+          "at": "2026-11-30T00:15:42.116551+00:00",
+          "cause": "evt-e83a38d03caf"
+        },
+        {
+          "event": "workflow.program.milestone.review_requested",
+          "id": "evt-milestone-request-e506f041bbd3cf3ca508962b64984f20",
+          "at": "2026-11-30T00:15:42.120938+00:00",
+          "cause": "evt-deaebb5e936d"
+        },
+        {
+          "event": "workflow.program.milestones.updated",
+          "id": "evt-software-program-b5cfb59ea206b4e13cf8784da6c7b589",
+          "at": "2026-11-30T00:15:46.921190+00:00",
+          "cause": "evt-e83a38d03caf"
+        },
+        {
+          "event": "run.paused",
+          "id": "evt-08058dd38060",
+          "at": "2026-11-30T00:16:04.509178+00:00",
+          "cause": "evt-ddb92078fda8"
+        },
+        {
+          "event": "candidate.ready",
+          "id": "evt-3b33c2fb8724",
+          "at": "2026-11-30T00:18:25.254670+00:00",
+          "cause": null
+        },
+        {
+          "event": "candidate.ready",
+          "id": "evt-6186cff10162",
+          "at": "2026-11-30T00:23:29.746551+00:00",
+          "cause": null
+        }
+      ],
+      "formal_product_plan": {
+        "generation_id": "tpg-94b2a71007f4f994811e",
+        "journeys": 2,
+        "named_milestones": 2,
+        "milestones": [
+          {
+            "interfaces": {
+              "execution_spec": "2cb7ce14c26a2144036aeaf2a47925a44b7f822701e7af450520a4ff09b5b686"
+            },
+            "journey_ids": [
+              "J-MOVES"
+            ],
+            "milestone_id": "moves",
+            "task_ids": [
+              "SUDOKU-MOVES"
+            ]
+          },
+          {
+            "interfaces": {
+              "execution_spec": "2cb7ce14c26a2144036aeaf2a47925a44b7f822701e7af450520a4ff09b5b686"
+            },
+            "journey_ids": [
+              "J-STATUS"
+            ],
+            "milestone_id": "status",
+            "task_ids": [
+              "SUDOKU-STATUS"
+            ]
+          }
+        ],
+        "reader_assignments": [
+          {
+            "acceptance": [
+              {
+                "acceptance_id": "AC-M-NEW",
+                "task_id": "SUDOKU-MOVES"
+              },
+              {
+                "acceptance_id": "AC-M-RULES",
+                "task_id": "SUDOKU-MOVES"
+              },
+              {
+                "acceptance_id": "AC-M-PLAY",
+                "task_id": "SUDOKU-MOVES"
+              }
+            ],
+            "integration_check_ids": [
+              "IC-PLAYTHROUGH"
+            ],
+            "journey_ids": [
+              "J-MOVES"
+            ],
+            "plan_reads": {
+              "acceptance_matrix": [
+                "$"
+              ],
+              "coverage_ledger": [
+                "$"
+              ],
+              "execution_spec": [
+                "$"
+              ],
+              "product_acceptance_spec": [
+                "$"
+              ],
+              "real_e2e_matrix": [
+                "$"
+              ],
+              "source_index": [
+                "$"
+              ],
+              "task_execution_input": [
+                "$"
+              ],
+              "task_map": [
+                "$"
+              ],
+              "test_matrix": [
+                "$"
+              ]
+            },
+            "role_instance": "verify-lane-0"
+          },
+          {
+            "acceptance": [
+              {
+                "acceptance_id": "AC-S-STATE",
+                "task_id": "SUDOKU-STATUS"
+              },
+              {
+                "acceptance_id": "AC-S-CHECK",
+                "task_id": "SUDOKU-STATUS"
+              },
+              {
+                "acceptance_id": "AC-S-RESUME",
+                "task_id": "SUDOKU-STATUS"
+              }
+            ],
+            "integration_check_ids": [
+              "IC-PLAYTHROUGH"
+            ],
+            "journey_ids": [
+              "J-STATUS"
+            ],
+            "plan_reads": {
+              "acceptance_matrix": [
+                "$"
+              ],
+              "coverage_ledger": [
+                "$"
+              ],
+              "execution_spec": [
+                "$"
+              ],
+              "product_acceptance_spec": [
+                "$"
+              ],
+              "real_e2e_matrix": [
+                "$"
+              ],
+              "source_index": [
+                "$"
+              ],
+              "task_execution_input": [
+                "$"
+              ],
+              "task_map": [
+                "$"
+              ],
+              "test_matrix": [
+                "$"
+              ]
+            },
+            "role_instance": "verify-lane-1"
+          }
+        ],
+        "interim_review_eligible": true,
+        "milestone_smoke_links": {
+          "moves": {
+            "rolling_commands": [
+              {
+                "task_id": "SUDOKU-MOVES",
+                "command_id": "moves-smoke",
+                "command": "python3 -m unittest discover -s tests -p test_moves.py -v",
+                "acceptance_ids": [
+                  "AC-M-RULES"
+                ]
+              }
+            ],
+            "assigned_criteria_without_rolling_command": [
+              {
+                "task_id": "SUDOKU-MOVES",
+                "acceptance_id": "AC-M-NEW"
+              },
+              {
+                "task_id": "SUDOKU-MOVES",
+                "acceptance_id": "AC-M-PLAY"
+              }
+            ]
+          },
+          "status": {
+            "rolling_commands": [
+              {
+                "task_id": "SUDOKU-STATUS",
+                "command_id": "status-smoke",
+                "command": "python3 -m unittest discover -s tests -p test_status.py -v",
+                "acceptance_ids": [
+                  "AC-S-STATE"
+                ]
+              }
+            ],
+            "assigned_criteria_without_rolling_command": [
+              {
+                "task_id": "SUDOKU-STATUS",
+                "acceptance_id": "AC-S-CHECK"
+              },
+              {
+                "task_id": "SUDOKU-STATUS",
+                "acceptance_id": "AC-S-RESUME"
+              }
+            ]
+          }
+        }
+      },
+      "operations_by_status": {
+        "settled": 11,
+        "suspended": 1
+      },
+      "artifact_read_denials": [
+        {
+          "event_id": "evt-54373e20dc01",
+          "at": "2026-11-30T00:16:22.626919+00:00",
+          "attempt_id": "run-fanout-product-milestone-review-evt-mileston-03cc8bda3ed7-verify-lane-1",
+          "code": "capability_unbound"
+        },
+        {
+          "event_id": "evt-30297378cbce",
+          "at": "2026-11-30T00:16:27.243733+00:00",
+          "attempt_id": "run-fanout-product-milestone-review-evt-mileston-03cc8bda3ed7-verify-lane-1",
+          "code": "capability_unbound"
+        },
+        {
+          "event_id": "evt-30febc4503aa",
+          "at": "2026-11-30T00:16:38.174295+00:00",
+          "attempt_id": "run-fanout-product-milestone-review-evt-mileston-03cc8bda3ed7-verify-lane-1",
+          "code": "capability_unbound"
+        }
+      ],
+      "dispatched_readers_by_stage": {
+        "prd-plan": 1,
+        "product-milestone-review": 2
+      },
+      "workflow_limits": {
+        "timeout_seconds": 7200.0,
+        "max_usage_samples": 0,
+        "token_budget": 20000000,
+        "cost_budget_usd": 40.0
+      },
+      "latest_budget_amendment": null,
+      "fail_closed_on_missing_prices": false,
+      "runtime_meter": {
+        "entries": 188,
+        "total_tokens": 11661570,
+        "input_tokens": 1010136,
+        "output_tokens": 103850,
+        "cache_read_tokens": 10547584,
+        "unpriced_entries": 188,
+        "partial_entries": 0,
+        "billed_usd": 0.0,
+        "provider_reported_usd": 0.0,
+        "estimated_usd": 0.0
+      },
+      "actual_cost_usd": null,
+      "pricing_status": "unpriced",
+      "terminal_success_receipts": 0,
+      "qualified_full_prds": 0,
+      "qualification_status": "product acceptance, clean installation and retained journeys require independent evaluation"
+    },
+    "milestone_handoffs": [
+      {
+        "at": "2026-11-29T23:51:58.934586+00:00",
+        "event_id": "evt-software-program-9beb0d632644965c18466faa006d09a4",
+        "ref_sha256": "2b2cf53a95249aacbb799e9e5fd39f3c540c03fe74da65593869fd9d4cf89b65",
+        "milestones": {
+          "moves": "in_progress",
+          "status": "in_progress"
+        },
+        "next_owner": "wrc",
+        "in_flight": [
+          "wop-orchestrator-agent-pre_impl-checkpoint-revision-6fffefed5a26-8c1bff7199e1"
+        ]
+      },
+      {
+        "at": "2026-11-30T00:02:55.696176+00:00",
+        "event_id": "evt-software-program-3cbc1c3cf8023e2e2142500c3ab446ab",
+        "ref_sha256": "121f6101f312356be25d18d5abe3f3a976059fd39703ac07247763d9f092aa42",
+        "milestones": {
+          "moves": "awaiting_reader",
+          "status": "in_progress"
+        },
+        "next_owner": "verify-lane-0",
+        "in_flight": []
+      },
+      {
+        "at": "2026-11-30T00:06:36.505280+00:00",
+        "event_id": "evt-software-program-e053b6da1d4608ef96c5f0ccdb68ba23",
+        "ref_sha256": "5dc148ac6262f0df018aec747d4a0c2c892ba87e88cb06a30b5418c2efeba952",
+        "milestones": {
+          "moves": "blocked",
+          "status": "in_progress"
+        },
+        "next_owner": "run_manager",
+        "in_flight": [
+          "wop-impl-tp-SUDOKU-STATUS-ed6f0ee00864a5c-d960849398cc"
+        ]
+      },
+      {
+        "at": "2026-11-30T00:15:42.116551+00:00",
+        "event_id": "evt-software-program-1901cb27e1ad90a5d6ad916f14161574",
+        "ref_sha256": "ab2a77739b61b3f754751383f83a68e92d00f8da655cd83a7a97d08a9c8cba15",
+        "milestones": {
+          "moves": "blocked",
+          "status": "awaiting_reader"
+        },
+        "next_owner": "run_manager",
+        "in_flight": []
+      }
+    ],
+    "native_completion": null,
+    "released_product_oracle": null,
+    "qualified_small_products": 0,
+    "promotion_matrix_credited_runs": 0,
+    "supervised_interventions": [
+      {
+        "phase": "before_business_run",
+        "actor": "supervisor",
+        "issue": "Isolated registered controller lacked the shared skill adapter policy and skill catalog.",
+        "repair": "Provision the version-matched controller dependencies and create a fresh intake binding.",
+        "result": "New intake audit has no missing skills and the kernel admitted one Run."
+      },
+      {
+        "phase": "plan_draft",
+        "actor": "supervisor",
+        "role": "planner",
+        "at": "2026-11-29T23:43:16.664723+00:00",
+        "source_sha256": "e272457a282e49ccb1b63a6634c4207307c439beac5057554d9a22642bd7f53f",
+        "native_error": "product_milestones[0] field mismatch: missing=[], unexpected=['reader_role_instance']. Assign Readers in candidate_reader_assignments.",
+        "guidance": "Qualification supervisor observation on your current draft: the native product_milestones validator reports product_milestones[0] field mismatch: missing=[], unexpected=['reader_role_instance']. Assign Readers in candidate_reader_assignments. Please correct your own Plan port, refresh its affected hashes, and continue through the original preflight and submit. All business requirements, both Readers and final gates still apply.",
+        "authority": "Schema guidance delivered to the existing planner session; planner owns the repair and native submission.",
+        "outcome": "Original planner corrected the misplaced keys and the assembly writer assignment. Original operation admitted its child result; independent Plan Critic dispatched.",
+        "after_sha256": "b5bd23a93101018adb032ae11a6e9c4bf9c9018b87e88c502dc90f3dfd3c2353",
+        "admitted_result_id": "evt-4ade99dea32a",
+        "framework_fix": "0937fe03"
+      }
+    ],
+    "independent_recovery": {
+      "run_id": "workflow-cd47b0dfe62c7091",
+      "handoff_event": "evt-software-program-3cbc1c3cf8023e2e2142500c3ab446ab",
+      "handoff_sha256": "121f6101f312356be25d18d5abe3f3a976059fd39703ac07247763d9f092aa42",
+      "milestones": {
+        "moves": "awaiting_reader",
+        "status": "in_progress"
+      },
+      "remaining_tasks": [
+        "SUDOKU-STATUS"
+      ],
+      "original_epoch": "a2773e3209fe41fd986abd3f43a7fc5d",
+      "original_pid": 3518654,
+      "active_operations_before": {
+        "wop-product-milestone-review-evt-milestone-request-2de1c8312b-ee845acd955d": {
+          "status": "requested",
+          "active_attempt_id": "run-fanout-product-milestone-review-evt-mileston-f1c3610c6a60-verify-lane-0",
+          "dispatch_id": "",
+          "lease_id": "run-fanout-product-milestone-review-evt-mileston-f1c3610c6a60-verify-lane-0",
+          "request_hash": "83cda9bd1d698231b0db9283421a6aa22b7c3e10f880fcb0bb902825d97a89d8"
+        }
+      },
+      "panes_before": [
+        "%0 3519209",
+        "%1 3519407",
+        "%6 3636613"
+      ],
+      "new_epoch": "72a0744ee8bf4cb9b24d118062e3571c",
+      "new_pid": 3636677,
+      "panes_after": [
+        "%0 3519209",
+        "%1 3519407",
+        "%7 3637263",
+        "%8 3638170"
+      ],
+      "active_operations_after": {
+        "wop-product-milestone-review-evt-milestone-request-2de1c8312b-ee845acd955d": {
+          "status": "running",
+          "active_attempt_id": "run-fanout-product-milestone-review-evt-mileston-f1c3610c6a60-verify-lane-0",
+          "dispatch_id": "run-fanout-product-milestone-review-evt-mileston-f1c3610c6a60-verify-lane-0",
+          "lease_id": "run-fanout-product-milestone-review-evt-mileston-f1c3610c6a60-verify-lane-0",
+          "request_hash": "83cda9bd1d698231b0db9283421a6aa22b7c3e10f880fcb0bb902825d97a89d8"
+        },
+        "wop-impl-tp-SUDOKU-STATUS-ed6f0ee00864a5c-d960849398cc": {
+          "status": "running",
+          "active_attempt_id": "ta-669032714af34e7e7596",
+          "dispatch_id": "tpd-0864a5c-d960849398cc-p1",
+          "lease_id": "lease-ab472a35acc7d00f5ea8",
+          "request_hash": "8132f21e9e102d7e7688532267fba593779e4760c1bfda3c93f8b2912965697d"
+        }
+      },
+      "worker_panes_survived": false,
+      "intent_at": "2026-11-30T00:02:56.269125+00:00",
+      "ready_observed_at": "2026-11-30T00:03:10.290842+00:00",
+      "control_restart_started_at": "2026-11-30T00:02:58.995255+00:00",
+      "dispatch_observations": [
+        {
+          "type": "workflow.operation.requested",
+          "at": "2026-11-30T00:02:55.844688+00:00",
+          "event_id": "evt-b552dceb8b6a",
+          "operation_id": "wop-product-milestone-review-evt-milestone-request-2de1c8312b-ee845acd955d",
+          "attempt_id": null,
+          "role": "verify-lane-0"
+        },
+        {
+          "type": "workflow.operation.started",
+          "at": "2026-11-30T00:03:04.341182+00:00",
+          "event_id": "evt-66139e456c30",
+          "operation_id": "wop-product-milestone-review-evt-milestone-request-2de1c8312b-ee845acd955d",
+          "attempt_id": null,
+          "role": "verify-lane-0"
+        },
+        {
+          "type": "fanout.child.dispatched",
+          "at": "2026-11-30T00:03:04.342271+00:00",
+          "event_id": "evt-eee2943f4c67",
+          "operation_id": "wop-product-milestone-review-evt-milestone-request-2de1c8312b-ee845acd955d",
+          "attempt_id": "run-fanout-product-milestone-review-evt-mileston-f1c3610c6a60-verify-lane-0",
+          "role": "verify-lane-0"
+        }
+      ],
+      "root_admissions_after_recovery": 1,
+      "scope_note": "The OA and base pane survived. A transient Reader pane disappeared during activation; the original requested review operation was dispatched on the replacement watcher. Request, start, and dispatch counts are measured from the kernel log."
+    },
+    "routing_replay": {
+      "old_aggregate_id": "evt-a60773c866ec",
+      "old_aggregate_status": "failed",
+      "incorrect_old_successor": "evt-8605d966a0ab",
+      "incorrect_old_successor_type": "task_map.ready",
+      "corrected_legacy_failure_route": "workflow.program.milestone.unresolved",
+      "corrected_same_input_batch_recoveries": 0,
+      "replay_has_business_effects": false
+    },
+    "frozen_candidate_diagnostic_only": {
+      "commit": "4e2fda0a760e30cc07761b81d3c543b34ad6cbdc",
+      "passed": 28,
+      "checks": 28,
+      "failures": [],
+      "journeys_passed": true,
+      "evidence_sha256": "5f5eb32246ccdc89ce64432b523990efc277cf6a58108d4d57a349790a4e69a7"
+    }
+  },
+  "isolated_runs_started": 2,
+  "total_native_tokens_across_both_attempts": 14259199,
+  "trial_design": "Same starting Git commit, published product PRD and model envelope. The retry adds explicit workflow evidence guidance following the first Reader abstention; results are not a paired performance comparison."
 }
