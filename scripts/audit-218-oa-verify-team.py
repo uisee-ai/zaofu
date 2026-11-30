@@ -1,0 +1,203 @@
+"""Trace a Spec 218 OA team choice from the approved Plan to the actual signer's sealed reads."""
+
+import argparse
+import json
+from pathlib import Path
+
+from zf.core.config.loader import load_config
+from zf.core.events.log import EventLog
+from zf.runtime.run_scope import events_for_run
+from zf.runtime.sidecar_refs import hydrate_sidecar_ref
+from zf.runtime.workflow_operation import reduce_workflow_operations
+
+
+def ledger_reads(state, event, *, source, digest, consumer):
+    if not event or not event.payload.get("read_ledger_ref") or not digest:
+        return []
+    p = event.payload
+    raw = hydrate_sidecar_ref(state, p["read_ledger_ref"]).payload
+    rows = [json.loads(line) for line in raw.splitlines() if line]
+    fields = ("source_id", "artifact_sha256", "json_path", "returned_bytes", "page_start", "page_end", "page_total",
+              "consumer_actor", "consumer_purpose", "attempt_id", "provider_delivery_status")
+    return [{k: row.get(k) for k in fields} for row in rows if
+            row.get("source_id") == source and row.get("artifact_sha256") == digest
+            and row.get("consumer_actor") == consumer and row.get("operation_id") == p["operation_id"]
+            and row.get("attempt_id") == p["attempt_id"] and row.get("workflow_run_id") == p["workflow_run_id"]
+            and row.get("status") == "read" and row.get("returned_bytes", 0) > 0
+            and row.get("provider_delivery_status") == "observed_in_transcript"]
+
+
+def checkpoint(state, requested, events, results):
+    p = requested.payload
+    op = p["operation_id"]
+    decision = results.get(op)
+    context = hydrate_sidecar_ref(state, p["checkpoint_input_ref"]).payload
+    sources = {r["source_id"]: r for r in context["sources"]}
+    scope_ref = sources.get("initial-task-verify-scope", {})
+    scope = hydrate_sidecar_ref(state, scope_ref).payload if scope_ref else {}
+    body = hydrate_sidecar_ref(state, decision.payload["control_result_ref"]).payload if decision else {}
+    reads = ledger_reads(state, decision, source="initial-task-verify-scope", digest=scope_ref.get("sha256"),
+                         consumer=body.get("role_instance"))
+    admission = next((e for e in events if e.type == "orchestrator.run_plan.admitted"
+                      and e.origin == "kernel" and e.payload.get("operation_id") == op), None)
+    signed = next((e for e in events if e.type in {"orchestrator.semantic.decision.shadowed", "orchestrator.semantic.decision.applied"}
+                   and e.origin == "kernel" and e.payload.get("operation_id") == op), None)
+    plan_ref = admission.payload["execution_plan_ref"] if admission else {}
+    execution = hydrate_sidecar_ref(state, plan_ref).payload if plan_ref else {}
+    delegated = {d["work_unit_id"]: d.get("preferred_role_refs", []) for d in execution.get("delegation", [])}
+    units = [{**{k: u.get(k) for k in ("work_unit_id", "task_ids", "verification_scope")}, "eligible_signers": delegated.get(u["work_unit_id"], []),
+              "specialists": u.get("specialists", [])} for u in execution.get("work_units", [])
+             if {"verify", "prd-lanes-verify"}.intersection(u.get("stage_ids") or [])]
+    authored = (body.get("run_plan") or {}).get("graph", {}).get("work_units", [])
+    package_ref = sources.get("plan-artifact-package", {})
+    package = next((e for e in events if e.type == "plan.artifact_package.admitted" and e.origin == "kernel"
+                    and e.payload.get("package_digest") == package_ref.get("sha256") and e.ts <= requested.ts), None)
+    scope_bound = bool(package and scope and admission and scope["workflow_run_id"] == p["workflow_run_id"]
+                       and scope["plan_artifact_package_digest"] == package_ref["sha256"] == admission.payload["plan_artifact_package_digest"]
+                       and scope["task_map_generation"] == admission.payload["task_map_generation"])
+    return {
+        "operation": op, "checkpoint_request": requested.id, "policy": p.get("checkpoint_policy"),
+        "evidence_package_event": package.id if package else None, "package_sha256": package_ref.get("sha256"),
+        "task_map_sha256": scope.get("task_map_sha256"), "scope_sha256": scope_ref.get("sha256"), "scope_bound": scope_bound,
+        "local_acceptance": {t: row.get("task_verify_acceptance_ids") for t, row in scope.get("tasks", {}).items()},
+        "scope_reads": reads, "source_ledger_sha256": (decision.payload.get("read_ledger_ref") or {}).get("sha256") if decision else None,
+        "offered_patterns": context["checkpoint_context"].get("verify_specialist_patterns", {}),
+        "team_reason": context["checkpoint_context"].get("verify_team_reason"),
+        "semantic_result": decision.id if decision else None, "decision": body.get("decision"),
+        "reason": body.get("summary"), "authored_units": len(authored), "decision_event": signed.id if signed else None,
+        "applied": bool(signed and signed.payload.get("applied")), "plan_admission": admission.id if admission else None,
+        "execution_plan_sha256": plan_ref.get("sha256"), "authored_units_match": bool(execution and authored == execution["work_units"]),
+        "verify_units": units,
+    }
+
+
+def opinion(state, invocation, operations, events, results, plans):
+    p = invocation.payload
+    op = operations[p["workflow_operation_id"]]
+    request = hydrate_sidecar_ref(state, op["request_ref"]).payload["request"]
+    unit = request["verify_specialist_obligation"]
+    plan = plans.get(unit["execution_plan_ref"]["sha256"], {})
+    role, task, obligation = unit["role"], unit["task_id"], unit["obligation_id"]
+    selected = next((m for u in plan.get("verify_units", []) if u["work_unit_id"] == unit["work_unit_id"] and task in u["task_ids"]
+                     for m in u["specialists"] if m["role"] == role and m["obligation_id"] == obligation), {})
+    children = [e for e in events if e.type == "fanout.child.dispatched" and e.payload.get("parent_operation_id") == op["operation_id"]
+                and e.payload.get("role_instance") == role and e.payload.get("stage_id") == request["pattern_id"]
+                and e.payload.get("target_ref") == unit["target_commit"]]
+    transfers = []
+    for child in children:
+        child_op = operations.get(child.payload["operation_id"], {})
+        result = results.get(child.payload["operation_id"])
+        if (not result or result.payload.get("control_result_schema") != "workflow-read-result.v1"
+                or result.payload.get("semantic_verdict") not in {"passed", "approved", "rejected"}
+                or child_op.get("status") != "settled" or child_op.get("parent_operation_id") != op["operation_id"]
+                or child_op.get("request_hash") != result.payload.get("request_hash")
+                or result.payload.get("envelope_ref") != child_op.get("admitted_call_result_ref")):
+            continue
+        evidence = result.payload["control_result_ref"]
+        opinion_body = hydrate_sidecar_ref(state, evidence).payload
+        contract_reads = ledger_reads(state, result, source="specialist-contract", digest=request["contract_ref"]["sha256"], consumer=role)
+        target = unit["target_commit"]
+        source = "specialist-" + obligation
+        for signer in events:
+            s = signer.payload
+            if (signer.type != "task.pipeline.stage.dispatched" or s.get("task_pipeline_stage") != "verify"
+                    or s.get("task_id") != task or s.get("target_commit") != target or s.get("role_instance") == role):
+                continue
+            assignment = s.get("orchestration_assignment", {})
+            if (assignment.get("work_unit_id") != unit["work_unit_id"] or assignment.get("execution_plan_ref") != unit["execution_plan_ref"]
+                    or assignment.get("contract_revision") != unit["contract_revision"] or s.get("task_map_generation") != unit["task_map_generation"]):
+                continue
+            if not any(r.get("source_id") == source and r.get("artifact_sha256") == evidence["sha256"] for r in s.get("required_reads", [])):
+                continue
+            verdict = results.get(s["operation_id"])
+            reads = ledger_reads(state, verdict, source=source, digest=evidence["sha256"], consumer=s["role_instance"])
+            signer_body = hydrate_sidecar_ref(state, verdict.payload["control_result_ref"]).payload if verdict else {}
+            transfers.append({"child_dispatch": child.id, "child_operation": child_op["operation_id"], "opinion_result": result.id,
+                              "contract_reads": contract_reads, "opinion_verdict": result.payload["semantic_verdict"],
+                              "opinion_summary": opinion_body.get("summary") or (opinion_body.get("report") or {}).get("summary"),
+                              "opinion_sha256": evidence["sha256"],
+                              "signer": s["role_instance"], "signer_dispatch": signer.id, "signer_result": verdict.id if verdict else None,
+                              "signer_verdict": verdict.payload["semantic_verdict"] if verdict else None,
+                              "signer_summary": signer_body.get("summary"), "signer_result_sha256": (verdict.payload.get("control_result_ref") or {}).get("sha256") if verdict else None,
+                              "signer_ledger_sha256": (verdict.payload.get("read_ledger_ref") or {}).get("sha256") if verdict else None,
+                              "sealed_reads": reads, "ordered": bool(verdict and invocation.ts <= child.ts <= result.ts <= signer.ts <= verdict.ts)})
+    grant_bound = (op["request_hash"] == p["workflow_operation_request_hash"] and p["verify_specialist_obligation"] == unit
+                   and p["artifact_refs"] == [request["contract_ref"]] and p["target_ref"] == unit["target_commit"]
+                   and all(unit.get(k) == v for k, v in selected.items()))
+    return {"task": task, "unit": unit["work_unit_id"], "obligation": obligation, "reader": role,
+            "question": unit["question"], "selection_reason": unit.get("selection_reason"), "expected_output": unit["expected_output"],
+            "contract_input_sha256": request["contract_ref"]["sha256"], "target": unit["target_commit"], "task_map_generation": unit["task_map_generation"],
+            "contract_revision": unit["contract_revision"], "grant": invocation.id, "operation": op["operation_id"],
+            "pattern": request["pattern_id"], "execution_plan_sha256": unit["execution_plan_ref"]["sha256"],
+            "grant_bound": bool(selected and grant_bound), "parent_status": op.get("status"),
+            "child_dispatches": [child.id for child in children], "transfers": transfers}
+
+
+def approved_team(state, preview, events, admission):
+    proposal = hydrate_sidecar_ref(state, preview["request"]["proposal_ref"]).payload
+    digest = proposal["target_config"]["sha256"]
+    apply = next((e for e in events if e.type == "workflow.config.change.applied"
+                  and e.payload.get("proposal_digest") == proposal["proposal_digest"]
+                  and e.payload.get("target_config_digest") == digest and e.ts <= admission.ts), None)
+    ref = proposal["effective_config_ref"]
+    if not apply or ref["sha256"] != admission.payload["effective_config_digest"]:
+        raise ValueError("The approved source config or its Run binding cannot be verified")
+    snapshot = hydrate_sidecar_ref(state, ref).payload
+    team = snapshot["compiled_graph"].get("stage_teams", {}).get("task_verify", {})
+    return {"proposal_digest": proposal["proposal_digest"], "config_sha256": digest, "config_applied": apply.id,
+            "effective_config_sha256": admission.payload["effective_config_digest"], "team": team,
+            "open_assignment": bool(team.get("mode") == "oa_run_plan" and team.get("specialist_roles")
+                                    and set(team) == {"mode", "specialist_roles", "reason"})}
+
+
+def audit(home):
+    project = home / "project"
+    state = project / load_config(project / "zf.yaml").project.state_dir
+    all_events = EventLog(state / "events.jsonl").read_all()
+    preview = json.loads((home / "preview.json").read_text())
+    run = preview["request"]["request_id"]
+    admissions = [e for e in all_events if e.type == "run.admission.admitted" and e.origin == "kernel"]
+    if len(admissions) != 1 or admissions[0].payload.get("workflow_run_id", admissions[0].correlation_id) != run:
+        raise ValueError("The audit requires one isolated, admitted Run")
+    registered = approved_team(state, preview, all_events, admissions[0])
+    events = events_for_run(all_events, run_id=run)
+    results = {e.payload["operation_id"]: e for e in events if e.type == "workflow.call.result.admitted"
+               and e.origin == "kernel" and e.payload.get("admission_status") == "admitted"}
+    decisions = [checkpoint(state, e, events, results) for e in events if e.origin == "kernel"
+                 and e.type == "orchestrator.semantic.checkpoint.requested" and e.payload.get("checkpoint") == "pre_impl"]
+    plans = {row["execution_plan_sha256"]: row for row in decisions if row["execution_plan_sha256"]}
+    operations = reduce_workflow_operations(events)
+    opinions = [opinion(state, e, operations, events, results, plans) for e in events if e.origin == "kernel"
+                and e.type == "workflow.invoke.requested" and e.payload.get("verify_specialist_obligation")]
+    controls = [{"id": e.id, "action": e.payload.get("action")} for e in all_events
+                if e.type == "control.action.requested" and e.ts > admissions[0].ts]
+    dispatched = []
+    expected = []
+    for plan in plans.values():
+        for u in plan["verify_units"]:
+            for task in u["task_ids"]:
+                for member in u["specialists"]:
+                    expected.append([plan["execution_plan_sha256"], task, u["work_unit_id"], member["obligation_id"]])
+    for op in opinions:
+        plan = plans.get(op["execution_plan_sha256"], {})
+        if (plan.get("policy") == "blocking" and plan.get("applied") and plan.get("scope_bound") and plan.get("scope_reads")
+                and plan.get("authored_units_match") and op["grant_bound"] and op["parent_status"] == "settled"
+                and plan.get("team_reason") == registered["team"].get("reason")
+                and set(plan["offered_patterns"]) == set(registered["team"].get("specialist_roles", []))
+                and op["pattern"] in plan["offered_patterns"].get(op["reader"], [])
+                and any(t["ordered"] and t["contract_reads"] and t["signer_verdict"] in {"passed", "approved", "rejected", "failed"}
+                        and any(r["consumer_purpose"] == "task-verify" for r in t["sealed_reads"]) for t in op["transfers"])):
+            dispatched.append([op["execution_plan_sha256"], op["task"], op["unit"], op["obligation"]])
+    return {"schema": "spec218-oa-verify-team.v1", "run": run, "admission": admissions[0].id, "approved": registered,
+            "post_admission_controls": controls,
+            "checkpoints": decisions, "opinions": opinions, "expected_obligations": expected, "verified_transfers": dispatched,
+            "dynamic_team_proven": bool(registered["open_assignment"] and expected and sorted(expected) == sorted(dispatched) and not controls),
+            "settlements": [e.id for e in events if e.type == "run.delivery.settled" and e.origin == "kernel"],
+            "completions": [e.id for e in events if e.type == "run.goal.completed" and e.origin == "kernel"]}
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("trial", type=Path)
+    args = parser.parse_args()
+    print(json.dumps(audit(args.trial.resolve()), ensure_ascii=False, indent=2))

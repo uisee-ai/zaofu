@@ -1,5 +1,13 @@
 # 218 实施验证记录
 
+## OA 读取中间证据后调整 Task Verify 分工
+
+同一份数独 PRD、Git 起点和预算下，第四轮 `workflow-f86fe56115bb6be1` 提供对照。OA 写出四个工作单元，但 `evt-7cbef7f14bd0` 记录 `applied=false`，WRC 没有调用额外 Reader。该轮最终成功交付，独立实玩 28/28。仅用终态或工作单元数量无法证明 OA 改变了调度。[第四轮原生回执](218-sudoku-judge-handoff-trial.json)
+
+新试验在 Proposal 中只注册可选的 `product-scan` 和 `tech-scan`，并让 OA 在 `pre_impl` 读取已准入 Task Map 的本地验收范围。具体任务、人数、问题和证据接收者等到这个检查点才确定。WRC 校验角色、任务代、合同版本和目标提交。额外意见必须进入独立主验证者的必读输入，审计再核对其已签封读取账本中的来源摘要和 provider 回执。[试验入口](../../scripts/qualify-218-unattended.py) · [因果链审计](../../scripts/audit-218-oa-verify-team.py)
+
+第一次准备在 Proposal 校验终止，耗用 184,587 个 OA token。图检查器误将按名调用、只返回意见的 Reader 当作必须推进全局流程的阶段，给出四项阻塞。修复后以原候选重放得到零项阻塞。独立样本 `workflow-23e1b8cb2927a836` 于 09:41:38 UTC 使用干净起点正式准入，引擎 `bd00eecf`，OA 准备用量 165,312 token。本次补充验收沿用原有两名 Candidate Verify、独立 Judge 和最终实玩要求。
+
 ## 无人值守修复与验收
 
 已批准的软件程序可以从 `workflow.product_milestone_policy` 冻结最少里程碑数、必需名称、指定切片的依赖独立性，以及一次技术复核授权。Plan 预检与正式准入使用同一套规则。每个阶段的必验条件由本任务已注册的滚动命令双向引用。最终候选和人工验收保留自己的归属。一般 PRD 可以沿用原合同。
