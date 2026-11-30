@@ -117,6 +117,12 @@ def build_closure_identity(
             package_identity=package_identity,
         ),
     }
+    from zf.runtime.goal_milestone_evidence import judge_milestone_evidence
+
+    milestone_evidence = judge_milestone_evidence(state_dir, events, source_event=source_event, batch=batch,
+        run=workflow_run_id, generation=generation, target=candidate_head, plan=package_identity)
+    if milestone_evidence:
+        closure_source["product_milestone_evidence"] = milestone_evidence
     from zf.runtime.milestone_task_lifecycles import judge_candidate_lifecycles
 
     lifecycles = judge_candidate_lifecycles(state_dir, events, source_event=source_event,
@@ -164,6 +170,7 @@ def build_closure_identity(
         **({"judge_batch_admissions": batch} if batch else {}),
         **({"has_judge_mandate": True} if judge_mandate else {}),
         **({"has_task_verify_evidence": True} if task_results else {}),
+        **({"has_product_milestone_evidence": True} if milestone_evidence else {}),
         **({"candidate_lifecycle_input": {
             "ref": lifecycles["lifecycle_ref"], "sha256": lifecycles["lifecycle_digest"],
             "task_count": len(lifecycles["summary"]["task_ids"]),

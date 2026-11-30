@@ -356,13 +356,64 @@ def check_release(project, commit, case):
     }
 
 
+def native_release(project, run_id):
+    """Resolve the landed Git object from a unique native goal and its ship receipt."""
+    from zf.core.config.loader import load_config
+    from zf.core.events.log import EventLog
+    from zf.runtime.artifact_context_events import ArtifactContextEvents
+    from zf.runtime.goal_completion_receipt import build_goal_completion_receipt
+    from zf.runtime.run_scope import events_for_run
+
+    state = project / load_config(project / "zf.yaml").project.state_dir
+    events = ArtifactContextEvents(EventLog(state / "events.jsonl"), preserve_run_aliases=True).read_all()
+    scoped = [e for e in events_for_run(events, run_id=run_id) if e.origin == "kernel"]
+    goals = [e for e in scoped if e.type == "run.goal.completed"]
+    settlements = [e for e in scoped if e.type == "run.delivery.settled"]
+    if len(goals) != 1 or len(settlements) != 1:
+        raise ValueError("The Run must have one successful goal and one settled delivery")
+    goal, settled = goals[0], settlements[0]
+    receipt = build_goal_completion_receipt(events, run_id=run_id, generated_at=goal.ts)
+    requests = [e for e in scoped if e.type == "run.delivery.requested" and e.id == settled.causation_id]
+    ship = [e for e in scoped if e.type == "ship.completed" and e.causation_id == settled.causation_id]
+    if (len(requests) != 1 or len(ship) != 1 or receipt["delivery"]["event_id"] != settled.id
+            or requests[0].payload.get("delivery_operation_id") != settled.payload.get("delivery_operation_id")):
+        raise ValueError("The native settlement must resolve to its original ship receipt")
+    effect = ship[0].payload
+    admitted = settled.payload.get("ship_result") or {}
+    candidate = receipt["candidate"]["head_commit"]
+    landed = effect.get("final_commit")
+    if (not candidate or not isinstance(landed, str) or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", landed)
+            or receipt["completion_gate"]["verified_target_commit"] != candidate
+            or requests[0].payload.get("target_commit") != candidate or settled.payload.get("target_commit") != candidate
+            or effect.get("source_commit") != candidate or admitted.get("source_commit") != candidate
+            or admitted.get("final_commit") != landed):
+        raise ValueError("Verified candidate, ship effect, and delivery settlement disagree")
+
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(project), *args], text=True).strip()
+
+    git("merge-base", "--is-ancestor", candidate, landed)
+    tag = effect.get("final_tag")
+    if tag and git("rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}") != landed:
+        raise ValueError("The final delivery tag no longer resolves to the settled Git commit")
+    return {"run_id": run_id, "goal_event": goal.id, "settlement_event": settled.id, "ship_event": ship[0].id,
+            "candidate_commit": candidate, "landed_commit": landed, "final_tag": tag,
+            "candidate_tree": git("rev-parse", f"{candidate}^{{tree}}"), "landed_tree": git("rev-parse", f"{landed}^{{tree}}")}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("case", choices=("sudoku", "parcel", "orderbook"))
     parser.add_argument("--project", type=Path, required=True)
-    parser.add_argument("--commit", required=True)
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--commit")
+    target.add_argument("--run-id", help="Resolve the commit actually landed by the native ship operation")
     args = parser.parse_args()
-    result = check_release(args.project.resolve(strict=True), args.commit, args.case)
+    project = args.project.resolve(strict=True)
+    delivery = native_release(project, args.run_id) if args.run_id else None
+    result = check_release(project, delivery["landed_commit"] if delivery else args.commit, args.case)
+    if delivery:
+        result["native_delivery"] = delivery
     print(json.dumps(result, indent=2))
     return 0 if result["journeys_passed"] else 1
 

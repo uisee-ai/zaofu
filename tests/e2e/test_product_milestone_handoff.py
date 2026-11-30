@@ -270,6 +270,53 @@ def submit(runtime, request_event, status):
     return report
 
 
+
+def check_final_judge_milestone_evidence(runtime, root, generation, head, ready):
+    from zf.runtime.goal_judge_admissions import JudgeAdmissionError
+    from zf.runtime.goal_milestone_evidence import judge_milestone_evidence
+
+    run = root.payload["workflow_run_id"]
+    package = generation["plan_package_ref"]
+    receipts = [d for stage in ready["milestones"] for d in stage["integration_refs"]]
+    frozen = {"workflow_run_id": run, "task_map_generation": generation["task_map_generation"],
+              "candidate_head_commit": head, "plan_artifact_package_digest": package["sha256"],
+              "task_integration_receipt_refs": receipts, "schema_version": "candidate-freeze-receipt.v1"}
+    descriptor = put(runtime.state_dir, frozen, "candidate_freeze_receipt")
+    freeze = ZfEvent(type="candidate.ready", origin="kernel", payload={
+        **frozen, "target_commit": head, "freeze_receipt_ref": descriptor})
+    bound = ZfEvent(type="workflow.program.candidate.bound", origin="kernel", actor="wrc", causation_id=root.id,
+                    payload={"workflow_run_id": run, "candidate_head": head, "generation_ref": generation,
+                             "freeze_receipt_ref": descriptor, "software_program_ref": root.payload["software_program_ref"]})
+    discovery = ZfEvent(type="flow.discovery.completed", origin="kernel")
+    events = [*runtime.event_log.read_all(), freeze, bound, discovery]
+    args = dict(source_event=discovery, batch={"candidate_event_id": freeze.id}, run=run,
+                generation=generation["task_map_generation"], target=head,
+                plan={"plan_artifact_package_ref": package["ref"], "plan_artifact_package_digest": package["sha256"]})
+
+    def read(rows=events, **changes):
+        return judge_milestone_evidence(runtime.state_dir, rows, **{**args, **changes})
+
+    proof = read()
+    assert proof["candidate_bound_event"] == bound.id
+    assert sorted(s["kind"] for s in proof["read_sources"]) == sorted(
+        ["task_integration_receipt", "rolling_smoke_command_receipt", "milestone_review_result"] * 2)
+    assert all(hydrate_sidecar_ref(runtime.state_dir, d).payload for d in proof["read_sources"])
+    assert all(r["readers"][0]["requested_at"] <= r["readers"][0]["admitted_at"] for r in proof["milestones"])
+    assert read(events + [deepcopy(bound)]) == proof
+    assert read(batch={}) == {}
+    assert read(run="unrelated") == {}
+    with pytest.raises(JudgeAdmissionError):
+        read(generation="stale")
+    with pytest.raises(JudgeAdmissionError):
+        read(target="b" * 40)
+    with pytest.raises(JudgeAdmissionError):
+        read([e for e in events if e.id != proof["milestones"][0]["readers"][0]["request_event_id"]])
+    with pytest.raises(JudgeAdmissionError):
+        read([e for e in events if e.id != proof["handoff_event"]])
+    freeze.payload["task_integration_receipt_refs"] = receipts[1:]
+    with pytest.raises(JudgeAdmissionError):
+        read()
+
 @pytest.mark.parametrize("second_verdict", ["passed", "rejected", "blocked"])
 def test_same_run_new_session_preserves_A_and_requires_the_second_journey(
     assembly, monkeypatch, second_verdict
@@ -435,6 +482,7 @@ def test_same_run_new_session_preserves_A_and_requires_the_second_journey(
     if second_verdict == "passed":
         completed = observe(restarted)
         assert completed["status"] == "ready"
+        check_final_judge_milestone_evidence(restarted, source, generation, head, completed)
         interface = put(
             state,
             {
