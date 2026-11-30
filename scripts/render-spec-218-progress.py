@@ -20,6 +20,9 @@ DELIVERIES = Path("docs/impl/218-real-program-results.json")
 PRD_TRIAL = Path("docs/impl/218-parcel-prd-trial.json")
 SUDOKU_TRIAL = Path("docs/impl/218-sudoku-prd-trial.json")
 MATRIX = Path("docs/impl/218-prd-qualification-matrix.json")
+PLAN_REPLAY = Path("docs/impl/218-milestone-plan-replay.json")
+ACK_PROOF = Path("docs/impl/218-integration-ack-proof.json")
+UNATTENDED = Path("docs/impl/218-sudoku-unattended-trial.json")
 STATES = ("待执行", "进行中", "待实测", "阻塞", "已完成")
 
 
@@ -79,6 +82,9 @@ def sections(rows: list[list[str]]) -> tuple[str, str]:
                f'<a href="../../impl/{DELIVERIES.name}">真实执行与工件回执</a> · '
                f'<a href="../../impl/{PRD_TRIAL.name}">Parcel PRD 实测与计量</a> · '
                f'<a href="../../impl/{SUDOKU_TRIAL.name}">数独 Run、模型与独立验收</a> · '
+               f'<a href="../../impl/{UNATTENDED.name}">无人值守数独实测</a> · '
+               f'<a href="../../impl/{ACK_PROOF.name}">Git 确认丢失恢复实测</a> · '
+               f'<a href="../../impl/{PLAN_REPLAY.name}">历史 Plan 回放</a> · '
                f'<a href="../../impl/{MATRIX.name}">整份 PRD 验收矩阵</a></p>\n'
                f'<details open><summary>查看 {len(rows)} 项任务、依赖和验收指标</summary>\n'
                + "\n".join(cards) + "\n</details></section>")
@@ -122,7 +128,10 @@ def main() -> None:
                                     (TRIAL, Path("impl") / TRIAL.name),
                                     (DELIVERIES, Path("impl") / DELIVERIES.name),
                                     (PRD_TRIAL, Path("impl") / PRD_TRIAL.name), (MATRIX, Path("impl") / MATRIX.name),
-                                    (SUDOKU_TRIAL, Path("impl") / SUDOKU_TRIAL.name), (REGISTER, REGISTER)):
+                                    (SUDOKU_TRIAL, Path("impl") / SUDOKU_TRIAL.name),
+                                    (PLAN_REPLAY, Path("impl") / PLAN_REPLAY.name),
+                                    (ACK_PROOF, Path("impl") / ACK_PROOF.name),
+                                    (UNATTENDED, Path("impl") / UNATTENDED.name), (REGISTER, REGISTER)):
             target = args.site_dir / destination
             if not args.check:
                 target.parent.mkdir(parents=True, exist_ok=True)

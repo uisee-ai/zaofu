@@ -119,9 +119,14 @@ def admitted_milestone_reviews(state, events, run_id):
         scope = hydrate_sidecar_ref(state, review["scope_ref"]).payload
         envelope = hydrate_call_result_envelope(state, review["envelope_ref"])
         consumption = envelope["input_consumption"]
+        semantic = hydrate_sidecar_ref(state, envelope["control_result"]).payload
+        report = (semantic.get("outputs") or {}).get("result") or {}
         results.append({
             "milestone": scope["milestone_id"],
+            "task_map_generation": scope["task_map_generation"],
             "journeys": scope["journey_ids"],
+            "assertions": [{"journey_id": journey["journey_id"], "assertion_id": a["assertion_id"], "status": a["status"]}
+                           for journey in report.get("journey_results", []) for a in journey.get("assertion_results", [])],
             "role": scope["role"],
             "operation_id": envelope["identity"]["operation_id"],
             "target_commit": scope["target_commit"],
@@ -136,6 +141,45 @@ def admitted_milestone_reviews(state, events, run_id):
             ],
         })
     return results
+
+
+def sibling_work_at_reader_pass(state, events, run, milestones, reviews):
+    """Only an issued, running sibling attempt before its own Git effect proves this order."""
+    from zf.runtime.product_milestone_frontier import integrated_members
+
+    if not reviews:
+        return []
+    final = integrated_members(state, events, run)
+    positions = {e.id: i for i, e in enumerate(events)}
+    result = []
+    for review in reviews:
+        if review["verdict"] != "passed":
+            continue
+        cut = positions[review["admission_event"]]
+        prefix = events[:cut + 1]
+        before = integrated_members(state, prefix, run)
+        running = [op for op in reduce_workflow_operations(prefix, workflow_run_id=run).values()
+                   if op.get("status") == "running" and op.get("active_attempt_id")
+                   and op.get("task_map_generation") == review["task_map_generation"]
+                   and op.get("task_pipeline_stage") in {"impl", "verify", "integration"}]
+        for sibling, row in milestones.items():
+            if sibling == review["milestone"]:
+                continue
+            for op in running:
+                task = op["task_id"]
+                if task not in row["task_ids"] or task in before:
+                    continue
+                later = final.get(task) or {}
+                later_event = None
+                if later.get("order", -1) > cut:
+                    effect = events[later["order"]]
+                    if effect.payload.get("task_map_generation") == op["task_map_generation"]:
+                        later_event = effect.id
+                result.append({"passed_milestone": review["milestone"], "passing_event": review["admission_event"],
+                               "sibling_milestone": sibling, "sibling_task": task, "operation": op["operation_id"],
+                               "attempt": op["active_attempt_id"], "start_event": op.get("started_event_id"),
+                               "later_integration": later_event})
+    return result
 
 
 def final_gate_operations(state, events, run_id, operations):
@@ -309,6 +353,7 @@ def summary(project, preview):
         else {}
     )
     named = milestones(product)
+    reviews = admitted_milestone_reviews(state, events, request)
     ops = reduce_workflow_operations(events, workflow_run_id=request)
     return {
         "schema_version": "spec218-prd-trial.v1",
@@ -344,7 +389,8 @@ def summary(project, preview):
             ),
         },
         "operations_by_status": dict(Counter(o["status"] for o in ops.values())),
-        "admitted_milestone_reviews": admitted_milestone_reviews(state, events, request),
+        "admitted_milestone_reviews": reviews,
+        "sibling_work_at_reader_pass": sibling_work_at_reader_pass(state, events, request, named, reviews),
         "final_gate_operations": final_gate_operations(state, events, request, ops),
         "artifact_read_denials": [
             {"event_id": e.id, "at": e.ts, "attempt_id": e.payload.get("attempt_id"), "code": e.payload.get("denial_code")}

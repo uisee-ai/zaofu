@@ -59,6 +59,14 @@
     "tokens_after_removing_identified_misattributions": 38214925,
     "actual_cost_usd": null
   },
+  "unattended_sudoku": {
+    "prd_sha256": "9f46bd54e37cebc1b004a5de4f114d76ef0330d53fb5ceec8bbc4d517468bc3c",
+    "start_commit": "153bedeffe354464e9c4b226fdfa55e21c0d2fda",
+    "model_envelope": {"oa": "gpt-6-astra/high", "others": "gpt-6.1-sol/high"},
+    "first": {"run": "workflow-cb57fb6d84f4bca9", "engine": "6beda9cc", "source": "218-sudoku-unattended-trial.json", "result": "native_delivery_and_independent_oracle_passed", "stage_assertions": [7, 7], "final_only_task_criteria": [2, 2], "fixed_release_oracle": [28, 28], "shipped_tests": [27, 27], "natural_sibling_in_flight": true, "operator_interventions": 0},
+    "kernel_ack_loss_experiment": "218-integration-ack-proof.json",
+    "promotion_matrix_credited_runs": 0
+  },
   "controls": [
     "same PRD digest, starting revision, resources, time, effective budget, tools and owner authorization for every arm",
     "frozen and revisable runs share the exact OA-authored initial compiled program, each with a separate root, workspace and durable state",
