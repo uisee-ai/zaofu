@@ -192,6 +192,18 @@ def test_discovery_budget_and_default_intersection(upstream, monkeypatch):
     assert model_catalog.resolve(binding, "codex", "gpt-6-astra") == "gpt-6-astra"
 
 
+def test_direct_cli_surfaces_revocation_on_the_current_turn(tmp_path):
+    key = tmp_path / "fixture"
+    key.write_text("isolated-fixture")
+    env = {"ZF_CPA_ACCESS_PATH":"direct", "ZF_CPA_CLAUDE_URL":"https://pool.example.test",
+           "CLAUDE_CODE_MAX_RETRIES":"10", "CLAUDE_CODE_OAUTH_TOKEN":"personal-fixture"}
+    _, effective = cpa_client.native_command("claude", [], env, key_file=key)
+    assert effective["CLAUDE_CODE_MAX_RETRIES"] == "0" and "CLAUDE_CODE_OAUTH_TOKEN" not in effective
+    assert effective["ANTHROPIC_AUTH_TOKEN"] == key.read_text()
+    with pytest.raises(ValueError):
+        cpa_client.native_command("codex", [], env, key_file=key)
+
+
 def test_direct_turns_and_terminal_use_profile_model_without_reserving(managed, monkeypatch):
     from tests.test_web_terminal_runtime import FakeBackend, _config
     from zf.web.terminal_service import TerminalService

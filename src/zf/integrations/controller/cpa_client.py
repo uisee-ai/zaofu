@@ -52,6 +52,9 @@ def native_command(client, args, env, key_file=KEY_FILE):
         else:
             key = read_key(key_file)
         if client == 'claude':
+            if direct:
+                # Surface a revoked Key to this turn before a later administrator resume.
+                env['CLAUDE_CODE_MAX_RETRIES'] = '0'
             for name in ('ANTHROPIC_API_KEY', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX',
                          'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDE_CODE_OAUTH_TOKEN'):
                 env.pop(name, None)
