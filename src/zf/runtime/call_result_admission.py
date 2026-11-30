@@ -369,46 +369,9 @@ class CallResultAdmissionService(CallResultAuthorityMixin):
                     causation_id=reported.id,
                     correlation_id=event.correlation_id,
                 ))
-            current_operation = (
-                load_workflow_operation(self.event_log, key[0])
-                if self.operation_service
-                else None
+            self._reconcile_stale_result_operation(
+                event, invalid, task_id=str(event.task_id or payload.get("task_id") or ""),
             )
-            if (
-                self.operation_service is not None
-                and current_operation is not None
-                and str(current_operation.get("status") or "") == "settled"
-                and invalid is not None
-            ):
-                self.operation_service.supersede(
-                    operation_id=key[0],
-                    request_hash=key[1],
-                    workflow_run_id=operation_identity["workflow_run_id"],
-                    reservation_id=str(
-                        current_operation.get("reservation_id") or ""
-                    ),
-                    task_id=str(
-                        event.task_id or payload.get("task_id") or ""
-                    ),
-                    reason="stale_call_result_superseded",
-                    causation_id=invalid.id,
-                    correlation_id=event.correlation_id or "",
-                )
-            if (self.operation_service is not None and current_operation is not None
-                    and current_operation.get("operation_type") == "task_verify_specialist"
-                    and current_operation.get("status") == "running" and event.type == "fanout.aggregate.completed"):
-                self.operation_service.block(
-                    operation_id=key[0], request_hash=key[1], workflow_run_id=operation_identity["workflow_run_id"],
-                    task_id=str(current_operation.get("task_id") or ""), reason="stale_call_result_superseded",
-                    causation_id=invalid.id, correlation_id=event.correlation_id or "",
-                    details={"issues": currentness_issues})
-            if (self.operation_service is not None and current_operation is not None
-                    and current_operation.get("operation_type") == "orchestrator_agent_semantic"):
-                from zf.runtime.orchestrator_agent_obsolete import reconcile_obsolete_checkpoint_operations
-
-                reconcile_obsolete_checkpoint_operations(
-                    self.operation_service, operation_id=key[0],
-                )
             return CallResultAdmissionOutcome(
                 status="superseded",
                 mode=mode,
