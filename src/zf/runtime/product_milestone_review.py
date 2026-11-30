@@ -47,10 +47,24 @@ def review_result(state, scope, semantic, *, admitted=False):
         raise ValueError("Milestone scope must resolve every assigned journey")
     validate_product_acceptance_report(value, spec=scoped, expected=expected)
     verdict = value["verdict"]
-    if not admitted and (semantic.get("verdict") == "passed") != (verdict == "passed"):
+    # The workflow-read scratch uses status/recommendation before the adapter
+    # records the canonical verdict. Only an explicit positive vote can pass.
+    outer_verdict = semantic.get("verdict")
+    voted_pass = outer_verdict == "passed" if outer_verdict is not None else (
+        semantic.get("status") == "passed" and semantic.get("recommendation") == "approve"
+    )
+    if verdict == "passed" and (
+        not voted_pass or semantic.get("status") not in (None, "passed")
+        or semantic.get("recommendation") not in (None, "approve")
+        or semantic.get("execution_status") == "failed"
+    ):
         raise ValueError(
-            "A passing milestone review requires passing independent observations"
+            "outputs.result.verdict=passed requires a matching workflow-read vote: "
+            "status=passed and recommendation=approve, or an explicit verdict=passed. "
+            "Preserve the Reader's own judgment and cite the pinned evidence in each assertion."
         )
+    if not admitted and voted_pass and verdict != "passed":
+        raise ValueError("The outer workflow-read vote passes but outputs.result.verdict does not")
     if (
         admitted
         and verdict == "passed"
@@ -135,6 +149,8 @@ def prior_reviews(state, events, run):
         reviews[scope["review_key"]] = {
             "status": verdict,
             "source_event_id": e.id,
+            **({"execution_failure": True} if verdict == "blocked" and result.get("execution_status") == "failed"
+               and result.get("failure_class") == "reader_execution_failure" else {}),
             "target_commit": scope["target_commit"],
             "envelope_ref": e.payload["envelope_ref"],
             "scope_ref": ref,
@@ -282,6 +298,7 @@ def schedule(runtime, events, scope):
         product_milestone_scope_ref=ref,
         instruction="Check only the pinned milestone journeys against the original integration and smoke receipts. "
         "Return outputs.result as a product_acceptance_report.v1 for the supplied Run, target, specification and assigned journeys. "
+        "When the evidence passes, return the matching workflow-read status=passed and recommendation=approve. "
         "Report an observed counterexample as rejected, and missing business evidence as blocked. Cite the original receipts.",
     )
     prepared = prepare_call_operation(

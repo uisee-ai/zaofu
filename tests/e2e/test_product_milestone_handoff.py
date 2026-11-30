@@ -184,7 +184,7 @@ def submit(runtime, request_event, status):
             provider="mock",
         )
     refs = [{k: scope["target_evidence"][0][k] for k in ("ref", "sha256")}]
-    mark = "passed" if status == "passed" else "failed"
+    mark = {"passed": "passed", "rejected": "failed", "blocked": "blocked"}[status]
     report = {
         k: scope[k]
         for k in (
@@ -222,6 +222,9 @@ def submit(runtime, request_event, status):
         outputs={"result": report},
         evidence_refs=[d["ref"] for d in refs],
     )
+    if status == "blocked":
+        semantic.update(status="failed", verdict="abstained", recommendation="abstain",
+                        execution_status="failed", failure_class="reader_execution_failure")
     api = SemanticResultSubmitService(
         state_dir=state, event_log=runtime.event_log, event_writer=runtime.event_writer
     )
@@ -229,6 +232,14 @@ def submit(runtime, request_event, status):
         provision_role_submit_credential(state, role, rotate=False).read_text().strip()
     )
     if status == "passed":
+        # Use the native Reader scratch spelling seen in an actual provider session.
+        semantic.pop("verdict")
+        semantic.update(status="passed", recommendation="approve")
+        for override in ({"recommendation": "abstain"}, {"status": "failed"},
+                         {"verdict": "abstained"}, {"execution_status": "failed"}):
+            with pytest.raises(ValueError, match="matching workflow-read vote"):
+                api.submit(operation_id=child["operation_id"], role_instance=role,
+                           credential=key, semantic_result={**semantic, **override})
         bad = deepcopy(semantic)
         bad["outputs"]["result"]["journey_results"][0]["assertion_results"][0][
             "evidence_refs"
@@ -248,14 +259,15 @@ def submit(runtime, request_event, status):
     )
     (event,) = [
         e
-        for e in runtime.event_log.query(type="workflow.child.completed")
-        if e.payload.get("operation_id") == child["operation_id"]
+        for e in runtime.event_log.read_all()
+        if e.type in {"workflow.child.completed", "workflow.child.failed"}
+        and e.payload.get("operation_id") == child["operation_id"]
     ]
     runtime._maybe_update_reader_fanout(event)
     return report
 
 
-@pytest.mark.parametrize("second_verdict", ["passed", "rejected"])
+@pytest.mark.parametrize("second_verdict", ["passed", "rejected", "blocked"])
 def test_same_run_new_session_preserves_A_and_requires_the_second_journey(
     assembly, monkeypatch, second_verdict
 ):
@@ -388,6 +400,35 @@ def test_same_run_new_session_preserves_A_and_requires_the_second_journey(
         type="workflow.program.milestone.review_requested"
     )
     second = submit(restarted, req, second_verdict)
+    if second_verdict in {"rejected", "blocked"}:
+        from zf.runtime.product_milestone_retry import request_retry
+
+        frontier = observe(restarted)["milestones"][1]
+        original = frontier["reviews"]["verify-lane-1"]
+        admitted = next(e for e in restarted.event_log.read_all() if e.id == original["source_event_id"])
+        args = (state, restarted.event_log, restarted.event_writer, admitted.payload["operation_id"])
+        if second_verdict == "rejected":
+            with pytest.raises(ValueError, match="execution failure"):
+                request_retry(*args, "operator approval", apply=True)
+        else:
+            assert frontier["status"] == "blocked" and request_retry(*args)["status"] == "eligible"
+            with pytest.raises(ValueError, match="approval"):
+                request_retry(*args, apply=True)
+            opened = request_retry(*args, "operator approval", apply=True)
+            assert request_retry(*args, "operator approval", apply=True)["event_id"] == opened["event_id"]
+            assert observe(restarted)["milestones"][1]["status"] == "awaiting_reader"
+            repeated = restarted.event_log.query(type="workflow.program.milestone.review_requested")[-1]
+            assert repeated.id != req.id
+            fresh = hydrate_sidecar_ref(state, repeated.payload["scope_ref"]).payload
+            old = hydrate_sidecar_ref(state, req.payload["scope_ref"]).payload
+            assert fresh["retry_of"] == admitted.id and fresh["target_evidence"] == old["target_evidence"]
+            assert fresh["target_commit"] == old["target_commit"] and fresh["role"] == old["role"]
+            submit(restarted, repeated, "passed")
+            fixed = observe(restarted)
+            assert fixed["status"] == "ready"
+            assert fixed["milestones"][1]["retried_reviews"]["verify-lane-1"] == original
+            assert len(restarted.event_log.query(type="workflow.program.milestone.review_requested")) == 3
+            return
     if second_verdict == "passed":
         completed = observe(restarted)
         assert completed["status"] == "ready"

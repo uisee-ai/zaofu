@@ -6,6 +6,7 @@ from zf.core.workflow.run_program_schema import digest
 from zf.runtime.product_acceptance import product_acceptance_binding_from_package
 from zf.runtime.product_milestones import milestones, acceptance_signature
 from zf.runtime.product_milestone_review import prior_reviews, schedule
+from zf.runtime.product_milestone_retry import retry_request
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 from zf.runtime.task_pipeline_contexts import task_pipeline_generation_contexts
 from zf.runtime.workflow_operation import reduce_workflow_operations
@@ -141,6 +142,11 @@ def handoff(runtime, source, events, generation, *, dispatch=True, supplemental=
                 ]
             )
             review = reviewed.get(key)
+            retry = retry_request(events, run, key, review)
+            if retry:
+                result.setdefault("retried_reviews", {})[role] = review
+                key = digest([key, retry.id])
+                review = reviewed.get(key)
             if review:
                 result["reviews"][role] = review
             else:
@@ -151,6 +157,7 @@ def handoff(runtime, source, events, generation, *, dispatch=True, supplemental=
                     "pdd_id": pdd,
                     "milestone_id": name,
                     "review_key": key,
+                    **({"retry_of": retry.causation_id, "retry_request": retry.id} if retry else {}),
                     **({"supplemental_check": supplemental} if supplemental else {}),
                     "role": role,
                     "journey_ids": ids,

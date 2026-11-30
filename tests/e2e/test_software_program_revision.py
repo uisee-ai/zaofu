@@ -62,6 +62,8 @@ def test_bounded_software_revision_preserves_program_and_awaits_new_receipt(
         assembly, monkeypatch, allow_revision=True
     )
     for role in ("verify-lane-0", "verify-lane-1"):
+        from zf.runtime.artifact_read_capability import provision_role_artifact_read_credential
+        provision_role_artifact_read_credential(state, role, role_name=role, provider="mock", rotate=False)
         provision_role_submit_credential(state, role, rotate=False)
     spec = product_spec(run)
     port = {
