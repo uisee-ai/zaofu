@@ -1,5 +1,7 @@
 """Authorize one repeat of a failed Reader execution on identical milestone evidence."""
 
+from collections.abc import Mapping
+
 from zf.core.events.model import ZfEvent
 from zf.core.state.locks import locked_path
 from zf.core.workflow.run_program_schema import digest
@@ -12,18 +14,37 @@ from zf.runtime.workflow_operation import reduce_workflow_operations
 REQUESTED = "workflow.program.milestone.retry_requested"
 
 
+def _authorized_request(event, events, run):
+    p = event.payload
+    if not p.get("approval_ref"):
+        return False
+    if event.actor == "zf-cli":
+        return True
+    if event.actor != "wrc":
+        return False
+    from zf.runtime.workflow_program_run_binding import admitted_program_sources
+    source = admitted_program_sources(events).get(run)
+    proof = p.get("repair_evidence")
+    if not isinstance(proof, Mapping) or not isinstance(proof.get("binding"), Mapping):
+        return False
+    binding = proof["binding"]
+    return bool(source and p.get("program_ref") == source.payload.get("software_program_ref")
+                and (p.get("program_ref") or {}).get("ref") == p["approval_ref"]
+                and p.get("run_contract_digest") == source.payload["run_contract_digest"]
+                and proof.get("denial_event") and proof.get("dispatch_event")
+                and binding.get("workflow_run_id") == run and binding.get("operation_id") == p.get("operation_id"))
+
+
 def retry_request(events, run, key, review):
     if not review or not review.get("execution_failure"):
         return None
     receipt = review["source_event_id"]
     identity = "evt-milestone-retry-" + digest([run, key, receipt])[:32]
     return next((e for e in events if e.id == identity and e.type == REQUESTED
-                 and e.origin == "kernel" and (e.actor == "zf-cli" or (e.actor == "wrc" and e.payload.get("repair_evidence")
-                     and e.payload.get("program_ref", {}).get("ref") == e.payload.get("approval_ref")
-                     and e.payload.get("run_contract_digest"))) and e.causation_id == receipt
+                 and e.origin == "kernel" and e.causation_id == receipt
                  and e.payload.get("workflow_run_id") == run and e.payload.get("review_key") == key
                  and e.payload.get("envelope_ref") == review["envelope_ref"]
-                 and e.payload.get("scope_ref") == review["scope_ref"] and e.payload.get("approval_ref")), None)
+                 and e.payload.get("scope_ref") == review["scope_ref"] and _authorized_request(e, events, run)), None)
 
 
 def request_retry(state, log, writer, operation_id, approval_ref="", *, apply=False, runtime=None):

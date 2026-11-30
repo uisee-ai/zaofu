@@ -7,6 +7,27 @@ from zf.runtime.call_result_envelope import write_immutable_json_sidecar
 from zf.runtime import product_milestone_recovery as recovery
 
 
+def test_replay_joins_wrc_authority_to_the_admitted_run():
+    from zf.runtime.product_milestone_retry import _authorized_request
+
+    program = {"ref": "artifacts/program.json", "sha256": "digest"}
+    source = ZfEvent(type="workflow.invoke.requested", payload={"workflow_run_id": "run", "run_contract_digest": "root",
+                                                               "software_program_ref": program})
+    admitted = ZfEvent(type="run.admission.admitted", actor="orchestrator", origin="kernel", causation_id=source.id,
+        payload={"workflow_run_id": "run", "run_contract_digest": "root", "source_event_id": source.id})
+    event = ZfEvent(type="workflow.program.milestone.retry_requested", actor="wrc", origin="kernel",
+        payload={"approval_ref": program["ref"], "program_ref": program, "run_contract_digest": "root",
+                 "operation_id": "op", "repair_evidence": {"denial_event": "denied", "dispatch_event": "dispatched",
+                         "binding": {"workflow_run_id": "run", "operation_id": "op"}}})
+    assert _authorized_request(event, [source, admitted], "run")
+    assert not _authorized_request(event, [source], "run")
+    for field, changed in (("program_ref", {**program, "sha256": "wrong"}), ("run_contract_digest", "other"),
+                           ("operation_id", "other"), ("repair_evidence", {})):
+        copy = deepcopy(event)
+        copy.payload[field] = changed
+        assert not _authorized_request(copy, [source, admitted], "run")
+
+
 def test_retry_needs_fresh_bound_repair_and_current_measured_budget(tmp_path, monkeypatch):
     op = {"workflow_run_id": "run", "operation_id": "op", "active_attempt_id": "attempt", "role_instance": "reader"}
     manifest = {"workflow_run_id": "run", "task_id": "task", "attempt_id": "attempt", "read_purpose": "workflow-review"}
