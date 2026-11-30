@@ -4,7 +4,7 @@
 
 同一份数独 PRD、Git 起点和预算下，第四轮 `workflow-f86fe56115bb6be1` 提供对照。OA 写出四个工作单元，但 `evt-7cbef7f14bd0` 记录 `applied=false`，WRC 没有调用额外 Reader。该轮最终成功交付，独立实玩 28/28。仅用终态或工作单元数量无法证明 OA 改变了调度。[第四轮原生回执](218-sudoku-judge-handoff-trial.json)
 
-新试验在 Proposal 中只注册可选的 `product-scan` 和 `tech-scan`，并让 OA 在 `pre_impl` 读取已准入 Task Map 的本地验收范围。具体任务、人数、问题和证据接收者等到这个检查点才确定。WRC 校验角色、任务代、合同版本和目标提交。额外意见必须进入独立主验证者的必读输入，审计再核对其已签封读取账本中的来源摘要和 provider 回执。[试验入口](../../scripts/qualify-218-unattended.py) · [因果链审计](../../scripts/audit-218-oa-verify-team.py)
+新试验在 Proposal 中注册可选的 `product-scan` 和 `tech-scan`，并给出选择原则。跨切片共享一种表示时，OA 应为单个主验证者无法独立确认的接口义务选择专员。OA 在 `pre_impl` 读取已准入 Task Map 的本地验收范围。具体任务、人数、问题和证据接收者等到这个检查点才确定。WRC 校验角色、任务代、合同版本和目标提交。额外意见必须进入独立主验证者的必读输入，审计再核对其已签封读取账本中的来源摘要和 provider 回执。[试验入口](../../scripts/qualify-218-unattended.py) · [因果链审计](../../scripts/audit-218-oa-verify-team.py)
 
 第一次准备在 Proposal 校验终止，耗用 184,587 个 OA token。图检查器误将按名调用、只返回意见的 Reader 当作必须推进全局流程的阶段，给出四项阻塞。修复后以原候选重放得到零项阻塞。独立样本 `workflow-23e1b8cb2927a836` 于 09:41:38 UTC 使用干净起点正式准入，引擎 `bd00eecf`，OA 准备用量 165,312 token。本次补充验收沿用原有两名 Candidate Verify、独立 Judge 和最终实玩要求。
 
@@ -13,6 +13,14 @@
 第二个正式 Run 中，OA 的绑定决策 `evt-173e422a7b44` 为 `STATUS` 增派 `tech-scan`。WRC 实际派发 `evt-c75a3d67a709`，Reader 提交 `evt-5c109fd0db83`，指出对称初盘可能掩盖行列转置。报告没有提供证据引用，严格证据门记录 `evt-cec3109a0621`。汇总回执又缺少任务代所绑定 Plan 包的 ID、路径与摘要，内核拒收 `evt-8d07ea06d6f5`。主验证者收到的合格意见数为零。[该轮的 Reader 与汇总回执](218-oa-verify-team-trial.json)
 
 修复 `09fce956` 在派发时给 Reader 和汇总操作绑定同一份已准入的 Plan 包。Reader 可以在原调用补交证据，主验证者只接收成功汇总明确返回的子回执。对旧现场只读重放，原始回执产生三项过期错误，使用原任务代的冻结身份后为零，替换摘要仍会被拒。第三个独立 Run `workflow-4d6805213957bde8` 于 11:22:00 UTC 准入，OA 准备消耗 217,595 token。
+
+第三次实测的独立 Plan Critic 回执为 `evt-939e3d3cec66`。OA 读取 `MOVES` 的三项及 `STATUS` 的两项任务验收条件，保留 `MOVES` 单人验证，为 `STATUS` 选定棋盘契约兼容性复核。WRC 采用分工 `evt-0eff3af07ccd`，派发 `tech-scan` `evt-1f3112164519`。Reader 提交十条引用 `evt-5529c943caab`，汇总通过 `evt-9956b1986ac2`。独立验证者 `verify-lane-1` 在提交 `370c7114d37e` 上读取 9,370 字节的完整意见，随后通过七项合同测试和 36 次独立进程探测并签署 `evt-3dd2f1066a35`。三次正式实测中首次取得这条完整链路。[签封读取账本与回执摘要](218-oa-verify-team-trial.json)
+
+同一 Run 的 `moves` 里程碑通过了原始报告校验，却额外产生通用汇总失败 `evt-470867424124`。Reader 在三项断言引用原始 smoke 回执，通用门控只读外层报告。修复 `c71cb633` 在验收范围、任务代、目标和角色一致时识别签封报告逐项引用的原始凭证。用现场 `evt-36f93defcca3` 只读重放后识别出同一份 smoke 回执，删除某项断言的引用或更改目标仍会报缺。此修复在独立 worktree 验证，此次真实 Run 使用的引擎为 `09fce956`。
+
+第三次实测中，两名 Candidate Verify 和 Discovery 都通过了冻结候选 `3c9a50c72fed`，Judge 确认六项产品声明和 21 项产品测试。12:31:56 UTC，Judge 给出 `blocked`（`evt-4545c5dcfde3`），闭合门登记 `evt-9b0894acd584`。Judge 的实际输入中有零份组队原件。内核续派了同一个候选冻结，Judge 索引把续派事件与最初的冻结当作不同来源，两份任务签署结果随之漏交。此前的索引也未绑定 OA 的决定及专员意见。这次保留组队通过与交付阻塞两项结果。
+
+修复 `702f5aa6` 接受内核确认属于同一次冻结的续派，向 Judge 提供与已冻结任务、实际分工和主验证者签收回执匹配的原件。用第三轮账本的独立副本重建真实 Judge 入口，六份原件均进入必读清单并能通过工件 API 读取，分别为 OA 的签署决定、执行计划、检查点范围、两份 Task Verify 和一份专员意见。第四次正式试验 `workflow-fd0fc16d799e6c23` 于 12:47:49 UTC 准入（`evt-7113f8ca23c7`），准备使用 134,297 token。这轮明确检查点以独立 Plan Critic 已签署的包为输入，另记全局 `plan.approved` 的实际时间。Git 起点、PRD、模型与预算沿用对照。验收从 Judge 自己的读取账本核对每份原件，最终要求同一候选的正式裁决、唯一交付和独立实玩。涵盖工作流组队、续派、签封读取和 Judge 的 554 项回归全部通过，仓库的 53 项合并前检查也通过。[四次正式试验和计量](218-oa-verify-team-trial.json)
 
 ## 无人值守修复与验收
 

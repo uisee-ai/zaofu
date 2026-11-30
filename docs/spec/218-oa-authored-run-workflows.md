@@ -430,7 +430,7 @@ flowchart LR
 
 2026-11-30 08:33 UTC，修复版 `fc87a62e` 的第四轮数独完成无人值守交付。正式 Plan 自动修订一次，6 项阶段断言和 1 项最终专属条件通过。Judge 在封存会话中完整读取 6 份历史阶段原件，两名 Candidate Verify、Discovery、Judge 均通过。实际落地 `fa0dfc30`，与候选 `6daecbc1` 同树，两者分别独立实玩 28/28，落地测试 23/23。前一轮因缺少这些历史原件被 Judge 阻塞。四次真实准入共两次合格交付、两次阻塞。[第四轮正式回执与实玩](../impl/218-sudoku-judge-handoff-trial.json) · [各轮口径](../impl/218-prd-qualification-matrix.json)
 
-**OA 根据签署的 Plan 调整验证分工。** 数独另设同题对照。Proposal 只提供两个独立 Reader 席位，OA 读取 Plan Critic 已签署的任务验收范围并决定是否增派。验收要求从 OA 决策追到实际 Reader、相同目标上的主验证者和其已签封的读取账本。前两次正式实测分别暴露根任务识别错误和意见汇总缺少 Plan 包身份。现已修复，并从相同基线启动第三次实测。[动态组队实测](../impl/218-oa-verify-team-trial.json) · [验证记录](../impl/218-workflow-task-validation.md)
+**OA 根据签署的 Plan 调整验证分工。** 数独另设同题对照。Proposal 预先给出两个可用 Reader 和跨切片接口复核原则。OA 读取 Plan Critic 已签署的任务验收范围，再决定具体任务、专员和复核问题。验收要求从 OA 决策追到实际 Reader、相同目标上的主验证者和其已签封的读取账本。前两次正式实测分别暴露根任务识别错误和意见汇总缺少 Plan 包身份。第三次已验证从 OA 读取任务证据，到 WRC 实际增派 `tech-scan`，再到主验证者读取 9,370 字节原始意见并独立签署的链路。该轮 Judge 因输入缺少组队原件暂停交付。修复后用同一冻结现场重建了六份可读原件，第四次正式试验将核对 Judge 自身读取及最终独立验收。[动态组队实测](../impl/218-oa-verify-team-trial.json) · [验证记录](../impl/218-workflow-task-validation.md)
 
 ### 分开验证生成、执行和 Skill 减量
 

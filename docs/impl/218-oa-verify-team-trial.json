@@ -1,7 +1,7 @@
 {
   "schema": "spec218-oa-verify-team-qualification.v1",
-  "observed_at": "2026-11-30T11:26:49.903612+00:00",
-  "engine": "09fce956ea6257ee5fb52ce63b49b7170671d83e",
+  "observed_at": "2026-11-30T12:54:58.690019+00:00",
+  "engine": "702f5aa64792ac5eb3996a5967eed3d99bec49ca",
   "baseline": "153bedeffe354464e9c4b226fdfa55e21c0d2fda",
   "prd_sha256": "9f46bd54e37cebc1b004a5de4f114d76ef0330d53fb5ceec8bbc4d517468bc3c",
   "budget": {
@@ -14,14 +14,22 @@
     }
   },
   "controller_digest": "1db1d119f8136ba115602b22584b1f33df1c025bce86857ed9773cb3bdd9cd59",
+  "checkpoint_timing": {
+    "required_input": "Plan package signed by independent Plan Critic",
+    "phase": "blocking pre_impl before implementation",
+    "global_plan_approval": "separately recorded at its natural lifecycle point",
+    "wording_clarified_in_engine": "702f5aa6"
+  },
   "models": {
     "oa": "gpt-6-astra/high",
     "delegates": "gpt-6.1-sol/high",
     "observed_launch_profiles": [],
+    "launches_match_policy": false,
     "reported_by_role": {}
   },
   "qualification": {
     "dynamic_team_proven": false,
+    "judge_read_all_team_originals": false,
     "unattended_release_and_oracles": false,
     "formal_parcel_or_cross_project_credits": 0
   },
@@ -63,19 +71,26 @@
       "request": "workflow-4d6805213957bde8",
       "engine": "09fce956ea6257ee5fb52ce63b49b7170671d83e",
       "admitted": true,
-      "oa_tokens": 217595
+      "oa_tokens": 217595,
+      "result": "judge_held_after_signed_transfer"
+    },
+    {
+      "request": "workflow-fd0fc16d799e6c23",
+      "engine": "702f5aa64792ac5eb3996a5967eed3d99bec49ca",
+      "admitted": true,
+      "oa_tokens": 134297
     }
   ],
   "proof": {
     "schema": "spec218-oa-verify-team.v1",
-    "run": "workflow-4d6805213957bde8",
-    "admission": "evt-42ff4bc7d61b",
-    "root_task": "PRD-WORKFLOW-4D6805213957BDE8",
+    "run": "workflow-fd0fc16d799e6c23",
+    "admission": "evt-7113f8ca23c7",
+    "root_task": "PRD-WORKFLOW-FD0FC16D799E6C23",
     "approved": {
-      "proposal_digest": "87582d5e14bb904f80e6d94c6c0412c80b2d8a7fb442ec5a4d7033230c183bac",
-      "config_sha256": "80542ec02851d2204092c117d93552eb3e224a221c9afeee69d0ffb2e2f70544",
-      "config_applied": "evt-bc2c4ac0a976",
-      "effective_config_sha256": "d9c27572e2c3d6eaa30b8561914e9ecd58350a74d50ad41f7d140e56ee8ed06c",
+      "proposal_digest": "05f5befab2e0942817aa66800d413a460ef232a3c0cca1c9a236eb686a5c58ce",
+      "config_sha256": "0aa89ef5bd39280b5994fc7b598c99e7ec7540629203253fbe957e6983af0d4d",
+      "config_applied": "evt-e9584971a328",
+      "effective_config_sha256": "ce92227a780405fa5b4d2cb229df7cf10684b13803ee3def47b773d6ab95c2c4",
       "team": {
         "mode": "oa_run_plan",
         "reason": "Use the admitted Task Map and local acceptance evidence to decide which Task Verify units need an independent contract opinion. Where separate slices produce and consume the same representation, assign a specialist to assess an interface obligation the local signer alone cannot establish. Identify the concrete obligation and choose its Reader at this checkpoint. Keep self-contained checks with their signer.",
@@ -87,6 +102,11 @@
       "open_assignment": true
     },
     "post_admission_controls": [],
+    "judge_team_evidence": {
+      "verdict": null,
+      "originals": [],
+      "all_originals_read": false
+    },
     "checkpoints": [],
     "opinions": [],
     "expected_obligations": [],
@@ -103,20 +123,22 @@
     "shipped_repeat": null,
     "stage_readers": [],
     "frozen_gates": [],
-    "qualified": false
+    "qualified": false,
+    "milestone_evidence_projection_conflicts": []
   },
   "usage": {
-    "run_tokens": 798521,
-    "admitted_preparation_tokens": 217595,
-    "admitted_run_including_preparation": 1016116,
+    "run_tokens": 861234,
+    "admitted_preparation_tokens": 134297,
+    "admitted_run_including_preparation": 995531,
     "separate_preparation_tokens": 184587,
-    "experiment_total_tokens": 22860042,
-    "unpriced_entries": 13,
+    "experiment_total_tokens": 42347832,
+    "unpriced_entries": 14,
     "actual_cost_usd": null,
-    "previous_failed_runs_including_preparation": 21659339
+    "previous_failed_runs_including_preparation": 41167714
   },
   "failed_admitted_runs": [
     {
+      "outcome": "binding_applied_dispatch_cancelled",
       "run": "workflow-23e1b8cb2927a836",
       "engine": "bd00eecfe2d3e0b2b155e38702daf3255051f4c2",
       "admission": "evt-4c648efdd858",
@@ -129,6 +151,27 @@
       "target": "5c0b4d50d5a9ab03955e4ed9a7940d461508b5d5",
       "child_dispatches": [],
       "child_results": [],
+      "signed_transfers": [],
+      "judge_team_evidence": {
+        "verdict": null,
+        "originals": [],
+        "all_originals_read": false
+      },
+      "native_product_or_reader_admissions": [
+        {
+          "event": "evt-a79666faa3e2",
+          "at": "2026-11-30T10:02:16.421038+00:00",
+          "verdict": "passed",
+          "profile": "workflow-read-result.v1"
+        },
+        {
+          "event": "evt-abbe2ef4ff68",
+          "at": "2026-11-30T10:25:43.421306+00:00",
+          "verdict": "passed",
+          "profile": "verification-result.v1"
+        }
+      ],
+      "native_judge_holds": [],
       "dispatch_failure": {
         "event": "evt-43ba106cd7ec",
         "handoff": "evt-d4578b93945c",
@@ -145,16 +188,24 @@
           "reason": "workflow run 'workflow-23e1b8cb2927a836' has conflicting parent tasks: PRD-WORKFLOW-23E1B8CB2927A836, TASK-STATUS"
         }
       ],
-      "run_terminals": [],
+      "run_terminals": [
+        {
+          "id": "evt-1b135e748fc4",
+          "type": "run.goal.blocked",
+          "at": "2026-11-30T11:36:41.055365+00:00",
+          "reason": "workflow_budget_exceeded:wall_clock"
+        }
+      ],
       "settlements": [],
       "verified_transfers": [],
       "dynamic_team_proven": false,
       "post_admission_controls": [],
       "oa_tokens_before_admission": 165312,
-      "run_tokens_at_observation": 10348999,
-      "last_ledger_time": "2026-11-30T11:24:36.358491+00:00"
+      "run_tokens_at_observation": 10622801,
+      "last_ledger_time": "2026-11-30T11:37:32.895368+00:00"
     },
     {
+      "outcome": "admitted_child_aggregate_rejected_before_signer",
       "run": "workflow-36b50152e2c519e7",
       "engine": "a267b27e10d155ac43f08fe690dc6758959afed6",
       "admission": "evt-11e7d04d7d8e",
@@ -195,6 +246,39 @@
           "returned_by_parent": false
         }
       ],
+      "signed_transfers": [],
+      "judge_team_evidence": {
+        "verdict": null,
+        "originals": [],
+        "all_originals_read": false
+      },
+      "native_product_or_reader_admissions": [
+        {
+          "event": "evt-0cda02ccc113",
+          "at": "2026-11-30T10:46:30.368542+00:00",
+          "verdict": "passed",
+          "profile": "workflow-read-result.v1"
+        },
+        {
+          "event": "evt-5c109fd0db83",
+          "at": "2026-11-30T11:06:56.297845+00:00",
+          "verdict": "passed",
+          "profile": "workflow-read-result.v1"
+        },
+        {
+          "event": "evt-6f7925415f27",
+          "at": "2026-11-30T11:11:11.382226+00:00",
+          "verdict": "passed",
+          "profile": "verification-result.v1"
+        },
+        {
+          "event": "evt-10b6c75541dc",
+          "at": "2026-11-30T11:14:05.648269+00:00",
+          "verdict": "passed",
+          "profile": "workflow-read-result.v1"
+        }
+      ],
+      "native_judge_holds": [],
       "dispatch_failure": null,
       "aggregate_rejections": [
         {
@@ -246,14 +330,323 @@
         }
       ],
       "program_blocks": [],
-      "run_terminals": [],
+      "run_terminals": [
+        {
+          "id": "evt-0c6887aca88c",
+          "type": "run.goal.blocked",
+          "at": "2026-11-30T12:22:55.200835+00:00",
+          "reason": "workflow_budget_exceeded:wall_clock"
+        }
+      ],
       "settlements": [],
       "verified_transfers": [],
       "dynamic_team_proven": false,
       "post_admission_controls": [],
       "oa_tokens_before_admission": 138137,
-      "run_tokens_at_observation": 11006891,
-      "last_ledger_time": "2026-11-30T11:25:36.633935+00:00"
+      "run_tokens_at_observation": 11181301,
+      "last_ledger_time": "2026-11-30T12:23:34.007539+00:00"
+    },
+    {
+      "outcome": "judge_held_after_signed_transfer",
+      "run": "workflow-4d6805213957bde8",
+      "engine": "09fce956ea6257ee5fb52ce63b49b7170671d83e",
+      "admission": "evt-42ff4bc7d61b",
+      "applied": "evt-0eff3af07ccd",
+      "plan_admission": "evt-cafc9799557d",
+      "execution_plan_sha256": "e6a083314bfd7faa63fa45ce2aef6072ae91337380a7151d85fddfe99a51679d",
+      "task": "STATUS",
+      "reader": "tech-scan",
+      "grant": "evt-9cbf5e475934",
+      "target": "370c7114d37ec8402d3f79dc605c73b947d1497a",
+      "child_dispatches": [
+        "evt-1f3112164519"
+      ],
+      "child_results": [
+        {
+          "dispatch": "evt-1f3112164519",
+          "result": "evt-5529c943caab",
+          "operation": "wop-prd-task-verify-opinion-tech-sca-tech-scan-trig-evt-d4452ec3-bce69552c865",
+          "opinion_sha256": "65b42c452079b93eca9785f05fbb98f6208aa0e880b8d02a1857cc9a6e99714b",
+          "opinion_summary": "To verify-lane-1: favorable independent board-interface opinion for STATUS AC-S-STATE and AC-S-REJECT at 370c7114d37ec8402d3f79dc605c73b947d1497a, bound to contract-r26c2bca3c2bd. The consumer preserves the frozen MOVES board contract, including every valid completion and locally legal incomplete boards without solvability checking. Source/test review, an independent finite-domain oracle and fresh-process CLI probes found no incompatible narrowing. AC-S-E2E is unrun here and remains Candidate-owned. No product files were modified and the local unittest command was not repeated as independent evidence.",
+          "evidence_refs": [
+            "artifacts/task-contract-snapshots/workflow-4d6805213957bde8/STATUS/contract-r26c2bca3c2bd-740825a27c18e3b6.json sha256:a51878c658a74500784610bcb3bdf1b6e4668ffa47b8a4b1daea01a7a42ec6d2; fully consumed through zf artifact read --attempt run-fanout-prd-task-verify-opinion-tech-scan-evt-d4452ec3-tech-scan --required and its three continuation pages; AC-S-STATE/AC-S-REJECT task-owned, AC-S-E2E candidate-owned.",
+            "git:370c7114d37ec8402d3f79dc605c73b947d1497a:check.py:6-34; git show pinned source and nl -ba check.py: exact ASCII format, fixed givens, row/column/box validation, zero-based playing/won classification.",
+            "git:370c7114d37ec8402d3f79dc605c73b947d1497a:check.py:37-51; rejection return codes and stdout/stderr control flow.",
+            "git:370c7114d37ec8402d3f79dc605c73b947d1497a:tests/test_check.py:14-72; fresh-process channel assertions and malformed/givens/conflict/two-completion/unsatisfiable-partial obligations.",
+            "git:370c7114d37ec8402d3f79dc605c73b947d1497a:README.md:19-29; portable board, immutable clues, every completion, no solvability requirement and rejection channels agree with consumer.",
+            "git:370c7114d37ec8402d3f79dc605c73b947d1497a:tests/test_playthrough.py:44-80; declared Candidate interoperability tests, reviewed as obligations only, not executed.",
+            "command: git rev-parse HEAD -> 370c7114d37ec8402d3f79dc605c73b947d1497a; git status --short --branch -> clean detached HEAD; git for-each-ref --format='%(refname) %(objectname)' refs/heads -> no candidate/ refs, task/STATUS at pinned commit.",
+            "command: python3 -B -c independent pairwise-cell oracle probe (tool output chunk b0a6a6), exit 0, compiled check.py directly from git show 370c7114d37ec8402d3f79dc605c73b947d1497a:check.py without importing a sibling; row options [7,34,34,7], 56644 boards compared, playing=4760/won=2/reject=51882, additional_row_duplicate_probes=218, given_mutation_probes=24, mismatches=0. All completions [1234341221434321,1324241331424231]; 1204040030404001 accepted as playing and extends neither completion.",
+            "command: python3 -B -c fresh-process CLI probe (tool output chunk 4f0d83), exit 0, checked HEAD and working check.py against pinned git source first; six accepted cases and 38 rejected cases; both completions stdout='won\\n', incomplete boards stdout='playing\\n', all success stderr empty; all rejections nonzero with explanation and empty stdout. Only check.py was executed.",
+            "command: zf artifact recover --attempt run-fanout-prd-task-verify-opinion-tech-scan-evt-d4452ec3-tech-scan -> historical_missing=0, required_scope_count=4, task_binding_changed/rebind_required. No new binding was assumed; this opinion remains limited to the dispatched immutable contract and pinned commit, under the briefing's explicit one-submission authority."
+          ],
+          "contract_reads": [
+            {
+              "source_id": "specialist-contract",
+              "artifact_sha256": "a51878c658a74500784610bcb3bdf1b6e4668ffa47b8a4b1daea01a7a42ec6d2",
+              "json_path": "$",
+              "returned_bytes": 6870,
+              "page_start": 0,
+              "page_end": 6870,
+              "page_total": 7106,
+              "consumer_actor": "tech-scan",
+              "consumer_purpose": "workflow-read",
+              "attempt_id": "run-fanout-prd-task-verify-opinion-tech-scan-evt-d4452ec3-tech-scan",
+              "provider_delivery_status": "observed_in_transcript"
+            },
+            {
+              "source_id": "specialist-contract",
+              "artifact_sha256": "a51878c658a74500784610bcb3bdf1b6e4668ffa47b8a4b1daea01a7a42ec6d2",
+              "json_path": "$",
+              "returned_bytes": 236,
+              "page_start": 6870,
+              "page_end": 7106,
+              "page_total": 7106,
+              "consumer_actor": "tech-scan",
+              "consumer_purpose": "workflow-read",
+              "attempt_id": "run-fanout-prd-task-verify-opinion-tech-scan-evt-d4452ec3-tech-scan",
+              "provider_delivery_status": "observed_in_transcript"
+            }
+          ],
+          "identity_bound": true,
+          "returned_by_parent": true
+        }
+      ],
+      "signed_transfers": [
+        {
+          "child_dispatch": "evt-1f3112164519",
+          "child_dispatched_at": "2026-11-30T11:57:51.574535+00:00",
+          "child_operation": "wop-prd-task-verify-opinion-tech-sca-tech-scan-trig-evt-d4452ec3-bce69552c865",
+          "child_task": "STATUS",
+          "child_parent_task": "PRD-WORKFLOW-4D6805213957BDE8",
+          "opinion_result": "evt-5529c943caab",
+          "opinion_admitted_at": "2026-11-30T12:01:07.115369+00:00",
+          "contract_reads": [
+            {
+              "source_id": "specialist-contract",
+              "artifact_sha256": "a51878c658a74500784610bcb3bdf1b6e4668ffa47b8a4b1daea01a7a42ec6d2",
+              "json_path": "$",
+              "returned_bytes": 6870,
+              "page_start": 0,
+              "page_end": 6870,
+              "page_total": 7106,
+              "consumer_actor": "tech-scan",
+              "consumer_purpose": "workflow-read",
+              "attempt_id": "run-fanout-prd-task-verify-opinion-tech-scan-evt-d4452ec3-tech-scan",
+              "provider_delivery_status": "observed_in_transcript"
+            },
+            {
+              "source_id": "specialist-contract",
+              "artifact_sha256": "a51878c658a74500784610bcb3bdf1b6e4668ffa47b8a4b1daea01a7a42ec6d2",
+              "json_path": "$",
+              "returned_bytes": 236,
+              "page_start": 6870,
+              "page_end": 7106,
+              "page_total": 7106,
+              "consumer_actor": "tech-scan",
+              "consumer_purpose": "workflow-read",
+              "attempt_id": "run-fanout-prd-task-verify-opinion-tech-scan-evt-d4452ec3-tech-scan",
+              "provider_delivery_status": "observed_in_transcript"
+            }
+          ],
+          "opinion_verdict": "passed",
+          "child_identity_bound": true,
+          "returned_by_parent": true,
+          "opinion_summary": "To verify-lane-1: favorable independent board-interface opinion for STATUS AC-S-STATE and AC-S-REJECT at 370c7114d37ec8402d3f79dc605c73b947d1497a, bound to contract-r26c2bca3c2bd. The consumer preserves the frozen MOVES board contract, including every valid completion and locally legal incomplete boards without solvability checking. Source/test review, an independent finite-domain oracle and fresh-process CLI probes found no incompatible narrowing. AC-S-E2E is unrun here and remains Candidate-owned. No product files were modified and the local unittest command was not repeated as independent evidence.",
+          "opinion_sha256": "65b42c452079b93eca9785f05fbb98f6208aa0e880b8d02a1857cc9a6e99714b",
+          "signer": "verify-lane-1",
+          "signer_dispatch": "evt-58bff87a5564",
+          "signer_dispatched_at": "2026-11-30T12:01:15.296130+00:00",
+          "signer_result": "evt-3dd2f1066a35",
+          "signer_result_at": "2026-11-30T12:06:40.639739+00:00",
+          "signer_verdict": "passed",
+          "signer_summary": "Passed STATUS Task Verify at exact HEAD 370c7114d37ec8402d3f79dc605c73b947d1497a under contract-r26c2bca3c2bd (sha256 a51878c658a74500784610bcb3bdf1b6e4668ffa47b8a4b1daea01a7a42ec6d2). All 4 changed files are in the assigned scope; checkout remained clean. Independently executed CMD-STATUS with its frozen command and 60-second timeout: 7 tests passed, exit 0. An additional 36 fresh-process CLI probes passed: 4 accepted boards and 32 rejected inputs. AC-S-STATE: starting and locally legal incomplete boards, including 1204040030404001 without a solvability requirement, print playing; both distinct completions print won. AC-S-REJECT: malformed/Unicode/argument inputs, row/column/box duplicates and all 24 alternative values at the six givens produce useful stderr, nonzero exit and empty stdout. Five review axes: correctness passed against both owned criteria; readability passed for the straightforward 51-line checker and descriptive tests/docs; architecture passed with a standalone standard-library checker and no sibling-script dependency; security passed with strict ASCII/length validation before board processing and no external execution in product code; performance passed with fixed-size 16-cell validation. The admitted tech-scan compatibility opinion is bound to the same target and contract; its finite-board oracle and boundary findings agree with the independent local results, with no checker-specific narrowing or required fixes. AC-S-E2E remains not_applicable here: Candidate Verify owns the final assembled scripts, full suite and play-through; neither Candidate command was rerun. No product files or Git commits were changed. Cost headroom was unpriced/unavailable rather than assumed free. No unresolved product or runner findings; no rework requested.",
+          "signer_result_sha256": "8ba3e4ad524152ce98819bd7d0386d36d00b76d12cd38ef83d212e9b6ff1f169",
+          "signer_ledger_sha256": "bed8556b90c89ba51acded629222210bac6872911dfa0d02b5fad339b6dbbb72",
+          "sealed_reads": [
+            {
+              "source_id": "specialist-status-board-contract-compatibility",
+              "artifact_sha256": "65b42c452079b93eca9785f05fbb98f6208aa0e880b8d02a1857cc9a6e99714b",
+              "json_path": "$",
+              "returned_bytes": 9370,
+              "page_start": 0,
+              "page_end": 9370,
+              "page_total": 9370,
+              "consumer_actor": "verify-lane-1",
+              "consumer_purpose": "task-verify",
+              "attempt_id": "ta-b1181b688da920a5a06e",
+              "provider_delivery_status": "observed_in_transcript"
+            }
+          ],
+          "ordered": true
+        }
+      ],
+      "judge_team_evidence": {
+        "admission": "evt-4545c5dcfde3",
+        "role": "judge-prd",
+        "verdict": "blocked",
+        "summary": "冻结候选 3c9a50c72fedc616aa4aa0d5db3e12a02ea6fa29 的六项产品声明均由当前两席 Candidate Verify 与 Discovery 准入结果闭合；21 项全套测试、跨进程完整流程、两次里程碑集成及 smoke/review 均通过，Provider qualification 不适用。但原目标要求的 blocking pre_impl Task Verify 团队决策及其独立接口意见缺少可评估的绑定证据，无法确认完整工作流义务；裁决 blocked，建议 hold，补齐准入证据后再判定。",
+        "target": "3c9a50c72fedc616aa4aa0d5db3e12a02ea6fa29",
+        "frozen_target_bound": true,
+        "fact_sha256": "fbb1a02739003b0124afb403245ea986eb493bb09d9e6f0cf1450837b3798f1a",
+        "read_ledger_sha256": "69ab253a5259d3679f272cd5d35f22995de76ab61d7e5ca87a529395ea23257e",
+        "originals": [
+          {
+            "source": "task-verify-MOVES",
+            "sha256": null,
+            "granted": false,
+            "provider_observations": 0,
+            "returned_bytes": 0,
+            "root_pages": []
+          },
+          {
+            "source": "task-verify-STATUS",
+            "sha256": null,
+            "granted": false,
+            "provider_observations": 0,
+            "returned_bytes": 0,
+            "root_pages": []
+          },
+          {
+            "source": "verify-team-decision-evt-e7c17f75ce0d",
+            "sha256": "865ccbd2177279686bcb2ceb8913c3e9e24629dd88c80981598c1a671f621b43",
+            "granted": false,
+            "provider_observations": 0,
+            "returned_bytes": 0,
+            "root_pages": []
+          },
+          {
+            "source": "verify-team-opinion-evt-5529c943caab",
+            "sha256": "65b42c452079b93eca9785f05fbb98f6208aa0e880b8d02a1857cc9a6e99714b",
+            "granted": false,
+            "provider_observations": 0,
+            "returned_bytes": 0,
+            "root_pages": []
+          },
+          {
+            "source": "verify-team-plan-evt-cafc9799557d",
+            "sha256": "e6a083314bfd7faa63fa45ce2aef6072ae91337380a7151d85fddfe99a51679d",
+            "granted": false,
+            "provider_observations": 0,
+            "returned_bytes": 0,
+            "root_pages": []
+          },
+          {
+            "source": "verify-team-scope-evt-27fa6ccca556",
+            "sha256": "1c1ac4a1408b8970dbf0715cc8961c27a340b54bdd8ab3be6d5e3507b9959c27",
+            "granted": false,
+            "provider_observations": 0,
+            "returned_bytes": 0,
+            "root_pages": []
+          }
+        ],
+        "granted_originals": 0,
+        "all_originals_read": false
+      },
+      "native_product_or_reader_admissions": [
+        {
+          "event": "evt-be0d62522acb",
+          "at": "2026-11-30T11:39:38.414177+00:00",
+          "verdict": "passed",
+          "profile": "workflow-read-result.v1"
+        },
+        {
+          "event": "evt-1f6a00cbc69f",
+          "at": "2026-11-30T11:59:01.280463+00:00",
+          "verdict": "passed",
+          "profile": "verification-result.v1"
+        },
+        {
+          "event": "evt-5529c943caab",
+          "at": "2026-11-30T12:01:07.115369+00:00",
+          "verdict": "passed",
+          "profile": "workflow-read-result.v1"
+        },
+        {
+          "event": "evt-36f93defcca3",
+          "at": "2026-11-30T12:01:43.875044+00:00",
+          "verdict": "passed",
+          "profile": "workflow-read-result.v1"
+        },
+        {
+          "event": "evt-3dd2f1066a35",
+          "at": "2026-11-30T12:06:40.639739+00:00",
+          "verdict": "passed",
+          "profile": "verification-result.v1"
+        },
+        {
+          "event": "evt-04ec583e45dc",
+          "at": "2026-11-30T12:09:24.015818+00:00",
+          "verdict": "passed",
+          "profile": "workflow-read-result.v1"
+        },
+        {
+          "event": "evt-c7da689becad",
+          "at": "2026-11-30T12:15:33.417778+00:00",
+          "verdict": "passed",
+          "profile": "verification-result.v1"
+        },
+        {
+          "event": "evt-fcbe45cc8fdf",
+          "at": "2026-11-30T12:16:18.322584+00:00",
+          "verdict": "passed",
+          "profile": "verification-result.v1"
+        },
+        {
+          "event": "evt-9cca821d0c91",
+          "at": "2026-11-30T12:25:20.120952+00:00",
+          "verdict": "passed",
+          "profile": "workflow-read-result.v1"
+        },
+        {
+          "event": "evt-4545c5dcfde3",
+          "at": "2026-11-30T12:31:56.079446+00:00",
+          "verdict": "blocked",
+          "profile": "goal-closure-result.v1"
+        }
+      ],
+      "native_judge_holds": [
+        {
+          "id": "evt-9b0894acd584",
+          "type": "goal.closure.blocked",
+          "at": "2026-11-30T12:31:59.815163+00:00",
+          "reason": "Thin Judge requires an external decision or input"
+        },
+        {
+          "id": "evt-6bf3c4acb963",
+          "type": "judge.failed",
+          "at": "2026-11-30T12:31:59.861906+00:00",
+          "reason": "compatibility projection of admitted Goal closure result"
+        }
+      ],
+      "dispatch_failure": null,
+      "aggregate_rejections": [],
+      "fanout_outcomes": [
+        {
+          "id": "evt-5344a3f26504",
+          "type": "fanout.aggregate.completed",
+          "at": "2026-11-30T12:01:07.595772+00:00",
+          "reason": null,
+          "status": "completed",
+          "result": null
+        }
+      ],
+      "program_blocks": [],
+      "run_terminals": [],
+      "settlements": [],
+      "verified_transfers": [
+        [
+          "e6a083314bfd7faa63fa45ce2aef6072ae91337380a7151d85fddfe99a51679d",
+          "STATUS",
+          "status-verify",
+          "status-board-contract-compatibility"
+        ]
+      ],
+      "dynamic_team_proven": true,
+      "post_admission_controls": [],
+      "oa_tokens_before_admission": 217595,
+      "run_tokens_at_observation": 18842568,
+      "last_ledger_time": "2026-11-30T12:54:00.828537+00:00"
     }
   ]
 }
