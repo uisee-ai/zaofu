@@ -12,9 +12,15 @@ SCHEMA = "software-run-program.v1"
 def software_prompt(contract):
     import json
 
+    from zf.runtime.workflow_program_proposal import SYNTHESIS_V2
+    from zf.runtime.workflow_synthesis_support import RESULT_KEYS
+
+    output_fields = sorted(RESULT_KEYS | {"returned_program"})
     return (
-        "Return workflow-synthesis-result.v2 as one JSON object for this approved PRD requirement. "
-        "Use the exact request identity, source ref, revision and digest supplied. Provide selected_flow_family "
+        f"Return {SYNTHESIS_V2} as one JSON object for this approved PRD requirement. "
+        f"The only top-level output fields are {', '.join(output_fields)}. "
+        "Copy request_id, request_revision, requirement_ref and requirement_digest from the supplied identity. "
+        "The PRD source_ref is input provenance inside the requirement. Provide selected_flow_family "
         "PrdFlow, short_flow_spec with flow_family PrdFlow, purpose, intent software_delivery, "
         "program_ref='result.returned_program', and parameters for one registered blocking WRC controller. Select its "
         "exact controller_id and controller_digest, project verification_commands and approval_requirements. "
@@ -24,8 +30,8 @@ def software_prompt(contract):
         "step=...,inputs=[request],output='generation'). Await run.await_task_pipeline(step=...,generation_ref="
         "the returned variable) and return {'candidate': that second variable}. Choose step IDs suited to this "
         "project. Native Plan owns task decomposition, WRC owns assignment, Candidate Verify, Judge and delivery "
-        "apply to the frozen candidate. Never invent task IDs, approvals or a candidate. JSON input:\\n"
-        + json.dumps(contract, ensure_ascii=False, sort_keys=True)
+        "apply to the frozen candidate. Never invent task IDs, approvals or a candidate. JSON input:\n"
+        + json.dumps({**contract, "schema_version": SYNTHESIS_V2}, ensure_ascii=False, sort_keys=True)
     )
 
 
