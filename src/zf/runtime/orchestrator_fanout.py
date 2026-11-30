@@ -2941,6 +2941,8 @@ class FanoutCoordinationMixin(
                             "parent_operation_id",
                             parent_operation_id,
                         )
+                    if trigger_payload.get("verify_specialist_obligation"):
+                        child.payload["attempt_domain"] = "task"
                     for key in _DURABLE_CALL_TRIGGER_KEYS:
                         value = trigger_payload.get(key)
                         if value not in (None, ""):

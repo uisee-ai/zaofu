@@ -83,6 +83,7 @@ def apply_validation_teams(expansion: dict, teams: dict) -> None:
                 expansion["stages"].append({
                     "id": f"prd-task-verify-opinion-{role}",
                     "trigger": "workflow.invoke.requested",
+                    "attempt_domain": "task",
                     "topology": "fanout_reader",
                     "roles": [role],
                     "result_semantics": "artifact_production",

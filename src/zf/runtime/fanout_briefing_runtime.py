@@ -461,6 +461,8 @@ class FanoutBriefingMixin:
                 *([f"Completion condition: {specialist['completion_condition']}"] if specialist.get("completion_condition") else []),
                 "Input scope: " + ", ".join(specialist["input_refs"]),
                 "Expected evidence: " + specialist["expected_output"],
+                "Return evidence_refs in the report. Cite the pinned commit with the file and line or "
+                "the command and observed result that supports each conclusion.",
                 "Submit the independent specialist evidence to the task verifier.", "",
             ])
         from zf.runtime.research_adaptive_contract import apply_child_contract

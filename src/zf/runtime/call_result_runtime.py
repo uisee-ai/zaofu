@@ -725,6 +725,11 @@ def prepare_call_operation(
             )
         },
     }
+    verify_specialist = payload.get("verify_specialist_obligation")
+    if (output_profile_id == "workflow-read" and isinstance(verify_specialist, Mapping)
+            and verify_specialist.get("role") == role_instance
+            and getattr(getattr(runtime.config, "verification", None), "report_evidence_gate", "") == "fail_closed"):
+        request["result_identity"]["require_specialist_evidence"] = True
     if output_profile_id == "candidate-verify":
         from zf.runtime.candidate_reader_reassessment import enabled, native_reassessment_enabled, policy_kind
         if previous_request is not None:

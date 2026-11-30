@@ -97,6 +97,14 @@ def _contract_slice(runtime, member, descriptor):
             "allowed_paths": ["$"]}
 
 
+def _result_identity(context, task_id, target_commit):
+    package = {key: context[key] for key in (
+        "plan_artifact_package_id", "plan_artifact_package_ref", "plan_artifact_package_digest",
+    ) if context.get(key)}
+    return {**package, "attempt_domain": "task", "task_id": task_id,
+            "task_map_generation": context["task_map_generation"], "target_commit": target_commit}
+
+
 def validate_invocation(runtime, event):
     """Recheck the durable grant when an invocation is consumed after a restart."""
     from zf.runtime.task_contract_snapshot import effective_contract_revision
@@ -125,6 +133,16 @@ def validate_invocation(runtime, event):
             current_target and current_target != unit.get("target_commit")):
         raise ValueError("specialist invocation was superseded by a new assignment or target")
     request = hydrate_sidecar_ref(runtime.state_dir, op["request_ref"]).payload["request"]
+    if (request.get("verify_specialist_obligation") != unit or p.get("pattern_id") != request["pattern_id"]
+            or p.get("workflow_operation_request_hash") != op["request_hash"]):
+        raise ValueError("specialist invocation differs from its admitted obligation")
+    expected = _result_identity(generation, event.task_id, unit["target_commit"])
+    package_keys = ("plan_artifact_package_id", "plan_artifact_package_ref", "plan_artifact_package_digest")
+    if any(key in expected for key in package_keys) and not all(key in expected for key in package_keys):
+        raise ValueError("specialist invocation requires the complete admitted Plan package")
+    if "result_identity" in request and (
+            request["result_identity"] != expected or any(p.get(key) != value for key, value in expected.items())):
+        raise ValueError("specialist invocation differs from its admitted execution identity")
     if p.get("artifact_refs") != [request["contract_ref"]]:
         raise ValueError("specialist invocation inputs differ from the admitted task slice")
     return request["contract_ref"]
@@ -134,6 +152,12 @@ def _opinion(state_dir, events, op, obligation, signer):
     """Only an admitted child of this exact specialist invocation can supply its opinion."""
     if op.get("status") != "settled" or not op.get("admitted_call_result_ref"):
         return None
+    parent = hydrate_sidecar_ref(state_dir, op["admitted_call_result_ref"]).payload
+    aggregate = hydrate_sidecar_ref(state_dir, parent["control_result"]).payload
+    if (aggregate.get("schema_version") != "fanout-aggregate-result.v1"
+            or aggregate.get("operation_id") != op["operation_id"] or aggregate.get("verdict") != "passed"):
+        return None
+    returned = {(ref["ref"], ref["sha256"]) for ref in aggregate.get("child_call_result_refs", [])}
     children = {row["operation_id"]: row for row in reduce_workflow_operations(events).values()
                 if row.get("parent_operation_id") == op["operation_id"]
                 and row.get("role_instance") == obligation["role"] and row["status"] == "settled"}
@@ -143,7 +167,8 @@ def _opinion(state_dir, events, op, obligation, signer):
             continue
         child = children.get(p.get("operation_id"))
         if (not child or not child.get("admitted_call_result_ref") or p.get("request_hash") != child["request_hash"]
-                or p.get("envelope_ref") != child["admitted_call_result_ref"]):
+                or p.get("envelope_ref") != child["admitted_call_result_ref"]
+                or (p["envelope_ref"]["ref"], p["envelope_ref"]["sha256"]) not in returned):
             continue
         descriptor = p.get("control_result_ref")
         if not descriptor or p.get("semantic_verdict") not in {"passed", "approved", "rejected"}:
@@ -262,7 +287,9 @@ def specialist_inputs(runtime: Any, assignment: Mapping, *, context: Mapping, ta
                 except _MissingContractField as exc:
                     missing = str(exc)
                     source = {"sha256": contract_ref["sha256"]}
+                identity = _result_identity(context, task_id, target_commit)
                 request = {"workflow_run_id": run, "task_id": task_id, "pattern_id": member["pattern_id"],
+                           "result_identity": identity,
                            "target_ref": target_commit, "verify_specialist_obligation": obligation,
                            "contract_ref": source, "stage_definition_ref": pin_stage_definition(
                                runtime.state_dir, runtime.config, member["pattern_id"], project_root=runtime.project_root)}
@@ -284,7 +311,7 @@ def specialist_inputs(runtime: Any, assignment: Mapping, *, context: Mapping, ta
                     payload={"workflow_operation_id": op_id, "workflow_operation_request_hash": prepared.request_hash,
                              "workflow_run_id": run, "task_id": task_id, "pattern_id": member["pattern_id"],
                              "durable_operation": True, "result_protocol_mode": "blocking",
-                             "task_map_generation": context["task_map_generation"], "target_ref": target_commit,
+                             **identity, "target_ref": target_commit,
                              "artifact_refs": [source], "verify_specialist_obligation": obligation,
                              "expected_output": member["expected_output"]}))
             pending.append(f"{member['obligation_id']} ({member['role']}, {op_id})")

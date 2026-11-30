@@ -419,7 +419,8 @@ class SemanticResultSubmitService:
         if profile_id in {"implementation", "task-verify", "candidate-verify", "thin-judge-goal-closure"} or (
             profile_id == "workflow-read"
             and (request.get("canonical_success_event") == "flow.discovery.child.completed"
-                 or request.get("product_milestone_scope_ref"))
+                 or request.get("product_milestone_scope_ref")
+                 or (request.get("result_identity") or {}).get("require_specialist_evidence"))
         ):
             from zf.runtime.verification_submit_validation import validate_verification_submission
 
@@ -599,6 +600,12 @@ class SemanticResultSubmitService:
             )
         except ControlResultAdapterError as exc:
             raise ResultSubmitError("profile_adapter_invalid", str(exc)) from exc
+        if identity.get("require_specialist_evidence"):
+            issues = [issue for issue in adapted.issues if issue.get("code") == "specialist_evidence_required"]
+            if issues:
+                raise ResultSubmitError("specialist_evidence_required", issues[0]["message"],
+                    details={"status": "repair_required", "attempt_domain": "protocol_repair",
+                             "semantic_rework_cost": 0, "issues": issues})
         compatibility = _compatibility_projection(profile.semantic_field, {profile.semantic_field: adapted.payload})
         if profile_id == "workflow-read":
             # Admission checks the original Reader input. A producer can fail while
