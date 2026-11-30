@@ -21,6 +21,7 @@ from zf.core.config.loader import load_config
 from zf.core.events.log import EventLog
 from zf.core.events.model import ZfEvent
 from zf.core.events.writer import EventWriter
+from zf.core.skills.provenance import _normalize_dependency_name, read_skill_metadata, resolve_builtin_skill_source, resolve_skill
 from zf.core.state.session import SessionStore
 from zf.runtime.backend_session_reader import CodexSessionReader
 from zf.runtime.control_actions import ControlledActionService
@@ -143,9 +144,16 @@ def main():
     controller = next(iter(registered.values()))
     require(controller["task_pipeline"]["mode"] == "blocking" and controller["completion_profile"]["id"] == "software_delivery",
             "expected blocking registered controller")
-    for r in load_config(catalog / "zf-prd-v5.yaml").roles:
-        for name in r.skills:
-            require((catalog / "skills" / name / "SKILL.md").is_file(), "missing required Skill " + name)
+    pending = [name for r in load_config(catalog / "zf-prd-v5.yaml").roles for name in r.skills]
+    skills = {}
+    while pending:
+        name = _normalize_dependency_name(pending.pop())
+        if name in skills:
+            continue
+        resolved = resolve_skill(project_root=project, state_dir=state, name=name, config=cfg).path or resolve_builtin_skill_source(name)
+        require(resolved and any(resolved.resolve().is_relative_to(p) for p in (engine, catalog)), "missing pinned Skill " + name)
+        skills[name] = hashlib.sha256(resolved.read_bytes()).hexdigest()
+        pending.extend(read_skill_metadata(resolved, expected_name=name).dependencies)
     require((catalog / "examples/prod/controller/common/skill-adapter-policy.yaml").is_file(), "missing controller adapter policy")
     state.mkdir()
     SessionStore(state / "session.yaml").create(project_root=str(project))
@@ -153,7 +161,7 @@ def main():
     require(meter["meter_available"] and meter["total_tokens"] == 0, "expected clean native meter")
     dump(home / "preflight.json", {"engine": git(engine, "rev-parse", "HEAD"), "baseline": BASE,
          "prd_sha256": hashlib.sha256((project / "prd.md").read_bytes()).hexdigest(), "policy": POLICY,
-         "controller_digest": controller["digest"], "roles": check_config(load_config(catalog / "zf-prd-v5.yaml")),
+         "controller_digest": controller["digest"], "skill_digests": skills, "roles": check_config(load_config(catalog / "zf-prd-v5.yaml")),
          "budget": {"oa_tokens": OA_TOKENS, "oa_seconds": OA_SECONDS, "run": LIMITS}, "meter": meter})
     objective = ("Deliver prd.md using this project's registered Codex v5 blocking controller and its two "
                  "Candidate Verify seats, automatic Plan approval and independent Judge. Use the documented "
