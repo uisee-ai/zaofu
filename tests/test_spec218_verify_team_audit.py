@@ -64,7 +64,8 @@ def test_judge_must_read_the_frozen_teams_originals_in_its_own_attempt(tmp_path)
     event = ZfEvent(type="workflow.call.result.admitted", origin="kernel", payload={
         **invocation, "control_result_schema": "goal-closure-result.v1", "control_result_ref": signed})
     reads = [{**invocation, "consumer_actor": "judge", "consumer_purpose": "thin-judge-goal-closure", "source_id": k,
-              "artifact_sha256": v, "json_path": "$", "provider_delivery_status": "observed_in_transcript", "returned_bytes": 40, "status": "read"}
+              "artifact_sha256": v, "json_path": "$", "provider_delivery_status": "observed_in_transcript", "returned_bytes": 40,
+              "page_start": 0, "page_end": 40, "page_total": 40, "status": "read"}
              for k, v in expected.items()]
     def audit():
         event.payload["read_ledger_ref"] = write_sidecar_text(tmp_path, "artifacts/test/reads.jsonl",
@@ -72,7 +73,11 @@ def test_judge_must_read_the_frozen_teams_originals_in_its_own_attempt(tmp_path)
         return judge_team_receipt(tmp_path, [freeze, oa, signer, event], {"oa-op": oa, "formal-op": signer, "judge-op": event},
                                   {"plan": plan}, [{"task": "A", "transfers": [transfer]}], "run")
 
-    assert audit()["all_originals_read"]
+    assert audit()["all_originals_read_in_full"]
+    reads[-1]["page_end"] = 32
+    partial = audit()
+    assert partial["all_originals_read"] and not partial["all_originals_read_in_full"]
+    reads[-1]["page_end"] = 40
     reads[-1]["json_path"] = "$.summary"
     assert not audit()["all_originals_read"]
     reads[-1]["json_path"] = "$"

@@ -196,10 +196,22 @@ def approved_team(state, preview, events, admission):
                                     and set(team) == {"mode", "specialist_roles", "reason"})}
 
 
+def complete_root_read(pages):
+    if not pages or any(not all(isinstance(x, int) for x in page) for page in pages):
+        return False
+    total = pages[0][2]
+    covered = 0
+    for start, end, size in sorted(pages):
+        if size != total or not 0 <= start < end <= total or start > covered:
+            return False
+        covered = max(covered, end)
+    return covered == total
+
+
 def judge_team_receipt(state, events, results, plans, opinions, run):
     judges = [e for e in results.values() if e.payload["control_result_schema"] == "goal-closure-result.v1"]
     if not judges:
-        return {"verdict": None, "originals": [], "all_originals_read": False}
+        return {"verdict": None, "originals": [], "all_originals_read": False, "all_originals_read_in_full": False}
     event = judges[-1]
     p = event.payload
     body = hydrate_sidecar_ref(state, p["control_result_ref"]).payload
@@ -242,16 +254,18 @@ def judge_team_receipt(state, events, results, plans, opinions, run):
     for source, digest in sorted(required.items()):
         observed = ledger_reads(state, event, source=source, digest=digest, consumer=body["role_instance"]) if provided.get(source) == digest else []
         rows = [r for r in observed if r["consumer_purpose"] == "thin-judge-goal-closure" and r["json_path"] == "$"]
+        pages = [[r["page_start"], r["page_end"], r["page_total"]] for r in rows]
         reads.append({"source": source, "sha256": digest, "granted": bool(digest and provided.get(source) == digest),
                       "provider_observations": len(rows), "returned_bytes": sum(r["returned_bytes"] for r in rows),
-                      "root_pages": [[r["page_start"], r["page_end"], r["page_total"]] for r in rows]})
+                      "root_pages": pages, "complete_root": complete_root_read(pages)})
     complete = bool(bound and tasks and current_signers and any(k.startswith("verify-team-opinion-") for k in required)
                     and provided == required and len(provided) == len(originals)
                     and all(r["granted"] and r["provider_observations"] for r in reads))
     return {"admission": event.id, "role": body["role_instance"], "verdict": body["verdict"], "summary": body["summary"],
             "target": target, "frozen_target_bound": bound, "fact_sha256": body["closure_fact_digest"],
             "read_ledger_sha256": (p.get("read_ledger_ref") or {}).get("sha256"),
-            "originals": reads, "granted_originals": len(originals), "all_originals_read": complete}
+            "originals": reads, "granted_originals": len(originals), "all_originals_read": complete,
+            "all_originals_read_in_full": complete and all(r["complete_root"] for r in reads)}
 
 
 def audit(home):
