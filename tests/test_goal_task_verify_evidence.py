@@ -97,6 +97,26 @@ def test_invalid_or_other_task_sources_receive_no_added_access(evidence, fault):
     assert e.read() == []
 
 
+def test_stall_redelivery_of_same_freeze_preserves_judge_task_inputs(evidence):
+    from dataclasses import replace
+
+    e = evidence
+    clone = replace(e.freeze, id="stall-delivery", actor="zf-stall-redispatch", payload={
+        **e.freeze.payload, "original_trigger_event_id": e.freeze.id, "redispatch_attempt": 1})
+    e.events.insert(e.events.index(e.reader), clone)
+    authority = prepare_candidate_verification_authority(e.runtime, payload={"candidate_event_id": clone.id},
+                                                         workflow_run_id=e.run, task_id="FLOW-ANCHOR")
+    e.reader.payload["control_result_ref"] = write_immutable_json_sidecar(e.state,
+        {**authority, "workflow_run_id": e.run, "task_id": "FLOW-ANCHOR", "verification_owner": "candidate_verify",
+         "schema_version": "verification-result.v1"}, root="test/verify", kind="fixture",
+        schema_version="verification-result.v1", created_by="test")
+    e.passed.payload["candidate_snapshot_event_id"] = clone.id
+    row, = e.read()
+    assert row["candidate_event_id"] == clone.id and row["admitted_event_id"] == e.adm.id
+    clone.payload["original_trigger_event_id"] = "another-freeze"
+    assert e.read() == []
+
+
 def test_frozen_judge_index_grants_one_optional_body_without_promoting_it_to_a_candidate_vote(evidence, monkeypatch):
     from zf.runtime.artifact_read_ledger import build_attempt_source_manifest, read_attempt_artifact
     from zf.runtime.goal_closure_bridge import GoalClosureBridgeMixin
@@ -130,3 +150,47 @@ def test_frozen_judge_index_grants_one_optional_body_without_promoting_it_to_a_c
     assert json.loads(read["content"])["summary"] == "frozen check ran"
     e.pub.payload.pop("semantic_submit_admission_event_id")
     assert build()["closure_identity"] != identity["closure_identity"]
+
+
+def test_only_a_binding_oa_decision_exposes_hydratable_team_sources(evidence):
+    from zf.runtime.goal_task_team_evidence import judge_task_team_evidence
+    from zf.runtime.sidecar_refs import hydrate_sidecar_ref
+
+    e = evidence
+    unit = {"work_unit_id": "unit-a", "task_ids": [e.pub.task_id], "stage_ids": ["verify"], "specialists": []}
+    execution = write_immutable_json_sidecar(e.state, {"work_units": [unit]}, root="fixtures/teams",
+        kind="orchestrator_execution_plan", schema_version="orchestrator-execution-plan.v1", created_by="test")
+    signed = write_immutable_json_sidecar(e.state, {"run_plan": {"graph": {"work_units": [unit]}}}, root="fixtures/teams",
+        kind="call_control_result", schema_version="orchestration-decision.v1", created_by="test")
+    key = {"workflow_run_id": e.run, "operation_id": "oa-op", "request_hash": "oa-request"}
+    admission = ZfEvent(type="workflow.call.result.admitted", origin="kernel", actor="zf-cli", payload={
+        **key, "source_event_id": "oa-published", "admission_status": "admitted", "control_result_ref": signed})
+    published = ZfEvent(id="oa-published", type="orchestrator.semantic.decision.submitted", payload={
+        **key, "semantic_submit_admission_event_id": admission.id})
+    package = "c" * 64
+    plan = ZfEvent(type="orchestrator.run_plan.admitted", origin="kernel", payload={
+        **key, "task_map_generation": e.generation, "plan_artifact_package_digest": package,
+        "decision_event_id": published.id, "execution_plan_ref": execution})
+    applied = ZfEvent(type="orchestrator.semantic.decision.applied", origin="kernel", causation_id=published.id, payload={
+        **key, "checkpoint": "pre_impl", "checkpoint_policy": "blocking", "run_plan_event_id": plan.id,
+        "decision_event_id": published.id, "decision_ref": signed, "applied": True, "execution_plan_ref": execution})
+    row, = e.read()
+    dispatch = ZfEvent(type="task.pipeline.stage.dispatched", origin="kernel", actor="orchestrator", task_id=e.pub.task_id, payload={
+        **{k:row[k] for k in ("operation_id","request_hash","attempt_id","dispatch_id","target_commit")},
+        "workflow_run_id":e.run,"role_instance":e.pub.actor,"task_pipeline_stage":"verify",
+        "orchestration_assignment":{"execution_plan_ref":execution,"work_unit_id":"unit-a","specialists":[]}})
+    index = e.events.index(e.adm)
+    e.events[index:index] = [admission, published, plan, applied, dispatch]
+    def current():
+        return judge_task_team_evidence(e.state, e.events, e.read(), run=e.run, generation=e.generation, package=package)
+    proof = current()
+    task, = proof["tasks"]
+    assert task["specialists"] == [] and task["signer_admission"] == e.adm.id
+    assert {s["kind"] for s in proof["read_sources"]} == {"orchestration_decision","orchestrator_execution_plan","task_verification_result"}
+    assert all(hydrate_sidecar_ref(e.state, source).payload for source in proof["read_sources"])
+    assert judge_task_team_evidence(e.state, e.events, e.read(), run=e.run, generation=e.generation, package="") == {}
+    applied.payload["applied"] = False
+    assert current() == {}
+    applied.payload["applied"] = True
+    plan.payload["plan_artifact_package_digest"] = "stale"
+    assert current() == {}

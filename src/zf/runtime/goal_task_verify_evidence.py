@@ -6,6 +6,7 @@ from zf.core.events import ZfEvent
 from zf.runtime.call_result_envelope import hydrate_call_result_envelope
 from zf.runtime.candidate_plan_recovery import current_frozen_reader_inputs
 from zf.runtime.candidate_result_binding import candidate_task_source_commits
+from zf.runtime.fanout_retrigger_guard import is_stall_trigger_copy
 from zf.runtime.goal_judge_admissions import JudgeAdmissionError
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 
@@ -82,7 +83,11 @@ def judge_task_verify_evidence(state: Path, events: list[ZfEvent], *, batch: dic
             if not isinstance(result, dict) or result.get("verification_owner") != "candidate_verify":
                 continue
             candidate, trigger, contract = current_frozen_reader_inputs(state, before, result)
-            if (trigger.id != batch["candidate_event_id"] or candidate.id != publication.payload.get("candidate_snapshot_event_id")
+            original = by_id.get(batch["candidate_event_id"])
+            same_trigger = trigger.id == batch["candidate_event_id"] or (
+                original is not None and original.origin == trigger.origin == "kernel"
+                and original in before[:before.index(trigger)] and is_stall_trigger_copy(trigger, original))
+            if (not same_trigger or candidate.id != publication.payload.get("candidate_snapshot_event_id")
                     or candidate.payload.get("task_map_generation") != generation or candidate.payload.get("candidate_head_commit") != target):
                 continue
             source = contract["source_refs"]

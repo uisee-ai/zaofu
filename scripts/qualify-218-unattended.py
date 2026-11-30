@@ -206,7 +206,8 @@ def main():
                  "python3 -m unittest discover -s tests -v command and honor the approved milestone policy.")
     if args.oa_verify_team:
         objective += (" Use the registered controller's approved blocking pre_impl Task Verify team mandate and "
-                      "offered Reader catalog. Leave concrete specialist assignments to the checkpoint after Plan approval.")
+                      "offered Reader catalog. Make concrete specialist assignments from the independently signed Plan package "
+                      "at that checkpoint, before implementation.")
     start = monotonic()
     with (home / "preview.json").open("w") as output:
         result = subprocess.run(["zf", "flow", "run-workflow", objective, "--kind", "prd", "--source-ref", str(project / "prd.md"),

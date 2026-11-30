@@ -148,6 +148,25 @@ def test_specialist_reaches_fanout_and_signer_reads_independent_result(tmp_path,
     read, = [r for r in signed.payload["required_reads"] if r["source_id"] == "specialist-audit"]
     assert read["artifact_sha256"] == result.control_result_ref["sha256"]
     assert len(runtime.event_log.query(type="workflow.invoke.requested")) == 1
+    from zf.runtime.artifact_read_ledger import seal_read_ledger
+    from zf.runtime.goal_task_team_evidence import _opinion
+
+    _record_required_reads(runtime.state_dir, signed.payload)
+    signoff = ZfEvent(type="workflow.call.result.admitted", origin="kernel",
+        payload={"attempt_id": signed.payload["attempt_id"], "read_ledger_ref": seal_read_ledger(runtime.state_dir, signed.payload["attempt_id"])})
+    history = runtime.event_log.read_all()
+    before = history[:next(i for i,e in enumerate(history) if e.id == signed.id)]
+    assignment = signed.payload["orchestration_assignment"]
+    member, = assignment["specialists"]
+    args = (runtime.state_dir, before, reduce_workflow_operations(before), signed, signoff)
+    opinion, descriptor = _opinion(*args, member, assignment)
+    assert opinion["status"] == "read" and descriptor["sha256"] == result.control_result_ref["sha256"]
+    with pytest.raises(ValueError):
+        _opinion(*args, {**member, "role": signed.payload["role_instance"]}, assignment)
+    with pytest.raises(ValueError):
+        _opinion(*args, member, {**assignment, "work_unit_id": "changed"})
+    with pytest.raises(ValueError):
+        _opinion(*args[:-1], replace(signoff, payload={**signoff.payload, "attempt_id": "other-attempt"}), member, assignment)
 
 
 def test_conflicting_run_roots_block_the_specialist_and_request_an_oa_correction(tmp_path, monkeypatch):

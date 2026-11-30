@@ -133,6 +133,12 @@ def build_closure_identity(
     from zf.runtime.goal_task_verify_evidence import judge_task_verify_evidence
     task_results = judge_task_verify_evidence(state_dir, events, batch=batch, run=workflow_run_id,
                                              generation=generation, target=candidate_head)
+    from zf.runtime.goal_task_team_evidence import judge_task_team_evidence
+
+    team = judge_task_team_evidence(state_dir, events, task_results, run=workflow_run_id, generation=generation,
+                                    package=package_identity.get("plan_artifact_package_digest", ""))
+    if team:
+        closure_source["task_verify_team_evidence"] = team
     if task_results:
         closure_source["task_verify_evidence"] = task_results
     from zf.runtime.candidate_continuation import closure_provenance
@@ -170,6 +176,7 @@ def build_closure_identity(
         **({"judge_batch_admissions": batch} if batch else {}),
         **({"has_judge_mandate": True} if judge_mandate else {}),
         **({"has_task_verify_evidence": True} if task_results else {}),
+        **({"has_task_verify_team_evidence": True} if team else {}),
         **({"has_product_milestone_evidence": True} if milestone_evidence else {}),
         **({"candidate_lifecycle_input": {
             "ref": lifecycles["lifecycle_ref"], "sha256": lifecycles["lifecycle_digest"],
