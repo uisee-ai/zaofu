@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import html
+import json
 import os
 from pathlib import Path
 import re
@@ -27,6 +28,7 @@ SCOPE_BLOCK = Path("docs/impl/218-sudoku-final-runtime-trial.json")
 STAGE_SCOPE = Path("docs/impl/218-sudoku-stage-scope-trial.json")
 JUDGE_HANDOFF = Path("docs/impl/218-judge-milestone-handoff.json")
 JUDGE_TRIAL = Path("docs/impl/218-sudoku-judge-handoff-trial.json")
+OA_TEAM_TRIAL = Path("docs/impl/218-oa-verify-team-trial.json")
 STATES = ("待执行", "进行中", "待实测", "阻塞", "已完成")
 
 
@@ -63,7 +65,27 @@ def task_rows(body: str) -> list[list[str]]:
     return rows
 
 
-def sections(rows: list[list[str]]) -> tuple[str, str]:
+def team_comparison(trial: dict) -> str:
+    proof = trial["proof"]
+    baseline = trial["shadow_control"]
+    rows = [("影子决策对照", baseline["run"], "影子决策", baseline["extra_readers"],
+             baseline["signed_transfers"], "已交付" if baseline["completions"] else "待交付")]
+    for index, previous in enumerate(trial["failed_admitted_runs"], 1):
+        outcome = "汇总回执被拒" if previous["aggregate_rejections"] else "派发取消"
+        rows.append((f"正式运行 {index}", previous["run"], "已采用", len(previous["child_dispatches"]),
+                     len(previous["verified_transfers"]), outcome))
+    selected = any(c["applied"] for c in proof["checkpoints"])
+    qualified = trial["qualification"]["unattended_release_and_oracles"]
+    rows.append(("当前实测", proof["run"], "已采用" if selected else "待决策",
+                 sum(len(o["child_dispatches"]) for o in proof["opinions"]), len(proof["verified_transfers"]),
+                 "交付与独立实玩通过" if qualified else "等待交付验收"))
+    cells = "".join("<tr>" + "".join(f"<td>{html.escape(str(value))}</td>" for value in row) + "</tr>" for row in rows)
+    return ('<h3 id="oa-team">OA 根据 Plan 证据调整 Task Verify 分工</h3>'
+            '<table class="skill-table"><thead><tr><th>样本</th><th>Run</th><th>OA 分工</th>'
+            '<th>额外 Reader 派发</th><th>主验证者已签收</th><th>结果</th></tr></thead>'
+            f'<tbody>{cells}</tbody></table>')
+
+def sections(rows: list[list[str]], trial: dict) -> tuple[str, str]:
     done = sum(r[4] == "已完成" for r in rows)
     summary = f"共 {len(rows)} 项，已完成 {done} 项。"
     counts = "，".join(f"{status} {sum(r[4] == status for r in rows)}" for status in STATES[:-1])
@@ -91,10 +113,12 @@ def sections(rows: list[list[str]]) -> tuple[str, str]:
                f'<a href="../../impl/{STAGE_SCOPE.name}">阶段归属修复复验</a> · '
                f'<a href="../../impl/{JUDGE_HANDOFF.name}">Judge 原始阶段证据回放</a> · '
                f'<a href="../../impl/{JUDGE_TRIAL.name}">第四轮无人值守实测</a> · '
+               f'<a href="../../impl/{OA_TEAM_TRIAL.name}">OA 动态组队实测</a> · '
                f'<a href="../../impl/{ACK_PROOF.name}">Git 确认丢失恢复实测</a> · '
                f'<a href="../../impl/{PLAN_REPLAY.name}">历史 Plan 回放</a> · '
                f'<a href="../../impl/{MATRIX.name}">整份 PRD 验收矩阵</a></p>\n'
-               f'<details open><summary>查看 {len(rows)} 项任务、依赖和验收指标</summary>\n'
+               + team_comparison(trial) + "\n"
+               + f'<details open><summary>查看 {len(rows)} 项任务、依赖和验收指标</summary>\n'
                + "\n".join(cards) + "\n</details></section>")
     return "\n\n".join(markdown), webpage
 
@@ -122,7 +146,8 @@ def main() -> None:
     args = parser.parse_args()
     rows = task_rows((ROOT / REGISTER).read_text(encoding="utf-8"))
     rendered = {}
-    for path, section in zip((SPEC, PAGE), sections(rows), strict=True):
+    trial = json.loads((ROOT / OA_TEAM_TRIAL).read_text(encoding="utf-8"))
+    for path, section in zip((SPEC, PAGE), sections(rows, trial), strict=True):
         original = (ROOT / path).read_text(encoding="utf-8")
         i, j = bounds(original, "218-progress")
         rendered[path] = (original[:i] + "\n" + section + "\n" + original[j:]).encode()
@@ -143,7 +168,8 @@ def main() -> None:
                                     (SCOPE_BLOCK, Path("impl") / SCOPE_BLOCK.name),
                                     (STAGE_SCOPE, Path("impl") / STAGE_SCOPE.name),
                                     (JUDGE_HANDOFF, Path("impl") / JUDGE_HANDOFF.name),
-                                    (JUDGE_TRIAL, Path("impl") / JUDGE_TRIAL.name), (REGISTER, REGISTER)):
+                                    (JUDGE_TRIAL, Path("impl") / JUDGE_TRIAL.name),
+                                    (OA_TEAM_TRIAL, Path("impl") / OA_TEAM_TRIAL.name), (REGISTER, REGISTER)):
             target = args.site_dir / destination
             if not args.check:
                 target.parent.mkdir(parents=True, exist_ok=True)

@@ -1,0 +1,259 @@
+{
+  "schema": "spec218-oa-verify-team-qualification.v1",
+  "observed_at": "2026-11-30T11:26:49.903612+00:00",
+  "engine": "09fce956ea6257ee5fb52ce63b49b7170671d83e",
+  "baseline": "153bedeffe354464e9c4b226fdfa55e21c0d2fda",
+  "prd_sha256": "9f46bd54e37cebc1b004a5de4f114d76ef0330d53fb5ceec8bbc4d517468bc3c",
+  "budget": {
+    "oa_tokens": 500000,
+    "oa_seconds": 300,
+    "run": {
+      "token_budget": 29500000,
+      "timeout_seconds": 6900,
+      "cost_budget_usd": 0
+    }
+  },
+  "controller_digest": "1db1d119f8136ba115602b22584b1f33df1c025bce86857ed9773cb3bdd9cd59",
+  "models": {
+    "oa": "gpt-6-astra/high",
+    "delegates": "gpt-6.1-sol/high",
+    "observed_launch_profiles": [],
+    "reported_by_role": {}
+  },
+  "qualification": {
+    "dynamic_team_proven": false,
+    "unattended_release_and_oracles": false,
+    "formal_parcel_or_cross_project_credits": 0
+  },
+  "shadow_control": {
+    "run": "workflow-f86fe56115bb6be1",
+    "engine": "fc87a62e478850090a2a81d48a8f8349c4b31420",
+    "checkpoint_decision": "evt-7cbef7f14bd0",
+    "proposed_units": 4,
+    "applied": false,
+    "extra_readers": 0,
+    "signed_transfers": 0,
+    "completions": [
+      "evt-816582864e91"
+    ]
+  },
+  "preparation_attempts": [
+    {
+      "request": "workflow-a0ff6335dde028a5",
+      "engine": "9fa2dc4b5c2ae0a5f298b3176be9f4913a77dc43",
+      "admitted": false,
+      "oa_tokens": 184587,
+      "reason": "proposal_materialization: fanout stage `prd-task-verify-opinion-product-scan` is missing aggregate.success_event; fanout stage `prd-task-verify-opinion-product-scan` is missing aggregate.failure_event; fanout stage `prd-task-verify-opinion-tech-scan` is missing aggregate.success_event; fanout stage `prd-task-verify-opinion-tech-scan` is missing aggregate.failure_event"
+    },
+    {
+      "request": "workflow-23e1b8cb2927a836",
+      "engine": "bd00eecfe2d3e0b2b155e38702daf3255051f4c2",
+      "admitted": true,
+      "oa_tokens": 165312,
+      "result": "binding_applied_dispatch_cancelled"
+    },
+    {
+      "request": "workflow-36b50152e2c519e7",
+      "engine": "a267b27e10d155ac43f08fe690dc6758959afed6",
+      "admitted": true,
+      "oa_tokens": 138137,
+      "result": "admitted_child_aggregate_rejected_before_signer"
+    },
+    {
+      "request": "workflow-4d6805213957bde8",
+      "engine": "09fce956ea6257ee5fb52ce63b49b7170671d83e",
+      "admitted": true,
+      "oa_tokens": 217595
+    }
+  ],
+  "proof": {
+    "schema": "spec218-oa-verify-team.v1",
+    "run": "workflow-4d6805213957bde8",
+    "admission": "evt-42ff4bc7d61b",
+    "root_task": "PRD-WORKFLOW-4D6805213957BDE8",
+    "approved": {
+      "proposal_digest": "87582d5e14bb904f80e6d94c6c0412c80b2d8a7fb442ec5a4d7033230c183bac",
+      "config_sha256": "80542ec02851d2204092c117d93552eb3e224a221c9afeee69d0ffb2e2f70544",
+      "config_applied": "evt-bc2c4ac0a976",
+      "effective_config_sha256": "d9c27572e2c3d6eaa30b8561914e9ecd58350a74d50ad41f7d140e56ee8ed06c",
+      "team": {
+        "mode": "oa_run_plan",
+        "reason": "Use the admitted Task Map and local acceptance evidence to decide which Task Verify units need an independent contract opinion. Where separate slices produce and consume the same representation, assign a specialist to assess an interface obligation the local signer alone cannot establish. Identify the concrete obligation and choose its Reader at this checkpoint. Keep self-contained checks with their signer.",
+        "specialist_roles": [
+          "product-scan",
+          "tech-scan"
+        ]
+      },
+      "open_assignment": true
+    },
+    "post_admission_controls": [],
+    "checkpoints": [],
+    "opinions": [],
+    "expected_obligations": [],
+    "verified_transfers": [],
+    "dynamic_team_proven": false,
+    "settlements": [],
+    "completions": []
+  },
+  "delivery": {
+    "native": {},
+    "candidate_oracle": null,
+    "landed_oracle": null,
+    "shipped_tests": null,
+    "shipped_repeat": null,
+    "stage_readers": [],
+    "frozen_gates": [],
+    "qualified": false
+  },
+  "usage": {
+    "run_tokens": 798521,
+    "admitted_preparation_tokens": 217595,
+    "admitted_run_including_preparation": 1016116,
+    "separate_preparation_tokens": 184587,
+    "experiment_total_tokens": 22860042,
+    "unpriced_entries": 13,
+    "actual_cost_usd": null,
+    "previous_failed_runs_including_preparation": 21659339
+  },
+  "failed_admitted_runs": [
+    {
+      "run": "workflow-23e1b8cb2927a836",
+      "engine": "bd00eecfe2d3e0b2b155e38702daf3255051f4c2",
+      "admission": "evt-4c648efdd858",
+      "applied": "evt-8253198e6dea",
+      "plan_admission": "evt-6bc3be87cd3f",
+      "execution_plan_sha256": "2ebce2575f654895af6dbf7cef33e500cf9716ce172ab6fcb4a488075ba7e7f0",
+      "task": "TASK-STATUS",
+      "reader": "tech-scan",
+      "grant": "evt-36178373566b",
+      "target": "5c0b4d50d5a9ab03955e4ed9a7940d461508b5d5",
+      "child_dispatches": [],
+      "child_results": [],
+      "dispatch_failure": {
+        "event": "evt-43ba106cd7ec",
+        "handoff": "evt-d4578b93945c",
+        "reason": "workflow_lineage_invalid",
+        "error": "workflow run 'workflow-23e1b8cb2927a836' has conflicting parent tasks: PRD-WORKFLOW-23E1B8CB2927A836, TASK-STATUS"
+      },
+      "aggregate_rejections": [],
+      "fanout_outcomes": [],
+      "program_blocks": [
+        {
+          "id": "evt-software-program-a8f2e60c1f1b58ae7f5fa88e2a7dd2f2",
+          "type": "workflow.program.blocked",
+          "at": "2026-11-30T10:25:47.732847+00:00",
+          "reason": "workflow run 'workflow-23e1b8cb2927a836' has conflicting parent tasks: PRD-WORKFLOW-23E1B8CB2927A836, TASK-STATUS"
+        }
+      ],
+      "run_terminals": [],
+      "settlements": [],
+      "verified_transfers": [],
+      "dynamic_team_proven": false,
+      "post_admission_controls": [],
+      "oa_tokens_before_admission": 165312,
+      "run_tokens_at_observation": 10348999,
+      "last_ledger_time": "2026-11-30T11:24:36.358491+00:00"
+    },
+    {
+      "run": "workflow-36b50152e2c519e7",
+      "engine": "a267b27e10d155ac43f08fe690dc6758959afed6",
+      "admission": "evt-11e7d04d7d8e",
+      "applied": "evt-173e422a7b44",
+      "plan_admission": "evt-80b94675475b",
+      "execution_plan_sha256": "72703fd908464cd6d659f580b8de31bd36303ae2ea35d69ec8df74eb2e84f8c9",
+      "task": "STATUS",
+      "reader": "tech-scan",
+      "grant": "evt-d91f4777e1b5",
+      "target": "b57d8a8cdda165834e68844ffe737da21e0c8d54",
+      "child_dispatches": [
+        "evt-c75a3d67a709"
+      ],
+      "child_results": [
+        {
+          "dispatch": "evt-c75a3d67a709",
+          "result": "evt-5c109fd0db83",
+          "operation": "wop-prd-task-verify-opinion-tech-sca-tech-scan-trig-evt-afb9fd7b-1714613727c0",
+          "opinion_sha256": "2e2fe639a9ffab6a8e7e1268305235c831fd105ce76310daa058331d17a8700c",
+          "opinion_summary": "Completed independent interface opinion for verify-lane-1 on status-board-v1-consumer-compatibility. No blocking STATUS consumer mismatch found. Reviewed clean detached HEAD b57d8a8cdda165834e68844ffe737da21e0c8d54, also the current task/STATUS head; no candidate/ branch exists. The merge destination is not a rejection criterion. Bound authority is STATUS contract-r84390ad55ed2, source artifact sha256 cc4c4196aab1e27704a4e96ff901a599c110a35fcaf860d9a3ce03082b0f89f7, read fully through the required artifact reader together with the three required workflow/config selections. Source citations refer to check.py and tests/test_check.py at that exact commit. Consumer implementation and fixture coverage preserve board-v1 encoding, immutable givens, zero-as-empty, row/column/2x2 legality and acceptance of every legal completion. Two additional read-only CLI probes support the orientation-risk and no-extendability-restriction assessments. The important residual is that symmetric starting/finished examples can hide producer coordinate transposition; Candidate needs exact asymmetric intermediate-board assertions. Approve applies only to this bounded specialist opinion. VC-STATUS evidence remains with the Task verifier; integrated behavior and delivery remain pending Candidate verification. Product sources and canonical Task state were not modified.",
+          "evidence_refs": [],
+          "contract_reads": [
+            {
+              "source_id": "specialist-contract",
+              "artifact_sha256": "cc4c4196aab1e27704a4e96ff901a599c110a35fcaf860d9a3ce03082b0f89f7",
+              "json_path": "$",
+              "returned_bytes": 8922,
+              "page_start": 0,
+              "page_end": 8920,
+              "page_total": 8920,
+              "consumer_actor": "tech-scan",
+              "consumer_purpose": "workflow-read",
+              "attempt_id": "run-fanout-prd-task-verify-opinion-tech-scan-evt-afb9fd7b-tech-scan",
+              "provider_delivery_status": "observed_in_transcript"
+            }
+          ],
+          "identity_bound": false,
+          "returned_by_parent": false
+        }
+      ],
+      "dispatch_failure": null,
+      "aggregate_rejections": [
+        {
+          "event": "evt-8d07ea06d6f5",
+          "reason": "stale_call_result_superseded",
+          "issues": [
+            {
+              "field": "control_result.plan_artifact_package_id",
+              "code": "stale_plan_artifact_package",
+              "message": "current package expects planpkg-b30527e48977a7a6d5659685b3b32c44d61b50647ba58271cb4f2ab2bf174c0b, got <missing>"
+            },
+            {
+              "field": "control_result.plan_artifact_package_ref",
+              "code": "stale_plan_artifact_package",
+              "message": "current package expects artifacts/plan-packages/b30527e48977a7a6d5659685b3b32c44d61b50647ba58271cb4f2ab2bf174c0b.json, got <missing>"
+            },
+            {
+              "field": "control_result.plan_artifact_package_digest",
+              "code": "stale_plan_artifact_package",
+              "message": "current package expects b30527e48977a7a6d5659685b3b32c44d61b50647ba58271cb4f2ab2bf174c0b, got <missing>"
+            }
+          ]
+        }
+      ],
+      "fanout_outcomes": [
+        {
+          "id": "evt-cec3109a0621",
+          "type": "stage.report.evidence_missing",
+          "at": "2026-11-30T11:06:57.245148+00:00",
+          "reason": "verification report carries a verdict but no evidence refs (checked keys: evidence_refs, runtime_evidence_refs, evidence, artifact_refs, probes)",
+          "status": null,
+          "result": "evt-37a173b4378a"
+        },
+        {
+          "id": "evt-833ffa6b80f7",
+          "type": "fanout.child.failed",
+          "at": "2026-11-30T11:06:57.245391+00:00",
+          "reason": "report_evidence_missing",
+          "status": null,
+          "result": null
+        },
+        {
+          "id": "evt-37d323955335",
+          "type": "fanout.aggregate.completed",
+          "at": "2026-11-30T11:06:57.281904+00:00",
+          "reason": null,
+          "status": "failed",
+          "result": null
+        }
+      ],
+      "program_blocks": [],
+      "run_terminals": [],
+      "settlements": [],
+      "verified_transfers": [],
+      "dynamic_team_proven": false,
+      "post_admission_controls": [],
+      "oa_tokens_before_admission": 138137,
+      "run_tokens_at_observation": 11006891,
+      "last_ledger_time": "2026-11-30T11:25:36.633935+00:00"
+    }
+  ]
+}

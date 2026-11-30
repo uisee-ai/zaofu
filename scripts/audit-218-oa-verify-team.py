@@ -80,7 +80,7 @@ def checkpoint(state, requested, events, results):
     }
 
 
-def opinion(state, invocation, operations, events, results, plans):
+def opinion(state, invocation, operations, events, results, plans, root_task):
     p = invocation.payload
     op = operations[p["workflow_operation_id"]]
     request = hydrate_sidecar_ref(state, op["request_ref"]).payload["request"]
@@ -91,8 +91,22 @@ def opinion(state, invocation, operations, events, results, plans):
                      for m in u["specialists"] if m["role"] == role and m["obligation_id"] == obligation), {})
     children = [e for e in events if e.type == "fanout.child.dispatched" and e.payload.get("parent_operation_id") == op["operation_id"]
                 and e.payload.get("role_instance") == role and e.payload.get("stage_id") == request["pattern_id"]
-                and e.payload.get("target_ref") == unit["target_commit"]]
-    transfers = []
+                and e.payload.get("target_ref") == unit["target_commit"]
+                and e.payload.get("task_id") == task and e.payload.get("parent_task_id") == root_task]
+    generation = next((e for e in events if e.id == invocation.causation_id
+                       and e.type == "task.pipeline.generation.admitted" and e.origin == "kernel"), None)
+    expected = {"workflow_run_id": p["workflow_run_id"], "attempt_domain": "task", "task_id": task,
+                "target_commit": unit["target_commit"], "task_map_generation": unit["task_map_generation"]}
+    for key in ("plan_artifact_package_id", "plan_artifact_package_ref", "plan_artifact_package_digest"):
+        expected[key] = generation.payload.get(key) if generation else None
+    parent_result = results.get(op["operation_id"])
+    parent = hydrate_sidecar_ref(state, parent_result.payload["envelope_ref"]).payload if parent_result else {}
+    aggregate = hydrate_sidecar_ref(state, parent["control_result"]).payload if parent else {}
+    parent_bound = bool(parent_result and op.get("admitted_call_result_ref") == parent_result.payload["envelope_ref"]
+                        and aggregate.get("operation_id") == op["operation_id"] and aggregate.get("verdict") == "passed"
+                        and all(value and parent["identity"].get(key) == value for key, value in expected.items()))
+    returned = {(ref["ref"], ref["sha256"]) for ref in aggregate.get("child_call_result_refs", [])}
+    children_admitted, transfers = [], []
     for child in children:
         child_op = operations.get(child.payload["operation_id"], {})
         result = results.get(child.payload["operation_id"])
@@ -105,6 +119,15 @@ def opinion(state, invocation, operations, events, results, plans):
         evidence = result.payload["control_result_ref"]
         opinion_body = hydrate_sidecar_ref(state, evidence).payload
         contract_reads = ledger_reads(state, result, source="specialist-contract", digest=request["contract_ref"]["sha256"], consumer=role)
+        ref = result.payload["envelope_ref"]
+        child_envelope = hydrate_sidecar_ref(state, ref).payload
+        identity_bound = bool(child_envelope["execution"]["status"] == "completed"
+                              and all(value and child_envelope["identity"].get(key) == value for key, value in expected.items()))
+        returned_by_parent = (ref["ref"], ref["sha256"]) in returned
+        children_admitted.append({"dispatch": child.id, "result": result.id, "operation": child_op["operation_id"],
+                                  "opinion_sha256": evidence["sha256"], "opinion_summary": opinion_body.get("summary"),
+                                  "evidence_refs": opinion_body.get("evidence_refs", []), "contract_reads": contract_reads,
+                                  "identity_bound": identity_bound, "returned_by_parent": returned_by_parent})
         target = unit["target_commit"]
         source = "specialist-" + obligation
         for signer in events:
@@ -122,8 +145,10 @@ def opinion(state, invocation, operations, events, results, plans):
             reads = ledger_reads(state, verdict, source=source, digest=evidence["sha256"], consumer=s["role_instance"])
             signer_body = hydrate_sidecar_ref(state, verdict.payload["control_result_ref"]).payload if verdict else {}
             transfers.append({"child_dispatch": child.id, "child_dispatched_at": child.ts, "child_operation": child_op["operation_id"],
+                              "child_task": child.payload["task_id"], "child_parent_task": child.payload["parent_task_id"],
                               "opinion_result": result.id, "opinion_admitted_at": result.ts,
                               "contract_reads": contract_reads, "opinion_verdict": result.payload["semantic_verdict"],
+                              "child_identity_bound": identity_bound, "returned_by_parent": returned_by_parent,
                               "opinion_summary": opinion_body.get("summary") or (opinion_body.get("report") or {}).get("summary"),
                               "opinion_sha256": evidence["sha256"],
                               "signer": s["role_instance"], "signer_dispatch": signer.id, "signer_dispatched_at": signer.ts,
@@ -132,6 +157,8 @@ def opinion(state, invocation, operations, events, results, plans):
                               "signer_summary": signer_body.get("summary"), "signer_result_sha256": (verdict.payload.get("control_result_ref") or {}).get("sha256") if verdict else None,
                               "signer_ledger_sha256": (verdict.payload.get("read_ledger_ref") or {}).get("sha256") if verdict else None,
                               "sealed_reads": reads, "ordered": bool(verdict and invocation.ts <= child.ts <= result.ts <= signer.ts <= verdict.ts)})
+    from zf.runtime.task_verify_specialists import _cancelled_dispatch
+    cancelled = _cancelled_dispatch(events, invocation, op)
     grant_bound = (op["request_hash"] == p["workflow_operation_request_hash"] and p["verify_specialist_obligation"] == unit
                    and p["artifact_refs"] == [request["contract_ref"]] and p["target_ref"] == unit["target_commit"]
                    and all(unit.get(k) == v for k, v in selected.items()))
@@ -141,7 +168,15 @@ def opinion(state, invocation, operations, events, results, plans):
             "contract_revision": unit["contract_revision"], "grant": invocation.id, "operation": op["operation_id"],
             "pattern": request["pattern_id"], "execution_plan_sha256": unit["execution_plan_ref"]["sha256"],
             "grant_bound": bool(selected and grant_bound), "parent_status": op.get("status"),
-            "child_dispatches": [child.id for child in children], "transfers": transfers}
+            "dispatch_failure": ({"event": cancelled.id, "handoff": cancelled.causation_id, "reason": cancelled.payload["reason"],
+                                  "error": cancelled.payload.get("error")} if cancelled else None),
+            "generation_admission": generation.id if generation else None, "plan_package_digest": expected["plan_artifact_package_digest"],
+            "aggregate_result": parent_result.id if parent_result else None, "aggregate_verdict": aggregate.get("verdict"),
+            "aggregate_identity_bound": parent_bound,
+            "aggregate_rejections": [{"event": e.id, "reason": e.payload.get("reason"), "issues": e.payload.get("issues")}
+                                     for e in events if e.type == "workflow.call.result.invalid" and e.origin == "kernel"
+                                     and e.payload.get("operation_id") == op["operation_id"] and e.payload.get("request_hash") == op["request_hash"]],
+            "child_dispatches": [child.id for child in children], "child_results": children_admitted, "transfers": transfers}
 
 
 def approved_team(state, preview, events, admission):
@@ -178,7 +213,8 @@ def audit(home):
                  and e.type == "orchestrator.semantic.checkpoint.requested" and e.payload.get("checkpoint") == "pre_impl"]
     plans = {row["execution_plan_sha256"]: row for row in decisions if row["execution_plan_sha256"]}
     operations = reduce_workflow_operations(events)
-    opinions = [opinion(state, e, operations, events, results, plans) for e in events if e.origin == "kernel"
+    root_task = admissions[0].task_id or admissions[0].payload["task_id"]
+    opinions = [opinion(state, e, operations, events, results, plans, root_task) for e in events if e.origin == "kernel"
                 and e.type == "workflow.invoke.requested" and e.payload.get("verify_specialist_obligation")]
     controls = [{"id": e.id, "action": e.payload.get("action")} for e in all_events
                 if e.type == "control.action.requested" and e.ts > admissions[0].ts]
@@ -194,13 +230,15 @@ def audit(home):
         if (plan.get("policy") == "blocking" and plan.get("applied") and plan.get("scope_bound") and plan.get("scope_reads")
                 and plan.get("plan_review_verdict") in {"passed", "approved"}
                 and plan.get("authored_units_match") and op["grant_bound"] and op["parent_status"] == "settled"
+                and op["aggregate_identity_bound"] and op["plan_package_digest"] == plan["package_sha256"]
                 and plan.get("team_reason") == registered["team"].get("reason")
                 and set(plan["offered_patterns"]) == set(registered["team"].get("specialist_roles", []))
                 and op["pattern"] in plan["offered_patterns"].get(op["reader"], [])
-                and any(t["ordered"] and t["contract_reads"] and t["signer_verdict"] in {"passed", "approved", "rejected", "failed"}
+                and any(t["ordered"] and t["contract_reads"] and t["child_identity_bound"] and t["returned_by_parent"]
+                        and t["signer_verdict"] in {"passed", "approved", "rejected", "failed"}
                         and any(r["consumer_purpose"] == "task-verify" for r in t["sealed_reads"]) for t in op["transfers"])):
             dispatched.append([op["execution_plan_sha256"], op["task"], op["unit"], op["obligation"]])
-    return {"schema": "spec218-oa-verify-team.v1", "run": run, "admission": admissions[0].id, "approved": registered,
+    return {"schema": "spec218-oa-verify-team.v1", "run": run, "admission": admissions[0].id, "root_task": root_task, "approved": registered,
             "post_admission_controls": controls,
             "checkpoints": decisions, "opinions": opinions, "expected_obligations": expected, "verified_transfers": dispatched,
             "dynamic_team_proven": bool(registered["open_assignment"] and expected and sorted(expected) == sorted(dispatched) and not controls),
