@@ -14,6 +14,8 @@
 | 数独首轮 | 只读核对正式 Task Map，`moves` 有 2 项阶段验收条件未关联滚动测试，`status` 也有 2 项。集成提交只跑了棋盘库测试，`moves` Reader 因 3 个 CLI 断言缺少该提交的输出而弃权。 | “每个任务有测试命令”不足以证明本阶段的用户入口可以被验收。 |
 | 数独第二轮 | 正式 Plan 中两个阶段都有对应 CLI 测试。唯一未关联滚动测试的 `AC-FINAL` 明确归 `candidate_verify`。9/9 项阶段断言通过，干净交付通过 28/28 项独立检查。途中监工解释过格式、触发过技术复核，并调整过预算。 | 应保留最终检查的归属。全程无人干预和自然出现的并发顺序仍需分别取证。 |
 
+第二轮使用包含 Git 恢复修复的 `dd8c3a18`。其正式 Plan 将整份产品的两项断言分给仅含 `check.py` 的早期里程碑。独立 Reader 记录 3 项通过、2 项阻塞，WRC 保留判词。修复 `d60fd02e` 在预检与正式准入时核对任务条件、阶段和 Reader，并保留最终专属的必验旅程。两个成功 Plan 的历史回放通过，阶段误配的 Plan 可在 Impl 前拦截。独立第三轮为 `workflow-f291c331f1930c25`。[阶段归属现场](http://10.9.100.143:8218/impl/218-sudoku-final-runtime-trial.json) · [修复复验](http://10.9.100.143:8218/impl/218-sudoku-stage-scope-trial.json)
+
 [Parcel 检查点](http://10.9.100.143:8218/impl/218-parcel-prd-trial.json) · [数独回执及计量](http://10.9.100.143:8218/impl/218-sudoku-prd-trial.json)
 
 ## 拟实施的改动

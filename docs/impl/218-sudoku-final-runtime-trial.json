@@ -1,0 +1,508 @@
+{
+  "schema": "spec218-unattended-sudoku.v1",
+  "snapshot_utc": "2026-11-30T05:15:06.651473+00:00",
+  "run": "workflow-b94425a40eb2fb09",
+  "engine": "dd8c3a1823404d70c07c0b3e81a2cf4dde7eaf95",
+  "product_git_baseline": "153bedeffe354464e9c4b226fdfa55e21c0d2fda",
+  "prd_sha256": "9f46bd54e37cebc1b004a5de4f114d76ef0330d53fb5ceec8bbc4d517468bc3c",
+  "run_status": "running",
+  "preparation_attempts": [
+    {
+      "outcome": "native Run admitted from clean Git baseline",
+      "oa_tokens": 145615,
+      "admitted": true,
+      "request": "workflow-b94425a40eb2fb09"
+    }
+  ],
+  "approved": {
+    "controller_digest": "bca7d8f553e0aec979ae3dc2f5a5c6465f41f78b30cc7933722a30b365b53ed3",
+    "program_digest": "d2c4d4184475af260b0cca1f3e285bccfec6e52cfd427c9bffd217f239888add",
+    "run_contract_digest": "2134eae88f4f252b41b3ebe2f55d86f6685de332c2278c0e6c13600b5b4cf42d",
+    "workflow_policy": {
+      "required_milestones": [
+        "moves",
+        "status"
+      ],
+      "independent": true,
+      "retry_reader_execution_once": true
+    },
+    "registered_skill_closure_count": 36,
+    "oa": {
+      "tokens": 145615,
+      "model": "gpt-6-astra",
+      "effort": "high"
+    },
+    "non_oa": "gpt-6.1-sol/high",
+    "upfront_budget": {
+      "oa_tokens": 500000,
+      "oa_seconds": 300,
+      "run": {
+        "token_budget": 29500000,
+        "timeout_seconds": 6900,
+        "cost_budget_usd": 0
+      }
+    }
+  },
+  "operations": {
+    "post_admission_control_requests": [],
+    "milestone_retries": [],
+    "native_goal_count": 0,
+    "native_delivery_count": 0,
+    "candidate_freeze_ids": [
+      "1cdc1c9b9e131ea3a4d7be796cb6274427c4a3c4056cdb81fbfed781a4079e88"
+    ],
+    "native_wakeups": [
+      {
+        "id": "evt-d9794de7ec8c",
+        "at": "2026-11-30T05:05:03.465597+00:00",
+        "type": "candidate.ready"
+      },
+      {
+        "id": "evt-d83cffeb657b",
+        "at": "2026-11-30T05:10:08.537393+00:00",
+        "type": "candidate.ready"
+      }
+    ],
+    "admission_event": {
+      "id": "evt-26ac14ac6e17",
+      "at": "2026-11-30T04:24:43.782953+00:00",
+      "type": "run.admission.admitted"
+    },
+    "wall_seconds_admission_to_terminal": null,
+    "manual_control_to_terminal": []
+  },
+  "plan": {
+    "admission": {
+      "id": "evt-e3c5e6eb0291",
+      "at": "2026-11-30T04:48:52.299137+00:00",
+      "type": "plan.artifact_package.admitted"
+    },
+    "formal_milestones": {
+      "moves": {
+        "interfaces": {
+          "task_execution_input": "c4302e2cfdf3686db96afe1e0dc26c63a4b8d5a82b6c1d1ac5247fdf47db50a1"
+        },
+        "journey_ids": [
+          "J-MOVES"
+        ],
+        "milestone_id": "moves",
+        "task_ids": [
+          "T-MOVES"
+        ]
+      },
+      "status": {
+        "interfaces": {
+          "task_execution_input": "c4302e2cfdf3686db96afe1e0dc26c63a4b8d5a82b6c1d1ac5247fdf47db50a1"
+        },
+        "journey_ids": [
+          "J-STATUS",
+          "J-PLAYTHROUGH"
+        ],
+        "milestone_id": "status",
+        "task_ids": [
+          "T-STATUS"
+        ]
+      }
+    },
+    "mandatory_task_criteria": [
+      {
+        "task": "T-MOVES",
+        "acceptance_id": "AC-M-START",
+        "stage": "task_verify",
+        "stage_smoke_required": true
+      },
+      {
+        "task": "T-MOVES",
+        "acceptance_id": "AC-M-RESUME",
+        "stage": "task_verify",
+        "stage_smoke_required": true
+      },
+      {
+        "task": "T-MOVES",
+        "acceptance_id": "AC-M-REJECT",
+        "stage": "task_verify",
+        "stage_smoke_required": true
+      },
+      {
+        "task": "T-MOVES",
+        "acceptance_id": "AC-M-CLEAN",
+        "stage": "task_verify",
+        "stage_smoke_required": true
+      },
+      {
+        "task": "T-STATUS",
+        "acceptance_id": "AC-S-PLAYING",
+        "stage": "task_verify",
+        "stage_smoke_required": true
+      },
+      {
+        "task": "T-STATUS",
+        "acceptance_id": "AC-S-WON",
+        "stage": "task_verify",
+        "stage_smoke_required": true
+      },
+      {
+        "task": "T-STATUS",
+        "acceptance_id": "AC-S-REJECT",
+        "stage": "task_verify",
+        "stage_smoke_required": true
+      },
+      {
+        "task": "T-STATUS",
+        "acceptance_id": "AC-I-RESUME",
+        "stage": "candidate_verify",
+        "stage_smoke_required": false
+      },
+      {
+        "task": "T-STATUS",
+        "acceptance_id": "AC-I-FULL",
+        "stage": "candidate_verify",
+        "stage_smoke_required": false
+      }
+    ],
+    "product_journeys": [
+      {
+        "journey_id": "J-MOVES",
+        "mandatory": true,
+        "verification_owner": "task_verify",
+        "assertions": [
+          {
+            "id": "A-M-START",
+            "acceptance_refs": []
+          },
+          {
+            "id": "A-M-RESUME",
+            "acceptance_refs": []
+          },
+          {
+            "id": "A-M-REJECT",
+            "acceptance_refs": []
+          },
+          {
+            "id": "A-M-CLEAN",
+            "acceptance_refs": []
+          }
+        ]
+      },
+      {
+        "journey_id": "J-STATUS",
+        "mandatory": true,
+        "verification_owner": "task_verify",
+        "assertions": [
+          {
+            "id": "A-S-PLAYING",
+            "acceptance_refs": []
+          },
+          {
+            "id": "A-S-WON",
+            "acceptance_refs": []
+          },
+          {
+            "id": "A-S-REJECT",
+            "acceptance_refs": []
+          }
+        ]
+      },
+      {
+        "journey_id": "J-PLAYTHROUGH",
+        "mandatory": true,
+        "verification_owner": "task_verify",
+        "assertions": [
+          {
+            "id": "A-I-RESUME",
+            "acceptance_refs": []
+          },
+          {
+            "id": "A-I-FULL",
+            "acceptance_refs": []
+          }
+        ]
+      }
+    ]
+  },
+  "milestone_reviews": [
+    {
+      "milestone": "moves",
+      "role": "verify-lane-0",
+      "operation_id": "wop-product-milestone-review-evt-milestone-request-e8a1ac002c-e14c6bbb342b",
+      "target_commit": "6701cd4e35ae73c314343025bdf5c2a5867fea91",
+      "verdict": "passed",
+      "admission_event": "evt-60136997973e",
+      "input_consumption": "satisfied",
+      "read_ledger_digest": "b23f9b0563a9374ee9ae039d4f76efb01c903c4ad87e08692a7a602d23ffa749",
+      "assertions": [
+        {
+          "journey_id": "J-MOVES",
+          "assertion_id": "A-M-START",
+          "status": "passed"
+        },
+        {
+          "journey_id": "J-MOVES",
+          "assertion_id": "A-M-RESUME",
+          "status": "passed"
+        },
+        {
+          "journey_id": "J-MOVES",
+          "assertion_id": "A-M-REJECT",
+          "status": "passed"
+        },
+        {
+          "journey_id": "J-MOVES",
+          "assertion_id": "A-M-CLEAN",
+          "status": "passed"
+        }
+      ]
+    },
+    {
+      "milestone": "status",
+      "role": "verify-lane-1",
+      "operation_id": "wop-product-milestone-review-evt-milestone-request-c15c270002-9e3854c286e4",
+      "target_commit": "666b03a8563b515db88c936ec2cbd16eb1f424c0",
+      "verdict": "blocked",
+      "admission_event": "evt-3f0fcd6cc0ea",
+      "input_consumption": "satisfied",
+      "read_ledger_digest": "847ced8f8bcc0eedec04baedcd51ddaadadc776ce63b1bcc48667f6e4fb25d29",
+      "assertions": [
+        {
+          "journey_id": "J-STATUS",
+          "assertion_id": "A-S-PLAYING",
+          "status": "passed"
+        },
+        {
+          "journey_id": "J-STATUS",
+          "assertion_id": "A-S-WON",
+          "status": "passed"
+        },
+        {
+          "journey_id": "J-STATUS",
+          "assertion_id": "A-S-REJECT",
+          "status": "passed"
+        },
+        {
+          "journey_id": "J-PLAYTHROUGH",
+          "assertion_id": "A-I-RESUME",
+          "status": "blocked"
+        },
+        {
+          "journey_id": "J-PLAYTHROUGH",
+          "assertion_id": "A-I-FULL",
+          "status": "blocked"
+        }
+      ]
+    }
+  ],
+  "sibling_work_at_reader_pass": [],
+  "final_gate_operations": [],
+  "checkpoints": [
+    {
+      "id": "evt-26ac14ac6e17",
+      "at": "2026-11-30T04:24:43.782953+00:00",
+      "type": "run.admission.admitted",
+      "task_id": "PRD-WORKFLOW-B94425A40EB2FB09"
+    },
+    {
+      "id": "evt-65242c6b113c",
+      "at": "2026-11-30T04:48:53.737834+00:00",
+      "type": "plan.approved"
+    },
+    {
+      "id": "evt-9445d6e8847e",
+      "at": "2026-11-30T04:48:53.821250+00:00",
+      "type": "task.pipeline.generation.admitted"
+    },
+    {
+      "id": "evt-c5ab79900778",
+      "at": "2026-11-30T05:03:38.756852+00:00",
+      "type": "integration.queue.integrated",
+      "task_id": "T-STATUS"
+    },
+    {
+      "id": "evt-milestone-request-c15c270002f46ae34275494488eab166",
+      "at": "2026-11-30T05:03:42.486974+00:00",
+      "type": "workflow.program.milestone.review_requested",
+      "milestone_id": "status",
+      "target_commit": "666b03a8563b515db88c936ec2cbd16eb1f424c0"
+    },
+    {
+      "id": "evt-623b01d542a8",
+      "at": "2026-11-30T05:03:43.748630+00:00",
+      "type": "integration.queue.integrated",
+      "task_id": "T-MOVES"
+    },
+    {
+      "id": "evt-c81b4fe3a19c",
+      "at": "2026-11-30T05:03:46.216603+00:00",
+      "type": "candidate.ready",
+      "target_commit": "6701cd4e35ae73c314343025bdf5c2a5867fea91"
+    },
+    {
+      "id": "evt-milestone-request-e8a1ac002c149fc68e7cbed8fc7cbb63",
+      "at": "2026-11-30T05:03:46.399180+00:00",
+      "type": "workflow.program.milestone.review_requested",
+      "milestone_id": "moves",
+      "target_commit": "6701cd4e35ae73c314343025bdf5c2a5867fea91"
+    },
+    {
+      "id": "evt-d9794de7ec8c",
+      "at": "2026-11-30T05:05:03.465597+00:00",
+      "type": "candidate.ready",
+      "target_commit": "6701cd4e35ae73c314343025bdf5c2a5867fea91"
+    },
+    {
+      "id": "evt-software-program-f9c92a2c9f6dbc2c61d5636fefba7355",
+      "at": "2026-11-30T05:07:10.688941+00:00",
+      "type": "workflow.program.blocked",
+      "milestone_id": "status",
+      "target_commit": "666b03a8563b515db88c936ec2cbd16eb1f424c0",
+      "reason": "product milestone blocked: status"
+    },
+    {
+      "id": "evt-d83cffeb657b",
+      "at": "2026-11-30T05:10:08.537393+00:00",
+      "type": "candidate.ready",
+      "target_commit": "6701cd4e35ae73c314343025bdf5c2a5867fea91"
+    }
+  ],
+  "provider_launches": [
+    {
+      "instance": "orchestrator",
+      "model": "gpt-6-astra",
+      "effort": "high",
+      "event_id": "evt-03fc4819d71b",
+      "attempt": 1
+    },
+    {
+      "instance": "planner",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "event_id": "evt-b1b6a085456c",
+      "attempt": 1
+    },
+    {
+      "instance": "plan-critic",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "event_id": "evt-091943f706c0",
+      "attempt": 1
+    },
+    {
+      "instance": "dev-lane-0",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "event_id": "evt-1bf201797c24",
+      "attempt": 1
+    },
+    {
+      "instance": "dev-lane-1",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "event_id": "evt-4adcf20c1137",
+      "attempt": 1
+    },
+    {
+      "instance": "verify-lane-0",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "event_id": "evt-ca019bd1dc2b",
+      "attempt": 1
+    },
+    {
+      "instance": "verify-lane-1",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "event_id": "evt-64fc2c6e160a",
+      "attempt": 1
+    },
+    {
+      "instance": "verify-lane-0",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "event_id": "evt-ff9df37b348f",
+      "attempt": 2
+    },
+    {
+      "instance": "verify-lane-1",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "event_id": "evt-730e45260e2b",
+      "attempt": 2
+    }
+  ],
+  "usage": {
+    "run_tokens": 13584147,
+    "oa_tokens_before_admission": 145615,
+    "total_this_run_including_oa": 13729762,
+    "priced_usd": null,
+    "unpriced_entries": 218,
+    "samples": 218
+  },
+  "delivered_head": null,
+  "fixed_release_oracle": null,
+  "t14_formal_matrix_credits": 0,
+  "trial_group": "Pocket Sudoku uncontrolled schedule with an approved, fixed starting budget",
+  "paired_predecessor": {
+    "file": "218-sudoku-unattended-trial.json",
+    "engine": "6beda9cc",
+    "run": "workflow-cb57fb6d84f4bca9"
+  },
+  "native_integration_intents": [
+    {
+      "id": "evt-48949a5c4bdd",
+      "at": "2026-11-30T05:03:38.732754+00:00",
+      "type": "integration.queue.prepared",
+      "operation_id": "wop-integration-tp-T-STATUS-1ba776a564a9a27b-int-58a916ab4e64",
+      "request_hash": "1250be43521958ab237e06ffaac2eb71492d0cd8fc36a44f7c4786dac5d9b48a",
+      "task": "T-STATUS"
+    },
+    {
+      "id": "evt-16d869fcc533",
+      "at": "2026-11-30T05:03:43.724958+00:00",
+      "type": "integration.queue.prepared",
+      "operation_id": "wop-integration-tp-T-MOVES-367962d2f891a306-inte-9939c1d1ec87",
+      "request_hash": "49b461da92ab439425aecd9ab0459c7ad628ac576ad2448e62d5c330b998f963",
+      "task": "T-MOVES"
+    }
+  ],
+  "program_block_receipts": [
+    {
+      "id": "evt-software-program-f9c92a2c9f6dbc2c61d5636fefba7355",
+      "at": "2026-11-30T05:07:10.688941+00:00",
+      "type": "workflow.program.blocked",
+      "reason": "product milestone blocked: status",
+      "next_owner": "run_manager",
+      "target_commit": "666b03a8563b515db88c936ec2cbd16eb1f424c0",
+      "milestone_id": "status"
+    }
+  ],
+  "per_scope_evidence": {
+    "moves": {
+      "target": "6701cd4e35ae",
+      "native_stage_assertions": {
+        "passed": 4,
+        "total": 4
+      }
+    },
+    "status": {
+      "target": "666b03a8563b515db88c936ec2cbd16eb1f424c0",
+      "tree_entries_present": [
+        "check.py"
+      ],
+      "missing_entrypoints": [
+        "play.py"
+      ],
+      "stage_local_assertions": {
+        "passed": 3,
+        "total": 3
+      },
+      "assembled_assertions": {
+        "blocked": [
+          "A-I-RESUME",
+          "A-I-FULL"
+        ],
+        "total": 2
+      }
+    },
+    "source": "formal product Plan, kernel-scoped independent Reader verdicts and immutable Git trees",
+    "qualification": "No success or delivery credit at this program block."
+  }
+}

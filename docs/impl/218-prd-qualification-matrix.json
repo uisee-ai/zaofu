@@ -64,6 +64,7 @@
     "start_commit": "153bedeffe354464e9c4b226fdfa55e21c0d2fda",
     "model_envelope": {"oa": "gpt-6-astra/high", "others": "gpt-6.1-sol/high"},
     "first": {"run": "workflow-cb57fb6d84f4bca9", "engine": "6beda9cc", "source": "218-sudoku-unattended-trial.json", "result": "native_delivery_and_independent_oracle_passed", "stage_assertions": [7, 7], "final_only_task_criteria": [2, 2], "fixed_release_oracle": [28, 28], "shipped_tests": [27, 27], "natural_sibling_in_flight": true, "operator_interventions": 0},
+    "second": {"run": "workflow-b94425a40eb2fb09", "engine": "dd8c3a18", "source": "218-sudoku-final-runtime-trial.json", "result": "product_milestone_blocked_by_two_assembled_journey_assertions_on_a_partial_target", "local_journey_assertions": [7, 7], "assembled_assertions_blocked": 2, "promotion_credits": 0},
     "kernel_ack_loss_experiment": "218-integration-ack-proof.json",
     "promotion_matrix_credited_runs": 0
   },
