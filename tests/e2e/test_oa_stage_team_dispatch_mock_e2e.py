@@ -66,6 +66,8 @@ def test_specialist_reaches_fanout_and_signer_reads_independent_result(tmp_path,
     from tests.e2e.test_agent_owned_verification_mock_e2e import _record_required_reads, _success_payload
 
     runtime, _, target = team_runtime(tmp_path, monkeypatch, specialist=True)
+    runtime.event_writer.append(ZfEvent(type="run.admission.admitted", origin="kernel", actor="zf-cli",
+        task_id="PRD-ROOT", correlation_id="run-8", payload={"workflow_run_id": "run-8", "task_id": "PRD-ROOT"}))
     # Leave a free seat for the formal signer once the independent opinion arrives.
     for task in runtime.task_store.list_all():
         if task.id != "TASK-0":
@@ -77,6 +79,9 @@ def test_specialist_reaches_fanout_and_signer_reads_independent_result(tmp_path,
     runtime.run_once(events=requests)
     runtime.run_once(events=runtime.event_log.query(type="task.fanout.requested"))
     child, = runtime.event_log.query(type="fanout.child.dispatched")
+    assert child.payload["task_id"] == "TASK-0" and child.payload["parent_task_id"] == "PRD-ROOT"
+    from zf.runtime.run_admission import build_run_admission_projection
+    assert build_run_admission_projection(runtime.event_log.read_all()).runs["run-8"].task_id == "PRD-ROOT"
     payload = child.payload["payload"]
     _record_required_reads(runtime.state_dir, payload)
     body = _success_payload(Path(child.payload["briefing_path"]))
@@ -90,6 +95,32 @@ def test_specialist_reaches_fanout_and_signer_reads_independent_result(tmp_path,
     assert signed.payload["target_commit"] == target and signed.payload["role_instance"] != "auditor"
     assert any(r["source_id"] == "specialist-audit" for r in signed.payload["required_reads"])
     assert len(runtime.event_log.query(type="workflow.invoke.requested")) == 1
+
+
+def test_conflicting_run_roots_block_the_specialist_and_request_an_oa_correction(tmp_path, monkeypatch):
+    from zf.runtime.workflow_operation import reduce_workflow_operations
+
+    runtime, _, _ = team_runtime(tmp_path, monkeypatch, specialist=True)
+    for event_type, task in (("run.admission.admitted", "PRD-ROOT"), ("workflow.invoke.accepted", "OTHER-ROOT")):
+        runtime.event_writer.append(ZfEvent(type=event_type, origin="kernel", actor="zf-cli", task_id=task,
+                                           correlation_id="run-8", payload={"workflow_run_id": "run-8", "task_id": task}))
+    for task in runtime.task_store.list_all():
+        if task.id != "TASK-0":
+            runtime.task_store.update(task.id, status="done")
+    corrections = []
+    monkeypatch.setattr("zf.runtime.oa_task_verify_assignment.request_specialist_correction",
+                        lambda runtime, **kwargs: corrections.append(kwargs["incident"]))
+    reconcile_task_pipeline_runtime(runtime)
+    request, = runtime.event_log.query(type="workflow.invoke.requested")
+    runtime.run_once(events=[request])
+    runtime.run_once(events=runtime.event_log.query(type="task.fanout.requested"))
+    reconcile_task_pipeline_runtime(runtime)
+    oid = request.payload["workflow_operation_id"]
+    op = reduce_workflow_operations(runtime.event_log.read_all())[oid]
+    assert op["status"] == "blocked" and corrections[-1]["operation_id"] == oid
+    blocked, = [e for e in runtime.event_log.query(type="workflow.operation.blocked") if e.payload["operation_id"] == oid]
+    assert corrections[-1]["source_event_id"] == blocked.id
+    assert blocked.payload["reason"] == "workflow_lineage_invalid" and not runtime.event_log.query(type="fanout.child.dispatched")
 
 
 def test_public_pause_holds_approved_task_verify_until_resume(tmp_path, monkeypatch):

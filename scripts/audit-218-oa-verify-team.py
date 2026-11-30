@@ -52,12 +52,20 @@ def checkpoint(state, requested, events, results):
     package_ref = sources.get("plan-artifact-package", {})
     package = next((e for e in events if e.type == "plan.artifact_package.admitted" and e.origin == "kernel"
                     and e.payload.get("package_digest") == package_ref.get("sha256") and e.ts <= requested.ts), None)
+    approval = next((e for e in events if e.type == "plan.approved" and e.origin == "kernel"
+                     and e.payload.get("plan_artifact_package_digest") == package_ref.get("sha256")), None)
+    review = next((e for e in results.values() if package and e.payload.get("control_result_schema") == "plan-synthesis-result.v1"
+                   and e.payload.get("source_event_id") == package.payload.get("source_event_id") and e.ts <= requested.ts), None)
     scope_bound = bool(package and scope and admission and scope["workflow_run_id"] == p["workflow_run_id"]
                        and scope["plan_artifact_package_digest"] == package_ref["sha256"] == admission.payload["plan_artifact_package_digest"]
                        and scope["task_map_generation"] == admission.payload["task_map_generation"])
     return {
         "operation": op, "checkpoint_request": requested.id, "policy": p.get("checkpoint_policy"),
         "evidence_package_event": package.id if package else None, "package_sha256": package_ref.get("sha256"),
+        "package_admitted_at": package.ts if package else None, "plan_review_result": review.id if review else None,
+        "plan_review_verdict": review.payload.get("semantic_verdict") if review else None,
+        "formal_plan_approval": approval.id if approval else None,
+        "plan_approval_at": approval.ts if approval else None, "plan_approved_before_oa_result": bool(approval and decision and approval.ts <= decision.ts),
         "task_map_sha256": scope.get("task_map_sha256"), "scope_sha256": scope_ref.get("sha256"), "scope_bound": scope_bound,
         "local_acceptance": {t: row.get("task_verify_acceptance_ids") for t, row in scope.get("tasks", {}).items()},
         "scope_reads": reads, "source_ledger_sha256": (decision.payload.get("read_ledger_ref") or {}).get("sha256") if decision else None,
@@ -65,6 +73,7 @@ def checkpoint(state, requested, events, results):
         "team_reason": context["checkpoint_context"].get("verify_team_reason"),
         "semantic_result": decision.id if decision else None, "decision": body.get("decision"),
         "reason": body.get("summary"), "authored_units": len(authored), "decision_event": signed.id if signed else None,
+        "decision_at": decision.ts if decision else None, "execution_plan_admitted_at": admission.ts if admission else None,
         "applied": bool(signed and signed.payload.get("applied")), "plan_admission": admission.id if admission else None,
         "execution_plan_sha256": plan_ref.get("sha256"), "authored_units_match": bool(execution and authored == execution["work_units"]),
         "verify_units": units,
@@ -112,11 +121,13 @@ def opinion(state, invocation, operations, events, results, plans):
             verdict = results.get(s["operation_id"])
             reads = ledger_reads(state, verdict, source=source, digest=evidence["sha256"], consumer=s["role_instance"])
             signer_body = hydrate_sidecar_ref(state, verdict.payload["control_result_ref"]).payload if verdict else {}
-            transfers.append({"child_dispatch": child.id, "child_operation": child_op["operation_id"], "opinion_result": result.id,
+            transfers.append({"child_dispatch": child.id, "child_dispatched_at": child.ts, "child_operation": child_op["operation_id"],
+                              "opinion_result": result.id, "opinion_admitted_at": result.ts,
                               "contract_reads": contract_reads, "opinion_verdict": result.payload["semantic_verdict"],
                               "opinion_summary": opinion_body.get("summary") or (opinion_body.get("report") or {}).get("summary"),
                               "opinion_sha256": evidence["sha256"],
-                              "signer": s["role_instance"], "signer_dispatch": signer.id, "signer_result": verdict.id if verdict else None,
+                              "signer": s["role_instance"], "signer_dispatch": signer.id, "signer_dispatched_at": signer.ts,
+                              "signer_result": verdict.id if verdict else None, "signer_result_at": verdict.ts if verdict else None,
                               "signer_verdict": verdict.payload["semantic_verdict"] if verdict else None,
                               "signer_summary": signer_body.get("summary"), "signer_result_sha256": (verdict.payload.get("control_result_ref") or {}).get("sha256") if verdict else None,
                               "signer_ledger_sha256": (verdict.payload.get("read_ledger_ref") or {}).get("sha256") if verdict else None,
@@ -181,6 +192,7 @@ def audit(home):
     for op in opinions:
         plan = plans.get(op["execution_plan_sha256"], {})
         if (plan.get("policy") == "blocking" and plan.get("applied") and plan.get("scope_bound") and plan.get("scope_reads")
+                and plan.get("plan_review_verdict") in {"passed", "approved"}
                 and plan.get("authored_units_match") and op["grant_bound"] and op["parent_status"] == "settled"
                 and plan.get("team_reason") == registered["team"].get("reason")
                 and set(plan["offered_patterns"]) == set(registered["team"].get("specialist_roles", []))

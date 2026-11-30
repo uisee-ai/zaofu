@@ -184,6 +184,23 @@ def _reuse_opinion(runtime, events, op, obligation, signer, run):
     return source
 
 
+def _cancelled_dispatch(events, trigger, operation):
+    """Only a kernel cancellation of this accepted handoff can end the wait for its Reader."""
+    for event in reversed(events):
+        if (event.type != "fanout.cancelled" or event.origin != "kernel" or event.actor != "zf-cli"
+                or event.payload.get("reason") != "workflow_lineage_invalid"
+                or event.payload.get("workflow_run_id") != operation["workflow_run_id"]
+                or event.payload.get("stage_id") != trigger.payload["pattern_id"]):
+            continue
+        wave = next((e for e in events if e.id == event.causation_id), None)
+        if (wave and wave.type == "task.fanout.requested" and wave.origin == "kernel" and wave.actor == "zf-cli"
+                and wave.payload.get("source_event_id") == trigger.id and wave.payload.get("task_id") == trigger.task_id
+                and wave.payload.get("parent_operation_id") == operation["operation_id"]
+                and wave.payload.get("workflow_operation_request_hash") == operation["request_hash"]):
+            return event
+    return None
+
+
 def specialist_inputs(runtime: Any, assignment: Mapping, *, context: Mapping, task_id: str,
                       target_commit: str, signer: Any, contract_ref: dict, generation: int) -> list[dict]:
     from zf.runtime.call_result_runtime import workflow_operation_service
@@ -223,6 +240,16 @@ def specialist_inputs(runtime: Any, assignment: Mapping, *, context: Mapping, ta
                             and e.payload.get("workflow_operation_id") == op_id), None)
             rejection = next((e for e in reversed(events) if trigger and e.type == "workflow.invoke.rejected"
                               and e.origin in {"", "kernel"} and e.actor == "zf-cli" and e.causation_id == trigger.id), None)
+            if trigger and op and op["status"] == "running" and not rejection:
+                cancelled = _cancelled_dispatch(events, trigger, op)
+                if cancelled:
+                    blocked = workflow_operation_service(runtime).block(
+                        operation_id=op_id, request_hash=op["request_hash"], workflow_run_id=run, task_id=task_id,
+                        reason=cancelled.payload["reason"], causation_id=cancelled.id, correlation_id=run,
+                        details={"dispatch_failure_event": cancelled.id, "error": cancelled.payload.get("error", "")})
+                    incidents.append({"operation_id": op_id, "source_event_id": (blocked or cancelled).id,
+                                      "reason": cancelled.payload["reason"]})
+                    continue
             if rejection or (op and op["status"] in {"settled", "failed", "cancelled", "blocked", "superseded"}):
                 source = rejection or next(e for e in events if e.id == op["last_event_id"])
                 incidents.append({"operation_id": op_id, "source_event_id": source.id,

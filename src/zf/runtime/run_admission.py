@@ -145,8 +145,10 @@ def build_run_admission_projection(
 
     runs: dict[str, RunAdmissionEntry] = {}
     rows = list(events)
+    from zf.runtime.workflow_lineage import run_parent_events
+
     pending_invoke_run_ids = _pending_invoke_run_ids(rows)
-    for index, event in enumerate(rows):
+    for index, event in run_parent_events(rows):
         payload = _payload(event)
         run_id = _event_run_id(event)
         if not run_id:

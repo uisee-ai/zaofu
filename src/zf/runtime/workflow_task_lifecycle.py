@@ -91,6 +91,9 @@ def activate_workflow_managed_task(
         if isinstance(accepted_event.payload, dict)
         else {}
     )
+    if payload.get("verify_specialist_obligation"):
+        # This admitted subcall returns an opinion to an already active Task.
+        return None
     task_id = str(
         accepted_event.task_id or payload.get("task_id") or ""
     ).strip()
