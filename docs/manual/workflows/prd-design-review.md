@@ -18,7 +18,7 @@
 方法入口：
 [产品阅读与证据](../../../skills/zf-prd-plan-synth/references/product-reading-evidence.md)、
 [设计调研与交接](../../../skills/zf-plan-execution-readiness/references/design-research-handoff.md)。
-实现范围与未完成部分见[实施对账](../../impl/205-prd-methods-and-design-handoff.md)。
+可用[设计方法回归用例](../../../tests/test_prd_design_methods.py)核对 Channel 和 PRD 角色收到的指导。
 
 ## 从 Spec 形成任务并阅读
 
@@ -115,8 +115,6 @@ proposed、deferred、pending_validation 自动归成已关闭；通用统计口
 区分能力、产物和实际效果；给独立接手者规格及同版引用，移除作者聊天背景，记录
 澄清、遗漏、返工与实测成本。只读回放不能替代新的生成或实现实验。
 
-本批方法与验证记录见[实施记录](../../impl/205-prd-methods-and-design-handoff.md)。
-
 
 ## 任务集中阅读与版本证据比较
 
@@ -131,4 +129,4 @@ proposed、deferred、pending_validation 自动归成已关闭；通用统计口
 有关矩阵在两版未同时可读时显示无法比较，不推断为证据新增或删除。消费者按钮用于定位任务，
 不自动判定间接影响或撤销旧验证。语义变化、保留义务和重审仍需评审者判断。
 
-六类生成/交接试点、实际限制和复现方法见[206 实施评估](../../impl/206-spec-quality-evaluation.md)。
+复现生成和独立交接时，使用[固定用例与运行说明](../../../tests/fixtures/spec_handoff_eval/README.md)。

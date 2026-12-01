@@ -85,4 +85,4 @@ metadata 按需加载和 Channel 自定义状态目录都有真实函数调用�
 本次改进借鉴 `/tmp/gm/agent-skills@b8caa26` 的渐进披露组织，
 未复制其 React/Next.js 平台规则。
 
-首次实施记录见 [2026-10-20 对照报告](../../records/2026-10-20-review-skill-evaluation.md)。
+复评使用仓库中的[对照用例](../../../tests/fixtures/review_skill_eval/cases.json)和[留出样本](../../../tests/fixtures/review_skill_eval/holdout.json)。

@@ -18,6 +18,7 @@ whitelist, not loosening the test.
 from __future__ import annotations
 
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -27,6 +28,22 @@ _DESIGN = _REPO / "docs" / "design"
 _PUBLIC_EXPORT_MANIFEST = _REPO / "PUBLIC_EXPORT_MANIFEST.md"
 _SRC = _REPO / "src" / "zf"
 _SOURCE_FILE_SOFT_LIMIT = 1000
+
+
+@pytest.mark.skipif(not _PUBLIC_EXPORT_MANIFEST.is_file(), reason="public export only")
+def test_public_export_keeps_local_artifacts_and_design_docs_out_of_git():
+    tracked = subprocess.check_output(
+        ["git", "ls-files", "--", ":(glob)**/artifacts/**", "docs/design"],
+        cwd=_REPO, text=True,
+    ).splitlines()
+    assert not tracked, f"Public Git index contains local files: {tracked}"
+
+    probes = ["artifacts/ignore-check", "tests/fixtures/example/artifacts/ignore-check",
+              "docs/design/ignore-check"]
+    ignored = subprocess.check_output(
+        ["git", "check-ignore", "--no-index", "--", *probes], cwd=_REPO, text=True,
+    ).splitlines()
+    assert set(ignored) == set(probes)
 
 
 # --- 1. 00-index inverse-orphan: every registered doc must exist ------------
@@ -690,8 +707,6 @@ def test_provider_skill_mirrors_stay_in_sync():
 
     只枚举 **git 跟踪**的文件:.claude/.codex 里 gitignore 的本地物化副本
     是 runtime 投影,不是仓库契约,不得让本地状态打红共享门。"""
-    import subprocess
-
     repo = _REPO
     tracked = subprocess.run(
         [
