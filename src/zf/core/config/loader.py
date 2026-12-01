@@ -327,12 +327,15 @@ def _expand_env_in_parsed(
     placeholders: dict[str, str] | None = None,
 ) -> object:
     if isinstance(node, str):
+        if placeholders is None:
+            return _expand_env_vars(node, env)
+        if not placeholders:
+            return node
         restored = node
-        if placeholders:
-            for token, expr in placeholders.items():
-                if token in restored:
-                    restored = restored.replace(token, expr)
-        return _expand_env_vars(restored, env)
+        for token, expr in placeholders.items():
+            if token in restored:
+                restored = restored.replace(token, _expand_env_vars(expr, env))
+        return restored
     if isinstance(node, list):
         return [_expand_env_in_parsed(item, env, placeholders) for item in node]
     if isinstance(node, dict):

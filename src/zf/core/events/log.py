@@ -63,16 +63,31 @@ def _copy_events(
 
 def _boundary_marker(path: Path, offset: int) -> bytes | None:
     """Remember the old complete-line boundary across truncate-and-regrow."""
+    import hashlib
+
     if offset <= 0:
         return b""
-    length = min(offset, 128)
     try:
         with path.open("rb") as handle:
-            handle.seek(offset - length)
-            marker = handle.read(length)
+            if offset <= 8 * 1024 * 1024:
+                data = handle.read(offset)
+                if len(data) != offset:
+                    return None
+                return hashlib.blake2b(data, digest_size=16).digest()
+            head = handle.read(65536)
+            handle.seek(max(0, offset // 2 - 32768))
+            mid = handle.read(65536)
+            handle.seek(max(0, offset - 65536))
+            tail = handle.read(65536)
     except OSError:
         return None
-    return marker if len(marker) == length else None
+    if len(tail) != 65536:
+        return None
+    h = hashlib.blake2b(digest_size=16)
+    h.update(head)
+    h.update(mid)
+    h.update(tail)
+    return h.digest()
 
 
 class EventLedgerAdvanced(ValueError):
@@ -401,11 +416,14 @@ class EventLog:
         try:
             stat = self.path.stat()
             identity = (stat.st_dev, stat.st_ino)
+            file_marker = _boundary_marker(self.path, stat.st_size)
             key = (
                 str(self.path.resolve()),
                 identity,
                 stat.st_mtime_ns,
+                stat.st_ctime_ns,
                 stat.st_size,
+                file_marker,
                 "unsigned",
                 self.allow_unsigned,
             )
@@ -423,7 +441,7 @@ class EventLog:
             )
         except OSError:
             archive_inventory = None
-        fold_key = None if key is None else (key[0], key[1], key[4], key[5])
+        fold_key = None if key is None else (key[0], key[1], key[6], key[7])
         if (
             fold_key is not None
             and archive_inventory is not None
@@ -432,12 +450,12 @@ class EventLog:
             if (
                 entry is not None
                 and entry["archives"] == archive_inventory
-                and key[3] >= entry["consumed"]
+                and key[4] >= entry["consumed"]
                 and _boundary_marker(self.path, entry["consumed"]) == entry.get("marker")
             ):
                 # Append-only tail: decode just the new bytes.
                 tail, tail_bytes = self._parse_tail(
-                    self.path, entry["consumed"], key[3],
+                    self.path, entry["consumed"], key[4],
                 )
                 folded = entry["events"] + tuple(tail) if tail else entry["events"]
                 marker = _boundary_marker(self.path, entry["consumed"] + tail_bytes)

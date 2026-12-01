@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from zf.cli import main
+from zf.cli.main import main
 from zf.cli.start import _acquire_lock
 from zf.core.config.loader import load_config, validate_config
 from zf.core.errors.circuit_breaker import CircuitBreaker, CircuitState
