@@ -4,22 +4,120 @@ from __future__ import annotations
 from datetime import datetime
 from datetime import timezone
 from fastapi import Request
+from fastapi.responses import JSONResponse
 from pathlib import Path
+from starlette.requests import HTTPConnection
+from urllib.parse import urlsplit
 from zf.core.events.segments import list_event_segments
 from zf.core.security.redaction import redact_event
 from zf.core.security.redaction import redact_obj
 from zf.core.state.locks import locked_path
 import json
 import os
+import secrets
 from zf.web.projections.common import _append_jsonl, _line_count, _read_jsonl_dicts
+
+_CORS_SAFELISTED_MEDIA_TYPES = frozenset({
+    "text/plain",
+    "application/x-www-form-urlencoded",
+    "multipart/form-data",
+})
 
 
 async def _request_json(request: Request) -> dict:
     try:
-        payload = await request.json()
+        raw = await request.body()
+    except Exception:
+        return {}
+    if not raw or not raw.strip():
+        return {}
+    media_type = (request.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+    if media_type and media_type != "application/json" and not media_type.endswith("+json"):
+        return {}
+    try:
+        payload = json.loads(raw)
     except Exception:
         return {}
     return payload if isinstance(payload, dict) else {}
+
+
+def _same_origin_url(raw_url: str, *, expected_scheme: str, expected_host: str) -> bool:
+    if not expected_host:
+        return False
+    try:
+        parsed = urlsplit(raw_url.strip())
+    except ValueError:
+        return False
+    return (
+        parsed.scheme.lower() == expected_scheme.lower()
+        and bool(parsed.netloc)
+        and parsed.netloc.lower() == expected_host.lower()
+    )
+
+
+class StandaloneCsrfMiddleware:
+    """Block cross-origin and simple-request CSRF on standalone Web mutations."""
+
+    def __init__(self, app: object) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict, receive: object, send: object) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)  # type: ignore[operator]
+            return
+        method = str(scope.get("method") or "GET").upper()
+        if method in {"GET", "HEAD", "OPTIONS"} or "zf.access" in scope:
+            await self.app(scope, receive, send)  # type: ignore[operator]
+            return
+        from zf.web.local_login import current_grant
+
+        if current_grant.get() is not None:
+            await self.app(scope, receive, send)  # type: ignore[operator]
+            return
+        conn = HTTPConnection(scope)
+        configured_token = os.environ.get("ZF_WEB_ACTION_TOKEN", "")
+        supplied = conn.headers.get("x-zf-web-token") or _bearer_token(
+            conn.headers.get("authorization"),
+        )
+        if configured_token and supplied and secrets.compare_digest(supplied, configured_token):
+            await self.app(scope, receive, send)  # type: ignore[operator]
+            return
+
+        expected_scheme = "https" if scope.get("scheme") == "https" else "http"
+        host = conn.headers.get("host", "")
+        origin = conn.headers.get("origin", "").strip()
+        reason = ""
+        if origin:
+            trimmed = origin.rstrip("/")
+            if not _same_origin_url(trimmed, expected_scheme=expected_scheme, expected_host=host):
+                reason = "cross-origin mutation blocked"
+            else:
+                parsed = urlsplit(trimmed)
+                if trimmed.lower() != f"{parsed.scheme.lower()}://{parsed.netloc.lower()}":
+                    reason = "cross-origin mutation blocked"
+        if not reason:
+            fetch_site = conn.headers.get("sec-fetch-site", "").strip().lower()
+            if fetch_site and fetch_site not in {"same-origin", "none"}:
+                reason = "cross-site mutation blocked"
+        if not reason and not origin:
+            referer = conn.headers.get("referer", "").strip()
+            if referer and not _same_origin_url(
+                referer, expected_scheme=expected_scheme, expected_host=host,
+            ):
+                reason = "cross-origin referer blocked"
+        if not reason:
+            media_type = (conn.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+            if media_type in _CORS_SAFELISTED_MEDIA_TYPES:
+                reason = "CORS-safelisted content-type rejected for state-changing request"
+
+        if reason:
+            resp = JSONResponse(
+                {"ok": False, "status": "csrf_blocked", "reason": reason},
+                status_code=403,
+            )
+            await resp(scope, receive, send)  # type: ignore[arg-type]
+            return
+        await self.app(scope, receive, send)  # type: ignore[operator]
 
 
 def _idempotency_path(state_dir: Path) -> Path:

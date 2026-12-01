@@ -108,6 +108,31 @@ def build_webchat_router(
         current_profile = AgentProfileBuilder(
             ctx.state_dir, project_root=ctx.project_root,
         ).current("kanban-agent")
+        recent_interactions = turns.list_interactions(
+            project_id=project_id,
+            conversation_id=conversation_id,
+            thread_id=thread_id,
+            limit=160,
+        )
+        pending_interactions = turns.list_interactions(
+            project_id=project_id,
+            conversation_id=conversation_id,
+            thread_id=thread_id,
+            status="pending",
+            limit=500,
+        )
+        seen_keys = {
+            (str(item.get("interaction_id") or ""), int(item.get("revision") or 0))
+            for item in recent_interactions
+        }
+        interactions = [
+            *recent_interactions,
+            *[
+                item for item in pending_interactions
+                if (str(item.get("interaction_id") or ""), int(item.get("revision") or 0))
+                not in seen_keys
+            ],
+        ]
         payload = {
             "schema_version": "webchat-runtime.v1",
             "rollout": {
@@ -125,12 +150,8 @@ def build_webchat_router(
                 thread_id=thread_id,
                 limit=160,
             ),
-            "interactions": turns.list_interactions(
-                project_id=project_id,
-                conversation_id=conversation_id,
-                thread_id=thread_id,
-                limit=160,
-            ),
+            "interactions": interactions,
+            "pending_interaction_count": len(pending_interactions),
             "queue": turns.list_queue(
                 project_id=project_id,
                 conversation_id=conversation_id,
@@ -251,14 +272,19 @@ def build_webchat_router(
             "consumed": consumed,
             "resume_requested": payload.get("resume") is not False,
         })
+        current_turn = turns.get(str(item["turn_id"]))
+        should_resume = consumed or (
+            str(item.get("status") or "") == "answered"
+            and str(current_turn.get("state") or "") == "resume_queued"
+        )
         resumed = None
         if (
-            consumed
+            should_resume
             and payload.get("resume") is not False
             and resume_turn is not None
             and item.get("kind") == "ask_user"
         ):
-            resumed = resume_turn(ctx, turns.get(str(item["turn_id"])), item)
+            resumed = resume_turn(ctx, current_turn, item)
         elif consumed and payload.get("resume") is False:
             resumed = {"status": "resolved_without_resume"}
         elif consumed:

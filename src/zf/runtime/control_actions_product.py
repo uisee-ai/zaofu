@@ -19,6 +19,7 @@ from zf.runtime.control_actions_helpers import _task_id_from_payload
 from zf.runtime.control_actions_helpers import _task_metadata_payload
 from zf.runtime.control_actions_helpers import _task_priority
 from zf.runtime.control_actions_helpers import _task_updates_from_payload
+from zf.runtime.control_actions_helpers import task_has_completion_gate_evidence
 from zf.runtime.control_actions_helpers import _workflow_stage
 from zf.runtime.operator_intent import infer_operator_intent
 from zf.runtime.operator_intent import validate_operator_intent_payload
@@ -694,6 +695,21 @@ class ProductActionsMixin:
                 reason="no supported task fields to update",
                 status_code=422,
                 status="invalid_payload",
+            )
+
+        if (
+            updates.get("status") == "done"
+            and task.status != "done"
+            and not task_has_completion_gate_evidence(task, self.writer.event_log)
+        ):
+            return self._failed(
+                requested=requested,
+                action=action,
+                requested_action=requested_action,
+                task_id=task_id,
+                reason="terminal status 'done' requires verification gate evidence",
+                status_code=409,
+                status="gate_evidence_required",
             )
 
         if "contract" in updates and current_authority_revision(task):
