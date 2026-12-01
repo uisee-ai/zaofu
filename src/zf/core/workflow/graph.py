@@ -132,6 +132,13 @@ class WorkflowGraphCompiler:
         diagnostics: list[dict[str, str]] = []
         event_producers = _event_producers(config)
         event_consumers = _event_consumers(config)
+        from zf.core.workflow.flow_metadata import flow_metadata_for
+        if flow_metadata_for(config, "workflow").get("program_control"):
+            from zf.core.workflow.run_program_stages import READY
+            nodes.append(WorkflowNode(node_id="kernel:program-frontier", stage_id="", type="program_frontier",
+                                      label="WRC program frontier", trigger="workflow.invoke.requested",
+                                      success_event=READY, action="project_ready_operations"))
+            event_producers.setdefault(READY, []).append("kernel:program-frontier")
 
         for role in config.roles:
             role_ref = _role_ref(role)

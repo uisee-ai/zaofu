@@ -529,6 +529,8 @@ def test_stdin_semantic_submit_fills_identity_and_emits_canonical_event(tmp_path
     hydrated = hydrate_profiled_control_result_event(runtime.state_dir, canonical)
     assert hydrated.payload["implementation_result"]["task_id"] == "T1"
     assert sum(event.type == "workflow.call.result.admitted" for event in events) == 1
+    # A replay of the same activation must preserve the consumed submit capability.
+    prepared.bind_worker_capabilities(runtime.state_dir)
     with pytest.raises(ResultSubmitError) as duplicate:
         service.submit(
             operation_id=prepared.operation_id,

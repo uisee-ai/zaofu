@@ -117,6 +117,7 @@ def admission_catalog(config: Any, project_root: Path) -> dict[str, Any]:
 def admission_contract(catalog: Mapping[str, Any]) -> dict[str, Any]:
     """Pin the same effective catalog in the provider prompt and request hash."""
     return {
+        **({"run_program": catalog["run_program"]} if "run_program" in catalog else {}),
         "effective_policy_digest": catalog["effective_policy_digest"],
         "execution_catalog": catalog["execution_catalog"],
         "template_contracts": catalog["template_contracts"],
@@ -152,6 +153,12 @@ def synthesis_prompt(
         **admission_contract(catalog),
         "requirement": dict(requirement),
     }
+    if catalog.get("run_program", {}).get("software_request"):
+        from zf.runtime.software_program_proposal import software_prompt
+        return software_prompt(contract)
+    if "run_program" in catalog:
+        from zf.runtime.workflow_program_proposal import program_prompt
+        return program_prompt(contract)
     return (
         "Use the zf-workflow-synthesis method. Return exactly one JSON object "
         "with no prose or code fence. Do not emit expanded config, handlers, "
@@ -201,7 +208,9 @@ def synthesis_prompt(
         "previous_proposal_digest and previous_run_id, for a newly approved successor Proposal. "
 
         "Optional stage_teams.task_verify={mode:'oa_run_plan',reason} assigns independent verification "
-        "at pre_impl; candidate_verify={width,reason} assigns bounded Reader seats and requires "
+        "at pre_impl. Its optional specialist_roles lists eligible Reader instances from requested_roles. "
+        "The OA chooses individual obligations and seats only after reading the approved Plan. "
+        "candidate_verify={width,reason} assigns bounded Reader seats and requires "
         "complete freeze-bound coverage. For distinct evidence owners declare candidate_verify.members using "
         "one existing stage obligation per selected verification pool seat in requested_roles. Its input_refs reserve Plan IDs "
         "(acceptance:TASK/AC, journey:ID, integration:ID) for that seat. judge={reason,author,members} chooses a named authorized_judges instance as formal "

@@ -397,6 +397,12 @@ def build_workflow_request_router(
             )
         proposal: dict[str, Any] = {}
         artifacts: dict[str, Any] = {}
+        from zf.runtime.workflow_program_proposal import review_program
+        try:
+            if authored := review_program(context.state_dir, result):
+                artifacts["run_program"] = authored
+        except (OSError, ValueError) as exc:
+            return JSONResponse({"ok": False, "reason": str(exc)}, status_code=409)
         if events is None:
             events = event_log_from_project(context.state_dir, config=context.config).read_all()
         try:

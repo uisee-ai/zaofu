@@ -127,6 +127,7 @@ def test_plan_package_binds_approved_obligations_into_immutable_reader_assignmen
     team = _team()
     spec = product._spec()
     spec["candidate_reader_assignments"] = _assignments()
+    spec["candidate_reader_assignments"][0]["plan_reads"] = {"task_map": ["$.tasks[0].acceptance_criteria"]}
     args = dict(state_dir=state, project_root=tmp_path, events=[], workflow_run_id=product.RUN_ID,
                 flow_kind="prd", producer_stage_id="prd-plan", goal_id="GOAL",
                 metadata={"artifact_package": {"mode": "blocking"}, "stage_teams": {"candidate_verify": team},

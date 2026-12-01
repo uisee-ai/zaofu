@@ -330,7 +330,7 @@ def build_skill_lock_entries(
         )
         materialized_to = None
         if materialized_paths and skill in materialized_paths:
-            materialized_to = _display_path(materialized_paths[skill], project_root)
+            materialized_to = _projection_path(materialized_paths[skill], project_root)
         entries.append(SkillLockEntry(
             role=role.name,
             instance_id=role.instance_id,
@@ -582,6 +582,13 @@ def _format_collision_candidates(
         f"{candidate.source_name}:{_display_path(candidate.path, project_root)}"
         for candidate in resolution.collision_candidates
     )
+
+
+def _projection_path(path: Path, project_root: Path) -> str:
+    # Keep the discovery path even when the projection is a symlink to the source.
+    if path.is_relative_to(project_root):
+        return str(path.relative_to(project_root))
+    return str(path)
 
 
 def _display_path(path: Path, project_root: Path) -> str:

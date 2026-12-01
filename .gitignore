@@ -28,12 +28,10 @@ htmlcov/
 **/.zf*/
 
 # Local/private planning and release notes
-/docs/design/
-docs/*
-!docs/manual/
-!docs/manual/**
-!docs/releases/
-!docs/releases/**
+/docs/*
+!/docs/manual/
+!/docs/manual/**
+artifacts/
 backlogs/
 tasks/
 !tests/fixtures/**/tasks/

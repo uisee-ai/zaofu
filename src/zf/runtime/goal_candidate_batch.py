@@ -54,23 +54,36 @@ def bind_goal_candidate_batch(
         candidate_event_id=candidate.id,
         candidate_payload=dict(candidate.payload),
     )
-    starts = [e for e in declarations if e.payload["trigger_event_id"] == candidate.id]
-    if len(starts) != 1:
-        return missing
     verified_candidate = candidate
     if candidate.payload.get("freeze_receipt_ref"):
         from zf.runtime.candidate_verification_authority import frozen_candidate_for_payload
+        from zf.runtime.fanout_retrigger_guard import is_stall_trigger_copy, stall_trigger_original
 
+        # A structural redelivery belongs to one dispatch cohort; an explicit
+        # re-verification remains a distinct cohort even on the same native freeze.
+        dispatch = stall_trigger_original(events, candidate)
+        if candidate.origin != "kernel" or not dispatch or dispatch.origin != "kernel":
+            return missing
+        starts = [
+            e for e in declarations
+            if e.payload["trigger_event_id"] == dispatch.id
+            or is_stall_trigger_copy(by_id[e.payload["trigger_event_id"]], dispatch)
+        ]
+        history = list(events)
         try:
-            pinned = frozen_candidate_for_payload(
-                list(events), run, payload={"candidate_event_id": candidate.id}
-            )
-            latest = frozen_candidate_for_payload(list(events), run, payload={})
+            pinned = frozen_candidate_for_payload(history, run, payload={"candidate_event_id": dispatch.id})
+            latest = frozen_candidate_for_payload(history, run, payload={})
         except ValueError:
             return missing
-        if not pinned or not latest or pinned.id != latest.id:
+        root = stall_trigger_original(events, pinned) if pinned else None
+        active_root = stall_trigger_original(events, latest) if latest else None
+        if not root or not active_root or root.origin != "kernel" or root.id != active_root.id:
             return missing
-        verified_candidate = pinned
+        verified_candidate = root
+    else:
+        starts = [e for e in declarations if e.payload["trigger_event_id"] == candidate.id]
+    if len(starts) != 1:
+        return missing
     start = starts[0]
     fanout = start.payload.get("fanout_id")
     scoped = [e for e in events[events.index(start) + 1 :] if e.payload.get("fanout_id") == fanout]
@@ -129,13 +142,7 @@ def bind_goal_candidate_batch(
             route = "verify.parity_scan.requested"
         if route:
             discovery = reader_fanout_trigger(events, by_id, closure_source.payload.get("fanout_id"))
-            if (
-                not discovery
-                or discovery.type != route
-                or discovery.origin != "kernel"
-                or (discovery.payload.get("verification_event_id") or discovery.causation_id)
-                != publication.id
-            ):
+            if not discovery_follows_publication(events, by_id, discovery, route, publication.id):
                 return missing
         elif closure_source != publication:
             return missing
@@ -212,6 +219,52 @@ def bind_goal_candidate_batch(
         verification_batch_event_id=publication.id,
         verification_member_event_ids=tuple(terminals.values()),
     )
+
+
+def discovery_follows_publication(
+    events: Sequence[ZfEvent],
+    by_id: Mapping[str, ZfEvent],
+    request: ZfEvent | None,
+    request_type: str,
+    publication: str,
+) -> bool:
+    """Bind both Judge admission and completion to the same verified Discovery ancestry."""
+    while request and request.origin == "kernel" and request.type == request_type:
+        explicit = request.payload.get("verification_event_id")
+        if explicit or request.causation_id == publication:
+            return (explicit or request.causation_id) == publication
+        if request_type != "flow.discovery.requested" or request.payload.get("source_event_id") != publication:
+            return False
+        failure = by_id.get(request.causation_id)
+        aggregate = by_id.get(failure.causation_id) if failure else None
+        if (
+            not failure or failure.origin != "kernel" or failure.type != "flow.discovery.failed"
+            or not aggregate or aggregate.origin != "kernel" or aggregate.type != "fanout.aggregate.completed"
+            or aggregate.payload.get("status") != "failed" or not failure.payload.get("fanout_id")
+            or aggregate.payload.get("fanout_id") != failure.payload["fanout_id"]
+            or not events.index(aggregate) < events.index(failure) < events.index(request)
+        ):
+            return False
+        starts = [
+            e for e in events[:events.index(aggregate)]
+            if e.origin == "kernel" and e.type == "fanout.started"
+            and e.payload.get("fanout_id") == failure.payload["fanout_id"]
+        ]
+        if len(starts) != 1:
+            return False
+        parent = by_id.get(starts[0].payload.get("trigger_event_id"))
+        if (
+            not parent or events.index(parent) >= events.index(starts[0])
+            or request.payload.get("rework_of") not in (failure.id, parent.id)
+        ):
+            return False
+        identity = ("candidate_ref", "candidate_head_commit", "task_map_generation", "plan_artifact_package_digest")
+        if any(not parent.payload.get(k) or parent.payload[k] != failure.payload.get(k)
+               or parent.payload[k] != request.payload.get(k) for k in identity):
+            return False
+        request = parent
+    return False
+
 
 def _original_closure_source(events, by_id, closure):
     """Follow verified Judge rework edges to the original publication or discovery."""

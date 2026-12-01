@@ -20,6 +20,7 @@ from zf.core.state.locks import FileLock
 from zf.core.state.role_sessions import RoleSessionRegistry
 from zf.runtime.event_window import read_runtime_events
 from zf.runtime.git_capture import capture_git_state
+from zf.runtime.role_lifecycle_admission import lifecycle_epoch, suspend_lease_blocker
 from zf.runtime.run_admission import fold_terminal_run_scope
 from zf.runtime.transport import (
     transport_error_diagnostics,
@@ -134,9 +135,6 @@ class RoleLifecycleRuntimeMixin:
             project_root=self.project_root,
         ) if task_id else None
         overlay_paths = overlays.paths if overlays is not None else {}
-        if not role.skills and not overlay_paths:
-            return []
-
         materialized = materialize_role_skills(
             config=self.config,
             project_root=self.project_root,
@@ -147,10 +145,9 @@ class RoleLifecycleRuntimeMixin:
             execution_runtime_root=execution_runtime_root,
             skill_overrides=overlay_paths,
         )
-        materialized_paths = (
-            materialized.materialized_paths_under(self.project_root)
-            if materialized is not None else {}
-        )
+        if materialized is None:
+            return []
+        materialized_paths = materialized.materialized_paths_under(self.project_root)
         entries = build_skill_lock_entries(
             project_root=self.project_root,
             state_dir=self.state_dir,
@@ -162,47 +159,46 @@ class RoleLifecycleRuntimeMixin:
             skill_overrides=overlay_paths,
         )
         upsert_skills_lockfile(state_dir=self.state_dir, entries=entries)
-        if materialized is not None:
-            manifest_payload = materialized.to_payload()
-            treatment = freeze_skill_dispatch_treatment(
-                state_dir=self.state_dir,
-                role_instance=role.instance_id,
-                task_id=str(task_id or ""),
-                run_id=str(self._current_run_id() or ""),
-                selected_overlays=overlays.selected if overlays else (),
-                lock_entries=entries,
-                manifest_payload=manifest_payload,
+        manifest_payload = materialized.to_payload()
+        treatment = freeze_skill_dispatch_treatment(
+            state_dir=self.state_dir,
+            role_instance=role.instance_id,
+            task_id=str(task_id or ""),
+            run_id=str(self._current_run_id() or ""),
+            selected_overlays=overlays.selected if overlays else (),
+            lock_entries=entries,
+            manifest_payload=manifest_payload,
+        )
+        if task_id:
+            active_tasks = getattr(
+                self,
+                "_active_skill_treatment_tasks",
+                None,
             )
-            if task_id:
-                active_tasks = getattr(
-                    self,
-                    "_active_skill_treatment_tasks",
-                    None,
-                )
-                if active_tasks is None:
-                    active_tasks = {}
-                    self._active_skill_treatment_tasks = active_tasks
-                active_tasks[role.instance_id] = str(task_id)
-            occurrence = self.event_writer.append(ZfEvent(
-                type="skills.materialized",
-                actor="zf-cli",
-                task_id=task_id,
-                payload={
-                    **manifest_payload,
-                    "skill_dispatch_treatment_ref": str(
-                        treatment.get("ref") or ""
-                    ),
-                    "skill_dispatch_treatment_digest": str(
-                        treatment.get("sha256") or ""
-                    ),
-                    "overlay": {
-                        "selected": list(overlays.selected) if overlays else [],
-                        "excluded_count": len(overlays.excluded) if overlays else 0,
-                    },
+            if active_tasks is None:
+                active_tasks = {}
+                self._active_skill_treatment_tasks = active_tasks
+            active_tasks[role.instance_id] = str(task_id)
+        occurrence = self.event_writer.append(ZfEvent(
+            type="skills.materialized",
+            actor="zf-cli",
+            task_id=task_id,
+            payload={
+                **manifest_payload,
+                "skill_dispatch_treatment_ref": str(
+                    treatment.get("ref") or ""
+                ),
+                "skill_dispatch_treatment_digest": str(
+                    treatment.get("sha256") or ""
+                ),
+                "overlay": {
+                    "selected": list(overlays.selected) if overlays else [],
+                    "excluded_count": len(overlays.excluded) if overlays else 0,
                 },
-            ))
-            if occurrence.type == "skills.materialized" and task_id:
-                self._skill_materialization_events[role.instance_id] = (str(task_id), occurrence.id)
+            },
+        ))
+        if occurrence.type == "skills.materialized" and task_id:
+            self._skill_materialization_events[role.instance_id] = (str(task_id), occurrence.id)
         return entries
 
     def _role_is_on_demand(self, role: RoleConfig) -> bool:
@@ -565,7 +561,7 @@ class RoleLifecycleRuntimeMixin:
         state = str(meta.get("lifecycle_state") or "active")
         if state in _TRANSITIONAL_LIFECYCLE_STATES:
             return False, "lifecycle_transition_in_progress", {"state": state}
-        last_transition = _epoch_from_value(meta.get("lifecycle_transition_at"))
+        last_transition = lifecycle_epoch(meta.get("lifecycle_transition_at"))
         if (
             last_transition is not None
             and now - last_transition < role.lifecycle.cooldown_seconds
@@ -574,14 +570,14 @@ class RoleLifecycleRuntimeMixin:
 
         heartbeat_at, heartbeat = registry.get_last_heartbeat(role.instance_id)
         heartbeat = heartbeat or {}
-        last_action = _epoch_from_value(heartbeat.get("last_action_ts"))
-        received_at = _epoch_from_value(heartbeat_at)
+        last_action = lifecycle_epoch(heartbeat.get("last_action_ts"))
+        received_at = lifecycle_epoch(heartbeat_at)
         if last_action is not None and received_at is not None:
             # Preserve genuinely older activity, but never let a worker clock
             # move activity beyond the kernel receipt (including after restart).
             last_action = min(received_at, last_action)
         if last_action is None:
-            last_action = _epoch_from_value(meta.get("lifecycle_active_at"))
+            last_action = lifecycle_epoch(meta.get("lifecycle_active_at"))
         if last_action is None:
             return False, "idle_currentness_unproven", {}
         idle_seconds = max(0.0, now - last_action)
@@ -700,7 +696,13 @@ class RoleLifecycleRuntimeMixin:
                 task_ids.append(task.id)
         return task_ids
 
-    def _suspend_role(self, role: RoleConfig, *, now: float) -> None:
+    def _suspend_role(self, role: RoleConfig, *, now: float) -> bool | None:
+        """Return False for a deferred stop, True on suspension, or None on transport failure."""
+        blocker = suspend_lease_blocker(self, instance_id=role.instance_id, now=now)
+        if blocker:
+            reason, details = blocker
+            self._record_suspend_rejection(role, reason=reason, details=details, now=now)
+            return False
         registry = self._role_lifecycle_registry()
         registry.update_instance_meta(
             role.instance_id,
@@ -770,6 +772,8 @@ class RoleLifecycleRuntimeMixin:
             },
         )
 
+        return True
+
     def _record_suspend_rejection(
         self,
         role: RoleConfig,
@@ -781,7 +785,7 @@ class RoleLifecycleRuntimeMixin:
         registry = self._role_lifecycle_registry()
         meta = registry.instance_meta().get(role.instance_id, {})
         previous = str(meta.get("lifecycle_suspend_rejection") or "")
-        previous_at = _epoch_from_value(
+        previous_at = lifecycle_epoch(
             meta.get("lifecycle_suspend_rejection_at")
         )
         if (
@@ -912,27 +916,6 @@ def _managed_skill_dirty_files(
         for path in dirty_files
         if any(path == root or path.startswith(root + "/") for root in managed_roots)
     ]
-
-
-def _epoch_from_value(value: object) -> float | None:
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, (int, float)):
-        return float(value)
-    text = str(value or "").strip()
-    if not text:
-        return None
-    try:
-        return float(text)
-    except ValueError:
-        pass
-    try:
-        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed.timestamp()
 
 
 def _iso_from_epoch(value: float) -> str:

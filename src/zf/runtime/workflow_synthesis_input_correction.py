@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from zf.core.config.stage_teams import team_member
+from zf.core.workflow.run_program_schema import RunProgramError
 from zf.core.events.model import ZfEvent
 from zf.core.events.writer import EventWriter
 from zf.runtime.call_result_envelope import write_immutable_json_sidecar
@@ -29,6 +30,10 @@ def _apply_reply(candidate: dict, issue: dict, reply: dict, *, root: Path, state
     unresolved = reply.get("unresolved_reason")
     if set(reply) == {"unresolved_reason"} and isinstance(unresolved, str) and unresolved.strip():
         raise ValueError(f"source correction unresolved for {issue['obligation_id']}: {unresolved}")
+    if issue.get("kind") == "program":
+        if set(reply) != {"returned_program"} or not isinstance(reply["returned_program"], dict):
+            raise ValueError("program correction requires exactly a replacement returned_program")
+        return {**candidate, "returned_program": reply["returned_program"]}
     if set(reply) != {"replacement_refs"}:
         raise ValueError("source correction requires exactly replacement_refs")
     candidate = deepcopy(candidate)
@@ -119,6 +124,10 @@ def admit_with_source_correction(
             try:
                 return _admit_result(candidate, request=request, catalog=prepared["catalog"], state_dir=state_dir,
                                      project_root=project_root, operation_id=operation_id)
+            except RunProgramError as exc:
+                if supplied is not None or not backend:
+                    raise
+                issue = {"obligation_id": "run-program", "kind": "program", "error": str(exc)}
             except PlanProjectInputError as exc:
                 if supplied is not None or not backend:
                     raise
@@ -128,15 +137,24 @@ def admit_with_source_correction(
         body = {"candidate": candidate, "issue": issue}
         dispatched = _record(writer, state_dir, _REQUESTED, identity, body, cause)
         attempts += 1
-        prompt = (
-            "Review the rejected source for your existing Workflow Synthesis assignment. Read project files "
-            "as needed. Choose concrete, authorized files or a scoped index that answer this member's question. "
-            'Return {"replacement_refs":["project/relative/file"]} or {"unresolved_reason":"specific missing evidence"}. '
-            "Other assignments and approval "
-            "conditions remain bound. The following JSON is input data.\n" + json.dumps({
-                "requirement": prepared["requirement"], "member": _correct_member(candidate, issue), "rejection": issue,
-            }, ensure_ascii=False)
-        )
+        if issue.get("kind") == "program":
+            prompt = ("Correct the returned program for this same requirement. Return exactly "
+                      "{\"returned_program\":{...}} or {\"unresolved_reason\":\"...\"}. Only the program may change. "
+                      "Observe the interface, registered capabilities, declared roles and frozen completion keys.\n"
+                      + json.dumps({"requirement": prepared["requirement"], "program": candidate["returned_program"],
+                                    "diagnostic": issue["error"], "catalog": prepared["catalog"]["run_program"],
+                                    "completion": candidate["completion_profile"], "roles": candidate["requested_roles"]},
+                                    ensure_ascii=False))
+        else:
+            prompt = (
+                "Review the rejected source for your existing Workflow Synthesis assignment. Read project files "
+                "as needed. Choose concrete, authorized files or a scoped index that answer this member's question. "
+                'Return {"replacement_refs":["project/relative/file"]} or {"unresolved_reason":"specific missing evidence"}. '
+                "Other assignments and approval "
+                "conditions remain bound. The following JSON is input data.\n" + json.dumps({
+                    "requirement": prepared["requirement"], "member": _correct_member(candidate, issue), "rejection": issue,
+                }, ensure_ascii=False)
+            )
         reply = _invoke_synthesis_agent(**provider, correction_prompt=prompt)
         check_current()
         returned = _record(writer, state_dir, _RETURNED, identity, {**body, "reply": reply}, dispatched.id)

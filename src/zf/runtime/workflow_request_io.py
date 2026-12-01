@@ -8,6 +8,10 @@ from pathlib import Path
 from typing import Any
 
 
+def compact_text(value: object) -> str:
+    return " ".join(str(value or "").strip().split())
+
+
 def read_json(path: Path) -> dict[str, Any]:
     if not str(path) or not path.exists():
         return {}

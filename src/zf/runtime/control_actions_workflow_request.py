@@ -299,7 +299,10 @@ class WorkflowRequestActionsMixin:
         if (payload.get("task_id") and not payload.get("task_input_binding")
                 and (payload.get("prepare_workflow") or payload.get("kind", "auto") == "auto")):
             try:
+                goal = payload.get("objective") if payload.get("author_program") is True else None
                 payload = task_preparation_payload(self.state_dir, payload)
+                if goal and goal != payload["objective"]:
+                    payload["objective"] += "\n\n" + str(goal)
             except ValueError as exc:
                 return self._failed(requested=requested, action=action,
                     requested_action=requested_action, task_id=str(payload["task_id"]),

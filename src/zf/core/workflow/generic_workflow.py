@@ -97,6 +97,14 @@ def prepare_generic_workflow(
     *,
     context: str,
 ) -> PreparedGenericWorkflow:
+    from zf.core.workflow.run_program_graph import VERSION, stage_graph
+    authored = spec.get("contractVersion") == VERSION
+    program_steps, program_control = {}, {}
+    if authored:
+        if set(spec) != {"contractVersion", "program"}:
+            raise GenericWorkflowError("authored Workflow requires exactly contractVersion and program")
+        spec, program_steps = stage_graph(spec["program"])
+        program_control = spec.pop("program_control", {})
     unknown = sorted(str(key) for key in spec if str(key) not in _TOP_LEVEL_KEYS)
     if unknown:
         raise GenericWorkflowError(
@@ -109,7 +117,7 @@ def prepare_generic_workflow(
             f"{GENERIC_WORKFLOW_CONTRACT_VERSION!r}"
         )
     intent = _identifier(spec.get("intent"), f"{context}.intent")
-    template = _identifier(spec.get("template"), f"{context}.template")
+    template = "" if authored else _identifier(spec.get("template"), f"{context}.template")
     tasks = spec.get("tasks")
     if not isinstance(tasks, list) or not tasks:
         raise GenericWorkflowError(f"{context}: tasks must be a non-empty list")
@@ -146,7 +154,8 @@ def prepare_generic_workflow(
         _one_of(spec, "completionProfile", "completion_profile"),
         context=context,
     )
-    template_contract = REGISTERED_TEMPLATES.get(template)
+    template_contract = ({"intents": ("artifact_delivery",), "completion_profiles": ("artifact_delivery",)}
+                         if authored else REGISTERED_TEMPLATES.get(template))
     if template_contract is None:
         raise GenericWorkflowError(
             f"{context}: template {template!r} is not registered"
@@ -272,6 +281,10 @@ def prepare_generic_workflow(
             legacy["dependencies"] = dependencies
         else:
             legacy["trigger"] = DEPENDENCY_BARRIER_EVENT
+        if program_control:
+            from zf.core.workflow.run_program_stages import READY
+            legacy.pop("dependencies", None)
+            legacy["trigger"] = READY
         legacy_tasks.append(legacy)
 
         dependency_events = [
@@ -308,8 +321,10 @@ def prepare_generic_workflow(
 
     contract_body = {
         "schema_version": GENERIC_WORKFLOW_CONTRACT_VERSION,
+        **({"program_control": program_control} if program_control else {}),
         "intent": intent,
         "template": template,
+        **({"program_steps": program_steps} if authored else {}),
         "entry": entry,
         "completion_profile": completion,
         "tasks": normalized_tasks,
@@ -342,6 +357,8 @@ def prepare_generic_workflow(
         "flow_kind": "workflow",
         "intent": intent,
         "workflow_template": template,
+        **({"program_control": program_control} if program_control else {}),
+        **({"program_steps": program_steps} if authored else {}),
         "generic_workflow_contract_digest": contract["contract_digest"],
         "completion_profile": completion["id"],
         "delivery_policy": "report_only",

@@ -116,13 +116,12 @@ code and tests.
 
 ### Skill language
 
-- For a new Skill, write the frontmatter `description` in English by default.
-  Describe the task that should trigger it. Use English for instructions shared
-  across languages and the audience's language for project-specific guidance.
-- Write deliverables in the language requested by the user or project. Preserve
-  source quotations, protocol literals, commands and identifiers verbatim.
-  If a translation is useful, keep one Skill ID and link the translation from
-  `references/` so readers can load it on demand.
+- Write new Skills in English, including the frontmatter `description`, body,
+  and instructional references. When optimizing an existing Skill, translate
+  its Chinese instructions into English. Describe when the Skill applies.
+- Keep the language requested for user-facing deliverables. Preserve exact
+  source quotations, localized product strings, protocol literals, commands,
+  and identifiers when they are evidence or part of a contract.
 - When changing an existing Skill's language, evaluate its description and
   body separately. For multilingual use, compare matched Chinese and English
   tasks, including an unrelated request for on-demand Skills.

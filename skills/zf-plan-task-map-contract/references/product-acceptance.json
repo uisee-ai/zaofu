@@ -14,13 +14,13 @@
     "user_journeys": [
       {
         "journey_id": "journey-save",
-        "title": "用户保存后可查看已保存内容",
+        "title": "Users can view their saved content after saving",
         "mandatory": true,
         "verification_tier": "e2e",
         "assertions": [
           {
             "assertion_id": "saved-content-visible",
-            "statement": "提交成功后界面显示与服务端保存值一致的内容",
+            "statement": "After a successful submission, the UI displays the value saved on the server",
             "observation_kind": "dom",
             "mandatory": true
           }
@@ -31,7 +31,7 @@
       {
         "check_id": "save-and-view",
         "task_ids": ["TASK-SAVE", "TASK-ASSEMBLY"],
-        "assertion": "重新打开页面时，显示的内容与已保存值一致"
+        "assertion": "Reopening the page displays the saved value"
       }
     ],
     "candidate_reader_assignments": [

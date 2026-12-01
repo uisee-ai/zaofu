@@ -28,6 +28,30 @@ from zf.runtime.task_contract_snapshot import (
 class CallResultAuthorityMixin:
     """Validate result identity against current canonical runtime authority."""
 
+    def _reconcile_stale_result_operation(self, event: ZfEvent, invalid: ZfEvent, *, task_id: str) -> None:
+        from zf.runtime.workflow_operation import load_workflow_operation
+
+        if self.operation_service is None:
+            return
+        identity = invalid.payload
+        operation = load_workflow_operation(self.event_log, identity["operation_id"])
+        if operation is None:
+            return
+        binding = {"operation_id": identity["operation_id"], "request_hash": identity["request_hash"],
+                   "workflow_run_id": identity["workflow_run_id"], "reason": "stale_call_result_superseded",
+                   "causation_id": invalid.id, "correlation_id": event.correlation_id or ""}
+        if operation["status"] == "settled":
+            self.operation_service.supersede(**binding, task_id=task_id,
+                                             reservation_id=str(operation.get("reservation_id") or ""))
+        elif (operation["operation_type"] == "task_verify_specialist" and operation["status"] == "running"
+              and event.type == "fanout.aggregate.completed"):
+            self.operation_service.block(**binding, task_id=str(operation.get("task_id") or ""),
+                                         details={"issues": identity["issues"]})
+        if operation["operation_type"] == "orchestrator_agent_semantic":
+            from zf.runtime.orchestrator_agent_obsolete import reconcile_obsolete_checkpoint_operations
+
+            reconcile_obsolete_checkpoint_operations(self.operation_service, operation_id=identity["operation_id"])
+
     def _task_result_currentness_issues(
         self,
         envelope: Mapping[str, Any],

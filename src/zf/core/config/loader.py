@@ -331,7 +331,7 @@ _KNOWN_COST_KEYS = frozenset({
     "pricing_refresh_timeout_seconds",
     "backend_accounting_modes",
 })
-_KNOWN_CHANNEL_KEYS = frozenset({"agent_profiles", "semantic_source_max_chars", "codex_context_window_tokens", "provider_timeout_seconds", "codex_model", "codex_reasoning_effort"})
+_KNOWN_CHANNEL_KEYS = frozenset({"skill_guidance_policy", "agent_profiles", "semantic_source_max_chars", "codex_context_window_tokens", "provider_timeout_seconds", "codex_model", "codex_reasoning_effort"})
 _KNOWN_CHANNEL_AGENT_PROFILE_KEYS = frozenset({
     "revision",
     "persona",
@@ -361,7 +361,7 @@ _KNOWN_WORKFLOW_KEYS = frozenset({
     "run_limits",
     "allow_unverified_candidate",  # ⑤c 合并候选树门显式豁免(2026-07-08)
     "candidate_quality_source",
-    "impl_self_check_required",
+    "impl_self_check_required", "product_milestone_policy",
     "orchestration",
 })
 _KNOWN_ROLE_KEYS = frozenset({
@@ -635,6 +635,14 @@ def _build_inline_overrides(data: dict | None) -> "WorkflowInlineOverrides":
             data.get("audit_event") or "workflow.inline_override"
         ),
     )
+
+
+def _product_milestone_policy(raw: object) -> dict:
+    from zf.core.workflow.product_milestone_policy import parse_policy
+    try:
+        return parse_policy(raw)
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
 
 
 def _parse_plan_approval_enabled(raw: object, *, default: bool = False) -> bool:
@@ -3009,6 +3017,7 @@ def load_config(path: Path, *, source_text: str | None = None) -> ZfConfig:
             impl_self_check_required=bool(
                 workflow_data.get("impl_self_check_required", False)
             ),
+            product_milestone_policy=_product_milestone_policy(workflow_data.get("product_milestone_policy", {})),
             orchestration=_build_workflow_orchestration(
                 workflow_data.get("orchestration")
             ),
@@ -3224,7 +3233,9 @@ def load_config(path: Path, *, source_text: str | None = None) -> ZfConfig:
     if cfg.workflow.generic_workflows:
         from zf.core.workflow.bounded_agent import validate_bounded_agent_config
         try:
+            from zf.core.workflow.run_program_graph import validate_program_config
             validate_bounded_agent_config(cfg)
+            validate_program_config(cfg)
         except ValueError as exc:
             raise ConfigError(str(exc)) from exc
         from zf.core.config.schema_profiles import (
@@ -4746,6 +4757,7 @@ def _build_channel(data: object) -> ChannelConfig:
         raise ConfigError("channel.provider_timeout_seconds must be an integer between 0 and 7200")
     try:
         return ChannelConfig(agent_profiles=profiles, semantic_source_max_chars=budget,
+                             skill_guidance_policy=data.get("skill_guidance_policy", "full"),
                              codex_context_window_tokens=context_window, provider_timeout_seconds=timeout,
                              codex_model=data.get("codex_model", ""),
                              codex_reasoning_effort=data.get("codex_reasoning_effort", ""))

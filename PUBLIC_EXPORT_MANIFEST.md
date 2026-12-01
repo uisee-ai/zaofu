@@ -1,5 +1,9 @@
 # ZaoFu Public Export Manifest
 
+The current GitHub dev publication permits only `docs/manual/` under the root `docs/` directory and excludes every directory named `artifacts/`, including test fixtures.
+
+## Historical export snapshot (2026-10-14)
+
 - Source ref: `d8a2bd4d57c4340591838988adbfbb7e1f449582`
 - Generated UTC: `2026-10-14T15:01:49Z`
 

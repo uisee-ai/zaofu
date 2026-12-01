@@ -3,7 +3,7 @@
 > Generated from `src/zf/cli/main.py::build_parser()`; do not edit by hand.
 > Regenerate with `uv run python scripts/manual-docs.py generate`.
 
-The parser currently exposes **70** top-level families and **350** addressable command paths.
+The parser currently exposes **70** top-level families and **354** addressable command paths.
 Descriptions come directly from argparse help text.
 
 ## `zf agents`
@@ -374,6 +374,9 @@ Draft and preflight short IssueFlow/PrdFlow/RefactorFlow specs
 | `zf flow draft` | Draft a short controller flow YAML |
 | `zf flow intake` | Create a workflow intake artifact |
 | `zf flow preflight` | Check start readiness |
+| `zf flow program-preview` | Check authored source and print its frozen instructions |
+| `zf flow program-revise` | Ask the configured OA to revise an approved active program |
+| `zf flow run-workflow` | Prepare a workflow proposal for a new objective |
 | `zf flow start` | Build a safe flow-start proposal; use --dry-run for now |
 | `zf flow submit` | Build a workflow submit event preview; use --dry-run for now |
 
@@ -582,6 +585,7 @@ Recover deterministic runtime state from append-only events
 | `zf recover host-assist` | Preview exact task host assistance without executing it |
 | `zf recover host-check` | Read-only host restart eligibility (exit 1 means do not restart) |
 | `zf recover host-unit` | Render or install an opt-in user systemd supervisor |
+| `zf recover milestone-reader` | Repeat a blocked milestone Reader on its original target and evidence |
 | `zf recover oa-review` | Re-review a proven OA role-binding defect |
 | `zf recover pre-impl-revision` | Resume a previously escalated OA Plan revision |
 | `zf recover task-impl` | Preview or request Impl retry after blocked Impl or rejected Verify |

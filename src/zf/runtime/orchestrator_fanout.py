@@ -543,6 +543,10 @@ class FanoutCoordinationMixin(
                     prompt_kind="fanout_child",
                 ):
                     return False
+                if prepared_call is not None:
+                    if prepared_call.role_instance != role.instance_id:
+                        raise ValueError("Reader activation differs from the registered role")
+                    prepared_call.bind_worker_capabilities(self.state_dir)
                 briefing_path = self._write_fanout_briefing(
                     role=role,
                     context=context,
@@ -2937,6 +2941,8 @@ class FanoutCoordinationMixin(
                             "parent_operation_id",
                             parent_operation_id,
                         )
+                    if trigger_payload.get("verify_specialist_obligation"):
+                        child.payload["attempt_domain"] = "task"
                     for key in _DURABLE_CALL_TRIGGER_KEYS:
                         value = trigger_payload.get(key)
                         if value not in (None, ""):
@@ -2944,6 +2950,10 @@ class FanoutCoordinationMixin(
                     child.payload.update(
                         product_acceptance_handoff_payload(trigger_payload)
                     )
+            if event.type == "workflow.program.step.ready":
+                for child in context.expected_children:
+                    child.payload["program_invocation_key"] = trigger_payload.get("program_invocation_key")
+                    child.payload["program_logical_step"] = trigger_payload.get("program_logical_step")
             apply_generic_workflow_stage_payload(
                 self.config,
                 stage,
@@ -4744,24 +4754,13 @@ class FanoutCoordinationMixin(
         # LB-4(2026-07-08):verification.report_evidence_gate=fail_closed
         # 时升级为 child 失败,并入既有 malformed-report 返工轨道(一次
         # rework 语义与上限由既有 rework cap/升级链承担,不新造循环)。
-        from zf.runtime.report_evidence_gate import (
-            REPORT_EVIDENCE_MISSING_EVENT,
-            is_verification_stage,
-            report_evidence_gap,
-        )
+        from zf.runtime.report_evidence_gate import REPORT_EVIDENCE_MISSING_EVENT, fanout_report_evidence_gap
 
-        evidence_gap = ""
-        if (
-            base_payload.get("control_result_schema") not in {
-                "goal-closure-result.v1",
-                "artifact-delivery-result.v1",
-            }
-            and is_verification_stage(
-                stage_id=str(manifest.get("stage_id") or ""),
-                event_type=event.type,
-            )
-        ):
-            evidence_gap = report_evidence_gap(report_payload["report"])
+        evidence_gap = fanout_report_evidence_gap(
+            self.state_dir, report_payload["report"], stage_id=str(manifest.get("stage_id") or ""),
+            event_type=event.type, control_schema=base_payload.get("control_result_schema"), request=child_payload,
+            admitted=call_outcome.admitted and call_mode in {"warning", "blocking"},
+        )
         if evidence_gap:
             self.event_writer.append(ZfEvent(
                 type=REPORT_EVIDENCE_MISSING_EVENT,
@@ -8210,6 +8209,7 @@ class FanoutCoordinationMixin(
         from zf.core.workflow.runner_policy import pure_aggregator_policy_plan
         from zf.runtime.plan_execution_review import plan_review_briefing
         from zf.runtime.plan_review_claims import review_claim_briefing
+        from zf.runtime.plan_port_briefing import software_plan_options
 
         runner_policy = pure_aggregator_policy_plan(self.config, role)
         runner_policy_lines: list[str] = []
@@ -8453,6 +8453,7 @@ class FanoutCoordinationMixin(
                             [
                                 "This pure aggregator reviews the admitted child plan; it does not author or rewrite plan artifacts.",
                                 *plan_review_briefing(self.config, flow_kind=flow_kind),
+                                *(["Check that independently deliverable journeys have named milestones, assigned Readers and evidence on an integrated target."] if software_plan_options(self, call_payload.get("workflow_run_id") or manifest.get("trace_id")) else []),
                                 "The child plan reached this critic only after deterministic pre-submit validation. Treat mechanical schema and required-port presence as admitted facts unless the supplied evidence shows post-admission tampering; review semantic coverage, slicing, dependencies, risk, and acceptance quality instead.",
                                 "`goal_claim_set` and `planning_result` are Kernel-derived, `task_map_ref` supplies the `task_map` port, and issue flows adapt `requirement_spec` to `issue_spec`. Do not require these as duplicate `plan_ports` entries.",
                                 "Do not write child refs, the configured state dir, or the root project. Edit only the signed result scratch file named by the completion command.",
@@ -8463,7 +8464,8 @@ class FanoutCoordinationMixin(
                             else [
                                 *self._plan_artifact_contract_lines(),
                                 *self._plan_port_contract_lines(
-                                    flow_kind=flow_kind
+                                    flow_kind=flow_kind,
+                                    **software_plan_options(self, call_payload.get("workflow_run_id") or manifest.get("trace_id")),
                                 ),
                             ]
                         ),

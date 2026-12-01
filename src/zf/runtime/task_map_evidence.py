@@ -136,7 +136,7 @@ def evidence_producibility_errors(task_map: Mapping[str, Any]) -> list[str]:
                             f"{task_id}.{acceptance_id} independent verifier "
                             f"collides with producer owner {producer_owner!r}"
                         )
-                if producer_id != task_id and producer_id not in _dependency_closure(
+                if producer_id != task_id and producer_id not in dependency_closure(
                     task_id,
                     dependencies,
                 ):
@@ -180,7 +180,7 @@ def _verification_command_ids(task: Mapping[str, Any]) -> set[str]:
     return ids
 
 
-def _dependency_closure(
+def dependency_closure(
     task_id: str,
     dependencies: Mapping[str, set[str]],
 ) -> set[str]:

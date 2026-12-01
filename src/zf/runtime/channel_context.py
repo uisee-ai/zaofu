@@ -24,7 +24,7 @@ from zf.runtime.channel_question_graph import (
 )
 from zf.runtime.channel_semantic_sources import DEFAULT_MAX_SEMANTIC_SOURCE_CHARS, build_semantic_source_bundle
 from zf.runtime.channel_templates import CHANNEL_TEMPLATES
-from zf.runtime.channel_skill_context import load_channel_skill_guidance
+from zf.runtime.channel_skill_context import load_channel_skill_guidance, phase_omissions
 
 
 def build_channel_context_pack(
@@ -113,6 +113,13 @@ def build_channel_context_pack(
         if requires_complete_ledger and state_dir is not None
         else []
     )
+    if skill_guidance:
+        discussion = (channel or {}).get("discussion") or {}
+        omitted = phase_omissions(
+            session.get("product_mode") or discussion.get("mode"),
+            channel_role, member_profile, role_definition, trigger_refs, safe_resolved_skill_refs,
+        )
+        skill_guidance = [row for row in skill_guidance if row["logical_ref"] not in omitted]
     visible_messages = list((channel or {}).get("messages") or (channel or {}).get("recent_messages") or [])
     if blind:
         visible_messages = [item for item in visible_messages if item.get("role") == "user"]

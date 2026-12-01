@@ -71,6 +71,9 @@ def _housekeeping_event_types() -> set[str]:
 # the "internal-only" claim. If a new external service emits the event,
 # remove it from this allowlist.
 _INTERNAL_LOOP_EVENTS: dict[str, str] = {
+    "workflow.program.step.ready": (
+        "workflow_program_frontier.reconcile emits READY and immediately calls _maybe_start_reader_fanout"
+    ),
     # Emitted by feature_completion.py:69 / feature_liveness.py:68 as
     # side effects of judge.passed / feature liveness transitions within
     # the same run_once cycle.

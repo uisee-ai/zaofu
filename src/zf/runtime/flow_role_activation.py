@@ -804,24 +804,20 @@ def _prepare_and_spawn_role(
         source=f"flow_activation:{activation_id}",
     )
     skill_entries: list[Any] = []
-    if role.skills:
-        from zf.core.skills import (
-            build_skill_lock_entries,
-            materialize_role_skills,
-            upsert_skills_lockfile,
-        )
+    from zf.core.skills import (
+        build_skill_lock_entries,
+        materialize_role_skills,
+        upsert_skills_lockfile,
+    )
 
-        materialized = materialize_role_skills(
-            config=orchestrator.config,
-            project_root=orchestrator.project_root,
-            state_dir=orchestrator.state_dir,
-            role=role,
-        )
-        materialized_paths = (
-            materialized.materialized_paths_under(orchestrator.project_root)
-            if materialized is not None
-            else {}
-        )
+    materialized = materialize_role_skills(
+        config=orchestrator.config,
+        project_root=orchestrator.project_root,
+        state_dir=orchestrator.state_dir,
+        role=role,
+    )
+    if materialized is not None:
+        materialized_paths = materialized.materialized_paths_under(orchestrator.project_root)
         skill_entries = build_skill_lock_entries(
             project_root=orchestrator.project_root,
             state_dir=orchestrator.state_dir,
@@ -833,16 +829,15 @@ def _prepare_and_spawn_role(
             state_dir=orchestrator.state_dir,
             entries=skill_entries,
         )
-        if materialized is not None:
-            orchestrator.event_writer.append(ZfEvent(
-                type="skills.materialized",
-                actor="zf-cli",
-                payload={
-                    **materialized.to_payload(),
-                    "activation_id": activation_id,
-                    "source": "flow_activation",
-                },
-            ))
+        orchestrator.event_writer.append(ZfEvent(
+            type="skills.materialized",
+            actor="zf-cli",
+            payload={
+                **materialized.to_payload(),
+                "activation_id": activation_id,
+                "source": "flow_activation",
+            },
+        ))
 
     orchestrator._get_spawn_coordinator().spawn(role, cwd=spawn_cwd)
     require_live_activation_run(orchestrator, payload)

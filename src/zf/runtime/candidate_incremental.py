@@ -203,9 +203,30 @@ def integrate_task_candidate(
     event_writer: EventWriter,
     causation_id: str = "",
 ) -> CandidateResult:
-    """Integrate one exact TaskRef under the existing Candidate lock/CAS."""
-
+    """Serialize preparation, Git publication and acknowledgement for this candidate."""
     pdd_id = rebuilder.pdd_id_for_task(task_id)
+    with locked_path(rebuilder._manifest_path(pdd_id)):
+        return _integrate_candidate(rebuilder, pdd_id=pdd_id, task_id=task_id, workflow_run_id=workflow_run_id,
+            task_map_generation=task_map_generation, operation_generation=operation_generation,
+            pipeline_key=pipeline_key, dispatch_base_commit=dispatch_base_commit,
+            contract_revision=contract_revision, event_writer=event_writer, causation_id=causation_id)
+
+
+def _integrate_candidate(
+    rebuilder: CandidateRebuilder,
+    *,
+    pdd_id: str,
+    task_id: str,
+    workflow_run_id: str,
+    task_map_generation: str,
+    operation_generation: int,
+    pipeline_key: str,
+    dispatch_base_commit: str,
+    contract_revision: str,
+    event_writer: EventWriter,
+    causation_id: str = "",
+) -> CandidateResult:
+    from zf.runtime.candidate_integration_ack import acknowledge, validate_replayed_receipt
     branch = f"{rebuilder.config.runtime.git.candidate_branch_prefix}/{pdd_id}"
     base_commit = _resolve_commit(rebuilder.project_root, dispatch_base_commit)
     live_head, branch_exists = _candidate_head(
@@ -229,25 +250,8 @@ def integrate_task_candidate(
             raise CandidateIncrementalError(
                 "integrated event has no immutable receipt ref"
             )
-        receipt = hydrate_sidecar_ref(
-            rebuilder.state_dir,
-            dict(descriptor),
-        ).payload
-        if (
-            not isinstance(receipt, Mapping)
-            or str(receipt.get("integration_operation_id") or "")
-            != identity.operation_id
-            or _resolve_commit(rebuilder.project_root, f"refs/heads/{branch}")
-            != str(receipt.get("new_candidate_head") or "")
-        ):
-            raise CandidateIncrementalError(
-                "replayed integration receipt is not current"
-            )
-        return CandidateResult(
-            status="integrated",
-            event_type="integration.queue.integrated",
-            payload=replay_payload,
-        )
+        receipt = validate_replayed_receipt(rebuilder, descriptor, identity.operation_id, branch)
+        return acknowledge(rebuilder, event_writer, receipt, descriptor, replay.causation_id or causation_id)
     request = {
         "workflow_run_id": workflow_run_id,
         "task_id": task_id,
@@ -292,16 +296,16 @@ def integrate_task_candidate(
         correlation_id=workflow_run_id,
     )
     if ensured.status == "settled":
-        replay = _integrated_event(rebuilder, identity.operation_id)
-        if replay is None:
-            raise CandidateIncrementalError(
-                "settled integration operation has no admitted receipt event"
-            )
-        return CandidateResult(
-            status="integrated",
-            event_type="integration.queue.integrated",
-            payload=dict(replay.payload),
-        )
+        settlement = next((e for e in reversed(rebuilder.event_log.read_all())
+            if e.type == "workflow.operation.settled" and e.origin == "kernel"
+            and e.payload.get("operation_id") == identity.operation_id
+            and e.payload.get("request_hash") == ensured.request_hash
+            and e.payload.get("workflow_run_id") == workflow_run_id), None)
+        if not settlement:
+            raise CandidateIncrementalError("settled integration operation lacks its native settlement")
+        descriptor = settlement.payload["admitted_call_result_ref"]
+        receipt = validate_replayed_receipt(rebuilder, descriptor, identity.operation_id, branch)
+        return acknowledge(rebuilder, event_writer, receipt, descriptor, settlement.id)
     if ensured.status in {"blocked", "failed", "cancelled", "superseded"}:
         raise CandidateIncrementalError(
             f"integration operation is terminal: {ensured.status}"
@@ -353,23 +357,22 @@ def integrate_task_candidate(
     )
 
     try:
-        with locked_path(rebuilder._manifest_path(pdd_id)):
-            receipt, receipt_ref = _integrate_locked(
-                rebuilder,
-                task_id=task_id,
-                workflow_run_id=workflow_run_id,
-                task_map_generation=task_map_generation,
-                operation_generation=operation_generation,
-                operation_id=identity.operation_id,
-                pipeline_key=pipeline_key or identity.pipeline_key,
-                candidate_generation=request["candidate_generation"],
-                branch=branch,
-                branch_exists=branch_exists,
-                expected_head=expected_head,
-                base_commit=base_commit,
-                contract_revision=contract_revision,
-                source_event_id=integrating.id if integrating is not None else causation_id,
-            )
+        receipt, receipt_ref = _integrate_locked(
+            rebuilder,
+            task_id=task_id, event_writer=event_writer, request_hash=ensured.request_hash,
+            workflow_run_id=workflow_run_id,
+            task_map_generation=task_map_generation,
+            operation_generation=operation_generation,
+            operation_id=identity.operation_id,
+            pipeline_key=pipeline_key or identity.pipeline_key,
+            candidate_generation=request["candidate_generation"],
+            branch=branch,
+            branch_exists=branch_exists,
+            expected_head=expected_head,
+            base_commit=base_commit,
+            contract_revision=contract_revision,
+            source_event_id=integrating.id if integrating is not None else causation_id,
+        )
     except Exception as exc:
         operations.block(
             operation_id=identity.operation_id,
@@ -410,58 +413,15 @@ def integrate_task_candidate(
         causation_id=integrating.id if integrating is not None else causation_id,
         correlation_id=workflow_run_id,
     )
-    payload = {
-        "schema_version": TASK_INTEGRATION_RECEIPT_SCHEMA,
-        "workflow_run_id": workflow_run_id,
-        "task_id": task_id,
-        "task_map_generation": task_map_generation,
-        "pipeline_key": pipeline_key or identity.pipeline_key,
-        "operation_id": identity.operation_id,
-        "operation_generation": operation_generation,
-        "queue_entry_id": identity.operation_id,
-        "candidate_generation": request["candidate_generation"],
-        "candidate_branch": branch,
-        "candidate_head": receipt["new_candidate_head"],
-        "task_ref": receipt["task_ref"],
-        "task_commit": receipt["task_commit"],
-        "receipt_ref": receipt_ref,
-        "receipt_digest": str(receipt_ref.get("sha256") or ""),
-        "status": "integrated",
-    }
-    integrated = _emit_once(
-        rebuilder,
-        event_writer,
-        "integration.queue.integrated",
-        operation_id=identity.operation_id,
-        task_id=task_id,
-        payload=payload,
-        causation_id=settled.id if settled is not None else (
-            integrating.id if integrating is not None else causation_id
-        ),
-    )
-    _emit_once(
-        rebuilder,
-        event_writer,
-        "candidate.updated",
-        operation_id=identity.operation_id,
-        task_id=task_id,
-        payload={
-            **payload,
-            "incremental": True,
-            "integrated_task_id": task_id,
-        },
-        causation_id=integrated.id if integrated is not None else causation_id,
-    )
-    return CandidateResult(
-        status="integrated",
-        event_type="integration.queue.integrated",
-        payload=payload,
-    )
+    return acknowledge(rebuilder, event_writer, receipt, receipt_ref,
+                       settled.id if settled is not None else (integrating.id if integrating else causation_id))
 
 
 def _integrate_locked(
     rebuilder: CandidateRebuilder,
     *,
+    event_writer: EventWriter,
+    request_hash: str,
     task_id: str,
     workflow_run_id: str,
     task_map_generation: str,
@@ -476,6 +436,14 @@ def _integrate_locked(
     contract_revision: str,
     source_event_id: str,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
+    from zf.runtime.candidate_integration_ack import apply_prepared, prepare_effect, prepared_effect
+
+    prepared = prepared_effect(rebuilder, operation_id, request_hash, source_event_id)
+    if prepared:
+        return apply_prepared(rebuilder, prepared, operation_id=operation_id, request_hash=request_hash,
+                              workflow_run_id=workflow_run_id, task_id=task_id, branch=branch,
+                              base_commit=base_commit, source_event_id=source_event_id)
+
     from zf.core.task.store import TaskStore
     from zf.runtime.task_contract_snapshot import effective_contract_revision
 
@@ -586,13 +554,6 @@ def _integrate_locked(
     current_task = task_store.get(task_id)
     if current_task is None or current_task.contract_authority_revision != authority_revision:
         raise CandidateIncrementalError("Task authority changed during integration")
-    _update_candidate_ref(
-        rebuilder.project_root,
-        branch=branch,
-        new_head=new_head,
-        expected_head=reconciled_head,
-        branch_exists=branch_exists,
-    )
     patch_identity = _patch_identity(
         rebuilder.project_root,
         commits or [task_ref.source_commit],
@@ -630,22 +591,10 @@ def _integrate_locked(
         "candidate_environment": environment,
         "status": "integrated",
     }
-    descriptor = write_immutable_json_sidecar(
-        rebuilder.state_dir,
-        receipt,
-        root="task-integration-receipts",
-        kind="task_integration_receipt",
-        schema_version=TASK_INTEGRATION_RECEIPT_SCHEMA,
-        created_by="candidate-integrator",
-        source_event_id=source_event_id,
-    )
-    _validate_receipt(
-        rebuilder,
-        descriptor,
-        expected=receipt,
-        branch=branch,
-    )
-    return receipt, descriptor
+    prepared = prepare_effect(rebuilder, event_writer, receipt, request_hash, branch_exists, source_event_id)
+    return apply_prepared(rebuilder, prepared, operation_id=operation_id, request_hash=request_hash,
+                          workflow_run_id=workflow_run_id, task_id=task_id, branch=branch,
+                          base_commit=base_commit, source_event_id=source_event_id)
 
 
 def _run_rolling_smoke(
@@ -788,21 +737,6 @@ def _restore_rolling_smoke_producer_paths(
         ) from exc
 
 
-def _validate_receipt(
-    rebuilder: CandidateRebuilder,
-    descriptor: Mapping[str, Any],
-    *,
-    expected: Mapping[str, Any],
-    branch: str,
-) -> None:
-    body = hydrate_task_integration_receipt(rebuilder, descriptor)
-    if dict(body) != dict(expected):
-        raise CandidateIncrementalError("integration receipt content diverged")
-    current = _resolve_commit(rebuilder.project_root, f"refs/heads/{branch}")
-    if current != str(body.get("new_candidate_head") or ""):
-        raise CandidateIncrementalError("integration receipt candidate head is stale")
-
-
 def _emit_once(
     rebuilder: CandidateRebuilder,
     event_writer: EventWriter,
@@ -814,7 +748,7 @@ def _emit_once(
     causation_id: str,
 ) -> ZfEvent | None:
     for event in reversed(rebuilder.event_log.read_all()):
-        if event.type != event_type or event.task_id != task_id:
+        if event.type != event_type or event.task_id != task_id or event.origin != "kernel" or event.actor != "zf-cli":
             continue
         body = event.payload if isinstance(event.payload, dict) else {}
         if str(body.get("operation_id") or "") == operation_id:
@@ -835,7 +769,7 @@ def _integrated_event(
     operation_id: str,
 ) -> ZfEvent | None:
     for event in reversed(rebuilder.event_log.read_all()):
-        if event.type != "integration.queue.integrated":
+        if event.type != "integration.queue.integrated" or event.origin != "kernel" or event.actor != "zf-cli":
             continue
         payload = event.payload if isinstance(event.payload, dict) else {}
         if str(payload.get("operation_id") or "") == operation_id:

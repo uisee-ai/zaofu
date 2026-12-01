@@ -39,6 +39,36 @@ def execute(service, failure_id, **overrides):
                            payload=payload, requested=requested)
 
 
+@pytest.mark.parametrize("mismatched_publication", [False, True])
+def test_discovery_repair_binds_the_original_candidate_verification(recovery, mismatched_publication):
+    from zf.core.events.model import ZfEvent
+
+    service, _, _ = recovery
+    stage = WorkflowStageConfig(id="post-verify-review", trigger="flow.discovery.requested",
+        topology="fanout_reader", roles=["reader"], aggregate=FanoutAggregateConfig(
+            success_event="flow.discovery.completed", failure_event="flow.discovery.failed"))
+    service.config.workflow.stages.append(stage)
+    identity = {"workflow_run_id": "run-1", "pdd_id": "P1", "candidate_ref": "candidate/P1",
+                "candidate_head_commit": "b" * 40, "task_map_generation": "t1", "plan_artifact_package_digest": "d" * 64}
+
+    def emit(kind, body, cause=None):
+        return service.writer.append(ZfEvent(type=kind, origin="kernel", actor="zf-cli", payload={**identity, **body},
+                                              causation_id=cause, correlation_id="run-1"))
+
+    publication = emit("test.passed", {})
+    other = emit("test.passed", {}) if mismatched_publication else publication
+    request = emit(stage.trigger, {"source_event_id": other.id}, publication.id)
+    emit("fanout.started", {"stage_id": stage.id, "fanout_id": "disc", "trigger_event_id": request.id})
+    failure = emit("flow.discovery.failed", {"stage_id": stage.id, "fanout_id": "disc", "failure_kind": "infra"})
+    action = execute(service, failure.id)
+    if mismatched_publication:
+        assert action["status"] != "applied"
+    else:
+        assert action["status"] == "applied"
+        retry = service.writer.event_log.query(type=stage.trigger)[-1]
+        assert retry.payload["verification_event_id"] == publication.id
+
+
 def test_explicit_repaired_reader_retry_keeps_run_inputs_and_replays_once(recovery):
     service, failure, original = recovery
     result = execute(service, failure.id, operator_feedback=["Read repaired probe receipt at artifacts/receipt.json"])

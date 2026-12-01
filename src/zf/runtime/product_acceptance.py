@@ -113,6 +113,8 @@ def validate_product_acceptance_spec(
         subject="user journey",
     )
     for index, journey in enumerate(journeys):
+        if journey.get("verification_owner", "task_verify") not in ("task_verify", "candidate_verify"):
+            raise ProductAcceptanceError(f"user_journeys[{index}] has invalid verification_owner")
         tier = str(journey.get("verification_tier") or "")
         if tier not in {"runtime", "e2e", "manual_evidence"}:
             raise ProductAcceptanceError(
@@ -153,6 +155,13 @@ def validate_product_acceptance_spec(
             raise ProductAcceptanceError(
                 "required provider qualification must declare ttl_seconds"
             )
+
+    if "product_milestones" in spec:
+        from zf.runtime.product_milestones import milestones
+        try:
+            milestones(spec)
+        except ValueError as exc:
+            raise ProductAcceptanceError(str(exc)) from exc
 
     if "candidate_reader_assignments" in spec or "integration_checks" in spec:
         from zf.runtime.candidate_reader_assignments import validate_reader_assignments
@@ -323,6 +332,12 @@ def validate_product_acceptance_report(
                 f"journey_results[{index}] blocked without a blocked assertion"
             )
 
+    if "product_milestones" in spec:
+        from zf.runtime.product_milestones import verify_signed_journeys
+        try:
+            verify_signed_journeys(report, spec)
+        except ValueError as exc:
+            raise ProductAcceptanceError(str(exc)) from exc
     if verdict == "passed" and statuses - {"passed", "waived"}:
         raise ProductAcceptanceError("passed Product Acceptance contains failed journeys")
     if verdict == "rejected" and "failed" not in statuses:
@@ -605,6 +620,11 @@ def bind_product_acceptance_report(
             raise ProductAcceptanceError(
                 "rejected Candidate Verify cannot carry passed Product Acceptance"
             )
+        if is_discovery and verification_verdict == "passed" and result.get("summary") == "Short outcome summary.":
+            raise ProductAcceptanceError(
+                "Replace the discovery scratch summary with your observed outcome for this Candidate. "
+                "Report any open gaps or explicitly record zero when justified by the evidence."
+            )
 
         if not persist:
             return adapted
@@ -650,6 +670,13 @@ def bind_product_acceptance_report(
             "provider_qualification_status": str(provider["status"]),
             "provider_qualification_receipt_refs": receipt_refs,
         })
+        if is_discovery and verification_verdict == "passed" and _objects(persisted_report.get("journey_results")):
+            from zf.runtime.report_evidence_gate import report_evidence_gap
+
+            if report_evidence_gap(result):
+                # The current Reader supplied a validated, target-bound report with
+                # evidence on its journeys. Expose its immutable ref to the aggregate.
+                result["evidence_refs"] = [report_descriptor["ref"]]
         descriptor = write_immutable_json_sidecar(
             Path(state_dir),
             result,

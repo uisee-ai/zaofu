@@ -1,42 +1,42 @@
-# 任务输入切片生产与反例审查
+# Producing task input slices and reviewing counterexamples
 
-这是既有 Task / Plan Package 合同的生产方法，不新增 Task schema，也不授权修改已批准版本。
+This is a production method for the existing Task / Plan Package contract; it neither adds a Task schema nor authorizes changes to approved versions.
 
-1. 对账完整原始材料，将条款、例外、共享规则、依赖接口、图片的页面/状态/位置绑定来源版本和定位。来源清单与覆盖账本不能只列摘要；排除要有理由，未知不得标成覆盖。
-2. 按 Task Map 的精确 ID 生成一次 owned partition；跨任务约束放 shared，说明消费者义务。保留验收 ID、source_ref、image_ref，以及接口错误语义。仅复制 ID 不算语义完整。
-3. 保留完整原始产物与矩阵。Impl / Task Verify 的 selection 只引用批准包内实际存在的端口；Candidate Verify、任务集成评审和 Goal Judge 保持各自 profile，不补造通用 judge selection。
-   使用 `task_input_policy` 的端口可明确声明 `candidate_paths`：Candidate 必读为 shared + candidate_paths；
-   未声明则维持全文。必须包含全部验收行为、异常、跨任务接口、命令、来源与证据义务，
-   只能排除纯实现步骤，不能通过裁剪把失败条件隐藏。Critic 逐条从原始材料反向对账，
-   并记录排除理由；机械路径校验不证明语义完整。全局 contract、target 和完整验收矩阵仍须消费。
-4. 冻结前列出 Impl / Task Verify 实际选择的 shared / owned 路径、各自必要性与排除理由，以及完整来源的固定版本和获授权精确读取位置；在现有 rationale/输入正文或工件说明中记录，不新增字段。制作端口名到相对 JSON 文件的映射，运行 `zf plan inspect-inputs --bundle bundle.json --task T1`。按 next_offset 继续；缺失资料、未知引用、重复/多余切片和依赖错误均需解释或修复。字节与页数仅是核查重复和适用性的审查信号，不作为阈值准入或自动裁剪依据。预检不批准 Plan，也不修改原文件。
-5. Critic 独立从原始材料反向对账 shared + owned；逐条说明异常、共享规则、图片状态、依赖和验收责任是否保留。引用存在、结构合法或预检无问题都不能证明语义完整。
+1. Reconcile all original materials, binding clauses, exceptions, shared rules, dependency interfaces, and image pages/states/positions to source versions and locations. The source inventory and coverage ledger must include more than summaries; exclusions need reasons, and unknowns must not be marked as covered.
+2. Generate one owned partition using the exact IDs in the Task Map; put cross-task constraints in shared and state consumer obligations. Preserve acceptance criterion IDs, source_ref, image_ref, and interface error semantics. Copying IDs alone does not establish semantic completeness.
+3. Preserve the complete original artifacts and matrix. Impl / Task Verify selections must reference only ports that actually exist in the approved package; Candidate Verify, task integration review, and Goal Judge retain their respective profiles. Do not invent a generic judge selection.
+   Ports using `task_input_policy` may explicitly declare `candidate_paths`: Candidate must read shared + candidate_paths;
+   otherwise, retain the full text. Include all acceptance behaviors, exceptions, cross-task interfaces, commands, sources, and evidence obligations.
+   Only pure implementation steps may be excluded; trimming must not hide failure conditions. Critic must reconcile each item against the original materials
+   and record reasons for exclusions; mechanical path validation does not prove semantic completeness. The global contract, target, and complete acceptance matrix must still be consumed.
+4. Before freezing, list the shared / owned paths actually selected by Impl / Task Verify, why each is necessary, reasons for exclusions, and the pinned versions and precisely authorized read locations of the complete sources. Record this in the existing rationale/input body or artifact description; do not add fields. Map port names to relative JSON files and run `zf plan inspect-inputs --bundle bundle.json --task T1`. Continue using next_offset; explain or fix missing materials, unknown references, duplicate/extra slices, and dependency errors. Byte and page counts are only review signals for checking duplication and applicability, not admission thresholds or grounds for automatic trimming. Preflight neither approves the Plan nor modifies the original files.
+5. Critic must independently reconcile shared + owned against the original materials, explaining item by item whether exceptions, shared rules, image states, dependencies, and acceptance responsibilities are preserved. Existing references, valid structure, or a clean preflight do not prove semantic completeness.
 
-任务分区不能只放作者目录中的 `complete_input_ref` 和摘要，而把实际正文留在未绑定文件。
-即使路径出现在 `artifact_refs`，也不证明它已进入下游 Plan Package 或授权 manifest。
-将本消费者必需的完整条款、异常、用例和依赖接口正文放入该端口的 `shared` / `tasks[].body`；
-完整来源与全局矩阵仍保留在已绑定的权威产物中并可精确回取。大型端口可通过既有
-`plan_ports` 的 `{logical_name, ref, sha256}` 描述符交付，避免重复内嵌进结果正文。
-不要提高结果大小上限或删减正文。作者脚本与中间工件使用分配 workdir 内的相对路径；
-最终结果只写 briefing 精确授权的 scratch。不要用全局 /tmp 脚本、裸项目根路径变量
-拼接输出或修改宿主保护来生成工件；合法命令仍遭拒时保留回执，经受控问题路径处理。提交前从正式迁移后的工件与下游实际选择路径检查：
+Task partitions must not contain only `complete_input_ref` and summaries from the author's directory while leaving the actual body in unbound files.
+A path appearing in `artifact_refs` does not prove it is included in the downstream Plan Package or authorized manifest.
+Put the complete text of the clauses, exceptions, use cases, and dependency interfaces required by this consumer in the port's `shared` / `tasks[].body`;
+the complete sources and global matrix must remain in bound authoritative artifacts and be precisely retrievable. Large ports may be delivered through the existing
+`plan_ports`'s `{logical_name, ref, sha256}` descriptor to avoid embedding duplicate content in the result body.
+Do not raise the result size limit or trim the body. Author scripts and intermediate artifacts must use relative paths within the assigned workdir;
+write final results only to the scratch location explicitly authorized by the briefing. Do not generate artifacts using scripts in global /tmp, output paths
+constructed from bare project-root path variables, or changes to host protections; if a valid command is still denied, retain the receipt and use the controlled issue path. Before submission, check the formally migrated artifacts and the paths actually selected downstream:
 
-离开作者工作目录后仍能读到完整正文和同版引用，才算交接成立。
+The handoff is valid only if the complete body and references to the same versions remain readable outside the author's working directory.
 
-这里“完整”按本消费者的适用义务判断，不等于前置任务全文。反例是将每个前置的
-`{contract: deepcopy(producer_task), context: producer_pipeline_context}` 默认复制进新 owned：
-生产者旧 AC、实施命令与执行身份不会因此成为当前消费者义务。应交付实际消费的接口正文、
-版本及已发布成果/验证引用，保留适用的错误、UNKNOWN、生命周期和直接 caller 验证责任；
-例如消费 T0 的库存 v1 接口及 409 错误语义，而非复制 T0 的完整实施合同。完整前置合同仍
-固定版本、合法可回取；不能以此反例删掉本消费者确需的异常、图片状态、来源/AC 或验证正文。
+Here, “complete” is determined by this consumer's applicable obligations, not the full text of upstream tasks. A counterexample is copying every upstream task's
+`{contract: deepcopy(producer_task), context: producer_pipeline_context}` into the new owned partition by default:
+the producer's old AC, implementation commands, and execution identity do not thereby become this consumer's obligations. Deliver the interface text actually consumed,
+its version, and references to published outputs/verification, preserving applicable errors, UNKNOWN, lifecycle requirements, and the direct caller's verification responsibilities;
+for example, consume T0's inventory v1 interface and 409 error semantics instead of copying T0's entire implementation contract. The complete upstream contract must remain
+pinned to a version and retrievable through authorized means; this counterexample must not be used to remove exceptions, image states, sources/AC, or verification text that this consumer actually needs.
 
-输入片段示例（正文自由字段属于输入材料，不能替代 canonical Task contract）：
+Example input fragment (free-form body fields are input material and cannot replace the canonical Task contract):
 
 ```json
 {
   "schema_version": "task-scoped-plan-input.v1",
   "shared": {
-    "protocol": "库存接口 v1；所有修改记录操作者和原值",
+    "protocol": "Inventory interface v1; record the operator and original value for every change",
     "source_refs": ["source.md#shared"]
   },
   "tasks": [{
@@ -45,46 +45,46 @@
       "acceptance_ids": ["AC-1"],
       "source_refs": ["source.md#retry", "api.md#version"],
       "image_refs": ["stock.png#empty"],
-      "behavior": "授权用户提交出库",
-      "exception": "重复请求返回首次结果，不得再次扣减",
-      "dependency": "消费 T0 的 v1 接口；版本冲突返回 409",
-      "image_state": "空库存显示补货入口，禁止显示出库按钮"
+      "behavior": "Authorized users submit stock withdrawals",
+      "exception": "Duplicate requests return the first result without deducting stock again",
+      "dependency": "Consume T0's v1 interface; return 409 on version conflicts",
+      "image_state": "When inventory is empty, show a restock entry point and do not show the stock withdrawal button"
     }
   }]
 }
 ```
 
-独立离线评测：
+Independent offline evaluation:
 
 - `PYTHONPATH=src python scripts/eval-context-inputs.py prepare --output /tmp/zf-context-eval-<UTC>/`
-  生成 100 Task 片段、生产者 bundle、五组匿名材料 blind.json 和分离的 grader.json。
-- Reviewer 只接收 blind.json，不能看 grader。四组反例保留 AC/来源 ID，分别漏掉异常、共享规则、图片状态、依赖正文；另有一组完整对照。
-- 返回绑定 evaluation_digest 的 cases/findings，包含 task_id、category、source_ref、精确 source_quote 与 explanation。
-- `... score --grader <grader.json> --findings <findings.json>` 只评分显式 findings 与证据绑定，报告漏报/误报；不通过关键词猜测语义，不是模型资格或 Plan 准入。真实评审还需记录 provider/model/session、独立性、原始输出和人工抽查。
-- `... benchmark` 仅测宿主快照/导航构建与分页准备时间和字节，不调用 Provider，不生成 worker 正文读取回执，不证明 token 节约。
+  Generate 100 Task fragments, a producer bundle, five sets of anonymized materials in blind.json, and a separate grader.json.
+- Reviewer receives only blind.json and must not see the grader. Four counterexample sets retain AC/source IDs but respectively omit exceptions, shared rules, image states, and dependency text; one additional set serves as the complete control.
+- Return cases/findings bound to evaluation_digest, including task_id, category, source_ref, an exact source_quote, and explanation.
+- `... score --grader <grader.json> --findings <findings.json>` scores only explicit findings and evidence bindings, reporting missed findings/false positives; it does not infer semantics from keywords and is not a model qualification or Plan admission check. Actual reviews must also record provider/model/session, independence, raw output, and human spot checks.
+- `... benchmark` measures only the time and bytes required for host snapshot/navigation construction and pagination preparation. It does not call the Provider, generate worker body-read receipts, or prove token savings.
 
-`... retrieval --tasks 100` / `--tasks 1000` 对 Impl/Task Verify/Candidate 的全部 Task/AC、来源、图片定位与独立预期集合对账；统计缺项、错项、重复项、完整性、精度/召回率及累计输出。非空结果不能证明查询通过；完整引用结果需遍历所有游标页。自然语言正文查询单列为未支持，不纳入精确定位分母。它不调用 Provider。
+`... retrieval --tasks 100` / `--tasks 1000` reconcile all Task/AC, sources, and image locations for Impl/Task Verify/Candidate against an independent expected set; report missing, incorrect, and duplicate items, completeness, precision/recall, and cumulative output. A nonempty result does not prove a query passed; complete reference results require traversing every cursor page. List natural-language body queries separately as unsupported and exclude them from the exact-location denominator. It does not call the Provider.
 
-`artifact index` 的 v2 页面用 `sources[item.source]` 解析来源，item.navigation 保存字段/章节位置。每页独立携带所需来源元数据；读取命令仍使用父授权 selector。看到 `navigation_complete=false` 时应核对固定原文，不能把未命中判为无需求；目录不产生必读回执。
+The v2 pages of `artifact index` use `sources[item.source]` to resolve sources, and item.navigation stores field/section locations. Each page carries its own required source metadata; read commands still use the parent authorization selector. When encountering `navigation_complete=false`, check the pinned original text; a missed match does not mean there is no requirement. The directory does not generate mandatory-read receipts.
 
-## 跨版本 Critic：完整性优先的按需输入
+## Cross-Version Critic: Completeness-First, On-Demand Input
 
-- 新 rework manifest 可将两个前版候选中的相同大字段绑定到一次必读正文：
-  `access_scope.read_equivalents` 记录原路径、等价 source/digest/path 与内容摘要。
-  根据该定位读第一份完整正文，并阅读第二份所有独有字段；这不是语义摘要或旧批准复用。
-  原工件不改写，已运行 attempt 不更换输入。生产者优先使用 `plan_ports` 的 ref/digest
-  描述符，避免将大矩阵反复内嵌到 report 和 control result。
+- A new rework manifest may bind identical large fields in two previous-version candidates to one mandatory full-text read:
+  `access_scope.read_equivalents` records the original paths, equivalent source/digest/path, and content summary.
+  Use that location to read the first full text, then read all fields unique to the second; this is neither a semantic summary nor reuse of an old approval.
+  Do not rewrite the original artifacts or change inputs for attempts already run. Producers should prefer ref/digest
+  descriptors from `plan_ports` to avoid repeatedly embedding large matrices in reports and control results.
 
-- 先对账来源、已声明任务、验收与 coverage disposition；一个 source 可对应多个任务，
-  排除或未来决定须保留理由。ID、引用与当前版本机械核验；遗漏异常或视觉语义仍由独立 Critic 判断。
-- 对新旧 Task Map 比较实际变化，按声明的依赖加入前置和下游；共享/全局变化、任务集合变化、
-  不确定的依赖或影响范围无法证明时使用完整输入，不以关键词未命中作为无关证明。
-- 当前 Critic 的必读包含权威需求、完整 Task Map、来源索引/覆盖账本/视觉清单、固定矩阵，
-  以及受影响闭包的旧新 task-scoped 分区和 shared 原文。旧结论和结构化差异仅是导航辅助；
-  缺少来源、验收映射或对应本次 attempt 的完整读取证据时不能批准。
-- 精确关系优先，逐页验证来源与定位；`navigation_complete=false`、坏页、未授权或查询无结果
-  均不能视为无要求，须回到已绑定的完整原文或通过受控流程申请补充。图像需要真实视觉证据，
-  当前无法证明相关性或消费时回退全文及正常视觉审查，不能把 OCR 或图名当成已看图。
-- 对照全量和范围输入执行独立反例：异常、共享规则、未变依赖、图片状态和跨任务责任；
-  报告漏项、误报、读取/版本和模型证据。旧回执不替代本次读取；compaction 后不能声称
-  模型必然保留正文。不因字节节省宣称语义质量等价。
+- First reconcile sources, declared tasks, acceptance criteria, and coverage disposition; one source may map to multiple tasks.
+  Keep reasons for exclusions or deferred decisions. Mechanically check IDs, references, and current versions; an independent Critic still judges omissions, exceptions, and visual semantics.
+- Compare actual changes between the old and new Task Maps, adding prerequisites and downstream tasks according to declared dependencies. Use full input for shared/global changes, task-set changes,
+  uncertain dependencies, or impact scope that cannot be established. A keyword miss is not proof of irrelevance.
+- The current Critic's mandatory reads include authoritative requirements, the complete Task Map, the source index/coverage ledger/visual inventory, the pinned matrix,
+  and old and new task-scoped partitions and shared original text for the affected closure. Previous conclusions and structured diffs are navigation aids only;
+  approval is prohibited without sources, acceptance mappings, or evidence of complete reads for this attempt.
+- Prefer exact relationships, verifying sources and locations page by page; `navigation_complete=false`, broken pages, lack of authorization, and empty query results
+  never establish that no requirements exist. Return to the bound full original text or request supplemental material through the controlled process. Images require actual visual evidence;
+  if relevance or consumption cannot currently be established, fall back to full text and normal visual review. OCR or an image name does not count as viewing an image.
+- Independently check counterexamples against both full and scoped inputs: exceptions, shared rules, unchanged dependencies, image states, and cross-task responsibilities.
+  Report omissions, false positives, read/version evidence, and model evidence. Old receipts do not replace current reads; after compaction, do not claim
+  the model necessarily retains the full text. Byte savings do not establish equivalent semantic quality.

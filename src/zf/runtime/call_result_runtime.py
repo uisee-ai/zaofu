@@ -60,6 +60,25 @@ class PreparedCallOperation:
     provider_session_id: str = ""
     context_delivery_envelope: dict[str, Any] = field(default_factory=dict)
     context_delivery_envelope_ref: dict[str, Any] = field(default_factory=dict)
+    source_manifest_ref: dict[str, Any] = field(default_factory=dict)
+
+    def bind_worker_capabilities(self, state_dir: Path, manifest: Mapping[str, Any] | None = None) -> None:
+        """Bind the activated worker to the same inputs and lease frozen at registration."""
+        from zf.runtime.artifact_read_capability import bind_attempt_artifact_read_capability
+        from zf.runtime.result_submit import bind_operation_submit_capability
+
+        if manifest is None:
+            manifest = hydrate_sidecar_ref(state_dir, self.source_manifest_ref).payload
+        if manifest.get("workflow_run_id") != self.workflow_run_id or manifest.get("attempt_id") != self.attempt_id:
+            raise WorkflowOperationError("worker capability binding differs from the prepared call")
+        bind_attempt_artifact_read_capability(
+            state_dir, operation_id=self.operation_id, attempt_id=self.attempt_id,
+            role_instance=self.role_instance, manifest=manifest,
+        )
+        bind_operation_submit_capability(
+            state_dir, operation_id=self.operation_id, attempt_id=self.attempt_id,
+            role_instance=self.role_instance, lease_id=self.lease_id,
+        )
 
 
 def prepare_call_operation(
@@ -255,6 +274,11 @@ def prepare_call_operation(
         semantic_submit_mode = "blocking"
     payload["semantic_result_submit_mode"] = semantic_submit_mode
 
+    if operation_type == "fanout_reader_child":
+        from zf.runtime.workflow_program_dispatch import pin_program_step
+        pin_program_step(runtime, payload, run_id=workflow_run_id, stage_id=stage_id,
+                         operation_id=operation_id, attempt_id=attempt_id)
+
     if output_profile_id == "artifact-delivery":
         from zf.runtime.generic_workflow_outputs import (
             resolve_declared_output_artifacts,
@@ -371,15 +395,15 @@ def prepare_call_operation(
         "attempt_source_manifest": source_descriptor,
     })
     explicit_required_reads = payload.get("required_reads")
-    if payload.get("workflow_template") == "bounded-agent-v1":
-        # The bounded executor must consume its admitted request, just as its
-        # verifier consumes the admitted report. Pin this before registration.
+    if payload.get("workflow_template") == "bounded-agent-v1" or payload.get("program_step_ref"):
+        # Programs pin the authored assignment and upstream evidence at operation registration.
         explicit_required_reads = [
             *(explicit_required_reads if isinstance(explicit_required_reads, list) else []),
             *({"source_id": source["source_id"], "artifact_id": source["artifact_id"],
                "artifact_sha256": source["sha256"], "json_path": path,
                "min_returned_bytes": 1, "allow_truncated": False}
               for source in source_manifest.get("sources", [])
+              if not payload.get("program_step_ref") or str(source.get("source_id", "")).startswith(("program-", "admitted-input-"))
               for path in source.get("allowed_paths", ["$"])),
         ]
     required_reads = canonical_required_reads(
@@ -545,6 +569,8 @@ def prepare_call_operation(
             payload.get("effective_config_digest") or ""
         ),
         **({"review_scope_ref": payload["review_scope_ref"]} if payload.get("review_scope_ref") else {}),
+        **({"product_milestone_scope_ref": payload["product_milestone_scope_ref"]}
+           if stage_id == "product-milestone-review" and payload.get("product_milestone_scope_ref") else {}),
         **({"native_input_cgroup": pinned_group} if pinned_group else {}),
         **({"worker_model_planner": payload["worker_model_planner"]} if payload.get("worker_model_planner") else {}),
         "source_manifest_digest": str(source_descriptor.get("sha256") or ""),
@@ -632,6 +658,7 @@ def prepare_call_operation(
                 "workflow_dependencies",
                 "workflow_input_ports",
                 "workflow_output_ports",
+                "program_step_ref",
                 "workflow_dependency_barrier_id",
                 "workflow_dependency_barrier_digest",
                 "plan_artifact_package_id",
@@ -698,6 +725,11 @@ def prepare_call_operation(
             )
         },
     }
+    verify_specialist = payload.get("verify_specialist_obligation")
+    if (output_profile_id == "workflow-read" and isinstance(verify_specialist, Mapping)
+            and verify_specialist.get("role") == role_instance
+            and getattr(getattr(runtime.config, "verification", None), "report_evidence_gate", "") == "fail_closed"):
+        request["result_identity"]["require_specialist_evidence"] = True
     if output_profile_id == "candidate-verify":
         from zf.runtime.candidate_reader_reassessment import enabled, native_reassessment_enabled, policy_kind
         if previous_request is not None:
@@ -779,26 +811,6 @@ def prepare_call_operation(
     if ensured.admitted_call_result_ref:
         payload["admitted_call_result_ref"] = ensured.admitted_call_result_ref
         payload["admitted_call_result_digest"] = ensured.admitted_call_result_digest
-    if role_instance:
-        from zf.runtime.artifact_read_capability import (
-            bind_attempt_artifact_read_capability,
-        )
-        from zf.runtime.result_submit import bind_operation_submit_capability
-
-        bind_attempt_artifact_read_capability(
-            runtime.state_dir,
-            operation_id=operation_id,
-            attempt_id=attempt_id,
-            role_instance=role_instance,
-            manifest=source_manifest,
-        )
-        bind_operation_submit_capability(
-            runtime.state_dir,
-            operation_id=operation_id,
-            role_instance=role_instance,
-            attempt_id=attempt_id,
-            lease_id=str(payload.get("lease_id") or dispatch_id or attempt_id),
-        )
     # A settled operation is immutable and must never be dispatched again.
     # A running replay is left to provider-session resume rather than a second
     # prompt. A requested operation may have crashed before send and is safe to
@@ -823,7 +835,7 @@ def prepare_call_operation(
             role_instance=role_instance,
             causation_id=causation_id,
         )
-    return PreparedCallOperation(
+    prepared = PreparedCallOperation(
         mode=mode,
         workflow_run_id=workflow_run_id,
         operation_id=operation_id,
@@ -844,7 +856,11 @@ def prepare_call_operation(
         provider_session_id=provider_session_id,
         context_delivery_envelope=context_envelope,
         context_delivery_envelope_ref=context_envelope_descriptor,
+        source_manifest_ref=source_descriptor,
     )
+    if role_instance and ensured.status in {"requested", "running"}:
+        prepared.bind_worker_capabilities(runtime.state_dir, source_manifest)
+    return prepared
 
 
 def _pin_plan_candidate_validation_context(

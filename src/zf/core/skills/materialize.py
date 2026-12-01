@@ -2,24 +2,28 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
+import tempfile
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Mapping
+from typing import Iterator, Mapping
 
 from zf.core.config.schema import RoleConfig, ZfConfig
 from zf.core.skills.provenance import (
     _display_path,
     _format_collision_candidates,
     _normalize_dependency_name,
+    _projection_path,
     _sha256,
     read_skill_metadata,
     role_skill_metadata,
     resolve_skill,
 )
 from zf.core.state.atomic_io import atomic_write_text
+from zf.core.state.locks import locked_path
 
 
 @dataclass(frozen=True)
@@ -100,9 +104,6 @@ def materialize_role_skills(
         for name, path in (skill_overrides or {}).items()
         if str(name).strip()
     }
-    if not role.skills and not overrides:
-        return None
-
     mode = config.runtime.skills.materialize
     target_root = (
         Path(provider_skill_root)
@@ -122,10 +123,93 @@ def materialize_role_skills(
         / "runtime"
         / "skills-manifest.json"
     )
-    target_root.mkdir(parents=True, exist_ok=True)
-    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    if not role.skills and not overrides and not target_root.is_dir():
+        return None
 
-    materialized: list[MaterializedSkill] = []
+    # An affinity lane may reuse one provider home across task-specific manifests.
+    # Serialize changes to that actual discovery root, including on cold restart.
+    home_key = hashlib.sha256(str(target_root.resolve()).encode()).hexdigest()
+    inventory = state_dir / "skill-projections" / f"{home_key}.json"
+    with locked_path(inventory):
+        previous = _managed_projections(
+            inventory, manifest_path, state_dir, target_root, project_root, role,
+        )
+        if not role.skills and not overrides and not previous:
+            return None
+        target_root.mkdir(parents=True, exist_ok=True)
+        projections = list(_resolve_projections(config, project_root, state_dir, role, overrides, target_root))
+        current = {entry.name for entry, source in projections if source is not None}
+        # Claim only resolved, configured destinations before modifying the home.
+        # A retry can then retire a partial copy even with a different next binding.
+        if current - previous:
+            atomic_write_text(inventory, json.dumps(sorted(previous | current)) + "\n")
+        for entry, source in projections:
+            if source is not None:
+                _replace_projection(source_dir=source, dest_dir=target_root / entry.name, mode=mode)
+        retired = previous - current
+        archive = None
+        for name in sorted(retired):
+            path = target_root / name
+            if path.exists() or path.is_symlink():
+                if archive is None:
+                    archive = Path(tempfile.mkdtemp(prefix="retired-", dir=inventory.parent))
+                shutil.move(str(path), archive / name)
+        result = SkillMaterializationResult(
+            role=role.name,
+            instance_id=role.instance_id,
+            backend=role.backend,
+            task_id=task_id,
+            mode=mode,
+            manifest_path=_display_path(manifest_path, project_root),
+            generated_at=datetime.now(timezone.utc).isoformat(),
+            skills=tuple(entry for entry, _ in projections),
+        )
+        atomic_write_text(manifest_path, json.dumps(result.to_payload(), ensure_ascii=False, indent=2) + "\n")
+        atomic_write_text(inventory, json.dumps(sorted(current)) + "\n")
+        return result
+
+
+def _managed_projections(
+    inventory: Path, manifest_path: Path, state_dir: Path, target_root: Path,
+    project_root: Path, role: RoleConfig,
+) -> set[str]:
+    def safe_name(name: object) -> bool:
+        return isinstance(name, str) and name not in {"", ".", ".."} and Path(name).name == name
+
+    if inventory.is_file():
+        return {name for name in json.loads(inventory.read_text()) if safe_name(name)}
+    if not target_root.is_dir():
+        return set()
+
+    # Older versions recorded ownership in the manifest and the per-task lock.
+    # Only honor their exact projection path. Other provider or user skills stay put.
+    owned = set()
+    for source in (manifest_path, state_dir / "skills.lock.json"):
+        if not source.is_file():
+            continue
+        data = json.loads(source.read_text())
+        for row in data.get("skills", []):
+            name = row.get("name")
+            if not safe_name(name) or row.get("instance_id", data.get("instance_id")) != role.instance_id:
+                continue
+            path = target_root / name
+            recorded = row.get("materialized_to")
+            if recorded == _projection_path(path, project_root):
+                owned.add(name)
+            elif (
+                path.is_symlink() and recorded == _display_path(path, project_root)
+                and (source == manifest_path or target_root == _target_root_for_role(state_dir, role))
+                and row.get("source") == _display_path(path / "SKILL.md", project_root)
+            ):
+                # Early symlink manifests sometimes recorded the resolved source path.
+                owned.add(name)
+    return owned
+
+
+def _resolve_projections(
+    config: ZfConfig, project_root: Path, state_dir: Path, role: RoleConfig,
+    overrides: Mapping[str, Path], target_root: Path,
+) -> Iterator[tuple[MaterializedSkill, Path | None]]:
     for skill, dependency_of in _expanded_role_skill_requests(
         config=config,
         project_root=project_root,
@@ -146,7 +230,7 @@ def materialize_role_skills(
         )
         source_path = override_path or (resolution.path if resolution else None)
         if source_path is None:
-            materialized.append(MaterializedSkill(
+            yield MaterializedSkill(
                 name=skill,
                 source=None,
                 source_name=None,
@@ -155,7 +239,7 @@ def materialize_role_skills(
                 description=None,
                 status="missing",
                 dependency_of=tuple(dependency_of),
-            ))
+            ), None
             continue
 
         metadata = role_skill_metadata(source_path, role, skill)
@@ -168,12 +252,7 @@ def materialize_role_skills(
             )
         )
         dest = target_root / skill
-        _replace_projection(
-            source_dir=source_path.parent,
-            dest_dir=dest,
-            mode=mode,
-        )
-        materialized.append(MaterializedSkill(
+        yield MaterializedSkill(
             name=skill,
             source=(
                 f"evolution-overlay://{skill}"
@@ -185,7 +264,7 @@ def materialize_role_skills(
                 if override_path is not None
                 else resolution.source_name
             ),
-            materialized_to=_display_path(dest, project_root),
+            materialized_to=_projection_path(dest, project_root),
             sha256=_sha256(source_path),
             description=metadata.description or None,
             status="invalid" if metadata.warnings else "resolved",
@@ -199,23 +278,7 @@ def materialize_role_skills(
             dependency_of=tuple(dependency_of),
             auto_inject=metadata.auto_inject,
             load_on_demand=metadata.load_on_demand,
-        ))
-
-    result = SkillMaterializationResult(
-        role=role.name,
-        instance_id=role.instance_id,
-        backend=role.backend,
-        task_id=task_id,
-        mode=mode,
-        manifest_path=_display_path(manifest_path, project_root),
-        generated_at=datetime.now(timezone.utc).isoformat(),
-        skills=tuple(materialized),
-    )
-    atomic_write_text(
-        manifest_path,
-        json.dumps(result.to_payload(), ensure_ascii=False, indent=2) + "\n",
-    )
-    return result
+        ), source_path.parent
 
 
 def _expanded_role_skill_requests(

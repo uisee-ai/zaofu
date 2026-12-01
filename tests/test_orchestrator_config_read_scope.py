@@ -66,3 +66,26 @@ def test_config_subtree_delivery_satisfies_real_admission_without_yaml(tmp_path)
             source_id=row['source_id'], artifact_id=row['artifact_id'], json_path=row['json_path'],
             actor='orchestrator', role='orchestrator', provider='mock')
     assert submit().canonical_event_type == 'orchestrator.semantic.decision.submitted'
+
+
+@pytest.mark.parametrize("hints", [[], ["Use the bound recovery receipt."]])
+def test_checkpoint_replays_hints_from_the_frozen_oa_instance(tmp_path, hints):
+    from zf.runtime.orchestrator_agent_operations import prepared_operation_from_checkpoint_event
+
+    runtime = _runtime(tmp_path)
+    runtime.config.roles[0].guardrails = ["New session guidance."]
+    ref = write_sidecar_json(runtime.state_dir, "artifacts/old-controller.json", {
+        "schema_version": "effective-config-snapshot.v1",
+        "config": {"roles": [{"instance_id": "other", "guardrails": ["Another role's instructions."]},
+                             {"instance_id": "orchestrator", "guardrails": hints}]},
+    }, kind="effective_config_snapshot", schema_version="effective-config-snapshot.v1", created_by="test")
+    original = _request(runtime, payload_overrides={"effective_config_ref": ref})
+    event = next(e for e in runtime.event_log.read_all() if e.type == "orchestrator.semantic.checkpoint.requested")
+    runtime.config.roles[0].guardrails = ["Changed after admission."]
+    replay = prepared_operation_from_checkpoint_event(runtime, event)
+    assert original.context.input_ref == replay.context.input_ref
+    assert replay.context.input_body.get("role_guardrails", []) == hints
+    briefing = build_orchestrator_agent_operation_briefing(state_dir=runtime.state_dir, prepared=replay)
+    assert all(hint in briefing for hint in hints)
+    assert "Changed after admission." not in briefing and "New session guidance." not in briefing
+    assert "Another role's instructions." not in briefing

@@ -61,6 +61,11 @@ def test_v5_initialization_honors_provider_selection(tmp_path, monkeypatch, back
     assert {r.backend for r in config.roles if r.role_kind == "writer"} == {backend}
     assert {r.backend for r in config.roles if "verify-lane" in r.name} == {verify}
     assert all(not r.model for r in config.roles if r.backend == "claude-code")
+    if backend == "claude-code":
+        assert not config.orchestrator.model
+        assert not config.runtime.run_manager.resident_agent.model
+        assert not config.runtime.run_manager.source_repair.model
+        assert not config.runtime.evolution.model
     assert config.quality_gates["static"].enabled
     assert config.quality_gates["static"].required_checks == ["ruff check .", "pytest"]
 

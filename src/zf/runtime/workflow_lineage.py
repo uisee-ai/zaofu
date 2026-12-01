@@ -30,6 +30,26 @@ class WorkflowRunLineage:
     source_event_ids: tuple[str, ...] = ()
 
 
+def run_parent_events(events: Iterable[ZfEvent]):
+    """Preserve ledger offsets while excluding a proven task-scoped call from Run lifecycle projection."""
+    grants = {}
+    for index, event in enumerate(events):
+        if event.type in {"workflow.invoke.requested", "workflow.invoke.accepted"} and event.origin == "kernel":
+            p = event.payload
+            obligation = p.get("verify_specialist_obligation")
+            if isinstance(obligation, Mapping) and obligation.get("task_id") == event.task_id and event.task_id:
+                identity = (p.get("workflow_run_id"), event.task_id, p.get("pattern_id"),
+                            p.get("workflow_operation_id"), p.get("workflow_operation_request_hash"))
+                if all(identity) and p.get("pattern_id") == obligation.get("pattern_id"):
+                    if event.type == "workflow.invoke.requested" and event.actor == "orchestrator":
+                        grants[event.id] = (identity, obligation)
+                    elif (event.type == "workflow.invoke.accepted" and event.actor == "zf-cli"
+                          and event.causation_id == p.get("source_event_id")
+                          and grants.get(event.causation_id) == (identity, obligation)):
+                        continue
+        yield index, event
+
+
 def resolve_workflow_run_lineage(
     events: Iterable[ZfEvent],
     workflow_run_id: str,
@@ -40,7 +60,7 @@ def resolve_workflow_run_lineage(
     if not run_id:
         return WorkflowRunLineage(workflow_run_id="")
     task_ids: dict[str, list[str]] = {}
-    for event in events:
+    for _, event in run_parent_events(events):
         if event.type not in _RUN_PARENT_ANCHOR_EVENTS:
             continue
         payload = event.payload if isinstance(event.payload, Mapping) else {}
@@ -108,4 +128,5 @@ __all__ = [
     "WorkflowRunLineage",
     "bind_workflow_task_lineage",
     "resolve_workflow_run_lineage",
+    "run_parent_events",
 ]

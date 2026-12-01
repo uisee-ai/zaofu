@@ -75,6 +75,9 @@ def request_preview(
                 artifacts[name] = hydrate_sidecar_ref(
                     state_dir, proposal[f"{name}_ref"]
                 ).payload
+    from zf.runtime.workflow_program_proposal import review_program
+    if authored := review_program(state_dir, request):
+        artifacts["run_program"] = authored
     from zf.runtime.workflow_git_readiness import preparation_git_diagnostics
     from zf.runtime.workflow_operation import reduce_workflow_operations
     from zf.runtime.workflow_preparation_view import preparation_view, proposal_failure
@@ -161,6 +164,12 @@ def run_prepare(args: argparse.Namespace) -> int:
             "allow_missing_env": args.allow_missing_env,
             "retry_failed": getattr(args, "retry_failed", False),
         }
+        if getattr(args, "author_program", False):
+            payload["author_program"] = True
+            if getattr(args, "allow_revision", False):
+                payload["allow_program_revision"] = True
+            if getattr(args, "source_ref", None):
+                payload["source_ref"] = args.source_ref
         for key in ("source_root", "target_root"):
             if getattr(args, key):
                 payload[key] = getattr(args, key)

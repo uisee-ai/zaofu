@@ -3,7 +3,17 @@
 from __future__ import annotations
 
 
-def plan_port_contract_lines(*, flow_kind: str = "") -> list[str]:
+def software_plan_options(runtime, run_id):
+    """Read the approved invocation when preparing a Planner, Critic or retry."""
+    from zf.runtime.workflow_program_run_binding import admitted_program_sources
+
+    if not run_id or not getattr(runtime, "event_log", None):
+        return {}
+    root = admitted_program_sources(runtime.event_log.read_all()).get(run_id)
+    return {"software_program": True} if root and root.payload.get("software_program_ref") else {}
+
+
+def plan_port_contract_lines(*, flow_kind: str = "", software_program: bool = False) -> list[str]:
     lines = [
         "Plan-port contract: when Controlled Artifact Inputs include portable "
         "matrix drafts, enrich them before success and return each ready body "
@@ -63,6 +73,17 @@ def plan_port_contract_lines(*, flow_kind: str = "") -> list[str]:
         "Register. Do not claim `derived_plan_full` when these are only implied "
         "by task titles, source excerpts, or command names.",
     ]
+    if software_program:
+        lines.append("For separable product journeys, declare product_milestones in the Product Acceptance spec. "
+                     "Each milestone has exactly four fields: milestone_id, task_ids, journey_ids, and interfaces (formal Plan port name to SHA-256). "
+                     "Put each journey's Reader role_instance in candidate_reader_assignments. Independent interim review uses integrated commits and original "
+                     "smoke receipts. For each slice, mark the reusable commands that actually exercise its mandatory "
+                     "user-facing assertions as rolling_smoke; check their entrypoint, selected tests and expected observable output. "
+                     "Task Verify runs on a different commit. Use the matching Task Map AC ID as the assertion_id or bind assertions with acceptance_refs "
+                     "([{\"task_id\":\"T1\",\"acceptance_id\":\"AC1\"}]). Only use that slice’s stage-owned ACs in a milestone. "
+                     "Keep journeys requiring the assembled product mandatory with verification_owner=candidate_verify, "
+                     "outside product_milestones and assigned to a final Candidate Reader. Preserve mandatory journeys and assertions "
+                     "on successor Plans and retest them on the final candidate.")
     if str(flow_kind or "").strip().lower() == "issue":
         lines.append(
             "Issue compatibility: regression coverage belongs in the canonical "

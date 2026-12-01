@@ -37,6 +37,16 @@ def test_workflow_lineage_uses_direct_admission_anchor() -> None:
     }
 
 
+def test_an_unbound_specialist_label_cannot_hide_a_conflicting_root():
+    root = ZfEvent(type="run.admission.admitted", origin="kernel", task_id="ROOT", payload={"workflow_run_id": "run"})
+    leaf = ZfEvent(type="workflow.invoke.accepted", actor="zf-cli", origin="kernel", task_id="LEAF",
+                   causation_id="missing-grant", payload={"source_event_id": "missing-grant", "workflow_run_id": "run",
+                       "pattern_id": "reader", "workflow_operation_id": "op", "workflow_operation_request_hash": "a" * 64,
+                       "verify_specialist_obligation": {"task_id": "LEAF", "pattern_id": "reader"}})
+    with pytest.raises(WorkflowLineageError, match="conflicting parent tasks"):
+        resolve_workflow_run_lineage([root, leaf], "run")
+
+
 def test_workflow_lineage_rejects_conflicting_parent_anchors() -> None:
     events = [
         ZfEvent(

@@ -489,7 +489,7 @@ class FanoutManifestProjector:
                     )
                     if isinstance(origin_binding, dict):
                         manifest["origin_binding"] = dict(origin_binding)
-                aggregate = payload.get("aggregate")
+                aggregate = payload.get("aggregate", payload.get("aggregate_config"))
                 if isinstance(aggregate, dict):
                     manifest["aggregate_config"] = {
                         "mode": str(aggregate.get("mode") or ""),

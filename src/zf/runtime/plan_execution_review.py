@@ -79,6 +79,14 @@ def planning_execution_context(config: Any, *, flow_kind: str = "") -> list[str]
                 "Configuration unavailable; execution policy and approval requirements are unknown.", ""]
     policy = execution_policy(config)
     metadata = flow_metadata_for(config, flow_kind)
+    from zf.runtime.candidate_reader_assignments import configured_candidate_reader_seats
+    seats = configured_candidate_reader_seats(metadata)
+    reader_guidance = []
+    if seats:
+        reader_guidance.append(
+            "For product_acceptance_spec.candidate_reader_assignments, choose role_instance from these "
+            f"configured seats: {', '.join(seats)}. Use plan_reads selectors that exist in the submitted ports."
+        )
     policy.update({
         "plan_review": metadata.get("plan_review", {}),
         "plan_approval_required": bool(config.workflow.plan_approval_enabled),
@@ -93,6 +101,7 @@ def planning_execution_context(config: Any, *, flow_kind: str = "") -> list[str]
         "that future stages have run. Use them to assign verification ownership. "
         "After authoring the Task Map, perform the execution-readiness review. "
         "Keep future gates pending; do not try to observe Plan approval before submitting a Plan.",
+        *reader_guidance,
         "```json", json.dumps(policy, ensure_ascii=False, indent=2), "```", "",
     ]
 

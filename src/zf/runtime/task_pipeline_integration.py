@@ -14,25 +14,28 @@ def reconcile_task_pipeline_integration(
     projection: Mapping[str, Any],
     generation_contexts: Mapping[str, Mapping[str, Any]],
     operation_rows: list[dict[str, Any]],
+    events=(),
 ) -> list[WorkflowRuntimeDecision]:
     """Drain at most one ready Task through the serial Candidate reducer."""
 
     ready = list(
         (projection.get("queues") or {}).get("integration_ready") or []
     )
-    if not ready:
+    from zf.runtime.candidate_integration_ack import pending_acknowledgement
+    unfinished = pending_acknowledgement(events, generation_contexts, operation_rows)
+    if not ready and not unfinished:
         return []
-    task_id = str(ready[0] or "").strip()
+    task_id = unfinished["task_id"] if unfinished else str(ready[0] or "").strip()
     context = generation_contexts.get(task_id)
     task = runtime.task_store.get(task_id)
     if not task_id or context is None or task is None:
         return []
-    source = _current_integration_source(
-        runtime,
-        operation_rows=operation_rows,
-        task=task,
-        context=context,
-    )
+    if unfinished:
+        from zf.runtime.sidecar_refs import hydrate_sidecar_ref
+        issued = hydrate_sidecar_ref(runtime.state_dir, unfinished["request_ref"]).payload["request"]
+        source = {**issued, "source_event_id": unfinished["prepared_event_id"]}
+    else:
+        source = _current_integration_source(runtime, operation_rows=operation_rows, task=task, context=context)
     if source is None:
         from zf.runtime.task_pipeline_dispatch_events import emit_task_pipeline_waiting_once
 
@@ -43,7 +46,7 @@ def reconcile_task_pipeline_integration(
             detail="integration requires the latest admitted Verify result bound to the current task contract and TaskRef",
         )
         return []
-    generation = _integration_generation(
+    generation = unfinished["operation_generation"] if unfinished else _integration_generation(
         projection,
         task_id=task_id,
         fallback=int(source.get("operation_generation") or 1),
@@ -63,7 +66,7 @@ def reconcile_task_pipeline_integration(
         operation_generation=generation,
         pipeline_key=str(source.get("pipeline_key") or ""),
         dispatch_base_commit=str(context.get("dispatch_base_commit") or ""),
-        contract_revision=_contract_revision(task),
+        contract_revision=source["contract_revision"] if unfinished else _contract_revision(task),
         event_writer=runtime.event_writer,
         causation_id=str(
             source.get("call_result_admitted_event_id")

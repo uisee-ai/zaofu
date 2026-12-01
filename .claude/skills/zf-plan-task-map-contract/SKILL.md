@@ -34,6 +34,13 @@ a complete `candidate_reader_assignments` row. Bind each acceptance to both
 `task_id` and `acceptance_id`; bind `plan_reads` to port-specific JSON paths.
 Use the roster authorized for the actual project.
 
+For signed product milestones, bind each mandatory stage assertion to a task-local
+AC by identical ID or by `acceptance_refs` (a list of `task_id`, `acceptance_id` pairs).
+Mark a journey requiring the assembled product with `verification_owner: candidate_verify`.
+Keep it mandatory in the Product Acceptance spec, outside `product_milestones`, with
+its final Candidate Reader assignment. Both the stage journeys and final-only journeys
+are checked on the frozen candidate.
+
 ## Mechanical Closure Before Output
 
 Before emitting a plan result, reconcile the final serialized artifacts as
@@ -87,9 +94,9 @@ turns consume the workflow operation budget without adding planning evidence.
 
 ## Product Boundary
 
-为多模块需求编写 Task Map 时，遵循
-[通用模块与任务关联](references/module-graph.md)，输出显式模块、需求和任务关系。
-模块语义由 Planner 决定；图布局与运行状态由代码从已接纳工件和事件派生。
+When writing a Task Map for a multi-module requirement, follow
+[General Module–Task Mapping](references/module-graph.md) and explicitly show the relationships among modules, requirements, and tasks.
+The Planner determines module semantics; code derives graph layout and runtime state from accepted artifacts and events.
 
 ZaoFu plan stages have two output layers:
 
@@ -681,13 +688,13 @@ the correct plan is to omit the placeholder entirely because the subtree owner
 will create real files; if the placeholder is itself a required deliverable,
 assign it and its acceptance check to that same subtree owner.
 
-声明证据文件时，同时指定实际生产阶段、写入者、可写路径及下游消费方式。
-当前片要求落盘的日志、结果、截图和状态快照，也必须落在该写入者的已授权路径；
-`evidence_contract` 只声明义务，不会自动授予路径权限。不要给所有任务共享的证据
-根目录；按任务/阶段划分互不重叠的范围。独立 Verify 的运行态报告走既有受控
-结果/工件入口，不靠扩大产品源代码权限。未来阶段的证据保留明确责任和触发条件。
-既有合同存在冲突时提交最小受控修订，保留 AC、命令与最终验收；不能把证据改成
-可选，也不能让 worker 通过不提交 Git 或换工具绕过写入限制。
+When declaring evidence files, specify the actual production phase, writer, writable paths, and downstream consumption method.
+Logs, results, screenshots, and state snapshots that the current slice requires on disk must also stay within that writer's authorized paths;
+`evidence_contract` declares obligations only and does not automatically grant path permissions. Do not assign a shared evidence
+root to all tasks; partition non-overlapping scopes by task/phase. Independent Verify runtime reports must use existing controlled
+result/artifact entry points, without expanding permissions on product source code. Assign explicit responsibility and trigger conditions for evidence from future phases.
+If existing contracts conflict, submit a minimal controlled amendment that preserves AC, commands, and final acceptance; do not make evidence
+optional or let workers bypass write restrictions by omitting Git commits or switching tools.
 
 `evidence_contract` must be a JSON object (dict), never a list. The kernel
 contract layer only accepts dict values — `contract.update` ignores a non-dict
@@ -749,9 +756,9 @@ The corresponding Test Matrix has one and only one command registry:
 exact command string, and `acceptance_ids`. Do not define a second command
 under `test_matrix.tests[]`; other matrix rows reference command ids.
 
-矩阵的场景正文按 [最小完备场景集](references/scenario-economy.md) 组织；首次规划和
-replan 都适用。先覆盖独有失败结果、边界与验证责任，再合并可证明等价的参数。
-不为每个参数复制 AC 全句，不用计数或短文档代替语义覆盖。
+Organize the matrix's scenario descriptions according to [Minimal Complete Scenario Set](references/scenario-economy.md); this applies to both initial planning and
+replanning. First cover distinct failure outcomes, boundaries, and verification responsibilities, then merge parameters proven equivalent.
+Do not repeat the full AC text for every parameter or substitute counts or short documents for semantic coverage.
 
 
 Each command id has exactly one producer Task in the immutable Task Map.
@@ -1171,68 +1178,68 @@ Use with the task map:
 - include `decision_map_ref` in plan/replan summaries when available;
 - keep dependencies and dispatch constraints in `task_map.json`.
 
-## Task 输入切片的语义对账（设计 198）
+## Semantic Reconciliation of Task Input Slices (Design 198)
 
-批准 `plan_input_selection` 前，将原始条款、来源版本/定位、AC、命令和验证责任
-对应到 shared context 或本 Task partition。检查共享接口与前置依赖、异常与
-权限规则、边界值和跨任务反例，不能仅写章节标题或把不利约束排到别的 Task。
-选择理由与被排除范围写入现有 rationale/输入正文；没有适合字段时写该工件
-说明，不新增 Task schema。分别审 Impl 与 Verify 的消费需要；独立 Verify
-需自行核验目标和证据。完整 Plan/Candidate/Goal 覆盖政策保持不变。
+Before approving `plan_input_selection`, map the original clauses, source versions/locations, AC, commands, and verification responsibilities
+to the shared context or this Task partition. Check shared interfaces and prerequisites, exception and
+permission rules, boundary values, and cross-task counterexamples. Do not merely list section headings or move unfavorable constraints to another Task.
+Record selection rationale and excluded scope in the existing rationale/input body; if no suitable field exists, use the artifact's
+description without adding to the Task schema. Review Impl and Verify consumption needs separately; independent Verify
+must check targets and evidence itself. The full Plan/Candidate/Goal coverage policy remains unchanged.
 
-### 输入切片生产和反例预检
+### Input Slice Production and Counterexample Preflight
 
-按 [任务输入生产方法](references/task-input-production.md) 生成 shared/owned、来源、
-AC、图片状态与依赖义务。提交前用 `zf plan inspect-inputs --bundle <本地映射 JSON>`
-逐任务核验声明；Critic 必须独立从原始材料审查语义遗漏。离线评测标准答案不得进入
-Reviewer 上下文；真实 Provider 资格需另外记录，不能用结构检查代替。
+Use [Task Input Production Method](references/task-input-production.md) to produce shared/owned content, sources,
+AC, image status, and dependency obligations. Before submission, use `zf plan inspect-inputs --bundle <local-mapping.json>`
+to check declarations task by task; Critic must independently review the original materials for semantic omissions. Offline evaluation answer keys must not enter
+Reviewer context; real Provider qualification must be recorded separately and cannot be replaced by structural checks.
 
-## 来源 AC 与任务验收粒度
+## Source AC and Task Acceptance Granularity
 
-`max_acceptance_criteria` 约束单个 Task 的验收条目数，不是来源 PRD 的 AC 数。
-先列出全部来源 AC 和原子场景，再按同一责任、行为和验证入口归组；Task AC 可通过
-`source_refs` 引用多个来源 AC，但每个原子场景仍须在验收/测试矩阵中独立列行，保留来源编号、
-输入、预期结果、验证责任、命令及 Task 映射。不得用“等场景”“综合通过”替代断言。
-例如来源正常文本、空文件、非 UTF-8 三项可归为“逐字节读取”，但三种输入和字节断言不可合并消失。
-10 项来源 AC 不自动意味着必须创建 10 项 Task AC，也不自动意味着与上限 8 冲突。
-不得为凑数归并无关行为、删除 mandatory/P1 要求、擅自提高配置上限，或新增非产品任务。
-先尝试有理由的归组及允许的任务切片；仍存在真实互斥条件才提出有原文证据的 Owner 决定。
+`max_acceptance_criteria` limits the number of acceptance items in a single Task, not the number of AC in the source PRD.
+First list all source AC and atomic scenarios, then group them by shared responsibility, behavior, and verification entry point. Task AC may reference
+multiple source AC through `source_refs`, but each atomic scenario must still have its own row in the acceptance/test matrix, retaining its source number,
+input, expected result, verification responsibility, command, and Task mapping. Do not replace assertions with “and similar scenarios” or “overall pass.”
+For example, the source cases of normal text, an empty file, and non-UTF-8 content may be grouped under “byte-for-byte reading,” but the three inputs and their byte assertions must remain distinct.
+10 source AC do not automatically require 10 Task AC or automatically conflict with a limit of 8.
+Do not merge unrelated behaviors to meet a count, delete mandatory/P1 requirements, raise configuration limits without authorization, or add non-product tasks.
+First try justified grouping and permitted task slicing; only if genuinely incompatible conditions remain should you request an Owner decision backed by evidence from the original text.
 
-逐 Task 检查其矩阵只消费当前片及已完成前置片的产物。首个读取 Task 不负责后续计数命令的
-7/0/4 等结果；这些行归计数 Task。跨片集成断言归最终集成责任，不能成为首片交付前提。
-全图文件独占规则继续生效，串行依赖不授权重复 `allowed_paths`。区分原文的“每片交付用法”
-与“每片修改同一个 README”：前者可使用各片独占用法文档，最后一个责任方交付根 README
-中的完整入口；保留每片真实入口/用法/测试的时点。若原文明确要求每片修改同一文件，不能
-自行改变时点，应说明配置能力冲突并交 Owner。禁止在 PRD/Plan 中自行强化成原文没有的约束。
-
-
-### 人审概览与本次差异（207）
-
-使用既有 execution_spec.shared.human_review 时，overview_markdown 先写用户结果、
-范围和非目标；changes_markdown 写相对绑定基线的具体变化、保留义务及影响任务；
-risks_markdown 写已知风险、当前待决定和未来条件。不把 SHA、事件链或文件清单
-当作业务摘要；它们放在来源/工程审计正文。没有可靠基线时明确未知，不能写成
-“没有变更”。这些是可选人读正文，不新增 canonical Task schema 或批准状态。
-
-小需求以短概览和按需展开的 Task Spec 为主；相同全局约束保留一个权威来源，
-任务用明确引用和本片差异交接，不在多份正文复制同一整段。仍保留所有原始义务、
-验收责任与完整工件；不按固定字数截断。依赖和增量读取的取舍执行
-zf-plan-execution-readiness 的 execution-route 方法；不要用叙述声称已节省成本。
+For each Task, check that its matrix consumes only outputs from the current slice and completed prerequisite slices. The first reading Task is not responsible for results such as
+7/0/4 from later counting commands; those rows belong to the counting Task. Cross-slice integration assertions belong to final integration responsibility and cannot become prerequisites for delivering the first slice.
+Graph-wide exclusive file ownership rules still apply; sequential dependencies do not authorize duplicate `allowed_paths`. Distinguish the source requirement to “deliver usage instructions with each slice”
+from “modify the same README in each slice”: the former allows each slice to own a separate usage document, with the final responsible party delivering the complete entry point
+in the root README; preserve the required timing of each slice's actual entry point, usage instructions, and tests. If the source explicitly requires each slice to modify the same file, do not
+change the timing yourself; explain the conflict with configuration capabilities and escalate to the Owner. Do not introduce stronger constraints in the PRD/Plan than the source contains.
 
 
-完整 `prd-plan.md` 与 `human_review` 都遵循
-[正文阅读与审查](../zf-requirement-reconciliation/references/document-reading.md)：
-先交代业务目标、方案、验收和待决条件，再展开任务与来源审计；不只优化可选概览。
+### Human Review Overview and Changes in This Revision (207)
+
+When using the existing execution_spec.shared.human_review, begin overview_markdown with user outcomes,
+scope, and non-goals; use changes_markdown for concrete changes relative to the bound baseline, retained obligations, and affected tasks;
+use risks_markdown for known risks, current pending decisions, and future conditions. Do not use SHAs, event chains, or file lists
+as the business summary; place them in the source/engineering audit body. If no reliable baseline exists, state that it is unknown rather than writing
+“no changes.” These are optional human-readable bodies; they add no canonical Task schema or approval state.
+
+For small requirements, prioritize a short overview and Task Specs expanded as needed; keep one authoritative source for identical global constraints,
+and hand off tasks through explicit references and slice-specific differences instead of copying the same full passage into multiple bodies. Retain all original obligations,
+acceptance responsibilities, and complete artifacts; do not truncate to a fixed word count. Follow
+the execution-route method in zf-plan-execution-readiness for dependency and incremental-reading tradeoffs; do not claim cost savings through narrative alone.
 
 
-## 局部验收来源与评审范围
+Both the full `prd-plan.md` and `human_review` follow
+[Body Reading and Review](../zf-requirement-reconciliation/references/document-reading.md):
+state business goals, the approach, acceptance, and pending conditions first, then expand into tasks and source audits; do not optimize only the optional overview.
 
-每个 AC 使用已有 `source_ref` / `source_refs`，或明确 `source_acceptance_ids` / `source_ids`
-关联同版 source_index.traceability 的唯一 source_id；也可由 coverage_ledger.entries
-通过 task_ids + acceptance_ids 精确关联。不要把模块的全部来源当成每条 AC 的来源，
-不要只因 AC 名称相似就推断关联。未知或重复源 ID 应保留缺口。
 
-按编译的 planning execution facts 说明实际审查方式。`plan_review.mode=none` 表示
-没有专门独立 Critic，并不表示独立评审通过；targeted 的 focus 是评审问题，不是
-产品范围删减。作者不得修改控制结果来自批免审。正文工程标识（如 `tests/__init__.py`）
-用代码标记，GIVEN/WHEN/THEN 分行，避免追溯表重复整段共享规格。
+## Local Acceptance Sources and Review Scope
+
+For each AC, use the existing `source_ref` / `source_refs`, or explicitly use `source_acceptance_ids` / `source_ids`
+to link to a unique source_id in source_index.traceability of the same version; precise links may also be established through coverage_ledger.entries
+using task_ids + acceptance_ids. Do not treat all module sources as sources for every AC,
+or infer links solely from similar AC names. Leave gaps unresolved for unknown or duplicate source IDs.
+
+Describe the actual review method based on the compiled planning execution facts. `plan_review.mode=none` means
+there is no dedicated independent Critic; it does not mean an independent review passed. The focus of targeted review is the review questions, not
+cuts to product scope. Authors must not alter control results to grant themselves a batch review exemption. Format engineering identifiers in the body (such as `tests/__init__.py`)
+as code, put GIVEN/WHEN/THEN on separate lines, and avoid repeating entire shared specifications in the traceability table.

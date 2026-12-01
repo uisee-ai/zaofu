@@ -39,11 +39,18 @@ def reusable_synthesis_candidate(
     descriptor = context.get("reusable_synthesis_result_ref")
     if not descriptor:
         return None
-    from zf.runtime.workflow_synthesis import _RESULT_KEYS, _FLOW_SPEC_KEYS, WorkflowSynthesisError
+    from zf.runtime.workflow_synthesis import WorkflowSynthesisError
     previous = load_workflow_operation(writer.event_log, str(context.get("retry_of_operation_id") or "")) or {}
     if (previous.get("status") not in {"failed", "blocked"}
             or previous.get("admitted_call_result_ref") != descriptor):
         raise WorkflowSynthesisError("preparation recovery does not match the failed admitted operation")
+    return read_synthesis_candidate(state_dir, descriptor, request)
+
+
+def read_synthesis_candidate(state_dir, descriptor, request):
+    """Read the original OA proposal after verifying its approved request binding."""
+    from zf.runtime.workflow_synthesis import _RESULT_KEYS, _FLOW_SPEC_KEYS, WorkflowSynthesisError
+
     body = hydrate_sidecar_ref(state_dir, descriptor).payload
     if (body.get("request_id") != request.get("request_id")
             or body.get("request_revision") != request.get("revision")
@@ -52,6 +59,17 @@ def reusable_synthesis_candidate(
     result = {k: v for k, v in body.items() if k in _RESULT_KEYS}
     short_spec = hydrate_sidecar_ref(state_dir, body["short_flow_spec_ref"]).payload
     result["short_flow_spec"] = {k: v for k, v in short_spec.items() if k in _FLOW_SPEC_KEYS}
+    if short_spec.get("program_ref"):
+        from zf.runtime.workflow_program_proposal import DRAFT_REF, read_program
+        ref = short_spec["program_ref"]
+        if ref.get("kind") == "software_run_program":
+            from zf.runtime.software_program_proposal import read_software_program
+            frozen = read_software_program(state_dir, ref, request_id=request["request_id"], revision=request["revision"],
+                                           requirement_digest=request["requirement_spec_digest"])
+        else:
+            frozen = read_program(state_dir, ref, request=request)
+        result["returned_program"] = frozen["draft"]
+        result["short_flow_spec"]["program_ref"] = DRAFT_REF
     # The normal admission path rechecks today's controller/catalog digest and
     # capabilities, then binds the result to the new operation. No failed event
     # is erased, no old operation is reopened, and no provider turn is needed.

@@ -148,6 +148,10 @@ def run_one(run_dir: Path, prompt: str, args: argparse.Namespace) -> dict:
             "-s", "danger-full-access", "-c", 'approval_policy="never"',
             "-c", 'web_search="disabled"', "-m", args.model, "--json", "-",
         ])
+    if schema := getattr(args, "output_schema", None):
+        schema = Path(schema).resolve(strict=True)
+        relative = schema.relative_to(project.resolve())
+        command[-1:-1] = ["--output-schema", str(Path("/workspace") / relative if args.docker_image else schema)]
     if effort := getattr(args, "reasoning_effort", ""):
         command[-1:-1] = ["-c", f'model_reasoning_effort="{effort}"']
     before = snapshot(project)

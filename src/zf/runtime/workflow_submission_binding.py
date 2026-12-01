@@ -34,8 +34,12 @@ def pin_submitted_run_contract(
     payload = payload if isinstance(payload, dict) else {}
     from zf.runtime.run_contract import bind_run_contract_workflow_artifacts
 
+    from zf.runtime.software_program_proposal import proposal_software_ref
+    software_ref = proposal_software_ref(state_dir,preview)
+    if software_ref:
+        payload["software_program_ref"] = software_ref
     contract = bind_run_contract_workflow_artifacts(
-        contract,
+        contract, software_program_ref=software_ref,
         proposal_ref=(
             payload.get("workflow_proposal_ref")
             if isinstance(payload.get("workflow_proposal_ref"), dict)

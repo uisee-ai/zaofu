@@ -45,11 +45,17 @@ def draft_project_controller(
         "state_dir": state_dir or f".zf-{project_name}",
     }
     spec["session"] = {"tmux_session": f"${{ZF_TMUX_SESSION:-{default_tmux_session(project_name)}}}"}
-    spec["orchestrator"]["backend"] = backend
-    for role in spec.get("roles", []):
+    for role in (spec["orchestrator"], *spec.get("roles", [])):
+        if role.get("backend") != backend:
+            role.pop("model", None)
         role["backend"] = backend
     runtime = spec["runtime"]
-    runtime["run_manager"]["backend"] = backend
+    manager = runtime["run_manager"]
+    manager["backend"] = backend
+    if backend != "codex":
+        for auxiliary in (manager.get("resident_agent", {}), manager.get("source_repair", {}), runtime.get("evolution", {})):
+            if (auxiliary.get("backend") or backend) != "codex":
+                auxiliary.pop("model", None)
     branch = subprocess.run(
         ["git", "-C", str(project_root), "symbolic-ref", "--short", "HEAD"],
         capture_output=True, text=True, timeout=10,

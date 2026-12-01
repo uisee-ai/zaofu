@@ -142,6 +142,28 @@ def test_same_sha_history_and_replaced_vote_are_inspectable_only(tmp_path):
     assert p["judge_batch_admissions"]["discovery"] == ["disc-adm"]
 
 
+@pytest.mark.parametrize("fault", ["", "prior-publication", "wrong-plan", "non-kernel", "ambiguous-roster", "wrong-failure"])
+def test_discovery_retry_preserves_the_exact_candidate_publication(fault):
+    from zf.runtime.goal_candidate_batch import discovery_follows_publication
+
+    identity = dict(candidate_ref=REF, candidate_head_commit=TARGET, task_map_generation=GEN, plan_artifact_package_digest="d" * 64)
+    parent = event("flow.discovery.requested", "request", cause="old" if fault == "prior-publication" else "publication", **identity)
+    start = event("fanout.started", "start", fanout_id="initial", trigger_event_id=parent.id)
+    aggregate = event("fanout.aggregate.completed", "aggregate", fanout_id="initial", status="failed")
+    failure = event("flow.discovery.failed", "failed", cause=aggregate.id, fanout_id="initial", **identity)
+    retry = event("flow.discovery.requested", "retry", cause=failure.id, source_event_id="publication", rework_of=failure.id, **identity)
+    events = [parent, start, aggregate, failure, retry]
+    if fault == "wrong-plan":
+        failure.payload["plan_artifact_package_digest"] = "c" * 64
+    elif fault == "non-kernel":
+        failure.origin = "agent"
+    elif fault == "ambiguous-roster":
+        events.insert(2, event("fanout.started", "other", fanout_id="initial", trigger_event_id=parent.id))
+    elif fault == "wrong-failure":
+        retry.causation_id = start.id
+    assert discovery_follows_publication(events, {e.id: e for e in events}, retry, retry.type, "publication") == (fault == "")
+
+
 def test_old_independent_verify_contract_retains_its_admitted_results(tmp_path):
     closed, _, old = closure(tmp_path, "legacy")
     assert "judge_batch_admissions" not in closed.payload

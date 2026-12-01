@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
@@ -11,7 +10,9 @@ from zf.core.events import ZfEvent
 from zf.core.events.writer import EventWriter
 from zf.runtime.call_result_envelope import write_immutable_json_sidecar
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
+from zf.runtime.workflow_synthesis_provider import WorkflowSynthesisError, invoke_synthesis_agent as _invoke_synthesis_agent
 from zf.runtime.workflow_request_routing import synthesis_request_is_ready
+from zf.runtime.workflow_program_proposal import DRAFT_REF, SYNTHESIS_V2, freeze_program
 from zf.runtime.workflow_synthesis_support import (
     ALLOWED_FLOW_FAMILIES,
     COMPLETION_KEYS as _COMPLETION_KEYS,
@@ -22,7 +23,6 @@ from zf.runtime.workflow_synthesis_support import (
     admission_contract,
     normalized_strings as _strings,
     safe_component as _safe_component,
-    synthesis_prompt as _synthesis_prompt,
 )
 from zf.runtime.workflow_synthesis_generic import (
     FLOW_PARAMETER_KEYS as _FLOW_PARAMETER_KEYS,
@@ -46,10 +46,6 @@ from zf.runtime.workflow_requests import (
 
 WORKFLOW_SYNTHESIS_OPERATION_TYPE = "workflow_synthesis"
 WORKFLOW_SYNTHESIS_PROPOSAL_RETRY_LIMIT = 3
-
-
-class WorkflowSynthesisError(ValueError):
-    pass
 
 
 @dataclass(frozen=True)
@@ -307,7 +303,7 @@ def run_workflow_synthesis(
             admitted,
             root=f"workflow/synthesis/{_safe_component(request_id)}/results",
             kind="workflow_synthesis_result",
-            schema_version=WORKFLOW_SYNTHESIS_RESULT_SCHEMA,
+            schema_version=admitted["schema_version"],
             created_by="workflow-synthesis-admission",
             source_event_id=causation_id,
         )
@@ -407,8 +403,7 @@ def _prepared_synthesis_result(
             "prepared workflow synthesis result is unreadable"
         )
     if (
-        str(result.get("schema_version") or "")
-        != WORKFLOW_SYNTHESIS_RESULT_SCHEMA
+        result.get("schema_version") not in {WORKFLOW_SYNTHESIS_RESULT_SCHEMA, SYNTHESIS_V2}
         or str(result.get("operation_id") or "") != operation_id
         or str(result.get("request_id") or "")
         != str(request.get("request_id") or "")
@@ -552,6 +547,16 @@ def _prepare_synthesis_operation(
         operation_type=WORKFLOW_SYNTHESIS_OPERATION_TYPE,
     )
     catalog = _admission_catalog(config, project_root)
+    if (operation_context or {}).get("author_program") is True:
+        from zf.runtime.workflow_program_proposal import program_policy
+        catalog["run_program"] = program_policy(catalog, config)
+        if (operation_context or {}).get("allow_program_revision") is True:
+            catalog["run_program"].update(revision_mode="bounded", max_program_revisions=3)
+        if request.get("kind") == "prd":
+            catalog["run_program"]["software_request"] = True
+            policy = getattr(getattr(config, "workflow", None), "product_milestone_policy", {})
+            if policy:
+                catalog["run_program"]["product_milestone_policy"] = policy
     operation_request = {
         "request_id": request_id,
         "request_revision": revision,
@@ -622,81 +627,6 @@ def _build_synthesis_proposal(
         raise WorkflowSynthesisError(str(exc)) from exc
 
 
-def _invoke_synthesis_agent(
-    *,
-    config: Any,
-    state_dir: Path,
-    project_root: Path,
-    request: Mapping[str, Any],
-    requirement: Mapping[str, Any],
-    operation_id: str,
-    backend: str,
-    agent: Any | None,
-    catalog: Mapping[str, Any],
-    correction_prompt: str = "",
-) -> dict[str, Any]:
-    if not backend:
-        raise WorkflowSynthesisError(
-            "synthesis backend is unavailable; use the manual FlowSpec path"
-        )
-    if agent is None:
-        from zf.web.headless_agent import KanbanHeadlessAgent
-
-        agent = KanbanHeadlessAgent(
-            state_dir=state_dir,
-            project_root=project_root,
-        )
-    prompt = correction_prompt or _synthesis_prompt(
-        request=request,
-        requirement=requirement,
-        catalog=catalog,
-    )
-    from zf.web.headless_agent import canonical_headless_backend
-    oa_profile = config.workflow.orchestration.oa_profile
-    oa = next((role for role in config.roles if (role.instance_id or role.name) == oa_profile), None)
-    provider_options = {}
-    if (oa and canonical_headless_backend(backend) == "codex-headless"
-            and canonical_headless_backend(oa.backend) == "codex-headless"):
-        if oa.model:
-            provider_options["model"] = oa.model
-        if oa.model_reasoning_effort:
-            provider_options["thinking_level"] = oa.model_reasoning_effort
-    result = agent.run_turn(
-        **provider_options,
-        backend=backend,
-        message=prompt,
-        scope="project",
-        thread_key=f"workflow-synthesis:{operation_id}",
-        context={
-            "project_id": str(request.get("project_id") or ""),
-            "conversation_id": str(request.get("request_id") or ""),
-            "turn_id": operation_id,
-        },
-        permission_profile="read_only",
-    )
-    if not bool(getattr(result, "ok", False)):
-        reason = str(
-            getattr(result, "error", "")
-            or getattr(result, "status", "")
-            or "provider unavailable"
-        )
-        raise WorkflowSynthesisError(
-            f"workflow synthesis provider failed: {reason}"
-        )
-    reply = str(getattr(result, "reply", "") or "").strip()
-    try:
-        parsed = json.loads(reply)
-    except json.JSONDecodeError as exc:
-        raise WorkflowSynthesisError(
-            "workflow synthesis provider returned invalid JSON"
-        ) from exc
-    if not isinstance(parsed, dict):
-        raise WorkflowSynthesisError(
-            "workflow synthesis provider result must be an object"
-        )
-    return parsed
-
-
 def _admit_result(
     result: Mapping[str, Any],
     *,
@@ -706,13 +636,17 @@ def _admit_result(
     project_root: Path,
     operation_id: str,
 ) -> dict[str, Any]:
-    unknown = sorted(set(result) - _RESULT_KEYS)
+    version = result.get("schema_version")
+    v2 = version == SYNTHESIS_V2
+    if v2 and not catalog.get("run_program"):
+        raise WorkflowSynthesisError("authored program synthesis was not requested")
+    unknown = sorted(set(result) - (_RESULT_KEYS | {"returned_program"} if v2 else _RESULT_KEYS))
     if unknown:
         raise WorkflowSynthesisError(
             "workflow synthesis result has unsupported fields: "
             + ", ".join(unknown)
         )
-    if str(result.get("schema_version") or "") != WORKFLOW_SYNTHESIS_RESULT_SCHEMA:
+    if not v2 and version != WORKFLOW_SYNTHESIS_RESULT_SCHEMA:
         raise WorkflowSynthesisError(
             f"workflow synthesis schema_version must be "
             f"{WORKFLOW_SYNTHESIS_RESULT_SCHEMA}"
@@ -743,7 +677,7 @@ def _admit_result(
         raise WorkflowSynthesisError(
             "workflow synthesis short_flow_spec must be an object"
         )
-    unknown_spec = sorted(set(short_spec) - _FLOW_SPEC_KEYS)
+    unknown_spec = sorted(set(short_spec) - (_FLOW_SPEC_KEYS | {"program_ref"} if v2 else _FLOW_SPEC_KEYS))
     if unknown_spec:
         raise WorkflowSynthesisError(
             "short FlowSpec has unsupported fields: "
@@ -856,8 +790,27 @@ def _admit_result(
         )
     intent = str(short_spec.get("intent") or "").strip()
     template = str(short_spec.get("template") or "").strip()
+    program_ref = None
+    if v2:
+        software = (flow_family == "PrdFlow" and catalog["run_program"].get("software_request") is True
+                    and str(request.get("kind") or "") == "prd")
+        if (flow_family != "Workflow" and not software) or bool(template) == ("program_ref" in short_spec):
+            raise WorkflowSynthesisError("Workflow v2 requires exactly one template or program_ref")
+        if software:
+            if short_spec.get("program_ref") != DRAFT_REF or intent != "software_delivery" or template:
+                raise WorkflowSynthesisError("Authored PRD requires its software program and registered delivery policy")
+            from zf.runtime.software_program_proposal import freeze_software_program
+            program_ref = freeze_software_program(state_dir,result,request=request,parameters=parameters,catalog=catalog)
+        elif "program_ref" in short_spec:
+            if (short_spec["program_ref"] != DRAFT_REF or intent != "artifact_delivery" or parameters
+                    or any(key in completion for key in ("delivery_policy", "completion_threshold"))):
+                raise WorkflowSynthesisError("invalid program reference, intent, parameters, or completion policy")
+            program_ref = freeze_program(result.get("returned_program"), policy=catalog["run_program"], request=request,
+                                         completion=completion, roles=requested_roles, state_dir=state_dir)
+        elif "returned_program" in result:
+            raise WorkflowSynthesisError("template cannot carry a returned program")
     try:
-        generic_spec, completion, generic_digest = (
+        generic_spec, completion, generic_digest = (({}, dict(completion), "") if program_ref else
             admit_generic_workflow_selection(
                 flow_family=flow_family,
                 intent=intent,
@@ -880,6 +833,7 @@ def _admit_result(
         "parameters": dict(parameters),
         **({"intent": intent} if intent else {}),
         **({"template": template} if template else {}),
+        **({"program_ref": program_ref} if program_ref else {}),
         **({
             "generic_workflow_spec": generic_spec,
             "generic_workflow_contract_source_digest": generic_digest,
@@ -894,7 +848,7 @@ def _admit_result(
         created_by="workflow-synthesis-admission",
     )
     return {
-        "schema_version": WORKFLOW_SYNTHESIS_RESULT_SCHEMA,
+        "schema_version": version,
         "operation_id": operation_id,
         "request_id": request_id,
         "request_revision": revision,

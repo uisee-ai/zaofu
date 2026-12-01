@@ -615,6 +615,7 @@ def reconcile_task_pipeline_runtime(
         )
         decisions.extend(reconcile_task_pipeline_integration(
             runtime,
+            events=events,
             projection=projection,
             generation_contexts=group_contexts,
             operation_rows=group_operations,
@@ -760,6 +761,17 @@ def _effective_pipeline_role(
         workflow_run_id=workflow_run_id, task_id=str(task.id), stage=stage,
         rework_affinity_id=f"{task_map_generation}:{stage}",
     )
+    declared = (binding.get("stage_skills_required", []) if binding
+                else getattr(task, "stage_skills_required", {}).get(stage, []))
+    if declared:
+        from zf.core.skills.provenance import resolve_skill_source
+
+        for name in declared:
+            if not resolve_skill_source(project_root=Path(runtime.project_root),
+                                        state_dir=Path(runtime.state_dir), config=runtime.config, name=name):
+                raise TaskPipelineWaiting("waiting_for_compatible_role", f"missing Task-stage Skill: {name}")
+            if name not in skills:
+                skills.append(name)
     # Pre-policy bindings used the Skill frontmatter. A retry keeps the original treatment.
     loading = binding.get("skill_loading", {}) if binding else role.skill_loading
     if set(loading).difference(skills):
@@ -931,6 +943,7 @@ def _activate_task_stage_binding(
         role_instance=role.instance_id,
         role_config_digest=role_config_digest,
         skill_loading=role.skill_loading,
+        stage_skills_required=getattr(task, "stage_skills_required", {}).get(stage, []),
         workspace_generation=workspace_generation,
         placement_epoch=placement_epoch,
         backend=role.backend,

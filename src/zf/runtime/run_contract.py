@@ -309,6 +309,7 @@ def bind_run_contract_workflow_artifacts(
     proposal_ref: Mapping[str, Any] | None = None,
     proposal_digest: str = "",
     effective_config_ref: Mapping[str, Any] | None = None,
+    software_program_ref: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Pin approved Proposal/config artifacts into the immutable Run contract."""
 
@@ -323,6 +324,8 @@ def bind_run_contract_workflow_artifacts(
         if isinstance(bound.get("config"), Mapping)
         else {}
     )
+    if software_program_ref:
+        workflow["software_program_ref"] = dict(software_program_ref)
     if proposal_ref:
         workflow["proposal_ref"] = dict(proposal_ref)
     if proposal_digest:
@@ -380,7 +383,7 @@ def preserve_submitted_run_contract_bindings(
         if isinstance(rebuilt.get("config"), Mapping)
         else {}
     )
-    for key in ("proposal_ref", "proposal_digest", "workflow_generation"):
+    for key in ("proposal_ref", "proposal_digest", "workflow_generation", "software_program_ref"):
         if key in previous_workflow:
             workflow[key] = deepcopy(previous_workflow[key])
     for key in ("effective_snapshot_ref", "effective_snapshot_digest"):
@@ -747,7 +750,7 @@ def _without_submitted_workflow_bindings(
         if isinstance(base.get("config"), Mapping)
         else {}
     )
-    for key in ("proposal_ref", "proposal_digest", "workflow_generation"):
+    for key in ("proposal_ref", "proposal_digest", "workflow_generation", "software_program_ref"):
         workflow.pop(key, None)
     for key in ("effective_snapshot_ref", "effective_snapshot_digest"):
         config.pop(key, None)

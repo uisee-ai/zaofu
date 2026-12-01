@@ -1713,3 +1713,29 @@ def test_discussion_restart_closes_active_session_and_uses_fresh_trigger(
         "dev_reviewer",
         "qa_analyst",
     }
+
+
+def test_template_invitation_projects_qualified_policy_into_a_frozen_provider_pack(tmp_path):
+    from zf.runtime.channel_context import build_channel_context_pack
+
+    config = ZfConfig(project=ProjectConfig(name="test"), channel=ChannelConfig(skill_guidance_policy="phase-v1"))
+    state, _, writer, service = _runtime(tmp_path, config=config)
+    result = _execute(service, writer, "channel-create-from-template", {
+        "template_id": "prd-clarification", "channel_id": "ch-qualified",
+        "overrides": {"backend": "codex", "discussion_mode": "multi_lens"},
+    })
+    assert result["ok"], result
+    ch = project_channel(state, "ch-qualified")
+    member = next(m for m in ch["members"] if m["member_id"] == "synthesizer")
+    assert member["profile_snapshot_sha256"]
+    ch["messages"] = [{"message_id": "trigger", "thread_id": "main", "role": "user",
+                       "text": "Deduplicate.", "refs": {"question_dedup_request_id": "request-1"}}]
+    pack = build_channel_context_pack(ch, channel_id="ch-qualified", thread_id="main",
+        trigger_message_id="trigger", target_member_id="synthesizer", channel_role=member["channel_role"],
+        skill_refs=member["skill_refs"], resolved_skill_refs=member["resolved_skill_refs"],
+        role_context_ref=member["role_context_ref"], profile_binding=member, state_dir=state, project_root=tmp_path)
+    assert len(pack["resolved_skill_refs"]) == 5
+    assert {r["logical_ref"] for r in pack["skill_guidance"]} == {
+        "skills/zf-channel-discussion-participant/SKILL.md", "skills/zf-channel-discussion-synthesizer/SKILL.md",
+        "skills/zf-requirement-reconciliation/SKILL.md",
+    }

@@ -642,3 +642,81 @@ def test_dev_codex_example_materializes_each_role_skills_and_dependencies(
     }
     assert judge_sources["final-meta-review"] == "yoke-critic"
     assert judge_sources["pre-release-review"] == "yoke-critic"
+
+
+@pytest.mark.parametrize("mode", ["copy", "symlink"])
+def test_reused_provider_home_retires_only_previous_projections(tmp_path, mode):
+    from dataclasses import replace
+
+    root = tmp_path
+    state = root / ".zf"
+    role = RoleConfig(name="worker", backend="codex", skills=["git-evidence", "handoff"])
+    config = ZfConfig(project=ProjectConfig(name="reuse"), roles=[role])
+    config.runtime.skills.materialize = mode
+    _write_skill(root / "skills", "git-evidence", "old Git contract")
+    _write_skill(root / "skills", "handoff", "finish")
+    options = dict(config=config, project_root=root, state_dir=state)
+    old = materialize_role_skills(role=role, task_id="first", execution_runtime_root=state / "first", **options)
+    frozen = (root / old.manifest_path).read_bytes()
+    home = state / "workdirs/worker/codex-home/skills"
+    unmanaged = _write_skill(home, "operator-skill", "operator-owned")
+
+    # Pre-upgrade homes only had the manifest and task-scoped provenance lock.
+    entries = build_skill_lock_entries(
+        role=role, project_root=root, state_dir=state, config=config,
+        materialized_paths=old.materialized_paths_under(root),
+    )
+    upsert_skills_lockfile(state_dir=state, entries=entries)
+    if mode == "symlink":
+        lock = state / "skills.lock.json"
+        original = json.loads(lock.read_text())
+        for row in original["skills"]:
+            row["materialized_to"] = str(Path(row["source"]).parent)
+        lock.write_text(json.dumps(original))
+    next((state / "skill-projections").glob("*.json")).unlink()
+
+    new = materialize_role_skills(
+        role=replace(role, skills=["handoff"]), task_id="second",
+        execution_runtime_root=state / "second", **options,
+    )
+    assert {entry.name for entry in new.skills} == {"handoff"}
+    assert not (home / "git-evidence").exists()
+    assert unmanaged.is_file()
+    assert (root / old.manifest_path).read_bytes() == frozen
+    assert (home / "handoff/SKILL.md").is_file()
+    archived = next((state / "skill-projections").glob("retired-*/git-evidence/SKILL.md"))
+    assert archived.read_bytes() == (root / "skills/git-evidence/SKILL.md").read_bytes()
+
+    empty = materialize_role_skills(role=replace(role, skills=[]), execution_runtime_root=state / "third", **options)
+    assert not empty.skills
+    assert unmanaged.is_file() and not (home / "handoff").exists()
+    restored = materialize_role_skills(role=role, execution_runtime_root=state / "fourth", **options)
+    assert (restored.materialized_paths_under(root)["git-evidence"] / "SKILL.md").read_bytes() == archived.read_bytes()
+
+
+def test_interrupted_projection_is_reconciled_before_different_binding(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from zf.core.skills import materialize
+
+    state = tmp_path / ".zf"
+    role = RoleConfig(name="writer", backend="codex", skills=["one", "two"])
+    config = ZfConfig(project=ProjectConfig(name="retry"), roles=[role])
+    for name in role.skills:
+        _write_skill(tmp_path / "skills", name, name)
+    original = materialize._replace_projection
+
+    def interrupted(**kwargs):
+        original(**kwargs)
+        raise OSError("provider home interrupted after copy")
+
+    options = dict(config=config, project_root=tmp_path, state_dir=state)
+    with monkeypatch.context() as patch:
+        patch.setattr(materialize, "_replace_projection", interrupted)
+        with pytest.raises(OSError):
+            materialize_role_skills(role=role, **options)
+
+    result = materialize_role_skills(role=replace(role, skills=["two"]), **options)
+    home = state / "workdirs/writer/codex-home/skills"
+    assert [entry.name for entry in result.skills] == ["two"]
+    assert {path.name for path in home.iterdir()} == {"two"}
+    assert next((state / "skill-projections").glob("retired-*/one/SKILL.md")).is_file()

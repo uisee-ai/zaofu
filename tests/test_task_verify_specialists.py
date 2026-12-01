@@ -29,14 +29,15 @@ def fixture(tmp_path):
     runtime.event_writer.append(ZfEvent(type=TASK_PIPELINE_GENERATION_ADMITTED, id="E1", origin="kernel",
         actor="orchestrator", payload={"schema_version": TASK_PIPELINE_GENERATION_SCHEMA,
             "task_ids": ["T-1"], "workflow_run_id": "RUN", "task_map_generation": "G1"}))
+    from zf.runtime.call_result_envelope import write_immutable_json_sidecar
+    plan = write_immutable_json_sidecar(state, {"work_units": []}, root="fixtures/oa", kind="execution_plan",
+                                        schema_version="orchestrator-execution-plan.v1", created_by="mock-oa")
     runtime.event_writer.append(ZfEvent(type="orchestrator.run_plan.admitted", origin="kernel", actor="orchestrator",
-        payload={"workflow_run_id": "RUN", "task_map_generation": "G1",
-                 "execution_plan_ref": {"ref": "plan", "sha256": "1" * 64}}))
+        payload={"workflow_run_id": "RUN", "task_map_generation": "G1", "execution_plan_ref": plan}))
     roster = [{"obligation_id": r, "role": r, "question": f"check {r}", "input_refs": ["task-contract"],
                "expected_output": "independent assessment"} for r in ["researcher", "inspector"]]
     assignment = {"specialists": roster, "preferred_roles": ["signer"], "work_unit_id": "U1",
-                  "contract_revision": revision, "execution_plan_ref": {"ref": "plan", "sha256": "1" * 64}}
-    from zf.runtime.call_result_envelope import write_immutable_json_sidecar
+                  "contract_revision": revision, "execution_plan_ref": plan}
     contract = write_immutable_json_sidecar(state, {"task_id": "T-1"}, root="test-inputs",
         kind="contract", schema_version="task-contract.v1", created_by="kernel")
     kwargs = dict(context={"workflow_run_id": "RUN", "task_map_generation": "G1", "generation_admitted_event_id": "E1"},
