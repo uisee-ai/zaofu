@@ -612,6 +612,7 @@ def run_handle(args: argparse.Namespace) -> int:
     try:
         context = resolve_project_context(
             explicit_state_dir=getattr(args, "state_dir", None),
+            load_config_with_explicit=True,
         )
     except ConfigError as e:
         print(f"Error: {e}", file=sys.stderr)
@@ -643,6 +644,7 @@ def run_push(args: argparse.Namespace) -> int:
     try:
         context = resolve_project_context(
             explicit_state_dir=getattr(args, "state_dir", None),
+            load_config_with_explicit=True,
         )
     except ConfigError as e:
         print(f"Error: {e}", file=sys.stderr)
@@ -1070,6 +1072,7 @@ def run_operate(
     try:
         context = resolve_project_context(
             explicit_state_dir=getattr(args, "state_dir", None),
+            load_config_with_explicit=True,
         )
     except ConfigError as e:
         print(f"Error: {e}", file=sys.stderr)
@@ -1169,6 +1172,7 @@ def run_serve(args: argparse.Namespace) -> int:
     try:
         context = resolve_project_context(
             explicit_state_dir=getattr(args, "state_dir", None),
+            load_config_with_explicit=True,
         )
         user_levels = _parse_user_levels(args.user_level)
     except ConfigError as e:
@@ -1185,7 +1189,14 @@ def run_serve(args: argparse.Namespace) -> int:
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:  # noqa: N802 - stdlib callback name
-            length = int(self.headers.get("Content-Length", "0") or "0")
+            try:
+                length = int(self.headers.get("Content-Length", "0") or "0")
+            except ValueError:
+                _send_json(self, 400, {"ok": False, "reason": "invalid Content-Length"})
+                return
+            if length < 0 or length > 1_048_576:
+                _send_json(self, 413, {"ok": False, "reason": "payload_too_large"})
+                return
             raw = self.rfile.read(length)
             # feishu-B: verify the request signature before parsing when an
             # identity map is enabled. Forged/replayed callbacks are rejected
@@ -1337,7 +1348,9 @@ def _verify_signed_action(
     token = str(getattr(event, "payload", {}).get("action_token") or "")
     secret = os.environ.get(identity.action_token_secret_env, "").encode()
     require = bool(identity.require_signed_actions)
-    if not (secret and token):
+    if token and not secret:
+        return False, "missing_signing_secret"
+    if not token:
         if require:
             return False, "token_required"
         return True, "unsigned_compat"
@@ -1552,6 +1565,7 @@ def run_send_test(args: argparse.Namespace) -> int:
     try:
         context = resolve_project_context(
             explicit_state_dir=getattr(args, "state_dir", None),
+            load_config_with_explicit=True,
         )
     except ConfigError as e:
         print(f"Error: {e}", file=sys.stderr)
@@ -1583,6 +1597,7 @@ def run_sync_automations(args: argparse.Namespace) -> int:
     try:
         context = resolve_project_context(
             explicit_state_dir=getattr(args, "state_dir", None),
+            load_config_with_explicit=True,
         )
         backend = _resolve_projection_backend(args)
     except ConfigError as e:
@@ -1630,6 +1645,7 @@ def run_sync_automation_insights_table(args: argparse.Namespace) -> int:
     try:
         context = resolve_project_context(
             explicit_state_dir=getattr(args, "state_dir", None),
+            load_config_with_explicit=True,
         )
         field_map = _parse_field_map(args.field)
         backend = _resolve_projection_backend(args)
@@ -1794,6 +1810,7 @@ def run_sync_kanban_table(args: argparse.Namespace) -> int:
     try:
         context = resolve_project_context(
             explicit_state_dir=getattr(args, "state_dir", None),
+            load_config_with_explicit=True,
         )
         field_map = _parse_field_map(args.field)
         backend = _resolve_projection_backend(args)
@@ -1919,6 +1936,7 @@ def run_init_targets(args: argparse.Namespace) -> int:
     try:
         context = resolve_project_context(
             explicit_state_dir=getattr(args, "state_dir", None),
+            load_config_with_explicit=True,
         )
         field_map = _parse_field_map(args.field)
         backend = _resolve_projection_backend(args)
@@ -2073,6 +2091,7 @@ def run_cron_template(args: argparse.Namespace) -> int:
     try:
         context = resolve_project_context(
             explicit_state_dir=getattr(args, "state_dir", None),
+            load_config_with_explicit=True,
         )
         hour, minute = _parse_hhmm(args.daily_time)
     except ConfigError as e:

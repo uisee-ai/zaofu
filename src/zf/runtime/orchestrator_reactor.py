@@ -4487,7 +4487,7 @@ class EventReactorMixin(
             event,
             pdd_id=pdd_id,
             feature_id=feature_id,
-            is_bootstrap_task=self._is_workflow_bootstrap_task,
+            is_bootstrap_task=self._is_bootstrap_container_task,
             successful_task_ids=successful_task_ids_before_terminal(events, event),
             retained_task_ids=retained_goal_terminal_task_ids(
                 self.state_dir, current_tasks, events, event,
@@ -4514,7 +4514,7 @@ class EventReactorMixin(
         )
 
     @staticmethod
-    def _is_workflow_bootstrap_task(task: Task) -> bool:
+    def _is_bootstrap_container_task(task: Task) -> bool:
         contract = getattr(task, "contract", None)
         evidence_contract = getattr(contract, "evidence_contract", None)
         if not isinstance(evidence_contract, dict):

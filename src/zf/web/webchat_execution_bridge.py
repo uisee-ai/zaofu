@@ -165,13 +165,60 @@ def schedule_durable_webchat_recovery(
 
     if not durable_webchat_enabled():
         return 0
+    from types import SimpleNamespace
+
     store = AgentTurnStore(state_dir)
+    all_resume_queued = store.list_turns(states=("resume_queued",), limit=500)
     candidates = [
-        item for item in store.list_turns(states=("resume_queued",), limit=500)
+        item for item in all_resume_queued
         if str(item.get("terminal_reason") or "") == "lost_owner_lease_expired"
     ]
+    answered_candidates = (
+        [
+            item for item in all_resume_queued
+            if str(item.get("terminal_reason") or "") == ""
+        ]
+        if callable(getattr(store, "list_interactions", None))
+        else []
+    )
     scheduled = 0
     writer = EventWriter(event_log_from_project(state_dir, config=config))
+    for turn in answered_candidates:
+        turn_id = str(turn["turn_id"])
+        answered_items = [
+            it for it in store.list_interactions(turn_id=turn_id, status="answered", limit=5)
+            if str(it.get("kind") or "") == "ask_user"
+        ]
+        if not answered_items:
+            continue
+        result = resume_durable_webchat_turn(
+            SimpleNamespace(state_dir=state_dir, project_root=project_root, config=config),
+            turn,
+            answered_items[0],
+            chat_handler=chat_handler,
+        )
+        if result.get("ok"):
+            scheduled += 1
+            continue
+        try:
+            store.fail_recovery(
+                turn_id,
+                reason=(
+                    "recovery_start_rejected:"
+                    + str(result.get("reason") or result.get("status") or "unknown")
+                ),
+            )
+        except (AgentTurnConflict, AgentTurnNotFound):
+            pass
+        writer.emit(
+            "agent.session.turn.recovery_failed",
+            actor="web",
+            task_id=str(turn.get("task_id") or "") or None,
+            payload={
+                "turn_id": turn_id,
+                "reason": str(result.get("reason") or result.get("status") or "unknown"),
+            },
+        )
     for turn in candidates:
         turn_id = str(turn["turn_id"])
         request_snapshot = turn.get("request") if isinstance(turn.get("request"), dict) else {}

@@ -13,11 +13,13 @@ write (temp file + os.replace).
 from __future__ import annotations
 
 import json
-import os
 import time
 from enum import Enum
 from pathlib import Path
 from typing import Any
+
+from zf.core.state.atomic_io import atomic_write_text
+from zf.core.state.locks import locked_path
 
 
 class CircuitState(str, Enum):
@@ -63,7 +65,10 @@ class CircuitBreaker:
 
     def state(self) -> CircuitState:
         """Compute current state from persisted record (lazy read)."""
-        rec = self._load_key()
+        data = self._load_all_checked()
+        if data is None:
+            return CircuitState.OPEN
+        rec = data.get(self._key_str(), {"failures": [], "tripped_at": None})
         if not rec.get("failures"):
             return CircuitState.CLOSED
         # Drop failures outside the window.
@@ -82,46 +87,54 @@ class CircuitBreaker:
         return self.state() != CircuitState.OPEN
 
     def record_failure(self, reason: str = "") -> None:
-        data = self._load_all()
-        k = self._key_str()
-        rec = data.get(k, {"failures": [], "tripped_at": None,
-                           "last_reason": ""})
-        rec["failures"] = list(rec.get("failures") or [])
-        rec["failures"].append(self._now())
-        rec["last_reason"] = reason
-        # Trim failures outside the window so the file doesn't grow.
-        cutoff = self._now() - self.window_seconds
-        rec["failures"] = [f for f in rec["failures"] if f >= cutoff]
-        if len(rec["failures"]) >= self.max_failures:
-            rec["tripped_at"] = self._now()
-        data[k] = rec
-        self._save_all(data)
+        with locked_path(self.store_path):
+            data = self._load_all()
+            k = self._key_str()
+            rec = data.get(k, {"failures": [], "tripped_at": None,
+                               "last_reason": ""})
+            rec["failures"] = list(rec.get("failures") or [])
+            rec["failures"].append(self._now())
+            rec["last_reason"] = reason
+            # Trim failures outside the window so the file doesn't grow.
+            cutoff = self._now() - self.window_seconds
+            rec["failures"] = [f for f in rec["failures"] if f >= cutoff]
+            if len(rec["failures"]) >= self.max_failures:
+                rec["tripped_at"] = self._now()
+            data[k] = rec
+            self._save_all(data)
 
     def record_success(self) -> None:
         """Close the breaker after a successful call."""
-        data = self._load_all()
-        k = self._key_str()
-        if k in data:
-            data[k] = {"failures": [], "tripped_at": None, "last_reason": ""}
-            self._save_all(data)
+        with locked_path(self.store_path):
+            data = self._load_all()
+            k = self._key_str()
+            if k in data:
+                data[k] = {"failures": [], "tripped_at": None, "last_reason": ""}
+                self._save_all(data)
 
     def reset(self) -> None:
-        data = self._load_all()
-        data.pop(self._key_str(), None)
-        self._save_all(data)
+        with locked_path(self.store_path):
+            data = self._load_all()
+            data.pop(self._key_str(), None)
+            self._save_all(data)
 
     # ---- internals ----
 
     def _key_str(self) -> str:
         return f"{self.key[0]}::{self.key[1]}"
 
-    def _load_all(self) -> dict[str, Any]:
+    def _load_all_checked(self) -> dict[str, Any] | None:
         if not self.store_path.exists():
             return {}
         try:
-            return json.loads(self.store_path.read_text() or "{}")
+            loaded = json.loads(self.store_path.read_text(encoding="utf-8") or "{}")
         except Exception:
-            return {}
+            return None
+        return loaded if isinstance(loaded, dict) else None
+
+    def _load_all(self) -> dict[str, Any]:
+        loaded = self._load_all_checked()
+        return loaded if loaded is not None else {}
 
     def _load_key(self) -> dict[str, Any]:
         return self._load_all().get(
@@ -129,10 +142,5 @@ class CircuitBreaker:
         )
 
     def _save_all(self, data: dict[str, Any]) -> None:
-        """Atomic write so crash during save doesn't corrupt the file."""
-        self.store_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.store_path.with_suffix(
-            self.store_path.suffix + ".tmp"
-        )
-        tmp.write_text(json.dumps(data, indent=2))
-        os.replace(tmp, self.store_path)
+        """Atomic write via mkstemp + fsync + replace."""
+        atomic_write_text(self.store_path, json.dumps(data, indent=2))

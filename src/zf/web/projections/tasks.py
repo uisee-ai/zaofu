@@ -138,6 +138,9 @@ _GLOBAL_FAILURE_REF_KEYS = {
     "target_ref",
     "task_map_ref",
 }
+from zf.runtime.control_actions_helpers import (
+    task_has_completion_gate_evidence as _task_has_completion_gate_evidence,
+)
 _TERMINAL_TASK_STATUSES = {"done", "cancelled", "superseded", "archived"}
 _RUN_COMPLETED_PROJECTION_RESET_EVENTS = {
     "run.goal.started",

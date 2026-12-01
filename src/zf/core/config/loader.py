@@ -290,6 +290,69 @@ def _expand_env_vars(text: str, env: dict[str, str]) -> str:
     return _ENV_SUB_RE.sub(replace, text)
 
 
+def _mask_env_placeholders(text: str) -> tuple[str, dict[str, str]]:
+    """Replace non-comment ``${VAR...}`` tokens with YAML-safe placeholders."""
+    placeholders: dict[str, str] = {}
+    out_lines: list[str] = []
+    for raw_line in text.splitlines(keepends=True):
+        if raw_line.lstrip().startswith("#"):
+            out_lines.append(raw_line)
+            continue
+        in_single = False
+        in_double = False
+        comment_idx = -1
+        for idx, ch in enumerate(raw_line):
+            if ch == "'" and not in_double:
+                in_single = not in_single
+            elif ch == '"' and not in_single and (idx == 0 or raw_line[idx - 1] != "\\"):
+                in_double = not in_double
+            elif ch == "#" and not in_single and not in_double and (idx == 0 or raw_line[idx - 1].isspace()):
+                comment_idx = idx
+                break
+        code = raw_line if comment_idx < 0 else raw_line[:comment_idx]
+        suffix = "" if comment_idx < 0 else raw_line[comment_idx:]
+
+        def _stash(match: re.Match[str]) -> str:
+            token = f"__ZF_ENV_PH_{len(placeholders)}__"
+            placeholders[token] = match.group(0)
+            return token
+
+        out_lines.append(_ENV_SUB_RE.sub(_stash, code) + suffix)
+    return "".join(out_lines), placeholders
+
+
+def _expand_env_in_parsed(
+    node: object,
+    env: dict[str, str],
+    placeholders: dict[str, str] | None = None,
+) -> object:
+    if isinstance(node, str):
+        if placeholders is None:
+            return _expand_env_vars(node, env)
+        if not placeholders:
+            return node
+        restored = node
+        for token, expr in placeholders.items():
+            if token in restored:
+                restored = restored.replace(token, _expand_env_vars(expr, env))
+        return restored
+    if isinstance(node, list):
+        return [_expand_env_in_parsed(item, env, placeholders) for item in node]
+    if isinstance(node, dict):
+        return {
+            _expand_env_in_parsed(k, env, placeholders): _expand_env_in_parsed(v, env, placeholders)
+            for k, v in node.items()
+        }
+    return node
+
+
+def _int_with_default(data: dict, key: str, default: int) -> int:
+    raw = data.get(key)
+    if raw is None or raw == "":
+        return default
+    return int(raw)
+
+
 def _bool_value(value: object, default: bool = False) -> bool:
     if value is None:
         return default
@@ -2710,12 +2773,17 @@ def _load_profile_source_documents(
                 raise ConfigError(
                     f"profile source {source_path} is not a regular file"
                 )
-            text = _expand_env_vars(
-                source_path.read_text(encoding="utf-8"),
-                env,
+            masked_source, source_phs = _mask_env_placeholders(
+                source_path.read_text(encoding="utf-8")
             )
             try:
-                loaded = list(yaml.load_all(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)))
+                loaded = [
+                    _expand_env_in_parsed(doc, env, source_phs)
+                    for doc in yaml.load_all(
+                        masked_source,
+                        Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader),
+                    )
+                ]
             except yaml.YAMLError as exc:
                 raise ConfigError(
                     f"profile source {source_path} YAML parse error: {exc}"
@@ -2739,9 +2807,17 @@ def load_config(path: Path, *, source_text: str | None = None) -> ZfConfig:
         raise ConfigError(f"Config file not found: {path}")
 
     env = _config_env_map(path)
-    text = _expand_env_vars(path.read_text(encoding="utf-8") if source_text is None else source_text, env)
+    masked_text, text_phs = _mask_env_placeholders(
+        path.read_text(encoding="utf-8") if source_text is None else source_text
+    )
     try:
-        documents = list(yaml.load_all(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)))
+        documents = [
+            _expand_env_in_parsed(doc, env, text_phs)
+            for doc in yaml.load_all(
+                masked_text,
+                Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader),
+            )
+        ]
     except yaml.YAMLError as e:
         raise ConfigError(f"YAML parse error: {e}")
     profile_documents, profile_source_files = _load_profile_source_documents(
@@ -2819,12 +2895,19 @@ def load_config(path: Path, *, source_text: str | None = None) -> ZfConfig:
         if not isinstance(r, dict):
             raise ConfigError(f"roles[{i}]: must be a mapping")
 
-    session_data = raw.get("session", {}) or {}
-    orch_data = raw.get("orchestrator", {}) or {}
-    loop_data = orch_data.get("loop", {}) or {}
-    workflow_data = raw.get("workflow", {}) or {}
-    if isinstance(workflow_data, dict):
-        _reject_unknown_keys(workflow_data, _KNOWN_WORKFLOW_KEYS, "workflow")
+    session_data = raw.get("session") if "session" in raw and raw["session"] is not None else {}
+    if not isinstance(session_data, dict):
+        raise ConfigError("session must be a mapping")
+    orch_data = raw.get("orchestrator") if "orchestrator" in raw and raw["orchestrator"] is not None else {}
+    if not isinstance(orch_data, dict):
+        raise ConfigError("orchestrator must be a mapping")
+    loop_data = orch_data.get("loop") if "loop" in orch_data and orch_data["loop"] is not None else {}
+    if not isinstance(loop_data, dict):
+        raise ConfigError("orchestrator.loop must be a mapping")
+    workflow_data = raw.get("workflow") if "workflow" in raw and raw["workflow"] is not None else {}
+    if not isinstance(workflow_data, dict):
+        raise ConfigError("workflow must be a mapping")
+    _reject_unknown_keys(workflow_data, _KNOWN_WORKFLOW_KEYS, "workflow")
     harness_profile = str(
         workflow_data.get("harness_profile", "baseline") or "baseline"
     )
@@ -4623,12 +4706,17 @@ def _merge_feishu_yaml(raw: dict, zf_yaml_path: Path) -> dict:
     feishu_path = zf_yaml_path.parent / "feishu.yaml"
     if not feishu_path.exists():
         return raw
-    text = _expand_env_vars(
-        feishu_path.read_text(encoding="utf-8"), _config_env_map(feishu_path))
+    masked_feishu, feishu_phs = _mask_env_placeholders(
+        feishu_path.read_text(encoding="utf-8")
+    )
     try:
-        fdata = yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}
+        parsed_feishu = yaml.load(
+            masked_feishu,
+            Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader),
+        )
     except yaml.YAMLError as exc:
         raise ConfigError(f"feishu.yaml parse error: {exc}")
+    fdata = _expand_env_in_parsed(parsed_feishu, _config_env_map(feishu_path), feishu_phs) or {}
     if not isinstance(fdata, dict):
         raise ConfigError("feishu.yaml must be a YAML mapping")
     nested = fdata.get("integrations")
@@ -5012,13 +5100,13 @@ def _build_feishu_identity(data: object) -> FeishuIdentityConfig:
         verification_token_env=str(
             data.get("verification_token_env") or "ZF_FEISHU_VERIFICATION_TOKEN"
         ),
-        replay_window_seconds=int(data.get("replay_window_seconds", 300) or 300),
+        replay_window_seconds=_int_with_default(data, "replay_window_seconds", 300),
         users=users,
         action_token_secret_env=str(
             data.get("action_token_secret_env") or "ZF_FEISHU_ACTION_TOKEN_SECRET"
         ),
-        action_token_ttl_seconds=int(
-            data.get("action_token_ttl_seconds", 86400) or 86400
+        action_token_ttl_seconds=_int_with_default(
+            data, "action_token_ttl_seconds", 86400
         ),
         require_signed_actions=bool(data.get("require_signed_actions", False)),
     )
@@ -5548,7 +5636,7 @@ def validate_config(path: Path) -> list[str]:
         return [str(e)]
     except yaml.YAMLError as e:
         return [f"YAML parse error: {e}"]
-    except (ValueError, TypeError) as e:
+    except (ValueError, TypeError, AttributeError) as e:
         # RoleConfig.__post_init__ raises ValueError (replicas >= 1,
         # recycle ratios, backends length); missing-key fall-throughs
         # in builders surface as TypeError. Both are user-facing
