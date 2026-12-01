@@ -148,7 +148,7 @@ Owner配置授权、绑定验证和安全重启前提均满足时由Runtime应�
   `risk_classification`, `verification_plan`, and a `continuation` block
   (restart/resume policy). The Feishu projection maps this event to an
   **approval** card (`src/zf/integrations/feishu/projection.py` `_ROUTING`). That is the
-  human apply gate under `proposal_only`. The operator then runs **`[[zf-self-repair-apply-closeout]]`**
+  human apply gate under `proposal_only`. The operator then follows **`references/apply-closeout.md`**
   to review the branch + backlog trail, merge / cherry-pick, and tear down the
   isolated worktree/branch. This skill (`zf-self-repair`) NEVER applies the
   closeout itself.
@@ -164,7 +164,7 @@ Owner配置授权、绑定验证和安全重启前提均满足时由Runtime应�
   `zf-dispatch-stall-diagnose`).
 - `yoke/diagnosis` — Tier-2 stall-diagnosis method; pair with the
   `diagnosis.completed` product consumed at step 1.
-- `[[zf-self-repair-apply-closeout]]` — the OPERATOR-side apply gate that
+- `references/apply-closeout.md` — the OPERATOR-side apply gate that
   consumes the `autoresearch.repair.closeout.required` event minted after the
   green commit (step 5). Never run it from inside this skill.
 

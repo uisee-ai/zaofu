@@ -330,8 +330,8 @@ Before dispatch, check:
 - tasks that share mutable files are serialized or split differently;
 - every task with `affinity_stage_slots` has the configured affinity key
   (usually `affinity_tag`);
-- lane workers will receive `zf-harness-lane-goal-continuation` in their
-  briefing or role skill roster.
+- lane workers will receive `zf-yoke-dev-worker-role-context` in their
+  role skill roster so each lane completes only its assigned slice.
 
 If any required lane metadata is missing, do not guess. Re-dispatch arch or
 critic for a corrected task-map, or emit a blocking contract update.

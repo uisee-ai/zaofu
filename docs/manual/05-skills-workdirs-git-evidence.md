@@ -59,13 +59,13 @@ skill_sources:
 
 | Role | 典型 skills |
 |---|---|
-| orchestrator | `using-agent-skills`, `planning-and-task-breakdown`, `context-engineering`, `zf-yoke-orchestrator-role-context`, `zf-harness-state-sync`, `zf-harness-instruction-hygiene` |
+| orchestrator | `using-agent-skills`, `planning-and-task-breakdown`, `context-engineering`, `zf-yoke-orchestrator-role-context`, `zf-harness-state-sync` |
 | arch | `spec-driven-development`, `api-and-interface-design`, `documentation-and-adrs`, `source-driven-development` |
 | critic | `zf-yoke-critic-role-context`, `document-review`, `plan-option-scoring`, `skeptic-observation`, `security-review`, `zf-harness-gate-evaluator` |
 | dev | `incremental-implementation`, `frontend-ui-engineering`, `test-driven-development`, `debugging-and-error-recovery`, `source-driven-development`, `git-workflow-and-versioning`, `zf-yoke-dev-worker-role-context`, `zf-harness-done-contract`, `zf-harness-state-sync` |
 | review | `code-review-and-quality`, `code-simplification`, `security-and-hardening`, `performance-optimization`, `zf-yoke-review-role-context`, `zf-harness-gate-evaluator`, `zf-harness-evidence-collection` |
-| test | `test-driven-development`, `debugging-and-error-recovery`, `browser-testing-with-devtools`, `zf-yoke-test-evaluator-role-context`, `zf-harness-verification-checklist`, `zf-harness-eval-harness` |
-| judge | `final-meta-review`, `pre-release-review`, `council`, `zf-yoke-quality-gate-role-context`, `zf-harness-archive-contract`, `zf-harness-evaluator-scoring` |
+| test | `test-driven-development`, `debugging-and-error-recovery`, `browser-testing-with-devtools`, `zf-yoke-test-evaluator-role-context`, `zf-harness-verification-checklist` |
+| judge | `final-meta-review`, `pre-release-review`, `council`, `zf-yoke-quality-gate-role-context`, `zf-goal-closure-judge-contract` |
 
 ZaoFu 自身的架构审计、refactor review 或 release-readiness review 可以额外加载
 `zf-harness-design-impl-game-review`。它用于裁决设计文档与当前实现

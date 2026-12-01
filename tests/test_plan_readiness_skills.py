@@ -16,7 +16,6 @@ from zf.core.skills import materialize_role_skills, read_skill_metadata
     ("zf-yoke-dev-worker-role-context", "zf-harness-done-contract", "skills"),
     ("zf-yoke-dev-worker-role-context", "zf-harness-evidence-collection", "skills"),
     ("zf-yoke-test-evaluator-role-context", "zf-harness-evidence-collection", "skills"),
-    ("zf-yoke-test-evaluator-role-context", "tdd-evidence", "yoke"),
     ("zf-yoke-test-evaluator-role-context", "verify-review", "yoke"),
     ("zf-yoke-test-evaluator-role-context", "zf-harness-verification-checklist", "skills"),
     ("zf-channel-discussion-synthesizer", "zf-requirement-reconciliation", "skills"),

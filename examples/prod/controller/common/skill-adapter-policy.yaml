@@ -17,13 +17,13 @@ spec:
     default_scopes:
       refactor: [core, cli, api, web, runtime]
     skills:
-      provider: zf-provider-contract-parity
-      tools: zf-tool-skill-parity
-      skills: zf-tool-skill-parity
-      webui: zf-webui-tui-parity
-      tui: zf-webui-tui-parity
-      memory: zf-memory-context-parity
-      context: zf-memory-context-parity
+      provider: zf-refactor-parity-contract
+      tools: zf-refactor-parity-contract
+      skills: zf-refactor-parity-contract
+      webui: zf-refactor-parity-contract
+      tui: zf-refactor-parity-contract
+      memory: zf-refactor-parity-contract
+      context: zf-refactor-parity-contract
   project_adapter:
     strictness_stop_values: [full-parity, release, strict]
     backlog_suffixes:

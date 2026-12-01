@@ -1073,8 +1073,9 @@ spec:
                 planner = next(role for role in cfg.roles if role.name == "planner")
                 dev = next(role for role in cfg.roles if role.name == "dev-lane-0")
                 verify = next(role for role in cfg.roles if role.name == "verify-lane-0")
-                assert "zf-prd-plan-synth" in scan.skills
-                assert "zf-yoke-planner-role-context" in scan.skills
+                assert "zf-prd-plan-synth" not in scan.skills
+                assert "zf-yoke-planner-role-context" not in scan.skills
+                assert "zf-document-reading" in scan.skills
                 assert "grill" not in scan.skills
                 assert "source-verification" in scan.skills
                 assert "context-hygiene" in scan.skills
@@ -1102,7 +1103,7 @@ spec:
                 assert "zf-verify-rescan-replan" in module.skills
                 assert "zf-goal-closure-replan-contract" in module.skills
                 assert "zf-verify-gap-producer-contract" not in module.skills
-                assert "zf-provider-contract-parity" not in module.skills
+                assert "zf-refactor-parity-contract" not in module.skills
 
     def test_prod_controller_provider_lifecycle_rollout(self):
         root = Path(__file__).parent.parent

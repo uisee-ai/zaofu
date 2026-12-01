@@ -23,6 +23,8 @@ from pathlib import Path
 
 import pytest
 
+from zf.core.skills.provenance import read_skill_metadata
+
 _REPO = Path(__file__).resolve().parent.parent
 _DESIGN = _REPO / "docs" / "design"
 _PUBLIC_EXPORT_MANIFEST = _REPO / "PUBLIC_EXPORT_MANIFEST.md"
@@ -700,39 +702,159 @@ def test_skills_index_matches_directory():
 
 
 def test_provider_skill_mirrors_stay_in_sync():
-    """技能镜像同步哨兵(2026-07-08):同名技能在 skills/、.claude/skills/、
-    .codex/skills/ 多树并存时 SKILL.md 必须逐字节一致——skills/ 为 canonical,
-    provider 树是镜像。历史三向漂移(zf-cr 440/409/235 行)让三个入口各讲
-    各话;镜像更新必须与 canonical 同 changeset 落齐。
+    """技能镜像同步哨兵(2026-07-08, 2026-12-01 扩展至整目录):同名技能在 skills/、
+    .claude/skills/、.codex/skills/ 多树并存时，SKILL.md 以及 references/、
+    agents/、scripts/ 等所有非 ignored 镜像文件必须逐字节一致——skills/ 为
+    canonical，provider 树是镜像。
 
-    只枚举 **git 跟踪**的文件:.claude/.codex 里 gitignore 的本地物化副本
-    是 runtime 投影,不是仓库契约,不得让本地状态打红共享门。"""
+    通过 `--cached --others --exclude-standard` 仅枚举非 gitignore 文件，
+    既不漏掉新拆出的 references 文件，也不受 gitignored 本地物化副本干扰。"""
     repo = _REPO
-    tracked = subprocess.run(
+    tracked_or_unignored = subprocess.run(
         [
-            "git", "-C", str(repo), "ls-files",
-            "skills/*/SKILL.md",
-            ".claude/skills/*/SKILL.md",
-            ".codex/skills/*/SKILL.md",
+            "git",
+            "-C",
+            str(repo),
+            "ls-files",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "skills",
+            ".claude/skills",
+            ".codex/skills",
         ],
-        capture_output=True, text=True, check=True,
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout.splitlines()
-    by_name: dict[str, list] = {}
-    for rel in tracked:
-        path = repo / rel.strip()
-        if path.is_file():
-            by_name.setdefault(path.parent.name, []).append(path)
-    drifted = []
-    for name, paths in sorted(by_name.items()):
-        if len(paths) < 2:
+
+    roots = ("skills/", ".claude/skills/", ".codex/skills/")
+    by_skill: dict[str, dict[str, dict[str, bytes]]] = {}
+    for rel in tracked_or_unignored:
+        rel = rel.strip()
+        if not rel or "__pycache__" in rel.split("/") or rel.endswith(".pyc"):
             continue
-        if len({p.read_bytes() for p in paths}) > 1:
+        path = repo / rel
+        if not path.is_file():
+            continue
+        for root_prefix in roots:
+            if rel.startswith(root_prefix):
+                rest = rel[len(root_prefix):]
+                parts = rest.split("/", 1)
+                if len(parts) == 2:
+                    skill_name, sub_rel = parts
+                    by_skill.setdefault(skill_name, {}).setdefault(
+                        root_prefix.rstrip("/"), {}
+                    )[sub_rel] = path.read_bytes()
+                break
+
+    drifted = []
+    for skill_name, root_map in sorted(by_skill.items()):
+        if len(root_map) < 2:
+            continue
+        canonical = root_map.get("skills")
+        if canonical is None:
             drifted.append(
-                name + ": " + " ≠ ".join(
-                    str(p.relative_to(repo)) for p in paths
-                )
+                f"{skill_name}: missing canonical skills/{skill_name} "
+                f"(present in {sorted(root_map)})"
             )
+            continue
+        for root_name, files in sorted(root_map.items()):
+            if files != canonical:
+                missing = sorted(set(canonical) - set(files))
+                extra = sorted(set(files) - set(canonical))
+                changed = sorted(
+                    k
+                    for k in set(canonical) & set(files)
+                    if canonical[k] != files[k]
+                )
+                drifted.append(
+                    f"{skill_name} ({root_name} != skills): "
+                    f"missing={missing} extra={extra} diff={changed}"
+                )
     assert not drifted, (
-        "skill mirror drift(同名多树技能必须同 changeset 同步,"
+        "skill mirror drift(同名多树技能必须同 changeset 同步整目录,"
         "canonical 在 skills/):\n" + "\n".join(drifted)
+    )
+
+
+_SKILL_SOFT_LINE_LIMIT = 150
+_KNOWN_OVERSIZED_SKILL_CAPS: dict[str, int] = {
+    "skills/zf-harness-backlog-synthesis/SKILL.md": 374,
+    "skills/zf-harness-commit-push/SKILL.md": 332,
+    "skills/zf-channel-discussion-synthesizer/SKILL.md": 274,
+    "skills/zf-browser-e2e-contract/SKILL.md": 253,
+    "skills/zf-workflow-start-planner/SKILL.md": 251,
+    "skills/zf-harness-design-impl-game-review/SKILL.md": 238,
+    "skills/zf-harness-design-handoff/SKILL.md": 224,
+    "skills/zf-find-simplifications/SKILL.md": 219,
+    "skills/zf-research-fanout-trigger/SKILL.md": 202,
+    "skills/zaofu-bug-fix-cycle/SKILL.md": 201,
+    "skills/zf-backlog-batch-closeout/SKILL.md": 201,
+    "skills/zf-self-repair/SKILL.md": 191,
+    "skills/zf-harness-self-improve/SKILL.md": 186,
+    "skills/zf-workflow-synthesis/SKILL.md": 186,
+    "skills/zf-refactor-generalization-audit/SKILL.md": 169,
+    "skills/zf-refactor-plan-synth/SKILL.md": 169,
+    "skills/zf-verify-rescan-replan/SKILL.md": 167,
+    "skills/zf-harness-evidence-collection/SKILL.md": 160,
+    "yoke/tdd-evidence/SKILL.md": 152,
+}
+
+
+def test_skills_tier1_hygiene_and_size_budgets():
+    """NVIDIA/SkillEvaluator Tier 1 卫生与精简体积门禁:
+    1. 所有 canonical SKILL.md 必须无 provenance warnings 且 dependencies 无悬空引用;
+    2. 新技能与已精简技能正文 <= 150 行，存量冻结超大技能不得继续膨胀。"""
+    repo = _REPO
+    skill_paths = sorted(
+        list(repo.glob("skills/*/SKILL.md")) + list(repo.glob("yoke/*/SKILL.md"))
+    )
+    all_names = {p.parent.name for p in skill_paths}
+    hygiene_errors: list[str] = []
+    oversized: dict[str, int] = {}
+
+    for path in skill_paths:
+        rel = str(path.relative_to(repo))
+        name = path.parent.name
+        meta = read_skill_metadata(path, expected_name=name)
+        if meta.warnings:
+            hygiene_errors.append(f"{rel}: warnings={list(meta.warnings)}")
+        dangling = [dep for dep in meta.dependencies if dep not in all_names]
+        if dangling:
+            hygiene_errors.append(f"{rel}: dangling dependencies={dangling}")
+        lines = len(path.read_text(encoding="utf-8").splitlines())
+        if lines > _SKILL_SOFT_LINE_LIMIT:
+            oversized[rel] = lines
+
+    assert not hygiene_errors, (
+        "Skill Tier 1 hygiene failures:\n" + "\n".join(hygiene_errors)
+    )
+
+    unknown = {
+        rel: lines
+        for rel, lines in oversized.items()
+        if rel not in _KNOWN_OVERSIZED_SKILL_CAPS
+    }
+    assert not unknown, (
+        f"Skills exceed {_SKILL_SOFT_LINE_LIMIT}-line budget without a frozen cap: "
+        f"{unknown}. Move details to references/ instead of bloating SKILL.md."
+    )
+
+    bloated = {
+        rel: (lines, _KNOWN_OVERSIZED_SKILL_CAPS[rel])
+        for rel, lines in oversized.items()
+        if rel in _KNOWN_OVERSIZED_SKILL_CAPS
+        and lines > _KNOWN_OVERSIZED_SKILL_CAPS[rel]
+    }
+    assert not bloated, (
+        f"Frozen oversized skills grew past cap (actual, cap): {bloated}"
+    )
+
+    stale = sorted(
+        rel for rel in _KNOWN_OVERSIZED_SKILL_CAPS if rel not in oversized
+    )
+    assert not stale, (
+        f"Oversized skill debt entries are now <= {_SKILL_SOFT_LINE_LIMIT} lines "
+        f"or deleted: {stale}. Remove them from _KNOWN_OVERSIZED_SKILL_CAPS."
     )

@@ -106,19 +106,20 @@ def test_plan_critic_skill_defers_mechanical_port_closure_to_kernel() -> None:
     assert "Kernel-derived" in text
     assert "goal_claim_set" in text
     assert "planning_result" in text
-    assert "Issue Flow 会把 `requirement_spec` 适配为" in text
-    assert "`issue_spec`；" in text
-    assert "不得要求 Planner 在 `plan_ports` 重复提交" in text
-    assert "Plan readiness 与 execution evidence" in text
+    assert "Issue Flow adapts `requirement_spec` to" in text
+    assert "`issue_spec`" in text
+    assert "never ask Planner to" in text
+    assert "duplicate those ports in `plan_ports`" in text
+    assert "readiness vs execution" in text
     assert "zf-browser-e2e-contract" in text
-    assert "command registry 的定义 owner" in text
-    assert "后层 candidate command 不得被解释为" in text
-    assert "不得要求 Planner 删除 authority 明确给出的 command id" in text
-    assert "command 定义所在 Task 的 wave 不是该 command 的执行时点" in text
-    assert "不得因\n   定义 Task 早于某个 producer Task" in text
-    assert "该 owner 是否在 candidate verify\n   前完成" in text
-    assert "顶层 `verification_read_paths`" in text
-    assert "只有路径无 owner、owner 重叠或依赖顺序不可满足时才 Reject" in text
+    assert "Keep command registry owners, writer" in text
+    assert "path owners, and verification tiers distinct" in text
+    assert "candidate_verify" in text
+    assert "never block upstream `task_verify`" in text
+    assert "definition wave is not its execution time" in text
+    assert "verification_read_paths" in text
+    assert "Reject" in text
+    assert "only for unowned paths, overlapping writable scopes, or broken dependency order" in text
 
 
 def test_browser_planning_contract_keeps_future_evidence_out_of_blockers() -> None:
@@ -129,7 +130,7 @@ def test_browser_planning_contract_keeps_future_evidence_out_of_blockers() -> No
 
     assert "Planning readiness is not execution success" in browser
     assert "future evidence has not been generated" in adapter
-    assert "计划态不冒充执行态" in planner
+    assert "Plan readiness vs execution evidence" in planner
     assert "实施前截图/trace 尚不存在不构成 readiness blocker" in synthesizer
     assert "canonical `acceptance_ids`" in synthesizer
     assert "瞬时状态只写入 `readiness`" in synthesizer

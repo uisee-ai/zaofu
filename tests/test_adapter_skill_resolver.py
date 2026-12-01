@@ -132,8 +132,7 @@ def test_refactor_adapter_plan_discovers_project_skills_and_hashes(tmp_path: Pat
     ).hexdigest()
     verify_bundle = plan["roleSkillBundles"]["verify"]
     assert "cangjie-hermes-parity-gate" in verify_bundle
-    assert "zf-provider-contract-parity" in verify_bundle
-    assert "zf-webui-tui-parity" in verify_bundle
+    assert "zf-refactor-parity-contract" in verify_bundle
     assert "zf-verify-gap-producer-contract" not in verify_bundle
     assert "zf-verify-gap-producer-contract" not in plan["roleSkillBundles"]["refactor-verify-bridge"]
     assert "zf-goal-closure-replan-contract" in plan["roleSkillBundles"]["refactor-verify-bridge"]

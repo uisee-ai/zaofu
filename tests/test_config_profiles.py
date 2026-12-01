@@ -425,7 +425,10 @@ def test_prod_controller_profiles_wire_yoke_and_enforcement():
     ).read_text(encoding="utf-8")
     assert "dependencies:" in wrapper
     assert "tdd-evidence" in wrapper
-    assert "incremental-delivery" in wrapper
+    assert "git-evidence" in wrapper
+    assert "zf-harness-done-contract" in wrapper
+    assert "incremental-delivery" not in wrapper
+    assert "debugging-triage" not in wrapper
 
     for spec in (prod, refactor):
         assert spec["goal"]["enabled"] is True

@@ -150,12 +150,11 @@ kernel-checked):
 
 This skill packages what the transcript *shows*. To turn transcript
 observations into checked supported / unsupported claims with deterministic
-verdicts, hand the excerpt refs to `zf-mechanical-claim-verifier`, which owns
-the claims-verdict half (claim set → `requirement_coverage_matrix` /
-`gap_findings`). Do not adjudicate claims here.
+verdicts, apply `zf-harness-verification-checklist` (`requirement_coverage_matrix`
+/ `gap_findings`). Do not adjudicate claims here.
 
 ### Transcript output summary
 
 Return the evidence package path, source kind and time range, redaction status,
-supported / unsupported claim ids (via the claim verifier), and a warning that
-transcript evidence is not runtime truth.
+supported / unsupported claim ids (via verification checklist mapping), and a
+warning that transcript evidence is not runtime truth.

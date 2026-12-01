@@ -88,7 +88,7 @@ python <skill-directory>/scripts/validation_paths.py "$ZF_VALIDATION_PROJECT"
 修改 canonical `skills/zf-cr/` 后同步整个包到 `.codex/skills/zf-cr/` 和
 `.claude/skills/zf-cr/`，包括 references/scripts/agents。
 `tests/test_review_skill_package.py` 验证包一致性、引用闭包及真实 materialization/briefing。
-`zf-tool-skill-parity` 审查的是目标 Agent 的工具/技能兼容，不是本仓库的同步器。
+`zf-refactor-parity-contract` 审查的是目标 Agent 的兼容对齐，不是本仓库的同步器。
 
 若用户只要可复用命令，先核对本机 `codex exec --help`；使用 ephemeral / read-only /
 approval never，并保留用户已有 provider 配置，除非明确要求独立配置。

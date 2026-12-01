@@ -39,7 +39,7 @@ spec:
     prd:
       roleDefaults: *long-horizon-role-defaults
       roleSkillBundles:
-        scan: [source-verification, context-hygiene, zf-workflow-adaptation-boundary, zf-project-adapter-matrix-enrichment, zf-prd-plan-synth, zf-yoke-planner-role-context]
+        scan: [source-verification, context-hygiene, zf-workflow-adaptation-boundary, zf-project-adapter-matrix-enrichment, zf-document-reading]
         planner: [zf-workflow-adaptation-boundary, zf-project-adapter-matrix-enrichment, zf-prd-plan-synth, zf-yoke-planner-role-context]
         plan-critic: [zf-workflow-adaptation-boundary, zf-yoke-critic-role-context]
         discovery: [zf-verify-rescan-replan, zf-goal-closure-replan-contract, zf-yoke-test-evaluator-role-context]
