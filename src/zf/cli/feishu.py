@@ -612,6 +612,7 @@ def run_handle(args: argparse.Namespace) -> int:
     try:
         context = resolve_project_context(
             explicit_state_dir=getattr(args, "state_dir", None),
+            load_config_with_explicit=True,
         )
     except ConfigError as e:
         print(f"Error: {e}", file=sys.stderr)
@@ -643,6 +644,7 @@ def run_push(args: argparse.Namespace) -> int:
     try:
         context = resolve_project_context(
             explicit_state_dir=getattr(args, "state_dir", None),
+            load_config_with_explicit=True,
         )
     except ConfigError as e:
         print(f"Error: {e}", file=sys.stderr)
@@ -1070,6 +1072,7 @@ def run_operate(
     try:
         context = resolve_project_context(
             explicit_state_dir=getattr(args, "state_dir", None),
+            load_config_with_explicit=True,
         )
     except ConfigError as e:
         print(f"Error: {e}", file=sys.stderr)
@@ -1169,6 +1172,7 @@ def run_serve(args: argparse.Namespace) -> int:
     try:
         context = resolve_project_context(
             explicit_state_dir=getattr(args, "state_dir", None),
+            load_config_with_explicit=True,
         )
         user_levels = _parse_user_levels(args.user_level)
     except ConfigError as e:
@@ -1552,6 +1556,7 @@ def run_send_test(args: argparse.Namespace) -> int:
     try:
         context = resolve_project_context(
             explicit_state_dir=getattr(args, "state_dir", None),
+            load_config_with_explicit=True,
         )
     except ConfigError as e:
         print(f"Error: {e}", file=sys.stderr)
@@ -1583,6 +1588,7 @@ def run_sync_automations(args: argparse.Namespace) -> int:
     try:
         context = resolve_project_context(
             explicit_state_dir=getattr(args, "state_dir", None),
+            load_config_with_explicit=True,
         )
         backend = _resolve_projection_backend(args)
     except ConfigError as e:
@@ -1630,6 +1636,7 @@ def run_sync_automation_insights_table(args: argparse.Namespace) -> int:
     try:
         context = resolve_project_context(
             explicit_state_dir=getattr(args, "state_dir", None),
+            load_config_with_explicit=True,
         )
         field_map = _parse_field_map(args.field)
         backend = _resolve_projection_backend(args)
@@ -1794,6 +1801,7 @@ def run_sync_kanban_table(args: argparse.Namespace) -> int:
     try:
         context = resolve_project_context(
             explicit_state_dir=getattr(args, "state_dir", None),
+            load_config_with_explicit=True,
         )
         field_map = _parse_field_map(args.field)
         backend = _resolve_projection_backend(args)
@@ -1919,6 +1927,7 @@ def run_init_targets(args: argparse.Namespace) -> int:
     try:
         context = resolve_project_context(
             explicit_state_dir=getattr(args, "state_dir", None),
+            load_config_with_explicit=True,
         )
         field_map = _parse_field_map(args.field)
         backend = _resolve_projection_backend(args)
@@ -2073,6 +2082,7 @@ def run_cron_template(args: argparse.Namespace) -> int:
     try:
         context = resolve_project_context(
             explicit_state_dir=getattr(args, "state_dir", None),
+            load_config_with_explicit=True,
         )
         hour, minute = _parse_hhmm(args.daily_time)
     except ConfigError as e:
