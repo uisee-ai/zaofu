@@ -292,8 +292,10 @@ def run_manager_tick(
 ) -> RunManagerTickResult:
     """Serialize observe/decide/act/verify into one lease-owned tick."""
 
+    from zf.runtime.event_window import runtime_event_snapshot_scope
+
     state_dir = Path(state_dir)
-    with locked_path(state_dir / "locks" / "run-manager-tick"):
+    with locked_path(state_dir / "locks" / "run-manager-tick"), runtime_event_snapshot_scope():
         return _run_manager_tick_unlocked(
             state_dir=state_dir,
             writer=writer,
@@ -328,7 +330,6 @@ def _run_manager_tick_unlocked(
     state_dir = Path(state_dir)
     config = config or ZfConfig()
     event_log = event_log or writer.event_log
-    events = _read_events(state_dir, event_log=event_log)
     started = writer.emit(
         RUN_MANAGER_TICK_STARTED,
         actor="run-manager",
@@ -338,6 +339,7 @@ def _run_manager_tick_unlocked(
             "auto_execute": auto_execute,
         },
     )
+    events = _read_events(state_dir, event_log=event_log)
     from zf.runtime.operational_workflow_projection import (
         consume_projection_rebuild_requests,
     )
@@ -356,6 +358,7 @@ def _run_manager_tick_unlocked(
         invoke=lambda body: _reflection_payload(
             _invoke_reflect_function(body, config=config, reflect_fn=reflect_fn)
         ),
+        events=events,
     )
     events = _read_events(state_dir, event_log=event_log)
     if auto_execute and config.runtime.run_manager.reflect.enabled:
@@ -387,12 +390,15 @@ def _run_manager_tick_unlocked(
             project_root=project_root, actor="run-manager", surface="runtime")
         if reconcile_host_verification(host_service):
             events = _read_events(state_dir, event_log=event_log)
-    if auto_execute and reconcile_assistance(state_dir=state_dir, writer=writer, config=config):
+    if auto_execute and reconcile_assistance(
+        state_dir=state_dir, writer=writer, config=config, events=events,
+    ):
         events = _read_events(state_dir, event_log=event_log)
     if reconcile_reserved_read_only_continuations(
         state_dir,
         event_log=event_log,
         writer=writer,
+        events=events,
     ):
         events = _read_events(state_dir, event_log=event_log)
 
@@ -422,6 +428,7 @@ def _run_manager_tick_unlocked(
             project_root=project_root,
             event_log=event_log,
             transport=transport,
+            events=events,
         )
         if fanout_recovery.recovered:
             writer.emit(

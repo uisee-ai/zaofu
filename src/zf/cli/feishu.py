@@ -1189,7 +1189,14 @@ def run_serve(args: argparse.Namespace) -> int:
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:  # noqa: N802 - stdlib callback name
-            length = int(self.headers.get("Content-Length", "0") or "0")
+            try:
+                length = int(self.headers.get("Content-Length", "0") or "0")
+            except ValueError:
+                _send_json(self, 400, {"ok": False, "reason": "invalid Content-Length"})
+                return
+            if length < 0 or length > 1_048_576:
+                _send_json(self, 413, {"ok": False, "reason": "payload_too_large"})
+                return
             raw = self.rfile.read(length)
             # feishu-B: verify the request signature before parsing when an
             # identity map is enabled. Forged/replayed callbacks are rejected
@@ -1341,7 +1348,9 @@ def _verify_signed_action(
     token = str(getattr(event, "payload", {}).get("action_token") or "")
     secret = os.environ.get(identity.action_token_secret_env, "").encode()
     require = bool(identity.require_signed_actions)
-    if not (secret and token):
+    if token and not secret:
+        return False, "missing_signing_secret"
+    if not token:
         if require:
             return False, "token_required"
         return True, "unsigned_compat"
