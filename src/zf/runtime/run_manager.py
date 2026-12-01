@@ -11990,7 +11990,6 @@ def _action_payload(action: dict[str, Any]) -> dict[str, Any]:
         "fragment_digest": str(action.get("fragment_digest") or ""),
         "continuation_key": str(action.get("continuation_key") or ""),
         "parent_operation_id": str(action.get("parent_operation_id") or ""),
-        "pattern_id": str(action.get("pattern_id") or ""),
         "plan_artifact_package_id": str(
             action.get("plan_artifact_package_id") or ""
         ),
