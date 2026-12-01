@@ -50,6 +50,13 @@ def _claimed_paths(payload: dict[str, Any]) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+def _within_root(candidate: Path, root: Path) -> bool:
+    try:
+        return candidate.resolve().is_relative_to(root.resolve())
+    except OSError:
+        return False
+
+
 def unverified_completion_claims(
     payload: dict[str, Any],
     *,
@@ -59,26 +66,49 @@ def unverified_completion_claims(
     """返回不可证实的声称清单(空 = 无声称或全部可证实)。"""
     problems: list[str] = []
     workdir_raw = str(payload.get("workdir") or "").strip()
-    roots = []
+    trusted_anchors = [
+        Path(anchor).resolve()
+        for anchor in (project_root, state_dir)
+        if anchor is not None
+    ]
+    roots: list[Path] = []
+    trusted_workdir: Path | None = None
     if workdir_raw:
-        roots.append(Path(workdir_raw))
+        workdir_path = Path(workdir_raw)
+        if trusted_anchors and not any(
+            _within_root(workdir_path, anchor) for anchor in trusted_anchors
+        ):
+            problems.append(f"claimed workdir outside project: {workdir_raw}")
+        else:
+            trusted_workdir = workdir_path
+            roots.append(workdir_path)
     if project_root is not None:
         roots.append(Path(project_root))
     if state_dir is not None:
         roots.append(Path(state_dir))
+    state_prefix = f"{Path(state_dir).name}/" if state_dir is not None else ""
     if roots:
         for ref in _claimed_paths(payload):
-            if not any((root / ref).exists() for root in roots):
+            if state_prefix and ref.startswith(state_prefix):
+                continue
+            parts = Path(ref.replace("\\", "/")).parts
+            if ".." in parts:
+                problems.append(f"claimed artifact escapes workspace root: {ref}")
+                continue
+            if not any(
+                _within_root(root / ref, root) and (root / ref).exists()
+                for root in roots
+            ):
                 problems.append(f"claimed artifact missing on disk: {ref}")
     head_claim = str(
         payload.get("head_commit")
         or payload.get("candidate_head_commit")
         or ""
     ).strip()
-    if head_claim and workdir_raw:
+    if head_claim and trusted_workdir is not None:
         try:
             actual = subprocess.run(
-                ["git", "-C", workdir_raw, "rev-parse", "HEAD"],
+                ["git", "-C", str(trusted_workdir), "rev-parse", "HEAD"],
                 capture_output=True, text=True, timeout=10,
             ).stdout.strip()
             if actual and not actual.startswith(head_claim) and not head_claim.startswith(actual):

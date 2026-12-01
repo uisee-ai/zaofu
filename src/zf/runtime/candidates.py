@@ -2243,7 +2243,9 @@ def _copy_materialized_candidate_path(*, source: Path, target: Path) -> bool:
 
 def _quality_gate_env(worktree: Path) -> dict[str, str]:
     """Run candidate quality checks against the candidate worktree checkout."""
-    env = os.environ.copy()
+    from zf.core.security.redaction import scrub_host_secrets_from_env
+
+    env = scrub_host_secrets_from_env(os.environ.copy())
     venv_bin = worktree / ".venv" / ("Scripts" if os.name == "nt" else "bin")
     if venv_bin.is_dir():
         inherited_path = env.get("PATH", "").split(os.pathsep)

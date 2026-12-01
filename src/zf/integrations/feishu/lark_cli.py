@@ -249,6 +249,9 @@ class LarkCliRunner:
             secret = env.get(key, "")
             if secret:
                 redacted = redacted.replace(secret, "***")
+        minted = getattr(self, "_minted_tenant_token", "") or ""
+        if minted:
+            redacted = redacted.replace(minted, "***")
         return redacted
 
     @staticmethod
