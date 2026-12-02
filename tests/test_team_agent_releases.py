@@ -12,20 +12,25 @@ import pytest
 from tests.test_controller_managed import managed as managed
 from tests.test_controller_model_contract import CLIENTS, MODELS, POLICY
 from tests.test_controller_workspace import workspace as workspace
-from zf.integrations.controller import model_catalog, team_agents
+from zf.integrations.controller import cpa_client, model_catalog, team_agents
 from zf.integrations.controller.commands import consume_commands, digest
 from zf.integrations.controller.installation import Installation
 from zf.integrations.controller.ledger import Ledger
 
 
-def test_connector_review_report_and_replay(managed, monkeypatch):
+@pytest.mark.parametrize("direct", [False, True])
+def test_connector_review_report_and_replay(managed, monkeypatch, tmp_path, direct):
     config, peer, context, credentials = managed
     config = replace(
         config,
-        cpa_model_policy=POLICY,
+        cpa_model_policy=replace(POLICY, direct=direct),
         provider_modes=dict.fromkeys(CLIENTS, "managed_cpa"),
     )
-    monkeypatch.setenv("ZF_CPA_MODEL_GUARD", "1")
+    monkeypatch.setenv("ZF_CPA_MODEL_GUARD", "0" if direct else "1")
+    monkeypatch.setenv("ZF_CPA_ACCESS_PATH", "direct" if direct else "guarded")
+    fixture_key = tmp_path / "inference-key"
+    fixture_key.write_text("workspace-fixture")
+    monkeypatch.setattr(cpa_client, "KEY_FILE", fixture_key)
     monkeypatch.setenv("ZF_CPA_CODEX_URL", "https://guard.example/codex/v1")
     monkeypatch.setattr(model_catalog, "options", lambda *_: (list(MODELS), "checked"))
     project = context.config.observability.controller.project_id
@@ -111,6 +116,10 @@ def test_connector_review_report_and_replay(managed, monkeypatch):
         receipts[-1]["state"] == "unsupported"
         and receipts[-1]["reason"] == "capabilities_missing"
     )
+    with monkeypatch.context() as mismatch:
+        mismatch.setenv("ZF_CPA_MODEL_GUARD", "1" if direct else "0")
+        team_agents.sync(config, credentials, wire, policy, [context], [desired])
+        assert receipts[-1]["state"] == "unsupported" and receipts[-1]["reason"] == "model_unavailable"
     team_agents.sync(config, credentials, wire, policy, [context], [desired])
     assert receipts[-1]["state"] == "applied"
     requests = []
@@ -124,9 +133,8 @@ def test_connector_review_report_and_replay(managed, monkeypatch):
             if request.url.host != "guard.example":
                 return old.handle_request(request)
             data = json.loads(request.content)
-            assert (
-                request.headers["Authorization"] == "Bearer " + peer.budgets[-1]["id"]
-            )
+            credential = fixture_key.read_text() if direct else peer.budgets[-1]["id"]
+            assert request.headers["Authorization"] == "Bearer " + credential
             assert (
                 data["model"] == "gpt-6-astra"
                 and data["tools"] == []
@@ -159,7 +167,11 @@ def test_connector_review_report_and_replay(managed, monkeypatch):
         "completed",
     ]
     assert requests == ["gpt-6-astra"]
-    assert peer.budgets[-1]["input"]["agent_command_id"] == command_id
+    if direct:
+        assert not peer.budgets
+        assert fixture_key.read_text() not in json.dumps(receipts)
+    else:
+        assert peer.budgets[-1]["input"]["agent_command_id"] == command_id
     local = Ledger(config.state_dir).get(command_id)
     assert local["status"] == "receipted" and local["body"]["result"]["report_digest"]
     report = json.loads(

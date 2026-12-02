@@ -110,6 +110,7 @@ def test_actual_project_load_unload_commands_wait_for_owned_runtime_and_do_not_r
 
     assert offer('load-once', 'project.load')['effect'] == 'watcher_started'
     assert offer('unload-once', 'project.unload')['effect'] == 'runtime_stopped'
+    assert offer('unload-again', 'project.unload')['effect'] == 'runtime_stopped'
     assert effects == ['start', 'stop']
     ledger = Ledger(config.state_dir)
     row = ledger.get('project:' + project)

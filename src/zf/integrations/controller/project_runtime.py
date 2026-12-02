@@ -9,7 +9,6 @@ import time
 import uuid
 
 from zf.integrations.controller.binding import ManagedDenied, project_binding
-from zf.integrations.controller.commands import digest
 from zf.integrations.controller.execution import current_policy, process_identity
 from zf.integrations.controller.ledger import Ledger
 from zf.integrations.controller.workspace_transport import WorkspaceTransport
@@ -27,7 +26,7 @@ def managed_runtime(function):
         ledger, key = Ledger(config.state_dir), 'project:' + context.config.observability.controller.project_id
         stop = threading.Event()
         from zf.core.state.locks import locked_path
-        from zf.integrations.controller.project_lease import retire_released
+        from zf.integrations.controller.project_lease import release_project, retire_released
 
         with locked_path(config.state_dir / ('runtime-admission-' + key[8:]), timeout_seconds=15), WorkspaceTransport(config, credentials) as transport:
             policy = current_policy(config, credentials, transport, key[8:])
@@ -86,12 +85,13 @@ def managed_runtime(function):
             thread.join(timeout=12)
             from zf.runtime.workflow_runtime_start import _runtime_owner
             if not _runtime_owner(context.state_dir):
-                try:
-                    with WorkspaceTransport(config, credentials) as transport:
-                        transport.request('POST', '/internal/v1/me/execution-leases/' + body['lease']['id'], {
-                            'action': 'release', 'policy_version': policy['version'],
-                            'result_ref': 'runtime:' + body['lease']['id'], 'digest': digest(body)})
-                    ledger.put(key, 'unloaded', body)
-                except Exception:
-                    ledger.put(key, 'draining', body)
+                previous = ledger.get(key)
+                if previous and previous['body'].get('lease', {}).get('id') == body['lease']['id']:
+                    try:
+                        with WorkspaceTransport(config, credentials) as transport:
+                            release_project(transport, body)
+                        ledger.put_if_current(previous, 'unloaded', body)
+                    except Exception:
+                        if previous['status'] != 'unloaded':
+                            ledger.put_if_current(previous, 'draining', body)
     return invoke

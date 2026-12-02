@@ -168,13 +168,17 @@ def options(binding, client, selection=None):
     return allowed, checked
 
 
-def resolve(binding, client, requested):
-    policy = binding[0].cpa_model_policy
+def check_access_path(policy):
     if policy.direct:
         if os.environ.get("ZF_CPA_ACCESS_PATH") != "direct" or os.environ.get("ZF_CPA_MODEL_GUARD") == "1":
             raise ModelAccessError("cpa_access_path_mismatch", 503)
-    elif os.environ.get("ZF_CPA_MODEL_GUARD") != "1":
+    elif os.environ.get("ZF_CPA_MODEL_GUARD") != "1" or os.environ.get("ZF_CPA_ACCESS_PATH") == "direct":
         raise ModelAccessError("model_guard_required", 503)
+
+
+def resolve(binding, client, requested):
+    policy = binding[0].cpa_model_policy
+    check_access_path(policy)
     model = requested or policy.defaults[client]
     allowed, _ = options(binding, client, model)
     if model not in allowed:
