@@ -1,46 +1,33 @@
-# Evaluation Details (Host Receipts, Candidate Passes & Scratch Mechanics)
+# Evaluation Details (Host Receipts, Independent Probes & Candidate Passes)
 
-Reference material for `zf-yoke-test-evaluator-role-context` when handling
-recovery attempts, controlled host test receipts, Candidate passes, or legacy
-completion templates.
+Reference material for `zf-yoke-test-evaluator-role-context` when handling independent discovery, cross-task regressions, fresh probes, recovery host receipts, or scratch envelopes.
+
+## Independent Discovery & Actionable Regressions
+
+- Read bound requirements, ACs, target revision, and code/tests to form your own failure hypotheses before reading the author's summary (author claims never alter the acceptance denominator; disclose exposure if the briefing includes author conclusions).
+- Record each candidate finding with a local ID, source/AC, entry point, reachability check (`confirmed` | `refuted` | `unresolved` + probe evidence), and single-occurrence harm (`Critical`/must-fix vs `Nit`/`Consider`). Merge same-root-cause findings before emitting `gap_findings` / `rework_items[]`.
+- Make test-gap findings actionable: cite AC, affected entry point/owner, minimal realistic regression, why current tests miss it, and required behavioral assertion (optional fault injection in an isolated copy must be reverted and labeled as fault injection, never presented as a product bug).
+- On Candidate Verify, verify every mandatory Goal AC across integrated code: compatible producer/consumer interfaces (not isolated mocks), shared transactions/permissions/idempotency, and fresh receipts matching the exact candidate SHA. Leave Goal closure decisions to Thin Judge and state transitions to Kernel.
+
+## Fresh Candidate Probe & Hook Evidence
+
+1. Verify `git rev-parse HEAD` matches `target_commit`, execute each non-reusable contract command verbatim from repo root (preserving native exit code and full stdout/stderr — never infer exit status from outer wrapper success).
+2. Query PostToolUse evidence via the briefing's CLI and state dir:
+   ```text
+   zf events --actor <role-instance> --type codex.hook.post_tool_use --last 20 --index --json --state-dir <state-dir>
+   zf events --id <hook-event-id> --json --state-dir <state-dir>
+   zf events --id <dispatch-event-id> --json --state-dir <state-dir>
+   ```
+   Verify `causation_id` -> current dispatch (`operation_id`, `attempt_id`, target, cwd) and follow inline output or `refs.raw_output` (`task_id` may be empty). Keep separate stdout/stderr proofs distinct when raw stream bytes are asserted.
 
 ## Recovery & Controlled Host Test Receipts
 
-- On a recovery attempt, reconcile each frozen command against pinned receipts
-  (`runtime.action.attempt.completed`, receipt/output digests, Run/Task/contract,
-  target commit, command, `source_stable`, exit code). A denied local `docker version`
-  does not undo valid host execution facts; name still-uncovered commands or
-  unusable receipts before declaring runner unavailability.
-- Set `execution_origin` to `operator_authorized_host` for operator-authorized
-  execution or `preauthorized_container` for preauthorized containers. Preserve
-  original execution identity while using the current dispatch identity for results.
-- `reusable=false` blocks credit from Impl's command cache, not independent host
-  facts on the current candidate's recovery chain; each Reader still independently
-  evaluates assertions against the candidate and contract.
-- Retain historical missing-evidence findings alongside new receipts; refer
-  contract/scope conflicts to OA rather than expanding acceptance scope locally.
+- On recovery, reconcile each frozen command against pinned receipts (`runtime.action.attempt.completed`, digests, target commit, `source_stable`, exit code). A denied local `docker version` does not undo valid host execution facts; name uncovered commands before claiming runner unavailability.
+- Use `execution_origin`: `operator_authorized_host` or `preauthorized_container`, preserving original execution identity while submitting under the current dispatch identity. `reusable=false` blocks Impl cache credit, not valid host facts on the current candidate's recovery chain.
+- Retain historical missing-evidence findings alongside new receipts; escalate contract/scope conflicts to OA rather than widening scope locally.
 
-## Candidate Verification & Product Acceptance Passes
+## Candidate Passes & Scratch Mechanics
 
-- Before scheduling Candidate probes, check frozen commands, reusable receipts,
-  and `candidate_reader_scope`. With no admitted `product_acceptance_report.v1`
-  for the current generation, execute all mandatory journeys against the pinned
-  target; on semantic rework in the same generation, verify prior failures,
-  implementation delta, impacted journeys, and minimal regression closure.
-- When verifying scheduling or concurrency clauses, read `$.summary` from this
-  Candidate's `milestone-task-lifecycles`, then each member's `$.tasks[i]`. Tool
-  receipts alone do not prove concurrency without matching time boundaries.
-- For pre-existing process evidence (PRD review, owner confirmation, plan
-  approval), query by bound ID/ref or event type + channel/PRD digest rather than
-  only `--task` (events may predate task creation).
-
-## Scratch, Legacy Envelopes & Preflight Retries
-
-- Keep `completion-payloads/<kind>/<digest>.json` immutable: for legacy
-  `zf emit --payload-file`, copy to workdir and edit the copy; for
-  `completion-drafts` or `zf result submit`, edit the authorized scratch in place.
-- For `zf result validate --stdin --submit` on pre-evaluation runner failure,
-  submit the failure payload via stdin rather than editing a success template.
-- After two failed preflight corrections of the same error without progress,
-  stop and report the operation ID, diagnostic, and attempted corrections via the
-  briefing's blocker channel.
+- With no admitted `product_acceptance_report.v1` for the current generation, execute all mandatory journeys in `candidate_reader_scope`; on same-generation rework, verify prior failures, delta, impacted journeys, and regression closure.
+- For concurrency/scheduling clauses, inspect `$.summary` and `$.tasks[i]` in `milestone-task-lifecycles`; for pre-task process evidence (PRD review, owner approval), query by bound ref/digest/event type rather than `--task`.
+- Keep `completion-payloads/<kind>/<digest>.json` immutable (copy to workdir for legacy `zf emit --payload-file`; edit authorized `completion-drafts` in place for `zf result submit`; send pre-evaluation failure payloads via `zf result validate --stdin --submit`). Stop after two failed preflight retries of the same error and report via the blocker channel.

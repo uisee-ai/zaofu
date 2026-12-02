@@ -16,14 +16,14 @@ Independent verification boundary for Task Verify, Candidate Verify, and Scan Ve
 
 - Bind every check to the briefing's immutable `target_commit` and worktree. On worktree/ref mismatch, stop and report target/execution failure — never issue a product verdict on the wrong tree.
 - Stay read-only: never fix product code, commit `.verification-evidence/` into the source tree, expand `allowed_paths`, or accept Impl self-reports without verifiable evidence.
-- **Stage scoping**: Task Verify adjudicates `impl_self_check` and `task_verify` criteria; Candidate Verify evaluates non-human candidate criteria (or assigned `candidate_reader_scope`). Preserve downstream `candidate_verify` / `human` rows as `not_applicable` — never pass them without evidence or fail early before their stage runs.
+- **Stage scoping**: Task Verify adjudicates both `impl_self_check` (mark `passed` from retained passing Impl receipts for `target_commit` without rerunning impl-owned commands, or `rejected` if missing/failing) and `task_verify` criteria; Candidate Verify evaluates non-human candidate criteria (or assigned `candidate_reader_scope`). Preserve only downstream `candidate_verify` / `human` rows as `not_applicable` — never pass them without evidence or fail early before their stage runs.
 - **Execution vs product failure**: When an environment, dependency, Docker, or tool probe fails before product evaluation, submit `execution_status: failed` and `verdict: abstained` (never `blocked` or `inconclusive`), omit `product_acceptance_report*` templates, and cite exact tool failure logs. Make at most two preflight retries before reporting the blocker.
 
 ## Controlled Reads & Receipt Reuse
 
 - Read bound inputs via mounted `INPUTS.md` (`/usr/bin/cat ABSOLUTE_PATH`) or paginated `zf artifact read --required` (`required-artifact-page.v2`, `next_cursor` to null; raw checkout reads do not verify controlled receipts; `zf artifact read` single-item prints raw body). Use `zf attempt missing-reads <attempt>` for gaps.
 - Save bounded non-terminal checkpoints (`artifact recover` -> `work_record_publish`) after major check batches when needed.
-- Reuse `reused_command_receipt_ids` **only** when the briefing explicitly marks a receipt reusable for the exact target commit and command digest. Otherwise decode each declared command verbatim from the bound contract and execute it against the pinned commit. Check event tool proofs via `zf events --index --type codex.hook.post_tool_use --actor <instance>` (see [Fresh Candidate Probe](../zf-harness-verification-checklist/references/fresh-candidate-probe.md)).
+- Reuse `reused_command_receipt_ids` **only** when the briefing explicitly marks a receipt reusable for the exact target commit and command digest. Otherwise decode each declared command verbatim from the bound contract and execute it against the pinned commit. Check event tool proofs via `zf events --index --type codex.hook.post_tool_use --actor <instance>` (see [Evaluation Details](references/evaluation-details.md)).
 
 ## Five-Axis Review & Two-Axis Verdict
 

@@ -1,6 +1,6 @@
 # skills/ INDEX
 
-> 目录地图(2026-07-08 立，2026-12-01 Phase 2 收口)。**新增/删除技能必须同步本表**——
+> 目录地图(2026-07-08 立，2026-12-02 Phase 3 深化收口)。**新增/删除技能必须同步本表**——
 > `tests/test_structure_discipline.py::test_skills_index_matches_directory`
 > 在 dev premerge 门里按名字集校验,漂移即红。描述取自 frontmatter。
 
@@ -17,7 +17,7 @@
 - `zf-channel-research-synthesizer` — Use when synthesizing a ZaoFu research-review Channel. Produces an evidence-bound research synthesis and optional workflow recommendation without starting a workflow or creating a refactor task map.
 - `zf-channel-security-review` — Use for a security_reviewer in ZaoFu Channel discussions. Reviews permissions, data exposure, trust boundaries, secrets, and external effects while remaining read-only and proposal-only.
 - `zf-cr` — Read-only ZaoFu code review: scoped files or diffs, architecture and state/event boundaries, or full review for refactor planning. Use for ZaoFu development-readiness and regression reviews; not for implementation or unrelated writing.
-- `zf-document-reading` — 编写或独立评审完整 PRD / Plan 时，组织业务优先正文、区分需求来源与工程细化，并保留当前版本阅读证据。
+- `zf-document-reading` — Structure business-first PRD/Plan prose, keep SHA/ledger metadata in appendices, deduplicate canonical clauses, and capture version-bound reading evidence.
 - `zf-dynamic-artifact-gate` — Use in ZaoFu issue, PRD, or refactor workflows when plan, verify, judge, or replan stages must generate run-specific fact artifacts and artifact/matrix gate configs instead of hard-coding project facts in runtime or static JSON. Triggers on gate_config_ref, artifact_matrix_gate, scan inventory coverage, acceptance/test matrices, goal gap reports, or verify-rescan gap loops.
 - `zf-evidence-synthesis` — 在 ZaoFu evidence-synthesis-v1 的 scope、采集、综合或独立验证阶段执行资料核验；沿用当前阶段的产物合同，不负责启动流程或批准交付。
 - `zf-find-simplifications` — Use on demand to find evidence-backed simplifications in ZaoFu itself, in applications developed with ZaoFu, or in an Autoresearch simplify audit. Proves consumers and protected seams before proposing deletion, coalescing, demotion, or dependency replacement; output is proposal-only until separately approved.
@@ -38,7 +38,7 @@
 - `zf-record-browser-demo` — Use on demand to record a short, truthful browser workflow as deterministic frames plus an optimized GIF and provenance artifact. Reuses ZaoFu's Docker Playwright and evidence contracts; the GIF demonstrates one run but never replaces browser assertions or publishes remote assets automatically.
 - `zf-refactor-generalization-audit` — ZaoFu refactor portability audit for Claude or Codex. Use before starting or restarting a Hermes/xx-agent/project refactor, or when asked whether recent refactor bugs, fixes, backlogs, or commits are generic enough to reuse in another agent/project refactor. Reviews completed backlogs, commits, tests, zf.yaml, and target project constraints to decide reusable harness capabilities and required preflight adaptations.
 - `zf-refactor-parity-contract` — Unified parity contract for agent refactors across provider/model adapters, tools/skills, memory/context, and Web UI/TUI surfaces.
-- `zf-requirement-reconciliation` — 编写或评审 PRD/Plan 时，对账原始输入、保留定性约束，并区分当前阻塞与未来待定决定。
+- `zf-requirement-reconciliation` — Reconcile raw chat/attachment inputs against deliverable specs, preserve qualitative constraints, gate unresolved decisions by latest decision point, and enforce the five PRD quality closures.
 - `zf-research-adaptive-root` — Execute one opt-in ZaoFu adaptive Research root operation with bounded provider-native read-only subagents, evidence reconciliation, one root result, and explicit provider-operation provenance. Use only for the registered research:adaptive-pilot route.
 - `zf-research-fanout-trigger` — ZaoFu project-level trigger for starting the fixed-role research fanout workflow from a channel or Kanban Agent request. Use when the user explicitly invokes this skill, asks to trigger/start/run research fanout, wants a channel/Kanban Agent research request turned into a fixed multi-role fanout, or wants research results prepared for PRD/refactor prompt generation. Do not use for generic web searching or ordinary channel discussion that has not requested research fanout.
 - `zf-research-preflight-law` — Use before and after ZaoFu research, autoresearch, project suggestion, competitive analysis, codebase reference review, or source-dependent planning to record research preflight, source freshness, degraded-run status, and LAW sections: Limits, Assumptions, Warnings.
@@ -59,4 +59,3 @@
 - `yoke/diagnosis` — Tier-2 诊断角色(diagnostician)的 attach 诊断方法:读现场→根因假设→结构化 next_action。消费 diagnosis.requested,产出经 schema 校验的 diagnosis.completed,与 Tier-2 诊断合约(doc 131 §5)机械配对。
 - `yoke/source-verification` — Use when a build or scan relies on a version-specific API, a protocol detail, or a claim about an existing capability. Consult the method to select and cite evidence when sources are missing or disagree.
 - `yoke/tdd-evidence` — Test-driven development + completion evidence discipline: tests first, reproduce bugs first, tests as evidence. Use whenever writer/dev roles implement logic, fix bugs, or change behavior; completion evidence is mechanically paired with the kernel completion audit.
-- `yoke/verify-review` — Multi-axis acceptance review: The verify/review reader role reviews candidate changes across five axes and produces a schema-compliant structured report (nonempty coverage matrix, graded findings, runner/product failure classification, rerunnable evidence), mechanically paired with the verify.child.completed report contract.

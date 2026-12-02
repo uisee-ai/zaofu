@@ -17,7 +17,7 @@ def test_v5_impl_handoff_loading_and_explicit_git_binding(tmp_path):
     ]
     assert len(roles) == 29
     assert len({entry.name for group in entries for entry in group}) == 12
-    assert sum(map(len, entries)) == 33
+    assert sum(map(len, entries)) == 29
     assert len({entry.name for group in entries for entry in group if entry.auto_inject}) == 6
     for role, group in zip(roles, entries):
         if role.instance_id.startswith("dev-lane-"):
