@@ -3039,6 +3039,11 @@ class WorkflowRuntimeCoordinator(
             )
 
             reconcile_cancelled_run_resources(self, trigger_event=event)
+        try:
+            from zf.runtime.reader_snapshot_runtime import release_reader_snapshot_leases_for_event
+            release_reader_snapshot_leases_for_event(self, event)
+        except Exception:
+            pass
         if event.type in {
             "fanout.child.dispatched",
             "fanout.child.completed",
@@ -3537,7 +3542,21 @@ class WorkflowRuntimeCoordinator(
             plan = manager.plan(role)
             if plan.role_kind != "reader":
                 return
-            status = manager.reset_reader_if_dirty(role)
+            raw_workdir = str((event.payload or {}).get("workdir") or "").strip()
+            workdir_override = Path(raw_workdir) if raw_workdir else None
+            is_snapshot = bool(
+                workdir_override is not None
+                and workdir_override.resolve(strict=False).is_relative_to(
+                    (manager.root / "snapshots").resolve(strict=False)
+                )
+            )
+            status = manager.reset_reader_if_dirty(
+                role,
+                workdir_override=workdir_override,
+                actor=str(event.actor or role.instance_id),
+                operation_id=str((event.payload or {}).get("operation_id") or ""),
+                trigger_event=event.type,
+            )
             status_classification = manager.classify_reader_status(status)
         except Exception:
             return
@@ -3554,7 +3573,8 @@ class WorkflowRuntimeCoordinator(
                 "status": status,
                 **status_classification,
                 **self._reader_write_policy_payload(status),
-                "reset": True,
+                "reset": not is_snapshot,
+                "tainted": is_snapshot,
             },
             causation_id=event.id,
             correlation_id=event.correlation_id,

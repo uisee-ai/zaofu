@@ -290,6 +290,69 @@ def _expand_env_vars(text: str, env: dict[str, str]) -> str:
     return _ENV_SUB_RE.sub(replace, text)
 
 
+def _mask_env_placeholders(text: str) -> tuple[str, dict[str, str]]:
+    """Replace non-comment ``${VAR...}`` tokens with YAML-safe placeholders."""
+    placeholders: dict[str, str] = {}
+    out_lines: list[str] = []
+    for raw_line in text.splitlines(keepends=True):
+        if raw_line.lstrip().startswith("#"):
+            out_lines.append(raw_line)
+            continue
+        in_single = False
+        in_double = False
+        comment_idx = -1
+        for idx, ch in enumerate(raw_line):
+            if ch == "'" and not in_double:
+                in_single = not in_single
+            elif ch == '"' and not in_single and (idx == 0 or raw_line[idx - 1] != "\\"):
+                in_double = not in_double
+            elif ch == "#" and not in_single and not in_double and (idx == 0 or raw_line[idx - 1].isspace()):
+                comment_idx = idx
+                break
+        code = raw_line if comment_idx < 0 else raw_line[:comment_idx]
+        suffix = "" if comment_idx < 0 else raw_line[comment_idx:]
+
+        def _stash(match: re.Match[str]) -> str:
+            token = f"__ZF_ENV_PH_{len(placeholders)}__"
+            placeholders[token] = match.group(0)
+            return token
+
+        out_lines.append(_ENV_SUB_RE.sub(_stash, code) + suffix)
+    return "".join(out_lines), placeholders
+
+
+def _expand_env_in_parsed(
+    node: object,
+    env: dict[str, str],
+    placeholders: dict[str, str] | None = None,
+) -> object:
+    if isinstance(node, str):
+        if placeholders is None:
+            return _expand_env_vars(node, env)
+        if not placeholders:
+            return node
+        restored = node
+        for token, expr in placeholders.items():
+            if token in restored:
+                restored = restored.replace(token, _expand_env_vars(expr, env))
+        return restored
+    if isinstance(node, list):
+        return [_expand_env_in_parsed(item, env, placeholders) for item in node]
+    if isinstance(node, dict):
+        return {
+            _expand_env_in_parsed(k, env, placeholders): _expand_env_in_parsed(v, env, placeholders)
+            for k, v in node.items()
+        }
+    return node
+
+
+def _int_with_default(data: dict, key: str, default: int) -> int:
+    raw = data.get(key)
+    if raw is None or raw == "":
+        return default
+    return int(raw)
+
+
 def _bool_value(value: object, default: bool = False) -> bool:
     if value is None:
         return default
@@ -365,7 +428,7 @@ _KNOWN_WORKFLOW_KEYS = frozenset({
     "orchestration",
 })
 _KNOWN_ROLE_KEYS = frozenset({
-    "name", "backend", "backends", "role_kind", "flow_kind", "model",
+    "name", "backend", "backends", "role_kind", "reader_workspace_tier", "flow_kind", "model",
     "model_reasoning_effort", "allowed_tools",
     "permission_mode", "transport", "stuck_threshold_seconds", "instance_id",
     "replicas", "context_window_tokens", "context_warning_threshold",
@@ -408,8 +471,8 @@ def _reject_unknown_keys(
     )
 
 
-def _parse_project_setup_script(project_data: dict) -> str:
-    """project.scripts.setup:项目自声明的 worktree 就绪脚本,可选。"""
+def _parse_project_setup_steps(project_data: dict) -> list[str]:
+    """project.scripts.setup / setup_steps: string setup or explicit multi-step list."""
     if "setup_script" in project_data:
         raise ConfigError(
             "project.setup_script is not a valid config key; "
@@ -418,11 +481,53 @@ def _parse_project_setup_script(project_data: dict) -> str:
     scripts = project_data.get("scripts") or {}
     if not isinstance(scripts, dict):
         raise ConfigError("project.scripts must be a mapping")
-    _reject_unknown_keys(scripts, frozenset({"setup"}), "project.scripts")
+    _reject_unknown_keys(scripts, frozenset({"setup", "setup_steps", "teardown"}), "project.scripts")
     setup = scripts.get("setup", "")
     if setup and not isinstance(setup, str):
         raise ConfigError("project.scripts.setup must be a string")
-    return str(setup or "").strip()
+    raw_steps = scripts.get("setup_steps")
+    if raw_steps is not None:
+        if (
+            not isinstance(raw_steps, list)
+            or not all(isinstance(step, str) and step.strip() for step in raw_steps)
+        ):
+            raise ConfigError("project.scripts.setup_steps must be a list of non-empty strings")
+        if str(setup or "").strip():
+            raise ConfigError("project.scripts.setup and project.scripts.setup_steps are mutually exclusive")
+        return [step.strip() for step in raw_steps]
+    cleaned = str(setup or "").strip()
+    return [cleaned] if cleaned else []
+
+
+def _parse_project_setup_script(project_data: dict) -> str:
+    """project.scripts.setup:项目自声明的 worktree 就绪脚本,可选。"""
+    steps = _parse_project_setup_steps(project_data)
+    return "\n".join(steps)
+
+
+def _parse_project_teardown_script(project_data: dict) -> str:
+    scripts = project_data.get("scripts") or {}
+    if not isinstance(scripts, dict):
+        return ""
+    teardown = scripts.get("teardown", "")
+    if teardown and not isinstance(teardown, str):
+        raise ConfigError("project.scripts.teardown must be a string")
+    return str(teardown or "").strip()
+
+
+def _parse_project_setup_trust_policy(value: object) -> str:
+    cleaned = str(value or "trust").strip().lower()
+    if cleaned not in ("trust", "approve", "local_only"):
+        raise ConfigError("project.setup_trust_policy must be trust, approve, or local_only")
+    return cleaned
+
+
+def _parse_python_setup_extras(value: object) -> list[str]:
+    if value is None:
+        return ["dev"]
+    if not isinstance(value, list) or any(not isinstance(item, str) or not item.strip() for item in value):
+        raise ConfigError("project.python_setup_extras must be a list of non-empty strings")
+    return list(dict.fromkeys(item.strip() for item in value))
 
 
 def _parse_project_setup_inputs(value: object) -> list[str]:
@@ -444,6 +549,13 @@ def _parse_required_environment_paths(value: object) -> list[str]:
             for item in value)):
         raise ConfigError('runtime.workdirs.required_paths must list nonempty workspace-relative paths')
     return list(dict.fromkeys(str(Path(item)) for item in value))
+
+
+def _parse_reader_strategy(value: object) -> str:
+    cleaned = str(value or "role").strip().lower()
+    if cleaned not in ("role", "commit_snapshot"):
+        raise ConfigError("runtime.workdirs.reader_strategy must be role or commit_snapshot")
+    return cleaned
 
 
 def _parse_project_description(project_data: dict) -> str:
@@ -2183,6 +2295,12 @@ def _build_role(data: dict) -> RoleConfig:
             f"Invalid role_kind {role_kind!r} for role {name!r}: "
             f"must be one of {_VALID_ROLE_KINDS}"
         )
+    reader_workspace_tier = str(data.get("reader_workspace_tier", "auto") or "auto").strip().lower()
+    if reader_workspace_tier not in ("auto", "source_only", "runnable", "exclusive"):
+        raise ConfigError(
+            f"Invalid reader_workspace_tier {reader_workspace_tier!r} for role {name!r}: "
+            "must be one of ('auto', 'source_only', 'runnable', 'exclusive')"
+        )
     flow_kind = str(data.get("flow_kind") or "").strip().lower()
     if flow_kind not in {"", "issue", "prd", "refactor", "workflow"}:
         raise ConfigError(
@@ -2341,6 +2459,7 @@ def _build_role(data: dict) -> RoleConfig:
         name=name,
         backend=backend,
         role_kind=role_kind,
+        reader_workspace_tier=reader_workspace_tier,
         flow_kind=flow_kind,
         backends=backends_list,
         model=data.get("model", ""),
@@ -2710,12 +2829,17 @@ def _load_profile_source_documents(
                 raise ConfigError(
                     f"profile source {source_path} is not a regular file"
                 )
-            text = _expand_env_vars(
-                source_path.read_text(encoding="utf-8"),
-                env,
+            masked_source, source_phs = _mask_env_placeholders(
+                source_path.read_text(encoding="utf-8")
             )
             try:
-                loaded = list(yaml.load_all(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)))
+                loaded = [
+                    _expand_env_in_parsed(doc, env, source_phs)
+                    for doc in yaml.load_all(
+                        masked_source,
+                        Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader),
+                    )
+                ]
             except yaml.YAMLError as exc:
                 raise ConfigError(
                     f"profile source {source_path} YAML parse error: {exc}"
@@ -2739,9 +2863,17 @@ def load_config(path: Path, *, source_text: str | None = None) -> ZfConfig:
         raise ConfigError(f"Config file not found: {path}")
 
     env = _config_env_map(path)
-    text = _expand_env_vars(path.read_text(encoding="utf-8") if source_text is None else source_text, env)
+    masked_text, text_phs = _mask_env_placeholders(
+        path.read_text(encoding="utf-8") if source_text is None else source_text
+    )
     try:
-        documents = list(yaml.load_all(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)))
+        documents = [
+            _expand_env_in_parsed(doc, env, text_phs)
+            for doc in yaml.load_all(
+                masked_text,
+                Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader),
+            )
+        ]
     except yaml.YAMLError as e:
         raise ConfigError(f"YAML parse error: {e}")
     profile_documents, profile_source_files = _load_profile_source_documents(
@@ -2819,12 +2951,19 @@ def load_config(path: Path, *, source_text: str | None = None) -> ZfConfig:
         if not isinstance(r, dict):
             raise ConfigError(f"roles[{i}]: must be a mapping")
 
-    session_data = raw.get("session", {}) or {}
-    orch_data = raw.get("orchestrator", {}) or {}
-    loop_data = orch_data.get("loop", {}) or {}
-    workflow_data = raw.get("workflow", {}) or {}
-    if isinstance(workflow_data, dict):
-        _reject_unknown_keys(workflow_data, _KNOWN_WORKFLOW_KEYS, "workflow")
+    session_data = raw.get("session") if "session" in raw and raw["session"] is not None else {}
+    if not isinstance(session_data, dict):
+        raise ConfigError("session must be a mapping")
+    orch_data = raw.get("orchestrator") if "orchestrator" in raw and raw["orchestrator"] is not None else {}
+    if not isinstance(orch_data, dict):
+        raise ConfigError("orchestrator must be a mapping")
+    loop_data = orch_data.get("loop") if "loop" in orch_data and orch_data["loop"] is not None else {}
+    if not isinstance(loop_data, dict):
+        raise ConfigError("orchestrator.loop must be a mapping")
+    workflow_data = raw.get("workflow") if "workflow" in raw and raw["workflow"] is not None else {}
+    if not isinstance(workflow_data, dict):
+        raise ConfigError("workflow must be a mapping")
+    _reject_unknown_keys(workflow_data, _KNOWN_WORKFLOW_KEYS, "workflow")
     harness_profile = str(
         workflow_data.get("harness_profile", "baseline") or "baseline"
     )
@@ -2979,8 +3118,14 @@ def load_config(path: Path, *, source_text: str | None = None) -> ZfConfig:
             workspace=project_data.get("workspace", "."),
             state_dir=project_data.get("state_dir", ".zf"),
             setup_script=_parse_project_setup_script(project_data),
+            setup_steps=_parse_project_setup_steps(project_data),
+            teardown_script=_parse_project_teardown_script(project_data),
+            teardown_timeout_seconds=_int_with_default(project_data, "teardown_timeout_seconds", 60),
             setup_inputs=_parse_project_setup_inputs(project_data.get("setup_inputs", [])),
             setup_scope=_parse_project_setup_scope(project_data.get("setup_scope", "workspace")),
+            setup_trust_policy=_parse_project_setup_trust_policy(project_data.get("setup_trust_policy", "trust")),
+            local_setup_script=str(project_data.get("local_setup_script", "") or "").strip(),
+            python_setup_extras=_parse_python_setup_extras(project_data.get("python_setup_extras")),
         ),
         session=_build_session(session_data),
         orchestrator=OrchestratorConfig(
@@ -4279,6 +4424,10 @@ def _build_runtime(
                 for p in (workdirs_raw.get("provision_paths") or [])
                 if str(p).strip()
             ],
+            copy_paths=_parse_required_environment_paths(workdirs_raw.get("copy_paths", [])),
+            copy_max_bytes=_int_with_default(workdirs_raw, "copy_max_bytes", 512 * 1024 * 1024),
+            reader_strategy=_parse_reader_strategy(workdirs_raw.get("reader_strategy", "role")),
+            snapshot_max_retained=max(0, _int_with_default(workdirs_raw, "snapshot_max_retained", 8)),
         ),
         git=GitIsolationConfig(
             writer_branch_prefix=str(
@@ -4623,12 +4772,17 @@ def _merge_feishu_yaml(raw: dict, zf_yaml_path: Path) -> dict:
     feishu_path = zf_yaml_path.parent / "feishu.yaml"
     if not feishu_path.exists():
         return raw
-    text = _expand_env_vars(
-        feishu_path.read_text(encoding="utf-8"), _config_env_map(feishu_path))
+    masked_feishu, feishu_phs = _mask_env_placeholders(
+        feishu_path.read_text(encoding="utf-8")
+    )
     try:
-        fdata = yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}
+        parsed_feishu = yaml.load(
+            masked_feishu,
+            Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader),
+        )
     except yaml.YAMLError as exc:
         raise ConfigError(f"feishu.yaml parse error: {exc}")
+    fdata = _expand_env_in_parsed(parsed_feishu, _config_env_map(feishu_path), feishu_phs) or {}
     if not isinstance(fdata, dict):
         raise ConfigError("feishu.yaml must be a YAML mapping")
     nested = fdata.get("integrations")
@@ -5012,13 +5166,13 @@ def _build_feishu_identity(data: object) -> FeishuIdentityConfig:
         verification_token_env=str(
             data.get("verification_token_env") or "ZF_FEISHU_VERIFICATION_TOKEN"
         ),
-        replay_window_seconds=int(data.get("replay_window_seconds", 300) or 300),
+        replay_window_seconds=_int_with_default(data, "replay_window_seconds", 300),
         users=users,
         action_token_secret_env=str(
             data.get("action_token_secret_env") or "ZF_FEISHU_ACTION_TOKEN_SECRET"
         ),
-        action_token_ttl_seconds=int(
-            data.get("action_token_ttl_seconds", 86400) or 86400
+        action_token_ttl_seconds=_int_with_default(
+            data, "action_token_ttl_seconds", 86400
         ),
         require_signed_actions=bool(data.get("require_signed_actions", False)),
     )
@@ -5548,7 +5702,7 @@ def validate_config(path: Path) -> list[str]:
         return [str(e)]
     except yaml.YAMLError as e:
         return [f"YAML parse error: {e}"]
-    except (ValueError, TypeError) as e:
+    except (ValueError, TypeError, AttributeError) as e:
         # RoleConfig.__post_init__ raises ValueError (replicas >= 1,
         # recycle ratios, backends length); missing-key fall-throughs
         # in builders surface as TypeError. Both are user-facing

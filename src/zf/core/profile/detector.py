@@ -94,7 +94,7 @@ def _detect_unit(root: Path, unit_dir: Path, signals: list[str]) -> StackUnit | 
 
 def _match_type(unit_dir: Path) -> ProjectType | None:
     for pt in PROJECT_TYPES:
-        if any((unit_dir / kf).exists() for kf in pt.key_files):
+        if any(_safe_exists(unit_dir / kf) for kf in pt.key_files):
             return pt
     return None
 
@@ -109,7 +109,7 @@ def _node_unit(unit_dir: Path, rel: str, pt: ProjectType) -> StackUnit:
     dep_names = set(deps)
     frameworks = tuple(d for d in pt.frontend_deps if d in dep_names)
     has_fe = bool(frameworks) or any(
-        (unit_dir / c).exists() for c in pt.frontend_configs
+        _safe_exists(unit_dir / c) for c in pt.frontend_configs
     )
     has_be = any(d in dep_names for d in pt.backend_deps)
     if has_fe and has_be:
@@ -133,7 +133,7 @@ def _node_unit(unit_dir: Path, rel: str, pt: ProjectType) -> StackUnit:
         gate_cmds = list(pt.gate_cmds)
         test_cmd = test_cmd or pt.test_cmd
     build_cmd = "npm run build" if "build" in scripts else ""
-    has_tests = "test" in scripts or (unit_dir / "__tests__").is_dir()
+    has_tests = "test" in scripts or _safe_is_dir(unit_dir / "__tests__")
     return StackUnit(
         root=rel,
         language="node",
@@ -153,7 +153,7 @@ def _find_workspace_members(root: Path, signals: list[str]) -> list[Path]:
     members: list[Path] = []
 
     pnpm = root / "pnpm-workspace.yaml"
-    if pnpm.exists():
+    if _safe_exists(pnpm):
         signals.append("workspace:pnpm-workspace.yaml")
         members += _expand_globs(root, _yaml_packages(pnpm))
 
@@ -167,9 +167,10 @@ def _find_workspace_members(root: Path, signals: list[str]) -> list[Path]:
         members += _expand_globs(root, [g for g in globs if isinstance(g, str)])
 
     gowork = root / "go.work"
-    if gowork.exists():
+    gowork_text = _safe_read_text(gowork) if _safe_exists(gowork) else None
+    if gowork_text is not None:
         signals.append("workspace:go.work")
-        for line in gowork.read_text(encoding="utf-8").splitlines():
+        for line in gowork_text.splitlines():
             line = line.strip()
             if line.startswith("use ") or line.startswith("\tuse"):
                 p = line.split("use", 1)[1].strip().strip("()").strip()
@@ -213,7 +214,7 @@ def _probe_companions(
     extra: list[StackUnit] = []
     for name in _COMPANION_DIRS:
         child = root / name
-        if not child.is_dir() or name in have:
+        if not _safe_is_dir(child) or name in have:
             continue
         if _match_type(child) is not None:
             u = _detect_unit(root, child, signals)
@@ -228,8 +229,8 @@ def _probe_companions(
 def _scan_subdirs(root: Path, signals: list[str]) -> list[StackUnit]:
     """Fallback for a manifest-less monorepo root (cangjie-style): scan depth-1."""
     units: list[StackUnit] = []
-    for child in sorted(root.iterdir()):
-        if not child.is_dir() or child.name.startswith("."):
+    for child in sorted(_safe_iterdir(root)):
+        if not _safe_is_dir(child) or child.name.startswith("."):
             continue
         if _match_type(child) is not None:
             u = _detect_unit(root, child, signals)
@@ -247,10 +248,10 @@ def _expand_globs(root: Path, patterns: list[str]) -> list[Path]:
         if not pat:
             continue
         if any(ch in pat for ch in "*?[]"):
-            out += [p for p in root.glob(pat) if p.is_dir()]
+            out += [p for p in _safe_glob(root, pat) if _safe_is_dir(p)]
         else:
             cand = (root / pat).resolve()
-            if cand.is_dir():
+            if _safe_is_dir(cand):
                 out.append(cand)
     return out
 
@@ -258,11 +259,49 @@ def _expand_globs(root: Path, patterns: list[str]) -> list[Path]:
 # ------------------------------------------------------------------- helpers
 
 
+def _safe_exists(path: Path) -> bool:
+    try:
+        return path.exists()
+    except OSError:
+        return False
+
+
+def _safe_is_dir(path: Path) -> bool:
+    try:
+        return path.is_dir()
+    except OSError:
+        return False
+
+
+def _safe_iterdir(path: Path) -> list[Path]:
+    try:
+        return list(path.iterdir())
+    except OSError:
+        return []
+
+
+def _safe_glob(path: Path, pattern: str) -> list[Path]:
+    try:
+        return list(path.glob(pattern))
+    except OSError:
+        return []
+
+
+def _safe_read_text(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
 def _yaml_packages(path: Path) -> list[str]:
     """Tiny packages-list reader for pnpm-workspace.yaml (no yaml dep needed)."""
+    text = _safe_read_text(path)
+    if text is None:
+        return []
     pkgs: list[str] = []
     in_block = False
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in text.splitlines():
         s = line.strip()
         if s.startswith("packages:"):
             in_block = True
@@ -279,12 +318,12 @@ def _yaml_packages(path: Path) -> list[str]:
 
 
 def _has_tests(unit_dir: Path, language: str) -> bool:
-    if (unit_dir / "tests").is_dir() or (unit_dir / "test").is_dir():
+    if _safe_is_dir(unit_dir / "tests") or _safe_is_dir(unit_dir / "test"):
         return True
     if language == "go":
-        return any(unit_dir.glob("*_test.go")) or any(unit_dir.glob("*/*_test.go"))
+        return bool(_safe_glob(unit_dir, "*_test.go") or _safe_glob(unit_dir, "*/*_test.go"))
     if language == "python":
-        return any(unit_dir.glob("test_*.py")) or any(unit_dir.glob("*/test_*.py"))
+        return bool(_safe_glob(unit_dir, "test_*.py") or _safe_glob(unit_dir, "*/test_*.py"))
     return False
 
 

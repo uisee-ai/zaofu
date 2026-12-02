@@ -57,3 +57,44 @@ def dispatched_reader_replacements(events: Sequence[ZfEvent]) -> set[tuple[str, 
                 and dispatch["fanout_id"] != source["fanout_id"]):
             replaced.add((failure.id, run, generation, source["fanout_id"]))
     return replaced
+
+
+def diagnosis_timeout_superseded(
+    events: Sequence[ZfEvent],
+    *,
+    payload: Mapping,
+    pending_index: int,
+) -> bool:
+    """Return True when a timed-out diagnosis reprompt was already recovered before timeout.
+
+    A 30-minute ``resident-agent-reprompt`` diagnosis timer can fire long after
+    an operator/controller recovery re-emitted ``candidate.ready`` and passed
+    independent candidate verification (``test.passed``). That stale diagnosis
+    timeout must not permanently block Goal completion.
+    """
+    if (
+        payload.get("action") != "resident-agent-reprompt"
+        or payload.get("request_kind") != "recovery_diagnosis"
+        or payload.get("reason") != "recovery effect timed out"
+        or payload.get("observed_event_id")
+    ):
+        return False
+    run_id = str(payload.get("workflow_run_id") or payload.get("run_id") or "").strip()
+    saw_candidate_ready = False
+    for event in events[pending_index + 1:]:
+        if event.origin != "kernel" or not isinstance(event.payload, Mapping):
+            continue
+        event_run = str(
+            event.payload.get("workflow_run_id")
+            or event.payload.get("run_id")
+            or event.correlation_id
+            or ""
+        ).strip()
+        if run_id and event_run and event_run != run_id:
+            continue
+        if event.type == "candidate.ready" and not event.payload.get("repaired_failure_event_id"):
+            saw_candidate_ready = True
+        elif saw_candidate_ready and event.type == "test.passed":
+            return True
+    return False
+

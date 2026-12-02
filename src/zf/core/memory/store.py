@@ -48,12 +48,29 @@ class MemoryStore:
 
     # -- path helpers --
 
+    @staticmethod
+    def _validate_role(role: str | None) -> str | None:
+        if role is None:
+            return None
+        clean = str(role).strip()
+        if (
+            not clean
+            or "/" in clean
+            or "\\" in clean
+            or ".." in clean
+            or clean.startswith(".")
+        ):
+            raise ValueError(f"Invalid memory role name: {role!r}")
+        return clean
+
     def _active_file(self, role: str | None) -> Path:
-        filename = "shared.md" if role is None else f"{role}.md"
+        clean = self._validate_role(role)
+        filename = "shared.md" if clean is None else f"{clean}.md"
         return self.memory_dir / filename
 
     def _archive_dir(self, role: str | None) -> Path:
-        dirname = "shared" if role is None else role
+        clean = self._validate_role(role)
+        dirname = "shared" if clean is None else clean
         return self.memory_dir / dirname
 
     # -- public API --

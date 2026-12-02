@@ -826,13 +826,15 @@ class StreamJsonTransport(TransportAdapter):
                 continue
             for block in content:
                 if hasattr(block, "text") and not hasattr(block, "name"):
-                    out.append(_event("agent.text", {"text": block.text}))
+                    out.append(_event("agent.text", {"text": redact_text(str(block.text))}))
                 elif hasattr(block, "name") and hasattr(block, "input"):
+                    from zf.core.security.redaction import redact_obj
+
                     out.append(_event(
                         "agent.tool.use",
                         {
                             "tool": block.name,
-                            "input": block.input,
+                            "input": redact_obj(block.input),
                             "tool_use_id": getattr(block, "id", ""),
                         },
                     ))
@@ -841,12 +843,12 @@ class StreamJsonTransport(TransportAdapter):
                         "agent.tool.result",
                         {
                             "tool_use_id": block.tool_use_id,
-                            "content": _stringify(block.content),
+                            "content": redact_text(_stringify(block.content)),
                             "is_error": getattr(block, "is_error", False),
                         },
                     ))
                 elif hasattr(block, "thinking"):
-                    out.append(_event("agent.thinking", {"text": block.thinking}))
+                    out.append(_event("agent.thinking", {"text": redact_text(str(block.thinking))}))
         return out
 
     def attach_handle(self, role_name: str | None) -> AttachHandle:

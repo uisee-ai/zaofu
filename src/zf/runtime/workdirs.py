@@ -18,6 +18,11 @@ from zf.core.safety import (
     write_workdir_owner_marker,
 )
 from zf.core.state.atomic_io import atomic_write_text
+from zf.runtime.setup_execution import (
+    heal_empty_worktree_shell,
+    non_interactive_git_env,
+    run_teardown_hook,
+)
 from zf.runtime.worktree_env import provision_worktree_env, run_project_setup
 
 
@@ -68,7 +73,15 @@ class WorkdirManager:
             return self.state_dir.joinpath(*root.parts[1:])
         return self.project_root / root
 
-    def _run_declared_setup(self, role: RoleConfig, project_path: Path) -> None:
+    def _run_declared_setup(
+        self,
+        role: RoleConfig,
+        project_path: Path,
+        *,
+        workspace_kind: str = "workspace",
+        target_ref: str = "",
+        untrusted_source: bool = False,
+    ) -> None:
         """执行 project.scripts.setup(若声明)。失败 fail-closed:
         worktree 不可运行时派活只会烧 token,宁可铸造失败走既有补救。"""
         setup = self.config.project.setup_script
@@ -79,9 +92,25 @@ class WorkdirManager:
             setup_inputs=getattr(self.config.project, "setup_inputs", []),
             required_paths=self.config.runtime.workdirs.required_paths,
             setup_scope=self.config.project.setup_scope,
+            project_root=self.project_root,
+            state_dir=self.state_dir,
+            workspace_kind=workspace_kind,
+            target_ref=target_ref,
+            setup_steps=getattr(self.config.project, "setup_steps", []),
+            untrusted_source=untrusted_source,
+            trust_policy=getattr(self.config.project, "setup_trust_policy", "trust"),
+            local_setup_script=getattr(self.config.project, "local_setup_script", ""),
         )
         if not result.ok:
             from zf.runtime.environment_usage import EnvironmentInUse
+            if result.approval_required:
+                from zf.runtime.reader_snapshots import SetupApprovalRequiredError
+                from zf.runtime.setup_execution import script_content_sha256
+
+                raise SetupApprovalRequiredError(
+                    result.detail,
+                    digest=script_content_sha256(setup) if setup else "",
+                )
             if result.waiting_for_resources:
                 raise EnvironmentInUse(result.detail)
             raise RuntimeError(
@@ -127,6 +156,30 @@ class WorkdirManager:
             self._clear_stale_worktree_registration(plan)
             if plan.role_kind != "writer":
                 if plan.role_kind == "reader":
+                    if getattr(self.config.runtime.workdirs, "reader_strategy", "role") == "commit_snapshot":
+                        from zf.runtime.reader_snapshot_runtime import persist_role_snapshot_env
+                        from zf.runtime.reader_snapshots import ReaderSnapshotPool
+
+                        pool = ReaderSnapshotPool(
+                            state_dir=self.state_dir,
+                            project_root=self.project_root,
+                            config=self.config,
+                        )
+                        role_key = role.instance_id or role.name
+                        lease = pool.active_lease_for_role(role_key) or pool.acquire(role, "HEAD")
+                        persist_role_snapshot_env(self.state_dir, role_key, lease.env_overrides)
+                        return WorkdirPlan(
+                            instance_id=plan.instance_id,
+                            role_name=plan.role_name,
+                            role_kind=plan.role_kind,
+                            backend=plan.backend,
+                            workdir=lease.snapshot_dir,
+                            project_path=lease.project_path,
+                            branch_or_ref=lease.commit,
+                            source_ref=lease.commit,
+                            mode=plan.mode,
+                            enabled=plan.enabled,
+                        )
                     self._prepare_reader_worktree(role, plan)
                 else:
                     self._write_metadata(role, plan, git_worktree_created=False)
@@ -344,9 +397,11 @@ class WorkdirManager:
 
         if project_path.exists():
             if not (project_path / ".git").exists():
-                raise RuntimeError(
-                    f"workdir project path exists but is not a git worktree: {project_path}"
+                heal_empty_worktree_shell(
+                    project_path,
+                    extra_known_caches=self.config.runtime.workdirs.provision_paths,
                 )
+        if project_path.exists():
             current = self._git(project_path, "rev-parse", "--abbrev-ref", "HEAD").strip()
             if current != branch:
                 status = self._git(project_path, "status", "--porcelain").strip()
@@ -373,8 +428,14 @@ class WorkdirManager:
             self.project_root,
             self.config.runtime.workdirs.provision_paths,
             bootstrap_uv_dev=True,
+            copy_paths=getattr(self.config.runtime.workdirs, "copy_paths", []),
+            copy_max_bytes=getattr(self.config.runtime.workdirs, "copy_max_bytes", 512 * 1024 * 1024),
+            python_extras=getattr(self.config.project, "python_setup_extras", ["dev"]),
+            state_dir=self.state_dir,
+            workspace_kind="writer",
+            target_ref=branch,
         )
-        self._run_declared_setup(role, project_path)
+        self._run_declared_setup(role, project_path, workspace_kind="writer", target_ref=branch)
         self._write_metadata(role, plan, git_worktree_created=True)
 
     def _prepare_reader_worktree(self, role: RoleConfig, plan: WorkdirPlan) -> None:
@@ -391,12 +452,12 @@ class WorkdirManager:
                 project_root=self.project_root,
                 created_by="zf-workdir-manager",
             )
-        if project_path.exists():
-            if not (project_path / ".git").exists():
-                raise RuntimeError(
-                    f"workdir project path exists but is not a git worktree: {project_path}"
-                )
-        else:
+        if project_path.exists() and not (project_path / ".git").exists():
+            heal_empty_worktree_shell(
+                project_path,
+                extra_known_caches=self.config.runtime.workdirs.provision_paths,
+            )
+        if not project_path.exists():
             self._git(
                 self.project_root,
                 "worktree",
@@ -410,8 +471,14 @@ class WorkdirManager:
             self.project_root,
             self.config.runtime.workdirs.provision_paths,
             bootstrap_uv_dev=True,
+            copy_paths=getattr(self.config.runtime.workdirs, "copy_paths", []),
+            copy_max_bytes=getattr(self.config.runtime.workdirs, "copy_max_bytes", 512 * 1024 * 1024),
+            python_extras=getattr(self.config.project, "python_setup_extras", ["dev"]),
+            state_dir=self.state_dir,
+            workspace_kind="reader",
+            target_ref="HEAD",
         )
-        self._run_declared_setup(role, project_path)
+        self._run_declared_setup(role, project_path, workspace_kind="reader", target_ref="HEAD")
         self._write_metadata(role, plan, git_worktree_created=True)
 
     def checkout_reader_task_ref(self, role: RoleConfig, task_id: str) -> str | None:
@@ -428,10 +495,22 @@ class WorkdirManager:
         target_ref: str,
         *,
         source_commit: str = "",
+        operation_id: str = "",
+        run_id: str = "",
+        fanout_id: str = "",
     ) -> str | None:
         plan = self.plan(role)
         if not plan.enabled or plan.mode != "worktree" or plan.role_kind != "reader":
             return None
+        if getattr(self.config.runtime.workdirs, "reader_strategy", "role") == "commit_snapshot":
+            lease = self.pin_reader_snapshot(
+                role,
+                target_ref,
+                operation_id=operation_id,
+                run_id=run_id,
+                fanout_id=fanout_id,
+            )
+            return lease.commit
         self.prepare(role)
         project_path = Path(plan.project_path)
         self._git(project_path, "reset", "--hard", "HEAD")
@@ -453,7 +532,49 @@ class WorkdirManager:
         )
         return target_ref
 
-    def pin_reader_target(self, role: RoleConfig, target_ref: str) -> str:
+    def pin_reader_snapshot(
+        self,
+        role: RoleConfig,
+        target_ref: str,
+        *,
+        operation_id: str = "",
+        run_id: str = "",
+        fanout_id: str = "",
+        requested_tier: str = "",
+        requires_runnable: bool = False,
+        untrusted_source: bool = False,
+        cancel_event=None,
+        on_progress=None,
+    ):
+        """Acquire a commit-keyed shared/exclusive reader snapshot lease (ZF-SPEC-005)."""
+        from zf.runtime.reader_snapshots import ReaderSnapshotPool
+
+        pool = ReaderSnapshotPool(
+            state_dir=self.state_dir,
+            project_root=self.project_root,
+            config=self.config,
+        )
+        return pool.acquire(
+            role,
+            target_ref,
+            requested_tier=requested_tier,
+            requires_runnable=requires_runnable,
+            operation_id=operation_id,
+            run_id=run_id,
+            fanout_id=fanout_id,
+            untrusted_source=untrusted_source,
+            cancel_event=cancel_event,
+            on_progress=on_progress,
+        )
+
+    def pin_reader_target(
+        self,
+        role: RoleConfig,
+        target_ref: str,
+        *,
+        operation_id: str = "",
+        untrusted_source: bool = False,
+    ) -> str:
         """FIX-9/15①(bizsim r4 F9):按 commit 锁定 reader 审计对象。
 
         返回锁定的 commit sha;非 worktree reader 返回 ""(无 workdir 可审计,
@@ -463,6 +584,14 @@ class WorkdirManager:
         plan = self.plan(role)
         if not plan.enabled or plan.mode != "worktree" or plan.role_kind != "reader":
             return ""
+        if getattr(self.config.runtime.workdirs, "reader_strategy", "role") == "commit_snapshot":
+            lease = self.pin_reader_snapshot(
+                role,
+                target_ref,
+                operation_id=operation_id,
+                untrusted_source=untrusted_source,
+            )
+            return lease.commit
         checkout_ref = self._resolve_reader_checkout_ref(target_ref)
         pinned = self._git(
             self.project_root, "rev-parse", f"{checkout_ref}^{{commit}}",
@@ -485,8 +614,20 @@ class WorkdirManager:
             self.project_root,
             self.config.runtime.workdirs.provision_paths,
             bootstrap_uv_dev=True,
+            copy_paths=getattr(self.config.runtime.workdirs, "copy_paths", []),
+            copy_max_bytes=getattr(self.config.runtime.workdirs, "copy_max_bytes", 512 * 1024 * 1024),
+            python_extras=getattr(self.config.project, "python_setup_extras", ["dev"]),
+            state_dir=self.state_dir,
+            workspace_kind="reader",
+            target_ref=pinned,
         )
-        self._run_declared_setup(role, project_path)
+        self._run_declared_setup(
+            role,
+            project_path,
+            workspace_kind="reader",
+            target_ref=pinned,
+            untrusted_source=untrusted_source,
+        )
         self._write_task_metadata(
             role,
             plan,
@@ -543,10 +684,38 @@ class WorkdirManager:
             return ""
         return self._git(project_path, "rev-parse", "HEAD").strip()
 
-    def reset_reader_if_dirty(self, role: RoleConfig) -> str:
+    def reset_reader_if_dirty(
+        self,
+        role: RoleConfig,
+        *,
+        workdir_override: Path | None = None,
+        actor: str = "",
+        operation_id: str = "",
+        trigger_event: str = "",
+    ) -> str:
         plan = self.plan(role)
         if not plan.enabled or plan.mode != "worktree" or plan.role_kind != "reader":
             return ""
+        if workdir_override is not None or getattr(self.config.runtime.workdirs, "reader_strategy", "role") == "commit_snapshot":
+            from zf.runtime.reader_snapshots import ReaderSnapshotPool
+
+            pool = ReaderSnapshotPool(
+                state_dir=self.state_dir,
+                project_root=self.project_root,
+                config=self.config,
+            )
+            target_path = workdir_override
+            if target_path is None:
+                active = pool.active_lease_for_role(role.instance_id)
+                target_path = Path(active.project_path) if active is not None else None
+            if target_path is not None and pool.find_snapshot_dir(target_path) is not None:
+                res = pool.check_and_quarantine_if_dirty(
+                    target_path,
+                    actor=actor or role.instance_id,
+                    operation_id=operation_id,
+                    trigger_event=trigger_event,
+                )
+                return str(res.get("status") or "")
         project_path = Path(plan.project_path)
         if not (project_path / ".git").exists():
             return ""
@@ -1084,6 +1253,7 @@ class WorkdirManager:
         result = subprocess.run(
             ["git", *args],
             cwd=cwd,
+            env=non_interactive_git_env(),
             capture_output=True,
             text=True,
             check=False,
@@ -1144,6 +1314,17 @@ class WorkdirManager:
                     status = self._reader_reportable_status(project_path, status)
                 if status:
                     issues.append(f"{role.instance_id}: dirty worktree")
+        if (self.root / "snapshots").is_dir():
+            from zf.runtime.reader_snapshots import ReaderSnapshotPool, open_mailbox_held_roles
+
+            pool = ReaderSnapshotPool(
+                state_dir=self.state_dir,
+                project_root=self.project_root,
+                config=self.config,
+            )
+            for row in pool.doctor(mailbox_held_roles=open_mailbox_held_roles(self.state_dir)):
+                for issue in row["issues"]:
+                    issues.append(f"snapshot:{row['snapshot_id']}: {issue}")
         return issues
 
     def repair(self, instance_id: str) -> list[str]:
@@ -1246,13 +1427,41 @@ class WorkdirManager:
                 reason="workdir has uncommitted changes",
             )
 
+        from zf.runtime.reader_snapshots import open_mailbox_held_roles
         from zf.runtime.workspace_retention import workspace_retention_reason
 
+        held_roles = open_mailbox_held_roles(self.state_dir)
+        if role.instance_id in held_roles or role.name in held_roles:
+            return WorkdirRemovalResult(
+                status="blocked",
+                workdir=str(workdir),
+                project_path=str(project_path),
+                reason="held by open durable mailbox obligation",
+            )
         retained = workspace_retention_reason(project_path,
             provision_paths=self.config.runtime.workdirs.provision_paths, bookkeeping_dir=workdir)
         if retained:
             return WorkdirRemovalResult(status="dirty", workdir=str(workdir),
                 project_path=str(project_path), reason=retained)
+        teardown_script = str(getattr(self.config.project, "teardown_script", "") or "").strip()
+        if teardown_script:
+            teardown_timeout = float(getattr(self.config.project, "teardown_timeout_seconds", 60) or 60)
+            td = run_teardown_hook(
+                project_path,
+                teardown_script,
+                project_root=self.project_root,
+                state_dir=self.state_dir,
+                workspace_kind=plan.role_kind,
+                target_ref=plan.branch_or_ref,
+                timeout_s=teardown_timeout,
+            )
+            if not td.ok:
+                return WorkdirRemovalResult(
+                    status="failed",
+                    workdir=str(workdir),
+                    project_path=str(project_path),
+                    reason=f"teardown hook failed: {td.output}",
+                )
         try:
             subprocess.run(
                 ["git", "worktree", "remove", str(project_path)],

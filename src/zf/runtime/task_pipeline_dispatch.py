@@ -267,7 +267,6 @@ def dispatch_task_pipeline_stage(
     operation_payload: dict[str, Any] = {
         "workflow_run_id": workflow_run_id,
         "frontier_owner": normal_frontier_owner(runtime.config),
-        "flow_kind": str(generation_context.get("flow_kind") or ""),
         "trace_id": workflow_run_id,
         # Result protocol selection is scoped by Flow kind in composite
         # configs.  Carry the admitted kind into the stage operation so the

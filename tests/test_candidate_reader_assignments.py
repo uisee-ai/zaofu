@@ -292,3 +292,53 @@ def test_plan_reads_rejects_all_invalid_selections_without_echoing_document_valu
     rows[0]["plan_reads"] = {"task_map": ["$", "$.tasks[0]", "$.a-b_c"], "test_matrix": []}
     rows[1]["plan_reads"] = {}
     validate_reader_assignments({**product._spec(), "candidate_reader_assignments": rows})
+
+
+def test_scope_reader_contract_binds_task_scoped_static_commands_without_ac_ids():
+    from zf.runtime.candidate_reader_assignments import scope_reader_contract
+
+    criteria = [
+        {"source_task_id": "TASK-1", "source_acceptance_id": "AC-1",
+         "acceptance_id": candidate_acceptance_id("TASK-1", "AC-1"), "mandatory": True},
+        {"source_task_id": "TASK-2", "source_acceptance_id": "AC-2",
+         "acceptance_id": candidate_acceptance_id("TASK-2", "AC-2"), "mandatory": True},
+    ]
+    static_cmd = {
+        "command_id": "candidate-cmd-static",
+        "command": "python3 -m compileall -q src tests",
+        "command_digest": "a" * 64,
+        "acceptance_ids": [],
+        "source_task_ids": ["TASK-1"],
+        "tier": "static",
+    }
+    unit_cmd = {
+        "command_id": "candidate-cmd-unit",
+        "command": "pytest -q",
+        "command_digest": "b" * 64,
+        "acceptance_ids": [candidate_acceptance_id("TASK-1", "AC-1")],
+        "source_task_ids": ["TASK-1"],
+        "tier": "runtime",
+    }
+    spec = {
+        "candidate_reader_assignments": [
+            {"role_instance": "reader-a", "acceptance": [{"task_id": "TASK-1", "acceptance_id": "AC-1"}], "journey_ids": ["j1"]},
+            {"role_instance": "reader-b", "acceptance": [{"task_id": "TASK-2", "acceptance_id": "AC-2"}], "journey_ids": []},
+        ]
+    }
+    agg_a = {"acceptance_criteria": criteria, "candidate_event_id": "freeze", "plan_artifact_package_digest": "c" * 64,
+             "contract_revision": "r1", "verification_commands": [static_cmd, unit_cmd]}
+    scope_reader_contract(agg_a, spec, role="reader-a", target="d" * 40)
+    assert [c["command_id"] for c in agg_a["verification_commands"]] == ["candidate-cmd-static", "candidate-cmd-unit"]
+
+    agg_b = {"acceptance_criteria": criteria, "candidate_event_id": "freeze", "plan_artifact_package_digest": "c" * 64,
+             "contract_revision": "r1", "verification_commands": [static_cmd, unit_cmd]}
+    scope_reader_contract(agg_b, spec, role="reader-b", target="d" * 40)
+    assert agg_b["verification_commands"] == []
+
+    # Without source_task_ids across multiple readers, unbound command still fails closed.
+    orphan_cmd = {k: v for k, v in static_cmd.items() if k != "source_task_ids"}
+    agg_orphan = {"acceptance_criteria": criteria, "candidate_event_id": "freeze", "plan_artifact_package_digest": "c" * 64,
+                  "contract_revision": "r1", "verification_commands": [orphan_cmd]}
+    with pytest.raises(ValueError, match="scoped Candidate commands require an explicit AC binding"):
+        scope_reader_contract(agg_orphan, spec, role="reader-a", target="d" * 40)
+

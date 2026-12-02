@@ -153,15 +153,23 @@ def read_assistance(*, state_dir: Path, writer: EventWriter, request_id: str, id
             "recommended_action": recommendation, "new_writer_authorized": False}
 
 
-def reconcile_assistance(*, state_dir: Path, writer: EventWriter, config: Any) -> int:
+def reconcile_assistance(
+    *, state_dir: Path, writer: EventWriter, config: Any,
+    events: list[ZfEvent] | None = None,
+) -> int:
     """One reconciliation owner across reactive and periodic consumers."""
     with locked_path(state_dir / "locks" / "assistance-reconciliation"):
-        return _reconcile_assistance(state_dir=state_dir, writer=writer, config=config)
+        return _reconcile_assistance(
+            state_dir=state_dir, writer=writer, config=config, events=events,
+        )
 
 
-def _reconcile_assistance(*, state_dir: Path, writer: EventWriter, config: Any) -> int:
+def _reconcile_assistance(
+    *, state_dir: Path, writer: EventWriter, config: Any,
+    events: list[ZfEvent] | None = None,
+) -> int:
     """Durable replay/timeout processing; no model call runs under this lock."""
-    events = writer.event_log.read_all()
+    events = writer.event_log.read_all() if events is None else events
     closed = {e.payload.get("request_id") for e in events if e.type == CLOSED and e.origin in {"", "kernel"}}
     count = 0
     for request in events:

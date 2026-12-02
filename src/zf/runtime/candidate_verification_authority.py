@@ -571,6 +571,8 @@ def _aggregate_contract_snapshot(
                 "command": command,
                 "command_digest": digest,
                 "acceptance_ids": [],
+                "source_task_ids": [],
+                "source_owners": [],
                 "owner": "candidate_verify",
                 "tier": tier,
                 "producer_paths": [],
@@ -582,6 +584,11 @@ def _aggregate_contract_snapshot(
                 int(row.get("timeout_seconds") or 0),
                 int(item.get("timeout_seconds") or 0),
             )
+            if child_task_id:
+                row["source_task_ids"] = _unique([*row.get("source_task_ids", []), child_task_id])
+            source_owner = str(item.get("owner") or "").strip()
+            if source_owner:
+                row["source_owners"] = _unique([*row.get("source_owners", []), source_owner])
             row["producer_paths"] = _unique([*row["producer_paths"], *item.get("producer_paths", [])])
             row["deterministic"] = row["deterministic"] and bool(item.get("deterministic", True))
             row["acceptance_ids"] = _unique([

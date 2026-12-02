@@ -292,8 +292,10 @@ def run_manager_tick(
 ) -> RunManagerTickResult:
     """Serialize observe/decide/act/verify into one lease-owned tick."""
 
+    from zf.runtime.event_window import runtime_event_snapshot_scope
+
     state_dir = Path(state_dir)
-    with locked_path(state_dir / "locks" / "run-manager-tick"):
+    with locked_path(state_dir / "locks" / "run-manager-tick"), runtime_event_snapshot_scope():
         return _run_manager_tick_unlocked(
             state_dir=state_dir,
             writer=writer,
@@ -328,7 +330,6 @@ def _run_manager_tick_unlocked(
     state_dir = Path(state_dir)
     config = config or ZfConfig()
     event_log = event_log or writer.event_log
-    events = _read_events(state_dir, event_log=event_log)
     started = writer.emit(
         RUN_MANAGER_TICK_STARTED,
         actor="run-manager",
@@ -338,6 +339,7 @@ def _run_manager_tick_unlocked(
             "auto_execute": auto_execute,
         },
     )
+    events = _read_events(state_dir, event_log=event_log)
     from zf.runtime.operational_workflow_projection import (
         consume_projection_rebuild_requests,
     )
@@ -356,6 +358,7 @@ def _run_manager_tick_unlocked(
         invoke=lambda body: _reflection_payload(
             _invoke_reflect_function(body, config=config, reflect_fn=reflect_fn)
         ),
+        events=events,
     )
     events = _read_events(state_dir, event_log=event_log)
     if auto_execute and config.runtime.run_manager.reflect.enabled:
@@ -387,12 +390,15 @@ def _run_manager_tick_unlocked(
             project_root=project_root, actor="run-manager", surface="runtime")
         if reconcile_host_verification(host_service):
             events = _read_events(state_dir, event_log=event_log)
-    if auto_execute and reconcile_assistance(state_dir=state_dir, writer=writer, config=config):
+    if auto_execute and reconcile_assistance(
+        state_dir=state_dir, writer=writer, config=config, events=events,
+    ):
         events = _read_events(state_dir, event_log=event_log)
     if reconcile_reserved_read_only_continuations(
         state_dir,
         event_log=event_log,
         writer=writer,
+        events=events,
     ):
         events = _read_events(state_dir, event_log=event_log)
 
@@ -422,6 +428,7 @@ def _run_manager_tick_unlocked(
             project_root=project_root,
             event_log=event_log,
             transport=transport,
+            events=events,
         )
         if fanout_recovery.recovered:
             writer.emit(
@@ -3492,7 +3499,9 @@ def _unresolved_action_effects(events: list[ZfEvent]) -> tuple[list[str], list[s
             RUN_MANAGER_ACTION_EFFECT_FAILED,
         }:
             terminal[effect_id] = (index, event.type, payload)
-    from zf.runtime.reader_recovery_effect import dispatched_reader_replacements, reader_triage_scope
+    from zf.runtime.reader_recovery_effect import (
+        diagnosis_timeout_superseded, dispatched_reader_replacements, reader_triage_scope,
+    )
 
     open_scopes = {reader_triage_scope(row[-1]) for row in (*pending.values(), *terminal.values())}
     replacements = dispatched_reader_replacements(events) if any(open_scopes) else set()
@@ -3501,7 +3510,9 @@ def _unresolved_action_effects(events: list[ZfEvent]) -> tuple[list[str], list[s
     failed_ids: list[str] = []
     for effect_id, (index, event_type, payload) in terminal.items():
         if (event_type != RUN_MANAGER_ACTION_EFFECT_FAILED
-                or reader_triage_scope(payload) in replacements):
+                or reader_triage_scope(payload) in replacements
+                or (effect_id in pending and diagnosis_timeout_superseded(
+                    events, payload=payload, pending_index=pending[effect_id][0]))):
             continue
         recovered = any(
             event.type == "candidate.ready" and isinstance(event.payload, dict)
@@ -11990,7 +12001,6 @@ def _action_payload(action: dict[str, Any]) -> dict[str, Any]:
         "fragment_digest": str(action.get("fragment_digest") or ""),
         "continuation_key": str(action.get("continuation_key") or ""),
         "parent_operation_id": str(action.get("parent_operation_id") or ""),
-        "pattern_id": str(action.get("pattern_id") or ""),
         "plan_artifact_package_id": str(
             action.get("plan_artifact_package_id") or ""
         ),

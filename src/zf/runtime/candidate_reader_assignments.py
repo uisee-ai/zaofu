@@ -361,10 +361,17 @@ def scope_reader_contract(aggregate: dict, spec: dict, *, role: str, target: str
     selected = [a for a in criteria if a["acceptance_id"] in ids]
     if {a["acceptance_id"] for a in selected} != ids:
         raise ValueError("Candidate Reader AC identity differs from the frozen contract")
+    reader_tasks = {a["task_id"] for a in row["acceptance"]}
     commands = []
     for command in aggregate["verification_commands"]:
         linked = set(command["acceptance_ids"])
         if not linked:
+            source_owners = {str(o).strip() for o in command.get("source_owners") or [] if str(o).strip()}
+            source_tasks = set(command.get("source_task_ids") or [])
+            if source_tasks and "candidate_verify" not in source_owners:
+                if source_tasks & reader_tasks:
+                    commands.append({**command, "acceptance_ids": []})
+                continue
             raise ValueError("scoped Candidate commands require an explicit AC binding: " + command["command_id"])
         if linked & ids:
             commands.append({**command, "acceptance_ids": sorted(linked & ids)})

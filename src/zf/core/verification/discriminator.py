@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from zf.core.events.log import EventLog
+from zf.core.security.redaction import scrub_host_secrets_from_env
 from zf.core.task.schema import Task, VALID_VERIFICATION_TIERS
 from zf.core.verification.architecture_rules import parse_rules
 from zf.core.verification.evidence import command_evidence
@@ -40,7 +41,7 @@ def _verification_command_env(workspace: Path | None = None) -> dict[str, str]:
     commands, so make common user tool locations visible without requiring each
     project to hard-code absolute pnpm paths.
     """
-    env = os.environ.copy()
+    env = scrub_host_secrets_from_env(os.environ.copy())
     if workspace is not None:
         _prefer_workspace_pythonpath(env, workspace)
     home = Path.home()
