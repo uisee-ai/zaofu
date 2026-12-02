@@ -88,8 +88,26 @@ def binding(service, op, request, events, operations):
     plan = manager.plan(role)
     if not plan.enabled or plan.mode != 'worktree' or plan.role_kind != 'reader':
         raise ValueError('candidate host probe requires the configured reader worktree')
-    root = Path(plan.project_path)
-    assert_owned_workdir(Path(plan.workdir), state_dir=service.state_dir)
+    dispatched_nested = (dispatches[-1].payload.get('payload') or {}) if dispatches else {}
+    dispatched_workdir = str(
+        dispatched_nested.get('workdir')
+        or (dispatches[-1].payload.get('workdir') if dispatches else '')
+        or request.get('workdir')
+        or ''
+    ).strip()
+    from zf.runtime.reader_snapshots import ReaderSnapshotPool
+
+    pool = ReaderSnapshotPool(state_dir=service.state_dir, project_root=service.project_root, config=service.config)
+    if dispatched_workdir and pool.find_snapshot_dir(Path(dispatched_workdir)) is not None:
+        root = Path(dispatched_workdir)
+        snap_dir = pool.find_snapshot_dir(root)
+        assert snap_dir is not None
+        if pool.is_snapshot_tainted(snap_dir):
+            raise ValueError('candidate reader snapshot is tainted by source mutation')
+        assert_owned_workdir(snap_dir, state_dir=service.state_dir)
+    else:
+        root = Path(plan.project_path)
+        assert_owned_workdir(Path(plan.workdir), state_dir=service.state_dir)
     if root.resolve() != root or not root.is_relative_to(service.state_dir.resolve()):
         raise ValueError('candidate worktree path is not owned')
     if (Path(git(root, 'rev-parse', '--show-toplevel')).resolve() != root

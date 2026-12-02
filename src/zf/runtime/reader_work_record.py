@@ -90,6 +90,10 @@ def reader_work_record_binding(
     if scratch.is_absolute() or ".." in scratch.parts or not scratch.name:
         raise ValueError("Reader checkpoint has no signed result scratch")
     workdir = state_dir.resolve()
+    resolved_scratch = (workdir / scratch).resolve(strict=False)
+    snapshots_root = (workdir / "workdirs" / "snapshots").resolve(strict=False)
+    if resolved_scratch.is_relative_to(snapshots_root):
+        raise ValueError("Reader checkpoint scratch must remain outside shared snapshots")
     binding = {
         "workflow_run_id": operation["workflow_run_id"], "task_id": operation["task_id"],
         "operation_id": operation["operation_id"], "attempt_id": manifest["attempt_id"],

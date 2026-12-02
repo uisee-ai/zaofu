@@ -428,7 +428,7 @@ _KNOWN_WORKFLOW_KEYS = frozenset({
     "orchestration",
 })
 _KNOWN_ROLE_KEYS = frozenset({
-    "name", "backend", "backends", "role_kind", "flow_kind", "model",
+    "name", "backend", "backends", "role_kind", "reader_workspace_tier", "flow_kind", "model",
     "model_reasoning_effort", "allowed_tools",
     "permission_mode", "transport", "stuck_threshold_seconds", "instance_id",
     "replicas", "context_window_tokens", "context_warning_threshold",
@@ -471,8 +471,8 @@ def _reject_unknown_keys(
     )
 
 
-def _parse_project_setup_script(project_data: dict) -> str:
-    """project.scripts.setup:项目自声明的 worktree 就绪脚本,可选。"""
+def _parse_project_setup_steps(project_data: dict) -> list[str]:
+    """project.scripts.setup / setup_steps: string setup or explicit multi-step list."""
     if "setup_script" in project_data:
         raise ConfigError(
             "project.setup_script is not a valid config key; "
@@ -481,11 +481,53 @@ def _parse_project_setup_script(project_data: dict) -> str:
     scripts = project_data.get("scripts") or {}
     if not isinstance(scripts, dict):
         raise ConfigError("project.scripts must be a mapping")
-    _reject_unknown_keys(scripts, frozenset({"setup"}), "project.scripts")
+    _reject_unknown_keys(scripts, frozenset({"setup", "setup_steps", "teardown"}), "project.scripts")
     setup = scripts.get("setup", "")
     if setup and not isinstance(setup, str):
         raise ConfigError("project.scripts.setup must be a string")
-    return str(setup or "").strip()
+    raw_steps = scripts.get("setup_steps")
+    if raw_steps is not None:
+        if (
+            not isinstance(raw_steps, list)
+            or not all(isinstance(step, str) and step.strip() for step in raw_steps)
+        ):
+            raise ConfigError("project.scripts.setup_steps must be a list of non-empty strings")
+        if str(setup or "").strip():
+            raise ConfigError("project.scripts.setup and project.scripts.setup_steps are mutually exclusive")
+        return [step.strip() for step in raw_steps]
+    cleaned = str(setup or "").strip()
+    return [cleaned] if cleaned else []
+
+
+def _parse_project_setup_script(project_data: dict) -> str:
+    """project.scripts.setup:项目自声明的 worktree 就绪脚本,可选。"""
+    steps = _parse_project_setup_steps(project_data)
+    return "\n".join(steps)
+
+
+def _parse_project_teardown_script(project_data: dict) -> str:
+    scripts = project_data.get("scripts") or {}
+    if not isinstance(scripts, dict):
+        return ""
+    teardown = scripts.get("teardown", "")
+    if teardown and not isinstance(teardown, str):
+        raise ConfigError("project.scripts.teardown must be a string")
+    return str(teardown or "").strip()
+
+
+def _parse_project_setup_trust_policy(value: object) -> str:
+    cleaned = str(value or "trust").strip().lower()
+    if cleaned not in ("trust", "approve", "local_only"):
+        raise ConfigError("project.setup_trust_policy must be trust, approve, or local_only")
+    return cleaned
+
+
+def _parse_python_setup_extras(value: object) -> list[str]:
+    if value is None:
+        return ["dev"]
+    if not isinstance(value, list) or any(not isinstance(item, str) or not item.strip() for item in value):
+        raise ConfigError("project.python_setup_extras must be a list of non-empty strings")
+    return list(dict.fromkeys(item.strip() for item in value))
 
 
 def _parse_project_setup_inputs(value: object) -> list[str]:
@@ -507,6 +549,13 @@ def _parse_required_environment_paths(value: object) -> list[str]:
             for item in value)):
         raise ConfigError('runtime.workdirs.required_paths must list nonempty workspace-relative paths')
     return list(dict.fromkeys(str(Path(item)) for item in value))
+
+
+def _parse_reader_strategy(value: object) -> str:
+    cleaned = str(value or "role").strip().lower()
+    if cleaned not in ("role", "commit_snapshot"):
+        raise ConfigError("runtime.workdirs.reader_strategy must be role or commit_snapshot")
+    return cleaned
 
 
 def _parse_project_description(project_data: dict) -> str:
@@ -2246,6 +2295,12 @@ def _build_role(data: dict) -> RoleConfig:
             f"Invalid role_kind {role_kind!r} for role {name!r}: "
             f"must be one of {_VALID_ROLE_KINDS}"
         )
+    reader_workspace_tier = str(data.get("reader_workspace_tier", "auto") or "auto").strip().lower()
+    if reader_workspace_tier not in ("auto", "source_only", "runnable", "exclusive"):
+        raise ConfigError(
+            f"Invalid reader_workspace_tier {reader_workspace_tier!r} for role {name!r}: "
+            "must be one of ('auto', 'source_only', 'runnable', 'exclusive')"
+        )
     flow_kind = str(data.get("flow_kind") or "").strip().lower()
     if flow_kind not in {"", "issue", "prd", "refactor", "workflow"}:
         raise ConfigError(
@@ -2404,6 +2459,7 @@ def _build_role(data: dict) -> RoleConfig:
         name=name,
         backend=backend,
         role_kind=role_kind,
+        reader_workspace_tier=reader_workspace_tier,
         flow_kind=flow_kind,
         backends=backends_list,
         model=data.get("model", ""),
@@ -3062,8 +3118,14 @@ def load_config(path: Path, *, source_text: str | None = None) -> ZfConfig:
             workspace=project_data.get("workspace", "."),
             state_dir=project_data.get("state_dir", ".zf"),
             setup_script=_parse_project_setup_script(project_data),
+            setup_steps=_parse_project_setup_steps(project_data),
+            teardown_script=_parse_project_teardown_script(project_data),
+            teardown_timeout_seconds=_int_with_default(project_data, "teardown_timeout_seconds", 60),
             setup_inputs=_parse_project_setup_inputs(project_data.get("setup_inputs", [])),
             setup_scope=_parse_project_setup_scope(project_data.get("setup_scope", "workspace")),
+            setup_trust_policy=_parse_project_setup_trust_policy(project_data.get("setup_trust_policy", "trust")),
+            local_setup_script=str(project_data.get("local_setup_script", "") or "").strip(),
+            python_setup_extras=_parse_python_setup_extras(project_data.get("python_setup_extras")),
         ),
         session=_build_session(session_data),
         orchestrator=OrchestratorConfig(
@@ -4362,6 +4424,10 @@ def _build_runtime(
                 for p in (workdirs_raw.get("provision_paths") or [])
                 if str(p).strip()
             ],
+            copy_paths=_parse_required_environment_paths(workdirs_raw.get("copy_paths", [])),
+            copy_max_bytes=_int_with_default(workdirs_raw, "copy_max_bytes", 512 * 1024 * 1024),
+            reader_strategy=_parse_reader_strategy(workdirs_raw.get("reader_strategy", "role")),
+            snapshot_max_retained=max(0, _int_with_default(workdirs_raw, "snapshot_max_retained", 8)),
         ),
         git=GitIsolationConfig(
             writer_branch_prefix=str(

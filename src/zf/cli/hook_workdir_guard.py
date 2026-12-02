@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shlex
 import sys
@@ -25,6 +26,24 @@ _NON_MUTATING_REDIRECTION_RE = re.compile(
 )
 
 
+def explicit_actor_from_hook(
+    payload: dict,
+    *,
+    env: dict[str, str] | None = None,
+) -> str:
+    """Resolve explicit actor identity for shared workspaces (RW-03-A)."""
+    for key in ("role_instance", "zf_role_instance", "actor"):
+        raw = str(payload.get(key) or "").strip()
+        if raw and raw not in {"unknown", "claude", "codex", "zf-cli"}:
+            return raw
+    source_env = os.environ if env is None else env
+    for key in ("ZF_ROLE_INSTANCE", "ZF_ACTOR"):
+        raw = str(source_env.get(key) or "").strip()
+        if raw and raw not in {"unknown", "claude", "codex", "zf-cli"}:
+            return raw
+    return ""
+
+
 def actor_from_workdir_cwd(state_dir: Path, payload: dict) -> str:
     raw_cwd = str(payload.get("cwd") or "").strip()
     if not raw_cwd:
@@ -42,7 +61,10 @@ def actor_from_workdir_cwd(state_dir: Path, payload: dict) -> str:
     parts = relative.parts
     if len(parts) < 2 or parts[1] != "project":
         return ""
-    return parts[0] if parts[0] not in {"", ".", ".."} else ""
+    # Shared snapshot/task containers never name a role actor by directory segment.
+    if parts[0] in {"", ".", "..", "snapshots", "tasks"}:
+        return ""
+    return parts[0]
 
 
 def bash_command_looks_mutating(command: str) -> bool:

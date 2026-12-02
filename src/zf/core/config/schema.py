@@ -21,8 +21,14 @@ class ProjectConfig:
     # provision 后在 worktree 内执行。内容属项目语义(pnpm install /
     # uv sync ...),kernel 只负责执行、超时、幂等与失败上浮。
     setup_script: str = ""
+    setup_steps: list[str] = field(default_factory=list)
+    teardown_script: str = ""
+    teardown_timeout_seconds: int = 60
     setup_inputs: list[str] = field(default_factory=list)
     setup_scope: str = "workspace"
+    setup_trust_policy: str = "trust"  # trust | approve | local_only
+    local_setup_script: str = ""
+    python_setup_extras: list[str] = field(default_factory=lambda: ["dev"])
 
 
 @dataclass
@@ -337,6 +343,7 @@ class RoleConfig:
     name: str = ""
     backend: str = "python"
     role_kind: str = "auto"  # auto | writer | reader
+    reader_workspace_tier: str = "auto"  # auto | source_only | runnable | exclusive
     # Flow-generated roles are bound to their declaring route. Empty keeps
     # manually declared control-plane and legacy roles resident.
     flow_kind: str = ""  # "" | issue | prd | refactor | workflow
@@ -1349,8 +1356,16 @@ class WorkdirConfig:
     # symlinked from project_root into every worktree so gate/verify commands
     # (run_tests.sh, tsc, npm) run natively. Missing sources are skipped.
     provision_paths: list[str] = field(default_factory=list)
+    # Isolated per-worktree copies (preferring CoW --reflink=auto) for mutable
+    # files/dirs like `.env.local` or seed data that must not mutate main checkout.
+    copy_paths: list[str] = field(default_factory=list)
+    copy_max_bytes: int = 512 * 1024 * 1024
     # Required outputs of provisioning/setup, checked before execution.
     required_paths: list[str] = field(default_factory=list)
+    # Reader workspace strategy: "role" (legacy per-role worktree) or
+    # "commit_snapshot" (ZF-SPEC-005 commit-keyed shared read-only snapshot pool).
+    reader_strategy: str = "role"  # role | commit_snapshot
+    snapshot_max_retained: int = 8
 
 
 @dataclass

@@ -44,6 +44,7 @@ from zf.cli.hook_dispatch_context import (
 )
 from zf.cli.hook_workdir_guard import (
     actor_from_workdir_cwd as _actor_from_workdir_cwd,
+    explicit_actor_from_hook as _explicit_actor_from_hook,
     bash_command_looks_mutating as _bash_command_looks_mutating,
     workdir_scope_frames as _workdir_scope_frames,
     evaluate_workdir_write_guard as _evaluate_workdir_write_guard,
@@ -273,9 +274,13 @@ def _resolve_hook_actor(
                     )
 
     if event_type.startswith("claude.hook."):
-        cwd_actor = _actor_from_workdir_cwd(state_dir, payload)
-        if cwd_actor:
-            actor = cwd_actor
+        explicit_actor = _explicit_actor_from_hook(payload)
+        if explicit_actor:
+            actor = explicit_actor
+        else:
+            cwd_actor = _actor_from_workdir_cwd(state_dir, payload)
+            if cwd_actor:
+                actor = cwd_actor
 
     return actor
 

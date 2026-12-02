@@ -46,12 +46,45 @@ def pin_reader_target_or_defer(
         reason = "target_ref_unresolved"
         cleaned = "" if unrendered else cleaned
     elif not reason and cleaned and not self._fanout_target_ref_is_project_path(cleaned):
+        from zf.runtime.reader_snapshots import SetupApprovalRequiredError
         from zf.runtime.workdirs import WorkdirManager
 
+        snapshot_lease = None
+        use_snapshots = (
+            getattr(getattr(getattr(self.config, "runtime", None), "workdirs", None), "reader_strategy", "role")
+            == "commit_snapshot"
+        )
+        untrusted_source = bool((child.payload or {}).get("untrusted_source", False))
+        operation_id = str((child.payload or {}).get("operation_id") or run_id or "")
         try:
             manager = WorkdirManager(state_dir=self.state_dir,
                                      project_root=self.project_root, config=self.config)
-            pinned = manager.pin_reader_target(role, cleaned)
+            if use_snapshots:
+                snapshot_lease = manager.pin_reader_snapshot(
+                    role,
+                    cleaned,
+                    operation_id=operation_id,
+                    untrusted_source=untrusted_source,
+                )
+                pinned = snapshot_lease.commit
+            else:
+                pinned = manager.pin_reader_target(
+                    role,
+                    cleaned,
+                    operation_id=operation_id,
+                    untrusted_source=untrusted_source,
+                )
+        except SetupApprovalRequiredError as exc:
+            self._emit_fanout_dispatch_deferred_once(
+                fanout_id=context.fanout_id, trace_id=context.trace_id,
+                stage_id=context.stage_id, child_id=child.child_id, run_id=run_id,
+                role_instance=role.instance_id, prompt_kind="reader",
+                reason="setup_script_approval_required", state="waiting_setup_approval",
+                alive=None, dispatchable=False, causation_id=causation_id,
+            )
+            if isinstance(child.payload, dict):
+                child.payload["pending_setup_digest"] = exc.digest
+            return False
         except (EnvironmentInUse, TimeoutError):
             released = _release_idle_owner(self, role, pending_run_id=run_id,
                                           workflow_run_id=context.trace_id, stage_id=context.stage_id)
@@ -59,7 +92,21 @@ def pin_reader_target_or_defer(
                 # The controlled action is synchronous. Re-probe the actual
                 # resource once after confirmed release; never waive its lock.
                 try:
-                    pinned = manager.pin_reader_target(role, cleaned)
+                    if use_snapshots:
+                        snapshot_lease = manager.pin_reader_snapshot(
+                            role,
+                            cleaned,
+                            operation_id=operation_id,
+                            untrusted_source=untrusted_source,
+                        )
+                        pinned = snapshot_lease.commit
+                    else:
+                        pinned = manager.pin_reader_target(
+                            role,
+                            cleaned,
+                            operation_id=operation_id,
+                            untrusted_source=untrusted_source,
+                        )
                 except (EnvironmentInUse, TimeoutError):
                     pass
                 except Exception as exc:
@@ -85,6 +132,23 @@ def pin_reader_target_or_defer(
                 return False
         except Exception as exc:
             reason = f"pin_failed: {exc}"
+        if snapshot_lease is not None and isinstance(child.payload, dict):
+            from zf.runtime.reader_snapshots import rebind_transport_expected_cwd
+
+            child.payload.update({
+                "workdir": snapshot_lease.project_path,
+                "snapshot_id": snapshot_lease.snapshot_id,
+                "snapshot_tier": snapshot_lease.tier,
+                "reader_scratch_dir": snapshot_lease.scratch_dir,
+                "reader_env_overrides": dict(snapshot_lease.env_overrides),
+                "snapshot_lease_path": snapshot_lease.lease_path,
+            })
+            cwd_ready = rebind_transport_expected_cwd(
+                getattr(self, "transport", None),
+                role.instance_id,
+                snapshot_lease.project_path,
+            )
+            child.payload["transport_cwd_rebind_required"] = not cwd_ready
     if reason:
         failure_payload = {
             "fanout_id": context.fanout_id,
