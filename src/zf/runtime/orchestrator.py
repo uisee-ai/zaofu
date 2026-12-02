@@ -3039,6 +3039,11 @@ class WorkflowRuntimeCoordinator(
             )
 
             reconcile_cancelled_run_resources(self, trigger_event=event)
+        try:
+            from zf.runtime.reader_snapshot_runtime import release_reader_snapshot_leases_for_event
+            release_reader_snapshot_leases_for_event(self, event)
+        except Exception:
+            pass
         if event.type in {
             "fanout.child.dispatched",
             "fanout.child.completed",

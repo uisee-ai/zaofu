@@ -523,9 +523,13 @@ class WorkdirManager:
         target_ref: str,
         *,
         operation_id: str = "",
+        run_id: str = "",
+        fanout_id: str = "",
         requested_tier: str = "",
         requires_runnable: bool = True,
         untrusted_source: bool = False,
+        cancel_event=None,
+        on_progress=None,
     ):
         """Acquire a commit-keyed shared/exclusive reader snapshot lease (ZF-SPEC-005)."""
         from zf.runtime.reader_snapshots import ReaderSnapshotPool
@@ -541,7 +545,11 @@ class WorkdirManager:
             requested_tier=requested_tier,
             requires_runnable=requires_runnable,
             operation_id=operation_id,
+            run_id=run_id,
+            fanout_id=fanout_id,
             untrusted_source=untrusted_source,
+            cancel_event=cancel_event,
+            on_progress=on_progress,
         )
 
     def pin_reader_target(

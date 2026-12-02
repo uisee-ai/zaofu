@@ -46,6 +46,12 @@ def pin_reader_target_or_defer(
         reason = "target_ref_unresolved"
         cleaned = "" if unrendered else cleaned
     elif not reason and cleaned and not self._fanout_target_ref_is_project_path(cleaned):
+        from zf.runtime.reader_snapshot_runtime import (
+            ensure_reader_transport_cwd,
+            make_setup_progress_sink,
+            release_reader_snapshot_leases,
+            track_active_setup,
+        )
         from zf.runtime.reader_snapshots import SetupApprovalRequiredError
         from zf.runtime.workdirs import WorkdirManager
 
@@ -56,16 +62,31 @@ def pin_reader_target_or_defer(
         )
         untrusted_source = bool((child.payload or {}).get("untrusted_source", False))
         operation_id = str((child.payload or {}).get("operation_id") or run_id or "")
+        progress_sink = make_setup_progress_sink(
+            self.state_dir,
+            entry_key=f"{context.trace_id}:{role.instance_id}:{cleaned[:16]}",
+            role_instance=role.instance_id,
+            run_id=str(context.trace_id or ""),
+        )
         try:
             manager = WorkdirManager(state_dir=self.state_dir,
                                      project_root=self.project_root, config=self.config)
             if use_snapshots:
-                snapshot_lease = manager.pin_reader_snapshot(
-                    role,
-                    cleaned,
-                    operation_id=operation_id,
-                    untrusted_source=untrusted_source,
-                )
+                with track_active_setup(
+                    key=f"reader:{context.trace_id}:{role.instance_id}:{operation_id}",
+                    run_id=str(context.trace_id or ""),
+                    role_instance=role.instance_id,
+                ) as cancel_event:
+                    snapshot_lease = manager.pin_reader_snapshot(
+                        role,
+                        cleaned,
+                        operation_id=operation_id,
+                        run_id=str(context.trace_id or ""),
+                        fanout_id=str(context.fanout_id or ""),
+                        untrusted_source=untrusted_source,
+                        cancel_event=cancel_event,
+                        on_progress=progress_sink,
+                    )
                 pinned = snapshot_lease.commit
             else:
                 pinned = manager.pin_reader_target(
@@ -75,6 +96,7 @@ def pin_reader_target_or_defer(
                     untrusted_source=untrusted_source,
                 )
         except SetupApprovalRequiredError as exc:
+            progress_sink({"stage": "approval_required", "detail": str(exc)})
             self._emit_fanout_dispatch_deferred_once(
                 fanout_id=context.fanout_id, trace_id=context.trace_id,
                 stage_id=context.stage_id, child_id=child.child_id, run_id=run_id,
@@ -93,12 +115,21 @@ def pin_reader_target_or_defer(
                 # resource once after confirmed release; never waive its lock.
                 try:
                     if use_snapshots:
-                        snapshot_lease = manager.pin_reader_snapshot(
-                            role,
-                            cleaned,
-                            operation_id=operation_id,
-                            untrusted_source=untrusted_source,
-                        )
+                        with track_active_setup(
+                            key=f"reader:{context.trace_id}:{role.instance_id}:{operation_id}:retry",
+                            run_id=str(context.trace_id or ""),
+                            role_instance=role.instance_id,
+                        ) as retry_cancel:
+                            snapshot_lease = manager.pin_reader_snapshot(
+                                role,
+                                cleaned,
+                                operation_id=operation_id,
+                                run_id=str(context.trace_id or ""),
+                                fanout_id=str(context.fanout_id or ""),
+                                untrusted_source=untrusted_source,
+                                cancel_event=retry_cancel,
+                                on_progress=progress_sink,
+                            )
                         pinned = snapshot_lease.commit
                     else:
                         pinned = manager.pin_reader_target(
@@ -133,8 +164,6 @@ def pin_reader_target_or_defer(
         except Exception as exc:
             reason = f"pin_failed: {exc}"
         if snapshot_lease is not None and isinstance(child.payload, dict):
-            from zf.runtime.reader_snapshots import rebind_transport_expected_cwd
-
             child.payload.update({
                 "workdir": snapshot_lease.project_path,
                 "snapshot_id": snapshot_lease.snapshot_id,
@@ -143,12 +172,18 @@ def pin_reader_target_or_defer(
                 "reader_env_overrides": dict(snapshot_lease.env_overrides),
                 "snapshot_lease_path": snapshot_lease.lease_path,
             })
-            cwd_ready = rebind_transport_expected_cwd(
-                getattr(self, "transport", None),
-                role.instance_id,
-                snapshot_lease.project_path,
-            )
+            cwd_ready, respawned = ensure_reader_transport_cwd(self, role, snapshot_lease)
             child.payload["transport_cwd_rebind_required"] = not cwd_ready
+            child.payload["transport_cwd_respawned"] = respawned
+            if not cwd_ready:
+                release_reader_snapshot_leases(
+                    state_dir=self.state_dir,
+                    project_root=self.project_root,
+                    config=self.config,
+                    role_instance=role.instance_id,
+                    lease_path=snapshot_lease.lease_path,
+                )
+                reason = "reader_cwd_rebind_failed"
     if reason:
         failure_payload = {
             "fanout_id": context.fanout_id,

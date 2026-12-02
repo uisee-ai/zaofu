@@ -373,6 +373,7 @@ from zf.web.projections.agents import (  # noqa: F401
     _worker_signal_index,
     _agent_debug_projection,
     _workdirs,
+    project_reader_snapshots,
     _role_sessions_data,
     _role_session_meta,
     _role_session_ids,
@@ -3241,6 +3242,10 @@ def create_app(
             config=config,
             project_root=project_root,
         ))
+
+    @app.get("/api/workdirs/snapshots")
+    def workdirs_snapshots() -> JSONResponse:
+        return JSONResponse(project_reader_snapshots(state_dir, config=config, project_root=project_root))
 
     @app.get("/api/agents")
     def agents() -> JSONResponse:

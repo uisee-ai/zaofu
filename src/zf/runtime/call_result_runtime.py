@@ -1015,6 +1015,21 @@ def admit_runtime_call_result(
         if require_semantic_submit
         else mode or result_protocol_mode(runtime.config, payload)
     )
+    from zf.runtime.reader_snapshot_runtime import snapshot_taint_rejection_reason
+
+    taint_reason = snapshot_taint_rejection_reason(
+        runtime,
+        workdir=str(payload.get("workdir") or operation_result_identity.get("workdir") or operation_request.get("workdir") or ""),
+        snapshot_id=str(payload.get("snapshot_id") or operation_result_identity.get("snapshot_id") or operation_request.get("snapshot_id") or ""),
+    )
+    if taint_reason:
+        return CallResultAdmissionOutcome(
+            status="rejected",
+            mode=effective_mode,
+            operation_id=str(payload.get("operation_id") or ""),
+            request_hash=str(payload.get("request_hash") or ""),
+            issues=({"code": "snapshot_tainted", "message": taint_reason},),
+        )
     # Verified semantic submissions are already admitted even when that path
     # is optional. Re-adapting their projection can change the verdict on replay.
     if semantic_submit:

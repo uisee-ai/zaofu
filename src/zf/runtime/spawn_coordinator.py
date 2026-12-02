@@ -249,7 +249,8 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
             f"ZF_PROVIDER_SESSION_CONFIG_REF={provider_config.ref}",
             f"ZF_PROVIDER_SESSION_CONFIG_DIGEST={provider_config.digest}",
         ]
-        env_prefix.extend(self.provider_session_environment(role))
+        from zf.runtime.reader_snapshot_runtime import reader_snapshot_env_assignments
+        env_prefix.extend(self.provider_session_environment(role) + reader_snapshot_env_assignments(self.state_dir, role.instance_id))
         from zf.runtime.result_submit import provision_role_submit_credential
 
         submit_token_file = provision_role_submit_credential(

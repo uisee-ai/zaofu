@@ -260,6 +260,8 @@ class ReaderSnapshotPool:
         requested_tier: str = "",
         requires_runnable: bool = False,
         operation_id: str = "",
+        run_id: str = "",
+        fanout_id: str = "",
         untrusted_source: bool = False,
         cancel_event: threading.Event | None = None,
         on_progress: Callable[[dict[str, object]], None] | None = None,
@@ -357,6 +359,8 @@ class ReaderSnapshotPool:
                 "snapshot_id": snapshot_dir.relative_to(self.root).as_posix(),
                 "role_instance": role_id,
                 "operation_id": operation_id,
+                "run_id": run_id,
+                "fanout_id": fanout_id,
                 "commit": commit,
                 "tier": effective_tier,
                 "pid": os.getpid(),
@@ -848,10 +852,13 @@ def rebind_transport_expected_cwd(
     transport: Any,
     role_name: str,
     new_cwd: Path | str,
+    *,
+    env_overrides: dict[str, str] | None = None,
 ) -> bool:
     """Rebind role expected cwd across commit snapshots (RW-03-C).
 
-    - StreamJson/headless transports update per-dispatch cwd and drop stale session reuse.
+    - StreamJson/headless transports update per-dispatch cwd, inject snapshot env overrides,
+      and drop stale session reuse when the snapshot path changes.
     - Tmux transports update expected cwd and return False if a live pane sits in an old dir.
     """
     if transport is None:
@@ -867,6 +874,12 @@ def rebind_transport_expected_cwd(
     if isinstance(cwd_map, dict):
         previous = cwd_map.get(role_name)
         cwd_map[role_name] = target
+        env_map = getattr(transport, "_env_by_role", None)
+        if isinstance(env_map, dict) and env_overrides:
+            merged = dict(env_map.get(role_name) or {})
+            merged.update(env_overrides)
+            merged["ZF_ROLE_INSTANCE"] = role_name
+            env_map[role_name] = merged
         session_used = getattr(transport, "_session_used", None)
         if (
             isinstance(session_used, set)
@@ -881,7 +894,7 @@ def rebind_transport_expected_cwd(
         tmux = getattr(transport, "tmux", None)
         if getattr(tmux, "dry_run", False) or not getattr(transport, "is_alive", lambda _: False)(role_name):
             return True
-        pane_path = getattr(transport, "pane_current_path", lambda _: "")(role_name).strip()
+        pane_path = str(getattr(transport, "pane_current_path", lambda _: "")(role_name) or "").strip()
         if not pane_path:
             return False
         return Path(pane_path).resolve(strict=False) == target

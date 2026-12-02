@@ -4788,9 +4788,18 @@ class FanoutCoordinationMixin(
                 "signal",
             ) or "signal") == "fail_closed"
         )
-        if failed_result or not report_result.valid or evidence_fail_closed:
+        from zf.runtime.reader_snapshot_runtime import snapshot_taint_rejection_reason
+
+        taint_reason = snapshot_taint_rejection_reason(
+            self,
+            workdir=str(payload.get("workdir") or base_payload.get("workdir") or child_payload.get("workdir") or ""),
+            snapshot_id=str(payload.get("snapshot_id") or base_payload.get("snapshot_id") or child_payload.get("snapshot_id") or ""),
+        )
+        if failed_result or not report_result.valid or evidence_fail_closed or taint_reason:
             reason = (
-                "malformed_report"
+                taint_reason
+                if taint_reason
+                else "malformed_report"
                 if not report_result.valid
                 else "report_evidence_missing"
                 if evidence_fail_closed and not failed_result
