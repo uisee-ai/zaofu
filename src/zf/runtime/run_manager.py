@@ -3499,7 +3499,9 @@ def _unresolved_action_effects(events: list[ZfEvent]) -> tuple[list[str], list[s
             RUN_MANAGER_ACTION_EFFECT_FAILED,
         }:
             terminal[effect_id] = (index, event.type, payload)
-    from zf.runtime.reader_recovery_effect import dispatched_reader_replacements, reader_triage_scope
+    from zf.runtime.reader_recovery_effect import (
+        diagnosis_timeout_superseded, dispatched_reader_replacements, reader_triage_scope,
+    )
 
     open_scopes = {reader_triage_scope(row[-1]) for row in (*pending.values(), *terminal.values())}
     replacements = dispatched_reader_replacements(events) if any(open_scopes) else set()
@@ -3508,7 +3510,9 @@ def _unresolved_action_effects(events: list[ZfEvent]) -> tuple[list[str], list[s
     failed_ids: list[str] = []
     for effect_id, (index, event_type, payload) in terminal.items():
         if (event_type != RUN_MANAGER_ACTION_EFFECT_FAILED
-                or reader_triage_scope(payload) in replacements):
+                or reader_triage_scope(payload) in replacements
+                or (effect_id in pending and diagnosis_timeout_superseded(
+                    events, payload=payload, pending_index=pending[effect_id][0]))):
             continue
         recovered = any(
             event.type == "candidate.ready" and isinstance(event.payload, dict)
