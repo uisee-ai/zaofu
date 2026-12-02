@@ -228,6 +228,7 @@ def release_reader_snapshot_leases(
     config: ZfConfig | None,
     role_instance: str = "",
     operation_id: str = "",
+    child_run_id: str = "",
     run_id: str = "",
     fanout_id: str = "",
     lease_path: str = "",
@@ -243,6 +244,7 @@ def release_reader_snapshot_leases(
     pool = ReaderSnapshotPool(state_dir=Path(state_dir), project_root=Path(project_root), config=config)
     removed = 0
     touched_roles: set[str] = {role_instance} if role_instance else set()
+    op_candidates = {x for x in (operation_id, child_run_id) if x}
     if lease_path:
         lp = Path(lease_path)
         try:
@@ -272,23 +274,29 @@ def release_reader_snapshot_leases(
                     continue
                 if not isinstance(data, dict):
                     continue
-                match_op = bool(operation_id and str(data.get("operation_id") or "") == operation_id)
-                match_fanout = bool(fanout_id and str(data.get("fanout_id") or "") == fanout_id)
+                rec_op = str(data.get("operation_id") or "")
+                rec_role = str(data.get("role_instance") or "")
+                rec_fanout = str(data.get("fanout_id") or "")
+                match_op = bool(op_candidates and rec_op in op_candidates)
+                match_role_fanout = bool(
+                    role_instance and fanout_id and rec_role == role_instance and rec_fanout == fanout_id
+                )
+                match_fanout = bool(fanout_id and not role_instance and rec_fanout == fanout_id)
                 match_run = bool(
                     run_id
-                    and not operation_id
+                    and not op_candidates
                     and not fanout_id
                     and not role_instance
                     and str(data.get("run_id") or "") == run_id
                 )
                 match_role = bool(
                     role_instance
-                    and str(data.get("role_instance") or "") == role_instance
-                    and (release_all_for_role or not operation_id)
+                    and rec_role == role_instance
+                    and (release_all_for_role or not op_candidates or not rec_op)
                 )
-                if match_op or match_fanout or match_run or match_role:
-                    if data.get("role_instance"):
-                        touched_roles.add(str(data["role_instance"]))
+                if match_op or match_role_fanout or match_fanout or match_run or match_role:
+                    if rec_role:
+                        touched_roles.add(rec_role)
                     if pool.release_lease(entry):
                         removed += 1
     if touched_roles and removed > 0:
@@ -323,7 +331,8 @@ def _read_leases(snap_dir: Path) -> list[dict[str, Any]]:
 def release_reader_snapshot_leases_for_event(runtime: Any, event: ZfEvent) -> int:
     """Automatic housekeeping hook: release leases & cancel setups on terminal/cancel events."""
     payload = event.payload if isinstance(event.payload, dict) else {}
-    run_id = str(payload.get("workflow_run_id") or payload.get("run_id") or event.correlation_id or "")
+    run_id = str(payload.get("workflow_run_id") or payload.get("trace_id") or event.correlation_id or payload.get("run_id") or "")
+    child_run_id = str(payload.get("run_id") or "")
     fanout_id = str(payload.get("fanout_id") or "")
     role_instance = str(payload.get("role_instance") or payload.get("instance_id") or "")
     operation_id = str(payload.get("operation_id") or "")
@@ -345,12 +354,13 @@ def release_reader_snapshot_leases_for_event(runtime: Any, event: ZfEvent) -> in
     }:
         return 0
 
+    is_child_terminal = event.type in {"fanout.child.completed", "fanout.child.failed", "fanout.child.dispatch_lost"}
     is_fanout_terminal = event.type in {"fanout.cancelled", "fanout.timed_out"}
     is_run_terminal = event.type in {"run.cancelled", "run.failed", "run.goal.completed", "run.goal.blocked"}
-    effective_fanout_id = fanout_id if is_fanout_terminal else ""
+    effective_fanout_id = fanout_id if (is_fanout_terminal or is_child_terminal) else ""
     effective_run_id = run_id if is_run_terminal else ""
 
-    if not (role_instance or operation_id or lease_path or effective_fanout_id or effective_run_id):
+    if not (role_instance or operation_id or child_run_id or lease_path or effective_fanout_id or effective_run_id):
         return 0
 
     return release_reader_snapshot_leases(
@@ -359,6 +369,7 @@ def release_reader_snapshot_leases_for_event(runtime: Any, event: ZfEvent) -> in
         config=getattr(runtime, "config", None),
         role_instance=role_instance,
         operation_id=operation_id,
+        child_run_id=child_run_id if is_child_terminal else "",
         run_id=effective_run_id,
         fanout_id=effective_fanout_id,
         lease_path=lease_path,

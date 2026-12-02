@@ -28,6 +28,12 @@ from zf.runtime.workspace_retention import workspace_retention_reason
 from zf.runtime.worktree_env import provision_worktree_env, run_project_setup
 
 SNAPSHOT_SCHEMA_VERSION = "reader-snapshot.v1"
+_PLAN_AUTHORING_READER_ROLES = frozenset({
+    "planner",
+    "plan-author",
+    "prd-author",
+    "task-map-synth",
+})
 _PURE_READ_ROLE_NAMES = frozenset({
     "arch",
     "architect",
@@ -151,7 +157,7 @@ def resolve_reader_tier(
     if requires_runnable:
         return "runnable"
     base_name = str(role.name or role.instance_id or "").strip().lower()
-    if base_name in _PURE_READ_ROLE_NAMES or base_name.startswith(("research", "plan-", "prd-")):
+    if base_name in _PURE_READ_ROLE_NAMES or base_name.startswith(("research", "plan-", "prd-")) or base_name.endswith("-scan"):
         return "source_only"
     return "runnable"
 
@@ -218,6 +224,10 @@ class ReaderSnapshotPool:
         if tier == "exclusive":
             op_key = _op_digest(operation_id or f"ex-{_now_iso()}", role_instance)
             return self.root / "exclusive" / f"{short}-{op_key}", "runnable", True
+        role_base = str(role_instance or "").strip().lower()
+        if tier == "source_only" and role_base in _PLAN_AUTHORING_READER_ROLES:
+            op_key = _op_digest(operation_id or f"plan-{_now_iso()}", role_instance)
+            return self.root / "exclusive" / f"{short}-{op_key}", "source_only", True
 
         base_shared = self.root / "shared" / short
         shared_slot = self._latest_non_tainted_slot(self.root / "shared", short)
@@ -584,6 +594,44 @@ class ReaderSnapshotPool:
         except FileNotFoundError:
             return False
 
+    def active_lease_for_role(self, role_instance: str) -> ReaderSnapshotLease | None:
+        """Return the most recent ready active snapshot lease held by role_instance, if any."""
+        if not role_instance or not self.root.is_dir():
+            return None
+        matches: list[tuple[str, Path, dict[str, Any], dict[str, Any]]] = []
+        for bucket in ("shared", "runnable", "exclusive"):
+            bucket_dir = self.root / bucket
+            if not bucket_dir.is_dir():
+                continue
+            for snap_dir in bucket_dir.iterdir():
+                meta = _read_meta(snap_dir)
+                if meta.get("status") != "ready" or not (snap_dir / "project" / ".git").exists():
+                    continue
+                for rec in _active_leases(snap_dir):
+                    if str(rec.get("role_instance") or "") == role_instance:
+                        matches.append((str(rec.get("acquired_at") or ""), snap_dir, meta, rec))
+        if not matches:
+            return None
+        matches.sort(key=lambda item: item[0], reverse=True)
+        _, snap_dir, meta, rec = matches[0]
+        scratch_dir = Path(str(rec.get("scratch_dir") or self.state_dir / "tmp" / "reader-ops" / role_instance))
+        return ReaderSnapshotLease(
+            snapshot_id=str(rec.get("snapshot_id") or snap_dir.relative_to(self.root).as_posix()),
+            snapshot_dir=str(snap_dir),
+            project_path=str(snap_dir / "project"),
+            commit=str(rec.get("commit") or meta.get("commit") or ""),
+            tier=str(rec.get("tier") or meta.get("tier") or "source_only"),
+            status="ready",
+            exclusive=bool(meta.get("exclusive", False)),
+            reused=True,
+            upgraded=False,
+            shell_healed=False,
+            scratch_dir=str(scratch_dir),
+            env_overrides=_scratch_env_overrides(scratch_dir),
+            lease_path=str(rec.get("lease_path") or ""),
+            untrusted_source=bool(meta.get("untrusted_source", False)),
+        )
+
     def find_snapshot_dir(self, path: Path) -> Path | None:
         resolved = path.resolve(strict=False)
         root = self.root.resolve(strict=False)
@@ -622,13 +670,22 @@ class ReaderSnapshotPool:
             project_root=self.project_root,
             config=self.config,
         )
-        raw_status = self._git(project_path, "status", "--porcelain")
+        raw_status = self._git(project_path, "status", "--porcelain", "-uall")
         reportable = manager._reader_reportable_status(project_path, raw_status)
+        meta = _read_meta(snap_dir)
+        if meta.get("exclusive"):
+            filtered = [
+                line for line in reportable.splitlines()
+                if not (
+                    line.startswith("?? ")
+                    and line[3:].strip().startswith(("docs/plans/", "artifacts/plan/"))
+                )
+            ]
+            reportable = "\n".join(filtered)
         if not reportable.strip():
             return {"dirty": False, "tainted": self.is_snapshot_tainted(snap_dir), "status": ""}
 
         classification = manager.classify_reader_status(reportable)
-        meta = _read_meta(snap_dir)
         meta.update({
             "status": "tainted",
             "tainted_at": _now_iso(),

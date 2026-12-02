@@ -157,6 +157,7 @@ class WorkdirManager:
             if plan.role_kind != "writer":
                 if plan.role_kind == "reader":
                     if getattr(self.config.runtime.workdirs, "reader_strategy", "role") == "commit_snapshot":
+                        from zf.runtime.reader_snapshot_runtime import persist_role_snapshot_env
                         from zf.runtime.reader_snapshots import ReaderSnapshotPool
 
                         pool = ReaderSnapshotPool(
@@ -164,7 +165,9 @@ class WorkdirManager:
                             project_root=self.project_root,
                             config=self.config,
                         )
-                        lease = pool.acquire(role, "HEAD")
+                        role_key = role.instance_id or role.name
+                        lease = pool.active_lease_for_role(role_key) or pool.acquire(role, "HEAD")
+                        persist_role_snapshot_env(self.state_dir, role_key, lease.env_overrides)
                         return WorkdirPlan(
                             instance_id=plan.instance_id,
                             role_name=plan.role_name,
@@ -526,7 +529,7 @@ class WorkdirManager:
         run_id: str = "",
         fanout_id: str = "",
         requested_tier: str = "",
-        requires_runnable: bool = True,
+        requires_runnable: bool = False,
         untrusted_source: bool = False,
         cancel_event=None,
         on_progress=None,

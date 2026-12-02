@@ -105,6 +105,7 @@ def _make_config(
         runtime=RuntimeConfig(
             workdirs=WorkdirConfig(
                 enabled=True,
+                mode="worktree",
                 reader_strategy=strategy,
             )
         ),
@@ -585,3 +586,165 @@ def test_web_workdirs_snapshots_readonly_projection_and_route(tmp_path: Path) ->
     assert body["snapshots"][0]["snapshot_id"] == lease.snapshot_id
     assert body["setup_progress"][0]["stage"] == "ready"
     assert body["approved_setup_digests"][0]["digest"] == digest
+
+
+def test_prepare_reuses_pinned_non_head_lease_and_scan_uses_source_only(tmp_path: Path) -> None:
+    repo, c1, c2 = _init_repo(tmp_path)
+    state_dir = repo / ".zf"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    scan_role = RoleConfig(
+        name="product-scan",
+        instance_id="product-scan",
+        role_kind="reader",
+        backend="codex",
+        transport="tmux",
+    )
+    verify_role = RoleConfig(
+        name="verify-lane-0",
+        instance_id="verify-lane-0",
+        role_kind="reader",
+        backend="codex",
+        transport="tmux",
+    )
+    cfg = _make_config(roles=[scan_role, verify_role])
+    mgr = WorkdirManager(state_dir=state_dir, project_root=repo, config=cfg)
+
+    # Catch #3: product-scan defaults to source_only (requires_runnable defaults to False)
+    scan_lease = mgr.pin_reader_snapshot(
+        scan_role,
+        c2,
+        operation_id="run-fanout-scan-1",
+        run_id="wf-1",
+        fanout_id="fan-scan-1",
+    )
+    assert scan_lease.tier == "source_only"
+
+    # Catch #2: prepare() for on-demand verify role pinned to non-HEAD c1 reuses exact c1 lease
+    verify_lease = mgr.pin_reader_snapshot(
+        verify_role,
+        c1,
+        operation_id="run-fanout-verify-1",
+        run_id="wf-1",
+        fanout_id="fan-verify-1",
+    )
+    assert verify_lease.tier == "runnable"
+    assert verify_lease.commit == c1
+    plan = mgr.prepare(verify_role)
+    assert plan.project_path == verify_lease.project_path
+    assert plan.source_ref == c1
+
+    # No duplicate empty-operation_id lease was minted by prepare()
+    pool = ReaderSnapshotPool(state_dir=state_dir, project_root=repo, config=cfg)
+    verify_row = next(r for r in pool.doctor() if r["snapshot_id"] == verify_lease.snapshot_id)
+    assert verify_row["active_leases"] == 1
+
+    # Catch #4: fanout.child.completed with wop-* operation_id + child run_id releases the lease
+    runtime = SimpleNamespace(state_dir=state_dir, project_root=repo, config=cfg)
+    released = release_reader_snapshot_leases_for_event(
+        runtime,
+        ZfEvent(
+            type="fanout.child.completed",
+            actor="zf-cli",
+            payload={
+                "role_instance": "product-scan",
+                "operation_id": "wop-prd-scan-product-scan-999",
+                "run_id": "run-fanout-scan-1",
+                "fanout_id": "fan-scan-1",
+                "workflow_run_id": "wf-1",
+            },
+            correlation_id="wf-1",
+        ),
+    )
+    assert released == 1
+    assert not Path(scan_lease.lease_path).exists()
+
+
+def test_registered_controller_assembly_preserves_workdirs_snapshot_config(tmp_path: Path) -> None:
+    import yaml
+    from zf.runtime.workflow_registered_controller import assemble_controller, controller_catalog
+
+    repo, _, _ = _init_repo(tmp_path)
+    zaofu_root = Path(__file__).resolve().parents[1]
+    (repo / "req.md").write_text("# mini\n", encoding="utf-8")
+    docs_in = list(yaml.safe_load_all((zaofu_root / "zf-prd-v5.yaml").read_text(encoding="utf-8")))
+    docs_in[0]["spec"]["prdRef"] = "req.md"
+    docs_in[1]["spec"]["profile_sources"] = [
+        str(zaofu_root / p) for p in docs_in[1]["spec"]["profile_sources"]
+    ]
+    docs_in[1]["spec"]["skill_sources"] = [
+        {"name": "zaofu-skills", "path": str(zaofu_root / "skills"), "mode": "readonly"}
+    ]
+    docs_in[1]["spec"]["runtime"]["workdirs"] = {
+        "enabled": True,
+        "mode": "worktree",
+        "provision_paths": [],
+        "required_paths": [],
+        "copy_paths": ["config/local"],
+        "copy_max_bytes": 123456,
+        "reader_strategy": "commit_snapshot",
+        "snapshot_max_retained": 4,
+    }
+    base_path = repo / "zf.yaml"
+    base_path.write_text(yaml.safe_dump_all(docs_in, sort_keys=False), encoding="utf-8")
+    _git(repo, "add", "req.md", "zf.yaml")
+    _git(repo, "commit", "-m", "add zf.yaml")
+
+    catalog = controller_catalog()
+    entry = catalog["zaofu-prd-v5-production-codex"]
+    assembled = assemble_controller(
+        base_path=base_path,
+        short_spec={
+            "flow_family": "PrdFlow",
+            "parameters": {
+                "controller_id": entry["id"],
+                "controller_digest": entry["digest"],
+                "verification_commands": ["python3 -m compileall -q src"],
+            },
+        },
+        requirement={"source_ref": "req.md", "target_root": "."},
+    )
+    zf_doc = next(d for d in assembled if d.get("kind") == "ZfConfig")
+    wd = zf_doc["spec"]["runtime"]["workdirs"]
+    assert wd["reader_strategy"] == "commit_snapshot"
+    assert wd["copy_paths"] == ["config/local"]
+    assert wd["copy_max_bytes"] == 123456
+    assert wd["snapshot_max_retained"] == 4
+
+
+def test_planner_gets_exclusive_source_only_snapshot_and_plan_docs_do_not_taint(tmp_path: Path) -> None:
+    repo, c1, _ = _init_repo(tmp_path)
+    state_dir = repo / ".zf"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    planner = RoleConfig(
+        name="planner",
+        instance_id="planner",
+        role_kind="reader",
+        backend="codex",
+        transport="tmux",
+    )
+    cfg = _make_config(roles=[planner])
+    mgr = WorkdirManager(state_dir=state_dir, project_root=repo, config=cfg)
+
+    lease = mgr.pin_reader_snapshot(planner, c1, operation_id="run-plan-1", run_id="wf-p1", fanout_id="fan-p1")
+    assert lease.tier == "source_only"
+    assert lease.exclusive is True
+    assert lease.snapshot_id.startswith("exclusive/")
+    # prepare() reuses the exact pinned exclusive snapshot
+    plan = mgr.prepare(planner)
+    assert plan.project_path == lease.project_path
+
+    # Authorized untracked docs/plans/* inside planner's exclusive snapshot does NOT taint it
+    plan_doc = Path(lease.project_path) / "docs" / "plans" / "prd-plan-planner-plan.md"
+    plan_doc.parent.mkdir(parents=True, exist_ok=True)
+    plan_doc.write_text("# plan\n", encoding="utf-8")
+    pool = ReaderSnapshotPool(state_dir=state_dir, project_root=repo, config=cfg)
+    check = pool.check_and_quarantine_if_dirty(Path(lease.project_path), actor="planner")
+    assert check["tainted"] is False
+    assert pool.is_snapshot_tainted(Path(lease.project_path)) is False
+
+    # Mutating a tracked source file STILL taints even an exclusive snapshot
+    (Path(lease.project_path) / "app.py").write_text("MUTATED\n", encoding="utf-8")
+    check_bad = pool.check_and_quarantine_if_dirty(Path(lease.project_path), actor="planner")
+    assert check_bad["tainted"] is True
+
+
