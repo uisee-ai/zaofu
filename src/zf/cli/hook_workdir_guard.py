@@ -466,6 +466,36 @@ def is_authorized_result_scratch_target(
     )
 
 
+def _active_snapshot_project_root(state_dir: Path, actor: str) -> Path | None:
+    """Resolve kernel-issued reader snapshot project root from active lease refs."""
+    if not actor:
+        return None
+    snap_root = state_dir / "workdirs" / "snapshots"
+    if not snap_root.is_dir():
+        return None
+    matches: list[tuple[str, Path]] = []
+    for bucket in ("exclusive", "runnable", "shared"):
+        bucket_dir = snap_root / bucket
+        if not bucket_dir.is_dir():
+            continue
+        for snap_dir in bucket_dir.iterdir():
+            refs_dir = snap_dir / "refs"
+            project_dir = snap_dir / "project"
+            if not refs_dir.is_dir() or not project_dir.is_dir():
+                continue
+            for entry in refs_dir.glob("*.json"):
+                try:
+                    data = json.loads(entry.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    continue
+                if isinstance(data, dict) and str(data.get("role_instance") or "") == actor:
+                    matches.append((str(data.get("acquired_at") or ""), project_dir))
+    if not matches:
+        return None
+    matches.sort(key=lambda item: item[0], reverse=True)
+    return matches[0][1]
+
+
 def _writer_workdir_binding(
     state_dir: Path, events: list[ZfEvent], actor: str,
 ) -> tuple[Path, bool, bool]:
@@ -482,6 +512,10 @@ def _writer_workdir_binding(
         workdir = str(pipeline.payload.get("workdir") or "")
         if workdir and Path(workdir).is_absolute():
             root = Path(workdir)
+    else:
+        snapshot_root = _active_snapshot_project_root(state_dir, actor)
+        if snapshot_root is not None:
+            root = snapshot_root
     unresolved = False
     if pipeline is None and has_pipeline:
         from zf.runtime.workflow_operation import reduce_workflow_operations

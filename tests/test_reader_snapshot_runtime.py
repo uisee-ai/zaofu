@@ -748,3 +748,39 @@ def test_planner_gets_exclusive_source_only_snapshot_and_plan_docs_do_not_taint(
     assert check_bad["tainted"] is True
 
 
+def test_hook_workdir_scope_frames_resolves_active_snapshot_lease(tmp_path: Path) -> None:
+    from zf.cli.hook_workdir_guard import workdir_scope_frames
+
+    repo, c1, _ = _init_repo(tmp_path)
+    state_dir = repo / ".zf"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    events_path = state_dir / "events.jsonl"
+    events_path.write_text("", encoding="utf-8")
+    log = EventLog(events_path)
+
+    planner = RoleConfig(
+        name="planner",
+        instance_id="planner",
+        role_kind="reader",
+        backend="codex",
+        transport="tmux",
+    )
+    cfg = _make_config(roles=[planner])
+    mgr = WorkdirManager(state_dir=state_dir, project_root=repo, config=cfg)
+    lease = mgr.pin_reader_snapshot(planner, c1, operation_id="op-plan-hook", run_id="wf-h1", fanout_id="fan-h1")
+
+    # No legacy .zf/workdirs/planner/project exists; scope frames must resolve against the active snapshot.
+    assert not (state_dir / "workdirs" / "planner" / "project").exists()
+    frames = workdir_scope_frames(
+        state_dir,
+        log,
+        "planner",
+        ["artifacts/plan/task_map.json", "docs/plans/plan.md", str(repo / "outside.py")],
+        cwd=lease.project_path,
+    )
+    assert frames["artifacts/plan/task_map.json"] == "artifacts/plan/task_map.json"
+    assert frames["docs/plans/plan.md"] == "docs/plans/plan.md"
+    assert frames[str(repo / "outside.py")] is None
+
+
+
