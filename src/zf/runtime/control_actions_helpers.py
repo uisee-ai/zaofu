@@ -472,7 +472,7 @@ def validate_shared_action_payload(
             return "channel_id is required"
         if not _required_text(payload, "member_id"):
             return "member_id is required"
-        if not _required_text(payload, "permission_profile"):
+        if "model" not in payload and not _required_text(payload, "permission_profile"):
             return "permission_profile is required"
         contract_error = validate_channel_member_contract(payload)
         if contract_error:

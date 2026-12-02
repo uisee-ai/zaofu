@@ -109,6 +109,7 @@ class TerminalSessionRecord:
     stopped_at: str = ""
     diagnostics: list[str] = field(default_factory=list)
     herdr_native_id: str = ""
+    model: str = ""
 
     @classmethod
     def from_mapping(cls, value: dict[str, object]) -> "TerminalSessionRecord":
@@ -134,6 +135,8 @@ class TerminalSessionRecord:
             "stopped_at": self.stopped_at,
             "diagnostics": list(self.diagnostics),
         }
+        if self.model:
+            value["model"] = self.model
         if usage is not None:
             value["usage"] = usage
         return value

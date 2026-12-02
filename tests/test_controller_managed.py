@@ -417,3 +417,26 @@ def test_operator_websocket_accepts_only_current_gateway_session(managed):
         with pytest.raises(WebSocketDisconnect):
             with client.websocket_connect(path, headers=headers):
                 pytest.fail('revoked Gateway session opened an operator socket')
+
+
+def test_guarded_partial_native_receipt_retries_from_durable_execution(managed, monkeypatch):
+    from zf.integrations.controller import model_receipts
+
+    config, peer, context, credentials = managed
+    execution = Execution((config, credentials, context), operation_id="parent", provider="codex",
+                          model="gpt-fixture", session_id="thread").begin(lambda: None)
+    execution.body["budget"]["guard_source"] = "fixture-cpa"
+    proofs = [{"attempt_id": "fixture-attempt", "request_id": "req_" + "a" * 24, "proof": "a" * 64}]
+    monkeypatch.setattr(model_receipts, "request_proofs", lambda grant: proofs)
+    execution.finish({}, status="completed", usage_complete=False)
+    row = execution.ledger.get(execution.id)
+    assert row["body"]["guard_proofs"] == proofs
+    monkeypatch.setattr(model_receipts, "request_proofs", lambda grant: pytest.fail("proofs already persisted"))
+    settled = []
+    def reply(method, path, body):
+        assert path.endswith("/" + row["body"]["budget"]["id"] + "/settle")
+        assert body["guard_receipts"] == proofs and body["origin_id"] == credentials["deployment_id"]
+        settled.append(body["record_id"])
+        return {"status": "settled"}
+    assert reconcile_executions(config, credentials, SimpleNamespace(request=reply), [context]) == 0
+    assert settled == [row["body"]["record_id"]]

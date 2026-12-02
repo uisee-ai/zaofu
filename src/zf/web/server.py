@@ -5384,6 +5384,7 @@ def _operator_agent_surface(
     include_details: bool = True,
 ) -> dict:
     project_root = _resolve_project_root_for_state(state_dir, project_root)
+    from zf.integrations.controller.cpa_client import model_clients
     session_path = state_dir / "operator" / "kanban-agent.json"
     session = _read_json_file(session_path)
     if not isinstance(session, dict):
@@ -5450,6 +5451,7 @@ def _operator_agent_surface(
         "context_task_id": context_task_id,
         "backend": backend,
         "configured_backend": configured_backend or "",
+        "model_clients": model_clients(),
         "default_backend": default_backend,
         "backends": backends,
         "permission_profile": KANBAN_AGENT_DEFAULT_PERMISSION_PROFILE,
@@ -6622,7 +6624,7 @@ def _validate_action_payload(
             return "channel_id is required"
         if not str(payload.get("member_id") or "").strip():
             return "member_id is required"
-        if not str(payload.get("permission_profile") or "").strip():
+        if "model" not in payload and not str(payload.get("permission_profile") or "").strip():
             return "permission_profile is required"
         contract_error = validate_channel_member_contract(payload)
         if contract_error:

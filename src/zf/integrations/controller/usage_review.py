@@ -26,7 +26,7 @@ def mark_partial(context, execution_id, *, reason, evidence_ref):
         if body['usage_review'] != review:
             raise ManagedDenied('usage review already recorded with different evidence')
         return {'execution_id': execution_id, 'revision': 2, 'status': 'recorded'}
-    if row['status'] != 'settled' or not body.get('release') or not body.get('finished_at'):
+    if not body.get('budget') or row['status'] != 'settled' or not body.get('release') or not body.get('finished_at'):
         raise ManagedDenied('only released, previously settled executions can be reviewed')
     collector = Collector(context.state_dir, context.config)
     with collector.outbox.connect() as db:

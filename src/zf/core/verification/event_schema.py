@@ -746,6 +746,7 @@ def channel_event_schema_rules() -> dict[str, dict[str, Any]]:
             "required": ["channel_id", "member_id", "source"],
             "optional": ["thread_id", "reason"],
         },
+        "channel.member.model.updated": {"required": ["channel_id", "member_id", "model", "source"], "optional": ["thread_id"]},
         "channel.member.permissions.updated": {
             "required": ["channel_id", "member_id", "permissions", "source"],
             "optional": ["thread_id", "reason"],

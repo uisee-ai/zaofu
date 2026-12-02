@@ -2,6 +2,7 @@
 
 import base64
 from contextlib import contextmanager
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -23,6 +24,17 @@ def private_read(path: Path, *, limit: int = 65536) -> str:
     if len(value) > limit:
         raise ValueError("installation input is too large")
     return value
+
+
+@lru_cache(maxsize=1)
+def _validated_installation_key(pem: bytes):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    key = serialization.load_pem_private_key(pem, password=None)
+    if not isinstance(key, rsa.RSAPrivateKey) or not 2048 <= key.key_size <= 4096:
+        raise ValueError("invalid installation key")
+    return key
 
 
 class Installation:
@@ -74,10 +86,9 @@ class Installation:
             key = rsa.generate_private_key(public_exponent=65537, key_size=3072)
             self.write("private.pem", key.private_bytes(serialization.Encoding.PEM,
                 serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode())
-        key = serialization.load_pem_private_key(private_read(path).encode(), password=None)
-        if not isinstance(key, rsa.RSAPrivateKey) or not 2048 <= key.key_size <= 4096:
-            raise ValueError("invalid installation key")
-        return key
+        # Every access still checks ownership, mode, symlinks and current file contents.
+        # RSA validation is expensive under a tenant CPU quota and runs under the state lock.
+        return _validated_installation_key(private_read(path).encode())
 
     def public(self) -> dict:
         from cryptography.hazmat.primitives import serialization

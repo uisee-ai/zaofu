@@ -47,11 +47,12 @@ export function KanbanModelMenu({ selection, disabled, catalogSupported, unlocke
         </div> : !unlocked ? <p className="kanban-model-hint">Enable chat actions to choose a model and effort.</p>
           : selection.authorizationRejected ? <div className="kanban-model-empty"><span>Dashboard authorization was rejected. Unlock again to load Codex models.</span>
             {onReauthorize ? <button type="button" onClick={onReauthorize}>Re-enter action token</button> : null}</div>
-          : selection.status === "unavailable" ? <div className="kanban-model-empty"><span>Model catalog unavailable.</span>
+          : selection.status === "unavailable" ? <div className="kanban-model-empty"><span>{selection.catalogError?.reason || "Model catalog unavailable."}</span>
+            {selection.catalogError?.lastSuccess && <small>Last updated {selection.catalogError.lastSuccess}</small>}
             <button type="button" onClick={selection.reload}>Retry</button></div>
           : selection.status === "loading" ? <p className="kanban-model-hint">Loading models…</p>
-          : selection.selectionUnavailable ? <div className="kanban-model-empty"><span>The saved model or effort is no longer available.</span>
-            <button type="button" onClick={selection.clear}>Reset selection</button></div>
+          : selection.selectionUnavailable && view !== "models" ? <div className="kanban-model-empty"><span>The saved model or effort is no longer available.</span>
+            <button type="button" onClick={() => setView("models")}>Choose model</button></div>
           : view === "models" ? <div className="kanban-model-list" role="group" aria-label="Select model">
             <div className="kanban-model-list-title">Select model</div>
             <button type="button" aria-pressed={!selection.model} onClick={() => { selection.setModel(""); setView("effort"); }}>
@@ -59,7 +60,7 @@ export function KanbanModelMenu({ selection, disabled, catalogSupported, unlocke
             </button>
             {selection.catalog?.models.map((item) => <button type="button" key={item.model} aria-pressed={selection.model === item.model}
               onClick={() => { selection.setModel(item.model); setView("effort"); }}>
-              <span>{item.label}</span>{selection.model === item.model ? <Check size={16} /> : null}
+              <span>{item.label}{selection.defaultSource === "runtime_profile" && item.default ? " · Default" : ""}</span>{selection.model === item.model ? <Check size={16} /> : null}
             </button>)}
           </div> : <>
             <div className="kanban-effort-title"><Zap size={16} className="kanban-effort-icon" aria-hidden="true" />{effortName}

@@ -258,6 +258,7 @@ def build_terminal_router(
                 provider=str(body.get("provider") or "").strip(),
                 slot=str(body.get("slot") or "").strip(),
                 title=str(body.get("title") or ""),
+                **({"model": str(body["model"])} if body.get("model") else {}),
             )
         except TerminalRuntimeError as exc:
             return _error_response(exc)
