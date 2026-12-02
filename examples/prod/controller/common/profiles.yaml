@@ -123,8 +123,6 @@ spec:
       provider_session:
         effort: high
       skills:
-        - source-verification
-        - zf-project-suggest
         - zf-research-adaptive-root
     - &research_reader
       name: source_researcher
@@ -137,7 +135,7 @@ spec:
       lifecycle: {mode: on_demand}
       stuck_threshold_seconds: 900
       spawn_ready_timeout_seconds: 240
-      skills: [source-verification, zf-project-suggest]
+      skills: [source-verification]
     - <<: *research_reader
       name: product_analyst
       instance_id: product_analyst
@@ -145,7 +143,7 @@ spec:
     - <<: *research_reader
       name: technical_analyst
       instance_id: technical_analyst
-      skills: [source-verification, zf-cr]
+      skills: [zf-cr]
     - <<: *research_reader
       name: risk_critic
       instance_id: risk_critic

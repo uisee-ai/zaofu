@@ -133,7 +133,7 @@ spec:
       stuck_threshold_seconds: 900
       spawn_ready_timeout_seconds: 240
       budget_usd: 25
-      skills: [source-verification, zf-project-suggest, zf-research-adaptive-root]
+      skills: [zf-research-adaptive-root]
     - name: source_researcher
       instance_id: source_researcher
       role_kind: reader
@@ -146,7 +146,7 @@ spec:
       stuck_threshold_seconds: 900
       spawn_ready_timeout_seconds: 240
       budget_usd: 25
-      skills: [source-verification, zf-project-suggest]
+      skills: [source-verification]
     - name: product_analyst
       instance_id: product_analyst
       role_kind: reader
@@ -172,7 +172,7 @@ spec:
       stuck_threshold_seconds: 900
       spawn_ready_timeout_seconds: 240
       budget_usd: 25
-      skills: [source-verification, zf-cr]
+      skills: [zf-cr]
     - name: risk_critic
       instance_id: risk_critic
       role_kind: reader

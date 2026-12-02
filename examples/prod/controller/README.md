@@ -54,7 +54,7 @@ shadow/blocking 对比，因此 blocking 仍只允许上述显式 Product Flow p
 
 ## 技能与执法姿态(以 `common/profiles.yaml` 与按需触发为准)
 
-- **单角色单 Skill 收口与按需触发**：`skills/` 承载 zf-* 边界/合约与自包含角色入口（planner / critic / dev-worker / test-evaluator / replan / thin judge / orchestrator），均做到单角色直接绑定 1 个主技能、无默认冗余依赖链；`zf-browser-e2e-contract` 仅在项目或需求命中 Web/UI 特征时由 `adapter_resolver.py` 与任务 `skills_required` 按需激活；`yoke/` 保留按需专项技能（`tdd-evidence`、`verify-review`、`debugging-triage`、`diagnosis`、`context-hygiene`、`source-verification`），由任务/Channel/Autoresearch 显式触发。
+- **单角色单 Skill 收口与按需触发**：`skills/` 承载 zf-* 边界/合约与自包含角色入口（planner / critic / dev-worker / test-evaluator / replan / thin judge / orchestrator），均做到单角色直接绑定 1 个主技能、无默认冗余依赖链；`zf-browser-e2e-contract` 仅在项目或需求命中 Web/UI 特征时由 `adapter_resolver.py` 与任务 `skills_required` 按需激活；`yoke/` 保留按需专项技能（`tdd-evidence`、`debugging-triage`、`diagnosis`、`context-hygiene`、`source-verification`），由任务/Channel/Autoresearch 显式触发（原 `yoke/verify-review` 五轴评审与独立探针方法已合入 `zf-yoke-test-evaluator-role-context`）。
   `common/profiles.yaml` 使用相对仓库路径 `../../../skills`,避免 controller
   示例绑定某台机器的 checkout 路径;`zf profile bootstrap --apply` 会把启用
   的 skill/yoke 依赖闭包 vendor 到目标项目本地 `skills/`,并把拷贝后的

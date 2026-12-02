@@ -779,10 +779,7 @@ def test_provider_skill_mirrors_stay_in_sync():
 
 
 _SKILL_SOFT_LINE_LIMIT = 150
-_KNOWN_OVERSIZED_SKILL_CAPS: dict[str, int] = {
-    "skills/zf-channel-discussion-synthesizer/SKILL.md": 274,
-    "skills/zf-browser-e2e-contract/SKILL.md": 253,
-}
+_KNOWN_OVERSIZED_SKILL_CAPS: dict[str, int] = {}
 
 
 def test_skills_tier1_hygiene_and_size_budgets():

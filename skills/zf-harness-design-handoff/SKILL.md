@@ -15,9 +15,9 @@ Adapter contract linking Stage `design` (`arch.proposal.done`) and `design_criti
 ## Arch & Critic Contract Summary
 
 - **Arch (`arch.proposal.done`)**: Emit `summary` (becomes `contract.behavior`), vertical-slice `file_plan` (`allowed_paths` input), `test_plan` / `verification_command`, `dispatch_id`, plus recommended `risks_and_clarifications`, `scope_compliance`, `evidence_refs`, `artifact_manifest_event_id`, and `artifact_refs`.
-- **Critic (`design.critique.done` | `gate.failed`)**: Review fidelity to owner intent (flag silent narrowing as decision items) across five axes (`yoke/verify-review`: Critical / must-fix -> `findings`/`fix_items`; omit Nits from machine rework). Use `design.critique.done` (`approve`/`reject`, including `{axis, severity, issue}` `findings` for schema-enforced runs) or `gate.failed` (`REJECT`/`SUSPEND` when escalating). Never emit obsolete `zaofu_gate` wrappers.
+- **Critic (`design.critique.done` | `gate.failed`)**: Review fidelity to owner intent (flag silent narrowing as decision items) across five axes (`zf-yoke-test-evaluator-role-context`: Critical / must-fix -> `findings`/`fix_items`; omit Nits from machine rework). Use `design.critique.done` (`approve`/`reject`, including `{axis, severity, issue}` `findings` for schema-enforced runs) or `gate.failed` (`REJECT`/`SUSPEND` when escalating). Never emit obsolete `zaofu_gate` wrappers.
 - **Orchestrator Stage 4 Extraction**: Pulls `spec_ref`, `plan_ref`, `tdd_ref`, `critic_event_id`, `critic_gate_ref`, and `evidence_contract` directly from those fields. If any required field is missing or arch v2 omits `previous_critique_event_id` references, re-dispatch arch/critic rather than fabricating values.
 
 ## Related Skills
 
-- `zf-harness-backlog-synthesis` (stage backlog synthesis), `zf-yoke-critic-role-context` (review/gate boundary), `zf-yoke-orchestrator-role-context`, `yoke/verify-review`.
+- `zf-harness-backlog-synthesis` (stage backlog synthesis), `zf-yoke-critic-role-context` (review/gate boundary), `zf-yoke-orchestrator-role-context`, `zf-yoke-test-evaluator-role-context`.

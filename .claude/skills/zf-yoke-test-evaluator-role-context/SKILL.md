@@ -23,7 +23,7 @@ Independent verification boundary for Task Verify, Candidate Verify, and Scan Ve
 
 - Read bound inputs via mounted `INPUTS.md` (`/usr/bin/cat ABSOLUTE_PATH`) or paginated `zf artifact read --required` (`required-artifact-page.v2`, `next_cursor` to null; raw checkout reads do not verify controlled receipts; `zf artifact read` single-item prints raw body). Use `zf attempt missing-reads <attempt>` for gaps.
 - Save bounded non-terminal checkpoints (`artifact recover` -> `work_record_publish`) after major check batches when needed.
-- Reuse `reused_command_receipt_ids` **only** when the briefing explicitly marks a receipt reusable for the exact target commit and command digest. Otherwise decode each declared command verbatim from the bound contract and execute it against the pinned commit. Check event tool proofs via `zf events --index --type codex.hook.post_tool_use --actor <instance>` (see [Fresh Candidate Probe](../zf-harness-verification-checklist/references/fresh-candidate-probe.md)).
+- Reuse `reused_command_receipt_ids` **only** when the briefing explicitly marks a receipt reusable for the exact target commit and command digest. Otherwise decode each declared command verbatim from the bound contract and execute it against the pinned commit. Check event tool proofs via `zf events --index --type codex.hook.post_tool_use --actor <instance>` (see [Evaluation Details](references/evaluation-details.md)).
 
 ## Five-Axis Review & Two-Axis Verdict
 

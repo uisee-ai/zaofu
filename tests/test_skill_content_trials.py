@@ -32,9 +32,17 @@ def test_shared_verification_keeps_standalone_fallback_and_report(tmp_path):
     checklist = tmp_path / "checklist"
     review = tmp_path / "review"
     shutil.copytree(ROOT / "skills" / STUDY["C"], checklist)
-    shutil.copytree(ROOT / "yoke" / STUDY["R"], review)
+    review.mkdir()
     entry = review / "SKILL.md"
-    original = entry.read_text()
+    original = (
+        "---\nname: verify-review\ndescription: synthetic fixture\n---\n\n"
+        "# Verify Review\n\n"
+        "## Execution axis (ZaoFu-specific responsibilities)\n\n"
+        "- Legacy execution axis text.\n\n"
+        "## Honesty in reviews\n\n"
+        "Do not rubber-stamp.\n"
+    )
+    entry.write_text(original, encoding="utf-8")
     STUDY["share_verify"](checklist, review)
     prefix = original[: original.index("## Execution axis")]
     suffix = original[original.index("## Honesty in reviews") :]

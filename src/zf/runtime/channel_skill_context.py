@@ -11,10 +11,10 @@ from zf.runtime.sidecar_refs import SidecarRefError
 # A revised method needs its own behavioral qualification before its body can be omitted.
 PHASE_V1_DIGESTS = {
     "skills/zf-channel-discussion-participant/SKILL.md": "25bfa2d9e9437ffd1376479c72ac3084a9feec31700abd1e1406ab0b12b36870",
-    "skills/zf-requirement-reconciliation/SKILL.md": "7c1bfcaeca92eb8ef946801cd537be00a309e94a1d2b46fb64c22c0df798857f",
-    "skills/zf-document-reading/SKILL.md": "234220425cb14f9957d56dd7a1e7dd6a69ca546c2431edddb6c35ad688799cd7",
-    "skills/zf-browser-e2e-contract/SKILL.md": "3c9d15ff14b7e664e0a5da8ed93c4580043a1247cd930e37c3f6608b7500cc56",
-    "skills/zf-channel-discussion-synthesizer/SKILL.md": "c7f6ca54b4a8dacacf0daaf751047eb7a785e697675ff8817d9bc8a360a56a0d",
+    "skills/zf-requirement-reconciliation/SKILL.md": "a3c82eabca4a2d58f352b1431fe9336fd6d490c2058b72691a4b180e3e2d092f",
+    "skills/zf-document-reading/SKILL.md": "1f5637d95e668ebef2da1e28f4a68f4b0726556c6b2e785845b0e2d8497d74a8",
+    "skills/zf-browser-e2e-contract/SKILL.md": "9c03cf4c50571f22d42f1a22277cf27088fc5688796179214f681ab33e0281ea",
+    "skills/zf-channel-discussion-synthesizer/SKILL.md": "1b38805d952a94451dc6cfbb370c627789c98ffb3b3fd6b4c716b260d09623c9",
 }
 _PHASE_OMISSIONS = {
     "question_dedup_request_id": {"skills/zf-document-reading/SKILL.md", "skills/zf-browser-e2e-contract/SKILL.md"},
