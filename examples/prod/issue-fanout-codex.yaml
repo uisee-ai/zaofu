@@ -203,34 +203,34 @@ spec:
     name: issue-triage
     instance_id: issue-triage
     role_kind: reader
-    skills: [debugging-and-error-recovery, zf-harness-evidence-collection]
+    skills: [zf-harness-evidence-collection]
   - <<: *codex_common
     name: issue-plan
     instance_id: issue-plan
     role_kind: reader
-    skills: [zf-issue-plan-synth, zf-plan-task-map-contract, planning-and-task-breakdown]
+    skills: [zf-yoke-planner-role-context]
   - <<: *codex_common
     name: dev-core
     instance_id: dev-core
     role_kind: writer
-    skills: [incremental-implementation, test-driven-development]
+    skills: []
   - <<: *codex_common
     name: dev-web
     instance_id: dev-web
     role_kind: writer
-    skills: [frontend-ui-engineering, incremental-implementation]
+    skills: []
   - <<: *codex_common
     name: verify-code
     instance_id: verify-code
     role_kind: reader
-    skills: [code-review-and-quality, zf-yoke-review-role-context]
+    skills: [zf-yoke-test-evaluator-role-context]
   - <<: *codex_common
     name: verify-regression
     instance_id: verify-regression
     role_kind: reader
-    skills: [test-driven-development, zf-harness-verification-checklist]
+    skills: [zf-harness-verification-checklist]
   - <<: *codex_common
     name: judge-issue
     instance_id: judge-issue
     role_kind: reader
-    skills: [zf-harness-gate-evaluator, shipping-and-launch]
+    skills: [zf-harness-gate-evaluator]

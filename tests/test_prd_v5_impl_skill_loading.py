@@ -16,23 +16,19 @@ def test_v5_impl_handoff_loading_and_explicit_git_binding(tmp_path):
         for role in roles
     ]
     assert len(roles) == 29
-    assert len({entry.name for group in entries for entry in group}) == 30
-    assert sum(map(len, entries)) == 150
+    assert len({entry.name for group in entries for entry in group}) == 12
+    assert sum(map(len, entries)) == 33
     assert len({entry.name for group in entries for entry in group if entry.auto_inject}) == 6
     for role, group in zip(roles, entries):
         if role.instance_id.startswith("dev-lane-"):
-            assert len(group) == 5
+            assert len(group) == 1
             assert {entry.name for entry in group if entry.auto_inject} == {"zf-yoke-dev-worker-role-context"}
-            git_method = next(entry for entry in group if entry.name == "git-evidence")
-            assert git_method.load_on_demand and not git_method.auto_inject
-            handoff = next(entry for entry in group if entry.name == "zf-harness-done-contract")
-            assert handoff.load_on_demand and not handoff.auto_inject
 
     lane = next(role for role in roles if role.instance_id == "dev-lane-0")
-    explicit = replace(lane, skills=[*lane.skills, "git-evidence"])
+    explicit = replace(lane, skills=[*lane.skills, "tdd-evidence"])
     pack = materialize_role_skills(config=config, role=explicit, project_root=root, state_dir=tmp_path)
-    legacy = pack.materialized_paths_under(root)["git-evidence"] / "SKILL.md"
-    assert legacy.read_bytes() == (root / "yoke/git-evidence/SKILL.md").read_bytes()
+    tdd = pack.materialized_paths_under(root)["tdd-evidence"] / "SKILL.md"
+    assert tdd.read_bytes() == (root / "yoke/tdd-evidence/SKILL.md").read_bytes()
 
 
 def test_git_method_removal_only_applies_in_the_paired_trial(tmp_path):
@@ -40,11 +36,10 @@ def test_git_method_removal_only_applies_in_the_paired_trial(tmp_path):
 
     root = Path(__file__).parents[1]
     prepare = runpy.run_path(str(root / "scripts/eval-impl-git-handoff.py"))["prepare"]
-    separate, merged = (prepare(tmp_path / arm, arm) for arm in ("separate", "merged"))
-    assert set(separate) - set(merged) == {"git-evidence"}
-    assert set(merged) <= set(separate)
-    changed = {name for name, digest in merged.items() if separate[name] != digest}
-    assert changed == {"zf-yoke-dev-worker-role-context"}
+    merged = prepare(tmp_path / "merged", "merged")
+    assert set(merged) == {"zf-yoke-dev-worker-role-context"}
+    assert "git-evidence" not in merged
+    assert "zf-harness-done-contract" not in merged
 
 
 def test_tutorial_trial_defers_companions_and_recovers_explicit_task_methods(tmp_path):

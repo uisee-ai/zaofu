@@ -133,16 +133,12 @@ def test_refactor_adapter_plan_discovers_project_skills_and_hashes(tmp_path: Pat
     verify_bundle = plan["roleSkillBundles"]["verify"]
     assert "cangjie-hermes-parity-gate" in verify_bundle
     assert "zf-refactor-parity-contract" in verify_bundle
-    assert "zf-verify-gap-producer-contract" not in verify_bundle
-    assert "zf-verify-gap-producer-contract" not in plan["roleSkillBundles"]["refactor-verify-bridge"]
+    assert "zf-browser-e2e-contract" in verify_bundle
     assert "zf-goal-closure-replan-contract" in plan["roleSkillBundles"]["refactor-verify-bridge"]
-    assert "zf-verify-gap-producer-contract" in loaded
-    assert "zf-verify-gap-producer-contract" not in loaded[
-        "zf-yoke-test-evaluator-role-context"
-    ]["dependencies"]
-    assert loaded["zf-goal-closure-replan-contract"]["dependencies"] == [
-        "zf-verify-gap-producer-contract"
-    ]
+    assert "zf-verify-gap-producer-contract" not in loaded
+    assert loaded["zf-yoke-test-evaluator-role-context"]["dependencies"] == []
+    assert loaded["zf-goal-closure-replan-contract"]["dependencies"] == []
+    assert "zf-browser-e2e-contract" in plan["conditional_skills"]
 
 
 def test_common_workflow_adaptation_skill_is_bound_by_kind(tmp_path: Path) -> None:
@@ -157,34 +153,55 @@ def test_common_workflow_adaptation_skill_is_bound_by_kind(tmp_path: Path) -> No
         project_id="prd-demo",
     ))
 
-    assert "zf-workflow-adaptation-boundary" in {
-        item["name"] for item in issue_plan["loaded_skills"]
-    }
-    assert "zf-project-adapter-matrix-enrichment" in {
-        item["name"] for item in issue_plan["loaded_skills"]
-    }
-    assert "zf-browser-e2e-contract" in {
-        item["name"] for item in issue_plan["loaded_skills"]
-    }
-    assert "zf-verify-gap-producer-contract" in {
-        item["name"] for item in issue_plan["loaded_skills"]
-    }
-    assert "zf-workflow-adaptation-boundary" in issue_plan["roleSkillBundles"]["issue-triage"]
-    assert "zf-project-adapter-matrix-enrichment" in issue_plan["roleSkillBundles"]["issue-triage"]
-    assert "zf-workflow-adaptation-boundary" in issue_plan["roleSkillBundles"]["verify"]
-    assert "zf-project-adapter-matrix-enrichment" in issue_plan["roleSkillBundles"]["verify"]
-    assert "zf-verify-gap-producer-contract" not in issue_plan["roleSkillBundles"]["verify"]
-    assert "zf-goal-closure-replan-contract" in issue_plan["roleSkillBundles"]["discovery"]
-    assert "zf-workflow-adaptation-boundary" in prd_plan["roleSkillBundles"]["scan"]
-    assert "zf-project-adapter-matrix-enrichment" in prd_plan["roleSkillBundles"]["scan"]
-    assert "zf-workflow-adaptation-boundary" in prd_plan["roleSkillBundles"]["planner"]
-    assert "zf-project-adapter-matrix-enrichment" in prd_plan["roleSkillBundles"]["planner"]
-    loaded = {item["name"]: item for item in prd_plan["loaded_skills"]}
-    assert loaded["zf-project-adapter-matrix-enrichment"]["dependencies"] == [
-        "zf-browser-e2e-contract"
-    ]
-    assert "zf-verify-gap-producer-contract" not in prd_plan["roleSkillBundles"]["verify"]
-    assert "zf-goal-closure-replan-contract" in prd_plan["roleSkillBundles"]["discovery"]
+    issue_loaded = {item["name"]: item for item in issue_plan["loaded_skills"]}
+    prd_loaded = {item["name"]: item for item in prd_plan["loaded_skills"]}
+    for retired in (
+        "zf-workflow-adaptation-boundary",
+        "zf-project-adapter-matrix-enrichment",
+        "zf-verify-gap-producer-contract",
+    ):
+        assert retired not in issue_loaded
+        assert retired not in prd_loaded
+
+    assert "zf-browser-e2e-contract" not in issue_loaded
+    assert "zf-browser-e2e-contract" not in prd_loaded
+    assert issue_plan["conditional_skills"] == []
+    assert prd_plan["conditional_skills"] == []
+    assert issue_plan["roleSkillBundles"]["issue-triage"] == ["zf-yoke-planner-role-context"]
+    assert issue_plan["roleSkillBundles"]["verify"] == ["zf-yoke-test-evaluator-role-context"]
+    assert issue_plan["roleSkillBundles"]["discovery"] == ["zf-goal-closure-replan-contract"]
+    assert prd_plan["roleSkillBundles"]["scan"] == ["zf-document-reading"]
+    assert prd_plan["roleSkillBundles"]["planner"] == ["zf-yoke-planner-role-context"]
+    assert prd_plan["roleSkillBundles"]["verify"] == ["zf-yoke-test-evaluator-role-context"]
+    assert prd_plan["roleSkillBundles"]["discovery"] == ["zf-goal-closure-replan-contract"]
+
+
+def test_conditional_browser_e2e_skill_injects_only_on_ui_hit(tmp_path: Path) -> None:
+    cli_plan = build_project_adapter_skill_plan(AdapterSkillResolverInput(
+        kind="prd",
+        project_root=tmp_path,
+        project_id="mini-calc",
+        objective="Build a Python mini CLI calculator.",
+        source_text="Add arithmetic CLI subcommands only.",
+    ))
+    assert cli_plan["conditional_skills"] == []
+    assert "zf-browser-e2e-contract" not in cli_plan["roleSkillBundles"]["planner"]
+    assert "zf-browser-e2e-contract" not in cli_plan["roleSkillBundles"]["verify"]
+
+    web_dir = tmp_path / "web"
+    web_dir.mkdir()
+    (web_dir / "package.json").write_text('{"name": "demo-ui"}\n', encoding="utf-8")
+    ui_plan = build_project_adapter_skill_plan(AdapterSkillResolverInput(
+        kind="prd",
+        project_root=tmp_path,
+        project_id="web-demo",
+    ))
+    assert ui_plan["conditional_skills"] == ["zf-browser-e2e-contract"]
+    assert "zf-browser-e2e-contract" in ui_plan["roleSkillBundles"]["planner"]
+    assert "zf-browser-e2e-contract" in ui_plan["roleSkillBundles"]["plan-critic"]
+    assert "zf-browser-e2e-contract" in ui_plan["roleSkillBundles"]["verify"]
+    assert "zf-browser-e2e-contract" in ui_plan["roleSkillBundles"]["discovery"]
+    assert "zf-browser-e2e-contract" not in ui_plan["roleSkillBundles"]["impl"]
 
 
 def test_refactor_default_parity_scope_is_project_neutral(tmp_path: Path) -> None:

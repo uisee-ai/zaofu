@@ -9,7 +9,7 @@ from zf.runtime.plan_candidate_preflight import _product_acceptance_spec_errors
 
 
 ROOT = Path(__file__).resolve().parents[1]
-EXAMPLE = "zf-plan-task-map-contract/references/product-acceptance.json"
+EXAMPLE = "zf-yoke-planner-role-context/references/product-acceptance.json"
 
 
 @pytest.mark.parametrize("source", ["skills", ".codex/skills", ".claude/skills"])

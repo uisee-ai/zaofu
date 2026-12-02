@@ -241,16 +241,16 @@ workflow:
 
 roles:
 - {name: orchestrator, instance_id: orchestrator, role_kind: reader, backend: ${ZF_AGENT_BACKEND:-codex}, permission_mode: bypass, transport: tmux, triggers: [dispatch.silent_stall, orchestrator.rework.triage.requested], publishes: [orchestrator.rework.triage.recorded], skills: [zf-yoke-orchestrator-role-context, zf-harness-state-sync]}
-- {name: prd-author, instance_id: prd-author, role_kind: reader, backend: ${ZF_AGENT_BACKEND:-codex}, permission_mode: bypass, transport: tmux, skills: [zf-prd-plan-synth, spec-driven-development, documentation-and-adrs]}
-- {name: prd-critic, instance_id: prd-critic, role_kind: reader, backend: ${ZF_AGENT_BACKEND:-codex}, permission_mode: bypass, transport: tmux, skills: [zf-prd-plan-synth, doubt-driven-development, zf-yoke-critic-role-context]}
-- {name: task-map-synth, instance_id: task-map-synth, role_kind: reader, backend: ${ZF_AGENT_BACKEND:-codex}, permission_mode: bypass, transport: tmux, skills: [zf-prd-plan-synth, zf-plan-task-map-contract, planning-and-task-breakdown]}
-- {name: dev-api, instance_id: dev-api, role_kind: writer, backend: ${ZF_AGENT_BACKEND:-codex}, permission_mode: bypass, transport: tmux, stuck_threshold_seconds: 1800, skills: [api-and-interface-design, incremental-implementation, test-driven-development, zf-harness-done-contract]}
-- {name: dev-web, instance_id: dev-web, role_kind: writer, backend: ${ZF_AGENT_BACKEND:-codex}, permission_mode: bypass, transport: tmux, stuck_threshold_seconds: 1800, skills: [frontend-ui-engineering, incremental-implementation, test-driven-development, zf-harness-done-contract]}
-- {name: dev-runtime, instance_id: dev-runtime, role_kind: writer, backend: ${ZF_AGENT_BACKEND:-codex}, permission_mode: bypass, transport: tmux, stuck_threshold_seconds: 1800, skills: [source-driven-development, incremental-implementation, test-driven-development, zf-harness-done-contract]}
-- {name: verify-api, instance_id: verify-api, role_kind: reader, backend: ${ZF_AGENT_BACKEND:-codex}, permission_mode: bypass, transport: tmux, skills: [api-and-interface-design, test-driven-development, zf-harness-verification-checklist]}
-- {name: verify-web, instance_id: verify-web, role_kind: reader, backend: ${ZF_AGENT_BACKEND:-codex}, permission_mode: bypass, transport: tmux, skills: [frontend-ui-engineering, browser-testing-with-devtools, zf-harness-verification-checklist]}
-- {name: verify-runtime, instance_id: verify-runtime, role_kind: reader, backend: ${ZF_AGENT_BACKEND:-codex}, permission_mode: bypass, transport: tmux, skills: [source-driven-development, code-review-and-quality, zf-harness-verification-checklist]}
-- {name: judge-prd, instance_id: judge-prd, role_kind: reader, backend: ${ZF_AGENT_BACKEND:-codex}, permission_mode: bypass, transport: tmux, skills: [zf-harness-gate-evaluator, shipping-and-launch]}
+- {name: prd-author, instance_id: prd-author, role_kind: reader, backend: ${ZF_AGENT_BACKEND:-codex}, permission_mode: bypass, transport: tmux, skills: [zf-yoke-planner-role-context]}
+- {name: prd-critic, instance_id: prd-critic, role_kind: reader, backend: ${ZF_AGENT_BACKEND:-codex}, permission_mode: bypass, transport: tmux, skills: [zf-yoke-planner-role-context, zf-yoke-critic-role-context]}
+- {name: task-map-synth, instance_id: task-map-synth, role_kind: reader, backend: ${ZF_AGENT_BACKEND:-codex}, permission_mode: bypass, transport: tmux, skills: [zf-yoke-planner-role-context]}
+- {name: dev-api, instance_id: dev-api, role_kind: writer, backend: ${ZF_AGENT_BACKEND:-codex}, permission_mode: bypass, transport: tmux, stuck_threshold_seconds: 1800, skills: [zf-yoke-dev-worker-role-context]}
+- {name: dev-web, instance_id: dev-web, role_kind: writer, backend: ${ZF_AGENT_BACKEND:-codex}, permission_mode: bypass, transport: tmux, stuck_threshold_seconds: 1800, skills: [zf-yoke-dev-worker-role-context]}
+- {name: dev-runtime, instance_id: dev-runtime, role_kind: writer, backend: ${ZF_AGENT_BACKEND:-codex}, permission_mode: bypass, transport: tmux, stuck_threshold_seconds: 1800, skills: [zf-yoke-dev-worker-role-context]}
+- {name: verify-api, instance_id: verify-api, role_kind: reader, backend: ${ZF_AGENT_BACKEND:-codex}, permission_mode: bypass, transport: tmux, skills: [zf-harness-verification-checklist]}
+- {name: verify-web, instance_id: verify-web, role_kind: reader, backend: ${ZF_AGENT_BACKEND:-codex}, permission_mode: bypass, transport: tmux, skills: [zf-harness-verification-checklist]}
+- {name: verify-runtime, instance_id: verify-runtime, role_kind: reader, backend: ${ZF_AGENT_BACKEND:-codex}, permission_mode: bypass, transport: tmux, skills: [zf-harness-verification-checklist]}
+- {name: judge-prd, instance_id: judge-prd, role_kind: reader, backend: ${ZF_AGENT_BACKEND:-codex}, permission_mode: bypass, transport: tmux, skills: [zf-harness-gate-evaluator]}
 
 stage_labels:
   plan: PRD refinement, critique, and task-map synthesis

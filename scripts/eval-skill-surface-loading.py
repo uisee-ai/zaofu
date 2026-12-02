@@ -118,8 +118,11 @@ def channel(case, arm, member, methods):
 
 
 def make_trials(args, suite):
+    from dataclasses import replace
+
     cfg = load_config(ROOT / "zf-prd-v5.yaml")
-    role = next(r for r in cfg.roles if r.instance_id == "dev-lane-0")
+    base_role = next(r for r in cfg.roles if r.instance_id == "dev-lane-0")
+    role = replace(base_role, skills=[*base_role.skills, SIMPLIFY])
     entries = build_skill_lock_entries(config=cfg, role=role, project_root=ROOT, state_dir=args.output)
     if not all(e.status == "resolved" for e in entries) or SIMPLIFY not in [e.name for e in entries]:
         raise ValueError("Impl role materialization differs from the enrolled surface")

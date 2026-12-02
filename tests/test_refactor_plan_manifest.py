@@ -21,13 +21,12 @@ def test_refactor_plan_skill_does_not_require_unemitted_kernel_ports() -> None:
     skill = (
         Path(__file__).resolve().parents[1]
         / "skills"
-        / "zf-refactor-plan-synth"
+        / "zf-yoke-planner-role-context"
         / "SKILL.md"
     ).read_text(encoding="utf-8")
 
-    assert "Kernel/profile-required ports" in skill
-    assert "Do not redeclare a" in skill
-    assert "Kernel-derived port unless this Plan result" in skill
+    assert "Kernel-derived ports" in skill
+    assert "Do not redeclare Kernel-derived ports" in skill
     assert (
         "including the requirement/contract ref, Goal Claim Set, Task Map, "
         "planning result"

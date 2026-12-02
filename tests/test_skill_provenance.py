@@ -250,22 +250,20 @@ def test_prod_verify_and_judge_skill_activation_boundaries():
         root / "zf-goal-closure-replan-contract" / "SKILL.md",
         expected_name="zf-goal-closure-replan-contract",
     )
-    matrix = read_skill_metadata(
-        root / "zf-project-adapter-matrix-enrichment" / "SKILL.md",
-        expected_name="zf-project-adapter-matrix-enrichment",
+    planner = read_skill_metadata(
+        root / "zf-yoke-planner-role-context" / "SKILL.md",
+        expected_name="zf-yoke-planner-role-context",
     )
 
     assert judge.auto_inject is True
     assert judge.load_on_demand is False
-    assert evaluator.dependencies == (
-        "verify-review",
-        "zf-harness-verification-checklist",
-        "zf-harness-evidence-collection",
-    )
-    assert replan.dependencies == ("zf-verify-gap-producer-contract",)
-    assert matrix.auto_inject is True
-    assert matrix.load_on_demand is False
-    assert matrix.stages == ("plan", "scan", "triage", "replan", "verify")
+    assert evaluator.auto_inject is True
+    assert evaluator.dependencies == ()
+    assert replan.auto_inject is True
+    assert replan.dependencies == ()
+    assert planner.auto_inject is True
+    assert planner.dependencies == ()
+    assert planner.stages == ("plan", "triage", "replan")
 
 
 def test_skill_hash_changes_are_detected(tmp_path: Path):

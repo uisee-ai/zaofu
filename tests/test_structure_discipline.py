@@ -780,25 +780,8 @@ def test_provider_skill_mirrors_stay_in_sync():
 
 _SKILL_SOFT_LINE_LIMIT = 150
 _KNOWN_OVERSIZED_SKILL_CAPS: dict[str, int] = {
-    "skills/zf-harness-backlog-synthesis/SKILL.md": 374,
-    "skills/zf-harness-commit-push/SKILL.md": 332,
     "skills/zf-channel-discussion-synthesizer/SKILL.md": 274,
     "skills/zf-browser-e2e-contract/SKILL.md": 253,
-    "skills/zf-workflow-start-planner/SKILL.md": 251,
-    "skills/zf-harness-design-impl-game-review/SKILL.md": 238,
-    "skills/zf-harness-design-handoff/SKILL.md": 224,
-    "skills/zf-find-simplifications/SKILL.md": 219,
-    "skills/zf-research-fanout-trigger/SKILL.md": 202,
-    "skills/zaofu-bug-fix-cycle/SKILL.md": 201,
-    "skills/zf-backlog-batch-closeout/SKILL.md": 201,
-    "skills/zf-self-repair/SKILL.md": 191,
-    "skills/zf-harness-self-improve/SKILL.md": 186,
-    "skills/zf-workflow-synthesis/SKILL.md": 186,
-    "skills/zf-refactor-generalization-audit/SKILL.md": 169,
-    "skills/zf-refactor-plan-synth/SKILL.md": 169,
-    "skills/zf-verify-rescan-replan/SKILL.md": 167,
-    "skills/zf-harness-evidence-collection/SKILL.md": 160,
-    "yoke/tdd-evidence/SKILL.md": 152,
 }
 
 

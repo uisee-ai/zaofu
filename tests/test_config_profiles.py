@@ -399,13 +399,15 @@ def test_prod_controller_profiles_wire_yoke_and_enforcement():
     assert "zf-yoke-planner-role-context" in ref_bundles["refactor-plan-synth"]
     assert ref_bundles["judge-refactor"] == ["zf-goal-closure-judge-contract"]
 
-    # 139: common 声明角色能力 wrapper，底层 TDD 由 dependencies 闭包物化。
-    # Scan/Verify 是独立评估者，不应收到开发型 TDD 方法。
+    # Option B: 每个阶段角色声明严格 1 个独立 skill（无 dependencies 静态闭包）；
+    # Scan/Verify 不应收到开发型 TDD 方法，Dev 按需挂载 `tdd-evidence`。
     for bundles, impl_role in (
         (prd_bundles, "impl"),
         (issue_bundles, "fix"),
         (ref_bundles, "impl"),
     ):
+        assert len(bundles[impl_role]) == 1
+        assert len(bundles["verify"]) == 1
         assert "test-driven-development" not in bundles[impl_role]
         assert "tdd-evidence" not in bundles[impl_role]
         assert "test-driven-development" not in bundles["verify"]
@@ -423,10 +425,10 @@ def test_prod_controller_profiles_wire_yoke_and_enforcement():
         _Path(__file__).resolve().parents[1]
         / "skills" / "zf-yoke-dev-worker-role-context" / "SKILL.md"
     ).read_text(encoding="utf-8")
-    assert "dependencies:" in wrapper
+    assert "dependencies: []" in wrapper
+    assert "Clean staging" in wrapper
+    assert "Deliver exact revision" in wrapper
     assert "tdd-evidence" in wrapper
-    assert "git-evidence" in wrapper
-    assert "zf-harness-done-contract" in wrapper
     assert "incremental-delivery" not in wrapper
     assert "debugging-triage" not in wrapper
 

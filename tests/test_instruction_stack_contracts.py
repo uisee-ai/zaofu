@@ -78,7 +78,7 @@ def test_closeout_skill_provider_copies_match_canonical() -> None:
 
 
 def test_plan_task_map_skill_requires_first_pass_mechanical_closure() -> None:
-    text = _read("skills/zf-plan-task-map-contract/SKILL.md")
+    text = _read("skills/zf-yoke-planner-role-context/SKILL.md")
 
     assert "Mechanical Closure Before Output" in text
     assert "`verification_command_ids` must exactly equal" in text
@@ -89,7 +89,7 @@ def test_plan_task_map_skill_requires_first_pass_mechanical_closure() -> None:
     assert "Do not invent a" in text
     assert "validator command" in text
     assert "Default to exactly one Task Map producer" in text
-    assert "Do not add a descriptor" in text
+    assert "do not add a descriptor" in text.lower()
     assert "A `reference_only` row" in text
     assert "`acceptance_ids: []`" in text
     assert "`verification_read_paths` at the **task object level**" in text
@@ -125,16 +125,21 @@ def test_plan_critic_skill_defers_mechanical_port_closure_to_kernel() -> None:
 def test_browser_planning_contract_keeps_future_evidence_out_of_blockers() -> None:
     browser = _read("skills/zf-browser-e2e-contract/SKILL.md")
     planner = _read("skills/zf-yoke-planner-role-context/SKILL.md")
-    adapter = _read("skills/zf-project-adapter-matrix-enrichment/SKILL.md")
     synthesizer = _read("skills/zf-channel-discussion-synthesizer/SKILL.md")
 
     assert "Planning readiness is not execution success" in browser
-    assert "future evidence has not been generated" in adapter
+    assert "future evidence has not been generated" in planner
     assert "Plan readiness vs execution evidence" in planner
     assert "实施前截图/trace 尚不存在不构成 readiness blocker" in synthesizer
     assert "canonical `acceptance_ids`" in synthesizer
     assert "瞬时状态只写入 `readiness`" in synthesizer
-    assert "dependencies: [zf-browser-e2e-contract]" in adapter
+    assert (
+        read_skill_metadata(
+            ROOT / "skills/zf-yoke-planner-role-context/SKILL.md",
+            expected_name="zf-yoke-planner-role-context",
+        ).dependencies
+        == ()
+    )
     assert "zf-browser-e2e-contract" in read_skill_metadata(
         ROOT / "skills/zf-channel-discussion-synthesizer/SKILL.md",
         expected_name="zf-channel-discussion-synthesizer",
@@ -142,6 +147,4 @@ def test_browser_planning_contract_keeps_future_evidence_out_of_blockers() -> No
     assert "owner-facing origin" in browser
     assert "window.isSecureContext" in browser
     assert "crypto.subtle" in browser
-    assert "`skills_required` is the Planner-owned" in _read(
-        "skills/zf-plan-task-map-contract/SKILL.md"
-    )
+    assert "`skills_required` is the Planner-owned" in planner

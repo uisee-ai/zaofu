@@ -1,37 +1,32 @@
 ---
 name: zf-yoke-dev-worker-role-context
-description: "Use for ZaoFu Impl/Fix workers at dispatch, rework or recovery to establish the active worktree, write boundary, acceptance owner and handoff."
+description: "Use for ZaoFu implementation workers (dev-lane / fix-lane) executing one task slice inside a bound worktree, running literal contract verification checks, and submitting exact committed revision handoffs."
 stages: [impl, fix]
-tags: [yoke, role-context, implementation]
-dependencies: [git-evidence, tdd-evidence, zf-harness-done-contract, zf-harness-evidence-collection]
+tags: [role-context, implementation, handoff]
+dependencies: []
 auto_inject: true
 load_on_demand: false
 ---
 
-# Implementation role
+# Implementation Role & Handoff
 
-Implement the slice in the current briefing. It names the objective, acceptance criteria, baseline, write scope, required inputs, result profile and submission command. Choose the implementation, debugging approach and test design autonomously within that contract. The Kernel owns dispatch, admission and terminal state; independent Verify and Judge own their verdicts.
+Implement the assigned task slice within the active briefing's bound worktree, `allowed_paths`, acceptance criteria, result profile, and submission command. Kernel owns dispatch, admission, candidate integration (`candidate/<PDD>`), and terminal state; independent Verify and Judge own verdicts.
 
-## Before the first write
+## Before the First Write
 
-- Match the current task, operation, attempt, dispatch, lease, workdir, result scratch and submission command. On rework or session reuse, read the new briefing first; preserve accepted code, source versions, remaining ACs and the complete list of rework items.
-- Read each required source and selector via the authorized mount (`INPUTS.md` + `/usr/bin/cat ABSOLUTE_PATH`) or `zf artifact read --required` (`required-artifact-page.v2`, following `next_cursor` to null; ordinary checkout reads cannot satisfy controlled receipts). Report missing sources with ref, selector and rejection evidence.
-- Before the first Git write and at Git handoff, open `git-evidence` for worktree ownership, staging, publication and ref protection.
+- Bind exact identity: match `task_id`, `operation_id`, `attempt_id`, `dispatch_id`, `lease`, `workdir`, result scratch path, and submission command. On rework or session reuse, read the new briefing first and preserve accepted code, remaining ACs, and every open `rework_item_id`.
+- Read required sources and selectors via mounted `INPUTS.md` (`/usr/bin/cat ABSOLUTE_PATH`) or `zf artifact read --required` (`required-artifact-page.v2`, paging `next_cursor` to null; raw checkout reads do not satisfy controlled receipts). Check `zf attempt missing-reads` for read gaps.
+- On compaction, reread bound requirements via `artifact recover` (`authorizes_execution=false` / `current_memory=unknown` describe the report, not a denial).
 
-## While implementing
+## Git & Implementation Discipline
 
-| When | Method and evidence |
-|---|---|
-| Implementing behavior or reproducing a defect | Open `tdd-evidence` for an executable first observation and the resulting check. |
-| Publishing non-terminal progress or restoring prior work | Use [work-record](../zf-harness-evidence-collection/references/work-record.md) and bound predecessor refs. |
-| Delivering a result | Open `zf-harness-done-contract` for exact commit target, command receipts and result profile rules. |
+- **Worktree & ref boundary**: Write only inside your bound `worker/<instance>` worktree (`allowed_paths` only). Never touch the main checkout, edit `.zf/` canonical stores directly, commit to `candidate/*`, rebase commits after `task/<TASK-ID>` minting, or bypass `remote_policy=local_only` push hooks. Use `git worktree add /tmp/x <commit>` for isolated experiments — never `git stash pop` (shared stash stack leaks conflicts).
+- **Clean staging**: Stage explicit paths only (`git add -- <path>...`; never `-A`, `.`, or `commit -a`), verify `git diff --cached --name-only` + clean `git status --short`, and use conventional commits (`feat:` for tests + code together; `fix:` for reproduction test + fix).
+- **TDD & real checks**: For new behavior or bug fixes, write failing reproduction/behavior tests first (load `tdd-evidence` when task-specific `skills_required` specifies it). Execute literal decoded contract commands unchanged in the bound workdir and record exact exit codes and logs without overwriting immutable artifacts.
+- **Browser UI / WRC**: For browser E2E tasks (`zf-browser-e2e-contract`), run Playwright in Docker with image/browser provenance and retain failure traces. When publishing optional non-terminal progress, consult [work-record](../zf-harness-evidence-collection/references/work-record.md).
 
-- Read declared commands as decoded strings from the bound contract and execute unchanged in the bound workdir; record actual command, exit code and durable logs without overwriting prior immutable outputs.
-- Exercise the real build, health or interaction for owned journeys (plus integrated product on assembly). Keep test harnesses genuinely asserting and propagating failures. When a host verification receipt cites an older commit or operation, request `obtain_current_evidence` against the current target instead of `return_to_owner`.
-- Use `zf attempt missing-reads` for read gaps and `zf cost --operation` at startup/heartbeat. On compaction, reread bound requirements via `artifact recover` (remember `authorizes_execution=false` and `current_memory=unknown` describe the report, not a denial) and keep an incremental continuation note at an allowed path.
+## Completion Handoff or Recovery
 
-## Submit or recover
-
-- Report changed files, committed target, actual command receipts, failures, risks and owned AC coverage in `impl_self_check`, mapping every open `rework_item_id` on rework. Submit via the briefing's exact command.
-- Route workspace, runner or input faults with observed path and evidence (`workspace_binding_mismatch`, `runner_failure`, `input_delivery_failed`). Under an active lease, use `zf recover assistance request` (strategy → `orchestrator`, env/provider → `run_manager`). Guard denials never authorize editing canonical state or another worktree.
-- For Docker Playwright, verify Playwright resolves from the mounted cwd, record image ID, browser version and source commit, exercise pass and rejection paths, retain failure traces and clean up owned processes.
+- **Deliver exact revision**: Reconcile `git diff` against `allowed_paths` and commit cleanly so `source_commit` = `git rev-parse HEAD` is reachable. Submit one complete `impl_self_check` listing changed files, exact `source_commit`, per-command receipts, failures, risks, AC coverage, and rework item resolutions via the briefing's submission command. Use `artifact handoff-evidence --operation <current-id>` or `zf events --type codex.hook.post_tool_use --index` if recovering command logs.
+- **Blocked Git or environment faults**: If sandbox policy denies Git publication, keep the clean delta, report `failure_class: host_publication_required` (or observed `workspace_binding_mismatch` / `runner_failure` / `input_delivery_failed` via `zf recover assistance request` or `zf recover host-assist`), and never bypass permissions or edit canonical truth. On successor briefings with `runtime.action.attempt.completed`, bind `receipt_ref`/`output_ref` to the exact target commit (`execution_origin=operator_authorized_host`).
+- Run optional `zf result validate` when offered (`plan_candidate_validation_unavailable` proceeds through ordinary submit admission). Never emit `task.done`, `*.passed`, or `*.approved` directly.

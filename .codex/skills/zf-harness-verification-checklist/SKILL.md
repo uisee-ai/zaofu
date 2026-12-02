@@ -49,5 +49,4 @@ routing.
 - `verifier execution failure`: report `execution_status: failed` + `verdict: abstained`
   without fabricating a product verdict.
 - End the summary with **Unverified items** (reason, impact, next responsible party).
-- Only blocking product/parity gaps become gap work via `zf-verify-gap-producer-contract`
-  (plus `zf-goal-closure-replan-contract` if task-map amendment is needed).
+- Only blocking product/parity gaps become gap work via `zf-goal-closure-replan-contract`.

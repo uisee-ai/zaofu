@@ -27,14 +27,9 @@
 
 | 场景 | 必选 ZaoFu skill | 产物 |
 |---|---|---|
-| issue | `zf-issue-plan-synth` + `zf-plan-task-map-contract` | `issue-plan.md`, `task_map.json`, `source_index.json` |
-| PRD | `zf-prd-plan-synth` + `zf-plan-task-map-contract` | `prd.md`, `prd-plan.md`, `task_map.json` |
-| refactor | `zf-refactor-plan-synth` + `zf-plan-task-map-contract` | `refactor-plan.md`, lane-compatible `task_map.json` |
+| issue / PRD / refactor | `zf-yoke-planner-role-context`（按需仅在前端/Web 项目附加 `zf-browser-e2e-contract`） | `<kind>-plan.md`, `task_map.json`, `source_index.json` |
 
-通用 `planning-and-task-breakdown`、`frontend-ui-engineering`、客户 domain
-skill 等可以叠加,用于提升判断质量;但后续 writer fanout、Kanban、verify、
-judge 只读取标准事件字段和 artifact refs。`task_map.ready` 缺
-`task_map_ref` 应视为 plan contract 失败,不能进入实现阶段。
+客户或项目自定义 skills 可以叠加,但后续 writer fanout、Kanban、verify、judge 只读取标准事件字段和 artifact refs。`task_map.ready` 缺 `task_map_ref` 应视为 plan contract 失败,不能进入实现阶段。
 
 ## 2. 推荐 Skill Sources
 
@@ -55,17 +50,18 @@ skill_sources:
 
 ## 3. 典型 Role Skills
 
-`examples/dev-codex-backends.yaml` 中的组合可作为参考:
+`examples/prod/controller/common/profiles.yaml` 中的单角色单 Skill 收口组合作为生产默认参考:
 
-| Role | 典型 skills |
+| Role | 典型 skill |
 |---|---|
-| orchestrator | `using-agent-skills`, `planning-and-task-breakdown`, `context-engineering`, `zf-yoke-orchestrator-role-context`, `zf-harness-state-sync` |
-| arch | `spec-driven-development`, `api-and-interface-design`, `documentation-and-adrs`, `source-driven-development` |
-| critic | `zf-yoke-critic-role-context`, `document-review`, `plan-option-scoring`, `skeptic-observation`, `security-review`, `zf-harness-gate-evaluator` |
-| dev | `incremental-implementation`, `frontend-ui-engineering`, `test-driven-development`, `debugging-and-error-recovery`, `source-driven-development`, `git-workflow-and-versioning`, `zf-yoke-dev-worker-role-context`, `zf-harness-done-contract`, `zf-harness-state-sync` |
-| review | `code-review-and-quality`, `code-simplification`, `security-and-hardening`, `performance-optimization`, `zf-yoke-review-role-context`, `zf-harness-gate-evaluator`, `zf-harness-evidence-collection` |
-| test | `test-driven-development`, `debugging-and-error-recovery`, `browser-testing-with-devtools`, `zf-yoke-test-evaluator-role-context`, `zf-harness-verification-checklist` |
-| judge | `final-meta-review`, `pre-release-review`, `council`, `zf-yoke-quality-gate-role-context`, `zf-goal-closure-judge-contract` |
+| orchestrator | `zf-yoke-orchestrator-role-context`（`on_demand`） |
+| scan | `zf-document-reading` |
+| planner / issue-triage | `zf-yoke-planner-role-context` |
+| plan-critic | `zf-yoke-critic-role-context` |
+| dev / fix | `zf-yoke-dev-worker-role-context` |
+| verify | `zf-yoke-test-evaluator-role-context` |
+| discovery / replan | `zf-goal-closure-replan-contract` |
+| judge | `zf-goal-closure-judge-contract` |
 
 ZaoFu 自身的架构审计、refactor review 或 release-readiness review 可以额外加载
 `zf-harness-design-impl-game-review`。它用于裁决设计文档与当前实现

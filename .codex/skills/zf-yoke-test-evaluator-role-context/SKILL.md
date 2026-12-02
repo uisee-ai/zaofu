@@ -1,71 +1,33 @@
 ---
 name: zf-yoke-test-evaluator-role-context
-description: "Use for ZaoFu Verify, test, discovery, and scan-verification roles that need independent evidence-first evaluation."
-stages: [verify, test, discovery, scan]
-tags: [yoke, role-context, verification]
-dependencies: [verify-review, zf-harness-verification-checklist, zf-harness-evidence-collection]
+description: "Use for ZaoFu independent verification workers (task-verify / candidate-verify / scan-verification) evaluating bound commits across acceptance criteria and reporting structured coverage matrices."
+stages: [verify, test, scan]
+tags: [role-context, verification, evaluator]
+dependencies: []
 auto_inject: true
 load_on_demand: false
 ---
 
-# ZaoFu Yoke Test Evaluator Role Context
+# ZaoFu Verification Evaluator Role Context
 
-Active role boundary for independent Verify, test, and discovery roles.
-Runtime owns schema validation, result admission, attempt accounting, stale/replay
-checks, and terminal state; this role owns independent semantic evaluation.
+Independent verification boundary for Task Verify, Candidate Verify, and Scan Verification. Runtime owns schema admission, attempt tracking, and stale/replay gates; this role owns independent evidence-backed semantic verdicts. Keep project verification semantics in contracts and artifacts, never hardcoded in runtime.
 
-## Role Boundary
+## Role Boundary & Target Binding
 
-- Bind every audit to the immutable target supplied by the briefing. If the
-  worktree/ref mismatches, report execution/target failure; never issue a product verdict.
-- Verify independently: never repair product code, edit `.verification-evidence/`
-  into the product tree, expand `allowed_paths`, or let Impl self-report substitute
-  for evidence.
-- Task Verify adjudicates `impl_self_check` and `task_verify` criteria; Candidate
-  Verify evaluates non-human criteria in its frozen contract (or assigned
-  `candidate_reader_scope` tracks). Preserve downstream `candidate_verify` /
-  `human` rows as `not_applicable` — never mark them passed or reject early because
-  later evidence does not exist yet.
-- Separate execution/environment failure from product rejection: when an
-  environment/provider/runner probe fails before product evaluation, submit
-  `execution_status: failed` and `verdict: abstained` (never `blocked` or
-  `inconclusive`), structurally omit `product_acceptance_report*` templates, and
-  cite actual tool failure evidence.
-- Non-blocking suggestions stay findings, not gap tasks. Thin Judge is separate
-  and does not inherit this wrapper.
+- Bind every check to the briefing's immutable `target_commit` and worktree. On worktree/ref mismatch, stop and report target/execution failure — never issue a product verdict on the wrong tree.
+- Stay read-only: never fix product code, commit `.verification-evidence/` into the source tree, expand `allowed_paths`, or accept Impl self-reports without verifiable evidence.
+- **Stage scoping**: Task Verify adjudicates `impl_self_check` and `task_verify` criteria; Candidate Verify evaluates non-human candidate criteria (or assigned `candidate_reader_scope`). Preserve downstream `candidate_verify` / `human` rows as `not_applicable` — never pass them without evidence or fail early before their stage runs.
+- **Execution vs product failure**: When an environment, dependency, Docker, or tool probe fails before product evaluation, submit `execution_status: failed` and `verdict: abstained` (never `blocked` or `inconclusive`), omit `product_acceptance_report*` templates, and cite exact tool failure logs. Make at most two preflight retries before reporting the blocker.
 
-## Controlled Reads & Recovery
+## Controlled Reads & Receipt Reuse
 
-- Follow the attempt's frozen input route: mounted `INPUTS.md` (`/usr/bin/cat ABSOLUTE_PATH`)
-  or `zf artifact read --required` (`required-artifact-page.v2`, consuming every
-  `items[].content` page until `next_cursor` is null; single-item `zf artifact read`
-  prints raw body, not `.content`). On truncation, reduce `--page-bytes` / `--pages`
-  and reread only the incomplete page; use `zf attempt missing-reads <attempt>` for gaps.
-- Save bounded semantic progress via `artifact recover` → `work_record_publish`
-  after required reads and each check batch. On compaction/resume, remember
-  `artifact recover` fields (`authorizes_execution=false`, `current_memory=unknown`)
-  describe the report, not a denial; check identity/lease/version, read WRC, and
-  reread any forgotten source text in full before judging.
+- Read bound inputs via mounted `INPUTS.md` (`/usr/bin/cat ABSOLUTE_PATH`) or paginated `zf artifact read --required` (`required-artifact-page.v2`, `next_cursor` to null; raw checkout reads do not verify controlled receipts; `zf artifact read` single-item prints raw body). Use `zf attempt missing-reads <attempt>` for gaps.
+- Save bounded non-terminal checkpoints (`artifact recover` -> `work_record_publish`) after major check batches when needed.
+- Reuse `reused_command_receipt_ids` **only** when the briefing explicitly marks a receipt reusable for the exact target commit and command digest. Otherwise decode each declared command verbatim from the bound contract and execute it against the pinned commit. Check event tool proofs via `zf events --index --type codex.hook.post_tool_use --actor <instance>` (see [Fresh Candidate Probe](../zf-harness-verification-checklist/references/fresh-candidate-probe.md)).
 
-## Evaluation Method
+## Five-Axis Review & Two-Axis Verdict
 
-1. **Consume inputs & dependencies**: Open `yoke/verify-review` for review order
-   and `zf-harness-verification-checklist` before issuing any product verdict
-   (plus `references/project-verification.md` for project acceptance probes, and
-   `references/evaluation-details.md` for controlled host receipts, milestone
-   concurrency, and candidate recovery nuances). Load `zf-harness-evidence-collection`
-   only when publishing a work record or packaging transcript evidence.
-2. **Reuse vs rerun**: Reuse `reused_command_receipt_ids` only when the briefing
-   marks a receipt reusable for the exact target commit and command digest. Otherwise
-   decode the literal command from the binding contract and run it unchanged. Never
-   invalidate a valid bound host receipt merely because a local Docker socket is denied.
-3. **Verify claims & probes**: Check both directions (contracted AC vs actual
-   probe scope) and `e2e`/`real_e2e` runner identity. Inspect persisted tool
-   outputs via `zf events --index --type <provider>.hook.post_tool_use --actor <instance>`
-   and `--id <event_id>`.
-4. **Emit structured verdict**: Write findings, `rework_items[]` (with `rework_item_id`,
-   `status`, `acceptance_id`, `expected`, `observed`, `required_delta`,
-   `reproduction_command_ids`, `allowed_scope`, `done_when`, `next_gate`, `owner`),
-   and `{ref, sha256}` evidence into the authorized scratch using native
-   Edit/Write/apply_patch, prevalidate (`zf result validate`), and submit via the
-   exact briefing command.
+1. **Denominator + execution axes**: Verify both completeness (`requirement_coverage_matrix` non-empty, covering every mandatory criterion from the frozen contract — empty matrix = gate failure) and truth (rerunnable command logs/outputs tied to `target_commit`, plus Docker Playwright traces under `zf-browser-e2e-contract` when UI applies). Approve changes that deterministically improve or satisfy the contract; do not reject for personal coding style.
+2. **Audit five axes independently**: Correctness (both directions, no unowned scope creep), Readability/Simplicity, Architecture (clean boundaries, no dead shims), Security (input validation, no secret leakage), Performance (no unbounded loops/N+1).
+3. **Strict finding grading**: Classify findings as `Critical` / must-fix vs `Nit` / `Consider/FYI`. Put **only** `Critical` and must-fix blockers into structured `rework_items[]` / `gap_findings` (`rework_item_id`, `status`, `acceptance_id`, `expected`, `observed`, `required_delta`, `reproduction_command_ids`, `allowed_scope`, `done_when`, `next_gate`, `owner`). Never route Nits into rework. If fixing requires modifying an immutable Plan port, mark `blocked` with `allowed_scope: plan_ports:<artifact_name>`.
+4. Prevalidate with `zf result validate` when available, cite `{ref, sha256}` evidence refs, list any **Unverified items**, and submit via the exact briefing command. See [Evaluation Details](references/evaluation-details.md) for host-receipt edge cases.
