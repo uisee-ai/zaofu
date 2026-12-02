@@ -147,3 +147,102 @@ def test_planner_and_critic_preflight_reports_ambiguous_ids_without_losing_oblig
         s in detail["message"]
         for s in ("test-command", "runtime", "e2e", "distinct stable command IDs")
     )
+
+
+def test_unbound_impl_self_check_stays_out_of_scoped_candidate_contract():
+    from zf.runtime.candidate_reader_assignments import scope_reader_contract
+    from zf.runtime.verification_commands import command_digest
+
+    unbound_impl = {
+        "command_id": "check-impl-only",
+        "command_digest": command_digest("python3 -m compileall -q src/mini_calc.py"),
+        "command": "python3 -m compileall -q src/mini_calc.py",
+        "owner": "impl_self_check",
+        "tier": "static",
+        "acceptance_ids": [],
+    }
+    bound_impl = {
+        "command_id": "check-impl-bound",
+        "command_digest": command_digest("python3 -m unittest tests/test_unit.py"),
+        "command": "python3 -m unittest tests/test_unit.py",
+        "owner": "impl_self_check",
+        "tier": "runtime",
+        "acceptance_ids": ["AC-UNIT"],
+    }
+    bound_candidate = {
+        "command_id": "check-candidate",
+        "command_digest": command_digest("python3 -m unittest discover -s tests -v"),
+        "command": "python3 -m unittest discover -s tests -v",
+        "owner": "candidate_verify",
+        "tier": "runtime",
+        "acceptance_ids": ["AC-E2E"],
+    }
+    snapshot = {
+        "task_id": "TASK-1",
+        "verification_commands": [unbound_impl, bound_impl, bound_candidate],
+        "acceptance_criteria": [
+            {
+                "acceptance_id": "AC-UNIT",
+                "statement": "unit tests pass",
+                "verification_command_ids": ["check-impl-bound"],
+            },
+            {
+                "acceptance_id": "AC-E2E",
+                "statement": "full suite passes",
+                "verification_command_ids": ["check-candidate"],
+            },
+        ],
+    }
+    aggregate = _aggregate_contract_snapshot(
+        [snapshot],
+        workflow_run_id="run",
+        task_id="candidate",
+        contract_revision="r1",
+        task_map_generation="g1",
+        base_commit="base",
+        task_ref="candidate",
+        candidate_event_id="evt-freeze",
+        freeze_descriptor={},
+        child_authorities=[],
+        package_identity={"plan_artifact_package_digest": "d" * 64},
+    )
+    commands = [row["command"] for row in aggregate["verification_commands"]]
+    assert "python3 -m compileall -q src/mini_calc.py" not in commands
+    assert sorted(commands) == [
+        "python3 -m unittest discover -s tests -v",
+        "python3 -m unittest tests/test_unit.py",
+    ]
+
+    spec = {
+        "candidate_reader_assignments": [
+            {
+                "role_instance": "verify-lane-0",
+                "acceptance": [
+                    {"task_id": "TASK-1", "acceptance_id": "AC-UNIT"},
+                    {"task_id": "TASK-1", "acceptance_id": "AC-E2E"},
+                ],
+                "journey_ids": ["j1"],
+            }
+        ]
+    }
+    scope = scope_reader_contract(aggregate, spec, role="verify-lane-0", target="a" * 40)
+    assert scope["role_instance"] == "verify-lane-0"
+
+    # Unbound candidate_verify commands must still fail closed.
+    bad = _aggregate_contract_snapshot(
+        [{**snapshot, "verification_commands": [bound_impl, bound_candidate, {
+            **unbound_impl, "owner": "candidate_verify",
+        }]}],
+        workflow_run_id="run",
+        task_id="candidate",
+        contract_revision="r1",
+        task_map_generation="g1",
+        base_commit="base",
+        task_ref="candidate",
+        candidate_event_id="evt-freeze",
+        freeze_descriptor={},
+        child_authorities=[],
+        package_identity={"plan_artifact_package_digest": "d" * 64},
+    )
+    with pytest.raises(ValueError, match="scoped Candidate commands require an explicit AC binding"):
+        scope_reader_contract(bad, spec, role="verify-lane-0", target="a" * 40)

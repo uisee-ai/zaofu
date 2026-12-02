@@ -167,7 +167,7 @@ _PRD_PLAN_INSTRUCTIONS = [
     "Convert the completed PRD scan into a machine-readable task_map and a human-readable plan.",
     "The task_map must be JSON and must contain implementable tasks with stable ids, owned paths, acceptance criteria, and verification.",
     "Do not treat unimplemented product requirements as plan failure; they belong in the task_map.",
-    "Read artifact_package.task_input_policy in the effective flow metadata. When task-scoped-v1 is selected, every Task must declare evidence_contract.plan_input_selection; produce execution_spec and task_execution_input plus the full acceptance/test/real-E2E matrices. Follow zf-plan-task-map-contract for complete shared and task-specific obligations; do not leave this policy implicit.",
+    "Read artifact_package.task_input_policy in the effective flow metadata. When task-scoped-v1 is selected, every Task must declare evidence_contract.plan_input_selection; produce execution_spec and task_execution_input plus the full acceptance/test/real-E2E matrices. Follow zf-yoke-planner-role-context for complete shared and task-specific obligations; do not leave this policy implicit.",
     *_TASK_MAP_CONTRACT_INSTRUCTIONS,
 ]
 

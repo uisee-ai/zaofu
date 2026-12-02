@@ -43,8 +43,6 @@ roles:
   orphan_warning_seconds: 1200
   orphan_escalate_seconds: 2400
   skills:
-  - using-agent-skills
-  - planning-and-task-breakdown
   - zf-yoke-orchestrator-role-context
   - zf-harness-state-sync
   triggers:
@@ -63,9 +61,6 @@ roles:
   stuck_threshold_seconds: 600
   orphan_warning_seconds: 1200
   skills:
-  - using-agent-skills
-  - planning-and-task-breakdown
-  - test-driven-development
   - zf-harness-design-handoff
   triggers:
   - task.assigned
@@ -78,8 +73,6 @@ roles:
   stuck_threshold_seconds: 600
   orphan_warning_seconds: 1200
   skills:
-  - using-agent-skills
-  - doubt-driven-development
   - zf-yoke-critic-role-context
   - zf-harness-gate-evaluator
   triggers:
@@ -94,13 +87,7 @@ roles:
   stuck_threshold_seconds: 900
   orphan_warning_seconds: 1800
   skills:
-  - using-agent-skills
-  - incremental-implementation
-  - test-driven-development
-  - debugging-and-error-recovery
-  - git-workflow-and-versioning
   - zf-yoke-dev-worker-role-context
-  - zf-harness-done-contract
   - zf-harness-state-sync
   triggers:
   - design.critique.done
@@ -114,9 +101,7 @@ roles:
   stuck_threshold_seconds: 600
   orphan_warning_seconds: 1200
   skills:
-  - using-agent-skills
-  - code-review-and-quality
-  - zf-yoke-review-role-context
+  - zf-yoke-test-evaluator-role-context
   - zf-harness-gate-evaluator
   triggers:
   - dev.build.done
@@ -131,9 +116,6 @@ roles:
   stuck_threshold_seconds: 600
   orphan_warning_seconds: 1200
   skills:
-  - using-agent-skills
-  - test-driven-development
-  - debugging-and-error-recovery
   - zf-yoke-test-evaluator-role-context
   - zf-harness-verification-checklist
   triggers:
@@ -148,9 +130,7 @@ roles:
   stuck_threshold_seconds: 600
   orphan_warning_seconds: 1200
   skills:
-  - using-agent-skills
-  - final-meta-review
-  - zf-yoke-quality-gate-role-context
+  - zf-goal-closure-judge-contract
   - zf-harness-archive-contract
   triggers:
   - test.passed

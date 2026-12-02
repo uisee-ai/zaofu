@@ -41,17 +41,17 @@ def test_method_revision_changes_digest_without_changing_source_or_target(monkey
 @pytest.mark.parametrize("role_name", ["planner", "plan-critic"])
 def test_prd_role_materializes_design_dependency_and_reference_bytes(tmp_path, role_name):
     root = Path(__file__).resolve().parents[1]
-    role = RoleConfig(name=role_name, backend="codex", skills=["zf-prd-plan-synth"])
+    role = RoleConfig(name=role_name, backend="codex", skills=["zf-yoke-planner-role-context"])
     config = ZfConfig(project=ProjectConfig(name="method-test"), roles=[role])
     state = tmp_path / "isolated-state"
     state.mkdir()
     materialize_role_skills(config=config, project_root=root, state_dir=state, role=role, task_id="fixture")
     target = state / "workdirs" / role_name / "codex-home" / "skills"
     for name, reference in (
-        ("zf-prd-plan-synth", "product-reading-evidence.md"),
-        ("zf-plan-execution-readiness", "design-research-handoff.md"),
-        ("zf-plan-execution-readiness", "task-spec-slices.md"),
-        ("zf-plan-execution-readiness", "spec-quality-evaluation.md"),
+        ("zf-yoke-planner-role-context", "product-reading-evidence.md"),
+        ("zf-yoke-planner-role-context", "design-research-handoff.md"),
+        ("zf-yoke-planner-role-context", "task-spec-slices.md"),
+        ("zf-yoke-planner-role-context", "spec-quality-evaluation.md"),
     ):
         relative = Path(name) / "references" / reference
         canonical = root / "skills" / relative

@@ -49,9 +49,9 @@ spec:
     stuck_threshold_seconds: 1200
     spawn_ready_timeout_seconds: 240
     skills_by_stage:
-      impl: [incremental-implementation, test-driven-development]
-      review: [code-review-and-quality, zf-yoke-review-role-context]
-      verify: [test-driven-development, zf-harness-verification-checklist]
+      impl: [zf-yoke-dev-worker-role-context]
+      review: [zf-yoke-test-evaluator-role-context]
+      verify: [zf-yoke-test-evaluator-role-context]
   schemaProfile: refactor-flow/v1
 ---
 apiVersion: zaofu.dev/v1
@@ -184,24 +184,24 @@ spec:
     name: scan-contract
     instance_id: scan-contract
     role_kind: reader
-    skills: [source-driven-development, zf-harness-evidence-collection]
+    skills: [zf-harness-evidence-collection]
   - <<: *codex_common
     name: scan-runtime
     instance_id: scan-runtime
     role_kind: reader
-    skills: [context-engineering, zf-cr]
+    skills: [zf-cr]
   - <<: *codex_common
     name: scan-verification
     instance_id: scan-verification
     role_kind: reader
-    skills: [test-driven-development, zf-harness-verification-checklist]
+    skills: [zf-harness-verification-checklist]
   - <<: *codex_common
     name: refactor-plan-synth
     instance_id: refactor-plan-synth
     role_kind: reader
-    skills: [zf-refactor-plan-synth, zf-plan-task-map-contract, planning-and-task-breakdown]
+    skills: [zf-yoke-planner-role-context]
   - <<: *codex_common
     name: judge-refactor
     instance_id: judge-refactor
     role_kind: reader
-    skills: [zf-harness-gate-evaluator, shipping-and-launch]
+    skills: [zf-harness-gate-evaluator]

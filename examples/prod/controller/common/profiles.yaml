@@ -30,22 +30,22 @@ spec:
         lifecycle:
           mode: on_demand
       roleSkillBundles:
-        issue-triage: [debugging-triage, source-verification, zf-workflow-adaptation-boundary, zf-project-adapter-matrix-enrichment, zf-issue-plan-synth, zf-yoke-planner-role-context]
-        plan-critic: [zf-workflow-adaptation-boundary, zf-yoke-critic-role-context]
-        discovery: [zf-verify-rescan-replan, zf-goal-closure-replan-contract, zf-yoke-test-evaluator-role-context]
+        issue-triage: [zf-yoke-planner-role-context]
+        plan-critic: [zf-yoke-critic-role-context]
+        discovery: [zf-goal-closure-replan-contract]
         judge-issue: [zf-goal-closure-judge-contract]
         fix: [zf-yoke-dev-worker-role-context]
-        verify: [zf-workflow-adaptation-boundary, zf-project-adapter-matrix-enrichment, zf-yoke-test-evaluator-role-context]
+        verify: [zf-yoke-test-evaluator-role-context]
     prd:
       roleDefaults: *long-horizon-role-defaults
       roleSkillBundles:
-        scan: [source-verification, context-hygiene, zf-workflow-adaptation-boundary, zf-project-adapter-matrix-enrichment, zf-prd-plan-synth, zf-yoke-planner-role-context]
-        planner: [zf-workflow-adaptation-boundary, zf-project-adapter-matrix-enrichment, zf-prd-plan-synth, zf-yoke-planner-role-context]
-        plan-critic: [zf-workflow-adaptation-boundary, zf-yoke-critic-role-context]
-        discovery: [zf-verify-rescan-replan, zf-goal-closure-replan-contract, zf-yoke-test-evaluator-role-context]
+        scan: [zf-document-reading]
+        planner: [zf-yoke-planner-role-context]
+        plan-critic: [zf-yoke-critic-role-context]
+        discovery: [zf-goal-closure-replan-contract]
         judge-prd: [zf-goal-closure-judge-contract]
         impl: [zf-yoke-dev-worker-role-context]
-        verify: [zf-workflow-adaptation-boundary, zf-project-adapter-matrix-enrichment, zf-yoke-test-evaluator-role-context]
+        verify: [zf-yoke-test-evaluator-role-context]
   runtime:
     skills:
       # 2026-07-08:prod 预设 fail-closed——启用技能缺失/依赖断裂在
@@ -242,16 +242,16 @@ spec:
         lifecycle:
           mode: on_demand
       roleSkillBundles:
-        scan-contract: [source-verification, context-hygiene, zf-workflow-adaptation-boundary, zf-project-adapter-matrix-enrichment, zf-refactor-plan-synth, zf-harness-spec-freeze-contract, zf-harness-evidence-collection, zf-yoke-planner-role-context]
-        scan-runtime: [source-verification, context-hygiene, zf-harness-evidence-collection]
+        scan-contract: [zf-document-reading]
+        scan-runtime: [zf-document-reading]
         scan-verification: [zf-yoke-test-evaluator-role-context]
-        refactor-plan-synth: [zf-workflow-adaptation-boundary, zf-project-adapter-matrix-enrichment, zf-refactor-plan-synth, zf-yoke-planner-role-context]
-        plan-critic: [zf-workflow-adaptation-boundary, zf-yoke-critic-role-context]
-        refactor-verify-bridge: [zf-verify-rescan-replan, zf-goal-closure-replan-contract, zf-yoke-test-evaluator-role-context]
-        module-parity-scan: [source-verification, zf-verify-rescan-replan, zf-goal-closure-replan-contract, zf-yoke-test-evaluator-role-context]
+        refactor-plan-synth: [zf-yoke-planner-role-context]
+        plan-critic: [zf-yoke-critic-role-context]
+        refactor-verify-bridge: [zf-goal-closure-replan-contract]
+        module-parity-scan: [zf-goal-closure-replan-contract]
         judge-refactor: [zf-goal-closure-judge-contract]
         impl: [zf-yoke-dev-worker-role-context]
-        verify: [zf-workflow-adaptation-boundary, zf-project-adapter-matrix-enrichment, zf-yoke-test-evaluator-role-context]
+        verify: [zf-yoke-test-evaluator-role-context]
   runtime:
     skills:
       # 2026-07-08:同 prod-runtime/v1——prod 预设 fail-closed。
