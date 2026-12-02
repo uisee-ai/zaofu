@@ -783,4 +783,71 @@ def test_hook_workdir_scope_frames_resolves_active_snapshot_lease(tmp_path: Path
     assert frames[str(repo / "outside.py")] is None
 
 
+def test_prepare_fanout_synth_reports_relocates_from_manifest_snapshot_workdir(tmp_path: Path) -> None:
+    from zf.runtime.fanout_artifact_refs import prepare_fanout_synth_reports
+
+    repo, c1, _ = _init_repo(tmp_path)
+    state_dir = repo / ".zf"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    planner = RoleConfig(
+        name="planner",
+        instance_id="planner",
+        role_kind="reader",
+        backend="codex",
+        transport="tmux",
+    )
+    cfg = _make_config(roles=[planner])
+    mgr = WorkdirManager(state_dir=state_dir, project_root=repo, config=cfg)
+    lease = mgr.pin_reader_snapshot(planner, c1, operation_id="op-reloc-1", run_id="wf-r1", fanout_id="fan-r1")
+
+    # Author plan port inside the exclusive snapshot (no legacy workdirs/planner/project exists)
+    plan_dir = Path(lease.project_path) / "artifacts" / "plan"
+    plan_dir.mkdir(parents=True, exist_ok=True)
+    (plan_dir / "task_map.json").write_text('{"tasks": []}\n', encoding="utf-8")
+
+    # Even after lease is released (as happens on fanout.child.completed before synth), manifest holds workdir
+    ReaderSnapshotPool(state_dir=state_dir, project_root=repo, config=cfg).release_lease(Path(lease.lease_path))
+
+    manifest = {
+        "fanout_id": "fan-r1",
+        "children": [
+            {
+                "child_id": "planner",
+                "role_instance": "planner",
+                "payload": {
+                    "workdir": lease.project_path,
+                    "snapshot_id": lease.snapshot_id,
+                },
+            }
+        ],
+    }
+    reports = [
+        {
+            "child_id": "planner",
+            "role_instance": "planner",
+            "report": {
+                "child_id": "planner",
+                "task_map_ref": "artifacts/plan/task_map.json",
+                "plan_ports": [
+                    {"logical_name": "task_map", "ref": "artifacts/plan/task_map.json"}
+                ],
+            },
+        }
+    ]
+    prepared = prepare_fanout_synth_reports(
+        reports=reports,
+        manifest=manifest,
+        state_dir=state_dir,
+        project_root=repo,
+        config=cfg,
+        roles=[planner],
+    )
+    relocated_ref = prepared[0]["report"]["task_map_ref"]
+    assert relocated_ref.startswith("artifacts/fanouts/fan-r1/")
+    assert (state_dir / relocated_ref).is_file()
+    port_ref = prepared[0]["report"]["plan_ports"][0]["ref"]
+    assert port_ref == relocated_ref
+
+
+
 
