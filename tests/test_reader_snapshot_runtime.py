@@ -782,6 +782,34 @@ def test_hook_workdir_scope_frames_resolves_active_snapshot_lease(tmp_path: Path
     assert frames["docs/plans/plan.md"] == "docs/plans/plan.md"
     assert frames[str(repo / "outside.py")] is None
 
+    # Catch #8: even if lease file is absent (e.g. after dispatch_lost retry), manifest workdir still resolves.
+    ReaderSnapshotPool(state_dir=state_dir, project_root=repo, config=cfg).release_lease(Path(lease.lease_path))
+    EventWriter(log).append(
+        ZfEvent(
+            type="fanout.child.dispatched",
+            actor="zf-cli",
+            payload={"fanout_id": "fan-h1", "child_id": "planner", "role_instance": "planner"},
+        )
+    )
+    manifest_dir = state_dir / "fanouts" / "fan-h1"
+    manifest_dir.mkdir(parents=True, exist_ok=True)
+    (manifest_dir / "manifest.json").write_text(
+        json.dumps({
+            "fanout_id": "fan-h1",
+            "children": [{"child_id": "planner", "role_instance": "planner", "payload": {"workdir": lease.project_path}}],
+        }),
+        encoding="utf-8",
+    )
+    frames_after_retry = workdir_scope_frames(
+        state_dir,
+        log,
+        "planner",
+        ["artifacts/plan/task_map.json", str(repo / "outside.py")],
+        cwd=lease.project_path,
+    )
+    assert frames_after_retry["artifacts/plan/task_map.json"] == "artifacts/plan/task_map.json"
+    assert frames_after_retry[str(repo / "outside.py")] is None
+
 
 def test_prepare_fanout_synth_reports_relocates_from_manifest_snapshot_workdir(tmp_path: Path) -> None:
     from zf.runtime.fanout_artifact_refs import prepare_fanout_synth_reports

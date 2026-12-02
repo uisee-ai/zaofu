@@ -344,7 +344,6 @@ def release_reader_snapshot_leases_for_event(runtime: Any, event: ZfEvent) -> in
     if event.type not in {
         "fanout.child.completed",
         "fanout.child.failed",
-        "fanout.child.dispatch_lost",
         "fanout.cancelled",
         "fanout.timed_out",
         "run.cancelled",
@@ -354,7 +353,7 @@ def release_reader_snapshot_leases_for_event(runtime: Any, event: ZfEvent) -> in
     }:
         return 0
 
-    is_child_terminal = event.type in {"fanout.child.completed", "fanout.child.failed", "fanout.child.dispatch_lost"}
+    is_child_terminal = event.type in {"fanout.child.completed", "fanout.child.failed"}
     is_fanout_terminal = event.type in {"fanout.cancelled", "fanout.timed_out"}
     is_run_terminal = event.type in {"run.cancelled", "run.failed", "run.goal.completed", "run.goal.blocked"}
     effective_fanout_id = fanout_id if (is_fanout_terminal or is_child_terminal) else ""
