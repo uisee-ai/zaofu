@@ -495,10 +495,22 @@ class WorkdirManager:
         target_ref: str,
         *,
         source_commit: str = "",
+        operation_id: str = "",
+        run_id: str = "",
+        fanout_id: str = "",
     ) -> str | None:
         plan = self.plan(role)
         if not plan.enabled or plan.mode != "worktree" or plan.role_kind != "reader":
             return None
+        if getattr(self.config.runtime.workdirs, "reader_strategy", "role") == "commit_snapshot":
+            lease = self.pin_reader_snapshot(
+                role,
+                target_ref,
+                operation_id=operation_id,
+                run_id=run_id,
+                fanout_id=fanout_id,
+            )
+            return lease.commit
         self.prepare(role)
         project_path = Path(plan.project_path)
         self._git(project_path, "reset", "--hard", "HEAD")
@@ -684,7 +696,7 @@ class WorkdirManager:
         plan = self.plan(role)
         if not plan.enabled or plan.mode != "worktree" or plan.role_kind != "reader":
             return ""
-        if workdir_override is not None:
+        if workdir_override is not None or getattr(self.config.runtime.workdirs, "reader_strategy", "role") == "commit_snapshot":
             from zf.runtime.reader_snapshots import ReaderSnapshotPool
 
             pool = ReaderSnapshotPool(
@@ -692,9 +704,13 @@ class WorkdirManager:
                 project_root=self.project_root,
                 config=self.config,
             )
-            if pool.find_snapshot_dir(workdir_override) is not None:
+            target_path = workdir_override
+            if target_path is None:
+                active = pool.active_lease_for_role(role.instance_id)
+                target_path = Path(active.project_path) if active is not None else None
+            if target_path is not None and pool.find_snapshot_dir(target_path) is not None:
                 res = pool.check_and_quarantine_if_dirty(
-                    workdir_override,
+                    target_path,
                     actor=actor or role.instance_id,
                     operation_id=operation_id,
                     trigger_event=trigger_event,

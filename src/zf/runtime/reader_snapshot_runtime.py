@@ -194,7 +194,39 @@ def ensure_reader_transport_cwd(
     if not callable(terminate):
         return False, False
     terminate(role.instance_id)
+    get_registry = getattr(runtime, "_role_lifecycle_registry", None)
+    if callable(get_registry):
+        try:
+            get_registry().clear(role.instance_id)
+        except Exception:
+            pass
     new_cwd = Path(lease.project_path)
+    ensure_active = getattr(runtime, "_ensure_role_active", None)
+    is_on_demand = getattr(runtime, "_role_is_on_demand", None)
+    if callable(ensure_active) and (not callable(is_on_demand) or is_on_demand(role)):
+        ensure_active(role, spawn_cwd=new_cwd)
+        ready_after = rebind_transport_expected_cwd(
+            transport,
+            role.instance_id,
+            lease.project_path,
+            env_overrides=lease.env_overrides,
+        )
+        return ready_after, True
+    get_coordinator = getattr(runtime, "_get_spawn_coordinator", None)
+    if callable(get_coordinator):
+        coord = get_coordinator()
+        if coord is not None and callable(getattr(coord, "spawn", None)):
+            coord.spawn(role, cwd=new_cwd)
+            wait_ready = getattr(runtime, "_wait_role_ready", None)
+            if callable(wait_ready):
+                wait_ready(role)
+            ready_after = rebind_transport_expected_cwd(
+                transport,
+                role.instance_id,
+                lease.project_path,
+                env_overrides=lease.env_overrides,
+            )
+            return ready_after, True
     spawn_role = getattr(runtime, "_spawn_role", None)
     if callable(spawn_role):
         try:
@@ -344,6 +376,7 @@ def release_reader_snapshot_leases_for_event(runtime: Any, event: ZfEvent) -> in
     if event.type not in {
         "fanout.child.completed",
         "fanout.child.failed",
+        "fanout.synth.completed",
         "fanout.cancelled",
         "fanout.timed_out",
         "run.cancelled",
@@ -353,7 +386,11 @@ def release_reader_snapshot_leases_for_event(runtime: Any, event: ZfEvent) -> in
     }:
         return 0
 
-    is_child_terminal = event.type in {"fanout.child.completed", "fanout.child.failed"}
+    is_child_terminal = event.type in {
+        "fanout.child.completed",
+        "fanout.child.failed",
+        "fanout.synth.completed",
+    }
     is_fanout_terminal = event.type in {"fanout.cancelled", "fanout.timed_out"}
     is_run_terminal = event.type in {"run.cancelled", "run.failed", "run.goal.completed", "run.goal.blocked"}
     effective_fanout_id = fanout_id if (is_fanout_terminal or is_child_terminal) else ""
@@ -406,3 +443,44 @@ def snapshot_taint_rejection_reason(
         if pool.is_snapshot_tainted(candidate):
             return "snapshot_tainted_requires_clean_reverify"
     return ""
+
+
+def checkout_fanout_reader_target(
+    runtime: Any,
+    role: RoleConfig,
+    target_ref: str,
+    *,
+    fanout_id: str = "",
+    run_id: str = "",
+    operation_id: str = "",
+) -> None:
+    """Checkout or pin a fanout reader/synth role's target ref (role vs commit_snapshot)."""
+    from zf.runtime.workdirs import WorkdirManager
+
+    manager = WorkdirManager(
+        state_dir=runtime.state_dir,
+        project_root=runtime.project_root,
+        config=runtime.config,
+    )
+    if getattr(runtime.config.runtime.workdirs, "reader_strategy", "role") == "commit_snapshot":
+        lease = manager.pin_reader_snapshot(
+            role,
+            target_ref,
+            operation_id=operation_id or run_id,
+            run_id=run_id,
+            fanout_id=fanout_id,
+        )
+        cwd_ready, _ = ensure_reader_transport_cwd(runtime, role, lease)
+        if not cwd_ready:
+            release_reader_snapshot_leases(
+                state_dir=runtime.state_dir,
+                project_root=runtime.project_root,
+                config=runtime.config,
+                role_instance=role.instance_id,
+                lease_path=lease.lease_path,
+            )
+            raise RuntimeError(
+                f"reader_cwd_rebind_failed for {role.instance_id} -> {lease.project_path}"
+            )
+        return
+    manager.checkout_reader_ref(role, target_ref)

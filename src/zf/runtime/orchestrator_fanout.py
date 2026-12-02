@@ -7756,18 +7756,12 @@ class FanoutCoordinationMixin(
 
         return pin_reader_target_or_defer(self, **kwargs)
 
-    def _checkout_fanout_reader(self, role: RoleConfig, target_ref: str) -> None:
-        if not target_ref:
+    def _checkout_fanout_reader(self, role: RoleConfig, target_ref: str, **kwargs) -> None:
+        if not target_ref or self._fanout_target_ref_is_project_path(target_ref):
             return
-        if self._fanout_target_ref_is_project_path(target_ref):
-            return
-        from zf.runtime.workdirs import WorkdirManager
+        from zf.runtime.reader_snapshot_runtime import checkout_fanout_reader_target
 
-        WorkdirManager(
-            state_dir=self.state_dir,
-            project_root=self.project_root,
-            config=self.config,
-        ).checkout_reader_ref(role, target_ref)
+        checkout_fanout_reader_target(self, role, target_ref, **kwargs)
 
     def _fanout_target_ref_is_project_path(self, target_ref: str) -> bool:
         """Return true when target_ref is a project-local file/dir input.

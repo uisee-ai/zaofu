@@ -877,5 +877,141 @@ def test_prepare_fanout_synth_reports_relocates_from_manifest_snapshot_workdir(t
     assert port_ref == relocated_ref
 
 
+def test_checkout_reader_ref_and_synth_lease_release_in_commit_snapshot_mode(tmp_path: Path) -> None:
+    repo, _c1, c2 = _init_repo(tmp_path)
+    state_dir = repo / ".zf"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    critic = RoleConfig(
+        name="plan-critic",
+        instance_id="plan-critic",
+        role_kind="reader",
+        backend="codex",
+        transport="tmux",
+    )
+    cfg = _make_config(roles=[critic])
+    mgr = WorkdirManager(state_dir=state_dir, project_root=repo, config=cfg)
+
+    # Legacy workdirs/plan-critic/project does not exist in commit_snapshot mode.
+    pinned = mgr.checkout_reader_ref(
+        critic,
+        "HEAD",
+        operation_id="run-fan-plan-synth",
+        run_id="wf-synth-1",
+        fanout_id="fan-plan",
+    )
+    assert pinned == c2
+    assert not (state_dir / "workdirs" / "plan-critic" / "project").exists()
+
+    pool = ReaderSnapshotPool(state_dir=state_dir, project_root=repo, config=cfg)
+    assert pool.active_lease_for_role("plan-critic") is not None
+
+    # Completing fanout.synth.completed releases the synth lease cleanly.
+    rt = SimpleNamespace(state_dir=state_dir, project_root=repo, config=cfg)
+    released = release_reader_snapshot_leases_for_event(
+        rt,
+        ZfEvent(
+            type="fanout.synth.completed",
+            actor="plan-critic",
+            payload={
+                "fanout_id": "fan-plan",
+                "trace_id": "wf-synth-1",
+                "run_id": "run-fan-plan-synth",
+                "role_instance": "plan-critic",
+                "status": "completed",
+            },
+        ),
+    )
+    assert released == 1
+    assert pool.active_lease_for_role("plan-critic") is None
+
+
+def test_ensure_reader_transport_cwd_uses_orchestrator_ensure_role_active(tmp_path: Path) -> None:
+    repo, c1, _ = _init_repo(tmp_path)
+    state_dir = repo / ".zf"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    planner = RoleConfig(
+        name="planner",
+        instance_id="planner",
+        role_kind="reader",
+        backend="codex",
+        transport="tmux",
+    )
+    cfg = _make_config(roles=[planner])
+    pool = ReaderSnapshotPool(state_dir=state_dir, project_root=repo, config=cfg)
+    lease_1 = pool.acquire(planner, c1, operation_id="op-plan-1")
+    lease_2 = pool.acquire(planner, c1, operation_id="op-plan-2")
+    assert lease_1.project_path != lease_2.project_path
+
+    class _TmuxStub:
+        def __init__(self, initial: Path) -> None:
+            self._expected_cwds: dict[str, Path] = {"planner": initial}
+            self._cwd: dict[str, Path] = {"planner": initial}
+            self._alive = True
+            self.terminated: list[str] = []
+
+        def is_alive(self, role_name: str) -> bool:
+            return self._alive and role_name in self._cwd
+
+        def pane_current_path(self, role_name: str) -> str:
+            return str(self._cwd[role_name]) if self._alive and role_name in self._cwd else ""
+
+        def terminate(self, role_name: str) -> None:
+            self.terminated.append(role_name)
+            self._alive = False
+            self._cwd.pop(role_name, None)
+
+        def respawn(self, role_name: str, cwd: Path) -> None:
+            self._alive = True
+            self._cwd[role_name] = cwd
+            self._expected_cwds[role_name] = cwd
+
+    transport = _TmuxStub(Path(lease_1.project_path))
+    cleared: list[str] = []
+    activated: list[tuple[str, Path]] = []
+
+    class _RegStub:
+        def clear(self, instance_id: str) -> None:
+            cleared.append(instance_id)
+
+    def _ensure_active(role: RoleConfig, *, spawn_cwd: Path | None = None) -> bool:
+        assert spawn_cwd is not None
+        activated.append((role.instance_id, spawn_cwd))
+        transport.respawn(role.instance_id, spawn_cwd)
+        return True
+
+    rt = SimpleNamespace(
+        state_dir=state_dir,
+        project_root=repo,
+        config=cfg,
+        transport=transport,
+        _role_lifecycle_registry=lambda: _RegStub(),
+        _role_is_on_demand=lambda _role: True,
+        _ensure_role_active=_ensure_active,
+    )
+    ready, respawned = ensure_reader_transport_cwd(rt, planner, lease_2)
+    assert ready is True
+    assert respawned is True
+    assert transport.terminated == ["planner"]
+    assert cleared == ["planner"]
+    assert activated == [("planner", Path(lease_2.project_path))]
+
+
+def test_reset_reader_if_dirty_without_override_uses_active_snapshot(tmp_path: Path) -> None:
+    repo, c1, _ = _init_repo(tmp_path)
+    state_dir = repo / ".zf"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    cfg = _make_config()
+    review = cfg.roles[0]
+    mgr = WorkdirManager(state_dir=state_dir, project_root=repo, config=cfg)
+    lease = mgr.pin_reader_snapshot(review, c1, operation_id="op-dirty-1")
+    (Path(lease.project_path) / "README.md").write_text("tampered\n", encoding="utf-8")
+
+    status = mgr.reset_reader_if_dirty(review)
+    assert "README.md" in status
+    pool = ReaderSnapshotPool(state_dir=state_dir, project_root=repo, config=cfg)
+    assert pool.is_snapshot_tainted(Path(lease.project_path)) is True
+
+
+
 
 
