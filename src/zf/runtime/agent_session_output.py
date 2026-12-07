@@ -115,29 +115,31 @@ def write_agent_output_artifact(
         created_by="agent_session_output",
         retention={"class": "audit_required", "redaction_profile": "default"},
         content_type="text/plain",
-        preview=preview,
+        preview="",
     )
-    artifact = {
+    meta_ref = rel_path.with_suffix(".json")
+    persisted_meta = {
         **descriptor,
         "schema_version": RAW_OUTPUT_SCHEMA_VERSION,
         "artifact_type": RAW_OUTPUT_SCHEMA_VERSION,
         "raw_ref": descriptor["ref"],
+        "meta_ref": meta_ref.as_posix(),
         "line_count": line_count,
         "mime": "text/plain",
         "encoding": "utf-8",
-        "preview": preview,
-        "head": text[:RAW_OUTPUT_HEAD_CHARS],
-        "tail": text[-RAW_OUTPUT_TAIL_CHARS:] if len(text) > RAW_OUTPUT_TAIL_CHARS else "",
         "truncated": True,
         "metadata": meta,
     }
-    meta_ref = rel_path.with_suffix(".json")
-    artifact["meta_ref"] = meta_ref.as_posix()
+    for redundant_key in ("preview", "head", "tail"):
+        persisted_meta.pop(redundant_key, None)
     atomic_write_text(
         Path(state_dir) / Path(meta_ref.as_posix()),
-        json.dumps(artifact, ensure_ascii=False, indent=2) + "\n",
+        json.dumps(persisted_meta, ensure_ascii=False, indent=2) + "\n",
     )
-    return artifact
+    return {
+        **persisted_meta,
+        "preview": preview,
+    }
 
 
 def read_agent_output_artifact(
@@ -248,6 +250,48 @@ def _read_page_bytes(
     return chunk
 
 
+def derive_agent_output_preview(
+    state_dir: Path,
+    raw_ref: str,
+) -> dict[str, Any]:
+    """Derive preview/head/tail on demand from a verified raw output artifact."""
+    page = read_agent_output_artifact(
+        state_dir,
+        raw_ref,
+        offset=0,
+        limit=4 * 1024 * 1024,
+    )
+    text = str(page["content"])
+    if page.get("truncated"):
+        # For files > 4 MiB, read the tail directly from disk after verification.
+        rel_path = _safe_raw_ref(raw_ref)
+        path = sidecar_path(state_dir, rel_path)
+        size = path.stat().st_size
+        tail_window = max(RAW_OUTPUT_TAIL_CHARS * 4, 16 * 1024)
+        with path.open("rb") as handle:
+            handle.seek(max(0, size - tail_window))
+            tail_text = handle.read().decode(str(page.get("encoding") or "utf-8"), errors="replace")
+        head = text[:RAW_OUTPUT_HEAD_CHARS]
+        tail = tail_text[-RAW_OUTPUT_TAIL_CHARS:]
+        preview = (
+            f"{head.rstrip()}\n\n"
+            "[... output truncated; open raw artifact for full content ...]\n\n"
+            f"{tail.lstrip()}"
+        )
+    else:
+        head = text[:RAW_OUTPUT_HEAD_CHARS]
+        tail = text[-RAW_OUTPUT_TAIL_CHARS:] if len(text) > RAW_OUTPUT_TAIL_CHARS else ""
+        preview = _preview_text(text)
+    return {
+        "raw_ref": page["raw_ref"],
+        "sha256": page["sha256"],
+        "byte_count": page["byte_count"],
+        "preview": preview,
+        "head": head,
+        "tail": tail,
+    }
+
+
 def _public_artifact_ref(artifact: dict[str, Any]) -> dict[str, Any]:
     return {
         "ref_schema_version": artifact.get("ref_schema_version"),
@@ -268,9 +312,6 @@ def _public_artifact_ref(artifact: dict[str, Any]) -> dict[str, Any]:
         "line_count": artifact["line_count"],
         "mime": artifact["mime"],
         "encoding": artifact["encoding"],
-        "preview": artifact["preview"],
-        "head": artifact["head"],
-        "tail": artifact["tail"],
         "truncated": True,
     }
 
@@ -313,6 +354,7 @@ def _read_artifact_meta(path: Path) -> dict[str, Any]:
 __all__ = [
     "RAW_OUTPUT_SCHEMA_VERSION",
     "apply_agent_output_contract",
+    "derive_agent_output_preview",
     "read_agent_output_artifact",
     "write_agent_output_artifact",
 ]

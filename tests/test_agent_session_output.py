@@ -109,3 +109,40 @@ def test_read_agent_output_artifact_detects_same_size_tamper(tmp_path: Path) -> 
 
     with pytest.raises(ValueError, match="hash"):
         read_agent_output_artifact(state_dir, raw_ref, offset=0, limit=9)
+
+
+def test_new_agent_output_omits_redundant_preview_head_tail_and_derives_on_demand(
+    tmp_path: Path,
+) -> None:
+    from zf.runtime.agent_session_output import derive_agent_output_preview
+
+    state_dir = tmp_path / ".zf"
+    raw = "HEADER_START\n" + ("middle line content\n" * 2000) + "==== 42 passed in 1.23s ===="
+    payload = apply_agent_output_contract(
+        state_dir,
+        {"content": raw},
+        metadata={"run_id": "run-slim", "part_id": "tool-result"},
+        threshold_bytes=64,
+    )
+    raw_output = payload["refs"]["raw_output"]
+    assert "HEADER_START" in payload["content"]
+    assert "==== 42 passed in 1.23s ====" in payload["content"]
+    assert not {"preview", "head", "tail"}.intersection(raw_output)
+
+    meta_path = state_dir / raw_output["meta_ref"]
+    persisted_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    assert not {"preview", "head", "tail"}.intersection(persisted_meta)
+    assert meta_path.stat().st_size < 2048
+
+    derived = derive_agent_output_preview(state_dir, raw_output["raw_ref"])
+    assert derived["head"].startswith("HEADER_START")
+    assert derived["tail"].endswith("==== 42 passed in 1.23s ====")
+    assert "==== 42 passed in 1.23s ====" in derived["preview"]
+
+    # Legacy metadata files that still contain preview/head/tail remain readable
+    persisted_meta["preview"] = derived["preview"]
+    persisted_meta["head"] = derived["head"]
+    persisted_meta["tail"] = derived["tail"]
+    meta_path.write_text(json.dumps(persisted_meta), encoding="utf-8")
+    page = read_agent_output_artifact(state_dir, raw_output["raw_ref"])
+    assert page["content"] == raw
