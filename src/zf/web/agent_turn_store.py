@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -554,6 +555,7 @@ class AgentTurnStore(AgentTurnLifecycleMixin):
                     """,
                     (now, interaction_id, int(revision)),
                 )
+                conn.commit()
                 raise AgentTurnConflict("interaction expired")
             conn.execute(
                 """
@@ -676,7 +678,10 @@ class AgentTurnStore(AgentTurnLifecycleMixin):
             if str(item["status"]) != "answered":
                 raise AgentTurnConflict(f"interaction is {item['status']}")
             response = loads(item["response_json"], {})
-            if not bool(response.get("approved", response.get("decision") == "approve")):
+            if not bool(
+                response.get("approved")
+                or str(response.get("decision") or "").lower() in {"approve", "approved"}
+            ):
                 raise AgentTurnConflict("interaction was not approved")
             conn.execute(
                 """

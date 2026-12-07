@@ -1127,14 +1127,16 @@ class KanbanHeadlessAgent:
                 base_snapshot,
                 result.provider_session_id,
             )
+            merged_telemetry = dict(result.telemetry or {})
+            if telemetry_launch is not None:
+                merged_telemetry.update(
+                    self._telemetry_result_payload(telemetry_launch)
+                )
             result = replace(
                 result,
                 permission_snapshot=final_snapshot,
                 permission_drift=drift,
-                telemetry=(
-                    self._telemetry_result_payload(telemetry_launch)
-                    if telemetry_launch is not None else {}
-                ),
+                telemetry=merged_telemetry,
             )
             if model_restore and not model and not thinking_level and result.ok:
                 provider.pop("one_turn_model_restore", None)

@@ -411,20 +411,29 @@ def _active_attempt(
         active = exact
     task_id = str(event.task_id or payload.get("task_id") or "").strip()
     if task_id:
-        scoped = [row for row in active if str(row.get("task_id") or "") == task_id]
-        if scoped:
-            active = scoped
-    actor = str(payload.get("instance_id") or event.actor or "").strip()
+        active = [row for row in active if str(row.get("task_id") or "") == task_id]
+    explicit_instance = str(payload.get("instance_id") or "").strip()
+    event_actor = str(event.actor or "").strip()
+    control_plane_actors = {
+        "orchestrator",
+        "supervisor",
+        "run_manager",
+        "kernel",
+        "web",
+        "cli",
+        "system",
+    }
+    actor = explicit_instance or (
+        event_actor if event_actor and event_actor not in control_plane_actors else ""
+    )
     if actor:
-        scoped = [
+        active = [
             row for row in active
             if actor in {
                 str(row.get("instance_id") or ""),
                 str(row.get("role") or ""),
             }
         ]
-        if scoped:
-            active = scoped
     return dict(active[0]) if len(active) == 1 else None
 
 

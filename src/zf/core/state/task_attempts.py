@@ -379,6 +379,7 @@ class TaskAttemptStore:
         failure_class: str = "",
         retryable: bool | None = None,
         recovery_owner: str = "",
+        clear_failure: bool = False,
     ) -> dict[str, Any] | None:
         with locked_path(self.path):
             data = self._load_unlocked()
@@ -389,6 +390,11 @@ class TaskAttemptStore:
             row["updated_at"] = updated_at
             if terminal_event_id:
                 row["terminal_event_id"] = terminal_event_id
+            if clear_failure:
+                row["failure_reason"] = ""
+                row["failure_class"] = ""
+                row["recovery_owner"] = ""
+                row["retryable"] = False
             if failure_reason:
                 row["failure_reason"] = failure_reason
             if failure_class:

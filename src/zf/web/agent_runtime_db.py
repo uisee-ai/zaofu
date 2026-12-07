@@ -78,6 +78,14 @@ def transaction(state_dir: Path) -> Iterator[sqlite3.Connection]:
 
 
 def ensure_schema(conn: sqlite3.Connection) -> None:
+    try:
+        row = conn.execute(
+            "SELECT value FROM webchat_meta WHERE key = 'schema_version'"
+        ).fetchone()
+        if row is not None and str(row["value"]) == SCHEMA_VERSION:
+            return
+    except sqlite3.OperationalError:
+        pass
     conn.executescript(
         """
         CREATE TABLE IF NOT EXISTS webchat_meta (

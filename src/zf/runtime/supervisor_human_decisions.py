@@ -1,6 +1,8 @@
 """Match applied owner dismissals to their exact escalation scope."""
 from __future__ import annotations
 
+from typing import Any
+
 from zf.core.events import ZfEvent
 
 

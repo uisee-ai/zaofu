@@ -478,13 +478,18 @@ def build_terminal_router(
         if any(key in websocket.query_params for key in ("token", "ticket", "access_token")):
             await websocket.close(code=1008)
             return
-        terminal_service = service(project_id)
+        try:
+            terminal_service = await asyncio.to_thread(service, project_id)
+        except HTTPException:
+            await websocket.close(code=1008)
+            return
         if not _same_origin(websocket, terminal_service.config):
             await websocket.close(code=1008)
             return
         token = ticket_from_subprotocol_header(
             websocket.headers.get("sec-websocket-protocol", "")
         )
+        attachment = None
         try:
             from zf.web.local_login import current_grant
             grant = current_grant.get()
@@ -495,7 +500,8 @@ def build_terminal_router(
                 session_id=session_id,
                 mode=mode,
             )
-            spec = terminal_service.bridge_spec(
+            spec = await asyncio.to_thread(
+                terminal_service.bridge_spec,
                 session_id,
                 mode=mode,
                 takeover=attachment.ticket.takeover,
@@ -503,10 +509,18 @@ def build_terminal_router(
                 rows=attachment.ticket.rows,
             )
         except TerminalRuntimeError:
+            if attachment is not None:
+                tickets.release(attachment.attachment_id)
             await websocket.close(code=1008)
             return
-        await websocket.accept(subprotocol=WS_SUBPROTOCOL)
+        except Exception:
+            if attachment is not None:
+                tickets.release(attachment.attachment_id)
+            raise
+        accepted = False
         try:
+            await websocket.accept(subprotocol=WS_SUBPROTOCOL)
+            accepted = True
             await relay_terminal_websocket(
                 websocket,
                 spec=spec,
@@ -514,7 +528,7 @@ def build_terminal_router(
             )
         finally:
             tickets.release(attachment.attachment_id)
-            if mode == "control":
+            if accepted and mode == "control":
                 await asyncio.to_thread(terminal_service.settle_usage, session_id)
 
     @router.websocket(

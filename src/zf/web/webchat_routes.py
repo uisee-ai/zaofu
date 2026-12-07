@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import re
 import threading
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -558,8 +559,9 @@ def build_webchat_router(
             raise HTTPException(404, "artifact not found") from None
         except AgentArtifactAccessDenied:
             raise HTTPException(403, "artifact access denied") from None
+        safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", Path(str(item["logical_name"])).name).strip("._") or "artifact"
         return Response(body, media_type=str(item["media_type"]), headers={
-            "Content-Disposition": f'attachment; filename="{Path(str(item["logical_name"])).name}"',
+            "Content-Disposition": f'attachment; filename="{safe_name}"',
             "X-Content-Type-Options": "nosniff",
         })
 
@@ -726,6 +728,9 @@ def build_webchat_router(
             return denied
         ctx, _, _, _ = services(project_id)
         payload = await _request_json(request)
+        requested_ceiling = str(payload.get("permission_ceiling") or "workspace_writer").strip()
+        allowed_ceilings = {"read_only", "operator", "artifact_writer", "project_writer", "workspace_writer"}
+        permission_ceiling = requested_ceiling if requested_ceiling in allowed_ceilings else "workspace_writer"
         try:
             result, created = AgentProfileBuilder(
                 ctx.state_dir, project_root=ctx.project_root,
@@ -733,7 +738,7 @@ def build_webchat_router(
                 project_id=project_id, profile_id=profile_id,
                 base_profile=dict(payload.get("base_profile") or {}),
                 proposed_profile=dict(payload.get("profile") or {}),
-                permission_ceiling=str(payload.get("permission_ceiling") or "workspace_writer"),
+                permission_ceiling=permission_ceiling,
             )
         except AgentProfileConflict as exc:
             raise HTTPException(409, str(exc)) from exc
