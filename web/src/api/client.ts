@@ -33,6 +33,7 @@ import type {
   OperatorOutputPage,
   OperatorSession,
   PlanPreview,
+  ProjectNativeSessionsResponse,
   OverviewPulse,
   RecentEvent,
   RepairActionProjection,
@@ -42,8 +43,10 @@ import type {
   RuntimeResourceProjection,
   RuntimeSummary,
   SearchResult,
+  SessionMutationResponse,
   SkillsSummary,
   Snapshot,
+  TakeoverLeasesResponse,
   Task,
   TaskDetail,
   TaskDiff,
@@ -1511,5 +1514,105 @@ export async function stopOperator(reason = "web stop requested", projectId?: st
     throw new Error(data.reason || `operator stop returned ${response.status}`);
   }
   clearGetCache(projectPrefix(projectId));
+  return data;
+}
+
+export async function listProjectNativeSessions(
+  projectId: string,
+  options: { provider?: string; taskId?: string; signal?: AbortSignal } = {},
+): Promise<ProjectNativeSessionsResponse> {
+  const qs = new URLSearchParams();
+  if (options.provider) qs.set("provider", options.provider);
+  if (options.taskId) qs.set("task_id", options.taskId);
+  const query = qs.toString() ? `?${qs.toString()}` : "";
+  return requestJson<ProjectNativeSessionsResponse>(
+    `${projectPrefix(projectId)}/native-sessions${query}`,
+    { bypassCache: true, signal: options.signal },
+  );
+}
+
+export async function adoptTaskNativeSession(
+  projectId: string,
+  taskId: string,
+  payload: {
+    provider: string;
+    provider_session_id: string;
+    cwd: string;
+    stage?: string;
+    workflow_run_id?: string;
+    display_title?: string;
+  },
+): Promise<SessionMutationResponse> {
+  const response = await fetch(
+    `${projectPrefix(projectId)}/tasks/${encodeURIComponent(taskId)}/adopt-session`,
+    {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        ...webActionAuthHeaders(),
+      },
+      body: JSON.stringify(payload),
+    },
+  );
+  const data = (await response.json()) as SessionMutationResponse;
+  if (response.ok) clearGetCache(projectPrefix(projectId));
+  return data;
+}
+
+export async function listTakeoverLeases(
+  projectId: string,
+  options: { roleInstance?: string; signal?: AbortSignal } = {},
+): Promise<TakeoverLeasesResponse> {
+  const query = options.roleInstance
+    ? `?role_instance=${encodeURIComponent(options.roleInstance)}`
+    : "";
+  return requestJson<TakeoverLeasesResponse>(
+    `${projectPrefix(projectId)}/takeover-leases${query}`,
+    { bypassCache: true, signal: options.signal },
+  );
+}
+
+export async function requestRoleTakeover(
+  projectId: string,
+  roleInstance: string,
+  payload: { owner?: string; reason?: string; task_id?: string } = {},
+): Promise<SessionMutationResponse> {
+  const response = await fetch(
+    `${projectPrefix(projectId)}/roles/${encodeURIComponent(roleInstance)}/takeover`,
+    {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        ...webActionAuthHeaders(),
+      },
+      body: JSON.stringify(payload),
+    },
+  );
+  const data = (await response.json()) as SessionMutationResponse;
+  if (response.ok) clearGetCache(projectPrefix(projectId));
+  return data;
+}
+
+export async function releaseRoleTakeover(
+  projectId: string,
+  roleInstance: string,
+  payload: { expected_generation?: number; task_id?: string } = {},
+): Promise<SessionMutationResponse> {
+  const response = await fetch(
+    `${projectPrefix(projectId)}/roles/${encodeURIComponent(roleInstance)}/takeover/release`,
+    {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        ...webActionAuthHeaders(),
+      },
+      body: JSON.stringify(payload),
+    },
+  );
+  const data = (await response.json()) as SessionMutationResponse;
+  if (response.ok) clearGetCache(projectPrefix(projectId));
   return data;
 }

@@ -1109,7 +1109,7 @@ def run(args: argparse.Namespace) -> int:
                 and not defer_spawn
                 and not control_plane_only
             ):
-                plan = workdir_manager.prepare(role)
+                plan = workdir_manager.prepare(role, eager_startup=True)
                 _append_event(event_log, ZfEvent(
                     type="workdir.prepared",
                     actor="zf-cli",
@@ -1152,11 +1152,22 @@ def run(args: argparse.Namespace) -> int:
                 if skill_entries:
                     upsert_skills_lockfile(state_dir=state_dir, entries=skill_entries)
                 if materialized is not None:
+                    mat_payload = materialized.to_payload()
                     _append_event(event_log, ZfEvent(
                         type="skills.materialized",
                         actor="zf-cli",
-                        payload=materialized.to_payload(),
+                        payload=mat_payload,
                     ))
+                    imm_root = str(mat_payload.get("immutable_root") or "").strip()
+                    if imm_root:
+                        role_transport = (
+                            transport.for_role(role.instance_id)
+                            if hasattr(transport, "for_role")
+                            else transport
+                        )
+                        setter = getattr(role_transport, "configure_extra_skill_roots", None)
+                        if callable(setter):
+                            setter([imm_root])
 
             # The stream-json orchestrator has no resident process, but it
             # still needs SpawnCoordinator's provider/session/capability

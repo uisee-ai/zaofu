@@ -466,3 +466,86 @@ def test_run_status_set_is_canonical():
         "run.archived",
         "run.abandoned",
     }
+
+
+def test_archive_run_preserves_events_beyond_one_million_chars_and_replays_rotated_segments(
+    tmp_path: Path,
+):
+    from zf.runtime.run_archive import read_run_events
+
+    project_root, state_dir = _project(tmp_path)
+    live = tmp_path / "live-large" / ".zf"
+    (live / "events").mkdir(parents=True)
+    rotated = ZfEvent(
+        type="run.started",
+        id="evt-rotated-0",
+        actor="zf-cli",
+        task_id="TASK-BIG",
+        payload={"run_id": "RUN-BIG", "note": "from rotated segment"},
+    )
+    (live / "events" / "2026-05-01.jsonl").write_text(
+        rotated.to_json() + "\n",
+        encoding="utf-8",
+    )
+    active_log = EventLog(live / "events.jsonl")
+    blob = "x" * 10_000
+    for idx in range(110):
+        active_log.append(
+            ZfEvent(
+                type="dev.progress",
+                id=f"evt-big-{idx:03d}",
+                actor="dev-1",
+                task_id="TASK-BIG",
+                payload={"idx": idx, "blob": blob},
+            )
+        )
+    assert (live / "events.jsonl").stat().st_size > 1_000_000
+
+    result = archive_run(
+        project_root=project_root,
+        state_dir=state_dir,
+        live_state_dir=live,
+        run_id="RUN-BIG",
+        status="passed",
+    )
+
+    manifest = json.loads(result.manifest_path.read_text(encoding="utf-8"))
+    assert "events.jsonl" not in manifest["truncated"]
+    assert manifest["replay_completeness"] == "complete"
+    assert (result.artifact_dir / "events" / "2026-05-01.jsonl").is_file()
+
+    replayed = read_run_events(state_dir=state_dir, run_id="RUN-BIG")
+    assert len(replayed) == 111
+    assert replayed[0]["id"] == "evt-rotated-0"
+    assert replayed[-1]["id"] == "evt-big-109"
+
+
+def test_read_run_events_supports_legacy_event_archives_directory(tmp_path: Path):
+    from zf.runtime.run_archive import read_run_events
+
+    _, state_dir = _project(tmp_path)
+    run_dir = state_dir / "runs" / "RUN-LEGACY-SEG"
+    (run_dir / "event_archives").mkdir(parents=True)
+    legacy_seg = ZfEvent(
+        type="run.started",
+        id="evt-legacy-seg",
+        actor="zf-cli",
+        payload={"run_id": "RUN-LEGACY-SEG"},
+    )
+    active_evt = ZfEvent(
+        type="run.completed",
+        id="evt-legacy-active",
+        actor="zf-cli",
+        payload={"run_id": "RUN-LEGACY-SEG"},
+    )
+    (run_dir / "event_archives" / "2026-05-01.jsonl").write_text(
+        legacy_seg.to_json() + "\n",
+        encoding="utf-8",
+    )
+    (run_dir / "events.jsonl").write_text(
+        active_evt.to_json() + "\n",
+        encoding="utf-8",
+    )
+
+    replayed = read_run_events(state_dir=state_dir, run_id="RUN-LEGACY-SEG")
+    assert [item["id"] for item in replayed] == ["evt-legacy-seg", "evt-legacy-active"]

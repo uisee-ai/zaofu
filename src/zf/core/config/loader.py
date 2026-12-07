@@ -21,11 +21,11 @@ _ROLE_NAME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]{0,31}$")
 # processes use the shared full-access execution baseline; the kernel enforces
 # write policy, artifact boundaries, and controlled actions independently.
 _VALID_PERMISSION_MODES = ("bypass", "allowlist", "default", "restricted")
-_VALID_TRANSPORTS = ("tmux", "stream-json")
+_VALID_TRANSPORTS = ("tmux", "stream-json", "codex-app-server")
 _VALID_RUN_MANAGER_RESIDENT_SESSION_MODES = ("shared", "dedicated")
 _VALID_ROLE_KINDS = ("auto", "writer", "reader")
 _VALID_WORKDIR_MODES = ("dry-run", "worktree")
-_VALID_SKILL_MATERIALIZE_MODES = ("copy", "symlink")
+_VALID_SKILL_MATERIALIZE_MODES = ("copy", "symlink", "immutable")
 _VALID_SKILL_SOURCE_MODES = ("readonly",)
 _VALID_CANDIDATE_STRATEGIES = ("cherry-pick",)
 _VALID_REMOTE_POLICIES = ("local", "optional", "required", "local_only")
@@ -150,6 +150,7 @@ from zf.core.config.schema import (  # noqa: E402
     RuntimeRuleDConfig,
     EventSchemaValidationConfig,
     RuntimeConfig,
+    RuntimeProviderHomeConfig,
     RuntimeAutoresearchResidentConfig,
     RuntimeEvolutionConfig,
     ExecutionRouteConfig,
@@ -2256,7 +2257,13 @@ def _build_role(data: dict) -> RoleConfig:
     ):
         raise ConfigError(
             f"role {name!r}: stream-json requires backend=claude-code; "
-            "use transport=tmux for Codex or other backends"
+            "use transport=tmux or codex-app-server for Codex"
+        )
+    if transport == "codex-app-server" and any(
+        value != "codex" for value in (backends_list or [backend])
+    ):
+        raise ConfigError(
+            f"role {name!r}: codex-app-server requires backend=codex"
         )
     execution_data = data.get("execution")
     if execution_data is not None and not isinstance(execution_data, dict):
@@ -3694,6 +3701,7 @@ def _build_runtime(
     except (ValueError, TypeError) as exc:
         raise ConfigError("runtime.host_watchdog_seconds must be 0 (disabled) or >= 15 seconds") from exc
     workdirs_raw = data.get("workdirs") or {}
+    provider_home_raw = data.get("provider_home") or {}
     git_raw = data.get("git") or {}
     skills_raw = data.get("skills") or {}
     run_manager_raw = data.get("run_manager") or {}
@@ -3705,6 +3713,19 @@ def _build_runtime(
     web_terminal_raw = data.get("web_terminal") or {}
     if not isinstance(workdirs_raw, dict):
         raise ConfigError("runtime.workdirs must be a mapping")
+    if not isinstance(provider_home_raw, dict):
+        raise ConfigError("runtime.provider_home must be a mapping")
+    _reject_unknown_keys(
+        provider_home_raw,
+        {"mode", "service_codex_home", "service_claude_config_dir"},
+        "runtime.provider_home",
+    )
+    provider_home_mode = str(provider_home_raw.get("mode", "legacy_private") or "legacy_private").strip().lower()
+    if provider_home_mode not in {"legacy_private", "user_shared", "service_shared"}:
+        raise ConfigError(
+            f"Invalid runtime.provider_home.mode {provider_home_mode!r}: "
+            "must be legacy_private, user_shared, or service_shared"
+        )
     if not isinstance(git_raw, dict):
         raise ConfigError("runtime.git must be a mapping")
     if not isinstance(skills_raw, dict):
@@ -4287,6 +4308,18 @@ def _build_runtime(
             f"Invalid runtime.git.ship_task_strategy {ship_task_strategy!r}: "
             f"must be one of {_VALID_SHIP_TASK_STRATEGIES}"
         )
+    frozen_input_dirs_raw = workdirs_raw.get("frozen_input_dirs") or []
+    if not isinstance(frozen_input_dirs_raw, list):
+        raise ConfigError("runtime.workdirs.frozen_input_dirs must be a list of relative paths")
+    frozen_input_dirs: list[str] = []
+    for raw_dir in frozen_input_dirs_raw:
+        item = str(raw_dir or "").strip()
+        if not item:
+            continue
+        p = Path(item)
+        if p.is_absolute() or ".." in p.parts:
+            raise ConfigError(f"runtime.workdirs.frozen_input_dirs entry {item!r} must be workspace-relative")
+        frozen_input_dirs.append(item)
     return RuntimeConfig(
         host_watchdog_seconds=host_watchdog_seconds,
         workdirs=WorkdirConfig(
@@ -4299,6 +4332,12 @@ def _build_runtime(
                 for p in (workdirs_raw.get("provision_paths") or [])
                 if str(p).strip()
             ],
+            frozen_input_dirs=frozen_input_dirs,
+        ),
+        provider_home=RuntimeProviderHomeConfig(
+            mode=provider_home_mode,
+            service_codex_home=str(provider_home_raw.get("service_codex_home", "") or "").strip(),
+            service_claude_config_dir=str(provider_home_raw.get("service_claude_config_dir", "") or "").strip(),
         ),
         git=GitIsolationConfig(
             writer_branch_prefix=str(

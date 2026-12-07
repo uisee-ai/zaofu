@@ -1,0 +1,267 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  adoptTaskNativeSession,
+  listProjectNativeSessions,
+  listTakeoverLeases,
+  releaseRoleTakeover,
+  requestRoleTakeover,
+} from "../../api/client";
+import type {
+  NativeSessionCandidate,
+  TakeoverLease,
+  TaskStageSessionBinding,
+} from "../../api/types";
+import { formatResumeCommand, partitionProjectSessions } from "./handoffColumnsModel";
+
+interface Props {
+  projectId?: string;
+  taskId: string;
+  workflowRunId?: string;
+  stage?: string;
+  roleInstance?: string;
+}
+
+export function TaskSessionControlPanel({
+  projectId,
+  taskId,
+  workflowRunId,
+  stage = "impl",
+  roleInstance,
+}: Props) {
+  const effectiveProject = projectId || "default";
+  const [lease, setLease] = useState<TakeoverLease | null>(null);
+  const [leaseBusy, setLeaseBusy] = useState(false);
+  const [leaseNotice, setLeaseNotice] = useState("");
+  const [sessionsOpen, setSessionsOpen] = useState(false);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [sessions, setSessions] = useState<NativeSessionCandidate[]>([]);
+  const [bindings, setBindings] = useState<TaskStageSessionBinding[]>([]);
+  const [homeScope, setHomeScope] = useState("");
+  const [adoptBusyId, setAdoptBusyId] = useState("");
+  const [adoptNotice, setAdoptNotice] = useState("");
+
+  const refreshLease = useCallback(async (signal?: AbortSignal) => {
+    if (!roleInstance) return;
+    try {
+      const resp = await listTakeoverLeases(effectiveProject, { roleInstance, signal });
+      const found = resp.leases.find((item) => item.role_instance === roleInstance) ?? null;
+      setLease(found);
+    } catch {
+      /* lease projection is optional when no session is registered yet */
+    }
+  }, [effectiveProject, roleInstance]);
+
+  const refreshSessions = useCallback(async (signal?: AbortSignal) => {
+    setSessionsLoading(true);
+    try {
+      const resp = await listProjectNativeSessions(effectiveProject, { taskId, signal });
+      setSessions(resp.sessions ?? []);
+      setBindings(resp.bindings ?? []);
+      setHomeScope(resp.provider_home_scope || "");
+    } catch (err) {
+      if (!signal?.aborted) setAdoptNotice(`会话扫描失败：${String(err)}`);
+    } finally {
+      if (!signal?.aborted) setSessionsLoading(false);
+    }
+  }, [effectiveProject, taskId]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void refreshLease(controller.signal);
+    return () => controller.abort();
+  }, [refreshLease]);
+
+  useEffect(() => {
+    if (!sessionsOpen) return;
+    const controller = new AbortController();
+    void refreshSessions(controller.signal);
+    return () => controller.abort();
+  }, [sessionsOpen, refreshSessions]);
+
+  async function onTakeover() {
+    if (!roleInstance) return;
+    setLeaseBusy(true);
+    setLeaseNotice("");
+    try {
+      const resp = await requestRoleTakeover(effectiveProject, roleInstance, {
+        owner: "human_terminal",
+        task_id: taskId,
+        reason: `kanban takeover for ${taskId}`,
+      });
+      if (!resp.ok) {
+        setLeaseNotice(resp.error || resp.reason || "接管失败（请确认 Web 动作令牌或当前租约状态）");
+        if (resp.lease) setLease(resp.lease);
+      } else if (resp.lease) {
+        setLease(resp.lease);
+        setLeaseNotice("已冻结 Kernel 自动派发，当前由人工终端独占写权限。");
+      }
+    } catch (err) {
+      setLeaseNotice(`接管请求失败：${String(err)}`);
+    } finally {
+      setLeaseBusy(false);
+    }
+  }
+
+  async function onRelease() {
+    if (!roleInstance || !lease) return;
+    setLeaseBusy(true);
+    setLeaseNotice("");
+    try {
+      const resp = await releaseRoleTakeover(effectiveProject, roleInstance, {
+        expected_generation: lease.lease_generation,
+        task_id: taskId,
+      });
+      if (!resp.ok) {
+        setLeaseNotice(resp.error || resp.reason || "归还控制权失败（租约代次不匹配或无权限）");
+        if (resp.lease) setLease(resp.lease);
+      } else if (resp.lease) {
+        setLease(resp.lease);
+        setLeaseNotice("已归还 Kernel 自动调度权限。");
+      }
+    } catch (err) {
+      setLeaseNotice(`归还请求失败：${String(err)}`);
+    } finally {
+      setLeaseBusy(false);
+    }
+  }
+
+  async function onAdopt(candidate: NativeSessionCandidate) {
+    setAdoptBusyId(candidate.provider_session_id);
+    setAdoptNotice("");
+    try {
+      const resp = await adoptTaskNativeSession(effectiveProject, taskId, {
+        provider: candidate.provider,
+        provider_session_id: candidate.provider_session_id,
+        cwd: candidate.cwd,
+        stage,
+        workflow_run_id: workflowRunId || "manual",
+      });
+      if (!resp.ok) {
+        setAdoptNotice(resp.error || resp.reason || "纳管失败（需有效令牌且会话无活跃写锁）");
+      } else {
+        setAdoptNotice(`已纳管会话 ${candidate.provider_session_id.slice(0, 12)}（记账起点：${resp.binding?.billing_started_at || "当前"}）`);
+        await refreshSessions();
+      }
+    } catch (err) {
+      setAdoptNotice(`纳管请求失败：${String(err)}`);
+    } finally {
+      setAdoptBusyId("");
+    }
+  }
+
+  const writeOwner = lease?.write_owner || "kernel";
+  const isTakenOver = writeOwner !== "kernel";
+  const resumeCmd = formatResumeCommand(lease?.resume_argv);
+  const { taskBindings, adoptableManual } = partitionProjectSessions(sessions, bindings, taskId);
+
+  return <section className="session-control-panel" data-testid="task-session-control-panel">
+    <h2>会话控制与接管</h2>
+
+    {roleInstance && <div className="session-lease-box" data-testid="session-takeover-box">
+      <div className="session-lease-head">
+        <span className="mono">{roleInstance}</span>
+        <span className={`badge ${isTakenOver ? "badge-warn" : "badge-ok"}`}>
+          {isTakenOver ? `人工接管 · g${lease?.lease_generation ?? 0}` : "Kernel 托管"}
+        </span>
+      </div>
+      {lease?.provider_session_id && (
+        <p className="session-meta-line mono" title={lease.provider_session_id}>
+          {lease.provider || "provider"}: {lease.provider_session_id.slice(0, 16)}
+        </p>
+      )}
+      {isTakenOver && resumeCmd && (
+        <div className="session-resume-cmd">
+          <code className="mono">{resumeCmd}</code>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={() => { void navigator.clipboard?.writeText(resumeCmd); }}
+          >
+            复制续接命令
+          </button>
+        </div>
+      )}
+      <div className="button-row">
+        {!isTakenOver ? (
+          <button
+            type="button"
+            className="icon-button"
+            disabled={leaseBusy}
+            onClick={onTakeover}
+            data-testid="btn-request-takeover"
+          >
+            {leaseBusy ? "处理中…" : "接管会话（暂停自动派发）"}
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="icon-button"
+            disabled={leaseBusy}
+            onClick={onRelease}
+            data-testid="btn-release-takeover"
+          >
+            {leaseBusy ? "处理中…" : "归还 Kernel 控制权"}
+          </button>
+        )}
+      </div>
+      {leaseNotice && <p role="status" className="session-notice">{leaseNotice}</p>}
+    </div>}
+
+    <details
+      className="session-adopt-disclosure"
+      open={sessionsOpen}
+      onToggle={(event) => setSessionsOpen(event.currentTarget.open)}
+      data-testid="session-adopt-disclosure"
+    >
+      <summary>纳管项目手工会话</summary>
+      <div className="session-adopt-body">
+        {homeScope && <p className="muted session-meta-line">Provider Home 模式：{homeScope}</p>}
+        {sessionsLoading && <p role="status">正在扫描当前项目授权会话…</p>}
+        {!sessionsLoading && taskBindings.length > 0 && <div className="session-group">
+          <h3>已绑定到本任务</h3>
+          <ul className="session-list">
+            {taskBindings.map((item) => (
+              <li key={item.binding_key} className="session-item">
+                <span className="badge badge-info">{item.binding_source || "bound"}</span>
+                <span className="mono">{item.provider}:{String(item.provider_session_id || "").slice(0, 14)}</span>
+                {item.billing_started_at && <small className="muted">计费起点 {item.billing_started_at}</small>}
+              </li>
+            ))}
+          </ul>
+        </div>}
+
+        {!sessionsLoading && <div className="session-group">
+          <div className="session-lease-head">
+            <h3>可纳管手工会话（{adoptableManual.length}）</h3>
+            <button type="button" className="icon-button" onClick={() => { void refreshSessions(); }}>刷新</button>
+          </div>
+          {adoptableManual.length === 0 ? (
+            <p className="muted session-meta-line">当前项目目录与登记工作树下暂无未绑定的手工 CLI 会话。</p>
+          ) : (
+            <ul className="session-list">
+              {adoptableManual.map((candidate) => (
+                <li key={`${candidate.provider}:${candidate.provider_session_id}`} className="session-item">
+                  <div className="session-lease-head">
+                    <span className="badge badge-muted">{candidate.provider}</span>
+                    <span className="mono">{candidate.provider_session_id.slice(0, 14)}</span>
+                  </div>
+                  <small className="mono session-cwd" title={candidate.cwd}>{candidate.cwd}</small>
+                  <button
+                    type="button"
+                    className="icon-button"
+                    disabled={adoptBusyId === candidate.provider_session_id}
+                    onClick={() => { void onAdopt(candidate); }}
+                    data-testid={`btn-adopt-${candidate.provider_session_id}`}
+                  >
+                    {adoptBusyId === candidate.provider_session_id ? "绑定中…" : "绑定到本任务"}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>}
+        {adoptNotice && <p role="status" className="session-notice">{adoptNotice}</p>}
+      </div>
+    </details>
+  </section>;
+}

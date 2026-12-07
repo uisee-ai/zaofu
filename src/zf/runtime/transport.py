@@ -864,6 +864,7 @@ def make_transport(config: ZfConfig, *, dry_run: bool = False) -> TransportAdapt
 
     by_role: dict[str, TransportAdapter] = {}
     sj_transport: StreamJsonTransport | None = None
+    codex_transport: TransportAdapter | None = None
     observability = getattr(config, "observability", None)
     telemetry = ProviderTelemetryRuntime(
         state_dir,
@@ -877,26 +878,26 @@ def make_transport(config: ZfConfig, *, dry_run: bool = False) -> TransportAdapt
         getattr(getattr(observability, "runtime_logs", None), "enabled", True)
     )
     for role in roles:
-        # G-INST-3: route by instance_id so replicas of the same role_type
-        # get independent transport entries. For single-instance configs
-        # this collapses to role.name via RoleConfig.__post_init__.
         if role.transport == "stream-json":
             if sj_transport is None:
-                registry = RoleSessionRegistry(
-                    state_dir / "role_sessions.yaml", project_root=project_root
-                )
+                registry = RoleSessionRegistry(state_dir / "role_sessions.yaml", project_root=project_root)
                 sj_transport = StreamJsonTransport(
                     state_dir, registry, cwd=_Path(project_root),
                     timeout_s=config.orchestrator.transport_timeout_s,
                     max_turns=config.orchestrator.max_turns,
-                    background_dispatch=True,
-                    telemetry=telemetry,
+                    background_dispatch=True, telemetry=telemetry,
                     operations_metrics=operations_metrics,
                     runtime_logs_enabled=runtime_logs_enabled,
                     workflow_session_excerpts=getattr(observability, "workflow_session_excerpts", False),
                 )
             sj_transport.register_role(role)
             by_role[role.instance_id] = sj_transport
+        elif role.transport == "codex-app-server":
+            if codex_transport is None:
+                from zf.runtime.transport_codex_app_server import make_codex_app_server_transport
+                codex_transport = make_codex_app_server_transport(config, state_dir=state_dir, project_root=_Path(project_root))
+            codex_transport.register_role(role)
+            by_role[role.instance_id] = codex_transport
         else:
             by_role[role.instance_id] = tmux_transport
     try:

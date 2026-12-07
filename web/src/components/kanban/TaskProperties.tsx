@@ -4,6 +4,7 @@ import type { Task, TaskDetail, TaskRelation } from "../../api/types";
 import { textValue } from "../../app/shared";
 import { formatTime } from "../../lib/format";
 import { taskPriority } from "../../lib/task-display";
+import { TaskSessionControlPanel } from "./TaskSessionControlPanel";
 
 interface Props {
   task: Task;
@@ -101,6 +102,13 @@ export function TaskProperties({ task, detail, worker, attemptId, projectId, onO
       {upstream.length > 0 && <><h3>依赖任务</h3>{relationList(upstream)}</>}
       {downstream.length > 0 && <><h3>下游任务</h3>{relationList(downstream)}</>}
     </section>}
+    <TaskSessionControlPanel
+      projectId={projectId}
+      taskId={task.id}
+      workflowRunId={execution?.workflow_run_id || textValue(detail?.handoff_summary?.pipeline?.workflow_run_id) || undefined}
+      stage={textValue(detail?.handoff_summary?.pipeline?.pipeline_stage) || textValue(detail?.handoff_summary?.current_stage) || "impl"}
+      roleInstance={execution?.active_instances?.[0]?.instance_id || worker || detail?.role_instance || undefined}
+    />
     <a className="reader-events-link" href={`?page=events&project=${project}&task=${encodeURIComponent(task.id)}`}>查看任务事件 <ArrowUpRight size={14} /></a>
   </>;
 }

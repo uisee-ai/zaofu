@@ -648,7 +648,7 @@ Inspect and reconcile run archives
 |---|---|
 | `zf runs` | Inspect and reconcile run archives |
 | `zf runs cancel` | Cancel an active or queued Run |
-| `zf runs explain` | Explain run/stage/attempt state from shadow spine projections (131-P0) |
+| `zf runs explain` | Explain run/stage/attempt state from shadow spine and handoff projections |
 | `zf runs for-task` | List runs for a task id |
 | `zf runs list` | List projected runs |
 | `zf runs pause` | Pause new dispatch for one admitted Run |

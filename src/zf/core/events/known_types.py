@@ -144,6 +144,8 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset({
     "task.attempt.delivery_claimed", "task.attempt.sent",
     "task.attempt.superseded", "task.attempt.result_rejected",
     "task.attempt.shadow_mismatch", "task.attempt.shadow.compared",
+    "task.attempt.takeover.granted", "task.attempt.takeover.released",
+    "task.session.adopted",
     "task.source.published", "task.doc.published", "task.doc.updated",
     "task.doc.ingest.rejected",
     "task.progress.projected", "task.progress.note",
@@ -678,9 +680,10 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset({
     # on main → refused to rewrite (safety). Operator or LLM
     # orchestrator must resolve (e.g. force-merge, manual rebase).
     "task.baseline_diverged",
-    # Agent (stream-json transport)
+    # Agent (stream-json / codex-app-server transports)
     "agent.thinking", "agent.text", "agent.tool.use", "agent.tool.result",
     "agent.usage", "agent.api_blocked", "agent.timeout",
+    "agent.turn.dispatched", "agent.turn.completed",
     "controller.usage.receipt",
     "controller.execution.started",
     "controller.execution.finished",  # Bound accounting projection; not another native cost sample.

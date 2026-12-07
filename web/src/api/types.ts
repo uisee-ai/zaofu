@@ -2308,8 +2308,92 @@ export interface HandoffSummaryProjection {
   changed_files?: string[];
   resume_packet_ref?: string;
   source_event_ids?: string[];
+  handoff_columns?: {
+    kernel_facts?: {
+      authoritative?: boolean;
+      workflow_run_id?: string;
+      stage?: string;
+      state?: string;
+      owner?: Record<string, unknown>;
+      target_ref?: string;
+      admitted_results?: Array<Record<string, unknown>>;
+      missing_evidence?: Array<Record<string, unknown>>;
+      unknown_effects?: Array<Record<string, unknown>>;
+    };
+    agent_notes?: {
+      authoritative?: boolean;
+      authorizes_execution?: boolean;
+      can_override_verdict?: boolean;
+      objective?: string;
+      blockers?: string[];
+      do_not_repeat?: string[];
+      next_required_action?: string;
+      notes?: string[];
+    };
+  };
   empty?: boolean;
   error?: string;
+}
+
+export interface NativeSessionCandidate {
+  provider: "codex" | "claude-code" | string;
+  provider_session_id: string;
+  cwd: string;
+  rollout_path?: string;
+  binding_source: "discoverable_manual" | "manual_adopted" | "kernel_dispatch" | string;
+  bound_key?: string;
+}
+
+export interface TaskStageSessionBinding {
+  binding_key: string;
+  workflow_run_id?: string;
+  task_id?: string;
+  stage?: string;
+  provider?: string;
+  provider_session_id?: string;
+  cwd?: string;
+  binding_source?: string;
+  write_owner?: string;
+  display_title?: string;
+  billing_started_at?: string;
+  updated_at?: string;
+}
+
+export interface ProjectNativeSessionsResponse {
+  schema_version: string;
+  project_id: string;
+  provider_home_scope: string;
+  sessions: NativeSessionCandidate[];
+  bindings: TaskStageSessionBinding[];
+}
+
+export interface TakeoverLease {
+  role_instance: string;
+  write_owner: string;
+  lease_generation: number;
+  provider?: string;
+  transport?: string;
+  provider_session_id?: string;
+  cwd?: string;
+  resume_argv?: string[];
+  reason?: string;
+  task_id?: string;
+  taken_over_at?: string;
+}
+
+export interface TakeoverLeasesResponse {
+  schema_version: string;
+  project_id: string;
+  leases: TakeoverLease[];
+}
+
+export interface SessionMutationResponse {
+  ok: boolean;
+  error?: string;
+  reason?: string;
+  status?: string;
+  binding?: TaskStageSessionBinding;
+  lease?: TakeoverLease;
 }
 
 export interface TaskRelation {

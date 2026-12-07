@@ -68,9 +68,27 @@ class WorkdirManager:
             return self.state_dir.joinpath(*root.parts[1:])
         return self.project_root / root
 
+    def _attach_frozen_input_dirs(self, project_path: Path) -> None:
+        frozen_dirs = list(getattr(self.config.runtime.workdirs, "frozen_input_dirs", []) or [])
+        if not frozen_dirs:
+            return
+        from zf.runtime.frozen_prd_bundle import attach_frozen_prd_readonly, freeze_prd_directory
+
+        for rel_dir in frozen_dirs:
+            src = (self.project_root / rel_dir).resolve()
+            if not src.is_dir():
+                continue
+            bundle_name = rel_dir.replace("/", "-").strip("-") or "inputs"
+            frozen = freeze_prd_directory(self.state_dir, src, bundle_name=bundle_name)
+            target = project_path / rel_dir
+            if target.exists() and not target.is_symlink():
+                continue
+            attach_frozen_prd_readonly(Path(frozen["content_root"]), target)
+
     def _run_declared_setup(self, role: RoleConfig, project_path: Path) -> None:
         """执行 project.scripts.setup(若声明)。失败 fail-closed:
         worktree 不可运行时派活只会烧 token,宁可铸造失败走既有补救。"""
+        self._attach_frozen_input_dirs(project_path)
         setup = self.config.project.setup_script
         result = run_project_setup(
             project_path,
@@ -110,9 +128,20 @@ class WorkdirManager:
             enabled=self.config.runtime.workdirs.enabled,
         )
 
-    def prepare(self, role: RoleConfig) -> WorkdirPlan:
+    def prepare(
+        self,
+        role: RoleConfig,
+        *,
+        eager_startup: bool = False,
+        require_checkout: bool | None = None,
+    ) -> WorkdirPlan:
+        from zf.runtime.frozen_prd_bundle import should_defer_eager_workdir
+
         plan = self.plan(role)
         if not plan.enabled:
+            return plan
+        if should_defer_eager_workdir(role, eager_startup=eager_startup) or require_checkout is False:
+            self._write_metadata(role, plan, git_worktree_created=False)
             return plan
         if plan.mode == "dry-run":
             self._write_metadata(role, plan, git_worktree_created=False)
