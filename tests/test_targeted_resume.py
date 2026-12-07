@@ -198,3 +198,85 @@ def test_targeted_resume_cli_and_web_api_endpoints(tmp_path: Path, monkeypatch, 
     body = r_exec.json()
     assert body["resolved_mode"] == "native"
     assert "--dangerously-bypass-approvals-and-sandbox" in body["resume_argv"]
+
+
+def test_targeted_resume_infers_dispatched_role_session_and_supports_antigravity(
+    tmp_path: Path,
+) -> None:
+    """When task_stage_bindings is empty, infer dispatched role/run from events.jsonl and support agy CLI."""
+    repo = tmp_path / "repo"
+    state_dir = repo / ".zf"
+    wt_codex = state_dir / "workdirs" / "dev-codex" / "project"
+    wt_agy = state_dir / "workdirs" / "dev-agy" / "project"
+    wt_codex.mkdir(parents=True)
+    wt_agy.mkdir(parents=True)
+
+    rollout = tmp_path / "rollout-codex-live.jsonl"
+    rollout.write_text('{"type":"session_meta"}\n', encoding="utf-8")
+
+    reg = RoleSessionRegistry(state_dir / "role_sessions.yaml", repo)
+    reg.bind_provider_session("dev-codex", "01a24fc7-adf1-7ee1-be23-0420c759d3e6", backend="codex", session_path=str(rollout))
+    reg.mark_backend("dev-agy", "antigravity")
+
+    (state_dir / "events.jsonl").write_text(
+        "\n".join([
+            json.dumps({
+                "type": "task.dispatched",
+                "task_id": "T-CODEX",
+                "correlation_id": "sess-live-1",
+                "payload": {"role": "dev-codex", "role_instance": "dev-codex"},
+            }),
+            json.dumps({
+                "type": "task.dispatched",
+                "task_id": "T-AGY",
+                "correlation_id": "sess-live-1",
+                "payload": {"role": "dev-agy", "role_instance": "dev-agy"},
+            }),
+        ]) + "\n",
+        encoding="utf-8",
+    )
+
+    cfg = ZfConfig(
+        project=ProjectConfig(name="mixed-resume"),
+        runtime=RuntimeConfig(provider_home=RuntimeProviderHomeConfig(mode="user_shared")),
+        roles=[
+            RoleConfig(
+                name="dev-codex",
+                instance_id="dev-codex",
+                backend="codex",
+                model="gpt-6.1-sol",
+                role_kind="writer",
+                permission_mode="bypass",
+                stages=["implement"],
+            ),
+            RoleConfig(
+                name="dev-agy",
+                instance_id="dev-agy",
+                backend="antigravity",
+                model="gemini-4-neon-medium",
+                role_kind="writer",
+                permission_mode="bypass",
+                stages=["implement"],
+            ),
+        ],
+    )
+
+    plan_codex = plan_targeted_resume(state_dir=state_dir, project_root=repo, config=cfg, task_id="T-CODEX")
+    assert plan_codex["ok"] is True
+    assert plan_codex["role_instance"] == "dev-codex"
+    assert plan_codex["workflow_run_id"] == "sess-live-1"
+    assert plan_codex["resolved_mode"] == "native"
+    assert plan_codex["native_history_found"] is True
+    assert plan_codex["cwd"] == str(wt_codex)
+    assert plan_codex["resume_argv"] == [
+        "codex", "resume", "01a24fc7-adf1-7ee1-be23-0420c759d3e6", "--dangerously-bypass-approvals-and-sandbox", "-m", "gpt-6.1-sol",
+    ]
+
+    plan_agy = plan_targeted_resume(state_dir=state_dir, project_root=repo, config=cfg, task_id="T-AGY")
+    assert plan_agy["ok"] is True
+    assert plan_agy["role_instance"] == "dev-agy"
+    assert plan_agy["provider"] == "antigravity"
+    assert plan_agy["cwd"] == str(wt_agy)
+    assert plan_agy["resume_argv"] == [
+        "agy", "--dangerously-skip-permissions", "--model", "gemini-4-neon-medium",
+    ]

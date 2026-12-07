@@ -75,16 +75,33 @@ def _find_role_config(
     return roles[0] if roles else None
 
 
+def _normalize_provider_name(provider: str) -> str:
+    raw = str(provider or "").strip().lower()
+    if "claude" in raw:
+        return "claude-code"
+    if "codex" in raw:
+        return "codex"
+    if "antigravity" in raw or raw == "agy":
+        return "antigravity"
+    return raw
+
+
 def _permission_flags_for(provider: str, role: RoleConfig | None) -> list[str]:
+    norm = _normalize_provider_name(provider)
     perm = str(getattr(role, "permission_mode", "bypass") or "bypass").strip().lower()
     model = str(getattr(role, "model", "") or "").strip()
     flags: list[str] = []
-    if provider == "codex":
+    if norm == "codex":
         if perm == "bypass":
             flags.append("--dangerously-bypass-approvals-and-sandbox")
         if model:
             flags.extend(["-m", model])
-    elif provider == "claude-code":
+    elif norm == "claude-code":
+        if perm == "bypass":
+            flags.append("--dangerously-skip-permissions")
+        if model:
+            flags.extend(["--model", model])
+    elif norm == "antigravity":
         if perm == "bypass":
             flags.append("--dangerously-skip-permissions")
         if model:
@@ -99,16 +116,21 @@ def _build_launch_argv(
     session_id: str,
     permission_flags: list[str],
 ) -> list[str]:
-    if provider == "codex":
+    norm = _normalize_provider_name(provider)
+    if norm == "codex":
         if mode == "native" and session_id:
             return ["codex", "resume", session_id, *permission_flags]
         return ["codex", *permission_flags]
-    if provider == "claude-code":
+    if norm == "claude-code":
         if mode == "native" and session_id:
             return ["claude", "--resume", session_id, *permission_flags]
         if session_id:
             return ["claude", "--session-id", session_id, *permission_flags]
         return ["claude", *permission_flags]
+    if norm == "antigravity":
+        if mode == "native" and session_id:
+            return ["agy", "--resume", session_id, *permission_flags]
+        return ["agy", *permission_flags]
     return []
 
 
@@ -192,6 +214,74 @@ def _select_task_binding(
     return best_key, best_binding
 
 
+def _infer_task_dispatch_from_runtime(
+    state_path: Path,
+    *,
+    task_id: str,
+    stage: str = "",
+    config: ZfConfig | None = None,
+) -> tuple[str, str, str]:
+    """Infer (role_instance, workflow_run_id, stage) from events.jsonl / kanban.json when no explicit binding exists."""
+    stage_norm = stage.strip().lower()
+    roles_by_id = {r.instance_id: r for r in (getattr(config, "roles", None) or [])}
+    events_path = state_path / "events.jsonl"
+    candidates: list[tuple[str, str, str]] = []
+    if events_path.is_file():
+        try:
+            for raw in events_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+                raw = raw.strip()
+                if not raw or task_id not in raw:
+                    continue
+                ev = json.loads(raw)
+                if ev.get("task_id") != task_id or ev.get("type") != "task.dispatched":
+                    continue
+                payload = ev.get("payload") if isinstance(ev.get("payload"), dict) else {}
+                inst = str(payload.get("role_instance") or payload.get("role") or payload.get("assignee") or "").strip()
+                run_id = str(payload.get("workflow_run_id") or payload.get("run_id") or ev.get("correlation_id") or "").strip()
+                ev_stage = str(payload.get("stage") or "").strip().lower()
+                if not ev_stage and inst in roles_by_id:
+                    r = roles_by_id[inst]
+                    r_stages = [str(s).lower() for s in (getattr(r, "stages", None) or [])]
+                    if r.role_kind == "writer" or any(s in {"implement", "impl", "dev"} for s in r_stages):
+                        ev_stage = "impl"
+                    elif r_stages:
+                        ev_stage = r_stages[0]
+                if inst:
+                    candidates.append((inst, run_id, ev_stage or "impl"))
+        except Exception:
+            pass
+
+    if candidates:
+        if stage_norm:
+            stage_aliases = {
+                "impl": {"impl", "implement", "dev", "build", "rework"},
+                "review": {"review", "reviewer"},
+                "test": {"test", "testing", "qa", "verify"},
+            }
+            accepted = stage_aliases.get(stage_norm, {stage_norm})
+            matching = [c for c in candidates if c[2] in accepted]
+            if matching:
+                return matching[-1]
+        # Default: prefer the latest implementation writer dispatch if any, else latest overall
+        impl_matches = [c for c in candidates if c[2] in {"impl", "implement", "dev", "build"}]
+        return impl_matches[-1] if impl_matches else candidates[-1]
+
+    kanban_path = state_path / "kanban.json"
+    if kanban_path.is_file():
+        try:
+            raw_k = json.loads(kanban_path.read_text(encoding="utf-8"))
+            items = raw_k if isinstance(raw_k, list) else (raw_k.get("tasks") if isinstance(raw_k, dict) else [])
+            if isinstance(items, list):
+                for item in items:
+                    if isinstance(item, dict) and str(item.get("id") or "") == task_id:
+                        assigned = str(item.get("assigned_to") or "").strip()
+                        if assigned:
+                            return assigned, "", stage_norm or "impl"
+        except Exception:
+            pass
+    return "", "", stage_norm or "impl"
+
+
 def plan_targeted_resume(
     *,
     state_dir: Path,
@@ -232,8 +322,12 @@ def plan_targeted_resume(
             resolved_stage = resolved_stage or str(binding.get("stage") or "impl")
             resolved_run = resolved_run or str(binding.get("workflow_run_id") or "manual")
         else:
-            resolved_stage = resolved_stage or "impl"
-            resolved_run = resolved_run or "manual"
+            inferred_role, inferred_run, inferred_stage = _infer_task_dispatch_from_runtime(
+                state_path, task_id=task_id, stage=resolved_stage, config=config,
+            )
+            resolved_role_instance = resolved_role_instance or inferred_role
+            resolved_stage = resolved_stage or inferred_stage or "impl"
+            resolved_run = resolved_run or inferred_run or "manual"
 
     role_meta = dict(registry._meta.get(resolved_role_instance, {})) if resolved_role_instance else {}
     role_cfg = _find_role_config(config, role_instance=resolved_role_instance, stage=resolved_stage)
@@ -254,19 +348,31 @@ def plan_targeted_resume(
             "task_id": task_id,
         }
 
-    stored_provider = str(
+    stored_provider = _normalize_provider_name(str(
         binding.get("provider")
         or role_meta.get("backend")
         or (role_cfg.backend if role_cfg is not None else "")
         or "codex"
-    ).strip().lower()
-    target_provider = str(provider_override or stored_provider).strip().lower()
-    if target_provider not in {"codex", "claude-code"}:
-        target_provider = stored_provider if stored_provider in {"codex", "claude-code"} else "codex"
+    ))
+    supported_providers = {"codex", "claude-code", "antigravity"}
+    target_provider = _normalize_provider_name(provider_override or stored_provider)
+    if target_provider not in supported_providers:
+        target_provider = stored_provider if stored_provider in supported_providers else "codex"
     provider_switched = bool(provider_override and target_provider != stored_provider)
 
-    stored_sid = str(binding.get("provider_session_id") or role_meta.get("provider_session_id") or "").strip()
-    stored_cwd = str(binding.get("cwd") or role_meta.get("cwd") or proj_path).strip()
+    stored_sid = str(
+        binding.get("provider_session_id")
+        or role_meta.get("provider_session_id")
+        or (registry.get_native_session_id(resolved_role_instance) if resolved_role_instance else "")
+        or (registry.get(resolved_role_instance) if resolved_role_instance else "")
+        or ""
+    ).strip()
+    default_wt = state_path / "workdirs" / resolved_role_instance / "project" if resolved_role_instance else None
+    stored_cwd = str(
+        binding.get("cwd")
+        or role_meta.get("cwd")
+        or (str(default_wt) if default_wt is not None and default_wt.is_dir() else str(proj_path))
+    ).strip()
     cwd_path = Path(stored_cwd).expanduser()
     cwd_exists = cwd_path.is_dir()
     effective_cwd = str(cwd_path if cwd_exists else proj_path)
@@ -279,7 +385,12 @@ def plan_targeted_resume(
         session_id=stored_sid,
         codex_home=codex_home,
         claude_home=claude_home,
-        rollout_path=str(binding.get("rollout_path") or role_meta.get("rollout_path") or ""),
+        rollout_path=str(
+            binding.get("rollout_path")
+            or role_meta.get("rollout_path")
+            or role_meta.get("session_path")
+            or ""
+        ),
     )
 
     fallback_reason = ""
@@ -550,7 +661,7 @@ def resume_by_session_id(
 
     # Web Terminal or ZaoFu/Kanban Agent session recovery plan
     provider = str(provider_override or entry.get("provider") or "codex").strip().lower()
-    norm_provider = "claude-code" if "claude" in provider else ("codex" if "codex" in provider else provider)
+    norm_provider = _normalize_provider_name(provider)
     sid = str(entry.get("provider_session_id") or "").strip()
     cwd = str(entry.get("cwd") or project_root)
     perm_flags = _permission_flags_for(norm_provider, None)
