@@ -685,7 +685,18 @@ export function OrchestratorPanel({
         capabilities: backendCapability({ ...item, id }, agentSurface?.allowed_actions ?? []),
       });
     }
-    return (["claude-headless", "codex-headless"] as OperatorBackend[])
+    const reportedAvailable = new Set<OperatorBackend>();
+    for (const item of agentSurface?.backends ?? []) {
+      if (item.available !== true) continue;
+      const normalized = asOperatorBackend(item.id);
+      const id = normalized ? kanbanChatBackend(normalized) : null;
+      if (id) reportedAvailable.add(id);
+    }
+    const coreBackends: OperatorBackend[] = ["claude-headless", "codex-headless"];
+    const extraBackends = (
+      ["antigravity-headless", "dsh-headless", "qoder-headless"] as OperatorBackend[]
+    ).filter((id) => reportedAvailable.has(id) || id === operatorBackend);
+    return [...coreBackends, ...extraBackends]
       .map((id) => grouped.get(id) ?? {
         id,
         title: operatorBackendLabel(id),
@@ -694,7 +705,7 @@ export function OrchestratorPanel({
         default: false,
         capabilities: backendCapability({ id, title: operatorBackendLabel(id), available: false, source: "headless" }, agentSurface?.allowed_actions ?? []),
       });
-  }, [agentSurface?.allowed_actions, operatorBackendOptions]);
+  }, [agentSurface?.allowed_actions, agentSurface?.backends, operatorBackend, operatorBackendOptions]);
 
   useEffect(() => {
     const profileBackend = kanbanChatBackend(
