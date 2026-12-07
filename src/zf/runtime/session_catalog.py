@@ -98,7 +98,7 @@ def _collect_workflow_sessions(
             "slot_instance": slot,
             "provider": provider,
             "provider_session_id": sid,
-            "cwd": str(binding.get("cwd") or slot_meta.get("cwd") or project_root),
+            "cwd": str(binding.get("cwd") or slot_meta.get("active_task_workspace") or slot_meta.get("cwd") or project_root),
             "status": status,
             "binding_source": str(binding.get("binding_source") or "kernel_dispatch"),
             "linked_task_ids": [task_id] if task_id else [],

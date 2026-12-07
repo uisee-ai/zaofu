@@ -673,11 +673,17 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
         self, role: RoleConfig, since_ts: float
     ) -> None:
         try:
+            target_cwd = self._spawn_cwd.get(role.instance_id)
+            if target_cwd is None:
+                meta = self.registry.instance_meta().get(role.instance_id, {})
+                raw_cwd = str(meta.get("active_task_workspace") or meta.get("cwd") or "").strip()
+                target_cwd = Path(raw_cwd).resolve() if raw_cwd else Path(self.project_root).resolve()
             result = self.registry.observe_codex_session(
                 role.instance_id,
                 since_ts=since_ts,
                 max_wait_seconds=30.0,
                 sessions_root=self._codex_sessions_root(role),
+                target_cwd=target_cwd,
             )
             if result is None:
                 self._emit_warning(

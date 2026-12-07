@@ -628,6 +628,11 @@ class RoleSessionRegistry:
         with self._locked():
             if self.path.exists():
                 self._load()
+            if observed_from == "observer" and any(
+                existing_instance != instance_id and existing_sid == raw_sid
+                for existing_instance, existing_sid in self._entries.items()
+            ):
+                return False
             meta = self._meta.setdefault(instance_id, {})
             retired_all = set(meta.get("retired_session_ids", [])) | set(
                 meta.get("retired_codex_session_ids", [])
@@ -777,28 +782,38 @@ class RoleSessionRegistry:
         since_ts: float = 0.0,
         max_wait_seconds: float = 5.0,
         sessions_root: Path | None = None,
+        target_cwd: Path | str | None = None,
     ) -> tuple[uuid.UUID, Path] | None:
         """Glob a Codex sessions root for the newest session file
         whose mtime > since_ts, parse the UUID from the filename, and
         cache the path into instance_meta.
-
-        ``sessions_root`` defaults to ``CODEX_SESSIONS_ROOT`` for
-        backward compatibility. SpawnCoordinator passes the role-local
-        ``CODEX_HOME/sessions`` root so multi-Codex runs do not observe
-        another role's rollout.
-
-        Poll up to ``max_wait_seconds`` to handle the race where codex
-        hasn't written the file yet right after spawn.
-
-        Returns (uuid, path) on success or None if nothing found.
         """
         deadline = time.monotonic() + max_wait_seconds
         while True:
-            found = self._glob_newest_since(
-                since_ts, sessions_root=sessions_root,
-                excluded_session_ids=set(self._meta.get(instance_id, {}).get(
-                    "retired_codex_session_ids", [])),
-            )
+            if self.path.exists():
+                with self._locked():
+                    self._load()
+            meta = self._meta.get(instance_id, {})
+            if meta.get("observed_from") == "hook":
+                hook_sid = str(self._entries.get(instance_id) or "").strip()
+                hook_raw_path = str(meta.get("session_path") or "").strip()
+                if hook_sid and hook_raw_path and Path(hook_raw_path).is_file():
+                    try:
+                        return uuid.UUID(hook_sid), Path(hook_raw_path)
+                    except ValueError:
+                        pass
+            excluded = set(meta.get("retired_codex_session_ids", [])) | {
+                str(sid)
+                for other, sid in self._entries.items()
+                if other != instance_id and sid
+            }
+            scan_kwargs: dict[str, object] = {
+                "sessions_root": sessions_root,
+                "excluded_session_ids": excluded,
+            }
+            if target_cwd is not None:
+                scan_kwargs["target_cwd"] = target_cwd
+            found = self._glob_newest_since(since_ts, **scan_kwargs)  # type: ignore[arg-type]
             if found is not None:
                 path, parsed_uuid = found
                 if self.bind_codex_session(
@@ -822,6 +837,7 @@ class RoleSessionRegistry:
         *,
         sessions_root: Path | None = None,
         excluded_session_ids: set[str] | None = None,
+        target_cwd: Path | str | None = None,
     ) -> tuple[Path, uuid.UUID] | None:
         root = sessions_root or CODEX_SESSIONS_ROOT
         pattern = str(root / "*" / "*" / "*" / "rollout-*.jsonl")
@@ -838,15 +854,8 @@ class RoleSessionRegistry:
             return None
         candidates.sort(key=lambda x: x[0], reverse=True)
         for _, path in candidates:
-            # B-1203-06 R-2: filter by project cwd. Codex rollout JSONL's
-            # first line is a session_meta record with payload.cwd set
-            # to the directory codex was launched from. Skip files whose
-            # cwd doesn't match our project — they belong to another
-            # codex invocation.
-            if not self._rollout_matches_project(path):
+            if not self._rollout_matches_project(path, target_cwd=target_cwd):
                 continue
-            # Filename: rollout-YYYY-MM-DDTHH-MM-SS-<uuid>.jsonl
-            # UUID is the last 5 dash-separated segments of the stem
             stem = path.stem  # no .jsonl
             parts = stem.split("-")
             if len(parts) < 5:
@@ -861,18 +870,18 @@ class RoleSessionRegistry:
             return path, parsed
         return None
 
-    def _rollout_matches_project(self, path: Path) -> bool:
-        """Peek the first line of a codex rollout jsonl and decide
-        whether the file belongs to this project.
+    def _rollout_matches_project(
+        self,
+        path: Path,
+        *,
+        target_cwd: Path | str | None = None,
+    ) -> bool:
+        """Peek the first line of a codex rollout jsonl and verify cwd match.
 
-        Policy is **accept unless clearly mismatched**:
-        - Unreadable / unparseable / missing session_meta → accept
-          (legacy fixtures and pre-0.120 rollouts land here; rejecting
-          would break observe on older data.)
-        - session_meta present with ``payload.cwd`` set → require the
-          cwd to resolve to the same path as ``self.project_root``.
-          This is the case codex 0.120.0+ emits and it's what blocks
-          cross-run contamination in concurrent-project hosts.
+        When ``target_cwd`` is given (e.g. under shared CODEX_HOME where many
+        roles write to ``~/.codex/sessions``), require an exact match against
+        that role's launch cwd. Otherwise accept ``project_root`` or any
+        workdir under ``<state_dir>/workdirs``.
         """
         import json as _json
         try:
@@ -891,23 +900,24 @@ class RoleSessionRegistry:
         rollout_cwd = payload.get("cwd", "")
         if not rollout_cwd:
             return True
-        # We have a concrete cwd; require it to match our project.
         try:
-            rollout_path = Path(rollout_cwd).resolve()
-            project_path = Path(self.project_root).resolve()
+            rollout_path = Path(rollout_cwd).resolve(strict=False)
+            if target_cwd is not None:
+                return rollout_path == Path(target_cwd).resolve(strict=False)
+            project_path = Path(self.project_root).resolve(strict=False)
             if rollout_path == project_path:
                 return True
             state_workdirs = self.path.parent / "workdirs"
             legacy_workdirs = project_path / ".zf" / "workdirs"
             for root in (state_workdirs, legacy_workdirs):
                 try:
-                    rollout_path.relative_to(root.resolve())
+                    rollout_path.relative_to(root.resolve(strict=False))
                     return True
                 except (OSError, ValueError):
                     continue
             return False
         except OSError:
-            return str(rollout_cwd) == str(self.project_root)
+            return str(rollout_cwd) == str(target_cwd or self.project_root)
 
     def rotate(self, instance_id: str) -> uuid.UUID:
         """Generate a fresh session UUID for the instance (Sprint E recycle).

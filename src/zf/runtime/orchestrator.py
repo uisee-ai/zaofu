@@ -2401,20 +2401,14 @@ class WorkflowRuntimeCoordinator(
             stage = r_stages[0]
         else:
             stage = str(role.name or "impl").strip().lower()
-        effective_cwd: Path | str = Path(self.project_root)
-        try:
-            from zf.runtime.workdirs import WorkdirManager
+        from zf.core.state.task_stage_dispatch_bindings import resolve_dispatch_effective_cwd
 
-            mgr = WorkdirManager(
-                state_dir=self.state_dir,
-                project_root=self.project_root,
-                config=self.config,
-            )
-            effective_cwd = mgr.effective_project_path(role)
-        except Exception:
-            wt_candidate = self.state_dir / "workdirs" / role.instance_id / "project"
-            if wt_candidate.is_dir():
-                effective_cwd = wt_candidate
+        spawn_coord = getattr(self, "_spawn_coordinator", None)
+        spawn_cwd = getattr(spawn_coord, "_spawn_cwd", {}).get(role.instance_id) if spawn_coord else None
+        effective_cwd = resolve_dispatch_effective_cwd(
+            state_dir=self.state_dir, project_root=self.project_root,
+            config=self.config, role=role, registry=registry, spawn_cwd=spawn_cwd,
+        )
         task_obj = None
         try:
             task_obj = self.task_store.get(task_id)

@@ -14,6 +14,38 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def resolve_dispatch_effective_cwd(
+    *,
+    state_dir: Path,
+    project_root: str | Path,
+    config: Any,
+    role: Any,
+    registry: RoleSessionRegistry,
+    spawn_cwd: Path | str | None = None,
+) -> Path:
+    """Resolve the active execution cwd for a dispatched role (Task Workspace first)."""
+    meta = registry.instance_meta().get(role.instance_id, {})
+    active_ws = str(meta.get("active_task_workspace") or "").strip()
+    if active_ws and Path(active_ws).is_dir():
+        return Path(active_ws)
+    if spawn_cwd is not None and Path(spawn_cwd).is_dir():
+        return Path(spawn_cwd)
+    try:
+        from zf.runtime.workdirs import WorkdirManager
+
+        mgr = WorkdirManager(
+            state_dir=state_dir,
+            project_root=project_root,
+            config=config,
+        )
+        return mgr.effective_project_path(role)
+    except Exception:
+        wt_candidate = Path(state_dir) / "workdirs" / role.instance_id / "project"
+        if wt_candidate.is_dir():
+            return wt_candidate
+        return Path(project_root)
+
+
 def record_dispatch_task_stage_binding(
     registry: RoleSessionRegistry,
     *,
@@ -40,6 +72,25 @@ def record_dispatch_task_stage_binding(
         if registry.path.exists():
             registry._load()
         meta = registry._meta.setdefault(inst, {})
+        active_key = str(meta.get("active_task_stage_binding_key") or "").strip()
+        active_binding = registry._task_stage_bindings.get(active_key) if active_key else None
+        if (
+            isinstance(active_binding, dict)
+            and str(active_binding.get("status") or "") != "archived"
+            and str(active_binding.get("task_id") or "") == tid
+            and str(active_binding.get("current_role_instance") or "") == inst
+            and (
+                active_key.startswith("task-stage-")
+                or not str(active_binding.get("stage") or "").strip()
+                or str(active_binding.get("stage") or "").strip().lower() == stg
+            )
+            and (
+                not str(active_binding.get("workflow_run_id") or "").strip()
+                or run_id == "manual"
+                or str(active_binding.get("workflow_run_id") or "").strip() == run_id
+            )
+        ):
+            binding_key = active_key
         live_sid = str(meta.get("provider_session_id") or registry._entries.get(inst) or "").strip()
         live_path = str(meta.get("session_path") or "").strip()
         effective_backend = str(backend or meta.get("backend") or "").strip()
@@ -62,7 +113,7 @@ def record_dispatch_task_stage_binding(
                 "session_path": live_path,
                 "rollout_path": live_path,
                 "provider_session_observed": bool(live_sid),
-                "cwd": cwd_str or str(meta.get("cwd") or registry.project_root),
+                "cwd": cwd_str or str(meta.get("active_task_workspace") or meta.get("cwd") or registry.project_root),
                 "binding_source": "kernel_dispatch",
                 "display_title": str(display_title or ""),
                 "status": "active",

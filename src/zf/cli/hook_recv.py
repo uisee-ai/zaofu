@@ -261,25 +261,36 @@ def _resolve_hook_actor(
             _log_error(state_dir, f"hook-recv: registry lookup failed: {e}")
 
     if event_type.startswith("codex.hook."):
+        import os
+
         transcript_actor = _codex_actor_from_transcript_path(state_dir, payload)
+        bind_path: Path | None = None
         if transcript_actor is not None:
-            actor, transcript_path = transcript_actor
-            if session_id:
-                try:
-                    registry = registry or RoleSessionRegistry(
-                        state_dir / "role_sessions.yaml",
-                        project_root=str(project_root),
-                    )
-                    registry.bind_codex_session(
-                        actor,
-                        session_id,
-                        session_path=transcript_path,
-                    )
-                except Exception as e:
-                    _log_error(
-                        state_dir,
-                        f"hook-recv: codex hook session bind failed: {e}",
-                    )
+            actor, bind_path = transcript_actor
+        else:
+            env_instance = str(os.environ.get("ZF_ROLE_INSTANCE") or os.environ.get("ZF_HOOK_TOKEN") or "").strip()
+            if env_instance:
+                actor = env_instance
+                raw_tp = payload.get("transcript_path")
+                if isinstance(raw_tp, str) and raw_tp.strip() and Path(raw_tp).is_absolute():
+                    bind_path = Path(raw_tp)
+        if session_id and (transcript_actor is not None or (actor not in {"", "unknown"} and not actor.startswith("unresolved:"))):
+            try:
+                registry = registry or RoleSessionRegistry(
+                    state_dir / "role_sessions.yaml",
+                    project_root=str(project_root),
+                )
+                registry.bind_codex_session(
+                    actor,
+                    session_id,
+                    session_path=bind_path,
+                    observed_from="hook",
+                )
+            except Exception as e:
+                _log_error(
+                    state_dir,
+                    f"hook-recv: codex hook session bind failed: {e}",
+                )
 
     if event_type.startswith(("claude.hook.", "provider.hook.", "dsh.hook.", "qoder.hook.")):
         actor = _resolve_non_codex_hook_actor(state_dir=state_dir, payload=payload, actor=actor)
