@@ -20,6 +20,7 @@ from zf.runtime.provider_home_shared import (
     resolve_claude_home,
     resolve_codex_home,
 )
+from zf.runtime.session_catalog import build_session_catalog
 from zf.runtime.targeted_resume import execute_targeted_resume, plan_targeted_resume
 
 
@@ -396,6 +397,23 @@ def build_session_control_router(
             ),
         )
         return JSONResponse({"ok": True, "lease": lease})
+
+    @router.get("/api/projects/{project_id}/sessions/catalog")
+    def get_session_catalog(
+        project_id: str,
+        scope: str = "all",
+        task_id: str = "",
+        active_only: bool = False,
+    ) -> JSONResponse:
+        ctx = resolve_ctx(project_id)
+        return JSONResponse(build_session_catalog(
+            Path(ctx.state_dir),
+            Path(ctx.project_root),
+            config=getattr(ctx, "config", None),
+            scope=scope,
+            task_id=task_id,
+            active_only=active_only,
+        ))
 
     @router.get("/api/projects/{project_id}/tasks/{task_id}/resume-plan")
     def get_task_resume_plan(

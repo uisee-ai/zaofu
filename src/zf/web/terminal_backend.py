@@ -117,6 +117,9 @@ class TerminalSessionRecord:
     herdr_native_id: str = ""
     native_session_source: str = ""
     launch_mode: str = "agent_kind"
+    linked_task_id: str = ""
+    linked_binding_key: str = ""
+    link_mode: str = "standalone"
 
     @classmethod
     def from_mapping(cls, value: dict[str, object]) -> "TerminalSessionRecord":
@@ -141,6 +144,9 @@ class TerminalSessionRecord:
             "updated_at": self.updated_at,
             "stopped_at": self.stopped_at,
             "diagnostics": list(self.diagnostics),
+            "linked_task_id": self.linked_task_id,
+            "linked_binding_key": self.linked_binding_key,
+            "link_mode": self.link_mode,
         }
         if usage is not None:
             value["usage"] = usage

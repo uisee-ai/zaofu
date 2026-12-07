@@ -409,8 +409,20 @@ class TerminalService:
         provider: str,
         slot: str,
         title: str = "",
+        linked_task_id: str = "",
+        linked_binding_key: str = "",
+        link_mode: str = "standalone",
     ) -> TerminalSessionRecord:
         self._require_capability()
+        clean_link_mode = str(link_mode or "standalone").strip().lower() or "standalone"
+        if clean_link_mode not in {"standalone", "takeover"}:
+            raise TerminalRuntimeError(
+                "invalid_terminal_link_mode",
+                f"link_mode {clean_link_mode!r} must be standalone or takeover",
+                status_code=422,
+            )
+        clean_linked_task = str(linked_task_id or "").strip()
+        clean_linked_binding = str(linked_binding_key or "").strip()
         if provider not in self.allowed_providers:
             raise TerminalRuntimeError(
                 "terminal_provider_not_allowed",
@@ -527,6 +539,9 @@ class TerminalService:
                 usage_binding_status=binding.status,
                 usage_binding_reason=binding.reason,
                 usage_binding_started_at_ns=launch.binding_started_at_ns,
+                linked_task_id=clean_linked_task,
+                linked_binding_key=clean_linked_binding,
+                link_mode=clean_link_mode,
             )
             sessions.append(asdict(record))
             runtime_state.update(

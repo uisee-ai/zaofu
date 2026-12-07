@@ -9,17 +9,27 @@ import sys
 from pathlib import Path
 
 from zf.core.config.project_context import resolve_project_context
-from zf.runtime.targeted_resume import execute_targeted_resume, plan_targeted_resume
+from zf.runtime.targeted_resume import (
+    execute_targeted_resume,
+    plan_targeted_resume,
+    resume_by_session_id,
+)
 
 
 def register(subparsers: argparse._SubParsersAction) -> None:
     parser = subparsers.add_parser(
         "resume",
-        help="Targeted restart recovery for a specific Task or Role session (auto|native|handoff).",
+        help="Targeted restart recovery for a specific Task, Role, or Session ID (auto|native|handoff).",
     )
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--task", dest="task_id", default="", help="Task ID to recover (e.g. T17).")
     target.add_argument("--role", dest="role_instance", default="", help="Role instance ID (e.g. dev-lane-3).")
+    target.add_argument(
+        "--session",
+        dest="session_ref",
+        default="",
+        help="Unified zf_session_key (wf:..., agent:..., term:...) or provider_session_id.",
+    )
     parser.add_argument("--stage", default="", help="Optional Task stage filter (e.g. impl, verify).")
     parser.add_argument("--run", dest="workflow_run_id", default="", help="Optional workflow run ID.")
     parser.add_argument(
@@ -51,19 +61,32 @@ def run(args: argparse.Namespace) -> int:
         explicit_state_dir=getattr(args, "state_dir", None),
         load_config_with_explicit=True,
     )
-    kwargs = dict(
-        state_dir=Path(ctx.state_dir),
-        project_root=Path(ctx.project_root),
-        config=ctx.config,
-        task_id=str(getattr(args, "task_id", "") or "").strip(),
-        stage=str(getattr(args, "stage", "") or "").strip(),
-        workflow_run_id=str(getattr(args, "workflow_run_id", "") or "").strip(),
-        role_instance=str(getattr(args, "role_instance", "") or "").strip(),
-        mode=str(getattr(args, "mode", "auto") or "auto"),
-        provider_override=str(getattr(args, "provider", "") or "").strip(),
-        force_takeover=bool(getattr(args, "force_takeover", False)),
-    )
-    result = plan_targeted_resume(**kwargs) if getattr(args, "dry_run", False) else execute_targeted_resume(**kwargs)
+    session_ref = str(getattr(args, "session_ref", "") or "").strip()
+    if session_ref:
+        result = resume_by_session_id(
+            state_dir=Path(ctx.state_dir),
+            project_root=Path(ctx.project_root),
+            session_ref=session_ref,
+            config=ctx.config,
+            mode=str(getattr(args, "mode", "auto") or "auto"),
+            provider_override=str(getattr(args, "provider", "") or "").strip(),
+            force_takeover=bool(getattr(args, "force_takeover", False)),
+            dry_run=bool(getattr(args, "dry_run", False)),
+        )
+    else:
+        kwargs = dict(
+            state_dir=Path(ctx.state_dir),
+            project_root=Path(ctx.project_root),
+            config=ctx.config,
+            task_id=str(getattr(args, "task_id", "") or "").strip(),
+            stage=str(getattr(args, "stage", "") or "").strip(),
+            workflow_run_id=str(getattr(args, "workflow_run_id", "") or "").strip(),
+            role_instance=str(getattr(args, "role_instance", "") or "").strip(),
+            mode=str(getattr(args, "mode", "auto") or "auto"),
+            provider_override=str(getattr(args, "provider", "") or "").strip(),
+            force_takeover=bool(getattr(args, "force_takeover", False)),
+        )
+        result = plan_targeted_resume(**kwargs) if getattr(args, "dry_run", False) else execute_targeted_resume(**kwargs)
 
     if getattr(args, "as_json", False):
         print(json.dumps(result, ensure_ascii=False, indent=2))

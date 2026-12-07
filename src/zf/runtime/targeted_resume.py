@@ -485,8 +485,132 @@ def execute_targeted_resume(
     return result
 
 
+def resume_by_session_id(
+    *,
+    state_dir: Path,
+    project_root: Path,
+    session_ref: str,
+    config: ZfConfig | None = None,
+    mode: str = "auto",
+    provider_override: str = "",
+    force_takeover: bool = False,
+    dry_run: bool = False,
+    actor: str = "zf-cli",
+) -> dict[str, Any]:
+    """Resolve any session ID across Workflow, ZaoFu Agent, and Web Terminal and build/execute recovery."""
+    from zf.runtime.session_catalog import build_session_catalog, resolve_catalog_session
+
+    catalog = build_session_catalog(state_dir, project_root, config=config, scope="all")
+    entry, err = resolve_catalog_session(catalog, session_ref)
+    if entry is None:
+        return {"ok": False, "error": err, "session_ref": session_ref}
+
+    kind = str(entry.get("entry_kind") or "")
+    if kind == "workflow_retired" or str(entry.get("status") or "") == "retired":
+        return {
+            "ok": False,
+            "error": f"session {entry.get('zf_session_key')!r} is retired and cannot be resumed",
+            "session_ref": session_ref,
+            "entry_kind": kind,
+        }
+
+    runner = plan_targeted_resume if dry_run else execute_targeted_resume
+    extra = {} if dry_run else {"actor": actor}
+
+    if kind == "workflow_task":
+        res = runner(
+            state_dir=state_dir,
+            project_root=project_root,
+            config=config,
+            task_id=str(entry.get("task_id") or ""),
+            stage=str(entry.get("stage") or ""),
+            workflow_run_id=str(entry.get("workflow_run_id") or ""),
+            role_instance=str(entry.get("slot_instance") or ""),
+            mode=mode,
+            provider_override=provider_override,
+            force_takeover=force_takeover,
+            **extra,
+        )
+        res["zf_session_key"] = entry["zf_session_key"]
+        return res
+
+    if kind == "workflow_resident":
+        res = runner(
+            state_dir=state_dir,
+            project_root=project_root,
+            config=config,
+            role_instance=str(entry.get("slot_instance") or ""),
+            mode=mode,
+            provider_override=provider_override,
+            force_takeover=force_takeover,
+            **extra,
+        )
+        res["zf_session_key"] = entry["zf_session_key"]
+        return res
+
+    # Web Terminal or ZaoFu/Kanban Agent session recovery plan
+    provider = str(provider_override or entry.get("provider") or "codex").strip().lower()
+    norm_provider = "claude-code" if "claude" in provider else ("codex" if "codex" in provider else provider)
+    sid = str(entry.get("provider_session_id") or "").strip()
+    cwd = str(entry.get("cwd") or project_root)
+    perm_flags = _permission_flags_for(norm_provider, None)
+    argv = _build_launch_argv(
+        provider=norm_provider,
+        mode="native" if (sid and mode != "handoff" and not provider_override) else "handoff",
+        session_id=sid,
+        permission_flags=perm_flags,
+    )
+    resolved_mode = "native" if (sid and mode != "handoff" and not provider_override) else "handoff"
+    result = {
+        "ok": True,
+        "schema_version": "targeted-resume-plan.v1",
+        "target_kind": kind,
+        "zf_session_key": entry["zf_session_key"],
+        "task_id": str(entry.get("task_id") or ""),
+        "binding_key": str(entry.get("linked_binding_key") or entry.get("raw_key") or ""),
+        "role_instance": str(entry.get("slot_instance") or ""),
+        "requested_mode": mode,
+        "resolved_mode": resolved_mode,
+        "fallback_reason": (
+            "provider_switched"
+            if provider_override and norm_provider != entry.get("provider")
+            else ("" if resolved_mode == "native" else "no_persisted_session")
+        ),
+        "provider": norm_provider,
+        "stored_provider": str(entry.get("provider") or ""),
+        "provider_session_id": sid,
+        "cwd": cwd,
+        "cwd_exists": Path(cwd).is_dir(),
+        "permission_mode": "bypass",
+        "permission_flags": perm_flags,
+        "resume_argv": argv,
+        "link_mode": str(entry.get("link_mode") or ""),
+        "provider_sessions": entry.get("provider_sessions") or {},
+        "synced_cursors": entry.get("synced_cursors") or {},
+    }
+    if not dry_run:
+        try:
+            event_log_from_project(Path(state_dir), config=config).append(ZfEvent(
+                type="task.resume.targeted",
+                actor=actor,
+                task_id=result["task_id"] or None,
+                payload={
+                    "target_kind": kind,
+                    "zf_session_key": entry["zf_session_key"],
+                    "resolved_mode": resolved_mode,
+                    "provider": norm_provider,
+                    "provider_session_id": sid,
+                    "cwd": cwd,
+                },
+            ))
+        except Exception:
+            pass
+    return result
+
+
 __all__ = [
     "VALID_RESUME_MODES",
     "execute_targeted_resume",
     "plan_targeted_resume",
+    "resume_by_session_id",
 ]

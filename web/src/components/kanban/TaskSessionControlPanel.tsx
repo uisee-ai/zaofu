@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   adoptTaskNativeSession,
   listProjectNativeSessions,
+  listProjectSessionCatalog,
   listTakeoverLeases,
   releaseRoleTakeover,
   requestRoleTakeover,
@@ -9,6 +10,7 @@ import {
 } from "../../api/client";
 import type {
   NativeSessionCandidate,
+  SessionCatalogEntry,
   TakeoverLease,
   TargetedResumeResult,
   TaskStageSessionBinding,
@@ -49,6 +51,9 @@ export function TaskSessionControlPanel({
   const [resumeBusy, setResumeBusy] = useState(false);
   const [resumeResult, setResumeResult] = useState<TargetedResumeResult | null>(null);
   const [resumeNotice, setResumeNotice] = useState("");
+  const [catalogOpen, setCatalogOpen] = useState(false);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogEntries, setCatalogEntries] = useState<SessionCatalogEntry[]>([]);
 
   const refreshLease = useCallback(async (signal?: AbortSignal) => {
     if (!roleInstance) return;
@@ -81,12 +86,31 @@ export function TaskSessionControlPanel({
     return () => controller.abort();
   }, [refreshLease]);
 
+  const refreshCatalog = useCallback(async (signal?: AbortSignal) => {
+    setCatalogLoading(true);
+    try {
+      const resp = await listProjectSessionCatalog(effectiveProject, { taskId, signal });
+      setCatalogEntries(resp.sessions ?? []);
+    } catch {
+      /* catalog projection is optional */
+    } finally {
+      if (!signal?.aborted) setCatalogLoading(false);
+    }
+  }, [effectiveProject, taskId]);
+
   useEffect(() => {
     if (!sessionsOpen) return;
     const controller = new AbortController();
     void refreshSessions(controller.signal);
     return () => controller.abort();
   }, [sessionsOpen, refreshSessions]);
+
+  useEffect(() => {
+    if (!catalogOpen) return;
+    const controller = new AbortController();
+    void refreshCatalog(controller.signal);
+    return () => controller.abort();
+  }, [catalogOpen, refreshCatalog]);
 
   async function onTakeover() {
     if (!roleInstance) return;
@@ -346,6 +370,54 @@ export function TaskSessionControlPanel({
           )}
         </div>}
         {adoptNotice && <p role="status" className="session-notice">{adoptNotice}</p>}
+      </div>
+    </details>
+
+    <details
+      className="session-adopt-disclosure"
+      open={catalogOpen}
+      onToggle={(event) => setCatalogOpen(event.currentTarget.open)}
+      data-testid="session-catalog-disclosure"
+    >
+      <summary>本任务全关联会话目录（Workflow / Agent / Terminal）</summary>
+      <div className="session-adopt-body">
+        <div className="session-lease-head">
+          <span className="muted">共 {catalogEntries.length} 条记录</span>
+          <button type="button" className="icon-button" onClick={() => { void refreshCatalog(); }}>刷新</button>
+        </div>
+        {catalogLoading && <p role="status">正在汇总三域会话目录…</p>}
+        {!catalogLoading && catalogEntries.length === 0 && (
+          <p className="muted session-meta-line">暂未记录与本任务关联的 Workflow、Agent 或 Web Terminal 会话。</p>
+        )}
+        {!catalogLoading && catalogEntries.length > 0 && (
+          <ul className="session-list">
+            {catalogEntries.map((item) => (
+              <li key={item.zf_session_key} className="session-item">
+                <div className="session-lease-head">
+                  <span className="badge badge-info">{item.entry_kind}</span>
+                  <span className={`badge ${item.status === "active" ? "badge-ok" : item.status === "taken_over" ? "badge-warn" : "badge-muted"}`}>
+                    {item.status}{item.link_mode ? ` · ${item.link_mode}` : ""}
+                  </span>
+                </div>
+                <span className="mono">{item.zf_session_key}</span>
+                {item.provider_session_id && (
+                  <small className="mono muted" title={item.provider_session_id}>
+                    {item.provider || "provider"}: {item.provider_session_id.slice(0, 18)}
+                  </small>
+                )}
+                {item.resume_command && (
+                  <button
+                    type="button"
+                    className="icon-button"
+                    onClick={() => { void navigator.clipboard?.writeText(item.resume_command || ""); }}
+                  >
+                    复制定点恢复命令
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
     </details>
   </section>;

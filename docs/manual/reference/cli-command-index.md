@@ -3,7 +3,7 @@
 > 本文件由 `src/zf/cli/main.py::build_parser()` 生成，禁止手工修改。
 > 重新生成：`uv run python scripts/manual-docs.py generate`。
 
-当前共 **71** 个顶层命令 family、**355** 条可寻址命令路径。
+当前共 **72** 个顶层命令 family、**357** 条可寻址命令路径。
 命令描述直接取自 argparse parser，因此描述语言以代码中的 help 为准。
 
 ## `zf agents`
@@ -633,11 +633,11 @@ Durable call-result commands
 
 ## `zf resume`
 
-Targeted restart recovery for a specific Task or Role session (auto\|native\|handoff).
+Targeted restart recovery for a specific Task, Role, or Session ID (auto\|native\|handoff).
 
 | Command | Parser description |
 |---|---|
-| `zf resume` | Targeted restart recovery for a specific Task or Role session (auto\|native\|handoff). |
+| `zf resume` | Targeted restart recovery for a specific Task, Role, or Session ID (auto\|native\|handoff). |
 
 ## `zf rules`
 
@@ -682,6 +682,15 @@ Run authorized harness self-repair (dispatch_requested consumer)
 |---|---|
 | `zf self-repair` | Run authorized harness self-repair (dispatch_requested consumer) |
 | `zf self-repair run` | Prepare/dispatch pending self-repair requests |
+
+## `zf sessions`
+
+Inspect unified ZaoFu sessions across Workflow, ZaoFu Agent, and Web Terminal.
+
+| Command | Parser description |
+|---|---|
+| `zf sessions` | Inspect unified ZaoFu sessions across Workflow, ZaoFu Agent, and Web Terminal. |
+| `zf sessions list` | List all ZaoFu session IDs across Workflow, Kanban Agent, and Web Terminal. |
 
 ## `zf skills`
 

@@ -3,7 +3,7 @@
 > Generated from `src/zf/cli/main.py::build_parser()`; do not edit by hand.
 > Regenerate with `uv run python scripts/manual-docs.py generate`.
 
-The parser currently exposes **71** top-level families and **355** addressable command paths.
+The parser currently exposes **72** top-level families and **357** addressable command paths.
 Descriptions come directly from argparse help text.
 
 ## `zf agents`
@@ -633,11 +633,11 @@ Durable call-result commands
 
 ## `zf resume`
 
-Targeted restart recovery for a specific Task or Role session (auto\|native\|handoff).
+Targeted restart recovery for a specific Task, Role, or Session ID (auto\|native\|handoff).
 
 | Command | Parser description |
 |---|---|
-| `zf resume` | Targeted restart recovery for a specific Task or Role session (auto\|native\|handoff). |
+| `zf resume` | Targeted restart recovery for a specific Task, Role, or Session ID (auto\|native\|handoff). |
 
 ## `zf rules`
 
@@ -682,6 +682,15 @@ Run authorized harness self-repair (dispatch_requested consumer)
 |---|---|
 | `zf self-repair` | Run authorized harness self-repair (dispatch_requested consumer) |
 | `zf self-repair run` | Prepare/dispatch pending self-repair requests |
+
+## `zf sessions`
+
+Inspect unified ZaoFu sessions across Workflow, ZaoFu Agent, and Web Terminal.
+
+| Command | Parser description |
+|---|---|
+| `zf sessions` | Inspect unified ZaoFu sessions across Workflow, ZaoFu Agent, and Web Terminal. |
+| `zf sessions list` | List all ZaoFu session IDs across Workflow, Kanban Agent, and Web Terminal. |
 
 ## `zf skills`
 

@@ -2424,6 +2424,40 @@ export interface TargetedResumeResult {
   resumed_at?: string;
 }
 
+export interface SessionCatalogEntry {
+  zf_session_key: string;
+  raw_key?: string;
+  entry_kind: "workflow_task" | "workflow_resident" | "workflow_retired" | "kanban_agent" | "web_terminal" | string;
+  source_store: string;
+  workflow_run_id?: string;
+  task_id?: string;
+  stage?: string;
+  slot_instance?: string;
+  provider?: string;
+  provider_session_id?: string;
+  provider_sessions?: Record<string, string>;
+  synced_cursors?: Record<string, number>;
+  cwd?: string;
+  status: string;
+  binding_source?: string;
+  linked_task_ids?: string[];
+  linked_binding_key?: string;
+  link_mode?: "standalone" | "takeover" | string;
+  display_title?: string;
+  updated_at?: string;
+  resumable?: boolean;
+  resume_command?: string;
+}
+
+export interface SessionCatalogResponse {
+  schema_version: string;
+  project_root: string;
+  state_dir: string;
+  scope: string;
+  counts: Record<string, number>;
+  sessions: SessionCatalogEntry[];
+}
+
 export interface TaskRelation {
   id: string;
   title: string;

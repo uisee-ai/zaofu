@@ -269,6 +269,9 @@ def build_terminal_router(
                 provider=str(body.get("provider") or "").strip(),
                 slot=str(body.get("slot") or "").strip(),
                 title=str(body.get("title") or ""),
+                linked_task_id=str(body.get("linked_task_id") or "").strip(),
+                linked_binding_key=str(body.get("linked_binding_key") or "").strip(),
+                link_mode=str(body.get("link_mode") or "standalone").strip(),
             )
         except TerminalRuntimeError as exc:
             return _error_response(exc)

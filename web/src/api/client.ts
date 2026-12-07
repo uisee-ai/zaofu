@@ -43,6 +43,7 @@ import type {
   RuntimeResourceProjection,
   RuntimeSummary,
   SearchResult,
+  SessionCatalogResponse,
   SessionMutationResponse,
   SkillsSummary,
   Snapshot,
@@ -1631,6 +1632,21 @@ export async function getTaskResumePlan(
   const query = qs.toString() ? `?${qs.toString()}` : "";
   return requestJson<TargetedResumeResult>(
     `${projectPrefix(projectId)}/tasks/${encodeURIComponent(taskId)}/resume-plan${query}`,
+    { bypassCache: true, signal: options.signal },
+  );
+}
+
+export async function listProjectSessionCatalog(
+  projectId: string,
+  options: { scope?: "all" | "workflow" | "agent" | "terminal"; taskId?: string; activeOnly?: boolean; signal?: AbortSignal } = {},
+): Promise<SessionCatalogResponse> {
+  const qs = new URLSearchParams();
+  if (options.scope) qs.set("scope", options.scope);
+  if (options.taskId) qs.set("task_id", options.taskId);
+  if (options.activeOnly) qs.set("active_only", "true");
+  const query = qs.toString() ? `?${qs.toString()}` : "";
+  return requestJson<SessionCatalogResponse>(
+    `${projectPrefix(projectId)}/sessions/catalog${query}`,
     { bypassCache: true, signal: options.signal },
   );
 }

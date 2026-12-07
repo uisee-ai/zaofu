@@ -66,6 +66,9 @@ export interface TerminalSession {
   stopped_at?: string;
   diagnostics: string[];
   agent_status?: "working" | "blocked" | "idle" | "done" | "";
+  linked_task_id?: string;
+  linked_binding_key?: string;
+  link_mode?: "standalone" | "takeover" | string;
   usage?: TerminalUsage;
 }
 

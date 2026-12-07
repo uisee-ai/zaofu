@@ -1081,7 +1081,22 @@ class KanbanHeadlessAgent:
                     permission_drift=drift,
                 )
 
-            prompt = self._build_prompt(message=message, task_id=task_id, context=context)
+            from zf.web.provider_context_bridge import (
+                build_cross_provider_context_prelude,
+                record_bridged_turn,
+            )
+
+            bridge_prelude, bridge_meta = build_cross_provider_context_prelude(
+                thread,
+                target_backend=backend,
+                force_full=(not provider_session_id),
+            )
+            prompt = self._build_prompt(
+                message=message,
+                task_id=task_id,
+                context=context,
+                context_prelude=bridge_prelude,
+            )
             telemetry_launch = self._prepare_telemetry(
                 adapter=adapter,
                 backend=backend,
@@ -1145,8 +1160,25 @@ class KanbanHeadlessAgent:
                     if backend == "claude-headless" and thread_id == provider_session_id
                     else thread_id
                 )
+                retry_prelude, retry_bridge_meta = build_cross_provider_context_prelude(
+                    thread,
+                    target_backend=backend,
+                    force_full=True,
+                )
+                retry_prompt = (
+                    self._build_prompt(
+                        message=message,
+                        task_id=task_id,
+                        context=context,
+                        context_prelude=retry_prelude,
+                    )
+                    if retry_prelude
+                    else prompt
+                )
+                if retry_bridge_meta.get("injected"):
+                    bridge_meta = retry_bridge_meta
                 retry = adapter.run_turn(
-                    prompt=prompt,
+                    prompt=retry_prompt,
                     cwd=self.project_root,
                     system_prompt=self._system_prompt(permission_profile),
                     thread_id=retry_thread_id,
@@ -1170,6 +1202,8 @@ class KanbanHeadlessAgent:
                 result.provider_session_id,
             )
             merged_telemetry = dict(result.telemetry or {})
+            if bridge_meta.get("injected"):
+                merged_telemetry["cross_provider_bridge"] = bridge_meta
             if telemetry_launch is not None:
                 merged_telemetry.update(
                     self._telemetry_result_payload(telemetry_launch)
@@ -1182,6 +1216,14 @@ class KanbanHeadlessAgent:
             )
             if model_restore and not model and not thinking_level and result.ok:
                 provider.pop("one_turn_model_restore", None)
+            record_bridged_turn(
+                thread,
+                user_message=message,
+                backend=backend,
+                reply=result.reply,
+                messages=result.messages,
+                ok=result.ok,
+            )
             self.store.record_turn(thread, result=result, workdir=str(self.project_root))
             self._record_telemetry_result(
                 telemetry_launch,
@@ -1665,6 +1707,7 @@ class KanbanHeadlessAgent:
         message: str,
         task_id: str,
         context: dict[str, Any],
+        context_prelude: str = "",
     ) -> str:
         from zf.web.headless_methods import document_method_context
 
@@ -1680,6 +1723,7 @@ class KanbanHeadlessAgent:
                 "the proposal. Report a task update only from its completed controlled action. "
                 "Claim delivery to the executing worker only from a matching delivery receipt."
             )
+        prelude_lines = ["", context_prelude] if context_prelude else []
         return "\n".join([
             "zaofu agent turn",
             *task_guidance,
@@ -1690,6 +1734,7 @@ class KanbanHeadlessAgent:
             f"thread_key: {thread_key}",
             f"zf_cli_cmd: {_headless_zf_cli_cmd()}",
             f"context: {json.dumps(context, ensure_ascii=False, sort_keys=True)}",
+            *prelude_lines,
             "",
             "User message:",
             message,
