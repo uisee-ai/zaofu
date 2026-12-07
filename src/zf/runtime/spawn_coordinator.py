@@ -349,8 +349,10 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
         from zf.core.workflow.runner_policy import (
             apply_goal_closure_judge_policy,
             apply_pure_aggregator_policy,
+            apply_reader_provider_readonly_policy,
             goal_closure_judge_policy_plan,
             pure_aggregator_policy_plan,
+            reader_provider_readonly_policy_plan,
         )
         from zf.runtime.execution_route_state import route_policy_for_spawn
 
@@ -376,7 +378,11 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
         )
         if narrowed is not effective and judge_plan.get("applied"):
             self._emit_policy_applied(effective, judge_plan)
-        return narrowed
+        ro_plan = reader_provider_readonly_policy_plan(self.config, narrowed, state_dir=state_dir)
+        hardened = apply_reader_provider_readonly_policy(self.config, narrowed, state_dir=state_dir)
+        if hardened is not narrowed and ro_plan.get("applied"):
+            self._emit_policy_applied(narrowed, ro_plan)
+        return hardened
 
     def _emit_policy_applied(self, role: RoleConfig, plan: dict) -> None:
         if self.event_log is None:

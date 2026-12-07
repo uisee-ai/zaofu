@@ -4327,6 +4327,13 @@ def _build_runtime(
             f"Invalid runtime.workdirs.reader_checkout_mode {reader_checkout_mode!r}: "
             f"must be one of {_valid_reader_checkout_modes}"
         )
+    reader_sandbox = str(workdirs_raw.get("reader_sandbox", "hook") or "hook").strip().lower()
+    _valid_reader_sandboxes = ("hook", "provider_readonly", "off")
+    if reader_sandbox not in _valid_reader_sandboxes:
+        raise ConfigError(
+            f"Invalid runtime.workdirs.reader_sandbox {reader_sandbox!r}: "
+            f"must be one of {_valid_reader_sandboxes}"
+        )
     return RuntimeConfig(
         host_watchdog_seconds=host_watchdog_seconds,
         workdirs=WorkdirConfig(
@@ -4341,6 +4348,7 @@ def _build_runtime(
             ],
             frozen_input_dirs=frozen_input_dirs,
             reader_checkout_mode=reader_checkout_mode,
+            reader_sandbox=reader_sandbox,
         ),
         provider_home=RuntimeProviderHomeConfig(
             mode=provider_home_mode,

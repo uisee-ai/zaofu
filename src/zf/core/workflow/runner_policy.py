@@ -6,11 +6,17 @@ import os
 from dataclasses import replace
 from typing import Any
 
-from zf.core.config.schema import ConstraintsConfig, RoleConfig, ZfConfig
+from zf.core.config.schema import (
+    ConstraintsConfig,
+    ProviderSessionConfig,
+    RoleConfig,
+    ZfConfig,
+)
 
 
 PURE_AGGREGATOR_POLICY_ID = "pure_aggregator.v1"
 GOAL_CLOSURE_JUDGE_POLICY_ID = "goal_closure_judge_readonly.v1"
+READER_PROVIDER_READONLY_POLICY_ID = "reader_provider_readonly.v1"
 GOAL_CLOSURE_SUCCESS_EVENT = "goal.closure.synthesized"
 
 # R23 (synth 6h stall): the aggregator's whole job is READING child reports /
@@ -236,6 +242,89 @@ def apply_goal_closure_judge_policy(
         # 工作树写入不进 candidate,事实事件有 actor/dispatch 判官)。
         return role
     return _apply_readonly_role_policy(config, role, state_dir=state_dir)
+
+
+def apply_reader_provider_readonly_policy(
+    config: ZfConfig | None,
+    role: RoleConfig,
+    *,
+    state_dir: Any = None,
+) -> RoleConfig:
+    """Enforce provider-native hard read-only sandbox when configured.
+
+    Applies to:
+    - Any reader role on codex/claude-code when ``runtime.workdirs.reader_sandbox``
+      is ``provider_readonly``; and
+    - Any codex/claude-code role with explicit ``provider_session.sandbox == "read-only"``
+      (ensuring ``state_dir`` is forwarded via ``--add-dir`` so ``zf emit`` and
+      result scratch writes succeed while source trees remain read-only).
+    """
+    backend = str(role.backend or "")
+    if backend not in {"codex", "claude-code"}:
+        return role
+    workdirs_cfg = getattr(getattr(config, "runtime", None), "workdirs", None)
+    auto_readonly = (
+        str(getattr(workdirs_cfg, "reader_sandbox", "hook") or "hook").strip().lower()
+        == "provider_readonly"
+    )
+    explicit_readonly = bool(
+        role.provider_session is not None
+        and role.provider_session.sandbox == "read-only"
+    )
+    if not explicit_readonly:
+        if not auto_readonly:
+            return role
+        from zf.runtime.workdirs import _resolve_role_kind
+
+        if _resolve_role_kind(role) != "reader":
+            return role
+
+    session = role.provider_session
+    if session is None:
+        session = ProviderSessionConfig(sandbox="read-only")
+    elif session.sandbox != "read-only":
+        session = replace(session, sandbox="read-only")
+
+    constraints = role.constraints
+    if state_dir is not None:
+        add_dir = str(state_dir)
+        if add_dir and add_dir not in list(constraints.allowed_paths):
+            constraints = replace(
+                constraints,
+                allowed_paths=[*constraints.allowed_paths, add_dir],
+            )
+    if session is role.provider_session and constraints is role.constraints:
+        return role
+    return replace(role, provider_session=session, constraints=constraints)
+
+
+def reader_provider_readonly_policy_plan(
+    config: ZfConfig | None,
+    role: RoleConfig,
+    *,
+    state_dir: Any = None,
+) -> dict[str, Any]:
+    effective = apply_reader_provider_readonly_policy(
+        config, role, state_dir=state_dir,
+    )
+    if effective is role:
+        return {"applies": False, "applied": False, "policy_id": ""}
+    changes = _policy_changes(role, effective)
+    orig_sb = role.provider_session.sandbox if role.provider_session else ""
+    eff_sb = effective.provider_session.sandbox if effective.provider_session else ""
+    if orig_sb != eff_sb:
+        changes["provider_session.sandbox"] = {"from": orig_sb, "to": eff_sb}
+    return {
+        "applies": True,
+        "applied": bool(changes),
+        "policy_id": READER_PROVIDER_READONLY_POLICY_ID,
+        "role": role.name,
+        "instance_id": role.instance_id,
+        "backend": role.backend,
+        "changes": changes,
+        "original": _role_policy_payload(role),
+        "effective": _role_policy_payload(effective),
+    }
 
 
 def _apply_readonly_role_policy(

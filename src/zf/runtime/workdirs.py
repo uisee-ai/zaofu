@@ -344,6 +344,16 @@ class WorkdirManager:
             self._write_metadata(role, plan, git_worktree_created=False)
             return plan
         if plan.mode == "worktree":
+            if plan.role_kind == "reader" and require_checkout is not True:
+                meta_path = Path(plan.workdir) / "meta.json"
+                if meta_path.is_file():
+                    try:
+                        existing_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                        reused = str(existing_meta.get("reused_workspace_path") or "").strip()
+                        if reused and Path(reused).is_dir():
+                            return plan
+                    except (OSError, json.JSONDecodeError):
+                        pass
             # Defensive: drop any stale ``.git/worktrees/<name>`` registry
             # entry whose target path no longer exists. Without this, an
             # operator-initiated ``rm -rf .zf`` (or a non-graceful watcher

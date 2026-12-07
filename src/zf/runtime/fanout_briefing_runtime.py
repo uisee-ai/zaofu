@@ -8,6 +8,7 @@ from zf.core.config.schema import RoleConfig
 from zf.runtime.candidate_reader_assignments import candidate_obligation_lines
 from zf.runtime.cli_command import zf_cli_cmd
 from zf.runtime.reader_submission_guidance import submission_authority
+from zf.runtime.reader_workspace_sync import fanout_reader_workdir_briefing_lines
 from zf.runtime.fanout_artifact_refs import refactor_plan_workdir_refs
 from zf.runtime.fanout_execution_boundary import (
     fanout_task_id,
@@ -1080,6 +1081,18 @@ class FanoutBriefingMixin:
                 *recursion_guard_lines,
                 "",
                 *review_subject_lines,
+                *fanout_reader_workdir_briefing_lines(
+                    state_dir=self.state_dir,
+                    project_root=getattr(self, "project_root", None) or self.state_dir.parent,
+                    config=getattr(self, "config", None),
+                    role=role,
+                    target_ref=str(
+                        child_payload.get("target_ref")
+                        or getattr(context, "target_ref", "")
+                        or ""
+                    ),
+                    target_commit=str(child_payload.get("target_commit") or ""),
+                ),
                 (
                         "This is a planning reader: do not modify product "
                         "implementation files, but write the plan/task-map artifacts "

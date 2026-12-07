@@ -83,8 +83,12 @@ def validate_provider_session_config(
     if session is None:
         return
     caps = capabilities or get_adapter(role.backend).capabilities
-    if session.sandbox and role.backend != "codex":
-        raise ValueError("provider_session.sandbox is supported only by codex")
+    if session.sandbox == "workspace-write" and role.backend != "codex":
+        raise ValueError("provider_session.sandbox='workspace-write' is supported only by codex")
+    if session.sandbox == "read-only" and role.backend not in {"codex", "claude-code"}:
+        raise ValueError(
+            "provider_session.sandbox='read-only' is supported only by codex and claude-code"
+        )
     if session.native_delegation is True and not caps.native_multi_agent:
         raise ValueError("native delegation has not been admitted for this provider")
     if session.native_delegation is False and role.backend not in {"codex", "claude-code", "mock"}:
@@ -231,8 +235,18 @@ class ClaudeCodeAdapter(BackendAdapter):
         for plugin_dir in role.plugins:
             cmd.extend(["--plugin-dir", plugin_dir])
         provider_session = role.provider_session
+        disallowed_tools: list[str] = []
         if provider_session is not None and provider_session.native_delegation is False:
-            cmd.extend(["--disallowedTools", "Agent", "Task"])
+            disallowed_tools.extend(["Agent", "Task"])
+        if provider_session is not None and provider_session.sandbox == "read-only":
+            readonly_disallowed = ["Write", "NotebookEdit"]
+            if "Edit" not in (role.allowed_tools or []):
+                readonly_disallowed = ["Write", "Edit", "MultiEdit", "NotebookEdit"]
+            for tool_name in readonly_disallowed:
+                if tool_name not in disallowed_tools:
+                    disallowed_tools.append(tool_name)
+        if disallowed_tools:
+            cmd.extend(["--disallowedTools", *disallowed_tools])
         if provider_session is not None and provider_session.effort:
             cmd.extend(["--effort", provider_session.effort])
         agent = (
@@ -325,6 +339,9 @@ class CodexAdapter(BackendAdapter):
         if role.provider_session is not None and role.provider_session.sandbox:
             cmd.extend(["--sandbox", role.provider_session.sandbox,
                         "--ask-for-approval", "never"])
+            if role.provider_session.sandbox == "read-only":
+                for path in role.constraints.allowed_paths:
+                    cmd.extend(["--add-dir", path])
         else:
             cmd.append("--dangerously-bypass-approvals-and-sandbox")
 

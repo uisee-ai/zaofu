@@ -11,10 +11,23 @@ from zf.core.config.schema import ZfConfig
 
 def probe_configured_codex_sandbox(config: ZfConfig, root: Path) -> dict | None:
     """Check the shared sandbox substrate only for explicitly restricted roles."""
+    workdirs_cfg = getattr(getattr(config, "runtime", None), "workdirs", None)
+    auto_reader_readonly = (
+        str(getattr(workdirs_cfg, "reader_sandbox", "hook") or "hook").strip().lower()
+        == "provider_readonly"
+    )
+    from zf.runtime.workdirs import _resolve_role_kind
+
     roles = [
         role.instance_id for role in config.roles
-        if role.backend == "codex" and role.provider_session is not None
-        and role.provider_session.sandbox == "workspace-write"
+        if role.backend == "codex"
+        and (
+            (
+                role.provider_session is not None
+                and role.provider_session.sandbox in {"workspace-write", "read-only"}
+            )
+            or (auto_reader_readonly and _resolve_role_kind(role) == "reader")
+        )
     ]
     if not roles:
         return None

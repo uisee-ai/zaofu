@@ -158,6 +158,7 @@ def build_cross_provider_context_prelude(
     target_backend: str,
     force_full: bool = False,
     max_chars: int = DEFAULT_BRIDGE_MAX_CHARS,
+    active_workdir: str = "",
 ) -> tuple[str, dict[str, Any]]:
     """Build a budgeted cross-provider handoff/delta prelude for ``target_backend``.
 
@@ -198,10 +199,11 @@ def build_cross_provider_context_prelude(
     last_seq = int(missing[-1].get("seq") or 0)
     bridge_mode = "handoff" if (synced_seq == 0 or force_full) else "delta"
 
+    workdir_note = f" | workdir={active_workdir}" if str(active_workdir or "").strip() else ""
     header = (
         f"[Cross-Provider Context {'Handoff' if bridge_mode == 'handoff' else 'Delta'} | "
         f"target={target_backend} | from={','.join(source_backends)} | "
-        f"turns={first_seq}..{last_seq}]"
+        f"turns={first_seq}..{last_seq}{workdir_note}]"
     )
     footer = (
         "[End Cross-Provider Context] Continue seamlessly from the conversation context "

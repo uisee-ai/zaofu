@@ -1115,7 +1115,7 @@ def run(args: argparse.Namespace) -> int:
                     actor="zf-cli",
                     payload=asdict(plan),
                 ))
-                project_path = Path(plan.project_path)
+                project_path = workdir_manager.effective_project_path(role)
                 if (
                     plan.enabled
                     and plan.mode == "worktree"

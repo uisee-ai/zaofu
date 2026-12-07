@@ -90,15 +90,32 @@ def _permission_flags_for(provider: str, role: RoleConfig | None) -> list[str]:
     norm = _normalize_provider_name(provider)
     perm = str(getattr(role, "permission_mode", "bypass") or "bypass").strip().lower()
     model = str(getattr(role, "model", "") or "").strip()
+    ps = getattr(role, "provider_session", None)
+    sandbox = str(getattr(ps, "sandbox", "") or "").strip() if ps is not None else ""
+    constraints = getattr(role, "constraints", None)
+    allowed_paths = list(getattr(constraints, "allowed_paths", []) or []) if constraints is not None else []
+    allowed_tools = list(getattr(role, "allowed_tools", []) or [])
     flags: list[str] = []
     if norm == "codex":
-        if perm == "bypass":
+        if sandbox in {"workspace-write", "read-only"}:
+            flags.extend(["--sandbox", sandbox, "--ask-for-approval", "never"])
+            if sandbox == "read-only":
+                for path in allowed_paths:
+                    flags.extend(["--add-dir", path])
+        elif perm == "bypass":
             flags.append("--dangerously-bypass-approvals-and-sandbox")
         if model:
             flags.extend(["-m", model])
     elif norm == "claude-code":
         if perm == "bypass":
             flags.append("--dangerously-skip-permissions")
+        if sandbox == "read-only":
+            disallowed = (
+                ["Write", "NotebookEdit"]
+                if "Edit" in allowed_tools
+                else ["Write", "Edit", "MultiEdit", "NotebookEdit"]
+            )
+            flags.extend(["--disallowedTools", *disallowed])
         if model:
             flags.extend(["--model", model])
     elif norm == "antigravity":
@@ -451,7 +468,14 @@ def plan_targeted_resume(
             resolved_mode = "handoff"
             fallback_reason = native_problem
 
-    permission_flags = _permission_flags_for(target_provider, role_cfg)
+    effective_role = role_cfg
+    if effective_role is not None and config is not None:
+        from zf.core.workflow.runner_policy import apply_reader_provider_readonly_policy
+
+        effective_role = apply_reader_provider_readonly_policy(
+            config, effective_role, state_dir=state_path.resolve(),
+        )
+    permission_flags = _permission_flags_for(target_provider, effective_role)
     planned_sid = stored_sid if resolved_mode == "native" else (
         str(uuid.uuid4()) if target_provider == "claude-code" else ""
     )

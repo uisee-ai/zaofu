@@ -224,11 +224,13 @@ class ProviderSessionConfig:
     agent: str = ""
     max_parallel_agents: int | None = None  # 0: no harness result ceiling; provider default.
     native_delegation: bool | None = None
-    sandbox: str = ""  # Explicit Codex workspace sandbox; empty preserves legacy policy.
+    sandbox: str = ""  # Explicit provider sandbox ("workspace-write" | "read-only"); empty preserves legacy policy.
 
     def __post_init__(self) -> None:
-        if self.sandbox not in ("", "workspace-write"):
-            raise ValueError("ProviderSessionConfig.sandbox must be workspace-write or empty")
+        if self.sandbox not in ("", "workspace-write", "read-only"):
+            raise ValueError(
+                "ProviderSessionConfig.sandbox must be workspace-write, read-only, or empty"
+            )
         if self.native_delegation is not None and not isinstance(self.native_delegation, bool):
             raise ValueError("ProviderSessionConfig.native_delegation must be boolean")
         if self.max_parallel_agents is not None:
@@ -1363,6 +1365,13 @@ class WorkdirConfig:
     # - zero_checkout: 0 worktrees for all reader roles (read-only inspection via project_root).
     # - isolated: legacy per-reader detached worktree for every reader role.
     reader_checkout_mode: str = "auto"
+    # Reader write-protection mode:
+    # - hook (default): L0-a PreToolUse hook blocks source/worktree writes for reader roles.
+    # - provider_readonly: hook + provider-native hard read-only sandbox on Codex
+    #   (--sandbox read-only --ask-for-approval never --add-dir <state_dir>) and
+    #   Claude Code (--disallowedTools Write Edit MultiEdit NotebookEdit).
+    # - off: disable automatic reader sandbox guards.
+    reader_sandbox: str = "hook"
 
 
 @dataclass

@@ -1011,9 +1011,24 @@ class KanbanHeadlessAgent:
         adapter = self.backends[backend]
         if not adapter.available():
             return _backend_failure(backend, "", f"{backend} command is unavailable")
+        context = context or {}
+        from zf.web.task_worktree_cwd import (
+            drift_is_in_repo_task_worktree_switch,
+            resolve_task_handoff_cwd,
+        )
+
+        resolved_cwd = resolve_task_handoff_cwd(
+            state_dir=self.state_dir,
+            project_root=self.project_root,
+            scope=scope,
+            task_id=task_id,
+            context=context,
+        )
+        effective_cwd = resolved_cwd.path
+        active_workdir_hint = str(effective_cwd) if resolved_cwd.is_worktree else ""
         if (
             permission_profile == "isolated_writer"
-            and not (self.project_root / ".git").is_file()
+            and not (effective_cwd / ".git").is_file()
         ):
             return _backend_failure(
                 backend,
@@ -1026,11 +1041,11 @@ class KanbanHeadlessAgent:
         with self.store.locked(thread_id):
             thread = self.store.load(scope=scope, task_id=task_id, thread_key=thread_key)
             provider_session_id = self.store.provider_session_id(thread, backend=backend)
-            context = context or {}
+            prev_snapshot = self.store.provider_permission_snapshot(thread, backend=backend)
             base_snapshot = build_provider_permission_snapshot(
                 backend=backend,
                 permission_profile=permission_profile,
-                cwd=self.project_root,
+                cwd=effective_cwd,
                 project_id=str(context.get("project_id") or ""),
                 conversation_id=str(context.get("conversation_id") or ""),
                 thread_id=thread_id,
@@ -1046,33 +1061,47 @@ class KanbanHeadlessAgent:
                 source="kanban-agent.headless",
             )
             drift = provider_permission_drift(
-                self.store.provider_permission_snapshot(thread, backend=backend),
+                prev_snapshot,
                 base_snapshot,
             )
+            worktree_rotated = False
             if provider_session_id and drift.get("status") == "blocking":
-                result = HeadlessTurnResult(
-                    ok=False,
-                    status="permission_drift_blocked",
-                    backend=backend,
-                    thread_id=thread_id,
-                    provider_session_id=provider_session_id,
-                    reply="",
-                    messages=[],
-                    usage={},
-                    resumed=True,
-                    error=_permission_drift_block_reason(drift),
-                    permission_snapshot=base_snapshot,
-                    permission_drift=drift,
-                )
-                self.store.record_turn(thread, result=result, workdir=str(self.project_root))
-                return result
+                if drift_is_in_repo_task_worktree_switch(
+                    scope=scope,
+                    task_id=task_id,
+                    drift=drift,
+                    previous_snapshot=prev_snapshot,
+                    project_root=self.project_root,
+                    state_dir=self.state_dir,
+                ):
+                    provider_session_id = ""
+                    worktree_rotated = True
+                    base_snapshot = snapshot_with_provider_session(base_snapshot, "")
+                    drift = {"status": "ok", "items": []}
+                else:
+                    result = HeadlessTurnResult(
+                        ok=False,
+                        status="permission_drift_blocked",
+                        backend=backend,
+                        thread_id=thread_id,
+                        provider_session_id=provider_session_id,
+                        reply="",
+                        messages=[],
+                        usage={},
+                        resumed=True,
+                        error=_permission_drift_block_reason(drift),
+                        permission_snapshot=base_snapshot,
+                        permission_drift=drift,
+                    )
+                    self.store.record_turn(thread, result=result, workdir=str(effective_cwd))
+                    return result
 
             def pin(session_id: str) -> None:
                 self.store.pin_provider_session(
                     thread,
                     backend=backend,
                     provider_session_id=session_id,
-                    workdir=str(self.project_root),
+                    workdir=str(effective_cwd),
                     status="running",
                     permission_snapshot=snapshot_with_provider_session(
                         base_snapshot,
@@ -1089,13 +1118,15 @@ class KanbanHeadlessAgent:
             bridge_prelude, bridge_meta = build_cross_provider_context_prelude(
                 thread,
                 target_backend=backend,
-                force_full=(not provider_session_id),
+                force_full=(not provider_session_id or worktree_rotated),
+                active_workdir=active_workdir_hint,
             )
             prompt = self._build_prompt(
                 message=message,
                 task_id=task_id,
                 context=context,
                 context_prelude=bridge_prelude,
+                active_workdir=active_workdir_hint,
             )
             telemetry_launch = self._prepare_telemetry(
                 adapter=adapter,
@@ -1128,7 +1159,7 @@ class KanbanHeadlessAgent:
             ))
             result = adapter.run_turn(
                 prompt=prompt,
-                cwd=self.project_root,
+                cwd=effective_cwd,
                 system_prompt=self._system_prompt(permission_profile),
                 thread_id=thread_id,
                 provider_session_id=provider_session_id,
@@ -1164,6 +1195,7 @@ class KanbanHeadlessAgent:
                     thread,
                     target_backend=backend,
                     force_full=True,
+                    active_workdir=active_workdir_hint,
                 )
                 retry_prompt = (
                     self._build_prompt(
@@ -1171,6 +1203,7 @@ class KanbanHeadlessAgent:
                         task_id=task_id,
                         context=context,
                         context_prelude=retry_prelude,
+                        active_workdir=active_workdir_hint,
                     )
                     if retry_prelude
                     else prompt
@@ -1179,7 +1212,7 @@ class KanbanHeadlessAgent:
                     bridge_meta = retry_bridge_meta
                 retry = adapter.run_turn(
                     prompt=retry_prompt,
-                    cwd=self.project_root,
+                    cwd=effective_cwd,
                     system_prompt=self._system_prompt(permission_profile),
                     thread_id=retry_thread_id,
                     provider_session_id="",
@@ -1197,11 +1230,19 @@ class KanbanHeadlessAgent:
                 if retry.fallback_reason:
                     fallback_reason = retry.fallback_reason
                 result = replace(retry, fallback_reason=fallback_reason)
+            if worktree_rotated and not result.fallback_reason:
+                result = replace(result, fallback_reason="task_worktree_switched")
             final_snapshot = snapshot_with_provider_session(
                 base_snapshot,
                 result.provider_session_id,
             )
             merged_telemetry = dict(result.telemetry or {})
+            if resolved_cwd.is_worktree:
+                merged_telemetry["task_worktree_cwd"] = {
+                    "cwd": str(effective_cwd),
+                    "source": resolved_cwd.source,
+                    "rotated": worktree_rotated,
+                }
             if bridge_meta.get("injected"):
                 merged_telemetry["cross_provider_bridge"] = bridge_meta
             if telemetry_launch is not None:
@@ -1216,6 +1257,7 @@ class KanbanHeadlessAgent:
             )
             if model_restore and not model and not thinking_level and result.ok:
                 provider.pop("one_turn_model_restore", None)
+            thread["active_workdir"] = str(effective_cwd)
             record_bridged_turn(
                 thread,
                 user_message=message,
@@ -1224,7 +1266,7 @@ class KanbanHeadlessAgent:
                 messages=result.messages,
                 ok=result.ok,
             )
-            self.store.record_turn(thread, result=result, workdir=str(self.project_root))
+            self.store.record_turn(thread, result=result, workdir=str(effective_cwd))
             self._record_telemetry_result(
                 telemetry_launch,
                 result=result,
@@ -1708,6 +1750,7 @@ class KanbanHeadlessAgent:
         task_id: str,
         context: dict[str, Any],
         context_prelude: str = "",
+        active_workdir: str = "",
     ) -> str:
         from zf.web.headless_methods import document_method_context
 
@@ -1723,12 +1766,14 @@ class KanbanHeadlessAgent:
                 "the proposal. Report a task update only from its completed controlled action. "
                 "Claim delivery to the executing worker only from a matching delivery receipt."
             )
+        workdir_lines = [f"active_workdir: {active_workdir}"] if active_workdir else []
         prelude_lines = ["", context_prelude] if context_prelude else []
         return "\n".join([
             "zaofu agent turn",
             *task_guidance,
             document_method_context(),
             f"project_root: {self.project_root}",
+            *workdir_lines,
             f"state_dir: {self.state_dir}",
             f"task_id: {task_id or ''}",
             f"thread_key: {thread_key}",

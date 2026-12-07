@@ -42,8 +42,12 @@ from zf.core.state.role_sessions import RoleSessionRegistry
 from zf.cli.hook_dispatch_context import (
     _fanout_key, _fanout_terminal_keys, _latest_active_dispatch_for_actor,
 )
+from zf.cli.hook_reader_guard import (
+    evaluate_reader_readonly_guard as _evaluate_reader_readonly_guard,
+    evaluate_runtime_write_guard as _evaluate_runtime_write_guard,
+    resolve_non_codex_hook_actor as _resolve_non_codex_hook_actor,
+)
 from zf.cli.hook_workdir_guard import (
-    actor_from_workdir_cwd as _actor_from_workdir_cwd,
     bash_command_looks_mutating as _bash_command_looks_mutating,
     workdir_scope_frames as _workdir_scope_frames,
     evaluate_workdir_write_guard as _evaluate_workdir_write_guard,
@@ -278,14 +282,13 @@ def _resolve_hook_actor(
                     )
 
     if event_type.startswith(("claude.hook.", "provider.hook.", "dsh.hook.", "qoder.hook.")):
-        cwd_actor = _actor_from_workdir_cwd(state_dir, payload)
-        if cwd_actor:
-            actor = cwd_actor
-        elif actor == "unknown" or actor.startswith("unresolved:"):
-            import os
-            env_actor = str(os.environ.get("ZF_HOOK_ACTOR") or os.environ.get("ZF_ACTOR") or "").strip()
-            if env_actor:
-                actor = env_actor
+        actor = _resolve_non_codex_hook_actor(state_dir=state_dir, payload=payload, actor=actor)
+    elif actor == "unknown" or actor.startswith("unresolved:"):
+        import os
+
+        env_instance = str(os.environ.get("ZF_ROLE_INSTANCE") or os.environ.get("ZF_HOOK_TOKEN") or "").strip()
+        if env_instance:
+            actor = env_instance
 
     return actor
 
@@ -475,25 +478,6 @@ def _evaluate_stop_guard(
     return 2
 
 
-_PROTECTED_RUNTIME_FILES = frozenset({
-    "events.jsonl",
-    "kanban.json",
-    "feature_list.json",
-    "session.yaml",
-    "role_sessions.yaml",
-    "progress.md",
-})
-_PROTECTED_RUNTIME_DIRS = frozenset({
-    "task_docs",
-    "refs",
-})
-_WRITE_TOOL_NAMES = frozenset({
-    "apply_patch",
-    "edit",
-    "multiedit",
-    "notebookedit",
-    "write",
-})
 def _active_task_id_for_actor(event_log: EventLog, actor: str) -> str:
     try:
         events = hook_context_events(event_log)
@@ -508,106 +492,6 @@ def _active_task_id_for_actor(event_log: EventLog, actor: str) -> str:
     except Exception:
         return ""
     return ""
-
-
-def _mentions_protected_runtime_state(
-    text: str,
-    *,
-    state_dir: Path,
-) -> list[str]:
-    haystack = text.replace("\\/", "/")
-    state_text = str(state_dir)
-    state_name = state_dir.name
-    matches: list[str] = []
-    for dirname in sorted(_PROTECTED_RUNTIME_DIRS):
-        needles = (
-            f"{state_text}/{dirname}",
-            f"{state_name}/{dirname}",
-            f".zf/{dirname}",
-        )
-        if any(needle in haystack for needle in needles):
-            matches.append(dirname)
-    for filename in sorted(_PROTECTED_RUNTIME_FILES):
-        needles = (
-            f"{state_text}/{filename}",
-            f"{state_name}/{filename}",
-            f".zf/{filename}",
-        )
-        if any(needle in haystack for needle in needles):
-            matches.append(filename)
-    return matches
-
-
-def _evaluate_runtime_write_guard(
-    *,
-    state_dir: Path,
-    event_type: str,
-    actor: str,
-    event_payload: dict,
-    event_log: EventLog,
-    event_writer: EventWriter,
-    causation_id: str | None,
-) -> int:
-    """Block worker attempts to mutate kernel-managed runtime projections."""
-    if not event_type.endswith(".pre_tool_use"):
-        return 0
-    if not _should_check_causation(actor):
-        return 0
-
-    tool_name = str(event_payload.get("tool_name") or "").strip()
-    tool_input = event_payload.get("tool_input")
-    input_text = _runtime_write_guard_text(
-        tool_name, tool_input, cwd=str(event_payload.get("cwd") or "")
-    )
-    lower_tool = tool_name.lower()
-    protected = _mentions_protected_runtime_state(input_text, state_dir=state_dir)
-    reason = ""
-    if lower_tool in _WRITE_TOOL_NAMES and protected:
-        reason = "write_tool_targets_runtime_state"
-    elif lower_tool in {"bash", "shell"}:
-        command = ""
-        if isinstance(tool_input, dict):
-            command = str(tool_input.get("command") or "")
-        else:
-            command = input_text
-        literal_targets = (
-            _write_target_operations(tool_name, tool_input)
-            if isinstance(tool_input, dict) else []
-        )
-        if literal_targets:
-            if protected:
-                reason = "shell_write_targets_runtime_state"
-        elif " zf task-doc ingest " in f" {command.strip()} ":
-            reason = "worker_task_doc_ingest_forbidden"
-        elif protected and _bash_command_looks_mutating(command):
-            reason = "shell_write_targets_runtime_state"
-    if not reason:
-        return 0
-
-    task_id = _active_task_id_for_actor(event_log, actor)
-    try:
-        event_writer.append(ZfEvent(
-            type="worker.runtime_write.rejected",
-            actor="zf-cli",
-            task_id=task_id or None,
-            payload={
-                "reason": reason,
-                "worker": actor,
-                "origin_event": event_type,
-                "tool_name": tool_name,
-                "protected_targets": protected,
-            },
-            causation_id=causation_id,
-        ))
-    except Exception:
-        pass
-    print(
-        "ZaoFu blocked this tool call: workers may read kernel-managed "
-        "runtime projections, but must not write task_docs/refs/truth files. "
-        "Emit an event or ask the operator/kernel to update the projection.",
-        file=sys.stderr,
-    )
-    return 2
 
 
 def _active_task_scope(state_dir: Path, task_id: str) -> list[str]:
@@ -935,9 +819,20 @@ def run(args: argparse.Namespace) -> int:
         event_log=event_log,
         event_writer=event_writer,
         causation_id=causation_id,
+        should_check_actor=_should_check_causation,
+        active_task_id_for_actor=_active_task_id_for_actor,
     )
     if guard_exit:
         return guard_exit
+
+    reader_guard_exit = _evaluate_reader_readonly_guard(
+        config=config, state_dir=state_dir, project_root=project_root,
+        event_type=args.event, actor=actor, event_payload=event_payload,
+        event_log=event_log, event_writer=event_writer, causation_id=causation_id,
+        should_check_actor=_should_check_causation, active_task_id_for_actor=_active_task_id_for_actor,
+    )
+    if reader_guard_exit:
+        return reader_guard_exit
 
     workdir_guard_exit = _evaluate_workdir_write_guard(
         state_dir=state_dir,

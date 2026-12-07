@@ -608,9 +608,9 @@ def test_light_profile_mock_e2e_exact_verify(
         verified_targets.add(verify_payload["target_commit"])
         verify_role = next(role for role in config.roles
                            if role.instance_id == verify_child["role_instance"])
-        verify_workdir = Path(WorkdirManager(
+        verify_workdir = WorkdirManager(
             state_dir=state_dir, project_root=tmp_path, config=config,
-        ).plan(verify_role).project_path)
+        ).effective_project_path(verify_role)
         probes = [run_contract_probe(
             state_dir=state_dir, workdir=verify_workdir,
             target_commit=verify_payload["target_commit"], command=command,
