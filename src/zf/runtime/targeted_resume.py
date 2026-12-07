@@ -171,7 +171,7 @@ def _native_history_exists(
         return False, ""
     if rollout_path:
         rp = Path(rollout_path).expanduser()
-        if rp.is_file():
+        if rp.is_file() or rp.is_dir():
             return True, str(rp)
     if provider == "codex":
         sessions_dir = codex_home / "sessions"
@@ -185,6 +185,27 @@ def _native_history_exists(
             for path in projects_dir.rglob(f"{sid}.jsonl"):
                 if path.is_file():
                     return True, str(path)
+    elif provider == "antigravity":
+        from zf.runtime.antigravity_session_observer import ANTIGRAVITY_CLI_HOME, ANTIGRAVITY_SUMMARIES_DB
+        import sqlite3
+
+        brain_dir = ANTIGRAVITY_CLI_HOME / "brain" / sid
+        if brain_dir.is_dir():
+            return True, str(brain_dir)
+        if ANTIGRAVITY_SUMMARIES_DB.is_file():
+            try:
+                conn = sqlite3.connect(f"file:{ANTIGRAVITY_SUMMARIES_DB}?mode=ro", uri=True, timeout=2.0)
+                try:
+                    row = conn.execute(
+                        "SELECT 1 FROM conversation_summaries WHERE conversation_id = ? LIMIT 1",
+                        (sid,),
+                    ).fetchone()
+                    if row is not None:
+                        return True, str(ANTIGRAVITY_SUMMARIES_DB)
+                finally:
+                    conn.close()
+            except sqlite3.Error:
+                pass
     return False, ""
 
 

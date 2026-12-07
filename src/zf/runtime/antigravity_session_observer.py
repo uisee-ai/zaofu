@@ -1,0 +1,203 @@
+"""Read-only Antigravity CLI (`agy`) conversation observer and history probe."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import TYPE_CHECKING, Callable
+
+if TYPE_CHECKING:
+    from zf.core.state.role_sessions import RoleSessionRegistry
+
+# Patchable in tests via monkeypatch.
+ANTIGRAVITY_CLI_HOME = Path.home() / ".gemini" / "antigravity-cli"
+ANTIGRAVITY_SUMMARIES_DB = ANTIGRAVITY_CLI_HOME / "conversation_summaries.db"
+
+
+def parse_iso_epoch(raw_ts: str) -> float:
+    text = str(raw_ts or "").strip()
+    if not text:
+        return 0.0
+    normalized = text.replace(" ", "T")
+    if normalized.endswith("Z"):
+        normalized = normalized[:-1] + "+00:00"
+    if "." in normalized:
+        head, tail = normalized.split(".", 1)
+        tz_pos = max(tail.find("+"), tail.find("-"))
+        if tz_pos != -1:
+            frac, tz = tail[:tz_pos], tail[tz_pos:]
+            normalized = f"{head}.{frac[:6]}{tz}"
+        else:
+            normalized = f"{head}.{tail[:6]}"
+    try:
+        dt = datetime.fromisoformat(normalized)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
+    except ValueError:
+        return 0.0
+
+
+def query_newest_antigravity_conversation(
+    *,
+    target_cwd: Path,
+    since_ts: float,
+    db_path: Path,
+    excluded_session_ids: set[str] | None = None,
+) -> str | None:
+    if not db_path.is_file():
+        return None
+    target_uri = f"file://{target_cwd.as_posix()}".rstrip("/")
+    target_plain = target_cwd.as_posix().rstrip("/")
+    excluded = excluded_session_ids or set()
+    try:
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2.0)
+        try:
+            rows = conn.execute(
+                "SELECT conversation_id, workspace_uris, last_modified_time "
+                "FROM conversation_summaries "
+                "ORDER BY last_modified_time DESC LIMIT 100"
+            ).fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return None
+    for conv_id, raw_uris, raw_ts in rows:
+        sid = str(conv_id or "").strip()
+        if not sid or sid in excluded:
+            continue
+        if since_ts > 0.0:
+            mod_ts = parse_iso_epoch(str(raw_ts or ""))
+            if mod_ts > 0.0 and mod_ts + 1.0 < since_ts:
+                continue
+        uris: list[str] = []
+        try:
+            parsed = json.loads(str(raw_uris or "[]"))
+            if isinstance(parsed, list):
+                uris = [str(u).rstrip("/") for u in parsed if u]
+        except (json.JSONDecodeError, TypeError):
+            uris = [str(raw_uris or "").rstrip("/")]
+        if target_uri in uris or target_plain in uris:
+            return sid
+    return None
+
+
+def antigravity_session_exists(
+    registry: RoleSessionRegistry,
+    instance_id: str,
+    session_id: str,
+    *,
+    cli_home: Path | None = None,
+    db_path: Path | None = None,
+) -> bool:
+    sid = str(session_id or "").strip()
+    if not sid:
+        return False
+    cached_path = registry.get_path(instance_id)
+    if cached_path is not None and cached_path.exists():
+        return True
+    home = cli_home or ANTIGRAVITY_CLI_HOME
+    if (home / "brain" / sid).exists():
+        return True
+    summaries_db = db_path or ANTIGRAVITY_SUMMARIES_DB
+    if summaries_db.is_file():
+        try:
+            conn = sqlite3.connect(f"file:{summaries_db}?mode=ro", uri=True, timeout=2.0)
+            try:
+                row = conn.execute(
+                    "SELECT 1 FROM conversation_summaries WHERE conversation_id = ? LIMIT 1",
+                    (sid,),
+                ).fetchone()
+                return row is not None
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            return False
+    return False
+
+
+def observe_antigravity_session(
+    registry: RoleSessionRegistry,
+    instance_id: str,
+    *,
+    cwd: Path | str | None = None,
+    since_ts: float = 0.0,
+    max_wait_seconds: float = 5.0,
+    db_path: Path | None = None,
+    brain_root: Path | None = None,
+) -> tuple[str, Path] | None:
+    target_cwd = (
+        Path(cwd).expanduser().resolve()
+        if cwd
+        else Path(registry.project_root).expanduser().resolve()
+    )
+    summaries_db = db_path or ANTIGRAVITY_SUMMARIES_DB
+    brain_dir = brain_root or (summaries_db.parent / "brain")
+    deadline = time.monotonic() + max_wait_seconds
+    while True:
+        excluded = set(registry._meta.get(instance_id, {}).get("retired_session_ids", []))
+        found = query_newest_antigravity_conversation(
+            target_cwd=target_cwd,
+            since_ts=since_ts,
+            db_path=summaries_db,
+            excluded_session_ids=excluded,
+        )
+        if found is not None:
+            session_dir = brain_dir / found
+            if registry.bind_provider_session(
+                instance_id,
+                found,
+                backend="antigravity",
+                session_path=session_dir if session_dir.exists() else summaries_db,
+                observed_from="observer",
+            ):
+                return found, session_dir
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(0.2)
+
+
+def resolve_antigravity_respawn(
+    registry: RoleSessionRegistry,
+    instance_id: str,
+) -> tuple[bool, str | None]:
+    """Return (is_respawn, session_id) for an Antigravity worker spawn."""
+    cached = registry.get_native_session_id(instance_id)
+    if cached and antigravity_session_exists(registry, instance_id, cached):
+        return True, cached
+    if cached:
+        registry.clear(instance_id)
+    return False, None
+
+
+def schedule_antigravity_observation(
+    *,
+    registry: RoleSessionRegistry,
+    inflight: set[str],
+    instance_id: str,
+    since_ts: float,
+    target_cwd: Path,
+    on_warning: Callable[[str, str], None],
+    max_wait_seconds: float = 30.0,
+) -> None:
+    """Spawn a single background thread to observe a newly dispatched Antigravity worker session."""
+    if registry.get_native_session_id(instance_id) is not None or instance_id in inflight:
+        return
+    inflight.add(instance_id)
+
+    def _run() -> None:
+        try:
+            if observe_antigravity_session(
+                registry, instance_id, cwd=target_cwd, since_ts=since_ts, max_wait_seconds=max_wait_seconds,
+            ) is None:
+                on_warning("antigravity_observe_timeout", "no antigravity session within 30s")
+        except Exception as exc:
+            on_warning("antigravity_observe_failed", f"observe error: {exc}")
+        finally:
+            inflight.discard(instance_id)
+
+    threading.Thread(target=_run, daemon=True).start()

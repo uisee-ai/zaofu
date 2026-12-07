@@ -537,6 +537,14 @@ class RoleSessionRegistry:
             self._save()
             return _copy_binding(binding)
 
+    def record_dispatch_task_stage_binding(self, **kwargs: object) -> dict:
+        from zf.core.state.task_stage_dispatch_bindings import record_dispatch_task_stage_binding as _record
+        return _record(self, **kwargs)  # type: ignore[arg-type]
+
+    def seal_task_stage_bindings_for_task(self, task_id: str) -> int:
+        from zf.core.state.task_stage_dispatch_bindings import seal_task_stage_bindings_for_task as _seal
+        return _seal(self, task_id)
+
     def archive_task_stage_session(
         self,
         *,
@@ -646,11 +654,13 @@ class RoleSessionRegistry:
                 and (not binding.get("backend") or not backend or binding.get("backend") == backend)
             ):
                 binding["session_id"] = raw_sid
+                binding["provider_session_id"] = raw_sid
                 binding["provider_session_observed"] = True
                 binding["provider_session_observed_at"] = _now_iso()
                 binding["provider_session_role_instance"] = instance_id
                 if session_path is not None:
                     binding["session_path"] = str(session_path)
+                    binding["rollout_path"] = str(session_path)
                 if transcript_sidecar_ref:
                     binding["transcript_sidecar_ref"] = transcript_sidecar_ref
                 self._task_stage_bindings[binding_key] = binding
@@ -801,6 +811,10 @@ class RoleSessionRegistry:
             if time.monotonic() >= deadline:
                 return None
             time.sleep(0.2)
+
+    def observe_antigravity_session(self, instance_id: str, **kwargs: object) -> tuple[str, Path] | None:
+        from zf.runtime.antigravity_session_observer import observe_antigravity_session as _observe
+        return _observe(self, instance_id, **kwargs)  # type: ignore[arg-type]
 
     def _glob_newest_since(
         self,

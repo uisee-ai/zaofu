@@ -189,6 +189,8 @@ def _collect_workflow_sessions(
 def _collect_agent_sessions(state_dir: Path, project_root: Path) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
     seen_thread_ids: set[str] = set()
+    seen_thread_keys: set[str] = set()
+    seen_provider_sids: set[str] = set()
 
     # 1. HeadlessThreadStore JSON files (<state_dir>/operator/threads/*.json)
     threads_dir = state_dir / "operator" / "threads"
@@ -199,6 +201,9 @@ def _collect_agent_sessions(state_dir: Path, project_root: Path) -> list[dict[st
                 continue
             tid = str(data.get("thread_id") or path.stem)
             seen_thread_ids.add(tid)
+            tkey = str(data.get("thread_key") or "").strip()
+            if tkey:
+                seen_thread_keys.add(tkey)
             task_id = str(data.get("task_id") or "")
             scope = str(data.get("scope") or "project")
             last_backend = str(data.get("last_backend") or "")
@@ -211,6 +216,7 @@ def _collect_agent_sessions(state_dir: Path, project_root: Path) -> list[dict[st
                 psid = str(p_state.get("provider_session_id") or "").strip()
                 if psid:
                     provider_sessions[str(b_name)] = psid
+                    seen_provider_sids.add(psid)
                 if p_state.get("synced_up_to_seq") is not None:
                     synced_cursors[str(b_name)] = int(p_state.get("synced_up_to_seq") or 0)
             active_sid = provider_sessions.get(last_backend, "") or next(iter(provider_sessions.values()), "")
@@ -230,12 +236,12 @@ def _collect_agent_sessions(state_dir: Path, project_root: Path) -> list[dict[st
                 "synced_cursors": synced_cursors,
                 "turn_seq": int(data.get("turn_seq") or 0),
                 "scope": scope,
-                "thread_key": str(data.get("thread_key") or ""),
+                "thread_key": tkey,
                 "cwd": str(project_root),
                 "status": "active" if str(data.get("status") or "idle") != "archived" else "archived",
                 "binding_source": "zaofu_agent_thread",
                 "linked_task_ids": [task_id] if task_id else [],
-                "display_title": str(data.get("thread_key") or f"{scope}:{task_id or tid[:8]}"),
+                "display_title": tkey or f"{scope}:{task_id or tid[:8]}",
                 "updated_at": str(data.get("updated_at") or ""),
                 "resumable": True,
                 "resume_command": f"zf resume --session {zf_key}",
@@ -253,15 +259,25 @@ def _collect_agent_sessions(state_dir: Path, project_root: Path) -> list[dict[st
                     for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
                 }
                 if "webchat_turn" in tables:
+                    # Fetch turns ordered newest-first so each conversation_id keeps its exact
+                    # matching (backend, provider_session_id) pair without cross-row MAX() mixing.
                     rows = conn.execute(
-                        "SELECT conversation_id, MAX(provider_session_id) AS psid, "
-                        "MAX(backend) AS backend, MAX(updated_at) AS updated_at "
+                        "SELECT conversation_id, provider_session_id, backend, updated_at "
                         "FROM webchat_turn WHERE provider_session_id != '' "
-                        "GROUP BY conversation_id"
+                        "ORDER BY updated_at DESC, rowid DESC"
                     ).fetchall()
+                    seen_cids: set[str] = set()
                     for row in rows:
-                        cid = str(row["conversation_id"] or "")
-                        if not cid or cid in seen_thread_ids:
+                        cid = str(row["conversation_id"] or "").strip()
+                        psid = str(row["provider_session_id"] or "").strip()
+                        if not cid or cid in seen_cids:
+                            continue
+                        seen_cids.add(cid)
+                        if (
+                            cid in seen_thread_ids
+                            or cid in seen_thread_keys
+                            or (psid and psid in seen_provider_sids)
+                        ):
                             continue
                         zf_key = f"agent:{cid[:12]}"
                         records.append({
@@ -274,7 +290,7 @@ def _collect_agent_sessions(state_dir: Path, project_root: Path) -> list[dict[st
                             "stage": "",
                             "slot_instance": "",
                             "provider": str(row["backend"] or ""),
-                            "provider_session_id": str(row["psid"] or ""),
+                            "provider_session_id": psid,
                             "cwd": str(project_root),
                             "status": "active",
                             "binding_source": "webchat_turn",

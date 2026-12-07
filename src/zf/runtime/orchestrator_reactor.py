@@ -6868,6 +6868,15 @@ class EventReactorMixin(
                     task_id,
                     trigger_event=trigger_event,
                 )
+                try:
+                    from zf.core.state.role_sessions import RoleSessionRegistry
+
+                    RoleSessionRegistry(
+                        self.state_dir / "role_sessions.yaml",
+                        project_root=self.project_root,
+                    ).seal_task_stage_bindings_for_task(task_id)
+                except Exception:
+                    pass
             return True
         except InvalidTransition:
             try:

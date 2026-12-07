@@ -2363,11 +2363,72 @@ class WorkflowRuntimeCoordinator(
             prompt,
         )
         try:
+            if role is not None and context is not None and getattr(context, "task_id", ""):
+                self._record_dispatch_task_stage_binding(role, context)
+        except Exception:
+            pass
+        try:
             if role is not None:
                 self._get_spawn_coordinator().notify_first_dispatch(role)
         except Exception:
             pass
         return delivery_context
+
+    def _record_dispatch_task_stage_binding(
+        self,
+        role: RoleConfig,
+        context: DispatchContext,
+    ) -> None:
+        """Persist a task-stage session binding on every kernel dispatch so sessions follow tasks."""
+        task_id = str(getattr(context, "task_id", "") or "").strip()
+        if not task_id:
+            return
+        from zf.core.state.role_sessions import RoleSessionRegistry
+
+        registry = RoleSessionRegistry(
+            self.state_dir / "role_sessions.yaml",
+            project_root=self.project_root,
+        )
+        run_id = (
+            str(getattr(context, "trace_id", "") or "").strip()
+            or str(getattr(self, "session_id", "") or "").strip()
+            or "manual"
+        )
+        r_stages = [str(s).strip().lower() for s in (getattr(role, "stages", None) or []) if str(s).strip()]
+        if getattr(role, "role_kind", "") == "writer" or any(s in {"implement", "impl", "dev", "build"} for s in r_stages):
+            stage = "impl"
+        elif r_stages:
+            stage = r_stages[0]
+        else:
+            stage = str(role.name or "impl").strip().lower()
+        effective_cwd: Path | str = Path(self.project_root)
+        try:
+            from zf.runtime.workdirs import WorkdirManager
+
+            mgr = WorkdirManager(
+                state_dir=self.state_dir,
+                project_root=self.project_root,
+                config=self.config,
+            )
+            effective_cwd = mgr.effective_project_path(role)
+        except Exception:
+            wt_candidate = self.state_dir / "workdirs" / role.instance_id / "project"
+            if wt_candidate.is_dir():
+                effective_cwd = wt_candidate
+        task_obj = None
+        try:
+            task_obj = self.task_store.get(task_id)
+        except Exception:
+            task_obj = None
+        registry.record_dispatch_task_stage_binding(
+            workflow_run_id=run_id,
+            task_id=task_id,
+            stage=stage,
+            role_instance=role.instance_id,
+            backend=role.backend,
+            cwd=effective_cwd,
+            display_title=str(getattr(task_obj, "title", "") or ""),
+        )
 
     def _transport_dispatch_enabled(self) -> bool:
         transport = getattr(self, "transport", None)

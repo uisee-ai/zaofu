@@ -63,7 +63,10 @@ _ACTIVE_REFERENCE_TYPES = frozenset({
     "run.manager.action.blocked",
 })
 _CANONICAL_TOP_LEVEL = frozenset({
+    "actions",
+    "attestations",
     "config",
+    "dispatch-terminal-ledger.json",
     "feature_list.json",
     "goal-dossiers",
     "kanban",
@@ -74,15 +77,36 @@ _CANONICAL_TOP_LEVEL = frozenset({
     "role_sessions.yaml",
     "runs",
     "session.yaml",
+    "skills.lock.json",
+    "state",
     "task-attempts",
     "task_attempts.json",
     "web-actions",
 })
+_AUDIT_TOP_LEVEL_DIRS = frozenset({
+    "autoresearch",
+    "briefings",
+    "resume_packets",
+    "task_docs",
+})
+_COORDINATION_TOP_LEVEL_DIRS = frozenset({
+    "locks",
+    "private",
+    "processes",
+    "steer",
+})
 _ACTIVE_ATTEMPT_STATUSES = frozenset({"prepared", "delivering", "sent"})
+_REBUILDABLE_TOP_LEVEL_DIRS = frozenset({
+    "hooks",
+    "instructions",
+})
 _REBUILDABLE_TOP_LEVEL_FILES = frozenset({
     "cost.jsonl",
     "event_index.json",
+    "kanban-terminal-index.json",
+    "pane_bindings.json",
     "progress.md",
+    "runtime_consumers.json",
 })
 _AUDIT_RETENTION_CLASSES = frozenset({
     "audit_required",
@@ -613,10 +637,12 @@ def _classify_file(
     top = path.parts[0] if path.parts else rel
     if rel == "events.jsonl" or (top == "events" and rel.endswith(".jsonl")):
         return "event_log", "protected", "append_only_event_truth"
-    if rel.endswith(".lock") or rel == "loop.lock":
+    if rel.endswith(".lock") or rel == "loop.lock" or top in _COORDINATION_TOP_LEVEL_DIRS:
         return "runtime_coordination", "protected", "runtime_coordination_file"
     if _is_provider_transcript(rel):
         return "provider_transcript", "protected", "provider_transcript_audit_required"
+    if top in _AUDIT_TOP_LEVEL_DIRS:
+        return "audit_required_sidecar", "protected", "runtime_audit_context"
     if top in KNOWN_SIDECAR_ROOTS:
         descriptor = descriptors.get(rel, {})
         retention = descriptor.get("retention") if isinstance(descriptor, Mapping) else {}
@@ -631,7 +657,7 @@ def _classify_file(
         if rel in all_refs:
             return "rebuildable_projection", "protected", "projection_referenced_by_truth"
         return "rebuildable_projection", "eligible", "event_manifest_rebuildable"
-    if top == "projections" or rel in _REBUILDABLE_TOP_LEVEL_FILES:
+    if top == "projections" or top in _REBUILDABLE_TOP_LEVEL_DIRS or rel in _REBUILDABLE_TOP_LEVEL_FILES:
         if rel in all_refs:
             return "rebuildable_projection", "protected", "projection_referenced_by_truth"
         if not truth_scan_complete:

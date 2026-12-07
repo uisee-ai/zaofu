@@ -79,7 +79,9 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
         # after the first turn starts, so we observe AFTER the first
         # send_task. _spawn_ts gates the glob to files newer than spawn.
         self._spawn_ts: dict[str, float] = {}
+        self._spawn_cwd: dict[str, Path] = {}
         self._codex_observe_inflight: set[str] = set()
+        self._antigravity_observe_inflight: set[str] = set()
         self._codex_hook_trust_cache: dict[Path, list[tuple[str, str]]] = {}
 
     def _claude_session_exists(self, session_id: str, *, cwd: Path | None = None) -> bool:
@@ -194,6 +196,11 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
                         ),
                     )
 
+        if role.backend == "antigravity" and is_respawn:
+            from zf.runtime.antigravity_session_observer import resolve_antigravity_respawn
+
+            is_respawn, session_id = resolve_antigravity_respawn(self.registry, role.instance_id)
+
         if role.backend == "codex":
             # Codex shows a blocking "Update available! Press enter to
             # continue" prompt at TUI start when latest_version differs
@@ -301,6 +308,7 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
             # (stale-session purge + rotate-on-live-collision now runs above,
             # before build_command bakes the id into argv — see DID-6.)
         self._spawn_ts[role.instance_id] = time.time()
+        self._spawn_cwd[role.instance_id] = spawn_cwd
         launch_ref = write_launch_artifact(
             state_dir=self.state_dir,
             project_root=Path(self.project_root).resolve(),
@@ -619,21 +627,20 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
     def _codex_sessions_root(self, role: RoleConfig) -> Path:
         return self._codex_home(role) / "sessions"
 
-    # -- post-dispatch hook: observe codex session file --
-
     def notify_first_dispatch(self, role: RoleConfig) -> None:
-        """Called by orchestrator after a successful send_task.
+        """Schedule post-dispatch session observation for Codex and Antigravity workers."""
+        if role.backend == "antigravity":
+            from zf.runtime.antigravity_session_observer import schedule_antigravity_observation
 
-        For codex backends: schedules background observation of the
-        session file codex writes once the first turn starts. Caches
-        the uuid via RoleSessionRegistry so subsequent respawns can
-        use ``codex resume <uuid>``.
-
-        Idempotent and cheap to call repeatedly:
-          - non-codex backends → no-op
-          - uuid already cached → no-op
-          - observation already in-flight for this instance → no-op
-        """
+            schedule_antigravity_observation(
+                registry=self.registry,
+                inflight=self._antigravity_observe_inflight,
+                instance_id=role.instance_id,
+                since_ts=self._spawn_ts.get(role.instance_id, 0.0),
+                target_cwd=self._spawn_cwd.get(role.instance_id) or Path(self.project_root).resolve(),
+                on_warning=lambda code, msg: self._emit_warning(role, code, msg),
+            )
+            return
         if role.backend != "codex":
             return
         if self.registry.get(role.instance_id) is not None:
@@ -645,7 +652,7 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
             )
             return
         if role.instance_id in self._codex_observe_inflight:
-            return  # background thread is already polling
+            return
         self._codex_observe_inflight.add(role.instance_id)
         since_ts = self._spawn_ts.get(role.instance_id) or codex_launch_observation_since(
             self.event_log, role.instance_id,
