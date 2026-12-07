@@ -286,12 +286,13 @@ class TmuxTransport(TmuxReadinessMixin, TransportAdapter):
             # tokens like `Bash(zf kanban *)` break the shell command
             # line with "syntax error near unexpected token '('".
             from zf.core.config.provider_registry import target_workflow_backends
+            from zf.runtime.provider_adapters_extra import prepare_provider_launch_argv
 
-            provider_argv = argv
+            provider_argv = prepare_provider_launch_argv(role.backend, argv, cwd)
             if cwd is not None and role.backend in set(target_workflow_backends()):
                 from zf.runtime.environment_usage import guarded_provider_argv
 
-                provider_argv = guarded_provider_argv(cwd, argv)
+                provider_argv = guarded_provider_argv(cwd, provider_argv)
             command = shlex.join([*prefix, *provider_argv])
             env_prefix = self._agent_env_prefix(cwd)
             if env_prefix:

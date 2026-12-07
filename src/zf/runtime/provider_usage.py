@@ -152,18 +152,21 @@ def _normalize_bucket(value: dict[str, Any]) -> dict[str, int]:
             "cachedInputTokens",
             "cache_read_input_tokens",
             "cacheReadInputTokens",
+            "cachedReadTokens",
         ),
         "cache_creation_input_tokens": (
             "cache_creation_input_tokens",
             "cacheCreationInputTokens",
             "cache_write_input_tokens",
             "cacheWriteInputTokens",
+            "cachedWriteTokens",
         ),
         "reasoning_tokens": (
             "reasoning_tokens",
             "reasoningTokens",
             "reasoning_output_tokens",
             "reasoningOutputTokens",
+            "thoughtTokens",
         ),
         "total_tokens": (
             "total_tokens",

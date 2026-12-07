@@ -407,3 +407,86 @@ def test_web_kanban_accepts_acp_providers_and_model_catalog_supports_backend_par
         assert body["ok"] is True
         assert body["reply"]["backend"] == "qoder-headless"
         assert body["reply"]["answer"] == "hello from acp (loaded=False)"
+
+
+def test_acp_headless_normalizes_camel_case_usage_and_sets_plan_mode_for_read_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zf.web.acp_headless import _merge_acp_usage
+
+    merged: dict = {}
+    _merge_acp_usage(
+        merged,
+        {
+            "inputTokens": 2339,
+            "outputTokens": 74,
+            "cachedReadTokens": 7134,
+            "cachedWriteTokens": 12,
+            "thoughtTokens": 64,
+            "totalTokens": 9547,
+            "used": 1024,
+            "size": 1048576,
+        },
+    )
+    assert merged == {
+        "input_tokens": 2339,
+        "output_tokens": 74,
+        "cached_input_tokens": 7134,
+        "cache_creation_input_tokens": 12,
+        "reasoning_tokens": 64,
+        "total_tokens": 9547,
+        "context_used_tokens": 1024,
+        "context_window_tokens": 1048576,
+    }
+
+    fake_agy = tmp_path / "agy"
+    fake_agy.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake_agy.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+    monkeypatch.delenv("ZF_KANBAN_AGENT_ANTIGRAVITY_HEADLESS_CMD", raising=False)
+    agy_backend = AcpHeadlessBackend("antigravity")
+    assert "--dangerously-skip-permissions" in agy_backend._build_argv(permission_profile="workspace_writer")
+    assert "--dangerously-skip-permissions" not in agy_backend._build_argv(permission_profile="read_only")
+
+    # Verify session/set_mode(plan) is sent for read_only when session/new advertises plan mode.
+    script = tmp_path / "fake_agy_modes.py"
+    script.write_text(
+        """
+import json, sys
+mode_set = ""
+for raw in sys.stdin:
+    req = json.loads(raw)
+    rid = req.get("id")
+    m = req.get("method")
+    if m == "initialize":
+        sys.stdout.write(json.dumps({"jsonrpc":"2.0","id":rid,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":True}}}) + "\\n")
+    elif m == "session/new":
+        sys.stdout.write(json.dumps({"jsonrpc":"2.0","id":rid,"result":{"sessionId":"s1","modes":{"currentModeId":"default","availableModes":[{"id":"default"},{"id":"plan"}]}}}) + "\\n")
+    elif m == "session/set_mode":
+        mode_set = req.get("params", {}).get("modeId", "")
+        sys.stdout.write(json.dumps({"jsonrpc":"2.0","id":rid,"result":{}}) + "\\n")
+    elif m == "session/prompt":
+        sys.stdout.write(json.dumps({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":f"mode={mode_set}"}}}}) + "\\n")
+        sys.stdout.write(json.dumps({"jsonrpc":"2.0","id":rid,"result":{"stopReason":"end_turn","usage":{"inputTokens":10,"outputTokens":5,"cachedReadTokens":20,"totalTokens":35}}}) + "\\n")
+    sys.stdout.flush()
+""".strip()
+        + "\n",
+        encoding="utf-8",
+    )
+    b = AcpHeadlessBackend("antigravity", command=f"{sys.executable} {script}")
+    res = b.run_turn(
+        prompt="check mode",
+        cwd=tmp_path,
+        system_prompt="",
+        thread_id="t-ro",
+        provider_session_id="",
+        on_session_id=lambda _s: None,
+        on_message=None,
+        timeout_s=10.0,
+        permission_profile="read_only",
+    )
+    assert res.ok is True
+    assert res.reply == "mode=plan"
+    assert res.usage["input_tokens"] == 10
+    assert res.usage["cached_input_tokens"] == 20
+    assert res.usage["total_tokens"] == 35

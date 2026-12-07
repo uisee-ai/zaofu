@@ -253,7 +253,7 @@ PROVIDERS: tuple[ProviderDescriptor, ...] = (
             "AGY_HOME",
         ),
         skill_discovery_dirs=(".agy/skills", ".agents/skills"),
-        token_accounting="combined_includes_cache",
+        token_accounting="fresh_plus_cache",
         cost_provider="google",
         supports_hooks=False,
         hook_namespace="provider.hook",

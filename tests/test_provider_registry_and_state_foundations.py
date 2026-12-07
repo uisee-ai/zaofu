@@ -85,11 +85,30 @@ def test_flow_id_and_recommender_do_not_silently_fallback_new_providers_to_claud
 
 def test_provider_usage_and_cost_catalog_do_not_misattribute_new_providers_as_claude() -> None:
     usage = {"input_tokens": 1000, "cached_input_tokens": 400, "output_tokens": 100}
-    claude_receipt = canonical_usage_tokens(usage, backend="claude-code")
-    assert claude_receipt["input_semantics"] == "fresh_plus_cache"
-    assert claude_receipt["total_tokens"] == 1500
+    for backend in ("claude-code", "antigravity", "antigravity-headless"):
+        receipt = canonical_usage_tokens(usage, backend=backend)
+        assert receipt["input_semantics"] == "fresh_plus_cache"
+        assert receipt["total_tokens"] == 1500
 
-    for backend in ("codex", "dsh", "qoder", "antigravity", "dsh-headless", "antigravity-headless"):
+    # Verified against live agy 1.5.25 ACP camelCase usage payload:
+    # inputTokens (2339) + cachedReadTokens (7134) + outputTokens (74) == totalTokens (9547).
+    agy_receipt = canonical_usage_tokens(
+        {
+            "inputTokens": 2339,
+            "outputTokens": 74,
+            "cachedReadTokens": 7134,
+            "cachedWriteTokens": 0,
+            "thoughtTokens": 64,
+            "totalTokens": 9547,
+        },
+        backend="antigravity-headless",
+    )
+    assert agy_receipt["fresh_input_tokens"] == 2339
+    assert agy_receipt["cache_read_input_tokens"] == 7134
+    assert agy_receipt["reasoning_output_tokens"] == 64
+    assert agy_receipt["total_tokens"] == 9547
+
+    for backend in ("codex", "dsh", "qoder", "dsh-headless", "qoder-headless"):
         receipt = canonical_usage_tokens(usage, backend=backend)
         assert receipt["input_semantics"] == "combined_includes_cache"
         assert receipt["fresh_input_tokens"] == 600

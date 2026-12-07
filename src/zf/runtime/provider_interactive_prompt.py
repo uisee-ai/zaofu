@@ -28,6 +28,8 @@ _INTERACTIVE_PROMPT_MARKERS: tuple[tuple[str, str], ...] = (
     ("login_required", "session expired"),
     ("login_required", "please log in"),
     ("trust_prompt", "do you trust the files"),
+    ("trust_prompt", "do you trust the contents of this project"),
+    ("trust_prompt", "yes, i trust this folder"),
 )
 
 

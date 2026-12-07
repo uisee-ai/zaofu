@@ -379,7 +379,7 @@ class AcpHeadlessBackend:
         self._on_permission_request = on_permission_request
         self._telemetry_env: dict[str, str] = {}
 
-    def _build_argv(self) -> list[str]:
+    def _build_argv(self, *, permission_profile: str = "") -> list[str]:
         override = self._command_override or (
             os.environ.get(self.descriptor.headless_cmd_env, "").strip()
             if self.descriptor.headless_cmd_env
@@ -392,7 +392,14 @@ class AcpHeadlessBackend:
         binary = resolve_cli_binary(self.descriptor)
         if not binary:
             return []
-        return [binary, *self.descriptor.acp_args]
+        argv = [binary, *self.descriptor.acp_args]
+        if (
+            self.descriptor.workflow_id == "antigravity"
+            and permission_profile in _FULL_ACCESS_PROFILES
+            and "--dangerously-skip-permissions" not in argv
+        ):
+            argv.append("--dangerously-skip-permissions")
+        return argv
 
     def available(self) -> bool:
         argv = self._build_argv()
@@ -424,7 +431,7 @@ class AcpHeadlessBackend:
         on_permission_request: PermissionCallback | None = None,
         **_extra: Any,
     ) -> HeadlessTurnResult:
-        argv = self._build_argv()
+        argv = self._build_argv(permission_profile=permission_profile)
         if not argv:
             return _backend_failure(self.backend_id, thread_id, f"{self.backend_id} command is unavailable")
 
@@ -504,9 +511,7 @@ class AcpHeadlessBackend:
                 )
             elif kind == "usage_update":
                 u = update.get("usage") if isinstance(update.get("usage"), dict) else update
-                for k in ("input_tokens", "output_tokens", "cached_input_tokens", "total_tokens"):
-                    if isinstance(u.get(k), int):
-                        usage[k] = u[k]
+                _merge_acp_usage(usage, u)
 
         env = terminal_subprocess_env()
         env.update(self._telemetry_env)
@@ -554,6 +559,8 @@ class AcpHeadlessBackend:
             agent_caps = init_result.get("agentCapabilities") if isinstance(init_result.get("agentCapabilities"), dict) else {}
             supports_load = bool(agent_caps.get("loadSession"))
 
+            session_modes: set[str] = set()
+            session_config_ids: set[str] = set()
             if provider_session_id and supports_load:
                 origin_state["mode"] = "replay"
                 try:
@@ -563,6 +570,8 @@ class AcpHeadlessBackend:
                         timeout=min(30.0, remaining_timeout()),
                     )
                     active_session_id = str(load_res.get("sessionId") or provider_session_id)
+                    session_modes = _available_acp_mode_ids(load_res)
+                    session_config_ids = _available_acp_config_ids(load_res)
                     resumed = True
                 except Exception as exc:
                     fallback_reason = f"acp session/load failed ({exc}); opened fresh session"
@@ -585,14 +594,42 @@ class AcpHeadlessBackend:
                     or new_res.get("session_id")
                     or ""
                 ).strip()
+                session_modes = _available_acp_mode_ids(new_res)
+                session_config_ids = _available_acp_config_ids(new_res)
             if active_session_id:
                 on_session_id(active_session_id)
+
+            if active_session_id and permission_profile == "read_only" and (
+                "plan" in session_modes or (resumed and self.descriptor.workflow_id == "antigravity")
+            ):
+                try:
+                    client.request(
+                        "session/set_mode",
+                        {"sessionId": active_session_id, "modeId": "plan"},
+                        timeout=min(10.0, remaining_timeout()),
+                    )
+                except Exception:
+                    pass
 
             if model and active_session_id:
                 try:
                     client.request(
                         "session/set_model",
                         {"sessionId": active_session_id, "modelId": model},
+                        timeout=min(10.0, remaining_timeout()),
+                    )
+                except Exception:
+                    pass
+
+            if thinking_level and active_session_id and "thought_level" in session_config_ids:
+                try:
+                    client.request(
+                        "session/set_config_option",
+                        {
+                            "sessionId": active_session_id,
+                            "configId": "thought_level",
+                            "value": str(thinking_level).strip().lower(),
+                        },
                         timeout=min(10.0, remaining_timeout()),
                     )
                 except Exception:
@@ -624,7 +661,7 @@ class AcpHeadlessBackend:
 
             stop_reason = str(prompt_result.get("stopReason") or "end_turn")
             if isinstance(prompt_result.get("usage"), dict):
-                usage.update(prompt_result["usage"])
+                _merge_acp_usage(usage, prompt_result["usage"])
             if stop_reason == "cancelled" or is_agent_session_run_cancelled(key):
                 return HeadlessTurnResult(
                     ok=False,
@@ -683,6 +720,49 @@ class AcpHeadlessBackend:
             stop_watcher.set()
             if client is not None:
                 client.close()
+
+
+def _merge_acp_usage(target: dict[str, Any], raw: dict[str, Any]) -> None:
+    """Merge ACP snake_case or camelCase usage counters into canonical keys."""
+    mapping = (
+        ("input_tokens", ("input_tokens", "inputTokens")),
+        ("output_tokens", ("output_tokens", "outputTokens")),
+        ("cached_input_tokens", ("cached_input_tokens", "cachedInputTokens", "cachedReadTokens", "cacheReadInputTokens")),
+        ("cache_creation_input_tokens", ("cache_creation_input_tokens", "cacheCreationInputTokens", "cachedWriteTokens")),
+        ("reasoning_tokens", ("reasoning_tokens", "reasoningTokens", "thoughtTokens")),
+        ("total_tokens", ("total_tokens", "totalTokens")),
+        ("context_used_tokens", ("context_used_tokens", "used")),
+        ("context_window_tokens", ("context_window_tokens", "size")),
+    )
+    for canonical, aliases in mapping:
+        for key in aliases:
+            val = raw.get(key)
+            if isinstance(val, int) and not isinstance(val, bool):
+                target[canonical] = val
+                break
+
+
+def _available_acp_mode_ids(payload: dict[str, Any]) -> set[str]:
+    modes = payload.get("modes")
+    out: set[str] = set()
+    if isinstance(modes, dict):
+        for item in modes.get("availableModes") or []:
+            if isinstance(item, dict) and item.get("id"):
+                out.add(str(item["id"]))
+    for opt in payload.get("configOptions") or []:
+        if isinstance(opt, dict) and opt.get("id") == "mode":
+            for choice in opt.get("options") or []:
+                if isinstance(choice, dict) and choice.get("value"):
+                    out.add(str(choice["value"]))
+    return out
+
+
+def _available_acp_config_ids(payload: dict[str, Any]) -> set[str]:
+    out: set[str] = set()
+    for opt in payload.get("configOptions") or []:
+        if isinstance(opt, dict) and opt.get("id"):
+            out.add(str(opt["id"]))
+    return out
 
 
 def _extract_acp_text(update: dict[str, Any]) -> str:

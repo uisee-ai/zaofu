@@ -21,6 +21,7 @@ from zf.runtime.provider_adapters_extra import (
     DshAdapter,
     QoderAdapter,
     extract_agent_markers_from_probe,
+    prepare_provider_launch_argv,
     probe_has_known_agent,
     tui_spec_for_backend,
 )
@@ -48,9 +49,24 @@ def test_workflow_adapters_resolve_all_five_providers_and_aliases() -> None:
     qcmd = get_adapter("qoder").build_command(qoder_role, session_id="q-1", is_resume=True)
     assert "--resume" in qcmd and "q-1" in qcmd
 
-    agy_role = RoleConfig(name="dev", backend="antigravity")
+    agy_role = RoleConfig(name="dev", backend="antigravity", model="gemini-4-neon-high", agent="reviewer")
     acmd = get_adapter("antigravity").build_command(agy_role, session_id="conv-agy-1", is_resume=True)
+    assert "--dangerously-skip-permissions" in acmd
+    assert "--model" in acmd and "gemini-4-neon-high" in acmd
     assert "--resume" in acmd and "conv-agy-1" in acmd
+    assert "--agent" in acmd and "reviewer" in acmd
+
+    # Antigravity ready_pattern must match standalone '>' prompt and NOT trust dialog options.
+    import re
+
+    pat = re.compile(get_adapter("antigravity").ready_pattern)
+    assert pat.search("────────────\n>\n────────────") is not None
+    assert pat.search("> Yes, I trust this folder\n  No, exit") is None
+
+    launch_argv = prepare_provider_launch_argv("antigravity", acmd, Path("/tmp/demo-work"))
+    assert "--settings" in launch_argv
+    settings_payload = json.loads(launch_argv[launch_argv.index("--settings") + 1])
+    assert settings_payload == {"trustedWorkspaces": [str(Path("/tmp/demo-work").resolve())]}
 
 
 def test_tmux_transport_liveness_recognizes_node_and_shell_hosted_new_providers() -> None:
@@ -125,6 +141,13 @@ def test_provider_interactive_prompt_detects_new_provider_blockers() -> None:
     assert provider_interactive_prompt_marker("Please run dsh login to continue", backend="dsh") == "login_required"
     assert provider_interactive_prompt_marker("Waiting for approval to run shell", backend="qoder") == "permission_confirmation"
     assert provider_interactive_prompt_marker("Please sign in to Antigravity", backend="antigravity") == "login_required"
+    assert (
+        provider_interactive_prompt_marker(
+            "Do you trust the contents of this project?\n> Yes, I trust this folder",
+            backend="antigravity",
+        )
+        == "trust_prompt"
+    )
 
 
 def test_preflight_and_channel_preflight_support_new_providers_without_claude_fallback(

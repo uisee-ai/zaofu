@@ -8,6 +8,7 @@ qodercli), and Antigravity CLI (agy), plus a shared transport-agnostic
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 from pathlib import Path
 import re
 from typing import Any
@@ -86,6 +87,8 @@ _TUI_SPECS: dict[str, ProviderTuiSpec] = {
         blocker_patterns=(
             ("login_required", "agy login"),
             ("login_required", "sign in to antigravity"),
+            ("trust_prompt", "do you trust the contents of this project"),
+            ("trust_prompt", "yes, i trust this folder"),
             ("permission_confirmation", "approve action"),
         ),
         supports_hooks=False,
@@ -200,7 +203,12 @@ class QoderAdapter(BackendAdapter):
 
 
 class AntigravityAdapter(BackendAdapter):
-    """Workflow TUI adapter for Antigravity CLI (`agy`)."""
+    """Workflow TUI adapter for Antigravity CLI (`agy`).
+
+    Aligns with `ClaudeCodeAdapter` for unattended ZaoFu workflow workers:
+    trusted worker processes launch with `--dangerously-skip-permissions` while
+    semantic decisions remain with OA/kernel controlled actions.
+    """
 
     def build_command(
         self,
@@ -212,16 +220,28 @@ class AntigravityAdapter(BackendAdapter):
     ) -> list[str]:
         validate_provider_session_config(role, capabilities=self.capabilities)
         binary = resolve_cli_binary("antigravity") or "agy"
-        cmd = [binary]
+        cmd = [binary, "--dangerously-skip-permissions"]
+        for path in role.constraints.allowed_paths:
+            cmd.extend(["--add-dir", path])
         if role.model and role.model != "placeholder":
             cmd.extend(["--model", role.model])
         if is_resume and session_id:
             cmd.extend(["--resume", session_id])
+        provider_session = role.provider_session
+        if provider_session is not None and provider_session.effort:
+            cmd.extend(["--effort", provider_session.effort])
+        agent = (
+            provider_session.agent
+            if provider_session is not None and provider_session.agent
+            else role.agent
+        )
+        if agent:
+            cmd.extend(["--agent", agent])
         return cmd
 
     @property
     def ready_pattern(self) -> str:
-        return r"[❯›>]"
+        return r"(?m)^\s*[❯›>]\s*$"
 
     @property
     def post_ready_delay_s(self) -> float:
@@ -279,6 +299,28 @@ def probe_has_known_agent(probe: dict[str, Any], backend: str = "") -> bool:
     return True
 
 
+def prepare_provider_launch_argv(
+    backend: object,
+    argv: list[str],
+    cwd: Path | None,
+) -> list[str]:
+    """Attach per-launch flags that depend on the resolved execution cwd.
+
+    For Antigravity CLI (`agy`), inject an ephemeral `--settings` payload
+    authorizing `trustedWorkspaces: [cwd]` so unattended tmux workers skip the
+    first-run folder trust modal without mutating the user's host settings.json.
+    """
+    canonical = canonical_backend_id(backend)
+    out = list(argv)
+    if canonical == "antigravity" and cwd is not None and "--settings" not in out:
+        settings_json = json.dumps(
+            {"trustedWorkspaces": [str(Path(cwd).resolve())]},
+            separators=(",", ":"),
+        )
+        out.extend(["--settings", settings_json])
+    return out
+
+
 EXTRA_ADAPTERS: dict[str, type[BackendAdapter]] = {
     "dsh": DshAdapter,
     "qoder": QoderAdapter,
@@ -293,6 +335,7 @@ __all__ = [
     "ProviderTuiSpec",
     "QoderAdapter",
     "extract_agent_markers_from_probe",
+    "prepare_provider_launch_argv",
     "probe_has_known_agent",
     "tui_spec_for_backend",
 ]
