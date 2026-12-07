@@ -106,11 +106,13 @@ class TerminalService:
         usage_service: TerminalUsageService | None = None,
         capability_cache: TerminalCapabilityCache | None = None,
         usage_binding_wait_seconds: float = 2.0,
+        zf_config: object | None = None,
     ) -> None:
         self.project_id = project_id
         self.project_root = Path(project_root).resolve(strict=False)
         self.state_dir = Path(state_dir).resolve(strict=False)
         self.config = config
+        self.zf_config = zf_config
         self.allowed_providers = tuple(allowed_providers)
         self.registry = TerminalRegistry(
             self.state_dir,
@@ -288,7 +290,8 @@ class TerminalService:
                     )
                 else:
                     try:
-                        binding = self.usage.bind_codex_reference(native_id, self.project_root)
+                        record_cwd = Path(record.project_root) if record.project_root else self.project_root
+                        binding = self.usage.bind_codex_reference(native_id, record_cwd)
                     except (OSError, ValueError, RuntimeError):
                         continue
                     if record.provider_session_id and binding.status != "bound":
@@ -412,13 +415,15 @@ class TerminalService:
         linked_task_id: str = "",
         linked_binding_key: str = "",
         link_mode: str = "standalone",
+        stage: str = "",
+        resume_native: bool = False,
     ) -> TerminalSessionRecord:
         self._require_capability()
         clean_link_mode = str(link_mode or "standalone").strip().lower() or "standalone"
-        if clean_link_mode not in {"standalone", "takeover"}:
+        if clean_link_mode not in {"standalone", "takeover", "resume"}:
             raise TerminalRuntimeError(
                 "invalid_terminal_link_mode",
-                f"link_mode {clean_link_mode!r} must be standalone or takeover",
+                f"link_mode {clean_link_mode!r} must be standalone, takeover, or resume",
                 status_code=422,
             )
         clean_linked_task = str(linked_task_id or "").strip()
@@ -443,6 +448,28 @@ class TerminalService:
                 "slot must match [A-Za-z0-9][A-Za-z0-9_.-]{0,63}",
                 status_code=422,
             )
+        resume_plan = None
+        if clean_linked_task and (resume_native or clean_link_mode == "resume"):
+            from zf.web.task_worktree_cwd import resolve_terminal_native_resume
+
+            try:
+                resume_plan = resolve_terminal_native_resume(
+                    state_dir=self.state_dir,
+                    project_root=self.project_root,
+                    config=self.zf_config,
+                    provider=provider,
+                    linked_task_id=clean_linked_task,
+                    stage=stage,
+                    force_takeover=(clean_link_mode == "takeover"),
+                )
+            except ValueError as exc:
+                raise TerminalRuntimeError(
+                    "native_resume_unavailable",
+                    str(exc),
+                    status_code=409,
+                ) from exc
+            if not clean_linked_binding:
+                clean_linked_binding = resume_plan.binding_key
 
         def create(value: dict[str, object]) -> TerminalSessionRecord:
             sessions = self._records(value)
@@ -468,7 +495,13 @@ class TerminalService:
             ) + 1
             session_id = f"term-{uuid4().hex[:16]}"
             agent_name = f"zf{session_id.removeprefix('term-')[:14]}"
-            launch = self.usage.prepare_launch(provider, self.project_root)
+            target_cwd = resume_plan.cwd if resume_plan is not None else self.project_root
+            launch = self.usage.prepare_launch(provider, target_cwd)
+            effective_args = (
+                resume_plan.provider_args
+                if resume_plan is not None
+                else launch.provider_args
+            )
             runtime = self.backend.ensure_project_runtime(self.herdr_session_name)
             runtime_state = self._runtime(value)
             registered_workspace = str(runtime_state.get("workspace_id") or "")
@@ -476,11 +509,11 @@ class TerminalService:
                 resource = self.backend.create_terminal(
                     runtime=runtime,
                     workspace_id=registered_workspace,
-                    project_root=self.project_root,
+                    project_root=target_cwd,
                     label=_clean_title(title, f"{provider} · {slot}"),
                     agent_name=agent_name,
                     provider_kind=provider_kind,
-                    provider_args=launch.provider_args,
+                    provider_args=effective_args,
                     start_timeout_seconds=self.config.provider_start_timeout_seconds,
                 )
             except TerminalRuntimeError as exc:
@@ -489,19 +522,29 @@ class TerminalService:
                     resource = self.backend.create_terminal(
                         runtime=runtime,
                         workspace_id="",
-                        project_root=self.project_root,
+                        project_root=target_cwd,
                         label=_clean_title(title, f"{provider} · {slot}"),
                         agent_name=agent_name,
                         provider_kind=provider_kind,
-                        provider_args=launch.provider_args,
+                        provider_args=effective_args,
                         start_timeout_seconds=self.config.provider_start_timeout_seconds,
                     )
                 else:
                     raise
             try:
-                if resource.native_id and provider == "codex":
+                if resume_plan is not None:
+                    binding = (
+                        self.usage.bind_codex_reference(resume_plan.provider_session_id, target_cwd)
+                        if provider == "codex" and not resume_plan.native_history_path
+                        else TerminalUsageBinding(
+                            "bound",
+                            resume_plan.provider_session_id,
+                            resume_plan.native_history_path,
+                        )
+                    )
+                elif resource.native_id and provider == "codex":
                     binding = self.usage.bind_codex_reference(
-                        resource.native_id, self.project_root
+                        resource.native_id, target_cwd
                     )
                 else:
                     binding = self.usage.complete_launch(
@@ -520,7 +563,7 @@ class TerminalService:
                 provider=provider,
                 provider_kind=provider_kind,
                 project_id=self.project_id,
-                project_root=str(self.project_root),
+                project_root=str(target_cwd),
                 state="active",
                 generation=generation,
                 created_at=timestamp,
@@ -530,8 +573,8 @@ class TerminalService:
                 tab_id=resource.tab_id,
                 pane_id=resource.pane_id,
                 terminal_id=resource.terminal_id,
-                herdr_native_id=resource.native_id,
-                native_session_source=resource.native_session_source,
+                herdr_native_id=resource.native_id or (resume_plan.provider_session_id if resume_plan is not None else ""),
+                native_session_source=resource.native_session_source or ("task_resume" if resume_plan is not None else ""),
                 launch_mode=resource.launch_mode,
                 agent_name=resource.agent_name,
                 provider_session_id=binding.provider_session_id,

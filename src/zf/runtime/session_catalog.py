@@ -237,7 +237,7 @@ def _collect_agent_sessions(state_dir: Path, project_root: Path) -> list[dict[st
                 "turn_seq": int(data.get("turn_seq") or 0),
                 "scope": scope,
                 "thread_key": tkey,
-                "cwd": str(project_root),
+                "cwd": str(data.get("active_workdir") or project_root),
                 "status": "active" if str(data.get("status") or "idle") != "archived" else "archived",
                 "binding_source": "zaofu_agent_thread",
                 "linked_task_ids": [task_id] if task_id else [],

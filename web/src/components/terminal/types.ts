@@ -68,7 +68,9 @@ export interface TerminalSession {
   agent_status?: "working" | "blocked" | "idle" | "done" | "";
   linked_task_id?: string;
   linked_binding_key?: string;
-  link_mode?: "standalone" | "takeover" | string;
+  link_mode?: "standalone" | "takeover" | "resume" | string;
+  cwd?: string;
+  provider_session_id?: string;
   usage?: TerminalUsage;
 }
 

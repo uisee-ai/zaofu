@@ -446,6 +446,10 @@ def doctor_sidecar_refs(
 def _looks_like_sidecar_descriptor(value: dict[str, Any]) -> bool:
     if not any(key in value for key in ("ref", "raw_ref", "path")):
         return False
+    # Pre-relocation plan_ports submissions carry workdir-relative refs paired with
+    # `logical_name` rather than state_dir-relative `sidecar-ref.v1` descriptors.
+    if "logical_name" in value and str(value.get("ref_schema_version") or "") != SIDECAR_REF_SCHEMA_VERSION:
+        return False
     if "sha256" in value:
         return True
     schema = str(value.get("schema_version") or value.get("artifact_type") or "")

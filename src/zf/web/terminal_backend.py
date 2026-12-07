@@ -147,6 +147,7 @@ class TerminalSessionRecord:
             "linked_task_id": self.linked_task_id,
             "linked_binding_key": self.linked_binding_key,
             "link_mode": self.link_mode,
+            "cwd": self.project_root,
         }
         if usage is not None:
             value["usage"] = usage

@@ -15,6 +15,8 @@ import type {
   TargetedResumeResult,
   TaskStageSessionBinding,
 } from "../../api/types";
+import { createTerminalSession } from "../terminal/api";
+import type { TerminalProvider } from "../terminal/types";
 import {
   formatResumeCommand,
   partitionProjectSessions,
@@ -49,6 +51,7 @@ export function TaskSessionControlPanel({
   const [adoptNotice, setAdoptNotice] = useState("");
   const [resumeMode, setResumeMode] = useState<"auto" | "native" | "handoff">("auto");
   const [resumeBusy, setResumeBusy] = useState(false);
+  const [terminalResumeBusy, setTerminalResumeBusy] = useState(false);
   const [resumeResult, setResumeResult] = useState<TargetedResumeResult | null>(null);
   const [resumeNotice, setResumeNotice] = useState("");
   const [catalogOpen, setCatalogOpen] = useState(false);
@@ -207,6 +210,51 @@ export function TaskSessionControlPanel({
     }
   }
 
+  async function onResumeInWebTerminal() {
+    setTerminalResumeBusy(true);
+    setResumeNotice("");
+    try {
+      const plan = resumeResult?.ok
+        ? resumeResult
+        : await resumeTaskSession(effectiveProject, taskId, {
+            stage,
+            workflow_run_id: workflowRunId || undefined,
+            role_instance: roleInstance || undefined,
+            mode: "native",
+          });
+      setResumeResult(plan);
+      if (!plan.ok || plan.resolved_mode !== "native") {
+        setResumeNotice(plan.error || plan.reason || "无法在 Web Terminal 原生续接（未找到可复用的原生会话）");
+        return;
+      }
+      const provider = (plan.provider || "codex") as TerminalProvider;
+      const safeSlot = `resume-${taskId}`.replace(/[^A-Za-z0-9_.-]+/g, "-").slice(0, 60);
+      const resp = await createTerminalSession(
+        effectiveProject,
+        provider,
+        safeSlot,
+        `${taskId} 原会话 (${plan.stage || stage})`,
+        {
+          linked_task_id: taskId,
+          linked_binding_key: plan.binding_key || undefined,
+          link_mode: "resume",
+          stage: plan.stage || stage,
+          resume_native: true,
+        },
+      );
+      if (!resp.session) {
+        setResumeNotice(resp.reason || "Web Terminal 原会话启动失败");
+      } else {
+        setResumeNotice(`已在 Web Terminal 启动原会话 ${resp.session.session_id}（请切换至 Terminal 标签页操作）`);
+        if (catalogOpen) await refreshCatalog();
+      }
+    } catch (err) {
+      setResumeNotice(`Web Terminal 续接失败：${String(err)}`);
+    } finally {
+      setTerminalResumeBusy(false);
+    }
+  }
+
   const writeOwner = lease?.write_owner || "kernel";
   const isTakenOver = writeOwner !== "kernel";
   const resumeCmd = formatResumeCommand(lease?.resume_argv);
@@ -288,6 +336,15 @@ export function TaskSessionControlPanel({
           data-testid="btn-targeted-resume"
         >
           {resumeBusy ? "生成恢复计划…" : "重启后恢复本任务会话"}
+        </button>
+        <button
+          type="button"
+          className="icon-button"
+          disabled={terminalResumeBusy}
+          onClick={() => { void onResumeInWebTerminal(); }}
+          data-testid="btn-resume-web-terminal"
+        >
+          {terminalResumeBusy ? "正在打开原会话终端…" : "在 Web Terminal 续接原会话"}
         </button>
       </div>
       {resumeResult?.ok && (

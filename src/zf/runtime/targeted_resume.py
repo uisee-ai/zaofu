@@ -354,9 +354,15 @@ def plan_targeted_resume(
         binding_key, found = _select_task_binding(
             registry, task_id=task_id, stage=resolved_stage, workflow_run_id=resolved_run,
         )
+        if not found and resolved_stage:
+            binding_key, found = _select_task_binding(
+                registry, task_id=task_id, stage="", workflow_run_id=resolved_run,
+            )
+            if found:
+                resolved_stage = str(found.get("stage") or resolved_stage)
         if found:
             binding = found
-            resolved_role_instance = resolved_role_instance or str(binding.get("bound_role_instance") or "")
+            resolved_role_instance = resolved_role_instance or str(binding.get("bound_role_instance") or binding.get("current_role_instance") or "")
             resolved_stage = resolved_stage or str(binding.get("stage") or "impl")
             resolved_run = resolved_run or str(binding.get("workflow_run_id") or "manual")
         else:
@@ -598,6 +604,9 @@ def execute_targeted_resume(
                 b["provider_session_id"] = plan["provider_session_id"]
                 b["resume_generation"] = int(b.get("resume_generation") or 0) + 1
                 b["handoff_packet_ref"] = handoff_packet_ref
+            elif plan["provider_session_id"] and not b.get("provider_session_id"):
+                b["provider_session_id"] = plan["provider_session_id"]
+                b["session_id"] = plan["provider_session_id"]
             b["last_resume_mode"] = plan["resolved_mode"]
             b["last_resumed_at"] = now
             b["resume_count"] = int(b.get("resume_count") or 0) + 1

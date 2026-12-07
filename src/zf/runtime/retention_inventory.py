@@ -81,13 +81,17 @@ _CANONICAL_TOP_LEVEL = frozenset({
     "state",
     "task-attempts",
     "task_attempts.json",
+    "terminal-cost.jsonl",
+    "terminal-resource-registry.v1.json",
     "web-actions",
 })
 _AUDIT_TOP_LEVEL_DIRS = frozenset({
     "autoresearch",
     "briefings",
+    "fanouts",
     "resume_packets",
     "task_docs",
+    "workflow-requests",
 })
 _COORDINATION_TOP_LEVEL_DIRS = frozenset({
     "locks",
@@ -99,6 +103,8 @@ _ACTIVE_ATTEMPT_STATUSES = frozenset({"prepared", "delivering", "sent"})
 _REBUILDABLE_TOP_LEVEL_DIRS = frozenset({
     "hooks",
     "instructions",
+    "runtime-skills",
+    "tmp",
 })
 _REBUILDABLE_TOP_LEVEL_FILES = frozenset({
     "cost.jsonl",
@@ -586,8 +592,12 @@ def _classify_workdir(
             truth_scan_incomplete=False,
         )
         meta_valid = not issue and isinstance(value, Mapping)
-    else:
+    elif (workdir / "project").exists():
         meta_valid = False
+    else:
+        # Lightweight role runtime dir (e.g. Task Pipeline lane whose git worktree
+        # lives under workdirs/tasks/... rather than workdirs/<role>/project).
+        meta_valid = not manifest_blocked
     if manifest_blocked or not meta_valid:
         category, status, reason = "unknown", "blocked", "workdir_manifest_parse_failed"
     elif active:

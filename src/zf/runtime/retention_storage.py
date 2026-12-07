@@ -349,7 +349,8 @@ def classify_candidate_dir(
     files = list(iter_entries(cand_dir))
     consumed = {path.relative_to(root).as_posix() for path in files}
     manifest_obj = _read_json_mapping(cand_dir / "manifest.json")
-    if manifest_blocked or manifest_obj is None:
+    has_worktree = (cand_dir / "worktree").is_dir()
+    if manifest_blocked or (manifest_obj is None and not has_worktree):
         category, status, reason = "unknown", "blocked", "candidate_manifest_unproven"
     else:
         category, status, reason = "active_candidate", "protected", "active_candidate_protected"

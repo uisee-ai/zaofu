@@ -247,3 +247,213 @@ def drift_is_in_repo_task_worktree_switch(
         return False
     prev_cwd = previous_snapshot.get("cwd")
     return is_in_repo_workdir(prev_cwd, project_root=project_root, state_dir=state_dir)
+
+
+@dataclass(frozen=True)
+class TaskNativeSessionSeed:
+    provider_session_id: str
+    binding_key: str
+    stage: str
+    cwd: str
+    source: str = "role_sessions.yaml"
+
+
+_HEADLESS_TO_PROVIDER = {
+    "codex-headless": "codex",
+    "codex": "codex",
+    "claude-headless": "claude-code",
+    "claude-code": "claude-code",
+    "claude": "claude-code",
+    "antigravity-headless": "antigravity",
+    "antigravity": "antigravity",
+    "agy": "antigravity",
+}
+_TERMINAL_TASK_STATES = frozenset({"done", "cancelled", "archived"})
+
+
+def _load_project_config_optional(project_root: Path) -> Any:
+    cfg_path = project_root / "zf.yaml"
+    if not cfg_path.is_file():
+        return None
+    try:
+        from zf.core.config.loader import load_config
+
+        return load_config(cfg_path)
+    except Exception:
+        return None
+
+
+def _task_is_safe_for_native_seed(
+    *,
+    state_dir: Path,
+    project_root: Path,
+    task_id: str,
+    binding_key: str,
+    role_instance: str,
+) -> bool:
+    """Allow native session seeding only when the task is terminal or human-taken-over."""
+    kanban_path = state_dir / "kanban.json"
+    if kanban_path.is_file():
+        try:
+            from zf.core.task.store import TaskStore
+
+            task = TaskStore(kanban_path).get(task_id)
+            if task is not None and str(getattr(task, "status", "") or "").lower() not in _TERMINAL_TASK_STATES:
+                # Active task: permit only if human takeover lease is explicitly held.
+                reg_path = state_dir / "role_sessions.yaml"
+                if not reg_path.is_file() or not role_instance:
+                    return False
+                from zf.core.state.role_sessions import RoleSessionRegistry
+
+                meta = RoleSessionRegistry(reg_path, project_root=str(project_root)).instance_meta().get(role_instance, {})
+                lease = meta.get("takeover_lease") if isinstance(meta, Mapping) else {}
+                owner = str((lease or {}).get("write_owner") or "kernel")
+                return owner != "kernel"
+        except Exception:
+            return False
+    # Not active in kanban.json (archived/completed) or terminal status: verify binding exists.
+    reg_path = state_dir / "role_sessions.yaml"
+    if not reg_path.is_file():
+        return False
+    try:
+        from zf.core.state.role_sessions import RoleSessionRegistry
+
+        reg = RoleSessionRegistry(reg_path, project_root=str(project_root))
+        binding = reg.task_stage_bindings().get(binding_key, {}) if binding_key else {}
+        if isinstance(binding, Mapping) and str(binding.get("status") or "").lower() in {"sealed", "archived"}:
+            return True
+        # Also allow when task is confirmed terminal in kanban.json or archived under kanban/*.json
+        if kanban_path.is_file():
+            from zf.core.task.store import TaskStore
+
+            task = TaskStore(kanban_path).get(task_id)
+            if task is not None and str(getattr(task, "status", "") or "").lower() in _TERMINAL_TASK_STATES:
+                return True
+        kanban_dir = state_dir / "kanban"
+        if kanban_dir.is_dir():
+            for archive_file in kanban_dir.glob("*.json"):
+                if task_id in archive_file.read_text(encoding="utf-8", errors="ignore"):
+                    return True
+    except Exception:
+        return False
+    return False
+
+
+def resolve_task_native_session_seed(
+    *,
+    state_dir: Path,
+    project_root: Path,
+    scope: str,
+    task_id: str,
+    backend: str,
+    effective_cwd: Path,
+    context: Mapping[str, Any] | None = None,
+    config: Any = None,
+) -> TaskNativeSessionSeed | None:
+    """Seed a task-scoped Kanban Agent thread with the completed task's native provider session."""
+    cleaned_task = str(task_id or "").strip()
+    if str(scope or "project") != "task" or not cleaned_task:
+        return None
+    norm_provider = _HEADLESS_TO_PROVIDER.get(str(backend or "").strip().lower(), "")
+    if not norm_provider:
+        return None
+    cfg = config if config is not None else _load_project_config_optional(project_root)
+    req_stage = str((context or {}).get("stage") or "").strip().lower()
+    stage_order: list[str] = []
+    for cand in (req_stage, "impl", ""):
+        if cand not in stage_order:
+            stage_order.append(cand)
+    from zf.runtime.targeted_resume import plan_targeted_resume
+
+    resolved_eff = Path(effective_cwd).resolve(strict=False)
+    for cand_stage in stage_order:
+        try:
+            plan = plan_targeted_resume(
+                state_dir=state_dir,
+                project_root=project_root,
+                config=cfg,
+                task_id=cleaned_task,
+                stage=cand_stage,
+                mode="native",
+                provider_override=norm_provider,
+            )
+        except Exception:
+            continue
+        if not plan.get("ok") or plan.get("resolved_mode") != "native":
+            continue
+        sid = str(plan.get("provider_session_id") or "").strip()
+        plan_cwd = str(plan.get("cwd") or "").strip()
+        if not sid or not plan.get("native_history_found") or not plan_cwd:
+            continue
+        if Path(plan_cwd).resolve(strict=False) != resolved_eff:
+            continue
+        if not _task_is_safe_for_native_seed(
+            state_dir=state_dir,
+            project_root=project_root,
+            task_id=cleaned_task,
+            binding_key=str(plan.get("binding_key") or ""),
+            role_instance=str(plan.get("role_instance") or ""),
+        ):
+            return None
+        return TaskNativeSessionSeed(
+            provider_session_id=sid,
+            binding_key=str(plan.get("binding_key") or ""),
+            stage=str(plan.get("stage") or cand_stage or "impl"),
+            cwd=plan_cwd,
+        )
+    return None
+
+
+@dataclass(frozen=True)
+class TerminalNativeResumePlan:
+    cwd: Path
+    provider_args: tuple[str, ...]
+    provider_session_id: str
+    native_history_path: str
+    binding_key: str
+    stage: str
+
+
+def resolve_terminal_native_resume(
+    *,
+    state_dir: Path,
+    project_root: Path,
+    config: Any,
+    provider: str,
+    linked_task_id: str,
+    stage: str = "",
+    force_takeover: bool = False,
+) -> TerminalNativeResumePlan:
+    """Resolve worktree cwd + native resume argv for a task-linked Web Terminal."""
+    from zf.runtime.targeted_resume import plan_targeted_resume
+
+    cfg = config if config is not None else _load_project_config_optional(project_root)
+    req_stage = str(stage or "").strip().lower()
+    stage_order = [req_stage] if req_stage else ["impl", ""]
+    last_error = "native resume unavailable"
+    for cand_stage in stage_order:
+        plan = plan_targeted_resume(
+            state_dir=state_dir,
+            project_root=project_root,
+            config=cfg,
+            task_id=linked_task_id,
+            stage=cand_stage,
+            mode="native",
+            provider_override=provider,
+            force_takeover=force_takeover,
+        )
+        if plan.get("ok") and plan.get("resolved_mode") == "native":
+            argv = [str(part) for part in (plan.get("resume_argv") or []) if str(part)]
+            cwd_str = str(plan.get("cwd") or "").strip()
+            sid = str(plan.get("provider_session_id") or "").strip()
+            if len(argv) >= 2 and cwd_str and sid and Path(cwd_str).is_dir():
+                return TerminalNativeResumePlan(
+                    cwd=Path(cwd_str).resolve(strict=False),
+                    provider_args=tuple(argv[1:]),
+                    provider_session_id=sid,
+                    native_history_path=str(plan.get("native_history_path") or ""),
+                    binding_key=str(plan.get("binding_key") or ""),
+                    stage=str(plan.get("stage") or cand_stage or "impl"),
+                )
+        last_error = str(plan.get("error") or plan.get("blocked_reason") or plan.get("fallback_reason") or last_error)
+    raise ValueError(last_error)

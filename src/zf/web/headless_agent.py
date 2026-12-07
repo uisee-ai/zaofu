@@ -1015,6 +1015,7 @@ class KanbanHeadlessAgent:
         from zf.web.task_worktree_cwd import (
             drift_is_in_repo_task_worktree_switch,
             resolve_task_handoff_cwd,
+            resolve_task_native_session_seed,
         )
 
         resolved_cwd = resolve_task_handoff_cwd(
@@ -1041,6 +1042,19 @@ class KanbanHeadlessAgent:
         with self.store.locked(thread_id):
             thread = self.store.load(scope=scope, task_id=task_id, thread_key=thread_key)
             provider_session_id = self.store.provider_session_id(thread, backend=backend)
+            native_seed = None
+            if not provider_session_id and not context.get("fresh_session"):
+                native_seed = resolve_task_native_session_seed(
+                    state_dir=self.state_dir,
+                    project_root=self.project_root,
+                    scope=scope,
+                    task_id=task_id,
+                    backend=backend,
+                    effective_cwd=effective_cwd,
+                    context=context,
+                )
+                if native_seed is not None:
+                    provider_session_id = native_seed.provider_session_id
             prev_snapshot = self.store.provider_permission_snapshot(thread, backend=backend)
             base_snapshot = build_provider_permission_snapshot(
                 backend=backend,
@@ -1242,6 +1256,14 @@ class KanbanHeadlessAgent:
                     "cwd": str(effective_cwd),
                     "source": resolved_cwd.source,
                     "rotated": worktree_rotated,
+                }
+            if native_seed is not None:
+                merged_telemetry["task_native_session_seed"] = {
+                    "seeded": True,
+                    "provider_session_id": native_seed.provider_session_id,
+                    "binding_key": native_seed.binding_key,
+                    "stage": native_seed.stage,
+                    "source": native_seed.source,
                 }
             if bridge_meta.get("injected"):
                 merged_telemetry["cross_provider_bridge"] = bridge_meta
