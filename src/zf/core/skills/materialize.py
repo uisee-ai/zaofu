@@ -105,7 +105,7 @@ def materialize_role_skills(
         if str(name).strip()
     }
     mode = config.runtime.skills.materialize
-    if mode in {"immutable", "project_shared"}:
+    if mode in {"immutable", "project_shared"} and provider_skill_root is None:
         published = publish_immutable_skill_set(
             config=config,
             project_root=project_root,
@@ -156,9 +156,10 @@ def materialize_role_skills(
         # A retry can then retire a partial copy even with a different next binding.
         if current - previous:
             atomic_write_text(inventory, json.dumps(sorted(previous | current)) + "\n")
+        projection_mode = "copy" if mode in {"immutable", "project_shared"} else mode
         for entry, source in projections:
             if source is not None:
-                _replace_projection(source_dir=source, dest_dir=target_root / entry.name, mode=mode)
+                _replace_projection(source_dir=source, dest_dir=target_root / entry.name, mode=projection_mode)
         retired = previous - current
         archive = None
         for name in sorted(retired):
