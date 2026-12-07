@@ -50,20 +50,31 @@ _TERMINAL_PROVIDER_BY_BACKEND = {
     "claude-headless": "claude-code",
     "codex": "codex",
     "codex-headless": "codex",
+    "dsh": "dsh",
+    "dsh-headless": "dsh",
+    "qoder": "qoder",
+    "qoder-headless": "qoder",
+    "antigravity": "antigravity",
+    "antigravity-headless": "antigravity",
     "opencode": "opencode",
     "pi": "pi",
 }
 
 
 def terminal_project_providers(config: Any) -> tuple[str, ...]:
-    """Project effective backends projected as launchable terminal providers."""
+    """Project effective terminal providers (explicit project list or derived from config)."""
 
-    candidates: list[object] = []
-    orchestrator = getattr(config, "orchestrator", None)
-    candidates.append(getattr(orchestrator, "backend", ""))
-    for role in getattr(config, "roles", ()) or ():
-        candidates.append(getattr(role, "backend", ""))
-        candidates.extend(getattr(role, "backends", ()) or ())
+    project = getattr(config, "project", None)
+    explicit = list(getattr(project, "terminal_providers", ()) or ())
+    if explicit:
+        candidates: list[object] = explicit
+    else:
+        candidates = []
+        orchestrator = getattr(config, "orchestrator", None)
+        candidates.append(getattr(orchestrator, "backend", ""))
+        for role in getattr(config, "roles", ()) or ():
+            candidates.append(getattr(role, "backend", ""))
+            candidates.extend(getattr(role, "backends", ()) or ())
 
     providers: list[str] = []
     for backend in candidates:

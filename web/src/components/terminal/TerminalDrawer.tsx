@@ -70,6 +70,9 @@ interface TerminalConnectionState {
 const PROVIDER_LABELS: Record<TerminalProvider, string> = {
   "claude-code": "Claude Code",
   codex: "Codex",
+  dsh: "DeepSeek Harness",
+  qoder: "Qoder",
+  antigravity: "Antigravity CLI",
   opencode: "OpenCode",
   pi: "Pi",
 };
@@ -480,6 +483,9 @@ export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, on
                         aria-hidden="true"
                       />
                       <span className="web-terminal-tab-label">{session.title}</span>
+                      <small data-provider-label={session.provider}>
+                        {PROVIDER_LABELS[session.provider] ?? session.provider} · {session.project_id}
+                      </small>
                       {session.state === "active" && session.agent_status && (
                         <small data-agent-status={session.agent_status}>
                           {{ idle: "Idle", working: "Working", blocked: "Needs input", done: "Done" }[session.agent_status]}

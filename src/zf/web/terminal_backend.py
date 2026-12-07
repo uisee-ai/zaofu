@@ -14,6 +14,9 @@ from typing import Protocol
 TERMINAL_PROVIDER_KINDS: dict[str, str] = {
     "claude-code": "claude",
     "codex": "codex",
+    "dsh": "dsh",
+    "qoder": "qoder",
+    "antigravity": "agy",
     "opencode": "opencode",
     "pi": "pi",
 }
@@ -62,6 +65,8 @@ class HerdrTerminalResource:
     terminal_id: str
     agent_name: str
     native_id: str = ""
+    native_session_source: str = ""
+    launch_mode: str = "agent_kind"
 
 
 @dataclass(frozen=True)
@@ -71,6 +76,7 @@ class TerminalAgent:
     provider: str
     status: str
     native_id: str = ""
+    native_session_source: str = ""
 
 
 @dataclass(frozen=True)
@@ -109,6 +115,8 @@ class TerminalSessionRecord:
     stopped_at: str = ""
     diagnostics: list[str] = field(default_factory=list)
     herdr_native_id: str = ""
+    native_session_source: str = ""
+    launch_mode: str = "agent_kind"
 
     @classmethod
     def from_mapping(cls, value: dict[str, object]) -> "TerminalSessionRecord":

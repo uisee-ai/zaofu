@@ -37,6 +37,15 @@ function canonicalBackend(value: unknown): string {
   if (raw === "codex" || raw === "codex-cli" || raw === "codex-app-server" || raw === "codex_headless") {
     return "codex-headless";
   }
+  if (raw === "dsh" || raw === "deepseek" || raw === "deepseek-harness" || raw === "dsh-acp" || raw === "dsh_headless") {
+    return "dsh-headless";
+  }
+  if (raw === "qoder" || raw === "qodercli" || raw === "qoder-acp" || raw === "qoder_headless") {
+    return "qoder-headless";
+  }
+  if (raw === "agy" || raw === "antigravity" || raw === "agy-acp" || raw === "agy-headless" || raw === "antigravity-acp" || raw === "antigravity_headless") {
+    return "antigravity-headless";
+  }
   return raw;
 }
 
@@ -287,6 +296,7 @@ function inheritedMessageEvents(
       continue;
     }
     if (message.role !== "assistant") continue;
+    const inheritedBackend = canonicalBackend((message as unknown as Record<string, unknown>).backend || "");
     events.push({
       id: `durable-start:${message.message_id}`,
       ts: message.created_at,
@@ -295,7 +305,7 @@ function inheritedMessageEvents(
         turn_id: turnId,
         message_event_id: parentMessageId ? `durable:${parentMessageId}` : "",
         thread_key: targetThreadId,
-        backend: "codex-headless",
+        backend: inheritedBackend,
         refs,
       },
     });
@@ -307,7 +317,7 @@ function inheritedMessageEvents(
         turn_id: turnId,
         message_event_id: parentMessageId ? `durable:${parentMessageId}` : "",
         thread_key: targetThreadId,
-        backend: "codex-headless",
+        backend: inheritedBackend,
         status: "completed",
         answer: message.content,
         refs,

@@ -1,5 +1,21 @@
-export type TerminalProvider = "claude-code" | "codex" | "opencode" | "pi";
+export type TerminalProvider =
+  | "claude-code"
+  | "codex"
+  | "dsh"
+  | "qoder"
+  | "antigravity"
+  | "opencode"
+  | "pi";
 export type TerminalAttachmentMode = "observe" | "control";
+
+export interface TerminalProviderInfo {
+  id: TerminalProvider;
+  label: string;
+  available: boolean;
+  reason: string;
+  launch_mode: string;
+  native_resume_supported: boolean;
+}
 
 export interface TerminalCapability {
   available: boolean;
@@ -58,6 +74,7 @@ export interface TerminalSessionsPage {
   enabled: boolean;
   backend: string;
   allowed_providers: TerminalProvider[];
+  providers?: TerminalProviderInfo[];
   allow_takeover: boolean;
   capability: TerminalCapability;
   sessions: TerminalSession[];

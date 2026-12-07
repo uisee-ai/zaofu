@@ -171,6 +171,37 @@ class TerminalService:
             raise TerminalRegistryError("terminal registry runtime must be an object")
         return runtime
 
+    def _provider_availability_list(self) -> list[dict[str, object]]:
+        from zf.core.config.provider_registry import get_provider_descriptor, resolve_cli_binary
+
+        rows: list[dict[str, object]] = []
+        for provider in self.allowed_providers:
+            desc = get_provider_descriptor(provider)
+            if desc is None:
+                rows.append({
+                    "id": provider,
+                    "label": provider,
+                    "available": False,
+                    "reason": f"unknown provider {provider!r}",
+                    "launch_mode": "unsupported",
+                    "native_resume_supported": False,
+                })
+                continue
+            binary = resolve_cli_binary(desc)
+            rows.append({
+                "id": provider,
+                "label": desc.label,
+                "available": bool(binary),
+                "reason": "" if binary else f"CLI executable missing ({', '.join(desc.cli_binaries) or provider})",
+                "launch_mode": (
+                    "managed_pane_fallback"
+                    if desc.herdr_managed_pane_fallback
+                    else "agent_kind"
+                ),
+                "native_resume_supported": desc.supports_native_resume_terminal,
+            })
+        return rows
+
     def list_sessions(self) -> dict[str, object]:
         if not self.config.enabled:
             return {
@@ -178,6 +209,7 @@ class TerminalService:
                 "enabled": False,
                 "backend": self.config.backend,
                 "allowed_providers": list(self.allowed_providers),
+                "providers": self._provider_availability_list(),
                 "allow_takeover": self.config.allow_takeover,
                 "capability": self.capability().projection(),
                 "sessions": [],
@@ -192,6 +224,7 @@ class TerminalService:
             "enabled": self.config.enabled,
             "backend": self.config.backend,
             "allowed_providers": list(self.allowed_providers),
+            "providers": self._provider_availability_list(),
             "allow_takeover": self.config.allow_takeover,
             "capability": self.capability().projection(),
             "sessions": [
@@ -427,16 +460,32 @@ class TerminalService:
             runtime = self.backend.ensure_project_runtime(self.herdr_session_name)
             runtime_state = self._runtime(value)
             registered_workspace = str(runtime_state.get("workspace_id") or "")
-            resource = self.backend.create_terminal(
-                runtime=runtime,
-                workspace_id=registered_workspace,
-                project_root=self.project_root,
-                label=_clean_title(title, f"{provider} · {slot}"),
-                agent_name=agent_name,
-                provider_kind=provider_kind,
-                provider_args=launch.provider_args,
-                start_timeout_seconds=self.config.provider_start_timeout_seconds,
-            )
+            try:
+                resource = self.backend.create_terminal(
+                    runtime=runtime,
+                    workspace_id=registered_workspace,
+                    project_root=self.project_root,
+                    label=_clean_title(title, f"{provider} · {slot}"),
+                    agent_name=agent_name,
+                    provider_kind=provider_kind,
+                    provider_args=launch.provider_args,
+                    start_timeout_seconds=self.config.provider_start_timeout_seconds,
+                )
+            except TerminalRuntimeError as exc:
+                if registered_workspace and exc.code in {"herdr_command_failed", "workspace_not_found"}:
+                    runtime_state["workspace_id"] = ""
+                    resource = self.backend.create_terminal(
+                        runtime=runtime,
+                        workspace_id="",
+                        project_root=self.project_root,
+                        label=_clean_title(title, f"{provider} · {slot}"),
+                        agent_name=agent_name,
+                        provider_kind=provider_kind,
+                        provider_args=launch.provider_args,
+                        start_timeout_seconds=self.config.provider_start_timeout_seconds,
+                    )
+                else:
+                    raise
             try:
                 if resource.native_id and provider == "codex":
                     binding = self.usage.bind_codex_reference(
@@ -470,6 +519,8 @@ class TerminalService:
                 pane_id=resource.pane_id,
                 terminal_id=resource.terminal_id,
                 herdr_native_id=resource.native_id,
+                native_session_source=resource.native_session_source,
+                launch_mode=resource.launch_mode,
                 agent_name=resource.agent_name,
                 provider_session_id=binding.provider_session_id,
                 provider_session_path=binding.provider_session_path,

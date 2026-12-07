@@ -32,9 +32,15 @@ export const PAGES = ["project", ...NAV_PAGES, "task"] as const;
 export const OPERATOR_BACKENDS = [
   { id: "claude-headless", title: "Claude" },
   { id: "codex-headless", title: "Codex" },
+  { id: "dsh-headless", title: "DSH" },
+  { id: "qoder-headless", title: "Qoder" },
+  { id: "antigravity-headless", title: "Antigravity" },
   { id: "deterministic", title: "deterministic" },
   { id: "codex", title: "codex terminal" },
   { id: "claude-code", title: "claude-code terminal" },
+  { id: "dsh", title: "dsh terminal" },
+  { id: "qoder", title: "qoder terminal" },
+  { id: "antigravity", title: "antigravity terminal" },
 ] as const;
 
 export type OperatorBackend = (typeof OPERATOR_BACKENDS)[number]["id"];
