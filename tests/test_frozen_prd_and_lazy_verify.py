@@ -157,3 +157,53 @@ def test_workdir_manager_attaches_declared_frozen_input_dirs_readonly(tmp_path: 
     assert link1.is_symlink() and link2.is_symlink()
     assert link1.resolve() == link2.resolve()
     assert (link1 / "spec.md").read_text(encoding="utf-8") == "# Frozen PRD\n"
+
+
+def test_frozen_input_dirs_survive_git_status_and_writer_clean_reset(tmp_path: Path) -> None:
+    """Real git worktree must ignore frozen PRD symlinks in git status and preserve them across reset/clean."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_repo(repo)
+    prd_dir = repo / "docs" / "source" / "prd-brief"
+    prd_dir.mkdir(parents=True)
+    (prd_dir / "prd.md").write_text("# Live Frozen PRD\n", encoding="utf-8")
+
+    role = RoleConfig(name="dev-codex", instance_id="dev-codex", role_kind="writer", backend="mock")
+    cfg = ZfConfig(
+        project=ProjectConfig(name="frozen-reset"),
+        runtime=RuntimeConfig(
+            workdirs=WorkdirConfig(
+                enabled=True,
+                mode="worktree",
+                root=".zf/workdirs",
+                frozen_input_dirs=["docs/source/prd-brief"],
+            )
+        ),
+        roles=[role],
+    )
+    state_dir = repo / ".zf"
+    state_dir.mkdir()
+    mgr = WorkdirManager(state_dir=state_dir, project_root=repo, config=cfg)
+
+    plan = mgr.prepare(role)
+    wt = Path(plan.project_path)
+    link = wt / "docs" / "source" / "prd-brief"
+    assert link.is_symlink()
+    assert (link / "prd.md").read_text(encoding="utf-8") == "# Live Frozen PRD\n"
+
+    # git status must stay completely clean (no false dirty detection or orphan-stashing)
+    status = subprocess.run(
+        ["git", "status", "--porcelain"],
+        cwd=wt,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert status.strip() == ""
+
+    # _clean_managed_worktree and sync_writer_to_source_ref must preserve the frozen symlink
+    mgr._clean_managed_worktree(wt)
+    assert link.is_symlink()
+    mgr.sync_writer_to_source_ref(role)
+    assert link.is_symlink()
+    assert (link / "prd.md").read_text(encoding="utf-8") == "# Live Frozen PRD\n"

@@ -68,12 +68,50 @@ class WorkdirManager:
             return self.state_dir.joinpath(*root.parts[1:])
         return self.project_root / root
 
+    def _frozen_input_rel_dirs(self) -> list[str]:
+        raw = list(getattr(self.config.runtime.workdirs, "frozen_input_dirs", []) or [])
+        out: list[str] = []
+        for item in raw:
+            rel = str(item or "").strip().strip("/")
+            if rel and rel not in out:
+                out.append(rel)
+        return out
+
+    def _ensure_worktree_git_excludes(self, project_path: Path, rel_dirs: list[str]) -> None:
+        if not rel_dirs:
+            return
+        try:
+            raw_exclude = self._git(project_path, "rev-parse", "--git-path", "info/exclude").strip()
+        except Exception:
+            return
+        if not raw_exclude:
+            return
+        exclude_path = Path(raw_exclude)
+        if not exclude_path.is_absolute():
+            exclude_path = (project_path / exclude_path).resolve()
+        try:
+            exclude_path.parent.mkdir(parents=True, exist_ok=True)
+            existing = exclude_path.read_text(encoding="utf-8") if exclude_path.exists() else ""
+            existing_lines = {line.strip() for line in existing.splitlines() if line.strip()}
+            to_add = [
+                f"/{rel_dir}"
+                for rel_dir in rel_dirs
+                if f"/{rel_dir}" not in existing_lines and rel_dir not in existing_lines
+            ]
+            if to_add:
+                prefix = "" if (not existing or existing.endswith("\n")) else "\n"
+                with exclude_path.open("a", encoding="utf-8") as fh:
+                    fh.write(prefix + "\n".join(to_add) + "\n")
+        except OSError:
+            return
+
     def _attach_frozen_input_dirs(self, project_path: Path) -> None:
-        frozen_dirs = list(getattr(self.config.runtime.workdirs, "frozen_input_dirs", []) or [])
+        frozen_dirs = self._frozen_input_rel_dirs()
         if not frozen_dirs:
             return
         from zf.runtime.frozen_prd_bundle import attach_frozen_prd_readonly, freeze_prd_directory
 
+        attached: list[str] = []
         for rel_dir in frozen_dirs:
             src = (self.project_root / rel_dir).resolve()
             if not src.is_dir():
@@ -84,6 +122,8 @@ class WorkdirManager:
             if target.exists() and not target.is_symlink():
                 continue
             attach_frozen_prd_readonly(Path(frozen["content_root"]), target)
+            attached.append(rel_dir)
+        self._ensure_worktree_git_excludes(project_path, attached)
 
     def _run_declared_setup(self, role: RoleConfig, project_path: Path) -> None:
         """执行 project.scripts.setup(若声明)。失败 fail-closed:
@@ -769,6 +809,7 @@ class WorkdirManager:
                 self._clean_managed_worktree(project_path)
                 stashed_ref = ""
         if before == source_ref and not stashed_ref:
+            self._attach_frozen_input_dirs(project_path)
             self._clear_dependency_metadata(role, plan)
             return {
                 "project_path": str(project_path),
@@ -784,6 +825,7 @@ class WorkdirManager:
         self._git(project_path, "update-ref", backup_ref, before)
         self._git(project_path, "reset", "--hard", source_ref)
         self._clean_managed_worktree(project_path)
+        self._attach_frozen_input_dirs(project_path)
         after = self._git(project_path, "rev-parse", "HEAD").strip()
         self._clear_dependency_metadata(role, plan)
         return {
@@ -842,8 +884,11 @@ class WorkdirManager:
 
         # Reader targets may be pinned after provider activation. Removing its
         # runtime hook file here races Codex discovery and loses tool receipts.
-        # Preserve this exact projection, not arbitrary files in .codex/.
-        clean_args = ("clean", "-fd", "-e", "/.codex/hooks.json")
+        # Preserve this exact projection and any configured frozen input mounts.
+        clean_args_list = ["clean", "-fd", "-e", "/.codex/hooks.json"]
+        for rel_dir in self._frozen_input_rel_dirs():
+            clean_args_list.extend(["-e", f"/{rel_dir}"])
+        clean_args = tuple(clean_args_list)
         try:
             self._git(project_path, *clean_args)
             return
