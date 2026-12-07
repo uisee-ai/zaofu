@@ -237,3 +237,34 @@ def test_unified_session_catalog_aggregates_all_three_domains_and_resumes_by_id(
     assert len(resp.json()["sessions"]) == 3
     entry, err = resolve_catalog_session(resp.json(), "wf:R42:T17:impl")
     assert entry is not None and err == ""
+
+
+def test_session_catalog_links_resident_workflow_roles_from_dispatch_events(
+    tmp_path: Path,
+) -> None:
+    """Resident role slots without explicit task_stage_bindings must link tasks from task.dispatched events."""
+    repo = tmp_path / "repo"
+    state_dir = repo / ".zf"
+    wt_dev = state_dir / "workdirs" / "dev-codex" / "project"
+    wt_qa = state_dir / "workdirs" / "qa" / "project"
+    wt_dev.mkdir(parents=True)
+    wt_qa.mkdir(parents=True)
+
+    reg = RoleSessionRegistry(state_dir / "role_sessions.yaml", repo)
+    reg.bind_provider_session("dev-codex", "01a24fc7-adf1-7ee1-be23-0420c759d3e6", backend="codex")
+    reg.mark_backend("qa", "antigravity")
+
+    (state_dir / "events.jsonl").write_text(
+        "\n".join([
+            json.dumps({"type": "task.dispatched", "task_id": "TASK-1", "payload": {"role": "dev-codex"}}),
+            json.dumps({"type": "task.dispatched", "task_id": "TASK-1", "payload": {"role": "qa"}}),
+        ]) + "\n",
+        encoding="utf-8",
+    )
+
+    t1_cat = build_session_catalog(state_dir, repo, task_id="TASK-1")
+    keys = {s["zf_session_key"] for s in t1_cat["sessions"]}
+    assert keys == {"wf:resident:dev-codex", "wf:resident:qa"}
+    dev_row = next(s for s in t1_cat["sessions"] if s["slot_instance"] == "dev-codex")
+    assert dev_row["cwd"] == str(wt_dev)
+    assert "TASK-1" in dev_row["linked_task_ids"]

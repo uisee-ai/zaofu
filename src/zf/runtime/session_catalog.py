@@ -32,11 +32,38 @@ def _read_json_safe(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _dispatched_tasks_by_role(state_dir: Path) -> dict[str, list[str]]:
+    """Map role_instance -> ordered unique task IDs observed in task.dispatched events."""
+    by_role: dict[str, list[str]] = {}
+    events_path = state_dir / "events.jsonl"
+    if not events_path.is_file():
+        return by_role
+    try:
+        for raw in events_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            raw = raw.strip()
+            if not raw or "task.dispatched" not in raw:
+                continue
+            ev = json.loads(raw)
+            if ev.get("type") != "task.dispatched":
+                continue
+            tid = str(ev.get("task_id") or "").strip()
+            payload = ev.get("payload") if isinstance(ev.get("payload"), dict) else {}
+            inst = str(payload.get("role_instance") or payload.get("role") or payload.get("assignee") or "").strip()
+            if tid and inst:
+                bucket = by_role.setdefault(inst, [])
+                if tid not in bucket:
+                    bucket.append(tid)
+    except Exception:
+        pass
+    return by_role
+
+
 def _collect_workflow_sessions(
     state_dir: Path,
     project_root: Path,
 ) -> list[dict[str, Any]]:
     registry = RoleSessionRegistry(state_dir / "role_sessions.yaml", project_root)
+    dispatched_by_role = _dispatched_tasks_by_role(state_dir)
     records: list[dict[str, Any]] = []
     active_task_slots: set[str] = set()
 
@@ -94,21 +121,36 @@ def _collect_workflow_sessions(
         if instance_id not in active_task_slots and (sid or provider or write_owner != "kernel"):
             zf_key = f"wf:resident:{instance_id}"
             status = "taken_over" if write_owner != "kernel" else "active"
+            linked_tasks: list[str] = []
+            hb_payload = meta.get("last_heartbeat_payload") if isinstance(meta.get("last_heartbeat_payload"), dict) else {}
+            for cand in [
+                str(lease.get("task_id") or "").strip(),
+                *dispatched_by_role.get(instance_id, []),
+                str(meta.get("lifecycle_activation_task_id") or "").strip(),
+                str(hb_payload.get("current_task_id") or "").strip(),
+            ]:
+                if cand and cand not in linked_tasks:
+                    linked_tasks.append(cand)
+            default_wt = state_dir / "workdirs" / instance_id / "project"
+            resolved_cwd = str(
+                meta.get("cwd")
+                or (str(default_wt) if default_wt.is_dir() else str(project_root))
+            )
             records.append({
                 "zf_session_key": zf_key,
                 "raw_key": instance_id,
                 "entry_kind": "workflow_resident",
                 "source_store": "role_sessions.yaml",
                 "workflow_run_id": "",
-                "task_id": str(lease.get("task_id") or ""),
+                "task_id": str(lease.get("task_id") or (linked_tasks[-1] if linked_tasks else "")),
                 "stage": "",
                 "slot_instance": instance_id,
                 "provider": provider,
                 "provider_session_id": sid,
-                "cwd": str(meta.get("cwd") or project_root),
+                "cwd": resolved_cwd,
                 "status": status,
                 "binding_source": "role_slot",
-                "linked_task_ids": [str(lease["task_id"])] if lease.get("task_id") else [],
+                "linked_task_ids": linked_tasks,
                 "display_title": instance_id,
                 "updated_at": str(meta.get("observed_at") or meta.get("spawned_at") or ""),
                 "resumable": True,
