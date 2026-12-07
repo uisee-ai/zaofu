@@ -167,10 +167,16 @@ def read_agent_output_artifact(
         "encoding": meta.get("encoding") or "utf-8",
     }
     verified = verify_sidecar_ref(state_dir, descriptor)
+    encoding = str(meta.get("encoding") or "utf-8")
     with path.open("rb") as handle:
-        handle.seek(offset)
-        chunk = handle.read(limit)
-    text = chunk.decode("utf-8", errors="replace")
+        chunk = _read_page_bytes(
+            handle,
+            offset=offset,
+            limit=limit,
+            size=size,
+            encoding=encoding,
+        )
+    text = chunk.decode(encoding, errors="replace")
     return {
         "schema_version": RAW_OUTPUT_SCHEMA_VERSION,
         "raw_ref": rel_path.as_posix(),
@@ -183,11 +189,63 @@ def read_agent_output_artifact(
         "line_count": int(meta.get("line_count") or (text.count("\n") + 1 if text else 0)),
         "sha256": str(verified["sha256"]),
         "mime": str(meta.get("mime") or "text/plain"),
-        "encoding": str(meta.get("encoding") or "utf-8"),
+        "encoding": encoding,
         "truncated": offset + len(chunk) < size,
         "next_offset": offset + len(chunk) if offset + len(chunk) < size else None,
         "metadata": meta.get("metadata") if isinstance(meta.get("metadata"), dict) else {},
     }
+
+
+def _read_page_bytes(
+    handle: Any,
+    *,
+    offset: int,
+    limit: int,
+    size: int,
+    encoding: str,
+) -> bytes:
+    """Read one page without splitting valid UTF-8 multibyte sequences."""
+    handle.seek(offset)
+    chunk = handle.read(limit)
+    if not chunk or offset + len(chunk) >= size:
+        return chunk
+    if encoding.lower().replace("_", "-") not in {"utf-8", "utf8"}:
+        return chunk
+
+    # Scan backwards over up to 3 trailing UTF-8 continuation bytes (10xxxxxx)
+    # to locate a potentially split leading byte.
+    idx = len(chunk) - 1
+    min_idx = max(0, len(chunk) - 4)
+    while idx > min_idx and (chunk[idx] & 0xC0) == 0x80:
+        idx -= 1
+    lead = chunk[idx]
+    if 0xC2 <= lead <= 0xDF:
+        expected_len = 2
+    elif 0xE0 <= lead <= 0xEF:
+        expected_len = 3
+    elif 0xF0 <= lead <= 0xF4:
+        expected_len = 4
+    else:
+        return chunk
+
+    available = len(chunk) - idx
+    if available >= expected_len:
+        return chunk
+
+    missing = expected_len - available
+    peek = handle.read(missing)
+    if len(peek) == missing and all((byte & 0xC0) == 0x80 for byte in peek):
+        candidate = chunk[idx:] + peek
+        try:
+            candidate.decode("utf-8", errors="strict")
+        except UnicodeDecodeError:
+            return chunk
+        if idx > 0:
+            return chunk[:idx]
+        # Caller requested limit smaller than a single UTF-8 code point: emit
+        # the full character so paging always makes forward progress.
+        return chunk + peek
+    return chunk
 
 
 def _public_artifact_ref(artifact: dict[str, Any]) -> dict[str, Any]:
