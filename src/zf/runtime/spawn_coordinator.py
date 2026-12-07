@@ -392,56 +392,10 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
             pass
 
     def _ensure_claude_workspace_trusted(self, cwd: Path | None) -> None:
-        """Mark the Claude workspace at ``cwd`` as trusted in ~/.claude.json.
+        """Mark the Claude workspace at ``cwd`` as trusted in ~/.claude.json under lock."""
+        from zf.runtime.provider_home_shared import ensure_claude_workspace_trusted
 
-        Claude Code records per-folder trust under
-        ``projects.<absolute_path>.hasTrustDialogAccepted``. A fresh
-        worktree (e.g. ``.zf/workdirs/dev-1/project``) is treated as a
-        distinct workspace, so harness-spawned workers stall on the
-        "Do you trust the files in this folder?" prompt unless the
-        entry exists.
-
-        Best-effort: any I/O or JSON failure is swallowed because the
-        spawn must keep going (operator can still trust manually).
-        """
-        if cwd is None:
-            return
-        try:
-            target = str(Path(cwd).resolve())
-        except (OSError, RuntimeError):
-            return
-        claude_config = Path.home() / ".claude.json"
-        try:
-            if claude_config.exists():
-                data = json.loads(claude_config.read_text(encoding="utf-8"))
-            else:
-                data = {}
-        except (OSError, json.JSONDecodeError):
-            return
-        if not isinstance(data, dict):
-            return
-        projects = data.setdefault("projects", {})
-        if not isinstance(projects, dict):
-            return
-        entry = projects.get(target)
-        if not isinstance(entry, dict):
-            entry = {}
-        if entry.get("hasTrustDialogAccepted") is True:
-            return
-        entry["hasTrustDialogAccepted"] = True
-        # The `allowedTools` field is required to be a list when present;
-        # newer Claude versions reject missing key, so seed an empty list.
-        entry.setdefault("allowedTools", [])
-        entry.setdefault("hasClaudeMdExternalIncludesApproved", True)
-        entry.setdefault("hasClaudeMdExternalIncludesWarningShown", True)
-        projects[target] = entry
-        try:
-            claude_config.write_text(
-                json.dumps(data, indent=2, ensure_ascii=False) + "\n",
-                encoding="utf-8",
-            )
-        except OSError:
-            return
+        ensure_claude_workspace_trusted(cwd)
 
     def _purge_stale_claude_session(self, role: RoleConfig, session_id: str) -> None:
         """Clear stale `lastSessionId` / `lastHintSessionId` references in
@@ -521,8 +475,22 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
         *,
         hook_project_root: Path | None = None,
     ) -> Path:
-        """Prepare per-role Codex runtime home before spawning Codex."""
-        codex_home = self._codex_home(role)
+        """Prepare Codex runtime home (shared warm home or legacy per-role private home)."""
+        from zf.runtime.provider_home_shared import (
+            ensure_shared_codex_home_warm,
+            resolve_codex_home,
+        )
+
+        codex_home, scope = resolve_codex_home(
+            state_dir=self.state_dir,
+            role_instance_id=role.instance_id,
+        )
+        if scope in {"user_shared", "service_shared"}:
+            # Direct shared directory mode: serialize cold-start SQLite bootstrap
+            # and never mutate personal config.toml/hooks or create per-role homes.
+            ensure_shared_codex_home_warm(codex_home)
+            return codex_home
+
         codex_home.mkdir(parents=True, exist_ok=True)
         global_home = Path.home() / ".codex"
         hook_project_root = (
@@ -618,7 +586,13 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
         )
 
     def _codex_home(self, role: RoleConfig) -> Path:
-        return self.state_dir / "workdirs" / role.instance_id / "codex-home"
+        from zf.runtime.provider_home_shared import resolve_codex_home
+
+        codex_home, _scope = resolve_codex_home(
+            state_dir=self.state_dir,
+            role_instance_id=role.instance_id,
+        )
+        return codex_home
 
     def _codex_sessions_root(self, role: RoleConfig) -> Path:
         return self._codex_home(role) / "sessions"
@@ -755,30 +729,9 @@ def purge_stale_claude_session_lock(session_id: str) -> dict[str, list[str]]:
     }
     if not session_id or _uuid_used_by_live_process(session_id):
         return result
-    claude_config = Path.home() / ".claude.json"
-    if claude_config.exists():
-        try:
-            data = json.loads(claude_config.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            data = None
-        if isinstance(data, dict):
-            projects = data.get("projects")
-            if isinstance(projects, dict):
-                for path_key, proj in projects.items():
-                    if not isinstance(proj, dict):
-                        continue
-                    for field in ("lastSessionId", "lastHintSessionId"):
-                        if proj.get(field) == session_id:
-                            proj[field] = ""
-                            cleared_keys.append(f"{path_key}.{field}")
-                if cleared_keys:
-                    try:
-                        claude_config.write_text(
-                            json.dumps(data, indent=2, ensure_ascii=False) + "\n",
-                            encoding="utf-8",
-                        )
-                    except OSError:
-                        return result
+    from zf.runtime.provider_home_shared import purge_claude_session_entries_locked
+
+    cleared_keys.extend(purge_claude_session_entries_locked(session_id))
     for aux in (
         Path.home() / ".claude" / "session-env" / session_id,
         Path.home() / ".claude" / "tasks" / session_id,
