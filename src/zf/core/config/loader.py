@@ -73,7 +73,7 @@ _VALID_AGGREGATE_MODES = (
 _VALID_TMUX_LAYOUTS = ("window_per_role", "pane_grid")
 _VALID_AUTORESEARCH_TRIGGER_MODES = ("off", "manual", "supervised", "continuous")
 _VALID_AUTORESEARCH_REPAIR_MODES = ("proposal_only", "bounded_repair")
-_VALID_REPAIR_BACKENDS = ("codex", "claude-code")
+_VALID_REPAIR_BACKENDS = ("codex", "claude-code", "dsh", "qoder", "antigravity")
 _VALID_FEISHU_INBOUND_MODES = ("bridge",)
 _VALID_FEISHU_PROJECTION_BACKENDS = ("lark-cli",)
 _VALID_EVOLUTION_MODES = ("evaluate_only", "auto_low_risk")
@@ -430,6 +430,23 @@ def _parse_project_setup_inputs(value: object) -> list[str]:
             or Path(item).is_absolute() or ".." in Path(item).parts for item in value)):
         raise ConfigError("project.setup_inputs must list nonempty workspace-relative file paths")
     return list(dict.fromkeys(value))
+
+
+def _parse_project_terminal_providers(value: object) -> list[str]:
+    if value in (None, []):
+        return []
+    if not isinstance(value, list) or not all(isinstance(v, str) and v.strip() for v in value):
+        raise ConfigError("project.terminal_providers must be a list of non-empty strings")
+    from zf.core.config.provider_registry import get_provider_descriptor
+
+    providers: list[str] = []
+    for raw in value:
+        desc = get_provider_descriptor(raw)
+        if desc is None or not desc.workflow_id or not desc.herdr_kinds:
+            raise ConfigError(f"project.terminal_providers contains unsupported provider {raw!r}")
+        if desc.workflow_id not in providers:
+            providers.append(desc.workflow_id)
+    return providers
 
 
 def _parse_project_setup_scope(value: object) -> str:
@@ -2176,7 +2193,9 @@ def _build_role(data: dict) -> RoleConfig:
     # A sprint: nudge users toward least-privilege when they implicitly
     # accept the bypass default. Won't fire if user explicitly wrote
     # `permission_mode: bypass` (acknowledged choice).
-    backend = data.get("backend", "python")
+    from zf.core.config.backend_identity import canonical_backend_id
+
+    backend = canonical_backend_id(data.get("backend", "python")) or "python"
     role_kind = data.get("role_kind", "auto")
     if role_kind not in _VALID_ROLE_KINDS:
         raise ConfigError(
@@ -2204,7 +2223,7 @@ def _build_role(data: dict) -> RoleConfig:
                 f"role {name!r}: specify either `backend` (singular, all "
                 f"replicas same) or `backends` (list, per-replica), not both"
             )
-        backends_list = list(backends_raw)
+        backends_list = [canonical_backend_id(b) for b in backends_raw]
         # When only `backends` is set, derive `backend` from the first entry
         # so legacy readers (e.g. start.py role menu) still see a scalar.
         backend = backends_list[0]
@@ -2981,6 +3000,7 @@ def load_config(path: Path, *, source_text: str | None = None) -> ZfConfig:
             setup_script=_parse_project_setup_script(project_data),
             setup_inputs=_parse_project_setup_inputs(project_data.get("setup_inputs", [])),
             setup_scope=_parse_project_setup_scope(project_data.get("setup_scope", "workspace")),
+            terminal_providers=_parse_project_terminal_providers(project_data.get("terminal_providers")),
         ),
         session=_build_session(session_data),
         orchestrator=OrchestratorConfig(

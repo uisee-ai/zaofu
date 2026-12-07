@@ -144,6 +144,8 @@ class TaskAttemptStore:
         parent_task_id: str = "",
         identity_version: str = TASK_ATTEMPT_IDENTITY_ROLE_V1,
         placement_epoch: int = 0,
+        backend: str = "",
+        task_stage_session_binding: str = "",
     ) -> EnsureTaskAttemptResult:
         run_id = str(run_id or "").strip()
         task_id = str(task_id or "").strip()
@@ -258,6 +260,8 @@ class TaskAttemptStore:
                 "dispatch_id": dispatch_id,
                 "role": str(role or ""),
                 "instance_id": str(instance_id or ""),
+                "backend": str(backend or ""),
+                "task_stage_session_binding": str(task_stage_session_binding or ""),
                 "placement_epoch": placement_epoch,
                 "briefing_ref": str(briefing_ref or ""),
                 "ordinal": ordinal,

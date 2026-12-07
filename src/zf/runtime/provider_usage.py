@@ -71,16 +71,22 @@ def canonical_usage_tokens(
         normalized.get("cache_creation_input_tokens", 0) or 0
     )
     semantics = str(input_semantics or "").strip()
-    codex_like = str(backend or "").startswith("codex")
+    from zf.core.config.provider_registry import get_provider_descriptor
+
+    desc = get_provider_descriptor(backend)
+    if desc is not None:
+        combined_like = desc.token_accounting == "combined_includes_cache"
+    else:
+        combined_like = not str(backend or "").strip().lower().startswith("claude")
     if semantics == "combined_includes_cache" or (
-        not semantics and codex_like and (cache_read or cache_write)
+        not semantics and combined_like and (cache_read or cache_write)
     ):
         fresh_input = max(combined_input - cache_read - cache_write, 0)
         semantics = "combined_includes_cache"
     else:
         fresh_input = combined_input
         semantics = semantics or (
-            "combined_cache_unknown" if codex_like else "fresh_plus_cache"
+            "combined_cache_unknown" if combined_like else "fresh_plus_cache"
         )
     total_input = fresh_input + cache_read + cache_write
     output = int(normalized.get("output_tokens", 0) or 0)
