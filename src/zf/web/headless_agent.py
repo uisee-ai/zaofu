@@ -868,6 +868,15 @@ class CodexHeadlessBackend:
                         resumed=resumed,
                     )
                 native_waiting = client.native_interaction_requested
+                from zf.web.codex_rpc_mux import CodexSharedServerKey
+
+                server_key = CodexSharedServerKey.build(
+                    binary_path=self.command[0] if self.command else "codex",
+                    launch_args=tuple(self.command[1:]),
+                    account_env=dict(os.environ),
+                    skill_root=cwd,
+                    permission_boundary=permission_profile,
+                )
                 return HeadlessTurnResult(
                     ok=native_waiting or not incomplete,
                     status=(
@@ -894,6 +903,11 @@ class CodexHeadlessBackend:
                     ),
                     incomplete=incomplete,
                     completion_reason=completion_reason,
+                    telemetry={
+                        "protocol": "codex_app_server",
+                        "input_delivery": "settled",
+                        "server_key": server_key.account_env_digest,
+                    },
                 )
         except Exception as exc:
             if agent_session_run_cancelled(session_key):
@@ -948,11 +962,18 @@ class KanbanHeadlessAgent:
             state_dir=self.state_dir,
             project_root=self.project_root,
         )
+        from zf.web.acp_headless import AcpHeadlessBackend
+        from zf.web.claude_sdk_headless import ClaudeSdkHeadlessBackend
         from zf.web.kimi_headless import KimiHeadlessBackend
 
         self.backends = backends or {
-            "claude-headless": ClaudeHeadlessBackend(),
+            "claude-headless": ClaudeSdkHeadlessBackend(
+                cli_fallback=ClaudeHeadlessBackend(),
+            ),
             "codex-headless": CodexHeadlessBackend(),
+            "dsh-headless": AcpHeadlessBackend("dsh"),
+            "qoder-headless": AcpHeadlessBackend("qoder"),
+            "antigravity-headless": AcpHeadlessBackend("antigravity"),
             "kimi-headless-canary": KimiHeadlessBackend(),
         }
         self.telemetry = telemetry
@@ -981,8 +1002,12 @@ class KanbanHeadlessAgent:
         permission_profile = normalize_kanban_permission_profile(permission_profile)
         if not backend or backend not in self.backends:
             return _backend_failure(backend or "unknown", "", "unsupported headless backend")
-        if model and backend != "codex-headless":
-            return _backend_failure(backend, "", "model selection is not supported for this provider")
+        if model:
+            from zf.core.config.provider_registry import get_provider_descriptor
+
+            desc = get_provider_descriptor(backend)
+            if desc is None or not desc.supports_model_selection:
+                return _backend_failure(backend, "", "model selection is not supported for this provider")
         adapter = self.backends[backend]
         if not adapter.available():
             return _backend_failure(backend, "", f"{backend} command is unavailable")
@@ -1083,7 +1108,9 @@ class KanbanHeadlessAgent:
                 "model": model,
                 "model_restore": model_restore,
                 "on_model_baseline": save_model_baseline,
-            } if backend == "codex-headless" and (model or thinking_level or model_restore) else {})
+            } if backend == "codex-headless" and (model or thinking_level or model_restore) else (
+                {"model": model} if model else {}
+            ))
             result = adapter.run_turn(
                 prompt=prompt,
                 cwd=self.project_root,
@@ -1101,13 +1128,28 @@ class KanbanHeadlessAgent:
                 conversation_id=str(context.get("conversation_id") or ""),
                 permission_profile=permission_profile,
             )
-            if result.status != "cancelled" and not result.ok and provider_session_id and not result.provider_session_id:
+            delivery_unknown = (
+                isinstance(result.telemetry, dict)
+                and str(result.telemetry.get("input_delivery") or "") == "unknown"
+            )
+            if (
+                result.status != "cancelled"
+                and not result.ok
+                and not delivery_unknown
+                and provider_session_id
+                and not result.provider_session_id
+            ):
                 fallback_reason = result.fallback_reason or "resume failed; retried fresh"
+                retry_thread_id = (
+                    str(uuid.uuid4())
+                    if backend == "claude-headless" and thread_id == provider_session_id
+                    else thread_id
+                )
                 retry = adapter.run_turn(
                     prompt=prompt,
                     cwd=self.project_root,
                     system_prompt=self._system_prompt(permission_profile),
-                    thread_id=thread_id,
+                    thread_id=retry_thread_id,
                     provider_session_id="",
                     on_session_id=pin,
                     on_message=on_message,
@@ -1665,21 +1707,10 @@ def _permission_drift_block_reason(drift: dict[str, Any]) -> str:
 
 
 def canonical_headless_backend(value: str) -> str:
-    backend = str(value or "").strip()
-    aliases = {
-        "claude": "claude-headless",
-        "claude-code": "claude-headless",
-        "claude-code-headless": "claude-headless",
-        "claude_headless": "claude-headless",
-        "codex": "codex-headless",
-        "codex-app-server": "codex-headless",
-        "codex_headless": "codex-headless",
-    }
-    if backend in aliases:
-        return aliases[backend]
-    if backend in {"claude-headless", "codex-headless", "kimi-headless-canary"}:
-        return backend
-    return ""
+    from zf.core.config.provider_registry import canonical_headless_backend_id
+
+    resolved = canonical_headless_backend_id(value)
+    return "" if resolved == "deterministic" else resolved
 
 
 def _backend_failure(backend: str, thread_id: str, reason: str) -> HeadlessTurnResult:
@@ -1917,7 +1948,12 @@ class _ClaudeStreamAccumulator:
 
     def _observe_stream_event(self, event: dict[str, Any]) -> None:
         # B-STREAM-01: token-level deltas from --include-partial-messages.
-        if str(event.get("type") or "") != "content_block_delta":
+        event_type = str(event.get("type") or "")
+        if event_type == "message_start":
+            self._streamed_by_index.clear()
+            self._thinking_signaled.clear()
+            return
+        if event_type != "content_block_delta":
             return
         raw_index = event.get("index")
         idx = raw_index if isinstance(raw_index, int) else 0
@@ -2214,6 +2250,12 @@ class _CodexRpcClient:
                     break
                 continue
             method = str(item.get("method") or "")
+            params = item.get("params") if isinstance(item.get("params"), dict) else {}
+            from zf.web.codex_rpc_mux import _extract_thread_id
+
+            item_thread_id = _extract_thread_id(params)
+            if self.thread_id and item_thread_id and item_thread_id != self.thread_id:
+                continue
             if "id" in item and method:
                 self._handle_server_request(item, on_message=on_message)
                 timeout_budget_s = self._inactivity_timeout_s()

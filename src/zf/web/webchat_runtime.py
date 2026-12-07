@@ -40,6 +40,7 @@ class DurableWebChatRun:
     user_message_id: str
     claim: TurnClaim
     tool_catalog_digest: str
+    permission_digest: str = ""
 
 
 def prepare_durable_webchat_run(
@@ -65,7 +66,7 @@ def prepare_durable_webchat_run(
         if isinstance((current_profile or {}).get("profile"), dict)
         else {}
     )
-    if profile_body:
+    if profile_body and not bool(payload.get("switch_provider")):
         profile_backend = str(profile_body.get("provider") or "")
         profile_permission = str(profile_body.get("permission_profile") or "")
         if profile_backend and profile_backend != backend:
@@ -212,6 +213,7 @@ def prepare_durable_webchat_run(
         user_message_id=user_message_id,
         claim=claim,
         tool_catalog_digest=str(tool_catalog["digest"]),
+        permission_digest=permission_digest,
     )
 
 
@@ -232,7 +234,11 @@ class DurablePartRecorder:
             and isinstance(message.raw.get("native_interaction"), dict)
             else None
         )
-        if message.type == "question" and native is not None:
+        is_replay = bool(
+            isinstance(message.raw, dict)
+            and (message.raw.get("replay") or message.raw.get("origin_kind") == "replay")
+        )
+        if message.type == "question" and native is not None and not is_replay:
             try:
                 request_id = str(native.get("request_id") or "")
                 self.pending_interaction = self.store.request_interaction(
@@ -242,6 +248,9 @@ class DurablePartRecorder:
                     interaction_id=(f"{request_id}:{self.run.turn_id}" if request_id else ""),
                     request=dict(native),
                     currentness={
+                        "project_id": self.run.project_id,
+                        "thread_id": self.run.thread_id,
+                        "permission_digest": self.run.permission_digest,
                         "attempt_id": self.run.claim.attempt_id,
                         "tool_catalog_digest": self.run.tool_catalog_digest,
                     },

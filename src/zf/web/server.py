@@ -6557,21 +6557,10 @@ def _validate_action_payload(
             return plan_error
         backend = str(payload.get("backend") or "").strip()
         if backend:
-            allowed = {
-                "deterministic",
-                "codex",
-                "claude",
-                "claude-code",
-                "claude-headless",
-                "claude-code-headless",
-                "claude_headless",
-                "codex-headless",
-                "codex-app-server",
-                "codex_headless",
-                "kimi-headless-canary",
-            }
-            if backend not in allowed:
-                return "backend must be deterministic, codex, claude-code, claude-headless, codex-headless, or kimi-headless-canary"
+            from zf.core.config.provider_registry import canonical_headless_backend_id
+
+            if backend != "deterministic" and not canonical_headless_backend_id(backend):
+                return "backend must be deterministic or a supported headless provider"
     if action in _HUMAN_DECISION_ACTIONS:
         if not str(payload.get("decision_token") or payload.get("approval_ref") or "").strip():
             return "decision_token is required"

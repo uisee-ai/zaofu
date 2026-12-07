@@ -176,15 +176,27 @@ def build_webchat_router(
     @router.get("/api/projects/{project_id}/webchat/model-catalog")
     def model_catalog(
         project_id: str, request: Request, thread_key: str = "", task_id: str = "",
+        backend: str = "codex-headless",
         authorization: str | None = Header(default=None),
         x_zf_web_token: str | None = Header(default=None),
     ) -> JSONResponse:
         denied = auth("chat-orchestrator", request, authorization, x_zf_web_token)
         if denied is not None:
             return denied
+        from zf.core.config.provider_registry import canonical_headless_backend_id, get_provider_descriptor
         from zf.web.kanban_model_catalog import codex_model_catalog
 
         ctx = resolve_ctx(project_id)
+        canonical = canonical_headless_backend_id(backend) or backend
+        if canonical != "codex-headless":
+            desc = get_provider_descriptor(canonical)
+            return JSONResponse({
+                "schema_version": "kanban-model-catalog.v1",
+                "backend": canonical,
+                "supported": bool(desc and desc.supports_model_catalog),
+                "models": [],
+                "reason": "dynamic model catalog is currently supported for codex-headless only",
+            })
         if not _MODEL_CATALOG_LOCK.acquire(timeout=20):
             raise HTTPException(503, "model catalog is busy; retry")
         try:
