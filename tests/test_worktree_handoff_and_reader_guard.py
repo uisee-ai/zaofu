@@ -686,8 +686,8 @@ def test_provider_hard_readonly_sandbox_flags_policy_preflight_and_resume(
     )
     claude_argv = ClaudeCodeAdapter().build_command(claude_ro)
     idx = claude_argv.index("--disallowedTools")
-    assert claude_argv[idx + 1 : idx + 7] == [
-        "Agent", "Task", "Write", "Edit", "MultiEdit", "NotebookEdit",
+    assert claude_argv[idx + 1 : idx + 6] == [
+        "Agent", "Task", "Write", "Edit", "NotebookEdit",
     ]
     claude_draft_ro = RoleConfig(
         name="qa-draft",
@@ -743,8 +743,8 @@ def test_provider_hard_readonly_sandbox_flags_policy_preflight_and_resume(
     assert rev_argv[rev_argv.index("--add-dir") + 1] == str(state_dir.resolve())
 
     j_idx = judge_argv.index("--disallowedTools")
-    assert judge_argv[j_idx + 1 : j_idx + 7] == [
-        "Agent", "Task", "Write", "Edit", "MultiEdit", "NotebookEdit",
+    assert judge_argv[j_idx + 1 : j_idx + 6] == [
+        "Agent", "Task", "Write", "Edit", "NotebookEdit",
     ]
     assert judge_argv[judge_argv.index("--add-dir") + 1] == str(state_dir.resolve())
 

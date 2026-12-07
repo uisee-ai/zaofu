@@ -241,7 +241,7 @@ class ClaudeCodeAdapter(BackendAdapter):
         if provider_session is not None and provider_session.sandbox == "read-only":
             readonly_disallowed = ["Write", "NotebookEdit"]
             if "Edit" not in (role.allowed_tools or []):
-                readonly_disallowed = ["Write", "Edit", "MultiEdit", "NotebookEdit"]
+                readonly_disallowed = ["Write", "Edit", "NotebookEdit"]
             for tool_name in readonly_disallowed:
                 if tool_name not in disallowed_tools:
                     disallowed_tools.append(tool_name)

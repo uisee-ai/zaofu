@@ -113,7 +113,7 @@ def _permission_flags_for(provider: str, role: RoleConfig | None) -> list[str]:
             disallowed = (
                 ["Write", "NotebookEdit"]
                 if "Edit" in allowed_tools
-                else ["Write", "Edit", "MultiEdit", "NotebookEdit"]
+                else ["Write", "Edit", "NotebookEdit"]
             )
             flags.extend(["--disallowedTools", *disallowed])
         if model:
