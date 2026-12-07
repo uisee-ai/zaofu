@@ -31,7 +31,7 @@ _INTERACTIVE_PROMPT_MARKERS: tuple[tuple[str, str], ...] = (
 )
 
 
-def provider_interactive_prompt_marker(screen: str) -> str:
+def provider_interactive_prompt_marker(screen: str, *, backend: str = "") -> str:
     """Return the stable blocker class for a provider screen, if any."""
 
     text = (screen or "").lower()
@@ -55,6 +55,12 @@ def provider_interactive_prompt_marker(screen: str) -> str:
         and "do you want to proceed?" in text
     ):
         return "permission_confirmation"
+    if backend:
+        from zf.runtime.provider_adapters_extra import tui_spec_for_backend
+
+        for marker, needle in tui_spec_for_backend(backend).blocker_patterns:
+            if needle in text:
+                return marker
     for marker, needle in _INTERACTIVE_PROMPT_MARKERS:
         if needle in text:
             return marker

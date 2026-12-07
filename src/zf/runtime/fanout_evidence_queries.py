@@ -266,9 +266,11 @@ class FanoutEvidenceQueriesMixin:
         if role is None:
             return 0.0
         threshold = float(getattr(role, "stuck_threshold_seconds", 0.0) or 0.0)
-        if str(getattr(role, "backend", "") or "") in {
-            "claude", "claude-code", "codex",
-        }:
+        from zf.core.config.provider_registry import target_workflow_backends
+
+        if str(getattr(role, "backend", "") or "") in (
+            set(target_workflow_backends()) | {"claude"}
+        ):
             try:
                 lease_grace = float(
                     getattr(self.config.workflow, "attempt_lease_grace_s", 900.0)

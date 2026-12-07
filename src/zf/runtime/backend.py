@@ -473,8 +473,13 @@ _ADAPTERS: dict[str, type[BackendAdapter]] = {
 
 
 def get_adapter(backend: str) -> BackendAdapter:
-    """Get an adapter instance by backend name."""
-    cls = _ADAPTERS.get(backend)
+    """Get an adapter instance by backend name or canonical alias."""
+    from zf.core.config.backend_identity import canonical_backend_id
+    from zf.runtime.provider_adapters_extra import EXTRA_ADAPTERS
+
+    canonical = canonical_backend_id(backend)
+    cls = _ADAPTERS.get(canonical) or EXTRA_ADAPTERS.get(canonical)
     if cls is None:
-        raise ValueError(f"Unknown backend: {backend!r}. Available: {list(_ADAPTERS)}")
+        available = [*_ADAPTERS, *EXTRA_ADAPTERS]
+        raise ValueError(f"Unknown backend: {backend!r}. Available: {available}")
     return cls()

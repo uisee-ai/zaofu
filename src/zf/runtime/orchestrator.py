@@ -1632,7 +1632,10 @@ class WorkflowRuntimeCoordinator(
             (role for role in self.all_roles() if role.instance_id == instance_id),
             None,
         )
-        if role is None or str(role.backend or "") not in {"claude", "claude-code"}:
+        from zf.core.config.provider_registry import target_workflow_backends
+
+        dispatch_anchored = (set(target_workflow_backends()) - {"codex"}) | {"claude"}
+        if role is None or str(role.backend or "") not in dispatch_anchored:
             return None
         task = self._active_task_for_instance(instance_id)
         if task is None or self._heartbeat_worker_finished_current_dispatch(instance_id):
@@ -2053,9 +2056,12 @@ class WorkflowRuntimeCoordinator(
             )
         except (TypeError, ValueError):
             lease_grace = 900.0
+        from zf.core.config.provider_registry import target_workflow_backends
+
+        thinking_backends = set(target_workflow_backends()) | {"claude"}
         thresholds: dict[str, float] = {}
         for role in self.config.roles:
-            if str(role.backend or "") not in {"claude", "claude-code", "codex"}:
+            if str(role.backend or "") not in thinking_backends:
                 continue
             threshold = max(
                 float(role.stuck_threshold_seconds or 0.0),
