@@ -170,6 +170,8 @@ def prepare_task_attempt(
             parent_task_id=str(context.parent_task_id or ""),
             identity_version=identity_version,
             placement_epoch=placement_epoch,
+            backend=str(context.backend or ""),
+            task_stage_session_binding=str(context.task_stage_session_binding or ""),
         )
     except TaskAttemptLimitError:
         _emit_attempt_exhausted(

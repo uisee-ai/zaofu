@@ -711,9 +711,7 @@ class TerminalUsageService:
                 catalog_store=catalog,
                 legacy_rates=None,
                 provider=snapshot.provider,
-                backend=(
-                    "claude-code" if snapshot.provider == "anthropic" else "codex"
-                ),
+                backend={"anthropic": "claude-code", "openai": "codex"}.get(snapshot.provider, snapshot.provider or "codex"),
                 model=bucket.model,
                 accounting_mode=snapshot.accounting_mode,
                 occurred_at=bucket.occurred_at or snapshot.observed_at,

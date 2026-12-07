@@ -50,18 +50,21 @@ class _RunRecord:
 
 
 class AgentSessionRunRegistry:
+    _MAX_TOMBSTONES = 512
+
     def __init__(self) -> None:
         self._lock = threading.RLock()
-        self._records: dict[tuple[str, str], _RunRecord] = {}
+        self._records: dict[tuple[str, str, str], _RunRecord] = {}
 
     def begin(self, key: AgentSessionRunKey, *, provider: str = "") -> None:
         key = key.normalized()
         if not key.run_id or not key.thread_id:
             return
         with self._lock:
-            record = self._records.get(self._lookup(key))
+            lookup = self._lookup(key)
+            record = self._records.get(lookup)
             if record is None:
-                self._records[self._lookup(key)] = _RunRecord(
+                self._records[lookup] = _RunRecord(
                     key=key,
                     provider=provider,
                     started_at=_now(),
@@ -80,8 +83,9 @@ class AgentSessionRunRegistry:
         if not key.run_id or not key.thread_id:
             return False
         with self._lock:
+            lookup = self._lookup(key)
             record = self._records.setdefault(
-                self._lookup(key),
+                lookup,
                 _RunRecord(key=key, provider=provider, started_at=_now()),
             )
             record.provider = provider
@@ -95,14 +99,20 @@ class AgentSessionRunRegistry:
     def finish(self, key: AgentSessionRunKey) -> None:
         key = key.normalized()
         with self._lock:
-            record = self._records.get(self._lookup(key))
+            lookup = self._resolve_lookup(key)
+            record = self._records.get(lookup)
             if record is not None:
                 record.process = None
+                if not record.cancel_requested:
+                    self._records.pop(lookup, None)
+                else:
+                    self._prune_tombstones()
 
     def is_cancelled(self, key: AgentSessionRunKey) -> bool:
         key = key.normalized()
         with self._lock:
-            return bool(self._records.get(self._lookup(key)) and self._records[self._lookup(key)].cancel_requested)
+            record = self._records.get(self._resolve_lookup(key))
+            return bool(record and record.cancel_requested)
 
     def cancel(self, key: AgentSessionRunKey) -> AgentSessionCancelResult:
         key = key.normalized()
@@ -115,14 +125,16 @@ class AgentSessionRunRegistry:
                 reason="run_id and thread_id are required",
             )
         with self._lock:
+            lookup = self._resolve_lookup(key)
             record = self._records.setdefault(
-                self._lookup(key),
+                lookup,
                 _RunRecord(key=key, provider="", started_at=_now()),
             )
             record.cancel_requested = True
             record.cancelled_at = _now()
             process = record.process
             pid = record.pid
+            self._prune_tombstones()
         if process is None:
             return AgentSessionCancelResult(
                 status="cancel_requested",
@@ -152,8 +164,36 @@ class AgentSessionRunRegistry:
         )
 
     @staticmethod
-    def _lookup(key: AgentSessionRunKey) -> tuple[str, str]:
-        return (key.run_id, key.thread_id)
+    def _lookup(key: AgentSessionRunKey) -> tuple[str, str, str]:
+        return (key.project_id, key.run_id, key.thread_id)
+
+    def _resolve_lookup(self, key: AgentSessionRunKey) -> tuple[str, str, str]:
+        exact = self._lookup(key)
+        if exact in self._records:
+            return exact
+        # Allow matching legacy unscoped or default-project aliases, while
+        # strictly isolating two distinct explicit projects (e.g. proj-a vs proj-b).
+        wildcard = {"", "default"}
+        matches = [
+            candidate
+            for candidate in self._records
+            if candidate[1] == key.run_id
+            and candidate[2] == key.thread_id
+            and (key.project_id in wildcard or candidate[0] in wildcard)
+        ]
+        if len(matches) == 1:
+            return matches[0]
+        return exact
+
+    def _prune_tombstones(self) -> None:
+        inactive = [
+            lookup
+            for lookup, rec in self._records.items()
+            if rec.process is None and rec.cancel_requested
+        ]
+        excess = len(inactive) - self._MAX_TOMBSTONES
+        for lookup in inactive[: max(0, excess)]:
+            self._records.pop(lookup, None)
 
     @staticmethod
     def _terminate(process: subprocess.Popen[str]) -> bool:

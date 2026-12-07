@@ -354,6 +354,16 @@ def _target_root_for_role(
             else state_dir / "workdirs" / role.instance_id / "project"
         )
         return project / ".claude" / "skills"
+    from zf.core.config.provider_registry import get_provider_descriptor
+
+    desc = get_provider_descriptor(role.backend)
+    if desc is not None and desc.skill_discovery_dirs:
+        project = (
+            Path(execution_project_root)
+            if execution_project_root is not None
+            else state_dir / "workdirs" / role.instance_id / "project"
+        )
+        return project / desc.skill_discovery_dirs[0]
     return state_dir / "workdirs" / role.instance_id / "runtime" / "skills"
 
 

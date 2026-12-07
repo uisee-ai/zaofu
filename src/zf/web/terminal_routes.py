@@ -50,20 +50,31 @@ _TERMINAL_PROVIDER_BY_BACKEND = {
     "claude-headless": "claude-code",
     "codex": "codex",
     "codex-headless": "codex",
+    "dsh": "dsh",
+    "dsh-headless": "dsh",
+    "qoder": "qoder",
+    "qoder-headless": "qoder",
+    "antigravity": "antigravity",
+    "antigravity-headless": "antigravity",
     "opencode": "opencode",
     "pi": "pi",
 }
 
 
 def terminal_project_providers(config: Any) -> tuple[str, ...]:
-    """Project effective backends projected as launchable terminal providers."""
+    """Project effective terminal providers (explicit project list or derived from config)."""
 
-    candidates: list[object] = []
-    orchestrator = getattr(config, "orchestrator", None)
-    candidates.append(getattr(orchestrator, "backend", ""))
-    for role in getattr(config, "roles", ()) or ():
-        candidates.append(getattr(role, "backend", ""))
-        candidates.extend(getattr(role, "backends", ()) or ())
+    project = getattr(config, "project", None)
+    explicit = list(getattr(project, "terminal_providers", ()) or ())
+    if explicit:
+        candidates: list[object] = explicit
+    else:
+        candidates = []
+        orchestrator = getattr(config, "orchestrator", None)
+        candidates.append(getattr(orchestrator, "backend", ""))
+        for role in getattr(config, "roles", ()) or ():
+            candidates.append(getattr(role, "backend", ""))
+            candidates.extend(getattr(role, "backends", ()) or ())
 
     providers: list[str] = []
     for backend in candidates:
@@ -478,13 +489,18 @@ def build_terminal_router(
         if any(key in websocket.query_params for key in ("token", "ticket", "access_token")):
             await websocket.close(code=1008)
             return
-        terminal_service = service(project_id)
+        try:
+            terminal_service = await asyncio.to_thread(service, project_id)
+        except HTTPException:
+            await websocket.close(code=1008)
+            return
         if not _same_origin(websocket, terminal_service.config):
             await websocket.close(code=1008)
             return
         token = ticket_from_subprotocol_header(
             websocket.headers.get("sec-websocket-protocol", "")
         )
+        attachment = None
         try:
             from zf.web.local_login import current_grant
             grant = current_grant.get()
@@ -495,7 +511,8 @@ def build_terminal_router(
                 session_id=session_id,
                 mode=mode,
             )
-            spec = terminal_service.bridge_spec(
+            spec = await asyncio.to_thread(
+                terminal_service.bridge_spec,
                 session_id,
                 mode=mode,
                 takeover=attachment.ticket.takeover,
@@ -503,10 +520,18 @@ def build_terminal_router(
                 rows=attachment.ticket.rows,
             )
         except TerminalRuntimeError:
+            if attachment is not None:
+                tickets.release(attachment.attachment_id)
             await websocket.close(code=1008)
             return
-        await websocket.accept(subprotocol=WS_SUBPROTOCOL)
+        except Exception:
+            if attachment is not None:
+                tickets.release(attachment.attachment_id)
+            raise
+        accepted = False
         try:
+            await websocket.accept(subprotocol=WS_SUBPROTOCOL)
+            accepted = True
             await relay_terminal_websocket(
                 websocket,
                 spec=spec,
@@ -514,7 +539,7 @@ def build_terminal_router(
             )
         finally:
             tickets.release(attachment.attachment_id)
-            if mode == "control":
+            if accepted and mode == "control":
                 await asyncio.to_thread(terminal_service.settle_usage, session_id)
 
     @router.websocket(

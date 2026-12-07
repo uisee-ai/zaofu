@@ -509,10 +509,21 @@ def provider_for_backend(backend: str, *, model: str = "") -> str:
     # branch cannot hide an unknown provider model.
     if normalized == "default":
         return "legacy"
+    from zf.core.config.provider_registry import get_provider_descriptor
+
+    desc = get_provider_descriptor(value)
+    if desc is not None and desc.cost_provider:
+        return desc.cost_provider
     if value.startswith("codex"):
         return "openai"
     if value.startswith("claude"):
         return "anthropic"
+    if value.startswith(("dsh", "deepseek")):
+        return "deepseek"
+    if value.startswith("qoder"):
+        return "qoder"
+    if value.startswith(("agy", "antigravity")):
+        return "google"
     if normalized.startswith("gpt-") or normalized.startswith("o"):
         return "openai"
     if normalized.startswith("claude-") or normalized in {
@@ -521,6 +532,12 @@ def provider_for_backend(backend: str, *, model: str = "") -> str:
         "haiku",
     }:
         return "anthropic"
+    if normalized.startswith("deepseek-"):
+        return "deepseek"
+    if normalized.startswith("gemini-"):
+        return "google"
+    if normalized.startswith("qoder-"):
+        return "qoder"
     return ""
 
 

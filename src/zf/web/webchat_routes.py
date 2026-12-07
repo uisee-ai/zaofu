@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import re
 import threading
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -175,15 +176,27 @@ def build_webchat_router(
     @router.get("/api/projects/{project_id}/webchat/model-catalog")
     def model_catalog(
         project_id: str, request: Request, thread_key: str = "", task_id: str = "",
+        backend: str = "codex-headless",
         authorization: str | None = Header(default=None),
         x_zf_web_token: str | None = Header(default=None),
     ) -> JSONResponse:
         denied = auth("chat-orchestrator", request, authorization, x_zf_web_token)
         if denied is not None:
             return denied
+        from zf.core.config.provider_registry import canonical_headless_backend_id, get_provider_descriptor
         from zf.web.kanban_model_catalog import codex_model_catalog
 
         ctx = resolve_ctx(project_id)
+        canonical = canonical_headless_backend_id(backend) or backend
+        if canonical != "codex-headless":
+            desc = get_provider_descriptor(canonical)
+            return JSONResponse({
+                "schema_version": "kanban-model-catalog.v1",
+                "backend": canonical,
+                "supported": bool(desc and desc.supports_model_catalog),
+                "models": [],
+                "reason": "dynamic model catalog is currently supported for codex-headless only",
+            })
         if not _MODEL_CATALOG_LOCK.acquire(timeout=20):
             raise HTTPException(503, "model catalog is busy; retry")
         try:
@@ -558,8 +571,9 @@ def build_webchat_router(
             raise HTTPException(404, "artifact not found") from None
         except AgentArtifactAccessDenied:
             raise HTTPException(403, "artifact access denied") from None
+        safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", Path(str(item["logical_name"])).name).strip("._") or "artifact"
         return Response(body, media_type=str(item["media_type"]), headers={
-            "Content-Disposition": f'attachment; filename="{Path(str(item["logical_name"])).name}"',
+            "Content-Disposition": f'attachment; filename="{safe_name}"',
             "X-Content-Type-Options": "nosniff",
         })
 
@@ -726,6 +740,9 @@ def build_webchat_router(
             return denied
         ctx, _, _, _ = services(project_id)
         payload = await _request_json(request)
+        requested_ceiling = str(payload.get("permission_ceiling") or "workspace_writer").strip()
+        allowed_ceilings = {"read_only", "operator", "artifact_writer", "project_writer", "workspace_writer"}
+        permission_ceiling = requested_ceiling if requested_ceiling in allowed_ceilings else "workspace_writer"
         try:
             result, created = AgentProfileBuilder(
                 ctx.state_dir, project_root=ctx.project_root,
@@ -733,7 +750,7 @@ def build_webchat_router(
                 project_id=project_id, profile_id=profile_id,
                 base_profile=dict(payload.get("base_profile") or {}),
                 proposed_profile=dict(payload.get("profile") or {}),
-                permission_ceiling=str(payload.get("permission_ceiling") or "workspace_writer"),
+                permission_ceiling=permission_ceiling,
             )
         except AgentProfileConflict as exc:
             raise HTTPException(409, str(exc)) from exc

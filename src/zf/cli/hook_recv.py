@@ -79,11 +79,10 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     parser.add_argument(
         "--backend",
         default="",
-        choices=["", "claude-code", "codex"],
+        choices=["", "claude-code", "codex", "dsh", "qoder", "antigravity"],
         help=(
-            "Backend origin of this hook (claude-code / codex). "
-            "1202-T1 reserves the flag; 1202-T2 uses it to select the "
-            "payload-field extractor."
+            "Backend origin of this hook (claude-code / codex / dsh / qoder / antigravity). "
+            "Selects the payload-field extractor and native session binding."
         ),
     )
     parser.set_defaults(func=run)
@@ -272,10 +271,15 @@ def _resolve_hook_actor(
                         f"hook-recv: codex hook session bind failed: {e}",
                     )
 
-    if event_type.startswith("claude.hook."):
+    if event_type.startswith(("claude.hook.", "provider.hook.", "dsh.hook.", "qoder.hook.")):
         cwd_actor = _actor_from_workdir_cwd(state_dir, payload)
         if cwd_actor:
             actor = cwd_actor
+        elif actor == "unknown" or actor.startswith("unresolved:"):
+            import os
+            env_actor = str(os.environ.get("ZF_HOOK_ACTOR") or os.environ.get("ZF_ACTOR") or "").strip()
+            if env_actor:
+                actor = env_actor
 
     return actor
 
@@ -816,10 +820,22 @@ def run(args: argparse.Namespace) -> int:
     # the extractor by --event namespace (canonical) rather than the
     # --backend hint so payload extraction still works if --backend
     # is omitted by an older hooks.json.
-    if args.event.startswith("codex.hook."):
-        for k in ("turn_id", "transcript_path", "permission_mode"):
+    if args.event.startswith(("codex.hook.", "provider.hook.", "dsh.hook.", "qoder.hook.")):
+        for k in ("turn_id", "transcript_path", "permission_mode", "conversation_id"):
             if k in payload:
                 event_payload[k] = payload[k]
+    backend_arg = str(getattr(args, "backend", "") or "")
+    if backend_arg and backend_arg not in {"claude-code", "codex"}:
+        event_payload["backend"] = backend_arg
+        opaque_sid = str(payload.get("session_id") or payload.get("conversation_id") or "").strip()
+        if opaque_sid and actor and actor != "unknown" and not actor.startswith("unresolved:"):
+            try:
+                from zf.core.state.role_sessions import RoleSessionRegistry
+                reg = RoleSessionRegistry(state_dir / "role_sessions.yaml", project_root)
+                tp = Path(str(payload["transcript_path"])) if payload.get("transcript_path") else None
+                reg.bind_provider_session(actor, opaque_sid, backend=backend_arg, session_path=tp, observed_from="hook")
+            except Exception:
+                pass
     if args.event == "codex.hook.user_prompt_submit" and isinstance(payload.get("prompt"), str):
         import hashlib
         event_payload["submitted_prompt_sha256"] = hashlib.sha256(payload["prompt"].encode()).hexdigest()

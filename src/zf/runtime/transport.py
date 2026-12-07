@@ -285,11 +285,14 @@ class TmuxTransport(TmuxReadinessMixin, TransportAdapter):
             # metacharacters (parens, spaces, globs). Without this,
             # tokens like `Bash(zf kanban *)` break the shell command
             # line with "syntax error near unexpected token '('".
-            provider_argv = argv
-            if cwd is not None and role.backend in {"codex", "claude-code"}:
+            from zf.core.config.provider_registry import target_workflow_backends
+            from zf.runtime.provider_adapters_extra import prepare_provider_launch_argv
+
+            provider_argv = prepare_provider_launch_argv(role.backend, argv, cwd)
+            if cwd is not None and role.backend in set(target_workflow_backends()):
                 from zf.runtime.environment_usage import guarded_provider_argv
 
-                provider_argv = guarded_provider_argv(cwd, argv)
+                provider_argv = guarded_provider_argv(cwd, provider_argv)
             command = shlex.join([*prefix, *provider_argv])
             env_prefix = self._agent_env_prefix(cwd)
             if env_prefix:
@@ -370,19 +373,23 @@ class TmuxTransport(TmuxReadinessMixin, TransportAdapter):
             return False, "pane_dead"
         command = self.pane_current_command(role_name).strip()
         leaf = command.rsplit("/", 1)[-1].strip().lower()
+        from zf.core.config.provider_registry import all_provider_process_markers
+        from zf.runtime.provider_adapters_extra import probe_has_known_agent
+
         if leaf in self._SHELL_COMMANDS:
             foreground = getattr(self.tmux, "pane_foreground_command", None)
             try:
                 leaf = foreground(role_name) if callable(foreground) else ""
             except (OSError, ValueError):
                 leaf = ""
-            if leaf not in {"codex", "claude"}:
+            if leaf not in all_provider_process_markers():
                 return False, "shell"
         if self._pane_has_provider_context_exhausted(role_name):
             return False, "provider_context_exhausted"
-        if leaf == "node":
+        if leaf in {"node", "python", "python3", "bun", "deno"}:
             probe = self._pane_process_probe(role_name)
-            if self._probe_contains_codex(probe):
+            expected_backend = str(self._launch_records.get(role_name, {}).get("backend") or "")
+            if probe_has_known_agent(probe, expected_backend) or self._probe_contains_codex(probe):
                 return True, ""
             if bool(probe.get("available")) and probe.get("processes"):
                 return False, "node_without_agent_wrapper"
@@ -418,19 +425,9 @@ class TmuxTransport(TmuxReadinessMixin, TransportAdapter):
 
     @staticmethod
     def _agent_markers(probe: dict[str, object]) -> list[str]:
-        rows = probe.get("processes")
-        if not isinstance(rows, list):
-            return []
-        markers: list[str] = []
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            command = str(row.get("command") or "")
-            if _command_contains_executable(command, "codex"):
-                markers.append("codex")
-            if _command_contains_executable(command, "claude"):
-                markers.append("claude")
-        return sorted(set(markers))
+        from zf.runtime.provider_adapters_extra import extract_agent_markers_from_probe
+
+        return extract_agent_markers_from_probe(probe)
 
     @classmethod
     def _probe_contains_codex(cls, probe: dict[str, object]) -> bool:
@@ -512,7 +509,9 @@ class TmuxTransport(TmuxReadinessMixin, TransportAdapter):
         if callable(clear_input):
             clear_input(role_name)
         paste = getattr(self.tmux, "send_paste", None)
-        if backend == "codex" and callable(paste):
+        from zf.runtime.provider_adapters_extra import tui_spec_for_backend
+
+        if tui_spec_for_backend(backend).submit_mode == "paste" and callable(paste):
             paste(role_name, prompt, **submit_options)
             return
         self.tmux.send_keys(role_name, prompt, **submit_options)

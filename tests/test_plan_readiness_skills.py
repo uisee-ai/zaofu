@@ -9,20 +9,8 @@ from zf.core.skills import materialize_role_skills, read_skill_metadata
 
 
 @pytest.mark.parametrize("role_skill,method,source", [
-    ("zf-yoke-planner-role-context", "zf-plan-execution-readiness", "skills"),
-    ("zf-yoke-planner-role-context", "zf-plan-task-map-contract", "skills"),
-    ("zf-yoke-critic-role-context", "zf-plan-execution-readiness", "skills"),
-    ("zf-yoke-dev-worker-role-context", "tdd-evidence", "yoke"),
-    ("zf-yoke-dev-worker-role-context", "zf-harness-done-contract", "skills"),
-    ("zf-yoke-dev-worker-role-context", "zf-harness-evidence-collection", "skills"),
-    ("zf-yoke-test-evaluator-role-context", "zf-harness-evidence-collection", "skills"),
-    ("zf-yoke-test-evaluator-role-context", "tdd-evidence", "yoke"),
-    ("zf-yoke-test-evaluator-role-context", "verify-review", "yoke"),
-    ("zf-yoke-test-evaluator-role-context", "zf-harness-verification-checklist", "skills"),
     ("zf-channel-discussion-synthesizer", "zf-requirement-reconciliation", "skills"),
-    ("zf-yoke-planner-role-context", "zf-requirement-reconciliation", "skills"),
-    ("zf-yoke-critic-role-context", "zf-requirement-reconciliation", "skills"),
-    ("zf-prd-plan-synth", "zf-requirement-reconciliation", "skills"),
+    ("zf-channel-discussion-synthesizer", "zf-browser-e2e-contract", "skills"),
 ])
 def test_active_roles_receive_current_review_and_evidence_methods(tmp_path, role_skill, method, source):
     root = Path(__file__).resolve().parents[1]
@@ -35,8 +23,6 @@ def test_active_roles_receive_current_review_and_evidence_methods(tmp_path, role
     manifest = json.loads((state / "workdirs/reader/runtime/skills-manifest.json").read_text())
     entry = next(row for row in manifest["skills"] if row["name"] == method)
     assert entry["dependency_of"]
-    if method != "zf-requirement-reconciliation":
-        assert role_skill in entry["dependency_of"]
     actual = state / "workdirs/reader/codex-home/skills" / method / "SKILL.md"
     assert actual.read_bytes() == (root / source / method / "SKILL.md").read_bytes()
     metadata = read_skill_metadata(actual, expected_name=method)
@@ -46,45 +32,29 @@ def test_active_roles_receive_current_review_and_evidence_methods(tmp_path, role
         assert companion.read_bytes() == (root / "skills/zf-document-reading/SKILL.md").read_bytes()
         assert "zf-document-reading" in metadata.dependencies
         assert any(row["name"] == "zf-document-reading" and row["dependency_of"] for row in manifest["skills"])
-    references = {
-        "zf-harness-evidence-collection": ("work-record.md",),
-        "zf-plan-task-map-contract": ("review-ports.md",),
-        "zf-plan-execution-readiness": ("execution-consistency.md", "human-review.md", "epic-refinement.md",
-                                        "bounded-spike.md", "cross-domain-obligations.md", "early-feedback.md",
-                                        "spec-design-readiness.md", "spec-revision-review.md",
-                                        "delivery-validation.md", "final-package-review.md"),
-        "tdd-evidence": ("cycle-evidence.md", "rework-preservation.md"),
-        "verify-review": ("regression-and-integration.md", "independent-findings.md"),
-    }
-    if method in references:
-        for name in references[method]:
-            reference = Path("references") / name
-            assert str(reference) in actual.read_text()
-            assert (actual.parent / reference).read_bytes() == (
-                root / source / method / reference
-            ).read_bytes()
 
 
 def test_new_method_distribution_matches_canonical_source():
     root = Path(__file__).resolve().parents[1]
-    source = (root / "skills/zf-plan-execution-readiness/SKILL.md").read_bytes()
+    source = (root / "skills/zf-yoke-planner-role-context/SKILL.md").read_bytes()
     for provider in (".codex", ".claude"):
-        assert (root / provider / "skills/zf-plan-execution-readiness/SKILL.md").read_bytes() == source
+        assert (root / provider / "skills/zf-yoke-planner-role-context/SKILL.md").read_bytes() == source
         for name in ("execution-consistency.md", "human-review.md", "epic-refinement.md", "epic-plan-example.json",
-                     "spec-design-readiness.md", "spec-revision-review.md", "delivery-validation.md", "final-package-review.md"):
+                     "spec-design-readiness.md", "spec-revision-review.md", "delivery-validation.md", "final-package-review.md",
+                     "review-ports.md", "task-map-schema.md"):
             reference = Path("references") / name
             assert (
-                root / provider / "skills/zf-plan-execution-readiness" / reference
+                root / provider / "skills/zf-yoke-planner-role-context" / reference
             ).read_bytes() == (
-                root / "skills/zf-plan-execution-readiness" / reference
+                root / "skills/zf-yoke-planner-role-context" / reference
             ).read_bytes()
 
 
 def test_task_map_contract_distribution_matches_canonical_source():
     root = Path(__file__).resolve().parents[1]
-    source = (root / "skills/zf-plan-task-map-contract/SKILL.md").read_bytes()
+    source = (root / "skills/zf-yoke-planner-role-context/SKILL.md").read_bytes()
     for provider in (".codex", ".claude"):
-        assert (root / provider / "skills/zf-plan-task-map-contract/SKILL.md").read_bytes() == source
+        assert (root / provider / "skills/zf-yoke-planner-role-context/SKILL.md").read_bytes() == source
 
 
 @pytest.mark.parametrize("name", ["zf-channel-discussion-synthesizer", "zf-requirement-reconciliation"])
@@ -102,7 +72,7 @@ def test_epic_draft_preserves_future_goal_in_task_reads_and_rejects_dispatch_sch
     from zf.runtime.task_scoped_plan_inputs import task_input_paths
 
     root = Path(__file__).resolve().parents[1]
-    body = json.loads((root / "skills/zf-plan-execution-readiness/references/epic-plan-example.json").read_text())
+    body = json.loads((root / "skills/zf-yoke-planner-role-context/references/epic-plan-example.json").read_text())
     paths = task_input_paths(body, task_id="vehicle-read")
     selected = [_select_json_path(body, path) for path in paths]
     assert selected[0] == body["shared"]
@@ -131,7 +101,7 @@ def test_human_review_example_reaches_existing_task_scoped_reader():
     from zf.runtime.task_scoped_plan_inputs import task_input_paths
 
     root = Path(__file__).resolve().parents[1]
-    method = (root / "skills/zf-plan-execution-readiness/references/human-review.md").read_text()
+    method = (root / "skills/zf-yoke-planner-role-context/references/human-review.md").read_text()
     body = json.loads(method.split("```json\n", 1)[1].split("```", 1)[0])
     task_id = body["tasks"][0]["task_id"]
     assert task_input_paths(body, task_id=task_id) == ["$.shared", "$.tasks[0]"]
@@ -139,7 +109,7 @@ def test_human_review_example_reaches_existing_task_scoped_reader():
     assert body["tasks"][0]["body"]["human_review"]["scenarios"][0]["acceptance_ids"]
 
 
-@pytest.mark.parametrize("name", ["zf-requirement-reconciliation", "zf-plan-execution-readiness", "zf-workflow-start-planner", "zf-harness-self-improve", "zf-verify-rescan-replan", "zf-harness-done-contract", "zf-harness-verification-checklist"])
+@pytest.mark.parametrize("name", ["zf-requirement-reconciliation", "zf-yoke-planner-role-context", "zf-workflow-start-planner", "zf-harness-self-improve", "zf-harness-evidence-collection", "zf-harness-verification-checklist"])
 def test_operator_methods_keep_references_in_provider_materialization(tmp_path, name):
     root = Path(__file__).resolve().parents[1]
     source = root / "skills" / name

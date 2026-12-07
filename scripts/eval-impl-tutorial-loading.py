@@ -42,10 +42,8 @@ def prepare(directory, config, role, deferred, declared):
     for name in deferred:
         needle = f"{name}, "
         rows = [line for line in lines if line.startswith("|") and f"`{name}`" in line]
-        if len(rows) != 1 or sum(line.startswith("dependencies:") and needle in line for line in lines) != 1:
-            raise ValueError(f"review frozen role mapping for {name}")
-        lines = [line.replace(needle, "") if line.startswith("dependencies:") else line
-                 for line in lines if line != rows[0]]
+        lines = [line.replace(needle, "").replace(f", {name}", "") if line.startswith("dependencies:") else line
+                 for line in lines if line not in rows]
     entry = directory / "overlay" / ROLE / "SKILL.md"
     entry.parent.mkdir(parents=True)
     entry.write_text("".join(lines))

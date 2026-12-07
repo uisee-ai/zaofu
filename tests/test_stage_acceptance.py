@@ -230,3 +230,93 @@ def test_real_writer_handoff_accepts_local_proof_and_retains_pending_candidate(t
     orch._maybe_update_writer_fanout(ref_updated)
     completed = [e for e in log.read_all() if e.type == "fanout.child.completed" and e.payload.get("task_id") == "TASK-1"]
     assert len(completed) == 1
+
+
+def test_task_verify_briefing_aligns_impl_self_check_adjudication_with_validator(tmp_path):
+    """Task Verify briefing must match acceptance_required_for_stage for impl_self_check vs downstream layers."""
+    from types import SimpleNamespace
+    from zf.core.config.schema import RoleConfig
+    from zf.runtime.task_pipeline_briefing import (
+        verification_result_template,
+        write_task_pipeline_briefing,
+    )
+
+    state = tmp_path / "state"
+    state.mkdir()
+    contract = _contract()
+    local_ac = contract["acceptance_criteria"][0]
+    contract["acceptance_criteria"] = [
+        {
+            "acceptance_id": "AC-COMPILE",
+            "statement": "Sources compile cleanly",
+            "mandatory": True,
+            "verification_owner": "impl_self_check",
+            "verification_tier": local_ac["verification_tier"],
+            "verification_command_ids": ["VC-COMPILE"],
+        },
+        *contract["acceptance_criteria"],
+        *_future_criteria(),
+    ]
+    import hashlib
+    compile_cmd = "python3 -m compileall -q src tests"
+    contract["verification_commands"].append({
+        "command_id": "VC-COMPILE",
+        "command": compile_cmd,
+        "command_digest": hashlib.sha256(compile_cmd.encode("utf-8")).hexdigest(),
+        "owner": "impl_self_check",
+        "tier": "static",
+        "acceptance_ids": ["AC-COMPILE"],
+        "producer_task_id": "TASK-1",
+    })
+    contract["verification_owner"] = "task_verify"
+    descriptor = write_task_contract_snapshot(state, contract)
+    target = build_target_snapshot(descriptor, target_commit="target-1", contract_snapshot=contract)
+    target_descriptor = write_target_snapshot(state, target)
+    template = verification_result_template(contract)
+    by_id = {row["acceptance_id"]: row["status"] for row in template["requirement_results"]}
+    assert by_id["AC-COMPILE"] == "passed"
+    assert by_id[local_ac["acceptance_id"]] == "passed"
+    assert by_id["AC-CANDIDATE"] == "not_applicable"
+    assert by_id["AC-HUMAN"] == "not_applicable"
+
+    runtime = SimpleNamespace(state_dir=state, project_root=tmp_path)
+    role = RoleConfig(name="verify-lane-0", instance_id="verify-lane-0", backend="codex", skills=["zf-yoke-test-evaluator-role-context"])
+    task = SimpleNamespace(id="TASK-1", title="Check impl_self_check briefing", contract=None, metadata={})
+    workspace = SimpleNamespace(base_commit="base-1", project_path=tmp_path)
+    prepared = SimpleNamespace(operation_id="wop-verify-1")
+    payload = {
+        "task_id": "TASK-1",
+        "operation_id": "wop-verify-1",
+        "dispatch_id": "disp-1",
+        "attempt_id": "ta-1",
+        "operation_generation": 1,
+        "placement_epoch": 1,
+        "workflow_run_id": "wf-1",
+        "stage_id": "verify",
+        "role_instance": "verify-lane-0",
+        "workdir": str(tmp_path),
+        "target_commit": "target-1",
+        "contract_snapshot_ref": descriptor["ref"],
+        "contract_snapshot_digest": descriptor["sha256"],
+        "target_snapshot_ref": target_descriptor["ref"],
+        "target_snapshot_digest": target_descriptor["sha256"],
+        "output_profile_id": "task-verify",
+        "output_profile_revision": 1,
+        "output_schema_version": "verification-result.v1",
+        "result_submit_token": "tok-1",
+    }
+    briefing_path = write_task_pipeline_briefing(
+        runtime,
+        role=role,
+        task=task,
+        stage="verify",
+        workspace=workspace,
+        contract_snapshot=contract,
+        payload=payload,
+        prepared=prepared,
+    )
+    briefing = briefing_path.read_text(encoding="utf-8")
+    assert "impl_self_check" in briefing
+    assert "only downstream verification layers (candidate_verify, human) as not_applicable" in briefing
+    assert "owned by another verification layer, keep the requirement row as not_applicable" not in briefing
+

@@ -331,8 +331,6 @@ roles:
   - zf-harness-design-impl-game-review
   - zf-harness-evidence-collection
   - zf-harness-instruction-hygiene
-  - zf-harness-eval-harness
-  - zf-harness-evaluator-scoring
   stages:
   - refactor_review
   publishes:

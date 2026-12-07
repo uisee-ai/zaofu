@@ -132,9 +132,6 @@ roles:
   orphan_warning_seconds: 600
   orphan_escalate_seconds: 1200
   skills:
-  - using-agent-skills
-  - planning-and-task-breakdown
-  - context-engineering
   - zf-yoke-orchestrator-role-context
   - zf-harness-state-sync
   - zf-harness-instruction-hygiene
@@ -175,14 +172,7 @@ roles:
   orphan_warning_seconds: 600
   orphan_escalate_seconds: 1200
   skills:
-  - using-agent-skills
-  - incremental-implementation
-  - test-driven-development
-  - debugging-and-error-recovery
-  - source-driven-development
-  - git-workflow-and-versioning
   - zf-yoke-dev-worker-role-context
-  - zf-harness-done-contract
   - zf-harness-state-sync
   publishes:
   - dev.build.done
@@ -204,13 +194,6 @@ roles:
   orphan_warning_seconds: 600
   orphan_escalate_seconds: 1200
   skills:
-  - using-agent-skills
-  - code-review-and-quality
-  - security-and-hardening
-  - test-driven-development
-  - debugging-and-error-recovery
-  - browser-testing-with-devtools
-  - zf-yoke-review-role-context
   - zf-yoke-test-evaluator-role-context
   - zf-harness-gate-evaluator
   - zf-harness-evidence-collection

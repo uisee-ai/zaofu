@@ -35,7 +35,13 @@ class FlowCatalogEntry:
     assembly: str = ""
 
 
-_BACKEND_ORDER = {"claude": 0, "codex": 1}
+_BACKEND_ORDER = {
+    "claude": 0,
+    "codex": 1,
+    "dsh": 2,
+    "qoder": 3,
+    "antigravity": 4,
+}
 
 
 def find_prod_dir() -> Path | None:

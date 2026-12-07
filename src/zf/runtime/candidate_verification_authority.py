@@ -496,6 +496,32 @@ def _latest_task_verification(
     return None
 
 
+def _candidate_snapshot_commands(snapshot: Mapping[str, Any]) -> list[dict[str, Any]]:
+    criteria_ids = {
+        str(item.get("acceptance_id") or "")
+        for item in snapshot.get("acceptance_criteria") or []
+        if isinstance(item, Mapping)
+    }
+    referenced_ids = {
+        str(command_id)
+        for item in snapshot.get("acceptance_criteria") or []
+        if isinstance(item, Mapping)
+        for command_id in item.get("verification_command_ids") or []
+    }
+    commands: list[dict[str, Any]] = []
+    for item in snapshot.get("verification_commands") or []:
+        if not isinstance(item, Mapping):
+            continue
+        owner = str(item.get("owner") or "").strip()
+        command_id = str(item.get("command_id") or "")
+        bound = any(str(aid) in criteria_ids for aid in item.get("acceptance_ids") or [])
+        # Impl-only local self-checks with no AC binding never enter Candidate Verify scope.
+        if owner == "impl_self_check" and not bound and command_id not in referenced_ids:
+            continue
+        commands.append(dict(item))
+    return commands
+
+
 def _aggregate_contract_snapshot(
     snapshots: list[dict[str, Any]],
     *,
@@ -513,8 +539,7 @@ def _aggregate_contract_snapshot(
     criteria: list[dict[str, Any]] = []
     try:
         aggregate_ids = candidate_command_ids(
-            command for snapshot in snapshots for command in snapshot.get("verification_commands") or []
-            if isinstance(command, Mapping)
+            command for snapshot in snapshots for command in _candidate_snapshot_commands(snapshot)
         )
     except ValueError as exc:
         raise CandidateVerificationAuthorityError(str(exc)) from exc
@@ -535,9 +560,7 @@ def _aggregate_contract_snapshot(
             criteria_by_id[child_acceptance_id] = aggregate_id
 
         command_ids: dict[str, str] = {}
-        for item in snapshot.get("verification_commands") or []:
-            if not isinstance(item, Mapping):
-                continue
+        for item in _candidate_snapshot_commands(snapshot):
             digest = str(item.get("command_digest") or "")
             command = str(item.get("command") or "")
             tier = str(item.get("tier") or "integration")

@@ -304,7 +304,7 @@ Multiple agent sessions may work this repo concurrently. Four hard rules:
   with this file's provider-neutral hard rules.
 - `skills/` is the canonical single source for repo skills; `.claude/skills/`
   and `.codex/skills/` are distribution copies synced from it (see
-  `skills/zf-tool-skill-parity/`), not independently evolving forks.
+  `skills/zf-refactor-parity-contract/`), not independently evolving forks.
 - Useful commands: `uv sync --extra dev --extra web`,
   `python scripts/dev-verify.py plan --base dev`,
   `python scripts/dev-verify.py run --base dev`,

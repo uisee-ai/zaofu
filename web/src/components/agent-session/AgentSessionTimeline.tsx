@@ -1544,6 +1544,9 @@ function elapsedLabel(startedAt?: string, tick = 0): string {
 function providerLabel(provider: string): string {
   if (provider === "claude-headless" || provider === "claude-code") return "Claude";
   if (provider === "codex-headless" || provider === "codex") return "Codex";
+  if (provider === "dsh-headless" || provider === "dsh") return "DSH";
+  if (provider === "qoder-headless" || provider === "qoder") return "Qoder";
+  if (provider === "antigravity-headless" || provider === "antigravity" || provider === "agy") return "Antigravity";
   return provider || "-";
 }
 

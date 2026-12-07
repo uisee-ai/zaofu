@@ -124,8 +124,14 @@ export class KanbanModelCatalogError extends Error {
   }
 }
 
-export async function getKanbanModelCatalog(projectId: string, threadId: string, taskId: string, signal?: AbortSignal): Promise<KanbanModelCatalog> {
-  const query = new URLSearchParams({ thread_key: threadId, task_id: taskId });
+export async function getKanbanModelCatalog(
+  projectId: string,
+  threadId: string,
+  taskId: string,
+  signal?: AbortSignal,
+  backend = "codex-headless",
+): Promise<KanbanModelCatalog> {
+  const query = new URLSearchParams({ thread_key: threadId, task_id: taskId, backend });
   const response = await fetch(`${projectPrefix(projectId)}/webchat/model-catalog?${query}`, {
     headers: webActionAuthHeaders(), signal, cache: "no-store",
   });

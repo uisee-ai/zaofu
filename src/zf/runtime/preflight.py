@@ -231,24 +231,46 @@ def _configured_provider_backends(config) -> set[str]:
 
 
 def _probe_provider_auth(backend: str) -> tuple[bool, str]:
+    from zf.core.config.provider_registry import get_provider_descriptor, resolve_cli_binary
+
     backend = canonical_backend_id(backend)
-    probe_backend = {
-        "claude-headless": "claude-code",
-        "codex-headless": "codex",
-    }.get(backend, backend)
+    desc = get_provider_descriptor(backend)
+    probe_backend = desc.workflow_id if (desc is not None and desc.workflow_id) else backend
     commands = {
         "claude-code": (["claude", "auth", "status"], "`claude /login`"),
         "codex": (["codex", "login", "status"], "`codex login`"),
     }
     command_and_hint = commands.get(probe_backend)
     if command_and_hint is None:
+        if desc is not None and desc.target_matrix:
+            binary = resolve_cli_binary(desc)
+            if not binary:
+                bins = ", ".join(desc.cli_binaries) or probe_backend
+                return False, f"command missing: {bins}"
+            for key in desc.env_passthrough_keys:
+                if key.endswith(("_API_KEY", "_AUTH_TOKEN")) and str(os.environ.get(key) or "").strip():
+                    return True, f"API credential configured via {key}"
+            try:
+                ver = subprocess.run(
+                    [binary, "--version"],
+                    capture_output=True,
+                    text=True,
+                    timeout=5.0,
+                    check=False,
+                )
+            except (OSError, subprocess.SubprocessError) as exc:
+                return False, f"CLI probe failed for {binary}: {exc}"
+            if ver.returncode == 0:
+                return True, f"CLI ready ({Path(binary).name})"
+            return False, f"{Path(binary).name} probe exited {ver.returncode}"
         return False, "no bounded auth probe is registered"
     command, login_hint = command_and_hint
     if shutil.which(command[0]) is None:
         return False, f"command missing: {command[0]!r}"
     from zf.integrations.controller.cpa_client import KEY_FILE, URL_VARIABLE, WRAPPER_BIN, read_key
 
-    if (os.environ.get(URL_VARIABLE[command[0]])
+    url_var = URL_VARIABLE.get(command[0], "")
+    if (url_var and os.environ.get(url_var)
             and shutil.which(command[0]) == str(WRAPPER_BIN / command[0])):
         try:
             read_key(KEY_FILE)

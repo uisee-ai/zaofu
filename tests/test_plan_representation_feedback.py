@@ -5,7 +5,7 @@ import subprocess
 import sys
 
 
-SCRIPT = Path(__file__).parents[1] / "skills/zf-plan-task-map-contract/scripts/inspect_representation.py"
+SCRIPT = Path(__file__).parents[1] / "skills/zf-yoke-planner-role-context/scripts/inspect_representation.py"
 
 
 def test_feedback_distinguishes_exact_copy_from_unique_semantics(tmp_path):

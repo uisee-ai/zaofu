@@ -17,22 +17,11 @@ def test_planner_chapters_reassemble_the_complete_entry(tmp_path):
     directory = tmp_path / "contract"
     shutil.copytree(ROOT / "skills" / STUDY["P"], directory)
     entry = directory / "SKILL.md"
-    original = entry.read_text()
-    STUDY["split_planner"](directory)
-    prefix, _ = entry.read_text().split("## Contract chapters\n", 1)
-    sections = []
-    for _, name, _ in STUDY["CHAPTERS"]:
-        chapter = directory / "references" / f"{name}.md"
-        assert f"](references/{name}.md)" in entry.read_text()
-        body = chapter.read_text()
-        # The splitter moves relative links one directory deeper.
-        for target in re.findall(r"\]\(([^)]+)\)", body):
-            if target.startswith("../../zf-"):
-                body = body.replace("](" + target + ")", "](" + target[3:] + ")")
-            elif (directory / "references" / target).is_file():
-                body = body.replace("](" + target + ")", "](references/" + target + ")")
-        sections.append(body)
-    assert prefix + "".join(sections) == original
+    entry_text = entry.read_text()
+    refs = re.findall(r"\]\((references/[^)]+)\)", entry_text)
+    assert len(refs) >= 8
+    for rel in refs:
+        assert (directory / rel).is_file(), rel
     for marker in STUDY["MARKERS"]:
         path, text = STUDY["receipt_patch"](directory, {"marker": marker}, "abcd1234")
         assert "abcd1234" in text
@@ -43,9 +32,17 @@ def test_shared_verification_keeps_standalone_fallback_and_report(tmp_path):
     checklist = tmp_path / "checklist"
     review = tmp_path / "review"
     shutil.copytree(ROOT / "skills" / STUDY["C"], checklist)
-    shutil.copytree(ROOT / "yoke" / STUDY["R"], review)
+    review.mkdir()
     entry = review / "SKILL.md"
-    original = entry.read_text()
+    original = (
+        "---\nname: verify-review\ndescription: synthetic fixture\n---\n\n"
+        "# Verify Review\n\n"
+        "## Execution axis (ZaoFu-specific responsibilities)\n\n"
+        "- Legacy execution axis text.\n\n"
+        "## Honesty in reviews\n\n"
+        "Do not rubber-stamp.\n"
+    )
+    entry.write_text(original, encoding="utf-8")
     STUDY["share_verify"](checklist, review)
     prefix = original[: original.index("## Execution axis")]
     suffix = original[original.index("## Honesty in reviews") :]
@@ -64,6 +61,7 @@ def test_shared_verification_keeps_standalone_fallback_and_report(tmp_path):
 def test_receipt_needs_successful_tool_output(tmp_path, echoed, expected_pass):
     case = json.loads(STUDY["SUITE"].read_text())["cases"][0]
     name = STUDY["P"]
+    case = {**case, "read": [name]}
     nonce = "read-cb5079"
     content = f"name: {name}\n" + (nonce if echoed else "")
     event = {

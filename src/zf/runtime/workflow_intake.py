@@ -215,6 +215,8 @@ def build_flow_intake(
         project_id=project_id or project_name,
         strictness=strictness,
         parity_scope=parity_scope,
+        objective=objective_text,
+        source_text=source_text,
     )
     skill_plan_path.write_text(
         json.dumps(skill_plan, ensure_ascii=False, indent=2) + "\n",
@@ -456,6 +458,8 @@ def _build_skill_adapter_plan(
     state_dir: Path | None = None,
     strictness: str = "standard",
     parity_scope: tuple[str, ...] = (),
+    objective: str = "",
+    source_text: str = "",
 ) -> dict[str, Any]:
     if kind in {"workflow", "auto"}:
         catalog = {
@@ -504,6 +508,8 @@ def _build_skill_adapter_plan(
         config=config,
         strictness=strictness,
         parity_scope=parity_scope,
+        objective=objective,
+        source_text=source_text,
     ))
 
 def _write_delivery_matrix_drafts(
@@ -959,19 +965,9 @@ def _capability_for_acceptance(
     return default_capability_id
 
 def _surface_needs_real_e2e(surface: str) -> bool:
-    value = surface.strip().lower()
-    return value in {
-        "api",
-        "browser",
-        "cli",
-        "dashboard",
-        "e2e",
-        "gateway",
-        "llm",
-        "provider",
-        "tui",
-        "web",
-        "webui",
+    return surface.strip().lower() in {
+        "api", "browser", "cli", "dashboard", "e2e",
+        "gateway", "llm", "provider", "tui", "web", "webui",
     }
 
 def _safe_matrix_id(value: str) -> str:

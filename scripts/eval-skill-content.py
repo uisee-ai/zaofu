@@ -25,17 +25,15 @@ SUITE = ROOT / "tests/fixtures/skill-loading/content-trials.json"
 BASE = runpy.run_path(str(ROOT / "scripts/eval-task-verify-loading.py"))
 TRANSPORT = BASE["TRANSPORT"]
 P, C, R, M = (
-    "zf-plan-task-map-contract",
+    "zf-yoke-planner-role-context",
     "zf-harness-verification-checklist",
     "verify-review",
-    "zf-project-adapter-matrix-enrichment",
+    "zf-goal-closure-replan-contract",
 )
 BUILD = (
     "tdd-evidence",
-    "incremental-delivery",
-    "debugging-triage",
+    "zf-harness-evidence-collection",
     "source-verification",
-    "git-evidence",
 )
 READER = "zf-yoke-test-evaluator-role-context"
 TARGETS = {
@@ -61,9 +59,9 @@ ARMS = {
 }
 MARKERS = {
     "source": "## Source Provenance Contract",
-    "assembly": "## Assembly Task: Required When",
+    "assembly": "## Controlled Inputs & Vertical Decomposition",
     "recovery": "### Preserve completed work with an executable scope",
-    "representations": "When a result returns more than one Task Map representation",
+    "representations": "## Mechanical Closure Before Output",
 }
 CHAPTERS = [
     (
@@ -148,7 +146,7 @@ def share_verify(checklist, review):
     checklist_entry = checklist / "SKILL.md"
     current = checklist_entry.read_text()
     original = (
-        "- The checked worktree/ref is the immutable target named by the briefing."
+        "- Checked worktree/ref matches the immutable target named by the briefing."
     )
     if current.count(original) != 1:
         raise ValueError("verification checklist changed")

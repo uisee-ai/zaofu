@@ -15,7 +15,7 @@ from zf.core.profile.schema import ProjectProfile, Recommendation
 
 VALID_INTENTS = ("build", "refactor", "review", "maintain")
 VALID_SCALES = ("hobby", "internal", "launch")
-VALID_BACKENDS = ("claude", "codex")
+VALID_BACKENDS = ("claude", "codex", "dsh", "qoder", "antigravity")
 
 
 def preset_roles(archetype: str) -> tuple[str, ...]:

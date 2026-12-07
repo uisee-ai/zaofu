@@ -23,6 +23,7 @@ class ProjectConfig:
     setup_script: str = ""
     setup_inputs: list[str] = field(default_factory=list)
     setup_scope: str = "workspace"
+    terminal_providers: list[str] = field(default_factory=list)
 
 
 @dataclass

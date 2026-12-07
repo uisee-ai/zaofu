@@ -112,9 +112,13 @@ def write_task_pipeline_briefing(
             f"Run only checks owned by this task's {verification_owner} layer; "
             "a command produced by another Task or owned by another layer is "
             "retained evidence and must not be rerun by this stage.",
-            "For acceptance criteria owned by another verification layer, keep "
-            "the requirement row as not_applicable; do not claim that it passed "
-            "and do not reject/block this Task for evidence that layer will produce.",
+            "Adjudicate acceptance criteria owned by earlier layers (such as "
+            "impl_self_check) from their retained passing receipts for this "
+            "target_commit (mark passed with those evidence_refs, or rejected "
+            "if retained evidence is missing or failing); keep only downstream "
+            "verification layers (candidate_verify, human) as not_applicable "
+            "and do not claim they passed or reject/block this Task for "
+            "evidence those downstream layers will produce.",
             "Attach durable evidence to every result adjudicated by this stage.",
             "For a product gap, submit verdict=rejected with exact rework_items.",
             "Rework allowed_scope must cover the fix and its required evidence "

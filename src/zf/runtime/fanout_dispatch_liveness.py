@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from pathlib import Path
 import time
 
 from zf.core.config.schema import RoleConfig
@@ -97,6 +98,7 @@ class FanoutDispatchLivenessMixin:
         ):
             registry.update_instance_meta(
                 role.instance_id,
+                active_task_stage_binding_key="",
                 fanout_context_task_id=task_id,
                 fanout_context_trace_id=trace_id,
                 fanout_context_dispatch_id=dispatch_id,
@@ -203,6 +205,7 @@ class FanoutDispatchLivenessMixin:
         now = datetime.fromtimestamp(self._now(), tz=timezone.utc).isoformat()
         registry.update_instance_meta(
             role.instance_id,
+            active_task_stage_binding_key="",
             fanout_context_task_id=task_id,
             fanout_context_trace_id=trace_id,
             fanout_context_dispatch_id=dispatch_id,
