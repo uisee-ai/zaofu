@@ -385,6 +385,12 @@ class CodexAppServerTransport(TransportAdapter):
                     f"role {role_name!r} is locked by {slot.write_owner!r} "
                     f"(lease_generation={slot.lease_generation}); automatic dispatch refused"
                 )
+            persisted_owner, persisted_gen = self._persisted_takeover_owner(role_name)
+            if persisted_owner != "kernel":
+                raise TakeoverLeaseError(
+                    f"role {role_name!r} is locked in registry by {persisted_owner!r} "
+                    f"(lease_generation={persisted_gen}); automatic dispatch refused"
+                )
             client = self._ensure_client()
             params: dict[str, Any] = {
                 "threadId": slot.thread_id,
@@ -587,6 +593,19 @@ class CodexAppServerTransport(TransportAdapter):
                 if self._client is not None:
                     self._client.close()
                     self._client = None
+
+    def _persisted_takeover_owner(self, instance_id: str) -> tuple[str, int]:
+        try:
+            if self.registry.path.exists():
+                self.registry._load()
+        except Exception:
+            pass
+        meta = self.registry._meta.get(instance_id)
+        if isinstance(meta, dict):
+            lease = meta.get("takeover_lease")
+            if isinstance(lease, dict):
+                return str(lease.get("write_owner") or "kernel"), int(lease.get("lease_generation") or 0)
+        return "kernel", 0
 
     def _stored_thread_id(self, instance_id: str) -> str:
         meta = self.registry._meta.get(instance_id)

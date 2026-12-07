@@ -308,14 +308,37 @@ def _read_codex_rollout_meta(rollout: Path) -> dict[str, str] | None:
     return None
 
 
+def _read_claude_session_meta(session_file: Path) -> dict[str, str] | None:
+    try:
+        with session_file.open("r", encoding="utf-8", errors="replace") as handle:
+            for _ in range(16):
+                line = handle.readline()
+                if not line:
+                    break
+                stripped = line.strip()
+                if not stripped:
+                    continue
+                obj = json.loads(stripped)
+                if not isinstance(obj, dict):
+                    continue
+                sid = str(obj.get("sessionId") or obj.get("session_id") or session_file.stem).strip()
+                cwd = str(obj.get("cwd") or "").strip()
+                if sid and cwd:
+                    return {"session_id": sid, "cwd": cwd}
+    except (OSError, json.JSONDecodeError):
+        return None
+    return None
+
+
 def discover_project_native_sessions(
     project_root: Path,
     *,
     state_dir: Path,
     codex_home: Path | None = None,
+    claude_home: Path | None = None,
     workdirs_root: Path | None = None,
 ) -> list[dict[str, Any]]:
-    """Discover Codex sessions scoped strictly to project_root or its registered workdirs."""
+    """Discover Codex & Claude Code sessions scoped strictly to project_root or its registered workdirs."""
     effective_w = workdirs_root or (Path(state_dir) / "workdirs")
     registry = RoleSessionRegistry(Path(state_dir) / "role_sessions.yaml", project_root)
     bound_by_sid: dict[str, tuple[str, dict[str, Any]]] = {}
@@ -324,36 +347,62 @@ def discover_project_native_sessions(
         if sid:
             bound_by_sid[sid] = (key, dict(binding))
 
+    discovered: list[dict[str, Any]] = []
     resolved_home = codex_home or Path(os.environ.get("CODEX_HOME", "") or (Path.home() / ".codex"))
     sessions_dir = resolved_home.expanduser() / "sessions"
-    discovered: list[dict[str, Any]] = []
-    if not sessions_dir.is_dir():
-        return discovered
+    if sessions_dir.is_dir():
+        for rollout in sorted(sessions_dir.rglob("rollout-*.jsonl")):
+            meta = _read_codex_rollout_meta(rollout)
+            if not meta:
+                continue
+            if not _cwd_belongs_to_project(
+                meta["cwd"],
+                project_root=project_root,
+                workdirs_root=effective_w,
+            ):
+                continue
+            sid = meta["session_id"]
+            bound_entry = bound_by_sid.get(sid)
+            discovered.append({
+                "provider": "codex",
+                "provider_session_id": sid,
+                "cwd": meta["cwd"],
+                "rollout_path": str(rollout),
+                "binding_source": (
+                    str(bound_entry[1].get("binding_source") or "kernel_dispatch")
+                    if bound_entry is not None
+                    else "discoverable_manual"
+                ),
+                "bound_key": bound_entry[0] if bound_entry is not None else "",
+            })
 
-    for rollout in sorted(sessions_dir.rglob("rollout-*.jsonl")):
-        meta = _read_codex_rollout_meta(rollout)
-        if not meta:
-            continue
-        if not _cwd_belongs_to_project(
-            meta["cwd"],
-            project_root=project_root,
-            workdirs_root=effective_w,
-        ):
-            continue
-        sid = meta["session_id"]
-        bound_entry = bound_by_sid.get(sid)
-        discovered.append({
-            "provider": "codex",
-            "provider_session_id": sid,
-            "cwd": meta["cwd"],
-            "rollout_path": str(rollout),
-            "binding_source": (
-                str(bound_entry[1].get("binding_source") or "kernel_dispatch")
-                if bound_entry is not None
-                else "discoverable_manual"
-            ),
-            "bound_key": bound_entry[0] if bound_entry is not None else "",
-        })
+    resolved_claude = claude_home or Path(os.environ.get("CLAUDE_CONFIG_DIR", "") or (Path.home() / ".claude"))
+    claude_projects = resolved_claude.expanduser() / "projects"
+    if claude_projects.is_dir():
+        for session_file in sorted(claude_projects.rglob("*.jsonl")):
+            meta = _read_claude_session_meta(session_file)
+            if not meta:
+                continue
+            if not _cwd_belongs_to_project(
+                meta["cwd"],
+                project_root=project_root,
+                workdirs_root=effective_w,
+            ):
+                continue
+            sid = meta["session_id"]
+            bound_entry = bound_by_sid.get(sid)
+            discovered.append({
+                "provider": "claude-code",
+                "provider_session_id": sid,
+                "cwd": meta["cwd"],
+                "rollout_path": str(session_file),
+                "binding_source": (
+                    str(bound_entry[1].get("binding_source") or "kernel_dispatch")
+                    if bound_entry is not None
+                    else "discoverable_manual"
+                ),
+                "bound_key": bound_entry[0] if bound_entry is not None else "",
+            })
     return discovered
 
 
