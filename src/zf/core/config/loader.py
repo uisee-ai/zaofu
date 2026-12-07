@@ -21,7 +21,7 @@ _ROLE_NAME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]{0,31}$")
 # processes use the shared full-access execution baseline; the kernel enforces
 # write policy, artifact boundaries, and controlled actions independently.
 _VALID_PERMISSION_MODES = ("bypass", "allowlist", "default", "restricted")
-_VALID_TRANSPORTS = ("tmux", "stream-json")
+_VALID_TRANSPORTS = ("tmux", "stream-json", "codex-app-server")
 _VALID_RUN_MANAGER_RESIDENT_SESSION_MODES = ("shared", "dedicated")
 _VALID_ROLE_KINDS = ("auto", "writer", "reader")
 _VALID_WORKDIR_MODES = ("dry-run", "worktree")
@@ -2237,7 +2237,13 @@ def _build_role(data: dict) -> RoleConfig:
     ):
         raise ConfigError(
             f"role {name!r}: stream-json requires backend=claude-code; "
-            "use transport=tmux for Codex or other backends"
+            "use transport=tmux or codex-app-server for Codex"
+        )
+    if transport == "codex-app-server" and any(
+        value != "codex" for value in (backends_list or [backend])
+    ):
+        raise ConfigError(
+            f"role {name!r}: codex-app-server requires backend=codex"
         )
     execution_data = data.get("execution")
     if execution_data is not None and not isinstance(execution_data, dict):

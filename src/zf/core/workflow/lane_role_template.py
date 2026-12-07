@@ -132,9 +132,9 @@ def parse_lane_role_template(raw: Any, *, context: str) -> LaneRoleTemplateSpec 
             f"{context}.lane_role_template.lifecycle_by_stage must be a mapping"
         )
     transport = str(raw.get("transport") or "tmux")
-    if transport not in {"tmux", "stream-json"}:
+    if transport not in {"tmux", "stream-json", "codex-app-server"}:
         raise LaneRoleTemplateError(
-            f"{context}.lane_role_template.transport must be tmux or stream-json"
+            f"{context}.lane_role_template.transport must be tmux, stream-json, or codex-app-server"
         )
     return LaneRoleTemplateSpec(
         backend=str(raw.get("backend") or "claude-code"),
