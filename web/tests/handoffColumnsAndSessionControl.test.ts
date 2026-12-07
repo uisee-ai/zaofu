@@ -2,6 +2,7 @@ import {
   extractHandoffColumns,
   formatResumeCommand,
   partitionProjectSessions,
+  summarizeTargetedResume,
 } from "../src/components/kanban/handoffColumnsModel.js";
 
 function assert(condition: unknown, message: string): void {
@@ -107,6 +108,28 @@ assert(
   partitioned.boundElsewhere.length === 1 && partitioned.boundElsewhere[0].provider_session_id === "sid-other-task",
   "other-task bound sessions kept separate",
 );
+
+const nativeResume = summarizeTargetedResume({
+  ok: true,
+  resolved_mode: "native",
+  provider: "codex",
+  permission_mode: "bypass",
+  permission_flags: ["--dangerously-bypass-approvals-and-sandbox", "-m", "gpt-6.2-sol"],
+  resume_argv: ["codex", "resume", "thr-1", "--dangerously-bypass-approvals-and-sandbox", "-m", "gpt-6.2-sol"],
+});
+assert(nativeResume.modeBadge === "原生续接", "native mode badge rendered");
+assert(nativeResume.command.includes("--dangerously-bypass-approvals-and-sandbox"), "permission flags preserved in command");
+
+const fallbackResume = summarizeTargetedResume({
+  ok: true,
+  resolved_mode: "handoff",
+  fallback_reason: "native_history_missing",
+  provider: "claude-code",
+  permission_flags: ["--dangerously-skip-permissions"],
+  resume_argv: ["claude", "--session-id", "u-1", "--dangerously-skip-permissions"],
+});
+assert(fallbackResume.modeBadge === "交接单新开", "handoff badge rendered");
+assert(fallbackResume.fallbackLabel.includes("原生历史缺失"), "fallback reason explained clearly");
 
 // eslint-disable-next-line no-console
 console.log("handoffColumnsAndSessionControl.test.ts OK");

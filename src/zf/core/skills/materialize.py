@@ -105,7 +105,7 @@ def materialize_role_skills(
         if str(name).strip()
     }
     mode = config.runtime.skills.materialize
-    if mode == "immutable":
+    if mode in {"immutable", "project_shared"}:
         published = publish_immutable_skill_set(
             config=config,
             project_root=project_root,
@@ -114,6 +114,7 @@ def materialize_role_skills(
             task_id=task_id,
             execution_runtime_root=execution_runtime_root,
             skill_overrides=overrides,
+            skip_project_local=(mode == "project_shared"),
         )
         return published
 
@@ -406,6 +407,19 @@ def _hash_skill_tree(source_dir: Path) -> str:
     return hasher.hexdigest()
 
 
+def _is_project_local_skill(source_dir: Path, project_root: Path) -> bool:
+    try:
+        resolved = source_dir.resolve()
+        root = project_root.resolve()
+    except OSError:
+        return False
+    for rel in ("skills", ".agents/skills", ".claude/skills"):
+        base = (root / rel).resolve()
+        if resolved == base or resolved.is_relative_to(base):
+            return True
+    return False
+
+
 def publish_immutable_skill_set(
     *,
     config: ZfConfig,
@@ -416,8 +430,15 @@ def publish_immutable_skill_set(
     set_name: str = "",
     execution_runtime_root: Path | None = None,
     skill_overrides: Mapping[str, Path] | None = None,
+    skip_project_local: bool = False,
 ) -> SkillMaterializationResult | None:
-    """Publish a content-addressed read-only skill set under runtime-skills/<set>/<digest>/."""
+    """Publish a content-addressed read-only skill set under runtime-skills/<set>/<digest>/.
+
+    When ``skip_project_local=True`` (``project_shared`` mode), skills that already
+    live inside the project's canonical ``skills/`` / ``.agents/skills/`` /
+    ``.claude/skills/`` trees are referenced in place with zero copying, and
+    ``.zf/runtime-skills/`` is only created if external/role-scoped skills exist.
+    """
     overrides = {
         str(name): Path(path)
         for name, path in (skill_overrides or {}).items()
@@ -429,11 +450,12 @@ def publish_immutable_skill_set(
         "".join(ch if ch.isalnum() or ch in "._-" else "-" for ch in (set_name or role.name)).strip(".-")
         or "default"
     )
-    # First resolve sources and compute combined tree digest across all skills in the set
     provisional_root = Path(state_dir) / "runtime-skills" / resolved_set_name
     projections = list(
         _resolve_projections(config, project_root, state_dir, role, overrides, provisional_root)
     )
+    copy_projections: list[tuple[MaterializedSkill, Path]] = []
+    project_shared_names: list[str] = []
     set_hasher = hashlib.sha256()
     for entry, source_dir in sorted(projections, key=lambda item: item[0].name):
         if source_dir is None:
@@ -441,49 +463,59 @@ def publish_immutable_skill_set(
         else:
             tree_digest = _hash_skill_tree(source_dir)
             set_hasher.update(f"{entry.name}\0{tree_digest}\n".encode("utf-8"))
+            if skip_project_local and _is_project_local_skill(source_dir, project_root):
+                project_shared_names.append(entry.name)
+            else:
+                copy_projections.append((entry, source_dir))
     set_digest = set_hasher.hexdigest()
-    immutable_root = provisional_root / set_digest[:16]
-    lock_file = provisional_root / f".{set_digest[:16]}.lock"
-    lock_file.parent.mkdir(parents=True, exist_ok=True)
 
-    with locked_path(lock_file):
-        marker = immutable_root / ".skill-set-manifest.json"
-        if not marker.is_file():
-            staging = Path(tempfile.mkdtemp(prefix=f".stage-{set_digest[:16]}-", dir=provisional_root))
-            try:
-                for entry, source_dir in projections:
-                    if source_dir is not None:
+    immutable_root: Path | None = None
+    if copy_projections:
+        immutable_root = provisional_root / set_digest[:16]
+        lock_file = provisional_root / f".{set_digest[:16]}.lock"
+        lock_file.parent.mkdir(parents=True, exist_ok=True)
+        with locked_path(lock_file):
+            marker = immutable_root / ".skill-set-manifest.json"
+            if not marker.is_file():
+                staging = Path(tempfile.mkdtemp(prefix=f".stage-{set_digest[:16]}-", dir=provisional_root))
+                try:
+                    for entry, source_dir in copy_projections:
                         shutil.copytree(source_dir, staging / entry.name)
-                atomic_write_text(
-                    staging / ".skill-set-manifest.json",
-                    json.dumps(
-                        {
-                            "schema_version": "immutable-skill-set.v1",
-                            "set_name": resolved_set_name,
-                            "set_digest": set_digest,
-                            "skills": [entry.name for entry, src in projections if src is not None],
-                        },
-                        ensure_ascii=False,
-                        indent=2,
-                        sort_keys=True,
-                    ) + "\n",
-                )
-                if not immutable_root.exists():
-                    staging.rename(immutable_root)
-                else:
+                    atomic_write_text(
+                        staging / ".skill-set-manifest.json",
+                        json.dumps(
+                            {
+                                "schema_version": "immutable-skill-set.v1",
+                                "set_name": resolved_set_name,
+                                "set_digest": set_digest,
+                                "skills": [entry.name for entry, _ in copy_projections],
+                            },
+                            ensure_ascii=False,
+                            indent=2,
+                            sort_keys=True,
+                        ) + "\n",
+                    )
+                    if not immutable_root.exists():
+                        staging.rename(immutable_root)
+                    else:
+                        shutil.rmtree(staging, ignore_errors=True)
+                except Exception:
                     shutil.rmtree(staging, ignore_errors=True)
-            except Exception:
-                shutil.rmtree(staging, ignore_errors=True)
-                raise
+                    raise
 
+    project_shared_set = set(project_shared_names)
     final_skills = tuple(
         MaterializedSkill(
             **{
                 **asdict(entry),
                 "materialized_to": (
-                    _projection_path(immutable_root / entry.name, project_root)
-                    if source_dir is not None
-                    else None
+                    _projection_path(source_dir, project_root)
+                    if source_dir is not None and entry.name in project_shared_set
+                    else (
+                        _projection_path(immutable_root / entry.name, project_root)
+                        if source_dir is not None and immutable_root is not None
+                        else None
+                    )
                 ),
             }
         )
@@ -503,19 +535,26 @@ def publish_immutable_skill_set(
         instance_id=role.instance_id,
         backend=role.backend,
         task_id=task_id,
-        mode="immutable",
+        mode="project_shared" if skip_project_local else "immutable",
         manifest_path=_display_path(manifest_path, project_root),
         generated_at=datetime.now(timezone.utc).isoformat(),
         skills=final_skills,
     )
     payload = result.to_payload()
-    payload["immutable_root"] = str(immutable_root)
+    payload["immutable_root"] = str(immutable_root) if immutable_root is not None else ""
     payload["set_digest"] = set_digest
+    if skip_project_local:
+        payload["project_shared_skills"] = sorted(project_shared_names)
+        payload["external_immutable_skills"] = sorted(entry.name for entry, _ in copy_projections)
     atomic_write_text(manifest_path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
     return result
 
 
-def sync_project_skill_entrypoints(project_root: Path) -> dict[str, dict[str, str]]:
+def sync_project_skill_entrypoints(
+    project_root: Path,
+    *,
+    link_mode: str = "copy",
+) -> dict[str, dict[str, str]]:
     """Verify/sync canonical `skills/` into `.agents/skills/` and `.claude/skills/` by digest."""
     root = Path(project_root).resolve()
     source_root = root / "skills"
@@ -531,13 +570,21 @@ def sync_project_skill_entrypoints(project_root: Path) -> dict[str, dict[str, st
         digests: dict[str, str] = {}
         for name, expected_digest in source_digests.items():
             dest = target_root / name
-            if not dest.exists() or _hash_skill_tree(dest) != expected_digest:
+            src_skill = source_root / name
+            needs_update = (
+                (link_mode == "symlink" and (not dest.is_symlink() or dest.resolve() != src_skill.resolve()))
+                or (link_mode != "symlink" and (not dest.exists() or dest.is_symlink() or _hash_skill_tree(dest) != expected_digest))
+            )
+            if needs_update:
                 if dest.exists() or dest.is_symlink():
                     if dest.is_symlink() or dest.is_file():
                         dest.unlink()
                     else:
                         shutil.rmtree(dest)
-                shutil.copytree(source_root / name, dest)
+                if link_mode == "symlink":
+                    dest.symlink_to(Path("../..") / "skills" / name, target_is_directory=True)
+                else:
+                    shutil.copytree(src_skill, dest)
             digests[name] = _hash_skill_tree(dest)
         out[label] = digests
     return out

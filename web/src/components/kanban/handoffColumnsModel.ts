@@ -1,6 +1,7 @@
 import type {
   HandoffSummaryProjection,
   NativeSessionCandidate,
+  TargetedResumeResult,
   TaskStageSessionBinding,
 } from "../../api/types";
 
@@ -130,4 +131,38 @@ export function partitionProjectSessions(
     }
   }
   return { taskBindings, adoptableManual, boundElsewhere };
+}
+
+export function summarizeTargetedResume(result?: TargetedResumeResult | null): {
+  modeBadge: string;
+  tone: "ok" | "warn" | "info";
+  command: string;
+  fallbackLabel: string;
+  permissionSummary: string;
+} {
+  if (!result || !result.ok) {
+    return {
+      modeBadge: "未恢复",
+      tone: "warn",
+      command: "",
+      fallbackLabel: result?.error || result?.reason || "",
+      permissionSummary: "",
+    };
+  }
+  const isNative = result.resolved_mode === "native";
+  const fallbackMap: Record<string, string> = {
+    native_history_missing: "原生历史缺失，已自动降级为双栏交接单新开会话",
+    provider_switched: "跨 Provider 切换，已自动生成双栏交接单新开会话",
+    no_persisted_session: "尚无原生会话记录，已按双栏交接单新开会话",
+    worktree_cwd_missing: "原任务 worktree 缺失，已退回项目目录并挂载交接单",
+    explicit_handoff_requested: "按指定以双栏交接单新开会话",
+  };
+  const rawFallback = result.fallback_reason || "";
+  return {
+    modeBadge: isNative ? "原生续接" : "交接单新开",
+    tone: isNative ? "ok" : "info",
+    command: formatResumeCommand(result.resume_argv),
+    fallbackLabel: rawFallback ? (fallbackMap[rawFallback] || rawFallback) : "",
+    permissionSummary: (result.permission_flags ?? []).join(" ") || (result.permission_mode || ""),
+  };
 }

@@ -2396,6 +2396,34 @@ export interface SessionMutationResponse {
   lease?: TakeoverLease;
 }
 
+export interface TargetedResumeResult {
+  ok: boolean;
+  error?: string;
+  reason?: string;
+  blocked_reason?: string;
+  target_kind?: "task" | "role" | string;
+  task_id?: string;
+  stage?: string;
+  workflow_run_id?: string;
+  binding_key?: string;
+  role_instance?: string;
+  requested_mode?: "auto" | "native" | "handoff" | string;
+  resolved_mode?: "native" | "handoff" | string;
+  fallback_reason?: string;
+  provider?: string;
+  stored_provider?: string;
+  provider_session_id?: string;
+  previous_session_id?: string;
+  native_history_found?: boolean;
+  cwd?: string;
+  cwd_exists?: boolean;
+  permission_mode?: string;
+  permission_flags?: string[];
+  resume_argv?: string[];
+  handoff_packet_ref?: string;
+  resumed_at?: string;
+}
+
 export interface TaskRelation {
   id: string;
   title: string;

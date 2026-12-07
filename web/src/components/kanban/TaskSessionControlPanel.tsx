@@ -5,13 +5,19 @@ import {
   listTakeoverLeases,
   releaseRoleTakeover,
   requestRoleTakeover,
+  resumeTaskSession,
 } from "../../api/client";
 import type {
   NativeSessionCandidate,
   TakeoverLease,
+  TargetedResumeResult,
   TaskStageSessionBinding,
 } from "../../api/types";
-import { formatResumeCommand, partitionProjectSessions } from "./handoffColumnsModel";
+import {
+  formatResumeCommand,
+  partitionProjectSessions,
+  summarizeTargetedResume,
+} from "./handoffColumnsModel";
 
 interface Props {
   projectId?: string;
@@ -39,6 +45,10 @@ export function TaskSessionControlPanel({
   const [homeScope, setHomeScope] = useState("");
   const [adoptBusyId, setAdoptBusyId] = useState("");
   const [adoptNotice, setAdoptNotice] = useState("");
+  const [resumeMode, setResumeMode] = useState<"auto" | "native" | "handoff">("auto");
+  const [resumeBusy, setResumeBusy] = useState(false);
+  const [resumeResult, setResumeResult] = useState<TargetedResumeResult | null>(null);
+  const [resumeNotice, setResumeNotice] = useState("");
 
   const refreshLease = useCallback(async (signal?: AbortSignal) => {
     if (!roleInstance) return;
@@ -149,9 +159,34 @@ export function TaskSessionControlPanel({
     }
   }
 
+  async function onTargetedResume() {
+    setResumeBusy(true);
+    setResumeNotice("");
+    try {
+      const resp = await resumeTaskSession(effectiveProject, taskId, {
+        stage,
+        workflow_run_id: workflowRunId || undefined,
+        role_instance: roleInstance || undefined,
+        mode: resumeMode,
+      });
+      setResumeResult(resp);
+      if (!resp.ok) {
+        setResumeNotice(resp.error || resp.reason || "恢复失败（请检查令牌、活跃接管锁或原生历史）");
+      } else {
+        setResumeNotice("");
+        if (sessionsOpen) await refreshSessions();
+      }
+    } catch (err) {
+      setResumeNotice(`定向恢复请求失败：${String(err)}`);
+    } finally {
+      setResumeBusy(false);
+    }
+  }
+
   const writeOwner = lease?.write_owner || "kernel";
   const isTakenOver = writeOwner !== "kernel";
   const resumeCmd = formatResumeCommand(lease?.resume_argv);
+  const targetedSummary = summarizeTargetedResume(resumeResult);
   const { taskBindings, adoptableManual } = partitionProjectSessions(sessions, bindings, taskId);
 
   return <section className="session-control-panel" data-testid="task-session-control-panel">
@@ -206,6 +241,56 @@ export function TaskSessionControlPanel({
       </div>
       {leaseNotice && <p role="status" className="session-notice">{leaseNotice}</p>}
     </div>}
+
+    <div className="session-lease-box" data-testid="session-targeted-resume-box">
+      <div className="session-lease-head">
+        <strong>重启后定向恢复</strong>
+        <select
+          aria-label="定向恢复模式"
+          value={resumeMode}
+          onChange={(event) => setResumeMode(event.target.value as "auto" | "native" | "handoff")}
+        >
+          <option value="auto">自动（优先原生，缺失降级交接单）</option>
+          <option value="native">仅原生续接</option>
+          <option value="handoff">强制交接单新开</option>
+        </select>
+      </div>
+      <div className="button-row">
+        <button
+          type="button"
+          className="icon-button"
+          disabled={resumeBusy}
+          onClick={() => { void onTargetedResume(); }}
+          data-testid="btn-targeted-resume"
+        >
+          {resumeBusy ? "生成恢复计划…" : "重启后恢复本任务会话"}
+        </button>
+      </div>
+      {resumeResult?.ok && (
+        <div className="session-resume-cmd" data-testid="targeted-resume-result">
+          <div className="session-lease-head">
+            <span className={`badge badge-${targetedSummary.tone}`}>{targetedSummary.modeBadge}</span>
+            <span className="mono">{resumeResult.provider}</span>
+          </div>
+          {targetedSummary.fallbackLabel && <p className="session-notice">{targetedSummary.fallbackLabel}</p>}
+          {resumeResult.cwd && <small className="mono session-cwd">cwd: {resumeResult.cwd}</small>}
+          {targetedSummary.permissionSummary && (
+            <small className="muted">权限基线：{targetedSummary.permissionSummary}</small>
+          )}
+          {targetedSummary.command && <>
+            <code className="mono">{targetedSummary.command}</code>
+            <button
+              type="button"
+              className="icon-button"
+              onClick={() => { void navigator.clipboard?.writeText(targetedSummary.command); }}
+            >
+              复制恢复命令
+            </button>
+          </>}
+        </div>
+      )}
+      {resumeNotice && <p role="status" className="session-notice">{resumeNotice}</p>}
+    </div>
 
     <details
       className="session-adopt-disclosure"

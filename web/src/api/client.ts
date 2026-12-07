@@ -47,6 +47,7 @@ import type {
   SkillsSummary,
   Snapshot,
   TakeoverLeasesResponse,
+  TargetedResumeResult,
   Task,
   TaskDetail,
   TaskDiff,
@@ -1613,6 +1614,52 @@ export async function releaseRoleTakeover(
     },
   );
   const data = (await response.json()) as SessionMutationResponse;
+  if (response.ok) clearGetCache(projectPrefix(projectId));
+  return data;
+}
+
+export async function getTaskResumePlan(
+  projectId: string,
+  taskId: string,
+  options: { stage?: string; workflowRunId?: string; mode?: string; provider?: string; signal?: AbortSignal } = {},
+): Promise<TargetedResumeResult> {
+  const qs = new URLSearchParams();
+  if (options.stage) qs.set("stage", options.stage);
+  if (options.workflowRunId) qs.set("workflow_run_id", options.workflowRunId);
+  if (options.mode) qs.set("mode", options.mode);
+  if (options.provider) qs.set("provider", options.provider);
+  const query = qs.toString() ? `?${qs.toString()}` : "";
+  return requestJson<TargetedResumeResult>(
+    `${projectPrefix(projectId)}/tasks/${encodeURIComponent(taskId)}/resume-plan${query}`,
+    { bypassCache: true, signal: options.signal },
+  );
+}
+
+export async function resumeTaskSession(
+  projectId: string,
+  taskId: string,
+  payload: {
+    stage?: string;
+    workflow_run_id?: string;
+    role_instance?: string;
+    mode?: "auto" | "native" | "handoff";
+    provider?: string;
+    force_takeover?: boolean;
+  } = {},
+): Promise<TargetedResumeResult> {
+  const response = await fetch(
+    `${projectPrefix(projectId)}/tasks/${encodeURIComponent(taskId)}/resume`,
+    {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        ...webActionAuthHeaders(),
+      },
+      body: JSON.stringify(payload),
+    },
+  );
+  const data = (await response.json()) as TargetedResumeResult;
   if (response.ok) clearGetCache(projectPrefix(projectId));
   return data;
 }

@@ -20,6 +20,7 @@ from zf.runtime.provider_home_shared import (
     resolve_claude_home,
     resolve_codex_home,
 )
+from zf.runtime.targeted_resume import execute_targeted_resume, plan_targeted_resume
 
 
 MutationAuthorizer = Callable[..., dict[str, object] | None]
@@ -395,6 +396,69 @@ def build_session_control_router(
             ),
         )
         return JSONResponse({"ok": True, "lease": lease})
+
+    @router.get("/api/projects/{project_id}/tasks/{task_id}/resume-plan")
+    def get_task_resume_plan(
+        project_id: str,
+        task_id: str,
+        stage: str = "",
+        workflow_run_id: str = "",
+        mode: str = "auto",
+        provider: str = "",
+    ) -> JSONResponse:
+        ctx = resolve_ctx(project_id)
+        plan = plan_targeted_resume(
+            state_dir=Path(ctx.state_dir),
+            project_root=Path(ctx.project_root),
+            config=getattr(ctx, "config", None),
+            task_id=task_id,
+            stage=stage,
+            workflow_run_id=workflow_run_id,
+            mode=mode,
+            provider_override=provider,
+        )
+        status = 200 if plan.get("ok") else (409 if plan.get("blocked_reason") else 400)
+        return JSONResponse(plan, status_code=status)
+
+    @router.post("/api/projects/{project_id}/tasks/{task_id}/resume")
+    def post_task_resume(
+        project_id: str,
+        task_id: str,
+        request: Request,
+        data: dict[str, Any] | None = None,
+        authorization: str | None = Header(default=None),
+        x_zf_web_token: str | None = Header(default=None),
+    ) -> JSONResponse:
+        denied = _authorized(
+            request,
+            action="session-resume",
+            authorize_mutation=authorize_mutation,
+            authorization=authorization,
+            x_zf_web_token=x_zf_web_token,
+            read_only=read_only,
+        )
+        if denied is not None:
+            return denied
+
+        payload = data if isinstance(data, dict) else {}
+        ctx = resolve_ctx(project_id)
+        result = execute_targeted_resume(
+            state_dir=Path(ctx.state_dir),
+            project_root=Path(ctx.project_root),
+            config=getattr(ctx, "config", None),
+            task_id=task_id,
+            stage=str(payload.get("stage") or "").strip(),
+            workflow_run_id=str(payload.get("workflow_run_id") or "").strip(),
+            role_instance=str(payload.get("role_instance") or "").strip(),
+            mode=str(payload.get("mode") or "auto").strip(),
+            provider_override=str(payload.get("provider") or "").strip(),
+            force_takeover=bool(payload.get("force_takeover", False)),
+            actor="web-operator",
+        )
+        if not result.get("ok"):
+            status = 409 if result.get("blocked_reason") or result.get("fallback_reason") else 400
+            return JSONResponse(result, status_code=status)
+        return JSONResponse(result)
 
     return router
 

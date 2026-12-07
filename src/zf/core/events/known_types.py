@@ -145,7 +145,7 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset({
     "task.attempt.superseded", "task.attempt.result_rejected",
     "task.attempt.shadow_mismatch", "task.attempt.shadow.compared",
     "task.attempt.takeover.granted", "task.attempt.takeover.released",
-    "task.session.adopted",
+    "task.session.adopted", "task.resume.targeted",
     "task.source.published", "task.doc.published", "task.doc.updated",
     "task.doc.ingest.rejected",
     "task.progress.projected", "task.progress.note",

@@ -36,7 +36,7 @@ def build_parser(*, command: str | None = None) -> argparse.ArgumentParser:
         module.register(subparsers)
         return parser
 
-    from zf.cli import (init, validate, status, events, start, stop, restart,
+    from zf.cli import (init, validate, status, events, start, stop, restart, resume,
                         kanban, gate, cost, memory, handoff, presets, attach,
                         logs, rules, check, cleanup, agents, watch, feature, chat,
                         hook_recv, trace, doctor, workdir, refs, workflow, runs,
@@ -76,6 +76,7 @@ def build_parser(*, command: str | None = None) -> argparse.ArgumentParser:
     start.register(subparsers)
     stop.register(subparsers)
     restart.register(subparsers)
+    resume.register(subparsers)
     kanban.register(subparsers)
     gate.register(subparsers)
     cost.register(subparsers)

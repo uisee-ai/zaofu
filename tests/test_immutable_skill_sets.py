@@ -92,3 +92,61 @@ def test_sync_project_skill_entrypoints_aligns_agents_and_claude_digests(tmp_pat
     assert set(report["source"]) == {"alpha-skill", "beta-skill"}
     assert report["agents"] == report["source"]
     assert report["claude"] == report["source"]
+
+    # Zero-copy relative symlink mode
+    sym_report = sync_project_skill_entrypoints(project_root, link_mode="symlink")
+    assert sym_report["agents"] == sym_report["source"]
+    assert (project_root / ".agents" / "skills" / "alpha-skill").is_symlink()
+    assert (project_root / ".claude" / "skills" / "beta-skill").is_symlink()
+
+
+def test_project_shared_mode_avoids_copying_project_skills_and_isolates_external_only(
+    tmp_path: Path,
+) -> None:
+    from zf.core.config.schema import SkillSourceConfig
+
+    project_root = tmp_path / "repo"
+    state_dir = project_root / ".zf"
+    state_dir.mkdir(parents=True)
+    _write_skill(project_root, "proj-guide", "# Project Shared", script="print('proj')\n")
+
+    # External governance skill outside project_root/skills
+    ext_root = tmp_path / "external-skills"
+    (ext_root / "zf-verify-rules").mkdir(parents=True)
+    (ext_root / "zf-verify-rules" / "SKILL.md").write_text(
+        "---\nname: zf-verify-rules\ndescription: governance\n---\n# Verify Rules\n",
+        encoding="utf-8",
+    )
+
+    cfg = ZfConfig(
+        project=ProjectConfig(name="proj-shared"),
+        skill_sources=[
+            SkillSourceConfig(name="project", path="skills"),
+            SkillSourceConfig(name="gov", path=str(ext_root)),
+        ],
+        runtime=RuntimeConfig(skills=RuntimeSkillsConfig(materialize="project_shared")),
+    )
+
+    # Role using ONLY project-local skill: zero .zf/runtime-skills directory created!
+    dev_role = RoleConfig(name="dev", instance_id="dev-lane-1", backend="codex", skills=["proj-guide"])
+    dev_res = materialize_role_skills(config=cfg, project_root=project_root, state_dir=state_dir, role=dev_role)
+    assert dev_res is not None
+    assert dev_res.mode == "project_shared"
+    assert dev_res.skills[0].materialized_to == "skills/proj-guide"
+    assert not (state_dir / "runtime-skills").exists()
+
+    # Role using BOTH project-local + external governance skill: ONLY external copied to runtime-skills!
+    verify_role = RoleConfig(
+        name="verify",
+        instance_id="verify-lane-1",
+        backend="codex",
+        skills=["proj-guide", "zf-verify-rules"],
+    )
+    ver_res = materialize_role_skills(config=cfg, project_root=project_root, state_dir=state_dir, role=verify_role)
+    assert ver_res is not None
+    by_name = {s.name: s.materialized_to for s in ver_res.skills}
+    assert by_name["proj-guide"] == "skills/proj-guide"
+    assert by_name["zf-verify-rules"] and "runtime-skills/verify/" in by_name["zf-verify-rules"]
+    manifest = json.loads((state_dir / "workdirs" / "verify-lane-1" / "runtime" / "skills-manifest.json").read_text())
+    assert manifest["project_shared_skills"] == ["proj-guide"]
+    assert manifest["external_immutable_skills"] == ["zf-verify-rules"]
