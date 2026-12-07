@@ -650,11 +650,18 @@ def make_codex_app_server_transport(
     state_dir: Path,
     project_root: Path,
 ) -> CodexAppServerTransport:
+    from zf.runtime.provider_home_shared import provider_home_from_config
+
     registry = RoleSessionRegistry(state_dir / "role_sessions.yaml", project_root=project_root)
+    scope, service_codex_home, _ = provider_home_from_config(config)
+    effective_scope = scope if scope in {"user_shared", "service_shared"} else "user_shared"
+    codex_home = service_codex_home if effective_scope == "service_shared" else None
     return CodexAppServerTransport(
         state_dir,
         registry,
         project_root=project_root,
+        codex_home=codex_home,
+        provider_home_scope=effective_scope,
         timeout_s=config.orchestrator.transport_timeout_s,
     )
 

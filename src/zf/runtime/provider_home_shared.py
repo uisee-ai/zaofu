@@ -33,9 +33,15 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def resolve_claude_config_path(*, claude_config: Path | None = None) -> Path:
+def resolve_claude_config_path(
+    *,
+    claude_config: Path | None = None,
+    claude_config_dir: Path | None = None,
+) -> Path:
     if claude_config is not None:
         return Path(claude_config).expanduser()
+    if claude_config_dir is not None:
+        return Path(claude_config_dir).expanduser() / ".claude.json"
     config_dir = os.environ.get("CLAUDE_CONFIG_DIR", "").strip()
     if config_dir:
         return Path(config_dir).expanduser() / ".claude.json"
@@ -46,6 +52,7 @@ def ensure_claude_workspace_trusted(
     cwd: Path | None,
     *,
     claude_config: Path | None = None,
+    claude_config_dir: Path | None = None,
 ) -> bool:
     """Safely mark ``cwd`` trusted in ~/.claude.json under a cross-process file lock."""
     if cwd is None:
@@ -54,7 +61,10 @@ def ensure_claude_workspace_trusted(
         target = str(Path(cwd).resolve())
     except (OSError, RuntimeError):
         return False
-    config_path = resolve_claude_config_path(claude_config=claude_config)
+    config_path = resolve_claude_config_path(
+        claude_config=claude_config,
+        claude_config_dir=claude_config_dir,
+    )
     config_path.parent.mkdir(parents=True, exist_ok=True)
     try:
         with locked_path(config_path):
@@ -123,6 +133,48 @@ def purge_claude_session_entries_locked(
     except (OSError, json.JSONDecodeError):
         return []
     return cleared_keys
+
+
+def provider_home_from_config(config: Any | None) -> tuple[str | None, Path | None, Path | None]:
+    """Read (scope, service_codex_home, service_claude_config_dir) from ZfConfig.
+
+    Explicit env `ZF_PROVIDER_HOME_MODE` still takes precedence over zf.yaml so
+    operators can override a run temporarily without editing tracked config.
+    """
+    env_override = os.environ.get("ZF_PROVIDER_HOME_MODE", "").strip().lower()
+    runtime = getattr(config, "runtime", None) if config is not None else None
+    ph = getattr(runtime, "provider_home", None) if runtime is not None else None
+    cfg_mode = str(getattr(ph, "mode", "") or "").strip().lower() if ph is not None else ""
+    scope = env_override or cfg_mode or None
+    raw_codex = str(getattr(ph, "service_codex_home", "") or "").strip() if ph is not None else ""
+    raw_claude = str(getattr(ph, "service_claude_config_dir", "") or "").strip() if ph is not None else ""
+    return (
+        scope,
+        Path(raw_codex).expanduser() if raw_codex else None,
+        Path(raw_claude).expanduser() if raw_claude else None,
+    )
+
+
+def resolve_claude_home(
+    *,
+    scope: str | None = None,
+    service_claude_config_dir: Path | None = None,
+) -> tuple[Path | None, str]:
+    """Resolve effective CLAUDE_CONFIG_DIR for single-user or service-shared modes."""
+    resolved_scope = effective_provider_home_scope(scope)
+    if resolved_scope == "service_shared":
+        if service_claude_config_dir is not None:
+            return Path(service_claude_config_dir).expanduser().resolve(strict=False), resolved_scope
+        env_service = os.environ.get("ZF_SERVICE_CLAUDE_CONFIG_DIR", "").strip()
+        if env_service:
+            return Path(env_service).expanduser().resolve(strict=False), resolved_scope
+        return (Path.home() / ".claude").resolve(strict=False), resolved_scope
+    if resolved_scope == "user_shared":
+        env_dir = os.environ.get("CLAUDE_CONFIG_DIR", "").strip()
+        if env_dir:
+            return Path(env_dir).expanduser().resolve(strict=False), resolved_scope
+        return (Path.home() / ".claude").resolve(strict=False), resolved_scope
+    return None, "legacy_private"
 
 
 def effective_provider_home_scope(explicit_scope: str | None = None) -> str:
@@ -362,7 +414,9 @@ __all__ = [
     "effective_provider_home_scope",
     "ensure_claude_workspace_trusted",
     "ensure_shared_codex_home_warm",
+    "provider_home_from_config",
     "purge_claude_session_entries_locked",
     "resolve_claude_config_path",
+    "resolve_claude_home",
     "resolve_codex_home",
 ]

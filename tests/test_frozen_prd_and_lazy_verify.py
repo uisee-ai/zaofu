@@ -108,3 +108,52 @@ def test_lazy_verify_defers_eager_checkout_and_pure_report_judge_uses_zero_check
     assert not Path(judge_plan.project_path).exists()
     judge_meta = json.loads((Path(judge_plan.workdir) / "meta.json").read_text(encoding="utf-8"))
     assert judge_meta["git_worktree_created"] is False
+
+
+def test_workdir_manager_attaches_declared_frozen_input_dirs_readonly(tmp_path: Path) -> None:
+    """runtime.workdirs.frozen_input_dirs freezes untracked PRD once and mounts read-only into worktrees."""
+    from zf.core.config.loader import load_config
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    prd_dir = repo / "docs" / "source" / "prd"
+    prd_dir.mkdir(parents=True)
+    (prd_dir / "spec.md").write_text("# Frozen PRD\n", encoding="utf-8")
+
+    cfg_path = repo / "zf.yaml"
+    cfg_path.write_text(
+        (
+            'version: "1.0"\n'
+            "project:\n"
+            "  name: frozen-dirs\n"
+            "runtime:\n"
+            "  workdirs:\n"
+            "    enabled: true\n"
+            "    mode: worktree\n"
+            "    frozen_input_dirs:\n"
+            "      - docs/source/prd\n"
+            "roles:\n"
+            "  - name: dev\n"
+            "    backend: mock\n"
+        ),
+        encoding="utf-8",
+    )
+    cfg = load_config(cfg_path)
+    assert cfg.runtime.workdirs.frozen_input_dirs == ["docs/source/prd"]
+
+    state_dir = repo / ".zf"
+    state_dir.mkdir()
+    mgr = WorkdirManager(state_dir=state_dir, project_root=repo, config=cfg)
+
+    wt1 = state_dir / "workdirs" / "dev-1" / "project"
+    wt2 = state_dir / "workdirs" / "dev-2" / "project"
+    wt1.mkdir(parents=True)
+    wt2.mkdir(parents=True)
+    mgr._attach_frozen_input_dirs(wt1)
+    mgr._attach_frozen_input_dirs(wt2)
+
+    link1 = wt1 / "docs" / "source" / "prd"
+    link2 = wt2 / "docs" / "source" / "prd"
+    assert link1.is_symlink() and link2.is_symlink()
+    assert link1.resolve() == link2.resolve()
+    assert (link1 / "spec.md").read_text(encoding="utf-8") == "# Frozen PRD\n"

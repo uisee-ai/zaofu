@@ -224,3 +224,105 @@ def test_project_native_session_discovery_isolates_projects_and_supports_explici
     assert by_id["sid-manual-a"]["binding_source"] == "manual_adopted"
     assert by_id["sid-manual-a"]["bound_key"] == "R1:T17:impl"
     assert by_id["sid-wt-a"]["binding_source"] == "discoverable_manual"
+
+
+def test_zf_yaml_runtime_provider_home_wires_single_codex_and_claude_home(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """zf.yaml runtime.provider_home configures one shared Codex + Claude home with zero per-role homes."""
+    from zf.core.config.loader import load_config
+    from zf.core.state.role_sessions import RoleSessionRegistry
+    from zf.runtime.spawn_coordinator import SpawnCoordinator
+
+    monkeypatch.delenv("ZF_PROVIDER_HOME_MODE", raising=False)
+    monkeypatch.delenv("ZF_SERVICE_CODEX_HOME", raising=False)
+    monkeypatch.delenv("ZF_SERVICE_CLAUDE_CONFIG_DIR", raising=False)
+
+    service_codex = tmp_path / "svc-codex"
+    service_codex.mkdir()
+    (service_codex / "state_5.sqlite").write_bytes(b"warm")
+    service_claude = tmp_path / "svc-claude"
+
+    cfg_path = tmp_path / "zf.yaml"
+    cfg_path.write_text(
+        (
+            'version: "1.0"\n'
+            "project:\n"
+            "  name: single-home\n"
+            "runtime:\n"
+            "  provider_home:\n"
+            "    mode: service_shared\n"
+            f"    service_codex_home: {service_codex}\n"
+            f"    service_claude_config_dir: {service_claude}\n"
+            "roles:\n"
+            "  - name: dev\n"
+            "    backend: codex\n"
+            "  - name: review\n"
+            "    backend: claude-code\n"
+        ),
+        encoding="utf-8",
+    )
+    cfg = load_config(cfg_path)
+    assert cfg.runtime.provider_home.mode == "service_shared"
+
+    state_dir = tmp_path / ".zf"
+    state_dir.mkdir()
+    registry = RoleSessionRegistry(state_dir / "role_sessions.yaml", tmp_path)
+    coord = SpawnCoordinator(
+        config=cfg,
+        state_dir=state_dir,
+        project_root=tmp_path,
+        registry=registry,
+        transport=object(),
+    )
+    resolved_codex = coord._prepare_codex_home(cfg.roles[0])
+    assert resolved_codex == service_codex.resolve()
+    assert not (state_dir / "workdirs" / "dev" / "codex-home").exists()
+
+    resolved_claude = coord._prepare_claude_home()
+    assert resolved_claude == service_claude.resolve()
+    wt = tmp_path / "wt-claude"
+    wt.mkdir()
+    coord._ensure_claude_workspace_trusted(wt)
+    trust_data = json.loads((service_claude / ".claude.json").read_text(encoding="utf-8"))
+    assert trust_data["projects"][str(wt.resolve())]["hasTrustDialogAccepted"] is True
+
+
+def test_stateless_codex_hook_shim_ignores_manual_cli_and_routes_managed_env(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """--require-env-token exits 0 silently without ZF_HOOK_TOKEN and routes via ZF_STATE_DIR when set."""
+    import argparse
+    import io
+    from zf.cli import hook_recv
+    from zf.core.events.log import EventLog
+    from zf.runtime.codex_hooks import render_stateless_codex_hook_shim
+
+    shim = json.loads(render_stateless_codex_hook_shim())
+    assert "--require-env-token" in shim["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+    assert "--state-dir" not in shim["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+
+    state_dir = tmp_path / ".zf"
+    state_dir.mkdir()
+    monkeypatch.delenv("ZF_HOOK_TOKEN", raising=False)
+    monkeypatch.delenv("ZF_STATE_DIR", raising=False)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": "manual-1"})))
+    args = argparse.Namespace(
+        event="codex.hook.session_start",
+        state_dir=None,
+        backend="codex",
+        require_env_token=True,
+    )
+    assert hook_recv.run(args) == 0
+    assert not (state_dir / "events.jsonl").exists()
+
+    # Now simulate managed worker with ZF_STATE_DIR + ZF_HOOK_TOKEN + ZF_LAUNCH_NONCE
+    monkeypatch.setenv("ZF_STATE_DIR", str(state_dir))
+    monkeypatch.setenv("ZF_HOOK_TOKEN", "dev-lane-1")
+    monkeypatch.setenv("ZF_LAUNCH_NONCE", "nonce-abc123")
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": "managed-1", "cwd": str(tmp_path)})))
+    assert hook_recv.run(args) == 0
+    events = EventLog(state_dir / "events.jsonl").read_all()
+    matched = [e for e in events if e.type == "codex.hook.session_start"]
+    assert len(matched) == 1
+    assert matched[0].payload.get("launch_nonce") == "nonce-abc123"

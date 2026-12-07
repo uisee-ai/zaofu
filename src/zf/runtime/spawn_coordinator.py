@@ -32,6 +32,7 @@ import shutil
 import subprocess
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -275,12 +276,19 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
         zf_cli_cmd = os.environ.get("ZF_CLI_CMD", "").strip()
         if zf_cli_cmd:
             env_prefix.append(f"ZF_CLI_CMD={zf_cli_cmd}")
+        env_prefix.append(f"ZF_STATE_DIR={self.state_dir.resolve()}")
+        env_prefix.append(f"ZF_LAUNCH_NONCE={uuid.uuid4().hex[:16]}")
+        env_prefix.append(f"ZF_HOOK_TOKEN={role.instance_id}")
         if role.backend == "codex":
             codex_home = self._prepare_codex_home(
                 role,
                 hook_project_root=spawn_cwd,
             )
             env_prefix.append(f"CODEX_HOME={codex_home}")
+        if role.backend == "claude-code":
+            claude_home = self._prepare_claude_home()
+            if claude_home is not None:
+                env_prefix.append(f"CLAUDE_CONFIG_DIR={claude_home}")
         argv = [*env_prefix, *argv]
         # Phase 1: if a hook settings file exists, wire it to the claude
         # backend. Codex loads project `.codex/hooks.json`; its per-role
@@ -289,11 +297,6 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
             hooks_settings = self.state_dir / "hooks" / "settings.json"
             if hooks_settings.exists():
                 argv.extend(["--settings", str(hooks_settings)])
-            # Pre-accept the Claude workspace trust dialog for ``cwd`` so
-            # the spawn does not stall on an interactive prompt. Without
-            # this, every fresh per-role worktree is "untrusted" and the
-            # first `tmux send-keys` of the briefing lands inside the
-            # trust dialog instead of the prompt input.
             self._ensure_claude_workspace_trusted(cwd)
             # (stale-session purge + rotate-on-live-collision now runs above,
             # before build_command bakes the id into argv — see DID-6.)
@@ -391,11 +394,23 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
         except Exception:
             pass
 
+    def _prepare_claude_home(self) -> Path | None:
+        from zf.runtime.provider_home_shared import provider_home_from_config, resolve_claude_home
+
+        scope, _codex, service_claude = provider_home_from_config(self.config)
+        claude_home, resolved_scope = resolve_claude_home(
+            scope=scope, service_claude_config_dir=service_claude,
+        )
+        if resolved_scope == "service_shared" and claude_home is not None:
+            claude_home.mkdir(parents=True, exist_ok=True)
+            return claude_home
+        return None
+
     def _ensure_claude_workspace_trusted(self, cwd: Path | None) -> None:
         """Mark the Claude workspace at ``cwd`` as trusted in ~/.claude.json under lock."""
         from zf.runtime.provider_home_shared import ensure_claude_workspace_trusted
 
-        ensure_claude_workspace_trusted(cwd)
+        ensure_claude_workspace_trusted(cwd, claude_config_dir=self._prepare_claude_home())
 
     def _purge_stale_claude_session(self, role: RoleConfig, session_id: str) -> None:
         """Clear stale `lastSessionId` / `lastHintSessionId` references in
@@ -478,12 +493,16 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
         """Prepare Codex runtime home (shared warm home or legacy per-role private home)."""
         from zf.runtime.provider_home_shared import (
             ensure_shared_codex_home_warm,
+            provider_home_from_config,
             resolve_codex_home,
         )
 
+        cfg_scope, service_codex, _ = provider_home_from_config(self.config)
         codex_home, scope = resolve_codex_home(
             state_dir=self.state_dir,
             role_instance_id=role.instance_id,
+            scope=cfg_scope,
+            service_codex_home=service_codex,
         )
         if scope in {"user_shared", "service_shared"}:
             # Direct shared directory mode: serialize cold-start SQLite bootstrap
@@ -586,11 +605,14 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
         )
 
     def _codex_home(self, role: RoleConfig) -> Path:
-        from zf.runtime.provider_home_shared import resolve_codex_home
+        from zf.runtime.provider_home_shared import provider_home_from_config, resolve_codex_home
 
+        cfg_scope, service_codex, _ = provider_home_from_config(self.config)
         codex_home, _scope = resolve_codex_home(
             state_dir=self.state_dir,
             role_instance_id=role.instance_id,
+            scope=cfg_scope,
+            service_codex_home=service_codex,
         )
         return codex_home
 

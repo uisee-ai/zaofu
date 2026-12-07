@@ -1351,6 +1351,9 @@ class WorkdirConfig:
     provision_paths: list[str] = field(default_factory=list)
     # Required outputs of provisioning/setup, checked before execution.
     required_paths: list[str] = field(default_factory=list)
+    # Content-addressed read-only input bundles (e.g. untracked PRD dirs) frozen
+    # once under state_dir and symlinked into every worktree to avoid N-way copies.
+    frozen_input_dirs: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -1610,12 +1613,22 @@ class RuntimeWebTerminalConfig:
 
 
 @dataclass
+class RuntimeProviderHomeConfig:
+    """Shared Provider Home mode across roles (Codex & Claude Code)."""
+
+    mode: str = "legacy_private"  # legacy_private | user_shared | service_shared
+    service_codex_home: str = ""
+    service_claude_config_dir: str = ""
+
+
+@dataclass
 class RuntimeConfig:
     durable_mailbox: DurableMailboxConfig = field(default_factory=DurableMailboxConfig)
     host_watchdog_seconds: float = 0.0  # opt-in external main-loop watchdog
     host_verification: HostVerificationConfig = field(default_factory=HostVerificationConfig)
     task_publication: TaskPublicationConfig = field(default_factory=TaskPublicationConfig)
     workdirs: WorkdirConfig = field(default_factory=WorkdirConfig)
+    provider_home: RuntimeProviderHomeConfig = field(default_factory=RuntimeProviderHomeConfig)
     git: GitIsolationConfig = field(default_factory=GitIsolationConfig)
     skills: RuntimeSkillsConfig = field(default_factory=RuntimeSkillsConfig)
     run_manager: RuntimeRunManagerConfig = field(

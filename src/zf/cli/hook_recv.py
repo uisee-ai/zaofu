@@ -86,6 +86,12 @@ def register(subparsers: argparse._SubParsersAction) -> None:
             "payload-field extractor."
         ),
     )
+    parser.add_argument(
+        "--require-env-token",
+        action="store_true",
+        default=False,
+        help="Stateless shared-home shim mode: silently exit 0 when ZF_HOOK_TOKEN/ZF_STATE_DIR are absent.",
+    )
     parser.set_defaults(func=run)
 
 
@@ -716,17 +722,24 @@ def _evaluate_allowed_paths_guard(
 
 
 def run(args: argparse.Namespace) -> int:
+    import os
+
+    env_state_dir = os.environ.get("ZF_STATE_DIR", "").strip()
+    env_hook_token = os.environ.get("ZF_HOOK_TOKEN", "").strip()
+    if getattr(args, "require_env_token", False) and (not env_hook_token or not (getattr(args, "state_dir", None) or env_state_dir)):
+        return 0
+    explicit_state_dir = getattr(args, "state_dir", None) or env_state_dir or None
     config: ZfConfig | None = None
     try:
         context = resolve_project_context(
-            explicit_state_dir=getattr(args, "state_dir", None),
+            explicit_state_dir=explicit_state_dir,
             load_config_with_explicit=True,
         )
         state_dir = context.state_dir
         project_root = context.project_root
         config = context.config
     except ConfigError:
-        fallback = getattr(args, "state_dir", None) or ".zf"
+        fallback = explicit_state_dir or ".zf"
         state_dir = Path(fallback)
         if not state_dir.is_absolute():
             state_dir = Path.cwd() / state_dir
@@ -756,6 +769,9 @@ def run(args: argparse.Namespace) -> int:
         "session_id": session_id,
         "hook_event": payload.get("hook_event_name", ""),
     }
+    launch_nonce = os.environ.get("ZF_LAUNCH_NONCE", "").strip()
+    if launch_nonce:
+        event_payload["launch_nonce"] = launch_nonce
     for k in ("tool_name", "tool_input", "cwd"):
         if k in payload:
             event_payload[k] = payload[k]
