@@ -149,26 +149,60 @@ def project_handoff_summary(
                         "必要正文交付证据不完整或不可核验；请检查 input_recovery.provider_delivery"})
     from zf.runtime.task_handoff_receipt import handoff_receipt_projection
 
+    receipt_projection = handoff_receipt_projection(state_dir, all_events, task_id)
+    work_record_view = recovery_inputs.get(
+        "work_record",
+        {"status": "unavailable", "authorizes_execution": False},
+    )
+    do_not_repeat = _strings(resume_packet.get("do_not_repeat"))
+    resolved_stage = event_stage or _text(packet_dict.get("current_stage"))
     return redact_obj({
-        "receipt": handoff_receipt_projection(state_dir, all_events, task_id),
+        "receipt": receipt_projection,
         "pipeline": pipeline,
         "input_recovery": {key: value for key, value in recovery_inputs.items()
                            if key in {"status", "identity", "required_visible", "historical_missing",
                                       "required_scope_count", "current_memory", "next_action", "checkpoint", "provider_delivery"}},
-        "work_record": recovery_inputs.get("work_record", {"status": "unavailable", "authorizes_execution": False}),
+        "work_record": work_record_view,
+        "handoff_columns": {
+            "schema_version": "task-handoff-columns.v1",
+            "kernel_facts": {
+                "authority": "kernel_verified",
+                "bound_run_id": bound_run or "",
+                "current_state": current_state,
+                "current_stage": resolved_stage,
+                "owner": owner,
+                "admitted_results": completed,
+                "missing_evidence": missing,
+                "blockers": blockers,
+                "next_required_event": next_required_event,
+                "next_required_action": next_required_action,
+                "receipt": receipt_projection,
+                "input_recovery_status": str(recovery_inputs.get("status") or "unknown"),
+                "source_event_ids": source_event_ids,
+            },
+            "agent_notes": {
+                "authority": "non_authoritative_memo",
+                "authorizes_execution": False,
+                "can_override_verdict": False,
+                "work_record": work_record_view,
+                "do_not_repeat": do_not_repeat,
+                "risks": risks,
+                "changed_files": changed_files,
+            },
+        },
         "schema_version": "handoff-summary.v1",
         "generated_at": now.isoformat(),
         "task_id": task_id,
         "objective": objective,
         "current_state": current_state,
-        "current_stage": event_stage or _text(packet_dict.get("current_stage")),
+        "current_stage": resolved_stage,
         "owner": owner,
         "completed": completed,
         "missing_evidence": missing,
         "blockers": blockers,
         "next_required_event": next_required_event,
         "next_required_action": next_required_action,
-        "do_not_repeat": _strings(resume_packet.get("do_not_repeat")),
+        "do_not_repeat": do_not_repeat,
         "evidence_refs": evidence_refs,
         "changed_files": changed_files,
         "risks": risks,

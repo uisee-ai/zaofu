@@ -110,9 +110,20 @@ class WorkdirManager:
             enabled=self.config.runtime.workdirs.enabled,
         )
 
-    def prepare(self, role: RoleConfig) -> WorkdirPlan:
+    def prepare(
+        self,
+        role: RoleConfig,
+        *,
+        eager_startup: bool = False,
+        require_checkout: bool | None = None,
+    ) -> WorkdirPlan:
+        from zf.runtime.frozen_prd_bundle import should_defer_eager_workdir
+
         plan = self.plan(role)
         if not plan.enabled:
+            return plan
+        if should_defer_eager_workdir(role, eager_startup=eager_startup) or require_checkout is False:
+            self._write_metadata(role, plan, git_worktree_created=False)
             return plan
         if plan.mode == "dry-run":
             self._write_metadata(role, plan, git_worktree_created=False)
