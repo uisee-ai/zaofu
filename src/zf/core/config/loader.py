@@ -4320,6 +4320,13 @@ def _build_runtime(
         if p.is_absolute() or ".." in p.parts:
             raise ConfigError(f"runtime.workdirs.frozen_input_dirs entry {item!r} must be workspace-relative")
         frozen_input_dirs.append(item)
+    reader_checkout_mode = str(workdirs_raw.get("reader_checkout_mode", "auto") or "auto").strip().lower()
+    _valid_reader_checkout_modes = ("auto", "reuse_if_idle", "zero_checkout", "isolated")
+    if reader_checkout_mode not in _valid_reader_checkout_modes:
+        raise ConfigError(
+            f"Invalid runtime.workdirs.reader_checkout_mode {reader_checkout_mode!r}: "
+            f"must be one of {_valid_reader_checkout_modes}"
+        )
     return RuntimeConfig(
         host_watchdog_seconds=host_watchdog_seconds,
         workdirs=WorkdirConfig(
@@ -4333,6 +4340,7 @@ def _build_runtime(
                 if str(p).strip()
             ],
             frozen_input_dirs=frozen_input_dirs,
+            reader_checkout_mode=reader_checkout_mode,
         ),
         provider_home=RuntimeProviderHomeConfig(
             mode=provider_home_mode,

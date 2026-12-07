@@ -1355,6 +1355,14 @@ class WorkdirConfig:
     # Content-addressed read-only input bundles (e.g. untracked PRD dirs) frozen
     # once under state_dir and symlinked into every worktree to avoid N-way copies.
     frozen_input_dirs: list[str] = field(default_factory=list)
+    # Reader checkout policy (Judge / Verify / Candidate Verify):
+    # - auto (default): zero-checkout for pure-report Judge + reuse clean matching
+    #   candidates/<pdd_id>/worktree for Candidate Verify; isolated detached
+    #   worktree for task-level Verify/Review.
+    # - reuse_if_idle: auto + also reuse clean idle writer worktree when HEAD == target.
+    # - zero_checkout: 0 worktrees for all reader roles (read-only inspection via project_root).
+    # - isolated: legacy per-reader detached worktree for every reader role.
+    reader_checkout_mode: str = "auto"
 
 
 @dataclass

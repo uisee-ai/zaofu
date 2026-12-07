@@ -3374,12 +3374,12 @@ class DispatchMixin(
         try:
             from zf.runtime.workdirs import WorkdirManager
 
-            plan = WorkdirManager(
+            manager = WorkdirManager(
                 state_dir=self.state_dir,
                 project_root=self.project_root,
                 config=self.config,
-            ).plan(role)
-            project_path = Path(plan.project_path)
+            )
+            project_path = manager.effective_project_path(role)
             if project_path.exists() and (project_path / ".git").exists():
                 return project_path
         except Exception:
