@@ -674,6 +674,8 @@ def _classify_file(
             return "rebuildable_projection", "blocked", "truth_reference_scan_incomplete"
         return "rebuildable_projection", "eligible", "unreferenced_rebuildable_projection"
     if top == "logs":
+        if rel.endswith(".1") or ".bak." in rel:
+            return "rebuildable_projection", "eligible", "rotated_log_archive"
         return "rebuildable_projection", "blocked", "log_retention_policy_unproven"
     if top in _CANONICAL_TOP_LEVEL or rel in _CANONICAL_TOP_LEVEL:
         return "canonical_store", "protected", "canonical_runtime_state"

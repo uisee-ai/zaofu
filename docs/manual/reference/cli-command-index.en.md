@@ -3,7 +3,7 @@
 > Generated from `src/zf/cli/main.py::build_parser()`; do not edit by hand.
 > Regenerate with `uv run python scripts/manual-docs.py generate`.
 
-The parser currently exposes **72** top-level families and **357** addressable command paths.
+The parser currently exposes **72** top-level families and **358** addressable command paths.
 Descriptions come directly from argparse help text.
 
 ## `zf agents`
@@ -730,6 +730,7 @@ Inspect or clean runtime state
 |---|---|
 | `zf state` | Inspect or clean runtime state |
 | `zf state clean` | Clean rebuildable runtime projections |
+| `zf state prune` | Safely prune eligible rebuildable projections, rotate oversized logs, or clean stale project Codex rollouts |
 | `zf state reconcile` | Detect Kanban and tmux pane desync (in_progress without a live worker) |
 | `zf state retention-plan` | Inventory retention classes and safe reclaim candidates (read-only) |
 

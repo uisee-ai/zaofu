@@ -11,6 +11,7 @@ Kernel-authorized result scratch/draft files, and declared plan-artifact
 from __future__ import annotations
 
 import os
+import re
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -194,6 +195,35 @@ def _path_is_within(path: Path, root: Path) -> bool:
         return False
 
 
+_CONTAINER_RO_SHELL_WRITE_RE = re.compile(
+    r"(?:"
+    r"\bpython3?\s+.*?\b(?:open\s*\([^)]*['\"][wa+x]|write_text\s*\(|write_bytes\s*\(|shutil\.(?:copy|move|rmtree)|os\.(?:remove|unlink|rename|replace))"
+    r"|\bnode\s+.*?\b(?:writeFile|appendFile|rmSync|unlinkSync|renameSync)"
+    r"|\b(?:perl|ruby)\s+-[a-zA-Z]*i"
+    r"|\bsed\s+-[a-zA-Z]*i"
+    r"|\bgit\s+(?:commit|reset|clean|checkout|apply|cherry-pick|am|rebase|merge|mv|rm)\b"
+    r"|\b(?:tee|truncate|install|dd)\b"
+    r")",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _shell_command_blocked_in_container_ro(command: str) -> bool:
+    """Extra strict shell mutation detector for `reader_sandbox=container_ro`."""
+    stripped = str(command or "").strip()
+    if not stripped:
+        return False
+    if re.match(r"^(?:uv\s+run\s+)?zf\s+(?:emit|events|trace|artifact|result|state|sessions|resume)\b", stripped):
+        if ">" not in stripped and "&&" not in stripped and ";" not in stripped:
+            return False
+    return bool(_CONTAINER_RO_SHELL_WRITE_RE.search(stripped))
+
+
+def _configured_reader_sandbox_mode(config: ZfConfig | None) -> str:
+    workdirs_cfg = getattr(getattr(config, "runtime", None), "workdirs", None)
+    return str(getattr(workdirs_cfg, "reader_sandbox", "hook") or "hook").strip().lower()
+
+
 def _configured_reader_role(
     *,
     config: ZfConfig | None,
@@ -301,7 +331,14 @@ def evaluate_reader_readonly_guard(
         if lower_tool in {"bash", "shell"}
         else ""
     )
-    mutating_shell = bool(command and bash_command_looks_mutating(command))
+    sandbox_mode = _configured_reader_sandbox_mode(config)
+    mutating_shell = bool(
+        command
+        and (
+            bash_command_looks_mutating(command)
+            or (sandbox_mode == "container_ro" and _shell_command_blocked_in_container_ro(command))
+        )
+    )
     if not operations and not mutating_shell:
         return 0
 

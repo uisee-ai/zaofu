@@ -478,6 +478,60 @@ def build_session_control_router(
             return JSONResponse(result, status_code=status)
         return JSONResponse(result)
 
+    @router.get("/api/projects/{project_id}/tasks/{task_id}/worktree-followup")
+    def get_task_worktree_followup(
+        project_id: str,
+        task_id: str,
+        target_branch: str = "",
+    ) -> JSONResponse:
+        from zf.runtime.task_worktree_followup import inspect_task_worktree_followup
+
+        ctx = resolve_ctx(project_id)
+        return JSONResponse(inspect_task_worktree_followup(
+            state_dir=Path(ctx.state_dir),
+            project_root=Path(ctx.project_root),
+            task_id=task_id,
+            config=getattr(ctx, "config", None),
+            target_branch=target_branch,
+        ))
+
+    @router.post("/api/projects/{project_id}/tasks/{task_id}/worktree-reintegrate")
+    def post_task_worktree_reintegrate(
+        project_id: str,
+        task_id: str,
+        request: Request,
+        data: dict[str, Any] | None = None,
+        authorization: str | None = Header(default=None),
+        x_zf_web_token: str | None = Header(default=None),
+    ) -> JSONResponse:
+        denied = _authorized(
+            request,
+            action="task-worktree-reintegrate",
+            authorize_mutation=authorize_mutation,
+            authorization=authorization,
+            x_zf_web_token=x_zf_web_token,
+            read_only=read_only,
+        )
+        if denied is not None:
+            return denied
+
+        from zf.runtime.task_worktree_followup import reverify_and_reintegrate_task_worktree
+
+        payload = data if isinstance(data, dict) else {}
+        ctx = resolve_ctx(project_id)
+        result = reverify_and_reintegrate_task_worktree(
+            state_dir=Path(ctx.state_dir),
+            project_root=Path(ctx.project_root),
+            task_id=task_id,
+            config=getattr(ctx, "config", None),
+            target_branch=str(payload.get("target_branch") or "").strip(),
+            verification_command=str(payload.get("verification_command") or "").strip(),
+            commit_message=str(payload.get("commit_message") or "").strip(),
+            actor="web-operator",
+        )
+        status = 200 if result.get("ok") else (409 if result.get("reason") else 400)
+        return JSONResponse(result, status_code=status)
+
     return router
 
 

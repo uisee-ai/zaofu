@@ -4328,7 +4328,7 @@ def _build_runtime(
             f"must be one of {_valid_reader_checkout_modes}"
         )
     reader_sandbox = str(workdirs_raw.get("reader_sandbox", "hook") or "hook").strip().lower()
-    _valid_reader_sandboxes = ("hook", "provider_readonly", "off")
+    _valid_reader_sandboxes = ("hook", "container_ro", "provider_readonly", "off")
     if reader_sandbox not in _valid_reader_sandboxes:
         raise ConfigError(
             f"Invalid runtime.workdirs.reader_sandbox {reader_sandbox!r}: "

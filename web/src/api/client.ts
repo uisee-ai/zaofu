@@ -1679,3 +1679,51 @@ export async function resumeTaskSession(
   if (response.ok) clearGetCache(projectPrefix(projectId));
   return data;
 }
+
+export interface TaskWorktreeFollowup {
+  ok: boolean;
+  task_id: string;
+  has_worktree: boolean;
+  worktree_path: string;
+  target_branch: string;
+  dirty_files: string[];
+  ahead_commits: string[];
+  has_changes: boolean;
+  verification_command: string;
+  integrated_commit?: string;
+  error?: string;
+  reason?: string;
+}
+
+export async function getTaskWorktreeFollowup(
+  projectId: string,
+  taskId: string,
+  options: { signal?: AbortSignal } = {},
+): Promise<TaskWorktreeFollowup> {
+  return requestJson<TaskWorktreeFollowup>(
+    `${projectPrefix(projectId)}/tasks/${encodeURIComponent(taskId)}/worktree-followup`,
+    { bypassCache: true, signal: options.signal },
+  );
+}
+
+export async function reintegrateTaskWorktree(
+  projectId: string,
+  taskId: string,
+  payload: { target_branch?: string; verification_command?: string; commit_message?: string } = {},
+): Promise<TaskWorktreeFollowup> {
+  const response = await fetch(
+    `${projectPrefix(projectId)}/tasks/${encodeURIComponent(taskId)}/worktree-reintegrate`,
+    {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        ...webActionAuthHeaders(),
+      },
+      body: JSON.stringify(payload),
+    },
+  );
+  const data = (await response.json()) as TaskWorktreeFollowup;
+  if (response.ok) clearGetCache(projectPrefix(projectId));
+  return data;
+}

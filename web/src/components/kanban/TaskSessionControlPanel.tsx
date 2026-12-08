@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   adoptTaskNativeSession,
+  getTaskWorktreeFollowup,
   listProjectNativeSessions,
   listProjectSessionCatalog,
   listTakeoverLeases,
+  reintegrateTaskWorktree,
   releaseRoleTakeover,
   requestRoleTakeover,
   resumeTaskSession,
+  type TaskWorktreeFollowup,
 } from "../../api/client";
 import type {
   NativeSessionCandidate,
@@ -59,6 +62,9 @@ export function TaskSessionControlPanel({
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogEntries, setCatalogEntries] = useState<SessionCatalogEntry[]>([]);
+  const [followup, setFollowup] = useState<TaskWorktreeFollowup | null>(null);
+  const [reintegrateBusy, setReintegrateBusy] = useState(false);
+  const [reintegrateNotice, setReintegrateNotice] = useState("");
 
   const refreshLease = useCallback(async (signal?: AbortSignal) => {
     if (!roleInstance) return;
@@ -88,8 +94,11 @@ export function TaskSessionControlPanel({
   useEffect(() => {
     const controller = new AbortController();
     void refreshLease(controller.signal);
+    void getTaskWorktreeFollowup(effectiveProject, taskId, { signal: controller.signal })
+      .then((resp) => { if (!controller.signal.aborted) setFollowup(resp); })
+      .catch(() => { /* optional worktree inspection */ });
     return () => controller.abort();
-  }, [refreshLease]);
+  }, [refreshLease, effectiveProject, taskId]);
 
   const refreshCatalog = useCallback(async (signal?: AbortSignal) => {
     setCatalogLoading(true);
@@ -262,6 +271,25 @@ export function TaskSessionControlPanel({
     }
   }
 
+  async function onReintegrateFollowup() {
+    setReintegrateBusy(true);
+    setReintegrateNotice("");
+    try {
+      const resp = await reintegrateTaskWorktree(effectiveProject, taskId);
+      if (!resp.ok) {
+        setReintegrateNotice(resp.error || resp.reason || "重验或重新合入失败");
+      } else {
+        setReintegrateNotice(`已验证并重新合入 ${resp.target_branch}（${(resp.integrated_commit || "").slice(0, 8)}）`);
+        const refreshed = await getTaskWorktreeFollowup(effectiveProject, taskId);
+        setFollowup(refreshed);
+      }
+    } catch (err) {
+      setReintegrateNotice(`重新合入失败：${String(err)}`);
+    } finally {
+      setReintegrateBusy(false);
+    }
+  }
+
   const writeOwner = lease?.write_owner || "kernel";
   const isTakenOver = writeOwner !== "kernel";
   const resumeCmd = formatResumeCommand(lease?.resume_argv);
@@ -391,6 +419,29 @@ export function TaskSessionControlPanel({
       )}
       {resumeNotice && <p role="status" className="session-notice">{resumeNotice}</p>}
     </div>
+
+    {followup?.has_changes && (
+      <div className="session-lease-box" data-testid="task-worktree-followup-box">
+        <div className="session-lease-head">
+          <strong>原任务 Worktree 未合入改动</strong>
+          <span className="badge badge-warn">
+            {followup.dirty_files.length} 脏文件 · {followup.ahead_commits.length} 新提交 → {followup.target_branch}
+          </span>
+        </div>
+        <div className="button-row">
+          <button
+            type="button"
+            className="icon-button"
+            disabled={reintegrateBusy}
+            onClick={() => { void onReintegrateFollowup(); }}
+            data-testid="btn-reintegrate-worktree"
+          >
+            {reintegrateBusy ? "正在验证并合入…" : `重验并重新合入 ${followup.target_branch}`}
+          </button>
+        </div>
+        {reintegrateNotice && <p role="status" className="session-notice">{reintegrateNotice}</p>}
+      </div>
+    )}
 
     <details
       className="session-adopt-disclosure"
