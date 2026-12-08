@@ -468,8 +468,36 @@ class TerminalService:
                     str(exc),
                     status_code=409,
                 ) from exc
-            if not clean_linked_binding:
+            if resume_plan.binding_key:
                 clean_linked_binding = resume_plan.binding_key
+            from zf.web.native_session_mutex import (
+                active_terminal_using_native_session,
+                probe_kanban_agent_native_session_lock,
+            )
+
+            agent_conflict = probe_kanban_agent_native_session_lock(
+                self.state_dir, resume_plan.provider_session_id,
+            )
+            if agent_conflict is not None:
+                raise TerminalRuntimeError(
+                    "native_session_in_use",
+                    agent_conflict.detail,
+                    status_code=409,
+                )
+            other_terminal = active_terminal_using_native_session(
+                self.state_dir,
+                resume_plan.provider_session_id,
+                exclude_slot=slot,
+            )
+            if other_terminal is not None:
+                raise TerminalRuntimeError(
+                    "native_session_in_use",
+                    (
+                        f"native session {resume_plan.provider_session_id[:12]} is already "
+                        f"attached to active Web Terminal {other_terminal.get('session_id')!r}"
+                    ),
+                    status_code=409,
+                )
 
         def create(value: dict[str, object]) -> TerminalSessionRecord:
             sessions = self._records(value)

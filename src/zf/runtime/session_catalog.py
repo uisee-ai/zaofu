@@ -104,7 +104,7 @@ def _collect_workflow_sessions(
             "linked_task_ids": [task_id] if task_id else [],
             "display_title": str(binding.get("display_title") or ""),
             "updated_at": str(binding.get("updated_at") or ""),
-            "resumable": status in {"active", "taken_over", "sealed"},
+            "resumable": bool(sid) and status in {"active", "taken_over", "sealed", "archived"},
             "resume_command": f"zf resume --session {zf_key}",
         })
 
@@ -112,7 +112,8 @@ def _collect_workflow_sessions(
     all_instances = sorted(set(registry._entries) | set(registry._meta))
     for instance_id in all_instances:
         meta = registry._meta.get(instance_id, {}) if isinstance(registry._meta.get(instance_id), dict) else {}
-        sid = str(meta.get("provider_session_id") or registry._entries.get(instance_id) or "")
+        synthetic_seed = bool(meta.get("session_id_synthetic")) and not str(meta.get("provider_session_id") or "").strip()
+        sid = "" if synthetic_seed else str(meta.get("provider_session_id") or registry._entries.get(instance_id) or "")
         provider = str(meta.get("backend") or "")
         lease = meta.get("takeover_lease") if isinstance(meta.get("takeover_lease"), dict) else {}
         write_owner = str(lease.get("write_owner") or "kernel")
@@ -120,7 +121,13 @@ def _collect_workflow_sessions(
         # Skip emitting a duplicate active row if this slot is merely projecting an active task binding
         if instance_id not in active_task_slots and (sid or provider or write_owner != "kernel"):
             zf_key = f"wf:resident:{instance_id}"
-            status = "taken_over" if write_owner != "kernel" else "active"
+            raw_lifecycle = str(meta.get("lifecycle_state") or "").strip().lower()
+            if write_owner != "kernel":
+                status = "taken_over"
+            elif raw_lifecycle in {"suspended", "dormant", "stopped", "suspending"}:
+                status = raw_lifecycle
+            else:
+                status = "active"
             linked_tasks: list[str] = []
             hb_payload = meta.get("last_heartbeat_payload") if isinstance(meta.get("last_heartbeat_payload"), dict) else {}
             for cand in [
@@ -153,8 +160,8 @@ def _collect_workflow_sessions(
                 "linked_task_ids": linked_tasks,
                 "display_title": instance_id,
                 "updated_at": str(meta.get("observed_at") or meta.get("spawned_at") or ""),
-                "resumable": True,
-                "resume_command": f"zf resume --session {zf_key}",
+                "resumable": bool(sid) and status != "retired",
+                "resume_command": f"zf resume --session {zf_key}" if sid else "",
             })
 
         retired_ids = meta.get("retired_codex_session_ids") or []

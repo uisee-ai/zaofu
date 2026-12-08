@@ -42,13 +42,21 @@ def pipeline_handoff(*, state_dir: Path, project_root: Path, config: Any,
                          if event.payload.get("operation_id") == operation.get("operation_id")
                          and event.payload.get("dispatch_id") == task.active_dispatch_id), None) if live else None
         facts = dispatch.payload if dispatch else {}
-        admitted = [{"kind": "admitted_result", "event_id": row["last_event_id"],
-                     "stage": row["stage"], "semantic_verdict": row.get("semantic_verdict"),
-                     "settled_at": row.get("last_event_at", ""),
-                     "summary": f"{row['stage']} · generation {row['operation_generation']} · "
-                                f"{row.get('semantic_verdict') or 'verdict unknown'}"}
-                    for row in projection["operations"]
-                    if row["task_id"] == task.id and row["status"] == "settled"]
+        admitted = []
+        for row in projection["operations"]:
+            if row["task_id"] != task.id or row["status"] != "settled":
+                continue
+            raw_verdict = str(row.get("semantic_verdict") or "").strip()
+            if not raw_verdict:
+                raw_verdict = "integrated" if row["stage"] == "integration" else "settled"
+            admitted.append({
+                "kind": "admitted_result",
+                "event_id": row["last_event_id"],
+                "stage": row["stage"],
+                "semantic_verdict": raw_verdict,
+                "settled_at": row.get("last_event_at", ""),
+                "summary": f"{row['stage']} · generation {row['operation_generation']} · {raw_verdict}",
+            })
         result.update({
             "status": "current", "current_stage": current_stage, "pipeline_stage": stage,
             "workflow_run_id": view["workflow_run_id"], "generation_id": view["generation_id"],

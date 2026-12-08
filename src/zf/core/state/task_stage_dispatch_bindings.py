@@ -23,7 +23,12 @@ def resolve_dispatch_effective_cwd(
     registry: RoleSessionRegistry,
     spawn_cwd: Path | str | None = None,
 ) -> Path:
-    """Resolve the active execution cwd for a dispatched role (Task Workspace first)."""
+    """Resolve the active execution cwd for a dispatched role (explicit workspace first)."""
+    resolved_root = Path(project_root).resolve(strict=False)
+    if spawn_cwd is not None and Path(spawn_cwd).is_dir():
+        spawn_path = Path(spawn_cwd)
+        if spawn_path.resolve(strict=False) != resolved_root:
+            return spawn_path
     meta = registry.instance_meta().get(role.instance_id, {})
     active_ws = str(meta.get("active_task_workspace") or "").strip()
     if active_ws and Path(active_ws).is_dir():

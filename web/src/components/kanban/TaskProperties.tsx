@@ -106,7 +106,10 @@ export function TaskProperties({ task, detail, worker, attemptId, projectId, onO
       projectId={projectId}
       taskId={task.id}
       workflowRunId={execution?.workflow_run_id || textValue(detail?.handoff_summary?.pipeline?.workflow_run_id) || undefined}
-      stage={textValue(detail?.handoff_summary?.pipeline?.pipeline_stage) || textValue(detail?.handoff_summary?.current_stage) || "impl"}
+      stage={(() => {
+        const raw = (textValue(detail?.handoff_summary?.pipeline?.pipeline_stage) || textValue(detail?.handoff_summary?.current_stage) || "").toLowerCase();
+        return raw && !["done", "cancelled", "static_gate", "integration", "unknown"].includes(raw) ? raw : undefined;
+      })()}
       roleInstance={execution?.active_instances?.[0]?.instance_id || worker || detail?.role_instance || undefined}
     />
     <a className="reader-events-link" href={`?page=events&project=${project}&task=${encodeURIComponent(task.id)}`}>查看任务事件 <ArrowUpRight size={14} /></a>

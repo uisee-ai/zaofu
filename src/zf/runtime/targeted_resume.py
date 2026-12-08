@@ -226,6 +226,15 @@ def _native_history_exists(
     return False, ""
 
 
+def _binding_stage_priority(stage: str) -> int:
+    normalized = str(stage or "").strip().lower()
+    if normalized in {"impl", "dev", "execute", "build", "work"}:
+        return 3
+    if normalized in {"verify", "review", "acceptance_review", "qa", "test"}:
+        return 2
+    return 1
+
+
 def _select_task_binding(
     registry: RoleSessionRegistry,
     *,
@@ -233,22 +242,26 @@ def _select_task_binding(
     stage: str = "",
     workflow_run_id: str = "",
 ) -> tuple[str, dict[str, Any]] | tuple[None, None]:
-    matches: list[tuple[str, str, dict[str, Any]]] = []
+    matches: list[tuple[int, int, str, str, dict[str, Any]]] = []
+    req_stage = str(stage or "").strip().lower()
     for key, binding in registry._task_stage_bindings.items():
         if not isinstance(binding, dict):
             continue
         if str(binding.get("task_id") or "") != task_id:
             continue
-        if stage and str(binding.get("stage") or "") != stage:
+        b_stage = str(binding.get("stage") or "").strip().lower()
+        if req_stage and b_stage != req_stage:
             continue
         if workflow_run_id and str(binding.get("workflow_run_id") or "") != workflow_run_id:
             continue
+        has_sid = 1 if str(binding.get("provider_session_id") or binding.get("session_id") or "").strip() else 0
+        stage_rank = 0 if req_stage else _binding_stage_priority(b_stage)
         ts = str(binding.get("updated_at") or "")
-        matches.append((ts, key, dict(binding)))
+        matches.append((has_sid, stage_rank, ts, key, dict(binding)))
     if not matches:
         return None, None
-    matches.sort(key=lambda item: (item[0], item[1]), reverse=True)
-    _, best_key, best_binding = matches[0]
+    matches.sort(key=lambda item: (item[0], item[1], item[2], item[3]), reverse=True)
+    _, _, _, best_key, best_binding = matches[0]
     return best_key, best_binding
 
 

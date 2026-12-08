@@ -841,6 +841,7 @@ def _release_archived_task_stage_slot(
     registry.update_instance_meta(
         role_instance,
         active_task_stage_binding_key="",
+        active_task_workspace="",
         task_stage_binding_archived_at=released_at,
         lifecycle_state="suspended",
         lifecycle_transition_at=released_at,

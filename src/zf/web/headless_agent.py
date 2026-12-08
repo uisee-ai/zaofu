@@ -1171,23 +1171,57 @@ class KanbanHeadlessAgent:
             } if backend == "codex-headless" and (model or thinking_level or model_restore) else (
                 {"model": model} if model else {}
             ))
-            result = adapter.run_turn(
-                prompt=prompt,
-                cwd=effective_cwd,
-                system_prompt=self._system_prompt(permission_profile),
-                thread_id=thread_id,
-                provider_session_id=provider_session_id,
-                on_session_id=pin,
-                on_message=on_message,
-                timeout_s=self.timeout_s,
-                thinking_level=thinking_level,
-                **model_options,
-                run_id=str(context.get("process_run_id") or context.get("turn_id") or ""),
-                run_thread_id=str(context.get("run_thread_id") or thread_key),
-                project_id=str(context.get("project_id") or ""),
-                conversation_id=str(context.get("conversation_id") or ""),
-                permission_profile=permission_profile,
+            from zf.web.native_session_mutex import (
+                NativeSessionInUseError,
+                acquire_kanban_agent_native_session_lock,
             )
+
+            try:
+                with acquire_kanban_agent_native_session_lock(
+                    self.state_dir,
+                    provider_session_id,
+                    thread_id=thread_id,
+                    backend=backend,
+                ):
+                    result = adapter.run_turn(
+                        prompt=prompt,
+                        cwd=effective_cwd,
+                        system_prompt=self._system_prompt(permission_profile),
+                        thread_id=thread_id,
+                        provider_session_id=provider_session_id,
+                        on_session_id=pin,
+                        on_message=on_message,
+                        timeout_s=self.timeout_s,
+                        thinking_level=thinking_level,
+                        **model_options,
+                        run_id=str(context.get("process_run_id") or context.get("turn_id") or ""),
+                        run_thread_id=str(context.get("run_thread_id") or thread_key),
+                        project_id=str(context.get("project_id") or ""),
+                        conversation_id=str(context.get("conversation_id") or ""),
+                        permission_profile=permission_profile,
+                    )
+            except NativeSessionInUseError as exc:
+                return HeadlessTurnResult(
+                    ok=False,
+                    status="native_session_in_use",
+                    backend=backend,
+                    thread_id=thread_id,
+                    provider_session_id=provider_session_id,
+                    reply="",
+                    messages=[],
+                    usage={},
+                    resumed=bool(provider_session_id),
+                    error=str(exc),
+                    permission_snapshot=base_snapshot,
+                    permission_drift=drift,
+                    telemetry={
+                        "native_session_conflict": {
+                            "owner": exc.conflict.owner,
+                            "holder_id": exc.conflict.holder_id,
+                            "provider_session_id": exc.conflict.provider_session_id,
+                        }
+                    },
+                )
             delivery_unknown = (
                 isinstance(result.telemetry, dict)
                 and str(result.telemetry.get("input_delivery") or "") == "unknown"

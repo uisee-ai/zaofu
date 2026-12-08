@@ -9,6 +9,7 @@ or the assigned role's workdir) while strictly bounding candidate paths to
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
@@ -115,6 +116,16 @@ def _resolve_from_bindings(
     return candidates[0][3]
 
 
+def _task_workspace_dir_matches(dir_name: str, task_id: str) -> bool:
+    if dir_name == task_id:
+        return True
+    prefix = f"{task_id}-"
+    if not dir_name.startswith(prefix):
+        return False
+    suffix = dir_name[len(prefix):]
+    return bool(re.fullmatch(r"[0-9a-f]{8,16}", suffix))
+
+
 def _resolve_from_task_workspaces(
     state_dir: Path,
     project_root: Path,
@@ -125,7 +136,10 @@ def _resolve_from_task_workspaces(
         return None
     matches: list[tuple[float, Path]] = []
     try:
-        for project_dir in tasks_root.glob(f"*/{task_id}/*/project"):
+        for project_dir in tasks_root.glob("*/*/*/project"):
+            task_dir = project_dir.parent.parent
+            if not _task_workspace_dir_matches(task_dir.name, task_id):
+                continue
             valid = _validated_dir(
                 project_dir,
                 project_root=project_root,

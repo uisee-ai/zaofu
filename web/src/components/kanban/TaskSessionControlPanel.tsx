@@ -35,10 +35,11 @@ export function TaskSessionControlPanel({
   projectId,
   taskId,
   workflowRunId,
-  stage = "impl",
+  stage,
   roleInstance,
 }: Props) {
   const effectiveProject = projectId || "default";
+  const initialResumeStage = stage && !["done", "cancelled", "static_gate", "integration", "unknown"].includes(stage.toLowerCase()) ? stage.toLowerCase() : "";
   const [lease, setLease] = useState<TakeoverLease | null>(null);
   const [leaseBusy, setLeaseBusy] = useState(false);
   const [leaseNotice, setLeaseNotice] = useState("");
@@ -50,6 +51,7 @@ export function TaskSessionControlPanel({
   const [adoptBusyId, setAdoptBusyId] = useState("");
   const [adoptNotice, setAdoptNotice] = useState("");
   const [resumeMode, setResumeMode] = useState<"auto" | "native" | "handoff">("auto");
+  const [resumeStage, setResumeStage] = useState<string>(initialResumeStage);
   const [resumeBusy, setResumeBusy] = useState(false);
   const [terminalResumeBusy, setTerminalResumeBusy] = useState(false);
   const [resumeResult, setResumeResult] = useState<TargetedResumeResult | null>(null);
@@ -170,7 +172,7 @@ export function TaskSessionControlPanel({
         provider: candidate.provider,
         provider_session_id: candidate.provider_session_id,
         cwd: candidate.cwd,
-        stage,
+        stage: resumeStage || "impl",
         workflow_run_id: workflowRunId || "manual",
       });
       if (!resp.ok) {
@@ -191,7 +193,7 @@ export function TaskSessionControlPanel({
     setResumeNotice("");
     try {
       const resp = await resumeTaskSession(effectiveProject, taskId, {
-        stage,
+        stage: resumeStage || undefined,
         workflow_run_id: workflowRunId || undefined,
         role_instance: roleInstance || undefined,
         mode: resumeMode,
@@ -214,10 +216,14 @@ export function TaskSessionControlPanel({
     setTerminalResumeBusy(true);
     setResumeNotice("");
     try {
-      const plan = resumeResult?.ok
+      const canReusePlan =
+        Boolean(resumeResult?.ok)
+        && resumeResult?.resolved_mode === "native"
+        && (!resumeStage || resumeResult?.stage === resumeStage);
+      const plan = canReusePlan && resumeResult
         ? resumeResult
         : await resumeTaskSession(effectiveProject, taskId, {
-            stage,
+            stage: resumeStage || undefined,
             workflow_run_id: workflowRunId || undefined,
             role_instance: roleInstance || undefined,
             mode: "native",
@@ -228,17 +234,18 @@ export function TaskSessionControlPanel({
         return;
       }
       const provider = (plan.provider || "codex") as TerminalProvider;
-      const safeSlot = `resume-${taskId}`.replace(/[^A-Za-z0-9_.-]+/g, "-").slice(0, 60);
+      const resolvedStage = plan.stage || resumeStage || "impl";
+      const safeSlot = `resume-${taskId}-${resolvedStage}`.replace(/[^A-Za-z0-9_.-]+/g, "-").slice(0, 60);
       const resp = await createTerminalSession(
         effectiveProject,
         provider,
         safeSlot,
-        `${taskId} 原会话 (${plan.stage || stage})`,
+        `${taskId} 原会话 (${resolvedStage})`,
         {
           linked_task_id: taskId,
           linked_binding_key: plan.binding_key || undefined,
           link_mode: "resume",
-          stage: plan.stage || stage,
+          stage: resolvedStage,
           resume_native: true,
         },
       );
@@ -317,6 +324,18 @@ export function TaskSessionControlPanel({
     <div className="session-lease-box" data-testid="session-targeted-resume-box">
       <div className="session-lease-head">
         <strong>重启后定向恢复</strong>
+        <select
+          aria-label="定向恢复阶段"
+          value={resumeStage}
+          onChange={(event) => {
+            setResumeStage(event.target.value);
+            setResumeResult(null);
+          }}
+        >
+          <option value="">自动（优先 impl）</option>
+          <option value="impl">impl（实现）</option>
+          <option value="verify">verify（验证）</option>
+        </select>
         <select
           aria-label="定向恢复模式"
           value={resumeMode}

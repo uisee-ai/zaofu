@@ -640,6 +640,8 @@ class RoleSessionRegistry:
             if raw_sid in retired_all:
                 return False
             meta["backend"] = str(backend or meta.get("backend") or "")
+            meta["provider_session_id"] = raw_sid
+            meta["session_id_synthetic"] = False
             meta["observed_at"] = _now_iso()
             meta["observed_from"] = observed_from
             if provider_version:
@@ -933,6 +935,9 @@ class RoleSessionRegistry:
             counter = int(meta.get("rotation_counter", 0)) + 1
             meta["rotation_counter"] = counter
             meta["session_path"] = None
+            meta["provider_session_id"] = ""
+            meta["session_id_synthetic"] = True
+            meta["observed_from"] = ""
             meta["rotated_at"] = _now_iso()
             new_uuid = _uuid5_seed(
                 self.project_root,

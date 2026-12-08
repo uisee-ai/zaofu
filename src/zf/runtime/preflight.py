@@ -55,8 +55,9 @@ def run_preflight_checks(
     config,
     *,
     check_provider_auth: bool = False,
+    check_environment_readiness: bool = False,
 ) -> list[CheckResult]:
-    """Run dispatch checks and, when requested, local provider readiness."""
+    """Run dispatch checks and, when requested, local provider/host readiness."""
 
     results = [
         _check_dispatch_prompt_signature(),
@@ -66,7 +67,18 @@ def run_preflight_checks(
     ]
     if check_provider_auth:
         results.append(_check_provider_auth_readiness(config))
+    if check_environment_readiness:
+        results.extend(run_environment_advisory_checks(config))
     return results
+
+
+def run_environment_advisory_checks(config) -> list[CheckResult]:
+    """Fast, non-fatal host readiness probes (models, herdr, reader OS sandbox)."""
+    return [
+        _check_codex_model_readiness(config),
+        _check_web_terminal_herdr(config),
+        _check_reader_sandbox_capability(config),
+    ]
 
 
 def preflight_ok(results: list[CheckResult]) -> bool:
@@ -386,3 +398,115 @@ def probe_provider_auth(backend: str) -> tuple[bool, str]:
     """
 
     return _probe_provider_auth(backend)
+
+
+def _check_codex_model_readiness(config) -> CheckResult:
+    """Inspect configured Codex models vs local auth mode (fast static/CLI probe)."""
+    name = "codex_model_readiness"
+    models: set[str] = set()
+    for role in list(getattr(config, "roles", []) or []):
+        if canonical_backend_id(getattr(role, "backend", "") or "") == "codex":
+            m = str(getattr(role, "model", "") or "").strip()
+            if m:
+                models.add(m)
+    channel = getattr(config, "channel", None)
+    ch_model = str(getattr(channel, "codex_model", "") or "").strip() if channel is not None else ""
+    if ch_model:
+        models.add(ch_model)
+    if not models:
+        return CheckResult(name, True, "no explicit Codex models configured")
+    if shutil.which("codex") is None:
+        return CheckResult(name, False, f"codex binary missing on PATH (configured models: {', '.join(sorted(models))})")
+    auth_mode = "unknown"
+    try:
+        proc = subprocess.run(
+            ["codex", "login", "status"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        out = f"{proc.stdout}\n{proc.stderr}".lower()
+        if "chatgpt" in out:
+            auth_mode = "chatgpt"
+        elif "api" in out or "key" in out:
+            auth_mode = "api_key"
+    except (OSError, subprocess.SubprocessError):
+        pass
+    restricted = sorted(m for m in models if m.startswith("gpt-6.2"))
+    if auth_mode == "chatgpt" and restricted:
+        return CheckResult(
+            name,
+            False,
+            (
+                f"ChatGPT Codex auth detected with configured model(s) {', '.join(restricted)}; "
+                "verify account entitlement or override to an entitled model (e.g. gpt-6.1-sol)"
+            ),
+        )
+    return CheckResult(name, True, f"auth={auth_mode}; configured={', '.join(sorted(models))}")
+
+
+def _check_web_terminal_herdr(config) -> CheckResult:
+    """Probe Herdr availability when runtime.web_terminal is enabled."""
+    name = "web_terminal_herdr"
+    wt_cfg = getattr(getattr(config, "runtime", None), "web_terminal", None)
+    if wt_cfg is None or not bool(getattr(wt_cfg, "enabled", False)):
+        return CheckResult(name, True, "web_terminal disabled")
+    try:
+        from zf.web.terminal_backend_herdr import HerdrTerminalBackend
+
+        herdr_bin = (
+            str(os.environ.get("ZF_HERDR_BIN") or "").strip()
+            or str(getattr(wt_cfg, "herdr_binary", "herdr") or "herdr").strip()
+        )
+        min_ver = str(getattr(wt_cfg, "minimum_herdr_version", "0.8.0") or "0.8.0").strip()
+        cap = HerdrTerminalBackend(binary=herdr_bin, minimum_version=min_ver).probe()
+    except Exception as exc:
+        return CheckResult(name, False, f"herdr probe error: {exc}")
+    if cap.available:
+        return CheckResult(name, True, f"herdr {cap.version or 'ready'} ({cap.binary})")
+    return CheckResult(
+        name,
+        False,
+        f"{cap.reason or 'herdr unavailable'}; install pinned herdr >= {min_ver} or set ZF_HERDR_BIN / runtime.web_terminal.herdr_binary",
+    )
+
+
+def _check_reader_sandbox_capability(config) -> CheckResult:
+    """Probe host OS read-only sandbox support (bwrap) against configured reader_sandbox."""
+    name = "reader_sandbox_capability"
+    workdirs_cfg = getattr(getattr(config, "runtime", None), "workdirs", None)
+    mode = str(getattr(workdirs_cfg, "reader_sandbox", "hook") or "hook").strip().lower()
+    has_codex_reader = any(
+        canonical_backend_id(getattr(role, "backend", "") or "") == "codex"
+        and str(getattr(role, "role_kind", "") or "").strip().lower() == "reader"
+        for role in list(getattr(config, "roles", []) or [])
+    )
+    if mode != "provider_readonly" or not has_codex_reader:
+        return CheckResult(name, True, f"reader_sandbox={mode}")
+    bwrap = shutil.which("bwrap")
+    if not bwrap:
+        return CheckResult(
+            name,
+            False,
+            "reader_sandbox=provider_readonly requested for Codex readers, but 'bwrap' is missing; use reader_sandbox=hook or container_ro",
+        )
+    try:
+        probe = subprocess.run(
+            [bwrap, "--ro-bind", "/", "/", "--", "/bin/true"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return CheckResult(name, False, f"bwrap probe failed ({exc}); use reader_sandbox=hook or container_ro")
+    if probe.returncode != 0:
+        err = (probe.stderr or probe.stdout or "").strip().splitlines()
+        hint = err[0] if err else f"exit {probe.returncode}"
+        return CheckResult(
+            name,
+            False,
+            f"host kernel/container blocks bwrap ({hint}); Codex provider_readonly will fail closed — switch to reader_sandbox=hook or container_ro",
+        )
+    return CheckResult(name, True, f"reader_sandbox=provider_readonly verified via {bwrap}")

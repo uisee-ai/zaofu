@@ -7489,7 +7489,9 @@ def _run_headless_kanban_agent_turn(
         "usage": result.usage,
         "status": result.status,
         "error": result.error,
-        "permission_profile": permission_profile, **turn_outcome,
+        "permission_profile": permission_profile,
+        **({"telemetry": dict(result.telemetry)} if result.telemetry else {}),
+        **turn_outcome,
     }
     try:
         from zf.runtime.agent_session_output import apply_agent_output_contract
