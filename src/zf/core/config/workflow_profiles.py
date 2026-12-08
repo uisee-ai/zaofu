@@ -174,6 +174,7 @@ _PRD_TASK_MAP_ONLY_INSTRUCTIONS = [
     "Every task must reference the frozen PRD's numbered acceptance IDs directly (`covers_ac` / `acceptance_criteria` / `validation.commands[].acceptance_ids`), declare non-overlapping `allowed_paths` across parallel tasks, and include executable verification commands.",
     "Only include a brief `shared_contracts` section when multiple tasks share a new interface; for a single-task PRD, emit one focused task without artificial splitting.",
     "Include top-level `change_surface` (`library` | `api` | `ui` | `fullstack`) so downstream verification skips unnecessary UI flow-discovery on library-only changes.",
+    "Do not write files into `docs/plans/` inside the read-only repo; submit `task_map` inline via `plan_ports` (`logical_name: task_map`, `schema_version: task-map.v1`, `body: {...}`) and a concise `plan_md` inside your result submission—the Kernel materializes `task_map_ref` and `plan_artifact_ref` automatically.",
     "Task-map hard contract: write valid JSON with top-level `schema_version` exactly `task-map.v1`, non-empty `tasks`, acyclic `blocked_by`, exclusive `allowed_paths`, and executable `validation.commands` (or `verification`).",
 ]
 
@@ -1729,7 +1730,10 @@ def expand_prd_flow(params: dict) -> dict[str, Any]:
             plan_role,
             backend=backend,
             role_kind="reader",
-            role_defaults=_defaults_for("plan", "medium"),
+            role_defaults={
+                **_defaults_for("plan", "medium"),
+                **({"lifecycle": {"mode": "resident"}} if plan_role == "orchestrator" else {}),
+            },
             skills=_role_skills(bundles, plan_role) or _role_skills(bundles, "planner"),
         ),
         *([_controller_role(

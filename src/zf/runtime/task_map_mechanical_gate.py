@@ -432,6 +432,118 @@ def should_skip_post_verify_discovery(
     return surface in LIBRARY_SURFACES
 
 
+def materialize_inline_plan_outputs(
+    *,
+    state_dir: Path,
+    project_root: Path,
+    fanout_id: str,
+    artifact_payload: Mapping[str, Any],
+    report: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Materialize inline plan_ports (task_map, source_index) & plan_md when ref is missing/unwritten.
+
+    When `plan_review: none` runs directly on a read-only planner/OA without a
+    separate Critic/synth stage, the agent submits `task_map` inline in
+    `plan_ports[]` (or top-level `task_map`) and `plan_md` in its signed result.
+    The Kernel atomically writes these sidecar artifacts under `<state_dir>/artifacts/fanouts/<fid>/`
+    and binds `task_map_ref` / `plan_artifact_ref` / `source_index_ref` so downstream
+    `task_map.ready` and Plan Artifact Package admission succeed without requiring
+    a read-only role to mutate the source tree.
+    """
+    from zf.core.state.atomic_io import atomic_write_text
+
+    payload = dict(artifact_payload)
+    rep = dict(report or {}) if isinstance(report, Mapping) else {}
+    safe_fid = re.sub(r"[^A-Za-z0-9._-]+", "-", str(fanout_id or "plan")).strip("-") or "plan"
+    out_dir = Path(state_dir) / "artifacts" / "fanouts" / safe_fid
+
+    def _ref_exists(raw_ref: str) -> bool:
+        cleaned = str(raw_ref or "").strip()
+        if not cleaned:
+            return False
+        p = Path(cleaned)
+        if p.is_absolute():
+            return p.is_file()
+        return (Path(state_dir) / p).is_file() or (Path(project_root) / p).is_file()
+
+    def _append_artifact_ref(rel_ref: str) -> None:
+        refs = [str(x) for x in (payload.get("artifact_refs") or []) if str(x)]
+        if rel_ref not in refs:
+            refs.append(rel_ref)
+        payload["artifact_refs"] = refs
+
+    ports = payload.get("plan_ports") if isinstance(payload.get("plan_ports"), list) else []
+    if not ports and isinstance(rep.get("plan_ports"), list):
+        ports = list(rep["plan_ports"])
+
+    # 1. Materialize task_map_ref from inline plan_ports or top-level task_map
+    cur_tm_ref = str(payload.get("task_map_ref") or "").strip()
+    if not _ref_exists(cur_tm_ref):
+        tm_body: dict[str, Any] | None = None
+        for port in ports:
+            if not isinstance(port, Mapping):
+                continue
+            lname = str(port.get("logical_name") or "").strip().lower()
+            sver = str(port.get("schema_version") or "").strip().lower()
+            if lname == "task_map" or sver == "task-map.v1":
+                if isinstance(port.get("body"), Mapping) and port["body"]:
+                    tm_body = dict(port["body"])
+                    break
+                pref = str(port.get("ref") or "").strip()
+                if _ref_exists(pref):
+                    payload["task_map_ref"] = pref
+                    _append_artifact_ref(pref)
+                    break
+        if tm_body is None and isinstance(rep.get("task_map"), Mapping) and rep["task_map"]:
+            tm_body = dict(rep["task_map"])
+        if tm_body is None and isinstance(payload.get("task_map"), Mapping) and payload["task_map"]:
+            tm_body = dict(payload["task_map"])
+        if tm_body is not None:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            tm_file = out_dir / "task_map.json"
+            atomic_write_text(tm_file, json.dumps(tm_body, ensure_ascii=False, indent=2) + "\n")
+            rel_tm = f"artifacts/fanouts/{safe_fid}/task_map.json"
+            payload["task_map_ref"] = rel_tm
+            _append_artifact_ref(rel_tm)
+            if tm_body.get("change_surface") and not payload.get("change_surface"):
+                payload["change_surface"] = str(tm_body["change_surface"]).strip().lower()
+
+    # 2. Materialize source_index_ref from inline plan_ports if missing
+    cur_si_ref = str(payload.get("source_index_ref") or "").strip()
+    if not _ref_exists(cur_si_ref):
+        for port in ports:
+            if not isinstance(port, Mapping):
+                continue
+            lname = str(port.get("logical_name") or "").strip().lower()
+            sver = str(port.get("schema_version") or "").strip().lower()
+            if lname == "source_index" or sver == "source-index.v1":
+                if isinstance(port.get("body"), Mapping) and port["body"]:
+                    out_dir.mkdir(parents=True, exist_ok=True)
+                    si_file = out_dir / "source_index.json"
+                    atomic_write_text(si_file, json.dumps(dict(port["body"]), ensure_ascii=False, indent=2) + "\n")
+                    rel_si = f"artifacts/fanouts/{safe_fid}/source_index.json"
+                    payload["source_index_ref"] = rel_si
+                    _append_artifact_ref(rel_si)
+                    break
+
+    # 3. Materialize plan_artifact_ref from inline plan_md if missing or points to unwritten repo file
+    cur_plan_ref = str(payload.get("plan_artifact_ref") or "").strip()
+    plan_md = str(payload.get("plan_md") or rep.get("plan_md") or "").strip()
+    if not _ref_exists(cur_plan_ref) and plan_md:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        plan_file = out_dir / "plan.md"
+        atomic_write_text(plan_file, plan_md + "\n")
+        rel_plan = f"artifacts/fanouts/{safe_fid}/plan.md"
+        # Replace broken non-existent ref in artifact_refs if present
+        refs = [str(x) for x in (payload.get("artifact_refs") or []) if str(x) and str(x) != cur_plan_ref]
+        if rel_plan not in refs:
+            refs.insert(0, rel_plan)
+        payload["artifact_refs"] = refs
+        payload["plan_artifact_ref"] = rel_plan
+
+    return payload
+
+
 __all__ = [
     "LIBRARY_SURFACES",
     "TaskMapMechanicalGateResult",
@@ -443,6 +555,7 @@ __all__ = [
     "evaluate_task_map_mechanical_gate",
     "extract_prd_acceptance_ids",
     "extract_prd_change_surface",
+    "materialize_inline_plan_outputs",
     "recommend_prd_routing",
     "should_skip_post_verify_discovery",
 ]

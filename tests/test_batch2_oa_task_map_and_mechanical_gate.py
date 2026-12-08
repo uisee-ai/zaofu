@@ -253,3 +253,46 @@ def test_mechanical_task_map_gate_catches_cycles_parallel_write_overlap_and_miss
             pdd_id="PRD-MINI",
         )
     assert "AC-003" in str(exc_info.value)
+
+
+def test_materialize_inline_plan_outputs_binds_task_map_ref_and_plan_md(tmp_path: Path) -> None:
+    from zf.runtime.task_map_mechanical_gate import materialize_inline_plan_outputs
+
+    state_dir = tmp_path / ".zf"
+    state_dir.mkdir(parents=True)
+    payload = {
+        "plan_artifact_ref": "docs/plans/nonexistent.md",
+        "artifact_refs": ["docs/plans/nonexistent.md", "docs/prd/calc.md"],
+        "plan_ports": [
+            {
+                "logical_name": "task_map",
+                "schema_version": "task-map.v1",
+                "body": {
+                    "schema_version": "task-map.v1",
+                    "change_surface": "library",
+                    "tasks": [{"task_id": "T1", "title": "Calc", "allowed_paths": ["src/calc.py"]}],
+                },
+            },
+            {
+                "logical_name": "source_index",
+                "schema_version": "source-index.v1",
+                "body": {"schema_version": "source-index.v1", "sources": []},
+            },
+        ],
+    }
+    out = materialize_inline_plan_outputs(
+        state_dir=state_dir,
+        project_root=tmp_path,
+        fanout_id="fanout-prd-plan-1",
+        artifact_payload=payload,
+        report={"plan_md": "# Concise OA Task Map Plan\n"},
+    )
+    assert out["task_map_ref"] == "artifacts/fanouts/fanout-prd-plan-1/task_map.json"
+    assert (state_dir / out["task_map_ref"]).is_file()
+    assert out["source_index_ref"] == "artifacts/fanouts/fanout-prd-plan-1/source_index.json"
+    assert (state_dir / out["source_index_ref"]).is_file()
+    assert out["plan_artifact_ref"] == "artifacts/fanouts/fanout-prd-plan-1/plan.md"
+    assert (state_dir / out["plan_artifact_ref"]).is_file()
+    assert out["change_surface"] == "library"
+    assert "docs/plans/nonexistent.md" not in out["artifact_refs"]
+

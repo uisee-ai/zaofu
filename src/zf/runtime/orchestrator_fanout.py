@@ -5806,7 +5806,9 @@ class FanoutCoordinationMixin(
             from zf.runtime.plan_artifact_package_runtime import plan_output_payload
 
             artifact_payload = plan_output_payload(
-                manifest.get("trigger_payload") or {}, artifact_payload)
+                manifest.get("trigger_payload") or {}, artifact_payload,
+                state_dir=self.state_dir, project_root=self.project_root,
+                fanout_id=fanout_id, manifest=manifest)
         if final_status == "completed":
             contract_failure = self._success_payload_contract_failure(
                 success_event,
