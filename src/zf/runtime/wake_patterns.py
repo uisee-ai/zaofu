@@ -391,6 +391,7 @@ WAKE_PATTERNS: tuple[str, ...] = (
     "codex.hook.pre_tool_use",
     "codex.hook.post_tool_use",
     "codex.hook.stop",
+    "claude.hook.stop_failure",
     "provider.turn.closed",
 )
 
@@ -407,6 +408,7 @@ LAYER2_NOISE_EVENTS: frozenset[str] = frozenset({
     "codex.hook.pre_tool_use",
     "codex.hook.post_tool_use",
     "codex.hook.stop",
+    "claude.hook.stop_failure",
     "provider.turn.closed",
     "hook.orphan_event",
     "agent.usage",

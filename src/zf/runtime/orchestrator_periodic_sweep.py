@@ -49,7 +49,8 @@ def run_replay_sweep(
         event.type == "provider.turn.closed" for event in event_batch
     )
     repair_wake = any(event.type in {
-        "workflow.call.result.repair.requested", "codex.hook.stop", "claude.hook.stop",
+        "workflow.call.result.repair.requested", "codex.hook.stop",
+        "claude.hook.stop", "claude.hook.stop_failure",
     } for event in event_batch)
     if event_batch and not (provider_turn_closed or repair_wake or resumed):
         return

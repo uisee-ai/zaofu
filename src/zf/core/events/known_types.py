@@ -875,6 +875,7 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset({
 
     # Namespaced hook events (explicit backend origin).
     "claude.hook.pre_tool_use", "claude.hook.post_tool_use", "claude.hook.stop",
+    "claude.hook.stop_failure",
     # Codex hook events reserved for LH-3.5 (config + adapter arrive there).
     "codex.hook.session_start", "codex.hook.user_prompt_submit",
     "codex.hook.pre_tool_use", "codex.hook.post_tool_use", "codex.hook.stop",

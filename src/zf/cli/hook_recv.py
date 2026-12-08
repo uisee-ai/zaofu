@@ -750,9 +750,16 @@ def run(args: argparse.Namespace) -> int:
     if args.event == "codex.hook.user_prompt_submit" and isinstance(payload.get("prompt"), str):
         import hashlib
         event_payload["submitted_prompt_sha256"] = hashlib.sha256(payload["prompt"].encode()).hexdigest()
-    if args.event.endswith(".stop"):
+    if args.event.endswith((".stop", ".stop_failure")):
+        if args.event.endswith(".stop_failure"):
+            for err_key in ("error", "error_details", "stop_reason", "reason", "message"):
+                if err_key in payload and payload[err_key] is not None:
+                    event_payload[err_key] = payload[err_key]
+            event_payload["provider_status"] = "failed"
+            event_payload["backend"] = str(getattr(args, "backend", "") or "claude-code")
         event_payload["provider_stop_reason"] = classify_provider_stop(
             event_payload | payload,
+            status="failed" if args.event.endswith(".stop_failure") else "",
         )
 
     try:
@@ -779,13 +786,30 @@ def run(args: argparse.Namespace) -> int:
     # 3. Emit the main hook event. On failure → dead_letter + queue
     # write_failed marker; do NOT raise (hook must never fail Claude turn).
     try:
-        event_writer.append(ZfEvent(
+        active_tid = _active_task_id_for_actor(event_log, actor) if args.event == "claude.hook.stop_failure" else None
+        emitted_hook = event_writer.append(ZfEvent(
             type=args.event,
             origin="kernel" if args.event == "codex.hook.user_prompt_submit" else "",
             actor=actor,
+            task_id=active_tid,
             payload=event_payload,
             causation_id=causation_id,
         ))
+        if args.event == "claude.hook.stop_failure":
+            event_writer.append(ZfEvent(
+                type="provider.turn.closed",
+                origin="kernel",
+                actor=actor,
+                task_id=active_tid,
+                payload={
+                    "backend": str(event_payload.get("backend") or "claude-code"),
+                    "provider_status": "failed",
+                    "provider_stop_reason": str(event_payload.get("provider_stop_reason") or "transport_error"),
+                    "session_id": session_id,
+                    "source_hook_event": args.event,
+                },
+                causation_id=emitted_hook.id,
+            ))
     except Exception as e:
         _log_error(
             state_dir,

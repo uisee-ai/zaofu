@@ -84,6 +84,7 @@ EXTERNAL_EVENTS: frozenset[str] = frozenset({
     "clarification.needed",
     # Hook subsystem (events injected via hook_recv CLI)
     "claude.hook.pre_tool_use", "claude.hook.post_tool_use", "claude.hook.stop",
+    "claude.hook.stop_failure",
     "codex.hook.session_start", "codex.hook.user_prompt_submit",
     "codex.hook.pre_tool_use", "codex.hook.post_tool_use", "codex.hook.stop",
     "hook.write_failed", "hook.orphan_event",

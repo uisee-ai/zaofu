@@ -192,6 +192,19 @@ def _write_claude_hook_settings(state_dir: Path) -> None:
                     ),
                 }],
             }],
+            # Batch 4.1 (Orca parity): Claude Code emits StopFailure instead of
+            # Stop on API error / rate limit / auth failure. Capture it so the
+            # kernel routes recovery immediately rather than waiting for stuck.
+            "StopFailure": [{
+                "matcher": "",
+                "hooks": [{
+                    "type": "command",
+                    "command": (
+                        f"{zf_cli_cmd()} hook-recv --event claude.hook.stop_failure "
+                        f"--backend claude-code --state-dir {state_dir_arg}"
+                    ),
+                }],
+            }],
             # ZF-PWF-PRECOMPACT-001 (doc 41 §4.4): Claude Code 2026-05
             # added a PreCompact hook fired just before context
             # compaction (manual /compact or autoCompact). Hooking it

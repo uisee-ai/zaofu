@@ -137,6 +137,7 @@ _KERNEL_LIVENESS_EVENTS = frozenset({
     "task.retry_scheduled",
     "task_map.amend.failed",
     "codex.hook.stop",
+    "claude.hook.stop_failure",
     "provider.turn.closed",
     "autoresearch.trigger.accepted",
     "autoresearch.invocation.requested",
@@ -1499,6 +1500,28 @@ class WorkflowRuntimeCoordinator(
             except Exception:
                 pass
 
+        from zf.runtime.liveness_guards import (
+            handle_startup_no_ack,
+            should_exempt_stuck_for_active_work,
+        )
+
+        for instance_id in result.startup_no_ack_instances:
+            if (
+                not self._heartbeat_current_task_still_owned(registry, instance_id)
+                or self._heartbeat_worker_finished_current_dispatch(instance_id)
+            ):
+                continue
+            try:
+                handle_startup_no_ack(
+                    self,
+                    registry,
+                    instance_id,
+                    age_s=float(result.examined.get(instance_id) or 0.0),
+                    now_mono=_now_mono,
+                )
+            except Exception:
+                pass
+
         for instance_id in result.stuck_instances:
             if not self._heartbeat_current_task_still_owned(
                 registry, instance_id,
@@ -1544,6 +1567,12 @@ class WorkflowRuntimeCoordinator(
                 age = result.examined.get(instance_id)
                 role = self._find_role_by_instance(instance_id)
                 if role is None:
+                    continue
+                exempt, _basis = should_exempt_stuck_for_active_work(
+                    self, registry, instance_id, role,
+                )
+                if exempt:
+                    self._sweep_signal_last_emit_at.pop((instance_id, "worker.stuck"), None)
                     continue
                 self._report_stuck_worker(
                     role,
