@@ -197,3 +197,119 @@ def test_claude_stop_failure_hook_installed_and_emits_failed_provider_turn_close
     assert len(turn_closed) == 1
     assert turn_closed[0].payload["provider_status"] == "failed"
     assert turn_closed[0].payload["provider_stop_reason"] == "rate_limited"
+
+
+def test_archive_terminal_run_sessions_and_catalog_dedup_leaves_zero_active(tmp_path: Path) -> None:
+    from zf.runtime.session_archival import archive_terminal_run_sessions
+    from zf.runtime.session_catalog import build_session_catalog
+
+    state_dir = tmp_path / ".zf"
+    state_dir.mkdir(parents=True)
+    reg = RoleSessionRegistry(state_dir / "role_sessions.yaml", tmp_path)
+    from zf.core.state.task_stage_dispatch_bindings import record_dispatch_task_stage_binding
+
+    oa_uuid = "01a25338-f416-7850-94eb-25d9a4913c01"
+    judge_uuid = "01a25341-354e-75e2-a17a-b6454bc9404d"
+    reg.bind_codex_session("orchestrator", oa_uuid, observed_from="hook")
+    reg.bind_codex_session("judge-prd", judge_uuid, observed_from="hook")
+    record_dispatch_task_stage_binding(
+        reg,
+        workflow_run_id="run-1",
+        task_id="PRD-1",
+        stage="orchestrator",
+        role_instance="orchestrator",
+        backend="codex",
+        cwd=str(tmp_path),
+    )
+    record_dispatch_task_stage_binding(
+        reg,
+        workflow_run_id="run-1",
+        task_id="PRD-1",
+        stage="judge-prd",
+        role_instance="judge-prd",
+        backend="codex",
+        cwd=str(tmp_path),
+    )
+
+    changed = archive_terminal_run_sessions(
+        state_dir, tmp_path, workflow_run_id="run-1", mark_residents_stopped=True, reason="run_goal_completed",
+    )
+    assert changed >= 2
+
+    catalog = build_session_catalog(state_dir, tmp_path)
+    assert catalog["counts"]["active"] == 0
+    wf_rows = [
+        s for s in catalog["sessions"]
+        if s["entry_kind"] == "workflow_task" and s["provider_session_id"] in {oa_uuid, judge_uuid}
+    ]
+    assert len(wf_rows) == 2
+    assert all(r["status"] == "archived" and r["resumable"] is True for r in wf_rows)
+
+
+def test_validate_approved_oa_fastpath_has_zero_topology_or_graph_warnings(tmp_path: Path) -> None:
+    from zf.cli.validate import _filter_expected_graph_diagnostics
+    from zf.core.config.loader import load_config
+    from zf.core.workflow.graph import compile_workflow_graph
+    from zf.core.workflow.topology import WorkflowEventSets, WorkflowTopology
+    from zf.runtime.wake_patterns import WAKE_PATTERNS, reactor_handler_events
+
+    cfg_path = tmp_path / "zf.yaml"
+    cfg_path.write_text(
+        "apiVersion: zaofu.dev/v1\n"
+        "kind: PrdFlow\n"
+        "metadata:\n"
+        "  name: zero-warn-oa\n"
+        "  version: '5.1.0'\n"
+        "spec:\n"
+        "  prdReadiness: approved\n"
+        "  planMode: task_map_only\n"
+        "  changeSurface: library\n"
+        "  lanes: 2\n"
+        "  backend: codex\n"
+        "---\n"
+        "apiVersion: zaofu.dev/v1\n"
+        "kind: ZfConfig\n"
+        "metadata:\n"
+        "  name: zero-warn-oa\n"
+        "spec:\n"
+        "  version: '5.1.0'\n"
+        "  project:\n"
+        "    name: zero-warn-oa\n"
+        "    state_dir: .zf\n"
+        "  workflow:\n"
+        "    kind_routes:\n"
+        "      prd:\n"
+        "        pattern_id: prd-scan\n"
+        "        default_tier: standard\n"
+        "    dag:\n"
+        "      external_triggers: [prd.requested]\n",
+        encoding="utf-8",
+    )
+    cfg = load_config(cfg_path)
+    topo = WorkflowTopology.from_config(cfg)
+    report = topo.check(reactor_handlers=reactor_handler_events(), wake_patterns=set(WAKE_PATTERNS))
+    assert report.unhandled_events == []
+    assert WorkflowEventSets.baseline().cross_check_topology(topo) == []
+    graph = compile_workflow_graph(cfg)
+    remaining = _filter_expected_graph_diagnostics(cfg, graph.diagnostics)
+    assert remaining == []
+
+
+def test_workflow_intake_with_state_dir_keeps_project_root_clean(tmp_path: Path) -> None:
+    from zf.runtime.workflow_intake import build_flow_intake
+
+    state_dir = tmp_path / ".zf-custom"
+    state_dir.mkdir(parents=True)
+    res = build_flow_intake(
+        kind="prd",
+        objective="Implement calc",
+        target_root=".",
+        request_id="req-clean-1",
+        project_root=tmp_path,
+        state_dir=state_dir,
+    )
+    assert str(state_dir) in res["intake_ref"]
+    assert str(state_dir) in res["workflow_input_manifest_ref"]
+    assert not (tmp_path / "docs" / "intake").exists()
+    assert not (tmp_path / "artifacts" / "workflow").exists()
+

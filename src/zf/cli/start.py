@@ -656,6 +656,12 @@ def _maybe_run_startup_orchestrator_catchup(
     """
     if dry_run or not foreground:
         return False
+    try:
+        from zf.runtime.session_archival import append_daemon_log
+
+        append_daemon_log(state_dir, "zf start boot complete; entering watcher loop")
+    except Exception:
+        pass
     _run_startup_orchestrator_catchup(orchestrator, event_log)
     return True
 

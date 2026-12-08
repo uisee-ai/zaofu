@@ -109,6 +109,22 @@ def _collect_workflow_sessions(
         })
 
     # 2. Resident / role-slot sessions & retired tombstones
+    seen_task_binding_sids = {
+        str(row.get("provider_session_id") or "").strip()
+        for row in records
+        if str(row.get("provider_session_id") or "").strip()
+    }
+    runtime_stopped = False
+    session_yaml = state_dir / "session.yaml"
+    if session_yaml.is_file():
+        try:
+            import yaml as _yaml
+
+            sess_meta = _yaml.safe_load(session_yaml.read_text(encoding="utf-8")) or {}
+            runtime_stopped = str(sess_meta.get("runtime_state") or "").strip().lower() == "stopped"
+        except Exception:
+            runtime_stopped = False
+
     all_instances = sorted(set(registry._entries) | set(registry._meta))
     for instance_id in all_instances:
         meta = registry._meta.get(instance_id, {}) if isinstance(registry._meta.get(instance_id), dict) else {}
@@ -118,14 +134,23 @@ def _collect_workflow_sessions(
         lease = meta.get("takeover_lease") if isinstance(meta.get("takeover_lease"), dict) else {}
         write_owner = str(lease.get("write_owner") or "kernel")
 
-        # Skip emitting a duplicate active row if this slot is merely projecting an active task binding
-        if instance_id not in active_task_slots and (sid or provider or write_owner != "kernel"):
+        # Skip emitting a duplicate active resident row when this slot or provider_session_id
+        # is already projected as a task/stage binding (preserve explicit suspended/stopped slots).
+        raw_lifecycle = str(meta.get("lifecycle_state") or "").strip().lower()
+        duplicate_active_sid = (
+            bool(sid)
+            and sid in seen_task_binding_sids
+            and write_owner == "kernel"
+            and raw_lifecycle not in {"suspended", "dormant", "stopped", "suspending"}
+        )
+        if instance_id not in active_task_slots and not duplicate_active_sid and (sid or provider or write_owner != "kernel"):
             zf_key = f"wf:resident:{instance_id}"
-            raw_lifecycle = str(meta.get("lifecycle_state") or "").strip().lower()
             if write_owner != "kernel":
                 status = "taken_over"
             elif raw_lifecycle in {"suspended", "dormant", "stopped", "suspending"}:
                 status = raw_lifecycle
+            elif runtime_stopped:
+                status = "stopped"
             else:
                 status = "active"
             linked_tasks: list[str] = []

@@ -39,6 +39,7 @@ from zf.runtime.workflow_task_request_rotation import (
 from zf.runtime.workflow_request_identity import request_source_ref, stable_request_id
 from zf.runtime.workflow_runtime_start import ensure_submitted_workflow_runtime
 from zf.runtime.workflow_paths import project_path
+from zf.runtime.session_archival import intake_uses_state_dir as _intake_uses_state_dir
 
 
 WORKFLOW_CONTROL_ACTIONS = frozenset({
@@ -475,13 +476,9 @@ class WorkflowRequestActionsMixin:
                     if isinstance(payload.get("task_input_contract"), dict)
                     else {}
                 ),
-                output=(
-                    self.project_root
-                    / "docs"
-                    / "intake"
-                    / f"{request_id}.md"
-                ),
+                output=(self.state_dir / "artifacts" / "intake" / f"{request_id}.md" if _intake_uses_state_dir(self.config, payload) else self.project_root / "docs" / "intake" / f"{request_id}.md"),
                 project_root=self.project_root,
+                state_dir=self.state_dir if _intake_uses_state_dir(self.config, payload) else None,
             )
         except (TaskWorkflowInputCoverageError, SidecarRefError) as exc:
             invalid_source = isinstance(exc, SidecarRefError)

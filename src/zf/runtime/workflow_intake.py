@@ -68,19 +68,21 @@ def build_flow_intake(
     task_input_contract: dict[str, Any] | None = None,
     output: Path | None = None,
     project_root: Path | None = None,
+    state_dir: Path | None = None,
 ) -> dict[str, Any]:
     request_id = request_id or _unique_request_id(kind)
-    output_path = Path(output or Path("docs") / "intake" / f"{request_id}.md").expanduser()
+    artifact_base = Path(state_dir).expanduser() if state_dir is not None else None
+    default_intake = (artifact_base / "artifacts" / "intake" / f"{request_id}.md") if artifact_base is not None else (Path("docs") / "intake" / f"{request_id}.md")
+    output_path = Path(output or default_intake).expanduser()
     if project_root is not None:
         root = Path(project_root).expanduser()
         output_path = project_path(root, output_path if output_path.is_absolute() else root / output_path, field="output")
-    project_root = _project_root_from_intake_path(output_path)
+    project_root = Path(project_root).expanduser() if project_root is not None else _project_root_from_intake_path(output_path)
     backend = _resolve_intake_backend(project_root, backend)
-    workflow_dir = project_root / "artifacts" / "workflow" / request_id
+    storage_root = artifact_base if artifact_base is not None else project_root
+    workflow_dir = storage_root / "artifacts" / "workflow" / request_id
     output_is_json = output_path.suffix.lower() == ".json"
-    intake_json_path = output_path if output_is_json else (
-        project_root / "artifacts" / "intake" / f"{request_id}.json"
-    )
+    intake_json_path = output_path if output_is_json else (storage_root / "artifacts" / "intake" / f"{request_id}.json")
     intake_markdown_path = (
         output_path.with_suffix(".md") if output_is_json else output_path
     )
