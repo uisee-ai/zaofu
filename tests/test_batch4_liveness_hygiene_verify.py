@@ -313,3 +313,194 @@ def test_workflow_intake_with_state_dir_keeps_project_root_clean(tmp_path: Path)
     assert not (tmp_path / "docs" / "intake").exists()
     assert not (tmp_path / "artifacts" / "workflow").exists()
 
+
+# ---------------------------------------------------------------------------
+# Batch 4.3: candidate verify_width default, fresh-rotation noise, startup debounce
+# ---------------------------------------------------------------------------
+
+def test_prd_flow_library_defaults_candidate_verify_width_to_one(tmp_path: Path) -> None:
+    from zf.core.config.loader import load_config
+
+    def _load(extra_spec: str):
+        p = tmp_path / f"zf-{abs(hash(extra_spec))}.yaml"
+        p.write_text(
+            "apiVersion: zaofu.dev/v1\n"
+            "kind: PrdFlow\n"
+            "metadata:\n"
+            "  name: vw-test\n"
+            "  version: '5.1.0'\n"
+            "spec:\n"
+            "  flowProfile: prd-flow-v4-task-pipeline\n"
+            "  prdReadiness: approved\n"
+            "  planMode: task_map_only\n"
+            "  lanes: 2\n"
+            "  backend: codex\n"
+            "  taskPipeline:\n"
+            "    mode: blocking\n"
+            "    maxActiveTaskPipelines: 2\n"
+            "    maxReworkAttempts: 2\n"
+            "    pools:\n"
+            "      impl:\n"
+            "        capacity: 2\n"
+            "        roleInstances: [dev-lane-0, dev-lane-1]\n"
+            "      verify:\n"
+            "        capacity: 2\n"
+            "        roleInstances: [verify-lane-0, verify-lane-1]\n"
+            "    backpressure:\n"
+            "      maxUnverifiedTasks: 4\n"
+            "      maxIntegrationQueue: 2\n"
+            "    workerLifecycle:\n"
+            "      mode: on_demand\n"
+            "      idleSeconds: 120\n"
+            "    affinity:\n"
+            "      implRework: prefer_previous_session\n"
+            "      verifyIndependence: different_role\n"
+            "      sessionBinding: task_stage\n"
+            "      crossTaskContext: fresh\n"
+            "    integrationAdmission:\n"
+            "      default: verify_admitted\n"
+            "      riskReview:\n"
+            "        enabled: false\n"
+            "    candidate:\n"
+            "      integration: incremental_serial_cas\n"
+            "      integrationCapacity: 1\n"
+            "      rollingSmoke: required\n"
+            "      incrementalEvent: integration.queue.integrated\n"
+            "      freezeEvent: candidate.ready\n"
+            "      deliveryEvent: run.delivery.completed\n"
+            "      partialCandidateAutoShip: forbidden\n"
+            "      finalVerifyTarget: frozen_exact_commit\n"
+            f"{extra_spec}"
+            "---\n"
+            "apiVersion: zaofu.dev/v1\n"
+            "kind: ZfConfig\n"
+            "metadata:\n"
+            "  name: vw-test\n"
+            "  version: '5.1.0'\n"
+            "spec:\n"
+            "  version: '5.1.0'\n"
+            "  project:\n"
+            "    name: vw-test\n"
+            "    state_dir: .zf\n",
+            encoding="utf-8",
+        )
+        return load_config(p)
+
+    cfg_lib = _load("  changeSurface: library\n")
+    assert cfg_lib.workflow.flow_metadata["task_pipeline"]["candidate"]["verify_width"] == 1
+    assert cfg_lib.workflow.flow_metadata["candidate_reader_stage_roles"] == ["verify-lane-0"]
+
+    cfg_override = _load("  changeSurface: library\n  candidateVerifyWidth: 2\n")
+    assert cfg_override.workflow.flow_metadata["task_pipeline"]["candidate"]["verify_width"] == 2
+    assert cfg_override.workflow.flow_metadata["candidate_reader_stage_roles"] == [
+        "verify-lane-0",
+        "verify-lane-1",
+    ]
+
+    cfg_full = _load("  changeSurface: fullstack\n")
+    assert cfg_full.workflow.flow_metadata["candidate_reader_stage_roles"] == [
+        "verify-lane-0",
+        "verify-lane-1",
+    ]
+
+
+def test_intentional_fresh_rotation_suppresses_false_downgrade_and_warning(tmp_path: Path) -> None:
+    from zf.runtime.session_archival import was_intentionally_rotated_fresh
+
+    assert was_intentionally_rotated_fresh({
+        "spawned_at": "2026-12-08T01:22:00+00:00",
+        "task_stage_binding_archived_at": "2026-12-08T01:23:31+00:00",
+        "lifecycle_suspended_at": "2026-12-08T01:23:31+00:00",
+    }) is True
+
+    # After a subsequent re-spawn, a crash or non-archived suspend is NOT a fresh rotation
+    assert was_intentionally_rotated_fresh({
+        "spawned_at": "2026-12-08T01:25:00+00:00",
+        "task_stage_binding_archived_at": "2026-12-08T01:23:31+00:00",
+        "lifecycle_suspended_at": "2026-12-08T01:26:00+00:00",
+    }) is False
+
+    assert was_intentionally_rotated_fresh({"spawned_at": "2026-12-08T01:22:00+00:00"}) is False
+
+
+def test_plan_integrity_debounces_workflow_start_anchor_tasks(tmp_path: Path) -> None:
+    from zf.core.task.schema import Task, TaskContract
+    from zf.runtime.supervisor_plan_integrity import build_plan_integrity_projection
+    from zf.runtime.workflow_anchor import mark_workflow_managed_task
+
+    state_dir = tmp_path / ".zf"
+    state_dir.mkdir(parents=True)
+
+    anchor = Task(
+        id="PRD-ANCHOR-01",
+        title="Build feature",
+        status="ready",
+        contract=TaskContract(acceptance_criteria=["Build mini calc"]),
+    )
+    ordinary = Task(
+        id="ORD-01",
+        title="Ordinary missing ref",
+        status="in_progress",
+        contract=TaskContract(acceptance_criteria=["Fix bug"]),
+    )
+
+    # 1. During workflow-start proposal ignition (before --apply): anchor is debounced
+    proposed = ZfEvent(
+        type="operator.action.proposed",
+        actor="operator:cli",
+        task_id="PRD-ANCHOR-01",
+        payload={
+            "schema_version": "operator.action.proposal.v1",
+            "proposal": {"action": "workflow-start", "payload": {"task_id": "PRD-ANCHOR-01"}},
+        },
+    )
+    proj = build_plan_integrity_projection(
+        state_dir,
+        project_root=tmp_path,
+        tasks=[anchor, ordinary],
+        events=[proposed],
+    )
+    flagged_ids = {f["task_id"] for f in proj["findings"]}
+    assert "PRD-ANCHOR-01" not in flagged_ids
+    assert "ORD-01" in flagged_ids
+
+    # 2. After --apply (mark_workflow_managed_task): still debounced even without proposal event
+    managed = mark_workflow_managed_task(anchor)
+    proj2 = build_plan_integrity_projection(
+        state_dir,
+        project_root=tmp_path,
+        tasks=[managed],
+        events=[],
+    )
+    assert proj2["findings"] == []
+
+    # 3. If proposal was explicitly rejected and task is not workflow-managed: flagged normally
+    rejected = ZfEvent(
+        type="operator.action.rejected",
+        actor="operator:cli",
+        task_id="PRD-ANCHOR-02",
+        payload={"action": "workflow-start"},
+    )
+    unmanaged = Task(
+        id="PRD-ANCHOR-02",
+        title="Rejected anchor",
+        status="ready",
+        contract=TaskContract(acceptance_criteria=["Build mini calc"]),
+    )
+    proj3 = build_plan_integrity_projection(
+        state_dir,
+        project_root=tmp_path,
+        tasks=[unmanaged],
+        events=[
+            ZfEvent(
+                type="operator.action.proposed",
+                actor="operator:cli",
+                task_id="PRD-ANCHOR-02",
+                payload={"proposal": {"action": "workflow-start"}},
+            ),
+            rejected,
+        ],
+    )
+    assert any(f["task_id"] == "PRD-ANCHOR-02" for f in proj3["findings"])
+
+

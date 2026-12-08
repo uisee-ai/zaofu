@@ -77,3 +77,20 @@ def append_daemon_log(state_dir: Path, line: str) -> None:
             fh.write(f"[{ts}] {line}\n")
     except Exception:
         pass
+
+
+def was_intentionally_rotated_fresh(meta: Any) -> bool:
+    """Return True when the role's prior session was intentionally archived/rotated
+    for fresh cross-task context rather than lost unexpectedly."""
+    if not isinstance(meta, dict):
+        return False
+    archived_at = str(meta.get("task_stage_binding_archived_at") or "").strip()
+    if not archived_at:
+        return False
+    spawned_at = str(meta.get("spawned_at") or "").strip()
+    suspended_at = str(meta.get("lifecycle_suspended_at") or "").strip()
+    if spawned_at and archived_at < spawned_at:
+        return False
+    if suspended_at and archived_at < suspended_at:
+        return False
+    return True

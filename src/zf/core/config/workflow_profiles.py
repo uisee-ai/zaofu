@@ -113,6 +113,7 @@ _KNOWN_PRD_FLOW_KEYS = _COMMON_PRODUCT_FLOW_KEYS | frozenset({
     "planMode", "plan_mode",
     "prdReadiness", "prd_readiness",
     "changeSurface", "change_surface",
+    "candidateVerifyWidth", "candidate_verify_width",
     "skipScan", "skip_scan",
     "roleReasoningEfforts", "role_reasoning_efforts",
     "topology",  # 批D: fanout(默认)| light(单 lane goal 环)
@@ -1642,6 +1643,23 @@ def expand_prd_flow(params: dict) -> dict[str, Any]:
         raise WorkflowProfileError(
             "prd-flow-v4-task-pipeline requires topology: fanout"
         )
+    raw_cand_width = _pick(params, "candidateVerifyWidth", "candidate_verify_width", default=None)
+    if raw_cand_width is not None:
+        if type(raw_cand_width) is not int or not (1 <= raw_cand_width <= lanes):
+            raise WorkflowProfileError(
+                f"PrdFlow.candidateVerifyWidth must be an integer in 1..{lanes}, got {raw_cand_width!r}"
+            )
+    if task_pipeline is not None and task_pipeline.get("mode") == "blocking":
+        raw_tp = _pick(params, "taskPipeline", "task_pipeline")
+        raw_cand = raw_tp.get("candidate") if isinstance(raw_tp, dict) else None
+        explicit_tp_width = (
+            isinstance(raw_cand, dict)
+            and ("verifyWidth" in raw_cand or "verify_width" in raw_cand)
+        )
+        if raw_cand_width is not None:
+            task_pipeline["candidate"]["verify_width"] = raw_cand_width
+        elif not explicit_tp_width and change_surface in {"library", "backend_library"}:
+            task_pipeline["candidate"]["verify_width"] = 1
     if "stageTeams" in params and "stage_teams" in params:
         raise WorkflowProfileError("PrdFlow stageTeams aliases are ambiguous")
     if topology == "light":

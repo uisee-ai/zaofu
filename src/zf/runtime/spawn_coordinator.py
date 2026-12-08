@@ -141,9 +141,9 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
         prior process metadata alone does not prove a resumable session.
         """
         role, provider_config, _provider_binding = self.prepare_provider_session(role)
-        meta_spawned = bool(
-            self.registry._meta.get(role.instance_id, {}).get("spawned_at")
-        )
+        from zf.runtime.session_archival import was_intentionally_rotated_fresh
+        inst_meta = self.registry._meta.get(role.instance_id, {})
+        meta_spawned = bool(inst_meta.get("spawned_at")) and not was_intentionally_rotated_fresh(inst_meta)
 
         session_id: str | None = None
         # B-MIXEDBACKEND-01: bind UUID to (instance, backend). When the
