@@ -59,18 +59,24 @@ def stage_graph(frozen: Mapping[str, Any]) -> tuple[dict, dict]:
             or len(set(required)) != len(required) or "verdict" in required):
         raise GenericWorkflowError("required artifacts must be distinct named delivery outputs")
     rows = ir["instructions"]
-    from zf.core.workflow.run_program_stages import data_dependent, stage_definitions
+    from zf.core.workflow.run_program_stages import (
+        data_dependent,
+        stage_definitions,
+        validate_session_role_bindings,
+    )
     if data_dependent(ir) or policy.get("revision_mode") == "bounded":
         graph, steps, control = stage_definitions(frozen)
         return {**graph, "program_control": control}, steps
     roles = draft["roles"]
-    if (len(rows) < 3 or rows[-2].get("capability") != "agent.verify"
-            or rows[-1]["value"]["object"].get("verdict") != {"var": rows[-2]["bind"]}
-            or set(roles) != {item["step"] for item in rows[:-1] if item["kind"] == "agent"}):
+    non_phase = [item for item in rows if item.get("kind") != "phase"]
+    if (len(non_phase) < 3 or non_phase[-2].get("capability") != "agent.verify"
+            or non_phase[-1]["value"]["object"].get("verdict") != {"var": non_phase[-2]["bind"]}
+            or set(roles) != {item["step"] for item in non_phase[:-1] if item["kind"] == "agent"}):
         raise GenericWorkflowError("program requires complete role bindings and a final independent verifier")
+    validate_session_role_bindings([item for item in non_phase[:-1] if item["kind"] == "agent"], roles)
     tasks, producers, instructions = [], {}, {}
     host_values, pending_hosts = {}, []
-    for item in rows[:-1]:
+    for item in non_phase[:-1]:
         step, capability = item["step"], item["capability"]
         if item["kind"] == "tool":
             if (capability != "host.probe" or not policy.get("host_verification")
@@ -88,7 +94,7 @@ def stage_graph(frozen: Mapping[str, Any]) -> tuple[dict, dict]:
         symbol = item["bind"]
         reads = _sources(item.get("inputs", {"list": []}))
         needed_hosts = set(pending_hosts) | (reads & host_values.keys())
-        if item is rows[-2]:
+        if item is non_phase[-2]:
             needed_hosts.update(host_values)
         for host_name in reversed(host_values):
             if host_name in needed_hosts:
@@ -121,12 +127,12 @@ def stage_graph(frozen: Mapping[str, Any]) -> tuple[dict, dict]:
         if symbol in host_values:
             raise GenericWorkflowError("Agent and host bindings cannot alias")
         producers[symbol] = (step, kind)
-    returned = rows[-1]["value"]["object"]
+    returned = non_phase[-1]["value"]["object"]
     required = frozen.get("required_artifacts")
     if not isinstance(required, list) or not required or any(
             k not in returned or returned[k].get("var") not in producers for k in required):
         raise GenericWorkflowError("required artifacts do not match the program return")
-    verifier = rows[-2]
+    verifier = non_phase[-2]
     for key in required:
         symbol = returned[key]["var"]
         if (symbol not in _sources(verifier["inputs"]) or roles[producers[symbol][0]] == roles[verifier["step"]]):

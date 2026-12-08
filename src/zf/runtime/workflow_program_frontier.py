@@ -87,8 +87,15 @@ def dynamic_assignment(runtime, payload, run_id, step, control, contract_digest)
     if call["member"] is not None:
         inputs = {"member":call["member"],"inputs":inputs}
     payload["input_result_refs"] = [records[d]["envelope"] for d in call["depends_on"] if records[d]["envelope"]]
-    return inputs, list(evidence.values()), {"invocation_key":key,"input_digest":call["input_digest"],
-                                             "member_path":call["member_path"]}
+    meta = {"invocation_key": key, "input_digest": call["input_digest"], "member_path": call["member_path"]}
+    if call.get("phase"):
+        meta["phase"] = call["phase"]
+    if call.get("session_affinity_key"):
+        meta["session_affinity_key"] = call["session_affinity_key"]
+        meta["session_turn"] = call["session_turn"]
+        if call.get("prior_session_invocation_key"):
+            meta["prior_session_invocation_key"] = call["prior_session_invocation_key"]
+    return inputs, list(evidence.values()), meta
 
 
 def _emit(runtime, event_type, run_id, identity, payload, cause):
@@ -153,6 +160,11 @@ def _advance(runtime, source, run_id, control, contract_digest):
         slot = control.get("stage_aliases",{}).get(call["step"],call["step"])
         body = {**base,"program_invocation_key":call["invocation_key"],"program_input_digest":call["input_digest"],
                 "program_logical_step":call["step"],"stage_id":slot,"pattern_id":slot}
+        if call.get("phase"):
+            body["program_phase"] = call["phase"]
+        if call.get("session_affinity_key"):
+            body["program_session_affinity_key"] = f"{run_id}:session:{call['session_affinity_key']}"
+            body["program_session_turn"] = call["session_turn"]
         dispatch = _emit(runtime,READY,run_id,call["invocation_key"],body,source.id)
         if runtime._maybe_start_reader_fanout(dispatch):
             used_roles.add(role)

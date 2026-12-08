@@ -8,15 +8,30 @@ READY = "workflow.program.step.ready"
 
 
 def data_dependent(ir):
-    return any(i["kind"] not in {"agent", "tool", "return"} for i in ir["instructions"])
+    return any(i["kind"] not in {"agent", "tool", "phase", "return"} for i in ir["instructions"])
 
 
 def _calls(block):
     for ins in block:
-        if ins["kind"] in {"map","agent","tool"}:
+        if ins["kind"] in {"map", "pipeline", "agent", "tool"}:
             yield ins
         for key in ("body","then","else"):
             yield from _calls(ins.get(key, []))
+
+
+def validate_session_role_bindings(calls, roles):
+    """Every turn on a stateful session handle must bind to the same Reader role."""
+    session_roles = {}
+    for ins in calls:
+        key = ins.get("session_affinity_key")
+        if not key:
+            continue
+        bound_role = roles.get(ins["step"])
+        if key in session_roles and session_roles[key] != bound_role:
+            raise GenericWorkflowError(
+                f"stateful session {key!r} turns must bind to the same Reader role"
+            )
+        session_roles[key] = bound_role
 
 
 def unconditional_producers(block):
@@ -45,14 +60,16 @@ def stage_definitions(frozen):
     if not agents or set(roles) != {a["step"] for a in agents} or any(
             role not in frozen["policy"]["reader_roles"] for role in roles.values()):
         raise GenericWorkflowError("program requires registered Readers for every Agent call")
-    final = body[-2]
-    returns = body[-1]["value"]["object"]
+    validate_session_role_bindings(agents, roles)
+    non_phase = [item for item in body if item.get("kind") != "phase"]
+    final = non_phase[-2]
+    returns = non_phase[-1]["value"]["object"]
     if (final.get("kind") != "agent" or final.get("capability") != "agent.verify"
             or returns.get("verdict") != {"var":final["bind"]}):
         raise GenericWorkflowError("program must end with an independent verification")
     from zf.core.workflow.run_program_graph import _sources
     reads = _sources(final.get("inputs", {"list":[]}))
-    producers = unconditional_producers(body[:-2])
+    producers = unconditional_producers(non_phase[:-2])
     outputs = {}
     for alias in frozen["required_artifacts"]:
         symbol = returns.get(alias, {}).get("var")

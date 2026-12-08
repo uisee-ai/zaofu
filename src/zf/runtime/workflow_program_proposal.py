@@ -77,12 +77,20 @@ def freeze_program(draft: dict, *, policy: dict, request: Mapping[str, Any], com
     if (completion.get("id") != "artifact_delivery" or not isinstance(required, list) or not required
             or not all(isinstance(key, str) and key for key in required) or len(set(required)) != len(required)):
         raise RunProgramError("program requires artifact_delivery with distinct named required artifacts")
-    body = ir["instructions"]
+    body = [item for item in ir["instructions"] if item.get("kind") != "phase"]
     result = body[-1]["value"]["object"]
     final = body[-2] if len(body) >= 2 else {}
     if (final.get("kind") != "agent" or final["capability"] != "agent.verify" or
             result.get("verdict") != {"var": final.get("bind")}):
         raise RunProgramError("verdict must be returned from the final independent agent.verify")
+    session_roles: dict[str, str] = {}
+    for step_meta in ir["steps"]:
+        skey = step_meta.get("session_affinity_key")
+        if skey:
+            bound_role = bindings.get(step_meta["step"], "")
+            if skey in session_roles and session_roles[skey] != bound_role:
+                raise RunProgramError(f"stateful session {skey!r} turns must bind to the same reader instance")
+            session_roles[skey] = bound_role
     from zf.core.workflow.run_program_stages import unconditional_producers
     producers = unconditional_producers(body[:-2])
     for key in completion["required_artifacts"]:

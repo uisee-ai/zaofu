@@ -31,11 +31,17 @@ from zf.core.events import EventWriter
 from zf.core.events.factory import event_log_from_project
 from zf.core.task.schema import Task, TaskContract
 from zf.core.task.store import TaskStore
+from zf.core.workflow.workflow_package import (
+    LoadedWorkflowPackage,
+    WorkflowPackageError,
+    load_workflow_package,
+)
 from zf.runtime.task_map_mechanical_gate import (
     extract_prd_acceptance_ids,
     extract_prd_change_surface,
 )
 from zf.runtime.workflow_route_catalog import workflow_route_catalog
+from zf.runtime.workflow_run_wait import wait_for_workflow_run
 from zf.runtime.workflow_runtime_start import ensure_minimal_runtime_state
 from zf.runtime.workflow_start import WorkflowStartService
 
@@ -72,6 +78,18 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         dest="source_file",
         default="",
         help="Optional markdown/spec/PRD/issue-candidate file inside the project root",
+    )
+    parser.add_argument(
+        "--workflow",
+        dest="workflow_package",
+        default="",
+        help="Saved workflow package dir or name containing workflow.json (and optional program.py)",
+    )
+    parser.add_argument(
+        "--args",
+        dest="workflow_args",
+        default="{}",
+        help="JSON arguments (or @path/to/args.json) validated against workflow.json args_schema",
     )
     parser.add_argument(
         "--kind",
@@ -129,6 +147,14 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         "--keep-alive",
         action="store_true",
         help="Keep an auto-launched runtime resident instead of exiting after idle",
+    )
+    parser.add_argument(
+        "--wait",
+        nargs="?",
+        const=30.0,
+        default=None,
+        type=float,
+        help="Wait up to N seconds (default 30s) for completion before returning async handle",
     )
     parser.add_argument(
         "--authorization-ref",
@@ -440,16 +466,45 @@ def _check_apply_authorization(
     return None
 
 
+def _parse_json_object_arg(raw: str, flag_name: str, *, project_root: Path) -> dict[str, Any]:
+    text = str(raw or "{}").strip() or "{}"
+    if text.startswith("@"):
+        file_ref = Path(text[1:].strip())
+        resolved = file_ref.resolve() if file_ref.is_absolute() else (project_root / file_ref).resolve()
+        if not resolved.is_file():
+            raise ValueError(f"{flag_name} file not found: {file_ref}")
+        text = resolved.read_text(encoding="utf-8")
+    parsed = json.loads(text)
+    if not isinstance(parsed, dict):
+        raise ValueError(f"{flag_name} must be a JSON object")
+    return parsed
+
+
 def _run_workflow_demand(args: argparse.Namespace) -> int:
     try:
         context = _workflow_context(args.state_dir)
-        extra_params = json.loads(args.parameters_json)
-    except (ConfigError, json.JSONDecodeError) as exc:
+        extra_params = _parse_json_object_arg(
+            args.parameters_json, "--parameters-json", project_root=context.project_root,
+        )
+        raw_pkg_args = _parse_json_object_arg(
+            getattr(args, "workflow_args", "{}"), "--args", project_root=context.project_root,
+        )
+    except (ConfigError, json.JSONDecodeError, ValueError, OSError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
-    if not isinstance(extra_params, dict):
-        print("Error: --parameters-json must be a JSON object", file=sys.stderr)
-        return 2
+
+    loaded_package: LoadedWorkflowPackage | None = None
+    pkg_spec = str(getattr(args, "workflow_package", "") or "").strip()
+    if pkg_spec:
+        try:
+            loaded_package = load_workflow_package(
+                pkg_spec,
+                project_root=context.project_root,
+                raw_args=raw_pkg_args,
+            )
+        except WorkflowPackageError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
 
     source_arg = str(args.source_file or "").strip()
     source_path: Path | None = None
@@ -470,15 +525,18 @@ def _run_workflow_demand(args: argparse.Namespace) -> int:
         change_surface = extract_prd_change_surface(source_text)
 
     objective_input = str(args.objective or "").strip() or str(args.objective_pos or "").strip()
+    if not objective_input and loaded_package is not None:
+        objective_input = loaded_package.objective
     if not objective_input and not source_path:
         print(
-            "Error: provide an objective (positional or --objective) or --from <file>",
+            "Error: provide an objective (positional or --objective), --from <file>, or --workflow <pkg>",
             file=sys.stderr,
         )
         return 2
 
     fallback_title = (
         str(issue_fm.get("title") or "").strip()
+        or (loaded_package.name if loaded_package is not None else "")
         or (source_path.stem.replace("-", " ").replace("_", " ").strip() if source_path else "")
         or objective_input[:80]
         or "Workflow Demand"
@@ -490,12 +548,23 @@ def _run_workflow_demand(args: argparse.Namespace) -> int:
     )
     objective = objective_input or (f"{title} ({source_rel})" if source_rel else title)
 
-    source_root = str(args.source_root or "").strip()
-    target_root = str(args.target_root or ".").strip() or "."
+    source_root = str(args.source_root or "").strip() or (loaded_package.source_root if loaded_package else "")
+    cli_target_root = str(args.target_root or ".").strip() or "."
+    target_root = (
+        cli_target_root
+        if cli_target_root != "." or loaded_package is None or not loaded_package.target_root
+        else loaded_package.target_root
+    )
+    explicit_route = str(args.route or "").strip() or (loaded_package.route if loaded_package else "")
+    requested_kind = (
+        str(args.kind or "auto")
+        if str(args.kind or "auto") != "auto" or loaded_package is None
+        else loaded_package.kind
+    )
     route_id, matched_route, effective_kind, selection_reason = select_route_for_demand(
         context.config,
-        explicit_route=str(args.route or "").strip(),
-        requested_kind=str(args.kind or "auto"),
+        explicit_route=explicit_route,
+        requested_kind=requested_kind,
         has_source_file=source_path is not None,
         source_rel_path=source_rel,
         has_source_root=bool(source_root),
@@ -518,6 +587,10 @@ def _run_workflow_demand(args: argparse.Namespace) -> int:
             parameters.setdefault("prd_ref", source_rel)
         else:
             parameters.setdefault("source_ref", source_rel)
+    if loaded_package is not None:
+        parameters.setdefault("workflow_package", loaded_package.summary_payload())
+        if loaded_package.args:
+            parameters.setdefault("workflow_args", dict(loaded_package.args))
 
     payload: dict[str, Any] = {
         "task_id": task_id,
@@ -531,6 +604,8 @@ def _run_workflow_demand(args: argparse.Namespace) -> int:
         "kind": effective_kind,
         "route_selection_reason": selection_reason,
     }
+    if loaded_package is not None:
+        meta_fields["workflow_package"] = loaded_package.summary_payload()
     if source_rel:
         meta_fields["source_ref"] = source_rel
         if effective_kind == "prd":
@@ -605,12 +680,18 @@ def _run_workflow_demand(args: argparse.Namespace) -> int:
         title=title,
         objective=objective,
         effective_kind=effective_kind,
-        source_rel=source_rel,
+        source_rel=source_rel or (loaded_package.manifest_rel if loaded_package else ""),
         ac_ids=ac_ids,
         issue_fm=issue_fm,
         owner_role=owner_role,
-        explicit_verification=str(getattr(args, "verification", "") or ""),
-        explicit_scope=list(getattr(args, "scope", []) or []),
+        explicit_verification=(
+            str(getattr(args, "verification", "") or "")
+            or (loaded_package.verification if loaded_package else "")
+        ),
+        explicit_scope=(
+            list(getattr(args, "scope", []) or [])
+            or (list(loaded_package.scope) if loaded_package else [])
+        ),
         is_light_route=is_light_route,
     )
 
@@ -641,5 +722,24 @@ def _run_workflow_demand(args: argparse.Namespace) -> int:
 
     applied.update(meta_fields)
     applied.setdefault("proposal_event_id", str(proposal.get("proposal_event_id") or ""))
+    wait_budget = getattr(args, "wait", None)
+    if wait_budget is not None and applied.get("ok"):
+        wait_result = wait_for_workflow_run(
+            state_dir=context.state_dir,
+            config=context.config,
+            workflow_run_id=str(applied.get("workflow_run_id") or ""),
+            request_id=str(applied.get("request_id") or ""),
+            workflow_invoke_event_id=str(
+                applied.get("workflow_invoke_event_id") or applied.get("event_id") or ""
+            ),
+            timeout_seconds=float(wait_budget),
+        )
+        applied["wait_result"] = wait_result
+        if wait_result["status"] in {"failed", "blocked", "rejected"}:
+            applied["ok"] = False
+            applied["reason"] = str(
+                wait_result.get("reason")
+                or f"workflow run ended with {wait_result.get('terminal_event_type') or wait_result['status']}"
+            )
     _print_start_result(applied, output_format=args.format)
     return _start_exit_code(applied)

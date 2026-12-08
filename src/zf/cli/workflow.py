@@ -440,6 +440,25 @@ def _print_start_result(
         )
         if runtime_start.get("log_ref"):
             print(f"- runtime_log: `{runtime_start['log_ref']}`")
+    pkg = result.get("workflow_package")
+    if isinstance(pkg, dict) and pkg.get("name"):
+        prog = pkg.get("compiled_program") or {}
+        prog_note = (
+            f", compiled={str(prog.get('compiled_sha256') or '')[:12]}"
+            if isinstance(prog, dict) and prog.get("compiled_sha256")
+            else ""
+        )
+        print(f"- workflow_package: `{pkg['name']}` (`{pkg.get('manifest_ref') or ''}`{prog_note})")
+    wait_res = result.get("wait_result")
+    if isinstance(wait_res, dict) and wait_res:
+        wait_note = (
+            f" ({wait_res['terminal_event_type']}, {wait_res.get('elapsed_seconds', 0)}s)"
+            if wait_res.get("terminal_event_type")
+            else f" (async after {wait_res.get('elapsed_seconds', 0)}s)"
+        )
+        print(f"- wait: `{wait_res.get('status') or 'unknown'}`{wait_note}")
+        if wait_res.get("phases"):
+            print(f"- phases: `{', '.join(wait_res['phases'])}`")
     routes = result.get("routes")
     if isinstance(routes, list):
         for route in routes:

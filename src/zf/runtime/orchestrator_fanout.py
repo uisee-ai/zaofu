@@ -2954,6 +2954,12 @@ class FanoutCoordinationMixin(
                 for child in context.expected_children:
                     child.payload["program_invocation_key"] = trigger_payload.get("program_invocation_key")
                     child.payload["program_logical_step"] = trigger_payload.get("program_logical_step")
+                    if trigger_payload.get("program_phase"):
+                        child.payload["program_phase"] = trigger_payload["program_phase"]
+                    if trigger_payload.get("program_session_affinity_key"):
+                        child.payload["program_session_affinity_key"] = trigger_payload["program_session_affinity_key"]
+                        child.payload["program_session_turn"] = trigger_payload.get("program_session_turn", 1)
+                        child.payload.setdefault("session_binding_key", trigger_payload["program_session_affinity_key"])
             apply_generic_workflow_stage_payload(
                 self.config,
                 stage,
