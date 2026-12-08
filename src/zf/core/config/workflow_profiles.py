@@ -110,6 +110,11 @@ _KNOWN_PRD_FLOW_KEYS = _COMMON_PRODUCT_FLOW_KEYS | frozenset({
     "reviewInputMaxPages", "review_input_max_pages",
     "planCriticEnabled", "plan_critic_enabled",
     "planReview", "plan_review",
+    "planMode", "plan_mode",
+    "prdReadiness", "prd_readiness",
+    "changeSurface", "change_surface",
+    "skipScan", "skip_scan",
+    "roleReasoningEfforts", "role_reasoning_efforts",
     "topology",  # 批D: fanout(默认)| light(单 lane goal 环)
     "prdRef", "prd_ref",
     "targetRef", "target_ref",
@@ -162,6 +167,16 @@ _TASK_MAP_CONTRACT_INSTRUCTIONS = [
     "Product planning contract: when distinct parallel writer bundles feed one product, declare one final assembly owner for shared wiring and the real entrypoint; an independently owned write-free Verify task does not create a writer bundle; the assembly task consumes prior evidence rather than recreating it.",
     "Product Acceptance contract: when `product_acceptance_spec` is a required plan port, return one `plan_ports[]` descriptor with schema `product_acceptance_spec.v1`; declare assembly_owner, runnable entrypoints/start/health, mandatory user journeys with observable assertions, and deterministic-vs-provider qualification policy. Runtime binds workflow_run_id, plan_revision, and task_map_generation.",
 ]
+
+_PRD_TASK_MAP_ONLY_INSTRUCTIONS = [
+    "This PRD was already discussed and approved at PRD Preview. Do NOT rewrite the full PRD prose or generate a redundant 100KB traceability matrix.",
+    "Compile the frozen approved PRD directly into a minimal, executable machine-readable task_map JSON (`schema_version: task-map.v1`).",
+    "Every task must reference the frozen PRD's numbered acceptance IDs directly (`covers_ac` / `acceptance_criteria` / `validation.commands[].acceptance_ids`), declare non-overlapping `allowed_paths` across parallel tasks, and include executable verification commands.",
+    "Only include a brief `shared_contracts` section when multiple tasks share a new interface; for a single-task PRD, emit one focused task without artificial splitting.",
+    "Include top-level `change_surface` (`library` | `api` | `ui` | `fullstack`) so downstream verification skips unnecessary UI flow-discovery on library-only changes.",
+    "Task-map hard contract: write valid JSON with top-level `schema_version` exactly `task-map.v1`, non-empty `tasks`, acyclic `blocked_by`, exclusive `allowed_paths`, and executable `validation.commands` (or `verification`).",
+]
+
 
 _PRD_PLAN_INSTRUCTIONS = [
     "Convert the completed PRD scan into a machine-readable task_map and a human-readable plan.",
@@ -1551,9 +1566,42 @@ def expand_prd_flow(params: dict) -> dict[str, Any]:
         raise WorkflowProfileError(
             f"PrdFlow: unknown param(s) {unknown} (fail-closed)"
         )
+    prd_readiness = str(_pick(params, "prdReadiness", "prd_readiness", default="raw") or "raw").strip().lower()
+    if prd_readiness not in {"raw", "approved"}:
+        raise WorkflowProfileError(f"PrdFlow.prdReadiness must be raw or approved, got {prd_readiness!r}")
+    default_plan_mode = "task_map_only" if prd_readiness == "approved" else "full"
+    plan_mode = str(_pick(params, "planMode", "plan_mode", default=default_plan_mode) or default_plan_mode).strip().lower()
+    if plan_mode not in {"full", "task_map_only"}:
+        raise WorkflowProfileError(f"PrdFlow.planMode must be full or task_map_only, got {plan_mode!r}")
+    change_surface = str(_pick(params, "changeSurface", "change_surface", default="auto") or "auto").strip().lower()
+    if change_surface not in {"auto", "library", "backend_library", "api", "ui", "fullstack"}:
+        raise WorkflowProfileError(f"PrdFlow.changeSurface invalid: {change_surface!r}")
+    raw_skip_scan = _pick(params, "skipScan", "skip_scan", default=None)
+    if raw_skip_scan is not None and type(raw_skip_scan) is not bool:
+        raise WorkflowProfileError("PrdFlow.skipScan must be a boolean")
+    skip_scan = bool(raw_skip_scan) if raw_skip_scan is not None else (
+        prd_readiness == "approved" or plan_mode == "task_map_only"
+    )
+    reasoning_efforts = _mapping_param(
+        _pick(params, "roleReasoningEfforts", "role_reasoning_efforts"),
+        name="PrdFlow.roleReasoningEfforts",
+    )
+
     from zf.core.config.plan_review import resolve_plan_review
+    effective_review_params = dict(params)
+    if (
+        (prd_readiness == "approved" or plan_mode == "task_map_only")
+        and "planReview" not in params
+        and "plan_review" not in params
+        and "planCriticEnabled" not in params
+        and "plan_critic_enabled" not in params
+    ):
+        effective_review_params["planReview"] = {
+            "mode": "none",
+            "reason": "approved PRD preview uses OA task-map compilation with Kernel mechanical gate",
+        }
     try:
-        plan_review = resolve_plan_review(params)
+        plan_review = resolve_plan_review(effective_review_params)
     except ValueError as exc:
         raise WorkflowProfileError(str(exc)) from exc
     plan_critic_enabled = plan_review["mode"] != "none"
@@ -1617,7 +1665,8 @@ def expand_prd_flow(params: dict) -> dict[str, Any]:
         _pick(params, "scanRoles", "scan_roles", default=["product-scan", "tech-scan"]),
         name="PrdFlow.scanRoles",
     ) or ["product-scan", "tech-scan"]
-    plan_role = str(_pick(params, "planRole", "plan_role", default="planner"))
+    default_plan_role = "orchestrator" if plan_mode == "task_map_only" else "planner"
+    plan_role = str(_pick(params, "planRole", "plan_role", default=default_plan_role))
     plan_critic_role = str(_pick(
         params,
         "planCriticRole",
@@ -1643,81 +1692,111 @@ def expand_prd_flow(params: dict) -> dict[str, Any]:
         _pick(params, "roleDefaults", "role_defaults"),
         name="PrdFlow.roleDefaults",
     )
+    def _defaults_for(stage_key: str, default_effort: str = "") -> dict[str, Any]:
+        merged = dict(role_defaults)
+        explicit = str(reasoning_efforts.get(stage_key) or "").strip().lower()
+        if explicit:
+            merged["model_reasoning_effort"] = explicit
+        elif default_effort and plan_mode == "task_map_only":
+            merged["model_reasoning_effort"] = default_effort
+        return merged
+
+    discovery_disabled_by_surface = (
+        change_surface in {"library", "backend_library"}
+        and "postVerifyDiscovery" not in params
+        and "post_verify_discovery" not in params
+    )
     bundles = _mapping_param(
         _pick(params, "roleSkillBundles", "role_skill_bundles"),
         name="PrdFlow.roleSkillBundles",
     )
     roles = [
         *(
-            _controller_role(
-                role,
-                backend=backend,
-                role_kind="reader",
-                role_defaults=role_defaults,
-                skills=_role_skills(bundles, "scan") or _role_skills(bundles, role),
-            )
-            for role in scan_roles
+            [
+                _controller_role(
+                    role,
+                    backend=backend,
+                    role_kind="reader",
+                    role_defaults=_defaults_for("scan", "medium"),
+                    skills=_role_skills(bundles, "scan") or _role_skills(bundles, role),
+                )
+                for role in scan_roles
+            ]
+            if not skip_scan
+            else []
         ),
         _controller_role(
             plan_role,
             backend=backend,
             role_kind="reader",
-            role_defaults=role_defaults,
-            skills=_role_skills(bundles, plan_role),
+            role_defaults=_defaults_for("plan", "medium"),
+            skills=_role_skills(bundles, plan_role) or _role_skills(bundles, "planner"),
         ),
         *([_controller_role(
             plan_critic_role,
             backend=backend,
             role_kind="reader",
-            role_defaults=role_defaults,
+            role_defaults=_defaults_for("plan-critic", "medium"),
             skills=(
                 _role_skills(bundles, plan_critic_role)
                 or _role_skills(bundles, "plan-critic")
             ),
         )] if plan_critic_enabled else []),
-        _controller_role(
+        *([_controller_role(
             discovery_role,
             backend=backend,
             role_kind="reader",
-            role_defaults=role_defaults,
+            role_defaults=_defaults_for("discovery", "medium"),
             skills=(
                 _role_skills(bundles, discovery_role)
                 or _role_skills(bundles, "discovery")
             ),
-        ),
+        )] if not discovery_disabled_by_surface else []),
         _controller_role(
             judge_role,
             backend=backend,
             role_kind="reader",
-            role_defaults=role_defaults,
+            role_defaults=_defaults_for("judge"),
             skills=_role_skills(bundles, judge_role),
         ),
     ]
+    plan_trigger = entry if skip_scan else "prd.scan.completed"
+    plan_instructions = (
+        _PRD_TASK_MAP_ONLY_INSTRUCTIONS
+        if plan_mode == "task_map_only"
+        else _PRD_PLAN_INSTRUCTIONS
+    )
     stages = [
-        {
-            "id": "prd-scan",
-            "result_semantics": "artifact_production",
-            "trigger": entry,
-            "topology": "fanout_reader",
-            "roles": scan_roles,
-            "target_ref": str(_pick(params, "targetRef", "target_ref", default="HEAD")),
-            "criteria": {"instructions": _PRD_SCAN_INSTRUCTIONS},
-            "aggregate": {
-                "mode": "wait_for_all",
-                "success_event": "prd.scan.completed",
-                "failure_event": "prd.scan.failed",
-                "child_success_event": "prd.scan.child.completed",
-                "child_failure_event": "prd.scan.child.failed",
-            },
-        },
+        *(
+            [
+                {
+                    "id": "prd-scan",
+                    "result_semantics": "artifact_production",
+                    "trigger": entry,
+                    "topology": "fanout_reader",
+                    "roles": scan_roles,
+                    "target_ref": str(_pick(params, "targetRef", "target_ref", default="HEAD")),
+                    "criteria": {"instructions": _PRD_SCAN_INSTRUCTIONS},
+                    "aggregate": {
+                        "mode": "wait_for_all",
+                        "success_event": "prd.scan.completed",
+                        "failure_event": "prd.scan.failed",
+                        "child_success_event": "prd.scan.child.completed",
+                        "child_failure_event": "prd.scan.child.failed",
+                    },
+                },
+            ]
+            if not skip_scan
+            else []
+        ),
         {
             "id": "prd-plan",
             "attempt_domain": "plan",
             "result_semantics": "artifact_production",
-            "trigger": "prd.scan.completed",
+            "trigger": plan_trigger,
             "topology": "fanout_reader",
             "roles": [plan_role],
-            "criteria": {"instructions": _PRD_PLAN_INSTRUCTIONS},
+            "criteria": {"instructions": plan_instructions},
             "aggregate": {
                 "mode": "wait_for_all",
                 "success_event": "task_map.ready",
@@ -1765,8 +1844,14 @@ def expand_prd_flow(params: dict) -> dict[str, Any]:
         params=params,
         default_quality="product-demo",
         default_delivery="report_and_demo",
-        default_discovery="product_completeness",
+        default_discovery="" if discovery_disabled_by_surface else "product_completeness",
     )
+    metadata["plan_mode"] = plan_mode
+    metadata["prd_readiness"] = prd_readiness
+    metadata["change_surface"] = change_surface
+    metadata["skip_scan"] = skip_scan
+    if discovery_disabled_by_surface:
+        metadata["discovery_skipped_by_surface"] = True
     discovery_stage = _post_verify_discovery_stage(
         flow_kind="prd",
         discovery_role=discovery_role,
@@ -1797,6 +1882,7 @@ def expand_prd_flow(params: dict) -> dict[str, Any]:
         "external_triggers": [entry],
         "schema_profile": "canonical-dag/v8",
         "metadata": metadata,
+        **({"entry_stage_id": "prd-plan"} if skip_scan else {}),
     }
     if "stageTeams" in params or "stage_teams" in params:
         from zf.core.config.stage_teams import compile_plan_team, normalize_stage_teams

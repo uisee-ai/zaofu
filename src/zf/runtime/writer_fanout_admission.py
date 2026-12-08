@@ -356,6 +356,37 @@ def load_writer_task_map(
             )
     all_items = writer_task_items(data)
     validate_writer_task_bases(all_items, project_root=project_root)
+    from zf.runtime.task_map_mechanical_gate import evaluate_task_map_mechanical_gate
+
+    prd_ref_raw = str(
+        payload.get("prd_ref")
+        or (data.get("prd_ref") if isinstance(data, Mapping) else "")
+        or (data.get("requirement_spec_ref") if isinstance(data, Mapping) else "")
+        or ""
+    ).strip()
+    prd_path = None
+    if prd_ref_raw:
+        cand_prd = Path(prd_ref_raw)
+        if not cand_prd.is_absolute():
+            cand_prd = Path(project_root) / cand_prd
+        if cand_prd.is_file():
+            prd_path = cand_prd
+    strict_ac = bool(
+        str(payload.get("plan_mode") or (data.get("plan_mode") if isinstance(data, Mapping) else "") or "").lower()
+        == "task_map_only"
+        or str(payload.get("prd_readiness") or (data.get("prd_readiness") if isinstance(data, Mapping) else "") or "").lower()
+        == "approved"
+    )
+    mech_gate = evaluate_task_map_mechanical_gate(
+        data if isinstance(data, Mapping) else None,
+        all_items,
+        prd_path=prd_path,
+        strict_ac_coverage=strict_ac,
+        strict_write_scope=True,
+        require_verification=False,
+    )
+    if not mech_gate.passed:
+        raise WriterTaskMapPolicyError(mech_gate.errors, all_items)
     policy_errors = writer_task_map_policy_errors(
         all_items,
         candidate_quality_source=candidate_quality_source,

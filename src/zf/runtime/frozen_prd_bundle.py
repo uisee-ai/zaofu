@@ -33,6 +33,29 @@ def role_is_pure_report_judge(role: RoleConfig) -> bool:
     return name in {"judge", "final-judge", "product-judge"} or name.endswith("-judge")
 
 
+def role_is_baseline_readonly_planner(role: RoleConfig) -> bool:
+    """Identify read-only scan/plan/critic/orchestrator roles that read the repo baseline."""
+    name = str(getattr(role, "name", "") or "").strip().lower()
+    inst = str(getattr(role, "instance_id", "") or "").strip().lower()
+    role_kind = str(getattr(role, "role_kind", "auto") or "auto").strip().lower()
+    if role_kind == "writer":
+        return False
+    baseline_names = {
+        "orchestrator",
+        "planner",
+        "plan-critic",
+        "product-scan",
+        "tech-scan",
+        "code-probe",
+    }
+    for token in (name, inst):
+        if not token:
+            continue
+        if token in baseline_names or token.endswith(("-scan", "-critic", "-planner", "-probe")):
+            return True
+    return False
+
+
 def _hash_tree(source_dir: Path) -> tuple[str, list[dict[str, Any]], int]:
     root = source_dir.resolve()
     files: list[dict[str, Any]] = []
@@ -137,6 +160,7 @@ __all__ = [
     "PRD_BUNDLE_SCHEMA_VERSION",
     "attach_frozen_prd_readonly",
     "freeze_prd_directory",
+    "role_is_baseline_readonly_planner",
     "role_is_pure_report_judge",
     "should_defer_eager_workdir",
 ]

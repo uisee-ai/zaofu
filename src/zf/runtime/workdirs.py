@@ -156,7 +156,12 @@ class WorkdirManager:
         raw = str(getattr(self.config.runtime.workdirs, "reader_checkout_mode", "auto") or "auto").strip().lower()
         return raw if raw in {"auto", "reuse_if_idle", "zero_checkout", "isolated"} else "auto"
 
-    def _role_stage_requires_code_checkout(self, role: RoleConfig) -> bool:
+    def _role_stage_requires_code_checkout(
+        self,
+        role: RoleConfig,
+        *,
+        allow_head_baseline: bool = False,
+    ) -> bool:
         """True if any workflow stage owned by ``role`` explicitly declares a git ``target_ref``."""
         workflow = getattr(self.config, "workflow", None)
         stages = getattr(workflow, "stages", None) or []
@@ -164,6 +169,8 @@ class WorkdirManager:
         for stage in stages:
             declared = str(getattr(stage, "target_ref", "") or "").strip()
             if not declared:
+                continue
+            if allow_head_baseline and declared in {"HEAD", "head"}:
                 continue
             stage_roles = set()
             for attr in ("role", "roles", "owner", "members"):
@@ -188,11 +195,16 @@ class WorkdirManager:
             return False
         if mode == "zero_checkout":
             return True
-        from zf.runtime.frozen_prd_bundle import role_is_pure_report_judge
+        from zf.runtime.frozen_prd_bundle import (
+            role_is_baseline_readonly_planner,
+            role_is_pure_report_judge,
+        )
 
-        if not role_is_pure_report_judge(role):
-            return False
-        return not self._role_stage_requires_code_checkout(role)
+        if role_is_pure_report_judge(role):
+            return not self._role_stage_requires_code_checkout(role)
+        if role_is_baseline_readonly_planner(role):
+            return not self._role_stage_requires_code_checkout(role, allow_head_baseline=True)
+        return False
 
     def effective_project_path(self, role: RoleConfig) -> Path:
         """Return the concrete workspace path for a role (reused candidate/writer worktree, own worktree, or project_root)."""
@@ -300,13 +312,20 @@ class WorkdirManager:
         role_kind = _resolve_role_kind(role)
         source_ref = self._source_ref() if self.config.runtime.workdirs.mode == "worktree" else ""
         zero_checkout = self._uses_zero_checkout(role, role_kind)
-        from zf.runtime.frozen_prd_bundle import role_is_pure_report_judge
-
-        checkout_policy = (
-            ("zero_checkout_judge" if role_is_pure_report_judge(role) else "zero_checkout_reader")
-            if zero_checkout
-            else ""
+        from zf.runtime.frozen_prd_bundle import (
+            role_is_baseline_readonly_planner,
+            role_is_pure_report_judge,
         )
+
+        if zero_checkout:
+            if role_is_pure_report_judge(role):
+                checkout_policy = "zero_checkout_judge"
+            elif role_is_baseline_readonly_planner(role):
+                checkout_policy = "reuse_baseline_readonly"
+            else:
+                checkout_policy = "zero_checkout_reader"
+        else:
+            checkout_policy = ""
         return WorkdirPlan(
             instance_id=role.instance_id,
             role_name=role.name,
@@ -681,15 +700,25 @@ class WorkdirManager:
             self.project_root, "rev-parse", f"{checkout_ref}^{{commit}}",
         ).strip()
         if self._uses_zero_checkout(role, plan.role_kind):
-            self._write_task_metadata(
-                role,
-                plan,
-                target_ref=target_ref,
-                source_commit=source_commit or resolved_commit,
-                git_worktree_created=False,
-                checkout_policy=plan.checkout_policy or "zero_checkout_reader",
-            )
-            return target_ref
+            from zf.runtime.frozen_prd_bundle import role_is_pure_report_judge
+
+            head_commit = ""
+            if not role_is_pure_report_judge(role):
+                try:
+                    head_commit = self._git(self.project_root, "rev-parse", "HEAD^{commit}").strip()
+                except RuntimeError:
+                    head_commit = ""
+            if role_is_pure_report_judge(role) or (head_commit and resolved_commit == head_commit):
+                self._write_task_metadata(
+                    role,
+                    plan,
+                    target_ref=target_ref,
+                    source_commit=source_commit or resolved_commit,
+                    git_worktree_created=False,
+                    reused_workspace_path=str(self.project_root),
+                    checkout_policy=plan.checkout_policy or "zero_checkout_reader",
+                )
+                return target_ref
         mode = self._reader_checkout_mode()
         if mode in {"auto", "reuse_if_idle"}:
             reused_cand = self._find_reusable_candidate_worktree(target_ref, resolved_commit)
@@ -754,15 +783,25 @@ class WorkdirManager:
             self.project_root, "rev-parse", f"{checkout_ref}^{{commit}}",
         ).strip()
         if self._uses_zero_checkout(role, plan.role_kind):
-            self._write_task_metadata(
-                role,
-                plan,
-                target_ref=target_ref,
-                source_commit=pinned,
-                git_worktree_created=False,
-                checkout_policy=plan.checkout_policy or "zero_checkout_judge",
-            )
-            return pinned
+            from zf.runtime.frozen_prd_bundle import role_is_pure_report_judge
+
+            head_commit = ""
+            if not role_is_pure_report_judge(role):
+                try:
+                    head_commit = self._git(self.project_root, "rev-parse", "HEAD^{commit}").strip()
+                except RuntimeError:
+                    head_commit = ""
+            if role_is_pure_report_judge(role) or (head_commit and pinned == head_commit):
+                self._write_task_metadata(
+                    role,
+                    plan,
+                    target_ref=target_ref,
+                    source_commit=pinned,
+                    git_worktree_created=False,
+                    reused_workspace_path=str(self.project_root),
+                    checkout_policy=plan.checkout_policy or "zero_checkout_judge",
+                )
+                return pinned
         mode = self._reader_checkout_mode()
         if mode in {"auto", "reuse_if_idle"}:
             reused_cand = self._find_reusable_candidate_worktree(target_ref, pinned)

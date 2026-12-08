@@ -157,6 +157,9 @@ class ModuleParityBridgeMixin(CandidateSuccessCurrentnessMixin, GoalClosureBridg
         metadata = flow_metadata_for(self.config, payload=payload)
         flow_kind = str(metadata.get("flow_kind") or "").strip()
         discovery_profile = str(metadata.get("post_verify_discovery") or "").strip()
+        from zf.runtime.task_map_mechanical_gate import should_skip_post_verify_discovery
+        if should_skip_post_verify_discovery(state_dir=self.state_dir, project_root=self.project_root, metadata=metadata, payload=payload):
+            discovery_profile = ""
         if not flow_kind:
             return None
         if flow_kind == "refactor" or discovery_profile == "module_parity":
