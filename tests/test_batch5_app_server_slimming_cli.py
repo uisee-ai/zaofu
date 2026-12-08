@@ -277,3 +277,157 @@ def test_prd_flow_readonly_transport_hybrid_mode_keeps_dev_on_tmux_and_readers_o
     assert isinstance(composite.for_role("verify-lane-0"), CodexAppServerTransport)
     assert isinstance(composite.for_role("judge-prd"), CodexAppServerTransport)
     assert not isinstance(composite.for_role("dev-lane-0"), CodexAppServerTransport)
+
+
+# ---------------------------------------------------------------------------
+# Batch 5.2: events.jsonl payload slimming + `zf prd run` ergonomic CLI
+# ---------------------------------------------------------------------------
+
+def test_hook_recv_slims_oversized_tool_input_without_weakening_write_guard(tmp_path: Path, monkeypatch) -> None:
+    import argparse
+    from zf.cli.hook_recv import run as hook_recv_run
+    from zf.core.events.log import EventLog
+
+    state_dir = tmp_path / ".zf"
+    state_dir.mkdir()
+    big_content = "line\n" * 4000  # ~20 KB
+    payload = {
+        "session_id": "s-slim-1",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Write",
+        "tool_input": {"file_path": "src/big.py", "content": big_content},
+    }
+    monkeypatch.setattr("sys.stdin", type("S", (), {"read": staticmethod(lambda: json.dumps(payload))})())
+    rc = hook_recv_run(argparse.Namespace(
+        event="codex.hook.pre_tool_use",
+        state_dir=str(state_dir),
+        backend="codex",
+    ))
+    assert rc == 0
+    events = EventLog(state_dir / "events.jsonl").read_all()
+    ev = [e for e in events if e.type == "codex.hook.pre_tool_use"][-1]
+    assert ev.payload["tool_input"]["file_path"] == "src/big.py"
+    assert ev.payload["tool_input"]["_tool_input_truncated"] is True
+    assert ev.payload["tool_input"]["_tool_input_original_bytes"] > 10000
+    assert (state_dir / "events.jsonl").stat().st_size < 2000
+
+
+def test_session_tailer_keeps_agent_events_slim_with_tail_preserved(tmp_path: Path) -> None:
+    from zf.core.events.log import EventLog
+    from zf.runtime.session_tailer import CodexSessionTailer
+
+    log = EventLog(tmp_path / "events.jsonl")
+    tailer = CodexSessionTailer(log)
+    raw = json.dumps({
+        "type": "response_item",
+        "payload": {
+            "type": "function_call_output",
+            "call_id": "call-1",
+            "output": "start\n" + ("noise line\n" * 400) + "==== 18 passed in 0.03s ====",
+        },
+    })
+    tailer._emit_from_line("dev-lane-0", raw)
+    events = log.read_all()
+    assert len(events) == 1
+    content = events[0].payload["content"]
+    assert len(content) <= 460
+    assert "18 passed in 0.03s" in content
+
+
+def test_zf_prd_run_preview_propose_and_token_gated_apply(tmp_path: Path, monkeypatch, capsys) -> None:
+    import subprocess
+    from zf.cli.main import build_parser
+    from zf.core.events.log import EventLog
+    from zf.core.task.store import TaskStore
+
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=tmp_path, check=True)
+    (tmp_path / "docs" / "prd").mkdir(parents=True)
+    prd = tmp_path / "docs" / "prd" / "mini-calc.md"
+    prd.write_text(
+        "# Mini Calc PRD\n\n"
+        "- Status: approved\n"
+        "- Change surface: library\n\n"
+        "## Acceptance Criteria\n"
+        "- AC-001: Add multiply.\n"
+        "- AC-002: Add safe_divide.\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "zf.yaml").write_text(
+        "apiVersion: zaofu.dev/v1\n"
+        "kind: PrdFlow\n"
+        "metadata:\n"
+        "  name: prd-run-test\n"
+        "  version: '5.1.0'\n"
+        "spec:\n"
+        "  prdReadiness: approved\n"
+        "  planMode: task_map_only\n"
+        "  changeSurface: library\n"
+        "  lanes: 2\n"
+        "  backend: codex\n"
+        "---\n"
+        "apiVersion: zaofu.dev/v1\n"
+        "kind: ZfConfig\n"
+        "metadata:\n"
+        "  name: prd-run-test\n"
+        "  version: '5.1.0'\n"
+        "spec:\n"
+        "  version: '5.1.0'\n"
+        "  project:\n"
+        "    name: prd-run-test\n"
+        "    state_dir: .zf\n"
+        "  workflow:\n"
+        "    candidate_quality_source: task_contract_required\n"
+        "    kind_routes:\n"
+        "      prd:\n"
+        "        pattern_id: prd-plan\n"
+        "        default_tier: standard\n"
+        "    dag:\n"
+        "      external_triggers: [prd.requested]\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=tmp_path, check=True)
+    (tmp_path / ".zf").mkdir()
+
+    monkeypatch.chdir(tmp_path)
+    parser = build_parser()
+
+    # 1. Preview mode does NOT mutate kanban.json
+    args = parser.parse_args(["prd", "run", "docs/prd/mini-calc.md", "--format", "json"])
+    rc = args.func(args)
+    out = json.loads(capsys.readouterr().out)
+    assert rc == 0
+    assert out["status"] == "preview"
+    assert out["prd_ref"] == "docs/prd/mini-calc.md"
+    assert out["acceptance_ids"] == ["AC-001", "AC-002"]
+    assert not (tmp_path / ".zf" / "kanban.json").exists()
+
+    # 2. --apply WITHOUT valid token MUST fail closed (exit code 3), never weakening admission gate
+    monkeypatch.setenv("ZF_WORKFLOW_ACTION_TOKEN", "secret-tok-123")
+    args_bad = parser.parse_args([
+        "prd", "run", "docs/prd/mini-calc.md",
+        "--apply", "--authorization-token", "wrong-token", "--format", "json",
+    ])
+    rc_bad = args_bad.func(args_bad)
+    out_bad = json.loads(capsys.readouterr().out)
+    assert rc_bad == 3
+    assert out_bad["status"] == "authorization_invalid"
+
+    # 3. --apply WITH valid token executes full canonical propose + apply transaction
+    args_ok = parser.parse_args([
+        "prd", "run", "docs/prd/mini-calc.md",
+        "--apply", "--authorization-ref", "approval:test",
+        "--authorization-token", "secret-tok-123",
+        "--format", "json",
+    ])
+    rc_ok = args_ok.func(args_ok)
+    out_ok = json.loads(capsys.readouterr().out)
+    assert rc_ok == 0
+    assert out_ok["ok"] is True
+    assert TaskStore(tmp_path / ".zf" / "kanban.json").get("PRD-MINI-CALC") is not None
+    etypes = [e.type for e in EventLog(tmp_path / ".zf" / "events.jsonl").read_all()]
+    assert "operator.action.proposed" in etypes
+    assert "workflow.invoke.accepted" in etypes or "workflow.invoke.requested" in etypes
+

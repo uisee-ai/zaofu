@@ -100,13 +100,14 @@ def register(subparsers: argparse._SubParsersAction) -> None:
 
 def _tool_response_threshold_bytes() -> int:
     import os
+    from zf.runtime.ledger_slimming import DEFAULT_HOOK_TOOL_RESPONSE_THRESHOLD_BYTES
 
     raw = os.environ.get("ZF_HOOK_TOOL_RESPONSE_THRESHOLD_BYTES", "").strip()
     try:
         parsed = int(raw)
     except ValueError:
-        return 2000
-    return parsed if parsed > 0 else 2000
+        return DEFAULT_HOOK_TOOL_RESPONSE_THRESHOLD_BYTES
+    return parsed if parsed > 0 else DEFAULT_HOOK_TOOL_RESPONSE_THRESHOLD_BYTES
 
 
 def _log_error(state_dir: Path, message: str) -> None:
@@ -671,9 +672,13 @@ def run(args: argparse.Namespace) -> int:
     launch_nonce = os.environ.get("ZF_LAUNCH_NONCE", "").strip()
     if launch_nonce:
         event_payload["launch_nonce"] = launch_nonce
-    for k in ("tool_name", "tool_input", "cwd"):
+    raw_tool_input = payload.get("tool_input") if "tool_input" in payload else None
+    for k in ("tool_name", "cwd"):
         if k in payload:
             event_payload[k] = payload[k]
+    if "tool_input" in payload:
+        from zf.runtime.ledger_slimming import slim_hook_tool_input
+        event_payload["tool_input"] = slim_hook_tool_input(raw_tool_input)
     if "tool_response" in payload:
         raw_resp = payload["tool_response"]
         if isinstance(raw_resp, (dict, list)):
@@ -846,11 +851,16 @@ def run(args: argparse.Namespace) -> int:
         except Exception:
             pass
 
+    guard_payload = (
+        {**event_payload, "tool_input": raw_tool_input}
+        if "tool_input" in payload
+        else event_payload
+    )
     guard_exit = _evaluate_runtime_write_guard(
         state_dir=state_dir,
         event_type=args.event,
         actor=actor,
-        event_payload=event_payload,
+        event_payload=guard_payload,
         event_log=event_log,
         event_writer=event_writer,
         causation_id=causation_id,

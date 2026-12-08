@@ -64,6 +64,7 @@ def build_parser(*, command: str | None = None) -> argparse.ArgumentParser:
     from zf.cli import profile as profile_cli
     from zf.cli import flow as flow_cli
     from zf.cli import controller as controller_cli
+    from zf.cli import prd as prd_cli
     init.register(subparsers)
     profile_cli.register(subparsers)
     flow_cli.register(subparsers)
@@ -101,6 +102,7 @@ def build_parser(*, command: str | None = None) -> argparse.ArgumentParser:
     workdir.register(subparsers)
     refs.register(subparsers)
     workflow.register(subparsers)
+    prd_cli.register(subparsers)
     runs.register(subparsers)
     feishu.register(subparsers)
     autopilot.register(subparsers)

@@ -3,7 +3,7 @@
 > Generated from `src/zf/cli/main.py::build_parser()`; do not edit by hand.
 > Regenerate with `uv run python scripts/manual-docs.py generate`.
 
-The parser currently exposes **72** top-level families and **358** addressable command paths.
+The parser currently exposes **73** top-level families and **360** addressable command paths.
 Descriptions come directly from argparse help text.
 
 ## `zf agents`
@@ -517,6 +517,15 @@ Review, approve, or reject a plan
 | `zf plan prepare-scope-review` | Assemble scope evidence; does not approve or establish runtime eligibility |
 | `zf plan reject` | Reject a plan and request synthesis replan |
 | `zf plan review` | List plans awaiting review with digest and checklist |
+
+## `zf prd`
+
+PRD workflow entry helpers (drives canonical workflow-start admission)
+
+| Command | Parser description |
+|---|---|
+| `zf prd` | PRD workflow entry helpers (drives canonical workflow-start admission) |
+| `zf prd run` | Preview, propose, or apply a PRD delivery workflow from a PRD markdown file |
 
 ## `zf preflight`
 
