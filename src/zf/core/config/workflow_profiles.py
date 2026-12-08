@@ -116,6 +116,8 @@ _KNOWN_PRD_FLOW_KEYS = _COMMON_PRODUCT_FLOW_KEYS | frozenset({
     "candidateVerifyWidth", "candidate_verify_width",
     "skipScan", "skip_scan",
     "roleReasoningEfforts", "role_reasoning_efforts",
+    "readonlyTransport", "readonly_transport",
+    "roleTransports", "role_transports",
     "topology",  # 批D: fanout(默认)| light(单 lane goal 环)
     "prdRef", "prd_ref",
     "targetRef", "target_ref",
@@ -1588,6 +1590,16 @@ def expand_prd_flow(params: dict) -> dict[str, Any]:
         _pick(params, "roleReasoningEfforts", "role_reasoning_efforts"),
         name="PrdFlow.roleReasoningEfforts",
     )
+    readonly_transport = str(_pick(params, "readonlyTransport", "readonly_transport", default="") or "").strip()
+    if readonly_transport and readonly_transport not in {"tmux", "stream-json", "codex-app-server"}:
+        raise WorkflowProfileError(f"PrdFlow.readonlyTransport invalid: {readonly_transport!r}")
+    role_transports = _mapping_param(
+        _pick(params, "roleTransports", "role_transports"),
+        name="PrdFlow.roleTransports",
+    )
+    for rk, rv in role_transports.items():
+        if str(rv or "").strip() not in {"tmux", "stream-json", "codex-app-server"}:
+            raise WorkflowProfileError(f"PrdFlow.roleTransports.{rk} invalid: {rv!r}")
 
     from zf.core.config.plan_review import resolve_plan_review
     effective_review_params = dict(params)
@@ -1711,13 +1723,19 @@ def expand_prd_flow(params: dict) -> dict[str, Any]:
         _pick(params, "roleDefaults", "role_defaults"),
         name="PrdFlow.roleDefaults",
     )
-    def _defaults_for(stage_key: str, default_effort: str = "") -> dict[str, Any]:
+    def _defaults_for(stage_key: str, default_effort: str = "", *, is_reader: bool = True) -> dict[str, Any]:
         merged = dict(role_defaults)
         explicit = str(reasoning_efforts.get(stage_key) or "").strip().lower()
         if explicit:
             merged["model_reasoning_effort"] = explicit
         elif default_effort and plan_mode == "task_map_only":
             merged["model_reasoning_effort"] = default_effort
+        explicit_transport = str(role_transports.get(stage_key) or "").strip()
+        if explicit_transport:
+            merged["transport"] = explicit_transport
+        elif is_reader and readonly_transport:
+            if readonly_transport != "codex-app-server" or backend == "codex":
+                merged["transport"] = readonly_transport
         return merged
 
     discovery_disabled_by_surface = (
@@ -1839,6 +1857,16 @@ def expand_prd_flow(params: dict) -> dict[str, Any]:
         verify_backend=verify_backend,
         role_defaults=role_defaults,
     )
+    transport_by_stage: dict[str, str] = {}
+    eff_verify_backend = verify_backend or backend
+    if role_transports.get("impl"):
+        transport_by_stage["impl"] = str(role_transports["impl"]).strip()
+    if role_transports.get("verify"):
+        transport_by_stage["verify"] = str(role_transports["verify"]).strip()
+    elif readonly_transport and (readonly_transport != "codex-app-server" or eff_verify_backend == "codex"):
+        transport_by_stage["verify"] = readonly_transport
+    if transport_by_stage:
+        lane_template["transport_by_stage"] = transport_by_stage
     if _role_skills(bundles, "impl"):
         lane_template["skills_by_stage"]["impl"] = _role_skills(bundles, "impl")
     if _role_skills(bundles, "verify"):

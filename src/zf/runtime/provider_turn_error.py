@@ -53,7 +53,12 @@ def _bind_current_task_pipeline_turn(runtime: Any, event: ZfEvent) -> ZfEvent | 
     created = _parse_event_ts(attempt.get("created_at"))
     closed = _parse_event_ts(event.ts)
     prompts = [row for row in runtime.event_log.read_all()
-               if row.type == "codex.hook.user_prompt_submit" and row.actor == event.actor]
+               if row.actor == event.actor and (
+                   row.type == "codex.hook.user_prompt_submit"
+                   or (row.type == "provider.turn.opened" and row.origin == "kernel"
+                       and row.payload.get("backend") == "codex"
+                       and row.payload.get("transport") == "codex-app-server")
+               )]
     prompt = prompts[-1] if prompts else None
     opened = _parse_event_ts(prompt.ts) if prompt else None
     if (not created or not closed or not opened or not created <= opened <= closed

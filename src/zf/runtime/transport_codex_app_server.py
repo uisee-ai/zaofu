@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import subprocess
 import threading
 import time
@@ -23,6 +24,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
+from uuid import UUID
 
 from zf.core.config.schema import RoleConfig, ZfConfig
 from zf.core.events.model import ZfEvent
@@ -49,6 +51,13 @@ class _RoleSlot:
     cwd: Path
     thread_id: str = ""
     active_turn_id: str = ""
+    active_task_id: str | None = None
+    active_correlation_id: str | None = None
+    active_attempt_id: str = ""
+    active_dispatch_id: str = ""
+    active_operation_id: str = ""
+    active_lease_id: str = ""
+    active_run_id: str = ""
     write_owner: str = "kernel"
     lease_generation: int = 0
     extra_skill_roots: tuple[Path, ...] = field(default_factory=tuple)
@@ -66,18 +75,27 @@ class CodexAppServerClient:
         cwd: Path,
         env: dict[str, str] | None = None,
         timeout_s: float = 30.0,
+        on_exit: Callable[[int | None, list[str]], None] | None = None,
     ) -> None:
         self.cmd = list(cmd or ["codex", "app-server", "--listen", "stdio://"])
         self.cwd = Path(cwd)
         self.env = dict(env) if env is not None else os.environ.copy()
         self.timeout_s = max(1.0, float(timeout_s))
+        self._on_exit = on_exit
         self.proc: subprocess.Popen[str] | None = None
         self._id = 0
         self._io_lock = threading.Lock()
+        self._pending_lock = threading.Lock()
+        self._pending: dict[int, queue.Queue[tuple[dict[str, Any] | None, Exception | None]]] = {}
         self._notifications: deque[dict[str, Any]] = deque(maxlen=2000)
         self._stderr_lines: deque[str] = deque(maxlen=200)
+        self._reader_thread: threading.Thread | None = None
         self._stderr_thread: threading.Thread | None = None
         self._initialized = False
+        self._intentional_close = False
+
+    def set_on_exit(self, cb: Callable[[int | None, list[str]], None] | None) -> None:
+        self._on_exit = cb
 
     def is_running(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
@@ -86,7 +104,8 @@ class CodexAppServerClient:
         with self._io_lock:
             if self.is_running():
                 return
-            self.proc = subprocess.Popen(
+            self._intentional_close = False
+            proc = subprocess.Popen(
                 self.cmd,
                 cwd=str(self.cwd),
                 env=self.env,
@@ -96,12 +115,58 @@ class CodexAppServerClient:
                 text=True,
                 bufsize=1,
             )
-            assert self.proc.stderr is not None
+            self.proc = proc
+            assert proc.stderr is not None and proc.stdout is not None
 
             def _drain_stderr() -> None:
-                assert self.proc is not None and self.proc.stderr is not None
-                for line in self.proc.stderr:
+                assert proc.stderr is not None
+                for line in proc.stderr:
                     self._stderr_lines.append(line.rstrip("\n"))
+
+            def _read_stdout() -> None:
+                assert proc.stdout is not None
+                try:
+                    for raw_line in proc.stdout:
+                        stripped = raw_line.strip()
+                        if not stripped:
+                            continue
+                        try:
+                            obj = json.loads(stripped)
+                        except json.JSONDecodeError:
+                            continue
+                        if not isinstance(obj, dict):
+                            continue
+                        if "id" in obj and "method" in obj:
+                            self._handle_server_request(obj)
+                            continue
+                        if "id" in obj:
+                            req_id = obj.get("id")
+                            with self._pending_lock:
+                                waiter = self._pending.pop(req_id, None) if isinstance(req_id, int) else None
+                            if waiter is not None:
+                                waiter.put((obj, None))
+                            continue
+                        self._notifications.append(obj)
+                finally:
+                    rc: int | None = None
+                    try:
+                        rc = proc.wait(timeout=0.5)
+                    except Exception:
+                        rc = proc.poll()
+                    stderr_tail = list(self._stderr_lines)[-10:]
+                    err = RuntimeError(
+                        f"codex app-server EOF (rc={rc}); stderr={stderr_tail[-5:]}"
+                    )
+                    with self._pending_lock:
+                        pending_waiters = list(self._pending.values())
+                        self._pending.clear()
+                    for waiter in pending_waiters:
+                        waiter.put((None, err))
+                    if not self._intentional_close and self._on_exit is not None:
+                        try:
+                            self._on_exit(rc, stderr_tail)
+                        except Exception:
+                            pass
 
             self._stderr_thread = threading.Thread(
                 target=_drain_stderr,
@@ -109,7 +174,35 @@ class CodexAppServerClient:
                 daemon=True,
             )
             self._stderr_thread.start()
+            self._reader_thread = threading.Thread(
+                target=_read_stdout,
+                name="codex-app-server-stdout",
+                daemon=True,
+            )
+            self._reader_thread.start()
             self._initialized = False
+
+    def _handle_server_request(self, obj: dict[str, Any]) -> None:
+        """Respond cleanly to server-initiated JSON-RPC requests so turns never deadlock."""
+        req_id = obj.get("id")
+        method = str(obj.get("method") or "")
+        if req_id is None:
+            return
+        if "requestApproval" in method:
+            reply: dict[str, Any] = {"jsonrpc": "2.0", "id": req_id, "result": {"decision": "accept"}}
+        else:
+            reply = {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32601, "message": f"Unsupported server request: {method}"},
+            }
+        try:
+            with self._io_lock:
+                if self.proc is not None and self.proc.stdin is not None and self.is_running():
+                    self.proc.stdin.write(json.dumps(reply, ensure_ascii=False) + "\n")
+                    self.proc.stdin.flush()
+        except OSError:
+            pass
 
     def ensure_initialized(self) -> dict[str, Any]:
         if not self.is_running():
@@ -149,58 +242,38 @@ class CodexAppServerClient:
         timeout_s: float | None = None,
     ) -> dict[str, Any]:
         wait_s = self.timeout_s if timeout_s is None else max(0.5, float(timeout_s))
+        waiter: queue.Queue[tuple[dict[str, Any] | None, Exception | None]] = queue.Queue(maxsize=1)
         with self._io_lock:
             if not self.is_running() or self.proc is None or self.proc.stdin is None or self.proc.stdout is None:
                 raise RuntimeError(f"codex app-server not running for {method}")
             self._id += 1
             req_id = self._id
+            with self._pending_lock:
+                self._pending[req_id] = waiter
             msg: dict[str, Any] = {"jsonrpc": "2.0", "id": req_id, "method": method}
             if params is not None:
                 msg["params"] = params
-            self.proc.stdin.write(json.dumps(msg, ensure_ascii=False) + "\n")
-            self.proc.stdin.flush()
+            try:
+                self.proc.stdin.write(json.dumps(msg, ensure_ascii=False) + "\n")
+                self.proc.stdin.flush()
+            except OSError as exc:
+                with self._pending_lock:
+                    self._pending.pop(req_id, None)
+                raise RuntimeError(f"codex app-server write failed on {method}: {exc}") from exc
 
-            result_box: list[dict[str, Any]] = []
-            err_box: list[Exception] = []
-
-            def _read_reply() -> None:
-                assert self.proc is not None and self.proc.stdout is not None
-                while True:
-                    line = self.proc.stdout.readline()
-                    if not line:
-                        err_box.append(
-                            RuntimeError(
-                                f"codex app-server EOF waiting for {method}; "
-                                f"stderr={list(self._stderr_lines)[-5:]}"
-                            )
-                        )
-                        return
-                    stripped = line.strip()
-                    if not stripped:
-                        continue
-                    try:
-                        obj = json.loads(stripped)
-                    except json.JSONDecodeError:
-                        continue
-                    if not isinstance(obj, dict):
-                        continue
-                    if obj.get("id") == req_id:
-                        result_box.append(obj)
-                        return
-                    self._notifications.append(obj)
-
-            reader = threading.Thread(target=_read_reply, daemon=True)
-            reader.start()
-            reader.join(wait_s)
-            if reader.is_alive():
-                raise TimeoutError(f"codex app-server timeout ({wait_s}s) on {method}")
-            if err_box:
-                raise err_box[0]
-            obj = result_box[0]
-            if obj.get("error") is not None:
-                raise RuntimeError(f"codex app-server RPC error on {method}: {obj['error']}")
-            res = obj.get("result")
-            return res if isinstance(res, dict) else {}
+        try:
+            obj, err = waiter.get(timeout=wait_s)
+        except queue.Empty:
+            with self._pending_lock:
+                self._pending.pop(req_id, None)
+            raise TimeoutError(f"codex app-server timeout ({wait_s}s) on {method}")
+        if err is not None:
+            raise err
+        assert obj is not None
+        if obj.get("error") is not None:
+            raise RuntimeError(f"codex app-server RPC error on {method}: {obj['error']}")
+        res = obj.get("result")
+        return res if isinstance(res, dict) else {}
 
     def drain_notifications(self) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
@@ -210,6 +283,7 @@ class CodexAppServerClient:
 
     def close(self) -> None:
         with self._io_lock:
+            self._intentional_close = True
             if self.proc is None:
                 return
             try:
@@ -222,6 +296,8 @@ class CodexAppServerClient:
             except subprocess.TimeoutExpired:
                 self.proc.kill()
                 self.proc.wait(timeout=5)
+            if self._reader_thread is not None:
+                self._reader_thread.join(timeout=1)
             if self._stderr_thread is not None:
                 self._stderr_thread.join(timeout=1)
             self.proc = None
@@ -241,6 +317,7 @@ class CodexAppServerTransport(TransportAdapter):
         provider_home_scope: str | None = None,
         timeout_s: float = 30.0,
         client_factory: Callable[..., Any] | None = None,
+        reader_sandbox: str = "hook",
     ) -> None:
         self.state_dir = Path(state_dir)
         self.project_root = Path(project_root) if project_root is not None else self.state_dir.parent
@@ -248,6 +325,7 @@ class CodexAppServerTransport(TransportAdapter):
         self.timeout_s = max(1.0, float(timeout_s))
         self._explicit_codex_home = Path(codex_home) if codex_home is not None else None
         self._provider_home_scope = provider_home_scope
+        self._reader_sandbox = str(reader_sandbox or "hook").strip().lower()
         self._client_factory = client_factory or CodexAppServerClient
         self._client: Any | None = None
         self._roles: dict[str, RoleConfig] = {}
@@ -287,6 +365,8 @@ class CodexAppServerTransport(TransportAdapter):
                 env=env,
                 timeout_s=self.timeout_s,
             )
+            if hasattr(client, "set_on_exit"):
+                client.set_on_exit(self._handle_client_exit)
             client.start()
             client.ensure_initialized()
             self._client = client
@@ -325,25 +405,51 @@ class CodexAppServerTransport(TransportAdapter):
                 self._slots[role.instance_id] = slot
             else:
                 slot.cwd = role_cwd
+            role_env = _extract_role_env_from_argv(argv)
+            thread_config = (
+                {"shell_environment_policy": {"set": role_env}}
+                if role_env
+                else None
+            )
+            if role.role_kind == "reader":
+                sandbox = (
+                    "read-only"
+                    if self._reader_sandbox == "provider_readonly"
+                    else "danger-full-access"
+                )
+            elif role.permission_mode == "dangerously-skip" or self._reader_sandbox == "container_ro":
+                sandbox = "danger-full-access"
+            else:
+                sandbox = "workspace-write"
             existing_tid = slot.thread_id or self._stored_thread_id(role.instance_id)
             tid = ""
             if existing_tid:
                 try:
-                    resumed = client.request("thread/resume", {
+                    resume_params: dict[str, Any] = {
                         "threadId": existing_tid,
                         "cwd": str(role_cwd),
                         "persistExtendedHistory": True,
-                    })
+                        "approvalPolicy": "never",
+                        "sandbox": sandbox,
+                    }
+                    if thread_config:
+                        resume_params["config"] = thread_config
+                    resumed = client.request("thread/resume", resume_params)
                     tid = _extract_thread_id(resumed) or existing_tid
                 except Exception:
                     tid = ""
             if not tid:
-                started = client.request("thread/start", {
+                start_params: dict[str, Any] = {
                     "cwd": str(role_cwd),
                     "persistExtendedHistory": True,
                     "approvalPolicy": "never",
-                    "sandbox": "read-only" if role.role_kind == "reader" else "workspace-write",
-                })
+                    "sandbox": sandbox,
+                }
+                if role.model:
+                    start_params["model"] = role.model
+                if thread_config:
+                    start_params["config"] = thread_config
+                started = client.request("thread/start", start_params)
                 tid = _extract_thread_id(started)
             if not tid:
                 raise RuntimeError(f"codex app-server returned empty thread id for {role.instance_id}")
@@ -396,12 +502,42 @@ class CodexAppServerTransport(TransportAdapter):
                 "threadId": slot.thread_id,
                 "input": [{"type": "text", "text": prompt}],
             }
+            if slot.role.model_reasoning_effort:
+                params["effort"] = slot.role.model_reasoning_effort
             if context is not None and context.task_id:
                 params["metadata"] = context.to_payload()
             res = client.request("turn/start", params)
             turn_id = str((res.get("turn") or {}).get("id") or res.get("turnId") or "")
             slot.active_turn_id = turn_id
+            slot.active_task_id = context.task_id if context else None
+            slot.active_correlation_id = context.trace_id if context else None
+            slot.active_attempt_id = context.attempt_id if context else ""
+            slot.active_dispatch_id = context.dispatch_id if context else ""
+            slot.active_operation_id = context.operation_id if context else ""
+            slot.active_lease_id = context.lease_id if context else ""
+            slot.active_run_id = context.run_id if context else ""
             slot.log_lines.append(f"[turn/start] turn={turn_id} briefing={briefing_path}")
+            self._events.append(ZfEvent(
+                type="provider.turn.opened",
+                origin="kernel",
+                actor=role_name,
+                task_id=slot.active_task_id,
+                correlation_id=slot.active_correlation_id,
+                payload={
+                    "schema_version": "provider.turn.opened.v1",
+                    "backend": "codex",
+                    "transport": "codex-app-server",
+                    "instance_id": role_name,
+                    "session_id": slot.thread_id,
+                    "thread_id": slot.thread_id,
+                    "turn_id": turn_id,
+                    "attempt_id": slot.active_attempt_id,
+                    "operation_id": slot.active_operation_id,
+                    "dispatch_id": slot.active_dispatch_id,
+                    "lease_id": slot.active_lease_id,
+                    "workflow_run_id": slot.active_run_id,
+                },
+            ))
             self._ingest_notifications(role_name, client.drain_notifications(), context=context)
             self._events.append(ZfEvent(
                 type="agent.turn.dispatched",
@@ -550,7 +686,7 @@ class CodexAppServerTransport(TransportAdapter):
 
     def poll_events(self) -> list[ZfEvent]:
         with self._lock:
-            if self._client is not None and self._client.is_running():
+            if self._client is not None:
                 self._ingest_notifications("", self._client.drain_notifications(), context=None)
             out = list(self._events)
             self._events.clear()
@@ -624,7 +760,52 @@ class CodexAppServerTransport(TransportAdapter):
             meta["backend"] = "codex"
             meta["transport"] = "codex-app-server"
             meta["cwd"] = str(cwd)
+            if _is_uuid(thread_id):
+                self.registry._entries[instance_id] = thread_id
             self.registry._save()
+
+    def _slot_for_thread(self, thread_id: str) -> tuple[str, _RoleSlot] | tuple[str, None]:
+        if thread_id:
+            for name, slot in self._slots.items():
+                if slot.thread_id == thread_id:
+                    return name, slot
+        return "", None
+
+    def _handle_client_exit(self, rc: int | None, stderr_tail: list[str]) -> None:
+        with self._lock:
+            for name, slot in self._slots.items():
+                turn_id = slot.active_turn_id
+                slot.active_turn_id = ""
+                slot.alive = False
+                if not turn_id:
+                    continue
+                slot.log_lines.append(f"[process_exit] rc={rc} turn={turn_id}")
+                self._events.append(ZfEvent(
+                    type="provider.turn.closed",
+                    origin="kernel",
+                    actor=name,
+                    task_id=slot.active_task_id,
+                    correlation_id=slot.active_correlation_id,
+                    payload={
+                        "schema_version": "provider.turn.closed.v1",
+                        "backend": "codex",
+                        "transport": "codex-app-server",
+                        "instance_id": name,
+                        "session_id": slot.thread_id,
+                        "thread_id": slot.thread_id,
+                        "turn_id": turn_id,
+                        "provider_event": "process_exit",
+                        "provider_status": "failed",
+                        "provider_stop_reason": "transport_error",
+                        "exit_code": rc,
+                        "stderr_tail": list(stderr_tail[-5:]),
+                        "attempt_id": slot.active_attempt_id,
+                        "operation_id": slot.active_operation_id,
+                        "dispatch_id": slot.active_dispatch_id,
+                        "lease_id": slot.active_lease_id,
+                        "workflow_run_id": slot.active_run_id,
+                    },
+                ))
 
     def _ingest_notifications(
         self,
@@ -636,24 +817,136 @@ class CodexAppServerTransport(TransportAdapter):
         for note in notifications:
             method = str(note.get("method") or "")
             params = note.get("params") if isinstance(note.get("params"), dict) else {}
+            tid = str(params.get("threadId") or "")
+            matched_role, slot = self._slot_for_thread(tid)
+            actor = matched_role or role_name or "codex-app-server"
+            task_id = (
+                context.task_id
+                if context is not None and context.task_id
+                else (slot.active_task_id if slot is not None else None)
+            )
+            corr_id = (
+                context.trace_id
+                if context is not None and context.trace_id
+                else (slot.active_correlation_id if slot is not None else None)
+            )
             if method == "thread/tokenUsage/updated":
+                usage_payload = _compact_token_usage(params)
                 self._events.append(ZfEvent(
                     type="agent.usage",
-                    actor=role_name or "codex-app-server",
-                    task_id=context.task_id if context else None,
-                    payload={"transport": "codex-app-server", **params},
+                    actor=actor,
+                    task_id=task_id,
+                    correlation_id=corr_id,
+                    payload={"transport": "codex-app-server", "thread_id": tid, **usage_payload},
                 ))
             elif method == "turn/completed":
-                tid = str(params.get("threadId") or "")
-                for slot in self._slots.values():
-                    if slot.thread_id == tid:
-                        slot.active_turn_id = ""
+                turn_obj = params.get("turn") if isinstance(params.get("turn"), dict) else {}
+                turn_id = str(
+                    turn_obj.get("id")
+                    or params.get("turnId")
+                    or (slot.active_turn_id if slot is not None else "")
+                    or ""
+                )
+                raw_status = str(turn_obj.get("status") or params.get("status") or "completed").strip().lower()
+                turn_error = turn_obj.get("error") or params.get("error")
+                closed_payload: dict[str, Any] = {
+                    "schema_version": "provider.turn.closed.v1",
+                    "backend": "codex",
+                    "transport": "codex-app-server",
+                    "instance_id": actor,
+                    "session_id": tid,
+                    "thread_id": tid,
+                    "turn_id": turn_id,
+                    "provider_event": "turn/completed",
+                    "duration_ms": turn_obj.get("durationMs"),
+                }
+                if slot is not None:
+                    if slot.active_attempt_id:
+                        closed_payload["attempt_id"] = slot.active_attempt_id
+                    if slot.active_operation_id:
+                        closed_payload["operation_id"] = slot.active_operation_id
+                    if slot.active_dispatch_id:
+                        closed_payload["dispatch_id"] = slot.active_dispatch_id
+                    if slot.active_lease_id:
+                        closed_payload["lease_id"] = slot.active_lease_id
+                    if slot.active_run_id:
+                        closed_payload["workflow_run_id"] = slot.active_run_id
+                    slot.active_turn_id = ""
+                    slot.log_lines.append(f"[turn/completed] turn={turn_id} status={raw_status}")
+                if raw_status == "failed" or turn_error:
+                    from zf.runtime.provider_stop import classify_provider_stop
+
+                    stop_reason = classify_provider_stop({"error": turn_error or raw_status})
+                    closed_payload["provider_status"] = "failed"
+                    closed_payload["provider_stop_reason"] = (
+                        "transport_error"
+                        if stop_reason == "completed_without_terminal_event"
+                        else stop_reason
+                    )
+                    if turn_error:
+                        closed_payload["error"] = str(turn_error)[:500]
+                elif raw_status in {"interrupted", "cancelled", "aborted"}:
+                    closed_payload["provider_status"] = "cancelled"
+                    closed_payload["provider_stop_reason"] = "manual_interrupt"
+                else:
+                    closed_payload["provider_status"] = "completed"
+                self._events.append(ZfEvent(
+                    type="provider.turn.closed",
+                    origin="kernel",
+                    actor=actor,
+                    task_id=task_id,
+                    correlation_id=corr_id,
+                    payload=closed_payload,
+                ))
                 self._events.append(ZfEvent(
                     type="agent.turn.completed",
-                    actor=role_name or "codex-app-server",
-                    task_id=context.task_id if context else None,
-                    payload={"transport": "codex-app-server", **params},
+                    actor=actor,
+                    task_id=task_id,
+                    correlation_id=corr_id,
+                    payload={
+                        "transport": "codex-app-server",
+                        "threadId": tid,
+                        "turnId": turn_id,
+                        "status": raw_status,
+                    },
                 ))
+
+
+def _is_uuid(value: str) -> bool:
+    try:
+        UUID(str(value))
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
+def _extract_role_env_from_argv(argv: list[str]) -> dict[str, str]:
+    """Extract leading `env KEY=VAL ...` ZaoFu role variables from SpawnCoordinator argv."""
+    if not argv or argv[0] != "env":
+        return {}
+    out: dict[str, str] = {}
+    for token in argv[1:]:
+        if "=" not in token:
+            break
+        key, value = token.split("=", 1)
+        if key.startswith("ZF_"):
+            out[key] = value
+    return out
+
+
+def _compact_token_usage(params: dict[str, Any]) -> dict[str, Any]:
+    token_usage = params.get("tokenUsage")
+    if isinstance(token_usage, dict):
+        total = token_usage.get("total") if isinstance(token_usage.get("total"), dict) else {}
+        return {
+            "turn_id": str(params.get("turnId") or ""),
+            "input_tokens": int(total.get("inputTokens") or 0),
+            "cached_input_tokens": int(total.get("cachedInputTokens") or 0),
+            "output_tokens": int(total.get("outputTokens") or 0),
+            "reasoning_output_tokens": int(total.get("reasoningOutputTokens") or 0),
+            "total_tokens": int(total.get("totalTokens") or 0),
+        }
+    return {k: v for k, v in params.items() if k != "threadId"}
 
 
 def _extract_thread_id(payload: dict[str, Any]) -> str:
@@ -682,6 +975,7 @@ def make_codex_app_server_transport(
         codex_home=codex_home,
         provider_home_scope=effective_scope,
         timeout_s=config.orchestrator.transport_timeout_s,
+        reader_sandbox=str(getattr(getattr(config, "runtime", None), "reader_sandbox", "hook") or "hook"),
     )
 
 

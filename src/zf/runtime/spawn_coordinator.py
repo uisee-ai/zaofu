@@ -165,7 +165,7 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
             self.registry.mark_backend(role.instance_id, role.backend)
             is_respawn = meta_spawned
 
-        if role.backend == "codex" and is_respawn:
+        if role.backend == "codex" and role.transport != "codex-app-server" and is_respawn:
             # Codex's uuid was observed after the first turn (or not at
             # all if codex died before the first turn completed).
             cached = self.registry.get(role.instance_id)
@@ -647,7 +647,7 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
                 on_warning=lambda code, msg: self._emit_warning(role, code, msg),
             )
             return
-        if role.backend != "codex":
+        if role.backend != "codex" or role.transport == "codex-app-server":
             return
         if self.registry.get(role.instance_id) is not None:
             attach_codex_session_tailer(
