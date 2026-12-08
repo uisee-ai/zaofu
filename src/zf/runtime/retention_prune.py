@@ -22,7 +22,7 @@ from zf.runtime.retention_inventory import build_retention_inventory
 
 
 DEFAULT_LOG_MAX_BYTES = 10 * 1024 * 1024  # 10 MiB
-_ROTATABLE_LOGS = ("logs/runtime.jsonl", "logs/web-api-timing.jsonl")
+_ROTATABLE_LOGS = ("logs/runtime.jsonl", "logs/web-api-timing.jsonl", "logs/watcher.log")
 
 
 def _active_codex_session_ids(state_dir: Path, project_root: Path) -> set[str]:

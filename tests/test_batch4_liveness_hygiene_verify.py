@@ -504,3 +504,23 @@ def test_plan_integrity_debounces_workflow_start_anchor_tasks(tmp_path: Path) ->
     assert any(f["task_id"] == "PRD-ANCHOR-02" for f in proj3["findings"])
 
 
+def test_state_prune_rotates_daemon_watcher_log(tmp_path: Path) -> None:
+    from zf.runtime.retention_prune import execute_retention_prune
+    from zf.runtime.session_archival import append_daemon_log
+
+    state_dir = tmp_path / ".zf"
+    state_dir.mkdir(parents=True)
+    append_daemon_log(state_dir, "zf start boot complete")
+    res = execute_retention_prune(
+        state_dir,
+        project_root=tmp_path,
+        apply=True,
+        rotate_logs=True,
+        log_max_bytes=1,
+    )
+    assert any(r["path"] == "logs/watcher.log" and r["applied"] is True for r in res["rotated_logs"])
+    assert (state_dir / "logs" / "watcher.log.1").is_file()
+    assert (state_dir / "logs" / "watcher.log").stat().st_size == 0
+
+
+
