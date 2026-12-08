@@ -579,24 +579,13 @@ class TmuxTransport(TmuxReadinessMixin, TransportAdapter):
         return []
 
     def attach_handle(self, role_name: str | None) -> AttachHandle:
+        prefix = self.tmux.tmux_prefix()
         if role_name:
-            # 1206 Phase B-T3: under pane_grid, roles share one window
-            # and live in separate panes, so attach selects the *pane*
-            # instead of the window.
             target = self.tmux.layout.resolve(self.tmux, role_name)
-            if target.pane is not None:
-                return AttachHandle(
-                    argv=["tmux", "select-pane", "-t", target.address()],
-                    note=f"select tmux pane {target.address()}",
-                )
-            return AttachHandle(
-                argv=["tmux", "select-window", "-t", target.address()],
-                note=f"select tmux window {target.address()}",
-            )
-        return AttachHandle(
-            argv=["tmux", "attach-session", "-t", self.tmux.session_name],
-            note=f"attach tmux session {self.tmux.session_name}",
-        )
+            subcmd = "select-pane" if target.pane is not None else "select-window"
+            kind = "pane" if target.pane is not None else "window"
+            return AttachHandle(argv=[*prefix, subcmd, "-t", target.address()], note=f"select tmux {kind} {target.address()}")
+        return AttachHandle(argv=[*prefix, "attach-session", "-t", self.tmux.session_name], note=f"attach tmux session {self.tmux.session_name}")
 
     def terminate(self, role_name: str) -> None:
         terminator = getattr(self.tmux, "terminate_window", None)
@@ -840,9 +829,9 @@ def make_transport(config: ZfConfig, *, dry_run: bool = False) -> TransportAdapt
         )
     else:
         layout = WindowPerRoleLayout()
-    tmux_session = TmuxSession(
-        session_name=session_name, dry_run=dry_run, layout=layout,
-    )
+    from zf.runtime.tmux_socket import resolve_config_tmux_socket
+    socket_path = resolve_config_tmux_socket(config, project_root=_Path(project_root), state_dir=state_dir)
+    tmux_session = TmuxSession(session_name=session_name, dry_run=dry_run, layout=layout, socket_path=socket_path, remain_on_exit=(socket_path is not None))
     from zf.core.config.artifact_worker_cgroups import artifact_worker_cgroups
 
     tmux_transport = TmuxTransport(
@@ -914,11 +903,7 @@ def make_transport(config: ZfConfig, *, dry_run: bool = False) -> TransportAdapt
         role.instance_id != resident_role.instance_id for role in config.roles
     ):
         if resident_run_manager_session_mode(config) == "dedicated":
-            resident_tmux = TmuxSession(
-                session_name=resident_run_manager_tmux_session(config),
-                dry_run=dry_run,
-                layout=WindowPerRoleLayout(),
-            )
+            resident_tmux = TmuxSession(session_name=resident_run_manager_tmux_session(config), dry_run=dry_run, layout=WindowPerRoleLayout(), socket_path=socket_path, remain_on_exit=(socket_path is not None))
             by_role[resident_role.instance_id] = TmuxTransport(resident_tmux)
         else:
             by_role[resident_role.instance_id] = tmux_transport

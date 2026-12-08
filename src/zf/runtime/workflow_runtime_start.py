@@ -8,6 +8,7 @@ import os
 import shlex
 import subprocess
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,64 @@ from zf.core.events.factory import event_log_from_project
 from zf.core.state.atomic_io import atomic_write_text
 from zf.core.state.locks import locked_path
 from zf.runtime.cli_command import default_zf_cli_cmd
+
+
+_POLL_INITIAL_SECONDS = 0.1
+_POLL_MAX_SECONDS = 0.5
+_POLL_BACKOFF_FACTOR = 1.5
+
+
+def _poll_intervals() -> Iterator[float]:
+    """Geometric backoff for readiness polling (0.1s -> 0.5s)."""
+    interval = _POLL_INITIAL_SECONDS
+    while True:
+        yield interval
+        interval = min(interval * _POLL_BACKOFF_FACTOR, _POLL_MAX_SECONDS)
+
+
+def ensure_minimal_runtime_state(
+    project_root: Path,
+    state_dir: Path,
+    *,
+    config: ZfConfig | None = None,
+) -> dict[str, Any]:
+    """Idempotently create the minimum runtime state skeleton before launch.
+
+    Allows any demand surface (CLI, Web, Feishu, agent) to trigger a workflow
+    in a configured project without requiring a prior manual `zf init`.
+    Never overwrites existing canonical files or mutates project source files.
+    """
+    project_root = Path(project_root).resolve()
+    state_dir = Path(state_dir).resolve()
+    created: list[str] = []
+    for directory in (
+        state_dir,
+        state_dir / "processes",
+        state_dir / "logs",
+        state_dir / "instructions",
+    ):
+        if not directory.exists():
+            directory.mkdir(parents=True, exist_ok=True)
+            created.append(str(directory.relative_to(state_dir)) if directory != state_dir else ".")
+
+    events_path = state_dir / "events.jsonl"
+    if not events_path.exists():
+        events_path.touch()
+        created.append("events.jsonl")
+
+    session_path = state_dir / "session.yaml"
+    if not session_path.exists():
+        from zf.core.state.session import SessionStore
+
+        SessionStore(session_path).create(project_root=str(project_root))
+        created.append("session.yaml")
+
+    kanban_path = state_dir / "kanban.json"
+    if not kanban_path.exists():
+        atomic_write_text(kanban_path, "[]\n")
+        created.append("kanban.json")
+
+    return {"state_dir": str(state_dir), "created": created}
 
 
 def _read(path: Path) -> dict[str, Any]:
@@ -101,9 +160,20 @@ def _ready_owner(state_dir: Path) -> int:
     return 0
 
 
+def _resolve_exit_on_idle(explicit: bool | None) -> bool:
+    if explicit is not None:
+        return bool(explicit)
+    raw = os.environ.get("ZF_RUNTIME_EXIT_ON_IDLE", "").strip().lower()
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    return True
+
+
 def ensure_project_runtime(
     *, project_root: Path, state_dir: Path, writer: EventWriter,
     causation_id: str = "", timeout_seconds: float = 30.0,
+    exit_on_idle: bool | None = None,
+    idle_exit_seconds: float | None = None,
 ) -> dict[str, Any]:
     """Reuse a live watcher or launch zf start, with bounded readiness waiting.
 
@@ -117,6 +187,7 @@ def ensure_project_runtime(
     child: subprocess.Popen | None = None
     launched = False
     pid = 0
+    auto_exit = _resolve_exit_on_idle(exit_on_idle)
     try:
         with locked_path(record_path, timeout_seconds=5.0):
             owner = _ready_owner(state_dir)
@@ -130,27 +201,39 @@ def ensure_project_runtime(
             elif record.get("process_identity") and _process_identity(saved_pid) == record["process_identity"]:
                 pid = saved_pid
             else:
+                ensure_minimal_runtime_state(project_root, state_dir)
                 log_path.parent.mkdir(parents=True, exist_ok=True)
+                child_env = {
+                    **{key: value for key, value in os.environ.items() if key not in {
+                        "ZF_WORKFLOW_ACTION_TOKEN", "ZF_WEB_ACTION_TOKEN", "ZF_WEB_PASSCODE",
+                        "ZF_WEB_TRUSTED_SESSION", "ZF_TMUX_SESSION",
+                    }},
+                    "ZF_PROJECT_ROOT": str(project_root),
+                    "ZF_STATE_DIR": str(state_dir),
+                    "ZF_CLI_CMD": default_zf_cli_cmd(),
+                    "ZF_RUNTIME_EXIT_ON_IDLE": "1" if auto_exit else "0",
+                }
+                if idle_exit_seconds is not None:
+                    child_env["ZF_RUNTIME_IDLE_EXIT_SECONDS"] = str(idle_exit_seconds)
                 fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
                 with os.fdopen(fd, "ab") as output:
                     child = subprocess.Popen(
                         [*shlex.split(default_zf_cli_cmd()), "start"],
                         cwd=project_root, stdin=subprocess.DEVNULL,
                         stdout=output, stderr=subprocess.STDOUT, start_new_session=True,
-                        env={**{key: value for key, value in os.environ.items() if key not in {
-                            "ZF_WORKFLOW_ACTION_TOKEN", "ZF_WEB_ACTION_TOKEN", "ZF_WEB_PASSCODE",
-                            "ZF_WEB_TRUSTED_SESSION", "ZF_TMUX_SESSION",
-                        }}, "ZF_PROJECT_ROOT": str(project_root), "ZF_STATE_DIR": str(state_dir),
-                            "ZF_CLI_CMD": default_zf_cli_cmd()},
+                        env=child_env,
                     )
                 pid, launched = child.pid, True
                 atomic_write_text(record_path, json.dumps({
                     "pid": pid, "process_identity": _process_identity(pid),
                     "project_root": str(project_root), "log_ref": str(log_path),
+                    "exit_on_idle": auto_exit,
                 }) + "\n")
                 writer.emit("runtime.start.requested", actor="kernel", causation_id=causation_id or None,
-                            payload={"pid": pid, "project_root": str(project_root), "log_ref": str(log_path)})
+                            payload={"pid": pid, "project_root": str(project_root),
+                                     "log_ref": str(log_path), "exit_on_idle": auto_exit})
         deadline = time.monotonic() + timeout_seconds
+        intervals = _poll_intervals()
         while True:
             owner = _ready_owner(state_dir)
             if owner:
@@ -161,11 +244,12 @@ def ensure_project_runtime(
                 reason = f"project runtime exited before readiness (exit_code={code}); inspect {log_path}"
                 status = "failed"
                 break
-            if time.monotonic() >= deadline:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
                 return {"ok": False, "status": "starting", "pid": pid,
                         "launched": launched, "log_ref": str(log_path),
                         "reason": "project runtime is still starting; follow runtime readiness and Workflow events"}
-            time.sleep(0.1)
+            time.sleep(min(next(intervals), remaining))
     except (OSError, ValueError, TimeoutError) as exc:
         reason, status = f"could not start project runtime: {exc}", "failed"
     writer.emit("runtime.start.failed", actor="kernel", causation_id=causation_id or None,
@@ -184,6 +268,7 @@ def ensure_submitted_workflow_runtime(
     config_path = config_path.resolve()
     config = config or load_config(config_path)
     state_dir = (config_path.parent / config.project.state_dir).resolve()
+    ensure_minimal_runtime_state(config_path.parent, state_dir, config=config)
     writer = EventWriter(event_log_from_project(state_dir, config=config))
     try:
         runtime = ensure_project_runtime(

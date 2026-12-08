@@ -3,7 +3,7 @@
 > Generated from `src/zf/cli/main.py::build_parser()`; do not edit by hand.
 > Regenerate with `uv run python scripts/manual-docs.py generate`.
 
-The parser currently exposes **73** top-level families and **360** addressable command paths.
+The parser currently exposes **73** top-level families and **361** addressable command paths.
 Descriptions come directly from argparse help text.
 
 ## `zf agents`
@@ -861,6 +861,7 @@ Inspect workflow topology
 | `zf workflow preview` | Read the complete redacted YAML and current proposal |
 | `zf workflow render` | Render linear and star topology |
 | `zf workflow routes` | List active workflow routes bound to a Task |
+| `zf workflow run` | Preview, propose, or apply any demand as a workflow (issue, PRD, refactor, research, general) |
 | `zf workflow schedule` | Inspect persistent job history or run a configured inspection |
 | `zf workflow start` | Preview, propose, or apply a Task-bound workflow route |
 | `zf workflow team` | Inspect approved stage work, attempts and handoffs |

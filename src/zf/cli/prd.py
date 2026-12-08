@@ -33,6 +33,7 @@ from zf.runtime.task_map_mechanical_gate import (
     extract_prd_change_surface,
 )
 from zf.runtime.workflow_route_catalog import workflow_route_catalog
+from zf.runtime.workflow_runtime_start import ensure_minimal_runtime_state
 from zf.runtime.workflow_start import WorkflowStartService
 
 
@@ -57,6 +58,11 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         "--apply",
         action="store_true",
         help="Propose and apply via canonical ControlledActionService (requires authorization token)",
+    )
+    p_run.add_argument(
+        "--keep-alive",
+        action="store_true",
+        help="Keep an auto-launched runtime resident instead of exiting after idle",
     )
     p_run.add_argument("--authorization-ref", default="", help="Operator authorization reference for --apply")
     p_run.add_argument("--authorization-token", default="", help="Operator token matching ZF_WORKFLOW_ACTION_TOKEN")
@@ -239,6 +245,11 @@ def _run_prd(args: argparse.Namespace) -> int:
             _print_start_result(denied, output_format=args.format)
             return _start_exit_code(denied)
 
+    ensure_minimal_runtime_state(
+        context.project_root,
+        context.state_dir,
+        config=context.config,
+    )
     plan_role = "orchestrator" if any(
         getattr(r, "name", "") == "orchestrator" for r in (context.config.roles or [])
     ) else "planner"
@@ -258,12 +269,22 @@ def _run_prd(args: argparse.Namespace) -> int:
         return _start_exit_code(proposal)
 
     auth_ref = str(args.authorization_ref or "").strip() or f"approval:prd-run:{task_id}"
-    applied = _apply_workflow_start(
-        context=context,
-        proposal_event_id=str(proposal.get("proposal_event_id") or "").strip(),
-        authorization_ref=auth_ref,
-        authorization_token=str(args.authorization_token or ""),
-    )
+    previous_keep = os.environ.get("ZF_RUNTIME_EXIT_ON_IDLE")
+    try:
+        if getattr(args, "keep_alive", False):
+            os.environ["ZF_RUNTIME_EXIT_ON_IDLE"] = "0"
+        applied = _apply_workflow_start(
+            context=context,
+            proposal_event_id=str(proposal.get("proposal_event_id") or "").strip(),
+            authorization_ref=auth_ref,
+            authorization_token=str(args.authorization_token or ""),
+        )
+    finally:
+        if getattr(args, "keep_alive", False):
+            if previous_keep is None:
+                os.environ.pop("ZF_RUNTIME_EXIT_ON_IDLE", None)
+            else:
+                os.environ["ZF_RUNTIME_EXIT_ON_IDLE"] = previous_keep
     applied["prd_ref"] = rel_prd
     applied.setdefault("proposal_event_id", str(proposal.get("proposal_event_id") or ""))
     if args.format == "json":

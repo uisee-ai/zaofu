@@ -11,8 +11,24 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
+from zf.runtime.tmux_socket import (
+    DEFAULT_TMUX_CONFIG_FILE,
+    OWNER_PID_FILENAME,
+    is_tmux_target_gone,
+    is_transient_tmux_os_error,
+    write_owner_claim,
+)
+
 if TYPE_CHECKING:  # pragma: no cover
     from zf.runtime.tmux_layout import TmuxLayout
+
+
+_SEND_KEYS_CHUNK_CHARS = 4096
+_TRANSIENT_RETRY_DELAYS = (0.1, 0.25)
+_TMUX_SPECIAL_KEY_NAMES = frozenset({
+    "Enter", "Escape", "Tab", "BTab", "Space", "BSpace",
+    "Up", "Down", "Left", "Right", "Home", "End", "PPage", "NPage",
+})
 
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]|\x1b\[\?[0-9;]*[A-Za-z]|\x1b\][^\x07]*\x07")
@@ -92,6 +108,26 @@ class TmuxError(Exception):
     pass
 
 
+class TmuxTargetGoneError(TmuxError):
+    """Raised when tmux stderr proves the server, session, or pane is gone."""
+
+
+class TmuxTransientError(TmuxError):
+    """Raised on transient host resource failures or command timeouts."""
+
+
+@dataclass(frozen=True)
+class PaneStatus:
+    """Structured pane liveness and exit metadata (supports remain-on-exit)."""
+
+    alive: bool
+    dead: bool
+    pane_pid: str = ""
+    dead_status: int | None = None
+    dead_signal: int | None = None
+    current_command: str = ""
+
+
 @dataclass(frozen=True)
 class TmuxTerminationResult:
     """Outcome of a controlled tmux pane/window shutdown."""
@@ -121,10 +157,21 @@ class TmuxSession:
         session_name: str = "zf",
         dry_run: bool = False,
         layout: "TmuxLayout | None" = None,
+        *,
+        socket_path: Path | str | None = None,
+        config_file: str | None = None,
+        remain_on_exit: bool = False,
     ) -> None:
         self.session_name = session_name
         self.dry_run = dry_run
         self.command_log: list[str] = []
+        self.socket_path: Path | None = Path(socket_path) if socket_path else None
+        self.config_file: str | None = (
+            config_file
+            if config_file is not None
+            else (DEFAULT_TMUX_CONFIG_FILE if self.socket_path is not None else None)
+        )
+        self.remain_on_exit = bool(remain_on_exit)
         # Lazy import to avoid a circular import at module load time —
         # tmux_layout itself imports TmuxSession for type hints.
         if layout is None:
@@ -134,26 +181,58 @@ class TmuxSession:
 
     # -- helpers --
 
+    def tmux_prefix(self, *, include_config: bool = False) -> list[str]:
+        """Return base tmux argv prefix, injecting `-S <socket>` in private mode."""
+        if self.socket_path is None:
+            return ["tmux"]
+        prefix = ["tmux", "-S", str(self.socket_path)]
+        if include_config and self.config_file:
+            prefix.extend(["-f", self.config_file])
+        return prefix
+
     def _run(self, args: list[str], *, check: bool = True, capture: bool = False) -> subprocess.CompletedProcess[str]:
-        cmd_str = " ".join(args)
+        exec_args = (
+            [*self.tmux_prefix(include_config=True), *args[1:]]
+            if self.socket_path is not None and args and args[0] == "tmux"
+            else list(args)
+        )
+        cmd_str = " ".join(exec_args)
         self.command_log.append(cmd_str)
 
         if self.dry_run:
-            return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+            return subprocess.CompletedProcess(exec_args, 0, stdout="", stderr="")
 
-        try:
-            return subprocess.run(
-                args,
-                capture_output=capture,
-                text=True,
-                timeout=10,
-                check=check,
-                env=tmux_env(),
-            )
-        except subprocess.CalledProcessError as e:
-            raise TmuxError(f"tmux command failed: {cmd_str}\n{e.stderr}") from e
-        except subprocess.TimeoutExpired as e:
-            raise TmuxError(f"tmux command timed out: {cmd_str}") from e
+        env = tmux_env()
+        attempts = len(_TRANSIENT_RETRY_DELAYS) + 1
+        for attempt in range(attempts):
+            try:
+                return subprocess.run(
+                    exec_args,
+                    capture_output=capture,
+                    text=True,
+                    timeout=10,
+                    check=check,
+                    env=env,
+                )
+            except subprocess.CalledProcessError as e:
+                detail = e.stderr or ""
+                if is_tmux_target_gone(detail):
+                    raise TmuxTargetGoneError(
+                        f"tmux command failed: {cmd_str}\n{detail}"
+                    ) from e
+                raise TmuxError(f"tmux command failed: {cmd_str}\n{detail}") from e
+            except subprocess.TimeoutExpired as e:
+                raise TmuxTransientError(f"tmux command timed out: {cmd_str}") from e
+            except OSError as e:
+                if is_transient_tmux_os_error(e) and attempt < len(_TRANSIENT_RETRY_DELAYS):
+                    time.sleep(_TRANSIENT_RETRY_DELAYS[attempt])
+                    continue
+                if is_transient_tmux_os_error(e):
+                    raise TmuxTransientError(
+                        f"tmux process start failed transiently: {cmd_str} ({e})"
+                    ) from e
+                raise TmuxError(f"tmux process start failed: {cmd_str} ({e})") from e
+        raise TmuxTransientError(f"tmux command exhausted retries: {cmd_str}")
 
     def _target(self, window: str) -> str:
         # 1206 Phase B: route through layout so pane_grid sends commands
@@ -164,12 +243,25 @@ class TmuxSession:
     # -- session lifecycle --
 
     def create_session(self) -> None:
+        if self.socket_path is not None and not self.dry_run:
+            self.socket_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            write_owner_claim(self.socket_path.parent)
         server_ready = self._ensure_provider_update_environment()
-        self._run([
-            "tmux", "new-session",
-            "-d", "-s", self.session_name,
-            "-x", "200", "-y", "50",
-        ])
+        if self.remain_on_exit:
+            self._run([
+                "tmux",
+                "set-option", "-gq", "remain-on-exit", "on", ";",
+                "set-option", "-sq", "exit-empty", "off", ";",
+                "new-session",
+                "-d", "-s", self.session_name,
+                "-x", "200", "-y", "50",
+            ])
+        else:
+            self._run([
+                "tmux", "new-session",
+                "-d", "-s", self.session_name,
+                "-x", "200", "-y", "50",
+            ])
         if not server_ready:
             # With no prior server the first session inherits the full caller
             # environment. Register the allowlist now so later sessions on
@@ -202,6 +294,31 @@ class TmuxSession:
 
     def kill_session(self) -> None:
         self._run(["tmux", "kill-session", "-t", f"={self.session_name}"], check=False)
+        if self.socket_path is not None and not self.dry_run:
+            # With `exit-empty off` (remain-on-exit mode), killing the last
+            # session would otherwise leave an idle private tmux server behind.
+            remaining = self._run(
+                ["tmux", "list-sessions", "-F", "#{session_name}"],
+                check=False,
+                capture=True,
+            )
+            if remaining.returncode != 0 or not remaining.stdout.strip():
+                self.kill_server()
+
+    def kill_server(self) -> None:
+        """Stop this session's private tmux server and clean up its socket."""
+        if self.socket_path is None:
+            return
+        self._run(["tmux", "kill-server"], check=False)
+        if not self.dry_run:
+            try:
+                self.socket_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            try:
+                (self.socket_path.parent / OWNER_PID_FILENAME).unlink(missing_ok=True)
+            except OSError:
+                pass
 
     def has_session(self) -> bool:
         if self.dry_run:
@@ -369,7 +486,10 @@ class TmuxSession:
             return False
         deadline = time.monotonic() + max(timeout_seconds, 0.0)
         while True:
-            if not self._pane_pid_for_target(target):
+            if self.remain_on_exit:
+                if not self._pane_status_for_target(target).alive:
+                    return True
+            elif not self._pane_pid_for_target(target):
                 return True
             if time.monotonic() >= deadline:
                 return False
@@ -380,7 +500,8 @@ class TmuxSession:
     def send_keys(self, window: str, text: str, *, enter: bool = True,
                   submit_key: str = "Enter",
                   submit_delay_s: float = 0.5,
-                  before_submit: Callable[[], None] | None = None) -> None:
+                  before_submit: Callable[[], None] | None = None,
+                  literal: bool = False) -> None:
         """Send text to the tmux pane, optionally followed by a submit key.
 
         ``enter=True`` submits via a SEPARATE ``tmux send-keys`` call
@@ -403,7 +524,17 @@ class TmuxSession:
         submit key.
         """
         target = self._target(window)
-        self._run(["tmux", "send-keys", "-t", target, text])
+        use_literal_chunks = (
+            literal
+            or len(text) > _SEND_KEYS_CHUNK_CHARS
+            or text.strip() in _TMUX_SPECIAL_KEY_NAMES
+        )
+        if use_literal_chunks:
+            for start in range(0, len(text), _SEND_KEYS_CHUNK_CHARS):
+                chunk = text[start : start + _SEND_KEYS_CHUNK_CHARS]
+                self._run(["tmux", "send-keys", "-l", "-t", target, "--", chunk])
+        else:
+            self._run(["tmux", "send-keys", "-t", target, text])
         if enter:
             if submit_delay_s > 0:
                 import time as _time
@@ -445,9 +576,53 @@ class TmuxSession:
         )
         return result.stdout
 
+    def pane_status(self, window: str) -> PaneStatus:
+        """Query structured pane liveness and exit metadata (supports remain-on-exit)."""
+        if self.dry_run:
+            return PaneStatus(alive=True, dead=False)
+        target = self.layout.resolve(self, window)
+        if not self.layout.target_owned_by(self, target, window):
+            return PaneStatus(alive=False, dead=False)
+        return self._pane_status_for_target(target)
+
+    def _pane_status_for_target(self, target: object) -> PaneStatus:
+        if self.dry_run:
+            return PaneStatus(alive=True, dead=False)
+        address = target.address()  # type: ignore[attr-defined]
+        result = self._run(
+            [
+                "tmux", "display-message",
+                "-p", "-t", address,
+                "#{pane_dead}|#{pane_pid}|#{pane_dead_status}|#{pane_dead_signal}|#{pane_current_command}",
+            ],
+            check=False,
+            capture=True,
+        )
+        if result.returncode != 0 or result.stderr.strip():
+            return PaneStatus(alive=False, dead=False)
+        parts = result.stdout.strip().split("|", 4)
+        if len(parts) < 2:
+            return PaneStatus(alive=False, dead=False)
+        dead = parts[0].strip() == "1"
+        raw_pid = parts[1].strip()
+        pane_pid = raw_pid if raw_pid.isdigit() else ""
+        dead_status = int(parts[2]) if len(parts) > 2 and parts[2].strip().lstrip("-").isdigit() else None
+        dead_signal = int(parts[3]) if len(parts) > 3 and parts[3].strip().isdigit() else None
+        current_command = parts[4].strip() if len(parts) > 4 else ""
+        return PaneStatus(
+            alive=(not dead and bool(pane_pid)),
+            dead=dead,
+            pane_pid=pane_pid,
+            dead_status=dead_status,
+            dead_signal=dead_signal,
+            current_command=current_command,
+        )
+
     def pane_alive(self, window: str) -> bool:
         if self.dry_run:
             return True
+        if self.remain_on_exit:
+            return self.pane_status(window).alive
         return bool(self.pane_pid(window))
 
     def pane_pid(self, window: str) -> str:
@@ -495,14 +670,25 @@ class TmuxSession:
 
     def pane_process_probe(self, window: str, *, max_entries: int = 8) -> dict:
         """Return a bounded process-tree summary for one pane."""
-        pane_pid = self.pane_pid(window)
-        current_command = self.pane_current_command(window)
-        probe = {
+        status = self.pane_status(window) if self.remain_on_exit else None
+        pane_pid = status.pane_pid if status is not None else self.pane_pid(window)
+        current_command = (
+            status.current_command
+            if status is not None and status.current_command
+            else self.pane_current_command(window)
+        )
+        probe: dict = {
             "available": False,
             "pane_pid": pane_pid,
             "current_command": current_command,
             "processes": [],
         }
+        if status is not None and status.dead:
+            probe["pane_dead"] = True
+            if status.dead_status is not None:
+                probe["pane_dead_status"] = status.dead_status
+            if status.dead_signal is not None:
+                probe["pane_dead_signal"] = status.dead_signal
         if self.dry_run or not pane_pid.isdigit():
             return probe
         result = subprocess.run(

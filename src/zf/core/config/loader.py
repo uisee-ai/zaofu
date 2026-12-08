@@ -71,6 +71,7 @@ _VALID_AGGREGATE_MODES = (
 )
 # 1206 Phase A: session.tmux_layout accepted values.
 _VALID_TMUX_LAYOUTS = ("window_per_role", "pane_grid")
+_VALID_TMUX_SOCKET_MODES = ("private", "legacy")
 _VALID_AUTORESEARCH_TRIGGER_MODES = ("off", "manual", "supervised", "continuous")
 _VALID_AUTORESEARCH_REPAIR_MODES = ("proposal_only", "bounded_repair")
 _VALID_REPAIR_BACKENDS = ("codex", "claude-code", "dsh", "qoder", "antigravity")
@@ -604,9 +605,18 @@ def _build_session(data: dict | None) -> SessionConfig:
             f"Invalid session.tmux_layout {layout!r}: "
             f"must be one of {_VALID_TMUX_LAYOUTS}"
         )
+    socket_mode = str(data.get("tmux_socket_mode", "private") or "private").strip().lower()
+    if socket_mode not in _VALID_TMUX_SOCKET_MODES:
+        raise ConfigError(
+            f"Invalid session.tmux_socket_mode {socket_mode!r}: "
+            f"must be one of {_VALID_TMUX_SOCKET_MODES}"
+        )
+    socket_path = str(data.get("tmux_socket_path", "") or "").strip()
     return SessionConfig(
         tmux_session=data.get("tmux_session", "zf"),
         tmux_layout=layout,
+        tmux_socket_mode=socket_mode,
+        tmux_socket_path=socket_path,
     )
 
 

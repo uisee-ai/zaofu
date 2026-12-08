@@ -96,6 +96,22 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         help="Auto-stop an isolated /tmp/zf-* run after its run terminal",
     )
     parser.add_argument(
+        "--exit-on-idle",
+        action="store_true",
+        help="Gracefully exit once all tasks/workflows reach terminal state and remain idle",
+    )
+    parser.add_argument(
+        "--no-exit-on-idle",
+        action="store_true",
+        help="Keep runtime resident even when ZF_RUNTIME_EXIT_ON_IDLE is set",
+    )
+    parser.add_argument(
+        "--idle-exit-seconds",
+        type=float,
+        default=None,
+        help="Continuous idle grace window in seconds before --exit-on-idle triggers (default: 30)",
+    )
+    parser.add_argument(
         "--control-plane-only",
         action="store_true",
         help=argparse.SUPPRESS,
@@ -1063,6 +1079,28 @@ def run(args: argparse.Namespace) -> int:
 
         # 6. Initialize transport (creates tmux session today)
         transport = make_transport(config, dry_run=dry_run)
+        if not dry_run:
+            from zf.runtime.tmux_socket import (
+                reap_orphaned_tmux_server,
+                resolve_private_tmux_socket,
+                write_tmux_socket_metadata,
+            )
+
+            _private_socket = resolve_private_tmux_socket(
+                project_root=project_root,
+                state_dir=state_dir,
+                session_name=config.session.tmux_session,
+                socket_mode=getattr(config.session, "tmux_socket_mode", "private"),
+                explicit_socket_path=getattr(config.session, "tmux_socket_path", ""),
+            )
+            if _private_socket is not None and not control_plane_only:
+                reap_orphaned_tmux_server(_private_socket)
+            write_tmux_socket_metadata(
+                state_dir,
+                socket_path=_private_socket,
+                session_name=config.session.tmux_session,
+                mode=getattr(config.session, "tmux_socket_mode", "private"),
+            )
         if not _initialize_start_transport(
             transport,
             control_plane_only=control_plane_only,
@@ -1501,6 +1539,20 @@ def run(args: argparse.Namespace) -> int:
         _tick_service_state = TickServiceState()
         _tick_service_intervals = TickServiceIntervals()
         from zf.runtime.host_watchdog import notify_host_watchdog
+        from zf.runtime.runtime_idle_exit import (
+            IdleExitController,
+            finalize_idle_exit,
+            resolve_idle_exit_config,
+        )
+
+        _idle_exit_enabled, _idle_exit_seconds = resolve_idle_exit_config(args)
+        _idle_exit = IdleExitController(
+            state_dir=state_dir,
+            event_log=event_log,
+            idle_seconds=_idle_exit_seconds,
+            enabled=_idle_exit_enabled and foreground and not dry_run and not simulation,
+            initial_event_count=len(event_log.read_all()) if _idle_exit_enabled else 0,
+        )
 
         def _on_tick() -> None:
             # A fully silent worker produces no events, so an event-only
@@ -1544,6 +1596,8 @@ def run(args: argparse.Namespace) -> int:
             )
             if tick_completed:
                 notify_host_watchdog(watcher_guard)
+                if _idle_exit.check_tick(now):
+                    watcher.stop()
 
         watcher = EventWatcher(
             state_dir / "events.jsonl",
@@ -1579,7 +1633,10 @@ def run(args: argparse.Namespace) -> int:
         for role in startup_roles:
             print(f"    {role.name}: {get_adapter(role.backend).build_command(role)}")
         print(f"  Instructions: {state_dir / 'instructions'}/")
-        print(f"  Attach: tmux attach -t {session_name}")
+        if locals().get("_private_socket") is not None:
+            print(f"  Attach: zf attach  (or: tmux -S {locals()['_private_socket']} attach -t {session_name})")
+        else:
+            print(f"  Attach: tmux attach -t {session_name}")
         print("  Stop:   zf stop")
 
         if foreground:
@@ -1617,9 +1674,17 @@ def run(args: argparse.Namespace) -> int:
         print(f"Error: tmux boot failed: {exc}", file=sys.stderr)
         import subprocess as _subprocess
         session_name = str(getattr(config.session, "tmux_session", "") or "")
+        _boot_sock = locals().get("_private_socket")
+        _tmux_base = ["tmux", "-S", str(_boot_sock)] if _boot_sock is not None else ["tmux"]
         for name in {session_name, f"{session_name}-run-manager"} - {""}:
             _subprocess.run(
-                ["tmux", "kill-session", "-t", f"={name}"],
+                [*_tmux_base, "kill-session", "-t", f"={name}"],
+                capture_output=True,
+                check=False,
+            )
+        if _boot_sock is not None:
+            _subprocess.run(
+                [*_tmux_base, "kill-server"],
                 capture_output=True,
                 check=False,
             )
@@ -1658,6 +1723,18 @@ def run(args: argparse.Namespace) -> int:
             try:
                 if transport is not None:
                     transport.shutdown()
+            finally:
+                watcher_guard.release()
+                _release_lock(lock_fh, lock_path)
+        elif locals().get("_idle_exit") is not None and locals()["_idle_exit"].triggered:
+            try:
+                finalize_idle_exit(
+                    state_dir=state_dir,
+                    project_root=project_root,
+                    event_log=event_log,
+                    transport=transport,
+                    idle_seconds=_idle_exit_seconds,
+                )
             finally:
                 watcher_guard.release()
                 _release_lock(lock_fh, lock_path)

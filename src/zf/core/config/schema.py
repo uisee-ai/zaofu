@@ -36,6 +36,11 @@ class SessionConfig:
     # — a recurring "wrong tmux layout" trap. Still overridable per config /
     # profile (set tmux_layout: window_per_role to opt back into legacy).
     tmux_layout: str = "pane_grid"
+    # Private server isolation mode: "private" runs an isolated per-project
+    # tmux server via `-S <short_socket> -f /dev/null`; "legacy" uses the
+    # host default tmux server (or TMUX_TMPDIR when set).
+    tmux_socket_mode: str = "private"
+    tmux_socket_path: str = ""
 
 
 @dataclass
