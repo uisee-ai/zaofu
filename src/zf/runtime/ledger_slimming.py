@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from typing import Any
+from uuid import UUID
 
 
 DEFAULT_HOOK_TOOL_INPUT_MAX_BYTES = 600
@@ -75,3 +76,40 @@ def slim_hook_tool_input(
         "_tool_input_truncated": True,
         "_tool_input_original_bytes": encoded_len,
     }
+
+
+def is_uuid_str(value: str) -> bool:
+    try:
+        UUID(str(value))
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
+def extract_role_env_from_argv(argv: list[str]) -> dict[str, str]:
+    """Extract leading `env KEY=VAL ...` ZaoFu role variables from SpawnCoordinator argv."""
+    if not argv or argv[0] != "env":
+        return {}
+    out: dict[str, str] = {}
+    for token in argv[1:]:
+        if "=" not in token:
+            break
+        key, value = token.split("=", 1)
+        if key.startswith("ZF_"):
+            out[key] = value
+    return out
+
+
+def compact_codex_token_usage(params: dict[str, Any]) -> dict[str, Any]:
+    token_usage = params.get("tokenUsage")
+    if isinstance(token_usage, dict):
+        total = token_usage.get("total") if isinstance(token_usage.get("total"), dict) else {}
+        return {
+            "turn_id": str(params.get("turnId") or ""),
+            "input_tokens": int(total.get("inputTokens") or 0),
+            "cached_input_tokens": int(total.get("cachedInputTokens") or 0),
+            "output_tokens": int(total.get("outputTokens") or 0),
+            "reasoning_output_tokens": int(total.get("reasoningOutputTokens") or 0),
+            "total_tokens": int(total.get("totalTokens") or 0),
+        }
+    return {k: v for k, v in params.items() if k != "threadId"}

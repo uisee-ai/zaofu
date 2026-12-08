@@ -431,3 +431,71 @@ def test_zf_prd_run_preview_propose_and_token_gated_apply(tmp_path: Path, monkey
     assert "operator.action.proposed" in etypes
     assert "workflow.invoke.accepted" in etypes or "workflow.invoke.requested" in etypes
 
+
+def test_codex_app_server_starts_fresh_thread_on_cwd_or_credential_rotation_and_dedupes_usage(
+    tmp_path: Path,
+) -> None:
+    state_dir = tmp_path / ".zf"
+    state_dir.mkdir()
+    clients: list[_BridgeFakeClient] = []
+
+    def _factory(cmd, *, cwd, env, timeout_s):
+        c = _BridgeFakeClient(cmd, cwd=cwd, env=env, timeout_s=timeout_s)
+        clients.append(c)
+        return c
+
+    registry = RoleSessionRegistry(state_dir / "role_sessions.yaml", tmp_path)
+    transport = CodexAppServerTransport(
+        state_dir,
+        registry,
+        project_root=tmp_path,
+        codex_home=tmp_path / "codex-home",
+        provider_home_scope="legacy_private",
+        client_factory=_factory,
+        reader_sandbox="container_ro",
+    )
+    role = RoleConfig(
+        name="verify-lane-0",
+        instance_id="verify-lane-0",
+        backend="codex",
+        transport="codex-app-server",
+        role_kind="reader",
+    )
+    wt_task = tmp_path / "wt-task"
+    wt_cand = tmp_path / "wt-cand"
+    wt_task.mkdir()
+    wt_cand.mkdir()
+
+    transport.spawn(role, ["env", "ZF_ARTIFACT_READ_TOKEN_FILE=/tmp/tok-1", "codex"], cwd=wt_task)
+    tid1 = transport.attach_handle("verify-lane-0").argv[2]
+
+    # Duplicate tokenUsage notifications with identical totalTokens are deduplicated
+    clients[0].push_notification({
+        "method": "thread/tokenUsage/updated",
+        "params": {"threadId": tid1, "turnId": "t1", "tokenUsage": {"total": {"totalTokens": 5000}}},
+    })
+    clients[0].push_notification({
+        "method": "thread/tokenUsage/updated",
+        "params": {"threadId": tid1, "turnId": "t1", "tokenUsage": {"total": {"totalTokens": 5000}}},
+    })
+    clients[0].push_notification({
+        "method": "thread/tokenUsage/updated",
+        "params": {"threadId": tid1, "turnId": "t1", "tokenUsage": {"total": {"totalTokens": 8000}}},
+    })
+    usage_evs = [e for e in transport.poll_events() if e.type == "agent.usage"]
+    assert [e.payload["total_tokens"] for e in usage_evs] == [5000, 8000]
+
+    # Simulate task completion rotation + candidate worktree respawn with rotated credential file
+    transport.terminate("verify-lane-0")
+    registry.rotate("verify-lane-0")
+    transport.spawn(role, ["env", "ZF_ARTIFACT_READ_TOKEN_FILE=/tmp/tok-2", "codex"], cwd=wt_cand)
+    tid2 = transport.attach_handle("verify-lane-0").argv[2]
+
+    assert tid2 != tid1
+    start_calls = [p for m, p in clients[0].calls if m == "thread/start"]
+    assert len(start_calls) == 2
+    assert start_calls[-1]["cwd"] == str(wt_cand)
+    assert start_calls[-1]["config"]["shell_environment_policy"]["set"]["ZF_ARTIFACT_READ_TOKEN_FILE"] == "/tmp/tok-2"
+    assert not any(m == "thread/resume" for m, _ in clients[0].calls)
+
+

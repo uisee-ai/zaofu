@@ -24,11 +24,16 @@ from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
-from uuid import UUID
 
 from zf.core.config.schema import RoleConfig, ZfConfig
 from zf.core.events.model import ZfEvent
 from zf.core.state.role_sessions import RoleSessionRegistry
+from zf.runtime.ledger_slimming import (
+    compact_codex_token_usage,
+    extract_role_env_from_argv,
+    is_uuid_str,
+)
+from zf.runtime.session_archival import was_intentionally_rotated_fresh
 from zf.runtime.provider_home_shared import (
     ensure_shared_codex_home_warm,
     resolve_codex_home,
@@ -58,6 +63,8 @@ class _RoleSlot:
     active_operation_id: str = ""
     active_lease_id: str = ""
     active_run_id: str = ""
+    role_env: dict[str, str] = field(default_factory=dict)
+    last_usage_total_tokens: int = -1
     write_owner: str = "kernel"
     lease_generation: int = 0
     extra_skill_roots: tuple[Path, ...] = field(default_factory=tuple)
@@ -400,12 +407,13 @@ class CodexAppServerTransport(TransportAdapter):
         with self._lock:
             self._roles[role.instance_id] = role
             slot = self._slots.get(role.instance_id)
+            prev_cwd = slot.cwd if slot is not None else None
             if slot is None:
                 slot = _RoleSlot(role=role, cwd=role_cwd)
                 self._slots[role.instance_id] = slot
             else:
                 slot.cwd = role_cwd
-            role_env = _extract_role_env_from_argv(argv)
+            role_env = extract_role_env_from_argv(argv)
             thread_config = (
                 {"shell_environment_policy": {"set": role_env}}
                 if role_env
@@ -421,7 +429,22 @@ class CodexAppServerTransport(TransportAdapter):
                 sandbox = "danger-full-access"
             else:
                 sandbox = "workspace-write"
-            existing_tid = slot.thread_id or self._stored_thread_id(role.instance_id)
+            if self.registry.path.exists():
+                try:
+                    self.registry._load()
+                except Exception:
+                    pass
+            inst_meta = self.registry._meta.get(role.instance_id, {})
+            fresh_required = (
+                was_intentionally_rotated_fresh(inst_meta)
+                or (prev_cwd is not None and prev_cwd != role_cwd)
+                or bool(role_env and slot.role_env and role_env != slot.role_env)
+                or bool(slot.thread_id and self.registry.get(role.instance_id) is None)
+            )
+            if fresh_required:
+                slot.thread_id = ""
+                slot.last_usage_total_tokens = -1
+            existing_tid = "" if fresh_required else (slot.thread_id or self._stored_thread_id(role.instance_id))
             tid = ""
             if existing_tid:
                 try:
@@ -454,6 +477,7 @@ class CodexAppServerTransport(TransportAdapter):
             if not tid:
                 raise RuntimeError(f"codex app-server returned empty thread id for {role.instance_id}")
             slot.thread_id = tid
+            slot.role_env = dict(role_env)
             slot.alive = True
             slot.log_lines.append(f"[spawn] thread={tid} cwd={role_cwd}")
             self._persist_thread_id(role.instance_id, tid, cwd=role_cwd)
@@ -760,7 +784,7 @@ class CodexAppServerTransport(TransportAdapter):
             meta["backend"] = "codex"
             meta["transport"] = "codex-app-server"
             meta["cwd"] = str(cwd)
-            if _is_uuid(thread_id):
+            if is_uuid_str(thread_id):
                 self.registry._entries[instance_id] = thread_id
             self.registry._save()
 
@@ -831,7 +855,12 @@ class CodexAppServerTransport(TransportAdapter):
                 else (slot.active_correlation_id if slot is not None else None)
             )
             if method == "thread/tokenUsage/updated":
-                usage_payload = _compact_token_usage(params)
+                usage_payload = compact_codex_token_usage(params)
+                total_tok = usage_payload.get("total_tokens")
+                if slot is not None and isinstance(total_tok, int):
+                    if total_tok == slot.last_usage_total_tokens:
+                        continue
+                    slot.last_usage_total_tokens = total_tok
                 self._events.append(ZfEvent(
                     type="agent.usage",
                     actor=actor,
@@ -912,43 +941,6 @@ class CodexAppServerTransport(TransportAdapter):
                 ))
 
 
-def _is_uuid(value: str) -> bool:
-    try:
-        UUID(str(value))
-        return True
-    except (TypeError, ValueError):
-        return False
-
-
-def _extract_role_env_from_argv(argv: list[str]) -> dict[str, str]:
-    """Extract leading `env KEY=VAL ...` ZaoFu role variables from SpawnCoordinator argv."""
-    if not argv or argv[0] != "env":
-        return {}
-    out: dict[str, str] = {}
-    for token in argv[1:]:
-        if "=" not in token:
-            break
-        key, value = token.split("=", 1)
-        if key.startswith("ZF_"):
-            out[key] = value
-    return out
-
-
-def _compact_token_usage(params: dict[str, Any]) -> dict[str, Any]:
-    token_usage = params.get("tokenUsage")
-    if isinstance(token_usage, dict):
-        total = token_usage.get("total") if isinstance(token_usage.get("total"), dict) else {}
-        return {
-            "turn_id": str(params.get("turnId") or ""),
-            "input_tokens": int(total.get("inputTokens") or 0),
-            "cached_input_tokens": int(total.get("cachedInputTokens") or 0),
-            "output_tokens": int(total.get("outputTokens") or 0),
-            "reasoning_output_tokens": int(total.get("reasoningOutputTokens") or 0),
-            "total_tokens": int(total.get("totalTokens") or 0),
-        }
-    return {k: v for k, v in params.items() if k != "threadId"}
-
-
 def _extract_thread_id(payload: dict[str, Any]) -> str:
     thread = payload.get("thread")
     if isinstance(thread, dict) and thread.get("id"):
@@ -968,6 +960,8 @@ def make_codex_app_server_transport(
     scope, service_codex_home, _ = provider_home_from_config(config)
     effective_scope = scope if scope in {"user_shared", "service_shared"} else "user_shared"
     codex_home = service_codex_home if effective_scope == "service_shared" else None
+    workdirs_cfg = getattr(getattr(config, "runtime", None), "workdirs", None)
+    reader_sandbox = str(getattr(workdirs_cfg, "reader_sandbox", "hook") or "hook")
     return CodexAppServerTransport(
         state_dir,
         registry,
@@ -975,7 +969,7 @@ def make_codex_app_server_transport(
         codex_home=codex_home,
         provider_home_scope=effective_scope,
         timeout_s=config.orchestrator.transport_timeout_s,
-        reader_sandbox=str(getattr(getattr(config, "runtime", None), "reader_sandbox", "hook") or "hook"),
+        reader_sandbox=reader_sandbox,
     )
 
 
