@@ -326,6 +326,7 @@ class TmuxSession:
         result = self._run(
             ["tmux", "has-session", "-t", f"={self.session_name}"],
             check=False,
+            capture=True,
         )
         return result.returncode == 0
 

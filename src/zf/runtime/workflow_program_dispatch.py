@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from zf.core.workflow.flow_metadata import flow_metadata_for
+from zf.core.workflow.run_program import READONLY_HOST_TOOLS
 from zf.core.workflow.run_program_frontier import expression_value
 from zf.core.workflow.run_program_schema import RunProgramError, validate_value
 from zf.runtime.call_result_envelope import hydrate_call_result_envelope, write_immutable_json_sidecar
@@ -111,9 +112,17 @@ def pin_program_step(runtime, payload, *, run_id, stage_id, operation_id, attemp
                                           contract_digest=metadata["generic_workflow_contract_digest"], required=required)
         values["request"] = step["request"]
         for call in step.get("host_calls", []):
-            from zf.runtime.workflow_program_host import fulfil
-            body, receipt = fulfil(runtime, payload, run_id=run_id, step=step, call=call,
-                                   arguments=expression_value(call.get("inputs", {"list":[]}), values))
+            call_args = expression_value(call.get("inputs", {"list": []}), values)
+            if call.get("capability") in READONLY_HOST_TOOLS:
+                from zf.runtime.workflow_program_readonly_tools import fulfil_readonly_tool
+                body, receipt = fulfil_readonly_tool(
+                    runtime, payload, run_id=run_id, step=step, call=call, arguments=call_args
+                )
+            else:
+                from zf.runtime.workflow_program_host import fulfil
+                body, receipt = fulfil(
+                    runtime, payload, run_id=run_id, step=step, call=call, arguments=call_args
+                )
             values[call["bind"]] = body
             evidence.append(receipt)
         inputs, invocation = expression_value(ins.get("inputs", {"list": []}), values), {}

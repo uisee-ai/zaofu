@@ -6,7 +6,14 @@ from collections.abc import Mapping
 from typing import Any
 
 from zf.core.workflow.generic_workflow_catalog import GenericWorkflowError, bounded_identifier
-from zf.core.workflow.run_program import COMPILER, INTERFACE, READ_OPERATIONS, compile_run_program
+from zf.core.workflow.run_program import (
+    COMPILER,
+    INTERFACE,
+    READ_OPERATIONS,
+    READONLY_HOST_TOOL_RESULT_SCHEMA,
+    READONLY_HOST_TOOLS,
+    compile_run_program,
+)
 from zf.core.workflow.run_program_schema import digest, validate_value
 
 
@@ -79,10 +86,16 @@ def stage_graph(frozen: Mapping[str, Any]) -> tuple[dict, dict]:
     for item in non_phase[:-1]:
         step, capability = item["step"], item["capability"]
         if item["kind"] == "tool":
-            if (capability != "host.probe" or not policy.get("host_verification")
-                    or ir["contract"]["outputs"][item["output"]] != {
-                        "type":"object", "properties":{"receipt":{"type":"string"}}}):
-                raise GenericWorkflowError("host.probe requires a registered probe and a typed receipt reference")
+            if capability == "host.probe":
+                if (not policy.get("host_verification")
+                        or ir["contract"]["outputs"][item["output"]] != {
+                            "type":"object", "properties":{"receipt":{"type":"string"}}}):
+                    raise GenericWorkflowError("host.probe requires a registered probe and a typed receipt reference")
+            elif capability in READONLY_HOST_TOOLS:
+                if ir["contract"]["outputs"][item["output"]] != READONLY_HOST_TOOL_RESULT_SCHEMA:
+                    raise GenericWorkflowError(f"{capability} requires the registered readonly host tool result schema")
+            else:
+                raise GenericWorkflowError(f"unsupported host tool capability {capability!r}")
             if item["bind"] in producers or item["bind"] in host_values:
                 raise GenericWorkflowError("host bindings require distinct variables")
             host_values[item["bind"]] = item
@@ -123,7 +136,12 @@ def stage_graph(frozen: Mapping[str, Any]) -> tuple[dict, dict]:
                               "source_sha256": ir["source_sha256"], "compiled_sha256": ir["compiled_sha256"]}
         if ordered_hosts:
             instructions[step]["host_calls"] = ordered_hosts
-            instructions[step]["host_policy_digest"] = digest(policy["host_verification"])
+            if any(h["capability"] == "host.probe" for h in ordered_hosts):
+                instructions[step]["host_policy_digest"] = digest(policy["host_verification"])
+            if policy.get("readonly_host_tools") and any(
+                h["capability"] in READONLY_HOST_TOOLS for h in ordered_hosts
+            ):
+                instructions[step]["readonly_host_policy"] = dict(policy["readonly_host_tools"])
         if symbol in host_values:
             raise GenericWorkflowError("Agent and host bindings cannot alias")
         producers[symbol] = (step, kind)

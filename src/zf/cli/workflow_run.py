@@ -40,6 +40,12 @@ from zf.runtime.task_map_mechanical_gate import (
     extract_prd_acceptance_ids,
     extract_prd_change_surface,
 )
+from zf.runtime.workflow_context_slice import (
+    PreparedContextSlice,
+    WorkflowContextSliceError,
+    persist_workflow_context_slice,
+    prepare_workflow_context_slice,
+)
 from zf.runtime.workflow_route_catalog import workflow_route_catalog
 from zf.runtime.workflow_run_wait import wait_for_workflow_run
 from zf.runtime.workflow_runtime_start import ensure_minimal_runtime_state
@@ -132,6 +138,18 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         "--parameters-json",
         default="{}",
         help="Additional route parameters as one JSON object",
+    )
+    parser.add_argument(
+        "--context-file",
+        dest="context_file",
+        default="",
+        help="Optional failure/evidence file (JSON, Markdown, or log) injected as a redacted pre-run context slice",
+    )
+    parser.add_argument(
+        "--context-from-events",
+        dest="context_from_events",
+        default="",
+        help="Optional prior run_id or task_id whose failure/evidence slice from events.jsonl is injected pre-run",
     )
     parser.add_argument(
         "--propose",
@@ -370,6 +388,8 @@ def _ensure_demand_anchor_task(
     explicit_verification: str = "",
     explicit_scope: list[str] | None = None,
     is_light_route: bool = False,
+    context_slice_ref: dict[str, Any] | None = None,
+    context_excerpt: str = "",
 ) -> bool:
     """Create the anchor Kanban Task if missing. Returns True when newly created."""
     store = TaskStore(state_dir / "kanban.json")
@@ -378,6 +398,8 @@ def _ensure_demand_anchor_task(
 
     cleaned_scope = [str(p).strip() for p in (explicit_scope or []) if str(p).strip()]
     cleaned_verification = str(explicit_verification or "").strip()
+    handoff_artifacts = [str(context_slice_ref["ref"])] if context_slice_ref and context_slice_ref.get("ref") else []
+    source_excerpt = str(context_excerpt or "").strip()
 
     if issue_fm:
         repro = cleaned_verification or str(issue_fm.get("repro_command") or "").strip()
@@ -395,6 +417,8 @@ def _ensure_demand_anchor_task(
             source_ref=source_rel,
             spec_ref=source_rel,
             source_key=str(issue_fm.get("dedupe_key") or ""),
+            source_excerpt=source_excerpt,
+            handoff_artifacts=handoff_artifacts,
             acceptance_criteria=[f"Fix {task_id}: {expected}"],
         )
     else:
@@ -422,6 +446,8 @@ def _ensure_demand_anchor_task(
             verification=verification,
             verification_tiers=["static", "runtime"],
             owner_role=owner_role,
+            source_excerpt=source_excerpt,
+            handoff_artifacts=handoff_artifacts,
             acceptance_criteria=criteria,
         )
 
@@ -505,6 +531,19 @@ def _run_workflow_demand(args: argparse.Namespace) -> int:
         except WorkflowPackageError as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 2
+
+    prepared_context: PreparedContextSlice | None = None
+    try:
+        prepared_context = prepare_workflow_context_slice(
+            project_root=context.project_root,
+            state_dir=context.state_dir,
+            config=context.config,
+            context_file=str(getattr(args, "context_file", "") or ""),
+            context_from_events=str(getattr(args, "context_from_events", "") or ""),
+        )
+    except WorkflowContextSliceError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
 
     source_arg = str(args.source_file or "").strip()
     source_path: Path | None = None
@@ -606,6 +645,8 @@ def _run_workflow_demand(args: argparse.Namespace) -> int:
     }
     if loaded_package is not None:
         meta_fields["workflow_package"] = loaded_package.summary_payload()
+    if prepared_context is not None:
+        meta_fields["context_slice"] = prepared_context.preview_metadata()
     if source_rel:
         meta_fields["source_ref"] = source_rel
         if effective_kind == "prd":
@@ -666,6 +707,12 @@ def _run_workflow_demand(args: argparse.Namespace) -> int:
         context.state_dir,
         config=context.config,
     )
+    context_slice_ref: dict[str, Any] | None = None
+    if prepared_context is not None:
+        context_slice_ref = persist_workflow_context_slice(context.state_dir, prepared_context)
+        parameters["context_slice_ref"] = context_slice_ref
+        parameters["context_slice_summary"] = prepared_context.summary_text
+        meta_fields["context_slice"] = prepared_context.preview_metadata(sidecar_ref=context_slice_ref)
     owner_role = _resolve_anchor_owner_role(context.config, matched_route)
     is_light_route = bool(
         matched_route
@@ -693,6 +740,8 @@ def _run_workflow_demand(args: argparse.Namespace) -> int:
             or (list(loaded_package.scope) if loaded_package else [])
         ),
         is_light_route=is_light_route,
+        context_slice_ref=context_slice_ref,
+        context_excerpt=prepared_context.excerpt_text if prepared_context is not None else "",
     )
 
     writer = EventWriter(event_log_from_project(context.state_dir, config=context.config))

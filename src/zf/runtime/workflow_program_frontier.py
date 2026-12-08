@@ -3,6 +3,7 @@
 from zf.core.events.model import ZfEvent
 from zf.core.state.locks import locked_path
 from zf.core.workflow.flow_metadata import flow_metadata_for
+from zf.core.workflow.run_program import READONLY_HOST_TOOLS
 from zf.core.workflow.run_program_frontier import project_frontier
 from zf.core.workflow.run_program_schema import RunProgramError, digest
 from zf.core.workflow.run_program_stages import READY
@@ -32,7 +33,8 @@ def _history(runtime, events, run_id, control, contract_digest):
                     or raw["execution"].get("output_truncated") or raw["execution"].get("evidence_status") != "collected"
                     or any(raw.get(k) != p[k] for k in ("workflow_run_id","operation_id","request_hash","attempt_id","invocation_key"))):
                 continue
-            row = {**p,"value":{"receipt":desc["ref"]},"result_ref":desc["ref"],"evidence":[desc],"envelope":""}
+            value = {**raw["result"], "receipt": desc["ref"]} if isinstance(raw.get("result"), dict) else {"receipt": desc["ref"]}
+            row = {**p, "value": value, "result_ref": desc["ref"], "evidence": [desc], "envelope": ""}
         elif e.type == "workflow.call.result.admitted" and p.get("admission_status") == "admitted" and p.get("mode") == "blocking":
             desc = p["envelope_ref"]
             env = hydrate_call_result_envelope(runtime.state_dir,desc)
@@ -135,39 +137,64 @@ def _advance(runtime, source, run_id, control, contract_digest):
         raise RunProgramError("approved Run program differs from the active control instructions")
     from zf.runtime.workflow_program_revisions import active_revision
     control = active_revision(runtime.state_dir,events,run_id,control,contract_digest)
-    frontier, _ = _snapshot(runtime,events,run_id,control,contract_digest)
     base = {**source.payload, "workflow_run_id":run_id, "flow_kind":"workflow"}
-    for branch in frontier["branches"]:
-        _emit(runtime,"workflow.program.branch.selected",run_id,[control["ir"]["compiled_sha256"],branch],
-              {"workflow_run_id":run_id,"compiled_sha256":control["ir"]["compiled_sha256"],**branch}, source.id)
-    if frontier["status"] == "returned":
-        _emit(runtime,"workflow.program.returned",run_id,control["ir"]["compiled_sha256"],
-              {"workflow_run_id":run_id,"compiled_sha256":control["ir"]["compiled_sha256"],"return_digest":digest(frontier["result"])},source.id)
-    used_roles = {op["role_instance"] for op in reduce_workflow_operations(events).values()
-                  if op.get("operation_type") == "fanout_reader_child" and op.get("status") in {"started","running","reserved"}}
     actions = []
-    for call in frontier["ready"]:
-        if call["capability"] == "host.probe":
-            from zf.runtime.workflow_program_host import fulfil
-            step = {"host_policy_digest":control["host_policy_digest"],"request":control["request"],
-                    "compiled_sha256":call["compiled_sha256"]}
-            fulfil(runtime,base,run_id=run_id,step=step,call=call,
-                   arguments=call["member"] if call["member"] is not None else call["inputs"])
-            continue
-        role = control["roles"][call["step"]]
-        if role in used_roles:
-            continue
-        slot = control.get("stage_aliases",{}).get(call["step"],call["step"])
-        body = {**base,"program_invocation_key":call["invocation_key"],"program_input_digest":call["input_digest"],
-                "program_logical_step":call["step"],"stage_id":slot,"pattern_id":slot}
-        if call.get("phase"):
-            body["program_phase"] = call["phase"]
-        if call.get("session_affinity_key"):
-            body["program_session_affinity_key"] = f"{run_id}:session:{call['session_affinity_key']}"
-            body["program_session_turn"] = call["session_turn"]
-        dispatch = _emit(runtime,READY,run_id,call["invocation_key"],body,source.id)
-        if runtime._maybe_start_reader_fanout(dispatch):
-            used_roles.add(role)
-            actions.append(WorkflowRuntimeDecision(action="dispatch",task_id=str(base.get("task_id") or ""),
-                                                   reason="WRC dispatched program step "+call["step"]))
+    max_sync_passes = max(1, int(control["ir"].get("max_operations") or 1))
+    for _ in range(max_sync_passes):
+        events = runtime.event_log.read_all()
+        frontier, _ = _snapshot(runtime, events, run_id, control, contract_digest)
+        for branch in frontier["branches"]:
+            _emit(runtime, "workflow.program.branch.selected", run_id, [control["ir"]["compiled_sha256"], branch],
+                  {"workflow_run_id": run_id, "compiled_sha256": control["ir"]["compiled_sha256"], **branch}, source.id)
+        if frontier["status"] == "returned":
+            _emit(runtime, "workflow.program.returned", run_id, control["ir"]["compiled_sha256"],
+                  {"workflow_run_id": run_id, "compiled_sha256": control["ir"]["compiled_sha256"],
+                   "return_digest": digest(frontier["result"])}, source.id)
+            break
+        used_roles = {op["role_instance"] for op in reduce_workflow_operations(events).values()
+                      if op.get("operation_type") == "fanout_reader_child" and op.get("status") in {"started", "running", "reserved"}}
+        ran_readonly_tool = False
+        for call in frontier["ready"]:
+            if call["capability"] == "host.probe":
+                from zf.runtime.workflow_program_host import fulfil
+                step = {"host_policy_digest": control["host_policy_digest"], "request": control["request"],
+                        "compiled_sha256": call["compiled_sha256"]}
+                fulfil(runtime, base, run_id=run_id, step=step, call=call,
+                       arguments=call["member"] if call["member"] is not None else call["inputs"])
+                continue
+            if call["capability"] in READONLY_HOST_TOOLS:
+                from zf.runtime.workflow_program_readonly_tools import fulfil_readonly_tool
+                step = {
+                    "readonly_host_policy": control.get("readonly_host_policy") or {},
+                    "request": control["request"],
+                    "compiled_sha256": call["compiled_sha256"],
+                }
+                fulfil_readonly_tool(
+                    runtime,
+                    base,
+                    run_id=run_id,
+                    step=step,
+                    call=call,
+                    arguments=call["member"] if call["member"] is not None else call["inputs"],
+                )
+                ran_readonly_tool = True
+                continue
+            role = control["roles"][call["step"]]
+            if role in used_roles:
+                continue
+            slot = control.get("stage_aliases", {}).get(call["step"], call["step"])
+            body = {**base, "program_invocation_key": call["invocation_key"], "program_input_digest": call["input_digest"],
+                    "program_logical_step": call["step"], "stage_id": slot, "pattern_id": slot}
+            if call.get("phase"):
+                body["program_phase"] = call["phase"]
+            if call.get("session_affinity_key"):
+                body["program_session_affinity_key"] = f"{run_id}:session:{call['session_affinity_key']}"
+                body["program_session_turn"] = call["session_turn"]
+            dispatch = _emit(runtime, READY, run_id, call["invocation_key"], body, source.id)
+            if runtime._maybe_start_reader_fanout(dispatch):
+                used_roles.add(role)
+                actions.append(WorkflowRuntimeDecision(action="dispatch", task_id=str(base.get("task_id") or ""),
+                                                       reason="WRC dispatched program step " + call["step"]))
+        if not ran_readonly_tool:
+            break
     return actions

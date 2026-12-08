@@ -34,6 +34,7 @@ _FAILURE_TERMINAL_EVENTS = frozenset({
     "workflow.run.cancelled",
     "workflow.invoke.rejected",
     "workflow.program.blocked",
+    "human.escalate",
 })
 
 
@@ -69,6 +70,22 @@ def _event_matches_run(
     ):
         if candidate and str(candidate) in run_ids:
             return True
+    if event.type == "human.escalate":
+        task_candidates = [
+            str(event.task_id or "").strip().lower(),
+            str(payload.get("task_id") or "").strip().lower(),
+        ]
+        reason_lower = str(payload.get("reason") or "").lower()
+        for rid in run_ids:
+            rid_lower = rid.lower()
+            if any(
+                tid == rid_lower or tid.startswith(f"{rid_lower}-")
+                for tid in task_candidates
+                if tid
+            ):
+                return True
+            if len(rid_lower) >= 8 and rid_lower in reason_lower:
+                return True
     return False
 
 
@@ -77,7 +94,7 @@ def _terminal_status_for(event_type: str) -> str:
         return "completed"
     if event_type == "workflow.invoke.rejected":
         return "rejected"
-    if event_type in {"run.goal.blocked", "workflow.program.blocked"}:
+    if event_type in {"run.goal.blocked", "workflow.program.blocked", "human.escalate"}:
         return "blocked"
     return "failed"
 

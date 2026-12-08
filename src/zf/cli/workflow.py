@@ -449,6 +449,10 @@ def _print_start_result(
             else ""
         )
         print(f"- workflow_package: `{pkg['name']}` (`{pkg.get('manifest_ref') or ''}`{prog_note})")
+    ctx_slice = result.get("context_slice")
+    if isinstance(ctx_slice, dict) and ctx_slice.get("sources"):
+        ref_note = f" -> `{ctx_slice['ref']}`" if ctx_slice.get("ref") else ""
+        print(f"- context_slice: `{', '.join(ctx_slice['sources'])}`{ref_note}")
     wait_res = result.get("wait_result")
     if isinstance(wait_res, dict) and wait_res:
         wait_note = (

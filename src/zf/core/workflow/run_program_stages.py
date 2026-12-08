@@ -1,6 +1,7 @@
 """Register the Reader definitions a data-dependent authored program can dispatch."""
 
 from zf.core.workflow.generic_workflow_catalog import GenericWorkflowError
+from zf.core.workflow.run_program import READONLY_HOST_TOOL_RESULT_SCHEMA, READONLY_HOST_TOOLS
 from zf.core.workflow.run_program_schema import digest
 
 
@@ -100,7 +101,13 @@ def stage_definitions(frozen):
         if ins["capability"] == "host.probe" and (not host or ir["contract"]["outputs"][ins["output"]] != {
             "type":"object","properties":{"receipt":{"type":"string"}}}):
             raise GenericWorkflowError("host.probe requires the registered receipt schema and policy")
+        if ins["capability"] in READONLY_HOST_TOOLS and (
+            ir["contract"]["outputs"][ins["output"]] != READONLY_HOST_TOOL_RESULT_SCHEMA
+        ):
+            raise GenericWorkflowError(f"{ins['capability']} requires the registered readonly host tool result schema")
     control = {"ir":ir,"request":draft["inputs"],"roles":roles,"host_policy_digest":digest(host)}
+    if frozen["policy"].get("readonly_host_tools"):
+        control["readonly_host_policy"] = dict(frozen["policy"]["readonly_host_tools"])
     if frozen["policy"].get("revision_mode") == "bounded":
         control["revision_mode"] = "bounded"
     return ({"contractVersion":"generic-workflow.v1","intent":"artifact_delivery","entry":tasks[0]["name"],

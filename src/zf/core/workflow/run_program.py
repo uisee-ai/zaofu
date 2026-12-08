@@ -18,11 +18,31 @@ from zf.core.workflow.run_program_schema import (
 
 COMPILER = "run-program-compiler.v1"
 INTERFACE = "run-program-api.v1"
+READONLY_HOST_TOOLS = frozenset({
+    "host.glob",
+    "host.git_diff_files",
+    "host.read_check",
+})
+READONLY_HOST_TOOL_RESULT_SCHEMA: dict = {
+    "type": "object",
+    "properties": {
+        "status": {"type": "string"},
+        "denied": {"type": "boolean"},
+        "failed": {"type": "boolean"},
+        "items": {"type": "array", "maxItems": 64, "items": {"type": "string"}},
+        "count": {"type": "integer"},
+        "truncated": {"type": "boolean"},
+        "summary": {"type": "string"},
+        "receipt": {"type": "string"},
+    },
+}
 READ_OPERATIONS = {
     name: op.effect for name, op in REGISTERED_OPERATIONS.items() if op.effect != "source_write"
 }
 # A probe can only be fulfilled by a separately authorized host adapter.
 READ_OPERATIONS["host.probe"] = "read_only"
+for _readonly_tool in sorted(READONLY_HOST_TOOLS):
+    READ_OPERATIONS[_readonly_tool] = "read_only"
 
 
 def reject(node: ast.AST, reason: str) -> NoReturn:
@@ -119,6 +139,16 @@ class _Compiler:
             return output_key, validated
         output = constant(kws["output"], "output") if "output" in kws else op
         schema = self.outputs.get(output)
+        if schema is None and "output" not in kws and op in READONLY_HOST_TOOLS:
+            validated = data_schema(READONLY_HOST_TOOL_RESULT_SCHEMA, f"{step}.schema")
+            output_key = step if step not in self.outputs else f"inline_{step}"
+            if output_key in self.outputs:
+                reject(call, f"default readonly host schema name collision for step {step!r}")
+            if len(self.outputs) >= 64:
+                reject(call, "total output schemas exceed 64")
+            self.outputs[output_key] = validated
+            self.inline_outputs_added = True
+            return output_key, validated
         if schema is None:
             reject(call, f"unknown output schema {output!r}")
         return output, schema

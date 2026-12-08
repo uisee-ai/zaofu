@@ -5,7 +5,13 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Mapping
 
-from zf.core.workflow.run_program import COMPILER, INTERFACE, READ_OPERATIONS, compile_run_program
+from zf.core.workflow.run_program import (
+    COMPILER,
+    INTERFACE,
+    READ_OPERATIONS,
+    READONLY_HOST_TOOLS,
+    compile_run_program,
+)
 from zf.core.workflow.run_program_schema import RunProgramError, digest, validate_value
 from zf.runtime.call_result_envelope import write_immutable_json_sidecar
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
@@ -19,6 +25,8 @@ DRAFT_REF = "result.returned_program"
 def program_policy(catalog: Mapping[str, Any], config: Any) -> dict:
     from dataclasses import asdict
     ops = {key: effect for key, effect in READ_OPERATIONS.items() if key in catalog["operations"]}
+    for readonly_tool in sorted(READONLY_HOST_TOOLS):
+        ops[readonly_tool] = "read_only"
     host = config.runtime.host_verification
     probe = {}
     if host.enabled:
