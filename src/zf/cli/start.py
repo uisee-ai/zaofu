@@ -680,12 +680,21 @@ def _requeue_inflight_for_start(
 ) -> bool:
     if control_plane_only:
         return False
+    from zf.core.events.writer import EventWriter
     from zf.runtime.shutdown import requeue_stale_inflight_tasks
+    from zf.runtime.workflow_operation import interrupt_active_workflow_operations
 
     try:
+        event_log = event_log_from_project(state_dir, config=config)
+        interrupt_active_workflow_operations(
+            state_dir=state_dir,
+            event_log=event_log,
+            event_writer=EventWriter(event_log),
+            reason="zf_start_boot_reconcile",
+        )
         requeue_stale_inflight_tasks(
             state_dir,
-            event_log_from_project(state_dir, config=config),
+            event_log,
             source="zf_start_boot_reconcile",
             reason=(
                 "zf start boot reconcile: worker sessions do not "

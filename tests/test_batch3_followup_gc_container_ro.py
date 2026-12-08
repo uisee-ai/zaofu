@@ -284,3 +284,48 @@ def test_container_ro_sandbox_loads_and_blocks_stealth_shell_writes(tmp_path: Pa
         active_task_id_for_actor=lambda _l, _a: "T-1",
     )
     assert rc_ok == 0
+
+
+def test_start_boot_reconcile_interrupts_orphaned_running_operations_after_crash(tmp_path: Path) -> None:
+    """After an ungraceful SIGKILL crash, full zf start must suspend orphaned running ops."""
+    from zf.cli.start import _requeue_inflight_for_start
+    from zf.core.config.schema import ZfConfig
+    from zf.core.events import EventLog, EventWriter
+    from zf.core.task.schema import Task
+    from zf.core.task.store import TaskStore
+    from zf.runtime.workflow_operation import WorkflowOperationService, reduce_workflow_operations
+
+    state_dir = tmp_path / ".zf"
+    state_dir.mkdir(parents=True)
+    log = EventLog(state_dir / "events.jsonl")
+    writer = EventWriter(log)
+    store = TaskStore(state_dir / "kanban.json")
+    store.add(Task(id="CALC-MUL", title="mul", status="in_progress", assigned_to="dev-lane-0", active_dispatch_id="d1"))
+    svc = WorkflowOperationService(state_dir=state_dir, event_log=log, event_writer=writer)
+    ensured = svc.ensure_operation(
+        workflow_run_id="run-crash-1",
+        operation_id="op-calc-mul",
+        operation_type="task_pipeline_stage",
+        request={"task_pipeline_stage": "impl"},
+        task_id="CALC-MUL",
+    )
+    svc.mark_started(
+        operation_id="op-calc-mul",
+        request_hash=ensured.request_hash,
+        workflow_run_id="run-crash-1",
+        task_id="CALC-MUL",
+        dispatch_id="d1",
+    )
+
+    # control_plane_only=True must preserve live operations & tasks
+    assert _requeue_inflight_for_start(state_dir=state_dir, config=ZfConfig(), control_plane_only=True) is False
+    assert reduce_workflow_operations(log.read_all())["op-calc-mul"]["status"] == "running"
+    assert store.get("CALC-MUL").status == "in_progress"
+
+    # Full zf start boot reconcile must interrupt orphaned running ops AND requeue tasks
+    assert _requeue_inflight_for_start(state_dir=state_dir, config=ZfConfig(), control_plane_only=False) is True
+    op_after = reduce_workflow_operations(log.read_all())["op-calc-mul"]
+    assert op_after["status"] == "suspended"
+    assert op_after["reason"] == "zf_start_boot_reconcile"
+    assert store.get("CALC-MUL").status == "backlog"
+

@@ -296,3 +296,50 @@ def test_materialize_inline_plan_outputs_binds_task_map_ref_and_plan_md(tmp_path
     assert out["change_surface"] == "library"
     assert "docs/plans/nonexistent.md" not in out["artifact_refs"]
 
+
+def test_workflow_route_catalog_exposes_oa_prd_plan_entry_without_scan_or_discovery(tmp_path: Path) -> None:
+    from zf.core.config.loader import load_config
+    from zf.runtime.workflow_route_catalog import workflow_route_catalog
+
+    cfg_path = tmp_path / "zf.yaml"
+    cfg_path.write_text(
+        "apiVersion: zaofu.dev/v1\n"
+        "kind: PrdFlow\n"
+        "metadata:\n"
+        "  name: route-oa-fastpath\n"
+        "  version: '5.1.0'\n"
+        "spec:\n"
+        "  prdReadiness: approved\n"
+        "  planMode: task_map_only\n"
+        "  changeSurface: library\n"
+        "  lanes: 2\n"
+        "  backend: codex\n"
+        "---\n"
+        "apiVersion: zaofu.dev/v1\n"
+        "kind: ZfConfig\n"
+        "metadata:\n"
+        "  name: route-oa-fastpath\n"
+        "spec:\n"
+        "  version: '5.1.0'\n"
+        "  project:\n"
+        "    name: route-oa-fastpath\n"
+        "    state_dir: .zf\n"
+        "  workflow:\n"
+        "    kind_routes:\n"
+        "      prd:\n"
+        "        pattern_id: prd-scan\n"
+        "        default_tier: standard\n"
+        "    dag:\n"
+        "      external_triggers: [prd.requested]\n",
+        encoding="utf-8",
+    )
+    cfg = load_config(cfg_path)
+    catalog = workflow_route_catalog(cfg)
+    prd_routes = [r for r in catalog["routes"] if r["route_id"] == "delivery:prd:standard"]
+    assert len(prd_routes) == 1
+    assert prd_routes[0]["entry_pattern_id"] == "prd-plan"
+    assert "prd-scan" not in prd_routes[0]["stages"]
+    assert "prd-post-verify-discovery" not in prd_routes[0]["stages"]
+    assert "orchestrator" in prd_routes[0]["roles"]
+
+
