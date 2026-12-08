@@ -329,3 +329,42 @@ def test_start_boot_reconcile_interrupts_orphaned_running_operations_after_crash
     assert op_after["reason"] == "zf_start_boot_reconcile"
     assert store.get("CALC-MUL").status == "backlog"
 
+
+def test_task_worktree_reintegrate_dedups_already_shipped_commit_and_ignores_untracked_runtime_dirs(tmp_path: Path) -> None:
+    """Real ship cherry-picks the original task commit to main under a new SHA, and runtime writes untracked .codex/."""
+    repo, state_dir, wt = _init_git_repo_with_task_worktree(tmp_path)
+
+    # 1. Original task commit in worktree, then cherry-picked onto main (different SHA, same patch-id!)
+    (wt / "ops.py").write_text("def mul(a, b):\n    return a * b\n", encoding="utf-8")
+    subprocess.run(["git", "add", "ops.py"], cwd=wt, check=True)
+    subprocess.run(["git", "commit", "-m", "feat: mul"], cwd=wt, check=True, capture_output=True)
+    orig_sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=wt, check=True, capture_output=True, text=True).stdout.strip()
+    subprocess.run(["git", "cherry-pick", orig_sha], cwd=repo, check=True, capture_output=True)
+
+    # Runtime leaves untracked .codex/ and artifacts/ dirs in project_root
+    (repo / ".codex").mkdir(exist_ok=True)
+    (repo / ".codex" / "config.toml").write_text("# runtime\n", encoding="utf-8")
+    (repo / "artifacts").mkdir(exist_ok=True)
+    (repo / "artifacts" / "manifest.json").write_text("{}\n", encoding="utf-8")
+
+    # Before follow-up edit, inspect must see 0 genuinely unintegrated commits
+    clean_info = inspect_task_worktree_followup(state_dir=state_dir, project_root=repo, task_id="T-1")
+    assert clean_info["has_changes"] is False
+    assert clean_info["ahead_commits"] == []
+
+    # 2. Follow-up edit in completed task worktree -> re-verify & re-integrate must cherry-pick ONLY the follow-up commit
+    (wt / "followup.py").write_text("VALUE = 42\n", encoding="utf-8")
+    res = reverify_and_reintegrate_task_worktree(
+        state_dir=state_dir,
+        project_root=repo,
+        task_id="T-1",
+        verification_command="python3 -c 'import followup; assert followup.VALUE == 42'",
+    )
+    assert res["ok"] is True
+    assert len(res["source_commits"]) == 1
+    assert (repo / "followup.py").read_text(encoding="utf-8") == "VALUE = 42\n"
+    after_info = inspect_task_worktree_followup(state_dir=state_dir, project_root=repo, task_id="T-1")
+    assert after_info["has_changes"] is False
+
+
+

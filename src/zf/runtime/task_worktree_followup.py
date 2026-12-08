@@ -130,7 +130,15 @@ def inspect_task_worktree_followup(
     status_proc = _git(resolved.path, "status", "--porcelain")
     dirty_files = _parse_porcelain_files(status_proc.stdout) if status_proc.returncode == 0 else []
     ahead_commits: list[str] = []
-    ahead_proc = _git(resolved.path, "rev-list", f"{branch}..HEAD")
+    # Patch-ID deduplication skips commits already cherry-picked onto target_branch during ship.
+    ahead_proc = _git(
+        resolved.path,
+        "rev-list",
+        "--cherry-pick",
+        "--right-only",
+        "--no-merges",
+        f"{branch}...HEAD",
+    )
     if ahead_proc.returncode == 0:
         ahead_commits = [line.strip() for line in ahead_proc.stdout.splitlines() if line.strip()]
     return {
@@ -217,13 +225,22 @@ def reverify_and_reintegrate_task_worktree(
         sha_proc = _git(wt, "rev-parse", "HEAD")
         created_commit = sha_proc.stdout.strip() if sha_proc.returncode == 0 else ""
 
-    # 3. Collect all commits ahead of target_branch in chronological order
-    rev_proc = _git(wt, "rev-list", "--reverse", f"{branch}..HEAD")
+    # 3. Collect genuinely unintegrated commits ahead of target_branch in chronological order
+    rev_proc = _git(
+        wt,
+        "rev-list",
+        "--reverse",
+        "--cherry-pick",
+        "--right-only",
+        "--no-merges",
+        f"{branch}...HEAD",
+    )
     commits_to_pick = [line.strip() for line in rev_proc.stdout.splitlines() if line.strip()] if rev_proc.returncode == 0 else []
     if not commits_to_pick:
         return {"ok": False, "error": "no commits found ahead of target branch after staging", "verification": ver_result}
 
-    # 4. Ensure project_root is clean and on target_branch before cherry-picking
+    # 4. Ensure project_root tracked tree is clean and on target_branch before cherry-picking
+    #    (untracked runtime dirs like .codex/, artifacts/, docs/intake/ must not block cherry-pick).
     cur_branch_proc = _git(proj_path, "rev-parse", "--abbrev-ref", "HEAD")
     cur_branch = cur_branch_proc.stdout.strip() if cur_branch_proc.returncode == 0 else ""
     if cur_branch != branch:
@@ -234,7 +251,7 @@ def reverify_and_reintegrate_task_worktree(
             "commits_ready": commits_to_pick,
             "verification": ver_result,
         }
-    root_status = _git(proj_path, "status", "--porcelain")
+    root_status = _git(proj_path, "status", "--porcelain", "--untracked-files=no")
     root_dirty = _parse_porcelain_files(root_status.stdout) if root_status.returncode == 0 else []
     if root_dirty:
         return {
