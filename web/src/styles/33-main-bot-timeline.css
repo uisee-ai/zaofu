@@ -314,6 +314,10 @@
   text-underline-offset: 2px;
 }
 
+:root[data-theme="dark"] .mb-markdown [style*="--shiki-dark"] {
+  color: var(--shiki-dark) !important;
+}
+
 .mb-html-preview-strip {
   display: flex;
   flex-wrap: wrap;

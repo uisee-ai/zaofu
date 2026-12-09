@@ -428,6 +428,10 @@
 }
 
 .mb-popover-anchor {
+  position: static;
+}
+
+.mb-popover-anchor > .mb-icon-btn {
   position: relative;
 }
 
@@ -461,9 +465,9 @@
 
 .mb-mini-popover {
   position: absolute;
-  right: 0;
+  right: 10px;
   bottom: calc(100% + 8px);
-  width: 248px;
+  width: min(260px, calc(100% - 20px));
   padding: 12px;
   border: 1px solid var(--border);
   border-radius: 11px;
@@ -476,7 +480,7 @@
 }
 
 .mb-stash-popover {
-  width: 290px;
+  width: min(300px, calc(100% - 20px));
 }
 
 .mb-mini-popover-head {
@@ -652,5 +656,38 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Command Palette Main Bot FTS5 hit wrapping */
+.mb-cmd-hits {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mb-cmd-hit-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+}
+
+.mb-cmd-hit-title {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--font-weight-medium);
+}
+
+.mb-cmd-hit-snippet {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.45;
 }
 

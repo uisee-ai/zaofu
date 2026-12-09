@@ -455,3 +455,58 @@ def test_p0_terminal_handoff_resume_single_writer_guard(tmp_path: Path) -> None:
             )
     assert exc_info.value.code == "native_session_in_use"
     assert exc_info.value.status_code == 409
+
+
+def test_live_codex_fixes_permission_rotation_and_btw_sidebar_filtering(tmp_path: Path) -> None:
+    from zf.web.headless_agent import HeadlessTurnResult, KanbanHeadlessAgent
+    from zf.web.main_bot_threads import MainBotThreadMetaStore
+
+    root, state = _setup_state(tmp_path)
+    meta = MainBotThreadMetaStore(state)
+    meta.ensure_thread(project_id="default", conversation_id="kanban-agent:default", thread_id="kanban:default", title="Main")
+    meta.ensure_thread(project_id="default", conversation_id="kanban-agent:default", thread_id="btw-kanban:default", title="Side Q")
+    listed_ids = [t["thread_id"] for t in meta.list_threads(project_id="default", conversation_id="kanban-agent:default")]
+    assert "kanban:default" in listed_ids
+    assert "btw-kanban:default" not in listed_ids
+
+    seen_resumed_sids: list[str] = []
+
+    class _CaptureBackend:
+        backend_id = "codex-headless"
+
+        def available(self) -> bool:
+            return True
+
+        def run_turn(self, **kwargs):
+            seen_resumed_sids.append(str(kwargs.get("provider_session_id") or ""))
+            sid = f"codex-sid-{len(seen_resumed_sids)}"
+            on_sid = kwargs.get("on_session_id")
+            if callable(on_sid):
+                on_sid(sid)
+            return HeadlessTurnResult(
+                ok=True,
+                status="completed",
+                backend="codex-headless",
+                thread_id=str(kwargs.get("thread_id") or ""),
+                provider_session_id=sid,
+                reply="ok",
+                messages=[],
+                usage={},
+                resumed=bool(kwargs.get("provider_session_id")),
+            )
+
+    agent = KanbanHeadlessAgent(
+        state_dir=state,
+        project_root=root,
+        backends={"codex-headless": _CaptureBackend()},
+    )
+    # Turn 1: read_only starts fresh session codex-sid-1
+    r1 = agent.run_turn(backend="codex-headless", message="inspect", thread_key="t-perm", permission_profile="read_only")
+    assert r1.ok and r1.provider_session_id == "codex-sid-1"
+    # Turn 2: crossing read_only -> workspace_writer MUST rotate native session (pass "" instead of stale read-only sid!)
+    r2 = agent.run_turn(backend="codex-headless", message="edit", thread_key="t-perm", permission_profile="workspace_writer")
+    assert r2.ok and r2.provider_session_id == "codex-sid-2"
+    # Turn 3: staying in workspace_writer resumes codex-sid-2 normally
+    r3 = agent.run_turn(backend="codex-headless", message="edit2", thread_key="t-perm", permission_profile="workspace_writer")
+    assert r3.ok
+    assert seen_resumed_sids == ["", "", "codex-sid-2"]

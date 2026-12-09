@@ -60,8 +60,8 @@ export const PERMISSION_TIERS: readonly PermissionTierDescriptor[] = [
     id: "full",
     label: "Full Access",
     shortLabel: "Full",
-    profile: "dangerous_full",
-    description: "Autonomous edits & commands in workspace",
+    profile: "workspace_writer",
+    description: "Autonomous workspace edits & commands without approval prompts",
     tone: "err",
   },
 ] as const;

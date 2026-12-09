@@ -1079,6 +1079,20 @@ class KanbanHeadlessAgent:
                 base_snapshot,
             )
             worktree_rotated = False
+            prev_profile = str((prev_snapshot or {}).get("permission_profile") or "").strip()
+            if (
+                provider_session_id
+                and drift.get("status") != "blocking"
+                and prev_profile
+                and prev_profile != permission_profile
+                and "read_only" in {prev_profile, permission_profile}
+            ):
+                # Rotate native provider session when crossing read_only <-> writer boundary
+                # so provider-pinned developer instructions (e.g. Codex thread/resume) reflect
+                # the new authoritative permission tier while bridging thread context cleanly.
+                provider_session_id = ""
+                worktree_rotated = True
+                base_snapshot = snapshot_with_provider_session(base_snapshot, "")
             if provider_session_id and drift.get("status") == "blocking":
                 if drift_is_in_repo_task_worktree_switch(
                     scope=scope,
@@ -1141,6 +1155,7 @@ class KanbanHeadlessAgent:
                 context=context,
                 context_prelude=bridge_prelude,
                 active_workdir=active_workdir_hint,
+                permission_profile=permission_profile,
             )
             telemetry_launch = self._prepare_telemetry(
                 adapter=adapter,
@@ -1863,6 +1878,7 @@ class KanbanHeadlessAgent:
         context: dict[str, Any],
         context_prelude: str = "",
         active_workdir: str = "",
+        permission_profile: str = "",
     ) -> str:
         from zf.web.headless_methods import document_method_context
         from zf.web.main_bot_memory import build_memory_prompt_section
@@ -1880,6 +1896,18 @@ class KanbanHeadlessAgent:
                 "Claim delivery to the executing worker only from a matching delivery receipt."
             )
         workdir_lines = [f"active_workdir: {active_workdir}"] if active_workdir else []
+        permission_lines: list[str] = []
+        if permission_profile:
+            norm_profile = normalize_kanban_permission_profile(permission_profile)
+            write_note = (
+                "This turn is READ-ONLY: do not modify workspace files."
+                if norm_profile == "read_only"
+                else (
+                    "This turn authorizes direct code/file edits and commands in the active workspace "
+                    "(superseding any earlier read-only turn on this thread)."
+                )
+            )
+            permission_lines.append(f"active_permission_profile: {norm_profile} — {write_note}")
         prelude_lines = ["", context_prelude] if context_prelude else []
         memory_block = build_memory_prompt_section(self.state_dir)
         memory_lines = ["", memory_block] if memory_block else []
@@ -1889,6 +1917,7 @@ class KanbanHeadlessAgent:
             document_method_context(),
             f"project_root: {self.project_root}",
             *workdir_lines,
+            *permission_lines,
             f"state_dir: {self.state_dir}",
             f"task_id: {task_id or ''}",
             f"thread_key: {thread_key}",

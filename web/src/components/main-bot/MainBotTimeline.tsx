@@ -467,7 +467,11 @@ export function MainBotTimeline({
                   <span className="mb-divider-line" />
                   {turn.content && (
                     <details className="mb-divider-summary">
-                      <summary>View compacted summary</summary>
+                      <summary>
+                        {turn.dividerKind === "compact"
+                          ? "View compacted summary"
+                          : "View details"}
+                      </summary>
                       <div className="mb-divider-summary-body">{turn.content}</div>
                     </details>
                   )}

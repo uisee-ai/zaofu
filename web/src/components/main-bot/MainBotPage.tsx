@@ -263,7 +263,13 @@ export function MainBotPage({
           || catalog.models[0];
         if (def) {
           setSelectedModel(def.model);
-          setSelectedEffort(catalog.session_defaults?.effort || def.default_effort || def.efforts[0] || "");
+          const sessionEffort =
+            catalog.session_defaults?.model === def.model
+            && catalog.session_defaults?.effort
+            && def.efforts.includes(catalog.session_defaults.effort)
+              ? catalog.session_defaults.effort
+              : "";
+          setSelectedEffort(sessionEffort || def.default_effort || def.efforts[0] || "");
         }
       })
       .catch(() => {
@@ -271,6 +277,14 @@ export function MainBotPage({
       });
     return () => controller.abort();
   }, [projectId, provider, effectiveThreadId]);
+
+  const activeTurn = useMemo(
+    () =>
+      (runtime?.turns ?? []).find((t) =>
+        ["queued", "submitted", "running", "streaming", "waiting_approval", "waiting_user"].includes(String(t.state || "")),
+      ) ?? null,
+    [runtime],
+  );
 
   const refreshCore = useCallback(() => {
     void loadOverview();
@@ -285,24 +299,15 @@ export function MainBotPage({
   const { liveStream, clearLiveStream } = useMainBotEventStream({
     events,
     effectiveThreadId,
+    hasActiveRun: Boolean(activeTurn),
     onRefreshCore: refreshCore,
     onRefreshArtifacts: refreshArtifacts,
   });
 
-  // Derived rendered turns, active run, pending interactions, context estimate, prompt history
+  // Derived rendered turns, pending interactions, context estimate, prompt history
   const renderedTurns = useMemo(
     () => buildRenderedTurns(runtime, checkpoints, localDividers, optimisticTurns, liveStream),
     [runtime, checkpoints, localDividers, optimisticTurns, liveStream],
-  );
-
-  const activeTurn = useMemo(
-    () =>
-      (runtime?.turns ?? []).find((t) =>
-        ["queued", "submitted", "running", "streaming", "waiting_approval", "waiting_user"].includes(
-          String(t.state || ""),
-        ),
-      ) ?? null,
-    [runtime],
   );
 
   const pendingInteractions = useMemo<WebChatInteraction[]>(
@@ -430,24 +435,31 @@ export function MainBotPage({
       const res = await postAction(
         "chat-orchestrator",
         {
+          project_id: projectId,
+          conversation_id: conversationId,
           message: question,
           thread_key: sideTid,
           backend: provider,
           model: selectedModel || undefined,
+          thinking_level: selectedEffort || undefined,
           reasoning_effort: selectedEffort || undefined,
           permission_profile: "read_only",
           allow_profile_override: true,
           switch_provider: true,
+          sync: true,
         },
         projectId,
       );
-      const reply =
-        String(
-          (res.result as Record<string, unknown> | undefined)?.answer
-            || (res.result as Record<string, unknown> | undefined)?.reply
-            || res.reason
-            || "Side question dispatched to isolated /btw thread.",
-        );
+      const resRec = res as unknown as Record<string, unknown>;
+      const replyObj = resRec.reply as Record<string, unknown> | undefined;
+      const resultObj = res.result as Record<string, unknown> | undefined;
+      const reply = String(
+        replyObj?.answer
+          || resultObj?.answer
+          || resultObj?.reply
+          || res.reason
+          || "Side question dispatched to isolated /btw thread.",
+      );
       setSideMessages((prev) =>
         prev.map((m) => (m.id === botId ? { ...m, content: reply, status: "completed" } : m)),
       );
@@ -601,16 +613,21 @@ export function MainBotPage({
       await postAction(
         "chat-orchestrator",
         {
+          project_id: projectId,
+          conversation_id: conversationId,
           message: composedMessage,
           thread_key: effectiveThreadId,
           backend: provider,
           model: selectedModel || undefined,
+          thinking_level: selectedEffort || undefined,
           reasoning_effort: selectedEffort || undefined,
           permission_profile: tierMeta.profile,
+          dangerous_ack: tierMeta.profile === "dangerous_full" ? true : undefined,
           allow_profile_override: true,
           switch_provider: true,
           image_inputs: imageInputs.length ? imageInputs : undefined,
           attachments: attachmentsPayload.length ? attachmentsPayload : undefined,
+          attachment_refs: attachmentsPayload.length ? attachmentsPayload : undefined,
         },
         projectId,
       );

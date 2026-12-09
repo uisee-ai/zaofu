@@ -188,7 +188,7 @@ class MainBotThreadMetaStore:
         try:
             _ensure_main_bot_tables(conn)
             params: list[Any] = [project_id]
-            where = "t.project_id = ?"
+            where = "t.project_id = ? AND t.thread_id NOT LIKE 'btw-%' AND COALESCE(m.scope_kind, 'project') != 'side_chat'"
             if conversation_id:
                 where += " AND t.conversation_id = ?"
                 params.append(conversation_id)

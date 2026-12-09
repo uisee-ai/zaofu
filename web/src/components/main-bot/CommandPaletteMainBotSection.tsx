@@ -98,14 +98,14 @@ export function CommandPaletteMainBotSection({
         <div className="mb-cmd-hits" data-testid="cmd-palette-fts-hits">
           {hits.map((hit) => (
             <button
-              className="inline-row"
+              className="inline-row mb-cmd-hit-row"
               key={hit.message_id}
               type="button"
               data-testid="cmd-palette-fts-hit"
               onClick={() => onSelectThread(hit.thread_id)}
             >
-              <span>{hit.thread_title || hit.thread_id}</span>
-              <span className="muted">{renderHighlightedText(hit.snippet)}</span>
+              <span className="mb-cmd-hit-title">{hit.thread_title || hit.thread_id}</span>
+              <span className="muted mb-cmd-hit-snippet">{renderHighlightedText(hit.snippet)}</span>
             </button>
           ))}
         </div>

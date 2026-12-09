@@ -76,6 +76,7 @@ def _headless_chat_sync(payload: dict[str, Any]) -> bool:
 def _headless_thinking_level(payload: dict[str, Any]) -> str:
     return str(
         payload.get("thinking_level")
+        or payload.get("reasoning_effort")
         or os.environ.get("ZF_KANBAN_AGENT_HEADLESS_THINKING_LEVEL", "")
     ).strip()
 
@@ -424,7 +425,12 @@ def handle_headless_kanban_agent_chat(
         project_id = project_id or project_root.name or "default"
         conversation_id = conversation_id or f"kanban-agent:{project_id}"
         thread_key = run_thread_id
-    if durable_run is not None and permission_profile in {"workspace_writer", "isolated_writer", "dangerous_full"}:
+    if durable_run is not None and permission_profile in {
+        "project_writer",
+        "workspace_writer",
+        "isolated_writer",
+        "dangerous_full",
+    }:
         try:
             from zf.web.main_bot_checkpoints import capture_turn_checkpoint
 
