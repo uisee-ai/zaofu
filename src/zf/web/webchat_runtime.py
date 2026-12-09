@@ -66,7 +66,11 @@ def prepare_durable_webchat_run(
         if isinstance((current_profile or {}).get("profile"), dict)
         else {}
     )
-    if profile_body and not bool(payload.get("switch_provider")):
+    if profile_body and not bool(
+        payload.get("switch_provider")
+        or payload.get("allow_profile_override")
+        or payload.get("permission_override")
+    ):
         profile_backend = str(profile_body.get("provider") or "")
         profile_permission = str(profile_body.get("permission_profile") or "")
         if profile_backend and profile_backend != backend:
@@ -142,6 +146,26 @@ def prepare_durable_webchat_run(
             message_id=user_message_id,
             attachment_refs=list(payload.get("attachment_refs") or []),
         )
+        try:
+            from zf.web.main_bot_runtime import MainBotThreadMetaStore
+
+            meta_store = MainBotThreadMetaStore(state_dir)
+            meta_store.auto_title_if_empty(
+                project_id=project_id,
+                conversation_id=conversation_id,
+                thread_id=thread_id,
+                prompt=message,
+            )
+            meta_store.index_message(
+                message_id=user_message_id,
+                project_id=project_id,
+                conversation_id=conversation_id,
+                thread_id=thread_id,
+                role="user",
+                content=message,
+            )
+        except Exception:
+            pass
     compact_summary = conversations.latest_summary(
         project_id=project_id,
         conversation_id=conversation_id,

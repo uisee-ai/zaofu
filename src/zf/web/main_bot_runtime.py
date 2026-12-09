@@ -1,0 +1,598 @@
+"""Main Bot (ZF-SPEC-008) runtime services: multimodal images, 5-provider cached
+model catalog, blocking tool approvals, thread lifecycle + FTS5 search, queue
+edit leases, real compaction, and structured diagnostics.
+"""
+
+from __future__ import annotations
+
+import base64
+import mimetypes
+import re
+import shutil
+import subprocess
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Mapping
+
+from zf.core.config.provider_registry import (
+    canonical_headless_backend_id,
+    get_provider_descriptor,
+    resolve_cli_binary,
+)
+from zf.core.security.redaction import redact_obj, redact_text
+from zf.web.agent_artifact_store import AgentArtifactStore
+from zf.web.agent_runtime_db import digest_json, transaction, utc_now
+from zf.web.agent_turn_store import AgentTurnStore
+from zf.web.main_bot_threads import (
+    MainBotThreadMetaStore,
+    execute_thread_clear,
+    execute_thread_compact,
+)
+
+# ── 1. Cached 5-Provider Model Catalog (MB5) ─────────────────────────────────
+
+_CATALOG_TTL_SECONDS = 180.0
+_CATALOG_CACHE_LOCK = threading.Lock()
+_CATALOG_CACHE: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+
+_CURATED_CATALOGS: dict[str, list[dict[str, Any]]] = {
+    "claude-headless": [
+        {"model": "claude-opus-4-6", "label": "Claude Opus 4.6", "default": True, "default_effort": "high", "efforts": ["low", "medium", "high", "max"]},
+        {"model": "claude-sonnet-4-6", "label": "Claude Sonnet 4.6", "default": False, "default_effort": "medium", "efforts": ["low", "medium", "high", "max"]},
+        {"model": "claude-haiku-4-5", "label": "Claude Haiku 4.5", "default": False, "default_effort": "low", "efforts": ["low", "medium", "high"]},
+    ],
+    "codex-headless": [
+        {"model": "gpt-5.4", "label": "GPT-5.4", "default": True, "default_effort": "high", "efforts": ["low", "medium", "high", "xhigh"]},
+        {"model": "gpt-5.3-codex", "label": "GPT-5.3 Codex", "default": False, "default_effort": "high", "efforts": ["low", "medium", "high", "xhigh"]},
+        {"model": "gpt-5.3-codex-mini", "label": "GPT-5.3 Codex Mini", "default": False, "default_effort": "medium", "efforts": ["low", "medium", "high"]},
+    ],
+    "dsh-headless": [
+        {"model": "deepseek-reasoner", "label": "DeepSeek Reasoner", "default": True, "default_effort": "high", "efforts": ["medium", "high"]},
+        {"model": "deepseek-chat", "label": "DeepSeek Chat", "default": False, "default_effort": "medium", "efforts": ["low", "medium", "high"]},
+    ],
+    "qoder-headless": [
+        {"model": "qoder-pro", "label": "Qoder Pro", "default": True, "default_effort": "high", "efforts": ["low", "medium", "high"]},
+        {"model": "qoder-fast", "label": "Qoder Fast", "default": False, "default_effort": "medium", "efforts": ["low", "medium"]},
+    ],
+    "antigravity-headless": [
+        {"model": "gemini-4-neon-high", "label": "Gemini 4 Neon (High)", "default": True, "default_effort": "high", "efforts": ["low", "medium", "high", "xhigh"]},
+        {"model": "gemini-4-neon-xhigh", "label": "Gemini 4 Neon (XHigh)", "default": False, "default_effort": "xhigh", "efforts": ["low", "medium", "high", "xhigh"]},
+        {"model": "gemini-4-carbon-high", "label": "Gemini 4 Carbon (High)", "default": False, "default_effort": "high", "efforts": ["low", "medium", "high"]},
+        {"model": "claude-opus-5-5-high", "label": "Claude Opus 5.5 (High)", "default": False, "default_effort": "high", "efforts": ["low", "medium", "high"]},
+        {"model": "claude-sonnet-5-5-high", "label": "Claude Sonnet 5.5 (High)", "default": False, "default_effort": "high", "efforts": ["low", "medium", "high"]},
+    ],
+}
+
+
+def invalidate_model_catalog_cache(project_root: Path | None = None, backend: str = "") -> None:
+    with _CATALOG_CACHE_LOCK:
+        if project_root is None and not backend:
+            _CATALOG_CACHE.clear()
+            return
+        root_key = str(project_root.resolve()) if project_root is not None else ""
+        canonical = canonical_headless_backend_id(backend) if backend else ""
+        for key in list(_CATALOG_CACHE):
+            if (not root_key or key[0] == root_key) and (not canonical or key[1] == canonical):
+                _CATALOG_CACHE.pop(key, None)
+
+
+def _probe_antigravity_models() -> list[dict[str, Any]]:
+    binary = resolve_cli_binary("antigravity")
+    if not binary:
+        return []
+    try:
+        proc = subprocess.run(
+            [binary, "models"],
+            capture_output=True,
+            text=True,
+            timeout=6.0,
+            check=False,
+        )
+    except Exception:
+        return []
+    if proc.returncode != 0:
+        return []
+    rows: list[dict[str, Any]] = []
+    for raw in proc.stdout.splitlines():
+        line = re.sub(r"\x1b\[[0-9;]*[a-zA-Z]|\r[^\n]*", "", raw).strip()
+        if not line or line.lower().startswith("fetching"):
+            continue
+        parts = re.split(r"\s{2,}", line, maxsplit=1)
+        model_id = parts[0].strip()
+        if not model_id or " " in model_id or len(model_id) > 128:
+            continue
+        label = parts[1].strip() if len(parts) > 1 else model_id
+        efforts = ["low", "medium", "high", "xhigh"] if "neon" in model_id or "hydrogen" in model_id else ["low", "medium", "high"]
+        default_effort = "xhigh" if model_id.endswith("-xhigh") else ("low" if model_id.endswith("-low") else ("medium" if model_id.endswith("-medium") else "high"))
+        rows.append({
+            "model": model_id,
+            "label": label,
+            "default": len(rows) == 0,
+            "default_effort": default_effort,
+            "efforts": efforts,
+        })
+    return rows
+
+
+def provider_model_catalog(
+    project_root: Path,
+    *,
+    backend: str = "codex-headless",
+    state_dir: Path | None = None,
+    thread_key: str = "",
+    task_id: str = "",
+    refresh: bool = False,
+) -> dict[str, Any]:
+    """Return cached model & reasoning-effort catalog for any of the 5 target providers."""
+    canonical = canonical_headless_backend_id(backend) or str(backend or "codex-headless").strip()
+    cache_key = (str(project_root.resolve()), canonical)
+    now = time.monotonic()
+    if not refresh:
+        with _CATALOG_CACHE_LOCK:
+            hit = _CATALOG_CACHE.get(cache_key)
+            if hit is not None and (now - hit[0]) < _CATALOG_TTL_SECONDS:
+                return {**hit[1], "cached": True}
+
+    result: dict[str, Any] | None = None
+    source = "curated"
+    if canonical == "codex-headless":
+        try:
+            from zf.web.kanban_model_catalog import codex_model_catalog
+
+            live = codex_model_catalog(
+                project_root, state_dir=state_dir, thread_key=thread_key, task_id=task_id,
+            )
+            if isinstance(live, dict) and live.get("models"):
+                result = {
+                    "schema_version": "kanban-model-catalog.v1",
+                    "backend": canonical,
+                    "supported": True,
+                    "source": "provider_live",
+                    "models": list(live["models"]),
+                    "session_defaults": live.get("session_defaults") or {"model": None, "effort": None, "source": "provider_config"},
+                }
+                source = "provider_live"
+        except Exception:
+            result = None
+    elif canonical == "antigravity-headless":
+        live_rows = _probe_antigravity_models()
+        if live_rows:
+            result = {
+                "schema_version": "kanban-model-catalog.v1",
+                "backend": canonical,
+                "supported": True,
+                "source": "provider_live",
+                "models": live_rows,
+                "session_defaults": {"model": live_rows[0]["model"], "effort": live_rows[0]["default_effort"], "source": "provider_cli"},
+            }
+            source = "provider_live"
+
+    if result is None:
+        desc = get_provider_descriptor(canonical)
+        curated = [dict(row) for row in _CURATED_CATALOGS.get(canonical, [])]
+        default_row = next((r for r in curated if r.get("default")), curated[0] if curated else None)
+        result = {
+            "schema_version": "kanban-model-catalog.v1",
+            "backend": canonical,
+            "supported": bool(curated or (desc and desc.supports_model_selection)),
+            "source": source,
+            "models": curated,
+            "session_defaults": {
+                "model": default_row["model"] if default_row else None,
+                "effort": default_row["default_effort"] if default_row else None,
+                "source": "curated_baseline",
+            },
+        }
+
+    with _CATALOG_CACHE_LOCK:
+        _CATALOG_CACHE[cache_key] = (now, dict(result))
+    return {**result, "cached": False}
+
+
+# ── 2. Multimodal Image Inputs Resolution (MB3 P0 Fix) ───────────────────────
+
+_IMAGE_MEDIA_PREFIX = "image/"
+_MAX_IMAGE_BYTES = 10 * 1024 * 1024
+
+
+def resolve_image_inputs_for_attachments(
+    state_dir: Path,
+    project_root: Path,
+    attachment_refs: list[Any] | None,
+    *,
+    project_id: str = "",
+) -> list[dict[str, str]]:
+    """Resolve uploaded image attachments into provider-ready `image_inputs`."""
+    if not attachment_refs:
+        return []
+    artifacts = AgentArtifactStore(state_dir, project_root=project_root)
+    resolved: list[dict[str, str]] = []
+    seen_paths: set[str] = set()
+    for item in attachment_refs:
+        if isinstance(item, Mapping):
+            # Support direct inline data_url / path entries as well as artifact refs.
+            data_url = str(item.get("data_url") or "").strip()
+            media_type = str(item.get("media_type") or item.get("mime_type") or "").strip().lower()
+            name = str(item.get("name") or item.get("logical_name") or "image").strip()
+            if data_url.startswith("data:image/") and ";base64," in data_url:
+                header, b64 = data_url.split(";base64,", 1)
+                mt = header.removeprefix("data:") or media_type or "image/png"
+                resolved.append({"media_type": mt, "data": b64, "base64": b64, "name": name})
+                continue
+            ref = str(item.get("version_id") or item.get("artifact_ref") or item.get("ref") or item.get("path") or "").strip()
+        else:
+            ref = str(item or "").strip()
+        if not ref:
+            continue
+        path = _resolve_artifact_image_path(artifacts, state_dir, project_root, ref, project_id=project_id)
+        if path is None or not path.is_file():
+            continue
+        key = str(path.resolve())
+        if key in seen_paths:
+            continue
+        mime = (mimetypes.guess_type(path.name)[0] or "").lower()
+        if not mime.startswith(_IMAGE_MEDIA_PREFIX):
+            # Try artifact version media_type fallback
+            mime = _lookup_artifact_media_type(artifacts, ref, project_id=project_id)
+        if not mime.startswith(_IMAGE_MEDIA_PREFIX):
+            continue
+        try:
+            raw = path.read_bytes()
+        except OSError:
+            continue
+        if not raw or len(raw) > _MAX_IMAGE_BYTES:
+            continue
+        seen_paths.add(key)
+        b64 = base64.b64encode(raw).decode("ascii")
+        resolved.append({
+            "path": key,
+            "media_type": mime,
+            "data": b64,
+            "base64": b64,
+            "name": path.name,
+        })
+    return resolved
+
+
+def _lookup_artifact_media_type(artifacts: AgentArtifactStore, ref: str, *, project_id: str = "") -> str:
+    clean = ref.removeprefix("artifact://").split("/")[-1].strip()
+    if not clean:
+        return ""
+    try:
+        version = artifacts.get(clean, project_id=project_id)
+        if not artifacts.access_allowed(version, principal="kanban-agent"):
+            return ""
+        return str(version.get("media_type") or "").lower()
+    except Exception:
+        return ""
+
+
+def _resolve_artifact_image_path(
+    artifacts: AgentArtifactStore,
+    state_dir: Path,
+    project_root: Path,
+    ref: str,
+    *,
+    project_id: str = "",
+) -> Path | None:
+    if ref.startswith("artifact://"):
+        parts = ref.removeprefix("artifact://").split("/")
+        version_id = parts[-1].strip()
+        try:
+            ver = artifacts.get(version_id, project_id=project_id)
+            if not artifacts.access_allowed(ver, principal="kanban-agent"):
+                return None
+            storage_ref = str(ver.get("storage_ref") or "").strip()
+            if storage_ref:
+                candidate = Path(storage_ref)
+                if not candidate.is_absolute():
+                    candidate = (Path(state_dir) / candidate).resolve()
+                return candidate
+        except Exception:
+            return None
+    # Try direct version_id lookup
+    if re.fullmatch(r"[A-Za-z0-9._-]{4,128}", ref):
+        try:
+            ver = artifacts.get(ref, project_id=project_id)
+            if not artifacts.access_allowed(ver, principal="kanban-agent"):
+                return None
+            storage_ref = str(ver.get("storage_ref") or "").strip()
+            if storage_ref:
+                candidate = Path(storage_ref)
+                if not candidate.is_absolute():
+                    candidate = (Path(state_dir) / candidate).resolve()
+                return candidate
+        except Exception:
+            pass
+    # Safe relative/absolute path restricted to state_dir or project_root
+    raw_path = Path(ref)
+    if not raw_path.is_absolute():
+        raw_path = (Path(project_root) / raw_path).resolve()
+    else:
+        raw_path = raw_path.resolve()
+    allowed_roots = (Path(state_dir).resolve(), Path(project_root).resolve())
+    if any(raw_path.is_relative_to(root) for root in allowed_roots) and raw_path.is_file():
+        return raw_path
+    return None
+
+
+# ── 3. Blocking Real-Time Tool Approval Broker (MB6 P0 Fix) ──────────────────
+
+@dataclass
+class _PendingApprovalSlot:
+    event: threading.Event
+    response: dict[str, Any] | None = None
+
+
+class ToolApprovalBroker:
+    """In-process blocking rendezvous between provider tool callbacks and HTTP answers."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._slots: dict[str, _PendingApprovalSlot] = {}
+        self._session_allows: dict[str, set[str]] = {}
+
+    def is_allowed_for_session(self, session_scope: str, tool_key: str) -> bool:
+        with self._lock:
+            return tool_key in self._session_allows.get(session_scope, set())
+
+    def remember_session_allow(self, session_scope: str, tool_key: str) -> None:
+        if not session_scope or not tool_key:
+            return
+        with self._lock:
+            self._session_allows.setdefault(session_scope, set()).add(tool_key)
+
+    def clear_session(self, session_scope: str) -> None:
+        with self._lock:
+            self._session_allows.pop(session_scope, None)
+
+    def request_and_wait(
+        self,
+        *,
+        state_dir: Path,
+        turn_id: str,
+        attempt_id: str = "",
+        session_scope: str = "",
+        tool_name: str,
+        tool_input: Any,
+        options: list[dict[str, Any]] | None = None,
+        timeout_s: float = 300.0,
+        on_created: Any = None,
+    ) -> dict[str, Any]:
+        tool_key = str(tool_name or "tool").strip().lower()
+        if session_scope and self.is_allowed_for_session(session_scope, tool_key):
+            return {"decision": "allow", "scope": "session_cached"}
+
+        store = AgentTurnStore(state_dir)
+        sanitized_input = redact_obj(tool_input)
+        interaction, _created = store.request_interaction(
+            turn_id=turn_id,
+            attempt_id=attempt_id,
+            kind="tool_approval",
+            request={
+                "tool": str(tool_name or "tool"),
+                "args_digest": digest_json(sanitized_input),
+                "title": f"Approve {tool_name or 'tool'}",
+                "input": sanitized_input,
+                "options": list(options or [
+                    {"id": "allow_once", "label": "Allow once", "behavior": "allow"},
+                    {"id": "allow_session", "label": "Allow for session", "behavior": "allow"},
+                    {"id": "deny", "label": "Decline", "behavior": "deny"},
+                ]),
+                "supports_decline_words": True,
+            },
+        )
+        interaction_id = str(interaction["interaction_id"])
+        slot = _PendingApprovalSlot(event=threading.Event())
+        with self._lock:
+            self._slots[interaction_id] = slot
+        if callable(on_created):
+            try:
+                on_created(interaction)
+            except Exception:
+                pass
+        try:
+            signaled = slot.event.wait(timeout=max(1.0, float(timeout_s)))
+            if not signaled or slot.response is None:
+                return {"decision": "deny", "reason": "approval timed out"}
+            resp = dict(slot.response)
+            decision = str(resp.get("decision") or resp.get("option_id") or "deny").strip().lower()
+            if decision in {"allow_session", "accept_for_session", "always_allow_session"} and session_scope:
+                self.remember_session_allow(session_scope, tool_key)
+                resp["decision"] = "allow"
+            elif decision in {"allow", "allow_once", "approve", "approved", "accept"}:
+                resp["decision"] = "allow"
+            else:
+                resp["decision"] = "deny"
+            return resp
+        finally:
+            with self._lock:
+                self._slots.pop(interaction_id, None)
+
+    def resolve(self, interaction_id: str, response: Mapping[str, Any]) -> bool:
+        with self._lock:
+            slot = self._slots.get(str(interaction_id))
+            if slot is None:
+                return False
+            slot.response = dict(response)
+            slot.event.set()
+            return True
+
+
+TOOL_APPROVAL_BROKER = ToolApprovalBroker()
+
+
+# ── 4. Queue Edit Lease & Reorder (MB4) ──────────────────────────────────────
+
+class QueueEditLeaseManager:
+    """Prevents background dispatch from consuming a queued item while the user edits it."""
+
+    def __init__(self, *, default_ttl_s: float = 120.0) -> None:
+        self._ttl_s = default_ttl_s
+        self._lock = threading.Lock()
+        self._leases: dict[str, tuple[str, float]] = {}
+
+    def acquire(self, queue_id: str, *, owner: str = "web", ttl_s: float | None = None) -> dict[str, Any]:
+        now = time.monotonic()
+        expires = now + (ttl_s if ttl_s is not None else self._ttl_s)
+        with self._lock:
+            self._prune(now)
+            self._leases[queue_id] = (owner, expires)
+        return {"queue_id": queue_id, "owner": owner, "leased": True, "ttl_seconds": int(ttl_s or self._ttl_s)}
+
+    def release(self, queue_id: str) -> None:
+        with self._lock:
+            self._leases.pop(queue_id, None)
+
+    def is_leased(self, queue_id: str) -> bool:
+        now = time.monotonic()
+        with self._lock:
+            self._prune(now)
+            return queue_id in self._leases
+
+    def leased_ids(self) -> list[str]:
+        now = time.monotonic()
+        with self._lock:
+            self._prune(now)
+            return sorted(self._leases.keys())
+
+    def _prune(self, now: float) -> None:
+        for qid, (_owner, exp) in list(self._leases.items()):
+            if exp <= now:
+                self._leases.pop(qid, None)
+
+
+QUEUE_EDIT_LEASES = QueueEditLeaseManager()
+
+
+def update_queued_item(state_dir: Path, *, project_id: str, queue_id: str, message: str) -> dict[str, Any]:
+    text = str(message or "").strip()
+    if not text:
+        raise ValueError("queued message cannot be empty")
+    now = utc_now()
+    with transaction(state_dir) as conn:
+        row = conn.execute(
+            "SELECT * FROM webchat_queue WHERE queue_id = ? AND project_id = ?",
+            (queue_id, project_id),
+        ).fetchone()
+        if row is None:
+            raise KeyError(f"queued item not found: {queue_id}")
+        if str(row["state"]) != "queued":
+            raise ValueError(f"queued item {queue_id} is no longer editable (state={row['state']})")
+        conn.execute(
+            "UPDATE webchat_queue SET message = ?, updated_at = ? WHERE queue_id = ?",
+            (text, now, queue_id),
+        )
+        updated = conn.execute("SELECT * FROM webchat_queue WHERE queue_id = ?", (queue_id,)).fetchone()
+    QUEUE_EDIT_LEASES.release(queue_id)
+    return {
+        "queue_id": str(updated["queue_id"]),
+        "thread_id": str(updated["thread_id"]),
+        "message": str(updated["message"]),
+        "state": str(updated["state"]),
+        "updated_at": str(updated["updated_at"]),
+    }
+
+
+def reorder_queued_items(
+    state_dir: Path, *, project_id: str, thread_id: str, queue_ids: list[str],
+) -> list[str]:
+    clean_ids = [str(qid).strip() for qid in queue_ids if str(qid).strip()]
+    if not clean_ids:
+        return []
+    base = time.time()
+    with transaction(state_dir) as conn:
+        for idx, qid in enumerate(clean_ids):
+            # Adjust created_at monotonically to preserve explicit ordering under existing ORDER BY created_at.
+            ts = f"2099-01-01T00:00:{idx:02d}.{int((base % 1) * 1000000):06d}Z" if idx < 60 else utc_now()
+            conn.execute(
+                "UPDATE webchat_queue SET created_at = ?, updated_at = ? WHERE queue_id = ? AND project_id = ? AND thread_id = ? AND state = 'queued'",
+                (ts, utc_now(), qid, project_id, thread_id),
+            )
+    return clean_ids
+
+
+
+# ── 5. Turn Parts Hydration & Structured Diagnostics (MB8) ───────────────────
+
+def hydrate_recent_turn_parts(
+    turns: AgentTurnStore,
+    turn_rows: list[dict[str, Any]],
+    *,
+    max_turns: int = 24,
+    max_parts_per_turn: int = 80,
+) -> dict[str, list[dict[str, Any]]]:
+    """Hydrate persisted `webchat_part` records so page refresh never drops tool/thinking traces."""
+    hydrated: dict[str, list[dict[str, Any]]] = {}
+    for row in turn_rows[-max_turns:]:
+        tid = str(row.get("turn_id") or "")
+        if not tid:
+            continue
+        try:
+            replayed = turns.replay_parts(tid, after_seq=0, limit=max_parts_per_turn)
+            parts = replayed.get("items") or replayed.get("parts") or []
+            if parts:
+                hydrated[tid] = parts
+        except Exception:
+            continue
+    return hydrated
+
+
+def build_turn_diagnostics(turn: Mapping[str, Any], parts: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Build LoopForge-inspired staged failure/execution diagnostics for any turn."""
+    state = str(turn.get("state") or "")
+    reason = str(turn.get("terminal_reason") or "")
+    lower = reason.lower()
+    stage = "execution"
+    remediation = "Retry this turn or inspect the latest tool output."
+    if any(tok in lower for tok in ("unavailable", "not found", "binary", "cli")):
+        stage = "setup"
+        remediation = "Verify the selected coding CLI is installed on PATH or switch to an available provider."
+    elif any(tok in lower for tok in ("auth", "login", "401", "403", "token", "oauth")):
+        stage = "provider"
+        remediation = "Re-authenticate the provider CLI or switch to another configured provider."
+    elif any(tok in lower for tok in ("rate limit", "429", "quota", "usage limit")):
+        stage = "provider"
+        remediation = "Wait for provider quota reset or hand off this thread to another provider."
+    elif any(tok in lower for tok in ("timeout", "timed out", "connection", "eof", "broken pipe")):
+        stage = "connection"
+        remediation = "Check local provider process health; avoid blind resend if input delivery was unknown."
+    elif any(tok in lower for tok in ("sandbox", "permission", "drift")):
+        stage = "orchestration"
+        remediation = "Review permission profile or retry with full access (`workspace_writer`)."
+    elif any(tok in lower for tok in ("json", "protocol", "rpc", "acp")):
+        stage = "protocol"
+        remediation = "Inspect provider stderr or upgrade the CLI to a verified protocol version."
+    return {
+        "schema_version": "main-bot-diagnostics.v1",
+        "turn_id": str(turn.get("turn_id") or ""),
+        "backend": str(turn.get("backend") or ""),
+        "state": state,
+        "stage": stage,
+        "terminal_reason": redact_text(reason),
+        "remediation": remediation,
+        "provider_session_id": str(turn.get("provider_session_id") or ""),
+        "permission_profile": str(turn.get("permission_profile") or ""),
+        "part_count": len(parts or []),
+        "created_at": str(turn.get("created_at") or ""),
+        "updated_at": str(turn.get("updated_at") or ""),
+        "cli_available": bool(resolve_cli_binary(str(turn.get("backend") or "")) or shutil.which("claude")),
+    }
+
+
+__all__ = [
+    "MainBotThreadMetaStore",
+    "QUEUE_EDIT_LEASES",
+    "TOOL_APPROVAL_BROKER",
+    "build_turn_diagnostics",
+    "execute_thread_clear",
+    "execute_thread_compact",
+    "hydrate_recent_turn_parts",
+    "invalidate_model_catalog_cache",
+    "provider_model_catalog",
+    "reorder_queued_items",
+    "resolve_image_inputs_for_attachments",
+    "update_queued_item",
+]

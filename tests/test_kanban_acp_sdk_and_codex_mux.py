@@ -390,7 +390,8 @@ def test_web_kanban_accepts_acp_providers_and_model_catalog_supports_backend_par
         )
         assert catalog.status_code == 200, catalog.text
         assert catalog.json()["backend"] == "qoder-headless"
-        assert catalog.json()["supported"] is False
+        assert catalog.json()["supported"] is True
+        assert len(catalog.json()["models"]) >= 1
 
         resp = client.post(
             "/api/actions/chat-orchestrator",

@@ -459,6 +459,8 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset({
     "agent.session.interaction.answered", "agent.session.queue.recorded",
     "agent.session.control.recorded", "agent.session.turn.recovery_queued",
     "agent.session.turn.recovery_failed",
+    "agent.session.compacted", "agent.session.cleared",
+    "agent.session.rewound", "agent.session.secret.stored",
     "agent.artifact.captured", "agent.artifact.published",
     "agent.artifact.adopted", "agent.profile.proposed", "agent.profile.applied",
     "provider.permission.snapshot.recorded",

@@ -44,6 +44,13 @@ from zf.web.agent_turn_contract import (
     TURN_TERMINAL_STATES,
 )
 from zf.web.agent_webchat_contract import build_legacy_shadow_projection, capabilities_for_surface
+from zf.web.main_bot_runtime import (
+    MainBotThreadMetaStore,
+    QUEUE_EDIT_LEASES,
+    TOOL_APPROVAL_BROKER,
+    hydrate_recent_turn_parts,
+    provider_model_catalog,
+)
 from zf.web.projections.request_util import _request_json
 from zf.web.webchat_runtime import durable_webchat_enabled
 
@@ -109,6 +116,12 @@ def build_webchat_router(
         current_profile = AgentProfileBuilder(
             ctx.state_dir, project_root=ctx.project_root,
         ).current("kanban-agent")
+        listed_turns = turns.list_turns(
+            project_id=project_id,
+            conversation_id=conversation_id,
+            thread_id=thread_id,
+            limit=160,
+        )
         payload = {
             "schema_version": "webchat-runtime.v1",
             "rollout": {
@@ -119,13 +132,9 @@ def build_webchat_router(
             "project_id": project_id,
             "conversation_id": conversation_id,
             "thread_id": thread_id,
-            "capabilities": capabilities_for_surface(surface, native_steer=False),
-            "turns": turns.list_turns(
-                project_id=project_id,
-                conversation_id=conversation_id,
-                thread_id=thread_id,
-                limit=160,
-            ),
+            "capabilities": capabilities_for_surface(surface, native_steer=True),
+            "turns": listed_turns,
+            "turn_parts": hydrate_recent_turn_parts(turns, listed_turns),
             "interactions": turns.list_interactions(
                 project_id=project_id,
                 conversation_id=conversation_id,
@@ -139,6 +148,7 @@ def build_webchat_router(
                 include_terminal=True,
                 terminal_limit=4,
             ),
+            "queue_leased_ids": QUEUE_EDIT_LEASES.leased_ids(),
             "control_receipts": turns.list_control_receipts(
                 project_id=project_id,
                 conversation_id=conversation_id,
@@ -148,6 +158,10 @@ def build_webchat_router(
                 project_id=project_id,
                 conversation_id=conversation_id,
             ) if conversation_id else [],
+            "thread_meta": MainBotThreadMetaStore(ctx.state_dir).list_threads(
+                project_id=project_id,
+                conversation_id=conversation_id,
+            ),
             "messages": conversations.list_messages(
                 project_id=project_id,
                 conversation_id=conversation_id,
@@ -176,27 +190,29 @@ def build_webchat_router(
     @router.get("/api/projects/{project_id}/webchat/model-catalog")
     def model_catalog(
         project_id: str, request: Request, thread_key: str = "", task_id: str = "",
-        backend: str = "codex-headless",
+        backend: str = "codex-headless", refresh: bool = False, cached: bool = False,
         authorization: str | None = Header(default=None),
         x_zf_web_token: str | None = Header(default=None),
     ) -> JSONResponse:
         denied = auth("chat-orchestrator", request, authorization, x_zf_web_token)
         if denied is not None:
             return denied
-        from zf.core.config.provider_registry import canonical_headless_backend_id, get_provider_descriptor
+        from zf.core.config.provider_registry import canonical_headless_backend_id
         from zf.web.kanban_model_catalog import codex_model_catalog
 
         ctx = resolve_ctx(project_id)
         canonical = canonical_headless_backend_id(backend) or backend
-        if canonical != "codex-headless":
-            desc = get_provider_descriptor(canonical)
-            return JSONResponse({
-                "schema_version": "kanban-model-catalog.v1",
-                "backend": canonical,
-                "supported": bool(desc and desc.supports_model_catalog),
-                "models": [],
-                "reason": "dynamic model catalog is currently supported for codex-headless only",
-            })
+        if canonical != "codex-headless" or cached:
+            return JSONResponse(
+                provider_model_catalog(
+                    ctx.project_root,
+                    backend=canonical,
+                    state_dir=ctx.state_dir,
+                    thread_key=thread_key,
+                    task_id=task_id,
+                    refresh=refresh,
+                )
+            )
         if not _MODEL_CATALOG_LOCK.acquire(timeout=20):
             raise HTTPException(503, "model catalog is busy; retry")
         try:
@@ -265,7 +281,10 @@ def build_webchat_router(
             "resume_requested": payload.get("resume") is not False,
         })
         resumed = None
-        if (
+        if consumed and item.get("kind") == "tool_approval":
+            woke = TOOL_APPROVAL_BROKER.resolve(interaction_id, item.get("response") or {})
+            resumed = {"status": "delivered_to_provider" if woke else "resolved_recorded"}
+        elif (
             consumed
             and payload.get("resume") is not False
             and resume_turn is not None
