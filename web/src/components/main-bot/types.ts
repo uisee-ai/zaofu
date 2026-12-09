@@ -136,6 +136,8 @@ export interface MainBotRenderedTurn {
   errorMessage?: string;
 }
 
+import type { TerminalProvider } from "../terminal/types";
+
 export function normalizeProviderId(raw: string | undefined): MainBotProviderId {
   const value = String(raw || "").trim().toLowerCase();
   if (value.startsWith("claude")) return "claude-headless";
@@ -144,6 +146,15 @@ export function normalizeProviderId(raw: string | undefined): MainBotProviderId 
   if (value.startsWith("qoder")) return "qoder-headless";
   if (value.startsWith("antigravity") || value === "agy") return "antigravity-headless";
   return "claude-headless";
+}
+
+export function toTerminalProvider(raw: string | undefined): TerminalProvider {
+  const norm = normalizeProviderId(raw);
+  if (norm === "codex-headless") return "codex";
+  if (norm === "dsh-headless") return "dsh";
+  if (norm === "qoder-headless") return "qoder";
+  if (norm === "antigravity-headless") return "antigravity";
+  return "claude-code";
 }
 
 export function providerLabel(raw: string | undefined): string {

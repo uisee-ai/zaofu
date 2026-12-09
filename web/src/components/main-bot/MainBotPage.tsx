@@ -19,6 +19,7 @@ import {
   getMainBotSkillsCommands,
   listMainBotCheckpoints,
   patchMainBotThread,
+  rewindMainBotThread,
   type MainBotCheckpoint,
   type MainBotDiffResponse,
   type MainBotMemoryResponse,
@@ -30,15 +31,19 @@ import {
 } from "../../api/mainBotClient";
 import type { RecentEvent, Snapshot, WebChatInteraction, WebChatRuntime } from "../../api/types";
 import { allBoardTasks } from "../../app/shared";
+import type { TerminalHandoffRequest } from "../terminal/TerminalDrawer";
 import { MainBotComposer } from "./MainBotComposer";
 import { MainBotHeader } from "./MainBotHeader";
+import { MainBotRewindModal } from "./MainBotRewindModal";
 import { MainBotRightSurface } from "./MainBotRightSurface";
 import { MainBotTimeline } from "./MainBotTimeline";
 import { ThreadAttentionSidebar } from "./ThreadAttentionSidebar";
-import { buildRenderedTurns } from "./turnProjection";
+import { buildRenderedTurns, serializeComposerChips } from "./turnProjection";
+import { useMainBotEventStream } from "./useMainBotEventStream";
 import {
   normalizeProviderId,
   PERMISSION_TIERS,
+  toTerminalProvider,
   type ComposerChip,
   type MainBotProviderId,
   type MainBotRenderedTurn,
@@ -53,9 +58,12 @@ export interface MainBotPageProps {
   projectName: string;
   snapshot: Snapshot | null;
   events: RecentEvent[];
-  onOpenTerminal: () => void;
+  onOpenTerminal: (handoff?: TerminalHandoffRequest) => void;
   consumeTerminalQuote?: (project: string, target: string) => string;
   onNeedsYouCountChange?: (count: number) => void;
+  externalThreadId?: string;
+  externalThreadNonce?: number;
+  externalNewChatNonce?: number;
 }
 
 const EMPTY_COUNTS: Record<ThreadAttentionBucket, number> = {
@@ -75,6 +83,9 @@ export function MainBotPage({
   onOpenTerminal,
   consumeTerminalQuote,
   onNeedsYouCountChange,
+  externalThreadId,
+  externalThreadNonce,
+  externalNewChatNonce,
 }: MainBotPageProps) {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(false);
@@ -101,9 +112,14 @@ export function MainBotPage({
   const [permissionTier, setPermissionTier] = useState<PermissionTier>("ask");
   const [sending, setSending] = useState(false);
 
-  // Local transient state (dividers, optimistic turns, review notes, side chat, preview html)
+  // Local transient state (dividers, optimistic turns, rewind modal, review notes, side chat, preview html)
   const [localDividers, setLocalDividers] = useState<MainBotRenderedTurn[]>([]);
   const [optimisticTurns, setOptimisticTurns] = useState<MainBotRenderedTurn[]>([]);
+  const [rewindTarget, setRewindTarget] = useState<{
+    turn: MainBotRenderedTurn;
+    checkpoint: MainBotCheckpoint | null;
+  } | null>(null);
+  const [rewindBusy, setRewindBusy] = useState(false);
   const [reviewNotes, setReviewNotes] = useState<ReviewNote[]>([]);
   const [sideMessages, setSideMessages] = useState<SideChatMessage[]>([]);
   const [sideBusy, setSideBusy] = useState(false);
@@ -226,6 +242,13 @@ export function MainBotPage({
     void loadCheckpoints();
   }, [effectiveThreadId, loadRuntime, loadCheckpoints]);
 
+  // Honor external thread switches triggered from global Cmd+K palette
+  useEffect(() => {
+    if (externalThreadNonce && externalThreadId) {
+      setActiveThreadId(externalThreadId);
+    }
+  }, [externalThreadId, externalThreadNonce]);
+
   // Load cached 5-provider model catalog whenever provider changes
   useEffect(() => {
     if (!projectId) return;
@@ -249,36 +272,27 @@ export function MainBotPage({
     return () => controller.abort();
   }, [projectId, provider, effectiveThreadId]);
 
-  // React to live SSE events (debounced so we never cause request storms)
-  const lastEventSeqRef = useRef<number>(0);
-  useEffect(() => {
-    const newest = events[0];
-    const seq = Number(newest?.seq ?? 0);
-    if (!newest || seq <= lastEventSeqRef.current) return;
-    lastEventSeqRef.current = seq;
-    const t = String(newest.type || "");
-    if (
-      t.startsWith("kanban.agent.")
-      || t.startsWith("agent.session.")
-      || t.startsWith("webchat.")
-      || t.startsWith("task.")
-    ) {
-      const timer = window.setTimeout(() => {
-        void loadOverview();
-        void loadRuntime();
-        if (t.endsWith(".completed") || t.includes("rewound")) {
-          void loadDiff();
-          void loadCheckpoints();
-        }
-      }, 250);
-      return () => window.clearTimeout(timer);
-    }
-  }, [events, loadOverview, loadRuntime, loadDiff, loadCheckpoints]);
+  const refreshCore = useCallback(() => {
+    void loadOverview();
+    void loadRuntime();
+  }, [loadOverview, loadRuntime]);
+
+  const refreshArtifacts = useCallback(() => {
+    void loadDiff();
+    void loadCheckpoints();
+  }, [loadDiff, loadCheckpoints]);
+
+  const { liveStream, clearLiveStream } = useMainBotEventStream({
+    events,
+    effectiveThreadId,
+    onRefreshCore: refreshCore,
+    onRefreshArtifacts: refreshArtifacts,
+  });
 
   // Derived rendered turns, active run, pending interactions, context estimate, prompt history
   const renderedTurns = useMemo(
-    () => buildRenderedTurns(runtime, checkpoints, localDividers, optimisticTurns),
-    [runtime, checkpoints, localDividers, optimisticTurns],
+    () => buildRenderedTurns(runtime, checkpoints, localDividers, optimisticTurns, liveStream),
+    [runtime, checkpoints, localDividers, optimisticTurns, liveStream],
   );
 
   const activeTurn = useMemo(
@@ -327,7 +341,7 @@ export function MainBotPage({
   );
 
   // Thread lifecycle actions
-  const handleCreateThread = async (scopeKind: "project" | "scratch") => {
+  const handleCreateThread = useCallback(async (scopeKind: "project" | "scratch") => {
     try {
       const res = await createMainBotThread(projectId, {
         scope_kind: scopeKind,
@@ -337,11 +351,18 @@ export function MainBotPage({
       setActiveThreadId(res.thread.thread_id);
       setLocalDividers([]);
       setOptimisticTurns([]);
+      clearLiveStream();
       flashStatus(scopeKind === "scratch" ? "Created scratch chat" : "Created new chat");
     } catch (err) {
       flashStatus(err instanceof Error ? err.message : "Failed to create thread");
     }
-  };
+  }, [projectId, loadOverview, flashStatus, clearLiveStream]);
+
+  useEffect(() => {
+    if (externalNewChatNonce) {
+      void handleCreateThread("project");
+    }
+  }, [externalNewChatNonce, handleCreateThread]);
 
   const handleRenameThread = async (tid: string, title: string) => {
     await patchMainBotThread(projectId, tid, { title });
@@ -530,37 +551,7 @@ export function MainBotPage({
       return;
     }
 
-    // Build final message + attachments + image_inputs from chips
-    const textAttachments: string[] = [];
-    const imageInputs: Array<{ artifact_ref?: string; data_url?: string; mime_type?: string; name?: string }> = [];
-    const attachmentsPayload: Array<Record<string, unknown>> = [];
-
-    for (const chip of chips) {
-      if (chip.kind === "image") {
-        imageInputs.push({
-          artifact_ref: chip.artifactRef,
-          data_url: chip.artifactRef ? undefined : chip.dataUrl,
-          mime_type: chip.mimeType || "image/png",
-          name: chip.label,
-        });
-        attachmentsPayload.push({
-          kind: "image",
-          name: chip.label,
-          artifact_ref: chip.artifactRef,
-          mime_type: chip.mimeType,
-        });
-      } else if (chip.kind === "review_notes" || chip.kind === "large_paste" || chip.kind === "quote") {
-        textAttachments.push(chip.value);
-      } else if (chip.kind === "secret") {
-        textAttachments.push(`Secret reference (${chip.label}): ${chip.value}`);
-      } else if (chip.kind === "file") {
-        attachmentsPayload.push({ kind: "file", path: chip.value });
-      } else if (chip.kind === "task") {
-        attachmentsPayload.push({ kind: "task", task_id: chip.value });
-      }
-    }
-
-    const composedMessage = [rawText, ...textAttachments].filter(Boolean).join("\n\n");
+    const { composedMessage, imageInputs, attachmentsPayload } = serializeComposerChips(rawText, chips);
     const tierMeta = PERMISSION_TIERS.find((t) => t.id === permissionTier) ?? PERMISSION_TIERS[1];
 
     setDraft("");
@@ -570,7 +561,8 @@ export function MainBotPage({
     try {
       if (mode === "steer" && activeTurn) {
         await controlWebChatTurn(projectId, activeTurn.turn_id, {
-          action: "steer",
+          operation: "steer",
+          native_steer: true,
           message: composedMessage,
         });
         flashStatus("Steer instruction sent to active turn");
@@ -634,11 +626,77 @@ export function MainBotPage({
   const handleStopRun = async () => {
     if (!activeTurn) return;
     try {
-      await controlWebChatTurn(projectId, activeTurn.turn_id, { action: "cancel" });
-      flashStatus("Stop signal sent");
+      await controlWebChatTurn(projectId, activeTurn.turn_id, { operation: "cancel" });
+      flashStatus("Stop signal sent · Force stop unlocks after 10s if unresponsive");
       await loadRuntime();
     } catch (err) {
       flashStatus(err instanceof Error ? err.message : "Failed to stop turn");
+    }
+  };
+
+  const handleForceStopRun = async () => {
+    if (!activeTurn) return;
+    try {
+      await controlWebChatTurn(projectId, activeTurn.turn_id, { operation: "force_stop" });
+      clearLiveStream();
+      flashStatus("Force stop executed — active run terminated");
+      await Promise.all([loadRuntime(), loadOverview()]);
+    } catch (err) {
+      flashStatus(err instanceof Error ? err.message : "Failed to force stop turn");
+    }
+  };
+
+  const handleOpenTerminal = () => {
+    const terminalProvider = toTerminalProvider(provider);
+    const sessionsMap = runtime?.provider_sessions ?? {};
+    const providerSessionId = sessionsMap[provider] || sessionsMap[terminalProvider] || "";
+    onOpenTerminal({
+      requestId: `mb-handoff-${Date.now()}`,
+      provider: terminalProvider,
+      providerSessionId: providerSessionId || undefined,
+      threadId: effectiveThreadId,
+      title: activeThread?.title ? activeThread.title.slice(0, 28) : "Main Bot Terminal",
+    });
+  };
+
+  const handleConfirmRewind = async (editedPrompt: string, restoreFiles: boolean) => {
+    if (!rewindTarget) return;
+    setRewindBusy(true);
+    try {
+      if (rewindTarget.checkpoint) {
+        await rewindMainBotThread(
+          projectId,
+          effectiveThreadId,
+          rewindTarget.checkpoint.checkpoint_id,
+          restoreFiles,
+        );
+        setLocalDividers((prev) => [
+          ...prev,
+          {
+            id: `rewind-${Date.now()}`,
+            role: "system",
+            content: restoreFiles ? "Conversation & workspace files restored." : "Conversation context rewound.",
+            ts: new Date().toISOString(),
+            state: "completed",
+            parts: [],
+            dividerKind: "rewind",
+          },
+        ]);
+        await Promise.all([loadRuntime(), loadDiff(), loadCheckpoints(), loadOverview()]);
+      }
+      setDraft(editedPrompt);
+      setRewindTarget(null);
+      flashStatus(
+        rewindTarget.checkpoint
+          ? restoreFiles
+            ? "Rewound conversation & restored files — edited prompt ready"
+            : "Rewound conversation context — edited prompt ready"
+          : "Prompt loaded into Composer",
+      );
+    } catch (err) {
+      flashStatus(err instanceof Error ? err.message : "Rewind failed");
+    } finally {
+      setRewindBusy(false);
     }
   };
 
@@ -739,7 +797,7 @@ export function MainBotPage({
           onRenameThread={handleRenameThread}
           onPromoteScratch={handlePromoteScratch}
           onOpenDiff={() => openRightTabByUser("diff")}
-          onOpenTerminal={onOpenTerminal}
+          onOpenTerminal={handleOpenTerminal}
         />
 
         <MainBotTimeline
@@ -761,9 +819,16 @@ export function MainBotPage({
           }}
           onForkTurn={(turn) => void handleForkTurn(turn)}
           onEditRewindTurn={(turn) => {
-            setDraft(turn.content);
-            openRightTabByUser("checkpoints");
-            flashStatus("Loaded message into Composer · select a checkpoint to rewind if needed");
+            const matched =
+              (turn.checkpointId
+                ? checkpoints.find((c) => c.checkpoint_id === turn.checkpointId)
+                : undefined)
+              || (turn.turnId
+                ? checkpoints.find((c) => c.turn_id === turn.turnId)
+                : undefined)
+              || checkpoints[0]
+              || null;
+            setRewindTarget({ turn, checkpoint: matched });
           }}
           onOpenDiffSurface={() => openRightTabByUser("diff")}
           onOpenCheckpointsSurface={() => openRightTabByUser("checkpoints")}
@@ -820,6 +885,7 @@ export function MainBotPage({
           promptHistory={promptHistory}
           onSubmit={handleSubmit}
           onStopRun={handleStopRun}
+          onForceStopRun={handleForceStopRun}
           onQuickCompact={() => handleCompact()}
         />
       </section>
@@ -898,6 +964,16 @@ export function MainBotPage({
           }}
           previewSourceHtml={previewSourceHtml}
           onChangePreviewSourceHtml={setPreviewSourceHtml}
+        />
+      )}
+
+      {rewindTarget && (
+        <MainBotRewindModal
+          originalPrompt={rewindTarget.turn.content}
+          checkpoint={rewindTarget.checkpoint}
+          busy={rewindBusy}
+          onClose={() => setRewindTarget(null)}
+          onConfirm={handleConfirmRewind}
         />
       )}
     </div>

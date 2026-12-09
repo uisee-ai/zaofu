@@ -77,6 +77,7 @@ interface MainBotComposerProps {
   promptHistory: string[];
   onSubmit: (mode: "send" | "steer" | "queue") => Promise<void>;
   onStopRun: () => Promise<void>;
+  onForceStopRun: () => Promise<void>;
   onQuickCompact: () => Promise<void>;
 }
 
@@ -149,6 +150,7 @@ export function MainBotComposer({
   promptHistory,
   onSubmit,
   onStopRun,
+  onForceStopRun,
   onQuickCompact,
 }: MainBotComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -158,6 +160,20 @@ export function MainBotComposer({
   const [uploading, setUploading] = useState(false);
   const [toast, setToast] = useState<string>("");
   const [historyCursor, setHistoryCursor] = useState<number>(-1);
+  const [stopRequestedAt, setStopRequestedAt] = useState<number | null>(null);
+  const [forceStopReady, setForceStopReady] = useState(false);
+
+  // Reset 2-stage stop escalation whenever active run settles or switches
+  useEffect(() => {
+    setStopRequestedAt(null);
+    setForceStopReady(false);
+  }, [activeRunId]);
+
+  useEffect(() => {
+    if (!stopRequestedAt) return;
+    const timer = window.setTimeout(() => setForceStopReady(true), 10_000);
+    return () => window.clearTimeout(timer);
+  }, [stopRequestedAt]);
 
   // Popover & modal states
   const [contextPopoverOpen, setContextPopoverOpen] = useState(false);
@@ -805,18 +821,37 @@ export function MainBotComposer({
               <Paperclip size={14} />
             </button>
 
-            {/* Primary Action Cluster: During-run Stop / Steer / Queue OR Send */}
+            {/* Primary Action Cluster: During-run Stop / 10s Force Stop / Steer / Queue OR Send */}
             {activeRunId ? (
               <div className="mb-during-run-actions">
-                <button
-                  type="button"
-                  className="mb-btn-danger-ghost mb-btn-sm"
-                  data-testid="mb-stop-btn"
-                  title="Stop current generation"
-                  onClick={() => void onStopRun()}
-                >
-                  <Square size={11} /> Stop
-                </button>
+                {forceStopReady ? (
+                  <button
+                    type="button"
+                    className="mb-btn-force-stop mb-btn-sm"
+                    data-testid="mb-force-stop-btn"
+                    title="Force terminate stuck run immediately"
+                    onClick={() => void onForceStopRun()}
+                  >
+                    <Square size={11} /> Force stop
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="mb-btn-danger-ghost mb-btn-sm"
+                    data-testid="mb-stop-btn"
+                    title={
+                      stopRequestedAt
+                        ? "Stopping… Force stop unlocks after 10s"
+                        : "Stop current generation"
+                    }
+                    onClick={() => {
+                      if (!stopRequestedAt) setStopRequestedAt(Date.now());
+                      void onStopRun();
+                    }}
+                  >
+                    <Square size={11} /> {stopRequestedAt ? "Stopping…" : "Stop"}
+                  </button>
+                )}
                 <button
                   type="button"
                   className="mb-btn-ghost mb-btn-sm"

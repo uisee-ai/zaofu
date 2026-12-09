@@ -457,8 +457,41 @@ def _reset_native_sessions_for_thread(state_dir: Path, project_root: Path, *, th
     return reset
 
 
+def resolve_thread_native_sessions(
+    state_dir: Path,
+    project_root: Path,
+    *,
+    thread_id: str,
+) -> dict[str, str]:
+    """Return active provider_session_id per backend for a Main Bot thread (for Continue in Terminal)."""
+    from zf.web.headless_agent import HeadlessThreadStore
+
+    try:
+        store = HeadlessThreadStore(state_dir=state_dir, project_root=project_root)
+        candidates = [thread_id] if thread_id else [""]
+        if thread_id and thread_id.startswith("kanban:"):
+            candidates.append("")
+        out: dict[str, str] = {}
+        for key in candidates:
+            thread = store.load(thread_key=key)
+            providers = thread.get("providers") or {}
+            if not isinstance(providers, dict):
+                continue
+            for backend, entry in providers.items():
+                if isinstance(entry, dict):
+                    sid = str(entry.get("provider_session_id") or "").strip()
+                    if sid and str(backend) not in out:
+                        out[str(backend)] = sid
+            if out:
+                break
+        return out
+    except Exception:
+        return {}
+
+
 __all__ = [
     "MainBotThreadMetaStore",
     "execute_thread_clear",
     "execute_thread_compact",
+    "resolve_thread_native_sessions",
 ]

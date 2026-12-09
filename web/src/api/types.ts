@@ -2971,6 +2971,7 @@ export interface WebChatRuntime {
     profile: Record<string, unknown>;
   };
   turn_parts?: Record<string, Array<Record<string, unknown>>>;
+  provider_sessions?: Record<string, string>;
   queue_leased_ids?: string[];
   thread_meta?: Record<string, unknown>;
   shadow?: Record<string, unknown>;

@@ -610,3 +610,47 @@
   gap: 8px;
 }
 
+/* 2-Stage Force Stop & Edit-and-Rewind Modal */
+.mb-btn-force-stop {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border: 1px solid var(--err);
+  border-radius: 8px;
+  background: var(--err);
+  color: var(--brand-foreground);
+  font-size: var(--text-12);
+  font-weight: var(--font-weight-semibold);
+  cursor: pointer;
+}
+
+.mb-btn-force-stop:hover {
+  filter: brightness(0.92);
+}
+
+.mb-rewind-modal {
+  width: min(520px, 100%);
+}
+
+.mb-rewind-choice-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.mb-rewind-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: var(--surface-2);
+  color: var(--text-tertiary);
+  font-size: var(--text-12);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+

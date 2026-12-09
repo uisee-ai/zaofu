@@ -1865,6 +1865,7 @@ class KanbanHeadlessAgent:
         active_workdir: str = "",
     ) -> str:
         from zf.web.headless_methods import document_method_context
+        from zf.web.main_bot_memory import build_memory_prompt_section
 
         thread_key = str(context.get("thread_key") or "")
         task_guidance = []
@@ -1880,6 +1881,8 @@ class KanbanHeadlessAgent:
             )
         workdir_lines = [f"active_workdir: {active_workdir}"] if active_workdir else []
         prelude_lines = ["", context_prelude] if context_prelude else []
+        memory_block = build_memory_prompt_section(self.state_dir)
+        memory_lines = ["", memory_block] if memory_block else []
         return "\n".join([
             "zaofu agent turn",
             *task_guidance,
@@ -1892,6 +1895,7 @@ class KanbanHeadlessAgent:
             f"zf_cli_cmd: {_headless_zf_cli_cmd()}",
             f"context: {json.dumps(context, ensure_ascii=False, sort_keys=True)}",
             *prelude_lines,
+            *memory_lines,
             "",
             "User message:",
             message,

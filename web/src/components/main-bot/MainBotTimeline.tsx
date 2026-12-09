@@ -1,6 +1,7 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
+  ArrowDown,
   Bot,
   Brain,
   Check,
@@ -26,6 +27,7 @@ import {
   getMainBotTurnDiagnostics,
   type MainBotTurnDiagnostics,
 } from "../../api/mainBotClient";
+import { MarkdownText } from "../agent-session/MarkdownText";
 import {
   providerLabel,
   relativeTimeShort,
@@ -155,112 +157,58 @@ function SemanticPartCard({ part }: { part: MainBotTurnPart }) {
   );
 }
 
+const HTML_FENCE_RE = /```(html|htm|svg)\s*\n([\s\S]*?)```/gi;
+
+function extractPreviewableHtmlBlocks(text: string): Array<{ lang: string; code: string }> {
+  const blocks: Array<{ lang: string; code: string }> = [];
+  HTML_FENCE_RE.lastIndex = 0;
+  let match: RegExpExecArray | null = null;
+  while ((match = HTML_FENCE_RE.exec(text)) !== null) {
+    const lang = (match[1] || "html").toLowerCase();
+    const code = (match[2] || "").replace(/\n$/, "");
+    if (code.trim()) blocks.push({ lang, code });
+  }
+  return blocks;
+}
+
 function RichMessageBody({
   text,
+  isStreaming = false,
   onPreviewHtml,
 }: {
   text: string;
+  isStreaming?: boolean;
   onPreviewHtml: (html: string) => void;
 }) {
-  const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
-  // Split fenced code blocks ```lang\n...\n``` cleanly
-  const segments = text.split(/(```[\w-]*\n[\s\S]*?```)/g);
+  const htmlBlocks = useMemo(() => extractPreviewableHtmlBlocks(text), [text]);
 
   return (
-    <div className="mb-markdown">
-      {segments.map((seg, idx) => {
-        const fence = seg.match(/^```([\w-]*)\n([\s\S]*?)```$/);
-        if (fence) {
-          const lang = (fence[1] || "text").toLowerCase();
-          const code = fence[2].replace(/\n$/, "");
-          const isHtml = lang === "html" || lang === "htm" || lang === "svg";
-          return (
-            <div key={idx} className="mb-code-card">
-              <div className="mb-code-card-head">
-                <span className="mono">{lang}</span>
-                <div className="mb-row-actions">
-                  {isHtml && (
-                    <button
-                      type="button"
-                      className="mb-btn-ghost mb-btn-xs"
-                      data-testid="mb-preview-html-btn"
-                      onClick={() => onPreviewHtml(code)}
-                    >
-                      <Eye size={12} /> Preview HTML
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="mb-btn-ghost mb-btn-xs"
-                    onClick={() => {
-                      void navigator.clipboard?.writeText(code);
-                      setCopiedIdx(idx);
-                      window.setTimeout(() => setCopiedIdx(null), 1500);
-                    }}
-                  >
-                    {copiedIdx === idx ? <Check size={12} /> : <Copy size={12} />}
-                    <span>{copiedIdx === idx ? "Copied" : "Copy"}</span>
-                  </button>
-                </div>
-              </div>
-              <pre className="mb-code-card-pre mono">{code}</pre>
-            </div>
-          );
-        }
-        if (!seg.trim()) return null;
-        return (
-          <div key={idx} className="mb-prose-block">
-            {seg.split("\n").map((line, lineIdx) => {
-              if (!line.trim()) return <div key={lineIdx} className="mb-prose-gap" />;
-              if (line.startsWith("### ")) {
-                return <h4 key={lineIdx} className="mb-md-h3">{line.slice(4)}</h4>;
-              }
-              if (line.startsWith("## ")) {
-                return <h3 key={lineIdx} className="mb-md-h2">{line.slice(3)}</h3>;
-              }
-              if (line.startsWith("# ")) {
-                return <h2 key={lineIdx} className="mb-md-h1">{line.slice(2)}</h2>;
-              }
-              if (line.startsWith("> ")) {
-                return <blockquote key={lineIdx} className="mb-md-quote">{line.slice(2)}</blockquote>;
-              }
-              // Inline `code`, **bold**, and *italic* rendering
-              const inlineParts = line.split(/(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*)/g);
-              const isBullet = /^\s*[-*]\s+/.test(line);
-              const cleanParts = isBullet ? line.replace(/^\s*[-*]\s+/, "").split(/(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*)/g) : inlineParts;
-              const renderedInline = cleanParts.map((chunk, ci) => {
-                if (chunk.startsWith("`") && chunk.endsWith("`")) {
-                  return (
-                    <code key={ci} className="mb-inline-code mono">
-                      {chunk.slice(1, -1)}
-                    </code>
-                  );
-                }
-                if (chunk.startsWith("**") && chunk.endsWith("**")) {
-                  return <strong key={ci}>{chunk.slice(2, -2)}</strong>;
-                }
-                if (chunk.startsWith("*") && chunk.endsWith("*") && chunk.length > 2) {
-                  return <em key={ci}>{chunk.slice(1, -1)}</em>;
-                }
-                return <span key={ci}>{chunk}</span>;
-              });
-              if (isBullet) {
-                return (
-                  <p key={lineIdx} className="mb-md-p mb-md-li">
-                    <span className="mb-md-bullet" aria-hidden="true">•</span>
-                    <span>{renderedInline}</span>
-                  </p>
-                );
-              }
-              return (
-                <p key={lineIdx} className="mb-md-p">
-                  {renderedInline}
-                </p>
-              );
-            })}
-          </div>
-        );
-      })}
+    <div className="mb-markdown-host">
+      <MarkdownText
+        className="mb-markdown"
+        content={text}
+        isStreaming={isStreaming}
+      />
+      {htmlBlocks.length > 0 && (
+        <div className="mb-html-preview-strip">
+          {htmlBlocks.map((block, idx) => (
+            <button
+              key={idx}
+              type="button"
+              className="mb-btn-ghost mb-btn-xs"
+              data-testid="mb-preview-html-btn"
+              onClick={() => onPreviewHtml(block.code)}
+            >
+              <Eye size={12} />
+              <span>
+                {htmlBlocks.length > 1
+                  ? `Preview ${block.lang.toUpperCase()} #${idx + 1}`
+                  : `Preview ${block.lang === "svg" ? "SVG" : "HTML"}`}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -382,7 +330,67 @@ export function MainBotTimeline({
   onRetryPrompt,
 }: MainBotTimelineProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const innerRef = useRef<HTMLDivElement>(null);
+  const isPinnedBottomRef = useRef(true);
+  const lastScrollTopRef = useRef(0);
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const handleScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distanceFromBottom <= 72;
+    const scrolledUp = el.scrollTop < lastScrollTopRef.current - 4;
+    lastScrollTopRef.current = el.scrollTop;
+    if (nearBottom) {
+      isPinnedBottomRef.current = true;
+      setShowJumpToLatest(false);
+    } else if (scrolledUp) {
+      isPinnedBottomRef.current = false;
+      setShowJumpToLatest(true);
+    }
+  }, []);
+
+  const scrollToBottom = useCallback((smooth = true) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    isPinnedBottomRef.current = true;
+    setShowJumpToLatest(false);
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+  }, []);
+
+  const firstTurnId = turns[0]?.id || "";
+  const lastTurn = turns[turns.length - 1];
+  const scrollSignal = `${turns.length}:${lastTurn?.id || ""}:${lastTurn?.content.length || 0}:${lastTurn?.parts.length || 0}`;
+
+  // Reset sticky pin when switching threads
+  useEffect(() => {
+    isPinnedBottomRef.current = true;
+    setShowJumpToLatest(false);
+  }, [firstTurnId]);
+
+  useEffect(() => {
+    if (!turns.length || !isPinnedBottomRef.current) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    lastScrollTopRef.current = el.scrollTop;
+  }, [scrollSignal, turns.length]);
+
+  // Keep pinned to bottom when lazy RichMarkdownText / Shiki hydrates and expands content height
+  useEffect(() => {
+    const inner = innerRef.current;
+    if (!inner || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      const el = scrollRef.current;
+      if (!el || !isPinnedBottomRef.current) return;
+      el.scrollTop = el.scrollHeight;
+      lastScrollTopRef.current = el.scrollTop;
+    });
+    ro.observe(inner);
+    return () => ro.disconnect();
+  }, [turns.length]);
 
   const scrollToTurn = useCallback((turnDomId: string) => {
     const el = scrollRef.current?.querySelector<HTMLElement>(`[data-turn-anchor="${turnDomId}"]`);
@@ -430,8 +438,13 @@ export function MainBotTimeline({
 
   return (
     <div className="mb-timeline-wrap">
-      <div className="mb-timeline-scroll" ref={scrollRef} data-testid="mb-timeline">
-        <div className="mb-timeline-inner">
+      <div
+        className="mb-timeline-scroll"
+        ref={scrollRef}
+        onScroll={handleScroll}
+        data-testid="mb-timeline"
+      >
+        <div className="mb-timeline-inner" ref={innerRef}>
           {turns.map((turn, idx) => {
             if (turn.dividerKind) {
               return (
@@ -553,7 +566,11 @@ export function MainBotTimeline({
                     )}
 
                     {turn.content ? (
-                      <RichMessageBody text={turn.content} onPreviewHtml={onPreviewHtml} />
+                      <RichMessageBody
+                        text={turn.content}
+                        isStreaming={isStreaming}
+                        onPreviewHtml={onPreviewHtml}
+                      />
                     ) : isStreaming ? (
                       <div className="mb-streaming-dots" aria-label="Streaming response">
                         <span /><span /><span />
@@ -638,6 +655,18 @@ export function MainBotTimeline({
           )}
         </div>
       </div>
+
+      {showJumpToLatest && (
+        <button
+          type="button"
+          className="mb-jump-latest-btn"
+          data-testid="mb-jump-latest-btn"
+          onClick={() => scrollToBottom(true)}
+        >
+          <ArrowDown size={13} />
+          <span>Jump to latest</span>
+        </button>
+      )}
 
       {/* Right-Edge Timeline Minimap Rail */}
       <nav

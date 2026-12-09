@@ -1,6 +1,162 @@
 import type { MainBotCheckpoint } from "../../api/mainBotClient";
-import type { WebChatRuntime } from "../../api/types";
-import type { MainBotRenderedTurn, MainBotTurnPart } from "./types";
+import type { RecentEvent, WebChatRuntime } from "../../api/types";
+import type { ComposerChip, MainBotRenderedTurn, MainBotTurnPart } from "./types";
+
+export interface SerializedComposerPayload {
+  composedMessage: string;
+  imageInputs: Array<{ artifact_ref?: string; data_url?: string; mime_type?: string; name?: string }>;
+  attachmentsPayload: Array<Record<string, unknown>>;
+}
+
+export function serializeComposerChips(
+  rawText: string,
+  chips: ComposerChip[],
+): SerializedComposerPayload {
+  const textAttachments: string[] = [];
+  const imageInputs: SerializedComposerPayload["imageInputs"] = [];
+  const attachmentsPayload: Array<Record<string, unknown>> = [];
+
+  for (const chip of chips) {
+    if (chip.kind === "image") {
+      imageInputs.push({
+        artifact_ref: chip.artifactRef,
+        data_url: chip.artifactRef ? undefined : chip.dataUrl,
+        mime_type: chip.mimeType || "image/png",
+        name: chip.label,
+      });
+      attachmentsPayload.push({
+        kind: "image",
+        name: chip.label,
+        artifact_ref: chip.artifactRef,
+        mime_type: chip.mimeType,
+      });
+    } else if (chip.kind === "review_notes" || chip.kind === "large_paste" || chip.kind === "quote") {
+      textAttachments.push(chip.value);
+    } else if (chip.kind === "secret") {
+      textAttachments.push(`Secret reference (${chip.label}): ${chip.value}`);
+    } else if (chip.kind === "file") {
+      attachmentsPayload.push({ kind: "file", path: chip.value });
+    } else if (chip.kind === "task") {
+      attachmentsPayload.push({ kind: "task", task_id: chip.value });
+    }
+  }
+
+  return {
+    composedMessage: [rawText, ...textAttachments].filter(Boolean).join("\n\n"),
+    imageInputs,
+    attachmentsPayload,
+  };
+}
+
+export interface LiveStreamOverlay {
+  turnId: string;
+  threadId: string;
+  backend: string;
+  text: string;
+  parts: MainBotTurnPart[];
+  startedAt: string;
+  updatedAt: string;
+}
+
+export function applyLiveStreamEvent(
+  current: LiveStreamOverlay | null,
+  event: RecentEvent,
+  activeThreadId: string,
+): LiveStreamOverlay | null {
+  const payload = (event.payload && typeof event.payload === "object"
+    ? event.payload
+    : {}) as Record<string, unknown>;
+  const eventThreadId = String(
+    payload.thread_id || payload.thread_key || payload.session_thread_id || "",
+  ).trim();
+  if (eventThreadId && activeThreadId && eventThreadId !== activeThreadId) {
+    return current;
+  }
+
+  const turnId = String(payload.turn_id || payload.run_id || current?.turnId || "live-turn");
+  const backend = String(payload.backend || current?.backend || "");
+  const ts = String(event.ts || new Date().toISOString());
+
+  if (
+    event.type === "kanban.agent.reply"
+    || event.type === "kanban.agent.turn.completed"
+    || event.type === "kanban.agent.turn.failed"
+    || event.type === "agent.session.run.cancelled"
+  ) {
+    return null;
+  }
+
+  const base: LiveStreamOverlay =
+    current && current.turnId === turnId
+      ? { ...current, parts: [...current.parts], updatedAt: ts, backend: backend || current.backend }
+      : {
+          turnId,
+          threadId: activeThreadId,
+          backend,
+          text: "",
+          parts: [],
+          startedAt: ts,
+          updatedAt: ts,
+        };
+
+  if (
+    event.type === "kanban.agent.turn.delta"
+    || event.type === "kanban.agent.message.delta"
+    || event.type === "agent.session.part.delta"
+  ) {
+    const kind = String(payload.delta_kind || payload.part_kind || payload.kind || payload.message_type || "text").toLowerCase();
+    const chunk = String(payload.delta || payload.text || payload.content || payload.chunk || "");
+    const toolName = String(payload.tool_name || payload.tool || "");
+    const command = String(payload.command || payload.cmd || "");
+    const filePath = String(payload.file_path || payload.path || "");
+
+    if (kind === "thinking" || kind === "reasoning") {
+      const existingIdx = base.parts.findIndex((p) => p.part_id === `live-thinking-${turnId}`);
+      if (existingIdx >= 0) {
+        const prev = base.parts[existingIdx];
+        base.parts[existingIdx] = { ...prev, content: (prev.content || "") + chunk, text: (prev.text || "") + chunk };
+      } else if (chunk) {
+        base.parts.push({
+          part_id: `live-thinking-${turnId}`,
+          kind: "thinking",
+          title: "Reasoning",
+          content: chunk,
+          text: chunk,
+          status: "streaming",
+          state: "streaming",
+        });
+      }
+      return base;
+    }
+
+    if (kind.includes("tool") || kind === "command" || Boolean(toolName)) {
+      const partId = String(payload.tool_call_id || payload.part_id || `live-tool-${base.parts.length}`);
+      const existingIdx = base.parts.findIndex((p) => p.part_id === partId);
+      const nextPart: MainBotTurnPart = {
+        part_id: partId,
+        kind: "tool",
+        title: String(payload.title || toolName || "Tool"),
+        tool_name: toolName,
+        command,
+        file_path: filePath,
+        summary: String(payload.summary || command || filePath || ""),
+        content: existingIdx >= 0 ? `${base.parts[existingIdx].content || ""}${chunk}` : chunk,
+        status: String(payload.status || "streaming"),
+        state: String(payload.state || "streaming"),
+      };
+      if (existingIdx >= 0) base.parts[existingIdx] = nextPart;
+      else base.parts.push(nextPart);
+      return base;
+    }
+
+    if (chunk) {
+      base.text += chunk;
+    }
+    return base;
+  }
+
+  return current;
+}
 
 export function parseTurnPartsMap(
   runtime: WebChatRuntime | null,
@@ -49,6 +205,7 @@ export function buildRenderedTurns(
   checkpoints: MainBotCheckpoint[],
   localDividers: MainBotRenderedTurn[],
   optimisticTurns: MainBotRenderedTurn[],
+  liveStream: LiveStreamOverlay | null = null,
 ): MainBotRenderedTurn[] {
   const out: MainBotRenderedTurn[] = [];
   const partsByTurn = parseTurnPartsMap(runtime);
@@ -185,6 +342,31 @@ export function buildRenderedTurns(
   }
 
   const merged = [...out, ...localDividers, ...optimisticTurns];
+  if (liveStream && (liveStream.text || liveStream.parts.length > 0)) {
+    const existingIdx = merged.findIndex(
+      (t) => t.role === "assistant" && t.turnId && t.turnId === liveStream.turnId,
+    );
+    if (existingIdx >= 0) {
+      const existing = merged[existingIdx];
+      merged[existingIdx] = {
+        ...existing,
+        state: "streaming",
+        content: liveStream.text || existing.content,
+        parts: liveStream.parts.length ? [...existing.parts, ...liveStream.parts.filter((lp) => !existing.parts.some((ep) => ep.part_id === lp.part_id))] : existing.parts,
+      };
+    } else {
+      merged.push({
+        id: `live-${liveStream.turnId}`,
+        turnId: liveStream.turnId,
+        role: "assistant",
+        content: liveStream.text,
+        ts: liveStream.updatedAt || liveStream.startedAt,
+        state: "streaming",
+        backend: liveStream.backend,
+        parts: liveStream.parts,
+      });
+    }
+  }
   merged.sort((a, b) => String(a.ts || "").localeCompare(String(b.ts || "")));
   return merged;
 }

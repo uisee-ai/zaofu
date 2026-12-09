@@ -276,14 +276,76 @@
   color: var(--text-secondary);
 }
 
-/* Markdown body */
-.mb-markdown {
+/* Markdown body (backed by RichMarkdownText + Shiki + GFM) */
+.mb-markdown-host {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
+}
+
+.mb-markdown {
   font-size: var(--text-14);
   line-height: 1.68;
   color: var(--text-primary);
+}
+
+.mb-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 8px 0;
+  font-size: var(--text-13);
+}
+
+.mb-markdown th,
+.mb-markdown td {
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  text-align: left;
+}
+
+.mb-markdown th {
+  background: var(--surface-2);
+  font-weight: var(--font-weight-semibold);
+}
+
+.mb-markdown a {
+  color: var(--brand-strong);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.mb-html-preview-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Sticky-bottom floating Jump-to-latest pill */
+.mb-jump-latest-btn {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 13px;
+  border: 1px solid color-mix(in oklab, var(--brand) 38%, var(--border));
+  border-radius: 999px;
+  background: var(--surface-1);
+  color: var(--text-primary);
+  font-size: var(--text-12);
+  font-weight: var(--font-weight-medium);
+  box-shadow: 0 6px 20px oklch(0 0 0 / 16%);
+  cursor: pointer;
+  z-index: 12;
+  transition: background-color 120ms ease, transform 120ms ease;
+}
+
+.mb-jump-latest-btn:hover {
+  background: var(--brand-subtle);
+  color: var(--brand-strong);
+  transform: translateX(-50%) translateY(-1px);
 }
 
 .mb-prose-block {

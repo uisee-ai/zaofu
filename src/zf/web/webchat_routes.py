@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import re
 import threading
+import uuid
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -51,6 +52,7 @@ from zf.web.main_bot_runtime import (
     hydrate_recent_turn_parts,
     provider_model_catalog,
 )
+from zf.web.main_bot_threads import resolve_thread_native_sessions
 from zf.web.projections.request_util import _request_json
 from zf.web.webchat_runtime import durable_webchat_enabled
 
@@ -135,6 +137,9 @@ def build_webchat_router(
             "capabilities": capabilities_for_surface(surface, native_steer=True),
             "turns": listed_turns,
             "turn_parts": hydrate_recent_turn_parts(turns, listed_turns),
+            "provider_sessions": resolve_thread_native_sessions(
+                ctx.state_dir, ctx.project_root, thread_id=thread_id,
+            ) if thread_id else {},
             "interactions": turns.list_interactions(
                 project_id=project_id,
                 conversation_id=conversation_id,
@@ -398,7 +403,10 @@ def build_webchat_router(
             return denied
         ctx, turns, _, _ = services(project_id)
         payload = await _request_json(request)
-        operation = str(payload.get("operation") or "")
+        raw_op = str(payload.get("operation") or payload.get("action") or "").strip().lower()
+        is_force_stop = raw_op == "force_stop"
+        operation = "cancel" if is_force_stop else raw_op
+        idem_key = str(payload.get("idempotency_key") or "").strip() or f"ctrl-{turn_id}-{raw_op}-{uuid.uuid4().hex[:8]}"
         try:
             turn = turns.get(turn_id)
             if str(turn["project_id"]) != project_id:
@@ -406,8 +414,8 @@ def build_webchat_router(
             receipt, created = turns.apply_control(
                 operation=operation,
                 turn_id=turn_id,
-                idempotency_key=str(payload.get("idempotency_key") or ""),
-                native_steer=False,
+                idempotency_key=idem_key,
+                native_steer=bool(payload.get("native_steer", False)),
                 message=str(payload.get("message") or ""),
             )
         except AgentTurnNotFound:
@@ -415,7 +423,7 @@ def build_webchat_router(
         except (AgentTurnConflict, ValueError) as exc:
             raise HTTPException(409, str(exc)) from exc
         process = None
-        if created and operation in {"interrupt", "cancel"}:
+        if (created and operation in {"interrupt", "cancel"}) or is_force_stop:
             turn = turns.get(turn_id)
             process = cancel_agent_session_run(run_key(
                 run_id=str(turn.get("current_attempt_id") or turn_id),
@@ -423,6 +431,14 @@ def build_webchat_router(
                 project_id=project_id,
                 conversation_id=str(turn["conversation_id"]),
             ))
+            if is_force_stop and str(turn.get("state") or "") not in {"completed", "failed"}:
+                from zf.web.agent_runtime_db import transaction, utc_now
+
+                with transaction(ctx.state_dir) as conn:
+                    conn.execute(
+                        "UPDATE webchat_turn SET state = 'cancelled', terminal_reason = 'operator_force_stop', updated_at = ? WHERE turn_id = ?",
+                        (utc_now(), turn_id),
+                    )
         resumed = None
         if created and operation == "interrupt" and resume_turn is not None:
             resumed = resume_turn(ctx, turns.get(turn_id), {
@@ -441,6 +457,7 @@ def build_webchat_router(
         })
         return JSONResponse({
             "ok": True, "created": created, "receipt": receipt,
+            "turn": turns.get(turn_id),
             "process": vars(process) if process is not None else None,
             "resume": resumed,
         })

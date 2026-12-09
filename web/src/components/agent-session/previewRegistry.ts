@@ -137,9 +137,6 @@ export function actionImpactRows(action: string, payload: Record<string, unknown
   } else if (action === "workflow-config-propose") {
     push("objective", payload.objective || payload.message);
     push("next", "Records an intent only; no YAML, validation, task or Workflow Preview is created");
-  } else if (action === "apply-patch-proposal") {
-    push("patch", payload.patch_ref || payload.artifact_id || payload.path);
-    push("mode", "gated preview only");
   } else {
     for (const key of Object.keys(payload).slice(0, 6)) push(key, payload[key]);
   }

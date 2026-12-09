@@ -1422,7 +1422,6 @@ function ActionPreviewBody({ proposal, refs }: { proposal: AgentSessionActionPro
   const summaryRows = (preferredRows.length ? preferredRows : userRows).slice(0, 3);
   const detailRows = rows.filter((row) => !summaryRows.includes(row));
   const hasRefs = refItems(refs).length > 0;
-  const isPatch = proposal.action === "apply-patch-proposal";
   return (
     <div className="agent-action-preview">
       {summaryRows.length ? <dl>
@@ -1434,7 +1433,6 @@ function ActionPreviewBody({ proposal, refs }: { proposal: AgentSessionActionPro
         ))}
       </dl> : null}
       {proposal.validationError ? <p className="agent-action-warning">{proposal.validationError}</p> : null}
-      {isPatch ? <p className="agent-action-warning">Patch apply is gated: preview, dirty-tree guard, audit, and rollback artifact are required before execution.</p> : null}
       {detailRows.length || hasRefs ? (
         <details className="agent-interaction-details">
           <summary>Details</summary>

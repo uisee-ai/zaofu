@@ -150,11 +150,12 @@ export interface MainBotCheckpoint {
   project_id: string;
   thread_id: string;
   turn_id: string;
-  ref_name: string;
+  git_ref?: string;
+  ref_name?: string;
   tree_sha: string;
   head_sha: string;
-  branch: string;
-  prompt_preview: string;
+  branch?: string;
+  prompt_preview?: string;
   created_at: string;
 }
 

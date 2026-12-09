@@ -46,10 +46,20 @@ import "./terminal.css";
 
 import type { QuoteDestinationProps } from "./TerminalQuote";
 
+export interface TerminalHandoffRequest {
+  requestId: string;
+  provider: TerminalProvider;
+  providerSessionId?: string;
+  threadId: string;
+  title: string;
+}
+
 interface TerminalDrawerProps extends QuoteDestinationProps {
   onClose: () => void;
   projectId: string;
   themeMode: ThemeMode;
+  handoff?: TerminalHandoffRequest | null;
+  onHandoffConsumed?: () => void;
 }
 
 interface TerminalTabsState {
@@ -122,8 +132,9 @@ function connectionTone(session: TerminalSession, connection?: TerminalConnectio
   return "pending";
 }
 
-export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, onQuote }: TerminalDrawerProps) {
+export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, onQuote, handoff, onHandoffConsumed }: TerminalDrawerProps) {
   const { page, loading, busy, error, refresh, create, rename, stop } = useTerminalSessions(projectId);
+  const consumedHandoffIdRef = useRef<string>("");
   const activeSessions = useMemo(
     () => activeTerminalSessions(page?.sessions ?? []),
     [page?.sessions],
@@ -304,6 +315,64 @@ export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, on
       // useTerminalSessions owns the user-facing error state.
     }
   }
+
+  // Consume seamless Continue-in-Terminal handoff from Main Bot once runtime capability is ready.
+  useEffect(() => {
+    if (!handoff || !page?.capability.available) return;
+    if (consumedHandoffIdRef.current === handoff.requestId) return;
+    consumedHandoffIdRef.current = handoff.requestId;
+
+    const bindingKey = `main-bot:${handoff.threadId}`;
+    const existing = activeSessions.find(
+      (session) =>
+        (handoff.providerSessionId && session.provider_session_id === handoff.providerSessionId)
+        || (session.linked_binding_key === bindingKey && session.provider === handoff.provider),
+    );
+    if (existing) {
+      setTabs((current) => ({
+        activeId: existing.session_id,
+        openIds: openTerminalTab(current.openIds, existing.session_id),
+      }));
+      onHandoffConsumed?.();
+      return;
+    }
+
+    const allowed = page.allowed_providers ?? [];
+    const targetProvider = allowed.includes(handoff.provider)
+      ? handoff.provider
+      : allowed[0];
+    if (!targetProvider) {
+      onHandoffConsumed?.();
+      return;
+    }
+
+    const slot = `${targetProvider.replace(/[^a-z0-9]/g, "-")}-mb-${Date.now().toString(36)}`;
+    const cleanResumeId =
+      targetProvider === handoff.provider ? (handoff.providerSessionId || "").trim() : "";
+    const title = handoff.title || `${PROVIDER_LABELS[targetProvider]} · Main Bot`;
+    void create(targetProvider, slot, title, {
+      link_mode: cleanResumeId ? "resume" : "standalone",
+      resume_native: Boolean(cleanResumeId),
+      resume_provider_session_id: cleanResumeId || undefined,
+      linked_binding_key: bindingKey,
+    })
+      .then((session) => {
+        setTabs((current) => ({
+          activeId: session.session_id,
+          openIds: openTerminalTab(current.openIds, session.session_id),
+        }));
+        setAttachments((current) => ({
+          ...current,
+          [session.session_id]: DEFAULT_ATTACHMENT,
+        }));
+      })
+      .catch(() => {
+        // useTerminalSessions surfaces the user-facing error banner (e.g., 409 single-writer lock).
+      })
+      .finally(() => {
+        onHandoffConsumed?.();
+      });
+  }, [activeSessions, create, handoff, onHandoffConsumed, page]);
 
   function beginRename(session: TerminalSession) {
     setRenamingSessionId(session.session_id);
