@@ -42,18 +42,18 @@ export interface PermissionTierDescriptor {
 export const PERMISSION_TIERS: readonly PermissionTierDescriptor[] = [
   {
     id: "plan",
-    label: "Plan / Read-only",
+    label: "Plan",
     shortLabel: "Plan",
     profile: "read_only",
-    description: "Inspect code & propose plans without editing files",
+    description: "Plan / Read-only — inspect code & propose plans without editing files",
     tone: "ok",
   },
   {
     id: "ask",
-    label: "Ask / Isolated",
+    label: "Ask",
     shortLabel: "Ask",
     profile: "project_writer",
-    description: "Prompt before sensitive commands or mutations",
+    description: "Ask / Isolated — prompt before sensitive commands or mutations",
     tone: "warn",
   },
   {

@@ -239,10 +239,10 @@ export function MainBotDockIsland({
       })}
 
       {queue.length > 0 && (
-        <div className="mb-queue-track" data-testid="mb-queue-track">
+        <div className="mb-queue-track" data-testid="mb-queue-track" title="Editing a queued item automatically pauses auto-dispatch via edit-lease">
           <div className="mb-queue-head">
             <span>Queued ({queue.length})</span>
-            <span className="mb-muted">Editing pauses auto-dispatch via edit-lease</span>
+            <span className="mb-muted">Edit-lease protected</span>
           </div>
           {queue.map((item, idx) => {
             const isEditing = editingQueueId === item.queue_id;

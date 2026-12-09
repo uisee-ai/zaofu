@@ -24,7 +24,10 @@ export function reconcileDurableRuns(
       for (const raw of persistedParts) {
         const partId = String(raw.part_id || raw.id || `durable-${raw.seq ?? run.parts.length}`);
         if (existingIds.has(partId)) continue;
-        const payload = (raw.payload && typeof raw.payload === "object" ? raw.payload : {}) as Record<string, unknown>;
+        const rawPayload = (raw.payload && typeof raw.payload === "object" ? raw.payload : {}) as Record<string, unknown>;
+        const rawRefs = (raw.refs && typeof raw.refs === "object" ? raw.refs : {}) as Record<string, unknown>;
+        const payload: Record<string, unknown> = { ...rawRefs, ...rawPayload };
+        const preview = String(raw.preview || "");
         const rawKind = String(raw.kind || payload.kind || "tool");
         const kind = rawKind === "thinking" || rawKind === "reasoning"
           ? "thinking"
@@ -38,9 +41,9 @@ export function reconcileDurableRuns(
           runId: run.id,
           kind,
           state: run.status === "failed" ? "failed" : "completed",
-          title: String(raw.title || payload.title || raw.tool_name || payload.tool || kind),
+          title: String(raw.title || payload.title || raw.tool_name || payload.tool_name || payload.tool || kind),
           summary: String(raw.summary || payload.summary || payload.command || ""),
-          content: String(raw.content || raw.text || payload.content || payload.output || payload.text || ""),
+          content: String(raw.content || raw.text || payload.content || payload.output || payload.text || preview),
           toolName: String(raw.tool_name || payload.tool_name || payload.tool || "") || undefined,
           seq: typeof raw.seq === "number" ? raw.seq : undefined,
         });

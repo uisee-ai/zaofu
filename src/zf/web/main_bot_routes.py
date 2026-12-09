@@ -495,7 +495,12 @@ def build_main_bot_router(
     @router.get("/api/projects/{project_id}/main-bot/diff")
     def get_diff(project_id: str, base_ref: str = "") -> JSONResponse:
         ctx = resolve_ctx(project_id)
-        return JSONResponse(workspace_git_diff(ctx.project_root, base_ref=base_ref))
+        try:
+            rel_state = ctx.state_dir.resolve().relative_to(ctx.project_root.resolve()).as_posix().rstrip("/") + "/"
+            excludes = (rel_state, ".zf/")
+        except ValueError:
+            excludes = (".zf/",)
+        return JSONResponse(workspace_git_diff(ctx.project_root, base_ref=base_ref, exclude_prefixes=excludes))
 
     @router.get("/api/projects/{project_id}/main-bot/files")
     def get_files(project_id: str, q: str = "", limit: int = 80) -> JSONResponse:

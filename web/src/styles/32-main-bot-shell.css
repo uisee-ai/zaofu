@@ -42,7 +42,7 @@
 }
 
 .mb-shell.has-sidebar.has-right {
-  grid-template-columns: 256px minmax(0, 1fr) 400px;
+  grid-template-columns: 240px minmax(0, 1fr) 432px;
 }
 
 /* ── Shared controls & utility atoms ── */
@@ -477,27 +477,58 @@
   color: var(--warn-strong);
 }
 
-.mb-thread-actions {
-  position: absolute;
-  right: 6px;
-  top: 50%;
-  transform: translateY(-50%);
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 7px;
-  background: color-mix(in oklab, var(--sidebar) 92%, var(--surface-2));
-  box-shadow: -8px 0 12px var(--sidebar);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 110ms ease;
+.mb-thread-menu-wrap {
+  position: relative;
+  flex: none;
+  padding-right: 4px;
 }
 
-.mb-thread-row:hover .mb-thread-actions,
-.mb-thread-row:focus-within .mb-thread-actions {
+.mb-thread-more-btn {
+  width: 24px;
+  height: 24px;
+  opacity: 0;
+  transition: opacity 110ms ease, background-color 110ms ease;
+}
+
+.mb-thread-row:hover .mb-thread-more-btn,
+.mb-thread-row:focus-within .mb-thread-more-btn,
+.mb-thread-more-btn.is-active {
   opacity: 1;
-  pointer-events: auto;
+}
+
+.mb-thread-menu {
+  position: absolute;
+  right: 4px;
+  top: calc(100% + 4px);
+  min-width: 164px;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--popover);
+  box-shadow: 0 10px 28px var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 40;
+}
+
+.mb-thread-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--text-12);
+  text-align: left;
+  cursor: pointer;
+}
+
+.mb-thread-menu-item:hover {
+  background: var(--surface-2);
 }
 
 .mb-thread-edit-wrap {
@@ -594,31 +625,72 @@
 
 /* ── CENTER COLUMN: Thread Header + Timeline + Composer ── */
 .mb-center-column {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
+  container-type: inline-size;
   background: var(--canvas);
 }
 
 .mb-thread-header {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   height: 48px;
-  padding: 0 16px;
+  padding: 0 14px;
   border-bottom: 1px solid var(--line-soft);
   background: var(--canvas);
+  overflow: hidden;
   flex: none;
 }
 
-.mb-header-left,
-.mb-header-right {
+.mb-header-left {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.mb-header-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.mb-floating-toast {
+  position: absolute;
+  left: 50%;
+  top: 56px;
+  transform: translateX(-50%);
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in oklab, var(--brand) 30%, var(--border));
+  background: var(--popover);
+  color: var(--brand-strong);
+  box-shadow: 0 6px 20px var(--shadow);
+  font-size: var(--text-12);
+  font-weight: var(--font-weight-medium);
+  white-space: nowrap;
+  z-index: 30;
+  pointer-events: none;
+}
+
+@container (max-width: 650px) {
+  .mb-terminal-label,
+  .mb-diff-branch-label {
+    display: none;
+  }
+  .mb-terminal-launch-btn {
+    padding: 0 8px;
+  }
 }
 
 .mb-header-title-btn {
@@ -642,6 +714,8 @@
   margin: 0;
   font-size: var(--text-14);
   font-weight: var(--font-weight-semibold);
+  text-transform: none;
+  letter-spacing: -0.01em;
   color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;

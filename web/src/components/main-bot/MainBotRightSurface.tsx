@@ -109,13 +109,13 @@ function parseUnifiedDiff(raw: string): ParsedDiffLine[] {
   return rows;
 }
 
-const SURFACE_TABS: Array<{ id: MainBotSurfaceTab; label: string; icon: typeof GitBranch }> = [
-  { id: "diff", label: "Diff", icon: GitBranch },
-  { id: "files", label: "Files", icon: FolderSearch },
-  { id: "checkpoints", label: "Checkpoints", icon: History },
-  { id: "memory", label: "Memory", icon: Brain },
-  { id: "side_chat", label: "Side /btw", icon: MessageSquareDashed },
-  { id: "preview", label: "Preview", icon: Eye },
+const SURFACE_TABS: Array<{ id: MainBotSurfaceTab; label: string; title: string; icon: typeof GitBranch }> = [
+  { id: "diff", label: "Diff", title: "Workspace Git Diff & Review Notes", icon: GitBranch },
+  { id: "files", label: "Files", title: "Project Files Explorer", icon: FolderSearch },
+  { id: "checkpoints", label: "Saved", title: "Git Ref Checkpoints & Rewind", icon: History },
+  { id: "memory", label: "Memory", title: "operator/MEMORY.md & Audit", icon: Brain },
+  { id: "side_chat", label: "/btw", title: "Isolated Side Chat (/btw)", icon: MessageSquareDashed },
+  { id: "preview", label: "HTML", title: "Safe Prologue-CSP HTML Preview", icon: Eye },
 ];
 
 export function MainBotRightSurface({
@@ -342,6 +342,7 @@ export function MainBotRightSurface({
                 key={tab.id}
                 type="button"
                 role="tab"
+                title={tab.title}
                 aria-selected={isSelected}
                 data-testid={`mb-surface-tab-${tab.id}`}
                 className={`mb-surface-tab ${isSelected ? "is-active" : ""}`}
@@ -377,7 +378,7 @@ export function MainBotRightSurface({
               <span className="mono mb-branch-chip">
                 <GitBranch size={12} /> {diff?.branch || "workspace"}
               </span>
-              <span className="mb-stat-add">+{diff?.insertions ?? 0}</span>
+              <span className="mb-stat-add">+{diff?.additions ?? diff?.insertions ?? 0}</span>
               <span className="mb-stat-del">-{diff?.deletions ?? 0}</span>
             </div>
             <button
@@ -441,7 +442,7 @@ export function MainBotRightSurface({
                 >
                   <FileCode2 size={12} />
                   <span className="mono">{f.path}</span>
-                  <span className="mb-stat-add">+{f.insertions}</span>
+                  <span className="mb-stat-add">+{f.additions ?? f.insertions ?? 0}</span>
                   <span className="mb-stat-del">-{f.deletions}</span>
                 </button>
               ))}
@@ -691,21 +692,21 @@ export function MainBotRightSurface({
           hidden={activeTab !== "memory"}
           data-testid="mb-pane-memory"
         >
-          <div className="mb-pane-toolbar">
-            <div>
-              <span className="mb-pane-title">operator/MEMORY.md</span>
+          <div className="mb-pane-toolbar mb-memory-toolbar">
+            <div className="mb-memory-title-stack">
+              <span className="mb-pane-title mono">operator/MEMORY.md</span>
               <span className="mb-guard-pill" title="Deleted lines cannot be silently re-added by agents for 14 days">
                 <ShieldAlert size={11} /> 14d Zombie Guard ({memory?.recent_deleted_count ?? 0})
               </span>
             </div>
             <button
               type="button"
-              className="mb-btn-primary mb-btn-sm"
+              className={memoryDirty ? "mb-btn-primary mb-btn-sm" : "mb-btn-ghost mb-btn-sm"}
               data-testid="mb-memory-save-btn"
               disabled={memorySaving || !memoryDirty}
               onClick={() => void handleSaveMemory()}
             >
-              <Save size={12} /> Save
+              <Save size={12} /> {memoryDirty ? "Save" : "Saved"}
             </button>
           </div>
           {memoryNotice && (
@@ -734,7 +735,7 @@ export function MainBotRightSurface({
                     <div className="mb-audit-meta">
                       <span className="mb-audit-actor">{entry.actor}</span>
                       <span className="mb-muted">{entry.reason}</span>
-                      <span className="mb-muted">{relativeTimeShort(entry.ts)}</span>
+                      <span className="mb-muted">{relativeTimeShort(String((entry as { created_at?: string }).created_at || entry.ts || ""))}</span>
                     </div>
                     {entry.undoable ? (
                       <button

@@ -11,8 +11,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  padding: 8px 10px;
+  gap: 4px;
+  height: 48px;
+  padding: 0 8px;
   border-bottom: 1px solid var(--line-soft);
 }
 
@@ -20,6 +21,8 @@
   display: flex;
   align-items: center;
   gap: 2px;
+  min-width: 0;
+  flex: 1;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -27,9 +30,9 @@
 .mb-surface-tab {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   height: 28px;
-  padding: 0 8px;
+  padding: 0 5px;
   border: 0;
   border-radius: 7px;
   background: transparent;
@@ -355,11 +358,21 @@
 }
 
 /* Memory */
+.mb-memory-toolbar {
+  align-items: flex-start;
+}
+
+.mb-memory-title-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
 .mb-guard-pill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin-left: 6px;
   padding: 1px 7px;
   border-radius: 999px;
   background: var(--ok-subtle);
@@ -496,8 +509,9 @@
   flex: 1;
   min-height: 320px;
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: 10px;
   background: var(--canvas);
+  color-scheme: light dark;
 }
 
 .mb-notice-strip {

@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Edit3,
   FilePlus2,
+  MoreHorizontal,
   Pin,
   PinOff,
   Plus,
@@ -90,6 +91,7 @@ export function ThreadAttentionSidebar({
   const [settledOpen, setSettledOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
+  const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
   const editInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -245,70 +247,86 @@ export function ThreadAttentionSidebar({
         )}
 
         {!isEditing && (
-          <div className="mb-thread-actions" aria-label="Thread actions">
-            {isScratch && (
-              <button
-                type="button"
-                className="mb-icon-btn"
-                title="Promote scratch to project thread"
-                aria-label="Promote thread"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void onPromoteScratch(thread);
-                }}
+          <div className="mb-thread-menu-wrap">
+            <button
+              type="button"
+              className={`mb-icon-btn mb-thread-more-btn ${menuOpenId === thread.thread_id ? "is-active" : ""}`}
+              title="Thread options"
+              aria-label="Thread options"
+              aria-expanded={menuOpenId === thread.thread_id}
+              onClick={(e) => {
+                e.stopPropagation();
+                setMenuOpenId((cur) => (cur === thread.thread_id ? null : thread.thread_id));
+              }}
+            >
+              <MoreHorizontal size={14} />
+            </button>
+            {menuOpenId === thread.thread_id && (
+              <div
+                className="mb-thread-menu"
+                role="menu"
+                onClick={(e) => e.stopPropagation()}
               >
-                <Sparkles size={13} />
-              </button>
+                {isScratch && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="mb-thread-menu-item"
+                    onClick={() => {
+                      setMenuOpenId(null);
+                      void onPromoteScratch(thread);
+                    }}
+                  >
+                    <Sparkles size={13} /> Promote to Project
+                  </button>
+                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="mb-thread-menu-item"
+                  onClick={() => {
+                    setMenuOpenId(null);
+                    setEditDraft(thread.title);
+                    setEditingId(thread.thread_id);
+                  }}
+                >
+                  <Edit3 size={13} /> Rename
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="mb-thread-menu-item"
+                  onClick={() => {
+                    setMenuOpenId(null);
+                    void onTogglePin(thread);
+                  }}
+                >
+                  {thread.pinned ? <><PinOff size={13} /> Unpin</> : <><Pin size={13} /> Pin to top</>}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="mb-thread-menu-item"
+                  onClick={() => {
+                    setMenuOpenId(null);
+                    void onSettleThread(thread);
+                  }}
+                >
+                  <CheckCircle2 size={13} /> {thread.settled ? "Mark active" : "Mark settled"}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="mb-thread-menu-item"
+                  onClick={() => {
+                    setMenuOpenId(null);
+                    void onArchiveThread(thread);
+                  }}
+                >
+                  <Archive size={13} /> {thread.archived ? "Restore" : "Archive"}
+                </button>
+              </div>
             )}
-            <button
-              type="button"
-              className="mb-icon-btn"
-              title="Rename"
-              aria-label="Rename thread"
-              onClick={(e) => {
-                e.stopPropagation();
-                setEditDraft(thread.title);
-                setEditingId(thread.thread_id);
-              }}
-            >
-              <Edit3 size={13} />
-            </button>
-            <button
-              type="button"
-              className="mb-icon-btn"
-              title={thread.pinned ? "Unpin" : "Pin to top"}
-              aria-label={thread.pinned ? "Unpin thread" : "Pin thread"}
-              onClick={(e) => {
-                e.stopPropagation();
-                void onTogglePin(thread);
-              }}
-            >
-              {thread.pinned ? <PinOff size={13} /> : <Pin size={13} />}
-            </button>
-            <button
-              type="button"
-              className="mb-icon-btn"
-              title={thread.settled ? "Mark active" : "Mark settled"}
-              aria-label={thread.settled ? "Unsettle thread" : "Settle thread"}
-              onClick={(e) => {
-                e.stopPropagation();
-                void onSettleThread(thread);
-              }}
-            >
-              <CheckCircle2 size={13} />
-            </button>
-            <button
-              type="button"
-              className="mb-icon-btn"
-              title={thread.archived ? "Restore" : "Archive"}
-              aria-label={thread.archived ? "Unarchive thread" : "Archive thread"}
-              onClick={(e) => {
-                e.stopPropagation();
-                void onArchiveThread(thread);
-              }}
-            >
-              <Archive size={13} />
-            </button>
           </div>
         )}
       </div>
@@ -473,7 +491,7 @@ export function ThreadAttentionSidebar({
           <ShieldCheck size={13} strokeWidth={1.9} />
           <span>
             {gitHooks?.has_hooks
-              ? `Hooks · ${gitHooks.digest.slice(0, 8)}`
+              ? `Hooks · ${gitHooks.digest.replace(/^sha256:/i, "").slice(0, 8)}`
               : "Git hooks · clean"}
           </span>
         </div>

@@ -104,8 +104,12 @@ function SemanticPartCard({ part }: { part: MainBotTurnPart }) {
             : category === "workflow"
               ? "Workflow"
               : "Inspect");
-  const detail = part.command || part.file_path || part.summary || "";
   const body = part.content || part.text || "";
+  const detail =
+    part.command
+    || part.file_path
+    || part.summary
+    || (category === "thinking" && body ? body.slice(0, 72) : "");
   const status = String(part.status || part.state || "completed").toLowerCase();
 
   const Icon =
@@ -220,19 +224,37 @@ function RichMessageBody({
               if (line.startsWith("> ")) {
                 return <blockquote key={lineIdx} className="mb-md-quote">{line.slice(2)}</blockquote>;
               }
-              // Inline `code` rendering
-              const inlineParts = line.split(/(`[^`]+`)/g);
+              // Inline `code`, **bold**, and *italic* rendering
+              const inlineParts = line.split(/(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*)/g);
+              const isBullet = /^\s*[-*]\s+/.test(line);
+              const cleanParts = isBullet ? line.replace(/^\s*[-*]\s+/, "").split(/(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*)/g) : inlineParts;
+              const renderedInline = cleanParts.map((chunk, ci) => {
+                if (chunk.startsWith("`") && chunk.endsWith("`")) {
+                  return (
+                    <code key={ci} className="mb-inline-code mono">
+                      {chunk.slice(1, -1)}
+                    </code>
+                  );
+                }
+                if (chunk.startsWith("**") && chunk.endsWith("**")) {
+                  return <strong key={ci}>{chunk.slice(2, -2)}</strong>;
+                }
+                if (chunk.startsWith("*") && chunk.endsWith("*") && chunk.length > 2) {
+                  return <em key={ci}>{chunk.slice(1, -1)}</em>;
+                }
+                return <span key={ci}>{chunk}</span>;
+              });
+              if (isBullet) {
+                return (
+                  <p key={lineIdx} className="mb-md-p mb-md-li">
+                    <span className="mb-md-bullet" aria-hidden="true">•</span>
+                    <span>{renderedInline}</span>
+                  </p>
+                );
+              }
               return (
                 <p key={lineIdx} className="mb-md-p">
-                  {inlineParts.map((chunk, ci) =>
-                    chunk.startsWith("`") && chunk.endsWith("`") ? (
-                      <code key={ci} className="mb-inline-code mono">
-                        {chunk.slice(1, -1)}
-                      </code>
-                    ) : (
-                      <span key={ci}>{chunk}</span>
-                    ),
-                  )}
+                  {renderedInline}
                 </p>
               );
             })}

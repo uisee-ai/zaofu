@@ -255,7 +255,7 @@ def rewind_to_checkpoint(
     }
 
 
-def workspace_git_diff(project_root: Path, *, base_ref: str = "") -> dict[str, Any]:
+def workspace_git_diff(project_root: Path, *, base_ref: str = "", exclude_prefixes: tuple[str, ...] = (".zf/",)) -> dict[str, Any]:
     """Return structured branch status, per-file +/- counts, and bounded unified diff."""
     cwd = Path(project_root).resolve()
     branch_res = _git(cwd, "rev-parse", "--abbrev-ref", "HEAD")
@@ -283,6 +283,8 @@ def workspace_git_diff(project_root: Path, *, base_ref: str = "") -> dict[str, A
                 continue
             code = line[:2].strip() or "M"
             fpath = line[3:].strip()
+            if any(fpath == p.rstrip("/") or fpath.startswith(p) for p in exclude_prefixes):
+                continue
             seen.add(fpath)
             adds, dels = stat_map.get(fpath, (0, 0))
             files.append({"path": fpath, "status": code, "additions": adds, "deletions": dels})

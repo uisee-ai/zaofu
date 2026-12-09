@@ -83,12 +83,20 @@ class MainBotMemoryStore:
     def read(self) -> dict[str, Any]:
         content = self.memory_path.read_text(encoding="utf-8") if self.memory_path.is_file() else ""
         audit = self._load_audit()
+        cutoff = time.time() - _ZOMBIE_GUARD_SECONDS
+        recent_deleted = sum(
+            len(e.get("removed") or [])
+            for e in audit
+            if float(e.get("ts") or 0) >= cutoff
+        )
         return {
             "path": str(self.memory_path),
             "content": content,
             "fenced_preview": fence_quoted_text(content, label="MEMORY.md") if content.strip() else "",
-            "history": audit[-25:],
+            "history": list(reversed(audit[-25:])),
             "history_count": len(audit),
+            "zombie_guard_days": 14,
+            "recent_deleted_count": recent_deleted,
         }
 
     def write(
@@ -148,10 +156,11 @@ class MainBotMemoryStore:
         audit.append(entry)
         self._save_audit(audit[-_MAX_AUDIT_ENTRIES:])
         return {
+            **self.read(),
             "ok": True,
-            "content": new_content,
             "entry": entry,
             "intercepted_zombies": intercepted,
+            "blocked_lines": intercepted,
         }
 
     def undo(self, entry_id: str) -> dict[str, Any]:
@@ -311,10 +320,12 @@ def sanitize_inline_html_prologue(html: str, *, source_path: Path | None = None)
         raise ValueError("inline HTML preview forbids viewport-height units (vh/vb/vmax) to prevent height oscillation")
     if len(stripped.encode("utf-8", errors="ignore")) > 2 * 1024 * 1024:
         raise ValueError("inline HTML preview exceeds 2 MiB budget")
+    base_css = "<style>html,body{margin:0;padding:12px;background:transparent;color-scheme:light dark;box-sizing:border-box;}</style>"
     return {
         "ok": True,
         "sandbox": "allow-scripts",
-        "html": _PROLOGUE_CSP + stripped,
+        "csp": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'",
+        "html": _PROLOGUE_CSP + base_css + stripped,
     }
 
 

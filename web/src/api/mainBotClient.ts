@@ -159,15 +159,18 @@ export interface MainBotCheckpoint {
 }
 
 export interface MainBotDiffResponse {
-  available: boolean;
+  available?: boolean;
   branch: string;
-  head_sha: string;
-  insertions: number;
+  head?: string;
+  head_sha?: string;
+  additions?: number;
+  insertions?: number;
   deletions: number;
   files: Array<{
     path: string;
     status: string;
-    insertions: number;
+    additions?: number;
+    insertions?: number;
     deletions: number;
   }>;
   diff: string;

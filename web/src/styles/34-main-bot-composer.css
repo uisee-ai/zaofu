@@ -4,10 +4,14 @@
   width: 100%;
   max-width: 816px;
   margin: 0 auto;
-  padding: 0 18px 16px;
+  padding: 8px 18px 14px;
+  background: var(--canvas);
+  box-shadow: 0 -18px 22px -10px var(--canvas);
+  position: relative;
+  z-index: 2;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
 }
 
 .mb-composer-dock.is-drag-over .mb-composer-card {
@@ -325,6 +329,12 @@
   outline: none;
 }
 
+.board-panel[data-page="chat"] .mb-composer-input:focus-visible,
+.mb-composer-input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
 .mb-composer-input::placeholder {
   color: var(--text-placeholder);
 }
@@ -334,8 +344,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 6px 10px 9px;
+  gap: 6px;
+  padding: 6px 10px 8px;
   border-top: 1px solid var(--line-soft);
   flex-wrap: wrap;
 }
@@ -344,21 +354,30 @@
 .mb-control-right {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
   flex-wrap: wrap;
 }
 
 .mb-control-select {
   height: 28px;
-  padding: 0 8px;
-  border: 1px solid var(--border);
+  padding: 0 6px;
+  border: 1px solid transparent;
   border-radius: 7px;
-  background: var(--canvas);
-  color: var(--text-primary);
+  background: transparent;
+  color: var(--text-secondary);
   font-size: var(--text-12);
+  font-weight: var(--font-weight-medium);
   cursor: pointer;
-  max-width: 165px;
+  max-width: 148px;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.mb-control-select:hover,
+.mb-control-select:focus-visible {
+  background: var(--surface-2);
+  color: var(--text-primary);
+  border-color: var(--border);
 }
 
 .mb-model-select {
@@ -370,15 +389,25 @@
   align-items: center;
   gap: 5px;
   padding-left: 8px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line-soft);
   border-radius: 7px;
-  background: var(--canvas);
+  background: color-mix(in oklab, var(--canvas) 55%, transparent);
+}
+
+.mb-perm-wrap:hover {
+  border-color: var(--border);
+  background: var(--surface-2);
 }
 
 .mb-perm-wrap .mb-perm-select {
   border: 0;
   padding-left: 0;
   background: transparent;
+}
+
+.mb-perm-wrap .mb-perm-select:hover {
+  background: transparent;
+  border-color: transparent;
 }
 
 .mb-perm-dot {

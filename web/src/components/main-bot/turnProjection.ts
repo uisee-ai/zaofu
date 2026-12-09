@@ -13,19 +13,24 @@ export function parseTurnPartsMap(
     result[turnId] = list
       .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
       .map((item, idx) => {
-        const payload = (item.payload && typeof item.payload === "object"
+        const rawPayload = (item.payload && typeof item.payload === "object"
           ? item.payload
           : {}) as Record<string, unknown>;
+        const rawRefs = (item.refs && typeof item.refs === "object"
+          ? item.refs
+          : {}) as Record<string, unknown>;
+        const payload: Record<string, unknown> = { ...rawRefs, ...rawPayload };
+        const preview = String(item.preview || "");
         return {
           part_id: String(item.part_id || item.id || `${turnId}-${idx}`),
           seq: typeof item.seq === "number" ? item.seq : idx,
           kind: String(item.kind || payload.kind || "tool"),
-          title: String(item.title || payload.title || item.tool_name || payload.tool || ""),
+          title: String(item.title || payload.title || item.tool_name || payload.tool_name || payload.tool || ""),
           summary: String(item.summary || payload.summary || ""),
           content: String(
-            item.content || item.text || payload.content || payload.output || payload.text || "",
+            item.content || item.text || payload.content || payload.output || payload.text || preview,
           ),
-          text: String(item.text || payload.text || ""),
+          text: String(item.text || payload.text || preview),
           tool_name: String(item.tool_name || payload.tool_name || payload.tool || ""),
           status: String(item.status || item.state || payload.status || "completed"),
           state: String(item.state || item.status || "completed"),
@@ -53,9 +58,22 @@ export function buildRenderedTurns(
   const turns = runtime?.turns ?? [];
   const turnById = new Map(turns.map((t) => [t.turn_id, t]));
   const consumedTurnIds = new Set<string>();
+  const chronologicalTurns = [...turns].sort((a, b) =>
+    String(a.created_at || "").localeCompare(String(b.created_at || "")),
+  );
 
   for (const msg of messages) {
-    const refs = (msg.refs || {}) as Record<string, unknown>;
+    const msgRec = msg as unknown as Record<string, unknown>;
+    const refs: Record<string, unknown> = {
+      ...((msg.refs && typeof msg.refs === "object" ? msg.refs : {}) as Record<string, unknown>),
+    };
+    const attRefs = Array.isArray(msgRec.attachment_refs) ? msgRec.attachment_refs : [];
+    for (const att of attRefs) {
+      if (att && typeof att === "object") {
+        Object.assign(refs, att as Record<string, unknown>);
+      }
+    }
+
     const dividerKind =
       refs.kind === "compact_summary" || refs.divider === "compact"
         ? "compact"
@@ -80,7 +98,11 @@ export function buildRenderedTurns(
     }
 
     const linkedTurnId = String(refs.turn_id || "");
-    const linkedTurn = linkedTurnId ? turnById.get(linkedTurnId) : undefined;
+    let linkedTurn = linkedTurnId ? turnById.get(linkedTurnId) : undefined;
+    // Fallback chronological 1:1 pairing for persisted assistant turns without explicit turn_id ref
+    if (!linkedTurn && msg.role === "assistant") {
+      linkedTurn = chronologicalTurns.find((t) => !consumedTurnIds.has(t.turn_id));
+    }
     if (linkedTurn) consumedTurnIds.add(linkedTurn.turn_id);
 
     const rawParts = linkedTurn ? partsByTurn[linkedTurn.turn_id] ?? [] : [];

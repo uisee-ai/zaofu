@@ -126,7 +126,13 @@ class MainBotThreadMetaStore:
             if "settled" in patch:
                 settled_at = now if bool(patch["settled"]) else ""
             linked_issue_json = dumps(dict(patch["linked_issue"])) if isinstance(patch.get("linked_issue"), Mapping) else str(row["linked_issue_json"])
-            goal_json = dumps(dict(patch["goal"])) if isinstance(patch.get("goal"), Mapping) else str(row["goal_json"])
+            if "goal_text" in patch:
+                gtext = str(patch["goal_text"] or "").strip()
+                goal_json = dumps({"text": gtext}) if gtext else "{}"
+            elif isinstance(patch.get("goal"), Mapping):
+                goal_json = dumps(dict(patch["goal"]))
+            else:
+                goal_json = str(row["goal_json"])
             last_read_seq = int(patch["last_read_seq"]) if "last_read_seq" in patch else int(row["last_read_seq"])
 
             conn.execute(
@@ -327,6 +333,8 @@ class MainBotThreadMetaStore:
     @staticmethod
     def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
         keys = set(row.keys())
+        goal_obj = loads(row["goal_json"], {})
+        goal_text = str(goal_obj.get("text") or "") if isinstance(goal_obj, dict) else ""
         return {
             "thread_id": str(row["thread_id"]),
             "project_id": str(row["project_id"]),
@@ -341,7 +349,8 @@ class MainBotThreadMetaStore:
             "settled": bool(row["settled_at"]),
             "settled_at": str(row["settled_at"] or ""),
             "linked_issue": loads(row["linked_issue_json"], {}),
-            "goal": loads(row["goal_json"], {}),
+            "goal": goal_obj,
+            "goal_text": goal_text,
             "last_read_seq": int(row["last_read_seq"] or 0),
             "created_at": str(row["created_at"]),
             "updated_at": str(row["updated_at"]),

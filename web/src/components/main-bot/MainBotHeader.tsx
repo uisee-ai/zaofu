@@ -42,11 +42,12 @@ export function MainBotHeader({
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
 
-  const diffAdded = diff?.insertions ?? 0;
+  const diffAdded = diff?.additions ?? diff?.insertions ?? 0;
   const diffRemoved = diff?.deletions ?? 0;
   const hasDiff = diffAdded > 0 || diffRemoved > 0;
 
   return (
+    <>
     <header className="mb-thread-header" data-testid="mb-thread-header">
       <div className="mb-header-left">
         <button
@@ -125,21 +126,15 @@ export function MainBotHeader({
       </div>
 
       <div className="mb-header-right">
-        {statusBanner && (
-          <span className="mb-header-status" role="status" data-testid="mb-status-banner">
-            {statusBanner}
-          </span>
-        )}
-
         <button
           type="button"
           className={`mb-diff-pill ${hasDiff ? "has-changes" : ""}`}
           data-testid="mb-header-diff-pill"
-          title="Open Workspace Diff & Review Notes"
+          title={`Open Workspace Diff (${diff?.branch || "workspace"})`}
           onClick={onOpenDiff}
         >
           <GitBranch size={13} />
-          <span className="mono">{diff?.branch || "workspace"}</span>
+          <span className="mono mb-diff-branch-label">{diff?.branch || "workspace"}</span>
           {hasDiff ? (
             <>
               <span className="mb-stat-add">+{diffAdded}</span>
@@ -152,13 +147,14 @@ export function MainBotHeader({
 
         <button
           type="button"
-          className="mb-btn-ghost mb-btn-sm"
+          className="mb-btn-ghost mb-btn-sm mb-terminal-launch-btn"
           data-testid="mb-continue-terminal-btn"
-          title="Open interactive Web Terminal drawer"
+          title="Continue in Terminal"
+          aria-label="Continue in Terminal"
           onClick={onOpenTerminal}
         >
           <Terminal size={13} />
-          <span>Continue in Terminal</span>
+          <span className="mb-terminal-label">Continue in Terminal</span>
         </button>
 
         <button
@@ -173,5 +169,11 @@ export function MainBotHeader({
         </button>
       </div>
     </header>
+    {statusBanner && (
+      <div className="mb-floating-toast" role="status" data-testid="mb-status-banner">
+        {statusBanner}
+      </div>
+    )}
+    </>
   );
 }
