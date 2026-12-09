@@ -125,7 +125,7 @@ import {
 } from "./channelConversationState";
 import { useProjectRequestScope } from "./useProjectRequestScope";
 import { resolveWorkspaceProjectId } from "./workspaceProjectSelection";
-import { ChannelRoute, OrchestratorRoute, ProjectionRoute, TaskReaderRoute, TracesRoute } from "./lazyRoutes";
+import { ChannelRoute, MainBotRoute, OrchestratorRoute, ProjectionRoute, TaskReaderRoute, TracesRoute } from "./lazyRoutes";
 import {
   canBootstrapScopedPageBeforeWorkspace,
   projectionPageQuery,
@@ -304,7 +304,7 @@ function readInitialQuery() {
   const view = params.get("view");
   const mobileDefaultList = window.matchMedia?.("(max-width: 680px)").matches ?? false;
   return {
-    page: PAGES.includes(resolved.page as PageId) ? (resolved.page as PageId) : "board",
+    page: PAGES.includes(resolved.page as PageId) ? (resolved.page as PageId) : "chat",
     view: (view === "table" ? "table" : view === "list" || (!view && mobileDefaultList) ? "list" : "board") as ViewMode,
     status: params.get("status") ?? "all",
     task: params.get("task"),
@@ -597,6 +597,7 @@ export function App() {
   // removing the operator's Accept entry point. Fetch the durable projection.
   const [kanbanPendingProposals, setKanbanPendingProposals] = useState<PendingKanbanProposal[]>([]);
   const [inboxPendingCount, setInboxPendingCount] = useState<number | null>(null);
+  const [mainBotNeedsYouCount, setMainBotNeedsYouCount] = useState<number>(0);
   const inboxCountEpoch = useRef(0);
   const [selectedChannelId, setSelectedChannelId] = useState(initial.channel);
   const [channelDetail, setChannelDetail] = useState<ChannelDetail | null>(null);
@@ -2174,7 +2175,7 @@ export function App() {
   }
 
   return (
-    <div className={`app-shell ${page === "channels" ? "app-shell-channel" : ""}`.trim()}>
+    <div className={`app-shell ${page === "channels" ? "app-shell-channel" : ""} ${page === "chat" ? "app-shell-main-bot" : ""}`.trim()}>
       <header className="topbar">
         <div className="brand-block">
           <h1>{page === "board" ? t("Projects") : t(pageTitle(page))}</h1>
@@ -2251,6 +2252,7 @@ export function App() {
           channels={channelsPage?.channels ?? []}
           channelsLoaded={channelsPage !== null}
           inboxPendingCount={projectHealth?.runtime_state === "archived" ? 0 : inboxPendingCount}
+          mainBotNeedsYouCount={mainBotNeedsYouCount}
           liveState={liveState}
           onAddProject={() => openProjectWizard()}
           onOpenChannel={openChannel}
@@ -2278,6 +2280,18 @@ export function App() {
               onAddProject={() => openProjectWizard()}
               onInit={() => void initializeActiveProject()}
               project={activeProject}
+            />
+          ) : page === "chat" ? (
+            <MainBotRoute
+              projectId={activeProjectId}
+              projectName={topbarProjectName}
+              snapshot={snapshot}
+              events={events}
+              consumeTerminalQuote={consumeTerminalQuote}
+              onNeedsYouCountChange={setMainBotNeedsYouCount}
+              onOpenTerminal={() => {
+                if (selectProjectForTool()) setTerminalOpen(true);
+              }}
             />
           ) : page === "project" ? (
             <ProjectHomePage
@@ -2462,13 +2476,15 @@ export function App() {
           <Suspense fallback={<div className="web-terminal-loading">Loading terminal UI…</div>}>
             <TerminalDrawer
               quoteTargets={actionGate.actionReady ? [
+                { kind: "main_bot" as const, id: "default", title: "Main Bot" },
                 ...(snapshot?.runtime.actions?.allowed?.includes("channel-post-message") ? channelsPage?.channels ?? [] : []).map(c => ({kind: "channel" as const, id: c.channel_id, title: c.name || c.channel_id})),
                 ...(snapshot?.runtime.actions?.allowed?.includes("chat-orchestrator") ? allBoardTasks(snapshot) : []).map(t => ({kind: "task" as const, id: t.id, title: t.title || t.id})),
               ] : []}
               onQuote={(target, text) => {
                 pendingTerminalQuote.current = { project: activeProjectId, target: target.kind + ":" + target.id, text };
                 setTerminalOpen(false);
-                if (target.kind === "channel") openChannel(target.id);
+                if (target.kind === "main_bot") setPage("chat");
+                else if (target.kind === "channel") openChannel(target.id);
                 else openTask(target.id);
               }}
               key={activeProjectId}
@@ -2479,7 +2495,7 @@ export function App() {
           </Suspense>
         ) : null}
       </main>
-      {!agentPanelVisible && !readingTask ? (
+      {!agentPanelVisible && !readingTask && page !== "chat" ? (
         <button
           className="agent-fab"
           type="button"

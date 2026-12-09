@@ -1,0 +1,905 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  answerWebChatInteraction,
+  cancelWebChatQueue,
+  controlWebChatTurn,
+  enqueueWebChatMessage,
+  forkWebChatMessage,
+  getWebChatRuntime,
+  postAction,
+} from "../../api/client";
+import {
+  clearMainBotThread,
+  compactMainBotThread,
+  createMainBotThread,
+  getMainBotDiff,
+  getMainBotMemory,
+  getMainBotModelCatalog,
+  getMainBotOverview,
+  getMainBotSkillsCommands,
+  listMainBotCheckpoints,
+  patchMainBotThread,
+  type MainBotCheckpoint,
+  type MainBotDiffResponse,
+  type MainBotMemoryResponse,
+  type MainBotModelCatalog,
+  type MainBotOverview,
+  type MainBotSkillsCommands,
+  type MainBotThreadSummary,
+  type ThreadAttentionBucket,
+} from "../../api/mainBotClient";
+import type { RecentEvent, Snapshot, WebChatInteraction, WebChatRuntime } from "../../api/types";
+import { allBoardTasks } from "../../app/shared";
+import { MainBotComposer } from "./MainBotComposer";
+import { MainBotHeader } from "./MainBotHeader";
+import { MainBotRightSurface } from "./MainBotRightSurface";
+import { MainBotTimeline } from "./MainBotTimeline";
+import { ThreadAttentionSidebar } from "./ThreadAttentionSidebar";
+import { buildRenderedTurns } from "./turnProjection";
+import {
+  normalizeProviderId,
+  PERMISSION_TIERS,
+  type ComposerChip,
+  type MainBotProviderId,
+  type MainBotRenderedTurn,
+  type MainBotSurfaceTab,
+  type PermissionTier,
+  type ReviewNote,
+  type SideChatMessage,
+} from "./types";
+
+export interface MainBotPageProps {
+  projectId: string;
+  projectName: string;
+  snapshot: Snapshot | null;
+  events: RecentEvent[];
+  onOpenTerminal: () => void;
+  consumeTerminalQuote?: (project: string, target: string) => string;
+  onNeedsYouCountChange?: (count: number) => void;
+}
+
+const EMPTY_COUNTS: Record<ThreadAttentionBucket, number> = {
+  needs_you: 0,
+  working: 0,
+  pinned: 0,
+  active: 0,
+  settled: 0,
+  archived: 0,
+};
+
+export function MainBotPage({
+  projectId,
+  projectName,
+  snapshot,
+  events,
+  onOpenTerminal,
+  consumeTerminalQuote,
+  onNeedsYouCountChange,
+}: MainBotPageProps) {
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [rightOpen, setRightOpen] = useState(false);
+  const [rightTab, setRightTab] = useState<MainBotSurfaceTab>("diff");
+  // Anti-focus-steal revision counter: ONLY user actions advance this; background refresh never switches tabs!
+  const [userActionRevision, setUserActionRevision] = useState(0);
+
+  const [includeArchived, setIncludeArchived] = useState(false);
+  const [overview, setOverview] = useState<MainBotOverview | null>(null);
+  const [activeThreadId, setActiveThreadId] = useState<string>("");
+  const [runtime, setRuntime] = useState<WebChatRuntime | null>(null);
+  const [diff, setDiff] = useState<MainBotDiffResponse | null>(null);
+  const [checkpoints, setCheckpoints] = useState<MainBotCheckpoint[]>([]);
+  const [memory, setMemory] = useState<MainBotMemoryResponse | null>(null);
+  const [skillsCommands, setSkillsCommands] = useState<MainBotSkillsCommands | null>(null);
+
+  // Composer state
+  const [draft, setDraft] = useState("");
+  const [chips, setChips] = useState<ComposerChip[]>([]);
+  const [provider, setProvider] = useState<MainBotProviderId>("claude-headless");
+  const [modelCatalog, setModelCatalog] = useState<MainBotModelCatalog | null>(null);
+  const [selectedModel, setSelectedModel] = useState("");
+  const [selectedEffort, setSelectedEffort] = useState("");
+  const [permissionTier, setPermissionTier] = useState<PermissionTier>("ask");
+  const [sending, setSending] = useState(false);
+
+  // Local transient state (dividers, optimistic turns, review notes, side chat, preview html)
+  const [localDividers, setLocalDividers] = useState<MainBotRenderedTurn[]>([]);
+  const [optimisticTurns, setOptimisticTurns] = useState<MainBotRenderedTurn[]>([]);
+  const [reviewNotes, setReviewNotes] = useState<ReviewNote[]>([]);
+  const [sideMessages, setSideMessages] = useState<SideChatMessage[]>([]);
+  const [sideBusy, setSideBusy] = useState(false);
+  const [previewSourceHtml, setPreviewSourceHtml] = useState("");
+
+  const [statusBanner, setStatusBanner] = useState<string>("");
+
+  const conversationId = overview?.conversation_id || `kanban-agent:${projectId}`;
+  const effectiveThreadId = activeThreadId || overview?.default_thread_id || `kanban:${projectId}`;
+  const activeThread: MainBotThreadSummary | null = useMemo(
+    () => overview?.threads.find((t) => t.thread_id === effectiveThreadId) ?? null,
+    [overview, effectiveThreadId],
+  );
+
+  const openRightTabByUser = useCallback((tab: MainBotSurfaceTab) => {
+    setUserActionRevision((r) => r + 1);
+    setRightTab(tab);
+    setRightOpen(true);
+  }, []);
+
+  const flashStatus = useCallback((msg: string) => {
+    setStatusBanner(msg);
+    window.setTimeout(() => setStatusBanner((cur) => (cur === msg ? "" : cur)), 3200);
+  }, []);
+
+  // Consume TerminalDrawer quote if user quoted terminal text to Main Bot
+  useEffect(() => {
+    if (!consumeTerminalQuote || !projectId) return;
+    const quoted = consumeTerminalQuote(projectId, "main_bot:default");
+    if (quoted) {
+      setChips((prev) => [
+        ...prev,
+        {
+          id: `term-quote:${Date.now()}`,
+          kind: "quote",
+          label: "Terminal quote",
+          detail: quoted.slice(0, 120),
+          value: quoted,
+        },
+      ]);
+      flashStatus("Terminal selection attached to Composer");
+    }
+  }, [consumeTerminalQuote, flashStatus]);
+
+  const loadOverview = useCallback(async () => {
+    if (!projectId) return;
+    try {
+      const data = await getMainBotOverview(projectId, includeArchived);
+      setOverview(data);
+      onNeedsYouCountChange?.(data.counts?.needs_you ?? 0);
+      setActiveThreadId((cur) => cur || data.default_thread_id);
+    } catch {
+      /* handled gracefully on next refresh */
+    }
+  }, [projectId, includeArchived, onNeedsYouCountChange]);
+
+  const loadRuntime = useCallback(async () => {
+    if (!projectId || !effectiveThreadId) return;
+    try {
+      const data = await getWebChatRuntime(projectId, {
+        conversationId,
+        threadId: effectiveThreadId,
+        surface: "kanban_agent",
+      });
+      setRuntime(data);
+      setOptimisticTurns([]);
+    } catch {
+      /* ignore transient fetch failure */
+    }
+  }, [projectId, conversationId, effectiveThreadId]);
+
+  const loadDiff = useCallback(async () => {
+    if (!projectId) return;
+    try {
+      setDiff(await getMainBotDiff(projectId));
+    } catch {
+      /* ignore */
+    }
+  }, [projectId]);
+
+  const loadCheckpoints = useCallback(async () => {
+    if (!projectId || !effectiveThreadId) return;
+    try {
+      const res = await listMainBotCheckpoints(projectId, effectiveThreadId);
+      setCheckpoints(res.checkpoints || []);
+    } catch {
+      setCheckpoints([]);
+    }
+  }, [projectId, effectiveThreadId]);
+
+  const loadMemory = useCallback(async () => {
+    if (!projectId) return;
+    try {
+      setMemory(await getMainBotMemory(projectId));
+    } catch {
+      /* ignore */
+    }
+  }, [projectId]);
+
+  // Initial load & project change reset
+  useEffect(() => {
+    setActiveThreadId("");
+    setLocalDividers([]);
+    setOptimisticTurns([]);
+    void loadOverview();
+    void loadDiff();
+    void loadMemory();
+    if (projectId) {
+      void getMainBotSkillsCommands(projectId)
+        .then((res) => setSkillsCommands(res))
+        .catch(() => setSkillsCommands(null));
+    }
+  }, [projectId, loadOverview, loadDiff, loadMemory]);
+
+  // Reload thread-scoped runtime & checkpoints when switching threads
+  useEffect(() => {
+    setLocalDividers([]);
+    setOptimisticTurns([]);
+    void loadRuntime();
+    void loadCheckpoints();
+  }, [effectiveThreadId, loadRuntime, loadCheckpoints]);
+
+  // Load cached 5-provider model catalog whenever provider changes
+  useEffect(() => {
+    if (!projectId) return;
+    const controller = new AbortController();
+    void getMainBotModelCatalog(projectId, provider, effectiveThreadId, false, controller.signal)
+      .then((catalog) => {
+        if (controller.signal.aborted) return;
+        setModelCatalog(catalog);
+        const def =
+          catalog.models.find((m) => m.model === catalog.session_defaults?.model)
+          || catalog.models.find((m) => m.default)
+          || catalog.models[0];
+        if (def) {
+          setSelectedModel(def.model);
+          setSelectedEffort(catalog.session_defaults?.effort || def.default_effort || def.efforts[0] || "");
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setModelCatalog(null);
+      });
+    return () => controller.abort();
+  }, [projectId, provider, effectiveThreadId]);
+
+  // React to live SSE events (debounced so we never cause request storms)
+  const lastEventSeqRef = useRef<number>(0);
+  useEffect(() => {
+    const newest = events[0];
+    const seq = Number(newest?.seq ?? 0);
+    if (!newest || seq <= lastEventSeqRef.current) return;
+    lastEventSeqRef.current = seq;
+    const t = String(newest.type || "");
+    if (
+      t.startsWith("kanban.agent.")
+      || t.startsWith("agent.session.")
+      || t.startsWith("webchat.")
+      || t.startsWith("task.")
+    ) {
+      const timer = window.setTimeout(() => {
+        void loadOverview();
+        void loadRuntime();
+        if (t.endsWith(".completed") || t.includes("rewound")) {
+          void loadDiff();
+          void loadCheckpoints();
+        }
+      }, 250);
+      return () => window.clearTimeout(timer);
+    }
+  }, [events, loadOverview, loadRuntime, loadDiff, loadCheckpoints]);
+
+  // Derived rendered turns, active run, pending interactions, context estimate, prompt history
+  const renderedTurns = useMemo(
+    () => buildRenderedTurns(runtime, checkpoints, localDividers, optimisticTurns),
+    [runtime, checkpoints, localDividers, optimisticTurns],
+  );
+
+  const activeTurn = useMemo(
+    () =>
+      (runtime?.turns ?? []).find((t) =>
+        ["queued", "submitted", "running", "streaming", "waiting_approval", "waiting_user"].includes(
+          String(t.state || ""),
+        ),
+      ) ?? null,
+    [runtime],
+  );
+
+  const pendingInteractions = useMemo<WebChatInteraction[]>(
+    () => (runtime?.interactions ?? []).filter((i) => String(i.status || "") === "pending"),
+    [runtime],
+  );
+
+  const promptHistory = useMemo(
+    () => renderedTurns.filter((t) => t.role === "user" && t.content.trim()).map((t) => t.content),
+    [renderedTurns],
+  );
+
+  const contextTokensUsed = useMemo(() => {
+    let usageTokens = 0;
+    for (const t of renderedTurns) {
+      const u = t.usage;
+      if (u) {
+        const total = Number(u.total_tokens || 0) || (Number(u.input_tokens || 0) + Number(u.output_tokens || 0));
+        if (total > usageTokens) usageTokens = total;
+      }
+    }
+    if (usageTokens > 0) return usageTokens;
+    // Fallback conservative estimate: ~1 token per 3.5 chars across active messages
+    const chars = renderedTurns.reduce((sum, t) => sum + t.content.length, 0);
+    return Math.round(chars / 3.5);
+  }, [renderedTurns]);
+
+  const tasks = useMemo(
+    () =>
+      (snapshot ? allBoardTasks(snapshot) : []).map((t) => ({
+        id: t.id,
+        title: t.title || t.id,
+        status: t.status || "todo",
+      })),
+    [snapshot],
+  );
+
+  // Thread lifecycle actions
+  const handleCreateThread = async (scopeKind: "project" | "scratch") => {
+    try {
+      const res = await createMainBotThread(projectId, {
+        scope_kind: scopeKind,
+        title: scopeKind === "scratch" ? "Scratch" : "New chat",
+      });
+      await loadOverview();
+      setActiveThreadId(res.thread.thread_id);
+      setLocalDividers([]);
+      setOptimisticTurns([]);
+      flashStatus(scopeKind === "scratch" ? "Created scratch chat" : "Created new chat");
+    } catch (err) {
+      flashStatus(err instanceof Error ? err.message : "Failed to create thread");
+    }
+  };
+
+  const handleRenameThread = async (tid: string, title: string) => {
+    await patchMainBotThread(projectId, tid, { title });
+    await loadOverview();
+  };
+
+  const handleTogglePin = async (thread: MainBotThreadSummary) => {
+    await patchMainBotThread(projectId, thread.thread_id, { pinned: !thread.pinned });
+    await loadOverview();
+  };
+
+  const handlePromoteScratch = async (thread: MainBotThreadSummary) => {
+    await patchMainBotThread(projectId, thread.thread_id, { promote: true });
+    await loadOverview();
+    flashStatus("Promoted scratch thread to Project scope");
+  };
+
+  const handleSettleThread = async (thread: MainBotThreadSummary) => {
+    await patchMainBotThread(projectId, thread.thread_id, { settled: !thread.settled });
+    await loadOverview();
+  };
+
+  const handleArchiveThread = async (thread: MainBotThreadSummary) => {
+    await patchMainBotThread(projectId, thread.thread_id, { archived: !thread.archived });
+    await loadOverview();
+  };
+
+  // Review notes -> Composer
+  const handleSendReviewNotesToComposer = () => {
+    if (!reviewNotes.length) return;
+    const formatted = reviewNotes
+      .map((n) => `- ${n.file}:${n.lineNumber} (\`${n.lineText.trim().slice(0, 60)}\`): ${n.note}`)
+      .join("\n");
+    setChips((prev) => [
+      ...prev,
+      {
+        id: `review-notes:${Date.now()}`,
+        kind: "review_notes",
+        label: `${reviewNotes.length} Diff Review Note${reviewNotes.length > 1 ? "s" : ""}`,
+        detail: formatted,
+        value: `Review notes from workspace diff:\n${formatted}`,
+      },
+    ]);
+    setReviewNotes([]);
+    flashStatus("Review notes attached to Main Bot Composer");
+  };
+
+  // Side Chat (/btw) isolated execution
+  const handleSendSideChat = async (question: string) => {
+    const userMsg: SideChatMessage = {
+      id: `side-u-${Date.now()}`,
+      role: "user",
+      content: question,
+      ts: new Date().toISOString(),
+    };
+    const botId = `side-a-${Date.now()}`;
+    setSideMessages((prev) => [
+      ...prev,
+      userMsg,
+      { id: botId, role: "assistant", content: "", ts: new Date().toISOString(), status: "streaming" },
+    ]);
+    setSideBusy(true);
+    try {
+      const sideTid = `btw-${effectiveThreadId}`;
+      const res = await postAction(
+        "chat-orchestrator",
+        {
+          message: question,
+          thread_key: sideTid,
+          backend: provider,
+          model: selectedModel || undefined,
+          reasoning_effort: selectedEffort || undefined,
+          permission_profile: "read_only",
+          allow_profile_override: true,
+          switch_provider: true,
+        },
+        projectId,
+      );
+      const reply =
+        String(
+          (res.result as Record<string, unknown> | undefined)?.answer
+            || (res.result as Record<string, unknown> | undefined)?.reply
+            || res.reason
+            || "Side question dispatched to isolated /btw thread.",
+        );
+      setSideMessages((prev) =>
+        prev.map((m) => (m.id === botId ? { ...m, content: reply, status: "completed" } : m)),
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Side chat request failed";
+      setSideMessages((prev) =>
+        prev.map((m) => (m.id === botId ? { ...m, content: msg, status: "failed" } : m)),
+      );
+    } finally {
+      setSideBusy(false);
+    }
+  };
+
+  // Compact & Clear handlers
+  const handleCompact = async (instructions = "") => {
+    try {
+      const res = await compactMainBotThread(projectId, effectiveThreadId, { instructions });
+      setLocalDividers((prev) => [
+        ...prev,
+        {
+          id: `compact-${res.summary_id || Date.now()}`,
+          role: "system",
+          content: res.summary,
+          ts: new Date().toISOString(),
+          state: "completed",
+          parts: [],
+          dividerKind: "compact",
+        },
+      ]);
+      await loadRuntime();
+      flashStatus(`Compacted ${res.covered_count} message(s) · provider sessions reset`);
+    } catch (err) {
+      flashStatus(err instanceof Error ? err.message : "Compaction failed");
+    }
+  };
+
+  const handleClear = async () => {
+    try {
+      await clearMainBotThread(projectId, effectiveThreadId);
+      setLocalDividers((prev) => [
+        ...prev,
+        {
+          id: `clear-${Date.now()}`,
+          role: "system",
+          content: "",
+          ts: new Date().toISOString(),
+          state: "completed",
+          parts: [],
+          dividerKind: "clear",
+        },
+      ]);
+      await loadRuntime();
+      flashStatus("Started fresh native session above divider");
+    } catch (err) {
+      flashStatus(err instanceof Error ? err.message : "Failed to clear session");
+    }
+  };
+
+  // Main Composer submit (handles slash commands + normal send/steer/queue + image/chip serialization)
+  const handleSubmit = async (mode: "send" | "steer" | "queue") => {
+    const rawText = draft.trim();
+    if (!rawText && chips.length === 0) return;
+
+    // Built-in slash commands
+    if (rawText === "/compact" || rawText.startsWith("/compact ")) {
+      setDraft("");
+      await handleCompact(rawText.slice("/compact".length).trim());
+      return;
+    }
+    if (rawText === "/clear") {
+      setDraft("");
+      await handleClear();
+      return;
+    }
+    if (rawText === "/plan") {
+      setDraft("");
+      setPermissionTier("plan");
+      flashStatus("Switched to Plan / Read-only mode");
+      return;
+    }
+    if (rawText.startsWith("/btw ")) {
+      const q = rawText.slice(5).trim();
+      setDraft("");
+      openRightTabByUser("side_chat");
+      if (q) await handleSendSideChat(q);
+      return;
+    }
+    if (rawText === "/goal clear" || rawText === "/goal off") {
+      setDraft("");
+      await patchMainBotThread(projectId, effectiveThreadId, { goal_text: "" });
+      await loadOverview();
+      flashStatus("Cleared thread goal");
+      return;
+    }
+    if (rawText.startsWith("/goal ")) {
+      const goal = rawText.slice(6).trim();
+      setDraft("");
+      await patchMainBotThread(projectId, effectiveThreadId, { goal_text: goal });
+      await loadOverview();
+      flashStatus("Updated thread goal banner");
+      return;
+    }
+
+    // Build final message + attachments + image_inputs from chips
+    const textAttachments: string[] = [];
+    const imageInputs: Array<{ artifact_ref?: string; data_url?: string; mime_type?: string; name?: string }> = [];
+    const attachmentsPayload: Array<Record<string, unknown>> = [];
+
+    for (const chip of chips) {
+      if (chip.kind === "image") {
+        imageInputs.push({
+          artifact_ref: chip.artifactRef,
+          data_url: chip.artifactRef ? undefined : chip.dataUrl,
+          mime_type: chip.mimeType || "image/png",
+          name: chip.label,
+        });
+        attachmentsPayload.push({
+          kind: "image",
+          name: chip.label,
+          artifact_ref: chip.artifactRef,
+          mime_type: chip.mimeType,
+        });
+      } else if (chip.kind === "review_notes" || chip.kind === "large_paste" || chip.kind === "quote") {
+        textAttachments.push(chip.value);
+      } else if (chip.kind === "secret") {
+        textAttachments.push(`Secret reference (${chip.label}): ${chip.value}`);
+      } else if (chip.kind === "file") {
+        attachmentsPayload.push({ kind: "file", path: chip.value });
+      } else if (chip.kind === "task") {
+        attachmentsPayload.push({ kind: "task", task_id: chip.value });
+      }
+    }
+
+    const composedMessage = [rawText, ...textAttachments].filter(Boolean).join("\n\n");
+    const tierMeta = PERMISSION_TIERS.find((t) => t.id === permissionTier) ?? PERMISSION_TIERS[1];
+
+    setDraft("");
+    setChips([]);
+    setSending(true);
+
+    try {
+      if (mode === "steer" && activeTurn) {
+        await controlWebChatTurn(projectId, activeTurn.turn_id, {
+          action: "steer",
+          message: composedMessage,
+        });
+        flashStatus("Steer instruction sent to active turn");
+        await loadRuntime();
+        return;
+      }
+
+      if (mode === "queue" && activeTurn) {
+        await enqueueWebChatMessage(projectId, {
+          conversation_id: conversationId,
+          thread_id: effectiveThreadId,
+          message: composedMessage,
+          backend: provider,
+          model: selectedModel || undefined,
+          reasoning_effort: selectedEffort || undefined,
+          permission_profile: tierMeta.profile,
+          attachments: attachmentsPayload,
+        });
+        flashStatus("Message queued behind active turn");
+        await loadRuntime();
+        return;
+      }
+
+      // Optimistic user bubble
+      setOptimisticTurns([
+        {
+          id: `opt-${Date.now()}`,
+          role: "user",
+          content: composedMessage,
+          ts: new Date().toISOString(),
+          state: "completed",
+          parts: [],
+        },
+      ]);
+
+      await postAction(
+        "chat-orchestrator",
+        {
+          message: composedMessage,
+          thread_key: effectiveThreadId,
+          backend: provider,
+          model: selectedModel || undefined,
+          reasoning_effort: selectedEffort || undefined,
+          permission_profile: tierMeta.profile,
+          allow_profile_override: true,
+          switch_provider: true,
+          image_inputs: imageInputs.length ? imageInputs : undefined,
+          attachments: attachmentsPayload.length ? attachmentsPayload : undefined,
+        },
+        projectId,
+      );
+      await Promise.all([loadOverview(), loadRuntime(), loadCheckpoints(), loadDiff()]);
+    } catch (err) {
+      flashStatus(err instanceof Error ? err.message : "Failed to send message");
+      setDraft(rawText);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleStopRun = async () => {
+    if (!activeTurn) return;
+    try {
+      await controlWebChatTurn(projectId, activeTurn.turn_id, { action: "cancel" });
+      flashStatus("Stop signal sent");
+      await loadRuntime();
+    } catch (err) {
+      flashStatus(err instanceof Error ? err.message : "Failed to stop turn");
+    }
+  };
+
+  const handleAnswerInteraction = async (
+    interaction: WebChatInteraction,
+    decision: "allow_once" | "allow_session" | "decline",
+    declineWords?: string,
+  ) => {
+    try {
+      await answerWebChatInteraction(projectId, interaction.interaction_id, {
+        decision,
+        approved: decision !== "decline",
+        decline_words: declineWords || "",
+        note: declineWords || "",
+      });
+      flashStatus(
+        decision === "decline"
+          ? declineWords
+            ? "Declined with instructions"
+            : "Declined action"
+          : decision === "allow_session"
+            ? "Approved for session"
+            : "Approved once",
+      );
+      await Promise.all([loadRuntime(), loadOverview()]);
+    } catch (err) {
+      flashStatus(err instanceof Error ? err.message : "Failed to answer interaction");
+    }
+  };
+
+  const handleForkTurn = async (turn: MainBotRenderedTurn) => {
+    if (turn.messageId) {
+      try {
+        const res = await forkWebChatMessage(
+          projectId,
+          turn.messageId,
+          `Fork · ${(activeThread?.title || "Chat").slice(0, 28)}`,
+        );
+        const newTid = String((res.thread as Record<string, unknown> | undefined)?.thread_id || "");
+        await loadOverview();
+        if (newTid) setActiveThreadId(newTid);
+        flashStatus("Forked conversation into new thread");
+        return;
+      } catch {
+        /* fallback to new thread with quote */
+      }
+    }
+    await handleCreateThread("project");
+    setDraft(turn.content);
+  };
+
+  // Sync provider dropdown when switching threads if thread already used a specific provider
+  useEffect(() => {
+    if (activeThread?.latest_backend) {
+      setProvider(normalizeProviderId(activeThread.latest_backend));
+    }
+  }, [activeThread?.thread_id]);
+
+  return (
+    <div
+      className={`mb-shell ${sidebarOpen ? "has-sidebar" : ""} ${rightOpen ? "has-right" : ""}`}
+      data-testid="main-bot-page"
+    >
+      {/* LEFT RAIL: Attention Sidebar */}
+      {sidebarOpen && (
+        <ThreadAttentionSidebar
+          projectId={projectId}
+          threads={overview?.threads ?? []}
+          counts={overview?.counts ?? EMPTY_COUNTS}
+          activeThreadId={effectiveThreadId}
+          gitHooks={overview?.git_hooks}
+          includeArchived={includeArchived}
+          onToggleIncludeArchived={() => setIncludeArchived((v) => !v)}
+          onSelectThread={(tid) => setActiveThreadId(tid)}
+          onCreateThread={(scope) => void handleCreateThread(scope)}
+          onRenameThread={handleRenameThread}
+          onTogglePin={handleTogglePin}
+          onPromoteScratch={handlePromoteScratch}
+          onSettleThread={handleSettleThread}
+          onArchiveThread={handleArchiveThread}
+        />
+      )}
+
+      {/* CENTER: Thread Header + Semantic Timeline + Dock/Composer */}
+      <section className="mb-center-column" aria-label="Main Bot Conversation">
+        <MainBotHeader
+          sidebarOpen={sidebarOpen}
+          rightOpen={rightOpen}
+          activeThread={activeThread}
+          effectiveThreadId={effectiveThreadId}
+          statusBanner={statusBanner}
+          diff={diff}
+          onToggleSidebar={() => setSidebarOpen((v) => !v)}
+          onToggleRight={() => {
+            setUserActionRevision((r) => r + 1);
+            setRightOpen((v) => !v);
+          }}
+          onRenameThread={handleRenameThread}
+          onPromoteScratch={handlePromoteScratch}
+          onOpenDiff={() => openRightTabByUser("diff")}
+          onOpenTerminal={onOpenTerminal}
+        />
+
+        <MainBotTimeline
+          projectId={projectId}
+          projectName={projectName}
+          turns={renderedTurns}
+          hasActiveRun={Boolean(activeTurn)}
+          onReplyTurn={(turn) => {
+            setChips((prev) => [
+              ...prev,
+              {
+                id: `reply:${turn.id}`,
+                kind: "quote",
+                label: `Reply to ${turn.role === "user" ? "your message" : "Main Bot"}`,
+                detail: turn.content.slice(0, 100),
+                value: `> ${turn.content.split("\n").slice(0, 4).join("\n> ")}`,
+              },
+            ]);
+          }}
+          onForkTurn={(turn) => void handleForkTurn(turn)}
+          onEditRewindTurn={(turn) => {
+            setDraft(turn.content);
+            openRightTabByUser("checkpoints");
+            flashStatus("Loaded message into Composer · select a checkpoint to rewind if needed");
+          }}
+          onOpenDiffSurface={() => openRightTabByUser("diff")}
+          onOpenCheckpointsSurface={() => openRightTabByUser("checkpoints")}
+          onPreviewHtml={(html) => {
+            setPreviewSourceHtml(html);
+            openRightTabByUser("preview");
+          }}
+          onStarterSelect={(prompt) => setDraft(prompt)}
+          onRetryPrompt={(prompt) => {
+            setDraft(prompt);
+            flashStatus("Loaded prompt into Composer for retry");
+          }}
+        />
+
+        <MainBotComposer
+          projectId={projectId}
+          threadId={effectiveThreadId}
+          draft={draft}
+          onDraftChange={setDraft}
+          chips={chips}
+          onAddChip={(chip) =>
+            setChips((prev) => (prev.some((c) => c.id === chip.id) ? prev : [...prev, chip]))
+          }
+          onRemoveChip={(id) => setChips((prev) => prev.filter((c) => c.id !== id))}
+          provider={provider}
+          onProviderChange={setProvider}
+          modelCatalog={modelCatalog}
+          selectedModel={selectedModel}
+          onModelChange={setSelectedModel}
+          selectedEffort={selectedEffort}
+          onEffortChange={setSelectedEffort}
+          permissionTier={permissionTier}
+          onPermissionTierChange={setPermissionTier}
+          activeRunId={activeTurn?.turn_id ?? null}
+          sending={sending}
+          contextTokensUsed={contextTokensUsed}
+          contextTokensLimit={200000}
+          goalText={activeThread?.goal_text || ""}
+          onClearGoal={async () => {
+            await patchMainBotThread(projectId, effectiveThreadId, { goal_text: "" });
+            await loadOverview();
+          }}
+          childActivities={overview?.child_activities ?? []}
+          pendingInteractions={pendingInteractions}
+          onAnswerInteraction={handleAnswerInteraction}
+          queue={runtime?.queue ?? []}
+          onCancelQueueItem={async (qid) => {
+            await cancelWebChatQueue(projectId, qid);
+            await loadRuntime();
+          }}
+          onRefreshRuntime={loadRuntime}
+          skillsCommands={skillsCommands}
+          tasks={tasks}
+          promptHistory={promptHistory}
+          onSubmit={handleSubmit}
+          onStopRun={handleStopRun}
+          onQuickCompact={() => handleCompact()}
+        />
+      </section>
+
+      {/* RIGHT SURFACE: Diff, Files, Checkpoints, Memory, Side /btw, HTML Preview */}
+      {rightOpen && (
+        <MainBotRightSurface
+          projectId={projectId}
+          threadId={effectiveThreadId}
+          activeTab={rightTab}
+          userActionRevision={userActionRevision}
+          onSelectTab={(tab) => openRightTabByUser(tab)}
+          onClose={() => setRightOpen(false)}
+          diff={diff}
+          onRefreshDiff={loadDiff}
+          checkpoints={checkpoints}
+          onRefreshCheckpoints={loadCheckpoints}
+          onAfterRewind={async ({ restoreFiles }) => {
+            setLocalDividers((prev) => [
+              ...prev,
+              {
+                id: `rewind-${Date.now()}`,
+                role: "system",
+                content: restoreFiles ? "Conversation & workspace files restored." : "Conversation context rewound.",
+                ts: new Date().toISOString(),
+                state: "completed",
+                parts: [],
+                dividerKind: "rewind",
+              },
+            ]);
+            await Promise.all([loadRuntime(), loadDiff(), loadCheckpoints(), loadOverview()]);
+          }}
+          memory={memory}
+          onMemoryUpdated={setMemory}
+          reviewNotes={reviewNotes}
+          onAddReviewNote={(note) =>
+            setReviewNotes((prev) => [
+              ...prev,
+              { ...note, id: `rn-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`, createdAt: new Date().toISOString() },
+            ])
+          }
+          onRemoveReviewNote={(id) => setReviewNotes((prev) => prev.filter((n) => n.id !== id))}
+          onSendReviewNotesToComposer={handleSendReviewNotesToComposer}
+          onAttachFileToComposer={(path) => {
+            setChips((prev) =>
+              prev.some((c) => c.id === `file:${path}`)
+                ? prev
+                : [
+                    ...prev,
+                    {
+                      id: `file:${path}`,
+                      kind: "file",
+                      label: path.split("/").pop() || path,
+                      detail: path,
+                      value: path,
+                    },
+                  ],
+            );
+            flashStatus(`Attached @${path}`);
+          }}
+          sideMessages={sideMessages}
+          sideBusy={sideBusy}
+          onSendSideChat={handleSendSideChat}
+          onAddSideReplyToMain={(content) => {
+            setChips((prev) => [
+              ...prev,
+              {
+                id: `btw:${Date.now()}`,
+                kind: "quote",
+                label: "From /btw Side Chat",
+                detail: content.slice(0, 100),
+                value: `Context from /btw side chat:\n${content}`,
+              },
+            ]);
+            flashStatus("Added /btw answer to Main Bot Composer");
+          }}
+          previewSourceHtml={previewSourceHtml}
+          onChangePreviewSourceHtml={setPreviewSourceHtml}
+        />
+      )}
+    </div>
+  );
+}

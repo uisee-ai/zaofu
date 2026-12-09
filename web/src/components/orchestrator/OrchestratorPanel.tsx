@@ -2015,9 +2015,10 @@ export function OrchestratorPanel({
     events: headlessConversationEvents,
     durableMessages: headlessDurableMessages,
     durableTurns: webChatRuntime?.turns,
+    durableTurnParts: webChatRuntime?.turn_parts,
     knownThreads: headlessThreads,
     projectId: headlessProjectId,
-  }), [headlessConversationEvents, headlessConversationId, headlessDurableMessages, headlessProjectId, headlessThreadKey, headlessThreads, operatorBackend, webChatRuntime?.turns]);
+  }), [headlessConversationEvents, headlessConversationId, headlessDurableMessages, headlessProjectId, headlessThreadKey, headlessThreads, operatorBackend, webChatRuntime?.turns, webChatRuntime?.turn_parts]);
   useEffect(() => {
     setHeadlessPendingMessages((current) => (
       current.filter((item) => !conversationHasHeadlessTurn(headlessConversation, item))

@@ -2,6 +2,9 @@ import { lazy, Suspense, useEffect, useState, type ComponentProps } from "react"
 import { getTaskReadingRecord } from "../api/client";
 import type { Task } from "../api/types";
 
+const LazyMainBotPage = lazy(() => import("../components/main-bot/MainBotPage").then((module) => ({
+  default: module.MainBotPage,
+})));
 const LazyChannelPage = lazy(() => import("../components/channel/ChannelPage").then((module) => ({
   default: module.ChannelPage,
 })));
@@ -24,6 +27,10 @@ function RouteLoading({ label }: { label: string }) {
       <p className="muted">Loading {label}...</p>
     </section>
   );
+}
+
+export function MainBotRoute(props: ComponentProps<typeof LazyMainBotPage>) {
+  return <Suspense fallback={<RouteLoading label="Main Bot" />}><LazyMainBotPage {...props} /></Suspense>;
 }
 
 export function ChannelRoute(props: ComponentProps<typeof LazyChannelPage>) {

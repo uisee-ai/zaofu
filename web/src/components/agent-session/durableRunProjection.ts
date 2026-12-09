@@ -11,9 +11,42 @@ export function durableRunStatus(run: AgentSessionRun, turn?: WebChatTurn): Agen
 
 // History pages may retain a start without its terminal event. Runtime facts
 // settle those display fragments without inventing replies or answering cards.
-export function reconcileDurableRuns(threads: Iterable<AgentSessionThread>, runtime: WebChatTurn[]): void {
+export function reconcileDurableRuns(
+  threads: Iterable<AgentSessionThread>,
+  runtime: WebChatTurn[],
+  durableTurnParts?: Record<string, Array<Record<string, unknown>>>,
+): void {
   const byId = new Map(runtime.map(turn => [turn.turn_id, turn]));
   for (const thread of threads) for (const turn of thread.turns) for (const run of turn.runs) {
+    const persistedParts = durableTurnParts?.[run.id];
+    if (Array.isArray(persistedParts) && persistedParts.length) {
+      const existingIds = new Set(run.parts.map(p => p.id));
+      for (const raw of persistedParts) {
+        const partId = String(raw.part_id || raw.id || `durable-${raw.seq ?? run.parts.length}`);
+        if (existingIds.has(partId)) continue;
+        const payload = (raw.payload && typeof raw.payload === "object" ? raw.payload : {}) as Record<string, unknown>;
+        const rawKind = String(raw.kind || payload.kind || "tool");
+        const kind = rawKind === "thinking" || rawKind === "reasoning"
+          ? "thinking"
+          : rawKind === "text" || rawKind === "answer"
+            ? "text"
+            : rawKind === "error"
+              ? "error"
+              : "tool";
+        run.parts.push({
+          id: partId,
+          runId: run.id,
+          kind,
+          state: run.status === "failed" ? "failed" : "completed",
+          title: String(raw.title || payload.title || raw.tool_name || payload.tool || kind),
+          summary: String(raw.summary || payload.summary || payload.command || ""),
+          content: String(raw.content || raw.text || payload.content || payload.output || payload.text || ""),
+          toolName: String(raw.tool_name || payload.tool_name || payload.tool || "") || undefined,
+          seq: typeof raw.seq === "number" ? raw.seq : undefined,
+        });
+        existingIds.add(partId);
+      }
+    }
     const durable = byId.get(run.id);
     if (durable?.thread_id !== thread.id) continue;
     const status = durableRunStatus(run, durable);

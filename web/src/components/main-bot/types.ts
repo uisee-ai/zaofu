@@ -1,0 +1,163 @@
+export type MainBotSurfaceTab =
+  | "diff"
+  | "files"
+  | "checkpoints"
+  | "memory"
+  | "side_chat"
+  | "preview";
+
+export type MainBotProviderId =
+  | "claude-headless"
+  | "codex-headless"
+  | "dsh-headless"
+  | "qoder-headless"
+  | "antigravity-headless";
+
+export type PermissionTier = "plan" | "ask" | "full";
+
+export interface ProviderDescriptor {
+  id: MainBotProviderId;
+  label: string;
+  shortLabel: string;
+  accent: string;
+}
+
+export const MAIN_BOT_PROVIDERS: readonly ProviderDescriptor[] = [
+  { id: "claude-headless", label: "Claude", shortLabel: "Claude", accent: "claude" },
+  { id: "codex-headless", label: "Codex", shortLabel: "Codex", accent: "codex" },
+  { id: "dsh-headless", label: "DSH", shortLabel: "DSH", accent: "dsh" },
+  { id: "qoder-headless", label: "Qoder", shortLabel: "Qoder", accent: "qoder" },
+  { id: "antigravity-headless", label: "Antigravity", shortLabel: "AGY", accent: "agy" },
+] as const;
+
+export interface PermissionTierDescriptor {
+  id: PermissionTier;
+  label: string;
+  shortLabel: string;
+  profile: string;
+  description: string;
+  tone: "ok" | "warn" | "err";
+}
+
+export const PERMISSION_TIERS: readonly PermissionTierDescriptor[] = [
+  {
+    id: "plan",
+    label: "Plan / Read-only",
+    shortLabel: "Plan",
+    profile: "read_only",
+    description: "Inspect code & propose plans without editing files",
+    tone: "ok",
+  },
+  {
+    id: "ask",
+    label: "Ask / Isolated",
+    shortLabel: "Ask",
+    profile: "project_writer",
+    description: "Prompt before sensitive commands or mutations",
+    tone: "warn",
+  },
+  {
+    id: "full",
+    label: "Full Access",
+    shortLabel: "Full",
+    profile: "dangerous_full",
+    description: "Autonomous edits & commands in workspace",
+    tone: "err",
+  },
+] as const;
+
+export interface ComposerChip {
+  id: string;
+  kind: "image" | "file" | "task" | "review_notes" | "large_paste" | "secret" | "quote";
+  label: string;
+  detail?: string;
+  value: string;
+  dataUrl?: string;
+  mimeType?: string;
+  artifactRef?: string;
+  lineCount?: number;
+}
+
+export interface ReviewNote {
+  id: string;
+  file: string;
+  lineNumber: number;
+  lineText: string;
+  note: string;
+  createdAt: string;
+}
+
+export interface SideChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  ts: string;
+  status?: "streaming" | "completed" | "failed";
+}
+
+export interface PromptStashEntry {
+  id: string;
+  text: string;
+  savedAt: string;
+}
+
+export interface MainBotTurnPart {
+  part_id?: string;
+  seq?: number;
+  kind: string;
+  title?: string;
+  summary?: string;
+  content?: string;
+  text?: string;
+  tool_name?: string;
+  status?: string;
+  state?: string;
+  command?: string;
+  file_path?: string;
+  payload?: Record<string, unknown>;
+  created_at?: string;
+}
+
+export interface MainBotRenderedTurn {
+  id: string;
+  turnId?: string;
+  role: "user" | "assistant" | "system";
+  content: string;
+  ts: string;
+  state: string;
+  backend?: string;
+  model?: string;
+  parts: MainBotTurnPart[];
+  usage?: Record<string, unknown>;
+  dividerKind?: "compact" | "clear" | "rewind";
+  messageId?: string;
+  checkpointId?: string;
+  touchedFiles?: string[];
+  errorMessage?: string;
+}
+
+export function normalizeProviderId(raw: string | undefined): MainBotProviderId {
+  const value = String(raw || "").trim().toLowerCase();
+  if (value.startsWith("claude")) return "claude-headless";
+  if (value.startsWith("codex")) return "codex-headless";
+  if (value.startsWith("dsh")) return "dsh-headless";
+  if (value.startsWith("qoder")) return "qoder-headless";
+  if (value.startsWith("antigravity") || value === "agy") return "antigravity-headless";
+  return "claude-headless";
+}
+
+export function providerLabel(raw: string | undefined): string {
+  const norm = normalizeProviderId(raw);
+  return MAIN_BOT_PROVIDERS.find((p) => p.id === norm)?.label ?? "Claude";
+}
+
+export function relativeTimeShort(iso: string | undefined): string {
+  if (!iso) return "";
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return "";
+  const diff = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (diff < 45) return "just now";
+  if (diff < 3600) return `${Math.floor(diff / 60)}m`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}h`;
+  return `${Math.floor(diff / 86400)}d`;
+}

@@ -2,6 +2,7 @@
 import type { LucideIcon } from "lucide-react";
 
 export const NAV_PAGES = [
+  "chat",
   "inbox",
   "channels",
   "board",

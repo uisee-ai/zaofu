@@ -477,6 +477,7 @@ export function buildKanbanConversation(args: {
   conversationId?: string;
   durableMessages?: DurableWebChatMessage[];
   durableTurns?: WebChatTurn[];
+  durableTurnParts?: Record<string, Array<Record<string, unknown>>>;
 }): AgentConversation {
   const threads = new Map<string, AgentSessionThread>();
   const turnToMessage = new Map<string, string>();
@@ -975,7 +976,7 @@ export function buildKanbanConversation(args: {
       run.updatedAt = event.ts;
     }
   }
-  reconcileDurableRuns(threads.values(), args.durableTurns ?? []);
+  reconcileDurableRuns(threads.values(), args.durableTurns ?? [], args.durableTurnParts);
   return {
     id: `kanban:${args.projectId || "default"}`,
     projectId: args.projectId,
