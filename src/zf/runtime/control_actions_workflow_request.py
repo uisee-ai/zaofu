@@ -249,7 +249,12 @@ class WorkflowRequestActionsMixin:
             "route_id": route_id,
             "route": route,
         })
-        return ensure_submitted_workflow_runtime(result, config_path=self.project_root / "zf.yaml", config=self.config)
+        return ensure_submitted_workflow_runtime(
+            result,
+            config_path=self.project_root / "zf.yaml",
+            config=self.config,
+            timeout_seconds=1.5 if self.surface == "web" else None,
+        )
 
     def _workflow_request(
         self,

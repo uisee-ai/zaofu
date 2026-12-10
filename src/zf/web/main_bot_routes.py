@@ -5,6 +5,7 @@ workspace diff/files, MEMORY.md, zero-transcript secrets, and safe HTML preview.
 
 from __future__ import annotations
 
+import os
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -73,7 +74,7 @@ def _derive_thread_bucket(
         return ("needs_you", 0)
     latest = turns[-1] if turns else None
     latest_state = str((latest or {}).get("state") or "")
-    if latest_state in {"waiting_user", "waiting_approval"}:
+    if latest_state in {"waiting_input", "waiting_user", "waiting_approval"}:
         return ("needs_you", 0)
     if latest_state in {"failed", "interrupted"}:
         return ("needs_you", 1)
@@ -162,6 +163,28 @@ def build_main_bot_router(
             if str(inter.get("status") or "") == "pending":
                 pending_by_turn.setdefault(str(inter.get("turn_id") or ""), []).append(inter)
 
+        # Read ledger once for pending kernel proposals/plans + passive child activity.
+        try:
+            from zf.runtime.kanban_plan_requests import pending_kanban_plan_requests
+            from zf.runtime.kanban_proposals import pending_kanban_proposals
+
+            events = EventWriter(event_log_from_project(ctx.state_dir, config=ctx.config)).event_log.read_all()
+            pending_proposals = pending_kanban_proposals(events)
+            pending_plans = pending_kanban_plan_requests(events)
+        except Exception:
+            events = []
+            pending_proposals = []
+            pending_plans = []
+
+        proposals_by_thread: dict[str, list[dict[str, Any]]] = {}
+        for prop in pending_proposals:
+            prop_tid = str(prop.get("thread_key") or "").strip() or default_tid
+            proposals_by_thread.setdefault(prop_tid, []).append(prop)
+        plans_by_thread: dict[str, list[dict[str, Any]]] = {}
+        for plan in pending_plans:
+            plan_tid = str(plan.get("thread_key") or plan.get("thread_id") or "").strip() or default_tid
+            plans_by_thread.setdefault(plan_tid, []).append(plan)
+
         enriched: list[dict[str, Any]] = []
         counts = {"needs_you": 0, "working": 0, "pinned": 0, "active": 0, "settled": 0, "archived": 0}
         for meta in threads:
@@ -170,8 +193,28 @@ def build_main_bot_router(
             tid = meta["thread_id"]
             t_turns = turns_by_thread.get(tid, [])
             t_pending: list[dict[str, Any]] = []
+            seen_proposal_events: set[str] = set()
+            seen_plan_events: set[str] = set()
             for turn in t_turns:
-                t_pending.extend(pending_by_turn.get(str(turn.get("turn_id") or ""), []))
+                for inter in pending_by_turn.get(str(turn.get("turn_id") or ""), []):
+                    t_pending.append(inter)
+                    inter_req = inter.get("request") or {}
+                    peid = str(inter_req.get("proposal_event_id") or "").strip()
+                    if peid:
+                        seen_proposal_events.add(peid)
+                    reid = str(inter_req.get("request_event_id") or "").strip()
+                    if reid:
+                        seen_plan_events.add(reid)
+            for prop in proposals_by_thread.get(tid, []):
+                peid = str(prop.get("proposal_event_id") or "").strip()
+                if peid and peid in seen_proposal_events:
+                    continue
+                t_pending.append(prop)
+            for plan in plans_by_thread.get(tid, []):
+                reid = str(plan.get("request_event_id") or "").strip()
+                if reid and reid in seen_plan_events:
+                    continue
+                t_pending.append(plan)
             bucket, priority = _derive_thread_bucket(meta=meta, turns=t_turns, pending_interactions=t_pending)
             counts[bucket] = counts.get(bucket, 0) + 1
             latest = t_turns[-1] if t_turns else None
@@ -189,7 +232,6 @@ def build_main_bot_router(
 
         # Passive child activity & tasks summary (solves Activity drawer 0-badge blindspot).
         try:
-            events = EventWriter(event_log_from_project(ctx.state_dir, config=ctx.config)).event_log.read_all()
             tasks = TaskStore(ctx.state_dir / "kanban.json").list_tasks() if (ctx.state_dir / "kanban.json").is_file() else []
             child_proj = build_child_activity_projection(
                 events,
@@ -201,6 +243,26 @@ def build_main_bot_router(
         except Exception:
             child_items = []
 
+        from zf.web.claude_sdk_headless import sdk_available as claude_sdk_available
+        from zf.web.codex_app_server_pool import CODEX_APP_SERVER_POOL, codex_pool_enabled
+
+        claude_driver_env = str(os.environ.get("ZF_KANBAN_AGENT_CLAUDE_DRIVER", "auto")).strip().lower()
+        claude_uses_sdk = claude_driver_env != "cli" and claude_sdk_available()
+        provider_drivers = {
+            "codex-headless": {
+                "effective_driver": "codex_app_server_pool" if codex_pool_enabled(["codex"]) else "codex_app_server",
+                "pool": CODEX_APP_SERVER_POOL.stats(),
+            },
+            "claude-headless": {
+                "effective_driver": "claude_agent_sdk" if claude_uses_sdk else "cli_stream_json",
+                "sdk_installed": claude_sdk_available(),
+                "fallback_reason": "" if claude_uses_sdk else ("explicit cli driver" if claude_driver_env == "cli" else "claude_agent_sdk not installed"),
+            },
+            "antigravity-headless": {"effective_driver": "acp"},
+            "dsh-headless": {"effective_driver": "acp"},
+            "qoder-headless": {"effective_driver": "acp"},
+        }
+
         return JSONResponse({
             "schema_version": "main-bot-overview.v1",
             "project_id": project_id,
@@ -209,6 +271,8 @@ def build_main_bot_router(
             "counts": counts,
             "threads": enriched,
             "child_activities": child_items,
+            "pending_plan_requests": pending_plans[:20],
+            "provider_drivers": provider_drivers,
             "git_hooks": git_push_hook_digest(ctx.project_root),
         })
 
@@ -613,6 +677,134 @@ def build_main_bot_router(
             return JSONResponse(sanitize_inline_html_prologue(str(payload.get("html") or "")))
         except (PermissionError, ValueError) as exc:
             raise HTTPException(400, str(exc)) from exc
+
+    # --- ZF-SPEC-009: Main Bot PRD Preview / Approve & Unified Workflow Preview ---
+    @router.get("/api/projects/{project_id}/main-bot/threads/{thread_id:path}/prd/preview")
+    def thread_prd_preview(
+        project_id: str,
+        thread_id: str,
+        revision: int = 1,
+        digest: str = "",
+    ) -> JSONResponse:
+        from zf.web.main_bot_prd import MainBotPrdError, preview_main_bot_prd
+
+        ctx = resolve_ctx(project_id)
+        events = EventWriter(event_log_from_project(ctx.state_dir, config=ctx.config)).event_log.read_all()
+        try:
+            return JSONResponse(
+                preview_main_bot_prd(
+                    ctx.state_dir,
+                    events,
+                    project_id=project_id,
+                    thread_id=thread_id,
+                    revision=revision,
+                    digest=digest,
+                )
+            )
+        except MainBotPrdError as exc:
+            raise HTTPException(exc.status_code, {"code": exc.code, "reason": str(exc)}) from exc
+
+    @router.get("/api/projects/{project_id}/main-bot/threads/{thread_id:path}/prd")
+    def thread_prd_list(project_id: str, thread_id: str) -> JSONResponse:
+        from zf.web.main_bot_prd import list_thread_prds
+
+        ctx = resolve_ctx(project_id)
+        events = EventWriter(event_log_from_project(ctx.state_dir, config=ctx.config)).event_log.read_all()
+        return JSONResponse(
+            list_thread_prds(
+                ctx.state_dir,
+                events,
+                project_id=project_id,
+                thread_id=thread_id,
+                project_root=ctx.project_root,
+            )
+        )
+
+    @router.post("/api/projects/{project_id}/main-bot/threads/{thread_id:path}/prd/publish")
+    async def thread_prd_publish(
+        project_id: str,
+        thread_id: str,
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_zf_web_token: str | None = Header(default=None),
+    ) -> JSONResponse:
+        from zf.web.main_bot_prd import MainBotPrdError, publish_main_bot_prd
+
+        denied = auth("chat-orchestrator", request, authorization, x_zf_web_token)
+        if denied is not None:
+            return denied
+        ctx = resolve_ctx(project_id)
+        payload = await _request_json(request)
+        writer = EventWriter(event_log_from_project(ctx.state_dir, config=ctx.config))
+        try:
+            res = publish_main_bot_prd(
+                ctx.state_dir,
+                ctx.project_root,
+                writer,
+                project_id=project_id,
+                conversation_id=str(payload.get("conversation_id") or f"kanban-agent:{project_id}"),
+                thread_id=thread_id,
+                title=str(payload.get("title") or ""),
+                markdown=str(payload.get("markdown") or ""),
+                source_path=str(payload.get("source_path") or ""),
+                turn_id=str(payload.get("turn_id") or ""),
+            )
+            return JSONResponse(res, status_code=201)
+        except MainBotPrdError as exc:
+            raise HTTPException(exc.status_code, {"code": exc.code, "reason": str(exc)}) from exc
+
+    @router.post("/api/projects/{project_id}/main-bot/threads/{thread_id:path}/prd/approve")
+    async def thread_prd_approve(
+        project_id: str,
+        thread_id: str,
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_zf_web_token: str | None = Header(default=None),
+    ) -> JSONResponse:
+        from zf.web.main_bot_prd import MainBotPrdError, approve_main_bot_prd
+
+        denied = auth("create-task", request, authorization, x_zf_web_token)
+        if denied is not None:
+            return denied
+        ctx = resolve_ctx(project_id)
+        payload = await _request_json(request)
+        writer = EventWriter(event_log_from_project(ctx.state_dir, config=ctx.config))
+        try:
+            res = approve_main_bot_prd(
+                ctx.state_dir,
+                ctx.project_root,
+                ctx.config,
+                writer,
+                project_id=project_id,
+                conversation_id=str(payload.get("conversation_id") or f"kanban-agent:{project_id}"),
+                thread_id=thread_id,
+                revision=int(payload.get("revision") or 0),
+                artifact_ref=str(payload.get("artifact_ref") or ""),
+                artifact_digest=str(payload.get("artifact_digest") or ""),
+                task_id=str(payload.get("task_id") or ""),
+                auto_match_workflow=bool(payload.get("auto_match_workflow", True)),
+            )
+            return JSONResponse(res)
+        except MainBotPrdError as exc:
+            raise HTTPException(exc.status_code, {"code": exc.code, "reason": str(exc)}) from exc
+
+    @router.post("/api/projects/{project_id}/main-bot/workflow-preview")
+    async def main_bot_workflow_preview(
+        project_id: str,
+        request: Request,
+    ) -> JSONResponse:
+        from zf.web.main_bot_workflow_preview import build_main_bot_workflow_preview
+
+        ctx = resolve_ctx(project_id)
+        payload = await _request_json(request)
+        res = build_main_bot_workflow_preview(
+            ctx.state_dir,
+            ctx.project_root,
+            ctx.config,
+            project_id=project_id,
+            payload=payload,
+        )
+        return JSONResponse(res, status_code=200 if res.get("ok") else 404)
 
     return router
 

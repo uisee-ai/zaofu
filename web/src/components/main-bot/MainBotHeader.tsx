@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   Check,
   Edit3,
+  FileText,
   GitBranch,
   PanelLeft,
   PanelRight,
@@ -22,6 +23,7 @@ interface MainBotHeaderProps {
   onRenameThread: (threadId: string, title: string) => Promise<void>;
   onPromoteScratch: (thread: MainBotThreadSummary) => Promise<void>;
   onOpenDiff: () => void;
+  onOpenPrd?: () => void;
   onOpenTerminal: () => void;
 }
 
@@ -37,6 +39,7 @@ export function MainBotHeader({
   onRenameThread,
   onPromoteScratch,
   onOpenDiff,
+  onOpenPrd,
   onOpenTerminal,
 }: MainBotHeaderProps) {
   const [editingTitle, setEditingTitle] = useState(false);
@@ -126,6 +129,19 @@ export function MainBotHeader({
       </div>
 
       <div className="mb-header-right">
+        {onOpenPrd && (
+          <button
+            type="button"
+            className="mb-btn-ghost mb-btn-sm"
+            data-testid="mb-header-prd-btn"
+            title="Open PRD Preview & Approve"
+            onClick={onOpenPrd}
+          >
+            <FileText size={13} />
+            <span>PRD</span>
+          </button>
+        )}
+
         <button
           type="button"
           className={`mb-diff-pill ${hasDiff ? "has-changes" : ""}`}

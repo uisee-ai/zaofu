@@ -7,9 +7,11 @@ import {
   Code2,
   Eye,
   FileCode2,
+  FileText,
   FolderSearch,
   GitBranch,
   History,
+  Layers,
   Lock,
   MessageSquareDashed,
   Plus,
@@ -31,17 +33,24 @@ import {
   type MainBotCheckpoint,
   type MainBotDiffResponse,
   type MainBotMemoryResponse,
+  type MainBotPrdApproveResult,
 } from "../../api/mainBotClient";
+import type { RecentEvent } from "../../api/types";
+import { MainBotPrdPanel } from "./MainBotPrdPanel";
+import { MainBotWorkflowPreviewPanel } from "./MainBotWorkflowPreviewPanel";
 import {
   relativeTimeShort,
   type MainBotSurfaceTab,
+  type MainBotWorkflowPreviewTarget,
   type ReviewNote,
   type SideChatMessage,
 } from "./types";
 
 interface MainBotRightSurfaceProps {
   projectId: string;
+  conversationId: string;
   threadId: string;
+  events: RecentEvent[];
   activeTab: MainBotSurfaceTab;
   userActionRevision: number;
   onSelectTab: (tab: MainBotSurfaceTab) => void;
@@ -64,6 +73,12 @@ interface MainBotRightSurfaceProps {
   onAddSideReplyToMain: (content: string) => void;
   previewSourceHtml: string;
   onChangePreviewSourceHtml: (html: string) => void;
+  workflowPreviewTarget: MainBotWorkflowPreviewTarget | null;
+  onChangeWorkflowPreviewTarget: (next: MainBotWorkflowPreviewTarget) => void;
+  onPrdApproved: (res: MainBotPrdApproveResult) => Promise<void>;
+  onRequestPrdRevision: (title: string, revision: number, sourcePath: string) => void;
+  onWorkflowSubmitted: (info: { requestId?: string; runId?: string; routeId?: string }) => Promise<void>;
+  onOpenPage?: (page: string) => void;
 }
 
 interface ParsedDiffLine {
@@ -111,6 +126,8 @@ function parseUnifiedDiff(raw: string): ParsedDiffLine[] {
 
 const SURFACE_TABS: Array<{ id: MainBotSurfaceTab; label: string; title: string; icon: typeof GitBranch }> = [
   { id: "diff", label: "Diff", title: "Workspace Git Diff & Review Notes", icon: GitBranch },
+  { id: "prd", label: "PRD", title: "PRD Preview, Diff & Approval", icon: FileText },
+  { id: "workflow", label: "Workflow", title: "Workflow Preview & Graph", icon: Layers },
   { id: "files", label: "Files", title: "Project Files Explorer", icon: FolderSearch },
   { id: "checkpoints", label: "Saved", title: "Git Ref Checkpoints & Rewind", icon: History },
   { id: "memory", label: "Memory", title: "operator/MEMORY.md & Audit", icon: Brain },
@@ -120,7 +137,9 @@ const SURFACE_TABS: Array<{ id: MainBotSurfaceTab; label: string; title: string;
 
 export function MainBotRightSurface({
   projectId,
+  conversationId,
   threadId,
+  events,
   activeTab,
   onSelectTab,
   onClose,
@@ -142,6 +161,12 @@ export function MainBotRightSurface({
   onAddSideReplyToMain,
   previewSourceHtml,
   onChangePreviewSourceHtml,
+  workflowPreviewTarget,
+  onChangeWorkflowPreviewTarget,
+  onPrdApproved,
+  onRequestPrdRevision,
+  onWorkflowSubmitted,
+  onOpenPage,
 }: MainBotRightSurfaceProps) {
   // Diff review note inline editor state
   const [selectedDiffLine, setSelectedDiffLine] = useState<ParsedDiffLine | null>(null);
@@ -874,6 +899,41 @@ export function MainBotRightSurface({
                 Click &ldquo;Preview HTML&rdquo; on any HTML code block in the chat, or paste HTML above to inspect safely under strict Prologue CSP.
               </span>
             </div>
+          )}
+        </section>
+
+        <section
+          className={`mb-surface-pane ${activeTab === "prd" ? "is-active" : ""}`}
+          hidden={activeTab !== "prd"}
+          data-testid="mb-pane-prd"
+        >
+          {activeTab === "prd" && (
+            <MainBotPrdPanel
+              projectId={projectId}
+              conversationId={conversationId}
+              threadId={threadId}
+              onPrdApproved={onPrdApproved}
+              onRequestRevision={onRequestPrdRevision}
+            />
+          )}
+        </section>
+
+        <section
+          className={`mb-surface-pane ${activeTab === "workflow" ? "is-active" : ""}`}
+          hidden={activeTab !== "workflow"}
+          data-testid="mb-pane-workflow"
+        >
+          {activeTab === "workflow" && (
+            <MainBotWorkflowPreviewPanel
+              projectId={projectId}
+              conversationId={conversationId}
+              threadId={threadId}
+              target={workflowPreviewTarget}
+              events={events}
+              onTargetChange={onChangeWorkflowPreviewTarget}
+              onWorkflowSubmitted={onWorkflowSubmitted}
+              onOpenPage={onOpenPage}
+            />
           )}
         </section>
       </div>

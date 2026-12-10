@@ -278,10 +278,10 @@ function preferredHeadlessBackend(options: OperatorBackendOption[]): OperatorBac
   const available = (id: OperatorBackend) => options.some((item) => item.id === id && item.available !== false);
   const configuredDefault = options.find((item) => item.default && item.available !== false && isChatBackend(item.id));
   if (configuredDefault) return kanbanChatBackend(configuredDefault.id) ?? configuredDefault.id;
-  for (const candidate of ["claude-headless", "codex-headless", "dsh-headless", "qoder-headless", "antigravity-headless"] as const) {
+  for (const candidate of ["codex-headless", "claude-headless", "dsh-headless", "qoder-headless", "antigravity-headless"] as const) {
     if (available(candidate)) return candidate;
   }
-  return "claude-headless";
+  return "codex-headless";
 }
 
 
@@ -471,7 +471,7 @@ export function OrchestratorPanel({
   const [tokenInput, setTokenInput] = useState("");
   const [operatorBackend, setOperatorBackend] = useState<OperatorBackend>(() => (
     storedHeadlessBackend()
-    ?? "claude-headless"
+    ?? "codex-headless"
   ));
   const [operatorBackendTouched, setOperatorBackendTouched] = useState(() => (
     Boolean(storedHeadlessBackend())

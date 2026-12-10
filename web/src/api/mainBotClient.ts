@@ -105,6 +105,13 @@ export interface MainBotGitHooksStatus {
   files: Array<{ path: string; sha256: string; bytes: number }>;
 }
 
+export interface MainBotProviderDriverStatus {
+  effective_driver: string;
+  sdk_installed?: boolean;
+  fallback_reason?: string;
+  pool?: Record<string, unknown>;
+}
+
 export interface MainBotOverview {
   schema_version: string;
   project_id: string;
@@ -113,6 +120,8 @@ export interface MainBotOverview {
   counts: Record<ThreadAttentionBucket, number>;
   threads: MainBotThreadSummary[];
   child_activities: Array<Record<string, unknown>>;
+  pending_plan_requests?: Array<Record<string, unknown>>;
+  provider_drivers?: Record<string, MainBotProviderDriverStatus>;
   git_hooks: MainBotGitHooksStatus;
 }
 
@@ -502,4 +511,185 @@ export async function uploadMainBotImageFile(
     mimeType,
     dataUrl,
   };
+}
+
+// --- ZF-SPEC-009: Main Bot PRD Preview / Approve & Unified Workflow Preview ---
+
+export interface MainBotPrdRevisionSummary {
+  revision: number;
+  event_id: string;
+  ts: string;
+  title: string;
+  source_path: string;
+  artifact_ref: string;
+  artifact_digest: string;
+  byte_count: number;
+  turn_id: string;
+  approval_state: "draft" | "approved" | "superseded" | string;
+  approval?: {
+    revision: number;
+    approval_event_id: string;
+    ts: string;
+    task_id: string;
+    workflow_plan_event_id: string;
+  } | null;
+}
+
+export interface MainBotDetectedPrdFile {
+  path: string;
+  title: string;
+  bytes: number;
+  sha256: string;
+}
+
+export interface MainBotThreadPrdList {
+  schema_version: string;
+  project_id: string;
+  thread_id: string;
+  latest_revision: number;
+  latest: MainBotPrdRevisionSummary | null;
+  approval_state: "none" | "draft" | "approved" | string;
+  approved_revision: number;
+  approved_digest: string;
+  revisions: MainBotPrdRevisionSummary[];
+  linked_task_ids: string[];
+  detected_prd_files: MainBotDetectedPrdFile[];
+}
+
+export interface MainBotPrdPreviewDoc {
+  schema_version: string;
+  project_id: string;
+  thread_id: string;
+  revision: number;
+  latest_revision: number;
+  title: string;
+  source_path: string;
+  artifact_ref: string;
+  artifact_digest: string;
+  byte_count: number;
+  approval_state: string;
+  markdown: string;
+  read_views?: Record<string, unknown>;
+  diff_from_previous: string;
+  readiness?: { verdict?: string; gaps?: unknown[]; risks?: unknown[] } | null;
+}
+
+export interface MainBotPrdApproveResult {
+  ok: boolean;
+  status: string;
+  revision: number;
+  title?: string;
+  artifact_ref: string;
+  artifact_digest: string;
+  approval_event_id: string;
+  task_id: string;
+  workflow_plan_event_id: string;
+  workflow_plan_warning?: string;
+  matched_routes?: string[];
+}
+
+export interface MainBotWorkflowPreviewResponse {
+  schema_version: string;
+  ok: boolean;
+  reason?: string;
+  preview_mode: "request_graph" | "static_route";
+  project_id: string;
+  request_id: string;
+  revision: string;
+  task_id: string;
+  kind: string;
+  status: string;
+  route: {
+    route_id?: string;
+    family?: string;
+    kind?: string;
+    tier?: string;
+    start_adapter?: string;
+    topology?: string;
+    roles?: string[];
+    writer_roles?: string[];
+    verify_roles?: string[];
+    lane_count?: number;
+    output_profile?: string;
+    config_digest?: string;
+  };
+  static_graph: {
+    nodes: Array<{ id: string; label: string; kind: string; stage: string }>;
+    edges: Array<{ source: string; target: string; label: string }>;
+  };
+  effective_config_yaml: string;
+  config_diff: string;
+  can_prepare_request: boolean;
+  supports_preview_review: boolean;
+  preflight: string;
+  preflight_errors: string[];
+}
+
+export function getMainBotThreadPrds(
+  projectId: string,
+  threadId: string,
+): Promise<MainBotThreadPrdList> {
+  return mbFetch(projectId, `/threads/${encodeURIComponent(threadId)}/prd`);
+}
+
+export function getMainBotPrdPreview(
+  projectId: string,
+  threadId: string,
+  revision: number,
+  digest: string,
+): Promise<MainBotPrdPreviewDoc> {
+  const qs = new URLSearchParams({ revision: String(revision), digest });
+  return mbFetch(projectId, `/threads/${encodeURIComponent(threadId)}/prd/preview?${qs.toString()}`);
+}
+
+export function publishMainBotPrd(
+  projectId: string,
+  threadId: string,
+  payload: {
+    title?: string;
+    markdown?: string;
+    source_path?: string;
+    conversation_id?: string;
+    turn_id?: string;
+  },
+): Promise<MainBotPrdRevisionSummary & { ok: boolean }> {
+  return mbFetch(projectId, `/threads/${encodeURIComponent(threadId)}/prd/publish`, {
+    method: "POST",
+    body: payload,
+  });
+}
+
+export function approveMainBotPrd(
+  projectId: string,
+  threadId: string,
+  payload: {
+    revision: number;
+    artifact_ref: string;
+    artifact_digest: string;
+    task_id?: string;
+    conversation_id?: string;
+    auto_match_workflow?: boolean;
+  },
+): Promise<MainBotPrdApproveResult> {
+  return mbFetch(projectId, `/threads/${encodeURIComponent(threadId)}/prd/approve`, {
+    method: "POST",
+    body: payload,
+  });
+}
+
+export function previewMainBotWorkflow(
+  projectId: string,
+  payload: {
+    request_id?: string;
+    route_id?: string;
+    task_id?: string;
+    objective?: string;
+    parameters?: Record<string, unknown>;
+    config_digest?: string;
+  },
+): Promise<MainBotWorkflowPreviewResponse> {
+  return mbFetch(projectId, "/workflow-preview", {
+    method: "POST",
+    body: payload,
+  });
 }

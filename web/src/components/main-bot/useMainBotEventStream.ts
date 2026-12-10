@@ -87,6 +87,8 @@ export function useMainBotEventStream({
         && (t.startsWith("kanban.agent.")
           || t.startsWith("agent.session.")
           || t.startsWith("webchat.")
+          || t.startsWith("operator.action.")
+          || t.startsWith("workflow.")
           || t.startsWith("task."))
       ) {
         shouldRefreshCore = true;

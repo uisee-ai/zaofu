@@ -423,8 +423,24 @@ def build_webchat_router(
         except (AgentTurnConflict, ValueError) as exc:
             raise HTTPException(409, str(exc)) from exc
         process = None
+        native_codex_dispatched = False
+        if created and operation == "steer" and bool(payload.get("native_steer", False)):
+            from zf.web.codex_app_server_pool import CODEX_APP_SERVER_POOL
+
+            turn_rec = turns.get(turn_id)
+            provider_sid = str(turn_rec.get("provider_session_id") or "").strip()
+            if provider_sid:
+                native_codex_dispatched = CODEX_APP_SERVER_POOL.steer_thread(
+                    provider_sid,
+                    str(payload.get("message") or ""),
+                )
         if (created and operation in {"interrupt", "cancel"}) or is_force_stop:
+            from zf.web.codex_app_server_pool import CODEX_APP_SERVER_POOL
+
             turn = turns.get(turn_id)
+            provider_sid = str(turn.get("provider_session_id") or "").strip()
+            if provider_sid:
+                native_codex_dispatched = CODEX_APP_SERVER_POOL.interrupt_thread(provider_sid)
             process = cancel_agent_session_run(run_key(
                 run_id=str(turn.get("current_attempt_id") or turn_id),
                 thread_id=str(turn["thread_id"]),

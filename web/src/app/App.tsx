@@ -2297,6 +2297,7 @@ export function App() {
               externalThreadId={mainBotTargetThread.threadId}
               externalThreadNonce={mainBotTargetThread.nonce}
               externalNewChatNonce={mainBotNewChatNonce}
+              onOpenPage={(target) => setPage(target as PageId)}
               onOpenTerminal={(handoff) => {
                 if (selectProjectForTool()) {
                   if (handoff) setTerminalHandoff(handoff);

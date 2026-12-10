@@ -769,6 +769,17 @@ class CodexHeadlessBackend:
                 resumed=bool(provider_session_id),
                 error=preflight_error,
             )
+        from zf.web.codex_app_server_pool import codex_pool_enabled
+        from zf.web.codex_rpc_mux import CodexSharedServerKey
+
+        server_key = CodexSharedServerKey.build(
+            binary_path=args[0] if args else "codex",
+            launch_args=tuple(args[1:]),
+            account_env=dict(os.environ),
+            skill_root=cwd,
+            permission_boundary=permission_profile,
+        )
+        use_pool = codex_pool_enabled(args)
         client = _CodexRpcClient(
             args,
             cwd=cwd,
@@ -777,6 +788,7 @@ class CodexHeadlessBackend:
             tool_timeout_s=self.tool_timeout_s,
             permission_profile=permission_profile,
             env=_headless_subprocess_env(self._telemetry_env),
+            pool_key=(server_key if use_pool else None),
         )
         resumed = bool(provider_session_id)
         one_turn_override = bool((model or thinking_level) and on_model_baseline is not None)
@@ -789,11 +801,7 @@ class CodexHeadlessBackend:
         )
         try:
             client.start()
-            if client.process is None:
-                raise RuntimeError("codex app-server failed to start")
-            with agent_session_process(session_key, provider=self.backend_id, process=client.process) as cancel_requested:
-                if cancel_requested:
-                    return _cancelled_result(self.backend_id, thread_id, resumed=resumed)
+            if use_pool:
                 client.request("initialize", {
                     "clientInfo": {
                         "name": "zaofu-kanban-agent",
@@ -803,6 +811,25 @@ class CodexHeadlessBackend:
                     "capabilities": {"experimentalApi": True},
                 })
                 client.notify("initialized")
+            if client.process is None:
+                raise RuntimeError("codex app-server failed to start")
+            with agent_session_process(
+                session_key,
+                provider=self.backend_id,
+                process=client.process_handle,
+            ) as cancel_requested:
+                if cancel_requested:
+                    return _cancelled_result(self.backend_id, thread_id, resumed=resumed)
+                if not use_pool:
+                    client.request("initialize", {
+                        "clientInfo": {
+                            "name": "zaofu-kanban-agent",
+                            "title": "zaofu agent",
+                            "version": __version__,
+                        },
+                        "capabilities": {"experimentalApi": True},
+                    })
+                    client.notify("initialized")
                 codex_thread_id = ""
                 if provider_session_id:
                     try:
@@ -868,15 +895,6 @@ class CodexHeadlessBackend:
                         resumed=resumed,
                     )
                 native_waiting = client.native_interaction_requested
-                from zf.web.codex_rpc_mux import CodexSharedServerKey
-
-                server_key = CodexSharedServerKey.build(
-                    binary_path=self.command[0] if self.command else "codex",
-                    launch_args=tuple(self.command[1:]),
-                    account_env=dict(os.environ),
-                    skill_root=cwd,
-                    permission_boundary=permission_profile,
-                )
                 return HeadlessTurnResult(
                     ok=native_waiting or not incomplete,
                     status=(
@@ -905,6 +923,8 @@ class CodexHeadlessBackend:
                     completion_reason=completion_reason,
                     telemetry={
                         "protocol": "codex_app_server",
+                        "effective_driver": "codex_app_server_pool" if client.pooled else "codex_app_server",
+                        "pooled": client.pooled,
                         "input_delivery": "settled",
                         "server_key": server_key.account_env_digest,
                     },
@@ -2396,6 +2416,7 @@ class _CodexRpcClient:
         execution_deadline: float | None = None,
         permission_profile: str = "read_only",
         env: dict[str, str] | None = None,
+        pool_key: Any | None = None,
     ) -> None:
         self.args = args
         self.cwd = cwd
@@ -2405,6 +2426,10 @@ class _CodexRpcClient:
         self.permission_profile = normalize_permission_profile(permission_profile)
         self.env = dict(env or _headless_subprocess_env())
         self.write_policy = permission_profile_write_policy(self.permission_profile)
+        self.pool_key = pool_key
+        self._pooled_server: Any | None = None
+        self._pooled_registered_tid = ""
+        self.pooled = False
         self.process: subprocess.Popen[str] | None = None
         self._queue: queue.Queue[dict[str, Any]] = queue.Queue()
         self._next_id = 0
@@ -2417,7 +2442,21 @@ class _CodexRpcClient:
         self._in_flight_tools = 0
         self.native_interaction_requested = False
 
+    @property
+    def process_handle(self) -> Any:
+        if self._pooled_server is not None:
+            from zf.web.codex_app_server_pool import PooledProcessProxy
+
+            return PooledProcessProxy(
+                self._pooled_server,
+                lambda: self._pooled_registered_tid or self.thread_id,
+            )
+        return self.process
+
     def start(self) -> None:
+        if self.pool_key is not None:
+            # Pooled server is acquired & initialized once in `request("initialize", ...)`.
+            return
         self.process = subprocess.Popen(
             self.args,
             cwd=str(self.cwd),
@@ -2432,7 +2471,40 @@ class _CodexRpcClient:
         stderr_thread = threading.Thread(target=self._drain_stderr, daemon=True)
         stderr_thread.start()
 
+    def _register_pooled_route(self, tid: str) -> None:
+        if self._pooled_server is None or not tid:
+            return
+        from zf.web.codex_app_server_pool import CODEX_APP_SERVER_POOL
+
+        if self._pooled_registered_tid and self._pooled_registered_tid != tid:
+            self._pooled_server.router.unregister(self._pooled_registered_tid)
+            CODEX_APP_SERVER_POOL.unbind_thread(self._pooled_registered_tid, self._pooled_server)
+
+        def _on_notif(method: str, params: dict[str, Any]) -> None:
+            self._queue.put({"jsonrpc": "2.0", "method": method, "params": params})
+
+        def _on_req(method: str, params: dict[str, Any], req_id: Any) -> dict[str, Any]:
+            self._queue.put({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
+            return {"queued": True}
+
+        self._pooled_server.router.register(tid, on_notification=_on_notif, on_approval=_on_req)
+        CODEX_APP_SERVER_POOL.bind_thread(tid, self._pooled_server)
+        self._pooled_registered_tid = tid
+
     def close(self) -> None:
+        if self._pooled_server is not None:
+            from zf.web.codex_app_server_pool import CODEX_APP_SERVER_POOL
+
+            server = self._pooled_server
+            self._pooled_server = None
+            if self._pooled_registered_tid:
+                server.router.unregister(self._pooled_registered_tid)
+                CODEX_APP_SERVER_POOL.unbind_thread(self._pooled_registered_tid, server)
+                self._pooled_registered_tid = ""
+            server.release_handle()
+            if not server.is_alive() and self.pool_key is not None:
+                CODEX_APP_SERVER_POOL.evict(self.pool_key)
+            return
         process = self.process
         if process is None:
             return
@@ -2444,6 +2516,40 @@ class _CodexRpcClient:
                 process.kill()
 
     def request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        if self.pool_key is not None:
+            from zf.web.codex_app_server_pool import CODEX_APP_SERVER_POOL
+
+            if method == "initialize":
+                self._pooled_server = CODEX_APP_SERVER_POOL.acquire(
+                    key=self.pool_key,
+                    args=self.args,
+                    cwd=self.cwd,
+                    env=self.env,
+                    init_params=params,
+                    timeout_s=self.timeout_s,
+                )
+                self.process = self._pooled_server.process
+                self.pooled = True
+                return dict(self._pooled_server._init_result)
+            if self._pooled_server is None:
+                raise RuntimeError("pooled codex app-server not initialized")
+            try:
+                result = self._pooled_server.request(method, params, timeout_s=self.timeout_s)
+            except Exception:
+                if method == "turn/start":
+                    self.turn_outcome_known = True
+                self._stderr_parts = self._pooled_server.stderr_tail
+                raise
+            if method in {"thread/start", "thread/resume"}:
+                tid = _extract_thread_id(result)
+                if tid:
+                    self._register_pooled_route(tid)
+            elif method == "turn/start":
+                turn_obj = result.get("turn") if isinstance(result.get("turn"), dict) else {}
+                turn_id = str(turn_obj.get("id") or result.get("turnId") or "").strip()
+                if self._pooled_registered_tid and turn_id:
+                    self._pooled_server.router.bind_turn(self._pooled_registered_tid, turn_id)
+            return result
         self._next_id += 1
         req_id = self._next_id
         self._write({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
@@ -2468,6 +2574,11 @@ class _CodexRpcClient:
         raise RuntimeError(_codex_timeout_error("request", timeout_s=self.timeout_s, method=method, stderr=stderr))
 
     def notify(self, method: str) -> None:
+        if self._pooled_server is not None:
+            if method == "initialized":
+                return
+            self._pooled_server.notify(method)
+            return
         self._write({"jsonrpc": "2.0", "method": method})
 
     def wait_turn(
@@ -2530,6 +2641,9 @@ class _CodexRpcClient:
         return self.timeout_s
 
     def _write(self, payload: dict[str, Any]) -> None:
+        if self._pooled_server is not None:
+            self._pooled_server.write(payload)
+            return
         process = self.process
         if process is None or process.stdin is None:
             raise RuntimeError("codex app-server is not running")

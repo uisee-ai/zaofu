@@ -7,18 +7,18 @@ import {
   ChevronDown,
   ChevronUp,
   Edit3,
-  ShieldAlert,
-  Sparkles,
   Target,
   Trash2,
   X,
 } from "lucide-react";
-import type { WebChatInteraction, WebChatQueueItem } from "../../api/types";
+import type { WebChatQueueItem } from "../../api/types";
 import {
   leaseMainBotQueueItem,
   patchMainBotQueueItem,
   reorderMainBotQueue,
 } from "../../api/mainBotClient";
+import { MainBotInteractionCards } from "./MainBotInteractionCards";
+import type { MainBotInteractionController } from "./useMainBotInteractions";
 
 interface MainBotDockIslandProps {
   projectId: string;
@@ -26,12 +26,8 @@ interface MainBotDockIslandProps {
   goalText: string;
   onClearGoal: () => Promise<void>;
   childActivities: Array<Record<string, unknown>>;
-  pendingInteractions: WebChatInteraction[];
-  onAnswerInteraction: (
-    interaction: WebChatInteraction,
-    decision: "allow_once" | "allow_session" | "decline",
-    declineWords?: string,
-  ) => Promise<void>;
+  interactionController: MainBotInteractionController;
+  hasPendingInteractions: boolean;
   queue: WebChatQueueItem[];
   onCancelQueueItem: (queueId: string) => Promise<void>;
   onRefreshRuntime: () => Promise<void>;
@@ -44,16 +40,14 @@ export function MainBotDockIsland({
   goalText,
   onClearGoal,
   childActivities,
-  pendingInteractions,
-  onAnswerInteraction,
+  interactionController,
+  hasPendingInteractions,
   queue,
   onCancelQueueItem,
   onRefreshRuntime,
   onFlashToast,
 }: MainBotDockIslandProps) {
   const [childDrawerOpen, setChildDrawerOpen] = useState(false);
-  const [declineWordsMap, setDeclineWordsMap] = useState<Record<string, string>>({});
-  const [answeringId, setAnsweringId] = useState<string | null>(null);
   const [editingQueueId, setEditingQueueId] = useState<string | null>(null);
   const [queueDraft, setQueueDraft] = useState("");
 
@@ -98,7 +92,7 @@ export function MainBotDockIsland({
     await onRefreshRuntime();
   };
 
-  if (!goalText && !childActivities.length && !pendingInteractions.length && !queue.length) {
+  if (!goalText && !childActivities.length && !hasPendingInteractions && !queue.length) {
     return null;
   }
 
@@ -149,94 +143,7 @@ export function MainBotDockIsland({
         </div>
       )}
 
-      {pendingInteractions.map((inter) => {
-        const req = (inter.request || {}) as Record<string, unknown>;
-        const toolName = String(req.tool || inter.kind || "tool_approval");
-        const command = String(req.command || req.summary || req.question || "");
-        const declineWords = declineWordsMap[inter.interaction_id] ?? "";
-        const busy = answeringId === inter.interaction_id;
-        return (
-          <div
-            key={inter.interaction_id}
-            className="mb-approval-card"
-            role="region"
-            aria-label="Approval required"
-            data-testid={`mb-approval-card-${inter.interaction_id}`}
-          >
-            <div className="mb-approval-head">
-              <span className="mb-approval-badge">
-                <ShieldAlert size={14} /> Approval required
-              </span>
-              <span className="mono mb-approval-tool">{toolName}</span>
-            </div>
-            {command && <pre className="mb-approval-cmd mono">{command}</pre>}
-            <div className="mb-approval-actions">
-              <button
-                type="button"
-                className="mb-btn-primary mb-btn-sm"
-                data-testid="mb-approve-once-btn"
-                disabled={busy}
-                onClick={() => {
-                  setAnsweringId(inter.interaction_id);
-                  void onAnswerInteraction(inter, "allow_once").finally(() => setAnsweringId(null));
-                }}
-              >
-                <Check size={12} /> Allow once
-              </button>
-              <button
-                type="button"
-                className="mb-btn-ghost mb-btn-sm"
-                data-testid="mb-approve-session-btn"
-                disabled={busy}
-                onClick={() => {
-                  setAnsweringId(inter.interaction_id);
-                  void onAnswerInteraction(inter, "allow_session").finally(() => setAnsweringId(null));
-                }}
-              >
-                <Sparkles size={12} /> Allow session
-              </button>
-              <div className="mb-decline-inline">
-                <input
-                  type="text"
-                  className="mb-inline-input"
-                  data-testid="mb-decline-words-input"
-                  placeholder="Decline with instructions (optional)…"
-                  value={declineWords}
-                  onChange={(e) =>
-                    setDeclineWordsMap((prev) => ({
-                      ...prev,
-                      [inter.interaction_id]: e.target.value,
-                    }))
-                  }
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      setAnsweringId(inter.interaction_id);
-                      void onAnswerInteraction(inter, "decline", declineWords).finally(() =>
-                        setAnsweringId(null),
-                      );
-                    }
-                  }}
-                />
-                <button
-                  type="button"
-                  className="mb-btn-danger-ghost mb-btn-sm"
-                  data-testid="mb-decline-btn"
-                  disabled={busy}
-                  onClick={() => {
-                    setAnsweringId(inter.interaction_id);
-                    void onAnswerInteraction(inter, "decline", declineWords).finally(() =>
-                      setAnsweringId(null),
-                    );
-                  }}
-                >
-                  Decline
-                </button>
-              </div>
-            </div>
-          </div>
-        );
-      })}
+      <MainBotInteractionCards controller={interactionController} />
 
       {queue.length > 0 && (
         <div className="mb-queue-track" data-testid="mb-queue-track" title="Editing a queued item automatically pauses auto-dispatch via edit-lease">

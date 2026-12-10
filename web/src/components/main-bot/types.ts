@@ -4,7 +4,19 @@ export type MainBotSurfaceTab =
   | "checkpoints"
   | "memory"
   | "side_chat"
-  | "preview";
+  | "preview"
+  | "prd"
+  | "workflow";
+
+export interface MainBotWorkflowPreviewTarget {
+  requestId?: string;
+  routeId?: string;
+  taskId?: string;
+  objective?: string;
+  parameters?: Record<string, unknown>;
+  configDigest?: string;
+  title?: string;
+}
 
 export type MainBotProviderId =
   | "claude-headless"
@@ -23,8 +35,8 @@ export interface ProviderDescriptor {
 }
 
 export const MAIN_BOT_PROVIDERS: readonly ProviderDescriptor[] = [
-  { id: "claude-headless", label: "Claude", shortLabel: "Claude", accent: "claude" },
   { id: "codex-headless", label: "Codex", shortLabel: "Codex", accent: "codex" },
+  { id: "claude-headless", label: "Claude", shortLabel: "Claude", accent: "claude" },
   { id: "dsh-headless", label: "DSH", shortLabel: "DSH", accent: "dsh" },
   { id: "qoder-headless", label: "Qoder", shortLabel: "Qoder", accent: "qoder" },
   { id: "antigravity-headless", label: "Antigravity", shortLabel: "AGY", accent: "agy" },
@@ -140,26 +152,26 @@ import type { TerminalProvider } from "../terminal/types";
 
 export function normalizeProviderId(raw: string | undefined): MainBotProviderId {
   const value = String(raw || "").trim().toLowerCase();
-  if (value.startsWith("claude")) return "claude-headless";
   if (value.startsWith("codex")) return "codex-headless";
+  if (value.startsWith("claude")) return "claude-headless";
   if (value.startsWith("dsh")) return "dsh-headless";
   if (value.startsWith("qoder")) return "qoder-headless";
   if (value.startsWith("antigravity") || value === "agy") return "antigravity-headless";
-  return "claude-headless";
+  return "codex-headless";
 }
 
 export function toTerminalProvider(raw: string | undefined): TerminalProvider {
   const norm = normalizeProviderId(raw);
-  if (norm === "codex-headless") return "codex";
+  if (norm === "claude-headless") return "claude-code";
   if (norm === "dsh-headless") return "dsh";
   if (norm === "qoder-headless") return "qoder";
   if (norm === "antigravity-headless") return "antigravity";
-  return "claude-code";
+  return "codex";
 }
 
 export function providerLabel(raw: string | undefined): string {
   const norm = normalizeProviderId(raw);
-  return MAIN_BOT_PROVIDERS.find((p) => p.id === norm)?.label ?? "Claude";
+  return MAIN_BOT_PROVIDERS.find((p) => p.id === norm)?.label ?? "Codex";
 }
 
 export function relativeTimeShort(iso: string | undefined): string {

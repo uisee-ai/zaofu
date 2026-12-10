@@ -510,3 +510,54 @@ def test_live_codex_fixes_permission_rotation_and_btw_sidebar_filtering(tmp_path
     r3 = agent.run_turn(backend="codex-headless", message="edit2", thread_key="t-perm", permission_profile="workspace_writer")
     assert r3.ok
     assert seen_resumed_sids == ["", "", "codex-sid-2"]
+
+
+def test_main_bot_overview_marks_needs_you_for_workflow_plan_and_proposal(tmp_path: Path):
+    """Overview exposes pending_plan_requests and marks threads needs_you for pending workflow plans & proposals."""
+    from zf.core.events import EventWriter
+    from zf.core.events.factory import event_log_from_project
+    from zf.runtime.kanban_plan_requests import PLAN_REQUESTED_EVENT
+
+    root, state = _setup_state(tmp_path)
+    app = create_app(state, project_root=root)
+    client = TestClient(app)
+
+    writer = EventWriter(event_log_from_project(state))
+    plan_ev = writer.emit(
+        PLAN_REQUESTED_EVENT,
+        actor="web",
+        task_id="TASK-001",
+        payload={
+            "thread_key": "kanban:default",
+            "project_id": "default",
+            "conversation_id": "kanban-agent:default",
+            "request": {
+                "request_id": "plan-wf-001",
+                "revision": 1,
+                "subject_type": "task_workflow",
+                "question": "Which workflow route should run for TASK-001?",
+                "valid": True,
+                "options": [
+                    {
+                        "id": "opt-wf",
+                        "label": "Default Delivery",
+                        "recommended": True,
+                        "submit_mode": "propose",
+                        "submit_action": "workflow-start",
+                    }
+                ],
+            },
+        },
+    )
+    assert plan_ev.id
+
+    res = client.get("/api/projects/default/main-bot/overview")
+    assert res.status_code == 200
+    body = res.json()
+    assert len(body["pending_plan_requests"]) == 1
+    assert body["pending_plan_requests"][0]["request_id"] == "plan-wf-001"
+    default_thread = next(t for t in body["threads"] if t["thread_id"] == "kanban:default")
+    assert default_thread["bucket"] == "needs_you"
+    assert default_thread["pending_count"] >= 1
+    assert body["counts"]["needs_you"] >= 1
+

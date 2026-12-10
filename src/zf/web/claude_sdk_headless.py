@@ -11,6 +11,7 @@ Implements ZF-SPEC-007 §1 / §3 / §4.5:
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 import importlib
 import os
 from pathlib import Path
@@ -106,7 +107,7 @@ class ClaudeSdkHeadlessBackend:
     ) -> HeadlessTurnResult:
         if not self._should_use_sdk():
             self._cli_fallback._telemetry_env = dict(self._telemetry_env)
-            return self._cli_fallback.run_turn(
+            res = self._cli_fallback.run_turn(
                 prompt=prompt,
                 cwd=cwd,
                 system_prompt=system_prompt,
@@ -124,6 +125,13 @@ class ClaudeSdkHeadlessBackend:
                 conversation_id=conversation_id,
                 permission_profile=permission_profile,
             )
+            tel = dict(res.telemetry or {})
+            tel.setdefault("effective_driver", "cli_stream_json")
+            tel.setdefault(
+                "driver_fallback_reason",
+                "claude_agent_sdk not installed" if not sdk_available() else "explicit cli driver",
+            )
+            return replace(res, telemetry=tel)
 
         sdk = self._sdk_module or _load_claude_agent_sdk()
         assert sdk is not None
@@ -233,7 +241,7 @@ class ClaudeSdkHeadlessBackend:
                         messages=messages,
                         usage=usage,
                         resumed=resumed,
-                        telemetry={"protocol": "claude_agent_sdk", "input_delivery": "settled", "stop_confirmed": True},
+                        telemetry={"protocol": "claude_agent_sdk", "effective_driver": "claude_agent_sdk", "input_delivery": "settled", "stop_confirmed": True},
                     )
                 sid = _attr_or_key(item, "session_id")
                 if sid and sid != active_session_id:
@@ -250,7 +258,7 @@ class ClaudeSdkHeadlessBackend:
                 messages=messages,
                 usage=usage,
                 resumed=resumed,
-                telemetry={"protocol": "claude_agent_sdk", "input_delivery": "settled"},
+                telemetry={"protocol": "claude_agent_sdk", "effective_driver": "claude_agent_sdk", "input_delivery": "settled"},
             )
         except Exception as exc:
             return HeadlessTurnResult(

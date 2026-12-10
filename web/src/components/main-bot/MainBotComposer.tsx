@@ -21,7 +21,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import type { WebChatInteraction, WebChatQueueItem } from "../../api/types";
+import type { WebChatQueueItem } from "../../api/types";
 import {
   listMainBotFiles,
   uploadMainBotImageFile,
@@ -30,6 +30,7 @@ import {
 } from "../../api/mainBotClient";
 import { MainBotDockIsland } from "./MainBotDockIsland";
 import { MainBotSecretModal } from "./MainBotSecretModal";
+import type { MainBotInteractionController } from "./useMainBotInteractions";
 import {
   MAIN_BOT_PROVIDERS,
   PERMISSION_TIERS,
@@ -63,12 +64,8 @@ interface MainBotComposerProps {
   goalText: string;
   onClearGoal: () => Promise<void>;
   childActivities: Array<Record<string, unknown>>;
-  pendingInteractions: WebChatInteraction[];
-  onAnswerInteraction: (
-    interaction: WebChatInteraction,
-    decision: "allow_once" | "allow_session" | "decline",
-    declineWords?: string,
-  ) => Promise<void>;
+  interactionController: MainBotInteractionController;
+  hasPendingInteractions: boolean;
   queue: WebChatQueueItem[];
   onCancelQueueItem: (queueId: string) => Promise<void>;
   onRefreshRuntime: () => Promise<void>;
@@ -140,8 +137,8 @@ export function MainBotComposer({
   goalText,
   onClearGoal,
   childActivities,
-  pendingInteractions,
-  onAnswerInteraction,
+  interactionController,
+  hasPendingInteractions,
   queue,
   onCancelQueueItem,
   onRefreshRuntime,
@@ -500,8 +497,8 @@ export function MainBotComposer({
         goalText={goalText}
         onClearGoal={onClearGoal}
         childActivities={childActivities}
-        pendingInteractions={pendingInteractions}
-        onAnswerInteraction={onAnswerInteraction}
+        interactionController={interactionController}
+        hasPendingInteractions={hasPendingInteractions}
         queue={queue}
         onCancelQueueItem={onCancelQueueItem}
         onRefreshRuntime={onRefreshRuntime}

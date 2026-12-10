@@ -260,7 +260,11 @@ def ensure_project_runtime(
 
 
 def ensure_submitted_workflow_runtime(
-    result: dict[str, Any], *, config_path: Path, config: ZfConfig | None = None,
+    result: dict[str, Any],
+    *,
+    config_path: Path,
+    config: ZfConfig | None = None,
+    timeout_seconds: float | None = None,
 ) -> dict[str, Any]:
     """Keep accepted requests retryable when their runtime cannot start."""
     if result.get("status") == "STOP" or result.get("ok") is False or result.get("runtime_start"):
@@ -271,10 +275,15 @@ def ensure_submitted_workflow_runtime(
     ensure_minimal_runtime_state(config_path.parent, state_dir, config=config)
     writer = EventWriter(event_log_from_project(state_dir, config=config))
     try:
-        runtime = ensure_project_runtime(
-            project_root=config_path.parent, state_dir=state_dir, writer=writer,
-            causation_id=str(result.get("workflow_invoke_event_id") or result.get("event_id") or ""),
-        )
+        runtime_kwargs: dict[str, Any] = {
+            "project_root": config_path.parent,
+            "state_dir": state_dir,
+            "writer": writer,
+            "causation_id": str(result.get("workflow_invoke_event_id") or result.get("event_id") or ""),
+        }
+        if timeout_seconds is not None:
+            runtime_kwargs["timeout_seconds"] = timeout_seconds
+        runtime = ensure_project_runtime(**runtime_kwargs)
     finally:
         writer.event_log.close()
     if runtime["ok"]:

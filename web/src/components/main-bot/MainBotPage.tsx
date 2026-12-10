@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  answerWebChatInteraction,
   cancelWebChatQueue,
   controlWebChatTurn,
   enqueueWebChatMessage,
@@ -40,6 +39,7 @@ import { MainBotTimeline } from "./MainBotTimeline";
 import { ThreadAttentionSidebar } from "./ThreadAttentionSidebar";
 import { buildRenderedTurns, serializeComposerChips } from "./turnProjection";
 import { useMainBotEventStream } from "./useMainBotEventStream";
+import { useMainBotInteractions } from "./useMainBotInteractions";
 import {
   normalizeProviderId,
   PERMISSION_TIERS,
@@ -48,6 +48,7 @@ import {
   type MainBotProviderId,
   type MainBotRenderedTurn,
   type MainBotSurfaceTab,
+  type MainBotWorkflowPreviewTarget,
   type PermissionTier,
   type ReviewNote,
   type SideChatMessage,
@@ -61,6 +62,7 @@ export interface MainBotPageProps {
   onOpenTerminal: (handoff?: TerminalHandoffRequest) => void;
   consumeTerminalQuote?: (project: string, target: string) => string;
   onNeedsYouCountChange?: (count: number) => void;
+  onOpenPage?: (page: string) => void;
   externalThreadId?: string;
   externalThreadNonce?: number;
   externalNewChatNonce?: number;
@@ -83,6 +85,7 @@ export function MainBotPage({
   onOpenTerminal,
   consumeTerminalQuote,
   onNeedsYouCountChange,
+  onOpenPage,
   externalThreadId,
   externalThreadNonce,
   externalNewChatNonce,
@@ -102,10 +105,10 @@ export function MainBotPage({
   const [memory, setMemory] = useState<MainBotMemoryResponse | null>(null);
   const [skillsCommands, setSkillsCommands] = useState<MainBotSkillsCommands | null>(null);
 
-  // Composer state
+  // Composer state — default provider is Codex per owner preference
   const [draft, setDraft] = useState("");
   const [chips, setChips] = useState<ComposerChip[]>([]);
-  const [provider, setProvider] = useState<MainBotProviderId>("claude-headless");
+  const [provider, setProvider] = useState<MainBotProviderId>("codex-headless");
   const [modelCatalog, setModelCatalog] = useState<MainBotModelCatalog | null>(null);
   const [selectedModel, setSelectedModel] = useState("");
   const [selectedEffort, setSelectedEffort] = useState("");
@@ -124,7 +127,7 @@ export function MainBotPage({
   const [sideMessages, setSideMessages] = useState<SideChatMessage[]>([]);
   const [sideBusy, setSideBusy] = useState(false);
   const [previewSourceHtml, setPreviewSourceHtml] = useState("");
-
+  const [workflowPreviewTarget, setWorkflowPreviewTarget] = useState<MainBotWorkflowPreviewTarget | null>(null);
   const [statusBanner, setStatusBanner] = useState<string>("");
 
   const conversationId = overview?.conversation_id || `kanban-agent:${projectId}`;
@@ -281,15 +284,52 @@ export function MainBotPage({
   const activeTurn = useMemo(
     () =>
       (runtime?.turns ?? []).find((t) =>
-        ["queued", "submitted", "running", "streaming", "waiting_approval", "waiting_user"].includes(String(t.state || "")),
+        ["queued", "submitted", "claimed", "running", "streaming", "resume_queued", "retry_wait"].includes(
+          String(t.state || ""),
+        ),
       ) ?? null,
     [runtime],
   );
 
+  const pendingInteractions = useMemo<WebChatInteraction[]>(
+    () => (runtime?.interactions ?? []).filter((i) => String(i.status || "") === "pending"),
+    [runtime],
+  );
+
+  const refreshCoreAsync = useCallback(async () => {
+    await Promise.all([loadOverview(), loadRuntime()]);
+  }, [loadOverview, loadRuntime]);
+
+  const {
+    controller: interactionController,
+    loadPendingProposals,
+    hasPendingCards,
+  } = useMainBotInteractions({
+    projectId,
+    conversationId,
+    effectiveThreadId,
+    defaultThreadId: overview?.default_thread_id || `kanban:${projectId}`,
+    provider,
+    pendingInteractions,
+    overviewPendingPlans: overview?.pending_plan_requests ?? [],
+    onRefreshAll: refreshCoreAsync,
+    onFlashStatus: flashStatus,
+    onOpenPage,
+    onPreviewWorkflow: (target) => {
+      setWorkflowPreviewTarget(target);
+      openRightTabByUser("workflow");
+    },
+  });
+
+  useEffect(() => {
+    void loadPendingProposals();
+  }, [projectId, effectiveThreadId, loadPendingProposals]);
+
   const refreshCore = useCallback(() => {
     void loadOverview();
     void loadRuntime();
-  }, [loadOverview, loadRuntime]);
+    void loadPendingProposals();
+  }, [loadOverview, loadRuntime, loadPendingProposals]);
 
   const refreshArtifacts = useCallback(() => {
     void loadDiff();
@@ -304,15 +344,10 @@ export function MainBotPage({
     onRefreshArtifacts: refreshArtifacts,
   });
 
-  // Derived rendered turns, pending interactions, context estimate, prompt history
+  // Derived rendered turns, context estimate, prompt history
   const renderedTurns = useMemo(
     () => buildRenderedTurns(runtime, checkpoints, localDividers, optimisticTurns, liveStream),
     [runtime, checkpoints, localDividers, optimisticTurns, liveStream],
-  );
-
-  const pendingInteractions = useMemo<WebChatInteraction[]>(
-    () => (runtime?.interactions ?? []).filter((i) => String(i.status || "") === "pending"),
-    [runtime],
   );
 
   const promptHistory = useMemo(
@@ -373,27 +408,15 @@ export function MainBotPage({
     await patchMainBotThread(projectId, tid, { title });
     await loadOverview();
   };
-
-  const handleTogglePin = async (thread: MainBotThreadSummary) => {
-    await patchMainBotThread(projectId, thread.thread_id, { pinned: !thread.pinned });
+  const patchThreadFlag = async (tid: string, body: Record<string, unknown>, toast?: string) => {
+    await patchMainBotThread(projectId, tid, body);
     await loadOverview();
+    if (toast) flashStatus(toast);
   };
-
-  const handlePromoteScratch = async (thread: MainBotThreadSummary) => {
-    await patchMainBotThread(projectId, thread.thread_id, { promote: true });
-    await loadOverview();
-    flashStatus("Promoted scratch thread to Project scope");
-  };
-
-  const handleSettleThread = async (thread: MainBotThreadSummary) => {
-    await patchMainBotThread(projectId, thread.thread_id, { settled: !thread.settled });
-    await loadOverview();
-  };
-
-  const handleArchiveThread = async (thread: MainBotThreadSummary) => {
-    await patchMainBotThread(projectId, thread.thread_id, { archived: !thread.archived });
-    await loadOverview();
-  };
+  const handleTogglePin = (t: MainBotThreadSummary) => patchThreadFlag(t.thread_id, { pinned: !t.pinned });
+  const handlePromoteScratch = (t: MainBotThreadSummary) => patchThreadFlag(t.thread_id, { promote: true }, "Promoted scratch thread to Project scope");
+  const handleSettleThread = (t: MainBotThreadSummary) => patchThreadFlag(t.thread_id, { settled: !t.settled });
+  const handleArchiveThread = (t: MainBotThreadSummary) => patchThreadFlag(t.thread_id, { archived: !t.archived });
 
   // Review notes -> Composer
   const handleSendReviewNotesToComposer = () => {
@@ -631,7 +654,7 @@ export function MainBotPage({
         },
         projectId,
       );
-      await Promise.all([loadOverview(), loadRuntime(), loadCheckpoints(), loadDiff()]);
+      await Promise.all([loadOverview(), loadRuntime(), loadPendingProposals(), loadCheckpoints(), loadDiff()]);
     } catch (err) {
       flashStatus(err instanceof Error ? err.message : "Failed to send message");
       setDraft(rawText);
@@ -717,33 +740,6 @@ export function MainBotPage({
     }
   };
 
-  const handleAnswerInteraction = async (
-    interaction: WebChatInteraction,
-    decision: "allow_once" | "allow_session" | "decline",
-    declineWords?: string,
-  ) => {
-    try {
-      await answerWebChatInteraction(projectId, interaction.interaction_id, {
-        decision,
-        approved: decision !== "decline",
-        decline_words: declineWords || "",
-        note: declineWords || "",
-      });
-      flashStatus(
-        decision === "decline"
-          ? declineWords
-            ? "Declined with instructions"
-            : "Declined action"
-          : decision === "allow_session"
-            ? "Approved for session"
-            : "Approved once",
-      );
-      await Promise.all([loadRuntime(), loadOverview()]);
-    } catch (err) {
-      flashStatus(err instanceof Error ? err.message : "Failed to answer interaction");
-    }
-  };
-
   const handleForkTurn = async (turn: MainBotRenderedTurn) => {
     if (turn.messageId) {
       try {
@@ -814,6 +810,7 @@ export function MainBotPage({
           onRenameThread={handleRenameThread}
           onPromoteScratch={handlePromoteScratch}
           onOpenDiff={() => openRightTabByUser("diff")}
+          onOpenPrd={() => openRightTabByUser("prd")}
           onOpenTerminal={handleOpenTerminal}
         />
 
@@ -889,8 +886,8 @@ export function MainBotPage({
             await loadOverview();
           }}
           childActivities={overview?.child_activities ?? []}
-          pendingInteractions={pendingInteractions}
-          onAnswerInteraction={handleAnswerInteraction}
+          interactionController={interactionController}
+          hasPendingInteractions={hasPendingCards}
           queue={runtime?.queue ?? []}
           onCancelQueueItem={async (qid) => {
             await cancelWebChatQueue(projectId, qid);
@@ -911,7 +908,9 @@ export function MainBotPage({
       {rightOpen && (
         <MainBotRightSurface
           projectId={projectId}
+          conversationId={conversationId}
           threadId={effectiveThreadId}
+          events={events}
           activeTab={rightTab}
           userActionRevision={userActionRevision}
           onSelectTab={(tab) => openRightTabByUser(tab)}
@@ -938,49 +937,42 @@ export function MainBotPage({
           memory={memory}
           onMemoryUpdated={setMemory}
           reviewNotes={reviewNotes}
-          onAddReviewNote={(note) =>
-            setReviewNotes((prev) => [
-              ...prev,
-              { ...note, id: `rn-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`, createdAt: new Date().toISOString() },
-            ])
-          }
+          onAddReviewNote={(note) => setReviewNotes((prev) => [...prev, { ...note, id: `rn-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`, createdAt: new Date().toISOString() }])}
           onRemoveReviewNote={(id) => setReviewNotes((prev) => prev.filter((n) => n.id !== id))}
           onSendReviewNotesToComposer={handleSendReviewNotesToComposer}
           onAttachFileToComposer={(path) => {
-            setChips((prev) =>
-              prev.some((c) => c.id === `file:${path}`)
-                ? prev
-                : [
-                    ...prev,
-                    {
-                      id: `file:${path}`,
-                      kind: "file",
-                      label: path.split("/").pop() || path,
-                      detail: path,
-                      value: path,
-                    },
-                  ],
-            );
+            setChips((prev) => (prev.some((c) => c.id === `file:${path}`) ? prev : [...prev, { id: `file:${path}`, kind: "file", label: path.split("/").pop() || path, detail: path, value: path }]));
             flashStatus(`Attached @${path}`);
           }}
           sideMessages={sideMessages}
           sideBusy={sideBusy}
           onSendSideChat={handleSendSideChat}
           onAddSideReplyToMain={(content) => {
-            setChips((prev) => [
-              ...prev,
-              {
-                id: `btw:${Date.now()}`,
-                kind: "quote",
-                label: "From /btw Side Chat",
-                detail: content.slice(0, 100),
-                value: `Context from /btw side chat:\n${content}`,
-              },
-            ]);
+            setChips((prev) => [...prev, { id: `btw:${Date.now()}`, kind: "quote", label: "From /btw Side Chat", detail: content.slice(0, 100), value: `Context from /btw side chat:\n${content}` }]);
             flashStatus("Added /btw answer to Main Bot Composer");
           }}
           previewSourceHtml={previewSourceHtml}
           onChangePreviewSourceHtml={setPreviewSourceHtml}
+          workflowPreviewTarget={workflowPreviewTarget}
+          onChangeWorkflowPreviewTarget={setWorkflowPreviewTarget}
+          onPrdApproved={async (res) => {
+            await Promise.all([loadOverview(), loadRuntime(), loadPendingProposals()]);
+            if (res.matched_routes?.length) {
+              setWorkflowPreviewTarget({ routeId: res.matched_routes[0], taskId: res.task_id, title: res.title });
+              flashStatus(`PRD v${res.revision} approved (${res.task_id}) — select & preview matched workflow below`);
+            } else {
+              flashStatus(`PRD v${res.revision} approved (${res.task_id})`);
+            }
+          }}
+          onRequestPrdRevision={(title, rev, sourcePath) => {
+            setChips((prev) => [...prev, { id: `prd-rev:${rev}:${Date.now()}`, kind: "quote", label: `Revise PRD v${rev}`, detail: sourcePath || title, value: `Please revise PRD v${rev} (${sourcePath || title}): ` }]);
+            flashStatus(`Attached PRD v${rev} revision request to Composer`);
+          }}
+          onWorkflowSubmitted={async ({ requestId, routeId }) => {
+            await Promise.all([loadOverview(), loadRuntime(), loadPendingProposals()]);
+            flashStatus(requestId ? `Workflow started (${routeId || "workflow"} · ${requestId})` : "Workflow submitted");
+          }}
+          onOpenPage={onOpenPage}
         />
       )}
 

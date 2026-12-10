@@ -89,6 +89,54 @@ const TERMINAL_TURN_STATES = new Set([
   "abandoned",
 ]);
 
+function isControlJsonEnvelope(candidate: string): boolean {
+  const trimmed = candidate.trim();
+  if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return false;
+  try {
+    const parsed = JSON.parse(trimmed) as Record<string, unknown> | null;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+    return Boolean(
+      (parsed.plan_request && typeof parsed.plan_request === "object")
+      || (parsed.input_request && typeof parsed.input_request === "object")
+      || (parsed.action_proposal && typeof parsed.action_proposal === "object"),
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function sanitizeAssistantControlReply(raw: string): string {
+  if (!raw || (!raw.includes("plan_request") && !raw.includes("action_proposal") && !raw.includes("input_request"))) {
+    return raw;
+  }
+  let strippedAny = false;
+  let cleaned = raw
+    .replace(/```(?:json)?\s*([\s\S]*?)```/gi, (block, body: string) => {
+      if (isControlJsonEnvelope(body)) {
+        strippedAny = true;
+        return "";
+      }
+      return block;
+    })
+    .trim();
+  if (isControlJsonEnvelope(cleaned)) {
+    strippedAny = true;
+    cleaned = "";
+  } else {
+    const start = cleaned.indexOf("{");
+    const end = cleaned.lastIndexOf("}");
+    if (start >= 0 && end > start && isControlJsonEnvelope(cleaned.slice(start, end + 1))) {
+      strippedAny = true;
+      cleaned = `${cleaned.slice(0, start)}${cleaned.slice(end + 1)}`.trim();
+    }
+  }
+  cleaned = cleaned.replace(/\n{3,}/g, "\n\n").trim();
+  if (strippedAny && !cleaned) {
+    return "Structured confirmation options are ready below.";
+  }
+  return cleaned;
+}
+
 function isProcessPart(part: MainBotTurnPart): boolean {
   const kind = String(part.kind || "").trim().toLowerCase();
   if (!kind || NON_PROCESS_PART_KINDS.has(kind)) return false;
@@ -380,7 +428,7 @@ export function buildRenderedTurns(
       id: msg.message_id,
       turnId: linkedTurn?.turn_id || linkedTurnId || undefined,
       role: msg.role === "user" ? "user" : msg.role === "system" ? "system" : "assistant",
-      content: msg.content || "",
+      content: msg.role === "assistant" ? sanitizeAssistantControlReply(msg.content || "") : (msg.content || ""),
       ts: msg.created_at || "",
       state: String(linkedTurn?.state || "completed"),
       backend: linkedTurn?.backend || String(refs.backend || ""),
@@ -445,7 +493,7 @@ export function buildRenderedTurns(
       id: `turn-${turn.turn_id}`,
       turnId: turn.turn_id,
       role: "assistant",
-      content: summaryText,
+      content: sanitizeAssistantControlReply(summaryText),
       ts: turn.updated_at || turn.created_at || "",
       state: String(turn.state || "completed"),
       backend: turn.backend,
