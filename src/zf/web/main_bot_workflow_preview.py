@@ -33,11 +33,13 @@ _REQUEST_PREPARABLE_ADAPTERS = frozenset({
 def _build_static_graph_for_route(
     config: ZfConfig | None,
     route: dict[str, Any],
+    parameters: dict[str, Any] | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     """Deterministically synthesize a lightweight preview DAG from zf.yaml + route metadata."""
     nodes: list[dict[str, Any]] = []
     edges: list[dict[str, Any]] = []
     seen_nodes: set[str] = set()
+    params = parameters if isinstance(parameters, dict) else {}
 
     def add_node(node_id: str, label: str, kind: str, stage: str = "") -> None:
         if not node_id or node_id in seen_nodes:
@@ -50,6 +52,18 @@ def _build_static_graph_for_route(
     roles = [str(r) for r in (route.get("roles") or []) if str(r)]
     writer_roles = set(str(r) for r in (route.get("writer_roles") or []) if str(r))
     verify_roles = set(str(r) for r in (route.get("verify_roles") or []) if str(r))
+    is_approved_prd_fast_path = (
+        str(route.get("kind") or "") == "prd"
+        and (
+            str(params.get("prd_readiness") or "").strip().lower() == "approved"
+            or bool(params.get("skip_scan"))
+            or str(params.get("plan_mode") or "").strip().lower() == "task_map_only"
+        )
+    )
+    skip_discovery_by_surface = (
+        is_approved_prd_fast_path
+        and str(params.get("change_surface") or "").strip().lower() in {"library", "backend_library"}
+    )
 
     # 1. Research fixed fanout / adaptive routes -> derive from matching workflow stage if present
     stages = list(getattr(getattr(config, "workflow", None), "stages", None) or [])
@@ -94,12 +108,28 @@ def _build_static_graph_for_route(
             s for s in stages
             if not str(getattr(s, "id", "")).startswith("research-")
         ]
+        if is_approved_prd_fast_path:
+            non_research = [
+                s for s in non_research
+                if str(getattr(s, "id", "")) != "prd-scan"
+                and not (skip_discovery_by_surface and str(getattr(s, "id", "")) == "prd-post-verify-discovery")
+            ]
         if non_research:
-            add_node("intake", f"PRD / Task ({route_id})", "entry", "intake")
+            entry_label = (
+                f"Approved PRD ({route_id})"
+                if is_approved_prd_fast_path
+                else f"PRD / Task ({route_id})"
+            )
+            add_node("intake", entry_label, "entry", "intake")
             prev_id = "intake"
             for st in non_research[:10]:
                 sid = str(getattr(st, "id", "") or "")
                 st_roles = [str(r) for r in (getattr(st, "roles", None) or []) if str(r)]
+                if is_approved_prd_fast_path and sid == "prd-plan":
+                    add_node("prd-plan", "OA Task-Map Compile (orchestrator · mechanical gate)", "stage", "task_map_only")
+                    edges.append({"source": prev_id, "target": "prd-plan", "label": "prd.requested"})
+                    prev_id = "prd-plan"
+                    continue
                 kind = (
                     "writer"
                     if any(r in writer_roles for r in st_roles)
@@ -156,6 +186,7 @@ def build_main_bot_workflow_preview(
             effective_yaml = ""
             config_diff = ""
             short_flow: Any = None
+            compiled_stages: list[str] = []
             for key in ("effective_config_ref", "config_diff_ref", "short_flow_spec_ref"):
                 descriptor = proposal.get(key)
                 if not isinstance(descriptor, dict):
@@ -163,9 +194,21 @@ def build_main_bot_workflow_preview(
                 try:
                     hydrated = hydrate_sidecar_ref(state_dir, descriptor).payload
                     if key == "effective_config_ref":
-                        effective_yaml = hydrated if isinstance(hydrated, str) else str(hydrated)
+                        if isinstance(hydrated, dict):
+                            effective_yaml = str(hydrated.get("yaml") or "")
+                            wf_cfg = ((hydrated.get("config") or {}).get("workflow") or {})
+                            compiled_stages = [
+                                str(s.get("id") or "")
+                                for s in (wf_cfg.get("stages") or [])
+                                if isinstance(s, dict) and s.get("id")
+                            ]
+                        else:
+                            effective_yaml = str(hydrated)
                     elif key == "config_diff_ref":
-                        config_diff = hydrated if isinstance(hydrated, str) else str(hydrated)
+                        if isinstance(hydrated, dict):
+                            config_diff = str(hydrated.get("unified_diff") or "")
+                        else:
+                            config_diff = str(hydrated)
                     elif key == "short_flow_spec_ref":
                         short_flow = hydrated
                 except Exception:
@@ -175,6 +218,7 @@ def build_main_bot_workflow_preview(
                 if (config is not None and route_id)
                 else {}
             ) or {}
+            params_in = payload.get("parameters") if isinstance(payload.get("parameters"), dict) else {}
             return redact_obj({
                 "schema_version": WORKFLOW_PREVIEW_SCHEMA_VERSION,
                 "ok": True,
@@ -185,8 +229,11 @@ def build_main_bot_workflow_preview(
                 "task_id": str(wf_req.get("task_id") or task_id),
                 "kind": str(wf_req.get("kind") or resolved_route.get("kind") or "workflow"),
                 "status": str(wf_req.get("status") or "ready"),
+                "change_mode": str(proposal.get("change_mode") or "unchanged"),
+                "proposal_digest": str(wf_req.get("proposal_digest") or proposal.get("proposal_digest") or ""),
+                "compiled_stages": compiled_stages,
                 "route": resolved_route,
-                "static_graph": _build_static_graph_for_route(config, resolved_route) if resolved_route else {"nodes": [], "edges": []},
+                "static_graph": _build_static_graph_for_route(config, resolved_route, params_in) if resolved_route else {"nodes": [], "edges": []},
                 "effective_config_yaml": effective_yaml,
                 "config_diff": config_diff,
                 "short_flow_spec": short_flow,
@@ -242,7 +289,24 @@ def build_main_bot_workflow_preview(
                 preflight_errors.append(reason)
 
     adapter = str(route.get("start_adapter") or "")
-    static_graph = _build_static_graph_for_route(config, route)
+    params_in = payload.get("parameters") if isinstance(payload.get("parameters"), dict) else {}
+    static_graph = _build_static_graph_for_route(config, route, params_in)
+    is_fast_prd = (
+        str(route.get("kind") or "") == "prd"
+        and (
+            str(params_in.get("prd_readiness") or "").strip().lower() == "approved"
+            or bool(params_in.get("skip_scan"))
+            or str(params_in.get("plan_mode") or "").strip().lower() == "task_map_only"
+        )
+    )
+    skip_disc = is_fast_prd and str(params_in.get("change_surface") or "").strip().lower() in {"library", "backend_library"}
+    effective_roles = list(route.get("roles") or [])
+    if is_fast_prd:
+        effective_roles = ["orchestrator"] + [
+            r for r in effective_roles
+            if r not in {"orchestrator", "product-scan", "tech-scan", "planner", "plan-critic"}
+            and not (skip_disc and r == "flow-discovery")
+        ]
     return redact_obj({
         "schema_version": WORKFLOW_PREVIEW_SCHEMA_VERSION,
         "ok": True,
@@ -253,14 +317,21 @@ def build_main_bot_workflow_preview(
         "task_id": task_id,
         "kind": str(route.get("kind") or "workflow"),
         "status": preflight_status,
+        "fast_path": {
+            "enabled": is_fast_prd,
+            "plan_mode": str(params_in.get("plan_mode") or ("task_map_only" if is_fast_prd else "full")),
+            "skip_scan": is_fast_prd,
+            "plan_review": "none" if is_fast_prd else "default",
+            "change_surface": str(params_in.get("change_surface") or "auto"),
+        },
         "route": {
             "route_id": resolved_route_id,
             "family": str(route.get("family") or ""),
             "kind": str(route.get("kind") or ""),
             "tier": str(route.get("tier") or ""),
             "start_adapter": adapter,
-            "topology": str(route.get("topology") or ""),
-            "roles": list(route.get("roles") or []),
+            "topology": "approved_prd_fast_path" if is_fast_prd else str(route.get("topology") or ""),
+            "roles": effective_roles,
             "writer_roles": list(route.get("writer_roles") or []),
             "verify_roles": list(route.get("verify_roles") or []),
             "lane_count": int(route.get("lane_count") or 0),

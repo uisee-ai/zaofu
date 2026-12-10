@@ -34,6 +34,7 @@ from zf.runtime.sidecar_refs import (
     hydrate_sidecar_ref,
     write_sidecar_json,
 )
+from zf.runtime.task_map_mechanical_gate import recommend_prd_routing
 from zf.runtime.task_workflow_plans import (
     build_task_workflow_plan_request,
     workflow_route_missing_parameters,
@@ -401,6 +402,9 @@ def preview_main_bot_prd(
                 diff_from_previous = ""
 
     body = doc.get("body") if isinstance(doc.get("body"), dict) else {}
+    approval_state = str(entry.get("approval_state") or "draft")
+    routing_now = recommend_prd_routing(markdown, prd_approved=(approval_state == "approved"))
+    routing_if_approved = recommend_prd_routing(markdown, prd_approved=True)
     return {
         "schema_version": MAIN_BOT_PRD_PREVIEW_SCHEMA_VERSION,
         "project_id": project_id,
@@ -412,11 +416,13 @@ def preview_main_bot_prd(
         "artifact_ref": str(entry["artifact_ref"]),
         "artifact_digest": str(entry["artifact_digest"]),
         "byte_count": byte_count,
-        "approval_state": str(entry.get("approval_state") or "draft"),
+        "approval_state": approval_state,
         "approval": entry.get("approval"),
         "markdown": markdown,
         "read_views": prd_view_index(markdown),
         "diff_from_previous": diff_from_previous,
+        "routing_recommendation": routing_now,
+        "routing_if_approved": routing_if_approved,
         "readiness": {
             "verdict": "ready",
             "gaps": [],
@@ -558,6 +564,7 @@ def approve_main_bot_prd(
     workflow_plan_event_id = ""
     workflow_plan_warning = ""
     matched_routes: list[str] = []
+    routing_rec = recommend_prd_routing(markdown, prd_approved=True)
     if auto_match_workflow and config is not None:
         catalog = workflow_route_catalog(config)
         routes = list(catalog.get("routes") or [])
@@ -588,6 +595,21 @@ def approve_main_bot_prd(
             else:
                 # For inline PRDs without workspace path, write a stable reference file under docs/prd/ or pass sidecar ref
                 params["source_ref"] = canonical_ref
+            is_fast_prd = (
+                str(route.get("kind") or "") == "prd"
+                and str(routing_rec.get("recommended_prd_readiness") or "") == "approved"
+            )
+            if is_fast_prd:
+                params["prd_readiness"] = "approved"
+                params["plan_mode"] = str(routing_rec.get("recommended_plan_mode") or "task_map_only")
+                params["skip_scan"] = bool(routing_rec.get("recommended_skip_scan", True))
+                params["plan_review"] = {
+                    "mode": "none",
+                    "reason": "approved PRD preview uses OA task-map compilation with Kernel mechanical gate",
+                }
+                surface = str(routing_rec.get("detected_change_surface") or "auto")
+                if surface and surface != "auto":
+                    params["change_surface"] = surface
             objective = _extract_summary(markdown, title)
             missing = workflow_route_missing_parameters(route, objective=objective, parameters=params)
             if missing:
@@ -595,13 +617,25 @@ def approve_main_bot_prd(
             is_recommended = len(plan_options) == 0
             label = str(route.get("label") or route_id)
             kind_label = str(route.get("kind") or "workflow")
+            if is_fast_prd:
+                desc_roles = [
+                    r for r in (route.get("roles") or [])
+                    if r not in {"product-scan", "tech-scan", "planner", "plan-critic"}
+                    and not (routing_rec.get("recommended_skip_flow_discovery") and r == "flow-discovery")
+                ]
+                desc = (
+                    f"Approved-PRD Fast-Path (OA task-map-only · skip_scan · Kernel gate) "
+                    f"· roles: orchestrator, {', '.join(desc_roles) or 'dev/verify/judge'}"
+                )
+            else:
+                desc = (
+                    f"Adapter {route.get('start_adapter') or 'workflow'} · topology {route.get('topology') or 'standard'} "
+                    f"· roles: {', '.join(route.get('roles') or []) or 'default'}"
+                )
             plan_options.append({
                 "id": f"route-{len(plan_options) + 1}",
                 "label": f"{label} ({kind_label})",
-                "description": (
-                    f"Adapter {route.get('start_adapter') or 'workflow'} · topology {route.get('topology') or 'standard'} "
-                    f"· roles: {', '.join(route.get('roles') or []) or 'default'}"
-                ),
+                "description": desc,
                 "recommended": is_recommended,
                 "route_id": route_id,
                 "objective": objective,
@@ -696,6 +730,7 @@ def approve_main_bot_prd(
         "workflow_plan_event_id": workflow_plan_event_id,
         "workflow_plan_warning": workflow_plan_warning,
         "matched_routes": matched_routes,
+        "routing_recommendation": routing_rec,
     }
 
 

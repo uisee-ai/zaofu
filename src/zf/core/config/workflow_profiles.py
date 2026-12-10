@@ -2044,6 +2044,17 @@ def merge_expansion_into_body(body: dict, expansion: dict) -> None:
             route = (workflow.get("kind_routes") or {}).get(kind)
             if isinstance(route, dict) and route.get("pattern_id") == "prd-scan":
                 route["pattern_id"] = "prd-plan"
+        merged_names = {str(r.get("name") or "") for r in roles if isinstance(r, dict)}
+        if "planner" not in merged_names and "orchestrator" in merged_names:
+            rework = workflow.get("rework_routing")
+            if isinstance(rework, dict):
+                rework.pop("prd.scan.failed", None)
+                for ev, target in list(rework.items()):
+                    if target == "planner":
+                        rework[ev] = "orchestrator"
+            replan = workflow.get("admission_replan")
+            if isinstance(replan, dict) and replan.get("resynth_trigger") == "prd.scan.completed":
+                replan["resynth_trigger"] = "prd.requested"
     hand_triggers = {
         (
             str(s.get("trigger") or ""),

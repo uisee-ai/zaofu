@@ -10,12 +10,13 @@ import {
   RefreshCw,
   ShieldCheck,
 } from "lucide-react";
-import { postAction } from "../../api/client";
+import { getWorkflowRequestDetail, postAction } from "../../api/client";
 import {
   previewMainBotWorkflow,
   type MainBotWorkflowPreviewResponse,
 } from "../../api/mainBotClient";
 import type { RecentEvent } from "../../api/types";
+import { startWorkflow } from "../workflow/workflowStartModel";
 import type { MainBotWorkflowPreviewTarget } from "./types";
 
 const WorkflowGraphWorkbench = lazy(() => import("../workflow/WorkflowGraphWorkbench"));
@@ -45,6 +46,7 @@ export function MainBotWorkflowPreviewPanel({
   const [subTab, setSubTab] = useState<"graph" | "yaml" | "diff">("graph");
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState("");
+  const [submittedRequestId, setSubmittedRequestId] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -89,6 +91,7 @@ export function MainBotWorkflowPreviewPanel({
           task_id: target.taskId || preview.task_id || undefined,
           kind: preview.route.kind || preview.kind || "prd",
           objective: target.objective || target.title || "Deliver approved PRD",
+          allow_missing_env: true,
           ...params,
         },
         projectId,
@@ -117,19 +120,14 @@ export function MainBotWorkflowPreviewPanel({
     setBusy("submit");
     setError("");
     try {
-      const res = await postAction(
-        "workflow-submit",
-        {
-          project_id: projectId,
-          request_id: preview.request_id,
-          task_id: preview.task_id || target?.taskId || undefined,
-          kind: preview.kind || preview.route.kind || "prd",
-        },
-        projectId,
+      const detail = await getWorkflowRequestDetail(preview.request_id, projectId);
+      const res = await startWorkflow(detail, (action, payload) =>
+        postAction(action, payload, projectId),
       );
       if (res.ok === false) {
         throw new Error(res.reason || res.status || "Failed to submit workflow");
       }
+      setSubmittedRequestId(preview.request_id);
       setNotice(`Workflow submitted (${preview.request_id})`);
       await onWorkflowSubmitted({
         requestId: preview.request_id,
@@ -295,15 +293,31 @@ export function MainBotWorkflowPreviewPanel({
           )}
 
           <div className="mb-prd-footer">
-            <button
-              type="button"
-              className="mb-btn-primary mb-btn-sm"
-              data-testid="mb-wf-submit-prepared-btn"
-              disabled={busy === "submit"}
-              onClick={() => void handleSubmitPrepared()}
-            >
-              <Play size={12} /> {busy === "submit" ? "Launching…" : "Approve & Start Workflow"}
-            </button>
+            {submittedRequestId === preview.request_id ? (
+              <button
+                type="button"
+                className="mb-btn-primary mb-btn-sm"
+                data-testid="mb-wf-open-workflows-btn"
+                onClick={() => onOpenPage?.("workflows")}
+              >
+                View Workflows <ArrowUpRight size={12} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="mb-btn-primary mb-btn-sm"
+                data-testid="mb-wf-submit-prepared-btn"
+                disabled={busy === "submit"}
+                onClick={() => void handleSubmitPrepared()}
+              >
+                <Play size={12} />{" "}
+                {busy === "submit"
+                  ? "Applying & Launching…"
+                  : preview.change_mode === "config_change"
+                    ? "Apply Fast-Path Config & Start"
+                    : "Approve & Start Workflow"}
+              </button>
+            )}
           </div>
         </>
       ) : (

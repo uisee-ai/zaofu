@@ -342,3 +342,154 @@ def test_main_bot_prd_approve_caps_plan_options_for_three_plus_routes(
         opts = plan_evs[0].payload["plan_request"]["options"]
         assert len(opts) == 3
         assert opts[-1]["submit_mode"] == "continue"
+
+
+def test_approved_prd_fast_path_skips_scan_in_preview_and_workflow_request(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    """Approved PRD with numbered AC-xxx triggers OA task-map-only fast-path (no prd-scan) in preview & workflow-request."""
+    monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "spec009-tok")
+    headers = {"X-ZF-Web-Token": "spec009-tok"}
+    root, state, _ = _make_git_project(tmp_path)
+    repo_root = Path(__file__).resolve().parents[1]
+    # Copy real repo zf.yaml + symlink examples/ and skills/ so load_config resolves profiles cleanly
+    (root / "zf.yaml").write_text((repo_root / "zf.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    (root / "examples").symlink_to(repo_root / "examples")
+    (root / "skills").symlink_to(repo_root / "skills")
+    (root / "docs" / "prd" / "fast-path.md").write_text(
+        "# Fast Path Library PRD\n\n"
+        "change_surface: library\n\n"
+        "## Product Overview\nAdd deterministic retry helper.\n\n"
+        "## Acceptance Criteria\n"
+        "- AC-001: GIVEN transient timeout, WHEN retry executes, THEN backoff completes.\n"
+        "- AC-002: GIVEN max retries exceeded, WHEN retry finishes, THEN original error surfaces.\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "zf.yaml", "docs/prd/fast-path.md"], cwd=str(root), check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "add fast-path prd and zf.yaml"], cwd=str(root), check=True)
+
+    cfg = load_config(root / "zf.yaml")
+    app = create_app(state, project_root=root, config=cfg)
+
+    with TestClient(app) as client:
+        pub = client.post(
+            "/api/projects/default/main-bot/threads/kanban:default/prd/publish",
+            json={"source_path": "docs/prd/fast-path.md"},
+            headers=headers,
+        )
+        assert pub.status_code == 201
+        v1 = pub.json()
+
+        prev = client.get(
+            "/api/projects/default/main-bot/threads/kanban:default/prd/preview",
+            params={"revision": 1, "digest": v1["artifact_digest"]},
+        )
+        assert prev.status_code == 200
+        assert prev.json()["routing_if_approved"]["recommended_prd_readiness"] == "approved"
+        assert prev.json()["routing_if_approved"]["extracted_ac_count"] == 2
+        assert prev.json()["routing_if_approved"]["detected_change_surface"] == "library"
+
+        app_res = client.post(
+            "/api/projects/default/main-bot/threads/kanban:default/prd/approve",
+            json={
+                "revision": 1,
+                "artifact_ref": v1["artifact_ref"],
+                "artifact_digest": v1["artifact_digest"],
+                "auto_match_workflow": True,
+            },
+            headers=headers,
+        )
+        assert app_res.status_code == 200
+        body = app_res.json()
+        assert body["routing_recommendation"]["recommended_prd_readiness"] == "approved"
+
+        events = EventLog(state / "events.jsonl").read_all()
+        plan_evs = [e for e in events if e.type == "kanban.agent.plan.requested"]
+        assert len(plan_evs) == 1
+        prd_opt = plan_evs[0].payload["plan_request"]["options"][0]
+        params = prd_opt["submit_payload"]["parameters"]
+        assert params["prd_readiness"] == "approved"
+        assert params["plan_mode"] == "task_map_only"
+        assert params["skip_scan"] is True
+        assert params["change_surface"] == "library"
+        assert params["plan_review"]["mode"] == "none"
+
+        # 1. Static workflow preview reflects OA Task-Map Fast-Path (NO prd-scan, NO flow-discovery for library!)
+        wf_static = client.post(
+            "/api/projects/default/main-bot/workflow-preview",
+            json={
+                "route_id": "delivery:prd:standard",
+                "task_id": body["task_id"],
+                "objective": prd_opt["submit_payload"]["objective"],
+                "parameters": params,
+            },
+            headers=headers,
+        )
+        assert wf_static.status_code == 200
+        s_body = wf_static.json()
+        assert s_body["fast_path"]["enabled"] is True
+        node_ids = [n["id"] for n in s_body["static_graph"]["nodes"]]
+        assert "prd-scan" not in node_ids
+        assert "prd-post-verify-discovery" not in node_ids
+        assert "prd-plan" in node_ids
+        plan_node = next(n for n in s_body["static_graph"]["nodes"] if n["id"] == "prd-plan")
+        assert "orchestrator" in plan_node["label"].lower()
+
+        # 2. workflow-request materializes real PrdFlow fast-path candidate (Effective YAML + Diff, NO prd-scan!)
+        req_res = client.post(
+            "/api/actions/workflow-request",
+            json={
+                "project_id": "default",
+                "task_id": body["task_id"],
+                "kind": "prd",
+                "objective": prd_opt["submit_payload"]["objective"],
+                "allow_missing_env": True,
+                **params,
+            },
+            headers=headers,
+        )
+        assert req_res.status_code == 202, req_res.text
+        req_body = req_res.json()
+        req_id = req_body["request_id"]
+        assert req_id
+
+        wf_req_prev = client.post(
+            "/api/projects/default/main-bot/workflow-preview",
+            json={"request_id": req_id, "route_id": "delivery:prd:standard", "task_id": body["task_id"]},
+            headers=headers,
+        )
+        assert wf_req_prev.status_code == 200
+        r_body = wf_req_prev.json()
+        assert r_body["preview_mode"] == "request_graph"
+        assert r_body["change_mode"] == "config_change"
+        assert "prdReadiness: approved" in r_body["effective_config_yaml"]
+        assert "skipScan: true" in r_body["effective_config_yaml"]
+        assert "prd-scan" not in r_body["compiled_stages"]
+        assert "prd-plan" in r_body["compiled_stages"]
+        assert "prd-post-verify-discovery" not in r_body["compiled_stages"]
+        assert "prd-scan" in r_body["config_diff"]
+        assert "task_map_only" in r_body["config_diff"] or "skip_scan" in r_body["config_diff"]
+
+        # 3. workflow-config-apply cleanly applies the reviewed fast-path config to zf.yaml
+        detail = client.get(f"/api/projects/default/workflow-requests/{req_id}").json()
+        prop = detail["proposal"]
+        apply_res = client.post(
+            "/api/actions/workflow-config-apply",
+            json={
+                "project_id": "default",
+                "request_id": req_id,
+                "proposal_id": prop["proposal_id"],
+                "proposal_ref": detail["result"]["proposal_ref"],
+                "proposal_digest": detail["result"]["proposal_digest"],
+                "validation_result_ref": prop["validation_result_ref"],
+                "approval_ref": f"web:workflow-proposal:{req_id}:{detail['result']['proposal_digest']}",
+                "establish_delivery_baseline": True,
+            },
+            headers=headers,
+        )
+        assert apply_res.status_code in {200, 202}, apply_res.text
+        assert apply_res.json().get("ok") is True
+        applied_zf = (root / "zf.yaml").read_text(encoding="utf-8")
+        assert "prdReadiness: approved" in applied_zf
+        assert "skipScan: true" in applied_zf

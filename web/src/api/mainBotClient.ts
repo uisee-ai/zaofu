@@ -556,6 +556,20 @@ export interface MainBotThreadPrdList {
   detected_prd_files: MainBotDetectedPrdFile[];
 }
 
+export interface MainBotPrdRoutingRecommendation {
+  schema_version?: string;
+  recommended_prd_readiness?: "approved" | "raw" | string;
+  recommended_plan_mode?: "task_map_only" | "full" | string;
+  recommended_plan_role?: string;
+  recommended_skip_scan?: boolean;
+  recommended_plan_review?: string;
+  detected_change_surface?: string;
+  recommended_skip_flow_discovery?: boolean;
+  extracted_ac_ids?: string[];
+  extracted_ac_count?: number;
+  reason?: string;
+}
+
 export interface MainBotPrdPreviewDoc {
   schema_version: string;
   project_id: string;
@@ -571,6 +585,8 @@ export interface MainBotPrdPreviewDoc {
   markdown: string;
   read_views?: Record<string, unknown>;
   diff_from_previous: string;
+  routing_recommendation?: MainBotPrdRoutingRecommendation | null;
+  routing_if_approved?: MainBotPrdRoutingRecommendation | null;
   readiness?: { verdict?: string; gaps?: unknown[]; risks?: unknown[] } | null;
 }
 
@@ -586,6 +602,7 @@ export interface MainBotPrdApproveResult {
   workflow_plan_event_id: string;
   workflow_plan_warning?: string;
   matched_routes?: string[];
+  routing_recommendation?: MainBotPrdRoutingRecommendation | null;
 }
 
 export interface MainBotWorkflowPreviewResponse {
@@ -599,6 +616,16 @@ export interface MainBotWorkflowPreviewResponse {
   task_id: string;
   kind: string;
   status: string;
+  change_mode?: string;
+  proposal_digest?: string;
+  compiled_stages?: string[];
+  fast_path?: {
+    enabled: boolean;
+    plan_mode?: string;
+    skip_scan?: boolean;
+    plan_review?: string;
+    change_surface?: string;
+  };
   route: {
     route_id?: string;
     family?: string;

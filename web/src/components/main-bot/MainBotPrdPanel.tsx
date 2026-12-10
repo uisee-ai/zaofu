@@ -337,6 +337,29 @@ export function MainBotPrdPanel({
             {preview.source_path && <span>{preview.source_path}</span>}
             <span>{preview.artifact_digest.slice(0, 19)}</span>
           </div>
+          {(() => {
+            const rec = preview.approval_state === "approved"
+              ? preview.routing_recommendation
+              : preview.routing_if_approved;
+            if (!rec) return null;
+            const fast = rec.recommended_prd_readiness === "approved";
+            const acCount = rec.extracted_ac_count || 0;
+            const surface = rec.detected_change_surface || "auto";
+            return (
+              <div
+                className={`mb-prd-meta-strip ${fast ? "is-fast-path" : ""}`}
+                data-testid="mb-prd-routing-pill"
+                title={rec.reason || ""}
+              >
+                <span>
+                  {fast
+                    ? `OA Task-Map Fast-Path · skip_scan · ${acCount} AC(s)`
+                    : `Full Scan Route · ${acCount} numbered AC(s)`}
+                </span>
+                <span className="mono">surface: {surface}</span>
+              </div>
+            );
+          })()}
           <PrdDocumentReader
             title={preview.title}
             markdown={preview.markdown}

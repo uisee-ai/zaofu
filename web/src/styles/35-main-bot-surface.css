@@ -827,6 +827,15 @@
   background: var(--canvas);
 }
 
+.mb-prd-meta-strip.is-fast-path {
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ok) 9%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ok) 26%, transparent);
+  color: var(--ok);
+  font-weight: 500;
+}
+
 /* Responsive behavior */
 @media (max-width: 1180px) {
   .mb-shell.has-sidebar.has-right {
