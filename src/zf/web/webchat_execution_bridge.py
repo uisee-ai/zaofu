@@ -76,6 +76,7 @@ def _headless_chat_sync(payload: dict[str, Any]) -> bool:
 def _headless_thinking_level(payload: dict[str, Any]) -> str:
     return str(
         payload.get("thinking_level")
+        or payload.get("reasoning_effort")
         or os.environ.get("ZF_KANBAN_AGENT_HEADLESS_THINKING_LEVEL", "")
     ).strip()
 
@@ -275,7 +276,18 @@ def safe_dispatch_next_durable_webchat_queue(
     if not all((project_id, conversation_id, thread_id)):
         return None
     try:
-        item = AgentTurnStore(state_dir).claim_next_queue(
+        from zf.web.main_bot_runtime import QUEUE_EDIT_LEASES
+
+        turn_store = AgentTurnStore(state_dir)
+        pending_queue = turn_store.list_queue(
+            project_id=project_id,
+            conversation_id=conversation_id,
+            thread_id=thread_id,
+            include_terminal=False,
+        )
+        if pending_queue and QUEUE_EDIT_LEASES.is_leased(str(pending_queue[0].get("queue_id") or "")):
+            return None
+        item = turn_store.claim_next_queue(
             project_id=project_id,
             conversation_id=conversation_id,
             thread_id=thread_id,
@@ -413,6 +425,26 @@ def handle_headless_kanban_agent_chat(
         project_id = project_id or project_root.name or "default"
         conversation_id = conversation_id or f"kanban-agent:{project_id}"
         thread_key = run_thread_id
+    if durable_run is not None and permission_profile in {
+        "project_writer",
+        "workspace_writer",
+        "isolated_writer",
+        "dangerous_full",
+    }:
+        try:
+            from zf.web.main_bot_checkpoints import capture_turn_checkpoint
+
+            capture_turn_checkpoint(
+                state_dir,
+                project_root,
+                project_id=project_id,
+                thread_id=thread_key,
+                turn_id=turn_id,
+                message_id=str(durable_run.user_message_id or ""),
+                prompt_preview=message,
+            )
+        except Exception:
+            pass
     process_run_id = (
         str(durable_run.claim.attempt_id) if durable_run is not None else turn_id
     )

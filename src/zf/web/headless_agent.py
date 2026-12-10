@@ -1079,6 +1079,20 @@ class KanbanHeadlessAgent:
                 base_snapshot,
             )
             worktree_rotated = False
+            prev_profile = str((prev_snapshot or {}).get("permission_profile") or "").strip()
+            if (
+                provider_session_id
+                and drift.get("status") != "blocking"
+                and prev_profile
+                and prev_profile != permission_profile
+                and "read_only" in {prev_profile, permission_profile}
+            ):
+                # Rotate native provider session when crossing read_only <-> writer boundary
+                # so provider-pinned developer instructions (e.g. Codex thread/resume) reflect
+                # the new authoritative permission tier while bridging thread context cleanly.
+                provider_session_id = ""
+                worktree_rotated = True
+                base_snapshot = snapshot_with_provider_session(base_snapshot, "")
             if provider_session_id and drift.get("status") == "blocking":
                 if drift_is_in_repo_task_worktree_switch(
                     scope=scope,
@@ -1141,6 +1155,7 @@ class KanbanHeadlessAgent:
                 context=context,
                 context_prelude=bridge_prelude,
                 active_workdir=active_workdir_hint,
+                permission_profile=permission_profile,
             )
             telemetry_launch = self._prepare_telemetry(
                 adapter=adapter,
@@ -1171,10 +1186,65 @@ class KanbanHeadlessAgent:
             } if backend == "codex-headless" and (model or thinking_level or model_restore) else (
                 {"model": model} if model else {}
             ))
+            from zf.web.main_bot_runtime import (
+                TOOL_APPROVAL_BROKER,
+                resolve_image_inputs_for_attachments,
+            )
             from zf.web.native_session_mutex import (
                 NativeSessionInUseError,
                 acquire_kanban_agent_native_session_lock,
             )
+
+            raw_attachments = context.get("attachment_refs")
+            image_inputs = resolve_image_inputs_for_attachments(
+                self.state_dir,
+                self.project_root,
+                list(raw_attachments) if isinstance(raw_attachments, list) else None,
+                project_id=str(context.get("project_id") or ""),
+            )
+            extra_turn_kwargs: dict[str, Any] = {}
+            if image_inputs:
+                extra_turn_kwargs["image_inputs"] = image_inputs
+            durable_turn_id = str(context.get("turn_id") or "").strip()
+            if (
+                durable_turn_id
+                and permission_profile not in {"workspace_writer", "dangerous_full"}
+                and backend in {"claude-headless", "dsh-headless", "qoder-headless", "antigravity-headless"}
+            ):
+                def _on_perm_req(params: dict[str, Any]) -> dict[str, Any]:
+                    tool_title = str(
+                        (params.get("toolCall") or {}).get("title")
+                        if isinstance(params.get("toolCall"), dict)
+                        else params.get("tool") or params.get("title") or "tool"
+                    )
+                    res = TOOL_APPROVAL_BROKER.request_and_wait(
+                        state_dir=self.state_dir,
+                        turn_id=durable_turn_id,
+                        attempt_id=str(context.get("process_run_id") or ""),
+                        session_scope=f"{context.get('project_id') or ''}:{thread_key}",
+                        tool_name=tool_title,
+                        tool_input=params.get("toolCall") or params.get("input") or params,
+                        timeout_s=min(float(self.timeout_s), 300.0),
+                    )
+                    opts = params.get("options") if isinstance(params.get("options"), list) else []
+                    if res.get("decision") == "allow":
+                        allow_id = next(
+                            (str(o.get("optionId") or o.get("id") or "") for o in opts if isinstance(o, dict) and str(o.get("kind") or "").startswith("allow")),
+                            "allow",
+                        )
+                        return {"outcome": {"outcome": "selected", "optionId": allow_id or "allow"}, "behavior": "allow"}
+                    deny_id = next(
+                        (str(o.get("optionId") or o.get("id") or "") for o in opts if isinstance(o, dict) and str(o.get("kind") or "").startswith("reject")),
+                        "",
+                    )
+                    reason = str(res.get("decline_words") or res.get("reason") or "Declined by operator")
+                    return {
+                        "outcome": ({"outcome": "selected", "optionId": deny_id} if deny_id else {"outcome": "cancelled"}),
+                        "behavior": "deny",
+                        "message": reason,
+                    }
+
+                extra_turn_kwargs["on_permission_request"] = _on_perm_req
 
             try:
                 with acquire_kanban_agent_native_session_lock(
@@ -1194,6 +1264,7 @@ class KanbanHeadlessAgent:
                         timeout_s=self.timeout_s,
                         thinking_level=thinking_level,
                         **model_options,
+                        **extra_turn_kwargs,
                         run_id=str(context.get("process_run_id") or context.get("turn_id") or ""),
                         run_thread_id=str(context.get("run_thread_id") or thread_key),
                         project_id=str(context.get("project_id") or ""),
@@ -1807,8 +1878,10 @@ class KanbanHeadlessAgent:
         context: dict[str, Any],
         context_prelude: str = "",
         active_workdir: str = "",
+        permission_profile: str = "",
     ) -> str:
         from zf.web.headless_methods import document_method_context
+        from zf.web.main_bot_memory import build_memory_prompt_section
 
         thread_key = str(context.get("thread_key") or "")
         task_guidance = []
@@ -1823,19 +1896,35 @@ class KanbanHeadlessAgent:
                 "Claim delivery to the executing worker only from a matching delivery receipt."
             )
         workdir_lines = [f"active_workdir: {active_workdir}"] if active_workdir else []
+        permission_lines: list[str] = []
+        if permission_profile:
+            norm_profile = normalize_kanban_permission_profile(permission_profile)
+            write_note = (
+                "This turn is READ-ONLY: do not modify workspace files."
+                if norm_profile == "read_only"
+                else (
+                    "This turn authorizes direct code/file edits and commands in the active workspace "
+                    "(superseding any earlier read-only turn on this thread)."
+                )
+            )
+            permission_lines.append(f"active_permission_profile: {norm_profile} — {write_note}")
         prelude_lines = ["", context_prelude] if context_prelude else []
+        memory_block = build_memory_prompt_section(self.state_dir)
+        memory_lines = ["", memory_block] if memory_block else []
         return "\n".join([
             "zaofu agent turn",
             *task_guidance,
             document_method_context(),
             f"project_root: {self.project_root}",
             *workdir_lines,
+            *permission_lines,
             f"state_dir: {self.state_dir}",
             f"task_id: {task_id or ''}",
             f"thread_key: {thread_key}",
             f"zf_cli_cmd: {_headless_zf_cli_cmd()}",
             f"context: {json.dumps(context, ensure_ascii=False, sort_keys=True)}",
             *prelude_lines,
+            *memory_lines,
             "",
             "User message:",
             message,

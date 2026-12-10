@@ -125,7 +125,9 @@ import {
 } from "./channelConversationState";
 import { useProjectRequestScope } from "./useProjectRequestScope";
 import { resolveWorkspaceProjectId } from "./workspaceProjectSelection";
-import { ChannelRoute, OrchestratorRoute, ProjectionRoute, TaskReaderRoute, TracesRoute } from "./lazyRoutes";
+import { ChannelRoute, MainBotRoute, OrchestratorRoute, ProjectionRoute, TaskReaderRoute, TracesRoute } from "./lazyRoutes";
+import { CommandPaletteMainBotSection } from "../components/main-bot/CommandPaletteMainBotSection";
+import type { TerminalHandoffRequest } from "../components/terminal/TerminalDrawer";
 import {
   canBootstrapScopedPageBeforeWorkspace,
   projectionPageQuery,
@@ -304,7 +306,7 @@ function readInitialQuery() {
   const view = params.get("view");
   const mobileDefaultList = window.matchMedia?.("(max-width: 680px)").matches ?? false;
   return {
-    page: PAGES.includes(resolved.page as PageId) ? (resolved.page as PageId) : "board",
+    page: PAGES.includes(resolved.page as PageId) ? (resolved.page as PageId) : "chat",
     view: (view === "table" ? "table" : view === "list" || (!view && mobileDefaultList) ? "list" : "board") as ViewMode,
     status: params.get("status") ?? "all",
     task: params.get("task"),
@@ -597,6 +599,7 @@ export function App() {
   // removing the operator's Accept entry point. Fetch the durable projection.
   const [kanbanPendingProposals, setKanbanPendingProposals] = useState<PendingKanbanProposal[]>([]);
   const [inboxPendingCount, setInboxPendingCount] = useState<number | null>(null);
+  const [mainBotNeedsYouCount, setMainBotNeedsYouCount] = useState<number>(0);
   const inboxCountEpoch = useRef(0);
   const [selectedChannelId, setSelectedChannelId] = useState(initial.channel);
   const [channelDetail, setChannelDetail] = useState<ChannelDetail | null>(null);
@@ -646,6 +649,9 @@ export function App() {
     return pending.text;
   }, []);
   const [terminalOpen, setTerminalOpen] = useState(false);
+  const [terminalHandoff, setTerminalHandoff] = useState<TerminalHandoffRequest | null>(null);
+  const [mainBotTargetThread, setMainBotTargetThread] = useState<{ threadId: string; nonce: number }>({ threadId: "", nonce: 0 });
+  const [mainBotNewChatNonce, setMainBotNewChatNonce] = useState(0);
   const [newChannelOpen, setNewChannelOpen] = useState(false);
   const [newChannelDraft, setNewChannelDraft] = useState<NewChannelDraft>(() => emptyNewChannelDraft());
   const [addAgentOpen, setAddAgentOpen] = useState(false);
@@ -2174,7 +2180,7 @@ export function App() {
   }
 
   return (
-    <div className={`app-shell ${page === "channels" ? "app-shell-channel" : ""}`.trim()}>
+    <div className={`app-shell ${page === "channels" ? "app-shell-channel" : ""} ${page === "chat" ? "app-shell-main-bot" : ""}`.trim()}>
       <header className="topbar">
         <div className="brand-block">
           <h1>{page === "board" ? t("Projects") : t(pageTitle(page))}</h1>
@@ -2251,6 +2257,7 @@ export function App() {
           channels={channelsPage?.channels ?? []}
           channelsLoaded={channelsPage !== null}
           inboxPendingCount={projectHealth?.runtime_state === "archived" ? 0 : inboxPendingCount}
+          mainBotNeedsYouCount={mainBotNeedsYouCount}
           liveState={liveState}
           onAddProject={() => openProjectWizard()}
           onOpenChannel={openChannel}
@@ -2278,6 +2285,24 @@ export function App() {
               onAddProject={() => openProjectWizard()}
               onInit={() => void initializeActiveProject()}
               project={activeProject}
+            />
+          ) : page === "chat" ? (
+            <MainBotRoute
+              projectId={activeProjectId}
+              projectName={topbarProjectName}
+              snapshot={snapshot}
+              events={events}
+              consumeTerminalQuote={consumeTerminalQuote}
+              onNeedsYouCountChange={setMainBotNeedsYouCount}
+              externalThreadId={mainBotTargetThread.threadId}
+              externalThreadNonce={mainBotTargetThread.nonce}
+              externalNewChatNonce={mainBotNewChatNonce}
+              onOpenTerminal={(handoff) => {
+                if (selectProjectForTool()) {
+                  if (handoff) setTerminalHandoff(handoff);
+                  setTerminalOpen(true);
+                }
+              }}
             />
           ) : page === "project" ? (
             <ProjectHomePage
@@ -2462,24 +2487,28 @@ export function App() {
           <Suspense fallback={<div className="web-terminal-loading">Loading terminal UI…</div>}>
             <TerminalDrawer
               quoteTargets={actionGate.actionReady ? [
+                { kind: "main_bot" as const, id: "default", title: "Main Bot" },
                 ...(snapshot?.runtime.actions?.allowed?.includes("channel-post-message") ? channelsPage?.channels ?? [] : []).map(c => ({kind: "channel" as const, id: c.channel_id, title: c.name || c.channel_id})),
                 ...(snapshot?.runtime.actions?.allowed?.includes("chat-orchestrator") ? allBoardTasks(snapshot) : []).map(t => ({kind: "task" as const, id: t.id, title: t.title || t.id})),
               ] : []}
               onQuote={(target, text) => {
                 pendingTerminalQuote.current = { project: activeProjectId, target: target.kind + ":" + target.id, text };
                 setTerminalOpen(false);
-                if (target.kind === "channel") openChannel(target.id);
+                if (target.kind === "main_bot") setPage("chat");
+                else if (target.kind === "channel") openChannel(target.id);
                 else openTask(target.id);
               }}
               key={activeProjectId}
               projectId={activeProjectId}
               themeMode={themeMode}
+              handoff={terminalHandoff}
+              onHandoffConsumed={() => setTerminalHandoff(null)}
               onClose={() => setTerminalOpen(false)}
             />
           </Suspense>
         ) : null}
       </main>
-      {!agentPanelVisible && !readingTask ? (
+      {!agentPanelVisible && !readingTask && page !== "chat" ? (
         <button
           className="agent-fab"
           type="button"
@@ -2577,11 +2606,22 @@ export function App() {
         <CommandPalette
           actionReady={actionGate.actionReady}
           events={events}
+          projectId={activeProjectId}
           onAction={(action, payload) => void submitAction(action, payload)}
           onClose={() => setCommandOpen(false)}
           onOpenAgent={() => {
             setCommandOpen(false);
-            openTaskAgent();
+            setPage("chat");
+          }}
+          onSelectMainBotThread={(threadId) => {
+            setCommandOpen(false);
+            setPage("chat");
+            setMainBotTargetThread((cur) => ({ threadId, nonce: cur.nonce + 1 }));
+          }}
+          onNewMainBotChat={() => {
+            setCommandOpen(false);
+            setPage("chat");
+            setMainBotNewChatNonce((n) => n + 1);
           }}
           onOpenPage={(nextPage) => {
             setCommandOpen(false);
@@ -3274,9 +3314,12 @@ function TriageList({
 function CommandPalette({
   actionReady,
   events,
+  projectId,
   onAction,
   onClose,
   onOpenAgent,
+  onSelectMainBotThread,
+  onNewMainBotChat,
   onOpenPage,
   onOpenProjection,
   onOpenTask,
@@ -3284,9 +3327,12 @@ function CommandPalette({
 }: {
   actionReady: boolean;
   events: RecentEvent[];
+  projectId: string;
   onAction: (action: string, payload: Record<string, unknown>) => void;
   onClose: () => void;
   onOpenAgent: () => void;
+  onSelectMainBotThread: (threadId: string) => void;
+  onNewMainBotChat: () => void;
   onOpenPage: (page: PageId) => void;
   onOpenProjection: (kind: ProjectionKind, id: string) => void;
   onOpenTask: (taskId: string) => void;
@@ -3325,16 +3371,26 @@ function CommandPalette({
           <input
             autoFocus
             className="filter-input command-input"
-            placeholder="task, event, run, fanout"
+            data-testid="cmd-palette-input"
+            placeholder="chat message, thread, task, event, run"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
           <div className="command-actions">
-            <button className="icon-button" type="button" onClick={onOpenAgent}>zaofu</button>
+            <button className="icon-button" type="button" onClick={onOpenAgent}>Main Bot</button>
+            <button className="icon-button" type="button" onClick={onNewMainBotChat}>+ New chat</button>
             <button className="icon-button" type="button" onClick={() => onOpenPage("triage")}>Triage</button>
             <button className="icon-button" type="button" onClick={() => onOpenPage("board")}>Board</button>
           </div>
           <div className="command-grid">
+            {projectId ? (
+              <CommandPaletteMainBotSection
+                projectId={projectId}
+                query={query}
+                onSelectThread={onSelectMainBotThread}
+                onNewChat={onNewMainBotChat}
+              />
+            ) : null}
             <div className="subsection command-section">
               <h3>Tasks</h3>
               {tasks.length ? tasks.map((task) => (

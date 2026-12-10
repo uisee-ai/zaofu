@@ -5,6 +5,7 @@ import {
   fetchTerminalSessions,
   renameTerminalSession,
   stopTerminalSession,
+  type CreateTerminalOptions,
 } from "./api";
 import type { TerminalProvider, TerminalSessionsPage } from "./types";
 
@@ -53,10 +54,15 @@ export function useTerminalSessions(projectId: string) {
     };
   }, [refresh]);
 
-  const create = useCallback(async (provider: TerminalProvider, slot: string, title: string) => {
+  const create = useCallback(async (
+    provider: TerminalProvider,
+    slot: string,
+    title: string,
+    options?: CreateTerminalOptions,
+  ) => {
     setBusy(true);
     try {
-      const response = await createTerminalSession(projectId, provider, slot, title);
+      const response = await createTerminalSession(projectId, provider, slot, title, options);
       if (!response.session) throw new Error(response.reason ?? "terminal create returned no session");
       await refresh();
       return response.session;

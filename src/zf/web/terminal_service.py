@@ -417,6 +417,7 @@ class TerminalService:
         link_mode: str = "standalone",
         stage: str = "",
         resume_native: bool = False,
+        resume_provider_session_id: str = "",
     ) -> TerminalSessionRecord:
         self._require_capability()
         clean_link_mode = str(link_mode or "standalone").strip().lower() or "standalone"
@@ -449,7 +450,29 @@ class TerminalService:
                 status_code=422,
             )
         resume_plan = None
-        if clean_linked_task and (resume_native or clean_link_mode == "resume"):
+        clean_resume_sid = str(resume_provider_session_id or "").strip()
+        if clean_resume_sid and (resume_native or clean_link_mode in {"resume", "takeover"}):
+            from zf.runtime.targeted_resume import _build_launch_argv
+            from zf.web.task_worktree_cwd import TerminalNativeResumePlan
+
+            argv = _build_launch_argv(
+                provider=provider,
+                mode="native",
+                session_id=clean_resume_sid,
+                permission_flags=[],
+            )
+            resume_args = tuple(argv[1:]) if len(argv) >= 2 else ()
+            resume_plan = TerminalNativeResumePlan(
+                cwd=self.project_root,
+                provider_args=resume_args,
+                provider_session_id=clean_resume_sid,
+                native_history_path="",
+                binding_key=clean_linked_binding or f"main-bot:{provider}:{clean_resume_sid[:12]}",
+                stage="main_bot",
+            )
+            if not clean_linked_binding:
+                clean_linked_binding = resume_plan.binding_key
+        elif clean_linked_task and (resume_native or clean_link_mode == "resume"):
             from zf.web.task_worktree_cwd import resolve_terminal_native_resume
 
             try:
@@ -470,6 +493,7 @@ class TerminalService:
                 ) from exc
             if resume_plan.binding_key:
                 clean_linked_binding = resume_plan.binding_key
+        if resume_plan is not None:
             from zf.web.native_session_mutex import (
                 active_terminal_using_native_session,
                 probe_kanban_agent_native_session_lock,

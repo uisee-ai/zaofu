@@ -1,7 +1,7 @@
 import { useUiPreferences } from "../../app/UiPreferences";
 // WorkspaceRail + exclusive closure, extracted verbatim from App.tsx (P1 split).
 import type { ActionResponse, ChannelSummary, Snapshot, WorkspaceProject } from "../../api/types";
-import { Bot, CalendarClock, Gauge, GitFork, Home, Inbox, ListTodo, Menu, MessageSquare, PanelLeft, Plus, Radio, Route, Settings, Trash2, X } from "lucide-react";
+import { Bot, CalendarClock, Gauge, GitFork, Home, Inbox, ListTodo, Menu, MessageSquare, PanelLeft, Plus, Radio, Route, Settings, Sparkles, Trash2, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { LiveState, PageId } from "../../app/sharedTypes";
@@ -30,6 +30,7 @@ export function WorkspaceRail({
   channels,
   channelsLoaded,
   inboxPendingCount = 0,
+  mainBotNeedsYouCount = 0,
   liveState,
   onAddProject,
   onNewChannel,
@@ -49,6 +50,7 @@ export function WorkspaceRail({
   channels: ChannelSummary[];
   channelsLoaded: boolean;
   inboxPendingCount?: number | null;
+  mainBotNeedsYouCount?: number;
   liveState: LiveState;
   onAddProject: () => void;
   onNewChannel: () => void;
@@ -149,6 +151,7 @@ export function WorkspaceRail({
   // Act vs watch: Workspace = what I do (decide/assign/intervene);
   // Monitoring = what the system is doing (delivery + deep-dive).
   const workspaceNav: RailNavItem[] = [
+    { id: "chat", icon: Sparkles, label: "Main Bot", badge: mainBotNeedsYouCount > 0 ? mainBotNeedsYouCount : undefined },
     { id: "project", icon: Home, label: "Overview" },
     { id: "inbox", icon: Inbox, label: "Inbox", badge: inboxPendingCount === null ? "?" : inboxPendingCount },
     { id: "board", icon: ListTodo, label: "Tasks" },

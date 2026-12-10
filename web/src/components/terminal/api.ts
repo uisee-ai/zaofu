@@ -50,6 +50,7 @@ export interface CreateTerminalOptions {
   link_mode?: "standalone" | "takeover" | "resume";
   stage?: string;
   resume_native?: boolean;
+  resume_provider_session_id?: string;
 }
 
 export async function createTerminalSession(

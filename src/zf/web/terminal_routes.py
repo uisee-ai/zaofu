@@ -275,6 +275,7 @@ def build_terminal_router(
                 link_mode=str(body.get("link_mode") or "standalone").strip(),
                 stage=str(body.get("stage") or "").strip(),
                 resume_native=bool(body.get("resume_native", False)),
+                resume_provider_session_id=str(body.get("resume_provider_session_id") or "").strip(),
             )
         except TerminalRuntimeError as exc:
             return _error_response(exc)

@@ -650,6 +650,11 @@ class AcpHeadlessBackend:
             prompt_blocks: list[dict[str, Any]] = []
             composed = f"{system_prompt.strip()}\n\n{prompt}" if (system_prompt.strip() and not resumed) else prompt
             prompt_blocks.append({"type": "text", "text": composed})
+            for img in image_inputs or []:
+                b64 = str(img.get("data") or img.get("base64") or "").strip()
+                mime = str(img.get("media_type") or "image/png").strip()
+                if b64:
+                    prompt_blocks.append({"type": "image", "mimeType": mime, "data": b64})
             prompt_submitted = True
             prompt_result = client.request(
                 "session/prompt",

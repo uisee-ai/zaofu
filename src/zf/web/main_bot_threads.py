@@ -1,0 +1,497 @@
+"""Main Bot thread lifecycle store (pin/archive/settle/rename/goal/scratch),
+SQLite FTS5 full-text search, and real /compact & /clear operations.
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+import uuid
+from pathlib import Path
+from typing import Any, Mapping
+
+from zf.web.agent_conversation_store import AgentConversationStore
+from zf.web.agent_runtime_db import connect, dumps, loads, transaction, utc_now
+
+
+def _ensure_main_bot_tables(conn: sqlite3.Connection) -> None:
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS main_bot_thread_meta (
+          thread_id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL,
+          conversation_id TEXT NOT NULL,
+          title TEXT NOT NULL DEFAULT '',
+          scope_kind TEXT NOT NULL DEFAULT 'project',
+          pinned INTEGER NOT NULL DEFAULT 0,
+          pin_order INTEGER NOT NULL DEFAULT 0,
+          archived INTEGER NOT NULL DEFAULT 0,
+          settled_at TEXT NOT NULL DEFAULT '',
+          linked_issue_json TEXT NOT NULL DEFAULT '{}',
+          goal_json TEXT NOT NULL DEFAULT '{}',
+          last_read_seq INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_main_bot_thread_meta_proj
+          ON main_bot_thread_meta(project_id, archived, pinned, updated_at);
+
+        CREATE VIRTUAL TABLE IF NOT EXISTS main_bot_message_fts USING fts5(
+          message_id UNINDEXED,
+          project_id UNINDEXED,
+          conversation_id UNINDEXED,
+          thread_id UNINDEXED,
+          role UNINDEXED,
+          content
+        );
+        """
+    )
+
+
+class MainBotThreadMetaStore:
+    """Manages unlimited thread metadata (pin/archive/settle/rename/goal/scratch) and FTS5 search."""
+
+    def __init__(self, state_dir: Path) -> None:
+        self.state_dir = Path(state_dir)
+
+    def ensure_thread(
+        self,
+        *,
+        project_id: str,
+        conversation_id: str,
+        thread_id: str,
+        title: str = "",
+        scope_kind: str = "project",
+        linked_issue: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        now = utc_now()
+        AgentConversationStore(self.state_dir).ensure_thread(
+            project_id=project_id,
+            conversation_id=conversation_id,
+            thread_id=thread_id,
+            title=title or thread_id,
+        )
+        with transaction(self.state_dir) as conn:
+            _ensure_main_bot_tables(conn)
+            row = conn.execute(
+                "SELECT * FROM main_bot_thread_meta WHERE thread_id = ?", (thread_id,),
+            ).fetchone()
+            if row is None:
+                conn.execute(
+                    """
+                    INSERT INTO main_bot_thread_meta (
+                      thread_id, project_id, conversation_id, title, scope_kind,
+                      pinned, pin_order, archived, settled_at, linked_issue_json,
+                      goal_json, last_read_seq, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, 0, 0, 0, '', ?, '{}', 0, ?, ?)
+                    """,
+                    (
+                        thread_id,
+                        project_id,
+                        conversation_id,
+                        title or "",
+                        scope_kind or "project",
+                        dumps(dict(linked_issue or {})),
+                        now,
+                        now,
+                    ),
+                )
+                row = conn.execute(
+                    "SELECT * FROM main_bot_thread_meta WHERE thread_id = ?", (thread_id,),
+                ).fetchone()
+        return self._row_to_dict(row)
+
+    def update_thread(
+        self,
+        *,
+        project_id: str,
+        conversation_id: str,
+        thread_id: str,
+        patch: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        self.ensure_thread(project_id=project_id, conversation_id=conversation_id, thread_id=thread_id)
+        now = utc_now()
+        with transaction(self.state_dir) as conn:
+            _ensure_main_bot_tables(conn)
+            row = conn.execute(
+                "SELECT * FROM main_bot_thread_meta WHERE thread_id = ?", (thread_id,),
+            ).fetchone()
+            assert row is not None
+            title = str(patch["title"]).strip()[:120] if "title" in patch else str(row["title"])
+            pinned = int(bool(patch["pinned"])) if "pinned" in patch else int(row["pinned"])
+            pin_order = int(patch["pin_order"]) if "pin_order" in patch else int(row["pin_order"])
+            archived = int(bool(patch["archived"])) if "archived" in patch else int(row["archived"])
+            scope_kind = str(patch.get("scope_kind") or row["scope_kind"]).strip() or "project"
+            settled_at = str(row["settled_at"])
+            if "settled" in patch:
+                settled_at = now if bool(patch["settled"]) else ""
+            linked_issue_json = dumps(dict(patch["linked_issue"])) if isinstance(patch.get("linked_issue"), Mapping) else str(row["linked_issue_json"])
+            if "goal_text" in patch:
+                gtext = str(patch["goal_text"] or "").strip()
+                goal_json = dumps({"text": gtext}) if gtext else "{}"
+            elif isinstance(patch.get("goal"), Mapping):
+                goal_json = dumps(dict(patch["goal"]))
+            else:
+                goal_json = str(row["goal_json"])
+            last_read_seq = int(patch["last_read_seq"]) if "last_read_seq" in patch else int(row["last_read_seq"])
+
+            conn.execute(
+                """
+                UPDATE main_bot_thread_meta
+                SET title = ?, scope_kind = ?, pinned = ?, pin_order = ?, archived = ?,
+                    settled_at = ?, linked_issue_json = ?, goal_json = ?, last_read_seq = ?, updated_at = ?
+                WHERE thread_id = ?
+                """,
+                (
+                    title,
+                    scope_kind,
+                    pinned,
+                    pin_order,
+                    archived,
+                    settled_at,
+                    linked_issue_json,
+                    goal_json,
+                    last_read_seq,
+                    now,
+                    thread_id,
+                ),
+            )
+            if title:
+                conn.execute(
+                    "UPDATE webchat_thread SET title = ?, updated_at = ? WHERE thread_id = ?",
+                    (title, now, thread_id),
+                )
+            updated = conn.execute(
+                "SELECT * FROM main_bot_thread_meta WHERE thread_id = ?", (thread_id,),
+            ).fetchone()
+        return self._row_to_dict(updated)
+
+    def auto_title_if_empty(self, *, project_id: str, conversation_id: str, thread_id: str, prompt: str) -> str:
+        clean = " ".join(str(prompt or "").strip().split())
+        if not clean:
+            return ""
+        candidate = clean[:56] + ("…" if len(clean) > 56 else "")
+        meta = self.ensure_thread(project_id=project_id, conversation_id=conversation_id, thread_id=thread_id)
+        existing = str(meta.get("title") or "").strip()
+        if not existing or existing == thread_id or existing.startswith("kanban:") or re.fullmatch(r"chat\s+\d+", existing, re.IGNORECASE):
+            self.update_thread(
+                project_id=project_id,
+                conversation_id=conversation_id,
+                thread_id=thread_id,
+                patch={"title": candidate},
+            )
+            return candidate
+        return existing
+
+    def list_threads(self, *, project_id: str, conversation_id: str = "", include_archived: bool = True) -> list[dict[str, Any]]:
+        conn = connect(self.state_dir)
+        try:
+            _ensure_main_bot_tables(conn)
+            params: list[Any] = [project_id]
+            where = "t.project_id = ? AND t.thread_id NOT LIKE 'btw-%' AND COALESCE(m.scope_kind, 'project') != 'side_chat'"
+            if conversation_id:
+                where += " AND t.conversation_id = ?"
+                params.append(conversation_id)
+            rows = conn.execute(
+                f"""
+                SELECT
+                  t.thread_id, t.project_id, t.conversation_id,
+                  COALESCE(NULLIF(m.title, ''), t.title) AS title,
+                  t.parent_thread_id, t.fork_message_id,
+                  COALESCE(m.scope_kind, 'project') AS scope_kind,
+                  COALESCE(m.pinned, 0) AS pinned,
+                  COALESCE(m.pin_order, 0) AS pin_order,
+                  COALESCE(m.archived, 0) AS archived,
+                  COALESCE(m.settled_at, '') AS settled_at,
+                  COALESCE(m.linked_issue_json, '{{}}') AS linked_issue_json,
+                  COALESCE(m.goal_json, '{{}}') AS goal_json,
+                  COALESCE(m.last_read_seq, 0) AS last_read_seq,
+                  t.created_at,
+                  COALESCE(m.updated_at, t.updated_at) AS updated_at
+                FROM webchat_thread t
+                LEFT JOIN main_bot_thread_meta m ON m.thread_id = t.thread_id
+                WHERE {where}
+                ORDER BY COALESCE(m.pinned, 0) DESC, COALESCE(m.pin_order, 0) ASC, COALESCE(m.updated_at, t.updated_at) DESC
+                """,
+                params,
+            ).fetchall()
+            items: list[dict[str, Any]] = []
+            for row in rows:
+                d = self._row_to_dict(row)
+                if not include_archived and d["archived"]:
+                    continue
+                items.append(d)
+            return items
+        finally:
+            conn.close()
+
+    def index_message(
+        self,
+        *,
+        message_id: str,
+        project_id: str,
+        conversation_id: str,
+        thread_id: str,
+        role: str,
+        content: str,
+    ) -> None:
+        if not message_id or not content:
+            return
+        with transaction(self.state_dir) as conn:
+            _ensure_main_bot_tables(conn)
+            conn.execute("DELETE FROM main_bot_message_fts WHERE message_id = ?", (message_id,))
+            conn.execute(
+                "INSERT INTO main_bot_message_fts(message_id, project_id, conversation_id, thread_id, role, content) VALUES (?, ?, ?, ?, ?, ?)",
+                (message_id, project_id, conversation_id, thread_id, role, content),
+            )
+
+    def search_fts(
+        self,
+        *,
+        project_id: str,
+        query: str,
+        conversation_id: str = "",
+        thread_id: str = "",
+        limit: int = 30,
+    ) -> list[dict[str, Any]]:
+        cleaned = re.sub(r"[^\w\u4e00-\u9fff]+", " ", str(query or "")).strip()
+        if not cleaned:
+            return []
+        self._backfill_fts_if_needed(project_id)
+        fts_query = " ".join(f'"{tok}"*' for tok in cleaned.split()[:8])
+        conn = connect(self.state_dir)
+        try:
+            _ensure_main_bot_tables(conn)
+            where = ["project_id = ?", "main_bot_message_fts MATCH ?"]
+            params: list[Any] = [project_id, fts_query]
+            if conversation_id:
+                where.append("conversation_id = ?")
+                params.append(conversation_id)
+            if thread_id:
+                where.append("thread_id = ?")
+                params.append(thread_id)
+            params.append(max(1, min(int(limit), 100)))
+            rows = conn.execute(
+                f"""
+                SELECT message_id, project_id, conversation_id, thread_id, role,
+                       snippet(main_bot_message_fts, 5, '<mark>', '</mark>', '…', 20) AS snippet
+                FROM main_bot_message_fts
+                WHERE {' AND '.join(where)}
+                ORDER BY bm25(main_bot_message_fts)
+                LIMIT ?
+                """,
+                params,
+            ).fetchall()
+            return [dict(r) for r in rows]
+        except sqlite3.OperationalError:
+            return []
+        finally:
+            conn.close()
+
+    def _backfill_fts_if_needed(self, project_id: str) -> None:
+        conn = connect(self.state_dir)
+        try:
+            _ensure_main_bot_tables(conn)
+            fts_count = conn.execute(
+                "SELECT COUNT(*) FROM main_bot_message_fts WHERE project_id = ?", (project_id,),
+            ).fetchone()[0]
+            msg_count = conn.execute(
+                "SELECT COUNT(*) FROM webchat_message WHERE project_id = ? AND hidden = 0", (project_id,),
+            ).fetchone()[0]
+        finally:
+            conn.close()
+        if fts_count >= msg_count:
+            return
+        conv = AgentConversationStore(self.state_dir)
+        with transaction(self.state_dir) as conn:
+            _ensure_main_bot_tables(conn)
+            rows = conn.execute(
+                "SELECT message_id, project_id, conversation_id, thread_id, role FROM webchat_message WHERE project_id = ? AND hidden = 0 ORDER BY created_at DESC LIMIT 500",
+                (project_id,),
+            ).fetchall()
+            existing = {
+                str(r[0])
+                for r in conn.execute(
+                    "SELECT message_id FROM main_bot_message_fts WHERE project_id = ?", (project_id,),
+                ).fetchall()
+            }
+            for row in rows:
+                mid = str(row["message_id"])
+                if mid in existing:
+                    continue
+                try:
+                    full = conv.get_message(mid, project_id=project_id)
+                    body = str(full.get("content") or "")
+                except Exception:
+                    continue
+                if body:
+                    conn.execute(
+                        "INSERT INTO main_bot_message_fts(message_id, project_id, conversation_id, thread_id, role, content) VALUES (?, ?, ?, ?, ?, ?)",
+                        (mid, str(row["project_id"]), str(row["conversation_id"]), str(row["thread_id"]), str(row["role"]), body),
+                    )
+
+    @staticmethod
+    def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+        keys = set(row.keys())
+        goal_obj = loads(row["goal_json"], {})
+        goal_text = str(goal_obj.get("text") or "") if isinstance(goal_obj, dict) else ""
+        return {
+            "thread_id": str(row["thread_id"]),
+            "project_id": str(row["project_id"]),
+            "conversation_id": str(row["conversation_id"]),
+            "title": str(row["title"] or ""),
+            "parent_thread_id": str(row["parent_thread_id"] or "") if "parent_thread_id" in keys else "",
+            "fork_message_id": str(row["fork_message_id"] or "") if "fork_message_id" in keys else "",
+            "scope_kind": str(row["scope_kind"] or "project"),
+            "pinned": bool(row["pinned"]),
+            "pin_order": int(row["pin_order"] or 0),
+            "archived": bool(row["archived"]),
+            "settled": bool(row["settled_at"]),
+            "settled_at": str(row["settled_at"] or ""),
+            "linked_issue": loads(row["linked_issue_json"], {}),
+            "goal": goal_obj,
+            "goal_text": goal_text,
+            "last_read_seq": int(row["last_read_seq"] or 0),
+            "created_at": str(row["created_at"]),
+            "updated_at": str(row["updated_at"]),
+        }
+
+
+def execute_thread_compact(
+    state_dir: Path,
+    project_root: Path,
+    *,
+    project_id: str,
+    conversation_id: str,
+    thread_id: str,
+    custom_summary: str = "",
+    instructions: str = "",
+) -> dict[str, Any]:
+    """Perform real compaction: synthesize durable summary and reset underlying native sessions."""
+    conv = AgentConversationStore(state_dir)
+    listed = conv.list_messages(
+        project_id=project_id, conversation_id=conversation_id, thread_id=thread_id, limit=200,
+    )
+    items = listed.get("items") or []
+    covered_ids = [str(m["message_id"]) for m in items if m.get("message_id")]
+    summary_text = str(custom_summary or "").strip()
+    if not summary_text:
+        user_turns = [str(m.get("content") or "").strip() for m in items if m.get("role") == "user" and m.get("content")]
+        asst_turns = [str(m.get("content") or "").strip() for m in items if m.get("role") == "assistant" and m.get("content")]
+        lines = [
+            f"Compacted conversation summary ({len(items)} messages; {len(user_turns)} user, {len(asst_turns)} assistant).",
+        ]
+        if instructions.strip():
+            lines.append(f"Focus: {instructions.strip()}")
+        if user_turns:
+            lines.append("Initial request: " + " ".join(user_turns[0].split())[:280])
+            if len(user_turns) > 1:
+                lines.append("Recent requests:")
+                for u in user_turns[-4:]:
+                    lines.append("- " + " ".join(u.split())[:220])
+        if asst_turns:
+            lines.append("Latest settled conclusion: " + " ".join(asst_turns[-1].split())[:420])
+        summary_text = "\n".join(lines)
+
+    if covered_ids:
+        saved = conv.compact(
+            project_id=project_id,
+            conversation_id=conversation_id,
+            thread_id=thread_id,
+            summary=summary_text,
+            covered_message_ids=covered_ids,
+        )
+    else:
+        saved = {
+            "summary_id": f"cmp_{uuid.uuid4().hex[:12]}",
+            "summary": summary_text,
+            "covered_message_ids": [],
+            "created_at": utc_now(),
+        }
+
+    reset_backends = _reset_native_sessions_for_thread(state_dir, project_root, thread_id=thread_id)
+    return {
+        "ok": True,
+        "mode": "compacted",
+        "summary_id": saved.get("summary_id", ""),
+        "summary": summary_text,
+        "covered_count": len(covered_ids),
+        "reset_backends": reset_backends,
+        "created_at": saved.get("created_at") or utc_now(),
+    }
+
+
+def execute_thread_clear(
+    state_dir: Path,
+    project_root: Path,
+    *,
+    thread_id: str,
+) -> dict[str, Any]:
+    """Start a fresh provider session while preserving visual history above a divider."""
+    reset_backends = _reset_native_sessions_for_thread(state_dir, project_root, thread_id=thread_id)
+    return {
+        "ok": True,
+        "mode": "cleared",
+        "thread_id": thread_id,
+        "reset_backends": reset_backends,
+        "created_at": utc_now(),
+    }
+
+
+def _reset_native_sessions_for_thread(state_dir: Path, project_root: Path, *, thread_id: str) -> list[str]:
+    from zf.web.headless_agent import HeadlessThreadStore
+
+    store = HeadlessThreadStore(state_dir=state_dir, project_root=project_root)
+    thread = store.load(thread_key=thread_id)
+    providers = thread.get("providers")
+    reset: list[str] = []
+    if isinstance(providers, dict):
+        for backend_id, pdata in providers.items():
+            if isinstance(pdata, dict) and pdata.get("provider_session_id"):
+                pdata["previous_session_id"] = str(pdata["provider_session_id"])
+                pdata["provider_session_id"] = ""
+                pdata["status"] = "cleared"
+                reset.append(str(backend_id))
+        if reset:
+            store.save(thread)
+    return reset
+
+
+def resolve_thread_native_sessions(
+    state_dir: Path,
+    project_root: Path,
+    *,
+    thread_id: str,
+) -> dict[str, str]:
+    """Return active provider_session_id per backend for a Main Bot thread (for Continue in Terminal)."""
+    from zf.web.headless_agent import HeadlessThreadStore
+
+    try:
+        store = HeadlessThreadStore(state_dir=state_dir, project_root=project_root)
+        candidates = [thread_id] if thread_id else [""]
+        if thread_id and thread_id.startswith("kanban:"):
+            candidates.append("")
+        out: dict[str, str] = {}
+        for key in candidates:
+            thread = store.load(thread_key=key)
+            providers = thread.get("providers") or {}
+            if not isinstance(providers, dict):
+                continue
+            for backend, entry in providers.items():
+                if isinstance(entry, dict):
+                    sid = str(entry.get("provider_session_id") or "").strip()
+                    if sid and str(backend) not in out:
+                        out[str(backend)] = sid
+            if out:
+                break
+        return out
+    except Exception:
+        return {}
+
+
+__all__ = [
+    "MainBotThreadMetaStore",
+    "execute_thread_clear",
+    "execute_thread_compact",
+    "resolve_thread_native_sessions",
+]

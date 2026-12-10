@@ -757,6 +757,8 @@ def create_app(
             ) if durable_webchat_enabled() else None
         ),
     ))
+    from zf.web.main_bot_routes import build_main_bot_router
+    app.include_router(build_main_bot_router(resolve_ctx=lambda project_id: _resolve_api_project(project_id, default_project_id=default_project_id, default_state_dir=state_dir, default_config=config, default_project_root=project_root), mutation_auth_error=_web_mutation_auth_error, session_cookie=_web_session_cookie))
     from zf.web.artifact_query_routes import build_artifact_query_router
 
     app.include_router(build_artifact_query_router(
@@ -6031,13 +6033,16 @@ def _web_action(
         return response
 
     if canonical_action == "chat-orchestrator":
+        chat_payload = dict(request_payload)
+        if project_id and not str(chat_payload.get("project_id") or "").strip():
+            chat_payload["project_id"] = project_id
         response = _handle_chat_orchestrator(
             state_dir,
             writer,
             requested=requested,
             action=canonical_action,
             requested_action=action_name,
-            payload=request_payload,
+            payload=chat_payload,
             project_root=project_root,
             config=config,
         )
