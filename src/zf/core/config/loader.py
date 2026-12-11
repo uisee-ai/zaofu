@@ -4388,6 +4388,109 @@ def _build_runtime(
             auto_ship_on_judge_passed=bool(
                 git_raw.get("auto_ship_on_judge_passed", False)
             ),
+            landing_mode=str(git_raw.get("landing_mode", "local_trunk") or "local_trunk"),
+            landing_use_isolated_worktree=bool(
+                git_raw.get("landing_use_isolated_worktree", False)
+            ),
+            landing_require_reverify_on_drift=bool(
+                git_raw.get("landing_require_reverify_on_drift", True)
+            ),
+            landing_queue_max_drift_retests=max(
+                1,
+                int((git_raw.get("landing_queue") or {}).get("max_drift_retests", 3)),
+            ),
+            landing_queue_batch_merge_enabled=bool(
+                ((git_raw.get("landing_queue") or {}).get("batch_merge") or {}).get("enabled", False)
+            ),
+            landing_queue_batch_max_size=max(
+                1,
+                int(((git_raw.get("landing_queue") or {}).get("batch_merge") or {}).get("max_size", 4)),
+            ),
+            allowed_agent_branch_patterns=[
+                str(p).strip()
+                for p in (git_raw.get("allowed_agent_branch_patterns") or ["worker/*", "task/*", "candidate/*", "feat/*", "fix/*"])
+                if str(p).strip()
+            ],
+            conflict_preflight_merge_tree_check=bool(
+                (git_raw.get("conflict_policy") or {}).get("preflight_merge_tree_check", True)
+            ),
+            conflict_auto_resolve_low_risk=bool(
+                (git_raw.get("conflict_policy") or {}).get("auto_resolve_low_risk", False)
+            ),
+            conflict_high_risk_path_globs=[
+                str(p).strip()
+                for p in (
+                    (git_raw.get("conflict_policy") or {}).get("high_risk_path_globs")
+                    or [
+                        "src/zf/core/events/**",
+                        "src/zf/core/task/schema.py",
+                        "src/zf/core/config/schema.py",
+                        "**/migrations/**",
+                    ]
+                )
+                if str(p).strip()
+            ],
+            cleanup_after_ship_enabled=bool(
+                (git_raw.get("cleanup_after_ship") or {}).get("enabled", False)
+            ),
+            cleanup_auto_archive_iteration=bool(
+                (git_raw.get("cleanup_after_ship") or {}).get("auto_archive_iteration", False)
+            ),
+            cleanup_prove_squash_rebase_equivalence=bool(
+                (git_raw.get("cleanup_after_ship") or {}).get("prove_squash_rebase_equivalence", True)
+            ),
+            cleanup_keep_when=str(
+                (git_raw.get("cleanup_after_ship") or {}).get("keep_when", "uncommitted") or "uncommitted"
+            ),
+            worktree_bootstrap_shared_directories=[
+                str(p).strip()
+                for p in ((git_raw.get("worktree_bootstrap") or {}).get("shared_directories") or [])
+                if str(p).strip()
+            ],
+            worktree_bootstrap_copy_gitignored_files=[
+                str(p).strip()
+                for p in ((git_raw.get("worktree_bootstrap") or {}).get("copy_gitignored_files") or [])
+                if str(p).strip()
+            ],
+            remote_pr_match_head_commit=bool(
+                (git_raw.get("remote_pr") or {}).get("match_head_commit", True)
+            ),
+            remote_pr_auto_detect_merge_queue=bool(
+                (git_raw.get("remote_pr") or {}).get("auto_detect_merge_queue", True)
+            ),
+            post_ship_unreviewed_reminder_hours=int(
+                (git_raw.get("post_ship_guards") or {}).get("unreviewed_reminder_hours", 24)
+            ),
+            post_ship_security_check_on_merge=bool(
+                (git_raw.get("post_ship_guards") or {}).get("security_check_on_merge", False)
+            ),
+            receipt_require_tested_sha_match=bool(
+                (git_raw.get("receipt_policy") or {}).get("require_tested_sha_match", True)
+            ),
+            receipt_require_five_dim_merge_risk=bool(
+                (git_raw.get("receipt_policy") or {}).get("require_five_dim_merge_risk", True)
+            ),
+            receipt_block_credentialed_verify_on_fork_pr=bool(
+                (git_raw.get("receipt_policy") or {}).get("block_credentialed_verify_on_fork_pr", True)
+            ),
+            takeover_lease_ttl_seconds=max(
+                60,
+                int((git_raw.get("takeover") or {}).get("lease_ttl_seconds", 7200)),
+            ),
+            active_kanban_soft_cap=max(
+                10,
+                int((git_raw.get("storage") or {}).get("active_kanban_soft_cap", 150)),
+            ),
+            projection_sqlite_cache=bool(
+                (git_raw.get("storage") or {}).get("projection_sqlite_cache", True)
+            ),
+            isolate_background_spend=bool(
+                (git_raw.get("metrics") or {}).get("isolate_background_spend", True)
+            ),
+            abandoned_pr_inactivity_days=max(
+                1,
+                int((git_raw.get("metrics") or {}).get("abandoned_pr_inactivity_days", 7)),
+            ),
         ),
         skills=RuntimeSkillsConfig(
             pool=str(skills_raw.get("pool", ".zf/skills")),

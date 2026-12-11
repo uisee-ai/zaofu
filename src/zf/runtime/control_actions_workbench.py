@@ -19,6 +19,12 @@ from zf.core.events import EventLog, ZfEvent
 from zf.core.state.atomic_io import atomic_write_text
 from zf.core.task.schema import Task, TaskContract, TaskExecutionBinding
 from zf.core.task.store import TaskStore
+from zf.runtime.ship_conflict_classifier import classify_conflict
+from zf.runtime.takeover_lease import (
+    TakeoverLeaseConflict,
+    acquire_takeover_lease,
+    handback_takeover_lease,
+)
 from zf.runtime.workflow_run_store import load_pinned_recipe, pin_workflow_run_recipe
 from zf.web.projections.workbench_cache import WorkbenchProjectionCache
 
@@ -29,6 +35,9 @@ WORKBENCH_ACTIONS = frozenset({
     "task-escalate-from-l1",
     "task-spawn-followup",
     "review-dispatch-batch-notes",
+    "task-takeover-local",
+    "task-handback-local",
+    "ship-resolve-conflict",
 })
 
 
@@ -700,6 +709,168 @@ def _review_dispatch_batch_notes(
     }
 
 
+def _task_takeover_local(
+    service: Any,
+    *,
+    requested: ZfEvent,
+    action: str,
+    requested_action: str,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    task_id = str(payload.get("task_id") or "").strip()
+    holder = str(payload.get("holder") or service.actor or "operator").strip()
+    mode = str(payload.get("mode") or "local").strip()
+    base_commit = str(payload.get("base_commit") or "").strip()
+    branch = str(payload.get("branch") or "").strip()
+    ttl = int(
+        payload.get("ttl_seconds")
+        or getattr(getattr(getattr(service.config, "runtime", None), "git", None), "takeover_lease_ttl_seconds", 7200)
+    )
+    if not task_id:
+        return service._failed(
+            requested=requested, action=action, requested_action=requested_action,
+            task_id=None, reason="task_id is required", status_code=400, status="invalid_payload",
+        )
+    try:
+        lease = acquire_takeover_lease(
+            service.state_dir,
+            task_id=task_id,
+            holder=holder,
+            mode=mode,
+            base_commit=base_commit,
+            branch=branch,
+            ttl_seconds=ttl,
+            writer=service.writer,
+            causation_id=requested.id,
+        )
+    except TakeoverLeaseConflict as exc:
+        return service._failed(
+            requested=requested, action=action, requested_action=requested_action,
+            task_id=task_id, reason=str(exc), status_code=409, status="takeover_conflict",
+        )
+    except ValueError as exc:
+        return service._failed(
+            requested=requested, action=action, requested_action=requested_action,
+            task_id=task_id, reason=str(exc), status_code=400, status="invalid_payload",
+        )
+    WorkbenchProjectionCache(service.state_dir).ensure_fresh(force_rebuild=True)
+    service._completed(
+        requested=requested, event=requested, action=action, requested_action=requested_action,
+        task_id=task_id, status="acquired", extra={"lease_id": lease["lease_id"], "mode": mode},
+    )
+    return {"ok": True, "action": action, "status": "acquired", "lease": lease}
+
+
+def _task_handback_local(
+    service: Any,
+    *,
+    requested: ZfEvent,
+    action: str,
+    requested_action: str,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    task_id = str(payload.get("task_id") or "").strip()
+    lease_id = str(payload.get("lease_id") or "").strip()
+    holder = str(payload.get("holder") or service.actor or "").strip()
+    base_commit = str(payload.get("base_commit") or "").strip()
+    head_commit = str(payload.get("head_commit") or "").strip()
+    pr_url = str(payload.get("pr_url") or "").strip()
+    verification_note = str(payload.get("verification_note") or "").strip()
+    if not task_id or not lease_id:
+        return service._failed(
+            requested=requested, action=action, requested_action=requested_action,
+            task_id=task_id or None, reason="task_id and lease_id are required", status_code=400, status="invalid_payload",
+        )
+    try:
+        released = handback_takeover_lease(
+            service.state_dir,
+            task_id=task_id,
+            lease_id=lease_id,
+            holder=holder,
+            base_commit=base_commit,
+            head_commit=head_commit,
+            pr_url=pr_url,
+            verification_note=verification_note,
+            project_root=service.project_root,
+            writer=service.writer,
+            causation_id=requested.id,
+        )
+    except TakeoverLeaseConflict as exc:
+        return service._failed(
+            requested=requested, action=action, requested_action=requested_action,
+            task_id=task_id, reason=str(exc), status_code=409, status="handback_conflict",
+        )
+    WorkbenchProjectionCache(service.state_dir).ensure_fresh(force_rebuild=True)
+    service._completed(
+        requested=requested, event=requested, action=action, requested_action=requested_action,
+        task_id=task_id, status="handed_back", extra={"lease_id": lease_id, "head_commit": head_commit},
+    )
+    return {"ok": True, "action": action, "status": "handed_back", "lease": released}
+
+
+def _ship_resolve_conflict(
+    service: Any,
+    *,
+    requested: ZfEvent,
+    action: str,
+    requested_action: str,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    target_ref = str(payload.get("target_ref") or "").strip()
+    target_branch = str(payload.get("target_branch") or "main").strip()
+    conflict_files = list(payload.get("conflict_files") or [])
+    globs = getattr(getattr(getattr(service.config, "runtime", None), "git", None), "conflict_high_risk_path_globs", None)
+    cls = classify_conflict(conflict_files, high_risk_globs=globs)
+    event = service.writer.append(
+        ZfEvent(
+            type="ship.conflict.classified",
+            origin="kernel",
+            actor=service.actor,
+            task_id=str(payload.get("task_id") or "") or None,
+            causation_id=requested.id,
+            payload={
+                "task_id": str(payload.get("task_id") or ""),
+                "target_ref": target_ref,
+                "target_branch": target_branch,
+                "risk_level": cls.risk_level,
+                "conflict_files": cls.conflict_files,
+                "high_risk_reasons": cls.high_risk_reasons,
+            },
+        )
+    )
+    if cls.risk_level == "high":
+        service.writer.append(
+            ZfEvent(
+                type="human.escalate",
+                origin="kernel",
+                actor=service.actor,
+                task_id=str(payload.get("task_id") or "") or None,
+                causation_id=event.id,
+                payload={
+                    "task_id": str(payload.get("task_id") or ""),
+                    "reason": "high-risk semantic merge conflict: " + "; ".join(cls.high_risk_reasons),
+                    "conflict_files": cls.conflict_files,
+                },
+            )
+        )
+    WorkbenchProjectionCache(service.state_dir).ensure_fresh(force_rebuild=True)
+    status = "escalated_high_risk" if cls.risk_level == "high" else "dispatched_low_risk"
+    service._completed(
+        requested=requested, event=event, action=action, requested_action=requested_action,
+        task_id=str(payload.get("task_id") or "") or None, status=status,
+        extra={"risk_level": cls.risk_level},
+    )
+    return {
+        "ok": True,
+        "action": action,
+        "status": status,
+        "risk_level": cls.risk_level,
+        "conflict_files": cls.conflict_files,
+        "high_risk_reasons": cls.high_risk_reasons,
+        "event_id": event.id,
+    }
+
+
 def execute_action(
     service: Any,
     *,
@@ -715,6 +886,9 @@ def execute_action(
         "task-escalate-from-l1": _task_escalate_from_l1,
         "task-spawn-followup": _task_spawn_followup,
         "review-dispatch-batch-notes": _review_dispatch_batch_notes,
+        "task-takeover-local": _task_takeover_local,
+        "task-handback-local": _task_handback_local,
+        "ship-resolve-conflict": _ship_resolve_conflict,
     }
     fn = handlers.get(action)
     if fn is None:
