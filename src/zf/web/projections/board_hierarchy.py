@@ -294,9 +294,19 @@ def compute_parent_rollup(
 
     rolled_up_attention = ""
     attention_type = ""
-    if effective_attention is not None:
-        attention_type = str(effective_attention.get("attention_type") or "")
-        rolled_up_attention = str(effective_attention.get("summary") or effective_attention.get("title") or "")
+    if parent_attention is not None:
+        attention_type = str(parent_attention.get("attention_type") or "")
+        rolled_up_attention = str(parent_attention.get("summary") or parent_attention.get("title") or "")
+    elif child_attention is not None:
+        attention_type = str(child_attention.get("attention_type") or "")
+        child_tid = str(child_attention.get("task_id") or "")
+        summary = str(child_attention.get("summary") or child_attention.get("title") or "attention")
+        count_blocked = len(blocked_children) or 1
+        rolled_up_attention = (
+            f"{count_blocked} subtask blocked: {child_tid} ({summary})"
+            if child_tid
+            else summary
+        )
     elif blocked_children:
         first_blocked = blocked_children[0]
         reason = first_blocked.blocked_reason or "blocked"

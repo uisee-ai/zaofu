@@ -8,22 +8,49 @@ goes through token auth, idempotency, EventWriter audit, and canonical stores.
 from __future__ import annotations
 
 import hashlib
+import json
+import subprocess
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from zf.core.events import EventLog, ZfEvent
+from zf.core.state.atomic_io import atomic_write_text
+from zf.core.task.schema import Task, TaskContract, TaskExecutionBinding
 from zf.core.task.store import TaskStore
+from zf.runtime.workflow_run_store import load_pinned_recipe, pin_workflow_run_recipe
 from zf.web.projections.workbench_cache import WorkbenchProjectionCache
 
 WORKBENCH_ACTIONS = frozenset({
     "board-archive-verified",
     "inbox-mark-resolved",
     "task-checkpoint-update",
+    "task-escalate-from-l1",
+    "task-spawn-followup",
+    "review-dispatch-batch-notes",
 })
 
 
 def _sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def _l1_lock_path(state_dir: Path, thread_id: str) -> Path:
+    safe = "".join(c if c.isalnum() or c in "-_." else "_" for c in thread_id)
+    return Path(state_dir) / "handoffs" / "l1-locks" / f"{safe}.json"
+
+
+def get_l1_thread_lock(state_dir: Path, thread_id: str) -> dict[str, Any] | None:
+    """Return read-only observer lock info if L1 thread was escalated to L3."""
+    path = _l1_lock_path(state_dir, thread_id)
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) and data.get("read_only") else None
 
 
 def _latest_checkpoint_hash(state_dir: Path, task_id: str) -> str:
@@ -35,6 +62,77 @@ def _latest_checkpoint_hash(state_dir: Path, task_id: str) -> str:
         if str(p.get("task_id") or ev.task_id or "") == task_id:
             latest_hash = str(p.get("note_hash") or _sha256_text(str(p.get("checkpoint_note") or "")))
     return latest_hash
+
+
+def _find_by_source_key(store: TaskStore, source_key: str) -> Task | None:
+    """Tier 1 identity match: dedupe active tasks by structured ``contract.source_key``."""
+    key = source_key.strip()
+    if not key:
+        return None
+    for task in store.list_all():
+        if str(task.contract.source_key or "").strip() == key:
+            return task
+    return None
+
+
+def _capture_l1_worktree_snapshot(
+    state_dir: Path,
+    worktree_path: Path | None,
+    *,
+    thread_id: str,
+) -> dict[str, Any]:
+    """Capture non-destructive baseline commit + dirty diff sidecar for L1->L3 handoff."""
+    base_commit = ""
+    dirty_files: list[str] = []
+    snapshot_ref = ""
+    patch_ref = ""
+    if worktree_path and worktree_path.exists():
+        head_proc = subprocess.run(
+            ["git", "-C", str(worktree_path), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if head_proc.returncode == 0:
+            base_commit = head_proc.stdout.strip()
+        status_proc = subprocess.run(
+            ["git", "-C", str(worktree_path), "status", "--porcelain"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if status_proc.returncode == 0:
+            for line in status_proc.stdout.splitlines():
+                if len(line) > 3:
+                    dirty_files.append(line[3:].strip())
+        diff_proc = subprocess.run(
+            ["git", "-C", str(worktree_path), "diff", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        ts_tag = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        safe_tid = "".join(c if c.isalnum() or c in "-_" else "_" for c in thread_id)
+        if base_commit:
+            snapshot_ref = f"refs/zf/l1-handoff/{safe_tid}/{ts_tag}"
+            subprocess.run(
+                ["git", "-C", str(worktree_path), "update-ref", snapshot_ref, base_commit],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        if diff_proc.returncode == 0 and diff_proc.stdout.strip():
+            patch_dir = state_dir / "handoffs" / "l1-patches"
+            patch_dir.mkdir(parents=True, exist_ok=True)
+            patch_path = patch_dir / f"{safe_tid}-{ts_tag}.patch"
+            atomic_write_text(patch_path, diff_proc.stdout)
+            patch_ref = str(patch_path.relative_to(state_dir))
+    return {
+        "base_commit": base_commit,
+        "dirty_files": dirty_files,
+        "handoff_snapshot_ref": snapshot_ref,
+        "patch_ref": patch_ref,
+    }
 
 
 def _board_archive_verified(
@@ -231,6 +329,377 @@ def _task_checkpoint_update(
     }
 
 
+def _task_escalate_from_l1(
+    service: Any,
+    *,
+    requested: ZfEvent,
+    action: str,
+    requested_action: str,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    """Design 219 §4.6B: L1 -> L3 in-place worktree escalation handoff."""
+    thread_id = str(payload.get("thread_id") or "").strip()
+    title = str(payload.get("title") or "").strip()
+    if not thread_id or not title:
+        return service._failed(
+            requested=requested,
+            action=action,
+            requested_action=requested_action,
+            task_id=None,
+            reason="thread_id and title are required",
+            status_code=400,
+            status="invalid_payload",
+        )
+    existing_lock = get_l1_thread_lock(service.state_dir, thread_id)
+    if existing_lock is not None:
+        return service._failed(
+            requested=requested,
+            action=action,
+            requested_action=requested_action,
+            task_id=str(existing_lock.get("task_id") or ""),
+            reason=f"L1 thread {thread_id} already escalated and locked read-only",
+            status_code=409,
+            status="already_escalated",
+        )
+
+    store = TaskStore(service.state_dir / "kanban.json")
+    source_ref = f"webchat:{thread_id}"
+    source_key = str(payload.get("source_key") or source_ref).strip()
+    dup = _find_by_source_key(store, source_key)
+    if dup is not None:
+        return {
+            "ok": True,
+            "action": action,
+            "status": "deduplicated",
+            "task_id": dup.id,
+            "source_key": source_key,
+            "source_ref": dup.contract.source_ref,
+            "read_only_locked": bool(get_l1_thread_lock(service.state_dir, thread_id)),
+        }
+
+    workflow_name = str(payload.get("workflow_name") or "IssueFlow").strip()
+    work_kind = str(payload.get("work_type") or ("bugfix" if "bug" in workflow_name.lower() else "feat")).strip().lower()
+    raw_wt = str(payload.get("worktree_path") or "").strip()
+    wt_path = Path(raw_wt) if raw_wt else service.project_root
+    snap = _capture_l1_worktree_snapshot(service.state_dir, wt_path, thread_id=thread_id)
+
+    task_id = str(payload.get("task_id") or f"{'BUG' if work_kind == 'bugfix' else 'FEAT'}-{uuid.uuid4().hex[:8].upper()}").strip()
+    run_id = str(payload.get("workflow_run_id") or f"workflow-{uuid.uuid4().hex[:12]}").strip()
+    task = Task(
+        id=task_id,
+        title=title,
+        status="ready",
+        priority=int(payload.get("priority", 1)),
+        contract=TaskContract(
+            source_key=source_key,
+            source_ref=source_ref,
+            source_mode=work_kind,
+            campaign=str(payload.get("campaign") or ""),
+            feature_id=str(payload.get("feature_id") or ""),
+            affected_files=list(snap["dirty_files"]),
+        ),
+        execution_binding=TaskExecutionBinding(
+            owner=workflow_name,
+            workflow_run_id=run_id,
+        ),
+    )
+    store.add(task)
+
+    recipe_payload = payload.get("recipe") if isinstance(payload.get("recipe"), dict) else {
+        "name": workflow_name,
+        "version": str(payload.get("recipe_version") or "1.0.0"),
+        "stages": [{"id": "implement"}, {"id": "verify"}, {"id": "land"}],
+    }
+    pin = pin_workflow_run_recipe(
+        service.state_dir,
+        workflow_run_id=run_id,
+        workflow_name=workflow_name,
+        recipe_version=str(recipe_payload.get("version") or "1.0.0"),
+        recipe_payload=recipe_payload,
+    )
+
+    lock_record = {
+        "thread_id": thread_id,
+        "read_only": True,
+        "task_id": task_id,
+        "workflow_run_id": run_id,
+        "workflow_name": workflow_name,
+        "worktree_path": str(wt_path) if wt_path else "",
+        "handoff_snapshot_ref": snap["handoff_snapshot_ref"],
+        "patch_ref": snap["patch_ref"],
+        "base_commit": snap["base_commit"],
+        "locked_at": datetime.now(timezone.utc).isoformat(),
+    }
+    lock_path = _l1_lock_path(service.state_dir, thread_id)
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(lock_path, json.dumps(lock_record, ensure_ascii=False, indent=2) + "\n")
+
+    event = service.writer.append(
+        ZfEvent(
+            type="task.escalated_from_l1",
+            origin="kernel",
+            actor=service.actor,
+            task_id=task_id,
+            causation_id=requested.id,
+            correlation_id=run_id,
+            payload={
+                "task_id": task_id,
+                "thread_id": thread_id,
+                "source_key": source_key,
+                "source_ref": source_ref,
+                "workflow_run_id": run_id,
+                "workflow_name": workflow_name,
+                "worktree_path": str(wt_path) if wt_path else "",
+                "base_commit": snap["base_commit"],
+                "dirty_files": snap["dirty_files"],
+                "handoff_snapshot_ref": snap["handoff_snapshot_ref"],
+                "patch_ref": snap["patch_ref"],
+                "recipe_digest": pin["recipe_digest"],
+                "l1_read_only": True,
+            },
+        )
+    )
+    WorkbenchProjectionCache(service.state_dir).ensure_fresh(force_rebuild=True)
+    service._completed(
+        requested=requested,
+        event=event,
+        action=action,
+        requested_action=requested_action,
+        task_id=task_id,
+        status="escalated",
+        extra={"workflow_run_id": run_id, "l1_read_only": True},
+    )
+    return {
+        "ok": True,
+        "action": action,
+        "status": "escalated",
+        "task_id": task_id,
+        "thread_id": thread_id,
+        "source_ref": source_ref,
+        "source_key": source_key,
+        "workflow_run_id": run_id,
+        "workflow_name": workflow_name,
+        "handoff_snapshot_ref": snap["handoff_snapshot_ref"],
+        "dirty_files": snap["dirty_files"],
+        "l1_read_only": True,
+        "recipe_pin": pin,
+        "event_id": event.id,
+    }
+
+
+def _task_spawn_followup(
+    service: Any,
+    *,
+    requested: ZfEvent,
+    action: str,
+    requested_action: str,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    """Design 219 §3.2 Track 2: spawn immutable ``fix_of`` regression/followup card."""
+    origin_task_id = str(payload.get("origin_task_id") or payload.get("fix_of") or "").strip()
+    title = str(payload.get("title") or "").strip()
+    if not origin_task_id:
+        return service._failed(
+            requested=requested,
+            action=action,
+            requested_action=requested_action,
+            task_id=None,
+            reason="origin_task_id is required",
+            status_code=400,
+            status="invalid_payload",
+        )
+    store = TaskStore(service.state_dir / "kanban.json")
+    origin = store.get(origin_task_id)
+    if origin is None:
+        return service._failed(
+            requested=requested,
+            action=action,
+            requested_action=requested_action,
+            task_id=origin_task_id,
+            reason=f"origin task not found: {origin_task_id}",
+            status_code=404,
+            status="not_found",
+        )
+    new_id = str(payload.get("task_id") or f"FIX-{uuid.uuid4().hex[:8].upper()}").strip()
+    new_run_id = str(payload.get("workflow_run_id") or f"workflow-{uuid.uuid4().hex[:12]}").strip()
+    prev_run_id = str(payload.get("context_from_run_id") or origin.execution_binding.workflow_run_id or "").strip()
+    followup = Task(
+        id=new_id,
+        title=title or f"Follow-up fix for {origin.title or origin.id}",
+        status="ready",
+        priority=int(payload.get("priority", 1)),
+        contract=TaskContract(
+            fix_of=origin.id,
+            source_key=str(payload.get("source_key") or f"fix_of:{origin.id}:{new_id}"),
+            source_ref=str(payload.get("source_ref") or f"task:{origin.id}"),
+            source_task_id=origin.id,
+            source_mode="bugfix",
+            campaign=origin.contract.campaign,
+            feature_id=origin.contract.feature_id,
+        ),
+        execution_binding=TaskExecutionBinding(
+            owner="IssueFlow",
+            workflow_run_id=new_run_id,
+        ),
+    )
+    store.add(followup)
+
+    # Inherit pinned recipe if origin run was pinned (Design 219 §3.2 Version Pinning)
+    origin_pin = load_pinned_recipe(service.state_dir, prev_run_id) if prev_run_id else None
+    pin = pin_workflow_run_recipe(
+        service.state_dir,
+        workflow_run_id=new_run_id,
+        workflow_name="IssueFlow",
+        recipe_version=str((origin_pin or {}).get("recipe_version") or "1.0.0"),
+        recipe_payload=dict((origin_pin or {}).get("recipe") or {
+            "name": "IssueFlow",
+            "version": "1.0.0",
+            "stages": [{"id": "reproduce"}, {"id": "verify"}, {"id": "land"}],
+        }),
+    )
+
+    event = service.writer.append(
+        ZfEvent(
+            type="task.created",
+            origin="kernel",
+            actor=service.actor,
+            task_id=new_id,
+            causation_id=requested.id,
+            correlation_id=new_run_id,
+            payload={
+                "source": "task-spawn-followup",
+                "task_id": new_id,
+                "fix_of": origin.id,
+                "context_from_events_run_id": prev_run_id,
+                "workflow_run_id": new_run_id,
+                "recipe_digest": pin["recipe_digest"],
+            },
+        )
+    )
+    WorkbenchProjectionCache(service.state_dir).ensure_fresh(force_rebuild=True)
+    service._completed(
+        requested=requested,
+        event=event,
+        action=action,
+        requested_action=requested_action,
+        task_id=new_id,
+        status="created",
+        extra={"fix_of": origin.id, "workflow_run_id": new_run_id},
+    )
+    return {
+        "ok": True,
+        "action": action,
+        "status": "created",
+        "task_id": new_id,
+        "fix_of": origin.id,
+        "context_from_events_run_id": prev_run_id,
+        "workflow_run_id": new_run_id,
+        "recipe_pin": pin,
+        "event_id": event.id,
+    }
+
+
+def _review_dispatch_batch_notes(
+    service: Any,
+    *,
+    requested: ZfEvent,
+    action: str,
+    requested_action: str,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    """Design 219 §3.3B: dispatch batched line-level diff review notes in one shot."""
+    task_id = str(payload.get("task_id") or "").strip()
+    candidate_ref = str(payload.get("candidate_ref") or "").strip()
+    head_sha = str(payload.get("head_sha") or "").strip()
+    notes = payload.get("notes")
+    if not task_id or not isinstance(notes, list) or not notes:
+        return service._failed(
+            requested=requested,
+            action=action,
+            requested_action=requested_action,
+            task_id=task_id or None,
+            reason="task_id and non-empty notes list are required",
+            status_code=400,
+            status="invalid_payload",
+        )
+    normalized_notes = [
+        {
+            "note_id": str(n.get("note_id") or f"rn-{idx+1}"),
+            "file": str(n.get("file") or ""),
+            "start_line": int(n.get("start_line") or 0),
+            "end_line": int(n.get("end_line") or n.get("start_line") or 0),
+            "comment": str(n.get("comment") or "").strip(),
+            "pinned": True,
+            "resolved": False,
+        }
+        for idx, n in enumerate(notes)
+        if isinstance(n, dict) and str(n.get("comment") or "").strip()
+    ]
+    if not normalized_notes:
+        return service._failed(
+            requested=requested,
+            action=action,
+            requested_action=requested_action,
+            task_id=task_id,
+            reason="notes must contain at least one non-empty comment",
+            status_code=400,
+            status="invalid_payload",
+        )
+    artifact_body = {
+        "schema_version": "review-batch-notes.v1",
+        "task_id": task_id,
+        "candidate_ref": candidate_ref,
+        "head_sha": head_sha,
+        "dispatched_at": datetime.now(timezone.utc).isoformat(),
+        "notes": normalized_notes,
+    }
+    raw_json = json.dumps(artifact_body, sort_keys=True, ensure_ascii=False, indent=2) + "\n"
+    artifact_uid = f"rn-{hashlib.sha256(raw_json.encode('utf-8')).hexdigest()[:12]}"
+    artifact_path = service.state_dir / "artifacts" / "review-notes" / task_id / f"{artifact_uid}.json"
+    artifact_path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(artifact_path, raw_json)
+
+    event = service.writer.append(
+        ZfEvent(
+            type="review.notes.dispatched",
+            origin="kernel",
+            actor=service.actor,
+            task_id=task_id,
+            causation_id=requested.id,
+            correlation_id=requested.correlation_id,
+            payload={
+                "task_id": task_id,
+                "candidate_ref": candidate_ref,
+                "head_sha": head_sha,
+                "notes_count": len(normalized_notes),
+                "notes_artifact_uid": artifact_uid,
+                "notes_artifact_ref": str(artifact_path.relative_to(service.state_dir)),
+                "keep_pinned": True,
+            },
+        )
+    )
+    WorkbenchProjectionCache(service.state_dir).ensure_fresh(force_rebuild=True)
+    service._completed(
+        requested=requested,
+        event=event,
+        action=action,
+        requested_action=requested_action,
+        task_id=task_id,
+        status="dispatched",
+        extra={"notes_count": len(normalized_notes), "notes_artifact_uid": artifact_uid},
+    )
+    return {
+        "ok": True,
+        "action": action,
+        "status": "dispatched",
+        "task_id": task_id,
+        "notes_count": len(normalized_notes),
+        "notes_artifact_uid": artifact_uid,
+        "notes": normalized_notes,
+        "event_id": event.id,
+    }
+
+
 def execute_action(
     service: Any,
     *,
@@ -239,39 +708,32 @@ def execute_action(
     requested_action: str,
     payload: dict[str, Any],
 ) -> dict[str, Any]:
-    if action == "board-archive-verified":
-        return _board_archive_verified(
-            service,
+    handlers = {
+        "board-archive-verified": _board_archive_verified,
+        "inbox-mark-resolved": _inbox_mark_resolved,
+        "task-checkpoint-update": _task_checkpoint_update,
+        "task-escalate-from-l1": _task_escalate_from_l1,
+        "task-spawn-followup": _task_spawn_followup,
+        "review-dispatch-batch-notes": _review_dispatch_batch_notes,
+    }
+    fn = handlers.get(action)
+    if fn is None:
+        return service._failed(
             requested=requested,
             action=action,
             requested_action=requested_action,
-            payload=payload,
+            task_id=None,
+            reason=f"unsupported workbench action: {action}",
+            status_code=400,
+            status="unsupported_action",
         )
-    if action == "inbox-mark-resolved":
-        return _inbox_mark_resolved(
-            service,
-            requested=requested,
-            action=action,
-            requested_action=requested_action,
-            payload=payload,
-        )
-    if action == "task-checkpoint-update":
-        return _task_checkpoint_update(
-            service,
-            requested=requested,
-            action=action,
-            requested_action=requested_action,
-            payload=payload,
-        )
-    return service._failed(
+    return fn(
+        service,
         requested=requested,
         action=action,
         requested_action=requested_action,
-        task_id=None,
-        reason=f"unsupported workbench action: {action}",
-        status_code=400,
-        status="unsupported_action",
+        payload=payload,
     )
 
 
-__all__ = ["WORKBENCH_ACTIONS", "execute_action"]
+__all__ = ["WORKBENCH_ACTIONS", "execute_action", "get_l1_thread_lock"]

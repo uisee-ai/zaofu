@@ -727,16 +727,18 @@ def _synthesis_input(
             "workflow synthesis short FlowSpec is stale"
         )
     family = str(short_spec.get("flow_family") or "")
-    expected_family = {
-        "issue": "IssueFlow",
-        "prd": "PrdFlow",
-        "feat": "PrdFlow",
-        "refactor": "RefactorFlow",
-        "workflow": "Workflow",
-    }.get(str(flow_kind or request.get("kind") or "").lower(), "")
+    allowed_families = {
+        "issue": frozenset({"IssueFlow"}),
+        "prd": frozenset({"PrdFlow"}),
+        # Design 219 §3.2A: single-module small feat may take Track 1 IssueFlow,
+        # while multi-module feat takes Track 3 PrdFlow.
+        "feat": frozenset({"IssueFlow", "PrdFlow"}),
+        "refactor": frozenset({"RefactorFlow"}),
+        "workflow": frozenset({"Workflow"}),
+    }.get(str(flow_kind or request.get("kind") or "").lower(), frozenset())
     if (
         family != str(synthesis.get("selected_flow_family") or "")
-        or (expected_family and family != expected_family)
+        or (allowed_families and family not in allowed_families)
     ):
         raise WorkflowProposalError(
             "workflow synthesis Flow family does not match the selected route"

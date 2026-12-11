@@ -218,6 +218,9 @@ def build_main_bot_router(
             bucket, priority = _derive_thread_bucket(meta=meta, turns=t_turns, pending_interactions=t_pending)
             counts[bucket] = counts.get(bucket, 0) + 1
             latest = t_turns[-1] if t_turns else None
+            from zf.runtime.control_actions_workbench import get_l1_thread_lock
+
+            l1_lock = get_l1_thread_lock(ctx.state_dir, tid)
             enriched.append({
                 **meta,
                 "bucket": bucket,
@@ -227,6 +230,7 @@ def build_main_bot_router(
                 "latest_state": str((latest or {}).get("state") or "idle"),
                 "latest_backend": str((latest or {}).get("backend") or ""),
                 "latest_updated_at": str((latest or {}).get("updated_at") or meta.get("updated_at") or ""),
+                "l1_read_only_lock": l1_lock,
             })
         enriched.sort(key=lambda item: (item["priority"], item["pin_order"], item["latest_updated_at"]))
 
