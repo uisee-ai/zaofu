@@ -96,8 +96,8 @@ test("loads the ZaoFu workbench from FastAPI projections", async ({ page }) => {
   await expect(page.getByRole("region", { name: "Kanban Agent collapsed" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "zaofu" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Open zaofu" })).toBeVisible();
-  await workspaceRail.getByRole("button", { name: "Agents" }).click();
-  await expect(page.getByRole("heading", { name: "Agents" })).toBeVisible();
+  await workspaceRail.getByRole("button", { name: "Agent Monitor", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Agent Monitor", level: 2, exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Attention Queue" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Role Fleet" })).toBeVisible();
   await workspaceRail.getByRole("button", { name: "Tasks" }).click();

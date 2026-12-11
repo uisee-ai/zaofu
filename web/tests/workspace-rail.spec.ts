@@ -4,12 +4,31 @@ import { installUiFixture } from "./ui-alignment.fixture";
 test.use({ viewport: { width: 1440, height: 1000 }, locale: "en-US" });
 test.describe.configure({ timeout: 60_000 });
 
+for (const [locale, title] of [["en-US", "Agent Monitor"], ["zh-CN", "执行监控"]] as const) {
+  test.describe(locale, () => {
+    test.use({ locale });
+
+    test("execution monitor keeps its localized title after navigation and reload", async ({ page }) => {
+      await installUiFixture(page);
+      await page.goto("/?project=ui-review&page=board");
+      const rail = page.locator(".project-rail");
+      await expect(rail.getByRole("button", { name: "Agent", exact: true })).toBeVisible();
+      await rail.getByRole("button", { name: title, exact: true }).click();
+      await expect(page).toHaveURL(/[?&]page=agents(?:&|$)/);
+      await expect(page.locator(".topbar h1")).toHaveText(title);
+      await page.reload();
+      await expect(rail.getByRole("button", { name: title, exact: true })).toHaveAttribute("title", title);
+      await expect(page.locator('[data-page="agents"] .section-heading h2').first()).toHaveText(title);
+    });
+  });
+}
+
 test("sidebar preserves menu order, navigates as icons, and remembers collapse", async ({ page }, info) => {
   const { writes, errors } = await installUiFixture(page);
   await page.goto("/?project=ui-review&page=board");
   await expect(page.locator(".task-card")).toHaveCount(6);
   const rail = page.getByRole("region", { name: "Navigation rail" });
-  const menu = ["Agent", "Overview", "Inbox", "Tasks", "Workflows", "Agents", "Automations", "Delivery", "Loop", "Traces", "Open Channels", "New Channel", "Settings"];
+  const menu = ["Agent", "Overview", "Inbox", "Tasks", "Workflows", "Agent Monitor", "Automations", "Delivery", "Loop", "Traces", "Open Channels", "New Channel", "Settings"];
   expect(await rail.locator(".rail-nav-button").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-label")))).toEqual(menu);
   expect((await rail.boundingBox())?.width).toBe(252);
   await expect(rail.getByLabel("Project", { exact: true })).toBeVisible();

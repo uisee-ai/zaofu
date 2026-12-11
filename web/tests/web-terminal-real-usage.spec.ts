@@ -208,7 +208,7 @@ test("selected real Provider tabs keep usage through rename and reload", async (
       expect(codexUsage.cost_kind).toMatch(/estimated|partial_estimate/);
     }
 
-    await page.getByRole("button", { name: "Agents" }).click();
+    await page.getByRole("button", { name: "Agent Monitor", exact: true }).click();
     const terminalTable = page.getByTestId("interactive-terminals");
     await expect(terminalTable.getByRole("heading", { name: "Interactive Terminals" }))
       .toBeVisible();
@@ -226,7 +226,7 @@ test("selected real Provider tabs keep usage through rename and reload", async (
     }
 
     await page.reload();
-    await page.getByRole("button", { name: "Agents" }).click();
+    await page.getByRole("button", { name: "Agent Monitor", exact: true }).click();
     const afterReload = await sessions(page, projectId);
     if (claude && claudeUsage) {
       await expect(page.getByTestId("interactive-terminals").getByText(claudeTitle))

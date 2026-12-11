@@ -65,7 +65,7 @@ test("core cockpit pages render on desktop and mobile", async ({ page }) => {
     { pageId: "project", heading: "Project" },
     { pageId: "board", heading: "Tasks" },
     { pageId: "delivery", heading: "Delivery" },
-    { pageId: "agents", heading: "Agents" },
+    { pageId: "agents", selector: '.board-panel[data-page="agents"] .section-heading h2:text-is("Agent Monitor")' },
     { pageId: "runtime", heading: "Observability" },
     { pageId: "observability", heading: "Traces" },
     { pageId: "channels", selector: ".channel-shell" },

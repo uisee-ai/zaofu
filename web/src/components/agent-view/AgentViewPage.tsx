@@ -2,6 +2,8 @@ import { AgentFleetTable, WorkerDetailsDialog } from "./AgentFleetTable";
 // AgentViewPage + exclusive closure, extracted verbatim from App.tsx (P1 split).
 import { getAgents } from "../../api/client";
 import type { AgentSummary, ChannelSummary, ExecutionPatternProjection, Task, RecentEvent } from "../../api/types";
+import { pageTitle } from "../../app/pageMetadata";
+import { useUiPreferences } from "../../app/UiPreferences";
 import { formatTokens } from "../../lib/format";
 import { buildAgentAttentionRows, buildFleetMetrics, buildRoleFleetRows, contextPercent, isBackendWorker, needsAttention } from "../../app/cockpitModel";
 import { buildProjectCostPresentation } from "../../app/costPrecision";
@@ -39,6 +41,7 @@ export function AgentViewPage({
   providerCapabilities: Record<string, unknown> | null;
   recovery: Record<string, unknown> | null;
 }) {
+  const { t } = useUiPreferences();
   const monitoring = useAgentMonitoring(projectId, recentEvents, liveState);
   const [terminalProjection, setTerminalProjection] = useState<{
     page: TerminalSessionsPage | null;
@@ -413,7 +416,7 @@ export function AgentViewPage({
     <>
       <div className="section-heading">
         <div>
-          <h2>Agents</h2>
+          <h2>{t(pageTitle("agents"))}</h2>
           <span className="muted">
             {agentsUnavailable ? "Agent status unavailable" : agentsLoading ? "Loading agents…" : `${workers.length} agents`}
             {terminalPage?.enabled ? ` · ${activeTerminalCount} terminal tabs` : ""}

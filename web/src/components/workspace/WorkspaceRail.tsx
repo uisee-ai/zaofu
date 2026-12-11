@@ -1,3 +1,4 @@
+import { pageTitle } from "../../app/pageMetadata";
 import { useUiPreferences } from "../../app/UiPreferences";
 // WorkspaceRail + exclusive closure, extracted verbatim from App.tsx (P1 split).
 import type { ActionResponse, ChannelSummary, Snapshot, WorkspaceProject } from "../../api/types";
@@ -156,7 +157,7 @@ export function WorkspaceRail({
     { id: "inbox", icon: Inbox, label: "Inbox", badge: inboxPendingCount === null ? "?" : inboxPendingCount },
     { id: "board", icon: ListTodo, label: "Tasks" },
     { id: "workflows", icon: GitFork, label: "Workflows" },
-    { id: "agents", icon: Bot, label: "Agents" },
+    { id: "agents", icon: Bot, label: pageTitle("agents") },
     { id: "automations", icon: CalendarClock, label: "Automations" },
   ];
   const monitoringNav: RailNavItem[] = [

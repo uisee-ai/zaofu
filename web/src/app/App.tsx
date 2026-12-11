@@ -2955,6 +2955,7 @@ function SpineReviewInsightCard({ insight }: { insight: Record<string, unknown> 
 }
 
 function ProjectFocusPanel({ items }: { items: ProjectFocusItem[] }) {
+  const { t } = useUiPreferences();
   const visibleItems = [...items].sort((a, b) => Number(b.tone === "err" || b.tone === "warn") - Number(a.tone === "err" || a.tone === "warn")).slice(0, 4);
   const hiddenCount = Math.max(0, items.length - visibleItems.length);
   return (
@@ -2990,7 +2991,7 @@ function ProjectFocusPanel({ items }: { items: ProjectFocusItem[] }) {
             <div className="inline-row project-focus-more">
               <span className="badge badge-info">+{hiddenCount}</span>
               <strong>More signals</strong>
-              <span className="project-focus-body">Open Agents, Delivery, or Observability for the full attention queue.</span>
+              <span className="project-focus-body">{t("Open Agent Monitor, Delivery, or Observability for the full attention queue.")}</span>
               <span className="muted">triage later</span>
             </div>
           ) : null}
