@@ -1,5 +1,5 @@
 import type { Task } from "../src/api/types";
-import { BOARD_COLUMNS, BOARD_SOFT_CAP } from "../src/components/kanban/board.js";
+import { BOARD_COLUMNS, BOARD_SOFT_CAP, taskColumn } from "../src/components/kanban/board.js";
 import { groupTasksIntoSwimlanes } from "../src/components/kanban/swimlanesModel.js";
 
 function assert(condition: unknown, message: string): void {
@@ -24,6 +24,7 @@ const mk = (id: string, status: string, workType?: string, campaign?: string): T
 assert(BOARD_COLUMNS.find((c) => c.id === "done")?.title === "Verified", "done column titled Verified");
 assert(BOARD_COLUMNS.find((c) => c.id === "blocked")?.title === "Blocked / Needs You", "blocked column titled Blocked / Needs You");
 assert(BOARD_SOFT_CAP === 30, "board soft cap is 30");
+assert(taskColumn(mk("VER-1", "verified")) === "done", "verified status maps to Verified (done) column");
 
 // 2. Verify swimlanes order Bugfix ahead of PRD/Feat
 const sample = [

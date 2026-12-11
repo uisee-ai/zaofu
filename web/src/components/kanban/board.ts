@@ -44,7 +44,7 @@ export function taskColumn(task: Task): BoardColumnId {
   if (isBoardColumnId(task.kanban_column)) return task.kanban_column;
   if (["backlog", "ready", "todo", "planned", "pending"].includes(task.status)) return "ready";
   if (["review", "testing", "verify", "verifying", "judge"].includes(task.status)) return "testing";
-  if (["done", "cancelled", "superseded", "archived"].includes(task.status)) return "done";
+  if (["done", "verified", "cancelled", "superseded", "archived"].includes(task.status)) return "done";
   if (task.status === "blocked") return "blocked";
   if (task.status === "in_progress") return activeWorkflowColumn(task);
   return "ready";
