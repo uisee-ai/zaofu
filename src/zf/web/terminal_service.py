@@ -418,8 +418,15 @@ class TerminalService:
         stage: str = "",
         resume_native: bool = False,
         resume_provider_session_id: str = "",
+        checkout_id: str = "",
     ) -> TerminalSessionRecord:
         self._require_capability()
+        from zf.web.chat_checkout import CheckoutError, resolve_checkout
+
+        try:
+            chat_cwd = resolve_checkout(self.project_root, checkout_id)
+        except CheckoutError as exc:
+            raise TerminalRuntimeError("checkout_changed", str(exc)) from exc
         clean_link_mode = str(link_mode or "standalone").strip().lower() or "standalone"
         if clean_link_mode not in {"standalone", "takeover", "resume"}:
             raise TerminalRuntimeError(
@@ -463,7 +470,7 @@ class TerminalService:
             )
             resume_args = tuple(argv[1:]) if len(argv) >= 2 else ()
             resume_plan = TerminalNativeResumePlan(
-                cwd=self.project_root,
+                cwd=chat_cwd,
                 provider_args=resume_args,
                 provider_session_id=clean_resume_sid,
                 native_history_path="",
@@ -533,6 +540,11 @@ class TerminalService:
                         "terminal_slot_conflict",
                         f"slot {slot!r} already runs {active.get('provider')!r}",
                     )
+                if checkout_id and active.get("project_root") != str(chat_cwd):
+                    raise TerminalRuntimeError(
+                        "terminal_slot_conflict",
+                        f"slot {slot!r} is already open in another worktree",
+                    )
                 return TerminalSessionRecord.from_mapping(active)
             active_count = sum(item.get("state") == "active" for item in sessions)
             if active_count >= self.config.max_sessions:
@@ -547,7 +559,7 @@ class TerminalService:
             ) + 1
             session_id = f"term-{uuid4().hex[:16]}"
             agent_name = f"zf{session_id.removeprefix('term-')[:14]}"
-            target_cwd = resume_plan.cwd if resume_plan is not None else self.project_root
+            target_cwd = resume_plan.cwd if resume_plan is not None else chat_cwd
             launch = self.usage.prepare_launch(provider, target_cwd)
             effective_args = (
                 resume_plan.provider_args

@@ -59,7 +59,7 @@ async function mbFetch<T>(
   };
   if (!response.ok) {
     throw new Error(
-      String(data.detail || data.reason || data.error || `Main Bot API failed (${response.status})`),
+      String(data.detail || data.reason || data.error || `Chat API failed (${response.status})`),
     );
   }
   if (method !== "GET") {
@@ -381,10 +381,11 @@ export function createMainBotCheckpoint(
   projectId: string,
   threadId: string,
   promptPreview = "Manual checkpoint",
+  checkoutId?: string,
 ): Promise<{ ok: boolean; checkpoint: MainBotCheckpoint }> {
   return mbFetch(projectId, `/threads/${encodeURIComponent(threadId)}/checkpoints`, {
     method: "POST",
-    body: { prompt_preview: promptPreview },
+    body: { prompt_preview: promptPreview, checkout_id: checkoutId },
   });
 }
 
@@ -393,6 +394,7 @@ export function rewindMainBotThread(
   threadId: string,
   checkpointId: string,
   restoreFiles: boolean,
+  checkoutId?: string,
 ): Promise<{
   ok: boolean;
   checkpoint_id: string;
@@ -402,32 +404,60 @@ export function rewindMainBotThread(
 }> {
   return mbFetch(projectId, `/threads/${encodeURIComponent(threadId)}/rewind`, {
     method: "POST",
-    body: { checkpoint_id: checkpointId, restore_files: restoreFiles },
+    body: { checkpoint_id: checkpointId, restore_files: restoreFiles, checkout_id: checkoutId },
+  });
+}
+
+export interface ChatWorktree {
+  id: string;
+  path: string;
+  name: string;
+  branch: string;
+  head: string;
+}
+
+export interface ChatCheckoutCatalog {
+  host: string;
+  worktrees: ChatWorktree[];
+  branches: string[];
+  default_id: string;
+}
+
+export function getChatCheckouts(projectId: string, checkoutId = "") {
+  return mbFetch<ChatCheckoutCatalog>(projectId, `/checkouts?checkout_id=${encodeURIComponent(checkoutId)}`);
+}
+
+export function selectChatBranch(projectId: string, source: string, branch: string, create: boolean) {
+  return mbFetch<ChatCheckoutCatalog & { selected_id: string }>(projectId, "/checkouts", {
+    method: "POST", body: { source, branch, create },
   });
 }
 
 export function getMainBotDiff(
   projectId: string,
   baseRef = "",
+  checkoutId = "",
 ): Promise<MainBotDiffResponse> {
-  const qs = baseRef ? `?base_ref=${encodeURIComponent(baseRef)}` : "";
-  return mbFetch(projectId, `/diff${qs}`);
+  const qs = new URLSearchParams({ base_ref: baseRef, checkout_id: checkoutId });
+  return mbFetch(projectId, `/diff?${qs}`);
 }
 
 export function listMainBotFiles(
   projectId: string,
   q = "",
   limit = 80,
+  checkoutId = "",
 ): Promise<{ items: Array<{ path: string; size: number; kind: string }> }> {
-  const qs = new URLSearchParams({ q, limit: String(limit) });
+  const qs = new URLSearchParams({ q, limit: String(limit), checkout_id: checkoutId });
   return mbFetch(projectId, `/files?${qs.toString()}`);
 }
 
 export function readMainBotFile(
   projectId: string,
   path: string,
+  checkoutId = "",
 ): Promise<{ path: string; content: string; lines: number; truncated: boolean; size: number }> {
-  const qs = new URLSearchParams({ path });
+  const qs = new URLSearchParams({ path, checkout_id: checkoutId });
   return mbFetch(projectId, `/file?${qs.toString()}`);
 }
 

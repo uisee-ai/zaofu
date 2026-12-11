@@ -34,6 +34,11 @@ export async function installUiFixture(page: Page, options: { manyInbox?: boolea
     let json: unknown = {};
     if (path.endsWith("/workspace/projects")) json = { items: [project], projects: [project], active_project_id: project.project_id, server_default_project_id: project.project_id };
     else if (path.endsWith("/workspace/onboarding")) json = { completed: true, skipped: false, show_welcome: false, backends: [], preflight: [] };
+    else if (path.endsWith("/main-bot/checkouts")) json = {
+      host: "test-host", default_id: "primary", branches: ["main", "feature"],
+      worktrees: [{ id: "primary", path: "/workspace/studio", name: "studio", branch: "main", head: "1234567" },
+        { id: "linked", path: "/workspace/linked", name: "linked", branch: "feature", head: "7654321" }],
+    };
     else if (path.endsWith("/web-session")) json = runtime.web_session;
     else if (/\/snapshot(?:\/(?:light|board|observability))?$/.test(path)) json = { seq: 1, generated_at: "2026-10-26T12:30:00Z", project, tasks: uiTasks, archive_tasks: [], agents: [], features: [], traces: [], fanouts: [], candidates: [], runs: [], active_runs: [], roles: [], workdirs: [], workers: [], skills: { pool: [], bindings: [] }, cost: { total: { usd: 0, input_tokens: 0, output_tokens: 0 }, by_role: {} }, runtime, ...options.snapshot };
     else if (path.endsWith("/health/summary")) json = { runtime_state: "running", live: true, seq: 1, task_counts: {}, active: 1, queued: 2, blocked: 1, projection: { state: "ready", lag: 0 } };

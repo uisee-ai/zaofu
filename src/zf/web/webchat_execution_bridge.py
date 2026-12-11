@@ -385,6 +385,15 @@ def handle_headless_kanban_agent_chat(
             or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}", model)
         ):
             return {"_status_code": 400, "ok": False, "status": "invalid_model", "reason": "model selection is not supported"}
+    from zf.web.chat_checkout import CheckoutError, resolve_checkout
+
+    checkout_id = str(payload.get("checkout_id") or "")
+    if checkout_id and payload.get("scope", "project") != "project":
+        return {"_status_code": 400, "ok": False, "reason": "Git selection requires project chat."}
+    try:
+        workdir = resolve_checkout(project_root, checkout_id)
+    except CheckoutError as exc:
+        return {"_status_code": 409, "ok": False, "status": "checkout_changed", "reason": str(exc)}
     workflow_context = workflow_context_for_project(payload, project_root)
     thread_key = str(payload.get("thread_key") or "").strip()
     permission_profile = normalize_kanban_permission_profile(payload.get("permission_profile"))
@@ -436,12 +445,13 @@ def handle_headless_kanban_agent_chat(
 
             capture_turn_checkpoint(
                 state_dir,
-                project_root,
+                workdir,
                 project_id=project_id,
                 thread_id=thread_key,
                 turn_id=turn_id,
                 message_id=str(durable_run.user_message_id or ""),
                 prompt_preview=message,
+                checkout_id=checkout_id,
             )
         except Exception:
             pass

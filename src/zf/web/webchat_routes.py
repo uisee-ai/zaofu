@@ -113,6 +113,7 @@ def build_webchat_router(
         thread_id: str = "",
         surface: str = "kanban_agent",
         include_shadow: bool = False,
+        checkout_id: str = "",
     ) -> JSONResponse:
         ctx, turns, conversations, artifacts = services(project_id)
         current_profile = AgentProfileBuilder(
@@ -137,8 +138,9 @@ def build_webchat_router(
             "capabilities": capabilities_for_surface(surface, native_steer=True),
             "turns": listed_turns,
             "turn_parts": hydrate_recent_turn_parts(turns, listed_turns),
+            "checkout_id": checkout_id,
             "provider_sessions": resolve_thread_native_sessions(
-                ctx.state_dir, ctx.project_root, thread_id=thread_id,
+                ctx.state_dir, ctx.project_root, thread_id=thread_id, checkout_id=checkout_id,
             ) if thread_id else {},
             "interactions": turns.list_interactions(
                 project_id=project_id,

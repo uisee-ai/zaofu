@@ -1045,6 +1045,16 @@ class KanbanHeadlessAgent:
             task_id=task_id,
             context=context,
         )
+        checkout_id = str(context.get("checkout_id") or "")
+        if checkout_id:
+            from zf.web.chat_checkout import CheckoutError, resolve_checkout
+            from zf.web.task_worktree_cwd import TaskHandoffCwd
+
+            try:
+                selected = resolve_checkout(self.project_root, checkout_id)
+            except CheckoutError as exc:
+                return _backend_failure(backend, "", str(exc))
+            resolved_cwd = TaskHandoffCwd(selected, "chat_checkout", selected != self.project_root.resolve())
         effective_cwd = resolved_cwd.path
         active_workdir_hint = str(effective_cwd) if resolved_cwd.is_worktree else ""
         if (
@@ -1094,11 +1104,26 @@ class KanbanHeadlessAgent:
                 member_id="kanban-agent",
                 source="kanban-agent.headless",
             )
+            if checkout_id:
+                base_snapshot["chat_checkout_id"] = checkout_id
             drift = provider_permission_drift(
                 prev_snapshot,
                 base_snapshot,
             )
             worktree_rotated = False
+            # A native session is pinned to its cwd. Carry conversation text into a fresh
+            # provider session when only the verified checkout changed.
+            if checkout_id and provider_session_id:
+                blocking = {item["field"] for item in drift.get("items", []) if item.get("severity") == "blocking"}
+                previous_checkout = (prev_snapshot or {}).get("chat_checkout_id")
+                moved = previous_checkout != checkout_id if previous_checkout else (
+                    not prev_snapshot or str(effective_cwd) != prev_snapshot.get("cwd")
+                )
+                if moved and blocking <= {"cwd", "workspace_roots"}:
+                    provider_session_id = ""
+                    worktree_rotated = True
+                    base_snapshot = snapshot_with_provider_session(base_snapshot, "")
+                    drift = {"status": "ok", "items": []}
             prev_profile = str((prev_snapshot or {}).get("permission_profile") or "").strip()
             if (
                 provider_session_id

@@ -1,3 +1,5 @@
+import { chatTitle } from "./types";
+import { useUiPreferences } from "../../app/UiPreferences";
 import { useState } from "react";
 import {
   Check,
@@ -42,6 +44,8 @@ export function MainBotHeader({
   onOpenPrd,
   onOpenTerminal,
 }: MainBotHeaderProps) {
+  const { t } = useUiPreferences();
+  const title = chatTitle(activeThread?.title, effectiveThreadId, activeThread?.project_id || "", t);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
 
@@ -96,11 +100,11 @@ export function MainBotHeader({
             className="mb-header-title-btn"
             title="Click to rename thread"
             onClick={() => {
-              setTitleDraft(activeThread?.title || "Main Bot");
+              setTitleDraft(title);
               setEditingTitle(true);
             }}
           >
-            <h2 className="mb-header-title">{activeThread?.title || "Main Bot"}</h2>
+            <h2 className="mb-header-title">{title}</h2>
             <Edit3 size={12} className="mb-title-edit-cue" />
           </button>
         )}

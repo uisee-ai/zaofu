@@ -31,16 +31,29 @@ async function openAgent(page: Page, running = false) {
 test("one picker browses agents, favorites a model and dispatches the selected model and effort", async ({ page }, info) => {
   const { writes, errors } = await openAgent(page);
   const trigger = page.getByTestId("agent-model-picker");
-  const attach = page.getByRole("button", { name: "Attach file" });
-  await expect(page.getByRole("button", { name: "Agent", exact: true })).toHaveAttribute("aria-current", "page");
-  expect((await attach.boundingBox())!.x).toBeLessThan((await trigger.boundingBox())!.x);
+  const add = page.getByRole("button", { name: "Add to message" });
+  const shield = page.getByTestId("mb-permission-trigger");
+  await expect(page.getByRole("button", { name: "Chat", exact: true })).toHaveAttribute("aria-current", "page");
+  const ring = page.getByRole("button", { name: "Context usage" });
+  const send = page.getByTestId("mb-send-btn");
+  const positions = await Promise.all([add, shield, trigger, ring, send].map(async (item) => (await item.boundingBox())!.x));
+  expect(positions).toEqual([...positions].sort((a, b) => a - b));
+  await expect(page.locator(".mb-control-bar")).toHaveCSS("border-top-width", "0px");
+  await shield.click();
+  const permissions = page.getByTestId("mb-permission-select");
+  await expect(page.getByRole("dialog", { name: "Choose agent and model" })).toHaveCount(0);
+  await page.getByRole("dialog", { name: "Permissions" }).getByRole("button", { name: "Full Access" }).click();
+  await expect(shield).toBeFocused();
+  await expect(shield).toHaveAccessibleName("Permissions · Full Access");
+  await add.click();
   const chooser = page.waitForEvent("filechooser");
-  await attach.click();
+  await page.getByRole("button", { name: "Attach file" }).click();
   await (await chooser).setFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("Review notes") });
   await expect(page.getByTestId("mb-composer-chips")).toContainText("notes.txt");
 
   await trigger.click();
   const panel = page.getByRole("dialog", { name: "Choose agent and model" });
+  await expect(permissions).toHaveValue("full");
   await expect(panel.getByRole("button", { name: "Show more" })).toBeVisible();
   await panel.getByRole("button", { name: "Show more" }).click();
   await expect(panel.getByRole("button", { name: "Codex · GPT-6", exact: true })).toBeVisible();
@@ -61,24 +74,25 @@ test("one picker browses agents, favorites a model and dispatches the selected m
   await page.getByTestId("mb-composer-textarea").fill("Review this change");
   await page.getByRole("button", { name: "Send message" }).click();
   await expect.poll(() => writes.find((w) => w.path.endsWith("/chat-orchestrator"))?.body.payload).toMatchObject({
-    backend: "antigravity-headless", model: "gemini-carbon", reasoning_effort: "high", thinking_level: "high",
+    backend: "antigravity-headless", model: "gemini-carbon", reasoning_effort: "high", thinking_level: "high", permission_profile: "workspace_writer",
   });
   expect(errors).toEqual([]);
 });
 
-test("compact composer leaves stop and queue visible and places steering under More", async ({ page }) => {
+test("compact composer leaves stop and queue visible and places steering under Add", async ({ page }) => {
   const { writes } = await openAgent(page, true);
   await expect(page.getByTestId("mb-stop-btn")).toBeVisible();
   await expect(page.getByTestId("mb-queue-btn")).toBeVisible();
   await expect(page.getByTestId("mb-steer-btn")).toHaveCount(0);
-  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("button", { name: "Add to message" }).click();
   await expect(page.getByTestId("mb-steer-btn")).toBeDisabled();
-  await expect(page.getByRole("button", { name: "Secret vault" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Attach credential reference" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Secret vault" })).toHaveCount(0);
   await page.getByRole("button", { name: /Context usage/ }).click();
   await expect(page.getByTestId("mb-quick-compact-btn")).toBeVisible();
   await page.keyboard.press("Escape");
   await page.getByTestId("mb-composer-textarea").fill("Review the tests first");
-  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("button", { name: "Add to message" }).click();
   await page.getByTestId("mb-steer-btn").click();
   await expect.poll(() => writes.find((w) => w.path.includes("running-turn"))?.body).toMatchObject({
     operation: "steer", message: "Review the tests first",
@@ -88,4 +102,53 @@ test("compact composer leaves stop and queue visible and places steering under M
   const bounds = await page.getByRole("dialog", { name: "Choose agent and model" }).boundingBox();
   expect(bounds!.x).toBeGreaterThanOrEqual(0);
   expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
+});
+
+test("drafts reopen from the palette and only an opaque credential reference enters chat", async ({ page }) => {
+  const { writes } = await openAgent(page);
+  const draft = page.getByTestId("mb-composer-textarea");
+  await draft.fill("Review after lunch");
+  await draft.press("Control+s");
+  await expect(draft).toHaveValue("");
+  await page.keyboard.press("Control+k");
+  await page.getByRole("button", { name: "Prompt stash", exact: true }).click();
+  await page.getByTestId("mb-stash-popover").getByRole("button", { name: "Review after lunch" }).click();
+  await expect(draft).toHaveValue("Review after lunch");
+
+  const reference = "secret-ref:0123456789abcdef0123456789abcdef";
+  await page.route("**/main-bot/secrets", (route) => route.fulfill({ status: 201, json: { secret_ref: reference } }));
+  await page.goto("/?project=ui-review&page=settings&settings=credentials");
+  await page.getByLabel("Credential name").fill("demo");
+  await page.getByLabel("Credential value").fill("fixture value");
+  await page.getByRole("button", { name: "Save credential" }).click();
+  await expect(page.getByLabel("Credential reference")).toHaveValue(reference);
+  await expect(page.getByLabel("Credential value")).toHaveValue("");
+  await page.getByRole("button", { name: "Chat", exact: true }).click();
+  await page.getByRole("button", { name: "Add to message" }).click();
+  await page.getByRole("button", { name: "Attach credential reference" }).click();
+  await page.getByLabel("Credential reference").fill("fixture value");
+  await expect(page.getByRole("button", { name: "Attach reference" })).toBeDisabled();
+  await page.getByLabel("Credential reference").fill(reference);
+  await page.getByRole("button", { name: "Attach reference" }).click();
+  await expect(page.getByTestId("mb-composer-chips")).toContainText("Credential");
+  await page.getByRole("button", { name: "Send message" }).click();
+  await expect.poll(() => writes.find((w) => w.path.endsWith("/chat-orchestrator"))?.body.payload)
+    .toMatchObject({ message: `Secret reference (Credential): ${reference}` });
+});
+
+test("selecting a worktree binds the branch label, persists across reload, and routes the next message", async ({ page }) => {
+  const { writes } = await openAgent(page);
+  const bar = page.getByRole("group", { name: "Git workspace" });
+  const worktree = bar.getByRole("combobox", { name: "Worktree" });
+  const branch = bar.getByRole("combobox", { name: "Branch" });
+  await expect(branch).toHaveValue("main");
+  await worktree.selectOption("linked");
+  await expect(branch).toHaveValue("feature");
+  await page.reload();
+  await expect(worktree).toHaveValue("linked");
+  await expect(branch).toHaveValue("feature");
+  await page.getByTestId("mb-composer-textarea").fill("Check selected workspace");
+  await page.getByTestId("mb-send-btn").click();
+  await expect.poll(() => writes.find((write) => write.path.endsWith("/chat-orchestrator"))?.body.payload)
+    .toMatchObject({ checkout_id: "linked" });
 });

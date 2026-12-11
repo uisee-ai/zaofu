@@ -47,6 +47,7 @@ import {
 } from "./types";
 
 interface MainBotRightSurfaceProps {
+  checkoutId?: string;
   projectId: string;
   conversationId: string;
   threadId: string;
@@ -136,6 +137,7 @@ const SURFACE_TABS: Array<{ id: MainBotSurfaceTab; label: string; title: string;
 ];
 
 export function MainBotRightSurface({
+  checkoutId,
   projectId,
   conversationId,
   threadId,
@@ -208,13 +210,13 @@ export function MainBotRightSurface({
     if (!projectId) return;
     const timer = window.setTimeout(() => {
       setFilesLoading(true);
-      void listMainBotFiles(projectId, fileQuery.trim(), 80)
+      void listMainBotFiles(projectId, fileQuery.trim(), 80, checkoutId)
         .then((res) => setFileList(res.items || []))
         .catch(() => setFileList([]))
         .finally(() => setFilesLoading(false));
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [projectId, fileQuery]);
+  }, [projectId, fileQuery, checkoutId]);
 
   // Auto-run HTML preview sanitization when previewSourceHtml updates
   useEffect(() => {
@@ -251,7 +253,7 @@ export function MainBotRightSurface({
 
   const openFile = async (path: string) => {
     try {
-      const res = await readMainBotFile(projectId, path);
+      const res = await readMainBotFile(projectId, path, checkoutId);
       setFilePreview(res);
     } catch {
       setFilePreview({ path, content: "(Unable to read file)", lines: 0, truncated: false });
@@ -310,7 +312,7 @@ export function MainBotRightSurface({
     setCheckpointBusy("create");
     setCheckpointNotice("");
     try {
-      await createMainBotCheckpoint(projectId, threadId, "Manual snapshot");
+      await createMainBotCheckpoint(projectId, threadId, "Manual snapshot", checkoutId);
       await onRefreshCheckpoints();
       setCheckpointNotice("Snapshot captured under hidden refs/zf-checkpoints.");
     } catch (err) {
@@ -324,7 +326,7 @@ export function MainBotRightSurface({
     setCheckpointBusy(`${checkpointId}:${restoreFiles ? "files" : "chat"}`);
     setCheckpointNotice("");
     try {
-      await rewindMainBotThread(projectId, threadId, checkpointId, restoreFiles);
+      await rewindMainBotThread(projectId, threadId, checkpointId, restoreFiles, checkoutId);
       await onAfterRewind({ checkpointId, restoreFiles });
       setCheckpointNotice(
         restoreFiles
@@ -433,7 +435,7 @@ export function MainBotRightSurface({
                   onClick={onSendReviewNotesToComposer}
                 >
                   <Send size={12} />
-                  <span>Send {reviewNotes.length} to Main Bot</span>
+                  <span>Send {reviewNotes.length} to chat</span>
                 </button>
               </div>
               <div className="mb-review-notes-list">
@@ -800,7 +802,7 @@ export function MainBotRightSurface({
               sideMessages.map((msg) => (
                 <article key={msg.id} className={`mb-side-msg role-${msg.role}`}>
                   <div className="mb-side-msg-head">
-                    <span>{msg.role === "user" ? "You" : "Main Bot · /btw"}</span>
+                    <span>{msg.role === "user" ? "You" : "ZaoFu · /btw"}</span>
                     {msg.role === "assistant" && msg.content.trim() && (
                       <button
                         type="button"

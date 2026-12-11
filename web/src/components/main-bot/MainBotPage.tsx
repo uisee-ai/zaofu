@@ -1,3 +1,7 @@
+import { useChatCheckout } from "./CheckoutBar";
+import { currentContextUsage } from "./contextUsage";
+import { chatTitle } from "./types";
+import { useUiPreferences } from "../../app/UiPreferences";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   cancelWebChatQueue,
@@ -63,6 +67,8 @@ export interface MainBotPageProps {
   externalThreadId?: string;
   externalThreadNonce?: number;
   externalNewChatNonce?: number;
+  openStash: boolean;
+  onStashOpened: () => void;
 }
 
 const EMPTY_COUNTS: Record<ThreadAttentionBucket, number> = {
@@ -86,7 +92,10 @@ export function MainBotPage({
   externalThreadId,
   externalThreadNonce,
   externalNewChatNonce,
+  openStash,
+  onStashOpened,
 }: MainBotPageProps) {
+  const { t } = useUiPreferences();
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(false);
   const [rightTab, setRightTab] = useState<MainBotSurfaceTab>("diff");
@@ -125,6 +134,8 @@ export function MainBotPage({
 
   const conversationId = overview?.conversation_id || `kanban-agent:${projectId}`;
   const effectiveThreadId = activeThreadId || overview?.default_thread_id || `kanban:${projectId}`;
+  const checkout = useChatCheckout(projectId, effectiveThreadId);
+  const checkoutId = checkout.selected?.id;
   const activeThread: MainBotThreadSummary | null = useMemo(
     () => overview?.threads.find((t) => t.thread_id === effectiveThreadId) ?? null,
     [overview, effectiveThreadId],
@@ -183,22 +194,26 @@ export function MainBotPage({
         conversationId,
         threadId: effectiveThreadId,
         surface: "kanban_agent",
+        checkoutId,
       });
       setRuntime(data);
       setOptimisticTurns([]);
     } catch {
       /* ignore transient fetch failure */
     }
-  }, [projectId, conversationId, effectiveThreadId]);
+  }, [projectId, conversationId, effectiveThreadId, checkoutId]);
 
+  const diffRequest = useRef(0);
   const loadDiff = useCallback(async () => {
+    const ticket = ++diffRequest.current;
     if (!projectId) return;
     try {
-      setDiff(await getMainBotDiff(projectId));
+      const value = await getMainBotDiff(projectId, "", checkoutId);
+      if (diffRequest.current === ticket) setDiff(value);
     } catch {
-      /* ignore */
+      if (diffRequest.current === ticket) setDiff(null);
     }
-  }, [projectId]);
+  }, [projectId, checkoutId]);
 
   const loadCheckpoints = useCallback(async () => {
     if (!projectId || !effectiveThreadId) return;
@@ -225,22 +240,24 @@ export function MainBotPage({
     setLocalDividers([]);
     setOptimisticTurns([]);
     void loadOverview();
-    void loadDiff();
     void loadMemory();
     if (projectId) {
       void getMainBotSkillsCommands(projectId)
         .then((res) => setSkillsCommands(res))
         .catch(() => setSkillsCommands(null));
     }
-  }, [projectId, loadOverview, loadDiff, loadMemory]);
+  }, [projectId, loadOverview, loadMemory]);
+
+  useEffect(() => { setDiff(null); void loadDiff(); }, [loadDiff]);
 
   // Reload thread-scoped runtime & checkpoints when switching threads
   useEffect(() => {
     setLocalDividers([]);
     setOptimisticTurns([]);
-    void loadRuntime();
     void loadCheckpoints();
-  }, [effectiveThreadId, loadRuntime, loadCheckpoints]);
+  }, [effectiveThreadId, loadCheckpoints]);
+
+  useEffect(() => { void loadRuntime(); }, [loadRuntime]);
 
   // Honor external thread switches triggered from global Cmd+K palette
   useEffect(() => {
@@ -323,20 +340,10 @@ export function MainBotPage({
     [renderedTurns],
   );
 
-  const contextTokensUsed = useMemo(() => {
-    let usageTokens = 0;
-    for (const t of renderedTurns) {
-      const u = t.usage;
-      if (u) {
-        const total = Number(u.total_tokens || 0) || (Number(u.input_tokens || 0) + Number(u.output_tokens || 0));
-        if (total > usageTokens) usageTokens = total;
-      }
-    }
-    if (usageTokens > 0) return usageTokens;
-    // Fallback conservative estimate: ~1 token per 3.5 chars across active messages
-    const chars = renderedTurns.reduce((sum, t) => sum + t.content.length, 0);
-    return Math.round(chars / 3.5);
-  }, [renderedTurns]);
+  const contextUsage = useMemo(() => {
+    const scoped = runtime?.project_id === projectId && runtime.thread_id === effectiveThreadId;
+    return currentContextUsage(scoped ? renderedTurns : [], provider, selectedModel, events, projectId, effectiveThreadId);
+  }, [renderedTurns, provider, selectedModel, runtime, events, projectId, effectiveThreadId]);
 
   const tasks = useMemo(
     () =>
@@ -403,12 +410,13 @@ export function MainBotPage({
       },
     ]);
     setReviewNotes([]);
-    flashStatus("Review notes attached to Main Bot Composer");
+    flashStatus("Review notes attached to the composer");
   };
 
   // Side Chat (/btw) isolated execution
   const handleSendSideChat = async (question: string) => {
     if (!picker.agents.length) { flashStatus("No agents available"); return; }
+    if (!checkout.ready) { flashStatus(t("Select a Git workspace first.")); return; }
     const userMsg: SideChatMessage = {
       id: `side-u-${Date.now()}`,
       role: "user",
@@ -431,6 +439,7 @@ export function MainBotPage({
           conversation_id: conversationId,
           message: question,
           thread_key: sideTid,
+          checkout_id: checkoutId,
           backend: provider,
           model: selectedModel || undefined,
           thinking_level: selectedEffort || undefined,
@@ -442,6 +451,7 @@ export function MainBotPage({
         },
         projectId,
       );
+      if (res.ok === false) throw new Error(res.reason);
       const resRec = res as unknown as Record<string, unknown>;
       const replyObj = resRec.reply as Record<string, unknown> | undefined;
       const resultObj = res.result as Record<string, unknown> | undefined;
@@ -555,6 +565,7 @@ export function MainBotPage({
       return;
     }
 
+    if (mode !== "steer" && !checkout.ready) { flashStatus(t("Select a Git workspace first.")); return; }
     if (mode !== "steer" && !picker.agents.length) { flashStatus("No agents available"); return; }
     const { composedMessage, imageInputs, attachmentsPayload } = serializeComposerChips(rawText, chips);
     const tierMeta = PERMISSION_TIERS.find((t) => t.id === permissionTier) ?? PERMISSION_TIERS[1];
@@ -579,6 +590,7 @@ export function MainBotPage({
         await enqueueWebChatMessage(projectId, {
           conversation_id: conversationId,
           thread_id: effectiveThreadId,
+          checkout_id: checkoutId,
           message: composedMessage,
           backend: provider,
           model: selectedModel || undefined,
@@ -603,13 +615,14 @@ export function MainBotPage({
         },
       ]);
 
-      await postAction(
+      const result = await postAction(
         "chat-orchestrator",
         {
           project_id: projectId,
           conversation_id: conversationId,
           message: composedMessage,
           thread_key: effectiveThreadId,
+          checkout_id: checkoutId,
           backend: provider,
           model: selectedModel || undefined,
           thinking_level: selectedEffort || undefined,
@@ -624,10 +637,14 @@ export function MainBotPage({
         },
         projectId,
       );
+      if (result.ok === false) throw new Error(result.reason);
       await Promise.all([loadOverview(), loadRuntime(), loadPendingProposals(), loadCheckpoints(), loadDiff()]);
     } catch (err) {
       flashStatus(err instanceof Error ? err.message : "Failed to send message");
+      setOptimisticTurns([]);
       setDraft(rawText);
+      setChips(chips);
+      void checkout.refresh();
     } finally {
       setSending(false);
     }
@@ -657,15 +674,18 @@ export function MainBotPage({
   };
 
   const handleOpenTerminal = () => {
+    if (!checkout.ready) { flashStatus(t("Select a Git workspace first.")); return; }
     const terminalProvider = toTerminalProvider(provider);
-    const sessionsMap = runtime?.provider_sessions ?? {};
+    const sessionsMap = runtime?.thread_id === effectiveThreadId && (runtime.checkout_id || "") === (checkoutId || "") ? runtime.provider_sessions ?? {} : {};
     const providerSessionId = sessionsMap[provider] || sessionsMap[terminalProvider] || "";
     onOpenTerminal({
       requestId: `mb-handoff-${Date.now()}`,
       provider: terminalProvider,
       providerSessionId: providerSessionId || undefined,
+      checkoutId,
+      cwd: checkout.selected?.path,
       threadId: effectiveThreadId,
-      title: activeThread?.title ? activeThread.title.slice(0, 28) : "Main Bot Terminal",
+      title: chatTitle(activeThread?.title, effectiveThreadId, projectId, t).slice(0, 28),
     });
   };
 
@@ -679,6 +699,7 @@ export function MainBotPage({
           effectiveThreadId,
           rewindTarget.checkpoint.checkpoint_id,
           restoreFiles,
+          checkoutId,
         );
         setLocalDividers((prev) => [
           ...prev,
@@ -757,7 +778,7 @@ export function MainBotPage({
       )}
 
       {/* CENTER: Thread Header + Semantic Timeline + Dock/Composer */}
-      <section className="mb-center-column" aria-label="Main Bot Conversation">
+      <section className="mb-center-column" aria-label={t("Chat")}>
         <MainBotHeader
           sidebarOpen={sidebarOpen}
           rightOpen={rightOpen}
@@ -788,7 +809,7 @@ export function MainBotPage({
               {
                 id: `reply:${turn.id}`,
                 kind: "quote",
-                label: `Reply to ${turn.role === "user" ? "your message" : "Main Bot"}`,
+                label: `Reply to ${turn.role === "user" ? "your message" : "ZaoFu"}`,
                 detail: turn.content.slice(0, 100),
                 value: `> ${turn.content.split("\n").slice(0, 4).join("\n> ")}`,
               },
@@ -831,13 +852,15 @@ export function MainBotPage({
           }
           onRemoveChip={(id) => setChips((prev) => prev.filter((c) => c.id !== id))}
           picker={picker}
+          checkout={checkout}
           permissionTier={permissionTier}
           onPermissionTierChange={setPermissionTier}
           activeRunId={activeTurn?.turn_id ?? null}
           canSteer={runtime?.capabilities?.native_steer === true}
           sending={sending}
-          contextTokensUsed={contextTokensUsed}
-          contextTokensLimit={200000}
+          contextUsage={contextUsage}
+          openStash={openStash && !!overview}
+          onStashOpened={onStashOpened}
           goalText={activeThread?.goal_text || ""}
           onClearGoal={async () => {
             await patchMainBotThread(projectId, effectiveThreadId, { goal_text: "" });
@@ -865,6 +888,8 @@ export function MainBotPage({
       {/* RIGHT SURFACE: Diff, Files, Checkpoints, Memory, Side /btw, HTML Preview */}
       {rightOpen && (
         <MainBotRightSurface
+          key={checkoutId || projectId}
+          checkoutId={checkoutId}
           projectId={projectId}
           conversationId={conversationId}
           threadId={effectiveThreadId}
@@ -907,7 +932,7 @@ export function MainBotPage({
           onSendSideChat={handleSendSideChat}
           onAddSideReplyToMain={(content) => {
             setChips((prev) => [...prev, { id: `btw:${Date.now()}`, kind: "quote", label: "From /btw Side Chat", detail: content.slice(0, 100), value: `Context from /btw side chat:\n${content}` }]);
-            flashStatus("Added /btw answer to Main Bot Composer");
+            flashStatus("Added /btw answer to the composer");
           }}
           previewSourceHtml={previewSourceHtml}
           onChangePreviewSourceHtml={setPreviewSourceHtml}

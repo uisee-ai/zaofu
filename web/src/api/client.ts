@@ -864,13 +864,14 @@ async function webChatMutation<T>(
 
 export function getWebChatRuntime(
   projectId: string,
-  params: { conversationId: string; threadId: string; surface?: string },
+  params: { conversationId: string; threadId: string; surface?: string; checkoutId?: string },
 ): Promise<WebChatRuntime> {
   const search = new URLSearchParams({
     conversation_id: params.conversationId,
     thread_id: params.threadId,
     surface: params.surface ?? "kanban_agent",
   });
+  if (params.checkoutId) search.set("checkout_id", params.checkoutId);
   return requestJson<WebChatRuntime>(
     `${projectPrefix(projectId)}/webchat/runtime?${search.toString()}`,
     { bypassCache: true },

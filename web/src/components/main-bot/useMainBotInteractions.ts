@@ -439,7 +439,7 @@ export function useMainBotInteractions({
           },
           projectId,
         );
-        onFlashStatus("Sent answer to Main Bot");
+        onFlashStatus("Sent answer to ZaoFu");
         await Promise.all([onRefreshAll(), loadPendingProposals()]);
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Failed to submit answer";

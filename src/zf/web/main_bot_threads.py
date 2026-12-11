@@ -462,6 +462,7 @@ def resolve_thread_native_sessions(
     project_root: Path,
     *,
     thread_id: str,
+    checkout_id: str = "",
 ) -> dict[str, str]:
     """Return active provider_session_id per backend for a Main Bot thread (for Continue in Terminal)."""
     from zf.web.headless_agent import HeadlessThreadStore
@@ -479,6 +480,15 @@ def resolve_thread_native_sessions(
                 continue
             for backend, entry in providers.items():
                 if isinstance(entry, dict):
+                    if checkout_id:
+                        snapshot = entry.get("permission_snapshot") or {}
+                        saved = snapshot.get("chat_checkout_id")
+                        if saved != checkout_id:
+                            # Legacy sessions only carried a cwd. Their original project
+                            # checkout can still be resumed while its binding is current.
+                            from zf.web.chat_checkout import resolve_checkout
+                            if saved or entry.get("workdir") != str(project_root.resolve()) or resolve_checkout(project_root, checkout_id) != project_root.resolve():
+                                continue
                     sid = str(entry.get("provider_session_id") or "").strip()
                     if sid and str(backend) not in out:
                         out[str(backend)] = sid

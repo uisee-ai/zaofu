@@ -13,11 +13,13 @@ from typing import Any
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from zf.core.events import EventWriter
 from zf.core.events.factory import event_log_from_project
 from zf.core.security.redaction import redact_obj
 from zf.core.task.store import TaskStore
+from zf.web.chat_checkout import CheckoutError, checkout_catalog, resolve_checkout, select_branch
 from zf.web.agent_child_activity import build_child_activity_projection
 from zf.web.agent_turn_contract import TURN_ACTIVE_STATES
 from zf.web.agent_turn_store import AgentTurnNotFound, AgentTurnStore
@@ -132,6 +134,44 @@ def build_main_bot_router(
         EventWriter(event_log_from_project(ctx.state_dir, config=ctx.config)).emit(
             event_type, actor="web", payload=redact_obj(payload),
         )
+
+    def checkout_path(root: Path, checkout_id: str) -> Path:
+        try:
+            return resolve_checkout(root, checkout_id)
+        except CheckoutError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @router.get("/api/projects/{project_id}/main-bot/checkouts")
+    def get_checkouts(project_id: str, checkout_id: str = "") -> dict:
+        root = resolve_ctx(project_id).project_root
+        try:
+            resolve_checkout(root, checkout_id)
+            return checkout_catalog(root)
+        except CheckoutError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @router.post("/api/projects/{project_id}/main-bot/checkouts")
+    async def choose_checkout(
+        project_id: str, request: Request, authorization: str | None = Header(default=None),
+        x_zf_web_token: str | None = Header(default=None),
+    ) -> JSONResponse:
+        denied = auth("chat-orchestrator", request, authorization, x_zf_web_token)
+        if denied is not None:
+            return denied
+        ctx = resolve_ctx(project_id)
+        body = await _request_json(request)
+        try:
+            selected = await run_in_threadpool(
+                select_branch, ctx.project_root, ctx.state_dir, source=str(body.get("source") or ""),
+                branch=str(body.get("branch") or ""), create=body.get("create") is True,
+            )
+            emit(ctx, "web.action.completed", {
+                "action": "chat-select-branch", "project_id": project_id, "checkout_id": selected,
+                "branch": str(body.get("branch") or ""), "created_branch": body.get("create") is True,
+            })
+            return JSONResponse({"selected_id": selected, **await run_in_threadpool(checkout_catalog, ctx.project_root)})
+        except CheckoutError as exc:
+            raise HTTPException(409, str(exc)) from exc
 
     @router.get("/api/projects/{project_id}/main-bot/overview")
     def overview(project_id: str, include_archived: bool = False) -> JSONResponse:
@@ -509,9 +549,11 @@ def build_main_bot_router(
             return denied
         ctx = resolve_ctx(project_id)
         payload = await _request_json(request)
+        checkout_id = str(payload.get("checkout_id") or "")
         chk = capture_turn_checkpoint(
             ctx.state_dir,
-            ctx.project_root,
+            checkout_path(ctx.project_root, checkout_id),
+            checkout_id=checkout_id,
             project_id=project_id,
             thread_id=thread_id,
             turn_id=str(payload.get("turn_id") or f"manual-{uuid.uuid4().hex[:8]}"),
@@ -542,6 +584,7 @@ def build_main_bot_router(
                 thread_id=thread_id,
                 checkpoint_id=str(payload.get("checkpoint_id") or ""),
                 restore_files=bool(payload.get("restore_files")),
+                checkout_id=str(payload.get("checkout_id") or ""),
             )
         except KeyError:
             raise HTTPException(404, "checkpoint not found") from None
@@ -557,25 +600,25 @@ def build_main_bot_router(
         return JSONResponse(res)
 
     @router.get("/api/projects/{project_id}/main-bot/diff")
-    def get_diff(project_id: str, base_ref: str = "") -> JSONResponse:
+    def get_diff(project_id: str, base_ref: str = "", checkout_id: str = "") -> JSONResponse:
         ctx = resolve_ctx(project_id)
         try:
             rel_state = ctx.state_dir.resolve().relative_to(ctx.project_root.resolve()).as_posix().rstrip("/") + "/"
             excludes = (rel_state, ".zf/")
         except ValueError:
             excludes = (".zf/",)
-        return JSONResponse(workspace_git_diff(ctx.project_root, base_ref=base_ref, exclude_prefixes=excludes))
+        return JSONResponse(workspace_git_diff(checkout_path(ctx.project_root, checkout_id), base_ref=base_ref, exclude_prefixes=excludes))
 
     @router.get("/api/projects/{project_id}/main-bot/files")
-    def get_files(project_id: str, q: str = "", limit: int = 80) -> JSONResponse:
+    def get_files(project_id: str, q: str = "", limit: int = 80, checkout_id: str = "") -> JSONResponse:
         ctx = resolve_ctx(project_id)
-        return JSONResponse({"items": list_workspace_files(ctx.project_root, query=q, limit=limit)})
+        return JSONResponse({"items": list_workspace_files(checkout_path(ctx.project_root, checkout_id), query=q, limit=limit)})
 
     @router.get("/api/projects/{project_id}/main-bot/file")
-    def get_file(project_id: str, path: str = "") -> JSONResponse:
+    def get_file(project_id: str, path: str = "", checkout_id: str = "") -> JSONResponse:
         ctx = resolve_ctx(project_id)
         try:
-            return JSONResponse(read_workspace_file(ctx.project_root, path))
+            return JSONResponse(read_workspace_file(checkout_path(ctx.project_root, checkout_id), path))
         except FileNotFoundError:
             raise HTTPException(404, "file not found") from None
 

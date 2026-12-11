@@ -38,6 +38,9 @@ def _ensure_checkpoint_table(conn: sqlite3.Connection) -> None:
           files_json TEXT NOT NULL DEFAULT '[]',
           created_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS main_bot_checkpoint_checkout (
+          checkpoint_id TEXT PRIMARY KEY, checkout_id TEXT NOT NULL
+        );
         CREATE INDEX IF NOT EXISTS idx_main_bot_checkpoint_thread
           ON main_bot_checkpoint(project_id, thread_id, created_at);
         """
@@ -72,6 +75,7 @@ def capture_turn_checkpoint(
     turn_id: str,
     message_id: str = "",
     prompt_preview: str = "",
+    checkout_id: str = "",
 ) -> dict[str, Any] | None:
     """Capture workspace tree into a hidden Git ref without mutating user branches or index."""
     cwd = Path(workdir).resolve()
@@ -135,6 +139,8 @@ def capture_turn_checkpoint(
                 now,
             ),
         )
+        if checkout_id:
+            conn.execute("INSERT INTO main_bot_checkpoint_checkout VALUES (?, ?)", (checkpoint_id, checkout_id))
     return {
         "checkpoint_id": checkpoint_id,
         "thread_id": thread_id,
@@ -191,6 +197,7 @@ def rewind_to_checkpoint(
     thread_id: str,
     checkpoint_id: str,
     restore_files: bool = False,
+    checkout_id: str = "",
 ) -> dict[str, Any]:
     """Safely rewind conversation and optionally restore workspace files from a hidden Git ref."""
     conn = connect(state_dir)
@@ -202,6 +209,18 @@ def rewind_to_checkpoint(
         ).fetchone()
         if row is None:
             raise KeyError(f"checkpoint not found: {checkpoint_id}")
+        if restore_files:
+            from zf.web.chat_checkout import resolve_checkout, CheckoutError
+
+            binding = conn.execute("SELECT checkout_id FROM main_bot_checkpoint_checkout WHERE checkpoint_id = ?",
+                                   (checkpoint_id,)).fetchone()
+            try:
+                target = resolve_checkout(project_root, checkout_id)
+            except CheckoutError as exc:
+                raise RuntimeError(str(exc)) from exc
+            if ((binding and binding["checkout_id"] != checkout_id)
+                    or target.resolve() != Path(row["workdir"] or project_root).resolve()):
+                raise RuntimeError("Select the checkpoint's original worktree and branch to restore its files.")
         # Check restore isolation fence: refuse file restore if any other thread has an active turn!
         placeholders = ",".join("?" for _ in TURN_ACTIVE_STATES)
         active_other = conn.execute(

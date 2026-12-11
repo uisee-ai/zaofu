@@ -1,9 +1,10 @@
-import { Building2, KeyRound, Check, Globe2, Palette, Clock3, Sun, Moon, Monitor } from "lucide-react";
+import { Building2, LockKeyhole, KeyRound, Check, Globe2, Palette, Clock3, Sun, Moon, Monitor } from "lucide-react";
 import { useState } from "react";
 import type { ReactNode, CSSProperties } from "react";
 import type { Snapshot } from "../../api/types";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { ACCENTS, formatDateTime, validTimeZone } from "../../lib/uiPreferences";
+import { CredentialSettings } from "./CredentialSettings";
 import { PasswordSettings } from "./PasswordSettings";
 import type { UiPreferences } from "../../lib/uiPreferences";
 
@@ -30,18 +31,18 @@ function ThemePreview({ mode }: { mode: "light" | "dark" | "system" }) {
     </>}
   </span>;
 }
-export function SettingsPage({ snapshot, localAccount, canChangePassword }: {
-  snapshot: Snapshot | null; localAccount: boolean; canChangePassword: boolean;
+export function SettingsPage({ snapshot, localAccount, canChangePassword, projectId, writable }: {
+  snapshot: Snapshot | null; localAccount: boolean; canChangePassword: boolean; projectId: string; writable: boolean;
 }) {
   const { preferences: p, updatePreferences: update, t, storageError } = useUiPreferences();
-  const [selected, setSection] = useState<typeof SECTIONS[number]["id"] | "password">(() => {
+  const [selected, setSection] = useState<typeof SECTIONS[number]["id"] | "password" | "credentials">(() => {
     const fromUrl = new URLSearchParams(window.location.search).get("settings");
-    if (fromUrl === "password") return "password";
+    if (fromUrl === "password" || fromUrl === "credentials") return fromUrl;
     return SECTIONS.find((item) => item.id === fromUrl)?.id ?? "workspace";
   });
   const [previewDate] = useState(() => new Date().toISOString());
-  const section = selected === "password" && !localAccount ? "workspace" : selected;
-  const title = section === "password" ? "Password" : SECTIONS.find(item => item.id === section)!.label;
+  const section = (selected === "password" && !localAccount) || (selected === "credentials" && !projectId) ? "workspace" : selected;
+  const title = section === "credentials" ? "Credentials" : section === "password" ? "Password" : SECTIONS.find(item => item.id === section)!.label;
   function navigate(id: typeof selected) {
     setSection(id);
     const url = new URL(window.location.href);
@@ -61,8 +62,11 @@ export function SettingsPage({ snapshot, localAccount, canChangePassword }: {
       <nav className="general-settings-nav" aria-label={t("General")}>
         <span className="settings-nav-caption">{t("General")}</span>
         {SECTIONS.map(({ id, label, icon: Icon }) => <button key={id} type="button" aria-current={section === id ? "page" : undefined} onClick={() => navigate(id)}><Icon size={16} aria-hidden="true" />{t(label)}</button>)}
+        {(localAccount || projectId) && <span className="settings-nav-caption">{t("Security")}</span>}
+        {projectId && <button type="button" aria-current={section === "credentials" ? "page" : undefined} onClick={() => navigate("credentials")}>
+          <LockKeyhole size={16} aria-hidden="true" />{t("Credentials")}
+        </button>}
         {localAccount && <>
-          <span className="settings-nav-caption">{t("Security")}</span>
           <button type="button" aria-current={section === "password" ? "page" : undefined} onClick={() => navigate("password")}>
             <KeyRound size={16} aria-hidden="true" />{t("Password")}
           </button>
@@ -70,6 +74,7 @@ export function SettingsPage({ snapshot, localAccount, canChangePassword }: {
       </nav>
       <section className="general-settings-content" aria-label={t(title)}>
         <h3>{t(title)}</h3>
+        {section === "credentials" && <CredentialSettings key={projectId} projectId={projectId} writable={writable} />}
         {section === "password" && <PasswordSettings writable={canChangePassword} />}
         {section === "workspace" && <>
           <p className="settings-description">{t("Managed by the project configuration.")}</p>
@@ -107,7 +112,7 @@ export function SettingsPage({ snapshot, localAccount, canChangePassword }: {
           <SettingRow title={t("Time format")}>{select("hourCycle", "Time format", [["h23", "24 hour"], ["h12", "12 hour"]])}</SettingRow>
           <div className="settings-time-preview"><span>{t("Preview")}</span><time dateTime={previewDate}>{formatDateTime(previewDate, p)}</time></div>
         </>}
-        {section !== "password" && <p className={`settings-footnote ${storageError ? "error" : ""}`} role="status">{t(storageError ? "Preferences could not be saved. Changes apply to this tab only." : "Local preferences are saved on this device.")}</p>}
+        {section !== "password" && section !== "credentials" && <p className={`settings-footnote ${storageError ? "error" : ""}`} role="status">{t(storageError ? "Preferences could not be saved. Changes apply to this tab only." : "Local preferences are saved on this device.")}</p>}
       </section>
     </div>
   </div>;

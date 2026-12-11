@@ -276,6 +276,7 @@ def build_terminal_router(
                 stage=str(body.get("stage") or "").strip(),
                 resume_native=bool(body.get("resume_native", False)),
                 resume_provider_session_id=str(body.get("resume_provider_session_id") or "").strip(),
+                **({"checkout_id": str(body["checkout_id"])} if body.get("checkout_id") else {}),
             )
         except TerminalRuntimeError as exc:
             return _error_response(exc)

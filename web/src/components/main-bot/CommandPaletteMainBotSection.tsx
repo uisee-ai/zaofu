@@ -1,3 +1,5 @@
+import { useUiPreferences } from "../../app/UiPreferences";
+import { chatTitle } from "./types";
 import { useEffect, useState } from "react";
 import {
   getMainBotOverview,
@@ -36,6 +38,7 @@ export function CommandPaletteMainBotSection({
   onSelectThread,
   onNewChat,
 }: CommandPaletteMainBotSectionProps) {
+  const { t } = useUiPreferences();
   const [threads, setThreads] = useState<MainBotThreadSummary[]>([]);
   const [hits, setHits] = useState<MainBotSearchHit[]>([]);
   const trimmed = query.trim();
@@ -78,20 +81,20 @@ export function CommandPaletteMainBotSection({
 
   const needle = trimmed.toLowerCase();
   const matchedThreads = threads
-    .filter((t) => !needle || `${t.title} ${t.thread_id} ${t.scope_kind}`.toLowerCase().includes(needle))
+    .filter((thread) => !needle || `${chatTitle(thread.title, thread.thread_id, projectId, t)} ${thread.thread_id} ${thread.scope_kind}`.toLowerCase().includes(needle))
     .slice(0, 5);
 
   return (
     <div className="subsection command-section" data-testid="cmd-palette-main-bot">
       <div className="section-heading">
-        <h3>Main Bot</h3>
+        <h3>{t("Chat")}</h3>
         <button
           className="icon-button"
           type="button"
           data-testid="cmd-palette-new-chat-btn"
           onClick={onNewChat}
         >
-          + New chat
+          + {t("New chat")}
         </button>
       </div>
       {hits.length > 0 && (
@@ -104,7 +107,7 @@ export function CommandPaletteMainBotSection({
               data-testid="cmd-palette-fts-hit"
               onClick={() => onSelectThread(hit.thread_id)}
             >
-              <span className="mb-cmd-hit-title">{hit.thread_title || hit.thread_id}</span>
+              <span className="mb-cmd-hit-title">{chatTitle(hit.thread_title, hit.thread_id, projectId, t)}</span>
               <span className="muted mb-cmd-hit-snippet">{renderHighlightedText(hit.snippet)}</span>
             </button>
           ))}
@@ -118,11 +121,11 @@ export function CommandPaletteMainBotSection({
           data-testid={`cmd-palette-thread-${thread.thread_id}`}
           onClick={() => onSelectThread(thread.thread_id)}
         >
-          <span>{thread.title}</span>
+          <span>{chatTitle(thread.title, thread.thread_id, projectId, t)}</span>
           <span className="muted">{thread.bucket} · {thread.turn_count}t</span>
         </button>
       )) : !hits.length ? (
-        <p className="empty-text compact-error">No Main Bot threads.</p>
+        <p className="empty-text compact-error">{t("No conversations yet")}</p>
       ) : null}
     </div>
   );

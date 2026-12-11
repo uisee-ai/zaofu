@@ -12,7 +12,7 @@ for (const [locale, title] of [["en-US", "Agent Monitor"], ["zh-CN", "执行监�
       await installUiFixture(page);
       await page.goto("/?project=ui-review&page=board");
       const rail = page.locator(".project-rail");
-      await expect(rail.getByRole("button", { name: "Agent", exact: true })).toBeVisible();
+      await expect(rail.getByRole("button", { name: locale === "zh-CN" ? "对话" : "Chat", exact: true })).toBeVisible();
       await rail.getByRole("button", { name: title, exact: true }).click();
       await expect(page).toHaveURL(/[?&]page=agents(?:&|$)/);
       await expect(page.locator(".topbar h1")).toHaveText(title);
@@ -28,7 +28,7 @@ test("sidebar preserves menu order, navigates as icons, and remembers collapse",
   await page.goto("/?project=ui-review&page=board");
   await expect(page.locator(".task-card")).toHaveCount(6);
   const rail = page.getByRole("region", { name: "Navigation rail" });
-  const menu = ["Agent", "Overview", "Inbox", "Tasks", "Workflows", "Agent Monitor", "Automations", "Delivery", "Loop", "Traces", "Open Channels", "New Channel", "Settings"];
+  const menu = ["Chat", "Overview", "Inbox", "Tasks", "Workflows", "Agent Monitor", "Automations", "Delivery", "Loop", "Traces", "Open Channels", "New Channel", "Settings"];
   expect(await rail.locator(".rail-nav-button").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-label")))).toEqual(menu);
   expect((await rail.boundingBox())?.width).toBe(252);
   await expect(rail.getByLabel("Project", { exact: true })).toBeVisible();
@@ -41,7 +41,7 @@ test("sidebar preserves menu order, navigates as icons, and remembers collapse",
   expect((await page.locator(".topbar").boundingBox())?.x).toBe(52);
   expect((await page.locator(".board-column").first().boundingBox())?.x).toBe(76);
   await expect(rail.getByRole("button", { name: "Expand sidebar", exact: true })).toBeFocused();
-  await expect(rail.getByRole("button", { name: "Agent", exact: true })).toHaveAttribute("title", "Agent");
+  await expect(rail.getByRole("button", { name: "Chat", exact: true })).toHaveAttribute("title", "Chat");
   await expect(rail.locator(".rail-brand-name")).toBeHidden();
   await expect(rail.getByLabel("Project", { exact: true })).toBeHidden();
   await expect(rail.getByRole("button", { name: "Settings", exact: true })).toBeVisible();

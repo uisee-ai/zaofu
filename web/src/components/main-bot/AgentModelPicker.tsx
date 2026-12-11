@@ -1,9 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { Asterisk, Check, ChevronDown, CircleDashed, Orbit, Search, SquareTerminal, Star, Waves } from "lucide-react";
+import { Asterisk, Check, ChevronDown, CircleDashed, Orbit, Search, Shield, ShieldOff, SquareTerminal, Star, Waves } from "lucide-react";
 import type { MainBotModelOption } from "../../api/mainBotClient";
 import { useUiPreferences } from "../../app/UiPreferences";
-import { providerLabel, type MainBotProviderId } from "./types";
+import { PERMISSION_TIERS, type PermissionTier, providerLabel, type MainBotProviderId } from "./types";
 import { modelEffort, type AgentModelPickerState } from "./useAgentModelPicker";
 import "./agent-model-picker.css";
 
@@ -22,7 +22,14 @@ function readFavorites(): string[] {
   } catch { return []; }
 }
 
-export function AgentModelPicker({ picker }: { picker: AgentModelPickerState }) {
+interface AgentModelPickerProps {
+  picker: AgentModelPickerState;
+  onModelEntry: () => void;
+  permissionTier: PermissionTier;
+  onPermissionTierChange: (tier: PermissionTier) => void;
+}
+
+export function AgentModelPicker({ picker, onModelEntry, permissionTier, onPermissionTierChange }: AgentModelPickerProps) {
   const { t } = useUiPreferences();
   const { agents, catalogs, provider, model, effort, open, setOpen, select } = picker;
   const [rail, setRail] = useState<MainBotProviderId | "favorites">(provider);
@@ -33,6 +40,8 @@ export function AgentModelPicker({ picker }: { picker: AgentModelPickerState }) 
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
+  const activeTier = PERMISSION_TIERS.find((tier) => tier.id === permissionTier)!;
+  const ShieldIcon = permissionTier === "full" ? ShieldOff : Shield;
   const dialogId = useId();
   const Icon = icons[provider];
   const close = () => { setOpen(false); trigger.current?.focus(); };
@@ -40,12 +49,13 @@ export function AgentModelPicker({ picker }: { picker: AgentModelPickerState }) 
   useLayoutEffect(() => {
     if (!open) return;
     function place() {
-      if (!trigger.current) return;
-      const r = trigger.current.getBoundingClientRect();
+      const anchor = trigger.current;
+      if (!anchor) return;
+      const r = anchor.getBoundingClientRect();
       const inset = 8;
       const width = Math.min(510, window.innerWidth - inset * 2);
       setPosition({
-        left: Math.max(inset, Math.min(r.left, window.innerWidth - width - inset)),
+        left: Math.max(inset, Math.min(r.right - width, window.innerWidth - width - inset)),
         bottom: window.innerHeight - r.top + 6,
         maxHeight: Math.min(360, Math.max(96, r.top - inset - 6)),
       });
@@ -114,6 +124,7 @@ export function AgentModelPicker({ picker }: { picker: AgentModelPickerState }) 
       aria-label={[t("Choose agent and model"), providerLabel(provider), model?.label, effort].filter(Boolean).join(" · ")}
       title={t("Choose agent and model")} onClick={() => {
         if (open) return close();
+        onModelEntry();
         setRail(provider); setQuery(""); setExpanded(false); setOpen(true);
       }}>
       <Icon size={15} aria-hidden="true" /><span>{agents.length ? (model?.label || model?.model || providerLabel(provider)) : t("No agents available")}</span>
@@ -160,6 +171,13 @@ export function AgentModelPicker({ picker }: { picker: AgentModelPickerState }) 
             select({ provider, model: focusModel.model, effort: level }); close();
           }}>{t(effortNames[level] || level)}{level === effort && <Check size={14} />}</button>,
         ) : <p>{t(focusModel ? "Agent default" : "Select a model")}</p>}
+      </div>
+      <div className="agent-picker-permissions">
+        <small>{t(activeTier.description)}</small>
+        <label><ShieldIcon size={14} /><select data-testid="mb-permission-select"
+          aria-label={t("Permissions")} value={permissionTier} onChange={(event) => onPermissionTierChange(event.target.value as PermissionTier)}>
+          {PERMISSION_TIERS.map((tier) => <option key={tier.id} value={tier.id}>{t(tier.label)}</option>)}
+        </select></label>
       </div>
     </div>, document.body)}
   </>;

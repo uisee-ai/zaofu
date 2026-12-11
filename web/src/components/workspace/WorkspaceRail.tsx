@@ -152,7 +152,7 @@ export function WorkspaceRail({
   // Act vs watch: Workspace = what I do (decide/assign/intervene);
   // Monitoring = what the system is doing (delivery + deep-dive).
   const workspaceNav: RailNavItem[] = [
-    { id: "chat", icon: BotMessageSquare, label: "Agent", badge: mainBotNeedsYouCount > 0 ? mainBotNeedsYouCount : undefined },
+    { id: "chat", icon: BotMessageSquare, label: "Chat", badge: mainBotNeedsYouCount > 0 ? mainBotNeedsYouCount : undefined },
     { id: "project", icon: Home, label: "Overview" },
     { id: "inbox", icon: Inbox, label: "Inbox", badge: inboxPendingCount === null ? "?" : inboxPendingCount },
     { id: "board", icon: ListTodo, label: "Tasks" },

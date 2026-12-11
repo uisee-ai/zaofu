@@ -2807,6 +2807,7 @@ export interface AgentSessionRawOutput {
 }
 
 export interface WebChatTurn {
+  request?: { payload?: { model?: string } };
   schema_version: "webchat-turn.v1" | string;
   turn_id: string;
   project_id: string;
@@ -2928,6 +2929,7 @@ export interface WebChatToolCatalog {
 }
 
 export interface WebChatRuntime {
+  checkout_id?: string;
   schema_version: "webchat-runtime.v1" | string;
   project_id: string;
   conversation_id: string;

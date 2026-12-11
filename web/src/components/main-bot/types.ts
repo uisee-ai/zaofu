@@ -25,6 +25,11 @@ export type MainBotProviderId =
   | "qoder-headless"
   | "antigravity-headless";
 
+export function chatTitle(title: string | undefined, threadId: string, projectId: string, t: (label: string) => string) {
+  if (!title || title === "New chat" || (title === "Main Bot" && threadId === `kanban:${projectId}`)) return t("New chat");
+  return title;
+}
+
 export type PermissionTier = "plan" | "ask" | "full";
 
 export interface ProviderDescriptor {
@@ -57,7 +62,7 @@ export const PERMISSION_TIERS: readonly PermissionTierDescriptor[] = [
     label: "Plan",
     shortLabel: "Plan",
     profile: "read_only",
-    description: "Plan / Read-only — inspect code & propose plans without editing files",
+    description: "Read project files and propose changes.",
     tone: "ok",
   },
   {
@@ -65,7 +70,7 @@ export const PERMISSION_TIERS: readonly PermissionTierDescriptor[] = [
     label: "Ask",
     shortLabel: "Ask",
     profile: "project_writer",
-    description: "Ask / Isolated — prompt before sensitive commands or mutations",
+    description: "Write to designated project paths, subject to project gates.",
     tone: "warn",
   },
   {
@@ -73,7 +78,7 @@ export const PERMISSION_TIERS: readonly PermissionTierDescriptor[] = [
     label: "Full Access",
     shortLabel: "Full",
     profile: "workspace_writer",
-    description: "Autonomous workspace edits & commands without approval prompts",
+    description: "Write across this workspace, subject to project gates.",
     tone: "err",
   },
 ] as const;

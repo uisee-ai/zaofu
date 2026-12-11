@@ -1,3 +1,4 @@
+import { CheckoutBar, type ChatCheckoutState } from "./CheckoutBar";
 import {
   useCallback,
   useEffect,
@@ -9,14 +10,16 @@ import {
   type KeyboardEvent,
 } from "react";
 import {
-  Bookmark,
+  ArrowUp,
+  Check,
   CornerDownLeft,
-  Ellipsis,
+  Paperclip,
   FileCode2,
   KeyRound,
   Plus,
   Scissors,
-  Send,
+  Shield,
+  ShieldOff,
   Square,
   Trash2,
   X,
@@ -31,7 +34,8 @@ import {
 import { AgentModelPicker } from "./AgentModelPicker";
 import type { AgentModelPickerState } from "./useAgentModelPicker";
 import { MainBotDockIsland } from "./MainBotDockIsland";
-import { MainBotSecretModal } from "./MainBotSecretModal";
+import { useUiPreferences } from "../../app/UiPreferences";
+import type { ContextUsage } from "./contextUsage";
 import type { MainBotInteractionController } from "./useMainBotInteractions";
 import {
   PERMISSION_TIERS,
@@ -49,13 +53,15 @@ interface MainBotComposerProps {
   onAddChip: (chip: ComposerChip) => void;
   onRemoveChip: (id: string) => void;
   picker: AgentModelPickerState;
+  checkout: ChatCheckoutState;
   permissionTier: PermissionTier;
   onPermissionTierChange: (tier: PermissionTier) => void;
   activeRunId: string | null;
   canSteer: boolean;
   sending: boolean;
-  contextTokensUsed: number;
-  contextTokensLimit: number;
+  contextUsage: ContextUsage;
+  openStash: boolean;
+  onStashOpened: () => void;
   goalText: string;
   onClearGoal: () => Promise<void>;
   childActivities: Array<Record<string, unknown>>;
@@ -117,13 +123,15 @@ export function MainBotComposer({
   onAddChip,
   onRemoveChip,
   picker,
+  checkout,
   permissionTier,
   onPermissionTierChange,
   activeRunId,
   canSteer,
   sending,
-  contextTokensUsed,
-  contextTokensLimit,
+  contextUsage,
+  openStash,
+  onStashOpened,
   goalText,
   onClearGoal,
   childActivities,
@@ -140,6 +148,7 @@ export function MainBotComposer({
   onForceStopRun,
   onQuickCompact,
 }: MainBotComposerProps) {
+  const { t } = useUiPreferences();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -163,17 +172,25 @@ export function MainBotComposer({
   }, [stopRequestedAt]);
 
   // Popover & modal states
-  const [morePanel, setMorePanel] = useState<"actions" | "context" | "stash" | null>(null);
+  const [morePanel, setMorePanel] = useState<"actions" | "credential" | "permissions" | "context" | "stash" | null>(null);
   const moreRef = useRef<HTMLDivElement>(null);
-  const moreButton = useRef<HTMLButtonElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const contextButton = useRef<HTMLButtonElement>(null);
+  const shieldButton = useRef<HTMLButtonElement>(null);
   useEffect(() => { setMorePanel(null); }, [projectId, threadId]);
+  useEffect(() => {
+    if (openStash) {
+      setMorePanel("stash");
+      onStashOpened();
+    }
+  }, [openStash, onStashOpened]);
   useEffect(() => {
     if (!morePanel) return;
     const dismiss = (event: Event) => {
       if (event.target instanceof Node && !moreRef.current?.contains(event.target)) setMorePanel(null);
     };
     const escape = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") { setMorePanel(null); moreButton.current?.focus(); }
+      if (event.key === "Escape") { setMorePanel(null); (morePanel === "permissions" ? shieldButton : morePanel === "context" ? contextButton : morePanel === "stash" ? textareaRef : addButton).current?.focus(); }
     };
     document.addEventListener("pointerdown", dismiss);
     document.addEventListener("focusin", dismiss);
@@ -185,7 +202,8 @@ export function MainBotComposer({
     };
   }, [morePanel]);
   const [stashes, setStashes] = useState<PromptStashEntry[]>(() => loadStashes(projectId));
-  const [secretModalOpen, setSecretModalOpen] = useState(false);
+  const [credentialRef, setCredentialRef] = useState("");
+  const validRef = /^secret-ref:[0-9a-f]{32}$/.test(credentialRef.trim());
 
   // Autocomplete (@ / $ #)
   const [fileSuggestions, setFileSuggestions] = useState<Array<{ path: string }>>([]);
@@ -224,12 +242,12 @@ export function MainBotComposer({
   useEffect(() => {
     if (activeTrigger?.symbol !== "@" || !projectId) return;
     const timer = window.setTimeout(() => {
-      void listMainBotFiles(projectId, activeTrigger.query, 20)
+      void listMainBotFiles(projectId, activeTrigger.query, 20, checkout.selected?.id)
         .then((res) => setFileSuggestions(res.items || []))
         .catch(() => setFileSuggestions([]));
     }, 100);
     return () => window.clearTimeout(timer);
-  }, [activeTrigger?.symbol, activeTrigger?.query, projectId]);
+  }, [activeTrigger?.symbol, activeTrigger?.query, projectId, checkout.selected?.id]);
 
   const candidates = useMemo<AutocompleteCandidate[]>(() => {
     if (!activeTrigger) return [];
@@ -473,10 +491,10 @@ export function MainBotComposer({
     }
   };
 
-  const contextPct = Math.min(
-    100,
-    Math.max(0, Math.round((contextTokensUsed / Math.max(1, contextTokensLimit)) * 100)),
-  );
+  const { used, limit, estimated } = contextUsage;
+  const contextPct = used !== null && limit ? Math.min(100, Math.round(100 * used / limit)) : null;
+  const percentLabel = contextPct === null ? "" : `${estimated ? "≈" : ""}${contextPct}%`;
+  const ShieldIcon = permissionTier === "full" ? ShieldOff : Shield;
   const activeTierMeta =
     PERMISSION_TIERS.find((t) => t.id === permissionTier) ?? PERMISSION_TIERS[1];
 
@@ -565,10 +583,10 @@ export function MainBotComposer({
         <textarea
           ref={textareaRef}
           className="mb-composer-input"
-          aria-label="Message Main Bot"
+          aria-label={t("Message ZaoFu")}
           data-testid="mb-composer-textarea"
           rows={2}
-          placeholder="Ask Main Bot…  (@file, /command, $skill, #task · Paste image · Mod+S stash)"
+          placeholder={t("Message ZaoFu, @ to add files, / for commands")}
           value={draft}
           onChange={(e) => {
             setAcDismissed(false);
@@ -580,7 +598,7 @@ export function MainBotComposer({
         />
 
         {/* SINGLE CALM BOTTOM CONTROL BAR */}
-        <div className="mb-control-bar">
+        <div ref={moreRef} className="mb-control-bar">
           <div className="mb-control-left">
             {/* Upload Image / File */}
             <input
@@ -594,89 +612,97 @@ export function MainBotComposer({
                 e.target.value = "";
               }}
             />
-            <button
-              type="button"
-              className="mb-icon-btn agent-attach-btn"
-              title="Attach image or file"
-              aria-label="Attach file"
-              disabled={uploading}
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <Plus size={18} aria-hidden="true" />
+            <button type="button" ref={addButton} className="mb-icon-btn agent-attach-btn"
+              title={t("Add to message")} aria-label={t("Add to message")} aria-expanded={morePanel === "actions" || morePanel === "credential"}
+              onClick={() => setMorePanel(morePanel === "actions" || morePanel === "credential" ? null : "actions")}>
+              <Plus size={18} />
             </button>
-
-            <AgentModelPicker picker={picker} />
-
-            {/* Visible 3-Tier Permission Picker */}
-            <div className={`mb-perm-wrap tone-${activeTierMeta.tone}`}>
-              <span className={`mb-perm-dot tone-${activeTierMeta.tone}`} aria-hidden="true" />
-              <select
-                className="mb-control-select mb-perm-select"
-                aria-label="Permission tier"
-                data-testid="mb-permission-select"
-                title={activeTierMeta.description}
-                value={permissionTier}
-                onChange={(e) => onPermissionTierChange(e.target.value as PermissionTier)}
-              >
-                {PERMISSION_TIERS.map((tier) => (
-                  <option key={tier.id} value={tier.id}>
-                    {tier.label}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <button type="button" ref={shieldButton} className="mb-icon-btn" data-testid="mb-permission-trigger"
+              aria-label={`${t("Permissions")} · ${t(activeTierMeta.label)}`} title={`${t("Permissions")} · ${t(activeTierMeta.label)}`}
+              aria-haspopup="dialog" aria-expanded={morePanel === "permissions"}
+              onClick={() => {
+                picker.setOpen(false);
+                setMorePanel(morePanel === "permissions" ? null : "permissions");
+              }}>
+              <ShieldIcon size={16} />
+            </button>
+            {morePanel === "permissions" && (
+              <div className="mb-mini-popover mb-more-actions" role="dialog" aria-label={t("Permissions")}>
+                {PERMISSION_TIERS.map((tier) => <button key={tier.id} type="button" autoFocus={tier.id === permissionTier} aria-pressed={tier.id === permissionTier}
+                  onClick={() => { onPermissionTierChange(tier.id); setMorePanel(null); shieldButton.current?.focus(); }}>
+                  <span>{t(tier.label)}</span>{tier.id === permissionTier && <Check size={14} />}
+                </button>)}
+              </div>
+            )}
+            {morePanel === "actions" && (
+              <div className="mb-mini-popover mb-more-actions" role="group" aria-label={t("Add to message")}>
+                <button type="button" disabled={uploading} onClick={() => { setMorePanel(null); fileInputRef.current?.click(); }}>
+                  <Paperclip size={15} />{t("Attach file")}
+                </button>
+                <button type="button" onClick={() => { setCredentialRef(""); setMorePanel("credential"); }}>
+                  <KeyRound size={15} />{t("Attach credential reference")}
+                </button>
+                {activeRunId && canSteer && <button type="button" data-testid="mb-steer-btn" disabled={!draft.trim() && chips.length === 0}
+                  onClick={() => { setMorePanel(null); void onSubmit("steer"); }}><Zap size={14} />{t("Steer current run")}</button>}
+              </div>
+            )}
+            {morePanel === "credential" && (
+              <form className="mb-mini-popover mb-credential-ref" onSubmit={(event) => {
+                event.preventDefault();
+                if (!validRef) return;
+                const ref = credentialRef.trim();
+                onAddChip({ id: `secret:${ref}`, kind: "secret", label: t("Credential"), detail: ref, value: ref });
+                setCredentialRef("");
+                setMorePanel(null);
+                textareaRef.current?.focus();
+              }}>
+                <label className="mb-field">{t("Credential reference")}
+                  <input autoFocus className="mb-inline-input" value={credentialRef} autoComplete="off" spellCheck={false}
+                    placeholder="secret-ref:…" onChange={(event) => setCredentialRef(event.target.value)} />
+                </label>
+                <small className="mb-muted">{t("Copy a reference from Settings → Credentials.")}</small>
+                <button type="submit" className="mb-btn-primary mb-btn-sm" disabled={!validRef}>{t("Attach reference")}</button>
+              </form>
+            )}
           </div>
-
           <div className="mb-control-right">
             {toast && <span className="mb-composer-toast" role="status">{toast}</span>}
-
-            <div ref={moreRef} className="mb-popover-anchor">
-              <button type="button" ref={moreButton} className="mb-icon-btn" aria-label="More actions"
-                aria-expanded={!!morePanel} title="More actions" onClick={() => setMorePanel(morePanel ? null : "actions")}>
-                <Ellipsis size={16} />
+            <AgentModelPicker picker={picker} onModelEntry={() => setMorePanel(null)}
+              permissionTier={permissionTier} onPermissionTierChange={onPermissionTierChange} />
+            <div className="mb-popover-anchor">
+              <button type="button" ref={contextButton} className="mb-icon-btn mb-context-ring"
+                aria-label={[t("Context usage"), percentLabel].filter(Boolean).join(" · ")} aria-expanded={morePanel === "context"}
+                title={[t("Context usage"), percentLabel].filter(Boolean).join(" · ")}
+                onClick={() => setMorePanel(morePanel === "context" ? null : "context")}>
+                <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true" fill="none" strokeWidth="2.5">
+                  <circle cx="10" cy="10" r="7.5" className="mb-ring-track" />
+                  {contextPct !== null && contextPct > 0 && <circle cx="10" cy="10" r="7.5" pathLength="100" stroke="currentColor"
+                    strokeDasharray={`${contextPct} 100`} transform="rotate(-90 10 10)" />}
+                </svg>
               </button>
-              {morePanel === "actions" && (
-                <div className="mb-mini-popover mb-more-actions" role="group" aria-label="Composer actions">
-                  <button type="button" onClick={() => setMorePanel("context")}>Context usage · {contextPct}%</button>
-                  <button type="button" onClick={() => setMorePanel("stash")}><Bookmark size={14} /> Prompt stash</button>
-                  <button type="button" onClick={() => { setMorePanel(null); setSecretModalOpen(true); }}><KeyRound size={14} /> Secret vault</button>
-                  {activeRunId && canSteer && <button type="button" data-testid="mb-steer-btn" disabled={!draft.trim() && chips.length === 0}
-                    onClick={() => { setMorePanel(null); void onSubmit("steer"); }}><Zap size={14} /> Steer current run</button>}
-                </div>
-              )}
               {morePanel === "context" && (
                 <div className="mb-mini-popover" data-testid="mb-context-popover">
-                  <div className="mb-mini-popover-head">
-                    <span>Context Window</span>
-                    <span className="mono">{contextPct}%</span>
-                  </div>
-                  <p className="mb-muted">
-                    ~{contextTokensUsed.toLocaleString()} / {contextTokensLimit.toLocaleString()} est. tokens
-                  </p>
-                  <button
-                    type="button"
-                    className="mb-btn-primary mb-btn-sm mb-full-width"
-                    data-testid="mb-quick-compact-btn"
-                    onClick={() => {
-                      setMorePanel(null);
-                      void onQuickCompact();
-                    }}
-                  >
-                    <Scissors size={12} /> Compact context (/compact)
+                  <div className="mb-mini-popover-head"><span>{t("Context usage")}</span><span>{percentLabel}</span></div>
+                  <span className="mb-muted">{used === null ? t("No usage reported yet") :
+                    `${t(estimated ? "Estimated" : "Last reported") + " "}${used.toLocaleString()}${limit ? " / " + limit.toLocaleString() : ""} tokens`}</span>
+                  {!limit && <small className="mb-muted">{t("Context window size unknown")}</small>}
+                  <button type="button" className="mb-btn-ghost mb-btn-sm" data-testid="mb-quick-compact-btn"
+                    onClick={() => { setMorePanel(null); void onQuickCompact(); }}>
+                    <Scissors size={12} /> {t("Compact context")}
                   </button>
                 </div>
               )}
               {morePanel === "stash" && (
                 <div className="mb-mini-popover mb-stash-popover" data-testid="mb-stash-popover">
                   <div className="mb-mini-popover-head">
-                    <span>Prompt Stash</span>
+                    <span>{t("Prompt stash")}</span>
                     <button
                       type="button"
                       className="mb-btn-ghost mb-btn-xs"
                       disabled={!draft.trim()}
                       onClick={stashCurrentDraft}
                     >
-                      Save draft
+                      {t("Save draft")}
                     </button>
                   </div>
                   {stashes.length ? (
@@ -709,7 +735,7 @@ export function MainBotComposer({
                       ))}
                     </div>
                   ) : (
-                    <p className="mb-muted">Press Mod+S to stash a draft for later.</p>
+                    <p className="mb-muted">{t("Use ⌘/Ctrl+S to save a draft.")}</p>
                   )}
                 </div>
               )}
@@ -750,7 +776,7 @@ export function MainBotComposer({
                   type="button"
                   className="mb-btn-primary mb-btn-sm"
                   data-testid="mb-queue-btn"
-                  disabled={!draft.trim() && chips.length === 0}
+                  disabled={!checkout.ready || (!draft.trim() && chips.length === 0)}
                   title="Queue follow-up message"
                   onClick={() => void onSubmit("queue")}
                 >
@@ -762,29 +788,17 @@ export function MainBotComposer({
                 type="button"
                 className="mb-send-btn"
                 data-testid="mb-send-btn"
-                aria-label="Send message"
-                disabled={sending || (!draft.trim() && chips.length === 0)}
+                aria-label={t("Send message")}
+                disabled={sending || !checkout.ready || (!draft.trim() && chips.length === 0)}
                 onClick={() => void onSubmit("send")}
               >
-                <Send size={14} />
+                <ArrowUp size={18} />
               </button>
             )}
           </div>
         </div>
       </div>
-
-      {secretModalOpen && (
-        <MainBotSecretModal
-          projectId={projectId}
-          threadId={threadId}
-          onClose={() => setSecretModalOpen(false)}
-          onStored={(chip, mode) => {
-            onAddChip(chip);
-            flashToast(`Stored in private vault (${mode}) · ref inserted`);
-          }}
-          onError={(msg) => flashToast(msg)}
-        />
-      )}
+      <CheckoutBar key={JSON.stringify([projectId, threadId])} state={checkout} disabled={Boolean(activeRunId) || sending} />
     </div>
   );
 }

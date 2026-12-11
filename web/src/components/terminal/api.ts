@@ -47,6 +47,7 @@ export async function fetchTerminalSessions(projectId: string): Promise<Terminal
 export interface CreateTerminalOptions {
   linked_task_id?: string;
   linked_binding_key?: string;
+  checkout_id?: string;
   link_mode?: "standalone" | "takeover" | "resume";
   stage?: string;
   resume_native?: boolean;

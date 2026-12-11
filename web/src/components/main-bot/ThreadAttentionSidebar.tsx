@@ -1,3 +1,4 @@
+import { useUiPreferences } from "../../app/UiPreferences";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
@@ -23,7 +24,7 @@ import {
   type MainBotThreadSummary,
   type ThreadAttentionBucket,
 } from "../../api/mainBotClient";
-import { providerLabel, relativeTimeShort } from "./types";
+import { chatTitle, providerLabel, relativeTimeShort } from "./types";
 
 interface ThreadAttentionSidebarProps {
   projectId: string;
@@ -85,6 +86,7 @@ export function ThreadAttentionSidebar({
   onSettleThread,
   onArchiveThread,
 }: ThreadAttentionSidebarProps) {
+  const { t } = useUiPreferences();
   const [searchQuery, setSearchQuery] = useState("");
   const [searchHits, setSearchHits] = useState<MainBotSearchHit[]>([]);
   const [searching, setSearching] = useState(false);
@@ -207,8 +209,8 @@ export function ThreadAttentionSidebar({
                 className={`mb-thread-dot dot-${thread.bucket}`}
                 aria-hidden="true"
               />
-              <span className="mb-thread-title" title={thread.title}>
-                {thread.title || "Untitled chat"}
+              <span className="mb-thread-title" title={chatTitle(thread.title, thread.thread_id, projectId, t)}>
+                {chatTitle(thread.title, thread.thread_id, projectId, t)}
               </span>
               {thread.pending_count > 0 ? (
                 <span className="mb-count-pill tone-err" title="Needs your input">
@@ -286,7 +288,7 @@ export function ThreadAttentionSidebar({
                   className="mb-thread-menu-item"
                   onClick={() => {
                     setMenuOpenId(null);
-                    setEditDraft(thread.title);
+                    setEditDraft(chatTitle(thread.title, thread.thread_id, projectId, t));
                     setEditingId(thread.thread_id);
                   }}
                 >
@@ -336,7 +338,7 @@ export function ThreadAttentionSidebar({
   const settledAndArchived = [...grouped.settled, ...grouped.archived];
 
   return (
-    <aside className="mb-sidebar" aria-label="Main Bot Threads" data-testid="mb-sidebar">
+    <aside className="mb-sidebar" aria-label="Chat threads" data-testid="mb-sidebar">
       <div className="mb-sidebar-head">
         <div className="mb-sidebar-cta-row">
           <button
@@ -346,7 +348,7 @@ export function ThreadAttentionSidebar({
             onClick={() => onCreateThread("project")}
           >
             <Plus size={14} strokeWidth={2.2} />
-            <span>New chat</span>
+            <span>{t("New chat")}</span>
           </button>
           <button
             type="button"
@@ -405,7 +407,7 @@ export function ThreadAttentionSidebar({
               >
                 <div className="mb-search-hit-top">
                   <span className="mb-search-hit-title">
-                    {hit.thread_title || hit.thread_id}
+                    {chatTitle(hit.thread_title, hit.thread_id, projectId, t)}
                   </span>
                   <span className="mb-search-hit-role">{hit.role}</span>
                 </div>

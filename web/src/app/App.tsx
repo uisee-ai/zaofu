@@ -651,6 +651,7 @@ export function App() {
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [terminalHandoff, setTerminalHandoff] = useState<TerminalHandoffRequest | null>(null);
   const [mainBotTargetThread, setMainBotTargetThread] = useState<{ threadId: string; nonce: number }>({ threadId: "", nonce: 0 });
+  const [stashProject, setStashProject] = useState("");
   const [mainBotNewChatNonce, setMainBotNewChatNonce] = useState(0);
   const [newChannelOpen, setNewChannelOpen] = useState(false);
   const [newChannelDraft, setNewChannelDraft] = useState<NewChannelDraft>(() => emptyNewChannelDraft());
@@ -2274,7 +2275,7 @@ export function App() {
         <section className="board-panel" data-page={page}>
           {page === "settings" ? (
             <Suspense fallback={<div role="status">{t("Settings")}</div>}>
-              <SettingsRoute snapshot={snapshot} localAccount={localAccount}
+              <SettingsRoute projectId={activeProjectId} writable={actionGate.actionReady} snapshot={snapshot} localAccount={localAccount}
                 canChangePassword={Boolean(webSessionStatus?.actions_enabled)} />
             </Suspense>
           ) : !activeProjectId ? (
@@ -2297,6 +2298,8 @@ export function App() {
               externalThreadId={mainBotTargetThread.threadId}
               externalThreadNonce={mainBotTargetThread.nonce}
               externalNewChatNonce={mainBotNewChatNonce}
+              openStash={stashProject === activeProjectId}
+              onStashOpened={() => setStashProject("")}
               onOpenPage={(target) => setPage(target as PageId)}
               onOpenTerminal={(handoff) => {
                 if (selectProjectForTool()) {
@@ -2488,7 +2491,7 @@ export function App() {
           <Suspense fallback={<div className="web-terminal-loading">Loading terminal UI…</div>}>
             <TerminalDrawer
               quoteTargets={actionGate.actionReady ? [
-                { kind: "main_bot" as const, id: "default", title: "Main Bot" },
+                { kind: "main_bot" as const, id: "default", title: t("Chat") },
                 ...(snapshot?.runtime.actions?.allowed?.includes("channel-post-message") ? channelsPage?.channels ?? [] : []).map(c => ({kind: "channel" as const, id: c.channel_id, title: c.name || c.channel_id})),
                 ...(snapshot?.runtime.actions?.allowed?.includes("chat-orchestrator") ? allBoardTasks(snapshot) : []).map(t => ({kind: "task" as const, id: t.id, title: t.title || t.id})),
               ] : []}
@@ -2613,6 +2616,12 @@ export function App() {
           onOpenAgent={() => {
             setCommandOpen(false);
             setPage("chat");
+          }}
+          onOpenStash={() => {
+            setCommandOpen(false);
+            setPage("chat");
+            setMainBotNewChatNonce(0);
+            setStashProject(activeProjectId);
           }}
           onSelectMainBotThread={(threadId) => {
             setCommandOpen(false);
@@ -3320,6 +3329,7 @@ function CommandPalette({
   onAction,
   onClose,
   onOpenAgent,
+  onOpenStash,
   onSelectMainBotThread,
   onNewMainBotChat,
   onOpenPage,
@@ -3333,6 +3343,7 @@ function CommandPalette({
   onAction: (action: string, payload: Record<string, unknown>) => void;
   onClose: () => void;
   onOpenAgent: () => void;
+  onOpenStash: () => void;
   onSelectMainBotThread: (threadId: string) => void;
   onNewMainBotChat: () => void;
   onOpenPage: (page: PageId) => void;
@@ -3340,6 +3351,7 @@ function CommandPalette({
   onOpenTask: (taskId: string) => void;
   snapshot: Snapshot | null;
 }) {
+  const { t } = useUiPreferences();
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
   const tasks = (snapshot ? allBoardTasks(snapshot) : [])
@@ -3379,8 +3391,9 @@ function CommandPalette({
             onChange={(event) => setQuery(event.target.value)}
           />
           <div className="command-actions">
-            <button className="icon-button" type="button" onClick={onOpenAgent}>Main Bot</button>
-            <button className="icon-button" type="button" onClick={onNewMainBotChat}>+ New chat</button>
+            <button className="icon-button" type="button" onClick={onOpenAgent}>{t("Chat")}</button>
+            {projectId && <button className="icon-button" type="button" onClick={onOpenStash}>{t("Prompt stash")}</button>}
+            <button className="icon-button" type="button" onClick={onNewMainBotChat}>+ {t("New chat")}</button>
             <button className="icon-button" type="button" onClick={() => onOpenPage("triage")}>Triage</button>
             <button className="icon-button" type="button" onClick={() => onOpenPage("board")}>Board</button>
           </div>

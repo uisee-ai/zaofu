@@ -17,6 +17,7 @@ def kanban_turn_context(
         "fanout_id": str(payload.get("fanout_id") or ""),
         "requested_action": requested_action,
         "thread_key": thread_key,
+        "checkout_id": str(payload.get("checkout_id") or ""),
         "turn_id": turn_id,
         "run_thread_id": run_thread_id,
         "project_id": project_id,
