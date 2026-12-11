@@ -33,7 +33,6 @@ import {
   ListOrdered,
   Map as MapIcon,
   Maximize2,
-  MessageCircle,
   MessageSquare,
   Minimize2,
   Minus,
@@ -125,7 +124,7 @@ import {
 } from "./channelConversationState";
 import { useProjectRequestScope } from "./useProjectRequestScope";
 import { resolveWorkspaceProjectId } from "./workspaceProjectSelection";
-import { ChannelRoute, MainBotRoute, OrchestratorRoute, ProjectionRoute, TaskReaderRoute, TracesRoute } from "./lazyRoutes";
+import { ChannelRoute, MainBotRoute, ProjectionRoute, TaskReaderRoute, TracesRoute } from "./lazyRoutes";
 import { CommandPaletteMainBotSection } from "../components/main-bot/CommandPaletteMainBotSection";
 import type { TerminalHandoffRequest } from "../components/terminal/TerminalDrawer";
 import {
@@ -211,7 +210,7 @@ import { AccountControls } from "../components/workspace/AccountControls";
 
 import { WelcomeWizard } from "../components/workspace/WelcomeWizard";
 import { AddAgentModal } from "../components/modals/AddAgentModal";
-import type { AddAgentDraft, AgentPanelMode, ChannelPermissionProfile, LiveState, OrchestratorContext, PageId, ProjectionKind, UiTone, ViewMode, OperatorBackend } from "./sharedTypes";
+import type { AddAgentDraft, ChannelPermissionProfile, LiveState, OrchestratorContext, PageId, ProjectionKind, UiTone, ViewMode, OperatorBackend } from "./sharedTypes";
 import { KeyValuePanel, PreBlock, actionFailed, actionFailureReason, allBoardTasks, asRecord, asRecordArray, asStringArray, automationShortRunId, automationStatusTone, channelIdOf, channelNameOf, csvList, emptyAddAgentDraft, formatAge, isObservabilityPage, projectLabelFromId, recordString, recordValue, stringify, textValue } from "./shared";
 
 const REFRESH_EVENT_TYPES = new Set(["stream.gap"]);
@@ -306,12 +305,13 @@ function readInitialQuery() {
   const view = params.get("view");
   const mobileDefaultList = window.matchMedia?.("(max-width: 680px)").matches ?? false;
   return {
-    page: PAGES.includes(resolved.page as PageId) ? (resolved.page as PageId) : "chat",
+    page: params.get("agent") === "open"
+      ? ("chat" as PageId)
+      : (PAGES.includes(resolved.page as PageId) ? (resolved.page as PageId) : "chat"),
     view: (view === "table" ? "table" : view === "list" || (!view && mobileDefaultList) ? "list" : "board") as ViewMode,
     status: params.get("status") ?? "all",
     task: params.get("task"),
     channel: params.get("channel") ?? "",
-    openAgent: params.get("agent") === "open",
     project: params.get("project") ?? "",
     plan: params.get("plan"),
   };
@@ -636,10 +636,6 @@ export function App() {
   useLayoutEffect(() => watchDashboardLogin(controllerManaged), [controllerManaged]);
   const { preferences, t } = useUiPreferences();
   const themeMode = preferences.theme;
-  const [agentPanelMode, setAgentPanelMode] = useState<AgentPanelMode>(
-    initial.openAgent ? "docked" : "collapsed",
-  );
-  const [agentPanelHasOpened, setAgentPanelHasOpened] = useState(initial.openAgent);
   const [commandOpen, setCommandOpen] = useState(false);
   const pendingTerminalQuote = useRef<{ project: string; target: string; text: string } | null>(null);
   const consumeTerminalQuote = useCallback((project: string, target: string) => {
@@ -1870,7 +1866,6 @@ export function App() {
   }
 
   function openTask(taskId: string) {
-    setAgentPanelMode("collapsed");
     setSelectedTaskId(taskId);
     setPage("task");
   }
@@ -1895,7 +1890,6 @@ export function App() {
     if (!boardTaskOpen) window.history.pushState({ boardTask: true }, "", url);
     setSelectedTaskId(taskId);
     setBoardTaskOpen(true);
-    setAgentPanelMode("collapsed");
   }
 
   useEffect(() => {
@@ -1970,18 +1964,7 @@ export function App() {
       setOrchestratorFocusSignal(value => value + 1);
       return;
     }
-    setAgentPanelHasOpened(true);
-    setAgentPanelMode((mode) => (mode === "fullscreen" ? "fullscreen" : "docked"));
-    setOrchestratorFocusSignal((value) => value + 1);
-    if (!snapshot && activeProjectId) {
-      void loadSnapshot("light");
-    }
-    if (!events.length && activeProjectId) {
-      const ticket = projectRequestScope.capture(activeProjectId);
-      void getRecentEvents(60, activeProjectId).then((recent) => {
-        if (projectRequestScope.isCurrent(ticket)) setEvents(recent.slice().reverse());
-      }).catch(() => undefined);
-    }
+    setPage("chat");
   }
 
   function openAddAgentModal() {
@@ -2116,11 +2099,6 @@ export function App() {
     topbarStatus.title = "Archived project: historical record, no live runtime.";
   }
   const topbarProjectName = snapshot?.project.name || activeProject?.name || projectLabelFromId(activeProjectId) || "ZaoFu Project";
-
-  const agentPanelVisible = projectToolsAvailable && agentPanelMode !== "collapsed";
-  const renderedAgentPanelMode: Exclude<AgentPanelMode, "collapsed"> = agentPanelMode === "fullscreen"
-    ? "fullscreen"
-    : "docked";
 
   const taskDetailView = (
     <TaskReaderRoute
@@ -2511,43 +2489,6 @@ export function App() {
           </Suspense>
         ) : null}
       </main>
-      {!agentPanelVisible && !readingTask && page !== "chat" ? (
-        <button
-          className="agent-fab"
-          type="button"
-          aria-label="Open zaofu"
-          onClick={openTaskAgent}
-        >
-          <MessageCircle size={20} strokeWidth={1.9} aria-hidden="true" />
-        </button>
-      ) : null}
-      {agentPanelHasOpened && projectToolsAvailable && !readingTask ? (
-        <div
-          aria-hidden={agentPanelVisible ? undefined : true}
-          className={`agent-page-shell ${renderedAgentPanelMode}`}
-          hidden={!agentPanelVisible}
-          role="presentation"
-        >
-            <OrchestratorRoute
-              actionResult={actionResult}
-              activeProjectId={activeProjectId}
-              context={orchestratorContext}
-              events={events}
-              focusSignal={orchestratorFocusSignal}
-              panelMode={renderedAgentPanelMode}
-              visible={agentPanelVisible}
-              onAction={submitAction}
-              onPanelModeChange={setAgentPanelMode}
-              onLockSession={() => void lockSession()}
-              onOpenChannelThread={openChannelThread}
-              onOpenTask={openTask}
-              onSaveToken={saveWebActionToken}
-              onUnlockSession={unlockSession}
-              snapshot={snapshot}
-              access={actionGate}
-            />
-        </div>
-      ) : null}
       {newChannelOpen ? (
         <NewChannelModal
           actionReady={actionGate.actionReady}
