@@ -11,9 +11,10 @@ import {
 import {
   Bookmark,
   CornerDownLeft,
+  Ellipsis,
   FileCode2,
   KeyRound,
-  Paperclip,
+  Plus,
   Scissors,
   Send,
   Square,
@@ -25,17 +26,16 @@ import type { WebChatQueueItem } from "../../api/types";
 import {
   listMainBotFiles,
   uploadMainBotImageFile,
-  type MainBotModelCatalog,
   type MainBotSkillsCommands,
 } from "../../api/mainBotClient";
+import { AgentModelPicker } from "./AgentModelPicker";
+import type { AgentModelPickerState } from "./useAgentModelPicker";
 import { MainBotDockIsland } from "./MainBotDockIsland";
 import { MainBotSecretModal } from "./MainBotSecretModal";
 import type { MainBotInteractionController } from "./useMainBotInteractions";
 import {
-  MAIN_BOT_PROVIDERS,
   PERMISSION_TIERS,
   type ComposerChip,
-  type MainBotProviderId,
   type PermissionTier,
   type PromptStashEntry,
 } from "./types";
@@ -48,16 +48,11 @@ interface MainBotComposerProps {
   chips: ComposerChip[];
   onAddChip: (chip: ComposerChip) => void;
   onRemoveChip: (id: string) => void;
-  provider: MainBotProviderId;
-  onProviderChange: (provider: MainBotProviderId) => void;
-  modelCatalog: MainBotModelCatalog | null;
-  selectedModel: string;
-  onModelChange: (model: string) => void;
-  selectedEffort: string;
-  onEffortChange: (effort: string) => void;
+  picker: AgentModelPickerState;
   permissionTier: PermissionTier;
   onPermissionTierChange: (tier: PermissionTier) => void;
   activeRunId: string | null;
+  canSteer: boolean;
   sending: boolean;
   contextTokensUsed: number;
   contextTokensLimit: number;
@@ -121,16 +116,11 @@ export function MainBotComposer({
   chips,
   onAddChip,
   onRemoveChip,
-  provider,
-  onProviderChange,
-  modelCatalog,
-  selectedModel,
-  onModelChange,
-  selectedEffort,
-  onEffortChange,
+  picker,
   permissionTier,
   onPermissionTierChange,
   activeRunId,
+  canSteer,
   sending,
   contextTokensUsed,
   contextTokensLimit,
@@ -173,8 +163,27 @@ export function MainBotComposer({
   }, [stopRequestedAt]);
 
   // Popover & modal states
-  const [contextPopoverOpen, setContextPopoverOpen] = useState(false);
-  const [stashPopoverOpen, setStashPopoverOpen] = useState(false);
+  const [morePanel, setMorePanel] = useState<"actions" | "context" | "stash" | null>(null);
+  const moreRef = useRef<HTMLDivElement>(null);
+  const moreButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => { setMorePanel(null); }, [projectId, threadId]);
+  useEffect(() => {
+    if (!morePanel) return;
+    const dismiss = (event: Event) => {
+      if (event.target instanceof Node && !moreRef.current?.contains(event.target)) setMorePanel(null);
+    };
+    const escape = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") { setMorePanel(null); moreButton.current?.focus(); }
+    };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("focusin", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("focusin", dismiss);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [morePanel]);
   const [stashes, setStashes] = useState<PromptStashEntry[]>(() => loadStashes(projectId));
   const [secretModalOpen, setSecretModalOpen] = useState(false);
 
@@ -390,7 +399,7 @@ export function MainBotComposer({
   const stashCurrentDraft = () => {
     const trimmed = draft.trim();
     if (!trimmed) {
-      setStashPopoverOpen((v) => !v);
+      setMorePanel((panel) => panel === "stash" ? null : "stash");
       return;
     }
     const entry: PromptStashEntry = {
@@ -464,21 +473,12 @@ export function MainBotComposer({
     }
   };
 
-  // Context Ring calculations (16px SVG)
   const contextPct = Math.min(
     100,
     Math.max(0, Math.round((contextTokensUsed / Math.max(1, contextTokensLimit)) * 100)),
   );
-  const contextTone = contextPct >= 90 ? "err" : contextPct >= 70 ? "warn" : "ok";
-  const ringRadius = 6;
-  const ringCircumference = 2 * Math.PI * ringRadius;
-  const ringOffset = ringCircumference * (1 - contextPct / 100);
-
   const activeTierMeta =
     PERMISSION_TIERS.find((t) => t.id === permissionTier) ?? PERMISSION_TIERS[1];
-  const models = modelCatalog?.models ?? [];
-  const activeModelObj = models.find((m) => m.model === selectedModel) ?? models[0];
-  const efforts = activeModelObj?.efforts ?? [];
 
   return (
     <div
@@ -582,56 +582,30 @@ export function MainBotComposer({
         {/* SINGLE CALM BOTTOM CONTROL BAR */}
         <div className="mb-control-bar">
           <div className="mb-control-left">
-            {/* 5-Provider Selector */}
-            <select
-              className="mb-control-select"
-              aria-label="Provider"
-              data-testid="mb-provider-select"
-              value={provider}
-              onChange={(e) => onProviderChange(e.target.value as MainBotProviderId)}
+            {/* Upload Image / File */}
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              hidden
+              accept="image/*,.txt,.md,.json,.py,.ts,.tsx,.yaml,.yml,.log"
+              onChange={(e) => {
+                if (e.target.files?.length) void handleFilesAdded(e.target.files);
+                e.target.value = "";
+              }}
+            />
+            <button
+              type="button"
+              className="mb-icon-btn agent-attach-btn"
+              title="Attach image or file"
+              aria-label="Attach file"
+              disabled={uploading}
+              onClick={() => fileInputRef.current?.click()}
             >
-              {MAIN_BOT_PROVIDERS.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label}
-                </option>
-              ))}
-            </select>
+              <Plus size={18} aria-hidden="true" />
+            </button>
 
-            {/* Cached Model Picker (all 5 providers) */}
-            <select
-              className="mb-control-select mb-model-select"
-              aria-label="Model"
-              data-testid="mb-model-select"
-              value={selectedModel}
-              onChange={(e) => onModelChange(e.target.value)}
-            >
-              {models.length ? (
-                models.map((m) => (
-                  <option key={m.model} value={m.model}>
-                    {m.label || m.model}
-                  </option>
-                ))
-              ) : (
-                <option value="">Default model</option>
-              )}
-            </select>
-
-            {/* Reasoning Effort Picker (shown when model exposes efforts) */}
-            {efforts.length > 0 && (
-              <select
-                className="mb-control-select mb-effort-select"
-                aria-label="Reasoning effort"
-                data-testid="mb-effort-select"
-                value={selectedEffort}
-                onChange={(e) => onEffortChange(e.target.value)}
-              >
-                {efforts.map((eff) => (
-                  <option key={eff} value={eff}>
-                    {eff}
-                  </option>
-                ))}
-              </select>
-            )}
+            <AgentModelPicker picker={picker} />
 
             {/* Visible 3-Tier Permission Picker */}
             <div className={`mb-perm-wrap tone-${activeTierMeta.tone}`}>
@@ -656,45 +630,21 @@ export function MainBotComposer({
           <div className="mb-control-right">
             {toast && <span className="mb-composer-toast" role="status">{toast}</span>}
 
-            {/* 16px SVG Context Ring + 1-click /compact Popover */}
-            <div className="mb-popover-anchor">
-              <button
-                type="button"
-                className={`mb-context-ring-btn tone-${contextTone}`}
-                aria-label={`Context usage ${contextPct}%`}
-                data-testid="mb-context-ring-btn"
-                title={`Context ~${contextPct}% · Click to inspect or compact`}
-                onClick={() => {
-                  setContextPopoverOpen((v) => !v);
-                  setStashPopoverOpen(false);
-                }}
-              >
-                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-                  <circle
-                    cx="8"
-                    cy="8"
-                    r={ringRadius}
-                    fill="none"
-                    stroke="currentColor"
-                    strokeOpacity="0.22"
-                    strokeWidth="2"
-                  />
-                  <circle
-                    cx="8"
-                    cy="8"
-                    r={ringRadius}
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeDasharray={ringCircumference}
-                    strokeDashoffset={ringOffset}
-                    strokeLinecap="round"
-                    transform="rotate(-90 8 8)"
-                  />
-                </svg>
-                <span className="mono">{contextPct}%</span>
+            <div ref={moreRef} className="mb-popover-anchor">
+              <button type="button" ref={moreButton} className="mb-icon-btn" aria-label="More actions"
+                aria-expanded={!!morePanel} title="More actions" onClick={() => setMorePanel(morePanel ? null : "actions")}>
+                <Ellipsis size={16} />
               </button>
-              {contextPopoverOpen && (
+              {morePanel === "actions" && (
+                <div className="mb-mini-popover mb-more-actions" role="group" aria-label="Composer actions">
+                  <button type="button" onClick={() => setMorePanel("context")}>Context usage · {contextPct}%</button>
+                  <button type="button" onClick={() => setMorePanel("stash")}><Bookmark size={14} /> Prompt stash</button>
+                  <button type="button" onClick={() => { setMorePanel(null); setSecretModalOpen(true); }}><KeyRound size={14} /> Secret vault</button>
+                  {activeRunId && canSteer && <button type="button" data-testid="mb-steer-btn" disabled={!draft.trim() && chips.length === 0}
+                    onClick={() => { setMorePanel(null); void onSubmit("steer"); }}><Zap size={14} /> Steer current run</button>}
+                </div>
+              )}
+              {morePanel === "context" && (
                 <div className="mb-mini-popover" data-testid="mb-context-popover">
                   <div className="mb-mini-popover-head">
                     <span>Context Window</span>
@@ -708,7 +658,7 @@ export function MainBotComposer({
                     className="mb-btn-primary mb-btn-sm mb-full-width"
                     data-testid="mb-quick-compact-btn"
                     onClick={() => {
-                      setContextPopoverOpen(false);
+                      setMorePanel(null);
                       void onQuickCompact();
                     }}
                   >
@@ -716,25 +666,7 @@ export function MainBotComposer({
                   </button>
                 </div>
               )}
-            </div>
-
-            {/* Prompt Stash Button */}
-            <div className="mb-popover-anchor">
-              <button
-                type="button"
-                className="mb-icon-btn"
-                title="Prompt Stash (Mod+S)"
-                aria-label="Prompt stash"
-                data-testid="mb-stash-btn"
-                onClick={() => {
-                  setStashPopoverOpen((v) => !v);
-                  setContextPopoverOpen(false);
-                }}
-              >
-                <Bookmark size={14} />
-                {stashes.length > 0 && <span className="mb-micro-dot" />}
-              </button>
-              {stashPopoverOpen && (
+              {morePanel === "stash" && (
                 <div className="mb-mini-popover mb-stash-popover" data-testid="mb-stash-popover">
                   <div className="mb-mini-popover-head">
                     <span>Prompt Stash</span>
@@ -756,7 +688,7 @@ export function MainBotComposer({
                             className="mb-stash-pick"
                             onClick={() => {
                               onDraftChange(entry.text);
-                              setStashPopoverOpen(false);
+                              setMorePanel(null);
                               textareaRef.current?.focus();
                             }}
                           >
@@ -782,41 +714,6 @@ export function MainBotComposer({
                 </div>
               )}
             </div>
-
-            {/* Secret Vault (0600 Zero-Transcript) */}
-            <button
-              type="button"
-              className="mb-icon-btn"
-              title="Store secret safely (0600 vault · never written to chat transcript)"
-              aria-label="Secret vault"
-              data-testid="mb-secret-vault-btn"
-              onClick={() => setSecretModalOpen(true)}
-            >
-              <KeyRound size={14} />
-            </button>
-
-            {/* Upload Image / File */}
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              hidden
-              accept="image/*,.txt,.md,.json,.py,.ts,.tsx,.yaml,.yml,.log"
-              onChange={(e) => {
-                if (e.target.files?.length) void handleFilesAdded(e.target.files);
-                e.target.value = "";
-              }}
-            />
-            <button
-              type="button"
-              className="mb-icon-btn"
-              title="Attach image or file"
-              aria-label="Attach file"
-              disabled={uploading}
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <Paperclip size={14} />
-            </button>
 
             {/* Primary Action Cluster: During-run Stop / 10s Force Stop / Steer / Queue OR Send */}
             {activeRunId ? (
@@ -849,16 +746,6 @@ export function MainBotComposer({
                     <Square size={11} /> {stopRequestedAt ? "Stopping…" : "Stop"}
                   </button>
                 )}
-                <button
-                  type="button"
-                  className="mb-btn-ghost mb-btn-sm"
-                  data-testid="mb-steer-btn"
-                  disabled={!draft.trim() && chips.length === 0}
-                  title="Interrupt & steer running turn"
-                  onClick={() => void onSubmit("steer")}
-                >
-                  <Zap size={12} /> Steer
-                </button>
                 <button
                   type="button"
                   className="mb-btn-primary mb-btn-sm"

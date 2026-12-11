@@ -13,7 +13,6 @@ import {
   createMainBotThread,
   getMainBotDiff,
   getMainBotMemory,
-  getMainBotModelCatalog,
   getMainBotOverview,
   getMainBotSkillsCommands,
   listMainBotCheckpoints,
@@ -22,7 +21,6 @@ import {
   type MainBotCheckpoint,
   type MainBotDiffResponse,
   type MainBotMemoryResponse,
-  type MainBotModelCatalog,
   type MainBotOverview,
   type MainBotSkillsCommands,
   type MainBotThreadSummary,
@@ -31,6 +29,7 @@ import {
 import type { RecentEvent, Snapshot, WebChatInteraction, WebChatRuntime } from "../../api/types";
 import { allBoardTasks } from "../../app/shared";
 import type { TerminalHandoffRequest } from "../terminal/TerminalDrawer";
+import { useAgentModelPicker } from "./useAgentModelPicker";
 import { MainBotComposer } from "./MainBotComposer";
 import { MainBotHeader } from "./MainBotHeader";
 import { MainBotRewindModal } from "./MainBotRewindModal";
@@ -41,11 +40,9 @@ import { buildRenderedTurns, serializeComposerChips } from "./turnProjection";
 import { useMainBotEventStream } from "./useMainBotEventStream";
 import { useMainBotInteractions } from "./useMainBotInteractions";
 import {
-  normalizeProviderId,
   PERMISSION_TIERS,
   toTerminalProvider,
   type ComposerChip,
-  type MainBotProviderId,
   type MainBotRenderedTurn,
   type MainBotSurfaceTab,
   type MainBotWorkflowPreviewTarget,
@@ -108,10 +105,6 @@ export function MainBotPage({
   // Composer state — default provider is Codex per owner preference
   const [draft, setDraft] = useState("");
   const [chips, setChips] = useState<ComposerChip[]>([]);
-  const [provider, setProvider] = useState<MainBotProviderId>("codex-headless");
-  const [modelCatalog, setModelCatalog] = useState<MainBotModelCatalog | null>(null);
-  const [selectedModel, setSelectedModel] = useState("");
-  const [selectedEffort, setSelectedEffort] = useState("");
   const [permissionTier, setPermissionTier] = useState<PermissionTier>("ask");
   const [sending, setSending] = useState(false);
 
@@ -136,6 +129,10 @@ export function MainBotPage({
     () => overview?.threads.find((t) => t.thread_id === effectiveThreadId) ?? null,
     [overview, effectiveThreadId],
   );
+
+  const picker = useAgentModelPicker(projectId, effectiveThreadId, activeThread?.latest_backend, snapshot?.runtime.agent_surface?.backends);
+  const { provider, effort: selectedEffort } = picker;
+  const selectedModel = picker.model?.model;
 
   const openRightTabByUser = useCallback((tab: MainBotSurfaceTab) => {
     setUserActionRevision((r) => r + 1);
@@ -251,35 +248,6 @@ export function MainBotPage({
       setActiveThreadId(externalThreadId);
     }
   }, [externalThreadId, externalThreadNonce]);
-
-  // Load cached 5-provider model catalog whenever provider changes
-  useEffect(() => {
-    if (!projectId) return;
-    const controller = new AbortController();
-    void getMainBotModelCatalog(projectId, provider, effectiveThreadId, false, controller.signal)
-      .then((catalog) => {
-        if (controller.signal.aborted) return;
-        setModelCatalog(catalog);
-        const def =
-          catalog.models.find((m) => m.model === catalog.session_defaults?.model)
-          || catalog.models.find((m) => m.default)
-          || catalog.models[0];
-        if (def) {
-          setSelectedModel(def.model);
-          const sessionEffort =
-            catalog.session_defaults?.model === def.model
-            && catalog.session_defaults?.effort
-            && def.efforts.includes(catalog.session_defaults.effort)
-              ? catalog.session_defaults.effort
-              : "";
-          setSelectedEffort(sessionEffort || def.default_effort || def.efforts[0] || "");
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setModelCatalog(null);
-      });
-    return () => controller.abort();
-  }, [projectId, provider, effectiveThreadId]);
 
   const activeTurn = useMemo(
     () =>
@@ -440,6 +408,7 @@ export function MainBotPage({
 
   // Side Chat (/btw) isolated execution
   const handleSendSideChat = async (question: string) => {
+    if (!picker.agents.length) { flashStatus("No agents available"); return; }
     const userMsg: SideChatMessage = {
       id: `side-u-${Date.now()}`,
       role: "user",
@@ -586,6 +555,7 @@ export function MainBotPage({
       return;
     }
 
+    if (mode !== "steer" && !picker.agents.length) { flashStatus("No agents available"); return; }
     const { composedMessage, imageInputs, attachmentsPayload } = serializeComposerChips(rawText, chips);
     const tierMeta = PERMISSION_TIERS.find((t) => t.id === permissionTier) ?? PERMISSION_TIERS[1];
 
@@ -761,13 +731,6 @@ export function MainBotPage({
     setDraft(turn.content);
   };
 
-  // Sync provider dropdown when switching threads if thread already used a specific provider
-  useEffect(() => {
-    if (activeThread?.latest_backend) {
-      setProvider(normalizeProviderId(activeThread.latest_backend));
-    }
-  }, [activeThread?.thread_id]);
-
   return (
     <div
       className={`mb-shell ${sidebarOpen ? "has-sidebar" : ""} ${rightOpen ? "has-right" : ""}`}
@@ -867,16 +830,11 @@ export function MainBotPage({
             setChips((prev) => (prev.some((c) => c.id === chip.id) ? prev : [...prev, chip]))
           }
           onRemoveChip={(id) => setChips((prev) => prev.filter((c) => c.id !== id))}
-          provider={provider}
-          onProviderChange={setProvider}
-          modelCatalog={modelCatalog}
-          selectedModel={selectedModel}
-          onModelChange={setSelectedModel}
-          selectedEffort={selectedEffort}
-          onEffortChange={setSelectedEffort}
+          picker={picker}
           permissionTier={permissionTier}
           onPermissionTierChange={setPermissionTier}
           activeRunId={activeTurn?.turn_id ?? null}
+          canSteer={runtime?.capabilities?.native_steer === true}
           sending={sending}
           contextTokensUsed={contextTokensUsed}
           contextTokensLimit={200000}
