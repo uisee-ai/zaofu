@@ -5,7 +5,13 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Mapping
 
-from zf.core.workflow.run_program import COMPILER, INTERFACE, READ_OPERATIONS, compile_run_program
+from zf.core.workflow.run_program import (
+    COMPILER,
+    INTERFACE,
+    READ_OPERATIONS,
+    READONLY_HOST_TOOLS,
+    compile_run_program,
+)
 from zf.core.workflow.run_program_schema import RunProgramError, digest, validate_value
 from zf.runtime.call_result_envelope import write_immutable_json_sidecar
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
@@ -19,6 +25,8 @@ DRAFT_REF = "result.returned_program"
 def program_policy(catalog: Mapping[str, Any], config: Any) -> dict:
     from dataclasses import asdict
     ops = {key: effect for key, effect in READ_OPERATIONS.items() if key in catalog["operations"]}
+    for readonly_tool in sorted(READONLY_HOST_TOOLS):
+        ops[readonly_tool] = "read_only"
     host = config.runtime.host_verification
     probe = {}
     if host.enabled:
@@ -77,12 +85,20 @@ def freeze_program(draft: dict, *, policy: dict, request: Mapping[str, Any], com
     if (completion.get("id") != "artifact_delivery" or not isinstance(required, list) or not required
             or not all(isinstance(key, str) and key for key in required) or len(set(required)) != len(required)):
         raise RunProgramError("program requires artifact_delivery with distinct named required artifacts")
-    body = ir["instructions"]
+    body = [item for item in ir["instructions"] if item.get("kind") != "phase"]
     result = body[-1]["value"]["object"]
     final = body[-2] if len(body) >= 2 else {}
     if (final.get("kind") != "agent" or final["capability"] != "agent.verify" or
             result.get("verdict") != {"var": final.get("bind")}):
         raise RunProgramError("verdict must be returned from the final independent agent.verify")
+    session_roles: dict[str, str] = {}
+    for step_meta in ir["steps"]:
+        skey = step_meta.get("session_affinity_key")
+        if skey:
+            bound_role = bindings.get(step_meta["step"], "")
+            if skey in session_roles and session_roles[skey] != bound_role:
+                raise RunProgramError(f"stateful session {skey!r} turns must bind to the same reader instance")
+            session_roles[skey] = bound_role
     from zf.core.workflow.run_program_stages import unconditional_producers
     producers = unconditional_producers(body[:-2])
     for key in completion["required_artifacts"]:

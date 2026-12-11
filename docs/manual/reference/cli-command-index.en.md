@@ -3,7 +3,7 @@
 > Generated from `src/zf/cli/main.py::build_parser()`; do not edit by hand.
 > Regenerate with `uv run python scripts/manual-docs.py generate`.
 
-The parser currently exposes **70** top-level families and **354** addressable command paths.
+The parser currently exposes **73** top-level families and **361** addressable command paths.
 Descriptions come directly from argparse help text.
 
 ## `zf agents`
@@ -518,6 +518,15 @@ Review, approve, or reject a plan
 | `zf plan reject` | Reject a plan and request synthesis replan |
 | `zf plan review` | List plans awaiting review with digest and checklist |
 
+## `zf prd`
+
+PRD workflow entry helpers (drives canonical workflow-start admission)
+
+| Command | Parser description |
+|---|---|
+| `zf prd` | PRD workflow entry helpers (drives canonical workflow-start admission) |
+| `zf prd run` | Preview, propose, or apply a PRD delivery workflow from a PRD markdown file |
+
 ## `zf preflight`
 
 Static dispatch-readiness checks before a real launch
@@ -631,6 +640,14 @@ Durable call-result commands
 | `zf result submit` | Submit one operation semantic result |
 | `zf result validate` | Preflight one profiled result without consuming submit capability |
 
+## `zf resume`
+
+Targeted restart recovery for a specific Task, Role, or Session ID (auto\|native\|handoff).
+
+| Command | Parser description |
+|---|---|
+| `zf resume` | Targeted restart recovery for a specific Task, Role, or Session ID (auto\|native\|handoff). |
+
 ## `zf rules`
 
 List active verification rules
@@ -648,7 +665,7 @@ Inspect and reconcile run archives
 |---|---|
 | `zf runs` | Inspect and reconcile run archives |
 | `zf runs cancel` | Cancel an active or queued Run |
-| `zf runs explain` | Explain run/stage/attempt state from shadow spine projections (131-P0) |
+| `zf runs explain` | Explain run/stage/attempt state from shadow spine and handoff projections |
 | `zf runs for-task` | List runs for a task id |
 | `zf runs list` | List projected runs |
 | `zf runs pause` | Pause new dispatch for one admitted Run |
@@ -674,6 +691,15 @@ Run authorized harness self-repair (dispatch_requested consumer)
 |---|---|
 | `zf self-repair` | Run authorized harness self-repair (dispatch_requested consumer) |
 | `zf self-repair run` | Prepare/dispatch pending self-repair requests |
+
+## `zf sessions`
+
+Inspect unified ZaoFu sessions across Workflow, ZaoFu Agent, and Web Terminal.
+
+| Command | Parser description |
+|---|---|
+| `zf sessions` | Inspect unified ZaoFu sessions across Workflow, ZaoFu Agent, and Web Terminal. |
+| `zf sessions list` | List all ZaoFu session IDs across Workflow, Kanban Agent, and Web Terminal. |
 
 ## `zf skills`
 
@@ -713,6 +739,7 @@ Inspect or clean runtime state
 |---|---|
 | `zf state` | Inspect or clean runtime state |
 | `zf state clean` | Clean rebuildable runtime projections |
+| `zf state prune` | Safely prune eligible rebuildable projections, rotate oversized logs, or clean stale project Codex rollouts |
 | `zf state reconcile` | Detect Kanban and tmux pane desync (in_progress without a live worker) |
 | `zf state retention-plan` | Inventory retention classes and safe reclaim candidates (read-only) |
 
@@ -834,6 +861,7 @@ Inspect workflow topology
 | `zf workflow preview` | Read the complete redacted YAML and current proposal |
 | `zf workflow render` | Render linear and star topology |
 | `zf workflow routes` | List active workflow routes bound to a Task |
+| `zf workflow run` | Preview, propose, or apply any demand as a workflow (issue, PRD, refactor, research, general) |
 | `zf workflow schedule` | Inspect persistent job history or run a configured inspection |
 | `zf workflow start` | Preview, propose, or apply a Task-bound workflow route |
 | `zf workflow team` | Inspect approved stage work, attempts and handoffs |

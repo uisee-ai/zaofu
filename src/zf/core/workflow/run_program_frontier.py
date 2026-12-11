@@ -35,7 +35,7 @@ def assert_control_bound(body):
                 total += ins["bound"] * cost(ins["body"])
             elif ins["kind"] == "if":
                 total += max(cost(ins["then"]), cost(ins["else"]))
-            elif ins["kind"] == "map":
+            elif ins["kind"] in {"map", "pipeline"}:
                 total += ins["max_members"]
             if total > 65_536:
                 raise RunProgramError("program exceeds the control-step budget")
@@ -61,7 +61,8 @@ def project_frontier(ir, request, *, run_id, admissions=(), cancelled=False, ste
         if key in stored and stored[key] != row:
             raise RunProgramError("conflicting admissions for the same operation")
         stored[key] = row
-    ready, branches, visited = [], [], set()
+    ready, branches, phases, visited = [], [], [], set()
+    session_last_key: dict[str, str] = {}
     missing = object()
     env = {"request":request}
     dependencies = {"request":set()}
@@ -80,11 +81,23 @@ def project_frontier(ir, request, *, run_id, admissions=(), cancelled=False, ste
 
     def invoke(ins, path, arguments, observed, member=None):
         step_hash = versions[ins["step"]]
+        session_key = ins.get("session_affinity_key")
+        prior_session_key = session_last_key.get(session_key) if session_key else None
+        effective_observed = set(observed)
+        if prior_session_key:
+            effective_observed.add(prior_session_key)
         key = digest([run_id, step_hash, ins["step"], path])
         body = {"workflow_run_id":run_id, "compiled_sha256":step_hash, "step":ins["step"],
                 "invocation_key":key, "member_path":path, "member":member, "inputs":arguments,
                 "capability":ins["capability"], "task":ins.get("task",""), "output":ins["output"],
-                "depends_on":sorted(observed)}
+                "depends_on":sorted(effective_observed)}
+        if ins.get("phase"):
+            body["phase"] = ins["phase"]
+        if session_key:
+            body["session_affinity_key"] = session_key
+            body["session_turn"] = ins["session_turn"]
+            if prior_session_key:
+                body["prior_session_invocation_key"] = prior_session_key
         body["input_digest"] = digest(body)
         visited.add(key)
         if len(visited) > ir["max_operations"]:
@@ -98,12 +111,17 @@ def project_frontier(ir, request, *, run_id, admissions=(), cancelled=False, ste
         if "value" not in row:
             raise RunProgramError("admitted program result is missing its typed value")
         validate_value(row["value"], ir["contract"]["outputs"][ins["output"]], ins["step"])
+        if session_key:
+            session_last_key[session_key] = key
         return key, row["value"]
 
     def walk(instructions, path, controls, location=()):
         for index, ins in enumerate(instructions):
             cursor = (*location,index)
             kind = ins["kind"]
+            if kind == "phase":
+                phases.append({"name": ins["name"], "path": list(path)})
+                continue
             if kind == "assign":
                 env[ins["bind"]] = expression_value(ins["value"],env)
                 dependencies[ins["bind"]] = sources(ins["value"]) | controls
@@ -131,20 +149,34 @@ def project_frontier(ir, request, *, run_id, admissions=(), cancelled=False, ste
                 argument_expr = ins.get("inputs", {"list":[]})
                 inputs = expression_value(argument_expr,env)
                 observed = sources(argument_expr) | controls
-                if kind == "map":
+                if kind in {"map", "pipeline"}:
                     items = expression_value(ins["items"],env)
                     if not isinstance(items,list) or len(items)>ins["max_members"]:
-                        raise RunProgramError("map input exceeds its admitted bound")
+                        raise RunProgramError(f"{kind} input exceeds its admitted bound")
                     keys = [v[ins["item_key"]] for v in items]
                     if len(set(keys)) != len(keys):
-                        raise RunProgramError("duplicate map member identity")
+                        raise RunProgramError(f"duplicate {kind} member identity")
                     observed |= sources(ins["items"])
-                    pairs = [invoke(ins,[*path,["map",key]],inputs,observed,member)
-                             for key,member in zip(keys,items,strict=True)]
-                    result = [value for _,value in pairs]
-                    keys = [key for key,_ in pairs]
-                    if any(v is missing for v in result):
-                        return False, None
+                    if kind == "map":
+                        pairs = [invoke(ins,[*path,["map",key]],inputs,observed,member)
+                                 for key,member in zip(keys,items,strict=True)]
+                        result = [value for _,value in pairs]
+                        keys = [key for key,_ in pairs]
+                        if any(v is missing for v in result):
+                            return False, None
+                    else:
+                        result = []
+                        seq_keys = []
+                        prev_key = None
+                        for item_id, member in zip(keys, items, strict=True):
+                            step_obs = observed | ({prev_key} if prev_key else set())
+                            call_key, val = invoke(ins, [*path, ["pipeline", item_id]], inputs, step_obs, member)
+                            if val is missing:
+                                return False, None
+                            result.append(val)
+                            seq_keys.append(call_key)
+                            prev_key = call_key
+                        keys = seq_keys
                 else:
                     call_key,result = invoke(ins,path,inputs,observed)
                     keys = [call_key]
@@ -157,4 +189,7 @@ def project_frontier(ir, request, *, run_id, admissions=(), cancelled=False, ste
     done, value = walk(ir["instructions"], [], set())
     if stored.keys() - visited:
         raise RunProgramError("admitted operation is unreachable on the current path")
-    return {"status":"returned" if done else "ready", "ready":ready, "branches":branches, "result":value}
+    out = {"status":"returned" if done else "ready", "ready":ready, "branches":branches, "result":value}
+    if phases:
+        out["phases"] = phases
+    return out

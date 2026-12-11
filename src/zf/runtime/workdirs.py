@@ -33,6 +33,7 @@ class WorkdirPlan:
     source_ref: str
     mode: str
     enabled: bool
+    checkout_policy: str = ""
 
 
 @dataclass(frozen=True)
@@ -68,9 +69,67 @@ class WorkdirManager:
             return self.state_dir.joinpath(*root.parts[1:])
         return self.project_root / root
 
+    def _frozen_input_rel_dirs(self) -> list[str]:
+        raw = list(getattr(self.config.runtime.workdirs, "frozen_input_dirs", []) or [])
+        out: list[str] = []
+        for item in raw:
+            rel = str(item or "").strip().strip("/")
+            if rel and rel not in out:
+                out.append(rel)
+        return out
+
+    def _ensure_worktree_git_excludes(self, project_path: Path, rel_dirs: list[str]) -> None:
+        if not rel_dirs:
+            return
+        try:
+            raw_exclude = self._git(project_path, "rev-parse", "--git-path", "info/exclude").strip()
+        except Exception:
+            return
+        if not raw_exclude:
+            return
+        exclude_path = Path(raw_exclude)
+        if not exclude_path.is_absolute():
+            exclude_path = (project_path / exclude_path).resolve()
+        try:
+            exclude_path.parent.mkdir(parents=True, exist_ok=True)
+            existing = exclude_path.read_text(encoding="utf-8") if exclude_path.exists() else ""
+            existing_lines = {line.strip() for line in existing.splitlines() if line.strip()}
+            to_add = [
+                f"/{rel_dir}"
+                for rel_dir in rel_dirs
+                if f"/{rel_dir}" not in existing_lines and rel_dir not in existing_lines
+            ]
+            if to_add:
+                prefix = "" if (not existing or existing.endswith("\n")) else "\n"
+                with exclude_path.open("a", encoding="utf-8") as fh:
+                    fh.write(prefix + "\n".join(to_add) + "\n")
+        except OSError:
+            return
+
+    def _attach_frozen_input_dirs(self, project_path: Path) -> None:
+        frozen_dirs = self._frozen_input_rel_dirs()
+        if not frozen_dirs:
+            return
+        from zf.runtime.frozen_prd_bundle import attach_frozen_prd_readonly, freeze_prd_directory
+
+        attached: list[str] = []
+        for rel_dir in frozen_dirs:
+            src = (self.project_root / rel_dir).resolve()
+            if not src.is_dir():
+                continue
+            bundle_name = rel_dir.replace("/", "-").strip("-") or "inputs"
+            frozen = freeze_prd_directory(self.state_dir, src, bundle_name=bundle_name)
+            target = project_path / rel_dir
+            if target.exists() and not target.is_symlink():
+                continue
+            attach_frozen_prd_readonly(Path(frozen["content_root"]), target)
+            attached.append(rel_dir)
+        self._ensure_worktree_git_excludes(project_path, attached)
+
     def _run_declared_setup(self, role: RoleConfig, project_path: Path) -> None:
         """执行 project.scripts.setup(若声明)。失败 fail-closed:
         worktree 不可运行时派活只会烧 token,宁可铸造失败走既有补救。"""
+        self._attach_frozen_input_dirs(project_path)
         setup = self.config.project.setup_script
         result = run_project_setup(
             project_path,
@@ -93,10 +152,180 @@ class WorkdirManager:
         require_workspace_environment(project_path, self.config.runtime.workdirs.required_paths,
             qualified_setup=bool(setup), bootstrap_uv_dev=True)
 
+    def _reader_checkout_mode(self) -> str:
+        raw = str(getattr(self.config.runtime.workdirs, "reader_checkout_mode", "auto") or "auto").strip().lower()
+        return raw if raw in {"auto", "reuse_if_idle", "zero_checkout", "isolated"} else "auto"
+
+    def _role_stage_requires_code_checkout(
+        self,
+        role: RoleConfig,
+        *,
+        allow_head_baseline: bool = False,
+    ) -> bool:
+        """True if any workflow stage owned by ``role`` explicitly declares a git ``target_ref``."""
+        workflow = getattr(self.config, "workflow", None)
+        stages = getattr(workflow, "stages", None) or []
+        role_ids = {str(role.name or "").strip(), str(role.instance_id or "").strip()}
+        for stage in stages:
+            declared = str(getattr(stage, "target_ref", "") or "").strip()
+            if not declared:
+                continue
+            if allow_head_baseline and declared in {"HEAD", "head"}:
+                continue
+            stage_roles = set()
+            for attr in ("role", "roles", "owner", "members"):
+                val = getattr(stage, attr, None)
+                if isinstance(val, str) and val.strip():
+                    stage_roles.add(val.strip())
+                elif isinstance(val, (list, tuple, set)):
+                    for item in val:
+                        if isinstance(item, str) and item.strip():
+                            stage_roles.add(item.strip())
+                        elif hasattr(item, "role") and getattr(item, "role"):
+                            stage_roles.add(str(getattr(item, "role")).strip())
+            if stage_roles & role_ids:
+                return True
+        return False
+
+    def _uses_zero_checkout(self, role: RoleConfig, role_kind: str) -> bool:
+        if role_kind != "reader":
+            return False
+        mode = self._reader_checkout_mode()
+        if mode == "isolated":
+            return False
+        if mode == "zero_checkout":
+            return True
+        from zf.runtime.frozen_prd_bundle import (
+            role_is_baseline_readonly_planner,
+            role_is_pure_report_judge,
+        )
+
+        if role_is_pure_report_judge(role):
+            return not self._role_stage_requires_code_checkout(role)
+        if role_is_baseline_readonly_planner(role):
+            return not self._role_stage_requires_code_checkout(role, allow_head_baseline=True)
+        return False
+
+    def effective_project_path(self, role: RoleConfig) -> Path:
+        """Return the concrete workspace path for a role (reused candidate/writer worktree, own worktree, or project_root)."""
+        plan = self.plan(role)
+        if not plan.enabled or plan.mode != "worktree":
+            return Path(self.project_root)
+        meta_path = Path(plan.workdir) / "meta.json"
+        if meta_path.is_file():
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                reused = str(meta.get("reused_workspace_path") or "").strip()
+                if reused and Path(reused).is_dir():
+                    return Path(reused)
+                if meta.get("git_worktree_created") is False:
+                    return Path(self.project_root)
+            except (OSError, json.JSONDecodeError):
+                pass
+        project_path = Path(plan.project_path)
+        if project_path.is_dir():
+            return project_path
+        return Path(self.project_root)
+
+    def _find_reusable_candidate_worktree(
+        self,
+        target_ref: str,
+        pinned_commit: str,
+    ) -> Path | None:
+        """Reuse an existing clean candidates/<pdd_id>/worktree when its HEAD matches pinned_commit."""
+        candidates_root = self.state_dir / "candidates"
+        if not candidates_root.is_dir():
+            return None
+        prefix = f"{self.config.runtime.git.candidate_branch_prefix}/"
+        cleaned = str(target_ref or "").strip()
+        if cleaned.startswith("refs/heads/"):
+            cleaned = cleaned[len("refs/heads/"):]
+        preferred: list[Path] = []
+        if cleaned.startswith(prefix):
+            pdd_id = cleaned[len(prefix):].strip("/")
+            if pdd_id:
+                preferred.append(candidates_root / pdd_id / "worktree")
+        for entry in sorted(candidates_root.iterdir()):
+            wt = entry / "worktree"
+            if wt not in preferred:
+                preferred.append(wt)
+        for wt in preferred:
+            if not wt.is_dir() or not (wt / ".git").exists():
+                continue
+            try:
+                head = self._git(wt, "rev-parse", "HEAD").strip()
+                if head != pinned_commit:
+                    continue
+                status = self._git(wt, "status", "--porcelain")
+                if self._reader_reportable_status(wt, status).strip():
+                    continue
+                self._attach_frozen_input_dirs(wt)
+                return wt
+            except RuntimeError:
+                continue
+        return None
+
+    def _find_reusable_idle_writer_worktree(
+        self,
+        *,
+        task_id: str,
+        pinned_commit: str,
+    ) -> Path | None:
+        """Reuse a clean writer worktree at pinned_commit only when its writer role is confirmed idle."""
+        from zf.core.state.role_sessions import RoleSessionRegistry
+
+        candidates: list[tuple[str, Path]] = []
+        meta = self.task_ref_metadata(task_id) if task_id else {}
+        preferred_writer = str(meta.get("writer_instance") or meta.get("instance_id") or "").strip()
+        if preferred_writer:
+            candidates.append((preferred_writer, self.root / preferred_writer / "project"))
+        for role in (self.config.roles or []):
+            if _resolve_role_kind(role) == "writer" and role.instance_id != preferred_writer:
+                candidates.append((role.instance_id, self.root / role.instance_id / "project"))
+        if not candidates:
+            return None
+        registry = RoleSessionRegistry(self.state_dir / "role_sessions.yaml", self.project_root)
+        busy_states = {"busy", "working", "refreshing"}
+        for inst_id, wt in candidates:
+            if not wt.is_dir() or not (wt / ".git").exists():
+                continue
+            inst_meta = registry.instance_meta().get(inst_id, {})
+            hb = inst_meta.get("last_heartbeat_payload") if isinstance(inst_meta, dict) else {}
+            state = str(hb.get("state") or "").strip().lower() if isinstance(hb, dict) else ""
+            if state in busy_states:
+                continue
+            try:
+                head = self._git(wt, "rev-parse", "HEAD").strip()
+                if head != pinned_commit:
+                    continue
+                status = self._git(wt, "status", "--porcelain")
+                if self._reader_reportable_status(wt, status).strip():
+                    continue
+                self._attach_frozen_input_dirs(wt)
+                return wt
+            except RuntimeError:
+                continue
+        return None
+
     def plan(self, role: RoleConfig) -> WorkdirPlan:
         workdir = self.root / role.instance_id
         role_kind = _resolve_role_kind(role)
         source_ref = self._source_ref() if self.config.runtime.workdirs.mode == "worktree" else ""
+        zero_checkout = self._uses_zero_checkout(role, role_kind)
+        from zf.runtime.frozen_prd_bundle import (
+            role_is_baseline_readonly_planner,
+            role_is_pure_report_judge,
+        )
+
+        if zero_checkout:
+            if role_is_pure_report_judge(role):
+                checkout_policy = "zero_checkout_judge"
+            elif role_is_baseline_readonly_planner(role):
+                checkout_policy = "reuse_baseline_readonly"
+            else:
+                checkout_policy = "zero_checkout_reader"
+        else:
+            checkout_policy = ""
         return WorkdirPlan(
             instance_id=role.instance_id,
             role_name=role.name,
@@ -108,16 +337,42 @@ class WorkdirManager:
             source_ref=source_ref,
             mode=self.config.runtime.workdirs.mode,
             enabled=self.config.runtime.workdirs.enabled,
+            checkout_policy=checkout_policy,
         )
 
-    def prepare(self, role: RoleConfig) -> WorkdirPlan:
+    def prepare(
+        self,
+        role: RoleConfig,
+        *,
+        eager_startup: bool = False,
+        require_checkout: bool | None = None,
+    ) -> WorkdirPlan:
+        from zf.runtime.frozen_prd_bundle import should_defer_eager_workdir
+
         plan = self.plan(role)
         if not plan.enabled:
+            return plan
+        zero_checkout = (
+            require_checkout is False
+            or (require_checkout is not True and self._uses_zero_checkout(role, plan.role_kind))
+        )
+        if should_defer_eager_workdir(role, eager_startup=eager_startup) or zero_checkout:
+            self._write_metadata(role, plan, git_worktree_created=False)
             return plan
         if plan.mode == "dry-run":
             self._write_metadata(role, plan, git_worktree_created=False)
             return plan
         if plan.mode == "worktree":
+            if plan.role_kind == "reader" and require_checkout is not True:
+                meta_path = Path(plan.workdir) / "meta.json"
+                if meta_path.is_file():
+                    try:
+                        existing_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                        reused = str(existing_meta.get("reused_workspace_path") or "").strip()
+                        if reused and Path(reused).is_dir():
+                            return plan
+                    except (OSError, json.JSONDecodeError):
+                        pass
             # Defensive: drop any stale ``.git/worktrees/<name>`` registry
             # entry whose target path no longer exists. Without this, an
             # operator-initiated ``rm -rf .zf`` (or a non-graceful watcher
@@ -420,7 +675,7 @@ class WorkdirManager:
             return None
         target_ref = f"{self.config.runtime.git.task_ref_prefix}/{task_id}"
         source_commit = self.task_ref_metadata(task_id).get("source_commit", "")
-        return self.checkout_reader_ref(role, target_ref, source_commit=source_commit)
+        return self.checkout_reader_ref(role, target_ref, source_commit=source_commit, task_id=task_id)
 
     def checkout_reader_ref(
         self,
@@ -428,15 +683,75 @@ class WorkdirManager:
         target_ref: str,
         *,
         source_commit: str = "",
+        task_id: str = "",
     ) -> str | None:
         plan = self.plan(role)
         if not plan.enabled or plan.mode != "worktree" or plan.role_kind != "reader":
             return None
-        self.prepare(role)
+        existing_wt = Path(plan.project_path)
+        if (
+            not self._uses_zero_checkout(role, plan.role_kind)
+            and (existing_wt / ".git").exists()
+        ):
+            self._git(existing_wt, "reset", "--hard", "HEAD")
+            self._clean_managed_worktree(existing_wt)
+        checkout_ref = self._resolve_reader_checkout_ref(target_ref)
+        resolved_commit = self._git(
+            self.project_root, "rev-parse", f"{checkout_ref}^{{commit}}",
+        ).strip()
+        if self._uses_zero_checkout(role, plan.role_kind):
+            from zf.runtime.frozen_prd_bundle import role_is_pure_report_judge
+
+            head_commit = ""
+            if not role_is_pure_report_judge(role):
+                try:
+                    head_commit = self._git(self.project_root, "rev-parse", "HEAD^{commit}").strip()
+                except RuntimeError:
+                    head_commit = ""
+            if role_is_pure_report_judge(role) or (head_commit and resolved_commit == head_commit):
+                self._write_task_metadata(
+                    role,
+                    plan,
+                    target_ref=target_ref,
+                    source_commit=source_commit or resolved_commit,
+                    git_worktree_created=False,
+                    reused_workspace_path=str(self.project_root),
+                    checkout_policy=plan.checkout_policy or "zero_checkout_reader",
+                )
+                return target_ref
+        mode = self._reader_checkout_mode()
+        if mode in {"auto", "reuse_if_idle"}:
+            reused_cand = self._find_reusable_candidate_worktree(target_ref, resolved_commit)
+            if reused_cand is not None:
+                self._write_task_metadata(
+                    role,
+                    plan,
+                    target_ref=target_ref,
+                    source_commit=source_commit or resolved_commit,
+                    git_worktree_created=False,
+                    reused_workspace_path=str(reused_cand),
+                    checkout_policy="reuse_candidate_worktree",
+                )
+                return target_ref
+        if mode == "reuse_if_idle":
+            reused_writer = self._find_reusable_idle_writer_worktree(
+                task_id=task_id, pinned_commit=resolved_commit,
+            )
+            if reused_writer is not None:
+                self._write_task_metadata(
+                    role,
+                    plan,
+                    target_ref=target_ref,
+                    source_commit=source_commit or resolved_commit,
+                    git_worktree_created=False,
+                    reused_workspace_path=str(reused_writer),
+                    checkout_policy="reuse_idle_writer_worktree",
+                )
+                return target_ref
+        self.prepare(role, require_checkout=True)
         project_path = Path(plan.project_path)
         self._git(project_path, "reset", "--hard", "HEAD")
         self._clean_managed_worktree(project_path)
-        checkout_ref = self._resolve_reader_checkout_ref(target_ref)
         self._git(project_path, "checkout", "--detach", checkout_ref)
         provision_worktree_env(
             project_path,
@@ -449,7 +764,7 @@ class WorkdirManager:
             role,
             plan,
             target_ref=target_ref,
-            source_commit=source_commit,
+            source_commit=source_commit or resolved_commit,
         )
         return target_ref
 
@@ -467,10 +782,59 @@ class WorkdirManager:
         pinned = self._git(
             self.project_root, "rev-parse", f"{checkout_ref}^{{commit}}",
         ).strip()
+        if self._uses_zero_checkout(role, plan.role_kind):
+            from zf.runtime.frozen_prd_bundle import role_is_pure_report_judge
+
+            head_commit = ""
+            if not role_is_pure_report_judge(role):
+                try:
+                    head_commit = self._git(self.project_root, "rev-parse", "HEAD^{commit}").strip()
+                except RuntimeError:
+                    head_commit = ""
+            if role_is_pure_report_judge(role) or (head_commit and pinned == head_commit):
+                self._write_task_metadata(
+                    role,
+                    plan,
+                    target_ref=target_ref,
+                    source_commit=pinned,
+                    git_worktree_created=False,
+                    reused_workspace_path=str(self.project_root),
+                    checkout_policy=plan.checkout_policy or "zero_checkout_judge",
+                )
+                return pinned
+        mode = self._reader_checkout_mode()
+        if mode in {"auto", "reuse_if_idle"}:
+            reused_cand = self._find_reusable_candidate_worktree(target_ref, pinned)
+            if reused_cand is not None:
+                self._write_task_metadata(
+                    role,
+                    plan,
+                    target_ref=target_ref,
+                    source_commit=pinned,
+                    git_worktree_created=False,
+                    reused_workspace_path=str(reused_cand),
+                    checkout_policy="reuse_candidate_worktree",
+                )
+                return pinned
+        if mode == "reuse_if_idle":
+            reused_writer = self._find_reusable_idle_writer_worktree(
+                task_id="", pinned_commit=pinned,
+            )
+            if reused_writer is not None:
+                self._write_task_metadata(
+                    role,
+                    plan,
+                    target_ref=target_ref,
+                    source_commit=pinned,
+                    git_worktree_created=False,
+                    reused_workspace_path=str(reused_writer),
+                    checkout_policy="reuse_idle_writer_worktree",
+                )
+                return pinned
         from zf.runtime.environment_usage import assert_workspace_idle
         if Path(plan.project_path).exists():
             assert_workspace_idle(Path(plan.project_path))
-        self.prepare(role)
+        self.prepare(role, require_checkout=True)
         project_path = Path(plan.project_path)
         self._git(project_path, "reset", "--hard", "HEAD")
         self._clean_managed_worktree(project_path)
@@ -547,7 +911,19 @@ class WorkdirManager:
         plan = self.plan(role)
         if not plan.enabled or plan.mode != "worktree" or plan.role_kind != "reader":
             return ""
+        if self._uses_zero_checkout(role, plan.role_kind):
+            return ""
+        meta_path = Path(plan.workdir) / "meta.json"
+        if meta_path.is_file():
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                if meta.get("git_worktree_created") is False or meta.get("reused_workspace_path"):
+                    return ""
+            except (OSError, json.JSONDecodeError):
+                pass
         project_path = Path(plan.project_path)
+        if project_path.resolve(strict=False) == Path(self.project_root).resolve(strict=False):
+            return ""
         if not (project_path / ".git").exists():
             return ""
         status = self._git(project_path, "status", "--porcelain")
@@ -740,6 +1116,7 @@ class WorkdirManager:
                 self._clean_managed_worktree(project_path)
                 stashed_ref = ""
         if before == source_ref and not stashed_ref:
+            self._attach_frozen_input_dirs(project_path)
             self._clear_dependency_metadata(role, plan)
             return {
                 "project_path": str(project_path),
@@ -755,6 +1132,7 @@ class WorkdirManager:
         self._git(project_path, "update-ref", backup_ref, before)
         self._git(project_path, "reset", "--hard", source_ref)
         self._clean_managed_worktree(project_path)
+        self._attach_frozen_input_dirs(project_path)
         after = self._git(project_path, "rev-parse", "HEAD").strip()
         self._clear_dependency_metadata(role, plan)
         return {
@@ -813,8 +1191,11 @@ class WorkdirManager:
 
         # Reader targets may be pinned after provider activation. Removing its
         # runtime hook file here races Codex discovery and loses tool receipts.
-        # Preserve this exact projection, not arbitrary files in .codex/.
-        clean_args = ("clean", "-fd", "-e", "/.codex/hooks.json")
+        # Preserve this exact projection and any configured frozen input mounts.
+        clean_args_list = ["clean", "-fd", "-e", "/.codex/hooks.json"]
+        for rel_dir in self._frozen_input_rel_dirs():
+            clean_args_list.extend(["-e", f"/{rel_dir}"])
+        clean_args = tuple(clean_args_list)
         try:
             self._git(project_path, *clean_args)
             return
@@ -1036,6 +1417,9 @@ class WorkdirManager:
         *,
         target_ref: str,
         source_commit: str = "",
+        git_worktree_created: bool = True,
+        reused_workspace_path: str = "",
+        checkout_policy: str = "",
     ) -> None:
         workdir = Path(plan.workdir)
         meta = {
@@ -1044,8 +1428,13 @@ class WorkdirManager:
             "target_ref": target_ref,
             "source_commit": source_commit,
             "created_at": datetime.now(timezone.utc).isoformat(),
-            "git_worktree_created": True,
+            "git_worktree_created": git_worktree_created,
         }
+        if reused_workspace_path:
+            meta["reused_workspace_path"] = reused_workspace_path
+            meta["project_path"] = reused_workspace_path
+        if checkout_policy:
+            meta["checkout_policy"] = checkout_policy
         write_workdir_owner_marker(
             workdir,
             project_name=self.config.project.name,

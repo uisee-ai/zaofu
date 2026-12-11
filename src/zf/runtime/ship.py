@@ -14,7 +14,22 @@ from zf.core.config.schema import ZfConfig
 from zf.core.events.log import EventLog
 from zf.core.events.model import ZfEvent
 from zf.core.events.writer import EventWriter
+from zf.runtime.delivery_receipt import (
+    load_delivery_receipt,
+    validate_receipt_for_landing,
+)
 from zf.runtime.git_capture import git_env
+from zf.runtime.ship_conflict_classifier import (
+    classify_conflict,
+    preflight_merge_tree_check,
+)
+from zf.runtime.ship_pr_adapter import merge_remote_pr, sync_remote_pr
+from zf.runtime.ship_worktree import ship_in_isolated_worktree
+from zf.runtime.worktree_cleanup import (
+    run_post_merge_security_check,
+    safe_cleanup_worktree_and_branch,
+    scan_unreviewed_work,
+)
 
 
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
@@ -142,6 +157,135 @@ class ShipService:
                 correlation_id=correlation_id,
             )
 
+    def preflight_check_ref(
+        self,
+        *,
+        target_branch: str,
+        candidate_ref: str,
+        task_id: str = "",
+        workflow_run_id: str = "",
+        event_writer: EventWriter | None = None,
+    ) -> dict:
+        """Run zero-token read-only ``git merge-tree --write-tree`` preflight check."""
+        result = preflight_merge_tree_check(self.project_root, target_branch, candidate_ref)
+        if result.has_conflict and event_writer is not None:
+            self._emit(
+                event_writer,
+                "ship.preflight.conflict_detected",
+                {
+                    "workflow_run_id": workflow_run_id,
+                    "task_id": task_id,
+                    "target_branch": target_branch,
+                    "candidate_ref": candidate_ref,
+                    "behind_count": result.behind_count,
+                    "conflict_files": result.conflict_files,
+                },
+                causation_id=None,
+                correlation_id=workflow_run_id or None,
+            )
+        return {
+            "ok": result.ok,
+            "has_conflict": result.has_conflict,
+            "behind_count": result.behind_count,
+            "conflict_files": result.conflict_files,
+            "tree_oid": result.tree_oid,
+        }
+
+    def sync_pr(
+        self,
+        *,
+        operation_key: str,
+        branch: str,
+        head_commit: str,
+        title: str,
+        body: str = "",
+        task_id: str = "",
+        targets: list[dict] | None = None,
+        transport=None,
+        event_writer: EventWriter | None = None,
+    ):
+        """Idempotent remote PR/MR sync gated by BranchPatternPolicy (Design 219 Phase 4)."""
+        return sync_remote_pr(
+            self.state_dir,
+            operation_key=operation_key,
+            branch=branch,
+            head_commit=head_commit,
+            title=title,
+            body=body,
+            task_id=task_id,
+            allowed_patterns=self.config.runtime.git.allowed_agent_branch_patterns,
+            targets=targets,
+            transport=transport,
+            event_writer=event_writer,
+        )
+
+    def merge_pr(
+        self,
+        *,
+        operation_key: str,
+        expected_head_sha: str,
+        live_head_sha: str,
+        target_branch: str,
+        task_id: str = "",
+        merge_queue_required: bool = False,
+        stacked_layers: list[dict] | None = None,
+        human_takeover: bool = False,
+        human_touchpoints: int = 0,
+        revert_of: str = "",
+        merge_transport=None,
+        event_writer: EventWriter | None = None,
+    ) -> dict:
+        """Remote PR merge with --match-head-commit and Merge Queue adaptation."""
+        return merge_remote_pr(
+            self.state_dir,
+            operation_key=operation_key,
+            expected_head_sha=expected_head_sha,
+            live_head_sha=live_head_sha,
+            target_branch=target_branch,
+            task_id=task_id,
+            merge_queue_required=merge_queue_required and self.config.runtime.git.remote_pr_auto_detect_merge_queue,
+            stacked_layers=stacked_layers,
+            human_takeover=human_takeover,
+            human_touchpoints=human_touchpoints,
+            revert_of=revert_of,
+            merge_transport=merge_transport,
+            event_writer=event_writer,
+        )
+
+    def cleanup_after_ship(
+        self,
+        *,
+        branch: str,
+        target_branch: str,
+        worktree_path: Path | None = None,
+        active_occupants: list[str] | None = None,
+        evidence_archived: bool = True,
+    ):
+        """4-condition safe worktree & branch cleanup with quarantine Squash/Rebase proof."""
+        return safe_cleanup_worktree_and_branch(
+            self.project_root,
+            branch=branch,
+            target_branch=target_branch,
+            worktree_path=worktree_path,
+            active_occupants=active_occupants,
+            evidence_archived=evidence_archived,
+            keep_when=self.config.runtime.git.cleanup_keep_when,
+            prove_squash_rebase_equivalence=self.config.runtime.git.cleanup_prove_squash_rebase_equivalence,
+        )
+
+    def run_post_ship_guards(self, *, base_commit: str, final_commit: str) -> dict:
+        """Run silent post-merge security check + unreviewed-work staleness scan."""
+        sec = (
+            run_post_merge_security_check(self.project_root, base_commit=base_commit, final_commit=final_commit)
+            if self.config.runtime.git.post_ship_security_check_on_merge
+            else {"alert": False, "silent": True, "findings": []}
+        )
+        unreviewed = scan_unreviewed_work(
+            self.state_dir,
+            reminder_hours=self.config.runtime.git.post_ship_unreviewed_reminder_hours,
+        )
+        return {"security": sec, "unreviewed_work": unreviewed}
+
     def _ship_locked(
         self,
         target_ref: str,
@@ -174,6 +318,26 @@ class ShipService:
         payload_base = {**payload_base, "target_resolved_from": target_resolved_from}
         original_head = self._git(self.project_root, "rev-parse", target_branch)
         source_commit = self._git(self.project_root, "rev-parse", target_ref)
+        receipt_id = str(payload_base.get("task_id") or payload_base.get("pdd_id") or "").strip()
+        if receipt_id and self.config.runtime.git.receipt_require_tested_sha_match:
+            receipt = load_delivery_receipt(self.state_dir, receipt_id)
+            if receipt is not None:
+                ok_rcpt, rcpt_reasons = validate_receipt_for_landing(
+                    receipt,
+                    current_head_sha=source_commit,
+                    require_tested_sha_match=self.config.runtime.git.receipt_require_tested_sha_match,
+                    require_five_dim_merge_risk=self.config.runtime.git.receipt_require_five_dim_merge_risk,
+                    event_writer=event_writer,
+                )
+                if not ok_rcpt:
+                    return self._blocked(
+                        {**payload_base, "target_branch": target_branch},
+                        rcpt_reasons,
+                        event_writer=event_writer,
+                        causation_id=causation_id,
+                        correlation_id=correlation_id,
+                    )
+
         self._emit(
             event_writer,
             "ship.started",
@@ -186,6 +350,91 @@ class ShipService:
             causation_id=causation_id,
             correlation_id=correlation_id,
         )
+
+        if self.config.runtime.git.landing_use_isolated_worktree:
+            strategy = (
+                self.config.runtime.git.ship_candidate_strategy
+                if target_ref.startswith(f"{self.config.runtime.git.candidate_branch_prefix}/")
+                else self.config.runtime.git.ship_task_strategy
+            )
+            final_tag = self._final_tag(target_ref, payload_base)
+            outcome = ship_in_isolated_worktree(
+                self.project_root,
+                self.state_dir,
+                target_branch=target_branch,
+                target_ref=target_ref,
+                strategy=strategy,
+                final_command=self.config.runtime.git.ship_final_command,
+                final_tag=final_tag,
+                high_risk_globs=self.config.runtime.git.conflict_high_risk_path_globs,
+            )
+            if outcome.status == "conflict":
+                cls = outcome.conflict_classification or classify_conflict([])
+                self._emit(
+                    event_writer,
+                    "ship.conflict.classified",
+                    {
+                        **payload_base,
+                        "target_ref": target_ref,
+                        "target_branch": target_branch,
+                        "risk_level": cls.risk_level,
+                        "conflict_files": cls.conflict_files,
+                        "high_risk_reasons": cls.high_risk_reasons,
+                    },
+                    causation_id=causation_id,
+                    correlation_id=correlation_id,
+                )
+                conflict_payload = {
+                    **payload_base,
+                    "target_branch": target_branch,
+                    "risk_level": cls.risk_level,
+                    "conflict_files": cls.conflict_files,
+                    "reason": "; ".join(outcome.blockers),
+                }
+                self._emit(
+                    event_writer,
+                    "ship.conflict",
+                    conflict_payload,
+                    causation_id=causation_id,
+                    correlation_id=correlation_id,
+                )
+                return ShipResult(
+                    status="conflict",
+                    ok=False,
+                    event_type="ship.conflict",
+                    payload=conflict_payload,
+                )
+            if not outcome.ok:
+                return self._blocked(
+                    {**payload_base, "target_branch": target_branch},
+                    outcome.blockers,
+                    event_writer=event_writer,
+                    causation_id=causation_id,
+                    correlation_id=correlation_id,
+                )
+            payload = {
+                **payload_base,
+                "target_branch": target_branch,
+                "original_head": outcome.original_head,
+                "source_commit": source_commit,
+                "final_commit": outcome.final_commit,
+                "final_tag": final_tag,
+                "isolated_worktree": True,
+                "completed_at": _now(),
+            }
+            self._emit(
+                event_writer,
+                "ship.completed",
+                payload,
+                causation_id=causation_id,
+                correlation_id=correlation_id,
+            )
+            return ShipResult(
+                status="completed",
+                ok=True,
+                event_type="ship.completed",
+                payload=payload,
+            )
 
         try:
             self._checkout_target_branch(target_branch)
@@ -326,9 +575,10 @@ class ShipService:
 
     def _blockers(self, target_ref: str, payload_base: dict) -> list[str]:
         blockers: list[str] = []
-        dirty = self._dirty_files()
-        if dirty:
-            blockers.append("working tree is dirty: " + ", ".join(dirty))
+        if not self.config.runtime.git.landing_use_isolated_worktree:
+            dirty = self._dirty_files()
+            if dirty:
+                blockers.append("working tree is dirty: " + ", ".join(dirty))
         if not self._ref_exists(target_ref):
             blockers.append(f"target ref {target_ref!r} not found")
             return blockers

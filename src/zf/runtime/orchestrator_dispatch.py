@@ -41,6 +41,11 @@ from zf.runtime.pause_lifecycle import is_dispatch_paused
 from zf.runtime.recovery_sufficiency import build_artifact_recovery_refs
 from zf.runtime.rework_triage import REWORK_RETRY_CLASSIFICATIONS
 from zf.runtime.task_refs import runtime_materialized_dirty_files
+from zf.runtime.reader_workspace_sync import (
+    prepare_reader_for_task_dispatch,
+    reader_evidence_project_root,
+    render_runtime_workdir_briefing_section,
+)
 from zf.runtime.task_attempt_runtime import dispatch_attempt_payload
 from zf.runtime.task_ref_repair_operation import (
     TASK_REF_REPAIR_REQUESTED_EVENT,
@@ -2392,9 +2397,6 @@ class DispatchMixin(
         if self._split_quality_blocks_dispatch(task, role):
             return False
 
-        if not self._activate_role_for_task_dispatch(task, role):
-            return False
-
         # ω-1.a (2026-05-18): kernel takes ownership of task ref baseline
         # sync. Before any role gets dispatched, fast-forward the task
         # branch onto main HEAD when safe. This is the audit doc 37
@@ -2442,6 +2444,13 @@ class DispatchMixin(
             # path errors.
             pass
 
+        reader_ok, target_ref = prepare_reader_for_task_dispatch(self, task, role, is_writer=_is_writer_role(role))
+        if not reader_ok:
+            return False
+
+        if not self._activate_role_for_task_dispatch(task, role):
+            return False
+
         dispatch_id = _new_dispatch_id()
         writer_sync = self._sync_writer_workdir_to_dispatch_base(
             role=role,
@@ -2464,7 +2473,6 @@ class DispatchMixin(
         )
         if updated_task is not None:
             task = updated_task
-        target_ref = self._checkout_reader_target_ref(role, task.id)
         source_commit = self._reader_source_commit(task.id, target_ref)
         project_root = self.project_root
         dispatch_head = _capture_head(project_root)
@@ -2644,13 +2652,9 @@ class DispatchMixin(
         briefing += self._rework_context_for_dispatch(task, role)
         briefing += self._artifact_refs_context_for_dispatch(task)
         briefing += self._workflow_input_context_for_dispatch(task)
-        if target_ref:
-            briefing += (
-                "\n\n## Runtime Workdir\n"
-                f"- target_ref: `{target_ref}`\n"
-                f"- source_commit: `{source_commit}`\n"
-                "- This reader role must not modify project source files.\n"
-            )
+        briefing += render_runtime_workdir_briefing_section(
+            state_dir=self.state_dir, project_root=self.project_root, config=self.config,
+            role=role, target_ref=target_ref or "", source_commit=source_commit or "")
         briefing += _git_evidence_section(evidence_root, base_git_head)
         briefing_path = write_task_briefing(
             self.state_dir,
@@ -3371,20 +3375,9 @@ class DispatchMixin(
             return None
 
     def _reader_evidence_project_root(self, role: RoleConfig) -> Path:
-        try:
-            from zf.runtime.workdirs import WorkdirManager
-
-            plan = WorkdirManager(
-                state_dir=self.state_dir,
-                project_root=self.project_root,
-                config=self.config,
-            ).plan(role)
-            project_path = Path(plan.project_path)
-            if project_path.exists() and (project_path / ".git").exists():
-                return project_path
-        except Exception:
-            pass
-        return Path(self.project_root)
+        return reader_evidence_project_root(
+            state_dir=self.state_dir, project_root=self.project_root, config=self.config, role=role
+        )
 
     def _reader_source_commit(self, task_id: str, target_ref: str | None) -> str:
         if not target_ref:

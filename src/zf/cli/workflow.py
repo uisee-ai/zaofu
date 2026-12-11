@@ -45,6 +45,8 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     sub = parser.add_subparsers(dest="workflow_cmd")
     from zf.cli.workflow_prepare import register as register_prepare
     register_prepare(sub)
+    from zf.cli.workflow_run import register as register_run
+    register_run(sub)
     from zf.cli.workflow_team import register as register_team
     register_team(sub)
     from zf.cli.workflow_schedule import register as register_schedule
@@ -165,8 +167,8 @@ def register(subparsers: argparse._SubParsersAction) -> None:
 def _run(args: argparse.Namespace) -> int:
     print(
         "Usage: zf workflow render | zf workflow inspect | "
-        "zf workflow routes | zf workflow start | zf workflow audit | "
-        "zf workflow gates | zf workflow hooks",
+        "zf workflow routes | zf workflow run | zf workflow start | "
+        "zf workflow audit | zf workflow gates | zf workflow hooks",
         file=sys.stderr,
     )
     return 2
@@ -416,7 +418,9 @@ def _print_start_result(
     print(f"workflow start: {status}")
     for key in (
         "task_id",
+        "kind",
         "route_id",
+        "route_selection_reason",
         "proposal_event_id",
         "workflow_run_id",
         "event_id",
@@ -424,6 +428,41 @@ def _print_start_result(
         value = result.get(key)
         if value:
             print(f"- {key}: `{value}`")
+    runtime_start = result.get("runtime_start")
+    if isinstance(runtime_start, dict) and runtime_start:
+        rt_status = runtime_start.get("status") or "unknown"
+        rt_pid = runtime_start.get("pid") or ""
+        rt_launched = runtime_start.get("launched")
+        print(
+            f"- runtime: `{rt_status}`"
+            + (f" (pid={rt_pid})" if rt_pid else "")
+            + (" [auto-launched]" if rt_launched else "")
+        )
+        if runtime_start.get("log_ref"):
+            print(f"- runtime_log: `{runtime_start['log_ref']}`")
+    pkg = result.get("workflow_package")
+    if isinstance(pkg, dict) and pkg.get("name"):
+        prog = pkg.get("compiled_program") or {}
+        prog_note = (
+            f", compiled={str(prog.get('compiled_sha256') or '')[:12]}"
+            if isinstance(prog, dict) and prog.get("compiled_sha256")
+            else ""
+        )
+        print(f"- workflow_package: `{pkg['name']}` (`{pkg.get('manifest_ref') or ''}`{prog_note})")
+    ctx_slice = result.get("context_slice")
+    if isinstance(ctx_slice, dict) and ctx_slice.get("sources"):
+        ref_note = f" -> `{ctx_slice['ref']}`" if ctx_slice.get("ref") else ""
+        print(f"- context_slice: `{', '.join(ctx_slice['sources'])}`{ref_note}")
+    wait_res = result.get("wait_result")
+    if isinstance(wait_res, dict) and wait_res:
+        wait_note = (
+            f" ({wait_res['terminal_event_type']}, {wait_res.get('elapsed_seconds', 0)}s)"
+            if wait_res.get("terminal_event_type")
+            else f" (async after {wait_res.get('elapsed_seconds', 0)}s)"
+        )
+        print(f"- wait: `{wait_res.get('status') or 'unknown'}`{wait_note}")
+        if wait_res.get("phases"):
+            print(f"- phases: `{', '.join(wait_res['phases'])}`")
     routes = result.get("routes")
     if isinstance(routes, list):
         for route in routes:

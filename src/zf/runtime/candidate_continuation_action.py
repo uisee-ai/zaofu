@@ -65,5 +65,12 @@ def _execute(service, requested, payload):
                  "pattern_id": manifest["candidate_reader_stage_ids"][0],
                  "candidate_continuation_ref": descriptor,
                  "source": ACTION, "requested_by": service.actor}))
-    return {"status": "requested", "workflow_run_id": run_id, "event_id": event.id,
-            "receipt_ref": descriptor}
+    result = {"status": "requested", "workflow_run_id": run_id, "event_id": event.id,
+              "receipt_ref": descriptor}
+    if service.project_root is not None and (service.project_root / "zf.yaml").exists():
+        from zf.runtime.workflow_runtime_start import ensure_submitted_workflow_runtime
+
+        result = ensure_submitted_workflow_runtime(
+            result, config_path=service.project_root / "zf.yaml", config=service.config,
+        )
+    return result

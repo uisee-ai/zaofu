@@ -1,0 +1,874 @@
+"""Main Bot (ZF-SPEC-008) HTTP API router: attention overview, unlimited threads,
+FTS5 search, real /compact & /clear, queue edit leases, checkpoints/rewind,
+workspace diff/files, MEMORY.md, zero-transcript secrets, and safe HTML preview.
+"""
+
+from __future__ import annotations
+
+import os
+import uuid
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi.responses import JSONResponse
+
+from zf.core.events import EventWriter
+from zf.core.events.factory import event_log_from_project
+from zf.core.security.redaction import redact_obj
+from zf.core.task.store import TaskStore
+from zf.web.agent_child_activity import build_child_activity_projection
+from zf.web.agent_turn_contract import TURN_ACTIVE_STATES
+from zf.web.agent_turn_store import AgentTurnNotFound, AgentTurnStore
+from zf.web.main_bot_checkpoints import (
+    capture_turn_checkpoint,
+    list_thread_checkpoints,
+    list_workspace_files,
+    read_workspace_file,
+    rewind_to_checkpoint,
+    workspace_git_diff,
+)
+from zf.web.main_bot_memory import (
+    MainBotMemoryStore,
+    SecretVaultHelper,
+    git_push_hook_digest,
+    sanitize_inline_html_prologue,
+)
+from zf.web.main_bot_runtime import (
+    QUEUE_EDIT_LEASES,
+    build_turn_diagnostics,
+    provider_model_catalog,
+    reorder_queued_items,
+    update_queued_item,
+)
+from zf.web.main_bot_threads import (
+    MainBotThreadMetaStore,
+    execute_thread_clear,
+    execute_thread_compact,
+)
+from zf.web.projections.request_util import _request_json
+
+_BUILTIN_SLASH_COMMANDS: tuple[dict[str, Any], ...] = (
+    {"name": "/plan", "kind": "builtin", "description": "Switch to Plan / read-only analysis mode"},
+    {"name": "/compact", "kind": "builtin", "description": "Summarize history & reset provider context window"},
+    {"name": "/clear", "kind": "builtin", "description": "Start a fresh native session above a visual divider"},
+    {"name": "/btw", "kind": "builtin", "description": "Ask a side question in Right Panel without polluting context"},
+    {"name": "/goal", "kind": "builtin", "description": "Set or clear an autonomous objective banner for this thread"},
+    {"name": "/model", "kind": "builtin", "description": "Switch provider model or reasoning effort"},
+    {"name": "/handoff", "kind": "builtin", "description": "Hand off structured context to another provider or workflow"},
+    {"name": "/action", "kind": "builtin", "description": "Invoke a deterministic kernel controlled action"},
+)
+
+
+def _derive_thread_bucket(
+    *,
+    meta: dict[str, Any],
+    turns: list[dict[str, Any]],
+    pending_interactions: list[dict[str, Any]],
+) -> tuple[str, int]:
+    """Derive Paseo/T3-aligned priority bucket: needs_you > failed > working > waiting > pinned/active > settled."""
+    if meta.get("archived"):
+        return ("archived", 99)
+    if pending_interactions:
+        return ("needs_you", 0)
+    latest = turns[-1] if turns else None
+    latest_state = str((latest or {}).get("state") or "")
+    if latest_state in {"waiting_input", "waiting_user", "waiting_approval"}:
+        return ("needs_you", 0)
+    if latest_state in {"failed", "interrupted"}:
+        return ("needs_you", 1)
+    if latest_state in TURN_ACTIVE_STATES:
+        return ("working", 2)
+    if meta.get("settled"):
+        return ("settled", 5)
+    if meta.get("pinned"):
+        return ("pinned", 3)
+    return ("active", 4)
+
+
+def _discover_skills(project_root: Path) -> list[dict[str, Any]]:
+    skills_root = Path(project_root) / "skills"
+    if not skills_root.is_dir():
+        return []
+    rows: list[dict[str, Any]] = []
+    for skill_md in sorted(skills_root.glob("*/SKILL.md")):
+        name = skill_md.parent.name
+        desc = ""
+        try:
+            text = skill_md.read_text(encoding="utf-8", errors="ignore")[:1500]
+            for line in text.splitlines():
+                stripped = line.strip()
+                if stripped.lower().startswith("description:"):
+                    desc = stripped.split(":", 1)[1].strip().strip('"').strip("'")
+                    break
+        except OSError:
+            pass
+        rows.append({"name": f"${name}", "id": name, "kind": "skill", "description": desc[:180], "source": f"skills/{name}/SKILL.md"})
+    return rows
+
+
+def build_main_bot_router(
+    *,
+    resolve_ctx: Callable[[str], Any],
+    mutation_auth_error: Callable[..., dict | None],
+    session_cookie: Callable[[Request], str | None],
+    default_project_id: str = "",
+) -> APIRouter:
+    router = APIRouter()
+
+    def alias_project_id(project_id: str) -> str:
+        """Return peer project_id alias ('default' <-> default_project_id) if distinct."""
+        pid = str(project_id or "").strip()
+        if not default_project_id or default_project_id == "default":
+            return ""
+        if pid == default_project_id:
+            return "default"
+        if pid == "default":
+            return default_project_id
+        return ""
+
+    def auth(action: str, request: Request, authorization: str | None, token: str | None) -> JSONResponse | None:
+        error = mutation_auth_error(
+            action,
+            authorization=authorization,
+            x_zf_web_token=token,
+            web_session_token=session_cookie(request),
+        )
+        if error is None:
+            return None
+        body = dict(error)
+        return JSONResponse(body, status_code=int(body.pop("_status_code", 403)))
+
+    def emit(ctx: Any, event_type: str, payload: dict[str, Any]) -> None:
+        EventWriter(event_log_from_project(ctx.state_dir, config=ctx.config)).emit(
+            event_type, actor="web", payload=redact_obj(payload),
+        )
+
+    @router.get("/api/projects/{project_id}/main-bot/overview")
+    def overview(project_id: str, include_archived: bool = False) -> JSONResponse:
+        ctx = resolve_ctx(project_id)
+        conversation_id = f"kanban-agent:{project_id}"
+        meta_store = MainBotThreadMetaStore(ctx.state_dir)
+        default_tid = f"kanban:{project_id}"
+        meta_store.ensure_thread(
+            project_id=project_id,
+            conversation_id=conversation_id,
+            thread_id=default_tid,
+            title="Agent",
+            scope_kind="project",
+        )
+        threads = meta_store.list_threads(
+            project_id=project_id,
+            conversation_id=conversation_id,
+            include_archived=include_archived,
+        )
+        turns_store = AgentTurnStore(ctx.state_dir)
+        all_turns = turns_store.list_turns(project_id=project_id, conversation_id=conversation_id, limit=240)
+        all_interactions = turns_store.list_interactions(project_id=project_id, conversation_id=conversation_id, limit=200)
+        peer_pid = alias_project_id(project_id)
+        if peer_pid:
+            peer_conv = f"kanban-agent:{peer_pid}"
+            peer_placeholder = f"kanban:{peer_pid}"
+            seen_tids = {str(t.get("thread_id") or "") for t in threads}
+            for peer_thread in meta_store.list_threads(
+                project_id=peer_pid,
+                conversation_id=peer_conv,
+                include_archived=include_archived,
+            ):
+                ptid = str(peer_thread.get("thread_id") or "")
+                if ptid and ptid != peer_placeholder and ptid not in seen_tids:
+                    threads.append(peer_thread)
+                    seen_tids.add(ptid)
+            seen_turn_ids = {str(t.get("turn_id") or "") for t in all_turns}
+            for pt in turns_store.list_turns(project_id=peer_pid, conversation_id=peer_conv, limit=240):
+                if str(pt.get("turn_id") or "") not in seen_turn_ids:
+                    all_turns.append(pt)
+            seen_inter_ids = {str(i.get("interaction_id") or "") for i in all_interactions}
+            for pi in turns_store.list_interactions(project_id=peer_pid, conversation_id=peer_conv, limit=200):
+                if str(pi.get("interaction_id") or "") not in seen_inter_ids:
+                    all_interactions.append(pi)
+
+        turns_by_thread: dict[str, list[dict[str, Any]]] = {}
+        for t in all_turns:
+            turns_by_thread.setdefault(str(t.get("thread_id") or ""), []).append(t)
+        pending_by_turn: dict[str, list[dict[str, Any]]] = {}
+        for inter in all_interactions:
+            if str(inter.get("status") or "") == "pending":
+                pending_by_turn.setdefault(str(inter.get("turn_id") or ""), []).append(inter)
+
+        # Read ledger once for pending kernel proposals/plans + passive child activity.
+        try:
+            from zf.runtime.kanban_plan_requests import pending_kanban_plan_requests
+            from zf.runtime.kanban_proposals import pending_kanban_proposals
+
+            events = EventWriter(event_log_from_project(ctx.state_dir, config=ctx.config)).event_log.read_all()
+            pending_proposals = pending_kanban_proposals(events)
+            pending_plans = pending_kanban_plan_requests(events)
+        except Exception:
+            events = []
+            pending_proposals = []
+            pending_plans = []
+
+        proposals_by_thread: dict[str, list[dict[str, Any]]] = {}
+        for prop in pending_proposals:
+            prop_tid = str(prop.get("thread_key") or "").strip() or default_tid
+            proposals_by_thread.setdefault(prop_tid, []).append(prop)
+        plans_by_thread: dict[str, list[dict[str, Any]]] = {}
+        for plan in pending_plans:
+            plan_tid = str(plan.get("thread_key") or plan.get("thread_id") or "").strip() or default_tid
+            plans_by_thread.setdefault(plan_tid, []).append(plan)
+
+        enriched: list[dict[str, Any]] = []
+        counts = {"needs_you": 0, "working": 0, "pinned": 0, "active": 0, "settled": 0, "archived": 0}
+        for meta in threads:
+            if meta.get("scope_kind") in {"subagent", "side_chat"}:
+                continue
+            tid = meta["thread_id"]
+            t_turns = turns_by_thread.get(tid, [])
+            t_pending: list[dict[str, Any]] = []
+            seen_proposal_events: set[str] = set()
+            seen_plan_events: set[str] = set()
+            for turn in t_turns:
+                for inter in pending_by_turn.get(str(turn.get("turn_id") or ""), []):
+                    t_pending.append(inter)
+                    inter_req = inter.get("request") or {}
+                    peid = str(inter_req.get("proposal_event_id") or "").strip()
+                    if peid:
+                        seen_proposal_events.add(peid)
+                    reid = str(inter_req.get("request_event_id") or "").strip()
+                    if reid:
+                        seen_plan_events.add(reid)
+            for prop in proposals_by_thread.get(tid, []):
+                peid = str(prop.get("proposal_event_id") or "").strip()
+                if peid and peid in seen_proposal_events:
+                    continue
+                t_pending.append(prop)
+            for plan in plans_by_thread.get(tid, []):
+                reid = str(plan.get("request_event_id") or "").strip()
+                if reid and reid in seen_plan_events:
+                    continue
+                t_pending.append(plan)
+            bucket, priority = _derive_thread_bucket(meta=meta, turns=t_turns, pending_interactions=t_pending)
+            counts[bucket] = counts.get(bucket, 0) + 1
+            latest = t_turns[-1] if t_turns else None
+            from zf.runtime.control_actions_workbench import get_l1_thread_lock
+
+            l1_lock = get_l1_thread_lock(ctx.state_dir, tid)
+            enriched.append({
+                **meta,
+                "bucket": bucket,
+                "priority": priority,
+                "turn_count": len(t_turns),
+                "pending_count": len(t_pending),
+                "latest_state": str((latest or {}).get("state") or "idle"),
+                "latest_backend": str((latest or {}).get("backend") or ""),
+                "latest_updated_at": str((latest or {}).get("updated_at") or meta.get("updated_at") or ""),
+                "l1_read_only_lock": l1_lock,
+            })
+        enriched.sort(key=lambda item: (item["priority"], item["pin_order"], item["latest_updated_at"]))
+
+        # Passive child activity & tasks summary (solves Activity drawer 0-badge blindspot).
+        try:
+            tasks = TaskStore(ctx.state_dir / "kanban.json").list_tasks() if (ctx.state_dir / "kanban.json").is_file() else []
+            child_proj = build_child_activity_projection(
+                events,
+                tasks=tasks,
+                project_id=project_id,
+                turns=all_turns,
+            )
+            child_items = list(child_proj.get("items") or [])[:40]
+        except Exception:
+            child_items = []
+
+        from zf.web.claude_sdk_headless import sdk_available as claude_sdk_available
+        from zf.web.codex_app_server_pool import CODEX_APP_SERVER_POOL, codex_pool_enabled
+
+        claude_driver_env = str(os.environ.get("ZF_KANBAN_AGENT_CLAUDE_DRIVER", "auto")).strip().lower()
+        claude_uses_sdk = claude_driver_env != "cli" and claude_sdk_available()
+        provider_drivers = {
+            "codex-headless": {
+                "effective_driver": "codex_app_server_pool" if codex_pool_enabled(["codex"]) else "codex_app_server",
+                "pool": CODEX_APP_SERVER_POOL.stats(),
+            },
+            "claude-headless": {
+                "effective_driver": "claude_agent_sdk" if claude_uses_sdk else "cli_stream_json",
+                "sdk_installed": claude_sdk_available(),
+                "fallback_reason": "" if claude_uses_sdk else ("explicit cli driver" if claude_driver_env == "cli" else "claude_agent_sdk not installed"),
+            },
+            "antigravity-headless": {"effective_driver": "acp"},
+            "dsh-headless": {"effective_driver": "acp"},
+            "qoder-headless": {"effective_driver": "acp"},
+        }
+
+        try:
+            from zf.web.projections.workbench_cache import WorkbenchProjectionCache
+
+            l3_needs_you = WorkbenchProjectionCache(ctx.state_dir).query_needs_you(limit=30)
+        except Exception:
+            l3_needs_you = {"view": "needs_you", "total_count": 0, "needs_you_task_ids": [], "items": []}
+
+        return JSONResponse({
+            "schema_version": "main-bot-overview.v1",
+            "project_id": project_id,
+            "conversation_id": conversation_id,
+            "default_thread_id": default_tid,
+            "counts": counts,
+            "threads": enriched,
+            "l3_needs_you": l3_needs_you,
+            "child_activities": child_items,
+            "pending_plan_requests": pending_plans[:20],
+            "provider_drivers": provider_drivers,
+            "git_hooks": git_push_hook_digest(ctx.project_root),
+        })
+
+    @router.post("/api/projects/{project_id}/main-bot/threads")
+    async def create_thread(
+        project_id: str,
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_zf_web_token: str | None = Header(default=None),
+    ) -> JSONResponse:
+        denied = auth("chat-orchestrator", request, authorization, x_zf_web_token)
+        if denied is not None:
+            return denied
+        ctx = resolve_ctx(project_id)
+        payload = await _request_json(request)
+        scope_kind = str(payload.get("scope_kind") or "project").strip()
+        if scope_kind not in {"project", "task", "issue", "scratch", "side_chat"}:
+            raise HTTPException(400, f"unsupported scope_kind: {scope_kind}")
+        tid = str(payload.get("thread_id") or f"mb-{uuid.uuid4().hex[:12]}").strip()
+        title = str(payload.get("title") or ("Side chat" if scope_kind == "side_chat" else ("Scratch" if scope_kind == "scratch" else "New chat"))).strip()
+        conversation_id = str(payload.get("conversation_id") or f"kanban-agent:{project_id}")
+        item = MainBotThreadMetaStore(ctx.state_dir).ensure_thread(
+            project_id=project_id,
+            conversation_id=conversation_id,
+            thread_id=tid,
+            title=title,
+            scope_kind=scope_kind,
+            linked_issue=payload.get("linked_issue") if isinstance(payload.get("linked_issue"), dict) else None,
+        )
+        return JSONResponse({"ok": True, "thread": item}, status_code=201)
+
+    @router.patch("/api/projects/{project_id}/main-bot/threads/{thread_id}")
+    async def patch_thread(
+        project_id: str,
+        thread_id: str,
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_zf_web_token: str | None = Header(default=None),
+    ) -> JSONResponse:
+        denied = auth("chat-orchestrator", request, authorization, x_zf_web_token)
+        if denied is not None:
+            return denied
+        ctx = resolve_ctx(project_id)
+        payload = await _request_json(request)
+        conversation_id = str(payload.get("conversation_id") or f"kanban-agent:{project_id}")
+        # Support scratch promotion (`promote: true`) -> scope_kind='project'.
+        patch = dict(payload)
+        if patch.pop("promote", False):
+            patch["scope_kind"] = "project"
+        updated = MainBotThreadMetaStore(ctx.state_dir).update_thread(
+            project_id=project_id,
+            conversation_id=conversation_id,
+            thread_id=thread_id,
+            patch=patch,
+        )
+        return JSONResponse({"ok": True, "thread": updated})
+
+    @router.get("/api/projects/{project_id}/main-bot/search")
+    def search_messages(
+        project_id: str,
+        q: str = "",
+        thread_id: str = "",
+        limit: int = 30,
+    ) -> JSONResponse:
+        ctx = resolve_ctx(project_id)
+        meta = MainBotThreadMetaStore(ctx.state_dir)
+        items = meta.search_fts(
+            project_id=project_id,
+            query=q,
+            thread_id=thread_id,
+            limit=limit,
+        )
+        peer_pid = alias_project_id(project_id)
+        if peer_pid and len(items) < limit:
+            seen = {(i.get("message_id"), i.get("thread_id")) for i in items}
+            for item in meta.search_fts(
+                project_id=peer_pid,
+                query=q,
+                thread_id=thread_id,
+                limit=limit,
+            ):
+                key = (item.get("message_id"), item.get("thread_id"))
+                if key not in seen:
+                    items.append(item)
+                    seen.add(key)
+                    if len(items) >= limit:
+                        break
+        return JSONResponse({"query": q, "items": items, "engine": "sqlite_fts5"})
+
+    @router.get("/api/projects/{project_id}/main-bot/model-catalog")
+    def cached_model_catalog(
+        project_id: str,
+        backend: str = "codex-headless",
+        thread_key: str = "",
+        task_id: str = "",
+        refresh: bool = False,
+    ) -> JSONResponse:
+        ctx = resolve_ctx(project_id)
+        return JSONResponse(
+            provider_model_catalog(
+                ctx.project_root,
+                backend=backend,
+                state_dir=ctx.state_dir,
+                thread_key=thread_key,
+                task_id=task_id,
+                refresh=refresh,
+            )
+        )
+
+    @router.post("/api/projects/{project_id}/main-bot/threads/{thread_id}/compact")
+    async def compact_thread(
+        project_id: str,
+        thread_id: str,
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_zf_web_token: str | None = Header(default=None),
+    ) -> JSONResponse:
+        denied = auth("chat-orchestrator", request, authorization, x_zf_web_token)
+        if denied is not None:
+            return denied
+        ctx = resolve_ctx(project_id)
+        payload = await _request_json(request)
+        conversation_id = str(payload.get("conversation_id") or f"kanban-agent:{project_id}")
+        res = execute_thread_compact(
+            ctx.state_dir,
+            ctx.project_root,
+            project_id=project_id,
+            conversation_id=conversation_id,
+            thread_id=thread_id,
+            custom_summary=str(payload.get("summary") or ""),
+            instructions=str(payload.get("instructions") or ""),
+        )
+        emit(ctx, "agent.session.compacted", {
+            "project_id": project_id,
+            "thread_id": thread_id,
+            "summary_id": res["summary_id"],
+            "covered_count": res["covered_count"],
+            "reset_backends": res["reset_backends"],
+        })
+        return JSONResponse(res)
+
+    @router.post("/api/projects/{project_id}/main-bot/threads/{thread_id}/clear")
+    async def clear_thread(
+        project_id: str,
+        thread_id: str,
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_zf_web_token: str | None = Header(default=None),
+    ) -> JSONResponse:
+        denied = auth("chat-orchestrator", request, authorization, x_zf_web_token)
+        if denied is not None:
+            return denied
+        ctx = resolve_ctx(project_id)
+        res = execute_thread_clear(ctx.state_dir, ctx.project_root, thread_id=thread_id)
+        emit(ctx, "agent.session.cleared", {
+            "project_id": project_id,
+            "thread_id": thread_id,
+            "reset_backends": res["reset_backends"],
+        })
+        return JSONResponse(res)
+
+    @router.post("/api/projects/{project_id}/main-bot/queue/{queue_id}/edit-lease")
+    async def lease_queue_item(
+        project_id: str,
+        queue_id: str,
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_zf_web_token: str | None = Header(default=None),
+    ) -> JSONResponse:
+        denied = auth("webchat-queue", request, authorization, x_zf_web_token)
+        if denied is not None:
+            return denied
+        payload = await _request_json(request)
+        if payload.get("release") is True:
+            QUEUE_EDIT_LEASES.release(queue_id)
+            return JSONResponse({"ok": True, "queue_id": queue_id, "leased": False})
+        lease = QUEUE_EDIT_LEASES.acquire(queue_id, owner=str(payload.get("owner") or "web"))
+        return JSONResponse({"ok": True, **lease})
+
+    @router.patch("/api/projects/{project_id}/main-bot/queue/{queue_id}")
+    async def edit_queue_item(
+        project_id: str,
+        queue_id: str,
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_zf_web_token: str | None = Header(default=None),
+    ) -> JSONResponse:
+        denied = auth("webchat-queue", request, authorization, x_zf_web_token)
+        if denied is not None:
+            return denied
+        ctx = resolve_ctx(project_id)
+        payload = await _request_json(request)
+        try:
+            item = update_queued_item(ctx.state_dir, project_id=project_id, queue_id=queue_id, message=str(payload.get("message") or ""))
+        except KeyError:
+            raise HTTPException(404, "queued item not found") from None
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return JSONResponse({"ok": True, "item": item})
+
+    @router.post("/api/projects/{project_id}/main-bot/queue/reorder")
+    async def reorder_queue(
+        project_id: str,
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_zf_web_token: str | None = Header(default=None),
+    ) -> JSONResponse:
+        denied = auth("webchat-queue", request, authorization, x_zf_web_token)
+        if denied is not None:
+            return denied
+        ctx = resolve_ctx(project_id)
+        payload = await _request_json(request)
+        ordered = reorder_queued_items(
+            ctx.state_dir,
+            project_id=project_id,
+            thread_id=str(payload.get("thread_id") or ""),
+            queue_ids=list(payload.get("queue_ids") or []),
+        )
+        return JSONResponse({"ok": True, "queue_ids": ordered})
+
+    @router.get("/api/projects/{project_id}/main-bot/turns/{turn_id}/diagnostics")
+    def turn_diagnostics(project_id: str, turn_id: str) -> JSONResponse:
+        ctx = resolve_ctx(project_id)
+        turns = AgentTurnStore(ctx.state_dir)
+        try:
+            turn = turns.get(turn_id)
+            if str(turn.get("project_id") or "") != project_id:
+                raise AgentTurnNotFound(turn_id)
+            parts = turns.replay_parts(turn_id, after_seq=0, limit=100).get("items") or []
+        except AgentTurnNotFound:
+            raise HTTPException(404, "turn not found") from None
+        return JSONResponse(build_turn_diagnostics(turn, parts=parts))
+
+    @router.get("/api/projects/{project_id}/main-bot/threads/{thread_id}/checkpoints")
+    def get_checkpoints(project_id: str, thread_id: str) -> JSONResponse:
+        ctx = resolve_ctx(project_id)
+        items = list_thread_checkpoints(ctx.state_dir, project_id=project_id, thread_id=thread_id)
+        return JSONResponse({"thread_id": thread_id, "checkpoints": items})
+
+    @router.post("/api/projects/{project_id}/main-bot/threads/{thread_id}/checkpoints")
+    async def create_checkpoint(
+        project_id: str,
+        thread_id: str,
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_zf_web_token: str | None = Header(default=None),
+    ) -> JSONResponse:
+        denied = auth("chat-orchestrator", request, authorization, x_zf_web_token)
+        if denied is not None:
+            return denied
+        ctx = resolve_ctx(project_id)
+        payload = await _request_json(request)
+        chk = capture_turn_checkpoint(
+            ctx.state_dir,
+            ctx.project_root,
+            project_id=project_id,
+            thread_id=thread_id,
+            turn_id=str(payload.get("turn_id") or f"manual-{uuid.uuid4().hex[:8]}"),
+            prompt_preview=str(payload.get("prompt_preview") or "Manual checkpoint"),
+        )
+        if chk is None:
+            raise HTTPException(409, "unable to capture git checkpoint in project root")
+        return JSONResponse({"ok": True, "checkpoint": chk}, status_code=201)
+
+    @router.post("/api/projects/{project_id}/main-bot/threads/{thread_id}/rewind")
+    async def rewind_thread(
+        project_id: str,
+        thread_id: str,
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_zf_web_token: str | None = Header(default=None),
+    ) -> JSONResponse:
+        denied = auth("chat-orchestrator", request, authorization, x_zf_web_token)
+        if denied is not None:
+            return denied
+        ctx = resolve_ctx(project_id)
+        payload = await _request_json(request)
+        try:
+            res = rewind_to_checkpoint(
+                ctx.state_dir,
+                ctx.project_root,
+                project_id=project_id,
+                thread_id=thread_id,
+                checkpoint_id=str(payload.get("checkpoint_id") or ""),
+                restore_files=bool(payload.get("restore_files")),
+            )
+        except KeyError:
+            raise HTTPException(404, "checkpoint not found") from None
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        emit(ctx, "agent.session.rewound", {
+            "project_id": project_id,
+            "thread_id": thread_id,
+            "checkpoint_id": res["checkpoint_id"],
+            "restore_files": res["restore_files"],
+            "files_restored": res["files_restored"],
+        })
+        return JSONResponse(res)
+
+    @router.get("/api/projects/{project_id}/main-bot/diff")
+    def get_diff(project_id: str, base_ref: str = "") -> JSONResponse:
+        ctx = resolve_ctx(project_id)
+        try:
+            rel_state = ctx.state_dir.resolve().relative_to(ctx.project_root.resolve()).as_posix().rstrip("/") + "/"
+            excludes = (rel_state, ".zf/")
+        except ValueError:
+            excludes = (".zf/",)
+        return JSONResponse(workspace_git_diff(ctx.project_root, base_ref=base_ref, exclude_prefixes=excludes))
+
+    @router.get("/api/projects/{project_id}/main-bot/files")
+    def get_files(project_id: str, q: str = "", limit: int = 80) -> JSONResponse:
+        ctx = resolve_ctx(project_id)
+        return JSONResponse({"items": list_workspace_files(ctx.project_root, query=q, limit=limit)})
+
+    @router.get("/api/projects/{project_id}/main-bot/file")
+    def get_file(project_id: str, path: str = "") -> JSONResponse:
+        ctx = resolve_ctx(project_id)
+        try:
+            return JSONResponse(read_workspace_file(ctx.project_root, path))
+        except FileNotFoundError:
+            raise HTTPException(404, "file not found") from None
+
+    @router.get("/api/projects/{project_id}/main-bot/memory")
+    def get_memory(project_id: str) -> JSONResponse:
+        ctx = resolve_ctx(project_id)
+        return JSONResponse(MainBotMemoryStore(ctx.state_dir).read())
+
+    @router.put("/api/projects/{project_id}/main-bot/memory")
+    async def put_memory(
+        project_id: str,
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_zf_web_token: str | None = Header(default=None),
+    ) -> JSONResponse:
+        denied = auth("chat-orchestrator", request, authorization, x_zf_web_token)
+        if denied is not None:
+            return denied
+        ctx = resolve_ctx(project_id)
+        payload = await _request_json(request)
+        res = MainBotMemoryStore(ctx.state_dir).write(
+            str(payload.get("content") or ""),
+            actor=str(payload.get("actor") or "owner"),
+            reason=str(payload.get("reason") or "manual_edit"),
+            user_prompt_context=str(payload.get("user_prompt_context") or ""),
+            enforce_zombie_guard=bool(payload.get("enforce_zombie_guard")),
+        )
+        return JSONResponse(res)
+
+    @router.post("/api/projects/{project_id}/main-bot/memory/undo")
+    async def undo_memory(
+        project_id: str,
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_zf_web_token: str | None = Header(default=None),
+    ) -> JSONResponse:
+        denied = auth("chat-orchestrator", request, authorization, x_zf_web_token)
+        if denied is not None:
+            return denied
+        ctx = resolve_ctx(project_id)
+        payload = await _request_json(request)
+        try:
+            res = MainBotMemoryStore(ctx.state_dir).undo(str(payload.get("entry_id") or ""))
+        except KeyError:
+            raise HTTPException(404, "memory history entry not found") from None
+        except PermissionError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return JSONResponse(res)
+
+    @router.post("/api/projects/{project_id}/main-bot/secrets")
+    async def store_secret(
+        project_id: str,
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_zf_web_token: str | None = Header(default=None),
+    ) -> JSONResponse:
+        denied = auth("chat-orchestrator", request, authorization, x_zf_web_token)
+        if denied is not None:
+            return denied
+        ctx = resolve_ctx(project_id)
+        payload = await _request_json(request)
+        try:
+            res = SecretVaultHelper(ctx.state_dir).store_secret(
+                name=str(payload.get("name") or "secret"),
+                value=str(payload.get("value") or ""),
+                thread_id=str(payload.get("thread_id") or ""),
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        # Record ONLY the opaque ref (never plaintext!) in events.jsonl.
+        emit(ctx, "agent.session.secret.stored", {
+            "project_id": project_id,
+            "name": res["name"],
+            "secret_ref": res["secret_ref"],
+            "mode": res["mode"],
+        })
+        return JSONResponse(res, status_code=201)
+
+    @router.get("/api/projects/{project_id}/main-bot/skills-commands")
+    def skills_and_commands(project_id: str) -> JSONResponse:
+        ctx = resolve_ctx(project_id)
+        return JSONResponse({
+            "commands": list(_BUILTIN_SLASH_COMMANDS),
+            "skills": _discover_skills(ctx.project_root),
+        })
+
+    @router.post("/api/projects/{project_id}/main-bot/html-preview")
+    async def html_preview(
+        project_id: str,
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_zf_web_token: str | None = Header(default=None),
+    ) -> JSONResponse:
+        denied = auth("chat-orchestrator", request, authorization, x_zf_web_token)
+        if denied is not None:
+            return denied
+        payload = await _request_json(request)
+        try:
+            return JSONResponse(sanitize_inline_html_prologue(str(payload.get("html") or "")))
+        except (PermissionError, ValueError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    # --- ZF-SPEC-009: Main Bot PRD Preview / Approve & Unified Workflow Preview ---
+    @router.get("/api/projects/{project_id}/main-bot/threads/{thread_id:path}/prd/preview")
+    def thread_prd_preview(
+        project_id: str,
+        thread_id: str,
+        revision: int = 1,
+        digest: str = "",
+    ) -> JSONResponse:
+        from zf.web.main_bot_prd import MainBotPrdError, preview_main_bot_prd
+
+        ctx = resolve_ctx(project_id)
+        events = EventWriter(event_log_from_project(ctx.state_dir, config=ctx.config)).event_log.read_all()
+        try:
+            return JSONResponse(
+                preview_main_bot_prd(
+                    ctx.state_dir,
+                    events,
+                    project_id=project_id,
+                    thread_id=thread_id,
+                    revision=revision,
+                    digest=digest,
+                )
+            )
+        except MainBotPrdError as exc:
+            raise HTTPException(exc.status_code, {"code": exc.code, "reason": str(exc)}) from exc
+
+    @router.get("/api/projects/{project_id}/main-bot/threads/{thread_id:path}/prd")
+    def thread_prd_list(project_id: str, thread_id: str) -> JSONResponse:
+        from zf.web.main_bot_prd import list_thread_prds
+
+        ctx = resolve_ctx(project_id)
+        events = EventWriter(event_log_from_project(ctx.state_dir, config=ctx.config)).event_log.read_all()
+        return JSONResponse(
+            list_thread_prds(
+                ctx.state_dir,
+                events,
+                project_id=project_id,
+                thread_id=thread_id,
+                project_root=ctx.project_root,
+            )
+        )
+
+    @router.post("/api/projects/{project_id}/main-bot/threads/{thread_id:path}/prd/publish")
+    async def thread_prd_publish(
+        project_id: str,
+        thread_id: str,
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_zf_web_token: str | None = Header(default=None),
+    ) -> JSONResponse:
+        from zf.web.main_bot_prd import MainBotPrdError, publish_main_bot_prd
+
+        denied = auth("chat-orchestrator", request, authorization, x_zf_web_token)
+        if denied is not None:
+            return denied
+        ctx = resolve_ctx(project_id)
+        payload = await _request_json(request)
+        writer = EventWriter(event_log_from_project(ctx.state_dir, config=ctx.config))
+        try:
+            res = publish_main_bot_prd(
+                ctx.state_dir,
+                ctx.project_root,
+                writer,
+                project_id=project_id,
+                conversation_id=str(payload.get("conversation_id") or f"kanban-agent:{project_id}"),
+                thread_id=thread_id,
+                title=str(payload.get("title") or ""),
+                markdown=str(payload.get("markdown") or ""),
+                source_path=str(payload.get("source_path") or ""),
+                turn_id=str(payload.get("turn_id") or ""),
+            )
+            return JSONResponse(res, status_code=201)
+        except MainBotPrdError as exc:
+            raise HTTPException(exc.status_code, {"code": exc.code, "reason": str(exc)}) from exc
+
+    @router.post("/api/projects/{project_id}/main-bot/threads/{thread_id:path}/prd/approve")
+    async def thread_prd_approve(
+        project_id: str,
+        thread_id: str,
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_zf_web_token: str | None = Header(default=None),
+    ) -> JSONResponse:
+        from zf.web.main_bot_prd import MainBotPrdError, approve_main_bot_prd
+
+        denied = auth("create-task", request, authorization, x_zf_web_token)
+        if denied is not None:
+            return denied
+        ctx = resolve_ctx(project_id)
+        payload = await _request_json(request)
+        writer = EventWriter(event_log_from_project(ctx.state_dir, config=ctx.config))
+        try:
+            res = approve_main_bot_prd(
+                ctx.state_dir,
+                ctx.project_root,
+                ctx.config,
+                writer,
+                project_id=project_id,
+                conversation_id=str(payload.get("conversation_id") or f"kanban-agent:{project_id}"),
+                thread_id=thread_id,
+                revision=int(payload.get("revision") or 0),
+                artifact_ref=str(payload.get("artifact_ref") or ""),
+                artifact_digest=str(payload.get("artifact_digest") or ""),
+                task_id=str(payload.get("task_id") or ""),
+                auto_match_workflow=bool(payload.get("auto_match_workflow", True)),
+            )
+            return JSONResponse(res)
+        except MainBotPrdError as exc:
+            raise HTTPException(exc.status_code, {"code": exc.code, "reason": str(exc)}) from exc
+
+    @router.post("/api/projects/{project_id}/main-bot/workflow-preview")
+    async def main_bot_workflow_preview(
+        project_id: str,
+        request: Request,
+    ) -> JSONResponse:
+        from zf.web.main_bot_workflow_preview import build_main_bot_workflow_preview
+
+        ctx = resolve_ctx(project_id)
+        payload = await _request_json(request)
+        res = build_main_bot_workflow_preview(
+            ctx.state_dir,
+            ctx.project_root,
+            ctx.config,
+            project_id=project_id,
+            payload=payload,
+        )
+        return JSONResponse(res, status_code=200 if res.get("ok") else 404)
+
+    return router
+
+
+__all__ = ["build_main_bot_router"]

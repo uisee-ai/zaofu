@@ -23,6 +23,7 @@ class ProjectConfig:
     setup_script: str = ""
     setup_inputs: list[str] = field(default_factory=list)
     setup_scope: str = "workspace"
+    terminal_providers: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -35,6 +36,11 @@ class SessionConfig:
     # — a recurring "wrong tmux layout" trap. Still overridable per config /
     # profile (set tmux_layout: window_per_role to opt back into legacy).
     tmux_layout: str = "pane_grid"
+    # Private server isolation mode: "private" runs an isolated per-project
+    # tmux server via `-S <short_socket> -f /dev/null`; "legacy" uses the
+    # host default tmux server (or TMUX_TMPDIR when set).
+    tmux_socket_mode: str = "private"
+    tmux_socket_path: str = ""
 
 
 @dataclass
@@ -223,11 +229,13 @@ class ProviderSessionConfig:
     agent: str = ""
     max_parallel_agents: int | None = None  # 0: no harness result ceiling; provider default.
     native_delegation: bool | None = None
-    sandbox: str = ""  # Explicit Codex workspace sandbox; empty preserves legacy policy.
+    sandbox: str = ""  # Explicit provider sandbox ("workspace-write" | "read-only"); empty preserves legacy policy.
 
     def __post_init__(self) -> None:
-        if self.sandbox not in ("", "workspace-write"):
-            raise ValueError("ProviderSessionConfig.sandbox must be workspace-write or empty")
+        if self.sandbox not in ("", "workspace-write", "read-only"):
+            raise ValueError(
+                "ProviderSessionConfig.sandbox must be workspace-write, read-only, or empty"
+            )
         if self.native_delegation is not None and not isinstance(self.native_delegation, bool):
             raise ValueError("ProviderSessionConfig.native_delegation must be boolean")
         if self.max_parallel_agents is not None:
@@ -1351,6 +1359,24 @@ class WorkdirConfig:
     provision_paths: list[str] = field(default_factory=list)
     # Required outputs of provisioning/setup, checked before execution.
     required_paths: list[str] = field(default_factory=list)
+    # Content-addressed read-only input bundles (e.g. untracked PRD dirs) frozen
+    # once under state_dir and symlinked into every worktree to avoid N-way copies.
+    frozen_input_dirs: list[str] = field(default_factory=list)
+    # Reader checkout policy (Judge / Verify / Candidate Verify):
+    # - auto (default): zero-checkout for pure-report Judge + reuse clean matching
+    #   candidates/<pdd_id>/worktree for Candidate Verify; isolated detached
+    #   worktree for task-level Verify/Review.
+    # - reuse_if_idle: auto + also reuse clean idle writer worktree when HEAD == target.
+    # - zero_checkout: 0 worktrees for all reader roles (read-only inspection via project_root).
+    # - isolated: legacy per-reader detached worktree for every reader role.
+    reader_checkout_mode: str = "auto"
+    # Reader write-protection mode:
+    # - hook (default): L0-a PreToolUse hook blocks source/worktree writes for reader roles.
+    # - provider_readonly: hook + provider-native hard read-only sandbox on Codex
+    #   (--sandbox read-only --ask-for-approval never --add-dir <state_dir>) and
+    #   Claude Code (--disallowedTools Write Edit MultiEdit NotebookEdit).
+    # - off: disable automatic reader sandbox guards.
+    reader_sandbox: str = "hook"
 
 
 @dataclass
@@ -1384,6 +1410,44 @@ class GitIsolationConfig:
     # judge.passed). Shipping at integration would merge un-judged code. Default
     # off; the cj-min run sets this true with ship_target_branch=cj-min.
     auto_ship_on_judge_passed: bool = False
+    # Design 219 continuous delivery landing pipeline & workbench guardrails
+    landing_mode: str = "local_trunk"  # local_trunk | remote_pr
+    landing_use_isolated_worktree: bool = False
+    landing_require_reverify_on_drift: bool = True
+    landing_queue_max_drift_retests: int = 3
+    landing_queue_batch_merge_enabled: bool = False
+    landing_queue_batch_max_size: int = 4
+    allowed_agent_branch_patterns: list[str] = field(
+        default_factory=lambda: ["worker/*", "task/*", "candidate/*", "feat/*", "fix/*"]
+    )
+    conflict_preflight_merge_tree_check: bool = True
+    conflict_auto_resolve_low_risk: bool = False
+    conflict_high_risk_path_globs: list[str] = field(
+        default_factory=lambda: [
+            "src/zf/core/events/**",
+            "src/zf/core/task/schema.py",
+            "src/zf/core/config/schema.py",
+            "**/migrations/**",
+        ]
+    )
+    cleanup_after_ship_enabled: bool = False
+    cleanup_auto_archive_iteration: bool = False
+    cleanup_prove_squash_rebase_equivalence: bool = True
+    cleanup_keep_when: str = "uncommitted"
+    worktree_bootstrap_shared_directories: list[str] = field(default_factory=list)
+    worktree_bootstrap_copy_gitignored_files: list[str] = field(default_factory=list)
+    remote_pr_match_head_commit: bool = True
+    remote_pr_auto_detect_merge_queue: bool = True
+    post_ship_unreviewed_reminder_hours: int = 24
+    post_ship_security_check_on_merge: bool = False
+    receipt_require_tested_sha_match: bool = True
+    receipt_require_five_dim_merge_risk: bool = True
+    receipt_block_credentialed_verify_on_fork_pr: bool = True
+    takeover_lease_ttl_seconds: int = 7200
+    active_kanban_soft_cap: int = 150
+    projection_sqlite_cache: bool = True
+    isolate_background_spend: bool = True
+    abandoned_pr_inactivity_days: int = 7
 
 
 @dataclass
@@ -1610,12 +1674,22 @@ class RuntimeWebTerminalConfig:
 
 
 @dataclass
+class RuntimeProviderHomeConfig:
+    """Shared Provider Home mode across roles (Codex & Claude Code)."""
+
+    mode: str = "legacy_private"  # legacy_private | user_shared | service_shared
+    service_codex_home: str = ""
+    service_claude_config_dir: str = ""
+
+
+@dataclass
 class RuntimeConfig:
     durable_mailbox: DurableMailboxConfig = field(default_factory=DurableMailboxConfig)
     host_watchdog_seconds: float = 0.0  # opt-in external main-loop watchdog
     host_verification: HostVerificationConfig = field(default_factory=HostVerificationConfig)
     task_publication: TaskPublicationConfig = field(default_factory=TaskPublicationConfig)
     workdirs: WorkdirConfig = field(default_factory=WorkdirConfig)
+    provider_home: RuntimeProviderHomeConfig = field(default_factory=RuntimeProviderHomeConfig)
     git: GitIsolationConfig = field(default_factory=GitIsolationConfig)
     skills: RuntimeSkillsConfig = field(default_factory=RuntimeSkillsConfig)
     run_manager: RuntimeRunManagerConfig = field(

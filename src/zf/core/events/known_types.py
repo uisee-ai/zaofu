@@ -144,6 +144,8 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset({
     "task.attempt.delivery_claimed", "task.attempt.sent",
     "task.attempt.superseded", "task.attempt.result_rejected",
     "task.attempt.shadow_mismatch", "task.attempt.shadow.compared",
+    "task.attempt.takeover.granted", "task.attempt.takeover.released",
+    "task.session.adopted", "task.resume.targeted",
     "task.source.published", "task.doc.published", "task.doc.updated",
     "task.doc.ingest.rejected",
     "task.progress.projected", "task.progress.note",
@@ -457,6 +459,8 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset({
     "agent.session.interaction.answered", "agent.session.queue.recorded",
     "agent.session.control.recorded", "agent.session.turn.recovery_queued",
     "agent.session.turn.recovery_failed",
+    "agent.session.compacted", "agent.session.cleared",
+    "agent.session.rewound", "agent.session.secret.stored",
     "agent.artifact.captured", "agent.artifact.published",
     "agent.artifact.adopted", "agent.profile.proposed", "agent.profile.applied",
     "provider.permission.snapshot.recorded",
@@ -678,9 +682,10 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset({
     # on main → refused to rewrite (safety). Operator or LLM
     # orchestrator must resolve (e.g. force-merge, manual rebase).
     "task.baseline_diverged",
-    # Agent (stream-json transport)
+    # Agent (stream-json / codex-app-server transports)
     "agent.thinking", "agent.text", "agent.tool.use", "agent.tool.result",
     "agent.usage", "agent.api_blocked", "agent.timeout",
+    "agent.turn.dispatched", "agent.turn.completed",
     "controller.usage.receipt",
     "controller.execution.started",
     "controller.execution.finished",  # Bound accounting projection; not another native cost sample.
@@ -872,6 +877,7 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset({
 
     # Namespaced hook events (explicit backend origin).
     "claude.hook.pre_tool_use", "claude.hook.post_tool_use", "claude.hook.stop",
+    "claude.hook.stop_failure",
     # Codex hook events reserved for LH-3.5 (config + adapter arrive there).
     "codex.hook.session_start", "codex.hook.user_prompt_submit",
     "codex.hook.pre_tool_use", "codex.hook.post_tool_use", "codex.hook.stop",
@@ -888,6 +894,21 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset({
     "circuit.tripped",               # breaker refuses dispatch (role, task)
     "circuit.closed",                # breaker reset after success probe
     "role.suspended.circuit",        # per-role breaker opened
+    # Design 219: continuous delivery workbench, handoff, landing & attention
+    "task.escalated_from_l1",
+    "task.checkpoint.updated",
+    "review.notes.dispatched",
+    "ship.preflight.conflict_detected",
+    "ship.queue.promoted_aging",
+    "ship.conflict.classified",
+    "receipt.stale_marked",
+    "task.takeover.acquired",
+    "task.takeover.handed_back",
+    "ship.pr.synced",
+    "ship.pr.merged",
+    "board.iteration.archived",
+    "inbox.item.resolved",
+    "inbox.item.restored",
     # Human
     "human.escalate", "human.note", "human.resolved",
     # Misc

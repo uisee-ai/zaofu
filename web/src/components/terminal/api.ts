@@ -44,11 +44,21 @@ export async function fetchTerminalSessions(projectId: string): Promise<Terminal
   return responseJson<TerminalSessionsPage>(response);
 }
 
+export interface CreateTerminalOptions {
+  linked_task_id?: string;
+  linked_binding_key?: string;
+  link_mode?: "standalone" | "takeover" | "resume";
+  stage?: string;
+  resume_native?: boolean;
+  resume_provider_session_id?: string;
+}
+
 export async function createTerminalSession(
   projectId: string,
   provider: TerminalProvider,
   slot: string,
   title: string,
+  options?: CreateTerminalOptions,
 ): Promise<TerminalMutationResponse> {
   const response = await fetch(projectTerminalPrefix(projectId), {
     method: "POST",
@@ -57,7 +67,7 @@ export async function createTerminalSession(
       "Content-Type": "application/json",
       ...actionHeaders(),
     },
-    body: JSON.stringify({ provider, slot, title }),
+    body: JSON.stringify({ provider, slot, title, ...(options ?? {}) }),
   });
   return responseJson<TerminalMutationResponse>(response);
 }

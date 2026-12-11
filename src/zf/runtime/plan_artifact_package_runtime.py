@@ -37,10 +37,39 @@ def _synthesized_plan_payload(
 
 
 def plan_output_payload(
-    trigger_payload: dict[str, Any], artifact_payload: dict[str, Any],
+    trigger_payload: dict[str, Any],
+    artifact_payload: dict[str, Any],
+    *,
+    state_dir: Any = None,
+    project_root: Any = None,
+    fanout_id: str = "",
+    manifest: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Separate a new Plan output from the package used as its input."""
+    """Separate a new Plan output from the package used as its input and materialize inline ports."""
     payload = dict(artifact_payload)
+    if state_dir is not None and project_root is not None and fanout_id:
+        import json as _json
+        from pathlib import Path as _Path
+        from zf.runtime.task_map_mechanical_gate import materialize_inline_plan_outputs
+
+        child_report = None
+        expected = (manifest or {}).get("expected_children") or []
+        if len(expected) == 1 and isinstance(expected[0], dict):
+            only_cid = str(expected[0].get("child_id") or "")
+            if only_cid:
+                rep_path = _Path(state_dir) / "fanouts" / fanout_id / "children" / only_cid / "report.json"
+                if rep_path.is_file():
+                    try:
+                        child_report = _json.loads(rep_path.read_text(encoding="utf-8"))
+                    except Exception:
+                        child_report = None
+        payload = materialize_inline_plan_outputs(
+            state_dir=_Path(state_dir),
+            project_root=_Path(project_root),
+            fanout_id=fanout_id,
+            artifact_payload=payload,
+            report=child_report,
+        )
     input_ref = str(trigger_payload.get("task_map_ref") or "").strip()
     output_ref = str(payload.get("task_map_ref") or "").strip()
     if output_ref and output_ref != input_ref:

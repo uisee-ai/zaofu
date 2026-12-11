@@ -775,6 +775,19 @@ def _release_archived_task_stage_slot(
 ) -> bool:
     """Return an idle Task-stage slot to its role-scoped execution context."""
 
+    active_child = getattr(runtime, "_active_fanout_child_for_instance", None)
+    active_task_fn = getattr(runtime, "_active_task_for_instance", None)
+    active_task = active_task_fn(role_instance) if callable(active_task_fn) else None
+    reassigned = (callable(active_child) and active_child(role_instance) is not None) or (
+        active_task is not None and str(getattr(active_task, "id", "") or "") != str(task_id or "")
+    )
+    if reassigned:
+        # Slot already moved to a live fanout child or another task; clear only the stale binding key.
+        registry.update_instance_meta(
+            role_instance, active_task_stage_binding_key="", task_stage_binding_archived_at=_now_iso(),
+        )
+        return True
+
     finder = getattr(runtime, "_find_role_by_instance", None)
     role = finder(role_instance) if callable(finder) else None
     transport = getattr(runtime, "transport", None)
@@ -828,6 +841,7 @@ def _release_archived_task_stage_slot(
     registry.update_instance_meta(
         role_instance,
         active_task_stage_binding_key="",
+        active_task_workspace="",
         task_stage_binding_archived_at=released_at,
         lifecycle_state="suspended",
         lifecycle_transition_at=released_at,

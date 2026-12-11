@@ -308,6 +308,19 @@ def settle_workflow_managed_task_from_run_terminal(
         event_writer, terminal_event, workflow_run_id,
     ):
         return None
+    if terminal_event.type == "run.goal.completed" and workflow_run_id:
+        try:
+            from zf.runtime.session_archival import archive_terminal_run_sessions
+
+            state_dir = Path(task_store.path).parent
+            archive_terminal_run_sessions(
+                state_dir,
+                state_dir.parent,
+                workflow_run_id=workflow_run_id,
+                reason="run_goal_completed",
+            )
+        except Exception:
+            pass
     task = task_store.get(task_id) if task_id else None
     if (
         task is None

@@ -102,6 +102,10 @@ class HeadlessDeltaEmitter:
         self._emit_one(message)
 
     def flush(self) -> None:
+        drained = self._control_stream.flush()
+        for chunk in drained.visible_text:
+            if chunk:
+                self._pending_text.append(chunk)
         if self.agent_session_emitter is not None:
             self.agent_session_emitter.flush()
         if self._pending_thinking:

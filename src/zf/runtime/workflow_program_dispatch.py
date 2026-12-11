@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from zf.core.workflow.flow_metadata import flow_metadata_for
+from zf.core.workflow.run_program import READONLY_HOST_TOOLS
 from zf.core.workflow.run_program_frontier import expression_value
 from zf.core.workflow.run_program_schema import RunProgramError, validate_value
 from zf.runtime.call_result_envelope import hydrate_call_result_envelope, write_immutable_json_sidecar
@@ -111,17 +112,37 @@ def pin_program_step(runtime, payload, *, run_id, stage_id, operation_id, attemp
                                           contract_digest=metadata["generic_workflow_contract_digest"], required=required)
         values["request"] = step["request"]
         for call in step.get("host_calls", []):
-            from zf.runtime.workflow_program_host import fulfil
-            body, receipt = fulfil(runtime, payload, run_id=run_id, step=step, call=call,
-                                   arguments=expression_value(call.get("inputs", {"list":[]}), values))
+            call_args = expression_value(call.get("inputs", {"list": []}), values)
+            if call.get("capability") in READONLY_HOST_TOOLS:
+                from zf.runtime.workflow_program_readonly_tools import fulfil_readonly_tool
+                body, receipt = fulfil_readonly_tool(
+                    runtime, payload, run_id=run_id, step=step, call=call, arguments=call_args
+                )
+            else:
+                from zf.runtime.workflow_program_host import fulfil
+                body, receipt = fulfil(
+                    runtime, payload, run_id=run_id, step=step, call=call, arguments=call_args
+                )
             values[call["bind"]] = body
             evidence.append(receipt)
         inputs, invocation = expression_value(ins.get("inputs", {"list": []}), values), {}
+        if ins.get("phase"):
+            invocation["phase"] = ins["phase"]
+        if ins.get("session_affinity_key"):
+            invocation["session_affinity_key"] = ins["session_affinity_key"]
+            invocation["session_turn"] = ins["session_turn"]
     bound = {"schema_version": "workflow-program-step.v1", "workflow_run_id": run_id, "stage_id": stage_id,
              "operation_id": operation_id, "attempt_id": attempt_id, "source_sha256": step["source_sha256"],
              "compiled_sha256": step["compiled_sha256"], "capability": ins["capability"], "task": ins.get("task", ""),
              "inputs": inputs, **invocation,
              "evidence": evidence, "output_schema": step["result_schema"]}
+    if bound.get("phase"):
+        payload["program_phase"] = bound["phase"]
+    if bound.get("session_affinity_key"):
+        affinity_ref = f"{run_id}:session:{bound['session_affinity_key']}"
+        payload["program_session_affinity_key"] = affinity_ref
+        payload["program_session_turn"] = bound.get("session_turn", 1)
+        payload.setdefault("session_binding_key", affinity_ref)
     ref = write_immutable_json_sidecar(runtime.state_dir, bound, root="workflow/program/steps", kind="program_step",
                      schema_version=bound["schema_version"], created_by="workflow-operation")
     payload["program_step_ref"] = ref
@@ -189,10 +210,22 @@ def briefing(state_dir, ref):
     inputs = json.dumps(bound["inputs"], ensure_ascii=False)
     if len(inputs.encode()) > 8192:
         inputs = "Open the program step reference for the complete typed inputs."
-    return ["## Assigned program step", bound["task"], "Inputs: " + inputs,
-            "Frozen assignment: " + ref["ref"], "Admitted input evidence: " + json.dumps(
-                [a["ref"] for a in bound["evidence"]], ensure_ascii=False),
-            *(["Open each raw host receipt and cite it in " + ("verification_evidence_refs" if
-                bound["capability"] == "agent.verify" else "evidence_refs") + "."] if
-                any(a["kind"] == "program_host_receipt" for a in bound["evidence"]) else []),
-            "Return outputs.result with this exact schema: " + json.dumps(bound["output_schema"], ensure_ascii=False)]
+    lines = ["## Assigned program step"]
+    if bound.get("phase"):
+        lines.append("Phase: " + str(bound["phase"]))
+    if bound.get("session_affinity_key"):
+        lines.append(
+            f"Stateful session: {bound['session_affinity_key']} "
+            f"(turn {bound.get('session_turn', 1)}) — continue with prior session context."
+        )
+    lines.extend([
+        bound["task"],
+        "Inputs: " + inputs,
+        "Frozen assignment: " + ref["ref"],
+        "Admitted input evidence: " + json.dumps([a["ref"] for a in bound["evidence"]], ensure_ascii=False),
+        *(["Open each raw host receipt and cite it in " + ("verification_evidence_refs" if
+            bound["capability"] == "agent.verify" else "evidence_refs") + "."] if
+            any(a["kind"] == "program_host_receipt" for a in bound["evidence"]) else []),
+        "Return outputs.result with this exact schema: " + json.dumps(bound["output_schema"], ensure_ascii=False),
+    ])
+    return lines

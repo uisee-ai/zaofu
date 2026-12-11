@@ -96,6 +96,22 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         help="Auto-stop an isolated /tmp/zf-* run after its run terminal",
     )
     parser.add_argument(
+        "--exit-on-idle",
+        action="store_true",
+        help="Gracefully exit once all tasks/workflows reach terminal state and remain idle",
+    )
+    parser.add_argument(
+        "--no-exit-on-idle",
+        action="store_true",
+        help="Keep runtime resident even when ZF_RUNTIME_EXIT_ON_IDLE is set",
+    )
+    parser.add_argument(
+        "--idle-exit-seconds",
+        type=float,
+        default=None,
+        help="Continuous idle grace window in seconds before --exit-on-idle triggers (default: 30)",
+    )
+    parser.add_argument(
         "--control-plane-only",
         action="store_true",
         help=argparse.SUPPRESS,
@@ -189,6 +205,19 @@ def _write_claude_hook_settings(state_dir: Path) -> None:
                     "command": (
                         f"{zf_cli_cmd()} hook-recv --event orchestrator.round.complete "
                         f"--state-dir {state_dir_arg}"
+                    ),
+                }],
+            }],
+            # Batch 4.1 (Orca parity): Claude Code emits StopFailure instead of
+            # Stop on API error / rate limit / auth failure. Capture it so the
+            # kernel routes recovery immediately rather than waiting for stuck.
+            "StopFailure": [{
+                "matcher": "",
+                "hooks": [{
+                    "type": "command",
+                    "command": (
+                        f"{zf_cli_cmd()} hook-recv --event claude.hook.stop_failure "
+                        f"--backend claude-code --state-dir {state_dir_arg}"
                     ),
                 }],
             }],
@@ -643,6 +672,12 @@ def _maybe_run_startup_orchestrator_catchup(
     """
     if dry_run or not foreground:
         return False
+    try:
+        from zf.runtime.session_archival import append_daemon_log
+
+        append_daemon_log(orchestrator.state_dir, "zf start boot complete; entering watcher loop")
+    except Exception:
+        pass
     _run_startup_orchestrator_catchup(orchestrator, event_log)
     return True
 
@@ -680,12 +715,21 @@ def _requeue_inflight_for_start(
 ) -> bool:
     if control_plane_only:
         return False
+    from zf.core.events.writer import EventWriter
     from zf.runtime.shutdown import requeue_stale_inflight_tasks
+    from zf.runtime.workflow_operation import interrupt_active_workflow_operations
 
     try:
+        event_log = event_log_from_project(state_dir, config=config)
+        interrupt_active_workflow_operations(
+            state_dir=state_dir,
+            event_log=event_log,
+            event_writer=EventWriter(event_log),
+            reason="zf_start_boot_reconcile",
+        )
         requeue_stale_inflight_tasks(
             state_dir,
-            event_log_from_project(state_dir, config=config),
+            event_log,
             source="zf_start_boot_reconcile",
             reason=(
                 "zf start boot reconcile: worker sessions do not "
@@ -1035,6 +1079,28 @@ def run(args: argparse.Namespace) -> int:
 
         # 6. Initialize transport (creates tmux session today)
         transport = make_transport(config, dry_run=dry_run)
+        if not dry_run:
+            from zf.runtime.tmux_socket import (
+                reap_orphaned_tmux_server,
+                resolve_private_tmux_socket,
+                write_tmux_socket_metadata,
+            )
+
+            _private_socket = resolve_private_tmux_socket(
+                project_root=project_root,
+                state_dir=state_dir,
+                session_name=config.session.tmux_session,
+                socket_mode=getattr(config.session, "tmux_socket_mode", "private"),
+                explicit_socket_path=getattr(config.session, "tmux_socket_path", ""),
+            )
+            if _private_socket is not None and not control_plane_only:
+                reap_orphaned_tmux_server(_private_socket)
+            write_tmux_socket_metadata(
+                state_dir,
+                socket_path=_private_socket,
+                session_name=config.session.tmux_session,
+                mode=getattr(config.session, "tmux_socket_mode", "private"),
+            )
         if not _initialize_start_transport(
             transport,
             control_plane_only=control_plane_only,
@@ -1109,13 +1175,13 @@ def run(args: argparse.Namespace) -> int:
                 and not defer_spawn
                 and not control_plane_only
             ):
-                plan = workdir_manager.prepare(role)
+                plan = workdir_manager.prepare(role, eager_startup=True)
                 _append_event(event_log, ZfEvent(
                     type="workdir.prepared",
                     actor="zf-cli",
                     payload=asdict(plan),
                 ))
-                project_path = Path(plan.project_path)
+                project_path = workdir_manager.effective_project_path(role)
                 if (
                     plan.enabled
                     and plan.mode == "worktree"
@@ -1152,11 +1218,22 @@ def run(args: argparse.Namespace) -> int:
                 if skill_entries:
                     upsert_skills_lockfile(state_dir=state_dir, entries=skill_entries)
                 if materialized is not None:
+                    mat_payload = materialized.to_payload()
                     _append_event(event_log, ZfEvent(
                         type="skills.materialized",
                         actor="zf-cli",
-                        payload=materialized.to_payload(),
+                        payload=mat_payload,
                     ))
+                    imm_root = str(mat_payload.get("immutable_root") or "").strip()
+                    if imm_root:
+                        role_transport = (
+                            transport.for_role(role.instance_id)
+                            if hasattr(transport, "for_role")
+                            else transport
+                        )
+                        setter = getattr(role_transport, "configure_extra_skill_roots", None)
+                        if callable(setter):
+                            setter([imm_root])
 
             # The stream-json orchestrator has no resident process, but it
             # still needs SpawnCoordinator's provider/session/capability
@@ -1462,6 +1539,20 @@ def run(args: argparse.Namespace) -> int:
         _tick_service_state = TickServiceState()
         _tick_service_intervals = TickServiceIntervals()
         from zf.runtime.host_watchdog import notify_host_watchdog
+        from zf.runtime.runtime_idle_exit import (
+            IdleExitController,
+            finalize_idle_exit,
+            resolve_idle_exit_config,
+        )
+
+        _idle_exit_enabled, _idle_exit_seconds = resolve_idle_exit_config(args)
+        _idle_exit = IdleExitController(
+            state_dir=state_dir,
+            event_log=event_log,
+            idle_seconds=_idle_exit_seconds,
+            enabled=_idle_exit_enabled and foreground and not dry_run and not simulation,
+            initial_event_count=len(event_log.read_all()) if _idle_exit_enabled else 0,
+        )
 
         def _on_tick() -> None:
             # A fully silent worker produces no events, so an event-only
@@ -1505,6 +1596,8 @@ def run(args: argparse.Namespace) -> int:
             )
             if tick_completed:
                 notify_host_watchdog(watcher_guard)
+                if _idle_exit.check_tick(now):
+                    watcher.stop()
 
         watcher = EventWatcher(
             state_dir / "events.jsonl",
@@ -1540,7 +1633,10 @@ def run(args: argparse.Namespace) -> int:
         for role in startup_roles:
             print(f"    {role.name}: {get_adapter(role.backend).build_command(role)}")
         print(f"  Instructions: {state_dir / 'instructions'}/")
-        print(f"  Attach: tmux attach -t {session_name}")
+        if locals().get("_private_socket") is not None:
+            print(f"  Attach: zf attach  (or: tmux -S {locals()['_private_socket']} attach -t {session_name})")
+        else:
+            print(f"  Attach: tmux attach -t {session_name}")
         print("  Stop:   zf stop")
 
         if foreground:
@@ -1578,9 +1674,17 @@ def run(args: argparse.Namespace) -> int:
         print(f"Error: tmux boot failed: {exc}", file=sys.stderr)
         import subprocess as _subprocess
         session_name = str(getattr(config.session, "tmux_session", "") or "")
+        _boot_sock = locals().get("_private_socket")
+        _tmux_base = ["tmux", "-S", str(_boot_sock)] if _boot_sock is not None else ["tmux"]
         for name in {session_name, f"{session_name}-run-manager"} - {""}:
             _subprocess.run(
-                ["tmux", "kill-session", "-t", f"={name}"],
+                [*_tmux_base, "kill-session", "-t", f"={name}"],
+                capture_output=True,
+                check=False,
+            )
+        if _boot_sock is not None:
+            _subprocess.run(
+                [*_tmux_base, "kill-server"],
                 capture_output=True,
                 check=False,
             )
@@ -1619,6 +1723,18 @@ def run(args: argparse.Namespace) -> int:
             try:
                 if transport is not None:
                     transport.shutdown()
+            finally:
+                watcher_guard.release()
+                _release_lock(lock_fh, lock_path)
+        elif locals().get("_idle_exit") is not None and locals()["_idle_exit"].triggered:
+            try:
+                finalize_idle_exit(
+                    state_dir=state_dir,
+                    project_root=project_root,
+                    event_log=event_log,
+                    transport=transport,
+                    idle_seconds=_idle_exit_seconds,
+                )
             finally:
                 watcher_guard.release()
                 _release_lock(lock_fh, lock_path)

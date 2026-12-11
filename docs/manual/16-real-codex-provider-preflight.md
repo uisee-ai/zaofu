@@ -187,4 +187,4 @@ HEAD绑定。审阅完整manifest、代码、命令、依赖与副作用后，�
 收到回执后先核对status、退出码、source_stable、目标提交和日志；用既有recover task-impl
 或task-verify断点续接，reason中引用原回执，不改原失败。相同manifest只返回历史结果；
 未知执行效果、活动进程占用、暂停、陈旧身份或源码变化均不得盲目重试。
-支持边界与证据消费者见[实施记录](../impl/continuity-handoff-spec-001.md#2026-11-16受控宿主协助与断点恢复)。
+操作参数与校验条件见[宿主协助命令实现](../../src/zf/cli/recover_host_assist.py)。

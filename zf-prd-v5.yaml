@@ -15,12 +15,11 @@ spec:
   lanes: 8
   backend: codex
   roleDefaults:
-    # Medium reasoning limits repeated context processing across fanout
-    # children. A caller can raise effort for a dedicated role override.
+    # High reasoning effort on gpt-6.2-sol workers; OA stays on gpt-6.2-astra high.
     stuck_threshold_seconds: 600
     lifecycle: {mode: on_demand, idle_seconds: 600}
-    model: gpt-6-luna
-    model_reasoning_effort: medium
+    model: gpt-6.2-sol
+    model_reasoning_effort: high
     contextWindowTokens: ${ZF_CODEX_CONTEXT_WINDOW_TOKENS:-120000}
   # The role card is mandatory. Its Git and handoff methods are available on demand.
   roleSkillBundles:
@@ -110,10 +109,11 @@ spec:
     name: zaofu
     state_dir: .zf
   channel:
-    codex_model: gpt-6-luna
+    codex_model: gpt-6.2-sol
+    codex_reasoning_effort: high
   orchestrator:
     backend: codex
-    model: gpt-6-astra
+    model: gpt-6.2-astra
     max_turns: 80
     wake_min_interval_s: 5
   roles:
@@ -125,7 +125,7 @@ spec:
       instance_id: research_root
       role_kind: reader
       backend: codex
-      model: gpt-6-luna
+      model: gpt-6.2-sol
       model_reasoning_effort: high
       permission_mode: bypass
       transport: tmux
@@ -133,12 +133,12 @@ spec:
       stuck_threshold_seconds: 900
       spawn_ready_timeout_seconds: 240
       budget_usd: 25
-      skills: [source-verification, zf-project-suggest, zf-research-adaptive-root]
+      skills: [zf-research-adaptive-root]
     - name: source_researcher
       instance_id: source_researcher
       role_kind: reader
       backend: codex
-      model: gpt-6-luna
+      model: gpt-6.2-sol
       model_reasoning_effort: high
       permission_mode: bypass
       transport: tmux
@@ -146,12 +146,12 @@ spec:
       stuck_threshold_seconds: 900
       spawn_ready_timeout_seconds: 240
       budget_usd: 25
-      skills: [source-verification, zf-project-suggest]
+      skills: [source-verification]
     - name: product_analyst
       instance_id: product_analyst
       role_kind: reader
       backend: codex
-      model: gpt-6-luna
+      model: gpt-6.2-sol
       model_reasoning_effort: high
       permission_mode: bypass
       transport: tmux
@@ -164,7 +164,7 @@ spec:
       instance_id: technical_analyst
       role_kind: reader
       backend: codex
-      model: gpt-6-luna
+      model: gpt-6.2-sol
       model_reasoning_effort: high
       permission_mode: bypass
       transport: tmux
@@ -172,12 +172,12 @@ spec:
       stuck_threshold_seconds: 900
       spawn_ready_timeout_seconds: 240
       budget_usd: 25
-      skills: [source-verification, zf-cr]
+      skills: [zf-cr]
     - name: risk_critic
       instance_id: risk_critic
       role_kind: reader
       backend: codex
-      model: gpt-6-luna
+      model: gpt-6.2-sol
       model_reasoning_effort: high
       permission_mode: bypass
       transport: tmux
@@ -190,7 +190,7 @@ spec:
       instance_id: synthesizer
       role_kind: reader
       backend: codex
-      model: gpt-6-luna
+      model: gpt-6.2-sol
       model_reasoning_effort: high
       permission_mode: bypass
       transport: tmux
@@ -205,7 +205,7 @@ spec:
       instance_id: orchestrator
       role_kind: reader
       backend: codex
-      model: gpt-6-astra
+      model: gpt-6.2-astra
       model_reasoning_effort: high
       context_window_tokens: ${ZF_CODEX_CONTEXT_WINDOW_TOKENS:-200000}
       permission_mode: bypass
@@ -255,19 +255,28 @@ spec:
         - python3 -m compileall -q src tests
         - npm --prefix web run typecheck
   runtime:
+    skills:
+      materialize: project_shared
+    provider_home:
+      mode: user_shared
     web_terminal:
       enabled: true
       provider_start_timeout_seconds: 90
     workdirs:
       provision_paths: [.venv, web/node_modules]
+      reader_checkout_mode: auto
+      reader_sandbox: hook
     run_manager:
       backend: codex
       resident_agent:
-        model: gpt-6-luna
+        model: gpt-6.2-sol
+        model_reasoning_effort: high
       source_repair:
-        model: gpt-6-luna
+        model: gpt-6.2-sol
+        model_reasoning_effort: high
     evolution:
-      model: gpt-6-luna
+      model: gpt-6.2-sol
+      model_reasoning_effort: high
     git:
       candidate_base_ref: dev
       ship_target_branch: dev

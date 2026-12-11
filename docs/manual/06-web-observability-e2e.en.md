@@ -46,10 +46,10 @@ Workspace answers “what do I need to do?”:
 | Inbox | proposals, exceptions, and notices requiring owner judgment | what semantic or action decision needs a human |
 | Tasks | Kanban, Task contract, and detail | where is this Goal/PRD/Issue/Refactor now |
 | Workflows | Needs decision, Active, and History | which exact proposal can be approved and which Run is active |
-| Agents | role/provider/worker, usage, cost, skills, context | who is working and who is stuck or near a context boundary |
+| Agent Monitor | role/provider/worker, usage, cost, skills, context | who is working and who is stuck or near a context boundary |
 | Automations | Daily/Weekly/Project Monitor schedules | when it runs and whether its last execution succeeded |
 
-A practical route is Overview -> Inbox -> Tasks -> Workflows, with Agents as an execution drill-down.
+A practical route is Overview -> Inbox -> Tasks -> Workflows, with Agent Monitor as an execution drill-down.
 
 ## 3. Tasks: From Board to Evidence
 

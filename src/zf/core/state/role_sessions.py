@@ -168,9 +168,22 @@ class RoleSessionRegistry:
             return sid
 
     def get(self, instance_id: str) -> uuid.UUID | None:
-        """Return the cached session UUID for an instance, or None if never set."""
+        """Return the cached session UUID for an instance, or None if unset/opaque."""
         raw = self._entries.get(instance_id)
-        return uuid.UUID(raw) if raw else None
+        if not raw:
+            return None
+        try:
+            return uuid.UUID(raw)
+        except ValueError:
+            return None
+
+    def get_native_session_id(self, instance_id: str) -> str | None:
+        """Return the cached native session handle (UUID or opaque string)."""
+        raw = str(self._entries.get(instance_id) or "").strip()
+        return raw or None
+
+    def all_native_sessions(self) -> dict[str, str]:
+        return {role: str(sid) for role, sid in self._entries.items() if sid}
 
     def mark_backend(self, instance_id: str, backend: str) -> bool:
         """Bind a backend to an instance without generating a UUID.
@@ -205,7 +218,13 @@ class RoleSessionRegistry:
             return False
 
     def all(self) -> dict[str, uuid.UUID]:
-        return {role: uuid.UUID(sid) for role, sid in self._entries.items()}
+        out: dict[str, uuid.UUID] = {}
+        for role, sid in self._entries.items():
+            try:
+                out[role] = uuid.UUID(sid)
+            except ValueError:
+                continue
+        return out
 
     def update_instance_meta(self, instance_id: str, **values: object) -> dict:
         """Merge runtime metadata for a worker instance.
@@ -372,6 +391,9 @@ class RoleSessionRegistry:
             else:
                 if binding.get("status") == "archived":
                     raise ValueError("task-stage session binding is archived")
+                existing_backend = str(binding.get("backend") or "")
+                if existing_backend and backend and existing_backend != str(backend):
+                    raise ValueError("task-stage backend changed")
                 if (
                     str(binding.get("role_config_digest") or "")
                     != normalized["role_config_digest"]
@@ -467,7 +489,8 @@ class RoleSessionRegistry:
             })
             session_id = str(binding.get("session_id") or "")
             observed = bool(binding.get("provider_session_observed"))
-            if backend == "codex" and not observed:
+            observed_only_backend = bool(backend) and backend not in {"claude-code", "mock", "python"}
+            if observed_only_backend and not observed:
                 self._entries.pop(instance, None)
                 meta["session_path"] = None
             elif session_id:
@@ -513,6 +536,14 @@ class RoleSessionRegistry:
             binding["sealed_at"] = _now_iso()
             self._save()
             return _copy_binding(binding)
+
+    def record_dispatch_task_stage_binding(self, **kwargs: object) -> dict:
+        from zf.core.state.task_stage_dispatch_bindings import record_dispatch_task_stage_binding as _record
+        return _record(self, **kwargs)  # type: ignore[arg-type]
+
+    def seal_task_stage_bindings_for_task(self, task_id: str) -> int:
+        from zf.core.state.task_stage_dispatch_bindings import seal_task_stage_bindings_for_task as _seal
+        return _seal(self, task_id)
 
     def archive_task_stage_session(
         self,
@@ -572,6 +603,85 @@ class RoleSessionRegistry:
         raw = self._meta.get(instance_id, {}).get("session_path")
         return Path(raw) if raw else None
 
+    def bind_provider_session(
+        self,
+        instance_id: str,
+        session_id: str,
+        *,
+        backend: str,
+        session_path: Path | None = None,
+        observed_from: str = "provider",
+        provider_version: str = "",
+        account_profile_id: str = "",
+        transcript_sidecar_ref: str = "",
+        require_uuid: bool = False,
+    ) -> bool:
+        """Bind an observed native provider handle (UUID or opaque string)."""
+        raw_sid = str(session_id or "").strip()
+        if not raw_sid:
+            return False
+        if require_uuid:
+            try:
+                raw_sid = str(uuid.UUID(raw_sid))
+            except ValueError:
+                return False
+        with self._locked():
+            if self.path.exists():
+                self._load()
+            if observed_from == "observer" and any(
+                existing_instance != instance_id and existing_sid == raw_sid
+                for existing_instance, existing_sid in self._entries.items()
+            ):
+                return False
+            meta = self._meta.setdefault(instance_id, {})
+            retired_all = set(meta.get("retired_session_ids", [])) | set(
+                meta.get("retired_codex_session_ids", [])
+            )
+            if raw_sid in retired_all:
+                return False
+            meta["backend"] = str(backend or meta.get("backend") or "")
+            meta["provider_session_id"] = raw_sid
+            meta["session_id_synthetic"] = False
+            meta["observed_at"] = _now_iso()
+            meta["observed_from"] = observed_from
+            if provider_version:
+                meta["provider_version"] = provider_version
+            if account_profile_id:
+                meta["account_profile_id"] = account_profile_id
+            if transcript_sidecar_ref:
+                meta["transcript_sidecar_ref"] = transcript_sidecar_ref
+            if session_path is not None:
+                meta["session_path"] = str(session_path)
+            binding_key = str(meta.get("active_task_stage_binding_key") or "")
+            binding = self._task_stage_bindings.get(binding_key)
+            if (
+                binding is not None
+                and binding.get("status") != "archived"
+                and (not binding.get("current_role_instance") or binding.get("current_role_instance") == instance_id)
+                and (not binding.get("backend") or not backend or binding.get("backend") == backend)
+            ):
+                binding["session_id"] = raw_sid
+                binding["provider_session_id"] = raw_sid
+                binding["provider_session_observed"] = True
+                binding["provider_session_observed_at"] = _now_iso()
+                binding["provider_session_role_instance"] = instance_id
+                if session_path is not None:
+                    binding["session_path"] = str(session_path)
+                    binding["rollout_path"] = str(session_path)
+                if transcript_sidecar_ref:
+                    binding["transcript_sidecar_ref"] = transcript_sidecar_ref
+                self._task_stage_bindings[binding_key] = binding
+            for existing_instance, existing_sid in list(self._entries.items()):
+                if existing_instance != instance_id and existing_sid == raw_sid:
+                    self._entries.pop(existing_instance, None)
+                    old_meta = self._meta.setdefault(existing_instance, {})
+                    old_meta["session_path"] = None
+                    old_meta["unbound_at"] = _now_iso()
+                    old_meta["unbound_reason"] = f"{backend or 'provider'}_session_rebound"
+            self._entries[instance_id] = raw_sid
+            self._save()
+        return True
+
     def bind_codex_session(
         self,
         instance_id: str,
@@ -580,88 +690,46 @@ class RoleSessionRegistry:
         session_path: Path | None = None,
         observed_from: str = "hook",
     ) -> bool:
-        """Bind an observed Codex session UUID to an instance.
-
-        Codex hooks include the live ``session_id`` and ``transcript_path``.
-        The hook bridge can therefore repair a missing or stale registry
-        binding without waiting for the background session observer. Returns
-        False when ``session_id`` is not a UUID or was explicitly retired.
-        """
-        try:
-            parsed_uuid = uuid.UUID(session_id)
-        except ValueError:
-            return False
-        with self._locked():
-            if self.path.exists():
-                self._load()
-            meta = self._meta.setdefault(instance_id, {})
-            if str(parsed_uuid) in meta.get("retired_codex_session_ids", []):
-                return False
-            meta["backend"] = "codex"
-            meta["observed_at"] = _now_iso()
-            meta["observed_from"] = observed_from
-            if session_path is not None:
-                meta["session_path"] = str(session_path)
-            binding_key = str(meta.get("active_task_stage_binding_key") or "")
-            binding = self._task_stage_bindings.get(binding_key)
-            if binding is not None:
-                binding["session_id"] = str(parsed_uuid)
-                binding["provider_session_observed"] = True
-                binding["provider_session_observed_at"] = _now_iso()
-                binding["provider_session_role_instance"] = instance_id
-                if session_path is not None:
-                    binding["session_path"] = str(session_path)
-                self._task_stage_bindings[binding_key] = binding
-            for existing_instance, existing_uuid in list(self._entries.items()):
-                if (
-                    existing_instance != instance_id
-                    and existing_uuid == str(parsed_uuid)
-                ):
-                    self._entries.pop(existing_instance, None)
-                    old_meta = self._meta.setdefault(existing_instance, {})
-                    old_meta["session_path"] = None
-                    old_meta["unbound_at"] = _now_iso()
-                    old_meta["unbound_reason"] = "codex_session_rebound"
-            self._entries[instance_id] = str(parsed_uuid)
-            self._save()
-        return True
+        """Bind an observed Codex session UUID to an instance."""
+        return self.bind_provider_session(
+            instance_id,
+            session_id,
+            backend="codex",
+            session_path=session_path,
+            observed_from=observed_from,
+            require_uuid=True,
+        )
 
     def clear(self, instance_id: str) -> None:
-        """Drop the cached session UUID/path for one instance.
-
-        Used when a provider-specific resume target is known stale. Keep
-        backend/spawn metadata intact so the next spawn can still be treated as
-        a respawn attempt, but force Codex observation to learn the next real
-        rollout UUID instead of reusing a dead one.
-        """
+        """Drop the cached session handle/path for one instance."""
         with self._locked():
             if self.path.exists():
                 self._load()
             meta = self._meta.setdefault(instance_id, {})
             retired = self._entries.get(instance_id)
+            backend = str(meta.get("backend") or "")
             binding = self._task_stage_bindings.get(
                 str(meta.get("active_task_stage_binding_key") or "")
             )
             if (
                 binding is not None
-                and binding.get("backend") == "codex"
                 and binding.get("current_role_instance") == instance_id
                 and binding.get("status") != "archived"
                 and binding.get("provider_session_observed")
                 and (not retired or binding.get("session_id") == retired)
             ):
-                # The task-stage binding owns resume identity. Clearing only
-                # the slot would resurrect this retired transcript on activation.
                 retired = str(binding.get("session_id") or "")
                 binding.update(session_id="", session_path="",
                                provider_session_observed=False,
                                rotation_counter=int(binding.get("rotation_counter") or 0) + 1)
-            if retired and meta.get("backend") == "codex":
-                # Hooks from the departing process can arrive after clear().
-                # Persist the fence under the same lock as the binding update.
-                retired_ids = meta.setdefault("retired_codex_session_ids", [])
+            if retired and backend not in {"", "claude-code", "mock", "python"}:
+                retired_ids = meta.setdefault("retired_session_ids", [])
                 if retired not in retired_ids:
                     retired_ids.append(retired)
+                if backend == "codex":
+                    codex_retired = meta.setdefault("retired_codex_session_ids", [])
+                    if retired not in codex_retired:
+                        codex_retired.append(retired)
             meta["session_path"] = None
             meta["cleared_at"] = _now_iso()
             self._entries.pop(instance_id, None)
@@ -716,28 +784,38 @@ class RoleSessionRegistry:
         since_ts: float = 0.0,
         max_wait_seconds: float = 5.0,
         sessions_root: Path | None = None,
+        target_cwd: Path | str | None = None,
     ) -> tuple[uuid.UUID, Path] | None:
         """Glob a Codex sessions root for the newest session file
         whose mtime > since_ts, parse the UUID from the filename, and
         cache the path into instance_meta.
-
-        ``sessions_root`` defaults to ``CODEX_SESSIONS_ROOT`` for
-        backward compatibility. SpawnCoordinator passes the role-local
-        ``CODEX_HOME/sessions`` root so multi-Codex runs do not observe
-        another role's rollout.
-
-        Poll up to ``max_wait_seconds`` to handle the race where codex
-        hasn't written the file yet right after spawn.
-
-        Returns (uuid, path) on success or None if nothing found.
         """
         deadline = time.monotonic() + max_wait_seconds
         while True:
-            found = self._glob_newest_since(
-                since_ts, sessions_root=sessions_root,
-                excluded_session_ids=set(self._meta.get(instance_id, {}).get(
-                    "retired_codex_session_ids", [])),
-            )
+            if self.path.exists():
+                with self._locked():
+                    self._load()
+            meta = self._meta.get(instance_id, {})
+            if meta.get("observed_from") == "hook":
+                hook_sid = str(self._entries.get(instance_id) or "").strip()
+                hook_raw_path = str(meta.get("session_path") or "").strip()
+                if hook_sid and hook_raw_path and Path(hook_raw_path).is_file():
+                    try:
+                        return uuid.UUID(hook_sid), Path(hook_raw_path)
+                    except ValueError:
+                        pass
+            excluded = set(meta.get("retired_codex_session_ids", [])) | {
+                str(sid)
+                for other, sid in self._entries.items()
+                if other != instance_id and sid
+            }
+            scan_kwargs: dict[str, object] = {
+                "sessions_root": sessions_root,
+                "excluded_session_ids": excluded,
+            }
+            if target_cwd is not None:
+                scan_kwargs["target_cwd"] = target_cwd
+            found = self._glob_newest_since(since_ts, **scan_kwargs)  # type: ignore[arg-type]
             if found is not None:
                 path, parsed_uuid = found
                 if self.bind_codex_session(
@@ -751,12 +829,17 @@ class RoleSessionRegistry:
                 return None
             time.sleep(0.2)
 
+    def observe_antigravity_session(self, instance_id: str, **kwargs: object) -> tuple[str, Path] | None:
+        from zf.runtime.antigravity_session_observer import observe_antigravity_session as _observe
+        return _observe(self, instance_id, **kwargs)  # type: ignore[arg-type]
+
     def _glob_newest_since(
         self,
         since_ts: float,
         *,
         sessions_root: Path | None = None,
         excluded_session_ids: set[str] | None = None,
+        target_cwd: Path | str | None = None,
     ) -> tuple[Path, uuid.UUID] | None:
         root = sessions_root or CODEX_SESSIONS_ROOT
         pattern = str(root / "*" / "*" / "*" / "rollout-*.jsonl")
@@ -773,15 +856,8 @@ class RoleSessionRegistry:
             return None
         candidates.sort(key=lambda x: x[0], reverse=True)
         for _, path in candidates:
-            # B-1203-06 R-2: filter by project cwd. Codex rollout JSONL's
-            # first line is a session_meta record with payload.cwd set
-            # to the directory codex was launched from. Skip files whose
-            # cwd doesn't match our project — they belong to another
-            # codex invocation.
-            if not self._rollout_matches_project(path):
+            if not self._rollout_matches_project(path, target_cwd=target_cwd):
                 continue
-            # Filename: rollout-YYYY-MM-DDTHH-MM-SS-<uuid>.jsonl
-            # UUID is the last 5 dash-separated segments of the stem
             stem = path.stem  # no .jsonl
             parts = stem.split("-")
             if len(parts) < 5:
@@ -796,18 +872,18 @@ class RoleSessionRegistry:
             return path, parsed
         return None
 
-    def _rollout_matches_project(self, path: Path) -> bool:
-        """Peek the first line of a codex rollout jsonl and decide
-        whether the file belongs to this project.
+    def _rollout_matches_project(
+        self,
+        path: Path,
+        *,
+        target_cwd: Path | str | None = None,
+    ) -> bool:
+        """Peek the first line of a codex rollout jsonl and verify cwd match.
 
-        Policy is **accept unless clearly mismatched**:
-        - Unreadable / unparseable / missing session_meta → accept
-          (legacy fixtures and pre-0.120 rollouts land here; rejecting
-          would break observe on older data.)
-        - session_meta present with ``payload.cwd`` set → require the
-          cwd to resolve to the same path as ``self.project_root``.
-          This is the case codex 0.120.0+ emits and it's what blocks
-          cross-run contamination in concurrent-project hosts.
+        When ``target_cwd`` is given (e.g. under shared CODEX_HOME where many
+        roles write to ``~/.codex/sessions``), require an exact match against
+        that role's launch cwd. Otherwise accept ``project_root`` or any
+        workdir under ``<state_dir>/workdirs``.
         """
         import json as _json
         try:
@@ -826,23 +902,24 @@ class RoleSessionRegistry:
         rollout_cwd = payload.get("cwd", "")
         if not rollout_cwd:
             return True
-        # We have a concrete cwd; require it to match our project.
         try:
-            rollout_path = Path(rollout_cwd).resolve()
-            project_path = Path(self.project_root).resolve()
+            rollout_path = Path(rollout_cwd).resolve(strict=False)
+            if target_cwd is not None:
+                return rollout_path == Path(target_cwd).resolve(strict=False)
+            project_path = Path(self.project_root).resolve(strict=False)
             if rollout_path == project_path:
                 return True
             state_workdirs = self.path.parent / "workdirs"
             legacy_workdirs = project_path / ".zf" / "workdirs"
             for root in (state_workdirs, legacy_workdirs):
                 try:
-                    rollout_path.relative_to(root.resolve())
+                    rollout_path.relative_to(root.resolve(strict=False))
                     return True
                 except (OSError, ValueError):
                     continue
             return False
         except OSError:
-            return str(rollout_cwd) == str(self.project_root)
+            return str(rollout_cwd) == str(target_cwd or self.project_root)
 
     def rotate(self, instance_id: str) -> uuid.UUID:
         """Generate a fresh session UUID for the instance (Sprint E recycle).
@@ -858,8 +935,16 @@ class RoleSessionRegistry:
             counter = int(meta.get("rotation_counter", 0)) + 1
             meta["rotation_counter"] = counter
             meta["session_path"] = None
+            meta["provider_session_id"] = ""
+            meta["session_id_synthetic"] = True
+            meta["observed_from"] = ""
             meta["rotated_at"] = _now_iso()
-            new_uuid = _uuid5_seed(self.project_root, instance_id, counter)
+            new_uuid = _uuid5_seed(
+                self.project_root,
+                instance_id,
+                counter,
+                str(meta.get("backend") or ""),
+            )
             self._entries[instance_id] = str(new_uuid)
             self._save()
             return new_uuid

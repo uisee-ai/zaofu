@@ -1422,7 +1422,6 @@ function ActionPreviewBody({ proposal, refs }: { proposal: AgentSessionActionPro
   const summaryRows = (preferredRows.length ? preferredRows : userRows).slice(0, 3);
   const detailRows = rows.filter((row) => !summaryRows.includes(row));
   const hasRefs = refItems(refs).length > 0;
-  const isPatch = proposal.action === "apply-patch-proposal";
   return (
     <div className="agent-action-preview">
       {summaryRows.length ? <dl>
@@ -1434,7 +1433,6 @@ function ActionPreviewBody({ proposal, refs }: { proposal: AgentSessionActionPro
         ))}
       </dl> : null}
       {proposal.validationError ? <p className="agent-action-warning">{proposal.validationError}</p> : null}
-      {isPatch ? <p className="agent-action-warning">Patch apply is gated: preview, dirty-tree guard, audit, and rollback artifact are required before execution.</p> : null}
       {detailRows.length || hasRefs ? (
         <details className="agent-interaction-details">
           <summary>Details</summary>
@@ -1544,6 +1542,9 @@ function elapsedLabel(startedAt?: string, tick = 0): string {
 function providerLabel(provider: string): string {
   if (provider === "claude-headless" || provider === "claude-code") return "Claude";
   if (provider === "codex-headless" || provider === "codex") return "Codex";
+  if (provider === "dsh-headless" || provider === "dsh") return "DSH";
+  if (provider === "qoder-headless" || provider === "qoder") return "Qoder";
+  if (provider === "antigravity-headless" || provider === "antigravity" || provider === "agy") return "Antigravity";
   return provider || "-";
 }
 

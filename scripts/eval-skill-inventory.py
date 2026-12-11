@@ -1,0 +1,382 @@
+#!/usr/bin/env python3
+"""NVIDIA/SkillEvaluator-inspired Tier 1/2/3/4 evaluator for ZaoFu skills."""
+
+from __future__ import annotations
+
+import argparse
+from collections import defaultdict
+import json
+from pathlib import Path
+import re
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
+from zf.core.config.loader import load_config  # noqa: E402
+from zf.core.skills.materialize import materialize_role_skills  # noqa: E402
+from zf.core.skills.provenance import read_skill_metadata  # noqa: E402
+
+
+TOKEN_RE = re.compile(r"[a-z0-9]{3,}")
+SKILL_MD_PATH_RE = re.compile(
+    r"(?:^|[\s'\"(=/:])(?:\.?agents/skills|\.claude/skills|\.codex/skills|codex-home/skills|runtime-skills|skills|yoke)/([a-z0-9][a-z0-9_-]*)/SKILL\.md\b"
+)
+SKILL_REF_PATH_RE = re.compile(
+    r"(?:^|[\s'\"(=/:])(?:\.?agents/skills|\.claude/skills|\.codex/skills|codex-home/skills|runtime-skills|skills|yoke)/([a-z0-9][a-z0-9_-]*)/references/([A-Za-z0-9._-]+)"
+)
+
+
+def _catalog_dirs() -> dict[str, Path]:
+    out: dict[str, Path] = {}
+    for folder in ("skills", "yoke"):
+        base = ROOT / folder
+        if not base.is_dir():
+            continue
+        for md in sorted(base.glob("*/SKILL.md")):
+            out[md.parent.name] = md.parent
+    return out
+
+
+def _tokens(text: str) -> set[str]:
+    stop = {"the", "and", "for", "with", "that", "this", "from", "into", "when", "use", "only", "not", "must"}
+    return {t for t in TOKEN_RE.findall(text.lower()) if t not in stop}
+
+
+def tier1_hygiene(catalog: dict[str, Path], *, max_lines: int = 150) -> dict:
+    issues: list[dict] = []
+    oversized: list[dict] = []
+    all_names = set(catalog)
+    for name, directory in sorted(catalog.items()):
+        md = directory / "SKILL.md"
+        text = md.read_text(encoding="utf-8")
+        lines = len(text.splitlines())
+        meta = read_skill_metadata(md, expected_name=name)
+        if meta.warnings:
+            issues.append({"skill": name, "warnings": list(meta.warnings)})
+        dangling = [dep for dep in meta.dependencies if dep not in all_names]
+        if dangling:
+            issues.append({"skill": name, "dangling_dependencies": dangling})
+        if lines > max_lines:
+            oversized.append({"skill": name, "lines": lines, "bytes": len(text.encode("utf-8"))})
+    return {
+        "total_skills": len(catalog),
+        "hygiene_issues": issues,
+        "oversized_count": len(oversized),
+        "oversized": sorted(oversized, key=lambda r: -r["lines"]),
+    }
+
+
+def tier2_overlap(catalog: dict[str, Path], *, threshold: float = 0.35) -> list[dict]:
+    token_sets: dict[str, set[str]] = {}
+    for name, directory in sorted(catalog.items()):
+        md = directory / "SKILL.md"
+        meta = read_skill_metadata(md, expected_name=name)
+        token_sets[name] = _tokens(meta.description + " " + " ".join(meta.tags))
+    pairs: list[dict] = []
+    names = sorted(token_sets)
+    for idx, left in enumerate(names):
+        a = token_sets[left]
+        if not a:
+            continue
+        for right in names[idx + 1 :]:
+            b = token_sets[right]
+            if not b:
+                continue
+            jaccard = len(a & b) / len(a | b)
+            if jaccard >= threshold:
+                pairs.append({"left": left, "right": right, "jaccard": round(jaccard, 3)})
+    return sorted(pairs, key=lambda r: -r["jaccard"])
+
+
+def tier3_workflow_footprint(config_path: Path) -> dict:
+    cfg = load_config(config_path)
+    distinct: set[str] = set()
+    distinct_required: set[str] = set()
+    total_slots = 0
+    total_required_bytes = 0
+    total_ondemand_bytes = 0
+    roles_summary: list[dict] = []
+    with tempfile.TemporaryDirectory(prefix="zf-skill-eval-") as tmp:
+        state_dir = Path(tmp) / "state"
+        state_dir.mkdir(parents=True)
+        for role in cfg.roles:
+            pack = materialize_role_skills(config=cfg, project_root=ROOT, state_dir=state_dir, role=role)
+            req_bytes = 0
+            opt_bytes = 0
+            req_names: list[str] = []
+            opt_names: list[str] = []
+            for entry in pack.skills:
+                distinct.add(entry.name)
+                md = Path(entry.source) if entry.source else None
+                size = md.stat().st_size if md and md.is_file() else 0
+                if entry.auto_inject:
+                    distinct_required.add(entry.name)
+                    req_names.append(entry.name)
+                    req_bytes += size
+                else:
+                    opt_names.append(entry.name)
+                    opt_bytes += size
+            total_slots += len(pack.skills)
+            total_required_bytes += req_bytes
+            total_ondemand_bytes += opt_bytes
+            roles_summary.append({
+                "role": role.instance_id,
+                "total": len(pack.skills),
+                "required": len(req_names),
+                "required_bytes": req_bytes,
+                "ondemand_bytes": opt_bytes,
+            })
+    return {
+        "config": str(config_path.relative_to(ROOT)),
+        "roles": len(cfg.roles),
+        "distinct_skills": len(distinct),
+        "distinct_required": len(distinct_required),
+        "total_role_skill_slots": total_slots,
+        "total_required_bytes": total_required_bytes,
+        "total_ondemand_bytes": total_ondemand_bytes,
+        "roles_summary": roles_summary,
+    }
+
+
+def _extract_tool_texts(record: dict) -> list[str]:
+    texts: list[str] = []
+    payload = record.get("payload")
+    if isinstance(payload, dict):
+        tool_input = payload.get("tool_input")
+        if isinstance(tool_input, dict):
+            for key in ("command", "cmd", "file_path", "path"):
+                val = tool_input.get(key)
+                if isinstance(val, str) and val:
+                    texts.append(val)
+        elif isinstance(tool_input, str) and tool_input:
+            texts.append(tool_input)
+        for key in ("command", "arguments", "input"):
+            val = payload.get(key)
+            if isinstance(val, str) and val:
+                texts.append(val)
+    item = record.get("item")
+    if isinstance(item, dict):
+        for key in ("command", "arguments", "input"):
+            val = item.get(key)
+            if isinstance(val, str) and val:
+                texts.append(val)
+    for key in ("arguments", "command"):
+        val = record.get(key)
+        if isinstance(val, str) and val:
+            texts.append(val)
+    return texts
+
+
+def _extract_materialized_names(raw: object) -> list[str]:
+    names: list[str] = []
+    if isinstance(raw, list):
+        for entry in raw:
+            if isinstance(entry, str) and entry:
+                names.append(entry)
+            elif isinstance(entry, dict) and isinstance(entry.get("name"), str) and entry["name"]:
+                names.append(entry["name"])
+    return names
+
+
+def tier4_live_read_telemetry(
+    state_dirs: list[Path],
+    *,
+    catalog: dict[str, Path] | None = None,
+) -> dict:
+    """Measure declared/materialized skills vs witnessed SKILL.md and references/ reads."""
+    catalog = catalog if catalog is not None else _catalog_dirs()
+    materialized_roles: dict[str, set[str]] = defaultdict(set)
+    materialized_count: dict[str, int] = defaultdict(int)
+    skill_reads: dict[str, int] = defaultdict(int)
+    reference_reads: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    events_scanned = 0
+    manifests_scanned = 0
+    rollout_files_scanned = 0
+
+    for state_dir in state_dirs:
+        if not state_dir.is_dir():
+            continue
+        seen_manifest_pairs: set[tuple[str, str]] = set()
+        for manifest_path in sorted(state_dir.glob("workdirs/*/runtime/skills-manifest.json")):
+            try:
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            manifests_scanned += 1
+            role = manifest_path.parents[1].name
+            for name in _extract_materialized_names(manifest.get("skills")):
+                key = (role, name)
+                if key not in seen_manifest_pairs:
+                    seen_manifest_pairs.add(key)
+                    materialized_roles[name].add(role)
+                    materialized_count[name] += 1
+
+        events_path = state_dir / "events.jsonl"
+        if events_path.is_file():
+            with events_path.open("r", encoding="utf-8", errors="replace") as handle:
+                for line in handle:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        rec = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    events_scanned += 1
+                    ev_type = str(rec.get("type") or "")
+                    payload = rec.get("payload") if isinstance(rec.get("payload"), dict) else {}
+                    if ev_type == "skills.materialized":
+                        role = str(payload.get("role") or payload.get("role_instance") or rec.get("actor") or "unknown")
+                        names = (
+                            _extract_materialized_names(payload.get("skills"))
+                            or _extract_materialized_names(payload.get("skill_names"))
+                            or _extract_materialized_names(payload.get("materialized"))
+                        )
+                        for name in names:
+                            key = (role, name)
+                            if key not in seen_manifest_pairs:
+                                seen_manifest_pairs.add(key)
+                                materialized_roles[name].add(role)
+                                materialized_count[name] += 1
+                    elif "hook" in ev_type or ev_type in {"tool.result", "tool.called"}:
+                        for text in _extract_tool_texts(rec):
+                            for match in SKILL_MD_PATH_RE.findall(text):
+                                skill_reads[match] += 1
+                            for sk, ref_name in SKILL_REF_PATH_RE.findall(text):
+                                reference_reads[sk][ref_name] += 1
+
+        rollout_paths: list[Path] = []
+        workdirs_root = state_dir / "workdirs"
+        if workdirs_root.is_dir():
+            rollout_paths.extend(sorted(workdirs_root.glob("*/codex-home/sessions/**/*.jsonl")))
+            rollout_paths.extend(sorted(workdirs_root.glob("*/trace.jsonl")))
+        for rollout_path in rollout_paths:
+            if not rollout_path.is_file():
+                continue
+            rollout_files_scanned += 1
+            with rollout_path.open("r", encoding="utf-8", errors="replace") as handle:
+                for line in handle:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        rec = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    rec_type = str(rec.get("type") or "")
+                    payload_type = str((rec.get("payload") or {}).get("type") or "") if isinstance(rec.get("payload"), dict) else ""
+                    if rec_type in {"response_item", "item.completed"} or payload_type in {"function_call", "custom_tool_call"}:
+                        for text in _extract_tool_texts(rec):
+                            for match in SKILL_MD_PATH_RE.findall(text):
+                                skill_reads[match] += 1
+                            for sk, ref_name in SKILL_REF_PATH_RE.findall(text):
+                                reference_reads[sk][ref_name] += 1
+
+    all_seen_skills = sorted(set(materialized_count) | set(skill_reads) | set(reference_reads))
+    per_skill: dict[str, dict] = {}
+    unused_materialized_skills: list[str] = []
+    unused_references: list[str] = []
+
+    for skill in all_seen_skills:
+        mat_n = materialized_count.get(skill, 0)
+        reads_n = skill_reads.get(skill, 0)
+        ref_map = dict(sorted(reference_reads.get(skill, {}).items()))
+        known_refs: list[str] = []
+        if skill in catalog:
+            ref_dir = catalog[skill] / "references"
+            if ref_dir.is_dir():
+                known_refs = sorted(p.name for p in ref_dir.iterdir() if p.is_file())
+        unopened_refs = [r for r in known_refs if ref_map.get(r, 0) == 0]
+        if mat_n > 0 and reads_n == 0 and not ref_map:
+            unused_materialized_skills.append(skill)
+        if mat_n > 0:
+            for r in unopened_refs:
+                unused_references.append(f"{skill}/references/{r}")
+        read_rate = round(min(1.0, reads_n / mat_n), 3) if mat_n > 0 else None
+        per_skill[skill] = {
+            "materialized_roles": sorted(materialized_roles.get(skill, set())),
+            "materialized_count": mat_n,
+            "skill_reads": reads_n,
+            "read_rate": read_rate,
+            "reference_reads": ref_map,
+            "unused_references": unopened_refs,
+        }
+
+    return {
+        "state_dirs": [str(p) for p in state_dirs],
+        "sources_scanned": {
+            "events": events_scanned,
+            "manifests": manifests_scanned,
+            "rollout_files": rollout_files_scanned,
+        },
+        "per_skill": per_skill,
+        "unused_materialized_skills": sorted(unused_materialized_skills),
+        "unused_references": sorted(unused_references),
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", default="zf-prd-v5.yaml", help="Controller config relative to repo root.")
+    parser.add_argument("--max-lines", type=int, default=150)
+    parser.add_argument("--overlap-threshold", type=float, default=0.35)
+    parser.add_argument(
+        "--state-dir",
+        action="append",
+        default=[],
+        help="Runtime state dir(s) to scan for Tier 4 live SKILL.md and references/ read telemetry.",
+    )
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+
+    catalog = _catalog_dirs()
+    report: dict = {
+        "tier1_hygiene": tier1_hygiene(catalog, max_lines=args.max_lines),
+        "tier2_overlap": tier2_overlap(catalog, threshold=args.overlap_threshold),
+        "tier3_footprint": tier3_workflow_footprint(ROOT / args.config),
+    }
+    if args.state_dir:
+        report["tier4_live_reads"] = tier4_live_read_telemetry(
+            [Path(p) for p in args.state_dir],
+            catalog=catalog,
+        )
+
+    if args.json:
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+    else:
+        t1 = report["tier1_hygiene"]
+        t3 = report["tier3_footprint"]
+        print(f"[Tier 1] total_skills={t1['total_skills']} issues={len(t1['hygiene_issues'])} oversized(>{args.max_lines}L)={t1['oversized_count']}")
+        for row in t1["oversized"]:
+            print(f"  oversized: {row['skill']} ({row['lines']}L, {row['bytes']}B)")
+        print(f"[Tier 2] semantic overlap pairs (>={args.overlap_threshold}): {len(report['tier2_overlap'])}")
+        for row in report["tier2_overlap"][:10]:
+            print(f"  overlap {row['jaccard']:.3f}: {row['left']} <-> {row['right']}")
+        print(
+            f"[Tier 3] {t3['config']}: roles={t3['roles']} distinct={t3['distinct_skills']} "
+            f"required={t3['distinct_required']} slots={t3['total_role_skill_slots']} "
+            f"req_bytes={t3['total_required_bytes']} ondemand_bytes={t3['total_ondemand_bytes']}"
+        )
+        if "tier4_live_reads" in report:
+            t4 = report["tier4_live_reads"]
+            scanned = t4["sources_scanned"]
+            print(
+                f"[Tier 4] state_dirs={len(t4['state_dirs'])} events={scanned['events']} "
+                f"manifests={scanned['manifests']} rollouts={scanned['rollout_files']} "
+                f"unused_skills={len(t4['unused_materialized_skills'])} "
+                f"unused_refs={len(t4['unused_references'])}"
+            )
+            for sk, stats in t4["per_skill"].items():
+                print(
+                    f"  skill={sk} mat={stats['materialized_count']} reads={stats['skill_reads']} "
+                    f"ref_reads={sum(stats['reference_reads'].values())} unused_refs={len(stats['unused_references'])}"
+                )
+    return 1 if report["tier1_hygiene"]["hygiene_issues"] else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

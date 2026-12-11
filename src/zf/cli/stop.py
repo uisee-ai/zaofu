@@ -76,7 +76,18 @@ def run(args: argparse.Namespace) -> int:
         except ConfigError:
             transport = None
     if transport is None:
-        transport = TmuxTransport(TmuxSession(session_name=session_name))
+        from zf.runtime.tmux_socket import read_tmux_socket_metadata
+
+        meta = read_tmux_socket_metadata(state_dir)
+        fallback_sock = Path(meta["socket_path"]) if meta.get("socket_path") else None
+        session_name = str(meta.get("session_name") or session_name)
+        transport = TmuxTransport(
+            TmuxSession(
+                session_name=session_name,
+                socket_path=fallback_sock,
+                remain_on_exit=(fallback_sock is not None),
+            )
+        )
 
     preserve_run_manager = _should_preserve_run_manager(config, args)
 

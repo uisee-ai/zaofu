@@ -84,6 +84,7 @@ EXTERNAL_EVENTS: frozenset[str] = frozenset({
     "clarification.needed",
     # Hook subsystem (events injected via hook_recv CLI)
     "claude.hook.pre_tool_use", "claude.hook.post_tool_use", "claude.hook.stop",
+    "claude.hook.stop_failure",
     "codex.hook.session_start", "codex.hook.user_prompt_submit",
     "codex.hook.pre_tool_use", "codex.hook.post_tool_use", "codex.hook.stop",
     "hook.write_failed", "hook.orphan_event",
@@ -230,7 +231,10 @@ class WorkflowEventSets:
             | self.rework_trigger_events
             | self.rework_triage_trigger_events
         )
+        stage_managed = topology.stage_managed_events()
         for evt in sorted(published):
+            if evt in stage_managed:
+                continue
             tail = evt.rsplit(".", 1)[-1]
             if tail in _SUCCESS_SUFFIXES and evt not in self.handoff_success_events:
                 drift.append(
@@ -254,6 +258,24 @@ class WorkflowTopology:
     _published: dict[str, list[str]] = field(default_factory=dict)  # event -> [publisher roles]
     _subscribed: dict[str, list[str]] = field(default_factory=dict)  # event -> [subscriber roles]
     _star_stages: list[object] = field(default_factory=list)
+    _rework_routed_events: frozenset[str] = field(default_factory=frozenset)
+
+    def stage_managed_events(self) -> frozenset[str]:
+        """Events explicitly owned by configured fanout/task-pipeline stages or rework_routing."""
+        managed: set[str] = set(self._rework_routed_events)
+        for stage in self._star_stages:
+            trig = str(getattr(stage, "trigger", "") or "").strip()
+            if trig:
+                managed.add(trig)
+            agg = getattr(stage, "aggregate", None)
+            if agg is not None:
+                for attr in ("child_success_event", "child_failure_event", "success_event", "failure_event"):
+                    val = str(getattr(agg, attr, "") or "").strip()
+                    if val:
+                        managed.add(val)
+        if self._star_stages:
+            managed.update({"candidate.ready", "task_map.ready", "dev.failed", "integration.failed"})
+        return frozenset(managed)
 
     @classmethod
     def from_config(cls, config: ZfConfig) -> WorkflowTopology:
@@ -299,6 +321,11 @@ class WorkflowTopology:
             _published=published,
             _subscribed=subscribed,
             _star_stages=list(getattr(config.workflow, "stages", []) or []),
+            _rework_routed_events=frozenset(
+                str(k).strip()
+                for k in (getattr(config.workflow, "rework_routing", None) or {}).keys()
+                if str(k).strip()
+            ),
         )
 
     def edges(self) -> list[tuple[str, str, str]]:
@@ -350,7 +377,7 @@ class WorkflowTopology:
         """
         publishable = set(self._published.keys())
         unhandled = sorted(
-            publishable - reactor_handlers - EXTERNAL_EVENTS
+            publishable - reactor_handlers - EXTERNAL_EVENTS - self.stage_managed_events()
         )
         unused = sorted(reactor_handlers - publishable - EXTERNAL_EVENTS)
 

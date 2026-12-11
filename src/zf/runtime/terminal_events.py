@@ -13,7 +13,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from zf.core.events.model import ZfEvent
-from zf.runtime.run_scope import event_run_id, events_for_run, run_aliases
+from zf.runtime.run_scope import event_run_id, events_for_run, known_run_ids, run_aliases
 
 
 # Existing task-attempt predicates remain here.  The run-level predicates below

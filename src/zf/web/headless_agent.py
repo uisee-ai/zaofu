@@ -769,6 +769,17 @@ class CodexHeadlessBackend:
                 resumed=bool(provider_session_id),
                 error=preflight_error,
             )
+        from zf.web.codex_app_server_pool import codex_pool_enabled
+        from zf.web.codex_rpc_mux import CodexSharedServerKey
+
+        server_key = CodexSharedServerKey.build(
+            binary_path=args[0] if args else "codex",
+            launch_args=tuple(args[1:]),
+            account_env=dict(os.environ),
+            skill_root=cwd,
+            permission_boundary=permission_profile,
+        )
+        use_pool = codex_pool_enabled(args)
         client = _CodexRpcClient(
             args,
             cwd=cwd,
@@ -777,6 +788,7 @@ class CodexHeadlessBackend:
             tool_timeout_s=self.tool_timeout_s,
             permission_profile=permission_profile,
             env=_headless_subprocess_env(self._telemetry_env),
+            pool_key=(server_key if use_pool else None),
         )
         resumed = bool(provider_session_id)
         one_turn_override = bool((model or thinking_level) and on_model_baseline is not None)
@@ -789,11 +801,7 @@ class CodexHeadlessBackend:
         )
         try:
             client.start()
-            if client.process is None:
-                raise RuntimeError("codex app-server failed to start")
-            with agent_session_process(session_key, provider=self.backend_id, process=client.process) as cancel_requested:
-                if cancel_requested:
-                    return _cancelled_result(self.backend_id, thread_id, resumed=resumed)
+            if use_pool:
                 client.request("initialize", {
                     "clientInfo": {
                         "name": "zaofu-kanban-agent",
@@ -803,6 +811,25 @@ class CodexHeadlessBackend:
                     "capabilities": {"experimentalApi": True},
                 })
                 client.notify("initialized")
+            if client.process is None:
+                raise RuntimeError("codex app-server failed to start")
+            with agent_session_process(
+                session_key,
+                provider=self.backend_id,
+                process=client.process_handle,
+            ) as cancel_requested:
+                if cancel_requested:
+                    return _cancelled_result(self.backend_id, thread_id, resumed=resumed)
+                if not use_pool:
+                    client.request("initialize", {
+                        "clientInfo": {
+                            "name": "zaofu-kanban-agent",
+                            "title": "zaofu agent",
+                            "version": __version__,
+                        },
+                        "capabilities": {"experimentalApi": True},
+                    })
+                    client.notify("initialized")
                 codex_thread_id = ""
                 if provider_session_id:
                     try:
@@ -894,6 +921,13 @@ class CodexHeadlessBackend:
                     ),
                     incomplete=incomplete,
                     completion_reason=completion_reason,
+                    telemetry={
+                        "protocol": "codex_app_server",
+                        "effective_driver": "codex_app_server_pool" if client.pooled else "codex_app_server",
+                        "pooled": client.pooled,
+                        "input_delivery": "settled",
+                        "server_key": server_key.account_env_digest,
+                    },
                 )
         except Exception as exc:
             if agent_session_run_cancelled(session_key):
@@ -948,11 +982,18 @@ class KanbanHeadlessAgent:
             state_dir=self.state_dir,
             project_root=self.project_root,
         )
+        from zf.web.acp_headless import AcpHeadlessBackend
+        from zf.web.claude_sdk_headless import ClaudeSdkHeadlessBackend
         from zf.web.kimi_headless import KimiHeadlessBackend
 
         self.backends = backends or {
-            "claude-headless": ClaudeHeadlessBackend(),
+            "claude-headless": ClaudeSdkHeadlessBackend(
+                cli_fallback=ClaudeHeadlessBackend(),
+            ),
             "codex-headless": CodexHeadlessBackend(),
+            "dsh-headless": AcpHeadlessBackend("dsh"),
+            "qoder-headless": AcpHeadlessBackend("qoder"),
+            "antigravity-headless": AcpHeadlessBackend("antigravity"),
             "kimi-headless-canary": KimiHeadlessBackend(),
         }
         self.telemetry = telemetry
@@ -981,14 +1022,34 @@ class KanbanHeadlessAgent:
         permission_profile = normalize_kanban_permission_profile(permission_profile)
         if not backend or backend not in self.backends:
             return _backend_failure(backend or "unknown", "", "unsupported headless backend")
-        if model and backend != "codex-headless":
-            return _backend_failure(backend, "", "model selection is not supported for this provider")
+        if model:
+            from zf.core.config.provider_registry import get_provider_descriptor
+
+            desc = get_provider_descriptor(backend)
+            if desc is None or not desc.supports_model_selection:
+                return _backend_failure(backend, "", "model selection is not supported for this provider")
         adapter = self.backends[backend]
         if not adapter.available():
             return _backend_failure(backend, "", f"{backend} command is unavailable")
+        context = context or {}
+        from zf.web.task_worktree_cwd import (
+            drift_is_in_repo_task_worktree_switch,
+            resolve_task_handoff_cwd,
+            resolve_task_native_session_seed,
+        )
+
+        resolved_cwd = resolve_task_handoff_cwd(
+            state_dir=self.state_dir,
+            project_root=self.project_root,
+            scope=scope,
+            task_id=task_id,
+            context=context,
+        )
+        effective_cwd = resolved_cwd.path
+        active_workdir_hint = str(effective_cwd) if resolved_cwd.is_worktree else ""
         if (
             permission_profile == "isolated_writer"
-            and not (self.project_root / ".git").is_file()
+            and not (effective_cwd / ".git").is_file()
         ):
             return _backend_failure(
                 backend,
@@ -1001,11 +1062,24 @@ class KanbanHeadlessAgent:
         with self.store.locked(thread_id):
             thread = self.store.load(scope=scope, task_id=task_id, thread_key=thread_key)
             provider_session_id = self.store.provider_session_id(thread, backend=backend)
-            context = context or {}
+            native_seed = None
+            if not provider_session_id and not context.get("fresh_session"):
+                native_seed = resolve_task_native_session_seed(
+                    state_dir=self.state_dir,
+                    project_root=self.project_root,
+                    scope=scope,
+                    task_id=task_id,
+                    backend=backend,
+                    effective_cwd=effective_cwd,
+                    context=context,
+                )
+                if native_seed is not None:
+                    provider_session_id = native_seed.provider_session_id
+            prev_snapshot = self.store.provider_permission_snapshot(thread, backend=backend)
             base_snapshot = build_provider_permission_snapshot(
                 backend=backend,
                 permission_profile=permission_profile,
-                cwd=self.project_root,
+                cwd=effective_cwd,
                 project_id=str(context.get("project_id") or ""),
                 conversation_id=str(context.get("conversation_id") or ""),
                 thread_id=thread_id,
@@ -1021,33 +1095,61 @@ class KanbanHeadlessAgent:
                 source="kanban-agent.headless",
             )
             drift = provider_permission_drift(
-                self.store.provider_permission_snapshot(thread, backend=backend),
+                prev_snapshot,
                 base_snapshot,
             )
+            worktree_rotated = False
+            prev_profile = str((prev_snapshot or {}).get("permission_profile") or "").strip()
+            if (
+                provider_session_id
+                and drift.get("status") != "blocking"
+                and prev_profile
+                and prev_profile != permission_profile
+                and "read_only" in {prev_profile, permission_profile}
+            ):
+                # Rotate native provider session when crossing read_only <-> writer boundary
+                # so provider-pinned developer instructions (e.g. Codex thread/resume) reflect
+                # the new authoritative permission tier while bridging thread context cleanly.
+                provider_session_id = ""
+                worktree_rotated = True
+                base_snapshot = snapshot_with_provider_session(base_snapshot, "")
             if provider_session_id and drift.get("status") == "blocking":
-                result = HeadlessTurnResult(
-                    ok=False,
-                    status="permission_drift_blocked",
-                    backend=backend,
-                    thread_id=thread_id,
-                    provider_session_id=provider_session_id,
-                    reply="",
-                    messages=[],
-                    usage={},
-                    resumed=True,
-                    error=_permission_drift_block_reason(drift),
-                    permission_snapshot=base_snapshot,
-                    permission_drift=drift,
-                )
-                self.store.record_turn(thread, result=result, workdir=str(self.project_root))
-                return result
+                if drift_is_in_repo_task_worktree_switch(
+                    scope=scope,
+                    task_id=task_id,
+                    drift=drift,
+                    previous_snapshot=prev_snapshot,
+                    project_root=self.project_root,
+                    state_dir=self.state_dir,
+                ):
+                    provider_session_id = ""
+                    worktree_rotated = True
+                    base_snapshot = snapshot_with_provider_session(base_snapshot, "")
+                    drift = {"status": "ok", "items": []}
+                else:
+                    result = HeadlessTurnResult(
+                        ok=False,
+                        status="permission_drift_blocked",
+                        backend=backend,
+                        thread_id=thread_id,
+                        provider_session_id=provider_session_id,
+                        reply="",
+                        messages=[],
+                        usage={},
+                        resumed=True,
+                        error=_permission_drift_block_reason(drift),
+                        permission_snapshot=base_snapshot,
+                        permission_drift=drift,
+                    )
+                    self.store.record_turn(thread, result=result, workdir=str(effective_cwd))
+                    return result
 
             def pin(session_id: str) -> None:
                 self.store.pin_provider_session(
                     thread,
                     backend=backend,
                     provider_session_id=session_id,
-                    workdir=str(self.project_root),
+                    workdir=str(effective_cwd),
                     status="running",
                     permission_snapshot=snapshot_with_provider_session(
                         base_snapshot,
@@ -1056,7 +1158,25 @@ class KanbanHeadlessAgent:
                     permission_drift=drift,
                 )
 
-            prompt = self._build_prompt(message=message, task_id=task_id, context=context)
+            from zf.web.provider_context_bridge import (
+                build_cross_provider_context_prelude,
+                record_bridged_turn,
+            )
+
+            bridge_prelude, bridge_meta = build_cross_provider_context_prelude(
+                thread,
+                target_backend=backend,
+                force_full=(not provider_session_id or worktree_rotated),
+                active_workdir=active_workdir_hint,
+            )
+            prompt = self._build_prompt(
+                message=message,
+                task_id=task_id,
+                context=context,
+                context_prelude=bridge_prelude,
+                active_workdir=active_workdir_hint,
+                permission_profile=permission_profile,
+            )
             telemetry_launch = self._prepare_telemetry(
                 adapter=adapter,
                 backend=backend,
@@ -1083,31 +1203,157 @@ class KanbanHeadlessAgent:
                 "model": model,
                 "model_restore": model_restore,
                 "on_model_baseline": save_model_baseline,
-            } if backend == "codex-headless" and (model or thinking_level or model_restore) else {})
-            result = adapter.run_turn(
-                prompt=prompt,
-                cwd=self.project_root,
-                system_prompt=self._system_prompt(permission_profile),
-                thread_id=thread_id,
-                provider_session_id=provider_session_id,
-                on_session_id=pin,
-                on_message=on_message,
-                timeout_s=self.timeout_s,
-                thinking_level=thinking_level,
-                **model_options,
-                run_id=str(context.get("process_run_id") or context.get("turn_id") or ""),
-                run_thread_id=str(context.get("run_thread_id") or thread_key),
-                project_id=str(context.get("project_id") or ""),
-                conversation_id=str(context.get("conversation_id") or ""),
-                permission_profile=permission_profile,
+            } if backend == "codex-headless" and (model or thinking_level or model_restore) else (
+                {"model": model} if model else {}
+            ))
+            from zf.web.main_bot_runtime import (
+                TOOL_APPROVAL_BROKER,
+                resolve_image_inputs_for_attachments,
             )
-            if result.status != "cancelled" and not result.ok and provider_session_id and not result.provider_session_id:
-                fallback_reason = result.fallback_reason or "resume failed; retried fresh"
-                retry = adapter.run_turn(
-                    prompt=prompt,
-                    cwd=self.project_root,
-                    system_prompt=self._system_prompt(permission_profile),
+            from zf.web.native_session_mutex import (
+                NativeSessionInUseError,
+                acquire_kanban_agent_native_session_lock,
+            )
+
+            raw_attachments = context.get("attachment_refs")
+            image_inputs = resolve_image_inputs_for_attachments(
+                self.state_dir,
+                self.project_root,
+                list(raw_attachments) if isinstance(raw_attachments, list) else None,
+                project_id=str(context.get("project_id") or ""),
+            )
+            extra_turn_kwargs: dict[str, Any] = {}
+            if image_inputs:
+                extra_turn_kwargs["image_inputs"] = image_inputs
+            durable_turn_id = str(context.get("turn_id") or "").strip()
+            if (
+                durable_turn_id
+                and permission_profile not in {"workspace_writer", "dangerous_full"}
+                and backend in {"claude-headless", "dsh-headless", "qoder-headless", "antigravity-headless"}
+            ):
+                def _on_perm_req(params: dict[str, Any]) -> dict[str, Any]:
+                    tool_title = str(
+                        (params.get("toolCall") or {}).get("title")
+                        if isinstance(params.get("toolCall"), dict)
+                        else params.get("tool") or params.get("title") or "tool"
+                    )
+                    res = TOOL_APPROVAL_BROKER.request_and_wait(
+                        state_dir=self.state_dir,
+                        turn_id=durable_turn_id,
+                        attempt_id=str(context.get("process_run_id") or ""),
+                        session_scope=f"{context.get('project_id') or ''}:{thread_key}",
+                        tool_name=tool_title,
+                        tool_input=params.get("toolCall") or params.get("input") or params,
+                        timeout_s=min(float(self.timeout_s), 300.0),
+                    )
+                    opts = params.get("options") if isinstance(params.get("options"), list) else []
+                    if res.get("decision") == "allow":
+                        allow_id = next(
+                            (str(o.get("optionId") or o.get("id") or "") for o in opts if isinstance(o, dict) and str(o.get("kind") or "").startswith("allow")),
+                            "allow",
+                        )
+                        return {"outcome": {"outcome": "selected", "optionId": allow_id or "allow"}, "behavior": "allow"}
+                    deny_id = next(
+                        (str(o.get("optionId") or o.get("id") or "") for o in opts if isinstance(o, dict) and str(o.get("kind") or "").startswith("reject")),
+                        "",
+                    )
+                    reason = str(res.get("decline_words") or res.get("reason") or "Declined by operator")
+                    return {
+                        "outcome": ({"outcome": "selected", "optionId": deny_id} if deny_id else {"outcome": "cancelled"}),
+                        "behavior": "deny",
+                        "message": reason,
+                    }
+
+                extra_turn_kwargs["on_permission_request"] = _on_perm_req
+
+            try:
+                with acquire_kanban_agent_native_session_lock(
+                    self.state_dir,
+                    provider_session_id,
                     thread_id=thread_id,
+                    backend=backend,
+                ):
+                    result = adapter.run_turn(
+                        prompt=prompt,
+                        cwd=effective_cwd,
+                        system_prompt=self._system_prompt(permission_profile),
+                        thread_id=thread_id,
+                        provider_session_id=provider_session_id,
+                        on_session_id=pin,
+                        on_message=on_message,
+                        timeout_s=self.timeout_s,
+                        thinking_level=thinking_level,
+                        **model_options,
+                        **extra_turn_kwargs,
+                        run_id=str(context.get("process_run_id") or context.get("turn_id") or ""),
+                        run_thread_id=str(context.get("run_thread_id") or thread_key),
+                        project_id=str(context.get("project_id") or ""),
+                        conversation_id=str(context.get("conversation_id") or ""),
+                        permission_profile=permission_profile,
+                    )
+            except NativeSessionInUseError as exc:
+                return HeadlessTurnResult(
+                    ok=False,
+                    status="native_session_in_use",
+                    backend=backend,
+                    thread_id=thread_id,
+                    provider_session_id=provider_session_id,
+                    reply="",
+                    messages=[],
+                    usage={},
+                    resumed=bool(provider_session_id),
+                    error=str(exc),
+                    permission_snapshot=base_snapshot,
+                    permission_drift=drift,
+                    telemetry={
+                        "native_session_conflict": {
+                            "owner": exc.conflict.owner,
+                            "holder_id": exc.conflict.holder_id,
+                            "provider_session_id": exc.conflict.provider_session_id,
+                        }
+                    },
+                )
+            delivery_unknown = (
+                isinstance(result.telemetry, dict)
+                and str(result.telemetry.get("input_delivery") or "") == "unknown"
+            )
+            if (
+                result.status != "cancelled"
+                and not result.ok
+                and not delivery_unknown
+                and provider_session_id
+                and not result.provider_session_id
+            ):
+                fallback_reason = result.fallback_reason or "resume failed; retried fresh"
+                retry_thread_id = (
+                    str(uuid.uuid4())
+                    if backend == "claude-headless" and thread_id == provider_session_id
+                    else thread_id
+                )
+                retry_prelude, retry_bridge_meta = build_cross_provider_context_prelude(
+                    thread,
+                    target_backend=backend,
+                    force_full=True,
+                    active_workdir=active_workdir_hint,
+                )
+                retry_prompt = (
+                    self._build_prompt(
+                        message=message,
+                        task_id=task_id,
+                        context=context,
+                        context_prelude=retry_prelude,
+                        active_workdir=active_workdir_hint,
+                    )
+                    if retry_prelude
+                    else prompt
+                )
+                if retry_bridge_meta.get("injected"):
+                    bridge_meta = retry_bridge_meta
+                retry = adapter.run_turn(
+                    prompt=retry_prompt,
+                    cwd=effective_cwd,
+                    system_prompt=self._system_prompt(permission_profile),
+                    thread_id=retry_thread_id,
                     provider_session_id="",
                     on_session_id=pin,
                     on_message=on_message,
@@ -1123,22 +1369,51 @@ class KanbanHeadlessAgent:
                 if retry.fallback_reason:
                     fallback_reason = retry.fallback_reason
                 result = replace(retry, fallback_reason=fallback_reason)
+            if worktree_rotated and not result.fallback_reason:
+                result = replace(result, fallback_reason="task_worktree_switched")
             final_snapshot = snapshot_with_provider_session(
                 base_snapshot,
                 result.provider_session_id,
             )
+            merged_telemetry = dict(result.telemetry or {})
+            if resolved_cwd.is_worktree:
+                merged_telemetry["task_worktree_cwd"] = {
+                    "cwd": str(effective_cwd),
+                    "source": resolved_cwd.source,
+                    "rotated": worktree_rotated,
+                }
+            if native_seed is not None:
+                merged_telemetry["task_native_session_seed"] = {
+                    "seeded": True,
+                    "provider_session_id": native_seed.provider_session_id,
+                    "binding_key": native_seed.binding_key,
+                    "stage": native_seed.stage,
+                    "source": native_seed.source,
+                }
+            if bridge_meta.get("injected"):
+                merged_telemetry["cross_provider_bridge"] = bridge_meta
+            if telemetry_launch is not None:
+                merged_telemetry.update(
+                    self._telemetry_result_payload(telemetry_launch)
+                )
             result = replace(
                 result,
                 permission_snapshot=final_snapshot,
                 permission_drift=drift,
-                telemetry=(
-                    self._telemetry_result_payload(telemetry_launch)
-                    if telemetry_launch is not None else {}
-                ),
+                telemetry=merged_telemetry,
             )
             if model_restore and not model and not thinking_level and result.ok:
                 provider.pop("one_turn_model_restore", None)
-            self.store.record_turn(thread, result=result, workdir=str(self.project_root))
+            thread["active_workdir"] = str(effective_cwd)
+            record_bridged_turn(
+                thread,
+                user_message=message,
+                backend=backend,
+                reply=result.reply,
+                messages=result.messages,
+                ok=result.ok,
+            )
+            self.store.record_turn(thread, result=result, workdir=str(effective_cwd))
             self._record_telemetry_result(
                 telemetry_launch,
                 result=result,
@@ -1621,8 +1896,12 @@ class KanbanHeadlessAgent:
         message: str,
         task_id: str,
         context: dict[str, Any],
+        context_prelude: str = "",
+        active_workdir: str = "",
+        permission_profile: str = "",
     ) -> str:
         from zf.web.headless_methods import document_method_context
+        from zf.web.main_bot_memory import build_memory_prompt_section
 
         thread_key = str(context.get("thread_key") or "")
         task_guidance = []
@@ -1636,16 +1915,36 @@ class KanbanHeadlessAgent:
                 "the proposal. Report a task update only from its completed controlled action. "
                 "Claim delivery to the executing worker only from a matching delivery receipt."
             )
+        workdir_lines = [f"active_workdir: {active_workdir}"] if active_workdir else []
+        permission_lines: list[str] = []
+        if permission_profile:
+            norm_profile = normalize_kanban_permission_profile(permission_profile)
+            write_note = (
+                "This turn is READ-ONLY: do not modify workspace files."
+                if norm_profile == "read_only"
+                else (
+                    "This turn authorizes direct code/file edits and commands in the active workspace "
+                    "(superseding any earlier read-only turn on this thread)."
+                )
+            )
+            permission_lines.append(f"active_permission_profile: {norm_profile} — {write_note}")
+        prelude_lines = ["", context_prelude] if context_prelude else []
+        memory_block = build_memory_prompt_section(self.state_dir)
+        memory_lines = ["", memory_block] if memory_block else []
         return "\n".join([
             "zaofu agent turn",
             *task_guidance,
             document_method_context(),
             f"project_root: {self.project_root}",
+            *workdir_lines,
+            *permission_lines,
             f"state_dir: {self.state_dir}",
             f"task_id: {task_id or ''}",
             f"thread_key: {thread_key}",
             f"zf_cli_cmd: {_headless_zf_cli_cmd()}",
             f"context: {json.dumps(context, ensure_ascii=False, sort_keys=True)}",
+            *prelude_lines,
+            *memory_lines,
             "",
             "User message:",
             message,
@@ -1663,21 +1962,10 @@ def _permission_drift_block_reason(drift: dict[str, Any]) -> str:
 
 
 def canonical_headless_backend(value: str) -> str:
-    backend = str(value or "").strip()
-    aliases = {
-        "claude": "claude-headless",
-        "claude-code": "claude-headless",
-        "claude-code-headless": "claude-headless",
-        "claude_headless": "claude-headless",
-        "codex": "codex-headless",
-        "codex-app-server": "codex-headless",
-        "codex_headless": "codex-headless",
-    }
-    if backend in aliases:
-        return aliases[backend]
-    if backend in {"claude-headless", "codex-headless", "kimi-headless-canary"}:
-        return backend
-    return ""
+    from zf.core.config.provider_registry import canonical_headless_backend_id
+
+    resolved = canonical_headless_backend_id(value)
+    return "" if resolved == "deterministic" else resolved
 
 
 def _backend_failure(backend: str, thread_id: str, reason: str) -> HeadlessTurnResult:
@@ -1915,7 +2203,12 @@ class _ClaudeStreamAccumulator:
 
     def _observe_stream_event(self, event: dict[str, Any]) -> None:
         # B-STREAM-01: token-level deltas from --include-partial-messages.
-        if str(event.get("type") or "") != "content_block_delta":
+        event_type = str(event.get("type") or "")
+        if event_type == "message_start":
+            self._streamed_by_index.clear()
+            self._thinking_signaled.clear()
+            return
+        if event_type != "content_block_delta":
             return
         raw_index = event.get("index")
         idx = raw_index if isinstance(raw_index, int) else 0
@@ -2123,6 +2416,7 @@ class _CodexRpcClient:
         execution_deadline: float | None = None,
         permission_profile: str = "read_only",
         env: dict[str, str] | None = None,
+        pool_key: Any | None = None,
     ) -> None:
         self.args = args
         self.cwd = cwd
@@ -2132,6 +2426,10 @@ class _CodexRpcClient:
         self.permission_profile = normalize_permission_profile(permission_profile)
         self.env = dict(env or _headless_subprocess_env())
         self.write_policy = permission_profile_write_policy(self.permission_profile)
+        self.pool_key = pool_key
+        self._pooled_server: Any | None = None
+        self._pooled_registered_tid = ""
+        self.pooled = False
         self.process: subprocess.Popen[str] | None = None
         self._queue: queue.Queue[dict[str, Any]] = queue.Queue()
         self._next_id = 0
@@ -2144,7 +2442,21 @@ class _CodexRpcClient:
         self._in_flight_tools = 0
         self.native_interaction_requested = False
 
+    @property
+    def process_handle(self) -> Any:
+        if self._pooled_server is not None:
+            from zf.web.codex_app_server_pool import PooledProcessProxy
+
+            return PooledProcessProxy(
+                self._pooled_server,
+                lambda: self._pooled_registered_tid or self.thread_id,
+            )
+        return self.process
+
     def start(self) -> None:
+        if self.pool_key is not None:
+            # Pooled server is acquired & initialized once in `request("initialize", ...)`.
+            return
         self.process = subprocess.Popen(
             self.args,
             cwd=str(self.cwd),
@@ -2159,7 +2471,40 @@ class _CodexRpcClient:
         stderr_thread = threading.Thread(target=self._drain_stderr, daemon=True)
         stderr_thread.start()
 
+    def _register_pooled_route(self, tid: str) -> None:
+        if self._pooled_server is None or not tid:
+            return
+        from zf.web.codex_app_server_pool import CODEX_APP_SERVER_POOL
+
+        if self._pooled_registered_tid and self._pooled_registered_tid != tid:
+            self._pooled_server.router.unregister(self._pooled_registered_tid)
+            CODEX_APP_SERVER_POOL.unbind_thread(self._pooled_registered_tid, self._pooled_server)
+
+        def _on_notif(method: str, params: dict[str, Any]) -> None:
+            self._queue.put({"jsonrpc": "2.0", "method": method, "params": params})
+
+        def _on_req(method: str, params: dict[str, Any], req_id: Any) -> dict[str, Any]:
+            self._queue.put({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
+            return {"queued": True}
+
+        self._pooled_server.router.register(tid, on_notification=_on_notif, on_approval=_on_req)
+        CODEX_APP_SERVER_POOL.bind_thread(tid, self._pooled_server)
+        self._pooled_registered_tid = tid
+
     def close(self) -> None:
+        if self._pooled_server is not None:
+            from zf.web.codex_app_server_pool import CODEX_APP_SERVER_POOL
+
+            server = self._pooled_server
+            self._pooled_server = None
+            if self._pooled_registered_tid:
+                server.router.unregister(self._pooled_registered_tid)
+                CODEX_APP_SERVER_POOL.unbind_thread(self._pooled_registered_tid, server)
+                self._pooled_registered_tid = ""
+            server.release_handle()
+            if not server.is_alive() and self.pool_key is not None:
+                CODEX_APP_SERVER_POOL.evict(self.pool_key)
+            return
         process = self.process
         if process is None:
             return
@@ -2171,6 +2516,40 @@ class _CodexRpcClient:
                 process.kill()
 
     def request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        if self.pool_key is not None:
+            from zf.web.codex_app_server_pool import CODEX_APP_SERVER_POOL
+
+            if method == "initialize":
+                self._pooled_server = CODEX_APP_SERVER_POOL.acquire(
+                    key=self.pool_key,
+                    args=self.args,
+                    cwd=self.cwd,
+                    env=self.env,
+                    init_params=params,
+                    timeout_s=self.timeout_s,
+                )
+                self.process = self._pooled_server.process
+                self.pooled = True
+                return dict(self._pooled_server._init_result)
+            if self._pooled_server is None:
+                raise RuntimeError("pooled codex app-server not initialized")
+            try:
+                result = self._pooled_server.request(method, params, timeout_s=self.timeout_s)
+            except Exception:
+                if method == "turn/start":
+                    self.turn_outcome_known = True
+                self._stderr_parts = self._pooled_server.stderr_tail
+                raise
+            if method in {"thread/start", "thread/resume"}:
+                tid = _extract_thread_id(result)
+                if tid:
+                    self._register_pooled_route(tid)
+            elif method == "turn/start":
+                turn_obj = result.get("turn") if isinstance(result.get("turn"), dict) else {}
+                turn_id = str(turn_obj.get("id") or result.get("turnId") or "").strip()
+                if self._pooled_registered_tid and turn_id:
+                    self._pooled_server.router.bind_turn(self._pooled_registered_tid, turn_id)
+            return result
         self._next_id += 1
         req_id = self._next_id
         self._write({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
@@ -2195,6 +2574,11 @@ class _CodexRpcClient:
         raise RuntimeError(_codex_timeout_error("request", timeout_s=self.timeout_s, method=method, stderr=stderr))
 
     def notify(self, method: str) -> None:
+        if self._pooled_server is not None:
+            if method == "initialized":
+                return
+            self._pooled_server.notify(method)
+            return
         self._write({"jsonrpc": "2.0", "method": method})
 
     def wait_turn(
@@ -2212,6 +2596,12 @@ class _CodexRpcClient:
                     break
                 continue
             method = str(item.get("method") or "")
+            params = item.get("params") if isinstance(item.get("params"), dict) else {}
+            from zf.web.codex_rpc_mux import _extract_thread_id
+
+            item_thread_id = _extract_thread_id(params)
+            if self.thread_id and item_thread_id and item_thread_id != self.thread_id:
+                continue
             if "id" in item and method:
                 self._handle_server_request(item, on_message=on_message)
                 timeout_budget_s = self._inactivity_timeout_s()
@@ -2251,6 +2641,9 @@ class _CodexRpcClient:
         return self.timeout_s
 
     def _write(self, payload: dict[str, Any]) -> None:
+        if self._pooled_server is not None:
+            self._pooled_server.write(payload)
+            return
         process = self.process
         if process is None or process.stdin is None:
             raise RuntimeError("codex app-server is not running")

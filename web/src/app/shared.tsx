@@ -15,14 +15,35 @@ export function isObservabilityPage(page: PageId): boolean {
 }
 
 
-export function allBoardTasks(snapshot: Pick<Snapshot, "tasks" | "archive_tasks">): Task[] {
+const HIDDEN_ACTIVE_STATUSES = new Set(["cancelled", "superseded", "archived"]);
+
+export function isDefaultHiddenTaskStatus(status: string | undefined): boolean {
+  return HIDDEN_ACTIVE_STATUSES.has(String(status || "").toLowerCase());
+}
+
+export function activeBoardTasks(
+  snapshot: Pick<Snapshot, "tasks">,
+  options: { includeHidden?: boolean } = {},
+): Task[] {
+  const { includeHidden = false } = options;
+  return snapshot.tasks.filter((task) => includeHidden || !isDefaultHiddenTaskStatus(task.status));
+}
+
+export function allBoardTasks(
+  snapshot: Pick<Snapshot, "tasks" | "archive_tasks">,
+  options: { includeArchived?: boolean; includeHidden?: boolean } = {},
+): Task[] {
+  const { includeArchived = false, includeHidden = false } = options;
   const byId = new Map<string, Task>();
   for (const task of snapshot.tasks) {
+    if (!includeHidden && isDefaultHiddenTaskStatus(task.status)) continue;
     byId.set(task.id, task);
   }
-  for (const task of snapshot.archive_tasks) {
-    if (task.status === "done" || task.status === "cancelled") {
-      byId.set(task.id, task);
+  if (includeArchived) {
+    for (const task of snapshot.archive_tasks) {
+      if (task.status === "done" || task.status === "cancelled" || task.status === "superseded" || task.status === "archived") {
+        byId.set(task.id, task);
+      }
     }
   }
   return [...byId.values()];

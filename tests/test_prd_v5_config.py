@@ -20,8 +20,8 @@ def test_versioned_prd_v5_production_config_loads_the_blocking_pipeline(
     assert documents[1]["metadata"]["zaofu"]["catalog"]["preferred"] is True
     assert documents[0]["spec"]["backend"] == "codex"
     assert documents[0]["spec"]["lanes"] == 8
-    assert documents[0]["spec"]["roleDefaults"]["model"] == "gpt-6-luna"
-    assert documents[0]["spec"]["roleDefaults"]["model_reasoning_effort"] == "medium"
+    assert documents[0]["spec"]["roleDefaults"]["model"] == "gpt-6.2-sol"
+    assert documents[0]["spec"]["roleDefaults"]["model_reasoning_effort"] == "high"
     assert documents[1]["metadata"]["zaofu"]["catalog"]["backend"] == "codex"
     assert config.project.name == "zaofu"
     assert config.workflow.harness_profile == "strict"
@@ -31,17 +31,21 @@ def test_versioned_prd_v5_production_config_loads_the_blocking_pipeline(
     assert config.runtime.run_manager.backend == "codex"
     assert {role.backend for role in config.roles} == {"codex"}
     oa = config.workflow.orchestration.oa_profile
-    assert {role.instance_id for role in config.roles if role.model == "gpt-6-astra"} == {oa}
-    assert {role.model for role in config.roles if role.instance_id != oa} == {"gpt-6-luna"}
-    assert config.orchestrator.model == "gpt-6-astra"
-    assert config.runtime.run_manager.resident_agent.model == "gpt-6-luna"
-    assert config.runtime.run_manager.source_repair.model == "gpt-6-luna"
-    assert config.runtime.evolution.model == "gpt-6-luna"
-    assert config.channel.codex_model == "gpt-6-luna"
+    assert {role.instance_id for role in config.roles if role.model == "gpt-6.2-astra"} == {oa}
+    assert {role.model for role in config.roles if role.instance_id != oa} == {"gpt-6.2-sol"}
+    assert config.orchestrator.model == "gpt-6.2-astra"
+    assert config.runtime.run_manager.resident_agent.model == "gpt-6.2-sol"
+    assert config.runtime.run_manager.resident_agent.model_reasoning_effort == "high"
+    assert config.runtime.run_manager.source_repair.model == "gpt-6.2-sol"
+    assert config.runtime.run_manager.source_repair.model_reasoning_effort == "high"
+    assert config.runtime.evolution.model == "gpt-6.2-sol"
+    assert config.runtime.evolution.model_reasoning_effort == "high"
+    assert config.channel.codex_model == "gpt-6.2-sol"
+    assert config.channel.codex_reasoning_effort == "high"
     assert {
         next(role for role in config.roles if role.instance_id == instance).model_reasoning_effort
         for instance in {"product-scan", "tech-scan", "planner", "plan-critic", "dev-lane-0", "verify-lane-0"}
-    } == {"medium"}
+    } == {"high"}
     assert {
         role.name for role in config.roles
         if role.name in {
@@ -111,7 +115,7 @@ def test_v5_preview_resolves_profile_sources_and_inherited_skills():
     source = Path(__file__).parents[1] / "zf-prd-v5.yaml"
     documents = list(yaml.safe_load_all(source.read_text()))
     roles = flow_input_roles(documents, 0, "prd", config_path=source)
-    assert "zf-prd-plan-synth" in roles["planner"]
+    assert roles["planner"] == ["zf-yoke-planner-role-context"]
     assert "zf-yoke-dev-worker-role-context" in roles["impl"]
     fields = config_review_fields(0, documents[0]["spec"], role_names=list(roles), family="prd", inherited_skills=roles)
     assert fields["config.0.taskPipeline"]["value"]["mode"] == "blocking"
@@ -175,7 +179,7 @@ def test_v5_codex_launch_and_resume_use_the_configured_role_model():
 
     config = load_config(Path(__file__).parents[1] / "zf-prd-v5.yaml")
     for role in config.roles:
-        expected = "gpt-6-astra" if role.instance_id == "orchestrator" else "gpt-6-luna"
+        expected = "gpt-6.2-astra" if role.instance_id == "orchestrator" else "gpt-6.2-sol"
         adapter = get_adapter(role.backend)
         for resume in (False, True):
             argv = adapter.build_command(role, is_resume=resume, session_id="model-replay")

@@ -42,8 +42,12 @@ from zf.core.state.role_sessions import RoleSessionRegistry
 from zf.cli.hook_dispatch_context import (
     _fanout_key, _fanout_terminal_keys, _latest_active_dispatch_for_actor,
 )
+from zf.cli.hook_reader_guard import (
+    evaluate_reader_readonly_guard as _evaluate_reader_readonly_guard,
+    evaluate_runtime_write_guard as _evaluate_runtime_write_guard,
+    resolve_non_codex_hook_actor as _resolve_non_codex_hook_actor,
+)
 from zf.cli.hook_workdir_guard import (
-    actor_from_workdir_cwd as _actor_from_workdir_cwd,
     bash_command_looks_mutating as _bash_command_looks_mutating,
     workdir_scope_frames as _workdir_scope_frames,
     evaluate_workdir_write_guard as _evaluate_workdir_write_guard,
@@ -79,25 +83,31 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     parser.add_argument(
         "--backend",
         default="",
-        choices=["", "claude-code", "codex"],
+        choices=["", "claude-code", "codex", "dsh", "qoder", "antigravity"],
         help=(
-            "Backend origin of this hook (claude-code / codex). "
-            "1202-T1 reserves the flag; 1202-T2 uses it to select the "
-            "payload-field extractor."
+            "Backend origin of this hook (claude-code / codex / dsh / qoder / antigravity). "
+            "Selects the payload-field extractor and native session binding."
         ),
+    )
+    parser.add_argument(
+        "--require-env-token",
+        action="store_true",
+        default=False,
+        help="Stateless shared-home shim mode: silently exit 0 when ZF_HOOK_TOKEN/ZF_STATE_DIR are absent.",
     )
     parser.set_defaults(func=run)
 
 
 def _tool_response_threshold_bytes() -> int:
     import os
+    from zf.runtime.ledger_slimming import DEFAULT_HOOK_TOOL_RESPONSE_THRESHOLD_BYTES
 
     raw = os.environ.get("ZF_HOOK_TOOL_RESPONSE_THRESHOLD_BYTES", "").strip()
     try:
         parsed = int(raw)
     except ValueError:
-        return 2000
-    return parsed if parsed > 0 else 2000
+        return DEFAULT_HOOK_TOOL_RESPONSE_THRESHOLD_BYTES
+    return parsed if parsed > 0 else DEFAULT_HOOK_TOOL_RESPONSE_THRESHOLD_BYTES
 
 
 def _log_error(state_dir: Path, message: str) -> None:
@@ -252,30 +262,45 @@ def _resolve_hook_actor(
             _log_error(state_dir, f"hook-recv: registry lookup failed: {e}")
 
     if event_type.startswith("codex.hook."):
-        transcript_actor = _codex_actor_from_transcript_path(state_dir, payload)
-        if transcript_actor is not None:
-            actor, transcript_path = transcript_actor
-            if session_id:
-                try:
-                    registry = registry or RoleSessionRegistry(
-                        state_dir / "role_sessions.yaml",
-                        project_root=str(project_root),
-                    )
-                    registry.bind_codex_session(
-                        actor,
-                        session_id,
-                        session_path=transcript_path,
-                    )
-                except Exception as e:
-                    _log_error(
-                        state_dir,
-                        f"hook-recv: codex hook session bind failed: {e}",
-                    )
+        import os
 
-    if event_type.startswith("claude.hook."):
-        cwd_actor = _actor_from_workdir_cwd(state_dir, payload)
-        if cwd_actor:
-            actor = cwd_actor
+        transcript_actor = _codex_actor_from_transcript_path(state_dir, payload)
+        bind_path: Path | None = None
+        if transcript_actor is not None:
+            actor, bind_path = transcript_actor
+        else:
+            env_instance = str(os.environ.get("ZF_ROLE_INSTANCE") or os.environ.get("ZF_HOOK_TOKEN") or "").strip()
+            if env_instance:
+                actor = env_instance
+                raw_tp = payload.get("transcript_path")
+                if isinstance(raw_tp, str) and raw_tp.strip() and Path(raw_tp).is_absolute():
+                    bind_path = Path(raw_tp)
+        if session_id and (transcript_actor is not None or (actor not in {"", "unknown"} and not actor.startswith("unresolved:"))):
+            try:
+                registry = registry or RoleSessionRegistry(
+                    state_dir / "role_sessions.yaml",
+                    project_root=str(project_root),
+                )
+                registry.bind_codex_session(
+                    actor,
+                    session_id,
+                    session_path=bind_path,
+                    observed_from="hook",
+                )
+            except Exception as e:
+                _log_error(
+                    state_dir,
+                    f"hook-recv: codex hook session bind failed: {e}",
+                )
+
+    if event_type.startswith(("claude.hook.", "provider.hook.", "dsh.hook.", "qoder.hook.")):
+        actor = _resolve_non_codex_hook_actor(state_dir=state_dir, payload=payload, actor=actor)
+    elif actor == "unknown" or actor.startswith("unresolved:"):
+        import os
+
+        env_instance = str(os.environ.get("ZF_ROLE_INSTANCE") or os.environ.get("ZF_HOOK_TOKEN") or "").strip()
+        if env_instance:
+            actor = env_instance
 
     return actor
 
@@ -465,25 +490,6 @@ def _evaluate_stop_guard(
     return 2
 
 
-_PROTECTED_RUNTIME_FILES = frozenset({
-    "events.jsonl",
-    "kanban.json",
-    "feature_list.json",
-    "session.yaml",
-    "role_sessions.yaml",
-    "progress.md",
-})
-_PROTECTED_RUNTIME_DIRS = frozenset({
-    "task_docs",
-    "refs",
-})
-_WRITE_TOOL_NAMES = frozenset({
-    "apply_patch",
-    "edit",
-    "multiedit",
-    "notebookedit",
-    "write",
-})
 def _active_task_id_for_actor(event_log: EventLog, actor: str) -> str:
     try:
         events = hook_context_events(event_log)
@@ -498,106 +504,6 @@ def _active_task_id_for_actor(event_log: EventLog, actor: str) -> str:
     except Exception:
         return ""
     return ""
-
-
-def _mentions_protected_runtime_state(
-    text: str,
-    *,
-    state_dir: Path,
-) -> list[str]:
-    haystack = text.replace("\\/", "/")
-    state_text = str(state_dir)
-    state_name = state_dir.name
-    matches: list[str] = []
-    for dirname in sorted(_PROTECTED_RUNTIME_DIRS):
-        needles = (
-            f"{state_text}/{dirname}",
-            f"{state_name}/{dirname}",
-            f".zf/{dirname}",
-        )
-        if any(needle in haystack for needle in needles):
-            matches.append(dirname)
-    for filename in sorted(_PROTECTED_RUNTIME_FILES):
-        needles = (
-            f"{state_text}/{filename}",
-            f"{state_name}/{filename}",
-            f".zf/{filename}",
-        )
-        if any(needle in haystack for needle in needles):
-            matches.append(filename)
-    return matches
-
-
-def _evaluate_runtime_write_guard(
-    *,
-    state_dir: Path,
-    event_type: str,
-    actor: str,
-    event_payload: dict,
-    event_log: EventLog,
-    event_writer: EventWriter,
-    causation_id: str | None,
-) -> int:
-    """Block worker attempts to mutate kernel-managed runtime projections."""
-    if not event_type.endswith(".pre_tool_use"):
-        return 0
-    if not _should_check_causation(actor):
-        return 0
-
-    tool_name = str(event_payload.get("tool_name") or "").strip()
-    tool_input = event_payload.get("tool_input")
-    input_text = _runtime_write_guard_text(
-        tool_name, tool_input, cwd=str(event_payload.get("cwd") or "")
-    )
-    lower_tool = tool_name.lower()
-    protected = _mentions_protected_runtime_state(input_text, state_dir=state_dir)
-    reason = ""
-    if lower_tool in _WRITE_TOOL_NAMES and protected:
-        reason = "write_tool_targets_runtime_state"
-    elif lower_tool in {"bash", "shell"}:
-        command = ""
-        if isinstance(tool_input, dict):
-            command = str(tool_input.get("command") or "")
-        else:
-            command = input_text
-        literal_targets = (
-            _write_target_operations(tool_name, tool_input)
-            if isinstance(tool_input, dict) else []
-        )
-        if literal_targets:
-            if protected:
-                reason = "shell_write_targets_runtime_state"
-        elif " zf task-doc ingest " in f" {command.strip()} ":
-            reason = "worker_task_doc_ingest_forbidden"
-        elif protected and _bash_command_looks_mutating(command):
-            reason = "shell_write_targets_runtime_state"
-    if not reason:
-        return 0
-
-    task_id = _active_task_id_for_actor(event_log, actor)
-    try:
-        event_writer.append(ZfEvent(
-            type="worker.runtime_write.rejected",
-            actor="zf-cli",
-            task_id=task_id or None,
-            payload={
-                "reason": reason,
-                "worker": actor,
-                "origin_event": event_type,
-                "tool_name": tool_name,
-                "protected_targets": protected,
-            },
-            causation_id=causation_id,
-        ))
-    except Exception:
-        pass
-    print(
-        "ZaoFu blocked this tool call: workers may read kernel-managed "
-        "runtime projections, but must not write task_docs/refs/truth files. "
-        "Emit an event or ask the operator/kernel to update the projection.",
-        file=sys.stderr,
-    )
-    return 2
 
 
 def _active_task_scope(state_dir: Path, task_id: str) -> list[str]:
@@ -716,17 +622,24 @@ def _evaluate_allowed_paths_guard(
 
 
 def run(args: argparse.Namespace) -> int:
+    import os
+
+    env_state_dir = os.environ.get("ZF_STATE_DIR", "").strip()
+    env_hook_token = os.environ.get("ZF_HOOK_TOKEN", "").strip()
+    if getattr(args, "require_env_token", False) and (not env_hook_token or not (getattr(args, "state_dir", None) or env_state_dir)):
+        return 0
+    explicit_state_dir = getattr(args, "state_dir", None) or env_state_dir or None
     config: ZfConfig | None = None
     try:
         context = resolve_project_context(
-            explicit_state_dir=getattr(args, "state_dir", None),
+            explicit_state_dir=explicit_state_dir,
             load_config_with_explicit=True,
         )
         state_dir = context.state_dir
         project_root = context.project_root
         config = context.config
     except ConfigError:
-        fallback = getattr(args, "state_dir", None) or ".zf"
+        fallback = explicit_state_dir or ".zf"
         state_dir = Path(fallback)
         if not state_dir.is_absolute():
             state_dir = Path.cwd() / state_dir
@@ -756,9 +669,16 @@ def run(args: argparse.Namespace) -> int:
         "session_id": session_id,
         "hook_event": payload.get("hook_event_name", ""),
     }
-    for k in ("tool_name", "tool_input", "cwd"):
+    launch_nonce = os.environ.get("ZF_LAUNCH_NONCE", "").strip()
+    if launch_nonce:
+        event_payload["launch_nonce"] = launch_nonce
+    raw_tool_input = payload.get("tool_input") if "tool_input" in payload else None
+    for k in ("tool_name", "cwd"):
         if k in payload:
             event_payload[k] = payload[k]
+    if "tool_input" in payload:
+        from zf.runtime.ledger_slimming import slim_hook_tool_input
+        event_payload["tool_input"] = slim_hook_tool_input(raw_tool_input)
     if "tool_response" in payload:
         raw_resp = payload["tool_response"]
         if isinstance(raw_resp, (dict, list)):
@@ -816,16 +736,35 @@ def run(args: argparse.Namespace) -> int:
     # the extractor by --event namespace (canonical) rather than the
     # --backend hint so payload extraction still works if --backend
     # is omitted by an older hooks.json.
-    if args.event.startswith("codex.hook."):
-        for k in ("turn_id", "transcript_path", "permission_mode"):
+    if args.event.startswith(("codex.hook.", "provider.hook.", "dsh.hook.", "qoder.hook.")):
+        for k in ("turn_id", "transcript_path", "permission_mode", "conversation_id"):
             if k in payload:
                 event_payload[k] = payload[k]
+    backend_arg = str(getattr(args, "backend", "") or "")
+    if backend_arg and backend_arg not in {"claude-code", "codex"}:
+        event_payload["backend"] = backend_arg
+        opaque_sid = str(payload.get("session_id") or payload.get("conversation_id") or "").strip()
+        if opaque_sid and actor and actor != "unknown" and not actor.startswith("unresolved:"):
+            try:
+                from zf.core.state.role_sessions import RoleSessionRegistry
+                reg = RoleSessionRegistry(state_dir / "role_sessions.yaml", project_root)
+                tp = Path(str(payload["transcript_path"])) if payload.get("transcript_path") else None
+                reg.bind_provider_session(actor, opaque_sid, backend=backend_arg, session_path=tp, observed_from="hook")
+            except Exception:
+                pass
     if args.event == "codex.hook.user_prompt_submit" and isinstance(payload.get("prompt"), str):
         import hashlib
         event_payload["submitted_prompt_sha256"] = hashlib.sha256(payload["prompt"].encode()).hexdigest()
-    if args.event.endswith(".stop"):
+    if args.event.endswith((".stop", ".stop_failure")):
+        if args.event.endswith(".stop_failure"):
+            for err_key in ("error", "error_details", "stop_reason", "reason", "message"):
+                if err_key in payload and payload[err_key] is not None:
+                    event_payload[err_key] = payload[err_key]
+            event_payload["provider_status"] = "failed"
+            event_payload["backend"] = str(getattr(args, "backend", "") or "claude-code")
         event_payload["provider_stop_reason"] = classify_provider_stop(
             event_payload | payload,
+            status="failed" if args.event.endswith(".stop_failure") else "",
         )
 
     try:
@@ -852,13 +791,30 @@ def run(args: argparse.Namespace) -> int:
     # 3. Emit the main hook event. On failure → dead_letter + queue
     # write_failed marker; do NOT raise (hook must never fail Claude turn).
     try:
-        event_writer.append(ZfEvent(
+        active_tid = _active_task_id_for_actor(event_log, actor) if args.event == "claude.hook.stop_failure" else None
+        emitted_hook = event_writer.append(ZfEvent(
             type=args.event,
             origin="kernel" if args.event == "codex.hook.user_prompt_submit" else "",
             actor=actor,
+            task_id=active_tid,
             payload=event_payload,
             causation_id=causation_id,
         ))
+        if args.event == "claude.hook.stop_failure":
+            event_writer.append(ZfEvent(
+                type="provider.turn.closed",
+                origin="kernel",
+                actor=actor,
+                task_id=active_tid,
+                payload={
+                    "backend": str(event_payload.get("backend") or "claude-code"),
+                    "provider_status": "failed",
+                    "provider_stop_reason": str(event_payload.get("provider_stop_reason") or "transport_error"),
+                    "session_id": session_id,
+                    "source_hook_event": args.event,
+                },
+                causation_id=emitted_hook.id,
+            ))
     except Exception as e:
         _log_error(
             state_dir,
@@ -895,17 +851,33 @@ def run(args: argparse.Namespace) -> int:
         except Exception:
             pass
 
+    guard_payload = (
+        {**event_payload, "tool_input": raw_tool_input}
+        if "tool_input" in payload
+        else event_payload
+    )
     guard_exit = _evaluate_runtime_write_guard(
         state_dir=state_dir,
         event_type=args.event,
         actor=actor,
-        event_payload=event_payload,
+        event_payload=guard_payload,
         event_log=event_log,
         event_writer=event_writer,
         causation_id=causation_id,
+        should_check_actor=_should_check_causation,
+        active_task_id_for_actor=_active_task_id_for_actor,
     )
     if guard_exit:
         return guard_exit
+
+    reader_guard_exit = _evaluate_reader_readonly_guard(
+        config=config, state_dir=state_dir, project_root=project_root,
+        event_type=args.event, actor=actor, event_payload=event_payload,
+        event_log=event_log, event_writer=event_writer, causation_id=causation_id,
+        should_check_actor=_should_check_causation, active_task_id_for_actor=_active_task_id_for_actor,
+    )
+    if reader_guard_exit:
+        return reader_guard_exit
 
     workdir_guard_exit = _evaluate_workdir_write_guard(
         state_dir=state_dir,

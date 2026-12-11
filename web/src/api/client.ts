@@ -33,6 +33,7 @@ import type {
   OperatorOutputPage,
   OperatorSession,
   PlanPreview,
+  ProjectNativeSessionsResponse,
   OverviewPulse,
   RecentEvent,
   RepairActionProjection,
@@ -42,8 +43,12 @@ import type {
   RuntimeResourceProjection,
   RuntimeSummary,
   SearchResult,
+  SessionCatalogResponse,
+  SessionMutationResponse,
   SkillsSummary,
   Snapshot,
+  TakeoverLeasesResponse,
+  TargetedResumeResult,
   Task,
   TaskDetail,
   TaskDiff,
@@ -124,8 +129,14 @@ export class KanbanModelCatalogError extends Error {
   }
 }
 
-export async function getKanbanModelCatalog(projectId: string, threadId: string, taskId: string, signal?: AbortSignal): Promise<KanbanModelCatalog> {
-  const query = new URLSearchParams({ thread_key: threadId, task_id: taskId });
+export async function getKanbanModelCatalog(
+  projectId: string,
+  threadId: string,
+  taskId: string,
+  signal?: AbortSignal,
+  backend = "codex-headless",
+): Promise<KanbanModelCatalog> {
+  const query = new URLSearchParams({ thread_key: threadId, task_id: taskId, backend });
   const response = await fetch(`${projectPrefix(projectId)}/webchat/model-catalog?${query}`, {
     headers: webActionAuthHeaders(), signal, cache: "no-store",
   });
@@ -526,6 +537,31 @@ export interface BoardCards extends Pick<Snapshot, "tasks" | "archive_tasks"> {
 
 export function getBoardCards(projectId: string, signal?: AbortSignal): Promise<BoardCards> {
   return requestJson<BoardCards>(`${projectPrefix(projectId)}/board-cards`, { signal });
+}
+
+export function getProjectDeliveries(
+  projectId: string,
+  params: {
+    scope?: "active" | "archived" | "all";
+    view?: "list" | "table" | "board" | "needs_you";
+    detail?: "delivery" | "execution";
+    iteration?: string;
+    work_type?: string;
+    source_key?: string;
+    receipt_stale?: boolean;
+    swimlane?: "none" | "work_type" | "iteration";
+    cursor?: string;
+    limit?: number;
+    board_soft_cap?: number;
+  } = {},
+  signal?: AbortSignal,
+): Promise<import("./types").DeliveryPageResponse> {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== "") qs.set(k, String(v));
+  }
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return requestJson<import("./types").DeliveryPageResponse>(`${projectPrefix(projectId)}/deliveries${suffix}`, { signal });
 }
 
 export function getDeliveryFeatures(projectId?: string): Promise<DeliveryFeaturesPage> {
@@ -1505,5 +1541,214 @@ export async function stopOperator(reason = "web stop requested", projectId?: st
     throw new Error(data.reason || `operator stop returned ${response.status}`);
   }
   clearGetCache(projectPrefix(projectId));
+  return data;
+}
+
+export async function listProjectNativeSessions(
+  projectId: string,
+  options: { provider?: string; taskId?: string; signal?: AbortSignal } = {},
+): Promise<ProjectNativeSessionsResponse> {
+  const qs = new URLSearchParams();
+  if (options.provider) qs.set("provider", options.provider);
+  if (options.taskId) qs.set("task_id", options.taskId);
+  const query = qs.toString() ? `?${qs.toString()}` : "";
+  return requestJson<ProjectNativeSessionsResponse>(
+    `${projectPrefix(projectId)}/native-sessions${query}`,
+    { bypassCache: true, signal: options.signal },
+  );
+}
+
+export async function adoptTaskNativeSession(
+  projectId: string,
+  taskId: string,
+  payload: {
+    provider: string;
+    provider_session_id: string;
+    cwd: string;
+    stage?: string;
+    workflow_run_id?: string;
+    display_title?: string;
+  },
+): Promise<SessionMutationResponse> {
+  const response = await fetch(
+    `${projectPrefix(projectId)}/tasks/${encodeURIComponent(taskId)}/adopt-session`,
+    {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        ...webActionAuthHeaders(),
+      },
+      body: JSON.stringify(payload),
+    },
+  );
+  const data = (await response.json()) as SessionMutationResponse;
+  if (response.ok) clearGetCache(projectPrefix(projectId));
+  return data;
+}
+
+export async function listTakeoverLeases(
+  projectId: string,
+  options: { roleInstance?: string; signal?: AbortSignal } = {},
+): Promise<TakeoverLeasesResponse> {
+  const query = options.roleInstance
+    ? `?role_instance=${encodeURIComponent(options.roleInstance)}`
+    : "";
+  return requestJson<TakeoverLeasesResponse>(
+    `${projectPrefix(projectId)}/takeover-leases${query}`,
+    { bypassCache: true, signal: options.signal },
+  );
+}
+
+export async function requestRoleTakeover(
+  projectId: string,
+  roleInstance: string,
+  payload: { owner?: string; reason?: string; task_id?: string } = {},
+): Promise<SessionMutationResponse> {
+  const response = await fetch(
+    `${projectPrefix(projectId)}/roles/${encodeURIComponent(roleInstance)}/takeover`,
+    {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        ...webActionAuthHeaders(),
+      },
+      body: JSON.stringify(payload),
+    },
+  );
+  const data = (await response.json()) as SessionMutationResponse;
+  if (response.ok) clearGetCache(projectPrefix(projectId));
+  return data;
+}
+
+export async function releaseRoleTakeover(
+  projectId: string,
+  roleInstance: string,
+  payload: { expected_generation?: number; task_id?: string } = {},
+): Promise<SessionMutationResponse> {
+  const response = await fetch(
+    `${projectPrefix(projectId)}/roles/${encodeURIComponent(roleInstance)}/takeover/release`,
+    {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        ...webActionAuthHeaders(),
+      },
+      body: JSON.stringify(payload),
+    },
+  );
+  const data = (await response.json()) as SessionMutationResponse;
+  if (response.ok) clearGetCache(projectPrefix(projectId));
+  return data;
+}
+
+export async function getTaskResumePlan(
+  projectId: string,
+  taskId: string,
+  options: { stage?: string; workflowRunId?: string; mode?: string; provider?: string; signal?: AbortSignal } = {},
+): Promise<TargetedResumeResult> {
+  const qs = new URLSearchParams();
+  if (options.stage) qs.set("stage", options.stage);
+  if (options.workflowRunId) qs.set("workflow_run_id", options.workflowRunId);
+  if (options.mode) qs.set("mode", options.mode);
+  if (options.provider) qs.set("provider", options.provider);
+  const query = qs.toString() ? `?${qs.toString()}` : "";
+  return requestJson<TargetedResumeResult>(
+    `${projectPrefix(projectId)}/tasks/${encodeURIComponent(taskId)}/resume-plan${query}`,
+    { bypassCache: true, signal: options.signal },
+  );
+}
+
+export async function listProjectSessionCatalog(
+  projectId: string,
+  options: { scope?: "all" | "workflow" | "agent" | "terminal"; taskId?: string; activeOnly?: boolean; signal?: AbortSignal } = {},
+): Promise<SessionCatalogResponse> {
+  const qs = new URLSearchParams();
+  if (options.scope) qs.set("scope", options.scope);
+  if (options.taskId) qs.set("task_id", options.taskId);
+  if (options.activeOnly) qs.set("active_only", "true");
+  const query = qs.toString() ? `?${qs.toString()}` : "";
+  return requestJson<SessionCatalogResponse>(
+    `${projectPrefix(projectId)}/sessions/catalog${query}`,
+    { bypassCache: true, signal: options.signal },
+  );
+}
+
+export async function resumeTaskSession(
+  projectId: string,
+  taskId: string,
+  payload: {
+    stage?: string;
+    workflow_run_id?: string;
+    role_instance?: string;
+    mode?: "auto" | "native" | "handoff";
+    provider?: string;
+    force_takeover?: boolean;
+  } = {},
+): Promise<TargetedResumeResult> {
+  const response = await fetch(
+    `${projectPrefix(projectId)}/tasks/${encodeURIComponent(taskId)}/resume`,
+    {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        ...webActionAuthHeaders(),
+      },
+      body: JSON.stringify(payload),
+    },
+  );
+  const data = (await response.json()) as TargetedResumeResult;
+  if (response.ok) clearGetCache(projectPrefix(projectId));
+  return data;
+}
+
+export interface TaskWorktreeFollowup {
+  ok: boolean;
+  task_id: string;
+  has_worktree: boolean;
+  worktree_path: string;
+  target_branch: string;
+  dirty_files: string[];
+  ahead_commits: string[];
+  has_changes: boolean;
+  verification_command: string;
+  integrated_commit?: string;
+  error?: string;
+  reason?: string;
+}
+
+export async function getTaskWorktreeFollowup(
+  projectId: string,
+  taskId: string,
+  options: { signal?: AbortSignal } = {},
+): Promise<TaskWorktreeFollowup> {
+  return requestJson<TaskWorktreeFollowup>(
+    `${projectPrefix(projectId)}/tasks/${encodeURIComponent(taskId)}/worktree-followup`,
+    { bypassCache: true, signal: options.signal },
+  );
+}
+
+export async function reintegrateTaskWorktree(
+  projectId: string,
+  taskId: string,
+  payload: { target_branch?: string; verification_command?: string; commit_message?: string } = {},
+): Promise<TaskWorktreeFollowup> {
+  const response = await fetch(
+    `${projectPrefix(projectId)}/tasks/${encodeURIComponent(taskId)}/worktree-reintegrate`,
+    {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        ...webActionAuthHeaders(),
+      },
+      body: JSON.stringify(payload),
+    },
+  );
+  const data = (await response.json()) as TaskWorktreeFollowup;
+  if (response.ok) clearGetCache(projectPrefix(projectId));
   return data;
 }

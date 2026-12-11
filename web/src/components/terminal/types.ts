@@ -1,5 +1,21 @@
-export type TerminalProvider = "claude-code" | "codex" | "opencode" | "pi";
+export type TerminalProvider =
+  | "claude-code"
+  | "codex"
+  | "dsh"
+  | "qoder"
+  | "antigravity"
+  | "opencode"
+  | "pi";
 export type TerminalAttachmentMode = "observe" | "control";
+
+export interface TerminalProviderInfo {
+  id: TerminalProvider;
+  label: string;
+  available: boolean;
+  reason: string;
+  launch_mode: string;
+  native_resume_supported: boolean;
+}
 
 export interface TerminalCapability {
   available: boolean;
@@ -50,6 +66,11 @@ export interface TerminalSession {
   stopped_at?: string;
   diagnostics: string[];
   agent_status?: "working" | "blocked" | "idle" | "done" | "";
+  linked_task_id?: string;
+  linked_binding_key?: string;
+  link_mode?: "standalone" | "takeover" | "resume" | string;
+  cwd?: string;
+  provider_session_id?: string;
   usage?: TerminalUsage;
 }
 
@@ -58,6 +79,7 @@ export interface TerminalSessionsPage {
   enabled: boolean;
   backend: string;
   allowed_providers: TerminalProvider[];
+  providers?: TerminalProviderInfo[];
   allow_takeover: boolean;
   capability: TerminalCapability;
   sessions: TerminalSession[];

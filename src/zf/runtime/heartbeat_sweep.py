@@ -33,6 +33,8 @@ from zf.core.state.role_sessions import RoleSessionRegistry
 #   B-NEW-15 pure 4-min wall-clock fallback with a real-signal trigger.
 _DEFAULT_SILENT_THRESHOLD_S = 90.0
 _DEFAULT_STUCK_THRESHOLD_S = 180.0
+_DEFAULT_STARTUP_ACK_TIMEOUT_S = 60.0
+_STARTUP_SEED_SOURCES = frozenset({"task.dispatched", "fanout.child.dispatched"})
 
 
 @dataclass(frozen=True)
@@ -41,6 +43,9 @@ class HeartbeatSweepResult:
     silent_instances: list[str] = field(default_factory=list)
     stuck_instances: list[str] = field(default_factory=list)
     idle_instances: list[str] = field(default_factory=list)
+    # Instances still holding only the kernel dispatch seed (0 worker signals)
+    # past startup_ack_timeout_s; never includes acknowledged running turns.
+    startup_no_ack_instances: list[str] = field(default_factory=list)
     # Diagnostics: every instance examined and its computed age in seconds.
     examined: dict[str, float | None] = field(default_factory=dict)
 
@@ -70,6 +75,7 @@ def sweep_heartbeats(
     silent_threshold_s: float = _DEFAULT_SILENT_THRESHOLD_S,
     stuck_threshold_s: float = _DEFAULT_STUCK_THRESHOLD_S,
     stuck_thresholds_s: dict[str, float] | None = None,
+    startup_ack_timeout_s: float = _DEFAULT_STARTUP_ACK_TIMEOUT_S,
 ) -> HeartbeatSweepResult:
     """Classify every instance in ``registry`` by its last heartbeat.
 
@@ -82,6 +88,7 @@ def sweep_heartbeats(
     silent: list[str] = []
     stuck: list[str] = []
     idle: list[str] = []
+    startup_no_ack: list[str] = []
     examined: dict[str, float | None] = {}
 
     # Iterate every known instance (registered via get_or_create at some
@@ -132,14 +139,23 @@ def sweep_heartbeats(
             except (TypeError, ValueError):
                 instance_stuck_threshold_s = stuck_threshold_s
 
+        hb_source = str(payload.get("source") or "").strip() if isinstance(payload, dict) else ""
         if age >= instance_stuck_threshold_s:
             stuck.append(instance_id)
-        elif age >= silent_threshold_s:
-            silent.append(instance_id)
+        else:
+            if (
+                startup_ack_timeout_s > 0
+                and hb_source in _STARTUP_SEED_SOURCES
+                and age >= startup_ack_timeout_s
+            ):
+                startup_no_ack.append(instance_id)
+            if age >= silent_threshold_s:
+                silent.append(instance_id)
 
     return HeartbeatSweepResult(
         silent_instances=silent,
         stuck_instances=stuck,
         idle_instances=idle,
+        startup_no_ack_instances=startup_no_ack,
         examined=examined,
     )

@@ -243,14 +243,18 @@ function withPendingHeadlessTurns(
 function asOperatorBackend(value: unknown): OperatorBackend | null {
   const normalized = String(value ?? "").trim();
   let backend = normalized;
-  if (normalized === "claude") {
+  if (normalized === "claude" || normalized === "claude-code-headless" || normalized === "claude_headless") {
     backend = "claude-headless";
   } else if (normalized === "codex-cli") {
     backend = "codex";
-  } else if (normalized === "claude-code-headless" || normalized === "claude_headless") {
-    backend = "claude-headless";
   } else if (normalized === "codex-app-server" || normalized === "codex_headless") {
     backend = "codex-headless";
+  } else if (normalized === "deepseek" || normalized === "deepseek-harness" || normalized === "dsh-acp" || normalized === "dsh_headless") {
+    backend = "dsh-headless";
+  } else if (normalized === "qodercli" || normalized === "qoder-acp" || normalized === "qoder_headless") {
+    backend = "qoder-headless";
+  } else if (normalized === "agy" || normalized === "agy-acp" || normalized === "agy-headless" || normalized === "antigravity-acp" || normalized === "antigravity_headless") {
+    backend = "antigravity-headless";
   }
   return OPERATOR_BACKENDS.some((item) => item.id === backend)
     ? backend as OperatorBackend
@@ -274,19 +278,33 @@ function preferredHeadlessBackend(options: OperatorBackendOption[]): OperatorBac
   const available = (id: OperatorBackend) => options.some((item) => item.id === id && item.available !== false);
   const configuredDefault = options.find((item) => item.default && item.available !== false && isChatBackend(item.id));
   if (configuredDefault) return kanbanChatBackend(configuredDefault.id) ?? configuredDefault.id;
-  if (available("claude-headless")) return "claude-headless";
-  if (available("codex-headless")) return "codex-headless";
-  return "claude-headless";
+  for (const candidate of ["codex-headless", "claude-headless", "dsh-headless", "qoder-headless", "antigravity-headless"] as const) {
+    if (available(candidate)) return candidate;
+  }
+  return "codex-headless";
 }
 
 
 function isHeadlessBackend(backend: OperatorBackend): boolean {
-  return backend === "claude-headless" || backend === "codex-headless";
+  return (
+    backend === "claude-headless"
+    || backend === "codex-headless"
+    || backend === "dsh-headless"
+    || backend === "qoder-headless"
+    || backend === "antigravity-headless"
+  );
 }
 
 
 function isChatBackend(backend: OperatorBackend): boolean {
-  return isHeadlessBackend(backend) || backend === "claude-code" || backend === "codex";
+  return (
+    isHeadlessBackend(backend)
+    || backend === "claude-code"
+    || backend === "codex"
+    || backend === "dsh"
+    || backend === "qoder"
+    || backend === "antigravity"
+  );
 }
 
 function latestPermissionEscalation(
@@ -349,15 +367,19 @@ function latestPermissionEscalation(
 function kanbanChatBackend(backend: OperatorBackend): OperatorBackend | null {
   if (backend === "claude-code" || backend === "claude-headless") return "claude-headless";
   if (backend === "codex" || backend === "codex-headless") return "codex-headless";
+  if (backend === "dsh" || backend === "dsh-headless") return "dsh-headless";
+  if (backend === "qoder" || backend === "qoder-headless") return "qoder-headless";
+  if (backend === "antigravity" || backend === "antigravity-headless") return "antigravity-headless";
   return null;
 }
 
 
 function operatorBackendLabel(backend: OperatorBackend): string {
-  if (backend === "claude-code") return "Claude";
-  if (backend === "claude-headless") return "Claude";
-  if (backend === "codex") return "Codex";
-  if (backend === "codex-headless") return "Codex";
+  if (backend === "claude-code" || backend === "claude-headless") return "Claude";
+  if (backend === "codex" || backend === "codex-headless") return "Codex";
+  if (backend === "dsh" || backend === "dsh-headless") return "DSH";
+  if (backend === "qoder" || backend === "qoder-headless") return "Qoder";
+  if (backend === "antigravity" || backend === "antigravity-headless") return "Antigravity";
   return "Deterministic";
 }
 
@@ -449,7 +471,7 @@ export function OrchestratorPanel({
   const [tokenInput, setTokenInput] = useState("");
   const [operatorBackend, setOperatorBackend] = useState<OperatorBackend>(() => (
     storedHeadlessBackend()
-    ?? "claude-headless"
+    ?? "codex-headless"
   ));
   const [operatorBackendTouched, setOperatorBackendTouched] = useState(() => (
     Boolean(storedHeadlessBackend())
@@ -663,7 +685,18 @@ export function OrchestratorPanel({
         capabilities: backendCapability({ ...item, id }, agentSurface?.allowed_actions ?? []),
       });
     }
-    return (["claude-headless", "codex-headless"] as OperatorBackend[])
+    const reportedAvailable = new Set<OperatorBackend>();
+    for (const item of agentSurface?.backends ?? []) {
+      if (item.available !== true) continue;
+      const normalized = asOperatorBackend(item.id);
+      const id = normalized ? kanbanChatBackend(normalized) : null;
+      if (id) reportedAvailable.add(id);
+    }
+    const coreBackends: OperatorBackend[] = ["claude-headless", "codex-headless"];
+    const extraBackends = (
+      ["antigravity-headless", "dsh-headless", "qoder-headless"] as OperatorBackend[]
+    ).filter((id) => reportedAvailable.has(id) || id === operatorBackend);
+    return [...coreBackends, ...extraBackends]
       .map((id) => grouped.get(id) ?? {
         id,
         title: operatorBackendLabel(id),
@@ -672,7 +705,7 @@ export function OrchestratorPanel({
         default: false,
         capabilities: backendCapability({ id, title: operatorBackendLabel(id), available: false, source: "headless" }, agentSurface?.allowed_actions ?? []),
       });
-  }, [agentSurface?.allowed_actions, operatorBackendOptions]);
+  }, [agentSurface?.allowed_actions, agentSurface?.backends, operatorBackend, operatorBackendOptions]);
 
   useEffect(() => {
     const profileBackend = kanbanChatBackend(
@@ -1262,12 +1295,9 @@ export function OrchestratorPanel({
       }));
       if (actionFailed(result)) {
         const reply = recordValue(result.reply);
-        if (reply?.source === "kanban-agent.headless") {
-          setOperatorError("");
-        } else {
-          setOperatorError(actionFailureReason(result));
-          setHeadlessMessage(message);
-        }
+        const failureReason = actionFailureReason(result);
+        setOperatorError(reply?.source === "kanban-agent.headless" ? (textValue(reply?.error) || failureReason) : failureReason);
+        setHeadlessMessage(message);
         setHeadlessPendingMessages((current) => current.filter((item) => item.turnId !== turnId));
         return;
       }
@@ -1985,9 +2015,10 @@ export function OrchestratorPanel({
     events: headlessConversationEvents,
     durableMessages: headlessDurableMessages,
     durableTurns: webChatRuntime?.turns,
+    durableTurnParts: webChatRuntime?.turn_parts,
     knownThreads: headlessThreads,
     projectId: headlessProjectId,
-  }), [headlessConversationEvents, headlessConversationId, headlessDurableMessages, headlessProjectId, headlessThreadKey, headlessThreads, operatorBackend, webChatRuntime?.turns]);
+  }), [headlessConversationEvents, headlessConversationId, headlessDurableMessages, headlessProjectId, headlessThreadKey, headlessThreads, operatorBackend, webChatRuntime?.turns, webChatRuntime?.turn_parts]);
   useEffect(() => {
     setHeadlessPendingMessages((current) => (
       current.filter((item) => !conversationHasHeadlessTurn(headlessConversation, item))
@@ -2433,7 +2464,7 @@ export function OrchestratorPanel({
               providerCapabilities={headlessCapabilities}
               onSplitThreadChange={setHeadlessSplitThreadKey}
               showRunDetails={false}
-              showRunProvider={false}
+              showRunProvider={true}
               showThreadChips={false}
               splitThreadId={headlessSplitThreadKey}
             />}

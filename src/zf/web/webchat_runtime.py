@@ -40,6 +40,7 @@ class DurableWebChatRun:
     user_message_id: str
     claim: TurnClaim
     tool_catalog_digest: str
+    permission_digest: str = ""
 
 
 def prepare_durable_webchat_run(
@@ -65,7 +66,11 @@ def prepare_durable_webchat_run(
         if isinstance((current_profile or {}).get("profile"), dict)
         else {}
     )
-    if profile_body:
+    if profile_body and not bool(
+        payload.get("switch_provider")
+        or payload.get("allow_profile_override")
+        or payload.get("permission_override")
+    ):
         profile_backend = str(profile_body.get("provider") or "")
         profile_permission = str(profile_body.get("permission_profile") or "")
         if profile_backend and profile_backend != backend:
@@ -141,6 +146,26 @@ def prepare_durable_webchat_run(
             message_id=user_message_id,
             attachment_refs=list(payload.get("attachment_refs") or []),
         )
+        try:
+            from zf.web.main_bot_runtime import MainBotThreadMetaStore
+
+            meta_store = MainBotThreadMetaStore(state_dir)
+            meta_store.auto_title_if_empty(
+                project_id=project_id,
+                conversation_id=conversation_id,
+                thread_id=thread_id,
+                prompt=message,
+            )
+            meta_store.index_message(
+                message_id=user_message_id,
+                project_id=project_id,
+                conversation_id=conversation_id,
+                thread_id=thread_id,
+                role="user",
+                content=message,
+            )
+        except Exception:
+            pass
     compact_summary = conversations.latest_summary(
         project_id=project_id,
         conversation_id=conversation_id,
@@ -212,6 +237,7 @@ def prepare_durable_webchat_run(
         user_message_id=user_message_id,
         claim=claim,
         tool_catalog_digest=str(tool_catalog["digest"]),
+        permission_digest=permission_digest,
     )
 
 
@@ -232,7 +258,11 @@ class DurablePartRecorder:
             and isinstance(message.raw.get("native_interaction"), dict)
             else None
         )
-        if message.type == "question" and native is not None:
+        is_replay = bool(
+            isinstance(message.raw, dict)
+            and (message.raw.get("replay") or message.raw.get("origin_kind") == "replay")
+        )
+        if message.type == "question" and native is not None and not is_replay:
             try:
                 request_id = str(native.get("request_id") or "")
                 self.pending_interaction = self.store.request_interaction(
@@ -242,6 +272,9 @@ class DurablePartRecorder:
                     interaction_id=(f"{request_id}:{self.run.turn_id}" if request_id else ""),
                     request=dict(native),
                     currentness={
+                        "project_id": self.run.project_id,
+                        "thread_id": self.run.thread_id,
+                        "permission_digest": self.run.permission_digest,
                         "attempt_id": self.run.claim.attempt_id,
                         "tool_catalog_digest": self.run.tool_catalog_digest,
                     },
@@ -256,6 +289,28 @@ class DurablePartRecorder:
         content_ref = ""
         content_digest = digest_json(content)
         refs: dict[str, Any] = {}
+        if message.tool:
+            refs["tool_name"] = str(message.tool)
+            refs["title"] = str(message.tool)
+        if isinstance(message.input, dict):
+            cmd = str(message.input.get("command") or message.input.get("cmd") or "").strip()
+            fpath = str(message.input.get("file_path") or message.input.get("path") or "").strip()
+            if cmd:
+                refs["command"] = cmd[:240]
+            if fpath:
+                refs["file_path"] = fpath[:240]
+        if isinstance(message.raw, dict):
+            call_id = str(message.raw.get("call_id") or message.raw.get("tool_call_id") or "").strip()
+            if call_id:
+                refs["tool_call_id"] = call_id
+            if not refs.get("command"):
+                raw_cmd = str(message.raw.get("command") or "").strip()
+                if raw_cmd:
+                    refs["command"] = raw_cmd[:240]
+            if not refs.get("file_path"):
+                raw_path = str(message.raw.get("file_path") or message.raw.get("path") or "").strip()
+                if raw_path:
+                    refs["file_path"] = raw_path[:240]
         if len(content.encode("utf-8", errors="replace")) > 12_000 or message.type in {"tool", "tool_result"}:
             artifact, _ = self.artifacts.capture_bytes(
                 project_id=self.run.project_id,
@@ -355,6 +410,7 @@ def settle_durable_reply(
     if not ok:
         applied = fail_durable_run(state_dir, run, reason=error or "provider_failed")
         return {"state": "failed", "applied": applied}
+    turn_meta = store.get(run.turn_id)
     message, _ = AgentConversationStore(state_dir).add_message(
         project_id=run.project_id,
         conversation_id=run.conversation_id,
@@ -363,6 +419,10 @@ def settle_durable_reply(
         origin="runtime",
         content=reply,
         parent_message_id=run.user_message_id,
+        attachment_refs=[{
+            "turn_id": run.turn_id,
+            "backend": str(turn_meta.get("backend") or ""),
+        }],
     )
     try:
         store.append_part(

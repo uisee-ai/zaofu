@@ -80,36 +80,138 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         help="Override project state_dir (default: from zf.yaml).",
     )
     retention.add_argument(
+        "--workdirs-root",
+        default=None,
+        help="Override effective workdirs root (default: runtime.workdirs.root from zf.yaml or <state_dir>/workdirs).",
+    )
+    retention.add_argument(
         "--json",
         action="store_true",
         help="Print the stable machine-readable inventory.",
     )
     retention.set_defaults(func=_run_retention_plan)
 
+    prune = sub.add_parser(
+        "prune",
+        help="Safely prune eligible rebuildable projections, rotate oversized logs, or clean stale project Codex rollouts",
+    )
+    prune.add_argument("--state-dir", default=None, help="Override project state_dir.")
+    prune.add_argument("--workdirs-root", default=None, help="Override effective workdirs root.")
+    prune.add_argument("--apply", action="store_true", help="Apply deletions/rotations (default: dry-run).")
+    prune.add_argument("--rotate-logs", action="store_true", help="Rotate oversized runtime logs.")
+    prune.add_argument("--log-max-bytes", type=int, default=10 * 1024 * 1024, help="Log rotation threshold in bytes.")
+    prune.add_argument(
+        "--prune-user-shared-codex-days",
+        type=float,
+        default=None,
+        help="Remove inactive project-scoped user_shared Codex rollouts older than N days.",
+    )
+    prune.add_argument("--json", action="store_true", help="Print machine-readable prune summary.")
+    prune.set_defaults(func=_run_prune)
+
     parser.set_defaults(func=_run_help)
 
 
 def _run_help(args: argparse.Namespace) -> int:
-    print("Usage: zf state <clean|reconcile|retention-plan>", file=sys.stderr)
+    print("Usage: zf state <clean|reconcile|retention-plan|prune>", file=sys.stderr)
     return 2
 
 
+def _resolve_effective_workdirs_root(
+    context: Any,
+    *,
+    explicit_state_dir: str | Path | None = None,
+    explicit_workdirs_root: str | Path | None = None,
+) -> Path | None:
+    if explicit_workdirs_root:
+        candidate = Path(explicit_workdirs_root).expanduser()
+        if not candidate.is_absolute():
+            candidate = context.project_root / candidate
+        return candidate.resolve()
+    config = context.config
+    project_root = context.project_root
+    if config is None and explicit_state_dir is not None:
+        sibling_cfg = context.state_dir.parent / "zf.yaml"
+        if sibling_cfg.exists():
+            try:
+                from zf.core.config.loader import load_config
+
+                loaded = load_config(sibling_cfg)
+                configured_state = Path(loaded.project.state_dir)
+                if not configured_state.is_absolute():
+                    configured_state = sibling_cfg.parent / configured_state
+                if configured_state.resolve() == context.state_dir.resolve():
+                    config = loaded
+                    project_root = sibling_cfg.parent.resolve()
+            except ConfigError:
+                config = None
+    if config is None:
+        return None
+    raw_root = Path(config.runtime.workdirs.root)
+    if raw_root.is_absolute():
+        return raw_root.resolve()
+    if raw_root.parts and raw_root.parts[0] == ".zf":
+        return context.state_dir.joinpath(*raw_root.parts[1:]).resolve()
+    return (project_root / raw_root).resolve()
+
+
 def _run_retention_plan(args: argparse.Namespace) -> int:
+    explicit_state_dir = getattr(args, "state_dir", None)
     try:
         context = resolve_project_context(
-            explicit_state_dir=getattr(args, "state_dir", None),
+            explicit_state_dir=explicit_state_dir,
         )
     except ConfigError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
     from zf.runtime.retention_inventory import build_retention_inventory
 
-    report = build_retention_inventory(context.state_dir)
+    workdirs_root = _resolve_effective_workdirs_root(
+        context,
+        explicit_state_dir=explicit_state_dir,
+        explicit_workdirs_root=getattr(args, "workdirs_root", None),
+    )
+    report = build_retention_inventory(context.state_dir, workdirs_root=workdirs_root)
     if bool(getattr(args, "json", False)):
         print(json.dumps(report, ensure_ascii=False, sort_keys=True))
     else:
         _print_retention_plan(report)
     return 1 if report["status"] == "missing" else 0
+
+
+def _run_prune(args: argparse.Namespace) -> int:
+    explicit_state_dir = getattr(args, "state_dir", None)
+    try:
+        context = resolve_project_context(explicit_state_dir=explicit_state_dir)
+    except ConfigError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    from zf.runtime.retention_prune import execute_retention_prune
+
+    workdirs_root = _resolve_effective_workdirs_root(
+        context,
+        explicit_state_dir=explicit_state_dir,
+        explicit_workdirs_root=getattr(args, "workdirs_root", None),
+    )
+    result = execute_retention_prune(
+        context.state_dir,
+        project_root=context.project_root,
+        workdirs_root=workdirs_root,
+        apply=bool(getattr(args, "apply", False)),
+        rotate_logs=bool(getattr(args, "rotate_logs", False)),
+        log_max_bytes=int(getattr(args, "log_max_bytes", 10 * 1024 * 1024)),
+        prune_user_shared_codex_days=getattr(args, "prune_user_shared_codex_days", None),
+    )
+    if bool(getattr(args, "json", False)):
+        print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+    else:
+        print(
+            f"[{result['mode']}] candidates={len(result['pruned_candidates'])} "
+            f"rotated_logs={len(result['rotated_logs'])} "
+            f"codex_rollouts={len(result['pruned_codex_rollouts'])} "
+            f"reclaimed_bytes={result['reclaimed_bytes']}"
+        )
+    return 0
 
 
 def _print_retention_plan(report: dict[str, Any]) -> None:

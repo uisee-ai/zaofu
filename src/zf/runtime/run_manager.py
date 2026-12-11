@@ -7638,7 +7638,11 @@ def _execute_resident_agent_reprompt(
         )
         return "blocked"
     target = f"{tmux_session}:{instance_id}"
-    pane = _resident_pane_display(target)
+    from zf.runtime.tmux_socket import read_tmux_socket_metadata
+
+    _sock_meta = read_tmux_socket_metadata(state_dir)
+    _resident_socket = Path(_sock_meta["socket_path"]) if _sock_meta.get("socket_path") else None
+    pane = _resident_pane_display(target, socket_path=_resident_socket)
     if not pane.get("ok"):
         _emit_blocked_action(
             writer,
@@ -7675,7 +7679,12 @@ def _execute_resident_agent_reprompt(
     focus = _resident_action_focus_prompt(action)
     if focus:
         prompt = prompt.rstrip() + "\n\n" + focus + "\n"
-    sent = _send_tmux_prompt(target, prompt, backend=config.runtime.run_manager.backend)
+    sent = _send_tmux_prompt(
+        target,
+        prompt,
+        backend=config.runtime.run_manager.backend,
+        socket_path=_resident_socket,
+    )
     if not sent.get("ok"):
         writer.emit(
             RUN_MANAGER_ACTION_FAILED,
@@ -7894,13 +7903,18 @@ def _write_recovery_context_for_action(
         return None
 
 
-def _resident_pane_display(target: str) -> dict[str, Any]:
+def _resident_pane_display(
+    target: str,
+    *,
+    socket_path: Path | None = None,
+) -> dict[str, Any]:
     try:
         from zf.runtime.tmux import tmux_env
 
+        prefix = ["tmux", "-S", str(socket_path)] if socket_path is not None else ["tmux"]
         proc = subprocess.run(
             [
-                "tmux", "display-message",
+                *prefix, "display-message",
                 "-p", "-t", target,
                 "#{pane_id}\t#{pane_current_command}\t#{pane_current_path}\t#{pane_dead}",
             ],
@@ -7931,19 +7945,30 @@ def _resident_pane_display(target: str) -> dict[str, Any]:
     }
 
 
-def _send_tmux_prompt(target: str, prompt: str, *, backend: str = "") -> dict[str, Any]:
+def _send_tmux_prompt(
+    target: str,
+    prompt: str,
+    *,
+    backend: str = "",
+    socket_path: Path | None = None,
+) -> dict[str, Any]:
     try:
         from zf.runtime.tmux import TmuxSession, tmux_env
 
         if backend == "codex":
             session, window = target.split(":", 1)
-            tmux = TmuxSession(session)
+            tmux = TmuxSession(
+                session,
+                socket_path=socket_path,
+                remain_on_exit=(socket_path is not None),
+            )
             tmux.clear_input(window)
             tmux.send_paste(window, prompt)
             return {"ok": True}
         env = tmux_env()
+        prefix = ["tmux", "-S", str(socket_path)] if socket_path is not None else ["tmux"]
         paste = subprocess.run(
-            ["tmux", "send-keys", "-t", target, prompt],
+            [*prefix, "send-keys", "-t", target, prompt],
             capture_output=True,
             text=True,
             timeout=10,
@@ -7954,7 +7979,7 @@ def _send_tmux_prompt(target: str, prompt: str, *, backend: str = "") -> dict[st
             return {"ok": False, "reason": (paste.stderr or paste.stdout or "").strip()[:240]}
         time.sleep(0.5)
         submit = subprocess.run(
-            ["tmux", "send-keys", "-t", target, "Enter"],
+            [*prefix, "send-keys", "-t", target, "Enter"],
             capture_output=True,
             text=True,
             timeout=10,

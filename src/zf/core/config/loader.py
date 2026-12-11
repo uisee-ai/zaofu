@@ -21,11 +21,11 @@ _ROLE_NAME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]{0,31}$")
 # processes use the shared full-access execution baseline; the kernel enforces
 # write policy, artifact boundaries, and controlled actions independently.
 _VALID_PERMISSION_MODES = ("bypass", "allowlist", "default", "restricted")
-_VALID_TRANSPORTS = ("tmux", "stream-json")
+_VALID_TRANSPORTS = ("tmux", "stream-json", "codex-app-server")
 _VALID_RUN_MANAGER_RESIDENT_SESSION_MODES = ("shared", "dedicated")
 _VALID_ROLE_KINDS = ("auto", "writer", "reader")
 _VALID_WORKDIR_MODES = ("dry-run", "worktree")
-_VALID_SKILL_MATERIALIZE_MODES = ("copy", "symlink")
+_VALID_SKILL_MATERIALIZE_MODES = ("copy", "symlink", "immutable", "project_shared")
 _VALID_SKILL_SOURCE_MODES = ("readonly",)
 _VALID_CANDIDATE_STRATEGIES = ("cherry-pick",)
 _VALID_REMOTE_POLICIES = ("local", "optional", "required", "local_only")
@@ -71,9 +71,10 @@ _VALID_AGGREGATE_MODES = (
 )
 # 1206 Phase A: session.tmux_layout accepted values.
 _VALID_TMUX_LAYOUTS = ("window_per_role", "pane_grid")
+_VALID_TMUX_SOCKET_MODES = ("private", "legacy")
 _VALID_AUTORESEARCH_TRIGGER_MODES = ("off", "manual", "supervised", "continuous")
 _VALID_AUTORESEARCH_REPAIR_MODES = ("proposal_only", "bounded_repair")
-_VALID_REPAIR_BACKENDS = ("codex", "claude-code")
+_VALID_REPAIR_BACKENDS = ("codex", "claude-code", "dsh", "qoder", "antigravity")
 _VALID_FEISHU_INBOUND_MODES = ("bridge",)
 _VALID_FEISHU_PROJECTION_BACKENDS = ("lark-cli",)
 _VALID_EVOLUTION_MODES = ("evaluate_only", "auto_low_risk")
@@ -150,6 +151,7 @@ from zf.core.config.schema import (  # noqa: E402
     RuntimeRuleDConfig,
     EventSchemaValidationConfig,
     RuntimeConfig,
+    RuntimeProviderHomeConfig,
     RuntimeAutoresearchResidentConfig,
     RuntimeEvolutionConfig,
     ExecutionRouteConfig,
@@ -432,6 +434,23 @@ def _parse_project_setup_inputs(value: object) -> list[str]:
     return list(dict.fromkeys(value))
 
 
+def _parse_project_terminal_providers(value: object) -> list[str]:
+    if value in (None, []):
+        return []
+    if not isinstance(value, list) or not all(isinstance(v, str) and v.strip() for v in value):
+        raise ConfigError("project.terminal_providers must be a list of non-empty strings")
+    from zf.core.config.provider_registry import get_provider_descriptor
+
+    providers: list[str] = []
+    for raw in value:
+        desc = get_provider_descriptor(raw)
+        if desc is None or not desc.workflow_id or not desc.herdr_kinds:
+            raise ConfigError(f"project.terminal_providers contains unsupported provider {raw!r}")
+        if desc.workflow_id not in providers:
+            providers.append(desc.workflow_id)
+    return providers
+
+
 def _parse_project_setup_scope(value: object) -> str:
     if value not in ("workspace", "shared_resources"):
         raise ConfigError("project.setup_scope must be workspace or shared_resources")
@@ -586,9 +605,18 @@ def _build_session(data: dict | None) -> SessionConfig:
             f"Invalid session.tmux_layout {layout!r}: "
             f"must be one of {_VALID_TMUX_LAYOUTS}"
         )
+    socket_mode = str(data.get("tmux_socket_mode", "private") or "private").strip().lower()
+    if socket_mode not in _VALID_TMUX_SOCKET_MODES:
+        raise ConfigError(
+            f"Invalid session.tmux_socket_mode {socket_mode!r}: "
+            f"must be one of {_VALID_TMUX_SOCKET_MODES}"
+        )
+    socket_path = str(data.get("tmux_socket_path", "") or "").strip()
     return SessionConfig(
         tmux_session=data.get("tmux_session", "zf"),
         tmux_layout=layout,
+        tmux_socket_mode=socket_mode,
+        tmux_socket_path=socket_path,
     )
 
 
@@ -2176,7 +2204,9 @@ def _build_role(data: dict) -> RoleConfig:
     # A sprint: nudge users toward least-privilege when they implicitly
     # accept the bypass default. Won't fire if user explicitly wrote
     # `permission_mode: bypass` (acknowledged choice).
-    backend = data.get("backend", "python")
+    from zf.core.config.backend_identity import canonical_backend_id
+
+    backend = canonical_backend_id(data.get("backend", "python")) or "python"
     role_kind = data.get("role_kind", "auto")
     if role_kind not in _VALID_ROLE_KINDS:
         raise ConfigError(
@@ -2204,7 +2234,7 @@ def _build_role(data: dict) -> RoleConfig:
                 f"role {name!r}: specify either `backend` (singular, all "
                 f"replicas same) or `backends` (list, per-replica), not both"
             )
-        backends_list = list(backends_raw)
+        backends_list = [canonical_backend_id(b) for b in backends_raw]
         # When only `backends` is set, derive `backend` from the first entry
         # so legacy readers (e.g. start.py role menu) still see a scalar.
         backend = backends_list[0]
@@ -2237,7 +2267,13 @@ def _build_role(data: dict) -> RoleConfig:
     ):
         raise ConfigError(
             f"role {name!r}: stream-json requires backend=claude-code; "
-            "use transport=tmux for Codex or other backends"
+            "use transport=tmux or codex-app-server for Codex"
+        )
+    if transport == "codex-app-server" and any(
+        value != "codex" for value in (backends_list or [backend])
+    ):
+        raise ConfigError(
+            f"role {name!r}: codex-app-server requires backend=codex"
         )
     execution_data = data.get("execution")
     if execution_data is not None and not isinstance(execution_data, dict):
@@ -2981,6 +3017,7 @@ def load_config(path: Path, *, source_text: str | None = None) -> ZfConfig:
             setup_script=_parse_project_setup_script(project_data),
             setup_inputs=_parse_project_setup_inputs(project_data.get("setup_inputs", [])),
             setup_scope=_parse_project_setup_scope(project_data.get("setup_scope", "workspace")),
+            terminal_providers=_parse_project_terminal_providers(project_data.get("terminal_providers")),
         ),
         session=_build_session(session_data),
         orchestrator=OrchestratorConfig(
@@ -3674,6 +3711,7 @@ def _build_runtime(
     except (ValueError, TypeError) as exc:
         raise ConfigError("runtime.host_watchdog_seconds must be 0 (disabled) or >= 15 seconds") from exc
     workdirs_raw = data.get("workdirs") or {}
+    provider_home_raw = data.get("provider_home") or {}
     git_raw = data.get("git") or {}
     skills_raw = data.get("skills") or {}
     run_manager_raw = data.get("run_manager") or {}
@@ -3685,6 +3723,19 @@ def _build_runtime(
     web_terminal_raw = data.get("web_terminal") or {}
     if not isinstance(workdirs_raw, dict):
         raise ConfigError("runtime.workdirs must be a mapping")
+    if not isinstance(provider_home_raw, dict):
+        raise ConfigError("runtime.provider_home must be a mapping")
+    _reject_unknown_keys(
+        provider_home_raw,
+        {"mode", "service_codex_home", "service_claude_config_dir"},
+        "runtime.provider_home",
+    )
+    provider_home_mode = str(provider_home_raw.get("mode", "legacy_private") or "legacy_private").strip().lower()
+    if provider_home_mode not in {"legacy_private", "user_shared", "service_shared"}:
+        raise ConfigError(
+            f"Invalid runtime.provider_home.mode {provider_home_mode!r}: "
+            "must be legacy_private, user_shared, or service_shared"
+        )
     if not isinstance(git_raw, dict):
         raise ConfigError("runtime.git must be a mapping")
     if not isinstance(skills_raw, dict):
@@ -4267,6 +4318,32 @@ def _build_runtime(
             f"Invalid runtime.git.ship_task_strategy {ship_task_strategy!r}: "
             f"must be one of {_VALID_SHIP_TASK_STRATEGIES}"
         )
+    frozen_input_dirs_raw = workdirs_raw.get("frozen_input_dirs") or []
+    if not isinstance(frozen_input_dirs_raw, list):
+        raise ConfigError("runtime.workdirs.frozen_input_dirs must be a list of relative paths")
+    frozen_input_dirs: list[str] = []
+    for raw_dir in frozen_input_dirs_raw:
+        item = str(raw_dir or "").strip()
+        if not item:
+            continue
+        p = Path(item)
+        if p.is_absolute() or ".." in p.parts:
+            raise ConfigError(f"runtime.workdirs.frozen_input_dirs entry {item!r} must be workspace-relative")
+        frozen_input_dirs.append(item)
+    reader_checkout_mode = str(workdirs_raw.get("reader_checkout_mode", "auto") or "auto").strip().lower()
+    _valid_reader_checkout_modes = ("auto", "reuse_if_idle", "zero_checkout", "isolated")
+    if reader_checkout_mode not in _valid_reader_checkout_modes:
+        raise ConfigError(
+            f"Invalid runtime.workdirs.reader_checkout_mode {reader_checkout_mode!r}: "
+            f"must be one of {_valid_reader_checkout_modes}"
+        )
+    reader_sandbox = str(workdirs_raw.get("reader_sandbox", "hook") or "hook").strip().lower()
+    _valid_reader_sandboxes = ("hook", "container_ro", "provider_readonly", "off")
+    if reader_sandbox not in _valid_reader_sandboxes:
+        raise ConfigError(
+            f"Invalid runtime.workdirs.reader_sandbox {reader_sandbox!r}: "
+            f"must be one of {_valid_reader_sandboxes}"
+        )
     return RuntimeConfig(
         host_watchdog_seconds=host_watchdog_seconds,
         workdirs=WorkdirConfig(
@@ -4279,6 +4356,14 @@ def _build_runtime(
                 for p in (workdirs_raw.get("provision_paths") or [])
                 if str(p).strip()
             ],
+            frozen_input_dirs=frozen_input_dirs,
+            reader_checkout_mode=reader_checkout_mode,
+            reader_sandbox=reader_sandbox,
+        ),
+        provider_home=RuntimeProviderHomeConfig(
+            mode=provider_home_mode,
+            service_codex_home=str(provider_home_raw.get("service_codex_home", "") or "").strip(),
+            service_claude_config_dir=str(provider_home_raw.get("service_claude_config_dir", "") or "").strip(),
         ),
         git=GitIsolationConfig(
             writer_branch_prefix=str(
@@ -4302,6 +4387,109 @@ def _build_runtime(
             ),
             auto_ship_on_judge_passed=bool(
                 git_raw.get("auto_ship_on_judge_passed", False)
+            ),
+            landing_mode=str(git_raw.get("landing_mode", "local_trunk") or "local_trunk"),
+            landing_use_isolated_worktree=bool(
+                git_raw.get("landing_use_isolated_worktree", False)
+            ),
+            landing_require_reverify_on_drift=bool(
+                git_raw.get("landing_require_reverify_on_drift", True)
+            ),
+            landing_queue_max_drift_retests=max(
+                1,
+                int((git_raw.get("landing_queue") or {}).get("max_drift_retests", 3)),
+            ),
+            landing_queue_batch_merge_enabled=bool(
+                ((git_raw.get("landing_queue") or {}).get("batch_merge") or {}).get("enabled", False)
+            ),
+            landing_queue_batch_max_size=max(
+                1,
+                int(((git_raw.get("landing_queue") or {}).get("batch_merge") or {}).get("max_size", 4)),
+            ),
+            allowed_agent_branch_patterns=[
+                str(p).strip()
+                for p in (git_raw.get("allowed_agent_branch_patterns") or ["worker/*", "task/*", "candidate/*", "feat/*", "fix/*"])
+                if str(p).strip()
+            ],
+            conflict_preflight_merge_tree_check=bool(
+                (git_raw.get("conflict_policy") or {}).get("preflight_merge_tree_check", True)
+            ),
+            conflict_auto_resolve_low_risk=bool(
+                (git_raw.get("conflict_policy") or {}).get("auto_resolve_low_risk", False)
+            ),
+            conflict_high_risk_path_globs=[
+                str(p).strip()
+                for p in (
+                    (git_raw.get("conflict_policy") or {}).get("high_risk_path_globs")
+                    or [
+                        "src/zf/core/events/**",
+                        "src/zf/core/task/schema.py",
+                        "src/zf/core/config/schema.py",
+                        "**/migrations/**",
+                    ]
+                )
+                if str(p).strip()
+            ],
+            cleanup_after_ship_enabled=bool(
+                (git_raw.get("cleanup_after_ship") or {}).get("enabled", False)
+            ),
+            cleanup_auto_archive_iteration=bool(
+                (git_raw.get("cleanup_after_ship") or {}).get("auto_archive_iteration", False)
+            ),
+            cleanup_prove_squash_rebase_equivalence=bool(
+                (git_raw.get("cleanup_after_ship") or {}).get("prove_squash_rebase_equivalence", True)
+            ),
+            cleanup_keep_when=str(
+                (git_raw.get("cleanup_after_ship") or {}).get("keep_when", "uncommitted") or "uncommitted"
+            ),
+            worktree_bootstrap_shared_directories=[
+                str(p).strip()
+                for p in ((git_raw.get("worktree_bootstrap") or {}).get("shared_directories") or [])
+                if str(p).strip()
+            ],
+            worktree_bootstrap_copy_gitignored_files=[
+                str(p).strip()
+                for p in ((git_raw.get("worktree_bootstrap") or {}).get("copy_gitignored_files") or [])
+                if str(p).strip()
+            ],
+            remote_pr_match_head_commit=bool(
+                (git_raw.get("remote_pr") or {}).get("match_head_commit", True)
+            ),
+            remote_pr_auto_detect_merge_queue=bool(
+                (git_raw.get("remote_pr") or {}).get("auto_detect_merge_queue", True)
+            ),
+            post_ship_unreviewed_reminder_hours=int(
+                (git_raw.get("post_ship_guards") or {}).get("unreviewed_reminder_hours", 24)
+            ),
+            post_ship_security_check_on_merge=bool(
+                (git_raw.get("post_ship_guards") or {}).get("security_check_on_merge", False)
+            ),
+            receipt_require_tested_sha_match=bool(
+                (git_raw.get("receipt_policy") or {}).get("require_tested_sha_match", True)
+            ),
+            receipt_require_five_dim_merge_risk=bool(
+                (git_raw.get("receipt_policy") or {}).get("require_five_dim_merge_risk", True)
+            ),
+            receipt_block_credentialed_verify_on_fork_pr=bool(
+                (git_raw.get("receipt_policy") or {}).get("block_credentialed_verify_on_fork_pr", True)
+            ),
+            takeover_lease_ttl_seconds=max(
+                60,
+                int((git_raw.get("takeover") or {}).get("lease_ttl_seconds", 7200)),
+            ),
+            active_kanban_soft_cap=max(
+                10,
+                int((git_raw.get("storage") or {}).get("active_kanban_soft_cap", 150)),
+            ),
+            projection_sqlite_cache=bool(
+                (git_raw.get("storage") or {}).get("projection_sqlite_cache", True)
+            ),
+            isolate_background_spend=bool(
+                (git_raw.get("metrics") or {}).get("isolate_background_spend", True)
+            ),
+            abandoned_pr_inactivity_days=max(
+                1,
+                int((git_raw.get("metrics") or {}).get("abandoned_pr_inactivity_days", 7)),
             ),
         ),
         skills=RuntimeSkillsConfig(

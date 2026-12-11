@@ -170,6 +170,74 @@ export interface Task {
   route_summary?: ExecutionRouteSummary;
   // P5/W2: optional structured contract. Server returns asdict(task.contract).
   contract?: TaskContract;
+  // Design 219 optional delivery workbench projections
+  work_type?: "triage" | "prd" | "feat" | "bugfix" | "refactor" | string;
+  is_parent?: boolean;
+  is_archived?: boolean;
+  child_progress?: {
+    total: number;
+    done: number;
+    in_progress: number;
+    testing: number;
+    blocked: number;
+    ready: number;
+    percent: number;
+  };
+  rolled_up_column?: string;
+  rolled_up_attention?: string;
+  checkpoint_note?: string;
+  receipt?: {
+    tested_sha?: string;
+    current_head?: string;
+    is_stale?: boolean;
+    criteria?: { passed: number; failed: number; unverified: number };
+    merge_risk_assessed?: boolean;
+  };
+  takeover?: {
+    active: boolean;
+    holder: string;
+    mode?: string;
+    lease_id?: string;
+    expires_at?: string;
+  };
+  landing?: {
+    mode?: string;
+    status?: string;
+    base_branch?: string;
+    behind_count?: number;
+    conflict_files?: string[];
+    candidate_ref?: string;
+    pr_url?: string;
+    final_commit?: string;
+    targets?: Array<Record<string, unknown>>;
+  };
+}
+
+export interface NeedsYouItem {
+  item_id: string;
+  task_id: string;
+  attention_type: "asked_question" | "spec_review" | "pr_landing_review" | "answered_question" | "blocked" | "failed" | string;
+  priority_rank: number;
+  title: string;
+  summary: string;
+  updated_at: string;
+  payload: Record<string, unknown>;
+}
+
+export interface DeliveryPageResponse {
+  project_id: string;
+  scope: string;
+  view: string;
+  detail: string;
+  swimlane: string;
+  items: Task[];
+  next_cursor: string;
+  has_more: boolean;
+  total_count: number;
+  active_count: number;
+  archived_count: number;
+  board_soft_cap: number;
+  suggest_list_view: boolean;
 }
 
 export interface EventRecord {
@@ -2308,8 +2376,154 @@ export interface HandoffSummaryProjection {
   changed_files?: string[];
   resume_packet_ref?: string;
   source_event_ids?: string[];
+  handoff_columns?: {
+    kernel_facts?: {
+      authoritative?: boolean;
+      workflow_run_id?: string;
+      stage?: string;
+      state?: string;
+      owner?: Record<string, unknown>;
+      target_ref?: string;
+      admitted_results?: Array<Record<string, unknown>>;
+      missing_evidence?: Array<Record<string, unknown>>;
+      unknown_effects?: Array<Record<string, unknown>>;
+    };
+    agent_notes?: {
+      authoritative?: boolean;
+      authorizes_execution?: boolean;
+      can_override_verdict?: boolean;
+      objective?: string;
+      blockers?: string[];
+      do_not_repeat?: string[];
+      next_required_action?: string;
+      notes?: string[];
+    };
+  };
   empty?: boolean;
   error?: string;
+}
+
+export interface NativeSessionCandidate {
+  provider: "codex" | "claude-code" | string;
+  provider_session_id: string;
+  cwd: string;
+  rollout_path?: string;
+  binding_source: "discoverable_manual" | "manual_adopted" | "kernel_dispatch" | string;
+  bound_key?: string;
+}
+
+export interface TaskStageSessionBinding {
+  binding_key: string;
+  workflow_run_id?: string;
+  task_id?: string;
+  stage?: string;
+  provider?: string;
+  provider_session_id?: string;
+  cwd?: string;
+  binding_source?: string;
+  write_owner?: string;
+  display_title?: string;
+  billing_started_at?: string;
+  updated_at?: string;
+}
+
+export interface ProjectNativeSessionsResponse {
+  schema_version: string;
+  project_id: string;
+  provider_home_scope: string;
+  sessions: NativeSessionCandidate[];
+  bindings: TaskStageSessionBinding[];
+}
+
+export interface TakeoverLease {
+  role_instance: string;
+  write_owner: string;
+  lease_generation: number;
+  provider?: string;
+  transport?: string;
+  provider_session_id?: string;
+  cwd?: string;
+  resume_argv?: string[];
+  reason?: string;
+  task_id?: string;
+  taken_over_at?: string;
+}
+
+export interface TakeoverLeasesResponse {
+  schema_version: string;
+  project_id: string;
+  leases: TakeoverLease[];
+}
+
+export interface SessionMutationResponse {
+  ok: boolean;
+  error?: string;
+  reason?: string;
+  status?: string;
+  binding?: TaskStageSessionBinding;
+  lease?: TakeoverLease;
+}
+
+export interface TargetedResumeResult {
+  ok: boolean;
+  error?: string;
+  reason?: string;
+  blocked_reason?: string;
+  target_kind?: "task" | "role" | string;
+  task_id?: string;
+  stage?: string;
+  workflow_run_id?: string;
+  binding_key?: string;
+  role_instance?: string;
+  requested_mode?: "auto" | "native" | "handoff" | string;
+  resolved_mode?: "native" | "handoff" | string;
+  fallback_reason?: string;
+  provider?: string;
+  stored_provider?: string;
+  provider_session_id?: string;
+  previous_session_id?: string;
+  native_history_found?: boolean;
+  cwd?: string;
+  cwd_exists?: boolean;
+  permission_mode?: string;
+  permission_flags?: string[];
+  resume_argv?: string[];
+  handoff_packet_ref?: string;
+  resumed_at?: string;
+}
+
+export interface SessionCatalogEntry {
+  zf_session_key: string;
+  raw_key?: string;
+  entry_kind: "workflow_task" | "workflow_resident" | "workflow_retired" | "kanban_agent" | "web_terminal" | string;
+  source_store: string;
+  workflow_run_id?: string;
+  task_id?: string;
+  stage?: string;
+  slot_instance?: string;
+  provider?: string;
+  provider_session_id?: string;
+  provider_sessions?: Record<string, string>;
+  synced_cursors?: Record<string, number>;
+  cwd?: string;
+  status: string;
+  binding_source?: string;
+  linked_task_ids?: string[];
+  linked_binding_key?: string;
+  link_mode?: "standalone" | "takeover" | string;
+  display_title?: string;
+  updated_at?: string;
+  resumable?: boolean;
+  resume_command?: string;
+}
+
+export interface SessionCatalogResponse {
+  schema_version: string;
+  project_root: string;
+  state_dir: string;
+  scope: string;
+  counts: Record<string, number>;
+  sessions: SessionCatalogEntry[];
 }
 
 export interface TaskRelation {
@@ -2824,6 +3038,10 @@ export interface WebChatRuntime {
     profile_digest: string;
     profile: Record<string, unknown>;
   };
+  turn_parts?: Record<string, Array<Record<string, unknown>>>;
+  provider_sessions?: Record<string, string>;
+  queue_leased_ids?: string[];
+  thread_meta?: Record<string, unknown>;
   shadow?: Record<string, unknown>;
 }
 

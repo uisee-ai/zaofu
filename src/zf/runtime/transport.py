@@ -285,11 +285,14 @@ class TmuxTransport(TmuxReadinessMixin, TransportAdapter):
             # metacharacters (parens, spaces, globs). Without this,
             # tokens like `Bash(zf kanban *)` break the shell command
             # line with "syntax error near unexpected token '('".
-            provider_argv = argv
-            if cwd is not None and role.backend in {"codex", "claude-code"}:
+            from zf.core.config.provider_registry import target_workflow_backends
+            from zf.runtime.provider_adapters_extra import prepare_provider_launch_argv
+
+            provider_argv = prepare_provider_launch_argv(role.backend, argv, cwd)
+            if cwd is not None and role.backend in set(target_workflow_backends()):
                 from zf.runtime.environment_usage import guarded_provider_argv
 
-                provider_argv = guarded_provider_argv(cwd, argv)
+                provider_argv = guarded_provider_argv(cwd, provider_argv)
             command = shlex.join([*prefix, *provider_argv])
             env_prefix = self._agent_env_prefix(cwd)
             if env_prefix:
@@ -370,19 +373,23 @@ class TmuxTransport(TmuxReadinessMixin, TransportAdapter):
             return False, "pane_dead"
         command = self.pane_current_command(role_name).strip()
         leaf = command.rsplit("/", 1)[-1].strip().lower()
+        from zf.core.config.provider_registry import all_provider_process_markers
+        from zf.runtime.provider_adapters_extra import probe_has_known_agent
+
         if leaf in self._SHELL_COMMANDS:
             foreground = getattr(self.tmux, "pane_foreground_command", None)
             try:
                 leaf = foreground(role_name) if callable(foreground) else ""
             except (OSError, ValueError):
                 leaf = ""
-            if leaf not in {"codex", "claude"}:
+            if leaf not in all_provider_process_markers():
                 return False, "shell"
         if self._pane_has_provider_context_exhausted(role_name):
             return False, "provider_context_exhausted"
-        if leaf == "node":
+        if leaf in {"node", "python", "python3", "bun", "deno"}:
             probe = self._pane_process_probe(role_name)
-            if self._probe_contains_codex(probe):
+            expected_backend = str(self._launch_records.get(role_name, {}).get("backend") or "")
+            if probe_has_known_agent(probe, expected_backend) or self._probe_contains_codex(probe):
                 return True, ""
             if bool(probe.get("available")) and probe.get("processes"):
                 return False, "node_without_agent_wrapper"
@@ -418,19 +425,9 @@ class TmuxTransport(TmuxReadinessMixin, TransportAdapter):
 
     @staticmethod
     def _agent_markers(probe: dict[str, object]) -> list[str]:
-        rows = probe.get("processes")
-        if not isinstance(rows, list):
-            return []
-        markers: list[str] = []
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            command = str(row.get("command") or "")
-            if _command_contains_executable(command, "codex"):
-                markers.append("codex")
-            if _command_contains_executable(command, "claude"):
-                markers.append("claude")
-        return sorted(set(markers))
+        from zf.runtime.provider_adapters_extra import extract_agent_markers_from_probe
+
+        return extract_agent_markers_from_probe(probe)
 
     @classmethod
     def _probe_contains_codex(cls, probe: dict[str, object]) -> bool:
@@ -512,7 +509,9 @@ class TmuxTransport(TmuxReadinessMixin, TransportAdapter):
         if callable(clear_input):
             clear_input(role_name)
         paste = getattr(self.tmux, "send_paste", None)
-        if backend == "codex" and callable(paste):
+        from zf.runtime.provider_adapters_extra import tui_spec_for_backend
+
+        if tui_spec_for_backend(backend).submit_mode == "paste" and callable(paste):
             paste(role_name, prompt, **submit_options)
             return
         self.tmux.send_keys(role_name, prompt, **submit_options)
@@ -580,24 +579,13 @@ class TmuxTransport(TmuxReadinessMixin, TransportAdapter):
         return []
 
     def attach_handle(self, role_name: str | None) -> AttachHandle:
+        prefix = self.tmux.tmux_prefix()
         if role_name:
-            # 1206 Phase B-T3: under pane_grid, roles share one window
-            # and live in separate panes, so attach selects the *pane*
-            # instead of the window.
             target = self.tmux.layout.resolve(self.tmux, role_name)
-            if target.pane is not None:
-                return AttachHandle(
-                    argv=["tmux", "select-pane", "-t", target.address()],
-                    note=f"select tmux pane {target.address()}",
-                )
-            return AttachHandle(
-                argv=["tmux", "select-window", "-t", target.address()],
-                note=f"select tmux window {target.address()}",
-            )
-        return AttachHandle(
-            argv=["tmux", "attach-session", "-t", self.tmux.session_name],
-            note=f"attach tmux session {self.tmux.session_name}",
-        )
+            subcmd = "select-pane" if target.pane is not None else "select-window"
+            kind = "pane" if target.pane is not None else "window"
+            return AttachHandle(argv=[*prefix, subcmd, "-t", target.address()], note=f"select tmux {kind} {target.address()}")
+        return AttachHandle(argv=[*prefix, "attach-session", "-t", self.tmux.session_name], note=f"attach tmux session {self.tmux.session_name}")
 
     def terminate(self, role_name: str) -> None:
         terminator = getattr(self.tmux, "terminate_window", None)
@@ -841,9 +829,9 @@ def make_transport(config: ZfConfig, *, dry_run: bool = False) -> TransportAdapt
         )
     else:
         layout = WindowPerRoleLayout()
-    tmux_session = TmuxSession(
-        session_name=session_name, dry_run=dry_run, layout=layout,
-    )
+    from zf.runtime.tmux_socket import resolve_config_tmux_socket
+    socket_path = resolve_config_tmux_socket(config, project_root=_Path(project_root), state_dir=state_dir)
+    tmux_session = TmuxSession(session_name=session_name, dry_run=dry_run, layout=layout, socket_path=socket_path, remain_on_exit=(socket_path is not None))
     from zf.core.config.artifact_worker_cgroups import artifact_worker_cgroups
 
     tmux_transport = TmuxTransport(
@@ -865,6 +853,7 @@ def make_transport(config: ZfConfig, *, dry_run: bool = False) -> TransportAdapt
 
     by_role: dict[str, TransportAdapter] = {}
     sj_transport: StreamJsonTransport | None = None
+    codex_transport: TransportAdapter | None = None
     observability = getattr(config, "observability", None)
     telemetry = ProviderTelemetryRuntime(
         state_dir,
@@ -878,26 +867,26 @@ def make_transport(config: ZfConfig, *, dry_run: bool = False) -> TransportAdapt
         getattr(getattr(observability, "runtime_logs", None), "enabled", True)
     )
     for role in roles:
-        # G-INST-3: route by instance_id so replicas of the same role_type
-        # get independent transport entries. For single-instance configs
-        # this collapses to role.name via RoleConfig.__post_init__.
         if role.transport == "stream-json":
             if sj_transport is None:
-                registry = RoleSessionRegistry(
-                    state_dir / "role_sessions.yaml", project_root=project_root
-                )
+                registry = RoleSessionRegistry(state_dir / "role_sessions.yaml", project_root=project_root)
                 sj_transport = StreamJsonTransport(
                     state_dir, registry, cwd=_Path(project_root),
                     timeout_s=config.orchestrator.transport_timeout_s,
                     max_turns=config.orchestrator.max_turns,
-                    background_dispatch=True,
-                    telemetry=telemetry,
+                    background_dispatch=True, telemetry=telemetry,
                     operations_metrics=operations_metrics,
                     runtime_logs_enabled=runtime_logs_enabled,
                     workflow_session_excerpts=getattr(observability, "workflow_session_excerpts", False),
                 )
             sj_transport.register_role(role)
             by_role[role.instance_id] = sj_transport
+        elif role.transport == "codex-app-server":
+            if codex_transport is None:
+                from zf.runtime.transport_codex_app_server import make_codex_app_server_transport
+                codex_transport = make_codex_app_server_transport(config, state_dir=state_dir, project_root=_Path(project_root))
+            codex_transport.register_role(role)
+            by_role[role.instance_id] = codex_transport
         else:
             by_role[role.instance_id] = tmux_transport
     try:
@@ -914,11 +903,7 @@ def make_transport(config: ZfConfig, *, dry_run: bool = False) -> TransportAdapt
         role.instance_id != resident_role.instance_id for role in config.roles
     ):
         if resident_run_manager_session_mode(config) == "dedicated":
-            resident_tmux = TmuxSession(
-                session_name=resident_run_manager_tmux_session(config),
-                dry_run=dry_run,
-                layout=WindowPerRoleLayout(),
-            )
+            resident_tmux = TmuxSession(session_name=resident_run_manager_tmux_session(config), dry_run=dry_run, layout=WindowPerRoleLayout(), socket_path=socket_path, remain_on_exit=(socket_path is not None))
             by_role[resident_role.instance_id] = TmuxTransport(resident_tmux)
         else:
             by_role[resident_role.instance_id] = tmux_transport

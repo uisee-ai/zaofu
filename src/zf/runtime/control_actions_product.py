@@ -1176,7 +1176,7 @@ class ProductActionsMixin:
             task_id=task_id,
             extra={"pattern_id": pattern_id, "workflow_invoke_event_id": event.id},
         )
-        return {
+        result = {
             "_status_code": 202,
             "ok": True,
             "status": "requested",
@@ -1199,6 +1199,19 @@ class ProductActionsMixin:
                 research_identity.get("run_contract_digest") or ""
             ),
         }
+        if (
+            action == "workflow-invoke"
+            and self.project_root is not None
+            and (self.project_root / "zf.yaml").exists()
+        ):
+            from zf.runtime.workflow_runtime_start import ensure_submitted_workflow_runtime
+
+            result = ensure_submitted_workflow_runtime(
+                result,
+                config_path=self.project_root / "zf.yaml",
+                config=self.config,
+            )
+        return result
     def _operator_intent_create(
         self,
         *,

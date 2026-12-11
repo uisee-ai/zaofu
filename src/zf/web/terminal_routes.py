@@ -50,20 +50,31 @@ _TERMINAL_PROVIDER_BY_BACKEND = {
     "claude-headless": "claude-code",
     "codex": "codex",
     "codex-headless": "codex",
+    "dsh": "dsh",
+    "dsh-headless": "dsh",
+    "qoder": "qoder",
+    "qoder-headless": "qoder",
+    "antigravity": "antigravity",
+    "antigravity-headless": "antigravity",
     "opencode": "opencode",
     "pi": "pi",
 }
 
 
 def terminal_project_providers(config: Any) -> tuple[str, ...]:
-    """Project effective backends projected as launchable terminal providers."""
+    """Project effective terminal providers (explicit project list or derived from config)."""
 
-    candidates: list[object] = []
-    orchestrator = getattr(config, "orchestrator", None)
-    candidates.append(getattr(orchestrator, "backend", ""))
-    for role in getattr(config, "roles", ()) or ():
-        candidates.append(getattr(role, "backend", ""))
-        candidates.extend(getattr(role, "backends", ()) or ())
+    project = getattr(config, "project", None)
+    explicit = list(getattr(project, "terminal_providers", ()) or ())
+    if explicit:
+        candidates: list[object] = explicit
+    else:
+        candidates = []
+        orchestrator = getattr(config, "orchestrator", None)
+        candidates.append(getattr(orchestrator, "backend", ""))
+        for role in getattr(config, "roles", ()) or ():
+            candidates.append(getattr(role, "backend", ""))
+            candidates.extend(getattr(role, "backends", ()) or ())
 
     providers: list[str] = []
     for backend in candidates:
@@ -124,6 +135,7 @@ class TerminalServiceHub:
                     config=config,
                     allowed_providers=providers,
                     capability_cache=self._probe_caches[policy],
+                    zf_config=getattr(ctx, "config", None),
                 )
                 self._services[key] = service
             return service
@@ -258,6 +270,12 @@ def build_terminal_router(
                 provider=str(body.get("provider") or "").strip(),
                 slot=str(body.get("slot") or "").strip(),
                 title=str(body.get("title") or ""),
+                linked_task_id=str(body.get("linked_task_id") or "").strip(),
+                linked_binding_key=str(body.get("linked_binding_key") or "").strip(),
+                link_mode=str(body.get("link_mode") or "standalone").strip(),
+                stage=str(body.get("stage") or "").strip(),
+                resume_native=bool(body.get("resume_native", False)),
+                resume_provider_session_id=str(body.get("resume_provider_session_id") or "").strip(),
             )
         except TerminalRuntimeError as exc:
             return _error_response(exc)
@@ -478,13 +496,18 @@ def build_terminal_router(
         if any(key in websocket.query_params for key in ("token", "ticket", "access_token")):
             await websocket.close(code=1008)
             return
-        terminal_service = service(project_id)
+        try:
+            terminal_service = await asyncio.to_thread(service, project_id)
+        except HTTPException:
+            await websocket.close(code=1008)
+            return
         if not _same_origin(websocket, terminal_service.config):
             await websocket.close(code=1008)
             return
         token = ticket_from_subprotocol_header(
             websocket.headers.get("sec-websocket-protocol", "")
         )
+        attachment = None
         try:
             from zf.web.local_login import current_grant
             grant = current_grant.get()
@@ -495,7 +518,8 @@ def build_terminal_router(
                 session_id=session_id,
                 mode=mode,
             )
-            spec = terminal_service.bridge_spec(
+            spec = await asyncio.to_thread(
+                terminal_service.bridge_spec,
                 session_id,
                 mode=mode,
                 takeover=attachment.ticket.takeover,
@@ -503,10 +527,18 @@ def build_terminal_router(
                 rows=attachment.ticket.rows,
             )
         except TerminalRuntimeError:
+            if attachment is not None:
+                tickets.release(attachment.attachment_id)
             await websocket.close(code=1008)
             return
-        await websocket.accept(subprotocol=WS_SUBPROTOCOL)
+        except Exception:
+            if attachment is not None:
+                tickets.release(attachment.attachment_id)
+            raise
+        accepted = False
         try:
+            await websocket.accept(subprotocol=WS_SUBPROTOCOL)
+            accepted = True
             await relay_terminal_websocket(
                 websocket,
                 spec=spec,
@@ -514,7 +546,7 @@ def build_terminal_router(
             )
         finally:
             tickets.release(attachment.attachment_id)
-            if mode == "control":
+            if accepted and mode == "control":
                 await asyncio.to_thread(terminal_service.settle_usage, session_id)
 
     @router.websocket(

@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TRIAL = runpy.run_path(str(ROOT / "scripts/eval-compact-role-skills.py"))
 RETAINED = [
     "zaofu-bug-fix-cycle", "zf-harness-backlog-synthesis", "zf-harness-design-handoff",
-    "zf-harness-error-attempt-ledger", "zf-yoke-quality-gate-role-context", "zf-yoke-review-role-context",
+    "zf-find-simplifications", "zf-integration-acceptance-review",
 ]
 
 
@@ -24,15 +24,16 @@ def test_real_role_packages_preserve_independent_contracts_and_other_consumers(t
     index = TRIAL["prepare"](tmp_path, roles)
     for role in roles - {"judge-prd"}:
         assert index[role + "/current"]["required"] == index[role + "/card"]["required"]
-    assert "zf-project-adapter-matrix-enrichment" in index["verify-lane-0/card"]["required"]
+    assert "zf-yoke-test-evaluator-role-context" in index["verify-lane-0/card"]["required"]
+    assert "zf-project-adapter-matrix-enrichment" not in index["verify-lane-0/card"]["skills"]
     assert "zf-goal-closure-judge-contract" in index["judge-prd/current"]["required"]
     root = tmp_path / "templates/planner/planning-reference/project/.agents/skills"
-    assert (root / "vertical-slicing/SKILL.md").exists()
+    assert not (root / "vertical-slicing").exists()
     assert not (root / "grill").exists()
     assert (root / TRIAL["WRAPPERS"]["planner"] / "references/planning.md").is_file()
     for arm, name in (("without-incremental", "incremental-delivery"), ("without-debug", "debugging-triage")):
-        baseline = set(index["dev-lane-0/card"]["skills"])
-        assert baseline - set(index["dev-lane-0/" + arm]["skills"]) == {name}
+        assert name not in set(index["dev-lane-0/card"]["skills"])
+        assert name not in set(index["dev-lane-0/" + arm]["skills"])
         assert not (tmp_path / "templates/dev-lane-0" / arm / "project/.agents/skills" / name).exists()
 
 

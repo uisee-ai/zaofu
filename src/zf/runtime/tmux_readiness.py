@@ -106,6 +106,23 @@ class TmuxReadinessMixin:
                 remaining = max(0.0, deadline - time.monotonic())
                 if remaining <= 0:
                     return False
+                blocker = self._interactive_prompt_blocker(role_name)
+                if blocker:
+                    self._record_readiness_failure(
+                        role_name,
+                        failure_class={
+                            "login_required": "provider_auth_interactive",
+                            "trust_prompt": "provider_trust_interactive",
+                            "usage_limit_reached": "provider_quota_interactive",
+                        }.get(blocker, "provider_interactive_blocked"),
+                        extra={
+                            "backend": backend,
+                            "interactive_prompt_marker": blocker,
+                            "requested_timeout_seconds": requested_timeout,
+                            "effective_timeout_seconds": effective_timeout,
+                        },
+                    )
+                    return False
                 if self.tmux.wait_for_prompt(
                     role_name,
                     pattern,
@@ -185,7 +202,9 @@ class TmuxReadinessMixin:
             screen = self.tmux.capture_pane(role_name, lines=40)
         except Exception:
             return ""
-        return provider_interactive_prompt_marker(str(screen))
+        launch = self._launch_records.get(role_name, {})
+        backend = str(launch.get("backend") or "")
+        return provider_interactive_prompt_marker(str(screen), backend=backend)
 
     def _assert_mailbox_notice_screen(self, role_name: str, *, input_started: bool) -> None:
         # Only a captured, nonempty live pane can admit the next input boundary.

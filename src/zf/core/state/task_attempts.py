@@ -144,6 +144,8 @@ class TaskAttemptStore:
         parent_task_id: str = "",
         identity_version: str = TASK_ATTEMPT_IDENTITY_ROLE_V1,
         placement_epoch: int = 0,
+        backend: str = "",
+        task_stage_session_binding: str = "",
     ) -> EnsureTaskAttemptResult:
         run_id = str(run_id or "").strip()
         task_id = str(task_id or "").strip()
@@ -258,6 +260,8 @@ class TaskAttemptStore:
                 "dispatch_id": dispatch_id,
                 "role": str(role or ""),
                 "instance_id": str(instance_id or ""),
+                "backend": str(backend or ""),
+                "task_stage_session_binding": str(task_stage_session_binding or ""),
                 "placement_epoch": placement_epoch,
                 "briefing_ref": str(briefing_ref or ""),
                 "ordinal": ordinal,
@@ -379,6 +383,7 @@ class TaskAttemptStore:
         failure_class: str = "",
         retryable: bool | None = None,
         recovery_owner: str = "",
+        clear_failure: bool = False,
     ) -> dict[str, Any] | None:
         with locked_path(self.path):
             data = self._load_unlocked()
@@ -389,6 +394,11 @@ class TaskAttemptStore:
             row["updated_at"] = updated_at
             if terminal_event_id:
                 row["terminal_event_id"] = terminal_event_id
+            if clear_failure:
+                row["failure_reason"] = ""
+                row["failure_class"] = ""
+                row["recovery_owner"] = ""
+                row["retryable"] = False
             if failure_reason:
                 row["failure_reason"] = failure_reason
             if failure_class:

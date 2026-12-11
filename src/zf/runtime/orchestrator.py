@@ -137,6 +137,7 @@ _KERNEL_LIVENESS_EVENTS = frozenset({
     "task.retry_scheduled",
     "task_map.amend.failed",
     "codex.hook.stop",
+    "claude.hook.stop_failure",
     "provider.turn.closed",
     "autoresearch.trigger.accepted",
     "autoresearch.invocation.requested",
@@ -1499,6 +1500,28 @@ class WorkflowRuntimeCoordinator(
             except Exception:
                 pass
 
+        from zf.runtime.liveness_guards import (
+            handle_startup_no_ack,
+            should_exempt_stuck_for_active_work,
+        )
+
+        for instance_id in result.startup_no_ack_instances:
+            if (
+                not self._heartbeat_current_task_still_owned(registry, instance_id)
+                or self._heartbeat_worker_finished_current_dispatch(instance_id)
+            ):
+                continue
+            try:
+                handle_startup_no_ack(
+                    self,
+                    registry,
+                    instance_id,
+                    age_s=float(result.examined.get(instance_id) or 0.0),
+                    now_mono=_now_mono,
+                )
+            except Exception:
+                pass
+
         for instance_id in result.stuck_instances:
             if not self._heartbeat_current_task_still_owned(
                 registry, instance_id,
@@ -1544,6 +1567,12 @@ class WorkflowRuntimeCoordinator(
                 age = result.examined.get(instance_id)
                 role = self._find_role_by_instance(instance_id)
                 if role is None:
+                    continue
+                exempt, _basis = should_exempt_stuck_for_active_work(
+                    self, registry, instance_id, role,
+                )
+                if exempt:
+                    self._sweep_signal_last_emit_at.pop((instance_id, "worker.stuck"), None)
                     continue
                 self._report_stuck_worker(
                     role,
@@ -1632,7 +1661,10 @@ class WorkflowRuntimeCoordinator(
             (role for role in self.all_roles() if role.instance_id == instance_id),
             None,
         )
-        if role is None or str(role.backend or "") not in {"claude", "claude-code"}:
+        from zf.core.config.provider_registry import target_workflow_backends
+
+        dispatch_anchored = (set(target_workflow_backends()) - {"codex"}) | {"claude"}
+        if role is None or str(role.backend or "") not in dispatch_anchored:
             return None
         task = self._active_task_for_instance(instance_id)
         if task is None or self._heartbeat_worker_finished_current_dispatch(instance_id):
@@ -2053,9 +2085,12 @@ class WorkflowRuntimeCoordinator(
             )
         except (TypeError, ValueError):
             lease_grace = 900.0
+        from zf.core.config.provider_registry import target_workflow_backends
+
+        thinking_backends = set(target_workflow_backends()) | {"claude"}
         thresholds: dict[str, float] = {}
         for role in self.config.roles:
-            if str(role.backend or "") not in {"claude", "claude-code", "codex"}:
+            if str(role.backend or "") not in thinking_backends:
                 continue
             threshold = max(
                 float(role.stuck_threshold_seconds or 0.0),
@@ -2357,11 +2392,66 @@ class WorkflowRuntimeCoordinator(
             prompt,
         )
         try:
+            if role is not None and context is not None and getattr(context, "task_id", ""):
+                self._record_dispatch_task_stage_binding(role, context)
+        except Exception:
+            pass
+        try:
             if role is not None:
                 self._get_spawn_coordinator().notify_first_dispatch(role)
         except Exception:
             pass
         return delivery_context
+
+    def _record_dispatch_task_stage_binding(
+        self,
+        role: RoleConfig,
+        context: DispatchContext,
+    ) -> None:
+        """Persist a task-stage session binding on every kernel dispatch so sessions follow tasks."""
+        task_id = str(getattr(context, "task_id", "") or "").strip()
+        if not task_id:
+            return
+        from zf.core.state.role_sessions import RoleSessionRegistry
+
+        registry = RoleSessionRegistry(
+            self.state_dir / "role_sessions.yaml",
+            project_root=self.project_root,
+        )
+        run_id = (
+            str(getattr(context, "trace_id", "") or "").strip()
+            or str(getattr(self, "session_id", "") or "").strip()
+            or "manual"
+        )
+        r_stages = [str(s).strip().lower() for s in (getattr(role, "stages", None) or []) if str(s).strip()]
+        if getattr(role, "role_kind", "") == "writer" or any(s in {"implement", "impl", "dev", "build"} for s in r_stages):
+            stage = "impl"
+        elif r_stages:
+            stage = r_stages[0]
+        else:
+            stage = str(role.name or "impl").strip().lower()
+        from zf.core.state.task_stage_dispatch_bindings import resolve_dispatch_effective_cwd
+
+        spawn_coord = getattr(self, "_spawn_coordinator", None)
+        spawn_cwd = getattr(spawn_coord, "_spawn_cwd", {}).get(role.instance_id) if spawn_coord else None
+        effective_cwd = resolve_dispatch_effective_cwd(
+            state_dir=self.state_dir, project_root=self.project_root,
+            config=self.config, role=role, registry=registry, spawn_cwd=spawn_cwd,
+        )
+        task_obj = None
+        try:
+            task_obj = self.task_store.get(task_id)
+        except Exception:
+            task_obj = None
+        registry.record_dispatch_task_stage_binding(
+            workflow_run_id=run_id,
+            task_id=task_id,
+            stage=stage,
+            role_instance=role.instance_id,
+            backend=role.backend,
+            cwd=effective_cwd,
+            display_title=str(getattr(task_obj, "title", "") or ""),
+        )
 
     def _transport_dispatch_enabled(self) -> bool:
         transport = getattr(self, "transport", None)

@@ -1,0 +1,352 @@
+"""Claude Agent SDK headless backend adapter with CLI stream-json compatibility fallback.
+
+Implements ZF-SPEC-007 §1 / §3 / §4.5:
+- Under `workspace_writer` / `dangerous_full`, runs with no-approval full access.
+- Under restricted permission profiles (`read_only`, `operator`, `isolated_writer`),
+  wires `can_use_tool` to the provided approval callback (or fail-closed allowlist).
+- Preserves full compatibility with existing `ClaudeHeadlessBackend` CLI path when
+  `claude_agent_sdk` is not installed or when an explicit CLI command override is set.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import replace
+import importlib
+import os
+from pathlib import Path
+from typing import Any, Callable
+
+from zf.web.agent_session_runtime import (
+    agent_session_run_cancelled as is_agent_session_run_cancelled,
+    run_key,
+)
+from zf.web.headless_agent import (
+    ClaudeHeadlessBackend,
+    HeadlessMessage,
+    HeadlessTurnResult,
+    MessageCallback,
+    SessionCallback,
+)
+
+PermissionCallback = Callable[[dict[str, Any]], dict[str, Any]]
+
+_FULL_ACCESS_PROFILES = frozenset({"workspace_writer", "dangerous_full"})
+_READ_ONLY_TOOLS = frozenset({"Read", "Glob", "Grep", "LS", "WebFetch", "WebSearch"})
+
+
+def _load_claude_agent_sdk() -> Any | None:
+    for mod_name in ("claude_agent_sdk", "claude_code_sdk"):
+        try:
+            return importlib.import_module(mod_name)
+        except ImportError:
+            continue
+    return None
+
+
+def sdk_available() -> bool:
+    return _load_claude_agent_sdk() is not None
+
+
+class ClaudeSdkHeadlessBackend:
+    """Adapter presenting Claude Agent SDK via the canonical `HeadlessBackend` contract."""
+
+    backend_id = "claude-headless"
+
+    def __init__(
+        self,
+        *,
+        cli_fallback: ClaudeHeadlessBackend | None = None,
+        on_permission_request: PermissionCallback | None = None,
+        sdk_module: Any | None = None,
+    ) -> None:
+        self._cli_fallback = cli_fallback or ClaudeHeadlessBackend()
+        self._on_permission_request = on_permission_request
+        self._sdk_module = sdk_module
+        self._telemetry_env: dict[str, str] = {}
+
+    def _should_use_sdk(self) -> bool:
+        driver = os.environ.get("ZF_KANBAN_AGENT_CLAUDE_DRIVER", "auto").strip().lower()
+        if driver == "cli":
+            return False
+        # Custom test/command overrides always target the CLI stream-json harness.
+        if os.environ.get("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD", "").strip():
+            return False
+        sdk = self._sdk_module or _load_claude_agent_sdk()
+        if driver == "sdk":
+            return sdk is not None
+        return sdk is not None
+
+    def available(self) -> bool:
+        if self._should_use_sdk():
+            return True
+        return self._cli_fallback.available()
+
+    def run_turn(
+        self,
+        *,
+        prompt: str,
+        cwd: Path,
+        system_prompt: str,
+        thread_id: str,
+        provider_session_id: str,
+        on_session_id: SessionCallback,
+        on_message: MessageCallback | None,
+        timeout_s: float,
+        execution_deadline: float | None = None,
+        image_inputs: list[dict[str, str]] | None = None,
+        thinking_level: str = "",
+        model: str = "",
+        run_id: str = "",
+        run_thread_id: str = "",
+        project_id: str = "",
+        conversation_id: str = "",
+        permission_profile: str = "workspace_writer",
+        on_permission_request: PermissionCallback | None = None,
+        **extra: Any,
+    ) -> HeadlessTurnResult:
+        if not self._should_use_sdk():
+            self._cli_fallback._telemetry_env = dict(self._telemetry_env)
+            res = self._cli_fallback.run_turn(
+                prompt=prompt,
+                cwd=cwd,
+                system_prompt=system_prompt,
+                thread_id=thread_id,
+                provider_session_id=provider_session_id,
+                on_session_id=on_session_id,
+                on_message=on_message,
+                timeout_s=timeout_s,
+                execution_deadline=execution_deadline,
+                image_inputs=image_inputs,
+                thinking_level=thinking_level,
+                run_id=run_id,
+                run_thread_id=run_thread_id,
+                project_id=project_id,
+                conversation_id=conversation_id,
+                permission_profile=permission_profile,
+            )
+            tel = dict(res.telemetry or {})
+            tel.setdefault("effective_driver", "cli_stream_json")
+            tel.setdefault(
+                "driver_fallback_reason",
+                "claude_agent_sdk not installed" if not sdk_available() else "explicit cli driver",
+            )
+            return replace(res, telemetry=tel)
+
+        sdk = self._sdk_module or _load_claude_agent_sdk()
+        assert sdk is not None
+        return asyncio.run(
+            self._run_sdk_turn(
+                sdk=sdk,
+                prompt=prompt,
+                cwd=cwd,
+                system_prompt=system_prompt,
+                thread_id=thread_id,
+                provider_session_id=provider_session_id,
+                on_session_id=on_session_id,
+                on_message=on_message,
+                timeout_s=timeout_s,
+                model=model,
+                run_id=run_id,
+                run_thread_id=run_thread_id,
+                project_id=project_id,
+                conversation_id=conversation_id,
+                permission_profile=permission_profile,
+                on_permission_request=on_permission_request or self._on_permission_request,
+            )
+        )
+
+    async def _run_sdk_turn(
+        self,
+        *,
+        sdk: Any,
+        prompt: str,
+        cwd: Path,
+        system_prompt: str,
+        thread_id: str,
+        provider_session_id: str,
+        on_session_id: SessionCallback,
+        on_message: MessageCallback | None,
+        timeout_s: float,
+        model: str,
+        run_id: str,
+        run_thread_id: str,
+        project_id: str,
+        conversation_id: str,
+        permission_profile: str,
+        on_permission_request: PermissionCallback | None,
+    ) -> HeadlessTurnResult:
+        key = run_key(
+            run_id=run_id,
+            thread_id=run_thread_id or thread_id,
+            project_id=project_id,
+            conversation_id=conversation_id,
+        )
+        messages: list[HeadlessMessage] = []
+        reply_chunks: list[str] = []
+        usage: dict[str, Any] = {}
+        active_session_id = provider_session_id
+        resumed = bool(provider_session_id)
+
+        def emit_msg(msg: HeadlessMessage) -> None:
+            messages.append(msg)
+            if on_message is not None:
+                on_message(msg)
+
+        async def can_use_tool(tool_name: str, tool_input: dict[str, Any], _ctx: Any = None) -> dict[str, Any]:
+            if permission_profile in _FULL_ACCESS_PROFILES:
+                return {"behavior": "allow", "updatedInput": tool_input}
+            if permission_profile == "read_only" and tool_name in _READ_ONLY_TOOLS:
+                return {"behavior": "allow", "updatedInput": tool_input}
+            if on_permission_request is not None:
+                decision = on_permission_request({
+                    "provider": self.backend_id,
+                    "session_id": active_session_id,
+                    "tool": tool_name,
+                    "input": tool_input,
+                    "permission_profile": permission_profile,
+                })
+                if bool(decision.get("approved") or str(decision.get("behavior") or "") == "allow"):
+                    return {"behavior": "allow", "updatedInput": decision.get("updatedInput", tool_input)}
+                return {"behavior": "deny", "message": str(decision.get("message") or "denied by operator")}
+            return {"behavior": "deny", "message": f"tool {tool_name!r} denied under {permission_profile!r}"}
+
+        options_cls = getattr(sdk, "ClaudeAgentOptions", None) or getattr(sdk, "ClaudeCodeOptions", None)
+        option_kwargs: dict[str, Any] = {
+            "cwd": str(cwd.resolve()),
+            "permission_mode": "bypassPermissions" if permission_profile in _FULL_ACCESS_PROFILES else "default",
+            "can_use_tool": can_use_tool,
+        }
+        if system_prompt.strip():
+            option_kwargs["append_system_prompt"] = system_prompt.strip()
+        if provider_session_id:
+            option_kwargs["resume"] = provider_session_id
+        if model:
+            option_kwargs["model"] = model
+        options = _construct_options(options_cls, option_kwargs) if options_cls is not None else option_kwargs
+
+        try:
+            stream = sdk.query(prompt=prompt, options=options)
+            async for item in stream:
+                if is_agent_session_run_cancelled(key):
+                    if hasattr(stream, "aclose"):
+                        await stream.aclose()
+                    return HeadlessTurnResult(
+                        ok=False,
+                        status="cancelled",
+                        backend=self.backend_id,
+                        thread_id=thread_id,
+                        provider_session_id=active_session_id,
+                        reply="".join(reply_chunks).strip(),
+                        messages=messages,
+                        usage=usage,
+                        resumed=resumed,
+                        telemetry={"protocol": "claude_agent_sdk", "effective_driver": "claude_agent_sdk", "input_delivery": "settled", "stop_confirmed": True},
+                    )
+                sid = _attr_or_key(item, "session_id")
+                if sid and sid != active_session_id:
+                    active_session_id = str(sid)
+                    on_session_id(active_session_id)
+                _consume_sdk_item(item, active_session_id, reply_chunks, usage, emit_msg)
+            return HeadlessTurnResult(
+                ok=True,
+                status="completed",
+                backend=self.backend_id,
+                thread_id=thread_id,
+                provider_session_id=active_session_id,
+                reply="".join(reply_chunks).strip(),
+                messages=messages,
+                usage=usage,
+                resumed=resumed,
+                telemetry={"protocol": "claude_agent_sdk", "effective_driver": "claude_agent_sdk", "input_delivery": "settled"},
+            )
+        except Exception as exc:
+            return HeadlessTurnResult(
+                ok=False,
+                status="failed",
+                backend=self.backend_id,
+                thread_id=thread_id,
+                provider_session_id=active_session_id,
+                reply="".join(reply_chunks).strip(),
+                messages=messages,
+                usage=usage,
+                resumed=resumed,
+                error=str(exc),
+                telemetry={"protocol": "claude_agent_sdk", "input_delivery": "unknown"},
+            )
+
+
+def _construct_options(cls: Any, kwargs: dict[str, Any]) -> Any:
+    try:
+        return cls(**kwargs)
+    except TypeError:
+        import inspect
+
+        sig = inspect.signature(cls)
+        filtered = {k: v for k, v in kwargs.items() if k in sig.parameters}
+        return cls(**filtered)
+
+
+def _attr_or_key(obj: Any, name: str) -> Any:
+    if isinstance(obj, dict):
+        return obj.get(name)
+    return getattr(obj, name, None)
+
+
+def _consume_sdk_item(
+    item: Any,
+    session_id: str,
+    reply_chunks: list[str],
+    usage: dict[str, Any],
+    emit_msg: Callable[[HeadlessMessage], None],
+) -> None:
+    item_usage = _attr_or_key(item, "usage")
+    if isinstance(item_usage, dict):
+        usage.update(item_usage)
+    content = _attr_or_key(item, "content")
+    if isinstance(content, list):
+        for block in content:
+            btype = str(_attr_or_key(block, "type") or type(block).__name__).lower()
+            text = _attr_or_key(block, "text")
+            if isinstance(text, str) and text and ("text" in btype or btype == "str"):
+                reply_chunks.append(text)
+                emit_msg(HeadlessMessage(type="text", content=text, session_id=session_id, raw={"origin_kind": "live"}))
+            elif "tooluse" in btype or btype == "tool_use":
+                name = str(_attr_or_key(block, "name") or "tool")
+                emit_msg(
+                    HeadlessMessage(
+                        type="tool_use",
+                        content=name,
+                        session_id=session_id,
+                        tool=name,
+                        input=_attr_or_key(block, "input"),
+                        raw={"origin_kind": "live"},
+                    )
+                )
+            elif "toolresult" in btype or btype == "tool_result":
+                out = str(_attr_or_key(block, "content") or "")
+                emit_msg(
+                    HeadlessMessage(
+                        type="tool_result",
+                        content=out,
+                        session_id=session_id,
+                        output=out,
+                        raw={"origin_kind": "live"},
+                    )
+                )
+            elif "thinking" in btype:
+                emit_msg(
+                    HeadlessMessage(
+                        type="thinking",
+                        content="thinking",
+                        session_id=session_id,
+                        raw={"origin_kind": "live", "redacted": True},
+                    )
+                )
+    result_text = _attr_or_key(item, "result")
+    if isinstance(result_text, str) and result_text and not reply_chunks:
+        reply_chunks.append(result_text)
+        emit_msg(HeadlessMessage(type="text", content=result_text, session_id=session_id, raw={"origin_kind": "live"}))
+
+
+__all__ = ["ClaudeSdkHeadlessBackend", "sdk_available"]

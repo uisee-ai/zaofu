@@ -45,6 +45,10 @@ def dispatch_extension_action(
         from zf.runtime.task_host_actions import execute_action
         return execute_action(service, requested=requested, action=action,
                               requested_action=requested_action, payload=payload)
+    from zf.runtime.control_actions_workbench import WORKBENCH_ACTIONS, execute_action as execute_workbench_action
+    if action in WORKBENCH_ACTIONS:
+        return execute_workbench_action(service, requested=requested, action=action,
+                                        requested_action=requested_action, payload=payload)
     handler_name = _EXTENSION_HANDLERS.get(action)
     if handler_name is None:
         return None

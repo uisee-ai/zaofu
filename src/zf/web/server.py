@@ -663,7 +663,7 @@ _ACTION_ALIASES = {
 # Moved verbatim to operator_contract.CANONICAL_ACTIONS (kept import-aliased
 # so every existing _CANONICAL_ACTIONS reference keeps working).
 _CANONICAL_ACTIONS = CANONICAL_ACTIONS
-_ALLOWED_WEB_ACTIONS = set(_ACTION_ALIASES)
+_ALLOWED_WEB_ACTIONS = set(_ACTION_ALIASES) | set(PROJECT_OPERATOR_CONTROLLED_ACTIONS) | set(CANONICAL_ACTIONS)
 _CHANNEL_DISCUSSION_MODES = CHANNEL_DISCUSSION_MODES
 _OPERATOR_MANAGERS: dict[str, OperatorSessionManager] = {}
 _WEB_SESSION_COOKIE = "zf_web_session"
@@ -757,6 +757,10 @@ def create_app(
             ) if durable_webchat_enabled() else None
         ),
     ))
+    from zf.web.main_bot_routes import build_main_bot_router
+    app.include_router(build_main_bot_router(resolve_ctx=lambda project_id: _resolve_api_project(project_id, default_project_id=default_project_id, default_state_dir=state_dir, default_config=config, default_project_root=project_root), default_project_id=default_project_id, mutation_auth_error=_web_mutation_auth_error, session_cookie=_web_session_cookie))
+    from zf.web.delivery_workbench_routes import build_delivery_workbench_router
+    app.include_router(build_delivery_workbench_router(resolve_ctx=lambda project_id: _resolve_api_project(project_id, default_project_id=default_project_id, default_state_dir=state_dir, default_config=config, default_project_root=project_root)))
     from zf.web.artifact_query_routes import build_artifact_query_router
 
     app.include_router(build_artifact_query_router(
@@ -3838,6 +3842,14 @@ def create_app(
 
     app.include_router(terminal_routes.build_terminal_router(resolve_ctx=_delivery_trace_ctx, authorize_mutation=_web_mutation_auth_error, host_config=terminal_routes.terminal_host_config(config)))
 
+    from zf.web.session_control_routes import build_session_control_router
+
+    app.include_router(build_session_control_router(
+        resolve_ctx=_delivery_trace_ctx,
+        authorize_mutation=_web_mutation_auth_error,
+        read_only=read_only,
+    ))
+
     # Overview pulse bands (overview-pulse.v1) — same sibling-router pattern.
     from zf.web.overview_pulse import build_overview_pulse_router
 
@@ -6023,13 +6035,16 @@ def _web_action(
         return response
 
     if canonical_action == "chat-orchestrator":
+        chat_payload = dict(request_payload)
+        if project_id and not str(chat_payload.get("project_id") or "").strip():
+            chat_payload["project_id"] = project_id
         response = _handle_chat_orchestrator(
             state_dir,
             writer,
             requested=requested,
             action=canonical_action,
             requested_action=action_name,
-            payload=request_payload,
+            payload=chat_payload,
             project_root=project_root,
             config=config,
         )
@@ -6557,21 +6572,10 @@ def _validate_action_payload(
             return plan_error
         backend = str(payload.get("backend") or "").strip()
         if backend:
-            allowed = {
-                "deterministic",
-                "codex",
-                "claude",
-                "claude-code",
-                "claude-headless",
-                "claude-code-headless",
-                "claude_headless",
-                "codex-headless",
-                "codex-app-server",
-                "codex_headless",
-                "kimi-headless-canary",
-            }
-            if backend not in allowed:
-                return "backend must be deterministic, codex, claude-code, claude-headless, codex-headless, or kimi-headless-canary"
+            from zf.core.config.provider_registry import canonical_headless_backend_id
+
+            if backend != "deterministic" and not canonical_headless_backend_id(backend):
+                return "backend must be deterministic or a supported headless provider"
     if action in _HUMAN_DECISION_ACTIONS:
         if not str(payload.get("decision_token") or payload.get("approval_ref") or "").strip():
             return "decision_token is required"
@@ -7492,7 +7496,9 @@ def _run_headless_kanban_agent_turn(
         "usage": result.usage,
         "status": result.status,
         "error": result.error,
-        "permission_profile": permission_profile, **turn_outcome,
+        "permission_profile": permission_profile,
+        **({"telemetry": dict(result.telemetry)} if result.telemetry else {}),
+        **turn_outcome,
     }
     try:
         from zf.runtime.agent_session_output import apply_agent_output_contract

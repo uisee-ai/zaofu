@@ -49,7 +49,7 @@ _KNOWN_TEMPLATE_KEYS = frozenset({
     "stuck_threshold_seconds",
     "spawn_ready_timeout_seconds", "budget_usd",
     "skills_by_stage", "skill_loading_by_stage", "allowed_tools", "plugins",
-    "role_kind_by_stage", "backend_by_stage",
+    "role_kind_by_stage", "backend_by_stage", "transport_by_stage",
     "provider_session", "provider_session_by_stage",
     "lifecycle", "lifecycle_by_stage",
     "execution",
@@ -77,6 +77,7 @@ class LaneRoleTemplateSpec:
     skill_loading_by_stage: dict[str, dict[str, str]] = field(default_factory=dict)
     role_kind_by_stage: dict[str, str] = field(default_factory=dict)
     backend_by_stage: dict[str, str] = field(default_factory=dict)
+    transport_by_stage: dict[str, str] = field(default_factory=dict)
     provider_session: Any | None = None
     provider_session_by_stage: dict[str, Any] = field(default_factory=dict)
     lifecycle: Any | None = None
@@ -120,6 +121,16 @@ def parse_lane_role_template(raw: Any, *, context: str) -> LaneRoleTemplateSpec 
         raise LaneRoleTemplateError(
             f"{context}.lane_role_template.backend_by_stage must be a mapping"
         )
+    transports_raw = raw.get("transport_by_stage") or {}
+    if not isinstance(transports_raw, dict):
+        raise LaneRoleTemplateError(
+            f"{context}.lane_role_template.transport_by_stage must be a mapping"
+        )
+    for st, tr in transports_raw.items():
+        if str(tr) not in {"tmux", "stream-json", "codex-app-server"}:
+            raise LaneRoleTemplateError(
+                f"{context}.lane_role_template.transport_by_stage.{st} must be tmux, stream-json, or codex-app-server"
+            )
     provider_sessions_raw = raw.get("provider_session_by_stage") or {}
     if not isinstance(provider_sessions_raw, dict):
         raise LaneRoleTemplateError(
@@ -132,9 +143,9 @@ def parse_lane_role_template(raw: Any, *, context: str) -> LaneRoleTemplateSpec 
             f"{context}.lane_role_template.lifecycle_by_stage must be a mapping"
         )
     transport = str(raw.get("transport") or "tmux")
-    if transport not in {"tmux", "stream-json"}:
+    if transport not in {"tmux", "stream-json", "codex-app-server"}:
         raise LaneRoleTemplateError(
-            f"{context}.lane_role_template.transport must be tmux or stream-json"
+            f"{context}.lane_role_template.transport must be tmux, stream-json, or codex-app-server"
         )
     return LaneRoleTemplateSpec(
         backend=str(raw.get("backend") or "claude-code"),
@@ -168,6 +179,11 @@ def parse_lane_role_template(raw: Any, *, context: str) -> LaneRoleTemplateSpec 
             str(stage): str(backend)
             for stage, backend in backends_raw.items()
             if str(backend).strip()
+        },
+        transport_by_stage={
+            str(stage): str(tr)
+            for stage, tr in transports_raw.items()
+            if str(tr).strip()
         },
         provider_session=_parse_provider_session(
             raw.get("provider_session"),
@@ -275,7 +291,10 @@ def generate_lane_roles(
                     stage.stage_id,
                     template.backend,
                 ),
-                "transport": template.transport,
+                "transport": template.transport_by_stage.get(
+                    stage.stage_id,
+                    template.transport,
+                ),
                 "model": template.model,
                 "model_reasoning_effort": template.model_reasoning_effort,
                 "context_window_tokens": template.context_window_tokens,
@@ -507,6 +526,7 @@ def _reject_unknown_stage_overrides(
         ("provider_session_by_stage", template.provider_session_by_stage),
         ("lifecycle_by_stage", template.lifecycle_by_stage),
         ("skill_loading_by_stage", template.skill_loading_by_stage),
+        ("transport_by_stage", template.transport_by_stage),
     ):
         unknown = sorted(set(values) - known)
         if unknown:

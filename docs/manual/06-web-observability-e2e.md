@@ -47,11 +47,11 @@ Provider 操作时优先使用 launcher。
 | Inbox | 需要 owner 裁决的 proposal、异常和通知 | 哪个项目语义或动作需要人决定 |
 | Tasks | Kanban、Task contract 和详情 | Goal/PRD/Issue/Refactor 现在在哪一步 |
 | Workflows | Needs decision、Active、History | 哪个 exact proposal 可批准，哪个 Run 在执行 |
-| Agents | role/provider/worker、usage、cost、skills、context | 谁在做什么，是否 stuck 或接近上下文边界 |
+| 执行监控（Agent Monitor） | role/provider/worker、usage、cost、skills、context | 谁在做什么，是否 stuck 或接近上下文边界 |
 | Automations | Daily/Weekly/Project Monitor 等计划任务 | 自动化何时触发、最近一次是否成功 |
 
 推荐操作顺序：Overview 识别状态 -> Inbox 处理必要裁决 -> Tasks 进入具体交付 -> Workflows
-确认启动或运行状态 -> Agents 只在需要定位执行者时下钻。
+确认启动或运行状态 -> 需要定位执行者时进入「执行监控」。
 
 ## 3. Tasks：从看板读到证据
 

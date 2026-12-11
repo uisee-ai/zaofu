@@ -77,9 +77,10 @@ def register(subparsers: argparse._SubParsersAction) -> None:
 
     explain_p = runs_sub.add_parser(
         "explain",
-        help="Explain run/stage/attempt state from shadow spine projections (131-P0)",
+        help="Explain run/stage/attempt state from shadow spine and handoff projections",
     )
-    explain_p.add_argument("--task", default="", help="Only show this task's attempts")
+    explain_p.add_argument("--task", default="", help="Only show this task's attempts and handoff summary")
+    explain_p.add_argument("--worker", default="", help="Inspect bindings and assigned tasks for one worker instance")
     explain_p.add_argument(
         "--no-refresh", action="store_true",
         help="Skip incremental fold of new events before reading projections",
@@ -306,15 +307,32 @@ def run_explain(args: argparse.Namespace) -> int:
     resolved = _context(args)
     if resolved is None:
         return 2
-    context, _project_root = resolved
+    context, project_root = resolved
     state_dir = context.state_dir
+    from zf.runtime.handoff_summary import project_handoff_summary
     from zf.runtime.workflow_spine_projection import (
         read_spine_explain,
         refresh_spine_projections,
     )
     if not args.no_refresh:
         refresh_spine_projections(state_dir, EventLog(state_dir / "events.jsonl"))
-    out = read_spine_explain(state_dir, task_id=str(args.task or ""))
+    task_id = str(getattr(args, "task", "") or "").strip()
+    worker_id = str(getattr(args, "worker", "") or "").strip()
+    out = read_spine_explain(state_dir, task_id=task_id)
+    if task_id:
+        out["handoff_summary"] = project_handoff_summary(
+            state_dir,
+            task_id,
+            config=context.config,
+            project_root=project_root,
+        )
+    if worker_id:
+        out["worker_explain"] = _build_worker_explain(
+            state_dir=state_dir,
+            project_root=project_root,
+            worker_id=worker_id,
+            config=context.config,
+        )
     if getattr(args, "json", False):
         from zf.cli.output import print_result
 
@@ -322,6 +340,49 @@ def run_explain(args: argparse.Namespace) -> int:
     else:
         print(json.dumps(out, ensure_ascii=False, indent=2))
     return 0
+
+
+def _build_worker_explain(
+    *,
+    state_dir: Path,
+    project_root: Path,
+    worker_id: str,
+    config,
+) -> dict:
+    from zf.core.state.role_sessions import RoleSessionRegistry
+    from zf.core.task.store import TaskStore
+    from zf.runtime.handoff_summary import project_handoff_summary
+
+    registry = RoleSessionRegistry(state_dir / "role_sessions.yaml", project_root)
+    meta = dict(registry._meta.get(worker_id) or {})
+    bindings = {
+        key: dict(val)
+        for key, val in registry._task_stage_bindings.items()
+        if str(val.get("bound_role_instance") or val.get("instance_id") or "") == worker_id
+    }
+    tasks_path = state_dir / "kanban.json"
+    assigned_tasks: list[dict] = []
+    if tasks_path.exists():
+        for task in TaskStore(tasks_path).list_all():
+            if task.assigned_to == worker_id:
+                assigned_tasks.append({
+                    "task_id": task.id,
+                    "status": task.status,
+                    "handoff_summary": project_handoff_summary(
+                        state_dir,
+                        task.id,
+                        task=task,
+                        config=config,
+                        project_root=project_root,
+                    ),
+                })
+    return {
+        "worker_id": worker_id,
+        "provider_session_id": registry._entries.get(worker_id, ""),
+        "instance_meta": meta,
+        "task_stage_bindings": bindings,
+        "assigned_tasks": assigned_tasks,
+    }
 
 
 def run_for_task(args: argparse.Namespace) -> int:

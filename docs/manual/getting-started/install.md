@@ -93,7 +93,7 @@ chmod 600 /private/enrollment-code
 注册失败、凭据失效、Controller 不可达或未确认同步均返回非零，不自动改为 standalone。
 
 observed 只增加观测，不获得执行限额等全面托管权限。全面托管仍需服务端授权与本地显式
-`takeover`，详见 [managed 生命周期](../../impl/204-controller-managed-runtime.md)。已有 managed
+`takeover`，绑定与接管行为见 [managed 验证用例](../../../tests/test_controller_managed.py)。已有 managed
 绑定、云端机器身份或受保护的系统配置会阻止本脚本启动，损坏绑定也不会被当成 standalone。
 
 ## 重复执行、停止和更新
@@ -113,7 +113,7 @@ tmux kill-session -t '=zf-controller-8002'  # 仅 observed 存在此会话
 
 诊断使用 `<workspace-home>/install-web-<port>.log`、`webkanban-<port>.log` 和
 `controller-<port>.log`。这些文件可能包含访问链接，应按私有文件处理。CLI/配置详细合同见
-[部署 Connector](../../impl/203-controller-workspace-connector.md)。
+[Connector 配置](../../../src/zf/core/config/controller_workspace.py)和[命令实现](../../../src/zf/cli/controller_workspace.py)。
 
 ## 卸载 ZaoFu
 

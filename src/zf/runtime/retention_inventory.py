@@ -3,14 +3,26 @@
 from __future__ import annotations
 
 import json
-import os
-from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 import yaml
 
+from zf.runtime.retention_storage import (
+    StorageMeter as _StorageMeter,
+    category_summary as _category_summary,
+    classify_candidate_dir as _classify_candidate_dir,
+    classify_task_workdirs_tree as _classify_task_workdirs_tree,
+    coalesce_items as _coalesce_items,
+    is_provider_transcript as _is_provider_transcript,
+    iter_entries as _iter_entries,
+    make_item as _item,
+    measure_group as _measure_group,
+    path_or_descendant_referenced as _path_or_descendant_referenced,
+    storage_accounting_metadata as _storage_accounting_metadata,
+    totals_summary as _totals,
+)
 from zf.runtime.sidecar_refs import (
     KNOWN_SIDECAR_ROOTS,
     SidecarRefError,
@@ -51,7 +63,10 @@ _ACTIVE_REFERENCE_TYPES = frozenset({
     "run.manager.action.blocked",
 })
 _CANONICAL_TOP_LEVEL = frozenset({
+    "actions",
+    "attestations",
     "config",
+    "dispatch-terminal-ledger.json",
     "feature_list.json",
     "goal-dossiers",
     "kanban",
@@ -62,23 +77,48 @@ _CANONICAL_TOP_LEVEL = frozenset({
     "role_sessions.yaml",
     "runs",
     "session.yaml",
+    "skills.lock.json",
+    "state",
     "task-attempts",
+    "task_attempts.json",
+    "terminal-cost.jsonl",
+    "terminal-resource-registry.v1.json",
     "web-actions",
+})
+_AUDIT_TOP_LEVEL_DIRS = frozenset({
+    "autoresearch",
+    "briefings",
+    "fanouts",
+    "resume_packets",
+    "task_docs",
+    "workflow-requests",
+})
+_COORDINATION_TOP_LEVEL_DIRS = frozenset({
+    "locks",
+    "private",
+    "processes",
+    "steer",
+})
+_ACTIVE_ATTEMPT_STATUSES = frozenset({"prepared", "delivering", "sent"})
+_REBUILDABLE_TOP_LEVEL_DIRS = frozenset({
+    "hooks",
+    "instructions",
+    "runtime-skills",
+    "tmp",
 })
 _REBUILDABLE_TOP_LEVEL_FILES = frozenset({
     "cost.jsonl",
     "event_index.json",
+    "kanban-terminal-index.json",
+    "pane_bindings.json",
     "progress.md",
+    "runtime_consumers.json",
 })
 _AUDIT_RETENTION_CLASSES = frozenset({
     "audit_required",
     "handoff_required",
     "workflow_required",
     "required",
-})
-_TRANSCRIPT_MARKERS = frozenset({
-    "operator/threads",
-    "transcripts",
 })
 _ACTIVE_ROLE_STATES = frozenset({
     "active",
@@ -91,15 +131,35 @@ _ACTIVE_ROLE_STATES = frozenset({
 _TERMINAL_TASK_STATES = frozenset({"done", "cancelled", "archived"})
 
 
-def build_retention_inventory(state_dir: Path) -> dict[str, Any]:
+def build_retention_inventory(
+    state_dir: Path,
+    *,
+    workdirs_root: Path | None = None,
+) -> dict[str, Any]:
     """Classify files without writing state, caches, locks, or timestamps."""
 
     root = Path(state_dir).expanduser().resolve()
+    effective_w = (
+        Path(workdirs_root).expanduser().resolve()
+        if workdirs_root is not None
+        else (root / "workdirs").resolve(strict=False)
+    )
     if not root.exists() or not root.is_dir():
-        return _missing_state_projection(root)
+        return _missing_state_projection(root, workdirs_root=effective_w)
 
-    event_scan = _scan_events(root)
-    canonical_scan = _scan_canonical_state(root)
+    try:
+        w_rel_prefix = effective_w.relative_to(root).as_posix()
+        w_inside_root = True
+    except ValueError:
+        w_rel_prefix = "workdirs"
+        w_inside_root = False
+
+    event_scan = _scan_events(root, workdirs_root=effective_w, w_rel_prefix=w_rel_prefix)
+    canonical_scan = _scan_canonical_state(
+        root,
+        workdirs_root=effective_w,
+        w_rel_prefix=w_rel_prefix,
+    )
     parse_issues = [*event_scan["issues"], *canonical_scan["issues"]]
     truth_scan_complete = not any(
         bool(issue.get("truth_scan_incomplete")) for issue in parse_issues
@@ -108,42 +168,96 @@ def build_retention_inventory(state_dir: Path) -> dict[str, Any]:
     active_refs = set(event_scan["active_refs"]) | set(canonical_scan["active_refs"])
     descriptors = dict(event_scan["descriptors"])
     active_assignees = set(canonical_scan["active_assignees"])
+    active_task_ids = set(canonical_scan["active_task_ids"])
     role_meta = dict(canonical_scan["role_meta"])
     workdir_lifecycle = dict(event_scan["workdir_lifecycle"])
 
     items: list[dict[str, Any]] = []
     consumed: set[str] = set()
-    forced_blocked = _manifest_parse_failures(root)
+    meter = _StorageMeter()
+    forced_blocked = _manifest_parse_failures(
+        root,
+        workdirs_root=effective_w,
+        w_rel_prefix=w_rel_prefix,
+        w_inside_root=w_inside_root,
+    )
     parse_issues.extend({
         "code": "manifest_parse_failed",
         "path": path,
         "truth_scan_incomplete": False,
     } for path in forced_blocked)
-    workdir_root = root / "workdirs"
-    if workdir_root.exists():
-        for workdir in sorted(workdir_root.iterdir(), key=lambda path: path.name):
-            if not workdir.is_dir() or workdir.is_symlink():
+
+    if effective_w.exists() and effective_w.is_dir() and not effective_w.is_symlink():
+        for entry in sorted(effective_w.iterdir(), key=lambda path: path.name):
+            if entry.is_symlink() or not entry.is_dir():
+                if not w_inside_root:
+                    logical, physical, shared = meter.measure(entry)
+                    items.append(_item(
+                        path=f"{w_rel_prefix}/{entry.name}",
+                        category="unknown",
+                        status="blocked",
+                        reason="retention_class_unproven",
+                        file_count=1,
+                        byte_count=logical,
+                        physical_bytes=physical,
+                        shared_bytes=shared,
+                    ))
+                continue
+            if entry.name == "tasks":
+                task_items, task_paths = _classify_task_workdirs_tree(
+                    root=root,
+                    tasks_dir=entry,
+                    w_rel_prefix=w_rel_prefix,
+                    w_inside_root=w_inside_root,
+                    active_task_ids=active_task_ids,
+                    active_refs=active_refs,
+                    forced_blocked=forced_blocked,
+                    meter=meter,
+                )
+                items.extend(task_items)
+                if w_inside_root:
+                    consumed.update(task_paths)
                 continue
             workdir_items, paths = _classify_workdir(
                 root=root,
-                workdir=workdir,
+                workdir=entry,
+                rel_root=f"{w_rel_prefix}/{entry.name}",
+                w_inside_root=w_inside_root,
                 role_meta=role_meta,
                 active_assignees=active_assignees,
                 lifecycle=workdir_lifecycle,
                 active_refs=active_refs,
                 truth_scan_complete=truth_scan_complete,
                 manifest_blocked=bool(
-                    forced_blocked.get(f"workdirs/{workdir.name}/meta.json")
+                    forced_blocked.get(f"{w_rel_prefix}/{entry.name}/meta.json")
                 ),
+                meter=meter,
             )
             items.extend(workdir_items)
-            consumed.update(paths)
+            if w_inside_root:
+                consumed.update(paths)
 
-    for path in _iter_files(root):
+    candidates_root = root / "candidates"
+    if candidates_root.exists() and candidates_root.is_dir() and not candidates_root.is_symlink():
+        for cand_dir in sorted(candidates_root.iterdir(), key=lambda path: path.name):
+            if cand_dir.is_symlink() or not cand_dir.is_dir():
+                continue
+            cand_items, cand_paths = _classify_candidate_dir(
+                root=root,
+                cand_dir=cand_dir,
+                manifest_blocked=bool(
+                    forced_blocked.get(f"candidates/{cand_dir.name}/manifest.json")
+                ),
+                meter=meter,
+            )
+            items.extend(cand_items)
+            consumed.update(cand_paths)
+
+    for path in _iter_entries(root):
         rel = path.relative_to(root).as_posix()
         if rel in consumed:
             continue
-        size = _safe_size(path)
+        logical, physical, shared = meter.measure(path)
         category, status, reason = _classify_file(
             rel=rel,
             descriptors=descriptors,
@@ -158,10 +272,12 @@ def build_retention_inventory(state_dir: Path) -> dict[str, Any]:
             status=status,
             reason=reason,
             file_count=1,
-            byte_count=size,
+            byte_count=logical,
+            physical_bytes=physical,
+            shared_bytes=shared,
         ))
 
-    existing = {path.relative_to(root).as_posix() for path in _iter_files(root)}
+    existing = {path.relative_to(root).as_posix() for path in _iter_entries(root)}
     dangling = sorted(ref for ref in descriptors if ref not in existing)
     for ref in dangling:
         items.append(_item(
@@ -190,7 +306,7 @@ def build_retention_inventory(state_dir: Path) -> dict[str, Any]:
             for item in items
         ]
 
-    items = _coalesce_items(items)
+    items = _coalesce_items(items, w_rel_prefix=w_rel_prefix)
     categories = _category_summary(items)
     totals = _totals(items)
     return {
@@ -198,6 +314,7 @@ def build_retention_inventory(state_dir: Path) -> dict[str, Any]:
         "mode": "dry-run",
         "status": "degraded" if parse_issues else "ready",
         "state_dir": str(root),
+        "workdirs_root": str(effective_w),
         "delete_supported": False,
         "truth_reference_scan_complete": truth_scan_complete,
         "totals": totals,
@@ -212,6 +329,7 @@ def build_retention_inventory(state_dir: Path) -> dict[str, Any]:
                 str(issue.get("code") or ""),
             ),
         ),
+        "storage_accounting": _storage_accounting_metadata(),
         "policy": {
             "truth_sources": [
                 "events.jsonl + events/*.jsonl",
@@ -219,6 +337,7 @@ def build_retention_inventory(state_dir: Path) -> dict[str, Any]:
                 "feature_list.json",
                 "session.yaml",
                 "role_sessions.yaml",
+                "task_attempts.json",
             ],
             "eligible_classes": [
                 "unreferenced_rebuildable_projection",
@@ -230,7 +349,12 @@ def build_retention_inventory(state_dir: Path) -> dict[str, Any]:
     }
 
 
-def _scan_events(root: Path) -> dict[str, Any]:
+def _scan_events(
+    root: Path,
+    *,
+    workdirs_root: Path | None = None,
+    w_rel_prefix: str = "workdirs",
+) -> dict[str, Any]:
     paths = sorted((root / "events").rglob("*.jsonl")) if (root / "events").exists() else []
     active = root / "events.jsonl"
     if active.exists():
@@ -288,7 +412,12 @@ def _scan_events(root: Path) -> dict[str, Any]:
                         "detail": invalid,
                         "truth_scan_incomplete": True,
                     })
-                event_refs = _path_refs(payload, root)
+                event_refs = _path_refs(
+                    payload,
+                    root,
+                    workdirs_root=workdirs_root,
+                    w_rel_prefix=w_rel_prefix,
+                )
                 all_refs.update(event_refs)
                 if event_type in _ACTIVE_REFERENCE_TYPES:
                     active_refs.update(event_refs)
@@ -305,10 +434,16 @@ def _scan_events(root: Path) -> dict[str, Any]:
     }
 
 
-def _scan_canonical_state(root: Path) -> dict[str, Any]:
+def _scan_canonical_state(
+    root: Path,
+    *,
+    workdirs_root: Path | None = None,
+    w_rel_prefix: str = "workdirs",
+) -> dict[str, Any]:
     all_refs: set[str] = set()
     active_refs: set[str] = set()
     active_assignees: set[str] = set()
+    active_task_ids: set[str] = set()
     role_meta: dict[str, dict[str, Any]] = {}
     issues: list[dict[str, Any]] = []
 
@@ -320,16 +455,51 @@ def _scan_canonical_state(root: Path) -> dict[str, Any]:
         if issue:
             issues.append(issue)
             continue
-        all_refs.update(_path_refs(value, root))
-        active_refs.update(_path_refs(value, root))
+        refs = _path_refs(value, root, workdirs_root=workdirs_root, w_rel_prefix=w_rel_prefix)
+        all_refs.update(refs)
+        active_refs.update(refs)
         if name == "kanban.json":
             tasks = _task_rows(value)
             for task in tasks:
                 if str(task.get("status") or "") in _TERMINAL_TASK_STATES:
                     continue
+                task_id = str(task.get("id") or "").strip()
+                if task_id:
+                    active_task_ids.add(task_id)
                 assignee = str(task.get("assigned_to") or "").strip()
                 if assignee:
                     active_assignees.add(assignee)
+
+    attempts_path = root / "task_attempts.json"
+    if attempts_path.exists():
+        value, issue = _read_json(attempts_path, root)
+        if issue:
+            issues.append(issue)
+        elif isinstance(value, Mapping):
+            all_refs.update(_path_refs(
+                value, root, workdirs_root=workdirs_root, w_rel_prefix=w_rel_prefix,
+            ))
+            attempts_map = value.get("attempts")
+            rows = (
+                list(attempts_map.values())
+                if isinstance(attempts_map, Mapping)
+                else (attempts_map if isinstance(attempts_map, list) else [])
+            )
+            for row in rows:
+                if not isinstance(row, Mapping):
+                    continue
+                status = str(row.get("status") or "").lower()
+                if status not in _ACTIVE_ATTEMPT_STATUSES:
+                    continue
+                active_refs.update(_path_refs(
+                    row, root, workdirs_root=workdirs_root, w_rel_prefix=w_rel_prefix,
+                ))
+                inst = str(row.get("instance_id") or "").strip()
+                if inst:
+                    active_assignees.add(inst)
+                tid = str(row.get("task_id") or "").strip()
+                if tid:
+                    active_task_ids.add(tid)
 
     for name in ("session.yaml", "role_sessions.yaml"):
         path = root / name
@@ -339,9 +509,13 @@ def _scan_canonical_state(root: Path) -> dict[str, Any]:
         if issue:
             issues.append(issue)
             continue
-        all_refs.update(_path_refs(value, root))
+        all_refs.update(_path_refs(
+            value, root, workdirs_root=workdirs_root, w_rel_prefix=w_rel_prefix,
+        ))
         if name == "session.yaml":
-            active_refs.update(_path_refs(value, root))
+            active_refs.update(_path_refs(
+                value, root, workdirs_root=workdirs_root, w_rel_prefix=w_rel_prefix,
+            ))
             continue
         raw_meta = value.get("instance_meta") if isinstance(value, Mapping) else {}
         if isinstance(raw_meta, Mapping):
@@ -356,11 +530,16 @@ def _scan_canonical_state(root: Path) -> dict[str, Any]:
             current_task = str(heartbeat.get("current_task_id") or "").strip()
             if state in _ACTIVE_ROLE_STATES or current_task:
                 active_assignees.add(instance)
-                active_refs.update(_path_refs(meta, root))
+                if current_task:
+                    active_task_ids.add(current_task)
+                active_refs.update(_path_refs(
+                    meta, root, workdirs_root=workdirs_root, w_rel_prefix=w_rel_prefix,
+                ))
     return {
         "all_refs": all_refs,
         "active_refs": active_refs,
         "active_assignees": active_assignees,
+        "active_task_ids": active_task_ids,
         "role_meta": role_meta,
         "issues": issues,
     }
@@ -370,18 +549,24 @@ def _classify_workdir(
     *,
     root: Path,
     workdir: Path,
+    rel_root: str,
+    w_inside_root: bool,
     role_meta: Mapping[str, Mapping[str, Any]],
     active_assignees: set[str],
     lifecycle: Mapping[str, str],
     active_refs: set[str],
     truth_scan_complete: bool,
     manifest_blocked: bool,
+    meter: _StorageMeter,
 ) -> tuple[list[dict[str, Any]], set[str]]:
     instance_id = workdir.name
-    rel_root = workdir.relative_to(root).as_posix()
-    files = list(_iter_files(workdir))
-    consumed = {path.relative_to(root).as_posix() for path in files}
-    transcript_files = [path for path in files if _is_provider_transcript(path.relative_to(root).as_posix())]
+    files = list(_iter_entries(workdir))
+    consumed = {path.relative_to(root).as_posix() for path in files} if w_inside_root else set()
+    rel_by_path = {
+        path: f"{rel_root}/{path.relative_to(workdir).as_posix()}"
+        for path in files
+    }
+    transcript_files = [path for path in files if _is_provider_transcript(rel_by_path[path])]
     ordinary = [path for path in files if path not in transcript_files]
     meta = role_meta.get(instance_id, {})
     heartbeat = meta.get("last_heartbeat_payload") if isinstance(meta, Mapping) else {}
@@ -401,10 +586,18 @@ def _classify_workdir(
     meta_path = workdir / "meta.json"
     meta_valid = True
     if meta_path.exists():
-        value, issue = _read_json(meta_path, root, truth_scan_incomplete=False)
+        value, issue = _read_json(
+            meta_path,
+            root if w_inside_root else workdir.parent,
+            truth_scan_incomplete=False,
+        )
         meta_valid = not issue and isinstance(value, Mapping)
-    else:
+    elif (workdir / "project").exists():
         meta_valid = False
+    else:
+        # Lightweight role runtime dir (e.g. Task Pipeline lane whose git worktree
+        # lives under workdirs/tasks/... rather than workdirs/<role>/project).
+        meta_valid = not manifest_blocked
     if manifest_blocked or not meta_valid:
         category, status, reason = "unknown", "blocked", "workdir_manifest_parse_failed"
     elif active:
@@ -417,22 +610,28 @@ def _classify_workdir(
         category, status, reason = "terminal_workdir", "blocked", "terminal_workdir_manifest_unproven"
     rows: list[dict[str, Any]] = []
     if ordinary:
+        logical, physical, shared = _measure_group(ordinary, meter)
         rows.append(_item(
             path=f"{rel_root}/**",
             category=category,
             status=status,
             reason=reason,
             file_count=len(ordinary),
-            byte_count=sum(_safe_size(path) for path in ordinary),
+            byte_count=logical,
+            physical_bytes=physical,
+            shared_bytes=shared,
         ))
     if transcript_files:
+        logical, physical, shared = _measure_group(transcript_files, meter)
         rows.append(_item(
             path=f"{rel_root}/**/provider-transcripts",
             category="provider_transcript",
             status="protected",
             reason="provider_transcript_audit_required",
             file_count=len(transcript_files),
-            byte_count=sum(_safe_size(path) for path in transcript_files),
+            byte_count=logical,
+            physical_bytes=physical,
+            shared_bytes=shared,
         ))
     return rows, consumed
 
@@ -448,10 +647,12 @@ def _classify_file(
     top = path.parts[0] if path.parts else rel
     if rel == "events.jsonl" or (top == "events" and rel.endswith(".jsonl")):
         return "event_log", "protected", "append_only_event_truth"
-    if rel.endswith(".lock") or rel == "loop.lock":
+    if rel.endswith(".lock") or rel == "loop.lock" or top in _COORDINATION_TOP_LEVEL_DIRS:
         return "runtime_coordination", "protected", "runtime_coordination_file"
     if _is_provider_transcript(rel):
         return "provider_transcript", "protected", "provider_transcript_audit_required"
+    if top in _AUDIT_TOP_LEVEL_DIRS:
+        return "audit_required_sidecar", "protected", "runtime_audit_context"
     if top in KNOWN_SIDECAR_ROOTS:
         descriptor = descriptors.get(rel, {})
         retention = descriptor.get("retention") if isinstance(descriptor, Mapping) else {}
@@ -466,30 +667,59 @@ def _classify_file(
         if rel in all_refs:
             return "rebuildable_projection", "protected", "projection_referenced_by_truth"
         return "rebuildable_projection", "eligible", "event_manifest_rebuildable"
-    if top == "projections" or rel in _REBUILDABLE_TOP_LEVEL_FILES:
+    if top == "projections" or top in _REBUILDABLE_TOP_LEVEL_DIRS or rel in _REBUILDABLE_TOP_LEVEL_FILES:
         if rel in all_refs:
             return "rebuildable_projection", "protected", "projection_referenced_by_truth"
         if not truth_scan_complete:
             return "rebuildable_projection", "blocked", "truth_reference_scan_incomplete"
         return "rebuildable_projection", "eligible", "unreferenced_rebuildable_projection"
     if top == "logs":
+        if rel.endswith(".1") or ".bak." in rel:
+            return "rebuildable_projection", "eligible", "rotated_log_archive"
         return "rebuildable_projection", "blocked", "log_retention_policy_unproven"
     if top in _CANONICAL_TOP_LEVEL or rel in _CANONICAL_TOP_LEVEL:
         return "canonical_store", "protected", "canonical_runtime_state"
     return "unknown", "blocked", "retention_class_unproven"
 
 
-def _manifest_parse_failures(root: Path) -> dict[str, str]:
+def _manifest_parse_failures(
+    root: Path,
+    *,
+    workdirs_root: Path | None = None,
+    w_rel_prefix: str = "workdirs",
+    w_inside_root: bool = True,
+) -> dict[str, str]:
     failures: dict[str, str] = {}
-    for path in _iter_files(root):
+    for path in _iter_entries(root):
+        if path.is_symlink():
+            continue
         rel = path.relative_to(root).as_posix()
         if path.name not in {"manifest.json", "meta.json"}:
             continue
-        if not (rel.startswith("workdirs/") or rel == "events/manifest.json"):
+        if not (
+            rel.startswith("workdirs/")
+            or (w_inside_root and rel.startswith(f"{w_rel_prefix}/"))
+            or rel.startswith("candidates/")
+            or rel == "events/manifest.json"
+        ):
             continue
         _value, issue = _read_json(path, root, truth_scan_incomplete=False)
         if issue:
             failures[rel] = "manifest_parse_failed"
+    if (
+        workdirs_root is not None
+        and not w_inside_root
+        and workdirs_root.exists()
+        and workdirs_root.is_dir()
+        and not workdirs_root.is_symlink()
+    ):
+        for path in _iter_entries(workdirs_root):
+            if path.is_symlink() or path.name not in {"manifest.json", "meta.json"}:
+                continue
+            rel = f"{w_rel_prefix}/{path.relative_to(workdirs_root).as_posix()}"
+            _value, issue = _read_json(path, workdirs_root, truth_scan_incomplete=False)
+            if issue:
+                failures[rel] = "manifest_parse_failed"
     return failures
 
 
@@ -516,31 +746,57 @@ def _invalid_descriptors(value: Any) -> list[str]:
     return invalid
 
 
-def _path_refs(value: Any, root: Path) -> set[str]:
+def _path_refs(
+    value: Any,
+    root: Path,
+    *,
+    workdirs_root: Path | None = None,
+    w_rel_prefix: str = "workdirs",
+) -> set[str]:
     refs: set[str] = set()
     if isinstance(value, Mapping):
         for item in value.values():
-            refs.update(_path_refs(item, root))
+            refs.update(_path_refs(
+                item, root, workdirs_root=workdirs_root, w_rel_prefix=w_rel_prefix,
+            ))
     elif isinstance(value, list):
         for item in value:
-            refs.update(_path_refs(item, root))
+            refs.update(_path_refs(
+                item, root, workdirs_root=workdirs_root, w_rel_prefix=w_rel_prefix,
+            ))
     elif isinstance(value, str):
-        normalized = _normalize_ref(value, root)
+        normalized = _normalize_ref(
+            value, root, workdirs_root=workdirs_root, w_rel_prefix=w_rel_prefix,
+        )
         if normalized:
             refs.add(normalized)
     return refs
 
 
-def _normalize_ref(value: str, root: Path) -> str:
+def _normalize_ref(
+    value: str,
+    root: Path,
+    *,
+    workdirs_root: Path | None = None,
+    w_rel_prefix: str = "workdirs",
+) -> str:
     text = str(value or "").strip()
     if not text or "\n" in text or "\r" in text:
         return ""
     candidate = Path(text).expanduser()
     if candidate.is_absolute():
+        resolved = candidate.resolve(strict=False)
         try:
-            return candidate.resolve(strict=False).relative_to(root).as_posix()
+            return resolved.relative_to(root).as_posix()
         except ValueError:
-            return ""
+            pass
+        if workdirs_root is not None:
+            try:
+                rel = resolved.relative_to(workdirs_root).as_posix()
+                return f"{w_rel_prefix}/{rel}" if rel and rel != "." else w_rel_prefix
+            except ValueError:
+                pass
+        return ""
     normalized = text.removeprefix("./").removeprefix(".zf/")
     path = PurePosixPath(normalized)
     if path.is_absolute() or any(part in {"", ".", ".."} for part in path.parts):
@@ -550,6 +806,8 @@ def _normalize_ref(value: str, root: Path) -> str:
     known = set(KNOWN_SIDECAR_ROOTS) | {
         "events",
         "workdirs",
+        w_rel_prefix.split("/", 1)[0],
+        "candidates",
         "projections",
         "runs",
         "refs",
@@ -608,159 +866,26 @@ def _task_rows(value: Any) -> list[Mapping[str, Any]]:
     return []
 
 
-def _iter_files(root: Path) -> Iterable[Path]:
-    for current, dirs, files in os.walk(root, followlinks=False):
-        dirs[:] = sorted(
-            name for name in dirs
-            if not (Path(current) / name).is_symlink()
-        )
-        for name in sorted(files):
-            yield Path(current) / name
-
-
-def _is_provider_transcript(rel: str) -> bool:
-    lowered = rel.lower()
-    if any(lowered == marker or lowered.startswith(f"{marker}/") for marker in _TRANSCRIPT_MARKERS):
-        return True
-    return bool(
-        "/sessions/" in lowered
-        or "/transcripts/" in lowered
-        or "/rollout-" in lowered
-        or lowered.endswith("/transcript.jsonl")
-        or lowered.endswith("/transcript.json")
-    )
-
-
-def _path_or_descendant_referenced(path: str, refs: set[str]) -> bool:
-    prefix = path.rstrip("/") + "/"
-    return any(ref == path or ref.startswith(prefix) for ref in refs)
-
-
-def _safe_size(path: Path) -> int:
-    try:
-        return int(path.lstat().st_size)
-    except OSError:
-        return 0
-
-
-def _item(
+def _missing_state_projection(
+    root: Path,
     *,
-    path: str,
-    category: str,
-    status: str,
-    reason: str,
-    file_count: int,
-    byte_count: int,
+    workdirs_root: Path | None = None,
 ) -> dict[str, Any]:
-    return {
-        "path": path,
-        "category": category,
-        "status": status,
-        "reason": reason,
-        "file_count": int(file_count),
-        "bytes": int(byte_count),
-    }
-
-
-def _coalesce_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    grouped: dict[tuple[str, str, str, str], dict[str, Any]] = {}
-    for item in items:
-        path = str(item["path"])
-        category = str(item["category"])
-        status = str(item["status"])
-        reason = str(item["reason"])
-        group_path = path
-        if category in {"audit_required_sidecar", "sidecar", "provider_transcript", "unknown"}:
-            parts = PurePosixPath(path).parts
-            if path.startswith("workdirs/") and len(parts) >= 2:
-                group_path = "/".join(parts[:2]) + "/**"
-            elif parts:
-                group_path = f"{parts[0]}/**"
-            if category == "provider_transcript" and path.startswith("workdirs/"):
-                group_path = "/".join(parts[:2]) + "/**/provider-transcripts"
-        key = (group_path, category, status, reason)
-        row = grouped.setdefault(key, _item(
-            path=group_path,
-            category=category,
-            status=status,
-            reason=reason,
-            file_count=0,
-            byte_count=0,
-        ))
-        row["file_count"] += int(item.get("file_count") or 0)
-        row["bytes"] += int(item.get("bytes") or 0)
-    return sorted(
-        grouped.values(),
-        key=lambda item: (
-            str(item["status"]),
-            str(item["category"]),
-            str(item["path"]),
-            str(item["reason"]),
-        ),
-    )
-
-
-def _category_summary(items: list[dict[str, Any]]) -> dict[str, Any]:
-    summary: dict[str, dict[str, int]] = defaultdict(lambda: {
-        "file_count": 0,
-        "bytes": 0,
-        "eligible_file_count": 0,
-        "eligible_bytes": 0,
-        "protected_file_count": 0,
-        "protected_bytes": 0,
-        "blocked_file_count": 0,
-        "blocked_bytes": 0,
-    })
-    for item in items:
-        row = summary[str(item["category"])]
-        count = int(item.get("file_count") or 0)
-        size = int(item.get("bytes") or 0)
-        status = str(item.get("status") or "blocked")
-        row["file_count"] += count
-        row["bytes"] += size
-        row[f"{status}_file_count"] += count
-        row[f"{status}_bytes"] += size
-    return {key: summary[key] for key in sorted(summary)}
-
-
-def _totals(items: list[dict[str, Any]]) -> dict[str, int]:
-    return {
-        "file_count": sum(int(item.get("file_count") or 0) for item in items),
-        "bytes": sum(int(item.get("bytes") or 0) for item in items),
-        "eligible_file_count": sum(
-            int(item.get("file_count") or 0)
-            for item in items
-            if item.get("status") == "eligible"
-        ),
-        "estimated_reclaim_bytes": sum(
-            int(item.get("bytes") or 0)
-            for item in items
-            if item.get("status") == "eligible"
-        ),
-        "protected_bytes": sum(
-            int(item.get("bytes") or 0)
-            for item in items
-            if item.get("status") == "protected"
-        ),
-        "blocked_bytes": sum(
-            int(item.get("bytes") or 0)
-            for item in items
-            if item.get("status") == "blocked"
-        ),
-    }
-
-
-def _missing_state_projection(root: Path) -> dict[str, Any]:
+    effective_w = workdirs_root or (root / "workdirs")
     return {
         "schema_version": SCHEMA_VERSION,
         "mode": "dry-run",
         "status": "missing",
         "state_dir": str(root),
+        "workdirs_root": str(effective_w),
         "delete_supported": False,
         "truth_reference_scan_complete": False,
         "totals": {
             "file_count": 0,
             "bytes": 0,
+            "logical_bytes": 0,
+            "physical_bytes": 0,
+            "shared_bytes": 0,
             "eligible_file_count": 0,
             "estimated_reclaim_bytes": 0,
             "protected_bytes": 0,
@@ -775,6 +900,7 @@ def _missing_state_projection(root: Path) -> dict[str, Any]:
             "path": str(root),
             "truth_scan_incomplete": True,
         }],
+        "storage_accounting": _storage_accounting_metadata(),
         "policy": {"fail_closed": True},
     }
 

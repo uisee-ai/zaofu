@@ -12,7 +12,10 @@ from zf.core.events.model import ZfEvent
 from zf.core.security.redaction import redact_obj
 from zf.core.task.schema import Task
 from zf.core.task.store import TaskStore
-from zf.runtime.workflow_anchor import is_workflow_fanout_anchor_task
+from zf.runtime.workflow_anchor import (
+    is_workflow_dispatch_managed_task,
+    is_workflow_fanout_anchor_task,
+)
 from zf.runtime.workflow_operation import reduce_workflow_operations
 
 
@@ -31,14 +34,17 @@ def build_plan_integrity_projection(
     tasks = tasks if tasks is not None else _read_tasks(state_dir)
     events = events if events is not None else _read_events(state_dir)
     now = now or datetime.now(timezone.utc)
-    # Workflow fanout anchors are trace roots only.  They deliberately carry
-    # the intake/fanout contract rather than a worker plan; inspecting them as
-    # active implementation tasks generates a false plan-gap attention item.
+    # Workflow fanout anchors, workflow-managed tasks, and tasks actively
+    # igniting via workflow-start carry the intake/fanout contract rather than
+    # a worker plan; inspecting them as active implementation tasks generates
+    # a false startup plan-gap attention item.
+    igniting_workflow_tasks = _tasks_with_workflow_start_ignition(events)
     active = [
         task
         for task in tasks
         if task.status not in {"done", "cancelled"}
-        and not is_workflow_fanout_anchor_task(task)
+        and not is_workflow_dispatch_managed_task(task)
+        and task.id not in igniting_workflow_tasks
     ]
     findings: list[dict[str, Any]] = []
     for task in active:
@@ -95,6 +101,33 @@ def build_plan_integrity_projection(
         },
         "findings": findings[:100],
     })
+
+
+def _tasks_with_workflow_start_ignition(events: list[ZfEvent]) -> set[str]:
+    """Return task IDs currently igniting via workflow-start proposal/submit/invoke."""
+    igniting: set[str] = set()
+    for event in events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        proposal = payload.get("proposal") if isinstance(payload.get("proposal"), dict) else {}
+        prop_payload = proposal.get("payload") if isinstance(proposal.get("payload"), dict) else {}
+        task_id = str(
+            event.task_id or payload.get("task_id") or prop_payload.get("task_id") or ""
+        ).strip()
+        if not task_id:
+            continue
+        if event.type in {"operator.action.proposed", "kanban.agent.action.proposed"}:
+            action = str(payload.get("action") or proposal.get("action") or "").strip()
+            if action in {"workflow-start", "task-workflow-start"}:
+                igniting.add(task_id)
+        elif event.type in {
+            "workflow.submit.accepted",
+            "workflow.invoke.requested",
+            "workflow.invoke.accepted",
+        }:
+            igniting.add(task_id)
+        elif event.type in {"operator.action.rejected", "workflow.submit.rejected"}:
+            igniting.discard(task_id)
+    return igniting
 
 
 def task_plan_refs(task: Task) -> list[str]:

@@ -365,7 +365,7 @@ class LifecycleManagerMixin(
         except Exception:
             pass
 
-        project_path = Path(plan.project_path)
+        project_path = manager.effective_project_path(role)
         if (
             plan.enabled
             and plan.mode == "worktree"
