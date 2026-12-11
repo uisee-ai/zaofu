@@ -356,11 +356,22 @@ class WorkbenchProjectionCache:
                 all_tasks_map[t.id] = (t, is_arch)
 
         events_raw = [asdict(ev) for ev in self.event_log.read_all()]
-        events_by_task: dict[str, list[dict[str, Any]]] = {}
-        for ev in events_raw:
+        events_by_task: dict[str, list[tuple[int, dict[str, Any]]]] = {}
+        events_by_run: dict[str, list[tuple[int, dict[str, Any]]]] = {}
+        for idx, ev in enumerate(events_raw):
             tid = _event_task_id(ev)
             if tid:
-                events_by_task.setdefault(tid, []).append(ev)
+                events_by_task.setdefault(tid, []).append((idx, ev))
+            else:
+                payload = ev.get("payload") if isinstance(ev.get("payload"), dict) else {}
+                run_ref = str(
+                    payload.get("workflow_run_id")
+                    or payload.get("pdd_id")
+                    or ev.get("correlation_id")
+                    or ""
+                ).strip()
+                if run_ref:
+                    events_by_run.setdefault(run_ref, []).append((idx, ev))
 
         active_by_id = {t.id: t for t in active_tasks}
         attention_items = _extract_attention_candidates(active_by_id, events_raw)
@@ -376,10 +387,21 @@ class WorkbenchProjectionCache:
             if pid:
                 children_by_parent.setdefault(pid, []).append(task)
 
-        signals_by_task = {
-            tid: extract_task_runtime_signals(tid, events_by_task.get(tid, []))
-            for tid in all_tasks_map
-        }
+        signals_by_task: dict[str, dict[str, Any]] = {}
+        for tid, (task, _is_arch) in all_tasks_map.items():
+            indexed_events = list(events_by_task.get(tid, []))
+            run_id = str(task.execution_binding.workflow_run_id or "").strip()
+            # Correlate run-scoped events (e.g. ship.completed emitted with pdd_id
+            # and empty task_id) onto the top-level delivery card for that run.
+            if run_id and not str(task.contract.parent_task_id or "").strip():
+                run_events = events_by_run.get(run_id)
+                if run_events:
+                    indexed_events.extend(run_events)
+                    indexed_events.sort(key=lambda pair: pair[0])
+            signals_by_task[tid] = extract_task_runtime_signals(
+                tid,
+                [ev for _, ev in indexed_events],
+            )
 
         delivery_rows: list[tuple[Any, ...]] = []
         for tid, (task, is_arch) in all_tasks_map.items():

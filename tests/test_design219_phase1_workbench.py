@@ -209,3 +209,41 @@ def test_archive_all_verified_and_project_scoped_deliveries_api(tmp_path: Path) 
     ov = r_overview.json()
     assert ov["threads"][0]["title"] == "Agent"
     assert "l3_needs_you" in ov
+
+
+def test_ship_completed_correlates_by_pdd_id_when_task_id_empty(tmp_path: Path) -> None:
+    """Run-scoped ship.completed(pdd_id=...) fills landing status onto the top-level delivery card."""
+    state = tmp_path / ".zf-custom"
+    state.mkdir()
+    store = TaskStore(state / "kanban.json")
+    store.add(
+        Task(
+            id="PRD-PDD-1",
+            title="PRD v1 delivery",
+            status="done",
+            contract=TaskContract(feature_id="v1", source_mode="prd"),
+            execution_binding=TaskExecutionBinding(owner="PrdFlow", workflow_run_id="run-prd-v1"),
+        )
+    )
+    writer = EventWriter(EventLog(state / "events.jsonl"))
+    writer.append(
+        ZfEvent(
+            type="ship.completed",
+            origin="kernel",
+            actor="ship",
+            task_id=None,
+            payload={
+                "pdd_id": "run-prd-v1",
+                "target_branch": "main",
+                "target_ref": "candidate/run-prd-v1",
+                "final_commit": "e7ddf0b5dfb690e9aea3bda56921ad1cc61e3f05",
+                "final_tag": "pdd/run-prd-v1-final",
+            },
+        )
+    )
+    cache = WorkbenchProjectionCache(state)
+    res = cache.query_deliveries(scope="all", detail="delivery")
+    item = next(row for row in res["items"] if row["id"] == "PRD-PDD-1")
+    assert item["landing"]["status"] == "shipped"
+    assert item["landing"]["final_commit"] == "e7ddf0b5dfb690e9aea3bda56921ad1cc61e3f05"
+    assert item["landing"]["final_tag"] == "pdd/run-prd-v1-final"
