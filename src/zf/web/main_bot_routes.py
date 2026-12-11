@@ -143,7 +143,7 @@ def build_main_bot_router(
             project_id=project_id,
             conversation_id=conversation_id,
             thread_id=default_tid,
-            title="Main Bot",
+            title="Agent",
             scope_kind="project",
         )
         threads = meta_store.list_threads(
@@ -263,6 +263,13 @@ def build_main_bot_router(
             "qoder-headless": {"effective_driver": "acp"},
         }
 
+        try:
+            from zf.web.projections.workbench_cache import WorkbenchProjectionCache
+
+            l3_needs_you = WorkbenchProjectionCache(ctx.state_dir).query_needs_you(limit=30)
+        except Exception:
+            l3_needs_you = {"view": "needs_you", "total_count": 0, "needs_you_task_ids": [], "items": []}
+
         return JSONResponse({
             "schema_version": "main-bot-overview.v1",
             "project_id": project_id,
@@ -270,6 +277,7 @@ def build_main_bot_router(
             "default_thread_id": default_tid,
             "counts": counts,
             "threads": enriched,
+            "l3_needs_you": l3_needs_you,
             "child_activities": child_items,
             "pending_plan_requests": pending_plans[:20],
             "provider_drivers": provider_drivers,

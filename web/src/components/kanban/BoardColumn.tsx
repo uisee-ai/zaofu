@@ -17,6 +17,7 @@ export function BoardColumn({
   onPointerDown,
   onSelect,
   onNewTask,
+  onArchiveVerified,
 }: {
   projectId?: string;
   column: BoardColumnConfig;
@@ -26,6 +27,7 @@ export function BoardColumn({
   onPointerDown: (event: PointerEvent<HTMLElement>, taskId: string) => void;
   onSelect: (taskId: string) => void;
   onNewTask: () => void;
+  onArchiveVerified?: () => void;
 }) {
   const { t } = useUiPreferences();
   return (
@@ -42,7 +44,18 @@ export function BoardColumn({
           <span className="column-accent-dot" aria-hidden="true" />
           <h3>{t(column.title)}</h3>
         </span>
-        <span className="count">{tasks.length}</span><button className="column-add" type="button" aria-label={`${t("New task")} · ${t(column.title)}`} onClick={onNewTask}><Plus size={14} aria-hidden="true" /></button>
+        <span className="count">{tasks.length}</span>
+        {column.id === "done" && tasks.length > 0 && onArchiveVerified && (
+          <button
+            className="workbench-control"
+            type="button"
+            data-testid="archive-all-verified"
+            onClick={onArchiveVerified}
+          >
+            {t("Archive All Verified")}
+          </button>
+        )}
+        <button className="column-add" type="button" aria-label={`${t("New task")} · ${t(column.title)}`} onClick={onNewTask}><Plus size={14} aria-hidden="true" /></button>
       </div>
       <div className="task-list">
         {tasks.map((task) => (

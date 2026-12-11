@@ -663,7 +663,7 @@ _ACTION_ALIASES = {
 # Moved verbatim to operator_contract.CANONICAL_ACTIONS (kept import-aliased
 # so every existing _CANONICAL_ACTIONS reference keeps working).
 _CANONICAL_ACTIONS = CANONICAL_ACTIONS
-_ALLOWED_WEB_ACTIONS = set(_ACTION_ALIASES)
+_ALLOWED_WEB_ACTIONS = set(_ACTION_ALIASES) | set(PROJECT_OPERATOR_CONTROLLED_ACTIONS) | set(CANONICAL_ACTIONS)
 _CHANNEL_DISCUSSION_MODES = CHANNEL_DISCUSSION_MODES
 _OPERATOR_MANAGERS: dict[str, OperatorSessionManager] = {}
 _WEB_SESSION_COOKIE = "zf_web_session"
@@ -759,6 +759,8 @@ def create_app(
     ))
     from zf.web.main_bot_routes import build_main_bot_router
     app.include_router(build_main_bot_router(resolve_ctx=lambda project_id: _resolve_api_project(project_id, default_project_id=default_project_id, default_state_dir=state_dir, default_config=config, default_project_root=project_root), mutation_auth_error=_web_mutation_auth_error, session_cookie=_web_session_cookie))
+    from zf.web.delivery_workbench_routes import build_delivery_workbench_router
+    app.include_router(build_delivery_workbench_router(resolve_ctx=lambda project_id: _resolve_api_project(project_id, default_project_id=default_project_id, default_state_dir=state_dir, default_config=config, default_project_root=project_root)))
     from zf.web.artifact_query_routes import build_artifact_query_router
 
     app.include_router(build_artifact_query_router(

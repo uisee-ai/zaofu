@@ -727,7 +727,7 @@ export function App() {
   const selectedTask = useMemo(() => {
     if (!selectedTaskId) return null;
     if (boardSource) {
-      const fromBoard = allBoardTasks(boardSource).find((task) => task.id === selectedTaskId);
+      const fromBoard = allBoardTasks(boardSource, { includeArchived: true, includeHidden: true }).find((task) => task.id === selectedTaskId);
       if (fromBoard) return fromBoard;
     }
     // Fall back to the independently-fetched task detail so the task page renders
@@ -2424,6 +2424,8 @@ export function App() {
                 textFilter={textFilter}
                 viewMode={viewMode}
                 onMoveTaskStatus={(taskId, status) => void moveBoardTaskStatus(taskId, status)}
+                archivedTasks={boardSource?.archive_tasks ?? []}
+                onArchiveVerified={(taskIds) => void submitAction("board-archive-verified", { task_ids: taskIds })}
                 onOpenFanout={(fanoutId) => void openProjection("fanout", fanoutId)}
                 totalTaskCount={boardSource ? allBoardTasks(boardSource).length : 0}
               />
@@ -2752,7 +2754,7 @@ function ProjectHomePage({
   onOpenTask: (taskId: string) => void;
 }) {
   const pulse = useOverviewPulse(projectId.trim(), snapshot?.project.project_id === projectId ? snapshot.seq : undefined);
-  const tasks = snapshot ? allBoardTasks(snapshot) : [];
+  const tasks = snapshot ? allBoardTasks(snapshot, { includeArchived: true }) : [];
   const activeTasks = tasks.filter((task) => task.status !== "done" && task.status !== "cancelled");
   const taskCounts = BOARD_COLUMNS.map((column) => ({
     ...column,
@@ -3342,7 +3344,7 @@ function CommandPalette({
 }) {
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
-  const tasks = (snapshot ? allBoardTasks(snapshot) : [])
+  const tasks = (snapshot ? allBoardTasks(snapshot, { includeArchived: true }) : [])
     .filter((task) => {
       if (!needle) return true;
       return `${task.id} ${task.title} ${task.status} ${task.assigned_to}`.toLowerCase().includes(needle);
