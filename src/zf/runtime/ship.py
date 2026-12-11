@@ -23,7 +23,13 @@ from zf.runtime.ship_conflict_classifier import (
     classify_conflict,
     preflight_merge_tree_check,
 )
+from zf.runtime.ship_pr_adapter import merge_remote_pr, sync_remote_pr
 from zf.runtime.ship_worktree import ship_in_isolated_worktree
+from zf.runtime.worktree_cleanup import (
+    run_post_merge_security_check,
+    safe_cleanup_worktree_and_branch,
+    scan_unreviewed_work,
+)
 
 
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
@@ -184,6 +190,101 @@ class ShipService:
             "conflict_files": result.conflict_files,
             "tree_oid": result.tree_oid,
         }
+
+    def sync_pr(
+        self,
+        *,
+        operation_key: str,
+        branch: str,
+        head_commit: str,
+        title: str,
+        body: str = "",
+        task_id: str = "",
+        targets: list[dict] | None = None,
+        transport=None,
+        event_writer: EventWriter | None = None,
+    ):
+        """Idempotent remote PR/MR sync gated by BranchPatternPolicy (Design 219 Phase 4)."""
+        return sync_remote_pr(
+            self.state_dir,
+            operation_key=operation_key,
+            branch=branch,
+            head_commit=head_commit,
+            title=title,
+            body=body,
+            task_id=task_id,
+            allowed_patterns=self.config.runtime.git.allowed_agent_branch_patterns,
+            targets=targets,
+            transport=transport,
+            event_writer=event_writer,
+        )
+
+    def merge_pr(
+        self,
+        *,
+        operation_key: str,
+        expected_head_sha: str,
+        live_head_sha: str,
+        target_branch: str,
+        task_id: str = "",
+        merge_queue_required: bool = False,
+        stacked_layers: list[dict] | None = None,
+        human_takeover: bool = False,
+        human_touchpoints: int = 0,
+        revert_of: str = "",
+        merge_transport=None,
+        event_writer: EventWriter | None = None,
+    ) -> dict:
+        """Remote PR merge with --match-head-commit and Merge Queue adaptation."""
+        return merge_remote_pr(
+            self.state_dir,
+            operation_key=operation_key,
+            expected_head_sha=expected_head_sha,
+            live_head_sha=live_head_sha,
+            target_branch=target_branch,
+            task_id=task_id,
+            merge_queue_required=merge_queue_required and self.config.runtime.git.remote_pr_auto_detect_merge_queue,
+            stacked_layers=stacked_layers,
+            human_takeover=human_takeover,
+            human_touchpoints=human_touchpoints,
+            revert_of=revert_of,
+            merge_transport=merge_transport,
+            event_writer=event_writer,
+        )
+
+    def cleanup_after_ship(
+        self,
+        *,
+        branch: str,
+        target_branch: str,
+        worktree_path: Path | None = None,
+        active_occupants: list[str] | None = None,
+        evidence_archived: bool = True,
+    ):
+        """4-condition safe worktree & branch cleanup with quarantine Squash/Rebase proof."""
+        return safe_cleanup_worktree_and_branch(
+            self.project_root,
+            branch=branch,
+            target_branch=target_branch,
+            worktree_path=worktree_path,
+            active_occupants=active_occupants,
+            evidence_archived=evidence_archived,
+            keep_when=self.config.runtime.git.cleanup_keep_when,
+            prove_squash_rebase_equivalence=self.config.runtime.git.cleanup_prove_squash_rebase_equivalence,
+        )
+
+    def run_post_ship_guards(self, *, base_commit: str, final_commit: str) -> dict:
+        """Run silent post-merge security check + unreviewed-work staleness scan."""
+        sec = (
+            run_post_merge_security_check(self.project_root, base_commit=base_commit, final_commit=final_commit)
+            if self.config.runtime.git.post_ship_security_check_on_merge
+            else {"alert": False, "silent": True, "findings": []}
+        )
+        unreviewed = scan_unreviewed_work(
+            self.state_dir,
+            reminder_hours=self.config.runtime.git.post_ship_unreviewed_reminder_hours,
+        )
+        return {"security": sec, "unreviewed_work": unreviewed}
 
     def _ship_locked(
         self,
