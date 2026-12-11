@@ -396,7 +396,7 @@ export function MainBotPrdPanel({
           <FileText size={20} />
           <p>No PRD published in this thread yet.</p>
           <small className="mb-muted">
-            Discuss requirements with Main Bot, save a PRD under <code>docs/prd/*.md</code>, or click{" "}
+            Discuss requirements with Agent, save a PRD under <code>docs/prd/*.md</code>, or click{" "}
             <strong>Publish</strong> above to verify, preview, and approve with automatic workflow matching.
           </small>
         </div>

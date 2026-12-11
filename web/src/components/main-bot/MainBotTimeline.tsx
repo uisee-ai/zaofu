@@ -409,7 +409,7 @@ export function MainBotTimeline({
         <div className="mb-welcome-canvas" data-testid="mb-welcome-canvas">
           <div className="mb-welcome-hero">
             <span className="mb-welcome-eyebrow">
-              <Sparkles size={13} /> ZaoFu Main Bot · {projectName || "Workspace"}
+              <Sparkles size={13} /> ZaoFu Agent · {projectName || "Workspace"}
             </span>
             <h2 className="mb-welcome-title">What are we shipping today?</h2>
             <p className="mb-welcome-sub">
@@ -542,7 +542,7 @@ export function MainBotTimeline({
                       <span className="mb-assistant-avatar" aria-hidden="true">
                         <Bot size={14} strokeWidth={2} />
                       </span>
-                      <span className="mb-assistant-name">Main Bot</span>
+                      <span className="mb-assistant-name">Agent</span>
                       {turn.backend && (
                         <span className="mb-provider-chip">
                           {providerLabel(turn.backend)}

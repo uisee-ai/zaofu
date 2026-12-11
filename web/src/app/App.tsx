@@ -2488,7 +2488,7 @@ export function App() {
           <Suspense fallback={<div className="web-terminal-loading">Loading terminal UI…</div>}>
             <TerminalDrawer
               quoteTargets={actionGate.actionReady ? [
-                { kind: "main_bot" as const, id: "default", title: "Main Bot" },
+                { kind: "main_bot" as const, id: "default", title: "Agent" },
                 ...(snapshot?.runtime.actions?.allowed?.includes("channel-post-message") ? channelsPage?.channels ?? [] : []).map(c => ({kind: "channel" as const, id: c.channel_id, title: c.name || c.channel_id})),
                 ...(snapshot?.runtime.actions?.allowed?.includes("chat-orchestrator") ? allBoardTasks(snapshot) : []).map(t => ({kind: "task" as const, id: t.id, title: t.title || t.id})),
               ] : []}
@@ -3379,7 +3379,7 @@ function CommandPalette({
             onChange={(event) => setQuery(event.target.value)}
           />
           <div className="command-actions">
-            <button className="icon-button" type="button" onClick={onOpenAgent}>Main Bot</button>
+            <button className="icon-button" type="button" onClick={onOpenAgent}>Agent</button>
             <button className="icon-button" type="button" onClick={onNewMainBotChat}>+ New chat</button>
             <button className="icon-button" type="button" onClick={() => onOpenPage("triage")}>Triage</button>
             <button className="icon-button" type="button" onClick={() => onOpenPage("board")}>Board</button>

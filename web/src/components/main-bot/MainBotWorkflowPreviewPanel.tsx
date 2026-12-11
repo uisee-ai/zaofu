@@ -147,7 +147,7 @@ export function MainBotWorkflowPreviewPanel({
           <GitBranch size={20} />
           <p>No workflow route selected for preview.</p>
           <small className="mb-muted">
-            Match a workflow route in Main Bot (or approve a PRD) and click <strong>Preview Workflow</strong> to
+            Match a workflow route in Agent (or approve a PRD) and click <strong>Preview Workflow</strong> to
             inspect stages, roles, gates, and YAML before launching.
           </small>
         </div>

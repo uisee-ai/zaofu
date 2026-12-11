@@ -433,7 +433,7 @@ export function MainBotRightSurface({
                   onClick={onSendReviewNotesToComposer}
                 >
                   <Send size={12} />
-                  <span>Send {reviewNotes.length} to Main Bot</span>
+                  <span>Send {reviewNotes.length} to Agent</span>
                 </button>
               </div>
               <div className="mb-review-notes-list">
@@ -800,7 +800,7 @@ export function MainBotRightSurface({
               sideMessages.map((msg) => (
                 <article key={msg.id} className={`mb-side-msg role-${msg.role}`}>
                   <div className="mb-side-msg-head">
-                    <span>{msg.role === "user" ? "You" : "Main Bot · /btw"}</span>
+                    <span>{msg.role === "user" ? "You" : "Agent · /btw"}</span>
                     {msg.role === "assistant" && msg.content.trim() && (
                       <button
                         type="button"

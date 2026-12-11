@@ -30,7 +30,7 @@ function RouteLoading({ label }: { label: string }) {
 }
 
 export function MainBotRoute(props: ComponentProps<typeof LazyMainBotPage>) {
-  return <Suspense fallback={<RouteLoading label="Main Bot" />}><LazyMainBotPage {...props} /></Suspense>;
+  return <Suspense fallback={<RouteLoading label="Agent" />}><LazyMainBotPage {...props} /></Suspense>;
 }
 
 export function ChannelRoute(props: ComponentProps<typeof LazyChannelPage>) {

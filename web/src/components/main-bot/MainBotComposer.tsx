@@ -565,10 +565,10 @@ export function MainBotComposer({
         <textarea
           ref={textareaRef}
           className="mb-composer-input"
-          aria-label="Message Main Bot"
+          aria-label="Message Agent"
           data-testid="mb-composer-textarea"
           rows={2}
-          placeholder="Ask Main Bot…  (@file, /command, $skill, #task · Paste image · Mod+S stash)"
+          placeholder="Ask Agent…  (@file, /command, $skill, #task · Paste image · Mod+S stash)"
           value={draft}
           onChange={(e) => {
             setAcDismissed(false);

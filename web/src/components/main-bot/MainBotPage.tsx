@@ -403,7 +403,7 @@ export function MainBotPage({
       },
     ]);
     setReviewNotes([]);
-    flashStatus("Review notes attached to Main Bot Composer");
+    flashStatus("Review notes attached to Agent Composer");
   };
 
   // Side Chat (/btw) isolated execution
@@ -665,7 +665,7 @@ export function MainBotPage({
       provider: terminalProvider,
       providerSessionId: providerSessionId || undefined,
       threadId: effectiveThreadId,
-      title: activeThread?.title ? activeThread.title.slice(0, 28) : "Main Bot Terminal",
+      title: activeThread?.title ? activeThread.title.slice(0, 28) : "Agent Terminal",
     });
   };
 
@@ -757,7 +757,7 @@ export function MainBotPage({
       )}
 
       {/* CENTER: Thread Header + Semantic Timeline + Dock/Composer */}
-      <section className="mb-center-column" aria-label="Main Bot Conversation">
+      <section className="mb-center-column" aria-label="Agent Conversation">
         <MainBotHeader
           sidebarOpen={sidebarOpen}
           rightOpen={rightOpen}
@@ -788,7 +788,7 @@ export function MainBotPage({
               {
                 id: `reply:${turn.id}`,
                 kind: "quote",
-                label: `Reply to ${turn.role === "user" ? "your message" : "Main Bot"}`,
+                label: `Reply to ${turn.role === "user" ? "your message" : "Agent"}`,
                 detail: turn.content.slice(0, 100),
                 value: `> ${turn.content.split("\n").slice(0, 4).join("\n> ")}`,
               },
@@ -907,7 +907,7 @@ export function MainBotPage({
           onSendSideChat={handleSendSideChat}
           onAddSideReplyToMain={(content) => {
             setChips((prev) => [...prev, { id: `btw:${Date.now()}`, kind: "quote", label: "From /btw Side Chat", detail: content.slice(0, 100), value: `Context from /btw side chat:\n${content}` }]);
-            flashStatus("Added /btw answer to Main Bot Composer");
+            flashStatus("Added /btw answer to Agent Composer");
           }}
           previewSourceHtml={previewSourceHtml}
           onChangePreviewSourceHtml={setPreviewSourceHtml}

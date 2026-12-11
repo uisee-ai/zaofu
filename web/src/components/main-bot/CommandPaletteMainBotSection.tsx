@@ -84,7 +84,7 @@ export function CommandPaletteMainBotSection({
   return (
     <div className="subsection command-section" data-testid="cmd-palette-main-bot">
       <div className="section-heading">
-        <h3>Main Bot</h3>
+        <h3>Agent</h3>
         <button
           className="icon-button"
           type="button"
@@ -122,7 +122,7 @@ export function CommandPaletteMainBotSection({
           <span className="muted">{thread.bucket} · {thread.turn_count}t</span>
         </button>
       )) : !hits.length ? (
-        <p className="empty-text compact-error">No Main Bot threads.</p>
+        <p className="empty-text compact-error">No Agent threads.</p>
       ) : null}
     </div>
   );

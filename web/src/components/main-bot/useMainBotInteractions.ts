@@ -439,7 +439,7 @@ export function useMainBotInteractions({
           },
           projectId,
         );
-        onFlashStatus("Sent answer to Main Bot");
+        onFlashStatus("Sent answer to Agent");
         await Promise.all([onRefreshAll(), loadPendingProposals()]);
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Failed to submit answer";
@@ -556,7 +556,7 @@ export function useMainBotInteractions({
             {
               project_id: projectId,
               proposal_event_id: item.proposalEventId,
-              reason: "rejected from Main Bot",
+              reason: "rejected from Agent",
             },
             projectId,
           );

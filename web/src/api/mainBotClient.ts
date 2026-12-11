@@ -59,7 +59,7 @@ async function mbFetch<T>(
   };
   if (!response.ok) {
     throw new Error(
-      String(data.detail || data.reason || data.error || `Main Bot API failed (${response.status})`),
+      String(data.detail || data.reason || data.error || `Agent API failed (${response.status})`),
     );
   }
   if (method !== "GET") {

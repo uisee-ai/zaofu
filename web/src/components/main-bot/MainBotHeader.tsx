@@ -96,11 +96,11 @@ export function MainBotHeader({
             className="mb-header-title-btn"
             title="Click to rename thread"
             onClick={() => {
-              setTitleDraft(activeThread?.title || "Main Bot");
+              setTitleDraft(activeThread?.title || "Agent");
               setEditingTitle(true);
             }}
           >
-            <h2 className="mb-header-title">{activeThread?.title || "Main Bot"}</h2>
+            <h2 className="mb-header-title">{activeThread?.title || "Agent"}</h2>
             <Edit3 size={12} className="mb-title-edit-cue" />
           </button>
         )}

@@ -336,7 +336,7 @@ export function ThreadAttentionSidebar({
   const settledAndArchived = [...grouped.settled, ...grouped.archived];
 
   return (
-    <aside className="mb-sidebar" aria-label="Main Bot Threads" data-testid="mb-sidebar">
+    <aside className="mb-sidebar" aria-label="Agent Threads" data-testid="mb-sidebar">
       <div className="mb-sidebar-head">
         <div className="mb-sidebar-cta-row">
           <button
