@@ -106,3 +106,11 @@ def test_workflow_projection_verify_failed_routes_to_impl_rework_hint() -> None:
     assert projection.verify_state == "failed"
     assert projection.rework_target == "dev"
     assert "focused tests failed" in projection.rework_reason
+
+
+def test_kanban_column_projection_maps_verified_status_to_done_column() -> None:
+    task = Task(id="FEAT-VER-1", title="verified feature", status="verified")
+
+    projection = kanban_column_projection(task)
+
+    assert projection.column == "done"

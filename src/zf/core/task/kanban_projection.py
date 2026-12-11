@@ -25,7 +25,7 @@ KANBAN_COLUMN_OPTIONS: tuple[str, ...] = tuple(KANBAN_COLUMN_LABELS.values())
 
 _TODO_STATUSES = {"backlog", "ready", "todo", "planned", "pending"}
 _VERIFY_STATUSES = {"review", "testing", "verify", "verifying", "judge"}
-_DONE_STATUSES = {"done", "cancelled", "superseded", "archived"}
+_DONE_STATUSES = {"done", "verified", "cancelled", "superseded", "archived"}
 _VERIFY_ROLE_PREFIXES = {"review", "test", "verify", "verifier", "judge", "qa"}
 _VERIFY_PHASES = {
     "build_done",
