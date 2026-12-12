@@ -193,6 +193,18 @@ export function TaskCard({
           <span>{t(execution?.last_output ? "Latest output" : "Latest progress")}</span>
           <span>{milestone.label} <time dateTime={milestone.at}>{formatDateTime(milestone.at, preferences)}</time></span>
         </span>}
+        {task.checkpoint_note && <span className="card-execution-row" data-testid="task-card-checkpoint">
+          <span>{t("Checkpoint")}</span>
+          <span>{task.checkpoint_note}</span>
+        </span>}
+        {task.child_progress && task.child_progress.total > 0 && <span className="card-execution-row" data-testid="task-card-progress">
+          <span>{t("Subtasks")}</span>
+          <span>{task.child_progress.done}/{task.child_progress.total} ({task.child_progress.percent}%)</span>
+        </span>}
+        {(task.receipt?.is_stale || (task.landing?.behind_count ?? 0) > 0) && <span className="task-chip-row">
+          {task.receipt?.is_stale && <span className="badge badge-warn">Receipt Stale</span>}
+          {(task.landing?.behind_count ?? 0) > 0 && <span className="badge badge-warn">Behind {task.landing?.base_branch || "main"} ({task.landing?.behind_count})</span>}
+        </span>}
         {waiting && <span className="card-execution-row"><span>{t("Waiting for")}</span><span>{waiting}</span></span>}
         {(effectiveTerminal || (currentColumn !== "blocked" && attention.label)) && <span className="task-chip-row">{effectiveTerminal
           ? <span className={`badge badge-${taskTerminalTone(task)}`}>{taskTerminalOutcome(task)}</span>

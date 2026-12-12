@@ -30,6 +30,9 @@ class OpsActionsMixin:
         requested_action: str,
         payload: dict,
     ) -> dict:
+        if action == "inbox-mark-resolved":
+            from zf.runtime.control_actions_workbench import execute_action as execute_workbench_action
+            return execute_workbench_action(self, requested=requested, action=action, requested_action=requested_action, payload=payload)
         item_id = _required_text(payload, "item_id")
         if action == "inbox-item-read" and not item_id:
             return self._failed(

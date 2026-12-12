@@ -894,6 +894,21 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset({
     "circuit.tripped",               # breaker refuses dispatch (role, task)
     "circuit.closed",                # breaker reset after success probe
     "role.suspended.circuit",        # per-role breaker opened
+    # Design 219: continuous delivery workbench, handoff, landing & attention
+    "task.escalated_from_l1",
+    "task.checkpoint.updated",
+    "review.notes.dispatched",
+    "ship.preflight.conflict_detected",
+    "ship.queue.promoted_aging",
+    "ship.conflict.classified",
+    "receipt.stale_marked",
+    "task.takeover.acquired",
+    "task.takeover.handed_back",
+    "ship.pr.synced",
+    "ship.pr.merged",
+    "board.iteration.archived",
+    "inbox.item.resolved",
+    "inbox.item.restored",
     # Human
     "human.escalate", "human.note", "human.resolved",
     # Misc

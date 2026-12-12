@@ -802,7 +802,7 @@ export function MainBotRightSurface({
               sideMessages.map((msg) => (
                 <article key={msg.id} className={`mb-side-msg role-${msg.role}`}>
                   <div className="mb-side-msg-head">
-                    <span>{msg.role === "user" ? "You" : "ZaoFu · /btw"}</span>
+                    <span>{msg.role === "user" ? "You" : "Agent · /btw"}</span>
                     {msg.role === "assistant" && msg.content.trim() && (
                       <button
                         type="button"

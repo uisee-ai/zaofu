@@ -46,6 +46,10 @@ class TaskStore:
         return self.path.parent / self.path.stem
 
     @property
+    def _monthly_archive_dir(self) -> Path:
+        return self._archive_dir / "archive"
+
+    @property
     def _index_path(self) -> Path:
         return self.path.parent / f"{self.path.stem}-terminal-index.json"
 
@@ -56,8 +60,27 @@ class TaskStore:
     def _today() -> str:
         return datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
+    @staticmethod
+    def _current_month() -> str:
+        return datetime.now(timezone.utc).strftime("%Y-%m")
+
     def _archive_file(self, date: str) -> Path:
+        if date.startswith("archive/"):
+            return self._monthly_archive_dir / f"{date.split('/', 1)[1]}.json"
         return self._archive_dir / f"{date}.json"
+
+    def _all_archive_files(self, *, last_days: int | None = None) -> list[Path]:
+        daily = (
+            list_archives(self._archive_dir, suffix=".json")
+            if last_days is None
+            else list_archives(self._archive_dir, last_days=last_days, suffix=".json")
+        )
+        monthly = (
+            sorted(self._monthly_archive_dir.glob("*.json"))
+            if self._monthly_archive_dir.exists()
+            else []
+        )
+        return [*daily, *monthly]
 
     # ---- active file I/O ----
 
@@ -84,8 +107,8 @@ class TaskStore:
         return data if isinstance(data, list) else []
 
     def _append_archive(self, date: str, record: dict) -> None:
-        self._archive_dir.mkdir(parents=True, exist_ok=True)
         path = self._archive_file(date)
+        path.parent.mkdir(parents=True, exist_ok=True)
         existing = self._load_archive_file(path)
         existing.append(record)
         atomic_write_text(
@@ -125,8 +148,15 @@ class TaskStore:
         index: dict[str, str] = {}
         archive_dir = self._archive_dir
         if archive_dir.exists():
-            for path in sorted(archive_dir.glob("*.json")):
-                date = path.stem
+            candidates: list[tuple[str, Path]] = [
+                (path.stem, path) for path in sorted(archive_dir.glob("*.json"))
+            ]
+            if self._monthly_archive_dir.exists():
+                candidates.extend(
+                    (f"archive/{path.stem}", path)
+                    for path in sorted(self._monthly_archive_dir.glob("*.json"))
+                )
+            for date, path in candidates:
                 try:
                     data = json.loads(path.read_text(encoding="utf-8"))
                 except json.JSONDecodeError:
@@ -154,7 +184,7 @@ class TaskStore:
 
     def _archive_ids(self) -> set[str]:
         ids: set[str] = set()
-        for path in list_archives(self._archive_dir, suffix=".json"):
+        for path in self._all_archive_files():
             for record in self._load_archive_file(path):
                 task_id = str(record.get("id") or record.get("task_id") or "")
                 if task_id:
@@ -197,19 +227,110 @@ class TaskStore:
         with today's date).
         """
         tasks = [self._to_task(d) for d in self._load_raw()]
-        archives: list[Path]
-        if last_days is None:
-            archives = list_archives(self._archive_dir, suffix=".json")
-        else:
-            archives = list_archives(
-                self._archive_dir,
-                last_days=last_days,
-                suffix=".json",
-            )
+        archives = self._all_archive_files(last_days=last_days)
         for f in archives:
             for d in self._load_archive_file(f):
                 tasks.append(self._to_task(d))
         return tasks
+
+    def archive_to_monthly_shard(
+        self,
+        task_ids: list[str] | None = None,
+        *,
+        scope_key: str = "",
+        include_verified_done: bool = True,
+        month: str = "",
+    ) -> list[str]:
+        """Archive verified/terminal tasks into ``kanban/archive/<YYYY-MM>.json``.
+
+        Preserves crash-safe ordering: append monthly shard and update terminal
+        index BEFORE removing matching records from active ``kanban.json``.
+        """
+        target_ids = {str(tid).strip() for tid in (task_ids or []) if str(tid).strip()}
+        scope = str(scope_key or "").strip()
+        shard_key = f"archive/{month or self._current_month()}"
+        archived_ids: list[str] = []
+
+        def _matches_scope(rec: dict) -> bool:
+            if not scope:
+                return True
+            contract = rec.get("contract") if isinstance(rec.get("contract"), dict) else {}
+            binding = (
+                rec.get("execution_binding")
+                if isinstance(rec.get("execution_binding"), dict)
+                else {}
+            )
+            return scope in {
+                str(contract.get("campaign") or ""),
+                str(contract.get("feature_id") or ""),
+                str(binding.get("workflow_run_id") or ""),
+                str(contract.get("parent_task_id") or ""),
+                str(rec.get("id") or ""),
+            }
+
+        with self._locked():
+            raw = self._load_raw()
+            keep: list[dict] = []
+            index = self._load_terminal_index()
+            for rec in raw:
+                tid = str(rec.get("id") or "")
+                status = str(rec.get("status") or "").lower()
+                explicit_hit = bool(target_ids and tid in target_ids)
+                auto_hit = (
+                    not target_ids
+                    and _matches_scope(rec)
+                    and (
+                        status in TERMINAL_STATES
+                        or status in {"verified", "superseded", "archived"}
+                        or (include_verified_done and status == "done")
+                    )
+                )
+                if explicit_hit or auto_hit:
+                    rec_copy = dict(rec)
+                    if status not in TERMINAL_STATES:
+                        rec_copy["status"] = "done"
+                    if not rec_copy.get("completed_at"):
+                        rec_copy["completed_at"] = datetime.now(timezone.utc).isoformat()
+                    self._append_archive(shard_key, rec_copy)
+                    index[tid] = shard_key
+                    archived_ids.append(tid)
+                else:
+                    keep.append(rec)
+
+            # Also roll any already-daily-archived matching tasks into monthly shard
+            # if explicitly targeted or scoped, keeping idempotency by task_id.
+            monthly_existing_ids = {
+                str(r.get("id") or "")
+                for r in self._load_archive_file(self._archive_file(shard_key))
+            }
+            if target_ids or scope:
+                for path in list_archives(self._archive_dir, suffix=".json"):
+                    for rec in self._load_archive_file(path):
+                        tid = str(rec.get("id") or "")
+                        if not tid or tid in monthly_existing_ids:
+                            continue
+                        if (target_ids and tid in target_ids) or (
+                            not target_ids and _matches_scope(rec)
+                        ):
+                            self._append_archive(shard_key, dict(rec))
+                            index[tid] = shard_key
+                            monthly_existing_ids.add(tid)
+                            if tid not in archived_ids:
+                                archived_ids.append(tid)
+
+            if archived_ids:
+                self._save_terminal_index(index)
+                self._save_raw(keep)
+        return archived_ids
+
+    def enforce_active_soft_cap(self, soft_cap: int = 150) -> list[str]:
+        """Keep active kanban.json lean by sharding lingering terminal rows."""
+        if soft_cap <= 0:
+            return []
+        raw = self._load_raw()
+        if len(raw) <= soft_cap:
+            return []
+        return self.archive_to_monthly_shard(include_verified_done=True)
 
     def get(self, task_id: str) -> Task | None:
         """Look up by id. Falls back to archive scan for terminal tasks."""
@@ -224,7 +345,7 @@ class TaskStore:
                     return self._to_task(d)
         # Final fallback: scan every archive file (handles orphaned records
         # whose index entry was lost).
-        for f in reversed(list_archives(self._archive_dir, suffix=".json")):
+        for f in reversed(self._all_archive_files()):
             for d in reversed(self._load_archive_file(f)):
                 if d.get("id") == task_id:
                     return self._to_task(d)

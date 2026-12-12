@@ -170,6 +170,74 @@ export interface Task {
   route_summary?: ExecutionRouteSummary;
   // P5/W2: optional structured contract. Server returns asdict(task.contract).
   contract?: TaskContract;
+  // Design 219 optional delivery workbench projections
+  work_type?: "triage" | "prd" | "feat" | "bugfix" | "refactor" | string;
+  is_parent?: boolean;
+  is_archived?: boolean;
+  child_progress?: {
+    total: number;
+    done: number;
+    in_progress: number;
+    testing: number;
+    blocked: number;
+    ready: number;
+    percent: number;
+  };
+  rolled_up_column?: string;
+  rolled_up_attention?: string;
+  checkpoint_note?: string;
+  receipt?: {
+    tested_sha?: string;
+    current_head?: string;
+    is_stale?: boolean;
+    criteria?: { passed: number; failed: number; unverified: number };
+    merge_risk_assessed?: boolean;
+  };
+  takeover?: {
+    active: boolean;
+    holder: string;
+    mode?: string;
+    lease_id?: string;
+    expires_at?: string;
+  };
+  landing?: {
+    mode?: string;
+    status?: string;
+    base_branch?: string;
+    behind_count?: number;
+    conflict_files?: string[];
+    candidate_ref?: string;
+    pr_url?: string;
+    final_commit?: string;
+    targets?: Array<Record<string, unknown>>;
+  };
+}
+
+export interface NeedsYouItem {
+  item_id: string;
+  task_id: string;
+  attention_type: "asked_question" | "spec_review" | "pr_landing_review" | "answered_question" | "blocked" | "failed" | string;
+  priority_rank: number;
+  title: string;
+  summary: string;
+  updated_at: string;
+  payload: Record<string, unknown>;
+}
+
+export interface DeliveryPageResponse {
+  project_id: string;
+  scope: string;
+  view: string;
+  detail: string;
+  swimlane: string;
+  items: Task[];
+  next_cursor: string;
+  has_more: boolean;
+  total_count: number;
+  active_count: number;
+  archived_count: number;
+  board_soft_cap: number;
+  suggest_list_view: boolean;
 }
 
 export interface EventRecord {

@@ -539,6 +539,31 @@ export function getBoardCards(projectId: string, signal?: AbortSignal): Promise<
   return requestJson<BoardCards>(`${projectPrefix(projectId)}/board-cards`, { signal });
 }
 
+export function getProjectDeliveries(
+  projectId: string,
+  params: {
+    scope?: "active" | "archived" | "all";
+    view?: "list" | "table" | "board" | "needs_you";
+    detail?: "delivery" | "execution";
+    iteration?: string;
+    work_type?: string;
+    source_key?: string;
+    receipt_stale?: boolean;
+    swimlane?: "none" | "work_type" | "iteration";
+    cursor?: string;
+    limit?: number;
+    board_soft_cap?: number;
+  } = {},
+  signal?: AbortSignal,
+): Promise<import("./types").DeliveryPageResponse> {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== "") qs.set(k, String(v));
+  }
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return requestJson<import("./types").DeliveryPageResponse>(`${projectPrefix(projectId)}/deliveries${suffix}`, { signal });
+}
+
 export function getDeliveryFeatures(projectId?: string): Promise<DeliveryFeaturesPage> {
   return requestJson<DeliveryFeaturesPage>(`${projectPrefix(projectId)}/delivery-features`);
 }

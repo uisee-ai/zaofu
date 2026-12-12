@@ -809,7 +809,7 @@ export function MainBotPage({
               {
                 id: `reply:${turn.id}`,
                 kind: "quote",
-                label: `Reply to ${turn.role === "user" ? "your message" : "ZaoFu"}`,
+                label: `Reply to ${turn.role === "user" ? "your message" : "Agent"}`,
                 detail: turn.content.slice(0, 100),
                 value: `> ${turn.content.split("\n").slice(0, 4).join("\n> ")}`,
               },

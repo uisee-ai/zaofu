@@ -561,3 +561,30 @@ def test_main_bot_overview_marks_needs_you_for_workflow_plan_and_proposal(tmp_pa
     assert default_thread["pending_count"] >= 1
     assert body["counts"]["needs_you"] >= 1
 
+
+def test_main_bot_overview_merges_default_and_canonical_project_alias(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Threads created via 'default' alias appear in canonical project overview and vice versa."""
+    root, state = _setup_state(tmp_path)
+    monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "mb-tok")
+    headers = {"x-zf-web-token": "mb-tok"}
+    with TestClient(create_app(state, project_root=root)) as client:
+        projs = client.get("/api/workspace/projects").json()
+        items = projs if isinstance(projs, list) else (projs.get("projects") or projs.get("items") or [])
+        canonical_pid = str(items[0].get("project_id") or items[0].get("id"))
+        assert canonical_pid and canonical_pid != "default"
+
+        r_create = client.post(
+            "/api/projects/default/main-bot/threads",
+            headers=headers,
+            json={"thread_id": "thr-alias-visible", "title": "Created via default alias"},
+        )
+        assert r_create.status_code == 201
+
+        ov_canonical = client.get(f"/api/projects/{canonical_pid}/main-bot/overview")
+        assert ov_canonical.status_code == 200
+        tids = [t["thread_id"] for t in ov_canonical.json()["threads"]]
+        assert "thr-alias-visible" in tids
+        assert "kanban:default" not in tids
+

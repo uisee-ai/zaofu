@@ -351,7 +351,7 @@ export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, on
     const slot = `${targetProvider.replace(/[^a-z0-9]/g, "-")}-mb-${Date.now().toString(36)}`;
     const cleanResumeId =
       targetProvider === handoff.provider ? (handoff.providerSessionId || "").trim() : "";
-    const title = handoff.title || `${PROVIDER_LABELS[targetProvider]} · ZaoFu`;
+    const title = handoff.title || `${PROVIDER_LABELS[targetProvider]} · Agent`;
     void create(targetProvider, slot, title, {
       link_mode: cleanResumeId ? "resume" : "standalone",
       resume_native: Boolean(cleanResumeId),

@@ -14,6 +14,18 @@ Turn one tracked ZaoFu Task into an evidence-backed workflow route proposal. Sem
 - A proposal is not execution authorization: never run `--apply` or access `ZF_WORKFLOW_ACTION_TOKEN` inside a provider session; only an authorized external operator applies the approved `proposal_event_id`.
 - On `create-task` delivery proposals, use `execution_mode=workflow`, `prepare_workflow=true` (omitting legacy `workflow_plan`); bind explicit source constraints in `contract.constraints`, non-goals in `explicit_non_goals`, and acceptance in `acceptance_criteria`. Never fabricate answers or narrow PRD scope to match a template.
 
+## 5-Dimension Workflow Launch Scale (L1 / L2 / L3 Routing)
+
+Before proposing a workflow, evaluate all 5 objective dimensions so L1/L2 light work stays in Agent Threads (`webchat_thread`, never polluting `kanban.json`) and L3 chooses the right track:
+
+1. **Interaction & Attendance**: interactive human-in-the-loop (seconds–minutes) -> stay **L1 Direct Solve**; multi-lens clarification/PRD -> **L2 Clarify**; unattended background or webhook/issue batch -> **L3 Workflow**.
+2. **Independent Gate Need**: trivial/visual check in session -> **L1**; core logic needing independent Verify/Judge + `TESTED_SHA` -> **L3 Track 1 (`IssueFlow`)**; plan gate + milestone acceptance -> **L3 Track 3 (`PrdFlow`)**.
+3. **Scope & Decomposition**: 1–2 files inline -> **L1**; single-module 1–3 files (bugfix or small `feat`) -> **L3 Track 1 (`IssueFlow`)**; cross-module >=3 dependent subtasks -> **L3 Track 3 (`PrdFlow`)**.
+4. **Trunk Contention**: low contention -> **L1**; concurrent edits needing Landing Queue / conflict triage -> **L3**.
+5. **Recovery & Metrics**: thread Checkpoint/Rewind sufficient -> **L1**; event-ledger resume, budget fuse, and per-PR metrics needed -> **L3**.
+
+When an active L1 thread crosses into L3 mid-flight, escalate via `task-escalate-from-l1` so uncommitted edits snapshot cleanly and the L1 thread switches to read-only observer mode.
+
 ## Planning Steps
 
 1. **Verify Task & Catalog**: Confirm tracked Task exists (propose `create-task` first if requested without one), then run `zf workflow routes --task TASK-ID --format json`. Already-selected explicit routes skip re-classification.

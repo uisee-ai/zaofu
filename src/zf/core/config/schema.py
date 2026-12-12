@@ -1410,6 +1410,44 @@ class GitIsolationConfig:
     # judge.passed). Shipping at integration would merge un-judged code. Default
     # off; the cj-min run sets this true with ship_target_branch=cj-min.
     auto_ship_on_judge_passed: bool = False
+    # Design 219 continuous delivery landing pipeline & workbench guardrails
+    landing_mode: str = "local_trunk"  # local_trunk | remote_pr
+    landing_use_isolated_worktree: bool = False
+    landing_require_reverify_on_drift: bool = True
+    landing_queue_max_drift_retests: int = 3
+    landing_queue_batch_merge_enabled: bool = False
+    landing_queue_batch_max_size: int = 4
+    allowed_agent_branch_patterns: list[str] = field(
+        default_factory=lambda: ["worker/*", "task/*", "candidate/*", "feat/*", "fix/*"]
+    )
+    conflict_preflight_merge_tree_check: bool = True
+    conflict_auto_resolve_low_risk: bool = False
+    conflict_high_risk_path_globs: list[str] = field(
+        default_factory=lambda: [
+            "src/zf/core/events/**",
+            "src/zf/core/task/schema.py",
+            "src/zf/core/config/schema.py",
+            "**/migrations/**",
+        ]
+    )
+    cleanup_after_ship_enabled: bool = False
+    cleanup_auto_archive_iteration: bool = False
+    cleanup_prove_squash_rebase_equivalence: bool = True
+    cleanup_keep_when: str = "uncommitted"
+    worktree_bootstrap_shared_directories: list[str] = field(default_factory=list)
+    worktree_bootstrap_copy_gitignored_files: list[str] = field(default_factory=list)
+    remote_pr_match_head_commit: bool = True
+    remote_pr_auto_detect_merge_queue: bool = True
+    post_ship_unreviewed_reminder_hours: int = 24
+    post_ship_security_check_on_merge: bool = False
+    receipt_require_tested_sha_match: bool = True
+    receipt_require_five_dim_merge_risk: bool = True
+    receipt_block_credentialed_verify_on_fork_pr: bool = True
+    takeover_lease_ttl_seconds: int = 7200
+    active_kanban_soft_cap: int = 150
+    projection_sqlite_cache: bool = True
+    isolate_background_spend: bool = True
+    abandoned_pr_inactivity_days: int = 7
 
 
 @dataclass

@@ -4,8 +4,9 @@ import { sortTasks } from "./taskViewModel";
 import type { TaskSort, TaskGroup } from "./taskViewModel";
 // BoardWorkbench + exclusive closure, extracted verbatim from App.tsx (P1 split).
 import type { ActionResponse, AgentSummary, FanoutSummary, Task } from "../../api/types";
-import { BoardColumn } from "../../components/kanban/BoardColumn";
-import { BOARD_COLUMNS, isBoardColumnId, taskColumn } from "../../components/kanban/board";
+import { BoardSwimlanes } from "./BoardSwimlanes";
+import type { BoardSwimlaneMode } from "./BoardSwimlanes";
+import { BOARD_COLUMNS, BOARD_SOFT_CAP, isBoardColumnId, taskColumn } from "../../components/kanban/board";
 import type { BoardColumnId } from "../../components/kanban/board";
 import {
   selectTaskFocus,
@@ -14,7 +15,7 @@ import {
 import type { TaskFocus } from "../../components/kanban/taskToolbarSelection";
 import type { TaskTelemetry } from "../../lib/task-display";
 import { useMemo, useRef, useState } from "react";
-import type { CSSProperties, PointerEvent } from "react";
+import type { PointerEvent } from "react";
 import type { ViewMode } from "../../app/sharedTypes";
 import { needsOperatorAttention } from "../../app/shared";
 
@@ -76,7 +77,9 @@ export function BoardWorkbench({
   assignees,
   assigneeFilter,
   filteredTasks,
+  archivedTasks = [],
   mutationEnabled,
+  onArchiveVerified,
   onMoveTaskStatus,
   onOpenFanout,
   onOpenTask,
@@ -112,7 +115,9 @@ export function BoardWorkbench({
   assignees: string[];
   assigneeFilter: string;
   filteredTasks: Task[];
+  archivedTasks?: Task[];
   mutationEnabled: boolean;
+  onArchiveVerified?: (taskIds: string[]) => void;
   onMoveTaskStatus: (taskId: string, status: BoardColumnId) => void;
   onOpenFanout: (fanoutId: string) => void;
   onOpenTask: (taskId: string) => void;
@@ -141,12 +146,17 @@ export function BoardWorkbench({
   const [sort, setSort] = useState<TaskSort>("activity");
   const [descending, setDescending] = useState(true);
   const [group, setGroup] = useState<TaskGroup>("status");
-  const sortedTasks = useMemo(() => sortTasks(filteredTasks, sort, descending), [filteredTasks, sort, descending]);
+  const [swimlane, setSwimlane] = useState<BoardSwimlaneMode>("none");
+  const [scope, setScope] = useState<"active" | "archived">("active");
+  const scopedTasks = scope === "archived" ? archivedTasks : filteredTasks;
+  const sortedTasks = useMemo(() => sortTasks(scopedTasks, sort, descending), [scopedTasks, sort, descending]);
   const tasksByColumn = useMemo(() => {
     const grouped = Object.fromEntries(BOARD_COLUMNS.map((column) => [column.id, [] as Task[]])) as Record<BoardColumnId, Task[]>;
     for (const task of sortedTasks) grouped[taskColumn(task)].push(task);
     return grouped;
   }, [sortedTasks]);
+  const verifiedTaskIds = useMemo(() => tasksByColumn.done.map((t) => t.id), [tasksByColumn]);
+  const suggestListView = viewMode === "board" && scope === "active" && sortedTasks.length > BOARD_SOFT_CAP;
   const [dragTaskId, setDragTaskId] = useState("");
   const [boardNotice, setBoardNotice] = useState("");
   const [passcodeInput, setPasscodeInput] = useState("");
@@ -339,9 +349,20 @@ export function BoardWorkbench({
       <TaskToolbar
         {...{ textFilter, setTextFilter, statusFilter, setStatusFilter, assigneeFilter, setAssigneeFilter, assignees,
           skillFilter, setSkillFilter, skills, priorityFilter, setPriorityFilter, quickFilter, setQuickFilter,
-          viewMode, setViewMode, sort, setSort, descending, setDescending, group, setGroup, onNewTask }}
-        activeFocus={activeTaskFocus} onFocus={handleTaskFocus} count={filteredTasks.length} projectName={projectName} accessControl={accessControl}
+          viewMode, setViewMode, sort, setSort, descending, setDescending, group, setGroup, swimlane, setSwimlane,
+          scope, setScope, archivedCount: archivedTasks.length, onNewTask }}
+        activeFocus={activeTaskFocus} onFocus={handleTaskFocus} count={sortedTasks.length} projectName={projectName} accessControl={accessControl}
       />
+      {suggestListView ? (
+        <div className="notice board-action-notice" data-testid="suggest-list-view-banner">
+          <div>
+            Showing {sortedTasks.length} active cards (above {BOARD_SOFT_CAP} board focus cap). Switch to paginated List / Table for high-throughput triage.
+          </div>
+          <button className="icon-button" type="button" onClick={() => setViewMode("table")}>
+            Switch to Table
+          </button>
+        </div>
+      ) : null}
       {boardNotice ? <div className="notice">{boardNotice}</div> : null}
       {moveActionResult ? (
         <div className={`notice ${moveActionResult.ok ? "notice-ok" : ""}`}>
@@ -363,31 +384,28 @@ export function BoardWorkbench({
           </button>
         </div>
       ) : null}
-      {viewMode === "board" ? (
-        <div
-          className="board-grid"
-          style={{ "--board-column-count": BOARD_COLUMNS.length } as CSSProperties}
+      {viewMode === "board" && scope === "active" ? (
+        <BoardSwimlanes
+          projectId={projectId}
+          tasks={sortedTasks}
+          mode={swimlane}
+          selectedTaskId={selectedTaskId}
+          dragTaskId={dragTaskId}
+          onPointerDown={handleTaskPointerDown}
+          onSelect={handleTaskSelect}
+          onNewTask={onNewTask}
+          onArchiveVerified={
+            onArchiveVerified && verifiedTaskIds.length > 0
+              ? () => onArchiveVerified(verifiedTaskIds)
+              : undefined
+          }
           onPointerCancel={handleBoardPointerCancel}
           onPointerMove={handleBoardPointerMove}
           onPointerUp={handleBoardPointerUp}
-        >
-          {BOARD_COLUMNS.map((column) => (
-            <BoardColumn
-              key={column.id}
-              projectId={projectId}
-              column={column}
-              tasks={tasksByColumn[column.id]}
-              selectedTaskId={selectedTaskId}
-              dragTaskId={dragTaskId}
-              onPointerDown={handleTaskPointerDown}
-              onSelect={handleTaskSelect}
-              onNewTask={onNewTask}
-            />
-          ))}
-        </div>
+        />
       ) : (
         <TaskViews
-          tasks={sortedTasks} view={viewMode} group={group}
+          tasks={sortedTasks} view={viewMode === "board" ? "table" : viewMode} group={group}
           selectedTaskId={selectedTaskId} telemetry={telemetryByTaskId}
           onOpenTask={onOpenTask} sort={sort} descending={descending}
           onSort={(next) => { if (next === sort) setDescending(!descending); else { setSort(next); setDescending(false); } }}

@@ -115,8 +115,20 @@ def build_main_bot_router(
     resolve_ctx: Callable[[str], Any],
     mutation_auth_error: Callable[..., dict | None],
     session_cookie: Callable[[Request], str | None],
+    default_project_id: str = "",
 ) -> APIRouter:
     router = APIRouter()
+
+    def alias_project_id(project_id: str) -> str:
+        """Return peer project_id alias ('default' <-> default_project_id) if distinct."""
+        pid = str(project_id or "").strip()
+        if not default_project_id or default_project_id == "default":
+            return ""
+        if pid == default_project_id:
+            return "default"
+        if pid == "default":
+            return default_project_id
+        return ""
 
     def auth(action: str, request: Request, authorization: str | None, token: str | None) -> JSONResponse | None:
         error = mutation_auth_error(
@@ -183,7 +195,7 @@ def build_main_bot_router(
             project_id=project_id,
             conversation_id=conversation_id,
             thread_id=default_tid,
-            title="Main Bot",
+            title="Agent",
             scope_kind="project",
         )
         threads = meta_store.list_threads(
@@ -194,6 +206,28 @@ def build_main_bot_router(
         turns_store = AgentTurnStore(ctx.state_dir)
         all_turns = turns_store.list_turns(project_id=project_id, conversation_id=conversation_id, limit=240)
         all_interactions = turns_store.list_interactions(project_id=project_id, conversation_id=conversation_id, limit=200)
+        peer_pid = alias_project_id(project_id)
+        if peer_pid:
+            peer_conv = f"kanban-agent:{peer_pid}"
+            peer_placeholder = f"kanban:{peer_pid}"
+            seen_tids = {str(t.get("thread_id") or "") for t in threads}
+            for peer_thread in meta_store.list_threads(
+                project_id=peer_pid,
+                conversation_id=peer_conv,
+                include_archived=include_archived,
+            ):
+                ptid = str(peer_thread.get("thread_id") or "")
+                if ptid and ptid != peer_placeholder and ptid not in seen_tids:
+                    threads.append(peer_thread)
+                    seen_tids.add(ptid)
+            seen_turn_ids = {str(t.get("turn_id") or "") for t in all_turns}
+            for pt in turns_store.list_turns(project_id=peer_pid, conversation_id=peer_conv, limit=240):
+                if str(pt.get("turn_id") or "") not in seen_turn_ids:
+                    all_turns.append(pt)
+            seen_inter_ids = {str(i.get("interaction_id") or "") for i in all_interactions}
+            for pi in turns_store.list_interactions(project_id=peer_pid, conversation_id=peer_conv, limit=200):
+                if str(pi.get("interaction_id") or "") not in seen_inter_ids:
+                    all_interactions.append(pi)
 
         turns_by_thread: dict[str, list[dict[str, Any]]] = {}
         for t in all_turns:
@@ -258,6 +292,9 @@ def build_main_bot_router(
             bucket, priority = _derive_thread_bucket(meta=meta, turns=t_turns, pending_interactions=t_pending)
             counts[bucket] = counts.get(bucket, 0) + 1
             latest = t_turns[-1] if t_turns else None
+            from zf.runtime.control_actions_workbench import get_l1_thread_lock
+
+            l1_lock = get_l1_thread_lock(ctx.state_dir, tid)
             enriched.append({
                 **meta,
                 "bucket": bucket,
@@ -267,6 +304,7 @@ def build_main_bot_router(
                 "latest_state": str((latest or {}).get("state") or "idle"),
                 "latest_backend": str((latest or {}).get("backend") or ""),
                 "latest_updated_at": str((latest or {}).get("updated_at") or meta.get("updated_at") or ""),
+                "l1_read_only_lock": l1_lock,
             })
         enriched.sort(key=lambda item: (item["priority"], item["pin_order"], item["latest_updated_at"]))
 
@@ -303,6 +341,13 @@ def build_main_bot_router(
             "qoder-headless": {"effective_driver": "acp"},
         }
 
+        try:
+            from zf.web.projections.workbench_cache import WorkbenchProjectionCache
+
+            l3_needs_you = WorkbenchProjectionCache(ctx.state_dir).query_needs_you(limit=30)
+        except Exception:
+            l3_needs_you = {"view": "needs_you", "total_count": 0, "needs_you_task_ids": [], "items": []}
+
         return JSONResponse({
             "schema_version": "main-bot-overview.v1",
             "project_id": project_id,
@@ -310,6 +355,7 @@ def build_main_bot_router(
             "default_thread_id": default_tid,
             "counts": counts,
             "threads": enriched,
+            "l3_needs_you": l3_needs_you,
             "child_activities": child_items,
             "pending_plan_requests": pending_plans[:20],
             "provider_drivers": provider_drivers,
@@ -378,12 +424,28 @@ def build_main_bot_router(
         limit: int = 30,
     ) -> JSONResponse:
         ctx = resolve_ctx(project_id)
-        items = MainBotThreadMetaStore(ctx.state_dir).search_fts(
+        meta = MainBotThreadMetaStore(ctx.state_dir)
+        items = meta.search_fts(
             project_id=project_id,
             query=q,
             thread_id=thread_id,
             limit=limit,
         )
+        peer_pid = alias_project_id(project_id)
+        if peer_pid and len(items) < limit:
+            seen = {(i.get("message_id"), i.get("thread_id")) for i in items}
+            for item in meta.search_fts(
+                project_id=peer_pid,
+                query=q,
+                thread_id=thread_id,
+                limit=limit,
+            ):
+                key = (item.get("message_id"), item.get("thread_id"))
+                if key not in seen:
+                    items.append(item)
+                    seen.add(key)
+                    if len(items) >= limit:
+                        break
         return JSONResponse({"query": q, "items": items, "engine": "sqlite_fts5"})
 
     @router.get("/api/projects/{project_id}/main-bot/model-catalog")

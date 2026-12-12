@@ -123,6 +123,15 @@ PROJECT_OPERATOR_CONTROLLED_ACTIONS = frozenset({
     "stage-replan-new-generation",
     "real-e2e-run",
     "run-contract-review",
+    "board-archive-verified",
+    "inbox-mark-resolved",
+    "task-checkpoint-update",
+    "task-escalate-from-l1",
+    "task-spawn-followup",
+    "review-dispatch-batch-notes",
+    "task-takeover-local",
+    "task-handback-local",
+    "ship-resolve-conflict",
 })
 
 KANBAN_AGENT_CAPABILITIES = (
@@ -384,6 +393,15 @@ CANONICAL_ACTIONS = {
     "real.e2e.run": "real-e2e-run",
     "real_e2e.run": "real-e2e-run",
     "run.contract.review": "run-contract-review",
+    "board.archive.verified": "board-archive-verified",
+    "inbox.mark.resolved": "inbox-mark-resolved",
+    "task.checkpoint.update": "task-checkpoint-update",
+    "task.escalate.from_l1": "task-escalate-from-l1",
+    "task.spawn.followup": "task-spawn-followup",
+    "review.dispatch.batch_notes": "review-dispatch-batch-notes",
+    "task.takeover.local": "task-takeover-local",
+    "task.handback.local": "task-handback-local",
+    "ship.resolve.conflict": "ship-resolve-conflict",
 }
 
 
