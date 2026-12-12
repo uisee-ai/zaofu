@@ -611,29 +611,26 @@ class AcpHeadlessBackend:
                 except Exception:
                     pass
 
-            if model and active_session_id:
-                try:
-                    client.request(
-                        "session/set_model",
-                        {"sessionId": active_session_id, "modelId": model},
-                        timeout=min(10.0, remaining_timeout()),
-                    )
-                except Exception:
-                    pass
+            if not active_session_id:
+                raise ValueError("ACP did not return a session ID")
+            if model:
+                client.request(
+                    "session/set_model",
+                    {"sessionId": active_session_id, "modelId": model},
+                    timeout=min(10.0, remaining_timeout()),
+                )
 
-            if thinking_level and active_session_id and "thought_level" in session_config_ids:
-                try:
-                    client.request(
-                        "session/set_config_option",
-                        {
-                            "sessionId": active_session_id,
-                            "configId": "thought_level",
-                            "value": str(thinking_level).strip().lower(),
-                        },
-                        timeout=min(10.0, remaining_timeout()),
-                    )
-                except Exception:
-                    pass
+            effort = thinking_level.strip().lower()
+            if effort and "thought_level" in session_config_ids:
+                client.request(
+                    "session/set_config_option",
+                    {"sessionId": active_session_id, "configId": "thought_level", "value": effort},
+                    timeout=min(10.0, remaining_timeout()),
+                )
+            elif effort and not (
+                self.descriptor.workflow_id == "antigravity" and model.endswith(f"-{effort}")
+            ):
+                raise ValueError(f"ACP session does not support requested thought_level={effort}")
 
             # Watch for async cancellation and send protocol-level session/cancel first.
             def watch_cancel() -> None:
@@ -648,7 +645,7 @@ class AcpHeadlessBackend:
             watcher.start()
 
             prompt_blocks: list[dict[str, Any]] = []
-            composed = f"{system_prompt.strip()}\n\n{prompt}" if (system_prompt.strip() and not resumed) else prompt
+            composed = f"{system_prompt.strip()}\n\n{prompt}" if system_prompt.strip() else prompt
             prompt_blocks.append({"type": "text", "text": composed})
             for img in image_inputs or []:
                 b64 = str(img.get("data") or img.get("base64") or "").strip()

@@ -62,6 +62,10 @@ for raw in sys.stdin:
                 "agentCapabilities": {"loadSession": True},
             },
         })
+    elif method == "session/new" and mode == "settings":
+        send({"jsonrpc": "2.0", "id": rid, "result": {
+            "sessionId": "acp-settings", "configOptions": [{"id": "thought_level"}],
+        }})
     elif method == "session/new":
         send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": "acp-sess-opaque-1"}})
     elif method == "session/load":
@@ -79,10 +83,19 @@ for raw in sys.stdin:
             },
         })
         send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": sid}})
+    elif method == "session/set_model" and mode == "reject_model":
+        send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "unsupported model"}})
+    elif method == "session/set_config_option":
+        received_effort = params.get("value")
+        send({"jsonrpc": "2.0", "id": rid, "result": {"ok": True}})
     elif method == "session/set_model":
+        received_model = params.get("modelId")
         send({"jsonrpc": "2.0", "id": rid, "result": {"ok": True}})
     elif method == "session/prompt":
         sid = params.get("sessionId")
+        if mode == "settings":
+            assert received_model == "chosen" and received_effort == "medium"
+            assert params["prompt"][0]["text"] == "policy\n\nhello"
         if mode == "dsh_submit_error":
             send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "transport glitch after submit"}})
             continue
@@ -491,3 +504,89 @@ for raw in sys.stdin:
     assert res.usage["input_tokens"] == 10
     assert res.usage["cached_input_tokens"] == 20
     assert res.usage["total_tokens"] == 35
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_claude_sdk_preserves_real_options(tmp_path, monkeypatch, strict):
+    import claude_agent_sdk as sdk
+
+    seen = []
+
+    async def capture(*, prompt, options):
+        seen.append(options)
+        assert isinstance(await options.can_use_tool("Read", {}, None), sdk.PermissionResultAllow)
+        assert isinstance(await options.can_use_tool("Edit", {}, None), sdk.PermissionResultDeny)
+        yield {"session_id": "test", "content": [{"type": "text", "text": "ok"}]}
+
+    monkeypatch.setattr(sdk, "query", capture)
+    monkeypatch.delenv("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD", raising=False)
+    monkeypatch.setenv("ZF_KANBAN_AGENT_CLAUDE_DRIVER", "sdk")
+    backend = ClaudeSdkHeadlessBackend(sdk_module=sdk)
+    result = backend.run_turn(
+        prompt="explain", cwd=tmp_path, system_prompt="policy", thread_id="t1", provider_session_id="prev",
+        on_session_id=lambda _: None, on_message=None, timeout_s=10, model="model-a", thinking_level="medium",
+        permission_profile="read_only", strict_read_only=strict,
+    )
+    assert result.ok, result.error
+    options, = seen
+    assert (options.model, options.effort, options.resume) == ("model-a", "medium", "prev")
+    assert options.system_prompt == {"type": "preset", "preset": "claude_code", "append": "policy"}
+    if strict:
+        assert options.permission_mode == "plan" and options.tools == ["Read", "Glob", "Grep"]
+
+
+def test_claude_cli_fallback_keeps_model_and_effort(tmp_path, monkeypatch):
+    from zf.web.headless_agent import ClaudeHeadlessBackend, HeadlessTurnResult
+
+    monkeypatch.setenv("ZF_KANBAN_AGENT_CLAUDE_DRIVER", "cli")
+    monkeypatch.setenv("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_MODEL", "default-model")
+    cli = ClaudeHeadlessBackend()
+    args = []
+
+    def capture(**kwargs):
+        args.extend(cli.build_args(**{key: kwargs[key] for key in (
+            "thread_id", "system_prompt", "model", "thinking_level", "strict_read_only",
+        )}))
+        return HeadlessTurnResult(ok=True, status="completed", backend="claude-headless", thread_id="t",
+                                  provider_session_id="sid", reply="ok", messages=[], usage={})
+
+    monkeypatch.setattr(cli, "run_turn", capture)
+    backend = ClaudeSdkHeadlessBackend(cli_fallback=cli)
+    backend.run_turn(prompt="hi", cwd=tmp_path, system_prompt="policy", thread_id="t", provider_session_id="",
+                     on_session_id=lambda _: None, on_message=None, timeout_s=10, model="chosen",
+                     thinking_level="high", strict_read_only=True)
+    for key, value in {"--model": "chosen", "--effort": "high", "--append-system-prompt": "policy",
+                       "--tools": "Read,Glob,Grep"}.items():
+        assert args[args.index(key) + 1] == value
+    assert "default-model" in cli.build_args(thread_id="t")
+
+
+@pytest.mark.parametrize(("mode", "error"), [("reject_model", "unsupported model"), ("normal", "thought_level")])
+def test_acp_rejected_settings_fail_before_prompt(tmp_path, monkeypatch, mode, error):
+    monkeypatch.setenv("FAKE_ACP_MODE", mode)
+    result = AcpHeadlessBackend("dsh", command=_write_fake_acp(tmp_path)).run_turn(
+        prompt="hello", cwd=tmp_path, system_prompt="policy", thread_id="t", provider_session_id="prev",
+        on_session_id=lambda _: None, on_message=None, timeout_s=10, model="chosen", thinking_level="high",
+    )
+    assert not result.ok and error in result.error
+    assert result.telemetry["input_delivery"] == "not_sent"
+
+def test_acp_applies_advertised_effort_and_antigravity_embedded_level(tmp_path, monkeypatch):
+    for provider, model, mode in [("dsh", "chosen", "settings"), ("antigravity", "test-medium", "normal")]:
+        monkeypatch.setenv("FAKE_ACP_MODE", mode)
+        result = AcpHeadlessBackend(provider, command=_write_fake_acp(tmp_path)).run_turn(
+            prompt="hello", cwd=tmp_path, system_prompt="policy", thread_id="t", provider_session_id="",
+            on_session_id=lambda _: None, on_message=None, timeout_s=10, model=model, thinking_level="medium",
+        )
+        assert result.ok and "hello from acp" in result.reply, result.error
+
+
+def test_unsupported_sdk_settings_are_not_silently_filtered(tmp_path, monkeypatch):
+    monkeypatch.delenv("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD", raising=False)
+    monkeypatch.setenv("ZF_KANBAN_AGENT_CLAUDE_DRIVER", "sdk")
+    sdk = SimpleNamespace(ClaudeAgentOptions=lambda cwd, permission_mode, can_use_tool: None)
+    result = ClaudeSdkHeadlessBackend(sdk_module=sdk).run_turn(
+        prompt="hello", cwd=tmp_path, system_prompt="policy", thread_id="t", provider_session_id="",
+        on_session_id=lambda _: None, on_message=None, timeout_s=10, model="chosen", thinking_level="high",
+    )
+    assert not result.ok and "system_prompt" in result.error
+    assert result.telemetry["input_delivery"] == "not_sent"

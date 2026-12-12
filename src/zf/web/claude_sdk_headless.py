@@ -120,6 +120,7 @@ class ClaudeSdkHeadlessBackend:
                 execution_deadline=execution_deadline,
                 image_inputs=image_inputs,
                 thinking_level=thinking_level,
+                model=model,
                 run_id=run_id,
                 run_thread_id=run_thread_id,
                 project_id=project_id,
@@ -149,6 +150,7 @@ class ClaudeSdkHeadlessBackend:
                 on_message=on_message,
                 timeout_s=timeout_s,
                 model=model,
+                thinking_level=thinking_level,
                 run_id=run_id,
                 run_thread_id=run_thread_id,
                 project_id=project_id,
@@ -172,6 +174,7 @@ class ClaudeSdkHeadlessBackend:
         on_message: MessageCallback | None,
         timeout_s: float,
         model: str,
+        thinking_level: str,
         run_id: str,
         run_thread_id: str,
         project_id: str,
@@ -197,13 +200,21 @@ class ClaudeSdkHeadlessBackend:
             if on_message is not None:
                 on_message(msg)
 
-        async def can_use_tool(tool_name: str, tool_input: dict[str, Any], _ctx: Any = None) -> dict[str, Any]:
+        def allow(tool_input: dict[str, Any]) -> Any:
+            cls = getattr(sdk, "PermissionResultAllow", None)
+            return cls(updated_input=tool_input) if cls else {"behavior": "allow", "updatedInput": tool_input}
+
+        def deny(message: str) -> Any:
+            cls = getattr(sdk, "PermissionResultDeny", None)
+            return cls(message=message) if cls else {"behavior": "deny", "message": message}
+
+        async def can_use_tool(tool_name: str, tool_input: dict[str, Any], _ctx: Any = None) -> Any:
             if strict_read_only and tool_name not in {"Read", "Glob", "Grep"}:
-                return {"behavior": "deny", "message": "Read-only worker investigation."}
+                return deny("Read-only worker investigation.")
             if permission_profile in _FULL_ACCESS_PROFILES:
-                return {"behavior": "allow", "updatedInput": tool_input}
+                return allow(tool_input)
             if permission_profile == "read_only" and tool_name in _READ_ONLY_TOOLS:
-                return {"behavior": "allow", "updatedInput": tool_input}
+                return allow(tool_input)
             if on_permission_request is not None:
                 decision = on_permission_request({
                     "provider": self.backend_id,
@@ -213,9 +224,9 @@ class ClaudeSdkHeadlessBackend:
                     "permission_profile": permission_profile,
                 })
                 if bool(decision.get("approved") or str(decision.get("behavior") or "") == "allow"):
-                    return {"behavior": "allow", "updatedInput": decision.get("updatedInput", tool_input)}
-                return {"behavior": "deny", "message": str(decision.get("message") or "denied by operator")}
-            return {"behavior": "deny", "message": f"tool {tool_name!r} denied under {permission_profile!r}"}
+                    return allow(decision.get("updatedInput", tool_input))
+                return deny(str(decision.get("message") or "denied by operator"))
+            return deny(f"tool {tool_name!r} denied under {permission_profile!r}")
 
         options_cls = getattr(sdk, "ClaudeAgentOptions", None) or getattr(sdk, "ClaudeCodeOptions", None)
         option_kwargs: dict[str, Any] = {
@@ -226,17 +237,18 @@ class ClaudeSdkHeadlessBackend:
         if strict_read_only:
             option_kwargs.update(permission_mode="plan", tools=["Read", "Glob", "Grep"])
         if system_prompt.strip():
-            option_kwargs["append_system_prompt"] = system_prompt.strip()
+            option_kwargs["system_prompt"] = {"type": "preset", "preset": "claude_code", "append": system_prompt.strip()}
+        if thinking_level:
+            option_kwargs["effort"] = thinking_level
         if provider_session_id:
             option_kwargs["resume"] = provider_session_id
         if model:
             option_kwargs["model"] = model
-        options = option_kwargs
-        if options_cls is not None:
-            # An older SDK must fail closed if it cannot enforce the tool list.
-            options = options_cls(**option_kwargs) if strict_read_only else _construct_options(options_cls, option_kwargs)
-
+        submitted = False
         try:
+            # Never retry with permission, prompt or model settings silently removed.
+            options = options_cls(**option_kwargs) if options_cls is not None else option_kwargs
+            submitted = True
             stream = sdk.query(prompt=prompt, options=options)
             async for item in stream:
                 if is_agent_session_run_cancelled(key):
@@ -283,19 +295,8 @@ class ClaudeSdkHeadlessBackend:
                 usage=usage,
                 resumed=resumed,
                 error=str(exc),
-                telemetry={"protocol": "claude_agent_sdk", "input_delivery": "unknown"},
+                telemetry={"protocol": "claude_agent_sdk", "input_delivery": "unknown" if submitted else "not_sent"},
             )
-
-
-def _construct_options(cls: Any, kwargs: dict[str, Any]) -> Any:
-    try:
-        return cls(**kwargs)
-    except TypeError:
-        import inspect
-
-        sig = inspect.signature(cls)
-        filtered = {k: v for k, v in kwargs.items() if k in sig.parameters}
-        return cls(**filtered)
 
 
 def _attr_or_key(obj: Any, name: str) -> Any:
