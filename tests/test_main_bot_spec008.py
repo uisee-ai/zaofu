@@ -243,7 +243,10 @@ def test_m1_m2_threads_fts5_compact_queue_lease_and_checkpoints_rewind(
         assert any(f["path"] == "app.py" for f in list_workspace_files(root, query="app"))
         assert "VALUE = 999" in read_workspace_file(root, "app.py")["content"]
 
-        rew = rewind_to_checkpoint(state, root, project_id="default", thread_id=scratch_tid, checkpoint_id=chk["checkpoint_id"], restore_files=True)
+        rewind_args = dict(project_id="default", thread_id=scratch_tid, checkpoint_id=chk["checkpoint_id"])
+        preview = rewind_to_checkpoint(state, root, **rewind_args, preview_only=True)
+        assert preview["overwrite"] == ["app.py"]
+        rew = rewind_to_checkpoint(state, root, **rewind_args, restore_files=True, preview_version=preview["preview_version"])
         assert rew["files_restored"] is True
         assert (root / "app.py").read_text(encoding="utf-8") == "VALUE = 1\n"
 

@@ -125,6 +125,7 @@ def build_webchat_router(
             conversation_id=conversation_id,
             thread_id=thread_id,
             limit=160,
+            visible_only=True,
         )
         payload = {
             "schema_version": "webchat-runtime.v1",

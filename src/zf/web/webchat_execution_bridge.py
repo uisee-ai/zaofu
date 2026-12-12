@@ -7,7 +7,7 @@ import os
 import re
 import threading
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable
 
@@ -401,6 +401,29 @@ def handle_headless_kanban_agent_chat(
     project_id = str(payload.get("project_id") or "")
     conversation_id = str(payload.get("conversation_id") or "")
     run_thread_id = thread_key or str(payload.get("thread_id") or "").strip() or "main"
+    if "page_annotation" in payload:
+        from fastapi import HTTPException
+        from zf.core.config.project_context import ProjectContext
+        from zf.web.main_bot_page_review import validate_annotation
+
+        try:
+            validate_annotation(
+                ProjectContext(project_root, project_root / "zf.yaml", config, state_dir),
+                project_id=project_id, thread_id=run_thread_id, checkout_id=checkout_id,
+                annotation=payload["page_annotation"], message=message,
+            )
+        except (RuntimeError, ValueError, HTTPException, OSError) as exc:
+            return {"_status_code": 409, "ok": False, "status": "stale_annotation", "reason": str(exc)}
+    if "review_notes" in payload:
+        from zf.web.main_bot_review import validate_review_notes
+
+        try:
+            validate_review_notes(
+                state_dir, workdir, project_id=project_id, thread_id=run_thread_id,
+                checkout_id=checkout_id, notes=payload["review_notes"], message=message,
+            )
+        except (RuntimeError, ValueError) as exc:
+            return {"_status_code": 409, "ok": False, "status": "stale_review", "reason": str(exc)}
 
     durable_run = None
     if durable_webchat_enabled():
@@ -444,7 +467,7 @@ def handle_headless_kanban_agent_chat(
         try:
             from zf.web.main_bot_checkpoints import capture_turn_checkpoint
 
-            capture_turn_checkpoint(
+            checkpoint = capture_turn_checkpoint(
                 state_dir,
                 workdir,
                 project_id=project_id,
@@ -454,6 +477,11 @@ def handle_headless_kanban_agent_chat(
                 prompt_preview=message,
                 checkout_id=checkout_id,
             )
+            if checkpoint:
+                durable_run = replace(durable_run, review_checkpoint={
+                    "checkpoint_id": checkpoint["checkpoint_id"], "checkout_id": checkpoint["checkout_id"],
+                    "project_root": project_root, "workdir": workdir.resolve(),
+                })
         except Exception:
             pass
     process_run_id = (

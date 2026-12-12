@@ -93,9 +93,20 @@ export interface ComposerChip {
   mimeType?: string;
   artifactRef?: string;
   lineCount?: number;
+  reviewNotes?: ReviewNote[];
+  pageAnnotation?: { key: string; service_id: string; projectId: string; threadId: string; checkoutId: string };
 }
 
 export interface ReviewNote {
+  projectId: string;
+  threadId: string;
+  checkoutId: string;
+  checkpointId: string;
+  checkId: string;
+  head: string;
+  baseTree: string;
+  targetTree: string;
+  side: "old" | "new";
   id: string;
   file: string;
   lineNumber: number;

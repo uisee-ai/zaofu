@@ -31,7 +31,7 @@ function authHeaders(): Record<string, string> {
     : {};
 }
 
-async function mbFetch<T>(
+export async function mbFetch<T>(
   projectId: string,
   path: string,
   options: {
@@ -157,6 +157,8 @@ export interface MainBotModelCatalog {
 
 export interface MainBotCheckpoint {
   checkpoint_id: string;
+  message_id?: string;
+  checkout_id?: string;
   project_id: string;
   thread_id: string;
   turn_id: string;
@@ -184,7 +186,7 @@ export interface MainBotDiffResponse {
     insertions?: number;
     deletions: number;
   }>;
-  diff: string;
+  diff?: string;
   truncated?: boolean;
 }
 
@@ -421,12 +423,35 @@ export function createMainBotCheckpoint(
   });
 }
 
+export interface MainBotRewindPreview {
+  checkpoint_id: string;
+  checkout_id: string;
+  branch: string;
+  head_sha: string;
+  overwrite: string[];
+  preserve: string[];
+  staged: string[];
+  messages: number;
+  preview_version: string;
+}
+
+export function previewMainBotRewind(
+  projectId: string, threadId: string, checkpointId: string, checkoutId?: string, signal?: AbortSignal,
+): Promise<MainBotRewindPreview> {
+  return mbFetch(projectId, `/threads/${encodeURIComponent(threadId)}/rewind/preview`, {
+    method: "POST",
+    signal,
+    body: { checkpoint_id: checkpointId, checkout_id: checkoutId },
+  });
+}
+
 export function rewindMainBotThread(
   projectId: string,
   threadId: string,
   checkpointId: string,
   restoreFiles: boolean,
   checkoutId?: string,
+  previewVersion?: string,
 ): Promise<{
   ok: boolean;
   checkpoint_id: string;
@@ -436,7 +461,7 @@ export function rewindMainBotThread(
 }> {
   return mbFetch(projectId, `/threads/${encodeURIComponent(threadId)}/rewind`, {
     method: "POST",
-    body: { checkpoint_id: checkpointId, restore_files: restoreFiles, checkout_id: checkoutId },
+    body: { checkpoint_id: checkpointId, restore_files: restoreFiles, checkout_id: checkoutId, preview_version: previewVersion },
   });
 }
 

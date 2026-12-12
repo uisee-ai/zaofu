@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { MainBotReviewPane } from "./MainBotReviewPane";
+import type { useReviewDiff } from "./useReviewDiff";
+import { useEffect, useState } from "react";
+import { useUiPreferences } from "../../app/UiPreferences";
 import {
-  AlertTriangle,
   ArrowUpRight,
   Brain,
-  Check,
   Code2,
   Eye,
   FileCode2,
@@ -15,7 +16,6 @@ import {
   Lock,
   MessageSquareDashed,
   Plus,
-  RefreshCw,
   RotateCcw,
   Save,
   Send,
@@ -28,10 +28,8 @@ import {
   previewMainBotHtml,
   putMainBotMemory,
   readMainBotFile,
-  rewindMainBotThread,
   undoMainBotMemory,
   type MainBotCheckpoint,
-  type MainBotDiffResponse,
   type MainBotMemoryResponse,
   type MainBotPrdApproveResult,
 } from "../../api/mainBotClient";
@@ -56,11 +54,10 @@ interface MainBotRightSurfaceProps {
   userActionRevision: number;
   onSelectTab: (tab: MainBotSurfaceTab) => void;
   onClose: () => void;
-  diff: MainBotDiffResponse | null;
-  onRefreshDiff: () => Promise<void>;
+  review: ReturnType<typeof useReviewDiff>;
   checkpoints: MainBotCheckpoint[];
   onRefreshCheckpoints: () => Promise<void>;
-  onAfterRewind: (info: { checkpointId: string; restoreFiles: boolean }) => Promise<void>;
+  onPreviewRewind: (checkpoint: MainBotCheckpoint) => void;
   memory: MainBotMemoryResponse | null;
   onMemoryUpdated: (next: MainBotMemoryResponse) => void;
   reviewNotes: ReviewNote[];
@@ -80,49 +77,6 @@ interface MainBotRightSurfaceProps {
   onRequestPrdRevision: (title: string, revision: number, sourcePath: string) => void;
   onWorkflowSubmitted: (info: { requestId?: string; runId?: string; routeId?: string }) => Promise<void>;
   onOpenPage?: (page: string) => void;
-}
-
-interface ParsedDiffLine {
-  key: string;
-  file: string;
-  lineNumber: number;
-  kind: "header" | "hunk" | "add" | "del" | "context";
-  text: string;
-}
-
-function parseUnifiedDiff(raw: string): ParsedDiffLine[] {
-  const rows: ParsedDiffLine[] = [];
-  let currentFile = "";
-  let lineNo = 0;
-  const lines = raw.split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (line.startsWith("diff --git ")) {
-      const m = line.match(/ b\/(.+)$/);
-      currentFile = m ? m[1] : currentFile;
-      rows.push({ key: `h-${i}`, file: currentFile, lineNumber: 0, kind: "header", text: currentFile || line });
-      continue;
-    }
-    if (line.startsWith("+++ ") || line.startsWith("--- ") || line.startsWith("index ")) {
-      continue;
-    }
-    if (line.startsWith("@@ ")) {
-      const m = line.match(/\+(\d+)/);
-      lineNo = m ? Math.max(0, Number(m[1]) - 1) : 0;
-      rows.push({ key: `k-${i}`, file: currentFile, lineNumber: lineNo, kind: "hunk", text: line });
-      continue;
-    }
-    if (line.startsWith("+")) {
-      lineNo += 1;
-      rows.push({ key: `a-${i}`, file: currentFile, lineNumber: lineNo, kind: "add", text: line });
-    } else if (line.startsWith("-")) {
-      rows.push({ key: `d-${i}`, file: currentFile, lineNumber: Math.max(1, lineNo), kind: "del", text: line });
-    } else {
-      lineNo += 1;
-      rows.push({ key: `c-${i}`, file: currentFile, lineNumber: lineNo, kind: "context", text: line });
-    }
-  }
-  return rows;
 }
 
 const SURFACE_TABS: Array<{ id: MainBotSurfaceTab; label: string; title: string; icon: typeof GitBranch }> = [
@@ -145,11 +99,10 @@ export function MainBotRightSurface({
   activeTab,
   onSelectTab,
   onClose,
-  diff,
-  onRefreshDiff,
+  review,
   checkpoints,
   onRefreshCheckpoints,
-  onAfterRewind,
+  onPreviewRewind,
   memory,
   onMemoryUpdated,
   reviewNotes,
@@ -170,11 +123,7 @@ export function MainBotRightSurface({
   onWorkflowSubmitted,
   onOpenPage,
 }: MainBotRightSurfaceProps) {
-  // Diff review note inline editor state
-  const [selectedDiffLine, setSelectedDiffLine] = useState<ParsedDiffLine | null>(null);
-  const [noteDraft, setNoteDraft] = useState("");
-  const [diffRefreshing, setDiffRefreshing] = useState(false);
-
+  const { t } = useUiPreferences();
   // Files tab state
   const [fileQuery, setFileQuery] = useState("");
   const [fileList, setFileList] = useState<Array<{ path: string; size: number; kind: string }>>([]);
@@ -249,8 +198,6 @@ export function MainBotRightSurface({
     };
   }, [projectId, previewSourceHtml]);
 
-  const parsedDiff = useMemo(() => parseUnifiedDiff(diff?.diff || ""), [diff?.diff]);
-
   const openFile = async (path: string) => {
     try {
       const res = await readMainBotFile(projectId, path, checkoutId);
@@ -322,24 +269,6 @@ export function MainBotRightSurface({
     }
   };
 
-  const handleRewind = async (checkpointId: string, restoreFiles: boolean) => {
-    setCheckpointBusy(`${checkpointId}:${restoreFiles ? "files" : "chat"}`);
-    setCheckpointNotice("");
-    try {
-      await rewindMainBotThread(projectId, threadId, checkpointId, restoreFiles, checkoutId);
-      await onAfterRewind({ checkpointId, restoreFiles });
-      setCheckpointNotice(
-        restoreFiles
-          ? "Rewound conversation & restored workspace files from checkpoint."
-          : "Rewound conversation context (workspace files untouched).",
-      );
-    } catch (err) {
-      setCheckpointNotice(err instanceof Error ? err.message : "Rewind failed");
-    } finally {
-      setCheckpointBusy(null);
-    }
-  };
-
   const submitSidePrompt = async () => {
     const trimmed = sideInput.trim();
     if (!trimmed || sideBusy) return;
@@ -400,173 +329,15 @@ export function MainBotRightSurface({
           hidden={activeTab !== "diff"}
           data-testid="mb-pane-diff"
         >
-          <div className="mb-pane-toolbar">
-            <div className="mb-diff-summary-meta">
-              <span className="mono mb-branch-chip">
-                <GitBranch size={12} /> {diff?.branch || "workspace"}
-              </span>
-              <span className="mb-stat-add">+{diff?.additions ?? diff?.insertions ?? 0}</span>
-              <span className="mb-stat-del">-{diff?.deletions ?? 0}</span>
-            </div>
-            <button
-              type="button"
-              className="mb-btn-ghost mb-btn-sm"
-              disabled={diffRefreshing}
-              onClick={() => {
-                setDiffRefreshing(true);
-                void onRefreshDiff().finally(() => setDiffRefreshing(false));
-              }}
-            >
-              <RefreshCw size={12} className={diffRefreshing ? "mb-spin" : ""} />
-              <span>Refresh</span>
-            </button>
-          </div>
-
-          {reviewNotes.length > 0 && (
-            <div className="mb-review-notes-banner" data-testid="mb-review-notes-banner">
-              <div className="mb-review-notes-head">
-                <span>
-                  {reviewNotes.length} Review {reviewNotes.length === 1 ? "Note" : "Notes"} ready
-                </span>
-                <button
-                  type="button"
-                  className="mb-btn-primary mb-btn-sm"
-                  data-testid="mb-send-review-notes-btn"
-                  onClick={onSendReviewNotesToComposer}
-                >
-                  <Send size={12} />
-                  <span>Send {reviewNotes.length} to chat</span>
-                </button>
-              </div>
-              <div className="mb-review-notes-list">
-                {reviewNotes.map((rn) => (
-                  <div key={rn.id} className="mb-review-note-chip">
-                    <span className="mono">{rn.file}:{rn.lineNumber}</span>
-                    <span className="mb-review-note-text">{rn.note}</span>
-                    <button
-                      type="button"
-                      className="mb-icon-btn"
-                      aria-label="Remove review note"
-                      onClick={() => onRemoveReviewNote(rn.id)}
-                    >
-                      <X size={11} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {diff?.files?.length ? (
-            <div className="mb-diff-files-strip">
-              {diff.files.map((f) => (
-                <button
-                  key={f.path}
-                  type="button"
-                  className="mb-diff-file-pill"
-                  onClick={() => onAttachFileToComposer(f.path)}
-                  title="Click to attach @file to Composer"
-                >
-                  <FileCode2 size={12} />
-                  <span className="mono">{f.path}</span>
-                  <span className="mb-stat-add">+{f.additions ?? f.insertions ?? 0}</span>
-                  <span className="mb-stat-del">-{f.deletions}</span>
-                </button>
-              ))}
-            </div>
-          ) : null}
-
-          {parsedDiff.length ? (
-            <div className="mb-diff-code" data-testid="mb-diff-viewer">
-              <p className="mb-pane-hint">Click any code line to attach an inline review note.</p>
-              {parsedDiff.map((row) => {
-                if (row.kind === "header") {
-                  return (
-                    <div key={row.key} className="mb-diff-file-header mono">
-                      {row.text}
-                    </div>
-                  );
-                }
-                if (row.kind === "hunk") {
-                  return (
-                    <div key={row.key} className="mb-diff-hunk mono">
-                      {row.text}
-                    </div>
-                  );
-                }
-                const isCommenting = selectedDiffLine?.key === row.key;
-                return (
-                  <div key={row.key}>
-                    <button
-                      type="button"
-                      className={`mb-diff-line kind-${row.kind} ${isCommenting ? "is-selected" : ""}`}
-                      data-testid={`mb-diff-line-${row.kind}`}
-                      onClick={() => {
-                        setSelectedDiffLine(isCommenting ? null : row);
-                        setNoteDraft("");
-                      }}
-                    >
-                      <span className="mb-diff-ln mono">{row.lineNumber}</span>
-                      <span className="mb-diff-txt mono">{row.text || " "}</span>
-                    </button>
-                    {isCommenting && (
-                      <div className="mb-diff-note-editor">
-                        <input
-                          type="text"
-                          autoFocus
-                          className="mb-inline-input"
-                          data-testid="mb-diff-note-input"
-                          placeholder={`Review note on ${row.file}:${row.lineNumber}…`}
-                          value={noteDraft}
-                          onChange={(e) => setNoteDraft(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" && noteDraft.trim()) {
-                              e.preventDefault();
-                              onAddReviewNote({
-                                file: row.file || "workspace",
-                                lineNumber: row.lineNumber,
-                                lineText: row.text,
-                                note: noteDraft.trim(),
-                              });
-                              setSelectedDiffLine(null);
-                              setNoteDraft("");
-                            } else if (e.key === "Escape") {
-                              setSelectedDiffLine(null);
-                            }
-                          }}
-                        />
-                        <button
-                          type="button"
-                          className="mb-btn-primary mb-btn-sm"
-                          data-testid="mb-diff-note-save-btn"
-                          disabled={!noteDraft.trim()}
-                          onClick={() => {
-                            if (!noteDraft.trim()) return;
-                            onAddReviewNote({
-                              file: row.file || "workspace",
-                              lineNumber: row.lineNumber,
-                              lineText: row.text,
-                              note: noteDraft.trim(),
-                            });
-                            setSelectedDiffLine(null);
-                            setNoteDraft("");
-                          }}
-                        >
-                          <Check size={12} /> Add
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="mb-surface-empty">
-              <GitBranch size={20} strokeWidth={1.6} />
-              <p>Working tree is clean.</p>
-              <span className="mb-muted">Uncommitted edits will appear here with line-level review notes.</span>
-            </div>
-          )}
+          <MainBotReviewPane
+            key={review.scope}
+            review={review}
+            notes={reviewNotes}
+            onAdd={onAddReviewNote}
+            onRemove={onRemoveReviewNote}
+            onAttach={onSendReviewNotesToComposer}
+            onAttachFile={onAttachFileToComposer}
+          />
         </section>
 
         {/* 2. FILES TAB */}
@@ -683,20 +454,11 @@ export function MainBotRightSurface({
                     <button
                       type="button"
                       className="mb-btn-ghost mb-btn-sm"
-                      data-testid={`mb-rewind-chat-${chk.checkpoint_id}`}
-                      disabled={checkpointBusy !== null}
-                      onClick={() => void handleRewind(chk.checkpoint_id, false)}
-                    >
-                      <RotateCcw size={12} /> Rewind Chat
-                    </button>
-                    <button
-                      type="button"
-                      className="mb-btn-danger-ghost mb-btn-sm"
                       data-testid={`mb-rewind-files-${chk.checkpoint_id}`}
                       disabled={checkpointBusy !== null}
-                      onClick={() => void handleRewind(chk.checkpoint_id, true)}
+                      onClick={() => onPreviewRewind(chk)}
                     >
-                      <AlertTriangle size={12} /> Chat + Files
+                      <RotateCcw size={12} /> {t("Preview rewind")}
                     </button>
                   </div>
                 </article>

@@ -97,7 +97,15 @@ def build_main_bot_router(
     default_project_id: str = "",
     web_action: Callable[..., dict[str, Any]] | None = None,
 ) -> APIRouter:
+    from zf.web.main_bot_page_review import build_page_review_router
+    from zf.web.main_bot_review_routes import build_main_bot_review_router
+    from zf.web.main_bot_service_routes import build_main_bot_service_router
+
     router = APIRouter()
+    for build_router in (build_main_bot_review_router, build_main_bot_service_router, build_page_review_router):
+        router.include_router(build_router(
+            resolve_ctx=resolve_ctx, mutation_auth_error=mutation_auth_error, session_cookie=session_cookie,
+        ))
 
     def alias_project_id(project_id: str) -> str:
         """Return peer project_id alias ('default' <-> default_project_id) if distinct."""
@@ -612,6 +620,7 @@ def build_main_bot_router(
             raise HTTPException(409, "unable to capture git checkpoint in project root")
         return JSONResponse({"ok": True, "checkpoint": chk}, status_code=201)
 
+    @router.post("/api/projects/{project_id}/main-bot/threads/{thread_id}/rewind/preview")
     @router.post("/api/projects/{project_id}/main-bot/threads/{thread_id}/rewind")
     async def rewind_thread(
         project_id: str,
@@ -625,20 +634,28 @@ def build_main_bot_router(
             return denied
         ctx = resolve_ctx(project_id)
         payload = await _request_json(request)
+        preview_only = request.url.path.endswith("/preview")
+        if not isinstance(payload.get("restore_files", False), bool):
+            raise HTTPException(422, "restore_files must be a boolean")
         try:
-            res = rewind_to_checkpoint(
+            res = await run_in_threadpool(
+                rewind_to_checkpoint,
                 ctx.state_dir,
                 ctx.project_root,
                 project_id=project_id,
                 thread_id=thread_id,
                 checkpoint_id=str(payload.get("checkpoint_id") or ""),
-                restore_files=bool(payload.get("restore_files")),
+                restore_files=payload.get("restore_files") is True,
                 checkout_id=str(payload.get("checkout_id") or ""),
+                preview_only=preview_only,
+                preview_version=str(payload.get("preview_version") or ""),
             )
         except KeyError:
             raise HTTPException(404, "checkpoint not found") from None
         except RuntimeError as exc:
             raise HTTPException(409, str(exc)) from exc
+        if preview_only:
+            return JSONResponse(res)
         emit(ctx, "agent.session.rewound", {
             "project_id": project_id,
             "thread_id": thread_id,

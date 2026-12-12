@@ -877,3 +877,27 @@
     display: none;
   }
 }
+
+/* Preserve the entire diff when its review controls and evidence share the pane. */
+.mb-diff-code, .mb-regression { flex-shrink: 0; }
+.mb-review-toolbar .mb-inline-input { min-width: 0; flex: 1; }
+.mb-diff-summary-meta { flex-wrap: wrap; font-size: var(--text-12); }
+.mb-diff-summary-meta, .mb-diff-file-pill, .mb-diff-hunk, .mb-diff-file-header, .mb-review-note-chip {
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.mb-regression {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 9px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  font-size: var(--text-12);
+  overflow-wrap: anywhere;
+}
+.mb-regression small { color: var(--text-secondary); font-size: var(--text-12); }
+.mb-regression .mb-inline-input { min-width: 0; width: 100%; }
+.mb-regression-result { border-top: 1px solid var(--line-soft); padding-top: 5px; }
+.mb-regression-result summary { cursor: pointer; }
+.mb-regression-result[open] > * + * { display: block; margin: 5px 0; }

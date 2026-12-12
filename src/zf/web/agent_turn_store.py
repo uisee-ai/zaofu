@@ -130,6 +130,7 @@ class AgentTurnStore(AgentTurnLifecycleMixin):
         thread_id: str = "",
         states: Iterable[str] = (),
         limit: int = 100,
+        visible_only: bool = False,
     ) -> list[dict[str, Any]]:
         where: list[str] = []
         args: list[Any] = []
@@ -141,6 +142,9 @@ class AgentTurnStore(AgentTurnLifecycleMixin):
             if value:
                 where.append(f"{column} = ?")
                 args.append(value)
+        if visible_only:
+            where.append("NOT EXISTS (SELECT 1 FROM webchat_message m WHERE m.message_id=webchat_turn.input_message_id "
+                         "AND m.project_id=webchat_turn.project_id AND m.thread_id=webchat_turn.thread_id AND m.hidden=1)")
         state_values = [value for value in states if value]
         if state_values:
             where.append("state IN (" + ",".join("?" for _ in state_values) + ")")

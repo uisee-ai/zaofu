@@ -1,9 +1,12 @@
+import { useReviewDiff } from "./useReviewDiff";
+import { isCurrentNote, reviewChip } from "./reviewModel";
 import { useRunInput } from "./useRunInput";
 import { useChatCheckout } from "./CheckoutBar";
+import { PageReview } from "./PageReview";
 import { currentContextUsage } from "./contextUsage";
 import { chatTitle } from "./types";
 import { useUiPreferences } from "../../app/UiPreferences";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   cancelWebChatQueue,
   controlWebChatTurn,
@@ -15,14 +18,11 @@ import {
   clearMainBotThread,
   compactMainBotThread,
   createMainBotThread,
-  getMainBotDiff,
   getMainBotMemory,
   getMainBotOverview,
   listMainBotCheckpoints,
   patchMainBotThread,
-  rewindMainBotThread,
   type MainBotCheckpoint,
-  type MainBotDiffResponse,
   type MainBotMemoryResponse,
   type MainBotOverview,
   type MainBotThreadSummary,
@@ -104,13 +104,12 @@ export function MainBotPage({
   const [overview, setOverview] = useState<MainBotOverview | null>(null);
   const [activeThreadId, setActiveThreadId] = useState<string>("");
   const [runtime, setRuntime] = useState<WebChatRuntime | null>(null);
-  const [diff, setDiff] = useState<MainBotDiffResponse | null>(null);
   const [checkpoints, setCheckpoints] = useState<MainBotCheckpoint[]>([]);
   const [memory, setMemory] = useState<MainBotMemoryResponse | null>(null);
 
   // Composer state — default provider is Codex per owner preference
   const [draft, setDraft] = useState("");
-  const [chips, setChips] = useState<ComposerChip[]>([]);
+  const [pendingChips, setChips] = useState<ComposerChip[]>([]);
   const [permissionTier, setPermissionTier] = useState<PermissionTier>("ask");
   const [sending, setSending] = useState(false);
 
@@ -118,10 +117,9 @@ export function MainBotPage({
   const [localDividers, setLocalDividers] = useState<MainBotRenderedTurn[]>([]);
   const [optimisticTurns, setOptimisticTurns] = useState<MainBotRenderedTurn[]>([]);
   const [rewindTarget, setRewindTarget] = useState<{
-    turn: MainBotRenderedTurn;
+    prompt?: string;
     checkpoint: MainBotCheckpoint | null;
   } | null>(null);
-  const [rewindBusy, setRewindBusy] = useState(false);
   const [reviewNotes, setReviewNotes] = useState<ReviewNote[]>([]);
   const [sideMessages, setSideMessages] = useState<SideChatMessage[]>([]);
   const [sideBusy, setSideBusy] = useState(false);
@@ -137,6 +135,8 @@ export function MainBotPage({
     setWorkflowSelection(target ? { scope: workflowScope, target } : null);
   const checkout = useChatCheckout(projectId, effectiveThreadId);
   const checkoutId = checkout.selected?.id;
+  const chips = pendingChips.filter((chip) => !chip.reviewNotes || chip.reviewNotes.every((note) =>
+    note.projectId === projectId && note.threadId === effectiveThreadId && note.checkoutId === checkoutId));
   const runInput = useRunInput(projectId, conversationId, effectiveThreadId, checkoutId);
   const activeThread: MainBotThreadSummary | null = useMemo(
     () => overview?.threads.find((t) => t.thread_id === effectiveThreadId) ?? null,
@@ -214,17 +214,8 @@ export function MainBotPage({
     }
   }, [projectId, conversationId, effectiveThreadId, checkoutId]);
 
-  const diffRequest = useRef(0);
-  const loadDiff = useCallback(async () => {
-    const ticket = ++diffRequest.current;
-    if (!projectId) return;
-    try {
-      const value = await getMainBotDiff(projectId, "", checkoutId);
-      if (diffRequest.current === ticket) setDiff(value);
-    } catch {
-      if (diffRequest.current === ticket) setDiff(null);
-    }
-  }, [projectId, checkoutId]);
+  const review = useReviewDiff(projectId, effectiveThreadId, checkoutId);
+  const { diff, loadDiff } = review;
 
   const loadCheckpoints = useCallback(async () => {
     if (!projectId || !effectiveThreadId) return;
@@ -253,8 +244,6 @@ export function MainBotPage({
     void loadOverview();
     void loadMemory();
   }, [projectId, loadOverview, loadMemory]);
-
-  useEffect(() => { setDiff(null); void loadDiff(); }, [loadDiff]);
 
   // Reload thread-scoped runtime & checkpoints when switching threads
   useEffect(() => {
@@ -400,23 +389,13 @@ export function MainBotPage({
   const handleArchiveThread = (t: MainBotThreadSummary) => patchThreadFlag(t.thread_id, { archived: !t.archived });
 
   // Review notes -> Composer
+  const scopedNotes = reviewNotes.filter((n) =>
+    n.projectId === projectId && n.threadId === effectiveThreadId && n.checkoutId === checkoutId);
   const handleSendReviewNotesToComposer = () => {
-    if (!reviewNotes.length) return;
-    const formatted = reviewNotes
-      .map((n) => `- ${n.file}:${n.lineNumber} (\`${n.lineText.trim().slice(0, 60)}\`): ${n.note}`)
-      .join("\n");
-    setChips((prev) => [
-      ...prev,
-      {
-        id: `review-notes:${Date.now()}`,
-        kind: "review_notes",
-        label: `${reviewNotes.length} Diff Review Note${reviewNotes.length > 1 ? "s" : ""}`,
-        detail: formatted,
-        value: `Review notes from workspace diff:\n${formatted}`,
-      },
-    ]);
-    setReviewNotes([]);
-    flashStatus("Review notes attached to the composer");
+    if (!scopedNotes.length) return;
+    setChips((prev) => [...prev, reviewChip(scopedNotes)]);
+    setReviewNotes((prev) => prev.filter((n) => !scopedNotes.includes(n)));
+    flashStatus(t("Review notes attached to the composer"));
   };
 
   // Side Chat (/btw) isolated execution
@@ -579,6 +558,25 @@ export function MainBotPage({
     const tierMeta = PERMISSION_TIERS.find((t) => t.id === permissionTier) ?? PERMISSION_TIERS[1];
 
     if (runInput.pending?.input.composedMessage === composedMessage) mode = runInput.pending.mode;
+    const pageChip = chips.find((chip) => chip.pageAnnotation);
+    const pageNote = pageChip?.pageAnnotation;
+    if (pageNote && (mode !== "send" || pageNote.projectId !== projectId
+      || pageNote.threadId !== effectiveThreadId || pageNote.checkoutId !== checkoutId)) {
+      flashStatus(t("Send page evidence in its original thread and worktree after the current turn."));
+      return;
+    }
+    if (pageChip?.dataUrl) {
+      imageInputs.push({ name: "selection.png", mime_type: "image/png", data_url: pageChip.dataUrl });
+    }
+    const attachedNotes = chips.flatMap((chip) => chip.reviewNotes || []);
+    if (attachedNotes.length && mode !== "send") {
+      flashStatus(t("Send review notes after the current turn finishes."));
+      return;
+    }
+    if (attachedNotes.some((note) => !isCurrentNote(note, projectId, effectiveThreadId, diff))) {
+      flashStatus(t("Review version changed. Refresh the diff and reselect the lines."));
+      return;
+    }
     if (mode !== "send") {
       setSending(true);
       try {
@@ -599,7 +597,7 @@ export function MainBotPage({
       return;
     }
     setDraft("");
-    setChips([]);
+    setChips((items) => items.filter((item) => !chips.includes(item)));
     setSending(true);
 
     try {
@@ -621,6 +619,8 @@ export function MainBotPage({
           project_id: projectId,
           conversation_id: conversationId,
           message: composedMessage,
+          review_notes: attachedNotes.length ? attachedNotes : undefined,
+          page_annotation: pageNote ? { key: pageNote.key, service_id: pageNote.service_id } : undefined,
           thread_key: effectiveThreadId,
           checkout_id: checkoutId,
           backend: provider,
@@ -643,7 +643,7 @@ export function MainBotPage({
       flashStatus(err instanceof Error ? err.message : "Failed to send message");
       setOptimisticTurns([]);
       setDraft(rawText);
-      setChips(chips);
+      setChips((items) => [...items, ...chips]);
       void checkout.refresh();
     } finally {
       setSending(false);
@@ -689,46 +689,20 @@ export function MainBotPage({
     });
   };
 
-  const handleConfirmRewind = async (editedPrompt: string, restoreFiles: boolean) => {
-    if (!rewindTarget) return;
-    setRewindBusy(true);
-    try {
-      if (rewindTarget.checkpoint) {
-        await rewindMainBotThread(
-          projectId,
-          effectiveThreadId,
-          rewindTarget.checkpoint.checkpoint_id,
-          restoreFiles,
-          checkoutId,
-        );
-        setLocalDividers((prev) => [
-          ...prev,
-          {
-            id: `rewind-${Date.now()}`,
-            role: "system",
-            content: restoreFiles ? "Conversation & workspace files restored." : "Conversation context rewound.",
-            ts: new Date().toISOString(),
-            state: "completed",
-            parts: [],
-            dividerKind: "rewind",
-          },
-        ]);
-        await Promise.all([loadRuntime(), loadDiff(), loadCheckpoints(), loadOverview()]);
-      }
-      setDraft(editedPrompt);
-      setRewindTarget(null);
-      flashStatus(
-        rewindTarget.checkpoint
-          ? restoreFiles
-            ? "Rewound conversation & restored files — edited prompt ready"
-            : "Rewound conversation context — edited prompt ready"
-          : "Prompt loaded into Composer",
-      );
-    } catch (err) {
-      flashStatus(err instanceof Error ? err.message : "Rewind failed");
-    } finally {
-      setRewindBusy(false);
+  const handleAfterRewind = async (editedPrompt: string | undefined, restoreFiles: boolean) => {
+    if (editedPrompt !== undefined) setDraft(editedPrompt);
+    setRewindTarget(null);
+    if (!rewindTarget?.checkpoint) {
+      flashStatus("Prompt loaded into Composer");
+      return;
     }
+    const content = restoreFiles ? "Conversation and workspace files restored." : "Conversation context rewound.";
+    setLocalDividers((prev) => [...prev, {
+      id: `rewind-${Date.now()}`, role: "system", content, ts: new Date().toISOString(),
+      state: "completed", parts: [], dividerKind: "rewind",
+    }]);
+    flashStatus(content);
+    await Promise.all([loadRuntime(), loadDiff(), loadCheckpoints(), loadOverview()]);
   };
 
   const handleForkTurn = async (turn: MainBotRenderedTurn) => {
@@ -818,16 +792,12 @@ export function MainBotPage({
           }}
           onForkTurn={(turn) => void handleForkTurn(turn)}
           onEditRewindTurn={(turn) => {
-            const matched =
-              (turn.checkpointId
-                ? checkpoints.find((c) => c.checkpoint_id === turn.checkpointId)
-                : undefined)
-              || (turn.turnId
-                ? checkpoints.find((c) => c.turn_id === turn.turnId)
-                : undefined)
-              || checkpoints[0]
-              || null;
-            setRewindTarget({ turn, checkpoint: matched });
+            const matched = checkpoints.find((c) => c.thread_id === effectiveThreadId && (
+              (turn.messageId && c.message_id === turn.messageId)
+              || (turn.checkpointId && c.checkpoint_id === turn.checkpointId)
+              || (turn.turnId && c.turn_id === turn.turnId)
+            ));
+            setRewindTarget({ prompt: turn.content, checkpoint: matched ?? null });
           }}
           onOpenDiffSurface={() => openRightTabByUser("diff")}
           onOpenCheckpointsSurface={() => openRightTabByUser("checkpoints")}
@@ -902,28 +872,13 @@ export function MainBotPage({
           userActionRevision={userActionRevision}
           onSelectTab={(tab) => openRightTabByUser(tab)}
           onClose={() => setRightOpen(false)}
-          diff={diff}
-          onRefreshDiff={loadDiff}
+          review={review}
           checkpoints={checkpoints}
           onRefreshCheckpoints={loadCheckpoints}
-          onAfterRewind={async ({ restoreFiles }) => {
-            setLocalDividers((prev) => [
-              ...prev,
-              {
-                id: `rewind-${Date.now()}`,
-                role: "system",
-                content: restoreFiles ? "Conversation & workspace files restored." : "Conversation context rewound.",
-                ts: new Date().toISOString(),
-                state: "completed",
-                parts: [],
-                dividerKind: "rewind",
-              },
-            ]);
-            await Promise.all([loadRuntime(), loadDiff(), loadCheckpoints(), loadOverview()]);
-          }}
+          onPreviewRewind={(checkpoint) => setRewindTarget({ checkpoint })}
           memory={memory}
           onMemoryUpdated={setMemory}
-          reviewNotes={reviewNotes}
+          reviewNotes={scopedNotes}
           onAddReviewNote={(note) => setReviewNotes((prev) => [...prev, { ...note, id: `rn-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`, createdAt: new Date().toISOString() }])}
           onRemoveReviewNote={(id) => setReviewNotes((prev) => prev.filter((n) => n.id !== id))}
           onSendReviewNotesToComposer={handleSendReviewNotesToComposer}
@@ -970,13 +925,31 @@ export function MainBotPage({
         />
       )}
 
+      {checkout.openedService && (
+        <PageReview
+          key={JSON.stringify([projectId, effectiveThreadId, checkout.openedService.service_id])}
+          projectId={projectId} threadId={effectiveThreadId} service={checkout.openedService}
+          branch={checkout.selected?.branch || ""}
+          onClose={() => checkout.setOpenedService(null)}
+          onAttach={(chip) => setChips((prev) => [...prev.filter((c) => !c.pageAnnotation), chip])}
+          onReview={() => {
+            checkout.setOpenedService(null);
+            if (review.selected) review.select("");
+            else void loadDiff();
+            openRightTabByUser("diff");
+          }}
+        />
+      )}
       {rewindTarget && (
         <MainBotRewindModal
-          originalPrompt={rewindTarget.turn.content}
+          key={JSON.stringify([projectId, effectiveThreadId, checkoutId, rewindTarget.checkpoint?.checkpoint_id])}
+          projectId={projectId}
+          threadId={effectiveThreadId}
+          checkoutId={checkoutId}
+          originalPrompt={rewindTarget.prompt}
           checkpoint={rewindTarget.checkpoint}
-          busy={rewindBusy}
           onClose={() => setRewindTarget(null)}
-          onConfirm={handleConfirmRewind}
+          onRewound={handleAfterRewind}
         />
       )}
     </div>

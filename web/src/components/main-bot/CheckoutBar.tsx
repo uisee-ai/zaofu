@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Folder, GitBranch, HardDrive } from "lucide-react";
 import { getChatCheckouts, selectChatBranch, type ChatCheckoutCatalog } from "../../api/mainBotClient";
 import { useUiPreferences } from "../../app/UiPreferences";
+import type { ServiceBinding } from "../../api/mainBotServiceClient";
+import { CheckoutService } from "./CheckoutService";
 
 function savedCheckout(key: string) {
   try { return localStorage.getItem(key) || ""; } catch { return ""; }
@@ -16,6 +18,11 @@ export function useChatCheckout(project: string, thread: string) {
   const [error, setError] = useState("");
   const catalog = data?.scope === key ? data.catalog : undefined;
   const selected = catalog?.worktrees.find((item) => item.id === data?.id);
+  const [opened, setOpened] = useState<{ scope: string; binding: ServiceBinding } | null>(null);
+  const openedService = opened?.scope === key && opened.binding.checkout_id === selected?.id ? opened.binding : null;
+  const setOpenedService = useCallback((binding: ServiceBinding | null) => {
+    setOpened(binding ? { scope: key, binding } : null);
+  }, [key]);
 
   const refresh = useCallback(async () => {
     if (selecting.current) return;
@@ -36,6 +43,7 @@ export function useChatCheckout(project: string, thread: string) {
 
   useEffect(() => {
     selecting.current = false;
+    setOpened(null);
     setBusy(false);
     setError("");
     void refresh();
@@ -59,6 +67,7 @@ export function useChatCheckout(project: string, thread: string) {
       if (ticket !== revision.current) return false;
       if (!next.worktrees.some((item) => item.id === next.selected_id)) throw new Error("The worktree changed. Refresh and select again.");
       try { localStorage.setItem(key, next.selected_id); } catch { /* Still available in this tab. */ }
+      setOpened(null);
       setData({ scope: key, catalog: next, id: next.selected_id });
       return true;
     } catch (err) {
@@ -83,7 +92,7 @@ export function useChatCheckout(project: string, thread: string) {
     return select(() => selectChatBranch(project, selected.id, name, create));
   }
 
-  return { catalog, selected, busy, error, choose, branch, refresh,
+  return { project, thread, openedService, setOpenedService, catalog, selected, busy, error, choose, branch, refresh,
     ready: !busy && !!catalog && (!!selected || (!catalog.worktrees.length && !data?.id)) };
 }
 
@@ -123,6 +132,8 @@ export function CheckoutBar({ state, disabled }: { state: ChatCheckoutState; dis
             <option key={name} value={name}>{name}</option>)}
           <option value=":new">{t("New branch and worktree…")}</option>
         </>} />
+      {selected && <CheckoutService key={selected.id} project={state.project} checkout={selected.id}
+        branch={selected.branch || detached} disabled={locked} onOpen={state.setOpenedService} />}
     </>}
     {catalog && !catalog.worktrees.length && <span>{t("No Git worktrees")}</span>}
     {newBranch !== null && selected && <form className="mb-branch-form" onSubmit={async (e) => {

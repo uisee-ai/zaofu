@@ -217,3 +217,12 @@ uv run zf doctor
 ```
 
 For browser validation and real E2E, see [Web Maintenance and E2E Validation](operations/web-maintainer-validation.en.md).
+
+### Fix a page in a Git worktree
+
+1. Choose the worktree and branch below the composer. Open **Worktree service** and review the directory, source and command. Only approve trusted scripts. They run as your local user. A remembered approval expires when you switch worktrees or the version changes.
+2. Optional setup uses `project.scripts.setup` in `zf.yaml`. Setup requiring an environment occupancy check needs Linux procfs. The foreground server must read the assigned `HOST=127.0.0.1` and `PORT`. It uses `scripts.dev` or `scripts.start` in the selected worktree's `package.json`. Check the log if the address remains unconfirmed. You can edit without a launch command.
+3. Choose **Open**, select incorrect text on the service home page and describe the expected behavior. For client-side rendering, use a local `mcp/playwright:latest` Docker image. Review the offline, redacted layout. Choose whether to share the URL, element location and cropped image before attaching the note to the original chat. Keep credentials out of notes.
+4. **Diff** shows changes since HEAD or a turn with both snapshots. Select deleted lines by their original line numbers. Confirm a Node or pytest test file to run local project code, which can change files. Run the same test before and after the fix. Older results are marked stale.
+5. Reopen the same service and choose **Recheck last annotation**. Compare the page, diff and test results separately. Only the home page is read. Clicks, sign-in and payments remain unverified. Reselect the target if the service, worktree or page context changes.
+6. To undo a turn, preview it in **Saved**. Chat-only rewind leaves all files intact. Stop this worktree’s service and writers before restoring files. Review the paths to overwrite. Restoration preserves the Git index and newly added files. Refresh a stale preview before confirming.

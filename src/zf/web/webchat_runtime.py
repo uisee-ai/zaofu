@@ -44,6 +44,7 @@ class DurableWebChatRun:
     claim: TurnClaim
     tool_catalog_digest: str
     permission_digest: str = ""
+    review_checkpoint: dict[str, Any] | None = None
 
 
 def prepare_durable_webchat_run(
@@ -375,6 +376,10 @@ def mark_durable_run_running(
 
 
 def fail_durable_run(state_dir: Path, run: DurableWebChatRun, *, reason: str) -> bool:
+    if run.review_checkpoint:
+        from zf.web.main_bot_review import finish_turn_review
+
+        finish_turn_review(state_dir, run.review_checkpoint)
     try:
         AgentTurnStore(state_dir).settle(run.claim, state="failed", reason=reason)
     except AgentTurnConflict:
@@ -455,6 +460,11 @@ def settle_durable_reply(
         )
     except AgentTurnConflict:
         return {"state": store.get(run.turn_id)["state"], "applied": False}
+
+    if run.review_checkpoint:
+        from zf.web.main_bot_review import finish_turn_review
+
+        finish_turn_review(state_dir, run.review_checkpoint)
 
     pending = store.list_interactions(
         turn_id=run.turn_id, status="pending", limit=2,

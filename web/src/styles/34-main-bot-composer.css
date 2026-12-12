@@ -837,7 +837,24 @@
 }
 
 .mb-rewind-modal {
-  width: min(520px, 100%);
+  width: min(560px, 100%);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.mb-rewind-preview {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  font-size: var(--text-13);
+}
+
+.mb-rewind-preview .mono {
+  white-space: pre-wrap;
+  font-size: var(--text-12);
 }
 
 .mb-rewind-choice-row {
@@ -845,20 +862,6 @@
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
-}
-
-.mb-rewind-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  border-radius: 7px;
-  background: var(--surface-2);
-  color: var(--text-tertiary);
-  font-size: var(--text-12);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* Command Palette Main Bot FTS5 hit wrapping */

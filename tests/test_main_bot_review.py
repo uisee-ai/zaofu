@@ -1,0 +1,272 @@
+"""Main Agent 06: real Git snapshots and independent processes, simulated provider transport."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from zf.web.agent_artifact_store import AgentArtifactStore
+from zf.web.chat_checkout import checkout_catalog, resolve_checkout, select_branch
+from zf.web.headless_agent import HeadlessTurnResult, KanbanHeadlessAgent
+from zf.web.main_bot_review import review_rows
+from zf.web.main_bot_review_routes import build_main_bot_review_router
+from zf.web.server import create_app
+
+AUTH = {"x-zf-web-token": "review-test"}
+URL = "/api/projects/default/main-bot/threads/orders/review"
+
+
+@pytest.mark.parametrize("method", ["GET", "POST"])
+def test_review_auth_precedes_project_lookup_and_body_parsing(method):
+    calls = []
+
+    def deny(action, **kwargs):
+        calls.append((action, kwargs))
+        return {"_status_code": 403, "ok": False, "status": "disabled"}
+
+    app = FastAPI()
+    app.include_router(build_main_bot_review_router(
+        resolve_ctx=lambda _: pytest.fail("unauthorized project lookup"),
+        mutation_auth_error=deny, session_cookie=lambda request: request.cookies.get("test"),
+    ))
+    with TestClient(app, cookies={"test": "session"}) as client:
+        response = (client.get(URL, params={"checkout_id": "untrusted"}) if method == "GET"
+                    else client.post(URL + "/checks", content="invalid body"))
+    assert response.status_code == 403 and response.json()["status"] == "disabled"
+    assert calls == [("chat-orchestrator", {
+        "authorization": None, "x_zf_web_token": None, "web_session_token": "session",
+    })]
+
+
+def git(root: Path, *args: str) -> str:
+    return subprocess.check_output([
+        "git", "-C", str(root), "-c", "user.name=Test", "-c", "user.email=tests@example.invalid", *args,
+    ], text=True).strip()
+
+
+@pytest.fixture
+def lab(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", AUTH["x-zf-web-token"])
+    monkeypatch.setenv("ZF_KANBAN_WEBCHAT_RUNTIME", "durable")
+    monkeypatch.setenv("ZF_WORKSPACE_HOME", str(tmp_path / "user-home"))
+    root = tmp_path / "project"
+    root.mkdir()
+    git(root, "init", "-q", "-b", "main")
+    (root / "cart notes.ts").write_text("\n".join(map(str, range(1, 10))) + "\nold ten\nold eleven\nafter\ntail\n")
+    (root / "total.cjs").write_text("module.exports = (p, q) => p + q;\n")
+    git(root, "add", "--", "cart notes.ts", "total.cjs")
+    git(root, "commit", "-qm", "fixture")
+    state = root / "custom-state"
+    state.mkdir()
+    (state / "kanban.json").write_text("[]")
+    (state / "events.jsonl").touch()
+    source = checkout_catalog(root)["default_id"]
+    checkout = select_branch(root, state, source=source, branch="orders", create=True)
+    cwd = resolve_checkout(root, checkout)
+    prompts: list[str] = []
+
+    class Backend:
+        backend_id = "codex-headless"
+
+        def available(self) -> bool:
+            return True
+
+        def run_turn(self, *, prompt: str, cwd: Path, thread_id: str, **kwargs: Any) -> HeadlessTurnResult:
+            prompts.append(prompt)
+            if len(prompts) == 1:
+                (cwd / "total.cjs").write_text("module.exports = (p, q) => p * q;\n")
+            elif len(prompts) == 2:
+                path = cwd / "cart notes.ts"
+                path.write_text(path.read_text().replace("old ten\nold eleven\n", ""))
+                (cwd / "new.ts").write_text("new file\n")
+            else:
+                (cwd / "total.cjs").write_text(
+                    "module.exports = (p, q) => { if (q < 0) throw new RangeError(); return p * q };\n"
+                )
+            return HeadlessTurnResult(
+                ok=True, status="completed", backend=self.backend_id, thread_id=thread_id,
+                provider_session_id="test-session", reply="Fixed", messages=[], usage={},
+            )
+
+    def agent(**kwargs):
+        return KanbanHeadlessAgent(state_dir=state, project_root=root, backends={"codex-headless": Backend()})
+
+    monkeypatch.setattr("zf.web.observability.create_observed_headless_agent", agent)
+    with TestClient(create_app(state, project_root=root)) as client:
+        def send(message, **extra):
+            return client.post("/api/actions/chat-orchestrator", headers=AUTH, json={
+                "project_id": "default", "thread_key": "orders", "checkout_id": checkout,
+                "backend": "codex-headless", "permission_profile": "workspace_writer",
+                "message": message, "sync": True, **extra,
+            })
+
+        def view(**params):
+            res = client.get(URL, headers=AUTH, params={"checkout_id": checkout, **params})
+            assert res.status_code == 200, res.text
+            return res.json()
+
+        yield client, send, view, prompts, root, cwd, state
+
+
+def test_deleted_anchors_with_hunk_metadata_and_no_final_newline():
+    rows = review_rows({
+        "files": [{"path": "cart.ts"}],
+        "diff": "diff --git a/cart.ts b/cart.ts\n--- a/cart.ts\n+++ b/cart.ts\n"
+                "@@ -8,6 +8,4 @@\n before\n keep\n-old ten\n-old eleven\n after\n tail\n"
+                "@@ -29 +27 @@\n--- content\n\\ No newline at end of file\n+++ content\n",
+    })
+    assert [(r["side"], r["lineNumber"]) for r in rows if r.get("side")] == [
+        ("new", 8), ("new", 9), ("old", 10), ("old", 11), ("new", 10), ("new", 11),
+        ("old", 29), ("new", 27),
+    ]
+
+
+def test_real_turn_boundaries_scope_repair_and_stale_refusal(lab):
+    client, send, view, prompts, root, cwd, state = lab
+    index = git(cwd, "write-tree")
+    send("Multiply").raise_for_status()
+    (cwd / "between.txt").write_text("operator edit")
+    send("Trim two lines").raise_for_status()
+    all_changes = view()
+    assert {f["path"] for f in all_changes["files"]} == {"total.cjs", "between.txt", "cart notes.ts", "new.ts"}
+    second, first = all_changes["turns"]
+    assert [f["path"] for f in view(checkpoint_id=first["checkpoint_id"])["files"]] == ["total.cjs"]
+    scope = {"checkout_id": all_changes["checkout_id"], "checkpoint_id": second["checkpoint_id"]}
+    changes = view(**scope)
+    assert {f["path"] for f in changes["files"]} == {"cart notes.ts", "new.ts"}
+    notes = [
+        {"projectId": "default", "threadId": "orders", "checkoutId": changes["checkout_id"],
+         "checkpointId": changes["checkpoint_id"], "baseTree": changes["base_tree"],
+         "targetTree": changes["target_tree"], "head": changes["head"], "file": row["file"],
+         "side": row["side"], "lineNumber": row["lineNumber"], "lineText": row["text"],
+         "note": "Repair negative quantities"}
+        for row in changes["rows"] if row["kind"] == "del"
+    ]
+    assert [n["lineNumber"] for n in notes] == [10, 11]
+    denied = client.get(URL, params=scope)
+    assert denied.status_code in {401, 403} and "new.ts" not in denied.text
+    assert client.get(URL.replace("orders", "other"), headers=AUTH, params=scope).status_code == 409
+    primary = checkout_catalog(root)["default_id"]
+    assert client.get(URL, headers=AUTH, params={**scope, "checkout_id": primary}).status_code == 409
+    assert view(checkout_id=primary)["files"] == []
+    for bad in ({"lineNumber": 9}, {"side": "new"}, {"lineText": "unrelated"}, {"threadId": "elsewhere"}):
+        assert send("Bad anchor", review_notes=[{**notes[0], **bad}]).status_code == 409
+    assert len(prompts) == 2
+    assert send("Altered message", review_notes=notes).status_code == 409
+    repair = "\n".join(
+        f"- cart notes.ts (old:{n['lineNumber']}) {changes['base_tree']} → {changes['target_tree']}\n"
+        f"  Selected diff line: {json.dumps(n['lineText'])}\n  Request: {n['note']}" for n in notes
+    )
+    send(repair, review_notes=notes).raise_for_status()
+    assert all(text in prompts[-1] for text in ("old:10", "old:11", "Repair negative quantities"))
+    assert view(**scope)["stale"]
+    stale = send("Attempt stale repair", review_notes=notes)
+    assert stale.status_code == 409 and "reselect" in stale.text and len(prompts) == 3
+    assert git(cwd, "write-tree") == index
+    assert "p + q" in (root / "total.cjs").read_text()
+
+
+def _request(view, key):
+    test, = view["tests"]
+    return {
+        **test, "request_id": key, "confirmed": True, "checkout_id": view["checkout_id"],
+        "tree": view["workspace_tree"], "head": view["head"],
+    }
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires a local Node test runner")
+def test_real_red_green_independent_node_checks_and_replay(lab):
+    client, send, view, prompts, root, cwd, state = lab
+    send("Multiply").raise_for_status()
+    send("Trim").raise_for_status()
+    (cwd / "total.test.cjs").write_text(
+        "const test = require('node:test'); const assert = require('node:assert/strict');\n"
+        "const total = require('./total.cjs');\n"
+        "test('negative quantity', () => assert.throws(() => total(7, -1), RangeError));\n"
+    )
+    request = _request(view(), "red")
+    url = URL + "/checks"
+    assert client.post(url, json=request).status_code in {401, 403}
+    for bad in ({"confirmed": False}, {"path": "../../total.test.cjs"}, {"command": "node anything"},
+                {"tree": "wrong"}, {"blob": "wrong"}, {"status": "passed"}):
+        assert client.post(url, headers=AUTH, json={**request, **bad}).status_code == 409
+    red = client.post(url, headers=AUTH, json=request).json()["check"]
+    assert red["status"] == "failed" and "negative quantity" in red["summary"], red
+    assert client.post(url, headers=AUTH, json=request).json()["replayed"]
+    assert len(view()["checks"]) == 1
+    denied = client.get(URL, params={"checkout_id": request["checkout_id"]}, headers={"x-zf-web-token": "wrong"})
+    assert denied.status_code in {401, 403} and "negative quantity" not in denied.text
+    assert client.get(URL.replace("orders", "other"), headers=AUTH, params={
+        "checkout_id": request["checkout_id"],
+    }).json()["checks"] == []
+    send("Fix the regression").raise_for_status()
+    assert client.post(url, headers=AUTH, json={**request, "request_id": "old"}).status_code == 409
+    updated = _request(view(), "green")
+    green = client.post(url, headers=AUTH, json=updated).json()["check"]
+    assert green["status"] == "passed" and green["previous_failure_id"] == red["id"], green
+    assert green["tree"] != red["tree"] and green["blob"] == red["blob"]
+    paired = view(check_id=green["id"])
+    assert [f["path"] for f in paired["files"]] == ["total.cjs"]
+    assert [c["stale"] for c in paired["checks"]] == [False, True]
+    assert client.post(url, headers=AUTH, json={**updated, "request_id": "red"}).status_code == 409
+    assert client.post(url.replace("orders", "other"), headers=AUTH, json=updated).status_code == 409
+    assert client.get(URL.replace("orders", "other"), headers=AUTH, params={
+        "checkout_id": updated["checkout_id"], "check_id": green["id"],
+    }).status_code == 409
+    (cwd / "untracked").write_text("later")
+    assert all(row["stale"] for row in view()["checks"])
+    assert client.post(url, headers=AUTH, json=updated).json()["check"]["stale"]
+    artifact = AgentArtifactStore(state).get(green["artifact_ref"].split("//")[1], project_id="default")
+    assert artifact["digest"] == green["digest"]
+    events = [json.loads(line) for line in (state / "events.jsonl").read_text().splitlines()]
+    assert len([e for e in events if e["type"] == "agent.review.checked"]) == 2
+
+
+def test_modified_test_or_changed_worktree_cannot_claim_regression(lab):
+    client, _, view, _, root, cwd, state = lab
+    path = cwd / "test_total.py"
+    path.write_text("def test_total(): assert 1 == 2\n")
+    (cwd / "test_link.py").symlink_to(path)
+    url = URL + "/checks"
+
+    def run(key):
+        response = client.post(url, headers=AUTH, json=_request(view(), key))
+        assert response.status_code == 200, response.text
+        return response.json()["check"]
+
+    assert run("failure")["status"] == "failed"
+    path.write_text("def test_total(): assert 1 == 1\n")
+    different = run("different")
+    assert different["status"] == "passed" and not different["previous_failure_id"]
+    path.write_text("def test_total(): open('changed-during-run', 'w').close()\n")
+    changed = run("drift")
+    assert changed["status"] == "changed" and changed["stale"]
+
+
+def test_runner_uses_only_the_confirmed_file_and_does_not_inherit_credentials(lab):
+    client, _, view, _, root, cwd, state = lab
+    (cwd / "pytest.py").write_text("raise RuntimeError('local runner replaced pytest')\n")
+    (cwd / "test_*.py").write_text("raise RuntimeError('must not run via wildcard')\n")
+    (cwd / "test_scope.py").write_text(
+        "import os\n"
+        "def test_scope():\n"
+        "    assert 'ZF_WEB_ACTION_TOKEN' not in os.environ\n"
+        "    print('Authorization: Bearer private-value')\n"
+        "    assert False\n"
+    )
+    (cwd / "secrets.txt").write_text("Authorization: Bearer private-value\nkeep\n")
+    preview = view()
+    assert "private-value" not in json.dumps(preview["rows"])
+    assert next(row for row in preview["rows"] if row["text"] == "+keep")["lineNumber"] == 2
+    request = _request(preview, "safety")
+    assert request["path"] == "test_scope.py"
+    result = client.post(URL + "/checks", headers=AUTH, json=request).json()["check"]
+    assert result["status"] == "failed" and "assert False" in result["summary"]
+    assert "private-value" not in result["summary"]
