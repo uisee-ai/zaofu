@@ -241,7 +241,7 @@ export interface MainBotSkill {
   kind: string;
   description: string;
   source: string;
-  publication: "developer_mirrors" | "role_or_on_demand" | "project";
+  publication: "developer_mirrors" | "explicit_only" | "role_or_on_demand" | "project";
   mirror_status: "matched" | "missing_source" | "missing_mirror" | "drifted" | "undeclared" | "unverified" | "not_applicable";
   provider_source: string;
   mirror_source: string;

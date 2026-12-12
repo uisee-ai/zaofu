@@ -1,6 +1,7 @@
 ---
 name: zf-workflow-start-planner
-description: "Use when a ZaoFu operator, Kanban Agent, Channel member, or Coding Agent must classify a tracked Task, clarify missing workflow inputs, recommend one active workflow route, or create a durable workflow-start proposal through zf CLI. Do not use to bypass approval, invent workflow stages, or write runtime truth."
+description: "Plan a tracked task from the active workflow catalog. Clarify inputs and propose a route for owner approval."
+disable-model-invocation: true
 ---
 
 # ZaoFu Workflow Start Planner

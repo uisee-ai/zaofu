@@ -42,6 +42,9 @@ def test_project_method_distribution_is_complete(name: str) -> None:
     assert canonical
     for tree in ("skills", ".codex/skills", ".claude/skills"):
         bundle = ROOT / tree / name
+        if tree != "skills" and name == "zf-harness-verification-checklist":
+            assert not bundle.exists()
+            continue
         assert _files(bundle) == canonical
         _check_links(bundle)
         assert not read_skill_metadata(bundle / "SKILL.md", expected_name=name).warnings

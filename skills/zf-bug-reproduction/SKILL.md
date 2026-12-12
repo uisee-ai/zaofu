@@ -1,6 +1,6 @@
 ---
 name: zf-bug-reproduction
-description: "Use when investigating or fixing a software bug in a ZaoFu workflow or Agent session so reproduction, root-cause proof, and regression testing strictly precede implementation. Do not use to bypass independent Verify or skip failing-test proof."
+description: "Reproduce a reported ZaoFu defect, isolate the cause and check a fix. Use for local failures, not CI classification."
 ---
 
 # ZaoFu Bug Reproduction Protocol

@@ -133,6 +133,7 @@ export const CHINESE_MESSAGES: Record<string, string> = {
   "Saving credentials requires write access.": "保存凭据需要写入权限。",
   "Save a project credential, then copy its reference to attach it to a message.": "保存项目凭据后，可复制引用并附加到消息。",
   "Prompt stash": "草稿箱", "Save draft": "保存草稿", "Use ⌘/Ctrl+S to save a draft.": "按 ⌘/Ctrl+S 保存草稿。",
+  "Explicit invocation only": "仅显式调用",
   "Role or on demand": "角色或按需使用", "Mirror matches": "镜像一致", "Files differ": "文件有差异",
   "Missing source": "缺少源文件", "Missing mirror": "缺少镜像", "Undeclared": "未声明", "Unverified": "未核验",
   "Loading suggestions… Esc to dismiss": "正在加载候选项，按 Esc 关闭",

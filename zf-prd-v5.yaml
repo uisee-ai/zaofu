@@ -109,6 +109,7 @@ spec:
     name: zaofu
     state_dir: .zf
   channel:
+    skill_guidance_policy: phase-v1
     codex_model: gpt-6.2-sol
     codex_reasoning_effort: high
   orchestrator:
@@ -172,7 +173,7 @@ spec:
       stuck_threshold_seconds: 900
       spawn_ready_timeout_seconds: 240
       budget_usd: 25
-      skills: [zf-cr]
+      skills: [zf-project-suggest]
     - name: risk_critic
       instance_id: risk_critic
       role_kind: reader

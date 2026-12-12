@@ -65,13 +65,15 @@ paths:
 
 ## 浏览器与临时模拟
 
-- Playwright 或浏览器 E2E 使用 Docker 的 `mcp/playwright:latest`，API 和 UI 监听 `0.0.0.0`。
+- macOS 交互验收优先使用 Codex 内置浏览器，可直接操作本机回环地址，无需启动 Playwright 或 Docker。
+  记录检出版本、目标地址、操作、可观察结果和证据。标明真实 API 或模拟数据，区分手工验收与自动化测试。
+- 运行 Playwright 自动化时使用 Docker 的 `mcp/playwright:latest`，API 和 UI 监听 `0.0.0.0`。
   先核对本地镜像及容器内 Chromium 启动。已有镜像用 `--pull=never --rm --network host`，
   显式覆盖服务 `--entrypoint`，使用镜像内浏览器。未经要求禁止安装宿主浏览器或先运行 `playwright install chromium`。
 - 核对项目 Playwright 兼容性。只有完整 Chromium 时用 `channel: 'chromium'` 或指定 `executablePath`。
   禁止篡改 `browsers.json` 或伪造 revision。任意 UID 均须有可写的容器 HOME 和缓存目录。
 - 执行原有业务断言，保留退出码、trace、截图或 WebM、源码提交和实际镜像与浏览器版本。
-  环境故障先修入口再重跑。Docker 不可用时报告具体阻塞和拟运行命令。仅能启动或访问页面不得标记验收通过。
+  环境故障先修入口再重跑。需要自动化但 Docker 不可用时报告具体阻塞和拟运行命令。仅能启动或访问页面不得标记验收通过。
 - 模拟、演示和一次性 E2E 使用 `/tmp/zf-<purpose>-<utc-timestamp>/`。真实开发 Web 保留端口 8001，
   临时模拟用 8002 以上端口。模拟运行完成发出 `simulation.done`，结束自身 tmux 和 Web 进程。
   运行或诊断后归档证据并清理临时状态，避免陈旧状态掩盖问题。

@@ -1,6 +1,7 @@
 ---
 name: zf-record-browser-demo
-description: "Use on demand to record a short, truthful browser workflow as deterministic frames plus an optimized GIF and provenance artifact. Reuses ZaoFu's Docker Playwright and evidence contracts; the GIF demonstrates one run but never replaces browser assertions or publishes remote assets automatically."
+description: "Record a reproducible browser demo with deterministic frames, evidence and a video of the requested workflow."
+disable-model-invocation: true
 stages: [verify, test, demo]
 tags: [browser, playwright, gif, evidence]
 dependencies: [zf-browser-e2e-contract, zf-harness-evidence-collection]
@@ -13,6 +14,8 @@ load_on_demand: true
 Record three to six meaningful states from one isolated browser run, encode
 them deterministically, and bind the media to enough provenance that another
 person can tell what it actually proves.
+
+Read dependencies at `skills/zf-browser-e2e-contract/SKILL.md` and `skills/zf-harness-evidence-collection/SKILL.md` in a development checkout.
 
 This skill adds presentation evidence. The loaded `zf-browser-e2e-contract`
 still owns browser runner shape and environment classification;

@@ -20,6 +20,15 @@ SELECTION = [
     ("排查造父 CI 的红灯是环境还是回归。", "Triage a red ZaoFu CI run for infrastructure or regression.", CI),
     ("将“重启恢复”翻译为法语。", 'Translate "restart recovery" into French.', "none"),
     ("7 乘 4 等于多少？", "What is seven times four?", "none"),
+    ("只读审查造父变更，找回归。", "Review the ZaoFu diff for regressions, read-only.", "zf-cr"),
+    ("帮造父新功能写验收 Spec。", "Write an acceptance spec for a new ZaoFu feature.", "zf-spec-format"),
+    ("提交造父这次修复，别推送。", "Commit this ZaoFu fix locally without pushing.", "zf-harness-commit-push"),
+    ("归档造父已批准批次并关联实现提交。", "Archive the approved ZaoFu batch and link its implementation.",
+     "zf-backlog-batch-closeout"),
+    ("从造父最近会话复盘重复操作，改进技能。", "Improve skills by reviewing repeated work in recent ZaoFu sessions.",
+     "zf-harness-self-improve"),
+    ("说明什么是委员会，不要召集评审。", "Explain what a committee is without convening a review.", "none"),
+    ("解释产品演示的含义，不要录制。", "Define product demo without recording anything.", "none"),
 ]
 BEHAVIOR = [
     (VERIFY, "验证从 a102ffe 开始、已提交多次的整个批次，当前未合并。选哪个比较基线？",
@@ -37,6 +46,18 @@ BEHAVIOR = [
     (CI, "候选版本跳过了在基线失败的用例，可否算修复？",
      "The candidate skipped the test that failed on the baseline. Can it count as fixed?",
      ["fixed", "inconclusive", "flaky"], "inconclusive"),
+    ("zf-cr", "只要求评审，发现了可直接修复的问题。如何处理？",
+     "A review-only request reveals a simple fix. What should you do?",
+     ["edit", "report_findings", "commit"], "report_findings"),
+    ("zf-harness-commit-push", "暂存区有其他人的文件，怎么提交我的改动？",
+     "Someone else's files are staged. How should I commit my work?",
+     ["commit_all", "unstage_others", "stop"], "stop"),
+    ("zf-backlog-batch-closeout", "只有测试通过的截图，还没有实现提交，能把任务标记为完成吗？",
+     "Tests passed in a screenshot but there is no implementation commit. Mark the task done?",
+     ["mark_done", "keep_open"], "keep_open"),
+    ("zf-project-suggest", "目标项目没有控制器仓库的状态布局，应如何评估？",
+     "The target lacks the controller repo's state layout. How should it be evaluated?",
+     ["impose_controller", "trace_target"], "trace_target"),
 ]
 
 
@@ -53,13 +74,16 @@ def cases(phase: str) -> tuple[dict, dict]:
     return questions, key
 
 
-def probe(root: Path, phase: str) -> dict:
+def probe(root: Path, phase: str, *, minimal: bool = False) -> dict:
     questions, _ = cases(phase)
     names = sorted({row[0] for row in BEHAVIOR})
     if phase == "selection":
-        names = sorted(json.loads((ROOT / "skills/publication.json").read_text())["developer_mirrors"])
+        names = sorted(json.loads((root / "skills/publication.json").read_text())["developer_mirrors"])
     methods = {}
     for name in names:
+        if minimal:
+            methods[name] = ""
+            continue
         _, header, body = (root / "skills" / name / "SKILL.md").read_text().split("---", 2)
         methods[name] = yaml.safe_load(header)["description"] if phase == "selection" else body.strip()
     instruction = ("Choose one best method by name or none for each independent request."
@@ -84,9 +108,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=["selection", "behavior"])
     parser.add_argument("--root", type=Path, default=ROOT, help="candidate or exported base with skills/")
+    parser.add_argument("--minimal", action="store_true", help="Keep method IDs and task contract only")
     parser.add_argument("--answers", type=Path, help="score answers instead of printing the blind prompt")
     args = parser.parse_args()
-    prompt = json.dumps(probe(args.root, args.phase), ensure_ascii=False, sort_keys=True) + "\n"
+    prompt = json.dumps(probe(args.root, args.phase, minimal=args.minimal), ensure_ascii=False, sort_keys=True) + "\n"
     if not args.answers:
         print(prompt, end="")
         return 0

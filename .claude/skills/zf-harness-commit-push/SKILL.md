@@ -1,6 +1,6 @@
 ---
 name: zf-harness-commit-push
-description: "Safe ZaoFu commit, push, merge, and landed-worktree closeout workflow for Claude or Codex. Use for local commits required by an approved batch, or when explicitly asked to commit, push, merge to dev or clean up an already-landed worktree. Inspects git state, separates unrelated dirty files, checks for secrets and risky staging, uses explicit pathspecs, runs the dev pre-merge sentinel gate, and after a verified merge removes only clean inactive worktrees and fully merged local branches. Never force-pushes or force-removes dirty worktrees."
+description: "Commit, push, merge or close a landed ZaoFu worktree when authorized. Check staged paths and preserve concurrent work."
 ---
 
 # ZaoFu Harness Commit Push

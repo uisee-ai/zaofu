@@ -7,7 +7,7 @@ from pathlib import Path
 
 from zf.core.config.provider_registry import get_provider_descriptor
 from zf.core.skills.provenance import read_skill_metadata
-from zf.core.skills.publication import DEVELOPER_MIRRORS, read_publication
+from zf.core.skills.publication import DEVELOPER_MIRRORS, MIRRORED_GROUPS, read_publication
 
 
 def _entries(root: Path, directory: str) -> dict[str, Path]:
@@ -85,9 +85,9 @@ def skill_catalog(project_root: Path, provider: str) -> list[dict[str, str]]:
                 status = "undeclared"
             elif group != "project" and not source:
                 status = "missing_source"
-            elif group == "developer_mirrors" and mirror_path and not mirror:
+            elif group in MIRRORED_GROUPS and mirror_path and not mirror:
                 status = "missing_mirror"
-            elif publication is not None and mirror and group != "developer_mirrors":
+            elif publication is not None and mirror and group not in MIRRORED_GROUPS:
                 status = "undeclared"
             elif source and mirror:
                 status = "matched" if _same_package(source, mirror) else "drifted"

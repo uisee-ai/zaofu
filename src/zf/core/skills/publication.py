@@ -6,6 +6,7 @@ import json
 import re
 from pathlib import Path
 
+MIRRORED_GROUPS = ("developer_mirrors", "explicit_only")
 DEVELOPER_MIRRORS = {"codex": ".codex/skills", "claude": ".claude/skills"}
 
 
@@ -20,8 +21,8 @@ def read_publication(root: Path) -> dict[str, str] | None:
     if not isinstance(data, dict) or data.get("schema_version") != "zf-skill-publication.v1":
         raise ValueError("Invalid skill publication version")
     entries: dict[str, str] = {}
-    for group in ("developer_mirrors", "role_or_on_demand"):
-        names = data.get(group)
+    for group in (*MIRRORED_GROUPS, "role_or_on_demand"):
+        names = data.get(group, [] if group == "explicit_only" else None)
         if not isinstance(names, list):
             raise ValueError(f"Invalid skill publication group {group}")
         for name in names:

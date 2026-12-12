@@ -748,12 +748,12 @@ def test_provider_skill_mirrors_stay_in_sync():
                     )[sub_rel] = path.read_bytes()
                 break
 
-    from zf.core.skills.publication import DEVELOPER_MIRRORS, read_publication
+    from zf.core.skills.publication import DEVELOPER_MIRRORS, MIRRORED_GROUPS, read_publication
 
     publication = read_publication(repo)
     assert publication is not None, "Missing skills/publication.json"
     # A deleted directory cannot be caught by comparing files in surviving mirrors.
-    expected = {name for name, group in publication.items() if group == "developer_mirrors"}
+    expected = {name for name, group in publication.items() if group in MIRRORED_GROUPS}
     for root_name in ("skills", *DEVELOPER_MIRRORS.values()):
         actual = {name for name, roots in by_skill.items() if "SKILL.md" in roots.get(root_name, {})}
         declared = set(publication) if root_name == "skills" else expected

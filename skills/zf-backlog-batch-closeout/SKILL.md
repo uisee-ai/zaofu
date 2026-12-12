@@ -1,6 +1,6 @@
 ---
 name: zf-backlog-batch-closeout
-description: "ZaoFu backlog/task batch closeout workflow for Codex or Claude. Use when the user asks to implement approved backlogs, finish a backlog batch, check whether a batch is done, commit completed backlog work, or archive completed tasks according to AGENTS.md/CLAUDE.md. Moves approved backlog candidates into tasks, verifies implementation, commits without pushing, records the implementation commit before archiving done tasks, and produces a clean worktree handoff for later merge."
+description: "Execute or close an approved ZaoFu task batch. Link implementation commits and verification before archiving the task."
 ---
 
 # ZaoFu Backlog Batch Closeout

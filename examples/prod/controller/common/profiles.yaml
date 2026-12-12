@@ -143,7 +143,7 @@ spec:
     - <<: *research_reader
       name: technical_analyst
       instance_id: technical_analyst
-      skills: [zf-cr]
+      skills: [zf-project-suggest]
     - <<: *research_reader
       name: risk_critic
       instance_id: risk_critic

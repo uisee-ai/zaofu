@@ -309,7 +309,9 @@ export function MainBotComposer({
     }
     if (symbol === "$") {
       return (skillsCommands?.skills ?? [])
-        .filter((s) => !query || s.name.toLowerCase().includes(query) || s.description.toLowerCase().includes(query))
+        .filter((s) => query
+          ? s.name.toLowerCase().includes(query) || s.description.toLowerCase().includes(query)
+          : s.publication !== "explicit_only" && s.publication !== "role_or_on_demand")
         .map((s) => ({
           skill: s,
           id: `skill:${s.id}`,
@@ -620,9 +622,13 @@ export function MainBotComposer({
                   <small title={[...new Set([cand.skill.source, cand.skill.mirror_source, cand.skill.provider_source].filter(Boolean))].join("\n")}>
                     {[
                       cand.skill.source,
+                      cand.skill.publication === "explicit_only" && t("Explicit invocation only"),
                       cand.skill.publication === "role_or_on_demand" && t("Role or on demand"),
                       MIRROR_LABELS[cand.skill.mirror_status] && t(MIRROR_LABELS[cand.skill.mirror_status]),
-                      `${providerLabel} · ${cand.skill.provider_source ? t("Project entry found") : t("No project entry")}`,
+                      providerLabel,
+                      cand.skill.provider_source ? t("Project entry found")
+                        : cand.skill.mirror_source?.startsWith(".codex/skills/") ? ".codex/skills"
+                        : t("No project entry"),
                     ].filter(Boolean).join(" · ")}
                   </small>
                 )}

@@ -1,12 +1,14 @@
 ---
 name: zf-harness-self-improve
-description: "ZaoFu project-level harness self-improvement workflow for Claude or Codex. Use when asked to review recent ZaoFu work, session history, runtime events, manual operations, backlogs, skills, docs, or repeated agent workflows to identify improvements that should become project skills, commands, hooks, cron jobs, Supervisor checks, Autoresearch scenarios, docs, or backlog items. Requires evidence-first read-only discovery before any asset creation."
+description: "Review internal ZaoFu sessions, runtime evidence or repeated work to improve prompts, skills and development workflows."
 dependencies: [zf-find-simplifications]
 ---
 
 # ZaoFu Harness Self-Improve
 
 Discover repeatable, costly, error-prone, or context-heavy workflows in ZaoFu and productize them with concrete evidence. Default repository-facing summary is Chinese unless requested otherwise.
+
+For a simplification audit read `skills/zf-find-simplifications/SKILL.md` from the repository.
 
 ## Ground Rules
 

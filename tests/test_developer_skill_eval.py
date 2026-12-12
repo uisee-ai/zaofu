@@ -17,19 +17,38 @@ def test_description_and_body_are_separate_and_bilingual():
         for i in range(1, 6):
             assert sample["questions"][f"zh-{i}"]["request"] != sample["questions"][f"en-{i}"]["request"]
     for name, body in behavior["methods"].items():
-        assert selection["methods"][name] not in body
-        assert body not in selection["methods"][name]
+        if name in selection["methods"]:
+            assert selection["methods"][name] not in body
+            assert body not in selection["methods"][name]
         assert body == (ROOT / "skills" / name / "SKILL.md").read_text().split("---", 2)[2].strip()
 
 
 @pytest.mark.parametrize("phase", ["selection", "behavior"])
 def test_missing_or_wrong_answers_do_not_pass(phase):
     _, answers = MOD["cases"](phase)
-    assert MOD["score"](phase, answers)["passed"] == 10
+    count = 12 if phase == "selection" else 9
+    assert MOD["score"](phase, answers)["passed"] == 2 * count
     answers["zh-5"] = "zf-verify-zaofu"
     result = MOD["score"](phase, answers)
-    assert result["per_language"] == {"zh": 4, "en": 5}
+    assert result["per_language"] == {"zh": count - 1, "en": count}
     assert result["false_activations"] == (["zh-5"] if phase == "selection" else [])
     del answers["en-1"]
     with pytest.raises(ValueError):
         MOD["score"](phase, answers)
+
+def test_comparison_reads_the_selected_checkout_and_minimal_hides_methods(tmp_path):
+    import json
+    import shutil
+
+    (tmp_path / "skills").mkdir()
+    name = "zf-cr"
+    shutil.copytree(ROOT / "skills" / name, tmp_path / "skills" / name)
+    (tmp_path / "skills/publication.json").write_text(json.dumps({"developer_mirrors": [name]}))
+    assert list(MOD["probe"](tmp_path, "selection")["methods"]) == [name]
+    for phase in ("selection", "behavior"):
+        full = MOD["probe"](ROOT, phase)
+        control = MOD["probe"](ROOT, phase, minimal=True)
+        assert control["questions"] == full["questions"]
+        assert control["methods"].keys() == full["methods"].keys()
+        assert not any(control["methods"].values())
+    assert set(MOD["cases"]("selection")[1].values()) == set(MOD["probe"](ROOT, "selection")["methods"]) | {"none"}

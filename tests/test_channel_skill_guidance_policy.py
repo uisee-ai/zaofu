@@ -86,3 +86,37 @@ def test_project_role_definition_keeps_full_companions(tmp_path):
     role.write_text("Consult the full document method for every handoff.")
     refs = materialize(tmp_path, "phase-v1")
     assert methods(build(tmp_path, refs)) == {r["logical_ref"] for r in refs}
+
+@pytest.mark.parametrize("stage", ["question_dedup_request_id", "cross_review_request_id", "synthesis_request_id"])
+def test_opted_controller_reduces_only_qualified_method_bytes(tmp_path, stage):
+    from zf.core.config.loader import load_config
+
+    controller = load_config(Path(__file__).parents[1] / "zf-prd-v5.yaml")
+    baseline = build(tmp_path, materialize(tmp_path, "full"), stage=stage)
+    active = build(tmp_path, materialize(tmp_path, controller.channel.skill_guidance_policy), stage=stage)
+    for field in ("skill_refs", "question_ledger_digest", "semantic_source_manifest_digest"):
+        assert baseline[field] == active[field]
+
+    def size(pack):
+        return sum(len(r["content"].encode()) for r in pack["skill_guidance"])
+
+    if stage == "synthesis_request_id":
+        assert active["skill_guidance"] == baseline["skill_guidance"]
+    else:
+        assert 0 < size(active) <= size(baseline) * 0.8
+
+
+def test_architecture_template_follows_target_project(tmp_path):
+    from zf.runtime.channel_templates import CHANNEL_TEMPLATES
+
+    arch = next(m for m in CHANNEL_TEMPLATES["architecture-review"]["members"] if m["channel_role"] == "arch")
+    missing, refs = _materialize_channel_skill_refs(
+        arch["skill_refs"], project_root=tmp_path, state_dir=tmp_path / "state",
+        config=ZfConfig(project=ProjectConfig(name="outside")),
+    )
+    assert not missing
+    names = {ref["logical_ref"] for ref in refs}
+    assert "skills/zf-project-suggest/SKILL.md" in names
+    assert not {"skills/zf-cr/SKILL.md", "skills/zf-harness-design-impl-game-review/SKILL.md"} & names
+    source = resolve_builtin_skill_source("zf-project-suggest").read_text()
+    assert "selected project" in source and "src/zf" not in source and "docs/design" not in source

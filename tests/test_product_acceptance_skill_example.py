@@ -12,9 +12,21 @@ ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = "zf-yoke-planner-role-context/references/product-acceptance.json"
 
 
-@pytest.mark.parametrize("source", ["skills", ".codex/skills", ".claude/skills"])
-def test_shipped_product_acceptance_descriptor_passes_preflight(source):
-    descriptor = json.loads((ROOT / source / EXAMPLE).read_text())
+@pytest.mark.parametrize("backend", [None, "codex", "claude-code"])
+def test_shipped_product_acceptance_descriptor_passes_preflight(tmp_path, backend):
+    from zf.core.config.schema import ProjectConfig, RoleConfig, ZfConfig
+    from zf.core.skills import materialize_role_skills
+
+    source = ROOT / "skills" / EXAMPLE
+    if backend:
+        name, ref = EXAMPLE.split("/", 1)
+        role = RoleConfig(name="planner", backend=backend, skills=[name])
+        config = ZfConfig(project=ProjectConfig(name="example"), roles=[role])
+        result = materialize_role_skills(config=config, project_root=ROOT, state_dir=tmp_path, role=role)
+        packaged = result.materialized_paths_under(ROOT)[name] / ref
+        assert packaged.read_bytes() == source.read_bytes()
+        source = packaged
+    descriptor = json.loads(source.read_text())
     assert descriptor["logical_name"] == "product_acceptance_spec"
     assert descriptor["schema_version"] == "product_acceptance_spec.v1"
     task_map = {"tasks": [

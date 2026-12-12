@@ -57,4 +57,4 @@ def test_prd_role_materializes_design_dependency_and_reference_bytes(tmp_path, r
         canonical = root / "skills" / relative
         assert (target / relative).read_bytes() == canonical.read_bytes()
         for distribution in (".codex/skills", ".claude/skills"):
-            assert (root / distribution / relative).read_bytes() == canonical.read_bytes()
+            assert not (root / distribution / name).exists()

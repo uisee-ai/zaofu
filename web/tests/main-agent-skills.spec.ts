@@ -27,7 +27,11 @@ test("skill suggestions follow checkout and provider, insertion only references 
       id, name: `$${id}`, kind: "skill", description: "Review changes", source, publication: "developer_mirrors",
       mirror_status: native ? "not_applicable" : (checkout === "linked" ? "drifted" : "matched"),
       provider_source: native ? `.agy/${source}` : "", mirror_source: native ? "" : `.codex/${source}`,
-    }] } });
+    }, ...["explicit_only", "role_or_on_demand"].map((publication) => ({
+      id: publication, name: `$special-${publication}`, publication, kind: "skill",
+      description: "Special method", source: "", mirror_status: "not_applicable",
+      provider_source: "", mirror_source: "",
+    }))] } });
   });
   await page.goto("/?project=ui-review&page=chat");
   const trigger = page.getByTestId("agent-model-picker");
@@ -36,8 +40,14 @@ test("skill suggestions follow checkout and provider, insertion only references 
   const menu = page.getByTestId("mb-autocomplete-popover");
   await draft.fill("$");
   await expect(menu).toContainText("skills/primary-only/SKILL.md");
-  await expect(menu).toContainText("Codex · No project entry");
+  await expect(menu).toContainText("Codex · .codex/skills");
+  await expect(menu).not.toContainText("No project entry");
   await expect(menu).toContainText("Mirror matches");
+  await expect(menu).not.toContainText("$special");
+  await draft.fill("$special");
+  await expect(menu).toContainText("Explicit invocation only");
+  await expect(menu).toContainText("Role or on demand");
+  await draft.fill("$");
   await page.getByRole("combobox", { name: "Worktree" }).selectOption("linked");
   await expect(menu).toContainText("skills/review/SKILL.md");
   await expect(menu).not.toContainText("primary-only");

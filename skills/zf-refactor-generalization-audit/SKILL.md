@@ -1,6 +1,7 @@
 ---
 name: zf-refactor-generalization-audit
-description: "ZaoFu refactor portability audit for Claude or Codex. Use before starting or restarting a Hermes/xx-agent/project refactor, or when asked whether recent refactor bugs, fixes, backlogs, or commits are generic enough to reuse in another agent/project refactor. Reviews completed backlogs, commits, tests, zf.yaml, and target project constraints to decide reusable harness capabilities and required preflight adaptations."
+description: "Audit whether a refactor or bug fix transfers to another project. Identify assumptions and preflight checks."
+disable-model-invocation: true
 ---
 
 # ZaoFu Refactor Generalization Audit

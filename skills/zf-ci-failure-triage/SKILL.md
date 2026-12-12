@@ -1,6 +1,6 @@
 ---
 name: zf-ci-failure-triage
-description: "Use when diagnosing a CI, test-suite, or verification-gate failure in ZaoFu to compare with the same baseline failure and distinguish a regression, existing failure, flake or infrastructure issue before modifying production code. Do not use to mask real regressions as flaky."
+description: "Diagnose red ZaoFu CI runs. Compare the first failure with the baseline and separate regressions, infrastructure and flaky tests."
 ---
 
 # ZaoFu CI Failure Triage
