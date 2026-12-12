@@ -1,6 +1,6 @@
 # Main Agent 恢复、协作与项目交付
 
-> 状态: active · [执行与验收记录](../../../tasks/active/2026-12-12-1436-approved-main-agent-operations.md)
+> 状态: done · [执行与验收记录](../../../tasks/done/2026-12-12-1436-approved-main-agent-operations.md)
 
 ## Source Link · 来源
 
