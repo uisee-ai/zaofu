@@ -1,10 +1,12 @@
 import { MainBotReviewPane } from "./MainBotReviewPane";
+import { OperationsPanel, type OperationsContext } from "./OperationsPanel";
 import type { useReviewDiff } from "./useReviewDiff";
 import { useEffect, useState } from "react";
 import { useUiPreferences } from "../../app/UiPreferences";
 import {
   ArrowUpRight,
   Brain,
+  ListChecks,
   Code2,
   Eye,
   FileCode2,
@@ -45,6 +47,7 @@ import {
 } from "./types";
 
 interface MainBotRightSurfaceProps {
+  operations: OperationsContext;
   checkoutId?: string;
   projectId: string;
   conversationId: string;
@@ -81,6 +84,7 @@ interface MainBotRightSurfaceProps {
 
 const SURFACE_TABS: Array<{ id: MainBotSurfaceTab; label: string; title: string; icon: typeof GitBranch }> = [
   { id: "diff", label: "Diff", title: "Workspace Git Diff & Review Notes", icon: GitBranch },
+  { id: "operations", label: "Operations", title: "Operations", icon: ListChecks },
   { id: "prd", label: "PRD", title: "PRD Preview, Diff & Approval", icon: FileText },
   { id: "workflow", label: "Workflow", title: "Workflow Preview & Graph", icon: Layers },
   { id: "files", label: "Files", title: "Project Files Explorer", icon: FolderSearch },
@@ -91,6 +95,7 @@ const SURFACE_TABS: Array<{ id: MainBotSurfaceTab; label: string; title: string;
 ];
 
 export function MainBotRightSurface({
+  operations,
   checkoutId,
   projectId,
   conversationId,
@@ -305,7 +310,7 @@ export function MainBotRightSurface({
                 onClick={() => onSelectTab(tab.id)}
               >
                 <Icon size={13} strokeWidth={1.9} />
-                <span>{tab.label}</span>
+                <span>{t(tab.label)}</span>
                 {badge !== null && <span className="mb-tab-badge">{badge}</span>}
               </button>
             );
@@ -323,6 +328,10 @@ export function MainBotRightSurface({
       </header>
 
       <div className="mb-surface-body">
+        {activeTab === "operations" && (
+          <OperationsPanel {...operations} projectId={projectId} threadId={threadId} checkoutId={checkoutId}
+            head={review.diff?.head} onRefresh={review.loadDiff} />
+        )}
         {/* 1. DIFF TAB (Zero-unmount preserved via hidden) */}
         <section
           className="mb-surface-pane"

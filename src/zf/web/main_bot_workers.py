@@ -21,7 +21,7 @@ from zf.web.webchat_runtime import durable_webchat_enabled
 
 
 def _report_rows(
-    ctx: Any, project_id: str, events: list[ZfEvent],
+    ctx: Any, project_id: str, events: list[ZfEvent], *, history: bool = False,
 ) -> list[dict[str, Any]]:
     """A worker can run many tasks. Only join by task + exact kernel dispatch."""
     dispatches: dict[tuple[str, str], dict[str, Any]] = {}
@@ -100,6 +100,7 @@ def _report_rows(
             "updated_at": event.ts, "summary": redact_text(summary)[:1500],
             "checkout_id": tree.get("id", ""), "head": tree.get("head", ""),
             "branch": tree.get("branch") or branch, "follow_ups": [],
+            **({"workdir": path, "source_commit": str(payload.get("source_commit") or "")} if history else {}),
         })
     # A writer lane can be reset to service a different task on the same branch.
     for row in reports:

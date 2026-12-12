@@ -98,7 +98,7 @@ function WorkflowPreview({
     setError("");
     setNotice("");
     try {
-      const res = await postAction("workflow-request", prepareWorkflowPayload(scope, target, preview), projectId);
+      const res = await postAction("workflow-request", prepareWorkflowPayload(scope, target, preview), projectId, threadId);
       if (!res.ok || res.status === "duplicate_pending") {
         throw new Error(res.reason || res.status || "Failed to prepare workflow request");
       }
@@ -127,7 +127,7 @@ function WorkflowPreview({
         return;
       }
       const res = await startWorkflow(detail, (action, payload) =>
-        postAction(action, payload, projectId),
+        postAction(action, payload, projectId, threadId),
       );
       if (!res.ok || res.status === "duplicate_pending") {
         throw new Error(res.reason || res.status || "Failed to submit workflow");

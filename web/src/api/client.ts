@@ -1,3 +1,4 @@
+import { receiptFetch, type TrackedRequest } from "./mainBotReceipts.js";
 import { localWebActionToken } from "./dashboardLaunch.js";
 import type {
   FleetStats,
@@ -875,8 +876,9 @@ async function webChatMutation<T>(
   path: string,
   payload?: Record<string, unknown>,
   method: "POST" | "DELETE" = "POST",
+  receipt?: TrackedRequest,
 ): Promise<T> {
-  const response = await fetch(`${projectPrefix(projectId)}/webchat${path}`, {
+  const response = await receiptFetch(`${projectPrefix(projectId)}/webchat${path}`, {
     method,
     headers: {
       Accept: "application/json",
@@ -884,7 +886,7 @@ async function webChatMutation<T>(
       ...webActionAuthHeaders(),
     },
     body: payload === undefined ? undefined : JSON.stringify(payload),
-  });
+  }, receipt);
   const data = await response.json() as T & { detail?: string; reason?: string };
   if (!response.ok) {
     throw new WebChatMutationError(String(data.detail || data.reason || `WebChat request failed: ${response.status}`), response.status);
@@ -912,8 +914,10 @@ export function getWebChatRuntime(
 export function enqueueWebChatMessage(
   projectId: string,
   payload: Record<string, unknown>,
+  receiptThread?: string,
 ): Promise<{ ok: boolean; created: boolean; item: WebChatRuntime["queue"][number] }> {
-  return webChatMutation(projectId, "/queue", payload);
+  return webChatMutation(projectId, "/queue", payload, "POST",
+    receiptThread ? { project: projectId, thread: receiptThread, kind: "queue" } : undefined);
 }
 
 export function cancelWebChatQueue(projectId: string, queueId: string): Promise<Record<string, unknown>> {
@@ -924,8 +928,10 @@ export function controlWebChatTurn(
   projectId: string,
   turnId: string,
   payload: Record<string, unknown>,
+  receiptThread?: string,
 ): Promise<Record<string, unknown>> {
-  return webChatMutation(projectId, `/turns/${encodeURIComponent(turnId)}/control`, payload);
+  return webChatMutation(projectId, `/turns/${encodeURIComponent(turnId)}/control`, payload, "POST",
+    receiptThread ? { project: projectId, thread: receiptThread, kind: "steer" } : undefined);
 }
 
 export function answerWebChatInteraction(
@@ -1464,6 +1470,7 @@ export async function postAction(
   action: string,
   payload: Record<string, unknown>,
   projectId?: string,
+  receiptThread?: string,
 ): Promise<ActionResponse> {
   const idempotencyKey = payload.idempotency_key
     ? String(payload.idempotency_key)
@@ -1476,7 +1483,10 @@ export async function postAction(
       payload,
     }
     : payload;
-  const response = await fetch(`${projectPrefix(projectId)}/actions/${encodeURIComponent(action)}`, {
+  const kind = action === "chat-orchestrator" ? "send"
+    : ["create-task", "workflow-request"].includes(action) ? "dispatch"
+    : ["workflow-config-apply", "workflow-submit", "workflow-start", "task-workflow-start"].includes(action) ? "start" : undefined;
+  const response = await receiptFetch(`${projectPrefix(projectId)}/actions/${encodeURIComponent(action)}`, {
     method: "POST",
     headers: {
       Accept: "application/json",
@@ -1485,8 +1495,11 @@ export async function postAction(
       "X-Idempotency-Key": idempotencyKey,
     },
     body: JSON.stringify(body),
-  });
-  const data = (await response.json()) as ActionResponse;
+  }, receiptThread && projectId && kind ? { project: projectId, thread: receiptThread, kind } : undefined);
+  const data = (await response.json()) as ActionResponse & { detail?: string };
+  if (receiptThread && kind && (!response.ok || data.status === "duplicate_pending" || data.status === "interrupted_by_server_restart")) {
+    throw new Error(data.detail || data.reason || "Check the request in this chat before retrying.");
+  }
   if (!response.ok && response.status >= 500 && action !== "chat-orchestrator") {
     throw new Error(data.reason || `${action} returned ${response.status}`);
   }

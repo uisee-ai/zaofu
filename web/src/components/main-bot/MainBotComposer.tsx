@@ -65,7 +65,8 @@ interface MainBotComposerProps {
   openStash: boolean;
   onStashOpened: () => void;
   goalText: string;
-  deliveryCheck?: { check: () => void; dismiss: () => void };
+  deliveryCheck?: boolean;
+  receipts?: React.ReactNode;
   onClearGoal: () => Promise<void>;
   childActivities: Array<Record<string, unknown>>;
   interactionController: MainBotInteractionController;
@@ -147,6 +148,7 @@ export function MainBotComposer({
   onStashOpened,
   goalText,
   deliveryCheck,
+  receipts,
   onClearGoal,
   childActivities,
   interactionController,
@@ -580,17 +582,7 @@ export function MainBotComposer({
         onFlashToast={flashToast}
       />
 
-      {deliveryCheck && (
-        <div className="mb-goal-banner mb-delivery-check" role="status" data-testid="mb-delivery-check">
-          <span>{t("Delivery unconfirmed. Check before resending.")}</span>
-          <button type="button" className="mb-btn mb-btn-sm" disabled={sending} onClick={deliveryCheck.check}>
-            {t("Check again")}
-          </button>
-          <button type="button" className="mb-btn mb-btn-sm" disabled={sending} onClick={deliveryCheck.dismiss}>
-            {t("Allow a new request")}
-          </button>
-        </div>
-      )}
+      {receipts}
       {/* COMPOSER CARD */}
       <div className="mb-composer-card" data-testid="mb-composer">
         {/* Autocomplete popover (@ / $ #) */}

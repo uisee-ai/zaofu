@@ -1,6 +1,7 @@
 import { useReviewDiff } from "./useReviewDiff";
 import { isCurrentNote, reviewChip } from "./reviewModel";
 import { useRunInput } from "./useRunInput";
+import { MainBotReceipts, useDeliveryReceipts } from "./MainBotReceipts";
 import { useChatCheckout } from "./CheckoutBar";
 import { PageReview } from "./PageReview";
 import { currentContextUsage } from "./contextUsage";
@@ -135,9 +136,15 @@ export function MainBotPage({
     setWorkflowSelection(target ? { scope: workflowScope, target } : null);
   const checkout = useChatCheckout(projectId, effectiveThreadId);
   const checkoutId = checkout.selected?.id;
-  const chips = pendingChips.filter((chip) => !chip.reviewNotes || chip.reviewNotes.every((note) =>
-    note.projectId === projectId && note.threadId === effectiveThreadId && note.checkoutId === checkoutId));
+  const chips = pendingChips.filter((chip) => (!chip.attachmentScope || chip.attachmentScope === workflowScope)
+    && (!chip.reviewNotes || chip.reviewNotes.every((note) =>
+      note.projectId === projectId && note.threadId === effectiveThreadId && note.checkoutId === checkoutId)));
+  const screenshot = chips.find((chip) => chip.kind === "image" && chip.dataUrl);
+  const annotation = chips.find(({ pageAnnotation: note }) => note && note.projectId === projectId
+    && note.threadId === effectiveThreadId && note.checkoutId === checkoutId);
   const runInput = useRunInput(projectId, conversationId, effectiveThreadId, checkoutId);
+  const receipts = useDeliveryReceipts(projectId, effectiveThreadId);
+  const uncertain = receipts.items.find((item) => item.kind === runInput.pending?.mode);
   const activeThread: MainBotThreadSummary | null = useMemo(
     () => overview?.threads.find((t) => t.thread_id === effectiveThreadId) ?? null,
     [overview, effectiveThreadId],
@@ -557,7 +564,11 @@ export function MainBotPage({
     const { composedMessage, imageInputs, attachmentsPayload } = serializeComposerChips(rawText, chips);
     const tierMeta = PERMISSION_TIERS.find((t) => t.id === permissionTier) ?? PERMISSION_TIERS[1];
 
-    if (runInput.pending?.input.composedMessage === composedMessage) mode = runInput.pending.mode;
+    if (receipts.items.some((item) => item.kind === mode)
+      || (uncertain && runInput.pending?.input.composedMessage === composedMessage)) {
+      flashStatus(t("Check the unconfirmed request in this chat before sending another."));
+      return;
+    }
     const pageChip = chips.find((chip) => chip.pageAnnotation);
     const pageNote = pageChip?.pageAnnotation;
     if (pageNote && (mode !== "send" || pageNote.projectId !== projectId
@@ -635,14 +646,14 @@ export function MainBotPage({
           attachments: attachmentsPayload.length ? attachmentsPayload : undefined,
           attachment_refs: attachmentsPayload.length ? attachmentsPayload : undefined,
         },
-        projectId,
+        projectId, effectiveThreadId,
       );
       if (result.ok === false) throw new Error(result.reason);
       await Promise.all([loadOverview(), loadRuntime(), loadPendingProposals(), loadCheckpoints(), loadDiff()]);
     } catch (err) {
       flashStatus(err instanceof Error ? err.message : "Failed to send message");
       setOptimisticTurns([]);
-      setDraft(rawText);
+      setDraft((value) => value || rawText);
       setChips((items) => [...items, ...chips]);
       void checkout.refresh();
     } finally {
@@ -819,7 +830,8 @@ export function MainBotPage({
           onDraftChange={setDraft}
           chips={chips}
           onAddChip={(chip) =>
-            setChips((prev) => (prev.some((c) => c.id === chip.id) ? prev : [...prev, chip]))
+            setChips((prev) => (prev.some((c) => c.id === chip.id) ? prev
+              : [...prev, chip.kind === "image" ? { ...chip, attachmentScope: workflowScope } : chip]))
           }
           onRemoveChip={(id) => setChips((prev) => prev.filter((c) => c.id !== id))}
           picker={picker}
@@ -833,8 +845,22 @@ export function MainBotPage({
           openStash={openStash && !!overview}
           onStashOpened={onStashOpened}
           goalText={activeThread?.goal_text ? [activeThread.goal_revision && `v${activeThread.goal_revision}`, activeThread.goal_text].filter(Boolean).join(" · ") : ""}
-          deliveryCheck={runInput.pending && runInput.pending.input.composedMessage === serializeComposerChips(draft.trim(), chips).composedMessage
-            ? { check: () => void handleSubmit(runInput.pending!.mode), dismiss: runInput.dismiss } : undefined}
+          deliveryCheck={Boolean(uncertain && runInput.pending &&
+            runInput.pending.input.composedMessage === serializeComposerChips(draft.trim(), chips).composedMessage)}
+          receipts={<MainBotReceipts state={receipts}
+            dismiss={(item) => { if (item.id === uncertain?.id) runInput.dismiss(); }}
+            onConfirmed={(item, result) => {
+              if (item.kind === "dispatch" || item.kind === "start") void loadOverview();
+              if (item.id !== uncertain?.id || !runInput.pending) return;
+              flashStatus(t(result.status === "provider_received"
+                ? "Delivered to the active turn. Verify the final output separately."
+                : "Queued for the next turn."));
+              if (runInput.pending.input.composedMessage === serializeComposerChips(draft.trim(), chips).composedMessage) {
+                setDraft((text) => text === draft ? "" : text);
+                setChips((items) => items.filter((chip) => !chips.includes(chip)));
+              }
+              runInput.dismiss();
+            }} />}
           onClearGoal={async () => {
             await patchMainBotThread(projectId, effectiveThreadId, { goal_text: "" });
             await loadOverview();
@@ -863,6 +889,15 @@ export function MainBotPage({
       {rightOpen && (
         <MainBotRightSurface
           key={checkoutId || projectId}
+          operations={{
+            onThread: setActiveThreadId, backend: provider, draft,
+            screenshot: screenshot?.label, screenshotDataUrl: screenshot?.dataUrl,
+            pageAnnotation: annotation?.value,
+            onDraft: (text) => {
+              setDraft((value) => [value.trim(), text].filter(Boolean).join("\n\n"));
+              flashStatus(t("Added to your draft. Review before sending."));
+            },
+          }}
           checkoutId={checkoutId}
           projectId={projectId}
           conversationId={conversationId}

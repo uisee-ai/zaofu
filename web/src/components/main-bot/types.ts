@@ -1,4 +1,5 @@
 export type MainBotSurfaceTab =
+  | "operations"
   | "diff"
   | "files"
   | "checkpoints"
@@ -92,6 +93,7 @@ export interface ComposerChip {
   dataUrl?: string;
   mimeType?: string;
   artifactRef?: string;
+  attachmentScope?: string;
   lineCount?: number;
   reviewNotes?: ReviewNote[];
   pageAnnotation?: { key: string; service_id: string; projectId: string; threadId: string; checkoutId: string };

@@ -97,15 +97,29 @@ def build_main_bot_router(
     default_project_id: str = "",
     web_action: Callable[..., dict[str, Any]] | None = None,
 ) -> APIRouter:
+    from zf.web.main_bot_evidence import build_project_evidence_router
+    from zf.web.main_bot_operations import build_operations_router
     from zf.web.main_bot_page_review import build_page_review_router
+    from zf.web.main_bot_recovery import build_recovery_router
     from zf.web.main_bot_review_routes import build_main_bot_review_router
     from zf.web.main_bot_service_routes import build_main_bot_service_router
+    from zf.web.main_bot_receipts import bind_receipt, build_receipt_router
 
     router = APIRouter()
-    for build_router in (build_main_bot_review_router, build_main_bot_service_router, build_page_review_router):
+    router.include_router(build_project_evidence_router(
+        resolve_ctx=resolve_ctx, mutation_auth_error=mutation_auth_error, session_cookie=session_cookie,
+    ))
+    router.include_router(build_receipt_router(
+        resolve_ctx=resolve_ctx, mutation_auth_error=mutation_auth_error, session_cookie=session_cookie,
+    ))
+    for build_router in (build_operations_router, build_main_bot_review_router, build_main_bot_service_router, build_page_review_router):
         router.include_router(build_router(
             resolve_ctx=resolve_ctx, mutation_auth_error=mutation_auth_error, session_cookie=session_cookie,
         ))
+
+    router.include_router(build_recovery_router(
+        resolve_ctx=resolve_ctx, mutation_auth_error=mutation_auth_error, session_cookie=session_cookie,
+    ))
 
     def alias_project_id(project_id: str) -> str:
         """Return peer project_id alias ('default' <-> default_project_id) if distinct."""
@@ -184,9 +198,18 @@ def build_main_bot_router(
             return denied
         if web_action is None:
             raise HTTPException(503, "Web actions are unavailable.")
+        ctx = resolve_ctx(project_id)
+
+        def tracked_action(state, action, **kwargs):
+            # Bind the exact, already validated action passed to the existing idempotency journal.
+            fields = kwargs["payload"]
+            bind_receipt(request, state, project_id, "worker-followup", kwargs["x_idempotency_key"],
+                         fields, thread=fields["thread_key"])
+            return web_action(state, action, **kwargs)
+
         result = await run_in_threadpool(
-            dispatch_worker_followup, resolve_ctx(project_id), project_id, report_id,
-            await _request_json(request), web_action=web_action, authorization=authorization,
+            dispatch_worker_followup, ctx, project_id, report_id,
+            await _request_json(request), web_action=tracked_action, authorization=authorization,
             token=x_zf_web_token, session=session_cookie(request),
         )
         return JSONResponse(result, status_code=result.pop("_status_code", 200))
@@ -403,12 +426,16 @@ def build_main_bot_router(
         patch = dict(payload)
         if patch.pop("promote", False):
             patch["scope_kind"] = "project"
-        updated = MainBotThreadMetaStore(ctx.state_dir).update_thread(
-            project_id=project_id,
-            conversation_id=conversation_id,
-            thread_id=thread_id,
-            patch=patch,
-        )
+        from zf.web.main_bot_threads import IssueLinkChanged
+        try:
+            updated = MainBotThreadMetaStore(ctx.state_dir).update_thread(
+                project_id=project_id,
+                conversation_id=conversation_id,
+                thread_id=thread_id,
+                patch=patch,
+            )
+        except IssueLinkChanged as exc:
+            raise HTTPException(status_code=409, detail="Thread link changed. Refresh before replacing.") from exc
         return JSONResponse({"ok": True, "thread": updated})
 
     @router.get("/api/projects/{project_id}/main-bot/search")

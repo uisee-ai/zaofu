@@ -711,6 +711,15 @@ def create_app(
     )
     default_project_opened_at = datetime.now(timezone.utc).isoformat()
 
+    from functools import partial
+    from zf.web.main_bot_handoff import install_handoff_guard
+
+    resolve_chat_project = partial(
+        _resolve_api_project, default_project_id=default_project_id, default_state_dir=state_dir,
+        default_config=config, default_project_root=project_root,
+    )
+    install_handoff_guard(app, resolve_chat_project, _web_mutation_auth_error, _web_session_cookie)
+
     app.include_router(workflow_request_routes.build_workflow_request_router(
         default_project_id=default_project_id,
         default_state_dir=state_dir,
@@ -725,13 +734,7 @@ def create_app(
     from zf.web.webchat_runtime import durable_webchat_enabled
 
     app.include_router(build_webchat_router(
-        resolve_ctx=lambda project_id: _resolve_api_project(
-            project_id,
-            default_project_id=default_project_id,
-            default_state_dir=state_dir,
-            default_config=config,
-            default_project_root=project_root,
-        ),
+        resolve_ctx=resolve_chat_project,
         mutation_auth_error=_web_mutation_auth_error,
         session_cookie=_web_session_cookie,
         resume_turn=(
@@ -758,7 +761,7 @@ def create_app(
         ),
     ))
     from zf.web.main_bot_routes import build_main_bot_router
-    app.include_router(build_main_bot_router(resolve_ctx=lambda project_id: _resolve_api_project(project_id, default_project_id=default_project_id, default_state_dir=state_dir, default_config=config, default_project_root=project_root), default_project_id=default_project_id, mutation_auth_error=_web_mutation_auth_error, session_cookie=_web_session_cookie, web_action=_web_action))
+    app.include_router(build_main_bot_router(resolve_ctx=resolve_chat_project, default_project_id=default_project_id, mutation_auth_error=_web_mutation_auth_error, session_cookie=_web_session_cookie, web_action=_web_action))
     from zf.web.delivery_workbench_routes import build_delivery_workbench_router
     app.include_router(build_delivery_workbench_router(resolve_ctx=lambda project_id: _resolve_api_project(project_id, default_project_id=default_project_id, default_state_dir=state_dir, default_config=config, default_project_root=project_root)))
     from zf.web.artifact_query_routes import build_artifact_query_router
@@ -2937,6 +2940,15 @@ def create_app(
         )
         if not envelope["ok"]:
             return JSONResponse(envelope, status_code=int(envelope["_status_code"]))
+        if request.headers.get("x-zf-receipt-id"):
+            from zf.web.main_bot_receipts import bind_action_receipt
+
+            denied = await asyncio.to_thread(
+                bind_action_receipt, request, context.state_dir, project_id, action_name, envelope,
+                x_idempotency_key, _web_mutation_auth_error, _web_session_cookie(request),
+            )
+            if denied is not None:
+                return denied
         # OBS-A5-1: _web_action runs the action synchronously — for a sync:true
         # turn that is the whole headless run (observed 525s), which would block
         # the uvicorn event loop and freeze every other GET/SSE for its duration.

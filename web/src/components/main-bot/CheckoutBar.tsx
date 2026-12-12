@@ -132,7 +132,7 @@ export function CheckoutBar({ state, disabled }: { state: ChatCheckoutState; dis
             <option key={name} value={name}>{name}</option>)}
           <option value=":new">{t("New branch and worktree…")}</option>
         </>} />
-      {selected && <CheckoutService key={selected.id} project={state.project} checkout={selected.id}
+      {selected && <CheckoutService key={selected.id} project={state.project} thread={state.thread} checkout={selected.id}
         branch={selected.branch || detached} disabled={locked} onOpen={state.setOpenedService} />}
     </>}
     {catalog && !catalog.worktrees.length && <span>{t("No Git worktrees")}</span>}

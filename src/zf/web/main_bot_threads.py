@@ -12,7 +12,11 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from zf.web.agent_conversation_store import AgentConversationStore
-from zf.web.agent_runtime_db import connect, dumps, loads, transaction, utc_now
+from zf.web.agent_runtime_db import connect, digest_json, dumps, loads, transaction, utc_now
+
+
+class IssueLinkChanged(ValueError):
+    """A reviewer confirmed an older link or a different thread scope."""
 
 
 def _decode_goal(raw: str) -> tuple[dict[str, Any], str, int]:
@@ -137,6 +141,12 @@ class MainBotThreadMetaStore:
             settled_at = str(row["settled_at"])
             if "settled" in patch:
                 settled_at = now if bool(patch["settled"]) else ""
+            if "linked_issue" in patch and (
+                row["project_id"] != project_id or row["conversation_id"] != conversation_id
+                or ("expected_link_digest" in patch and
+                    patch["expected_link_digest"] != digest_json(loads(row["linked_issue_json"], {})))
+            ):
+                raise IssueLinkChanged
             linked_issue_json = dumps(dict(patch["linked_issue"])) if isinstance(patch.get("linked_issue"), Mapping) else str(row["linked_issue_json"])
             goal_json = str(row["goal_json"])
             if "goal_text" in patch or isinstance(patch.get("goal"), Mapping):

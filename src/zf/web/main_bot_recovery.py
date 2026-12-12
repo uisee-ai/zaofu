@@ -1,0 +1,129 @@
+"""Original decision cards, run evidence and the two supported operator recoveries."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
+
+from zf.core.events.factory import event_log_from_project
+from zf.core.security.redaction import redact_text
+from zf.runtime.kanban_plan_requests import pending_kanban_plan_requests
+from zf.runtime.kanban_proposals import pending_kanban_proposals
+from zf.runtime.thread_pipeline_retry import thread_retry, thread_runs
+from zf.web.agent_runtime_db import utc_now
+from zf.web.agent_turn_store import AgentTurnStore
+from zf.web.main_bot_run_status import run_status
+from zf.web.projections.request_util import _request_json
+
+__all__ = ["build_recovery_router", "thread_runs"]
+
+
+def _decision(request: dict, *, item_id, kind, thread, revision, digest, created, turn=None) -> dict:
+    turn = turn or {}
+    payload = request.get("payload") or request.get("input") or {}
+    if not isinstance(payload, dict):
+        payload = {}
+    questions = request.get("questions")
+    first = questions[0] if isinstance(questions, list) and questions and isinstance(questions[0], dict) else {}
+    question = (request.get("question") or first.get("question") or request.get("text")
+                or first.get("text") or request.get("command")
+                or request.get("title") or request.get("summary") or request.get("tool") or request.get("action"))
+    scope = [turn.get("task_id") or request.get("task_id") or payload.get("task_id"),
+             (turn.get("request") or {}).get("checkout_id"), request.get("action") or request.get("tool"),
+             request.get("scope") or payload.get("scope") or payload.get("path"), request.get("reason")]
+    return {
+        "id": item_id, "kind": kind, "thread_id": thread, "revision": revision, "digest": digest,
+        "created_at": created, "turn_id": turn.get("turn_id") or request.get("turn_id") or "",
+        "question": redact_text(str(question or kind))[:2000],
+        "scope": redact_text(" · ".join(str(field) for field in scope if field))[:600],
+    }
+
+
+def pending_decisions(ctx: Any, events, project_id: str) -> list[dict]:
+    store = AgentTurnStore(ctx.state_dir)
+    conversation = f"kanban-agent:{project_id}"
+    rows = []
+    linked = set()
+    for item in store.list_interactions(
+        project_id=project_id, conversation_id=conversation, status="pending", limit=500,
+    ):
+        turn = store.get(item["turn_id"])
+        if item.get("expires_at") and item["expires_at"] < utc_now():
+            continue
+        request = item["request"]
+        linked.update(filter(None, [request.get("proposal_event_id"), request.get("request_event_id")]))
+        rows.append(_decision(
+            request, item_id=item["interaction_id"], kind=item["kind"], thread=turn["thread_id"],
+            revision=item["revision"], digest=item["request_digest"], created=item["created_at"], turn=turn,
+        ))
+    scoped = [e for e in events if e.payload.get("project_id") in (None, "", project_id)
+              and e.payload.get("conversation_id") in (None, "", conversation)]
+    for request in [*pending_kanban_plan_requests(scoped), *pending_kanban_proposals(scoped)]:
+        proposal = request.get("proposal_event_id")
+        event_id = proposal or request["request_event_id"]
+        if event_id in linked:
+            continue
+        rows.append(_decision(
+            request, item_id=event_id, kind="proposal" if proposal else "plan",
+            thread=request.get("thread_key") or request.get("thread_id") or f"kanban:{project_id}",
+            revision=int(request.get("revision") or 1),
+            digest=request.get("proposal_digest" if proposal else "request_digest", ""),
+            created=request.get("ts", ""),
+        ))
+    return sorted(rows, key=lambda row: row["created_at"])
+
+
+def build_recovery_router(*, resolve_ctx, mutation_auth_error, session_cookie) -> APIRouter:
+    router = APIRouter()
+    path = "/api/projects/{project_id}/main-bot/threads/{thread_id}/recovery"
+
+    def denied(request):
+        error = mutation_auth_error(
+            "chat-orchestrator", authorization=request.headers.get("authorization"),
+            x_zf_web_token=request.headers.get("x-zf-web-token"), web_session_token=session_cookie(request),
+        )
+        if error is not None:
+            body = dict(error)
+            return JSONResponse(body, status_code=int(body.pop("_status_code", 403)))
+        return None
+
+    @router.get(path)
+    def view(project_id: str, thread_id: str, request: Request, checkout_id: str = ""):
+        error = denied(request)
+        if error is not None:
+            return error
+        ctx = resolve_ctx(project_id)
+        log = event_log_from_project(ctx.state_dir, config=ctx.config)
+        events = log.read_all()
+        return JSONResponse({
+            "project_id": project_id, "thread_id": thread_id,
+            "pending": pending_decisions(ctx, events, project_id),
+            **run_status(ctx, log, events, project_id, thread_id, checkout_id),
+        }, headers={"Cache-Control": "no-store"})
+
+    @router.post(path + "/retry")
+    async def retry(project_id: str, thread_id: str, request: Request):
+        error = denied(request)
+        if error is not None:
+            return error
+        ctx = resolve_ctx(project_id)
+        body = await _request_json(request)
+        if set(body) != {"confirmed", "run_id", "operation_id", "version", "next_stage", "reason"} or not all(
+            isinstance(body[k], str) for k in body if k != "confirmed"
+        ):
+            raise HTTPException(400, "Confirm the original operation and repair reason.")
+        body["reason"] = redact_text(body["reason"])
+        try:
+            return await run_in_threadpool(
+                thread_retry, ctx, event_log_from_project(ctx.state_dir, config=ctx.config),
+                project_id=project_id, thread_id=thread_id, operation_id=body["operation_id"], confirmation=body,
+            )
+        except OSError as exc:
+            raise HTTPException(409, "The original evidence is unavailable.") from exc
+        except (RuntimeError, ValueError) as exc:
+            raise HTTPException(409, redact_text(str(exc))[:400]) from exc
+
+    return router

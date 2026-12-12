@@ -1,3 +1,4 @@
+import { decisionChange } from "./mainBotRecovery";
 import { useCallback, useMemo, useState } from "react";
 import {
   answerWebChatInteraction,
@@ -24,6 +25,8 @@ export interface MainBotActionProposalCardItem {
   validationError: string;
   proposalId: string;
   proposalEventId: string;
+  revision?: number;
+  digest?: string;
   turnId: string;
   threadKey: string;
   linkedInteraction?: WebChatInteraction;
@@ -243,6 +246,8 @@ export function useMainBotInteractions({
         validationError: text(prop.validation_error),
         proposalId: text(prop.proposal_id),
         proposalEventId: text(prop.proposal_event_id),
+        revision: prop.revision || 1,
+        digest: prop.proposal_digest || "",
         turnId: text(prop.turn_id),
         threadKey: text(prop.thread_key) || effectiveThreadId,
         linkedInteraction: linked,
@@ -287,7 +292,8 @@ export function useMainBotInteractions({
       setBusyKey(key);
       setKeyError(key, "");
       try {
-        await answerWebChatInteraction(projectId, interaction.interaction_id, {
+        const result = await answerWebChatInteraction(projectId, interaction.interaction_id, {
+          request_digest: interaction.request_digest,
           revision: interaction.revision,
           response: {
             decision,
@@ -298,7 +304,9 @@ export function useMainBotInteractions({
           currentness: interaction.currentness || {},
         });
         onFlashStatus(
-          decision === "decline"
+          result.consumed === false ? "Already answered"
+            : asRecord(result.resume).status === "resolved_recorded" ? "Decision recorded. Provider delivery unconfirmed."
+            : decision === "decline"
             ? declineWords
               ? "Declined with instructions"
               : "Declined action"
@@ -306,6 +314,7 @@ export function useMainBotInteractions({
               ? "Approved for session"
               : "Approved once",
         );
+        window.dispatchEvent(new Event(decisionChange));
         await Promise.all([onRefreshAll(), loadPendingProposals()]);
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Failed to answer approval";
@@ -389,6 +398,7 @@ export function useMainBotInteractions({
           }
           if (isDurable) {
             await answerWebChatInteraction(projectId, interaction.interaction_id, {
+              request_digest: interaction.request_digest,
               revision: interaction.revision,
               response: {
                 answer: answerText,
@@ -409,12 +419,14 @@ export function useMainBotInteractions({
                 ? `Proposal ready for ${submitAction} — review & approve below`
                 : `Applied ${submitAction}`,
           );
+          window.dispatchEvent(new Event(decisionChange));
           await Promise.all([onRefreshAll(), loadPendingProposals()]);
           return;
         }
 
         if (isDurable) {
-          await answerWebChatInteraction(projectId, interaction.interaction_id, {
+          const result = await answerWebChatInteraction(projectId, interaction.interaction_id, {
+            request_digest: interaction.request_digest,
             revision: interaction.revision,
             response: {
               ...response,
@@ -422,7 +434,11 @@ export function useMainBotInteractions({
             },
             currentness: interaction.currentness || {},
           });
-          onFlashStatus(isSkipped ? "Skipped question — resuming agent" : "Answer submitted — resuming agent");
+          onFlashStatus(result.consumed === false ? "Already answered"
+            : ["queued", "accepted"].includes(text(asRecord(result.resume).status))
+              ? isSkipped ? "Skipped question — resuming agent" : "Answer submitted — resuming agent"
+              : "Answer recorded. Check the turn for its outcome.");
+          window.dispatchEvent(new Event(decisionChange));
           await Promise.all([onRefreshAll(), loadPendingProposals()]);
           return;
         }
@@ -439,9 +455,10 @@ export function useMainBotInteractions({
             plan_response: planResponse,
             async_run: true,
           },
-          projectId,
+          projectId, effectiveThreadId,
         );
         onFlashStatus("Sent answer to Agent");
+        window.dispatchEvent(new Event(decisionChange));
         await Promise.all([onRefreshAll(), loadPendingProposals()]);
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Failed to submit answer";
@@ -475,13 +492,14 @@ export function useMainBotInteractions({
             ])),
           }),
         };
-        const res = await postAction(item.action, actionPayload, projectId);
+        const res = await postAction(item.action, actionPayload, projectId, effectiveThreadId);
         if (res.ok === false || res.status === "duplicate_pending") {
           throw new Error(res.reason || res.status || `Action ${item.action} failed`);
         }
 
         if (item.linkedInteraction) {
           await answerWebChatInteraction(projectId, item.linkedInteraction.interaction_id, {
+            request_digest: item.linkedInteraction.request_digest,
             revision: item.linkedInteraction.revision,
             response: {
               decision: "approved",
@@ -541,6 +559,7 @@ export function useMainBotInteractions({
           onFlashStatus(`Executed ${item.action}`);
         }
 
+        window.dispatchEvent(new Event(decisionChange));
         await Promise.all([onRefreshAll(), loadPendingProposals()]);
       } catch (err) {
         const msg = err instanceof Error ? err.message : `Failed to run ${item.action}`;
@@ -574,6 +593,7 @@ export function useMainBotInteractions({
         }
         if (item.linkedInteraction) {
           await answerWebChatInteraction(projectId, item.linkedInteraction.interaction_id, {
+            request_digest: item.linkedInteraction.request_digest,
             revision: item.linkedInteraction.revision,
             response: {
               decision: "rejected",
@@ -587,6 +607,7 @@ export function useMainBotInteractions({
           });
         }
         onFlashStatus(`Dismissed ${item.action} proposal`);
+        window.dispatchEvent(new Event(decisionChange));
         await Promise.all([onRefreshAll(), loadPendingProposals()]);
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Failed to dismiss proposal";

@@ -1,3 +1,4 @@
+import { browserReceiptId, receiptFetch, type TrackedRequest } from "./mainBotReceipts.js";
 import { localWebActionToken } from "./dashboardLaunch.js";
 import { clearGetCache } from "./queryClient.js";
 import { uploadWebChatArtifact } from "./client.js";
@@ -38,20 +39,23 @@ export async function mbFetch<T>(
     method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
     body?: Record<string, unknown>;
     signal?: AbortSignal;
+    receipt?: TrackedRequest;
+    checkReceipt?: boolean;
   } = {},
 ): Promise<T> {
   const method = options.method ?? "GET";
-  const response = await fetch(`${projectPrefix(projectId)}/main-bot${path}`, {
+  const response = await receiptFetch(`${projectPrefix(projectId)}/main-bot${path}`, {
     method,
     headers: {
       Accept: "application/json",
       ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
       ...authHeaders(),
+      ...(options.checkReceipt ? { "X-ZF-Client-Id": browserReceiptId() } : {}),
     },
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
     signal: options.signal,
     cache: "no-store",
-  });
+  }, options.receipt);
   const data = (await response.json().catch(() => ({}))) as T & {
     detail?: string;
     reason?: string;
@@ -276,7 +280,7 @@ export function followUpWorkerReport(
   },
 ): Promise<{ turn_id?: string; status: string }> {
   return mbFetch(projectId, `/worker-reports/${encodeURIComponent(reportId)}/follow-ups`, {
-    method: "POST", body: payload,
+    method: "POST", body: payload, receipt: { project: projectId, thread: payload.thread_id, kind: "dispatch" },
   });
 }
 

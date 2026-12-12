@@ -1107,6 +1107,9 @@ class KanbanHeadlessAgent:
         )
         checkout_id = str(context.get("checkout_id") or "")
         report_id = str(context.get("worker_report_id") or "")
+        strict_read_only = bool(report_id) or (
+            permission_profile == "read_only" and context.get("project_advice") is True
+        )
         if report_id and (not task_id or not checkout_id or not context.get("checkout_head")
                           or permission_profile != "read_only" or backend not in {"codex-headless", "claude-headless"}):
             return _backend_failure(backend, "", "Invalid worker investigation context.")
@@ -1172,7 +1175,7 @@ class KanbanHeadlessAgent:
                 role="kanban-agent",
                 member_id="kanban-agent",
                 source="kanban-agent.headless",
-                env=_INVESTIGATION_ENV if report_id else None,
+                env=_INVESTIGATION_ENV if strict_read_only else None,
             )
             if checkout_id:
                 base_snapshot["chat_checkout_id"] = checkout_id
@@ -1316,7 +1319,7 @@ class KanbanHeadlessAgent:
                 project_id=str(context.get("project_id") or ""),
             )
             extra_turn_kwargs: dict[str, Any] = {}
-            if report_id:
+            if strict_read_only:
                 extra_turn_kwargs["strict_read_only"] = True
             if image_inputs:
                 extra_turn_kwargs["image_inputs"] = image_inputs
@@ -1980,7 +1983,7 @@ class KanbanHeadlessAgent:
         workdir_lines = [f"active_workdir: {active_workdir}"] if active_workdir else []
         profile = normalize_kanban_permission_profile(permission_profile)
         prelude_lines = ["", context_prelude] if context_prelude else []
-        memory_block = build_memory_prompt_section(self.state_dir)
+        memory_block = build_memory_prompt_section(self.state_dir, project_root=self.project_root)
         memory_lines = ["", memory_block] if memory_block else []
         continuity = [
             "Use thread_context as scoped background for this turn. The current goal revision "

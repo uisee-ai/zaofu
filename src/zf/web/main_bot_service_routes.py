@@ -20,6 +20,7 @@ from zf.core.events.factory import event_log_from_project
 from zf.runtime.checkout_service import CheckoutService, service_output
 from zf.web.chat_checkout import resolve_checkout
 from zf.web.main_bot_checkpoint_git import git_output, preview_workspace_tree
+from zf.web.main_bot_receipts import bind_receipt
 from zf.web.projections.common import _payload_hash
 from zf.web.projections.request_util import (
     _complete_idempotency_key, _request_json, _reserve_idempotency_key,
@@ -124,11 +125,14 @@ def build_main_bot_service_router(
 
     router = APIRouter(lifespan=lifespan)
 
-    def handle(project_id: str, checkout_id: str, body: dict | None) -> dict:
+    def handle(project_id: str, checkout_id: str, body: dict | None, request: Request) -> dict:
         ctx = resolve_ctx(project_id)
         try:
             service = _checkout(ctx, checkout_id)
             managed.add(service)
+            if body and body.get("action") == "start":
+                bind_receipt(request, ctx.state_dir, project_id, "service-start",
+                             str(body.get("idempotency_key") or ""), {**body, "checkout_id": checkout_id})
             return service.status(ctx) if body is None else _change(ctx, service, body)
         except _FAILURES as exc:
             raise HTTPException(409, service_output(str(exc))) from exc
@@ -144,7 +148,7 @@ def build_main_bot_service_router(
         if denied is not None:
             return JSONResponse(denied, status_code=int(denied.pop("_status_code", 403)))
         body = await _request_json(request) if request.method == "POST" else None
-        status = await run_in_threadpool(handle, project_id, checkout_id, body)
+        status = await run_in_threadpool(handle, project_id, checkout_id, body, request)
         return JSONResponse(status, headers={"Cache-Control": "no-store"})
 
     return router

@@ -168,6 +168,9 @@ function AskUserPlanCard({
       aria-label={heading}
       data-testid={isWorkflowPlan ? "mb-workflow-plan-card" : "mb-ask-user-card"}
       data-interaction-id={interaction.interaction_id}
+      data-recovery-id={interaction.interaction_id}
+      data-recovery-revision={interaction.revision}
+      data-recovery-digest={interaction.request_digest || ""}
       data-subject-type={subjectType || "ask_user"}
     >
       <div className="mb-approval-head">
@@ -443,6 +446,9 @@ export function MainBotInteractionCards({
             data-testid={isWf ? "mb-workflow-start-proposal" : "mb-action-proposal-card"}
             data-action={prop.action}
             data-proposal-event-id={prop.proposalEventId || undefined}
+            data-recovery-id={prop.linkedInteraction?.interaction_id || prop.proposalEventId}
+            data-recovery-revision={prop.linkedInteraction?.revision || prop.revision || 1}
+            data-recovery-digest={prop.linkedInteraction?.request_digest || prop.digest || ""}
           >
             <div className="mb-approval-head">
               <span className="mb-interaction-badge">
@@ -544,6 +550,9 @@ export function MainBotInteractionCards({
             className="mb-approval-card"
             role="region"
             aria-label="Approval required"
+            data-recovery-id={inter.interaction_id}
+            data-recovery-revision={inter.revision}
+            data-recovery-digest={inter.request_digest || ""}
             data-testid={`mb-approval-card-${inter.interaction_id}`}
           >
             <div className="mb-approval-head">

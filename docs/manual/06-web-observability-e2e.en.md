@@ -226,3 +226,37 @@ For browser validation and real E2E, see [Web Maintenance and E2E Validation](op
 4. **Diff** shows changes since HEAD or a turn with both snapshots. Select deleted lines by their original line numbers. Confirm a Node or pytest test file to run local project code, which can change files. Run the same test before and after the fix. Older results are marked stale.
 5. Reopen the same service and choose **Recheck last annotation**. Compare the page, diff and test results separately. Only the home page is read. Clicks, sign-in and payments remain unverified. Reselect the target if the service, worktree or page context changes.
 6. To undo a turn, preview it in **Saved**. Chat-only rewind leaves all files intact. Stop this worktree’s service and writers before restoring files. Review the paths to overwrite. Restoration preserves the Git index and newly added files. Refresh a stale preview before confirming.
+
+### Recover work and hand it over
+
+Open the chat sidebar and choose **Operations**. Check the branch and worktree below the composer first.
+
+- **Run status** takes you back to the original question and its revision. Inspect each worker’s blockers, changes and reported costs. Review what will repeat before confirming a retry. A verification retry preserves the implementation. Rework repeats implementation and checks. A receipt confirms the request only. After a disconnect, check the receipt in the original browser before sending again.
+- **Evidence** separates explicit issue and PR links from chat mentions. Past checks show commands, versions and original output. Retest when the environment changes. Cleanup preview explains which worktrees to keep. Project memory shows the excerpts available to new conversations.
+- **Plan a change** offers impact analysis or an execution recommendation. Read-only Codex and Claude calls may incur charges. Review the tasks, files, tests and reasoning before adding them to your draft. Repeat the analysis if the inputs change.
+- **Bug** accepts symptoms, expectations and known steps. You can opt in to sharing an attached screenshot or a page annotation. Remove sensitive material first. Review the draft, then authorize a test in Diff and compare the same test before and after the fix.
+- **Delivery review** in Run status separates requirements, independent tests, CI, open decisions and risks. Acceptance remains manual.
+
+Both people need project access. In the original conversation and worktree, open **Handoff** and identify each browser. The writer reserves writes, enters the recipient’s browser ID and describes the next step. Finish active turns, queues, terminals, services and tests before offering a handoff. The recipient refreshes and reviews the goal, directory, changes and checks before accepting. Refresh the offer after changes. The lock covers controlled Web writes. Approval rights stay separate. External editors and CLIs remain independent. Release or transfer ownership before switching browsers or clearing site data.
+
+### Wait for a CI check
+
+Open **Operations**, choose **CI**, then **Wait for a CI check**. Register the repository, run ID, step and check against the selected worktree’s HEAD. Give only the trusted runner the displayed POST URL and the check-specific `X-ZF-CI-Token` header. The token is returned once and expires after 24 hours. Remove it from the panel after copying. Keep credentials out of logs and chat.
+
+POST JSON to that URL. Match the first five fields exactly and replace the placeholder with the full commit ID.
+
+```json
+{
+  "repository": "shop/orders",
+  "head": "<full-commit-id>",
+  "run_id": "run-6",
+  "step": "verify",
+  "check": "integration",
+  "result": "failed",
+  "summary": "Order total mismatch",
+  "source_ref": "orders/6/log",
+  "failed_tests": ["total.test.cjs"]
+}
+```
+
+Use `passed`, `failed` or `needs_input`. Missing summaries or source references return 422. Supply the missing evidence and retry. Identical callbacks count once. Conflicting results return 409. Refresh CI to investigate failures. The callback updates the original check only. Repair, approval and release require separate actions.

@@ -46,7 +46,11 @@ def finish_turn_review(state_dir: Path, checkpoint: dict[str, Any]) -> None:
                 checkpoint_id TEXT PRIMARY KEY REFERENCES main_bot_checkpoint(checkpoint_id),
                 target_tree TEXT NOT NULL, target_head TEXT NOT NULL
             )""")
-            conn.execute("INSERT INTO main_bot_turn_result VALUES (?,?,?)", (checkpoint["checkpoint_id"], tree, head))
+            if not any(r[1] == "branch" for r in conn.execute("PRAGMA table_info(main_bot_turn_result)")):
+                conn.execute("ALTER TABLE main_bot_turn_result ADD COLUMN branch TEXT NOT NULL DEFAULT ''")
+            branch = git_output(cwd, "branch", "--show-current")
+            conn.execute("INSERT INTO main_bot_turn_result VALUES (?,?,?,?)",
+                         (checkpoint["checkpoint_id"], tree, head, branch))
     except (CheckoutError, RuntimeError, OSError, sqlite3.Error):
         # Missing snapshots omit the turn from review without changing the provider outcome.
         logging.getLogger(__name__).warning("Could not capture the end of %s", checkpoint["checkpoint_id"])

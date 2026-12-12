@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import os
+import platform
 import re
 import shlex
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -13,6 +15,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from zf.core.security.redaction import redact_text
 from zf.core.state.locks import FileLock
 from zf.runtime.checkout_service import service_output
 from zf.runtime.environment_usage import environment_in_use
@@ -31,6 +34,26 @@ def _argv(path: str) -> list[str]:
         return [sys.executable, "-I", "-B", "-m", "pytest", "-p", "no:cacheprovider",
                 "-o", "addopts=", "-q", "--", "./" + path]
     return ["node", "--test", "--test-reporter=tap", "--", "./" + path]
+
+
+def check_environment(cwd: Path) -> dict[str, str]:
+    """Record host and declared browser metadata without probing executables in the checkout."""
+    result = {"os": platform.system(), "arch": platform.machine(), "python": platform.python_version()}
+    for prefix in ("web", ""):
+        manifest = cwd / prefix / "node_modules/playwright-core/browsers.json"
+        try:
+            if not manifest.is_file() or manifest.resolve() != manifest or manifest.stat().st_size > 65536:
+                continue
+            data = loads(manifest.read_text(), {})
+            for item in data["browsers"]:
+                if item.get("name") == "chromium":
+                    version = str(item.get("browserVersion") or item.get("revision") or "")
+                    if re.fullmatch(r"[0-9.]{1,48}", version):
+                        result["playwright_chromium"] = version
+                        return result
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return result
 
 
 def available_tests(
@@ -161,6 +184,7 @@ def run_review_check(
         result = {
             **selected, "id": check_id, "head": head, "tree": tree, "created_at": utc_now(),
             "previous_failure_id": "", "status": "unconfirmed", "summary": "",
+            "environment": check_environment(cwd), "branch": git_output(cwd, "branch", "--show-current"),
         }
         # A crash after reservation must never auto-run the same test on a retry.
         with transaction(state_dir) as conn:
@@ -197,3 +221,61 @@ def run_review_check(
                 (dumps(result), body["request_id"]),
             )
         return result, True
+
+
+def verified_check(store: AgentArtifactStore, row: sqlite3.Row | dict, result: dict) -> dict:
+    """A status string or an assistant reply cannot substitute for the original, bound artifact."""
+    check_id = str(result.get("id", ""))
+    fallback = {"id": check_id, "status": "unverified", "created_at": result.get("created_at", "")}
+    try:
+        version = result["artifact_ref"].removeprefix("artifact://")
+        item, data = store.read(version, project_id=row["project_id"], principal="independent-check")
+        proof = loads(data.decode(), {})
+        if (item["digest"] != result["digest"] or item["storage_uri"] != result["artifact_ref"]
+                or item["logical_name"] != f"review/{check_id}.json"
+                or item["producer"].get("agent_id") != "independent-check"
+                or any(proof[k] != row[k] for k in ("project_id", "thread_id", "checkout_id"))
+                or any(proof[k] != v for k, v in result.items() if k not in {"digest", "artifact_ref", "stale"})):
+            return fallback
+        status, code = proof["status"], proof["exit_code"]
+        if status == "passed" and code != 0:
+            return fallback
+        output = service_output(proof["output"])
+        return {
+            **{k: proof[k] for k in ("id", "created_at", "command", "path", "blob", "tree", "head",
+                                      "previous_failure_id", "status", "exit_code")},
+            "environment": proof.get("environment", {}), "branch": proof.get("branch", ""),
+            "digest": item["digest"], "artifact_ref": item["storage_uri"],
+            "output": output[-8000:], "truncated": len(output) > 8000,
+            "verified": status == "passed", "needs_recheck": True,
+        }
+    except (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError):
+        return fallback
+
+
+def latest_verified_checks(
+    state_dir: Path, cwd: Path, review: dict, *, project_id: str, thread_id: str,
+) -> list[dict[str, Any]]:
+    """Project the newest result per test. Never fall back to an older pass if its successor is invalid."""
+    store = AgentArtifactStore(state_dir)
+    binding = {"checkout_id": review["checkout_id"], "thread_id": thread_id, "project_id": project_id}
+    environment = check_environment(cwd)
+    available = {test["path"]: test for test in review["tests"]}
+    latest = {}
+    for check in review["checks"]:
+        path = check["path"]
+        if path in latest:
+            continue
+        proof = verified_check(store, binding, check)
+        test = available.get(path)
+        stale = (
+            check["stale"] or proof.get("environment") != environment
+            or proof.get("head") != review["head"] or proof.get("tree") != review["workspace_tree"]
+            or not test or any(proof.get(key) != test[key] for key in ("blob", "command"))
+        )
+        latest[path] = {
+            "path": redact_text(path), "id": proof["id"], "status": proof["status"], "stale": stale,
+            "artifact_ref": proof.get("artifact_ref", ""), "head": proof.get("head", ""),
+            "tree": proof.get("tree", ""),
+        }
+    return list(latest.values())

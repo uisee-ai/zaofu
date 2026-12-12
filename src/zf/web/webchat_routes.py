@@ -55,6 +55,7 @@ from zf.web.main_bot_runtime import (
 )
 from zf.web.main_bot_threads import resolve_thread_native_sessions
 from zf.web.projections.request_util import _request_json
+from zf.web.main_bot_receipts import bind_receipt, reject_receipt
 from zf.web.webchat_runtime import durable_webchat_enabled
 
 _MODEL_CATALOG_LOCK = threading.BoundedSemaphore(1)
@@ -266,6 +267,11 @@ def build_webchat_router(
                     f"stale interaction revision {requested_revision}; "
                     f"current is {int(pending['revision'])}"
                 )
+            if "request_digest" in payload and (
+                payload["request_digest"] != pending["request_digest"]
+                or payload.get("currentness") != pending.get("currentness")
+            ):
+                raise AgentTurnConflict("interaction request or scope changed")
             item, consumed = turns.answer_interaction(
                 interaction_id,
                 revision=requested_revision,
@@ -281,6 +287,8 @@ def build_webchat_router(
             raise HTTPException(404, "interaction not found") from None
         except (AgentTurnConflict, ValueError) as exc:
             raise HTTPException(409, str(exc)) from exc
+        if not consumed:
+            return JSONResponse({"ok": True, "consumed": False, "interaction": item, "resume": None})
         emit(ctx, "agent.session.interaction.answered", {
             "interaction_id": interaction_id,
             "revision": item["revision"],
@@ -323,8 +331,10 @@ def build_webchat_router(
             return denied
         ctx, turns, _, _ = services(project_id)
         payload = await _request_json(request)
+        thread_id = str(payload.get("thread_id") or payload.get("thread_key") or "")
+        handle = bind_receipt(request, ctx.state_dir, project_id, "queue",
+                              str(payload.get("idempotency_key") or ""), payload, thread=thread_id)
         try:
-            thread_id = str(payload.get("thread_id") or payload.get("thread_key") or "")
             item, created = turns.enqueue(
                 project_id=project_id,
                 conversation_id=str(payload.get("conversation_id") or ""),
@@ -335,6 +345,7 @@ def build_webchat_router(
                 source_turn_id=str(payload.get("source_turn_id") or ""),
             )
         except (ValueError, AgentTurnConflict) as exc:
+            reject_receipt(ctx.state_dir, handle)
             raise HTTPException(400, str(exc)) from exc
         emit(ctx, "agent.session.queue.recorded", {
             "queue_id": item["queue_id"], "created": created,
@@ -411,10 +422,14 @@ def build_webchat_router(
         is_force_stop = raw_op == "force_stop"
         operation = "cancel" if is_force_stop else raw_op
         idem_key = str(payload.get("idempotency_key") or "").strip() or f"ctrl-{turn_id}-{raw_op}-{uuid.uuid4().hex[:8]}"
+        handle = ""
         try:
             turn = turns.get(turn_id)
             if str(turn["project_id"]) != project_id:
                 raise AgentTurnNotFound(turn_id)
+            if operation == "steer":
+                handle = bind_receipt(request, ctx.state_dir, project_id, operation, idem_key,
+                                      {**payload, "turn_id": turn_id}, thread=turn["thread_id"])
             receipt, created = turns.apply_control(
                 operation=operation,
                 turn_id=turn_id,
@@ -426,6 +441,7 @@ def build_webchat_router(
         except AgentTurnNotFound:
             raise HTTPException(404, "turn not found") from None
         except (AgentTurnConflict, ValueError) as exc:
+            reject_receipt(ctx.state_dir, handle)
             raise HTTPException(409, str(exc)) from exc
         process = None
         if created and operation == "steer" and receipt["status"] == "pending":

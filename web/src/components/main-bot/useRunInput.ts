@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { controlWebChatTurn, enqueueWebChatMessage, WebChatMutationError } from "../../api/client";
+import { pendingReceipts } from "../../api/mainBotReceipts";
 import type { WebChatTurn } from "../../api/types";
 import { useUiPreferences } from "../../app/UiPreferences";
 import type { SerializedComposerPayload } from "./turnProjection";
@@ -30,45 +31,43 @@ export function useRunInput(projectId: string, conversationId: string, threadId:
   async function submit(mode: Attempt["mode"], turn: WebChatTurn | null, input: Input) {
     const message = input.composedMessage;
     if (busy.current) return;
-    let request = pending?.mode === mode && pending.input.composedMessage === message ? pending : null;
-    if (!request) {
-      if (!turn || (turn.thread_id && turn.thread_id !== threadId)
-          || (turn.project_id && turn.project_id !== projectId)
-          || (turn.conversation_id && turn.conversation_id !== conversationId)) {
-        return { notice: t("The active turn changed. Review your draft."), clearDraft: false };
-      }
-      if (mode === "steer" && input.attachmentsPayload.length) {
-        return { notice: t("Queue attachments for the next turn."), clearDraft: false };
-      }
-      request = {
-        key: crypto.getRandomValues(new Uint32Array(4)).join("-"), scope, mode, input,
-        turnId: turn.turn_id, attemptId: turn.current_attempt_id,
-      };
+    if (pendingReceipts(projectId, threadId).some((item) => item.kind === mode)) {
+      return { notice: t("Delivery unconfirmed. Check before resending."), clearDraft: false };
     }
-    const original = request.input;
-    const unchanged = input === original || JSON.stringify(input) === JSON.stringify(original);
+    if (!turn || (turn.thread_id && turn.thread_id !== threadId)
+        || (turn.project_id && turn.project_id !== projectId)
+        || (turn.conversation_id && turn.conversation_id !== conversationId)) {
+      return { notice: t("The active turn changed. Review your draft."), clearDraft: false };
+    }
+    if (mode === "steer" && input.attachmentsPayload.length) {
+      return { notice: t("Queue attachments for the next turn."), clearDraft: false };
+    }
+    const request = {
+      key: crypto.getRandomValues(new Uint32Array(4)).join("-"), scope, mode, input,
+      turnId: turn.turn_id, attemptId: turn.current_attempt_id,
+    };
     busy.current = true;
     try {
       if (mode === "queue") {
         const response = await enqueueWebChatMessage(projectId, {
           conversation_id: conversationId, thread_id: threadId, checkout_id: checkoutId,
           source_turn_id: request.turnId, idempotency_key: request.key, message,
-          backend: original.provider, model: original.model, reasoning_effort: original.effort,
-          permission_profile: original.profile, attachments: original.attachmentsPayload,
-          image_inputs: original.imageInputs.length ? original.imageInputs : undefined,
-        });
+          backend: input.provider, model: input.model, reasoning_effort: input.effort,
+          permission_profile: input.profile, attachments: input.attachmentsPayload,
+          image_inputs: input.imageInputs.length ? input.imageInputs : undefined,
+        }, threadId);
         if (!response.item?.queue_id) throw new Error();
         setUncertain(null);
-        return { notice: t("Queued for the next turn."), clearDraft: unchanged };
+        return { notice: t("Queued for the next turn."), clearDraft: true };
       }
       const response = await controlWebChatTurn(projectId, request.turnId, {
         operation: "steer", native_steer: true, message, idempotency_key: request.key,
         expected_attempt_id: request.attemptId,
-      });
+      }, threadId);
       const status = (response.receipt as { status?: string } | undefined)?.status;
       if (status === "delivered") {
         setUncertain(null);
-        return { notice: t("Delivered to the active turn."), clearDraft: unchanged };
+        return { notice: t("Delivered to the active turn. Verify the final output separately."), clearDraft: true };
       }
       if (status === "unavailable" || status === "rejected") {
         setUncertain(null);
@@ -76,12 +75,12 @@ export function useRunInput(projectId: string, conversationId: string, threadId:
           : t("This turn is not ready for updates. Retry or queue it."), clearDraft: false };
       }
     } catch (error) {
-      if (error instanceof WebChatMutationError && [400, 403, 404, 409, 422].includes(error.status)) {
+      if (error instanceof WebChatMutationError && [400, 401, 403, 404, 409, 422].includes(error.status)) {
         setUncertain(null);
         return { notice: error.status === 409 ? t("The active turn changed. Review your draft.") : error.message,
           clearDraft: false };
       }
-      // A lost HTTP response can follow a successful submission. Reuse its key.
+      // The scoped handle survives refresh. Checking it must not repeat the write.
     } finally {
       busy.current = false;
     }

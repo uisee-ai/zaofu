@@ -6,13 +6,14 @@ import "./CheckoutService.css";
 
 type Props = {
   project: string;
+  thread: string;
   checkout: string;
   branch: string;
   disabled: boolean;
   onOpen: (service: ServiceBinding | null) => void;
 };
 
-export function CheckoutService({ project, checkout, branch, onOpen, disabled }: Props) {
+export function CheckoutService({ project, thread, checkout, branch, onOpen, disabled }: Props) {
   const { t } = useUiPreferences();
   const [expanded, setExpanded] = useState(false);
   const [data, setData] = useState<ServiceStatus>();
@@ -87,7 +88,7 @@ export function CheckoutService({ project, checkout, branch, onOpen, disabled }:
     setBusy(true);
     setError("");
     try {
-      const next = await changeService(project, data, action);
+      const next = await changeService(project, data, action, thread);
       if (ticket !== revision.current) return;
       if (pending && remember) approved.current.add(data[pending].digest);
       setData(next);

@@ -200,8 +200,14 @@ test("an uncertain steer rechecks the original receipt and never clears newer in
   const hold = new Promise<void>((resolve) => { acknowledge = resolve; });
   await page.route("**/webchat/turns/running-turn/control", async (route) => {
     attempts.push(route.request().postDataJSON());
-    if (attempts.length === 2) await hold;
-    await route.fulfill({ json: { receipt: { status: attempts.length === 1 ? "pending" : "delivered" } } });
+    await route.fulfill({ json: { receipt: { status: "pending" } } });
+  });
+  let checks = 0;
+  await page.route("**/main-bot/threads/*/receipts/*", async (route) => {
+    expect(route.request().method()).toBe("GET");
+    checks++;
+    await hold;
+    await route.fulfill({ json: { kind: "steer", status: "provider_received", turn_id: "running-turn" } });
   });
   const input = page.getByTestId("mb-composer-textarea");
   await input.fill("Use the new quantity");
@@ -211,13 +217,13 @@ test("an uncertain steer rechecks the original receipt and never clears newer in
   await expect(check).toBeVisible();
   await expect(page.getByTestId("mb-queue-btn")).toBeDisabled();
   await expect(input).toHaveValue("Use the new quantity");
-  await check.getByRole("button", { name: "Check again" }).click();
-  await expect.poll(() => attempts.length).toBe(2);
+  await check.getByRole("button", { name: "Check results" }).click();
+  await expect.poll(() => checks).toBe(1);
   await input.fill("Unrelated new draft");
   acknowledge();
   await expect(page.getByTestId("mb-status-banner")).toContainText("Delivered to the active turn");
   expect(attempts[0].idempotency_key).toBeTruthy();
-  expect(attempts[1]).toEqual(attempts[0]);
+  expect(attempts).toHaveLength(1);
   await expect(input).toHaveValue("Unrelated new draft");
   expect(errors).toEqual([]);
 });

@@ -34,9 +34,10 @@ export function readService(project: string, checkout: string) {
   return mbFetch<ServiceStatus>(project, path(checkout));
 }
 
-export function changeService(project: string, current: ServiceStatus, action: ServiceAction) {
+export function changeService(project: string, current: ServiceStatus, action: ServiceAction, thread: string) {
   return mbFetch<ServiceStatus>(project, path(current.checkout_id), {
     method: "POST",
+    receipt: action === "start" ? { project, thread, kind: "service" } : undefined,
     body: {
       action,
       confirmed: true,

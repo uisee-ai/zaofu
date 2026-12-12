@@ -18,7 +18,7 @@ interface Props {
 
 const short = (value: string) => value.slice(0, 8);
 
-function IndependentTests({ review, view }: { review: Review; view: ReviewView }) {
+export function IndependentTests({ review, view }: { review: Review; view: ReviewView }) {
   const { t } = useUiPreferences();
   const [selection, setSelection] = useState("");
   const [notice, setNotice] = useState("");
