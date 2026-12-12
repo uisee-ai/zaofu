@@ -1,25 +1,35 @@
-# 本轮验证 Prompt
+# Verification prompt
 
-将尖括号替换为本轮事实。执行层级沿用已经授权的范围；缺少关键目标时先查 briefing
-和项目上下文。提示文本不是权限凭据，也不覆盖冻结的合同或任务身份。
+Replace the placeholders with facts for this run. Stay within the authorized
+execution tier. Check the briefing and project context for missing targets.
+This prompt grants no permissions and cannot override a frozen contract or
+task identity.
 
 ```text
-使用 $zf-verify-zaofu 和现有 zf-harness-verification-checklist。
-项目：<ZaoFu checkout 绝对路径>
-目标：<候选 commit 或明确标注的 dirty worktree>；base：<比较基线>
-需求/合同：<原始来源和本轮负责的条款>
-范围：<启动 / 恢复 / 多 lane / Dashboard 中适用的场景>
-执行层级：<本轮授权的 deterministic/mock、浏览器或真实 Provider>
-证据目录：<本轮独立输出路径或 briefing 提供的证据位置>
+Use $zf-verify-zaofu and the existing zf-harness-verification-checklist.
+Project — <absolute path to the ZaoFu checkout>
+Target — <candidate commit or explicitly identified dirty worktree>
+Base — <comparison baseline>
+Requirements/contract — <original source and clauses in scope>
+Scope — <applicable startup, recovery, parallel lane and Dashboard scenarios>
+Execution tier — <authorized deterministic/mock, browser or real provider>
+Evidence — <dedicated output path for this run or briefing-specified location>
 
-先把原始条款关联到场景、断言和命令，再运行所需验证。
-恢复必须说明证明到 runtime 重建、进程重启或真实 Provider 的哪一层。
-多 lane 检查同时在途、独立产物和同一候选版本的汇总。
-新验收探针用错误产物验证其拒绝能力，失败须指向预期缺陷。
-逐项报告通过、失败、阻塞、未执行；保留命令和产物证据。
-按既有结果路径交接；不要改 canonical state 来制造通过。
+Map each original clause to a scenario, assertion and command before testing.
+For recovery, identify the layer proven by the run (runtime reconstruction,
+process restart or real provider).
+For parallel lanes, check overlapping work, independent outputs and aggregation
+against the same candidate revision.
+Give each new acceptance probe a faulty artifact and verify rejection for
+the intended defect.
+Report each check as passed, failed, blocked or unrun. Keep commands and
+artifact evidence.
+Use the existing result handoff path. Never change canonical state to make a
+check pass.
 ```
 
-验证其他产品时，把第一行替换成通用验证方法与该产品的现有项目 Skill，范围改为
-业务链，并提供其真实启动、fixture、数据隔离与验收入口。不要套用 ZaoFu 的内部
-测试文件或假设业务项目也使用 ZaoFu 的状态目录布局。
+For another product, replace the first line with the general verification
+method and that product's project Skill. Scope the checks to its business
+journeys and supply its actual startup, fixtures, data isolation and acceptance
+entry points. Avoid importing ZaoFu's internal test files or assuming the
+product uses ZaoFu's state directory layout.

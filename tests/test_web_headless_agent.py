@@ -1514,6 +1514,9 @@ def test_headless_permission_snapshot_blocking_drift_prevents_resume(
     assert result.provider_session_id == "old-session"
     assert result.permission_drift["status"] == "blocking"
     assert "cwd" in result.error
+    saved = store.load(scope="project", task_id="TASK-DRIFT")["providers"]["claude-headless"]
+    assert saved["provider_session_id"] == "old-session"
+    assert saved["workdir"] == saved["permission_snapshot"]["cwd"] == "/tmp/old-project"
 
 
 def test_chat_orchestrator_can_use_claude_headless_backend(

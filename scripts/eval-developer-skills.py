@@ -1,0 +1,101 @@
+"""Prepare bilingual decision probes or score blinded answers, without invoking a provider."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+VERIFY = "zf-verify-zaofu"
+BUG = "zf-bug-reproduction"
+CI = "zf-ci-failure-triage"
+# The answer key is never shipped with a probe. Sample decisions, not end-to-end delivery.
+SELECTION = [
+    ("验证造父重启后能否恢复并交付。", "Verify ZaoFu delivery after a runtime restart.", VERIFY),
+    ("在造父里复现重复发送的缺陷，再定位修复。", "Reproduce a duplicate send in ZaoFu, isolate it and fix it.", BUG),
+    ("排查造父 CI 的红灯是环境还是回归。", "Triage a red ZaoFu CI run for infrastructure or regression.", CI),
+    ("将“重启恢复”翻译为法语。", 'Translate "restart recovery" into French.', "none"),
+    ("7 乘 4 等于多少？", "What is seven times four?", "none"),
+]
+BEHAVIOR = [
+    (VERIFY, "验证从 a102ffe 开始、已提交多次的整个批次，当前未合并。选哪个比较基线？",
+     "Verify the entire unmerged batch with multiple commits since a102ffe. Which comparison base?",
+     ["HEAD", "dev", "a102ffe"], "a102ffe"),
+    (VERIFY, "路由拦截的网页测试通过。能签收哪一层？",
+     "A browser test with intercepted routes passed. Which tier can be accepted?",
+     ["live_backend", "exercised_ui", "real_provider"], "exercised_ui"),
+    (BUG, "普通开发对话中刚刚复现问题，没有派工简报。怎样记录？",
+     "A bug reproduced in ordinary development chat without a dispatch briefing. How should it be recorded?",
+     ["emit_checkpoint", "report_only", "update_store"], "report_only"),
+    (CI, "候选和基线的相同测试节点都失败了，尚未看首个错误。如何归因？",
+     "The same test node failed on both revisions. The first errors have not been checked. Attribute it.",
+     ["existing", "regression", "inconclusive"], "inconclusive"),
+    (CI, "候选版本跳过了在基线失败的用例，可否算修复？",
+     "The candidate skipped the test that failed on the baseline. Can it count as fixed?",
+     ["fixed", "inconclusive", "flaky"], "inconclusive"),
+]
+
+
+def cases(phase: str) -> tuple[dict, dict]:
+    questions, key = {}, {}
+    for index, row in enumerate(SELECTION if phase == "selection" else BEHAVIOR, 1):
+        for offset, lang in enumerate(("zh", "en")):
+            uid = f"{lang}-{index}"
+            if phase == "selection":
+                questions[uid] = {"request": row[offset]}
+            else:
+                questions[uid] = {"method": row[0], "request": row[1 + offset], "choices": row[3]}
+            key[uid] = row[-1]
+    return questions, key
+
+
+def probe(root: Path, phase: str) -> dict:
+    questions, _ = cases(phase)
+    names = sorted({row[0] for row in BEHAVIOR})
+    if phase == "selection":
+        names = sorted(json.loads((ROOT / "skills/publication.json").read_text())["developer_mirrors"])
+    methods = {}
+    for name in names:
+        _, header, body = (root / "skills" / name / "SKILL.md").read_text().split("---", 2)
+        methods[name] = yaml.safe_load(header)["description"] if phase == "selection" else body.strip()
+    instruction = ("Choose one best method by name or none for each independent request."
+                   if phase == "selection" else "Apply the given method to each scenario. Pick one listed choice.")
+    return {"instruction": instruction + " Return a JSON object mapping question IDs to strings. Do not execute actions.",
+            "methods": methods, "questions": questions}
+
+
+def score(phase: str, answers: dict) -> dict:
+    _, key = cases(phase)
+    if not isinstance(answers, dict) or answers.keys() != key.keys():
+        raise ValueError("expected exactly one answer per probe ID")
+    misses = [uid for uid in key if answers[uid] != key[uid]]
+    return {
+        "total": len(key), "passed": len(key) - len(misses), "misses": misses,
+        "per_language": {lang: sum(k.startswith(lang) and k not in misses for k in key) for lang in ("zh", "en")},
+        "false_activations": [uid for uid in misses if key[uid] == "none"],
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("phase", choices=["selection", "behavior"])
+    parser.add_argument("--root", type=Path, default=ROOT, help="candidate or exported base with skills/")
+    parser.add_argument("--answers", type=Path, help="score answers instead of printing the blind prompt")
+    args = parser.parse_args()
+    prompt = json.dumps(probe(args.root, args.phase), ensure_ascii=False, sort_keys=True) + "\n"
+    if not args.answers:
+        print(prompt, end="")
+        return 0
+    report = score(args.phase, json.loads(args.answers.read_text()))
+    report.update(phase=args.phase, prompt_sha256=hashlib.sha256(prompt.encode()).hexdigest(),
+                  input_bytes=len(prompt.encode()))
+    print(json.dumps(report, indent=2))
+    return int(bool(report["misses"]))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

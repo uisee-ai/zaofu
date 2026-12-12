@@ -233,9 +233,22 @@ export interface MainBotTurnDiagnostics {
   updated_at: string;
 }
 
+export interface MainBotSkill {
+  name: string;
+  id: string;
+  kind: string;
+  description: string;
+  source: string;
+  publication: "developer_mirrors" | "role_or_on_demand" | "project";
+  mirror_status: "matched" | "missing_source" | "missing_mirror" | "drifted" | "undeclared" | "unverified" | "not_applicable";
+  provider_source: string;
+  mirror_source: string;
+}
+
 export interface MainBotSkillsCommands {
   commands: Array<{ name: string; kind: string; description: string }>;
-  skills: Array<{ name: string; id: string; kind: string; description: string; source: string }>;
+  skills: MainBotSkill[];
+  skill_error?: string;
 }
 
 export function getMainBotOverview(
@@ -515,9 +528,10 @@ export function storeMainBotSecret(
 }
 
 export function getMainBotSkillsCommands(
-  projectId: string,
+  projectId: string, provider: string, checkoutId: string | undefined, signal: AbortSignal,
 ): Promise<MainBotSkillsCommands> {
-  return mbFetch(projectId, "/skills-commands");
+  const qs = new URLSearchParams({ provider, checkout_id: checkoutId ?? "" });
+  return mbFetch(projectId, `/skills-commands?${qs}`, { signal });
 }
 
 export function previewMainBotHtml(

@@ -187,7 +187,15 @@ def tier4_live_read_telemetry(
     *,
     catalog: dict[str, Path] | None = None,
 ) -> dict:
-    """Measure declared/materialized skills vs witnessed SKILL.md and references/ reads."""
+    """Retain legacy path counters separately from read-only, dispatch-bound observations."""
+    from zf.runtime.skill_evaluation_projection import project_skill_decisions
+
+    state_dirs = list(dict.fromkeys(path.resolve() for path in state_dirs))
+    observations = []
+    for index, path in enumerate(state_dirs):
+        for row in project_skill_decisions(path):
+            # Do not export dispatch IDs or infer usage from a tool argument.
+            observations.append({"state_index": index, **{k: v for k, v in row.items() if k != "evidence"}})
     catalog = catalog if catalog is not None else _catalog_dirs()
     materialized_roles: dict[str, set[str]] = defaultdict(set)
     materialized_count: dict[str, int] = defaultdict(int)
@@ -308,6 +316,15 @@ def tier4_live_read_telemetry(
 
     return {
         "state_dirs": [str(p) for p in state_dirs],
+        "dispatch_observations": {
+            "status": "available" if observations else "unknown",
+            "basis": "latest projected dispatch cards, observed_reads counts header evidence only",
+            "groups": observations,
+        },
+        "legacy_counter_basis": (
+            "skill_reads, read_rate, reference_reads and unused lists are tool path mentions or absence "
+            "of mentions. They cannot prove a read, application, disuse or outcome."
+        ),
         "sources_scanned": {
             "events": events_scanned,
             "manifests": manifests_scanned,
@@ -367,13 +384,18 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 f"[Tier 4] state_dirs={len(t4['state_dirs'])} events={scanned['events']} "
                 f"manifests={scanned['manifests']} rollouts={scanned['rollout_files']} "
-                f"unused_skills={len(t4['unused_materialized_skills'])} "
-                f"unused_refs={len(t4['unused_references'])}"
+                f"dispatch_evidence={t4['dispatch_observations']['status']} "
+                f"without_path_mentions={len(t4['unused_materialized_skills'])} "
+                f"refs_without_path_mentions={len(t4['unused_references'])}"
             )
+            for row in t4["dispatch_observations"]["groups"]:
+                print(f"  skill={row['name']} role={row['role']} dispatches={row['dispatches']} "
+                      f"observed_headers={row['observed_reads']} reviewed={row['reviewed_dispatches']} "
+                      f"confirmed_false_releases={row['confirmed_false_releases']}")
             for sk, stats in t4["per_skill"].items():
                 print(
-                    f"  skill={sk} mat={stats['materialized_count']} reads={stats['skill_reads']} "
-                    f"ref_reads={sum(stats['reference_reads'].values())} unused_refs={len(stats['unused_references'])}"
+                    f"  skill={sk} mat={stats['materialized_count']} path_mentions={stats['skill_reads']} "
+                    f"ref_mentions={sum(stats['reference_reads'].values())} refs_without_mentions={len(stats['unused_references'])}"
                 )
     return 1 if report["tier1_hygiene"]["hygiene_issues"] else 0
 

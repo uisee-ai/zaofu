@@ -12,7 +12,7 @@ Discover repeatable, costly, error-prone, or context-heavy workflows in ZaoFu an
 
 - Follow `AGENTS.md` and resolve `project.state_dir` from `zf.yaml` (never hard-code `.zf`, never write `events.jsonl`/`kanban.json`/`feature_list.json`/`session.yaml`/`role_sessions.yaml`).
 - **Phase 1 is strictly read-only**: collect facts and stop for explicit approval before creating skills, docs, or backlogs (hooks/cron/daemon/provider/workflow edits always need separate explicit approval).
-- Never embed secrets, API keys, tokens, or private transcripts (reference by path/date/task/event id). Synchronize edits across `skills/`, `.codex/skills/`, and `.claude/skills/`.
+- Never embed secrets, API keys, tokens, or private transcripts (reference by path/date/task/event id). Edit `skills/` first. Sync only the developer mirrors in `skills/publication.json`.
 
 ## Phase 1: Read-Only Discovery
 
@@ -24,6 +24,10 @@ Consult [Method Evaluation](references/method-evaluation.md) when scoring actual
 
 ## Phase 2: Approved Implementation
 
-After approval: verify dirty tree, write approved `SKILL.md` across `skills/`, `.claude/skills/`, and `.codex/skills/`, author approved backlogs with `step -> verify:` criteria, check triggers (`quick_validate.py` / metadata checks), and report changed files + exact validation without marking `done` or committing unless asked.
+Check dirty paths, update approved source, index and publication group together, then verify metadata and mirror parity. Follow the local batch rules for commits and status.
+
+Use `scripts/eval-developer-skills.py` for paired language cases. Score description selection separately from behavior with a supplied body. Compare a frozen base to the candidate on identical cases. Track false activations and missed triggers, checks passed, input bytes, elapsed time and reported usage. Mark unknown costs explicitly.
+
+For follow-up, run `scripts/eval-skill-inventory.py --config zf.yaml --state-dir <resolved-state-dir> --json` for comparable windows. Distinguish materialization, tool path mentions, confirmed reads and outcomes. Missing observations never justify removal. Keep anonymized aggregates and review regressions using the method evaluation reference.
 
 How to test: ask "使用 zf-harness-self-improve 审计最近 ZaoFu workflow, 给出可产品化候选。"

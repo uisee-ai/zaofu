@@ -507,6 +507,31 @@
   white-space: nowrap;
 }
 
+.mb-ac-skill {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  gap: 3px 12px;
+  flex-shrink: 0;
+}
+
+.mb-ac-skill .mb-ac-label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.mb-ac-skill small,
+.mb-skill-references {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+  font-size: var(--text-11);
+}
+
+.mb-skill-references {
+  padding: 8px 12px 0;
+}
+
 .mb-chips-row {
   display: flex;
   flex-wrap: wrap;

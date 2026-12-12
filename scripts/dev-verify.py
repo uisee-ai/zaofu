@@ -119,6 +119,9 @@ DOMAIN_SENTINELS: dict[str, tuple[str, ...]] = {
     "docs": ("tests/test_instruction_stack_contracts.py",),
     "skills": (
         "tests/test_skill_provenance.py",
+        "tests/test_project_verification.py",
+        "tests/test_eval_skill_inventory.py",
+        "tests/test_developer_skill_eval.py",
         "tests/test_structure_discipline.py",
     ),
     "config": (
@@ -199,11 +202,13 @@ class VerificationPlan:
     warnings: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     broad_python: bool = False
+    comparison: dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, object]:
         return {
             "schema_version": "zf-dev-verification-plan.v1",
             "root": self.root,
+            "comparison": self.comparison,
             "changed_files": self.changed_files,
             "domains": self.domains,
             "selected_tests": self.selected_tests,
@@ -254,10 +259,27 @@ def _normalize_paths(root: Path, paths: Iterable[str]) -> list[str]:
     return sorted(normalized)
 
 
+def comparison_scope(root: Path, base: str | None, *, explicit: bool = False) -> dict[str, str]:
+    """Pin both sides once. The receipt must describe the exact diff we used."""
+    if explicit:
+        return {"reason": "explicit --paths only, no Git discovery"}
+    head = _git(root, "rev-parse", "HEAD")
+    if base is None or base == "HEAD":
+        return {"base": "HEAD", "head": head, "merge_base": head,
+                "reason": "local staged, unstaged and untracked changes only"}
+    target = _git(root, "rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}")
+    return {"base": base, "target": target, "head": head,
+            "merge_base": _git(root, "merge-base", head, target),
+            "reason": "committed changes since the common ancestor of --base and HEAD, plus local changes"}
+
+
 def discover_changed_files(root: Path, base: str | None = None) -> list[str]:
+    return _changed_since(root, comparison_scope(root, base))
+
+
+def _changed_since(root: Path, comparison: dict[str, str]) -> list[str]:
     changed: set[str] = set()
-    if base:
-        merge_base = _git(root, "merge-base", "HEAD", base)
+    if comparison["merge_base"] != comparison["head"]:
         changed.update(
             _git(
                 root,
@@ -265,8 +287,8 @@ def discover_changed_files(root: Path, base: str | None = None) -> list[str]:
                 "--no-renames",
                 "--name-only",
                 "--diff-filter=ACDMRT",
-                merge_base,
-                "HEAD",
+                comparison["merge_base"],
+                comparison["head"],
             ).splitlines()
         )
     changed.update(
@@ -286,6 +308,7 @@ def discover_changed_files(root: Path, base: str | None = None) -> list[str]:
             "--cached",
             "--name-only",
             "--diff-filter=ACDMRT",
+            comparison["head"],
         ).splitlines()
     )
     changed.update(
@@ -703,7 +726,9 @@ def build_plan(
 
 def _print_plan(plan: VerificationPlan) -> None:
     print(f"worktree: {plan.root}")
-    print("changed:")
+    for name, value in plan.comparison.items():
+        print(f"{name}: {value}")
+    print(f"changed ({len(plan.changed_files)} paths):")
     for path in plan.changed_files:
         print(f"  - {path}")
     print("domains: " + (", ".join(plan.domains) or "<none>"))
@@ -892,8 +917,9 @@ def _parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
     for command in ("plan", "run"):
         child = subparsers.add_parser(command)
-        child.add_argument("--base", default=None)
-        child.add_argument("--paths", nargs="+", default=None)
+        scope = child.add_mutually_exclusive_group()
+        scope.add_argument("--base", help="batch start SHA or merge target (default: local changes only)")
+        scope.add_argument("--paths", nargs="+", help="explicit paths instead of Git discovery")
         child.add_argument("--tests", action="append", default=[])
         child.add_argument("--workers", type=int, default=None)
         child.add_argument("--no-parallel", action="store_true")
@@ -909,11 +935,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         root = find_repo_root()
-        changed = (
-            _normalize_paths(root, args.paths)
-            if args.paths
-            else discover_changed_files(root, args.base)
-        )
+        comparison = comparison_scope(root, args.base, explicit=bool(args.paths))
+        changed = args.paths or _changed_since(root, comparison)
         plan = build_plan(
             root,
             changed,
@@ -921,6 +944,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             workers=args.workers,
             parallel=not args.no_parallel,
         )
+        plan.comparison = comparison
     except (RuntimeError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

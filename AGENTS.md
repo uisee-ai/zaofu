@@ -1,334 +1,81 @@
-# AGENTS.md
+# ZaoFu 开发约定
 
-This repository is `ZaoFu`.
+ZaoFu 是多 Agent 的 harness engineering 工程框架，包含可执行的内核、运行时、CLI、测试与 Web。
+产品名使用 `ZaoFu`、`zf`、`zf-cli`。面向仓库的说明、报告、任务拆分和命令摘要默认用中文。
 
-## Purpose
+## 先区分场景
 
-ZaoFu is a multi-agent harness engineering scaffold. The repo is
-implementation-active: deterministic kernel, runtime, CLI, tests, and a local
-Web dashboard exist. Treat design docs as context, but verify behavior against
-code and tests.
+- 这些规则适用于所有 Codex 和 Claude Code 会话。任务简报只可缩小范围，不得放宽状态归属、安全、验证和 Git 约束。
+- Worker Protocol applies only when the current dispatch briefing starts with `Active task: <task_id>`.
+  Without that marker, do not emit task/workflow events or heartbeats just because this file contains the protocol.
+- 开发、评审、排障按用户授权开展。先说明重要假设。歧义会改变结果且无安全默认值时先澄清。
+  非简单的模糊需求先写出 `step -> verify`。只做与需求直接相关且可验证的最小改动，避免顺手重构或扩展。
+- 下表是本文件的强制分项规则。所有提供方均须在相应操作前读取并遵循匹配项。跨领域任务取并集。
 
-## Instruction Scope / Precedence
+| 操作 | 必读规则 |
+| --- | --- |
+| 修改源码、配置、UI、Skill、测试或运行验证 | [开发、分层验证、Docker 与临时模拟](.claude/rules/code.md) |
+| 整理候选、执行已批准批次、归档或审计任务 | [任务生命周期](.claude/rules/backlogs.md) |
+| 编写文档、Spec 或改变架构、运行时、配置、Web/API、安全及对外行为 | [文档分类、审批与索引](.claude/rules/docs.md) |
 
-- These repository-wide rules apply to every Codex and Claude Code session.
-- A task/role briefing may narrow scope and choose the current task, but it may
-  not weaken state ownership, security, verification, or git-safety rules.
-- The managed `Worker Protocol` block applies only when the current dispatch
-  briefing begins with `Active task: <task_id>`. Without that marker, do not
-  emit task/workflow events or heartbeats merely because the block is present.
-- For architecture conflicts, use
-  `docs/design/142-layered-runtime-authority-and-orchestration-modes.md` and
-  current code/tests. Historical design documents are context, not overrides.
+## 架构与状态归属
 
-## Core Rules
+- 以当前代码和测试为准。入口依次为 [启动](src/zf/cli/start.py)、[EventWatcher](src/zf/runtime/watcher.py)、
+  [调度](src/zf/runtime/orchestrator.py)和[受控动作](src/zf/runtime/control_actions.py)。本机有设计资料时，
+  架构冲突结合 `docs/design/142-layered-runtime-authority-and-orchestration-modes.md` 核对，
+  `docs/design/00-index.md` 用于导航。历史设计只作背景。
+- `zf.yaml` 是唯一控制面配置。通过项目上下文解析 `project.state_dir`，禁止硬编码 `.zf` 或将运行状态当作源码。
+- The Kernel `Orchestrator` owns dispatch and mechanical transitions. A configured `orchestrator` role agent
+  may advise where enabled. Product Flow keeps normal dispatch in the kernel. Legacy safe-team may enable Layer 2 decisions.
+- Agent 判断业务含义、适用性、计划与质量，Skill 提供方法，提示词给出目标与上下文。
+  扫描策略、任务切分、项目等价性和产品验收优先由 Agent 与 Skill 表达。可复用方法先沉淀为通用 Skill 或 profile。
+- 内核确定性校验身份、授权、版本、结构、证据绑定、路径、密钥和预算，负责状态转换、生命周期、重放恢复和外部副作用。
+  Agent 通过制品、事件或受控动作提交决策，禁止直接改写权威状态。仅用任务字段 `contract`，禁止另建 `sprint_contract`。
+- `events.jsonl` 只追加发生、次序、因果、裁决与引用，使用 `EventWriter` / `EventLog`。
+  当前状态由 `TaskStore`、`FeatureStore`、`SessionStore`、`RoleSessionRegistry` 各自更新。
+  必需制品与 sidecar 保存完整语义和大证据，使用指定写入器原子持久化并绑定引用与摘要，禁止当缓存清理。
+- Web/API、看板、Inbox、Trace/Graph/Loop 和集成投影默认只读。写操作只走确定性、令牌鉴权的内核动作。
+  集成不得直写业务状态或耦合调度器内部。飞书出站投影同步、入站意图及引用均经 `EventWriter` 或受控动作。
+- `skills/` 是 Skill 唯一源码，按发布范围同步 `.codex/skills/` 和 `.claude/skills/`，禁止单独维护副本。
 
-- `zf.yaml` is the only control-plane config; respect `project.state_dir` and
-  do not hard-code `.zf`.
-- The configured runtime state dir (default `.zf/`) is runtime state, not
-  source code.
-- Keep the deterministic kernel separate from agent-driven behavior.
-- Agents judge business meaning, applicability, and action plans; the runtime
-  validates the authorization, identity, version, and evidence bindings of
-  those decisions and executes state transitions.
-- Prefer agent/skill/prompt ownership for semantic, project-specific, or
-  judgment-heavy behavior: agents decide, skills provide method, prompts provide
-  goal/context. Keep deterministic code for invariants, schemas, state
-  transitions, evidence checks, security, replay/resume, and external side
-  effects. Agent decisions must emit artifacts/events or request a controlled
-  action; they may not mutate kernel-managed canonical state directly.
-- Apply the same boundary to constraints and gates: semantic quality gates,
-  project parity rules, scan methods, task slicing, and product acceptance
-  should live in skills/prompts/agent artifacts when possible. Runtime gates
-  should stay mechanical: schema, event/state validity, evidence presence,
-  path/secret/budget safety, replay/resume, lifecycle, and external effects.
-  If a fix teaches a reusable method, promote it to a general skill/profile
-  before hard-coding it in runtime.
-- One canonical task contract (`contract` field, not `sprint_contract`); do
-  not introduce duplicate task schemas.
-- `events.jsonl` is the append-only occurrence/ordering/causation/verdict/ref
-  ledger; use `EventWriter` / `EventLog` helpers.
-- Use `TaskStore`, `FeatureStore`, `SessionStore`, and `RoleSessionRegistry`
-  for their canonical current-state updates.
-- Required artifacts/sidecars hold complete semantic bodies or large evidence;
-  persist them atomically and bind them through refs/digests. They are not
-  disposable read projections.
-- Integrations must not write canonical business state directly or couple to
-  orchestrator internals. When Feishu is enabled, outbound projection sync and
-  inbound intent/ref publication must flow through `EventWriter` / controlled
-  actions; sidecar bodies use their sanctioned atomic writer. Never bypass
-  those paths.
-- Web/API projections stay read-oriented unless a deterministic, token-gated
-  kernel action path is wired.
-- `skills/` is source; `.claude/skills/` and `.codex/skills/` are synced
-  distribution copies. Active workdirs/worktrees may contain uncommitted
-  candidate code and are not disposable projections. Lockfiles, progress,
-  cost, diagnostics, Trace/Graph/Loop, and Web summaries are runtime
-  projections unless a narrower design explicitly says otherwise.
-- Do not conflate the deterministic Python `Orchestrator` runtime with a
-  configured `orchestrator` role agent. Product Flow keeps happy-path dispatch
-  in the Kernel; Legacy safe-team may explicitly enable a Layer 2 decision
-  maker. Agents report semantic intent through artifacts/events/controlled CLI
-  actions and do not become a second state machine.
-- Preserve product naming (`ZaoFu`, `zf`, `zf-cli`) vs methodology naming
-  (`harness engineering`).
-- Default repository-facing prose, reports, backlogs, task breakdowns, and
-  command summaries to Chinese unless explicitly requested otherwise.
+## 验证与完成
 
-## Architecture / Runtime Route
+- 先按实际批次起点或目标分支选验证基线。仅检查本地未提交改动用 `--base HEAD`。按影响范围跑测试并报告实际层级。
+  浏览器验收使用 Docker 镜像 `mcp/playwright:latest`。真实 Provider 和主机能力验证须单列。
+- 配置、运行时、Schema、Web/API 变更补行为测试。新编排组件必须接入实际入口或注册服务并有调用方测试。
+- 未批准的候选只留本地。用户明确批准执行的批次须在回复前完成聚焦验证、提交实现和任务状态。
+  新任务用 `tasks/active/YYYY-MM-DD-HHMM-approved-<slug>.md`，完成后同名归档至 `tasks/done/`。
+  旧文件保留原位。无真实实现提交及验证证据不得标记完成。
+- 仅分析或未批准候选不自动提交。仅在用户明确要求时 push。
 
-- `docs/design/00-index.md` is the full routing index. Short lists here are
-  starting routes, not exhaustive architecture maps.
-- `142-layered-runtime-authority-and-orchestration-modes.md` is the canonical
-  authority/orchestration entry and contains the current route families.
-- Foundation docs such as `01-architecture.md`, `02-harness-yaml.md`,
-  `03-orchestrator.md`, `05-task-model.md`, `08-events-observability.md`,
-  `10-recovery-safety.md`, and `13-interaction-protocol.md` still provide
-  useful historical context, but verify behavior against `src/` and tests.
-- Runtime interaction today: `zf start` loads `zf.yaml` + `project.state_dir`,
-  starts tmux and/or stream-json transports plus enabled sidecars, then
-  `EventWatcher` tails `events.jsonl` and wakes `Orchestrator.run_once()` for
-  wake-worthy events.
-- The Kernel `Orchestrator` owns deterministic dispatch, fanout/rework/gates,
-  and mechanical transitions. Workers receive briefings through their
-  transport and report facts via `zf emit` / sanctioned actions.
-- Supervisor observes; Run Manager decides recovery; Autoresearch performs
-  deep diagnosis or bounded repair; `ControlledActionService` applies approved
-  deterministic actions.
-- Web Kanban views, Feishu, Inbox, Trace/Graph/Loop, and summaries are
-  projections. Provider transcripts, channel bodies, large diagnostics, and
-  context packs are sidecar payloads. They may request controlled actions, but
-  must not bypass the event ledger, canonical stores, or required sidecars.
+## Git 与并行开发
 
-## Working Style
-
-- State material assumptions before implementing. If ambiguity changes the
-  outcome and no safe assumption exists, ask; otherwise proceed with the
-  assumption made explicit.
-- Make the smallest verifiable change that meets the goal: no speculative
-  features, no abstractions for single-use code. If 200 lines could be 50,
-  rewrite.
-- Keep diffs surgical: every changed line must trace to the task; do not
-  "improve" adjacent code, comments, or formatting in passing.
-- For non-trivial vague asks, define success criteria (`step -> verify`) before
-  starting. The metric is fewer unnecessary diff lines and fewer late
-  clarification loops.
-
-### Skill language
-
-- Write new Skills in English, including the frontmatter `description`, body,
-  and instructional references. When optimizing an existing Skill, translate
-  its Chinese instructions into English. Describe when the Skill applies.
-- Keep the language requested for user-facing deliverables. Preserve exact
-  source quotations, localized product strings, protocol literals, commands,
-  and identifiers when they are evidence or part of a contract.
-- When changing an existing Skill's language, evaluate its description and
-  body separately. For multilingual use, compare matched Chinese and English
-  tasks, including an unrelated request for on-demand Skills.
-
-## Code Style
-
-- Python 3.11+, `src/` layout, type hints, `pytest`, `pathlib`,
-  `dataclasses`, standard library first.
-- Keep side effects at the edges.
-- Prefer existing modules: `src/zf/cli/`, `src/zf/core/`, `src/zf/runtime/`,
-  `src/zf/integrations/`, `src/zf/web/`, `tests/`, `web/`.
-- New files start <=1000 lines. At ~800 lines with 2+ orthogonal concerns,
-  split by responsibility. Do not split cohesive handler collections into
-  `_part1.py` / `_part2.py`.
-- Add new behavior beside oversized files instead of appending to them unless
-  the existing module is the clearly correct owner.
-
-## Testing
-
-- Test behavior, not implementation trivia; prefer deterministic tests.
-- Cover state transitions, event append/query behavior, config validation, and
-  regressions for orchestration / verification / recovery bugs.
-- For config/runtime/schema/Web/API changes, add focused tests near the changed
-  behavior.
-- Install full test dependencies with `uv sync --extra dev --extra web`.
-- Use `python scripts/dev-verify.py plan --base dev` to explain the current
-  worktree's verification closure and `python scripts/dev-verify.py run
-  --base dev` to execute its automatic tiers. The planner is conservative:
-  an unmapped `src/` change must add a direct test, pass explicit `--tests`,
-  or extend a shared boundary rule; it must never silently mean "no tests".
-- Test by change domain and impact closure, not by changed-file count alone.
-  A focused run must cover the changed module, its direct callers, and any
-  shared Event/Schema/Store contract it crosses. Web UI and backend are
-  separate default test domains; cross-domain tests are required only when a
-  change crosses an API, projection, EventLog, Store, or schema boundary.
-- Required test tiers:
-  - UI-only changes: frontend build/typecheck plus the affected browser or
-    component tests; do not run backend pytest by default.
-  - Backend module changes: affected module tests plus direct callers and
-    shared contract tests.
-  - EventLog/Store/schema/config/orchestrator/fanout/rework/recovery changes:
-    impact-closure tests, `scripts/dev-premerge-gate.sh`, and the relevant
-    deterministic mock E2E.
-  - Provider, tmux, worktree, or host-capability changes: isolated mock
-    provider tests first; real provider/host tests are an explicit tier.
-- Full pytest is reserved for release validation, major cross-boundary
-  refactors, changes spanning three or more core domains, or an explicit
-  owner request. Do not trigger full pytest merely because a diff touches
-  30+ executable/config/test files.
-- Full validation may be sharded by module/class/node in fresh processes with
-  explicit time and memory budgets. A long-running or resource-exhausting
-  monolithic pytest process is a test-infrastructure failure to report, not a
-  reason to block ordinary development.
-- Coverage is an explicit release tier
-  (`uv run pytest --cov=zf --cov-report=term-missing ...`), not an implicit
-  cost on ordinary focused tests. Host and real-provider markers remain
-  explicit even when deterministic tests run in parallel.
-- Focused verification is not full verification: report the exact tier that
-  ran. A broad docs-only reconciliation instead runs docs/instruction checks
-  plus focused generator tests.
-- The repository full suite currently includes host-capability/version sensors
-  and may invoke an installed provider CLI. Classify such failures separately,
-  never rewrite a verified hash/version baseline blindly, and do not present
-  the full suite as real-provider E2E proof. Real-provider E2E is an explicit
-  test tier with isolated state and cleanup.
-- For Playwright/browser E2E use Docker with `mcp/playwright:latest`. Start API
-  and UI on `0.0.0.0`, run the container with host networking, and do not
-  install host browsers unless explicitly asked. If Docker is unavailable,
-  report the exact blocker and intended command.
-- 浏览器验收前先检查本机镜像及容器内 Chromium 启动；已有镜像使用
-  `--pull=never --rm --network host`，不要先执行 `playwright install chromium`。
-  MCP 镜像默认入口是服务，运行测试时显式覆盖 entrypoint；使用镜像内浏览器，
-  核实项目 Playwright 与浏览器兼容性。若只有完整 Chromium 而无 headless shell，
-  使用 `channel: 'chromium'` 或显式 `executablePath`，禁止篡改 `browsers.json`
-  或伪造 revision。任意 UID 运行时为浏览器提供可写的容器 HOME/cache。
-- Docker 浏览器测试必须执行原有业务断言，并保留退出码、trace、截图/WebM、
-  源码提交及实际镜像/浏览器版本；浏览器启动或页面可达不等于产品验收通过。
-  环境失败先修复测试入口后重跑，禁止将未执行的浏览器 gate 标为通过。
-
-## Sprint / Backlog
-
-- `backlogs/` = gitignored local candidates (`proposed` / `defer`).
-  Unapproved items stay here and should not be committed.
-- `tasks/` = active sprint + archive (`active` / `done`). On approval,
-  use `mv backlogs/<file>.md tasks/` because a new backlog is normally ignored
-  and untracked; then stage the exact `tasks/<file>.md` path when committing.
-  Use `git mv` only when `git ls-files --error-unmatch <source>` succeeds.
-  Completed items remain in `tasks/`.
-- New files use UTC `YYYY-MM-DD-HHMM-<slug>.md`.
-- First paragraph must contain `> 状态:` with one of `proposed`, `active`,
-  `done`, `defer`, `superseded`, `obsoleted`.
-- `done` requires short commit hash + title; `defer` requires a concrete
-  trigger; `superseded` points to the replacement sprint.
-- Acceptance criteria use `step -> verify: check`; weak verification causes
-  rework.
-- After every >=10 backlog items or mainline batch, audit stale proposed items
-  against recent `git log`; update truly done items to `done`, unresolved ones
-  to `defer`.
-
-## Commits / Done
-
-- Use one conventional prefix: `feat:`, `fix:`, `docs:`, `style:`,
-  `refactor:`, `test:`, `chore:`.
-- Write commit subjects and bodies in English by default. This applies to Git
-  commit metadata only; repository-facing reports and explanations remain
-  Chinese unless the user requests otherwise.
-- Merge commits must also use an allowed Conventional Commit type and describe
-  the landed change, not the source worktree or branch. Do not use Git's
-  generated `Merge branch ...` subject; keep worktree details in the operator
-  report instead.
-- `feat:` / `fix:` are user-facing; build/tooling-only work is `chore:`.
-- TDD commits that include test + implementation for one feature use `feat:`.
-- Sprint plans use `docs:`.
-- When the user explicitly approves executing a backlog/task batch, run focused
-  verification and commit the implementation + task status before final.
-- Do not auto-commit analysis-only or unapproved backlog candidates; `push`
-  still requires explicit user request.
-- Before marking a new orchestration component done, prove it is wired into an
-  actual runtime/CLI/Web entrypoint or registered service and cover that caller
-  with a test; library-without-callers is not done.
-- Before fixing stale backlog bugs, reproduce against current HEAD. If it no
-  longer reproduces, mark verified-resolved instead of changing code.
-
-## Multi-Driver Git Discipline (2026-06-11 — index-race incident `ddd1dd9`)
-
-Multiple agent sessions may work this repo concurrently. Four hard rules:
-
-- **Explicit pathspec only**: never `git add -A`, `git add .`, `git commit -a`,
-  or a bare `git commit` that sweeps whatever happens to be staged. Stage the
-  exact files you changed, run `git diff --cached --name-only` before
-  committing, and abort if it lists files you do not own. The shared index is
-  a race surface — another session's staged work may be sitting in it.
-- **One dev merge owner**: when more than one session is active, each session
-  commits on its own work branch (`wip/<driver>-<utc-date>-<slug>`); exactly
-  one designated session merges to `dev`. A session working alone may commit
-  to `dev` directly, but must re-check `git log -1` immediately before
-  committing — if HEAD moved unexpectedly, assume a concurrent driver and
-  switch to a work branch.
-- **Pre-merge sentinel gate**: before merging any branch into `dev`, run
-  `bash scripts/dev-premerge-gate.sh` (event contracts / registry closure /
-  structure discipline / spine projection; ~2s). Red means do not merge. It
-  does not replace full regression — it only blocks the classes a merge most
-  easily breaks (2026-07-04 lesson: one merge reintroduced 13 reds).
-- **After external `dev` ref moves, verify checkout freshness**: CAS merges or
-  `git update-ref` from another worktree can move `refs/heads/dev` without
-  updating a long-lived checkout that already has `dev` checked out. Before
-  running Web/tooling from that checkout, confirm it is clean and current; do
-  not operate from a stale tree.
+- 仅对自己负责的精确路径执行 `git add -- <paths>` 和 `git commit -m "<subject>" -- <paths>`。
+  禁止 `git add -A`、`git add .`、`git commit -a` 或无路径提交。提交前检查 `git diff --cached --name-only`，
+  发现他人文件立即停止提交，不得改动他人的暂存内容。
+- Git 标题与正文默认英文。使用 `feat:`、`fix:`、`docs:`、`style:`、`refactor:`、`test:` 或 `chore:`。
+  用户功能和修复用 feat/fix，单功能 TDD 用 feat，纯工具用 chore，计划用 docs。
+  合并提交也要用上述前缀说明落地内容，禁用 Git 默认合并标题，分支和工作树信息放入操作报告。
+- 多会话各自在 `wip/<driver>-<utc-date>-<slug>` 提交，只有指定会话合入 `dev`。独占时可直提 `dev`，
+  提交前立即复核 `git log -1`。HEAD 意外变化按并发处理，改用工作分支。
+- 合入 `dev` 前必跑 `bash scripts/dev-premerge-gate.sh`，失败禁止合并，通过后仍要完成对应回归。
+  若其他工作树从外部移动 `dev` 引用，运行 Web 或工具前确认实际检出干净且已同步，禁止基于陈旧工作树操作。
 
 ## 开发 Worktree 合并收尾
 
-- 日常开发 worktree 合入 `dev` 且合并后验证通过后，合并执行者必须完成对应
-  worktree 和已完全合并本地分支的清理；合并授权包含正常清理，无须再次询问，
-  不依赖 push。只有用户明确要求保留时才保留。
-- 报告、截图、trace 和回放证据先归档至实际 `dev` checkout 的
-  `reports/worktree-archives/<UTC时间>-<分支标识>/`（gitignored），校验文件清单与
-  哈希、记录源 branch/HEAD 和合并 SHA，并将最终报告链接指向归档位置。
-  资料需要保留不是长期保留 worktree 的理由；历史回放中的原路径保留为来源记录。
-- 清理必须确认源 HEAD 已合入、无未提交/未跟踪的待开发内容、无活跃 agent/tmux/
-  服务占用。未归档 backlog 或候选代码需先妥善交接，不能当缓存删除。
-  遇到这些阻塞或归档失败，应处理并报告 `merged_not_closed`，不能宣称收尾完成，
-  不能用 `--force` 或 `branch -D` 绕过检查。
-- 由 `dev` 合并执行者从源 worktree 外运行 `git worktree remove`、`git branch -d`
-  并核实删除；只处理本次对应的 worktree，不批量清理其他会话或运行时 worker。
-  后续开发从最新 `dev` 新建 worktree。具体步骤沿用 `zf-harness-commit-push`。
-
-## Docs / Commands
-
-- Architecture, runtime, config schema, Web/API, security, or external
-  control-plane behavior changes must update relevant docs under
-  `docs/design/` or `docs/impl/` (`docs/new-design/` is historical material;
-  do not add new docs there).
-- New docs must first choose the correct directory class (`design`, `impl`,
-  `ideas`, `runbooks`, `manual`, `refer`, or `records`); design docs use the
-  next numeric `<number>-<slug>.md` prefix and must be registered in
-  `docs/design/00-index.md`.
-- Before committing new design / impl docs, check for orphan docs by confirming
-  they are referenced from the index, source, another doc, backlog, or task.
-- Claude Code detailed rules live under `.claude/rules/`; keep them aligned
-  with this file's provider-neutral hard rules.
-- `skills/` is the canonical single source for repo skills; `.claude/skills/`
-  and `.codex/skills/` are distribution copies synced from it (see
-  `skills/zf-refactor-parity-contract/`), not independently evolving forks.
-- Useful commands: `uv sync --extra dev --extra web`,
-  `python scripts/dev-verify.py plan --base dev`,
-  `python scripts/dev-verify.py run --base dev`,
-  `uv run pytest <focused-paths> -q --no-cov`,
-  `uv run pytest -q --no-cov`,
-  `uv run zf validate --cold-start`, `uv run zf start`, `uv run zf stop`,
-  `uv run zf kanban --board`, `uv run zf trace show <id>`,
-  `uv run zf web --port 8001`.
-
-## Temporary Simulation Hygiene
-
-- Use `/tmp/zf-<purpose>-<utc-timestamp>/` for sim / demo / one-off E2E state.
-- Reserve Web port `8001` for the real dev session; use `8002+` for temporary
-  simulations.
-- Emit `simulation.done` when a simulation run finishes, then kill its tmux
-  session and web pid.
-- Clean temporary tmux sessions, Web processes, and state dirs after the run or
-  after diagnosis; stale `/tmp` state can hide silent runtime bugs.
+- 日常开发工作树合入 `dev` 且合并后验证通过，合并者须清理本次对应的工作树和已完全合入的本地分支。
+  正常清理包含在合并授权中，不依赖 push。用户明确要求保留时例外。遵循 `zf-harness-commit-push`。
+- 先将报告、截图、trace、回放归档至实际 `dev` 检出的 `reports/worktree-archives/<UTC时间>-<分支标识>/`。
+  校验清单与哈希，记录源分支、源 HEAD、合并 SHA。报告链接指向归档，历史回放保留原路径。
+- 确认源 HEAD 已合入，没有未提交或未跟踪的待开发内容，没有活跃 Agent、tmux 或服务占用。
+  未归档 backlog 和候选代码须先交接。阻塞或归档失败时处理并报告 `merged_not_closed`，禁止强删或宣称完成。
+- 从源工作树外执行 `git worktree remove`、`git branch -d` 并核实删除。禁止 `--force`、`branch -D`、
+  批量清理其他会话或运行时 Worker。下次开发从最新 `dev` 新建工作树。
 
 <!-- ZF:START -->
 ## Worker Protocol (managed by ZaoFu — do not edit between markers)
 
-This block is regenerated by `zf update agents-md --write`. Edits inside the
-ZF markers will be overwritten. Edit outside the markers freely.
+Regenerate this block with `zf update agents-md --write`.
 
 ### Scope guard
 
@@ -339,52 +86,39 @@ heartbeats merely because this block is present.
 
 ### Active task pin
 
-The first line of every worker briefing is `Active task: <task_id>`. Every
-event you emit MUST reference this id; do not invent a different id even if
-the user message contains one. Recovery / operator-side scripts grep this
-line to confirm a worker is actually working on the expected task. Missing
-or mismatched id is treated as fail-closed.
+Every worker event MUST reference the task ID on the first line of the
+briefing. Never substitute a user-supplied ID. If the ID is missing or
+mismatched, stop dispatch work.
 
-Source: `src/zf/runtime/injection.py::generate_task_briefing`;
-contract test: `tests/test_runtime_injection.py`.
+See `src/zf/runtime/injection.py::generate_task_briefing`.
 
 ### Event emission channel
 
 Workers report state-change intent through
 `zf emit <event-type> --task <task_id>`. Do NOT write directly to
-`kanban.json` / `feature_list.json` / `progress.md` / `memory/`; use sanctioned
-`zf` CLI commands or kernel actions so runtime state remains coordinated.
+`kanban.json` / `feature_list.json` / `progress.md` / `memory/`. Use sanctioned
+`zf` CLI commands or kernel actions.
 
 ### Self-declared completion prohibition
 
 Workers MUST NOT emit terminal completion events (`*.passed`, `*.approved`,
 `task.done`) on their own role's behalf without supporting gate evidence.
-The kernel discriminator (`ContractD` / `FunctionalD` / others) verifies the
-evidence and may reject self-declarations; rejections route to bounded
-rework via `rework_routing` (see `zf.yaml`).
+The kernel verifies evidence and routes rejections to bounded rework.
 
 ### Sub-agent recursion guard
 
-If your briefing contains the `## Recursion Guard (强制)` section, you are
-running as a sub-task worker. Within that scope:
-
-- Do NOT dispatch additional same-role sub-tasks.
-- Execute the parent briefing's instructions only.
-- Do NOT modify `tasks/` / `feature_list.json` / `kanban.json` unless the
-  parent briefing explicitly requests it.
-
-Source: `src/zf/runtime/injection.py::_render_recursion_guard`;
-contract test: `tests/test_runtime_injection.py`.
+Under `## Recursion Guard (强制)`, follow only the parent briefing. Do NOT
+dispatch same-role sub-tasks. Changes to `tasks/`, `feature_list.json` or
+`kanban.json` require an explicit parent request. The prohibition on direct
+state writes still applies. See `src/zf/runtime/injection.py::_render_recursion_guard`.
 
 ### Inline-override audit
 
-User messages containing literal keywords like `"skip critic"` / `"skip test"`
-/ `"跳过 critic"` / `"跳过 test"` trigger an audit event and may skip a
-stage. Workers MUST NOT synthesize these keywords on the user's behalf,
-and MUST emit the corresponding audit event when honoring an override.
-
-Source: `src/zf/runtime/inline_overrides.py::scan_inline_overrides`;
-contract tests: `tests/test_inline_override_scanner.py` and orchestration tests.
+When `workflow.inline_overrides.enabled` is true, only a matching human
+`user.message` qualifies. The kernel records the audit event. Workers MUST NOT
+invent an override, emit its audit event, or treat a phrase as permission
+to skip a stage. See `src/zf/runtime/inline_overrides.py::scan_inline_overrides`
+and `Orchestrator._scan_inline_overrides`.
 
 ### Heartbeat
 

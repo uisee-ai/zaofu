@@ -65,7 +65,7 @@ def kanban(case, arm, project):
     # The same read-only system and user prompt as a fresh headless task thread.
     agent = SimpleNamespace(project_root=Path("/workspace"), state_dir=Path("/workspace/.zf"))
     system = KanbanHeadlessAgent._system_prompt(agent, "read_only")
-    user = KanbanHeadlessAgent._build_prompt(agent, task_id="fixture", message=request(case),
+    user = KanbanHeadlessAgent._build_prompt(agent, task_id="fixture", message=request(case), permission_profile="read_only",
         context={"thread_key": "task:fixture", "source_documents": case["sources"]})
     method = document_method_context()
     if user.count(method) != 1:

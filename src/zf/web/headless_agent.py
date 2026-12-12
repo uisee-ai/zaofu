@@ -187,6 +187,51 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+_PERMISSION_GUIDANCE = {
+    "read_only": (
+        "This turn is read-only. Inspect and explain, but do not edit files "
+        "or run commands that mutate the workspace."
+    ),
+    "operator": (
+        "This turn is an operator turn. You may inspect the project and "
+        "propose controlled collaboration/runtime actions, but do not edit "
+        "project source files or write other files directly."
+    ),
+    "artifact_writer": (
+        "You may write only the artifact paths permitted by the supplied "
+        "write policy."
+    ),
+    "project_writer": (
+        "You may write only the project documentation, skill, task, and "
+        "backlog paths permitted by the supplied write policy."
+    ),
+    "workspace_writer": (
+        "You are authorized to implement code and run verification in the "
+        "current project workspace. Do not commit, push, merge, or rewrite "
+        "Git history unless the user explicitly asks through an authorized "
+        "higher-permission turn."
+    ),
+    "isolated_writer": (
+        "You are authorized to implement code and run verification only in "
+        "the current isolated worktree. Do not modify another checkout, "
+        "push, merge, or rewrite Git history."
+    ),
+    "dangerous_full": (
+        "The operator explicitly authorized full project shell and Git "
+        "access for this turn. Follow the request directly while preserving "
+        "ZaoFu state ownership and repository safety rules."
+    ),
+}
+
+
+def _permission_guidance(profile: str) -> str:
+    guidance = _PERMISSION_GUIDANCE[profile]
+    if profile in {"artifact_writer", "project_writer"}:
+        paths = permission_profile_write_policy(profile)["allowed_write_paths"]
+        guidance += f" Allowed write paths: {json.dumps(paths)}."
+    return guidance
+
+
 # The trusted-local baseline can grant full access even to logical read_only
 # turns. Investigations get the same fixed policy in the snapshot and driver.
 _INVESTIGATION_ENV = {
@@ -319,7 +364,7 @@ class HeadlessThreadStore:
         workdir: str,
     ) -> dict[str, Any]:
         provider = self._provider(thread, result.backend)
-        if result.provider_session_id:
+        if result.provider_session_id and result.status != "permission_drift_blocked":
             provider["provider_session_id"] = result.provider_session_id
             provider["workdir"] = workdir
         provider["status"] = result.status
@@ -328,7 +373,13 @@ class HeadlessThreadStore:
             provider["fallback_reason"] = result.fallback_reason
         if result.error:
             provider["error"] = result.error
-        if result.permission_snapshot:
+        # A blocked resume or failed rotation never applied the requested
+        # profile to the previously pinned native session.
+        if (
+            result.permission_snapshot
+            and result.status != "permission_drift_blocked"
+            and (result.provider_session_id or not provider.get("provider_session_id"))
+        ):
             provider["permission_snapshot"] = result.permission_snapshot
         if result.permission_drift:
             provider["permission_drift"] = result.permission_drift
@@ -1129,7 +1180,7 @@ class KanbanHeadlessAgent:
                 prev_snapshot,
                 base_snapshot,
             )
-            worktree_rotated = False
+            rotation_reason = ""
             # A native session is pinned to its cwd. Carry conversation text into a fresh
             # provider session when only the verified checkout changed.
             if checkout_id and provider_session_id:
@@ -1140,7 +1191,7 @@ class KanbanHeadlessAgent:
                 )
                 if moved and blocking <= {"cwd", "workspace_roots"}:
                     provider_session_id = ""
-                    worktree_rotated = True
+                    rotation_reason = "task_worktree_switched"
                     base_snapshot = snapshot_with_provider_session(base_snapshot, "")
                     drift = {"status": "ok", "items": []}
             prev_profile = str((prev_snapshot or {}).get("permission_profile") or "").strip()
@@ -1149,13 +1200,11 @@ class KanbanHeadlessAgent:
                 and drift.get("status") != "blocking"
                 and prev_profile
                 and prev_profile != permission_profile
-                and "read_only" in {prev_profile, permission_profile}
             ):
-                # Rotate native provider session when crossing read_only <-> writer boundary
-                # so provider-pinned developer instructions (e.g. Codex thread/resume) reflect
-                # the new authoritative permission tier while bridging thread context cleanly.
+                # Native resumes can retain the previous profile's pinned instructions.
+                # Bridge the thread into a fresh session on any profile change.
                 provider_session_id = ""
-                worktree_rotated = True
+                rotation_reason = "permission_profile_changed"
                 base_snapshot = snapshot_with_provider_session(base_snapshot, "")
             if provider_session_id and drift.get("status") == "blocking":
                 if drift_is_in_repo_task_worktree_switch(
@@ -1167,7 +1216,7 @@ class KanbanHeadlessAgent:
                     state_dir=self.state_dir,
                 ):
                     provider_session_id = ""
-                    worktree_rotated = True
+                    rotation_reason = "task_worktree_switched"
                     base_snapshot = snapshot_with_provider_session(base_snapshot, "")
                     drift = {"status": "ok", "items": []}
                 else:
@@ -1210,7 +1259,7 @@ class KanbanHeadlessAgent:
             bridge_prelude, bridge_meta = build_cross_provider_context_prelude(
                 thread,
                 target_backend=backend,
-                force_full=(not provider_session_id or worktree_rotated),
+                force_full=not provider_session_id,
                 active_workdir=active_workdir_hint,
             )
             prompt = self._build_prompt(
@@ -1320,11 +1369,13 @@ class KanbanHeadlessAgent:
                     thread_id=thread_id,
                     backend=backend,
                 ):
+                    # Claude CLI uses the thread ID as --session-id on a fresh
+                    # launch. Keep the visible thread, allocate a new native ID.
                     result = adapter.run_turn(
                         prompt=prompt,
                         cwd=effective_cwd,
                         system_prompt=self._system_prompt(permission_profile),
-                        thread_id=thread_id,
+                        thread_id=str(uuid.uuid4()) if rotation_reason and backend == "claude-headless" else thread_id,
                         provider_session_id=provider_session_id,
                         on_session_id=pin,
                         on_message=on_message,
@@ -1372,11 +1423,7 @@ class KanbanHeadlessAgent:
                 and not result.provider_session_id
             ):
                 fallback_reason = result.fallback_reason or "resume failed; retried fresh"
-                retry_thread_id = (
-                    str(uuid.uuid4())
-                    if backend == "claude-headless" and thread_id == provider_session_id
-                    else thread_id
-                )
+                retry_thread_id = str(uuid.uuid4()) if backend == "claude-headless" else thread_id
                 retry_prelude, retry_bridge_meta = build_cross_provider_context_prelude(
                     thread,
                     target_backend=backend,
@@ -1389,6 +1436,7 @@ class KanbanHeadlessAgent:
                         task_id=task_id,
                         context=context,
                         context_prelude=retry_prelude,
+                        permission_profile=permission_profile,
                         active_workdir=active_workdir_hint,
                     )
                     if retry_prelude
@@ -1407,7 +1455,7 @@ class KanbanHeadlessAgent:
                     timeout_s=self.timeout_s,
                     thinking_level=thinking_level,
                     **model_options,
-                    **({"strict_read_only": True} if report_id else {}),
+                    **extra_turn_kwargs,
                     run_id=str(context.get("process_run_id") or context.get("turn_id") or ""),
                     run_thread_id=str(context.get("run_thread_id") or thread_key),
                     project_id=str(context.get("project_id") or ""),
@@ -1417,8 +1465,8 @@ class KanbanHeadlessAgent:
                 if retry.fallback_reason:
                     fallback_reason = retry.fallback_reason
                 result = replace(retry, fallback_reason=fallback_reason)
-            if worktree_rotated and not result.fallback_reason:
-                result = replace(result, fallback_reason="task_worktree_switched")
+            if rotation_reason and not result.fallback_reason:
+                result = replace(result, fallback_reason=rotation_reason)
             final_snapshot = snapshot_with_provider_session(
                 base_snapshot,
                 result.provider_session_id,
@@ -1428,7 +1476,7 @@ class KanbanHeadlessAgent:
                 merged_telemetry["task_worktree_cwd"] = {
                     "cwd": str(effective_cwd),
                     "source": resolved_cwd.source,
-                    "rotated": worktree_rotated,
+                    "rotated": rotation_reason == "task_worktree_switched",
                 }
             if native_seed is not None:
                 merged_telemetry["task_native_session_seed"] = {
@@ -1446,6 +1494,7 @@ class KanbanHeadlessAgent:
                 )
             result = replace(
                 result,
+                thread_id=thread_id,
                 permission_snapshot=final_snapshot,
                 permission_drift=drift,
                 telemetry=merged_telemetry,
@@ -1560,49 +1609,14 @@ class KanbanHeadlessAgent:
         )
 
     def _system_prompt(self, permission_profile: str = KANBAN_AGENT_DEFAULT_PERMISSION_PROFILE) -> str:
-        profile = normalize_permission_profile(permission_profile)
+        profile = normalize_kanban_permission_profile(permission_profile)
         cli_command = _headless_zf_cli_cmd()
-        execution_contract = {
-            "read_only": (
-                "This turn is read-only. Inspect and explain, but do not edit files "
-                "or run commands that mutate the workspace."
-            ),
-            "operator": (
-                "This turn is an operator turn. You may inspect the project and "
-                "propose controlled collaboration/runtime actions, but do not edit "
-                "project source files."
-            ),
-            "artifact_writer": (
-                "You may write only the artifact paths permitted by the supplied "
-                "write policy."
-            ),
-            "project_writer": (
-                "You may write only the project documentation, skill, task, and "
-                "backlog paths permitted by the supplied write policy."
-            ),
-            "workspace_writer": (
-                "You are authorized to implement code and run verification in the "
-                "current project workspace. Do not commit, push, merge, or rewrite "
-                "Git history unless the user explicitly asks through an authorized "
-                "higher-permission turn."
-            ),
-            "isolated_writer": (
-                "You are authorized to implement code and run verification only in "
-                "the current isolated worktree. Do not modify another checkout, "
-                "push, merge, or rewrite Git history."
-            ),
-            "dangerous_full": (
-                "The operator explicitly authorized full project shell and Git "
-                "access for this turn. Follow the request directly while preserving "
-                "ZaoFu state ownership and repository safety rules."
-            ),
-        }[profile]
         return (
             "Your name is zaofu agent. Use this exact lowercase name when referring to yourself in any language. "
             "You explain runtime projections and "
             "can perform normal project development when the active permission "
             f"profile allows it. Active permission profile: {profile}. "
-            f"{execution_contract} "
+            f"{_permission_guidance(profile)} "
             "Never mutate .zf truth, events.jsonl, kanban.json, feature_list.json, "
             "session state, or other Kernel-owned canonical state directly; request "
             "a sanctioned CLI or controlled action for those effects. "
@@ -1946,9 +1960,9 @@ class KanbanHeadlessAgent:
         context: dict[str, Any],
         context_prelude: str = "",
         active_workdir: str = "",
-        permission_profile: str = "",
+        permission_profile: str = KANBAN_AGENT_DEFAULT_PERMISSION_PROFILE,
     ) -> str:
-        from zf.web.headless_methods import document_method_context
+        from zf.web.headless_methods import turn_document_guidance
         from zf.web.main_bot_memory import build_memory_prompt_section
 
         thread_key = str(context.get("thread_key") or "")
@@ -1964,18 +1978,7 @@ class KanbanHeadlessAgent:
                 "Claim delivery to the executing worker only from a matching delivery receipt."
             )
         workdir_lines = [f"active_workdir: {active_workdir}"] if active_workdir else []
-        permission_lines: list[str] = []
-        if permission_profile:
-            norm_profile = normalize_kanban_permission_profile(permission_profile)
-            write_note = (
-                "This turn is READ-ONLY: do not modify workspace files."
-                if norm_profile == "read_only"
-                else (
-                    "This turn authorizes direct code/file edits and commands in the active workspace "
-                    "(superseding any earlier read-only turn on this thread)."
-                )
-            )
-            permission_lines.append(f"active_permission_profile: {norm_profile} — {write_note}")
+        profile = normalize_kanban_permission_profile(permission_profile)
         prelude_lines = ["", context_prelude] if context_prelude else []
         memory_block = build_memory_prompt_section(self.state_dir)
         memory_lines = ["", memory_block] if memory_block else []
@@ -1987,10 +1990,10 @@ class KanbanHeadlessAgent:
         return "\n".join([
             "zaofu agent turn",
             *task_guidance,
-            document_method_context(),
+            turn_document_guidance(message, context),
             f"project_root: {self.project_root}",
             *workdir_lines,
-            *permission_lines,
+            f"active_permission_profile: {profile} — {_permission_guidance(profile)}",
             f"state_dir: {self.state_dir}",
             f"task_id: {task_id or ''}",
             f"thread_key: {thread_key}",

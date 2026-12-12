@@ -1,6 +1,6 @@
 ---
 name: zf-harness-evidence-collection
-description: "Use when collecting ZaoFu gate, test, review, or judge evidence that must be machine-routable and auditable."
+description: "Use when comparing product workflows or collecting ZaoFu gate, test, review, or judge evidence that must be machine-routable and auditable."
 ---
 
 # ZaoFu Harness Evidence Collection
@@ -8,6 +8,10 @@ description: "Use when collecting ZaoFu gate, test, review, or judge evidence th
 > Absorbs `zf-transcript-evidence-package`.
 
 Collect machine-routable, reproducible evidence without writing `events.jsonl`, `kanban.json`, `session.yaml`, `feature_list.json`, or `role_sessions.yaml` directly.
+
+## Cross-product comparisons
+
+Replay the same intent and starting state per product. Cover first delivery, iteration, bug reproduction and team handoff when relevant. Record version, checkout, user action, visible result, persisted effect, recovery after refresh and a negative case. Separate installed-app interaction, fixture-backed UI, source inspection and proposals. Link each gap to a ZaoFu entry point and a reproducible acceptance check. Report missing access or evidence explicitly. A screenshot cannot prove a branch switch, write or provider call.
 
 ## Required Fields & Shape
 

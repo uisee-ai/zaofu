@@ -18,7 +18,6 @@ import {
   getMainBotDiff,
   getMainBotMemory,
   getMainBotOverview,
-  getMainBotSkillsCommands,
   listMainBotCheckpoints,
   patchMainBotThread,
   rewindMainBotThread,
@@ -26,7 +25,6 @@ import {
   type MainBotDiffResponse,
   type MainBotMemoryResponse,
   type MainBotOverview,
-  type MainBotSkillsCommands,
   type MainBotThreadSummary,
   type ThreadAttentionBucket,
 } from "../../api/mainBotClient";
@@ -109,7 +107,6 @@ export function MainBotPage({
   const [diff, setDiff] = useState<MainBotDiffResponse | null>(null);
   const [checkpoints, setCheckpoints] = useState<MainBotCheckpoint[]>([]);
   const [memory, setMemory] = useState<MainBotMemoryResponse | null>(null);
-  const [skillsCommands, setSkillsCommands] = useState<MainBotSkillsCommands | null>(null);
 
   // Composer state — default provider is Codex per owner preference
   const [draft, setDraft] = useState("");
@@ -255,11 +252,6 @@ export function MainBotPage({
     setOptimisticTurns([]);
     void loadOverview();
     void loadMemory();
-    if (projectId) {
-      void getMainBotSkillsCommands(projectId)
-        .then((res) => setSkillsCommands(res))
-        .catch(() => setSkillsCommands(null));
-    }
   }, [projectId, loadOverview, loadMemory]);
 
   useEffect(() => { setDiff(null); void loadDiff(); }, [loadDiff]);
@@ -888,7 +880,6 @@ export function MainBotPage({
             await loadRuntime();
           }}
           onRefreshRuntime={refreshCoreAsync}
-          skillsCommands={skillsCommands}
           tasks={tasks}
           promptHistory={promptHistory}
           onSubmit={handleSubmit}

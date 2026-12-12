@@ -27,8 +27,10 @@ import {
 } from "lucide-react";
 import type { WebChatQueueItem } from "../../api/types";
 import {
+  getMainBotSkillsCommands,
   listMainBotFiles,
   uploadMainBotImageFile,
+  type MainBotSkill,
   type MainBotSkillsCommands,
 } from "../../api/mainBotClient";
 import { AgentModelPicker } from "./AgentModelPicker";
@@ -71,7 +73,6 @@ interface MainBotComposerProps {
   queue: WebChatQueueItem[];
   onCancelQueueItem: (queueId: string) => Promise<void>;
   onRefreshRuntime: () => Promise<void>;
-  skillsCommands: MainBotSkillsCommands | null;
   tasks: Array<{ id: string; title: string; status: string }>;
   promptHistory: string[];
   onSubmit: (mode: "send" | "steer" | "queue") => Promise<void>;
@@ -113,7 +114,18 @@ interface AutocompleteCandidate {
   description: string;
   attachFilePath?: string;
   attachTaskId?: string;
+  skill?: MainBotSkill;
 }
+
+const MIRROR_LABELS: Record<MainBotSkill["mirror_status"], string> = {
+  matched: "Mirror matches",
+  drifted: "Files differ",
+  missing_source: "Missing source",
+  missing_mirror: "Missing mirror",
+  undeclared: "Undeclared",
+  unverified: "Unverified",
+  not_applicable: "",
+};
 
 export function MainBotComposer({
   projectId,
@@ -142,7 +154,6 @@ export function MainBotComposer({
   queue,
   onCancelQueueItem,
   onRefreshRuntime,
-  skillsCommands,
   tasks,
   promptHistory,
   onSubmit,
@@ -241,6 +252,36 @@ export function MainBotComposer({
     };
   }, [draft, acDismissed]);
 
+  const checkoutId = checkout.selected?.id;
+  const provider = picker.provider;
+  const providerLabel = picker.agents.find((agent) => agent.id === provider)?.label ?? provider;
+  const scope = JSON.stringify([projectId, checkoutId, checkout.selected?.head, provider]);
+  const [catalog, setCatalog] = useState<{ scope: string; data: MainBotSkillsCommands }>();
+  const skillsCommands = checkout.ready && catalog?.scope === scope ? catalog.data : null;
+  const needsCatalog = activeTrigger?.symbol === "/" || /(?:^|\s)\$/.test(draft);
+
+  useEffect(() => {
+    if (!needsCatalog || !projectId || !checkout.ready) {
+      setCatalog(undefined);
+      return;
+    }
+    const controller = new AbortController();
+    void getMainBotSkillsCommands(projectId, provider, checkoutId, controller.signal)
+      .then((data) => {
+        if (!controller.signal.aborted) setCatalog({ scope, data });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setCatalog({ scope, data: { skills: [], commands: [], skill_error: "unavailable" } });
+      });
+    return () => controller.abort();
+  }, [needsCatalog, scope, projectId, provider, checkoutId, checkout.ready]);
+
+  const catalogPending = !skillsCommands && (activeTrigger?.symbol === "$" || activeTrigger?.symbol === "/");
+  const references = useMemo(() => {
+    const words = new Set(draft.split(/\s+/));
+    return (skillsCommands?.skills ?? []).filter((s) => words.has(s.name)).map((s) => s.name);
+  }, [draft, skillsCommands]);
+
   useEffect(() => {
     if (activeTrigger?.symbol !== "@" || !projectId) return;
     const timer = window.setTimeout(() => {
@@ -269,13 +310,13 @@ export function MainBotComposer({
     if (symbol === "$") {
       return (skillsCommands?.skills ?? [])
         .filter((s) => !query || s.name.toLowerCase().includes(query) || s.description.toLowerCase().includes(query))
-        .slice(0, 8)
         .map((s) => ({
+          skill: s,
           id: `skill:${s.id}`,
           trigger: "$",
           insertText: `${s.name} `,
           label: s.name,
-          description: s.description || s.source,
+          description: s.description,
         }));
     }
     if (symbol === "#") {
@@ -316,7 +357,11 @@ export function MainBotComposer({
 
   useEffect(() => {
     setAcIndex(0);
-  }, [activeTrigger?.symbol, activeTrigger?.query]);
+  }, [activeTrigger?.symbol, activeTrigger?.query, scope]);
+  const selectedOption = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    selectedOption.current?.scrollIntoView({ block: "nearest" });
+  }, [acIndex, candidates.length]);
 
   const applyCandidate = (cand: AutocompleteCandidate) => {
     const replaced = draft.replace(/(?:^|\s)([@/$#])([^\s]*)$/, (full) => {
@@ -445,7 +490,17 @@ export function MainBotComposer({
       return;
     }
 
-    // Autocomplete keyboard control
+    // A pending completion must not fall through to normal chat submission.
+    if (e.nativeEvent.isComposing) return;
+    if (catalogPending && !e.shiftKey && (e.key === "Enter" || e.key === "Tab")) {
+      e.preventDefault();
+      return;
+    }
+    if ((catalogPending || candidates.length > 0) && e.key === "Escape") {
+      e.preventDefault();
+      setAcDismissed(true);
+      return;
+    }
     if (candidates.length > 0) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -460,11 +515,6 @@ export function MainBotComposer({
       if (e.key === "Enter" || e.key === "Tab") {
         e.preventDefault();
         applyCandidate(candidates[acIndex] ?? candidates[0]);
-        return;
-      }
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setAcDismissed(true);
         return;
       }
     }
@@ -557,7 +607,8 @@ export function MainBotComposer({
                 type="button"
                 role="option"
                 aria-selected={idx === acIndex}
-                className={`mb-ac-item ${idx === acIndex ? "is-active" : ""}`}
+                ref={idx === acIndex ? selectedOption : undefined}
+                className={`mb-ac-item ${cand.skill ? "mb-ac-skill" : ""} ${idx === acIndex ? "is-active" : ""}`}
                 onMouseDown={(e) => {
                   e.preventDefault();
                   applyCandidate(cand);
@@ -565,8 +616,30 @@ export function MainBotComposer({
               >
                 <span className="mb-ac-label mono">{cand.label}</span>
                 <span className="mb-ac-desc">{cand.description}</span>
+                {cand.skill && (
+                  <small title={[...new Set([cand.skill.source, cand.skill.mirror_source, cand.skill.provider_source].filter(Boolean))].join("\n")}>
+                    {[
+                      cand.skill.source,
+                      cand.skill.publication === "role_or_on_demand" && t("Role or on demand"),
+                      MIRROR_LABELS[cand.skill.mirror_status] && t(MIRROR_LABELS[cand.skill.mirror_status]),
+                      `${providerLabel} · ${cand.skill.provider_source ? t("Project entry found") : t("No project entry")}`,
+                    ].filter(Boolean).join(" · ")}
+                  </small>
+                )}
               </button>
             ))}
+          </div>
+        )}
+
+        {catalogPending && (
+          <div className="mb-skill-references" role="status">{t("Loading suggestions… Esc to dismiss")}</div>
+        )}
+        {activeTrigger?.symbol === "$" && skillsCommands?.skill_error && (
+          <div className="mb-skill-references" role="status">{t("Skill list unavailable for this checkout.")}</div>
+        )}
+        {references.length > 0 && (
+          <div className="mb-skill-references" role="status" data-testid="mb-skill-references">
+            {t("Referenced")} · {references.join(", ")} · {t("Loading unconfirmed")}
           </div>
         )}
 

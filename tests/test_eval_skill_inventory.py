@@ -117,3 +117,32 @@ def test_cli_json_supports_tier4_state_dir(tmp_path: Path, capsys) -> None:
     assert data["tier1_hygiene"]["oversized_count"] == 0
     assert data["tier2_overlap"] == []
     assert "zf-yoke-dev-worker-role-context" in data["tier4_live_reads"]["unused_materialized_skills"]
+
+
+def test_path_mentions_never_become_observed_reads(tmp_path):
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "events.jsonl").write_text(json.dumps({
+        "type": "tool.called", "payload": {"command": "echo skills/example/SKILL.md"},
+    }))
+    result = MOD["tier4_live_read_telemetry"]([state, state / "."], catalog={})
+    assert result["per_skill"]["example"]["skill_reads"] == 1
+    assert result["dispatch_observations"]["status"] == "unknown"
+    assert result["dispatch_observations"]["groups"] == []
+    assert not (state / "projections").exists()
+
+
+def test_preserve_projection_scope_and_unknown_verdict_without_task_ids(tmp_path, monkeypatch):
+    from zf.runtime import skill_evaluation_projection as projection
+
+    card = {
+        "workflow_run_id": "internal", "task_id": "sensitive", "role": "dev", "provider": "sample",
+        "skills": [{"name": "sample", "read_status": "observed_header", "materialization": "resolved"}],
+    }
+    monkeypatch.setattr(projection, "_iter_cards", lambda _: iter([card]))
+    result = MOD["tier4_live_read_telemetry"]([tmp_path], catalog={})["dispatch_observations"]
+    assert result["status"] == "available"
+    group, = result["groups"]
+    assert group["observed_reads"] == group["dispatches"] == 1
+    assert group["confirmed_false_releases"] is None
+    assert "sensitive" not in json.dumps(result)

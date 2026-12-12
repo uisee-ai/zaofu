@@ -19,6 +19,7 @@ from zf.core.events import EventWriter
 from zf.core.events.factory import event_log_from_project
 from zf.core.security.redaction import redact_obj
 from zf.web.chat_checkout import CheckoutError, checkout_catalog, resolve_checkout, select_branch
+from zf.web.main_bot_skills import skill_catalog
 from zf.web.main_bot_workers import dispatch_worker_followup, main_bot_activities
 from zf.web.agent_turn_contract import TURN_ACTIVE_STATES
 from zf.web.agent_turn_store import AgentTurnNotFound, AgentTurnStore
@@ -86,27 +87,6 @@ def _derive_thread_bucket(
     if meta.get("pinned"):
         return ("pinned", 3)
     return ("active", 4)
-
-
-def _discover_skills(project_root: Path) -> list[dict[str, Any]]:
-    skills_root = Path(project_root) / "skills"
-    if not skills_root.is_dir():
-        return []
-    rows: list[dict[str, Any]] = []
-    for skill_md in sorted(skills_root.glob("*/SKILL.md")):
-        name = skill_md.parent.name
-        desc = ""
-        try:
-            text = skill_md.read_text(encoding="utf-8", errors="ignore")[:1500]
-            for line in text.splitlines():
-                stripped = line.strip()
-                if stripped.lower().startswith("description:"):
-                    desc = stripped.split(":", 1)[1].strip().strip('"').strip("'")
-                    break
-        except OSError:
-            pass
-        rows.append({"name": f"${name}", "id": name, "kind": "skill", "description": desc[:180], "source": f"skills/{name}/SKILL.md"})
-    return rows
 
 
 def build_main_bot_router(
@@ -767,11 +747,21 @@ def build_main_bot_router(
         return JSONResponse(res, status_code=201)
 
     @router.get("/api/projects/{project_id}/main-bot/skills-commands")
-    def skills_and_commands(project_id: str) -> JSONResponse:
-        ctx = resolve_ctx(project_id)
+    def skills_and_commands(project_id: str, checkout_id: str = "", provider: str = "") -> JSONResponse:
+        root = checkout_path(resolve_ctx(project_id).project_root, checkout_id)
+        error = ""
+        try:
+            skills = skill_catalog(root, provider)
+        except (OSError, ValueError, RuntimeError):
+            # A broken project catalog must not disable the built-in slash commands.
+            skills = []
+            error = "catalog_unavailable"
         return JSONResponse({
             "commands": list(_BUILTIN_SLASH_COMMANDS),
-            "skills": _discover_skills(ctx.project_root),
+            "checkout_id": checkout_id,
+            "provider": provider,
+            "skills": skills,
+            "skill_error": error,
         })
 
     @router.post("/api/projects/{project_id}/main-bot/html-preview")
