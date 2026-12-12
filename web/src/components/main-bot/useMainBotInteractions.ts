@@ -130,7 +130,9 @@ export function useMainBotInteractions({
   const [pendingProposals, setPendingProposals] = useState<PendingKanbanProposal[]>([]);
   const [busyKey, setBusyKey] = useState("");
   const [errorsByKey, setErrorsByKey] = useState<Record<string, string>>({});
-  const [lastReceipt, setLastReceipt] = useState<MainBotActionReceipt | null>(null);
+  const receiptScope = JSON.stringify([projectId, conversationId, effectiveThreadId]);
+  const [receipt, saveReceipt] = useState<{ scope: string; value: MainBotActionReceipt } | null>(null);
+  const lastReceipt = receipt?.scope === receiptScope ? receipt.value : null;
 
   const loadPendingProposals = useCallback(async () => {
     if (!projectId) return;
@@ -455,6 +457,7 @@ export function useMainBotInteractions({
   const onApproveProposal = useCallback(
     async (item: MainBotActionProposalCardItem) => {
       if (!item.valid) return;
+      const setLastReceipt = (value: MainBotActionReceipt) => saveReceipt({ scope: receiptScope, value });
       setBusyKey(item.key);
       setKeyError(item.key, "");
       try {
@@ -466,9 +469,14 @@ export function useMainBotInteractions({
           run_id: text(item.payload.run_id) || item.turnId || undefined,
           proposal_event_id: item.proposalEventId || undefined,
           source: text(item.payload.source) || "main-bot-proposal",
+          ...(isWorkflowAction(item.action) && {
+            idempotency_key: "chat-launch-" + encodeURIComponent(JSON.stringify([
+              receiptScope, item.action, item.proposalEventId || item.proposalId || item.key,
+            ])),
+          }),
         };
         const res = await postAction(item.action, actionPayload, projectId);
-        if (res.ok === false) {
+        if (res.ok === false || res.status === "duplicate_pending") {
           throw new Error(res.reason || res.status || `Action ${item.action} failed`);
         }
 
@@ -500,7 +508,7 @@ export function useMainBotInteractions({
           setLastReceipt({
             id: `rcpt-${Date.now()}`,
             action: item.action,
-            summary: refLabel ? `Workflow launched (${refLabel})` : "Workflow launched",
+            summary: refLabel ? `Workflow start requested (${refLabel})` : "Workflow start requested",
             routeId,
             taskId,
             requestId,
@@ -508,7 +516,7 @@ export function useMainBotInteractions({
             targetPage: requestId ? "workflows" : "delivery",
             ts: new Date().toISOString(),
           });
-          onFlashStatus(refLabel ? `Workflow launched · ${refLabel}` : "Workflow launched");
+          onFlashStatus(refLabel ? `Workflow start requested · ${refLabel}` : "Workflow start requested");
         } else if (item.action === "create-task") {
           setLastReceipt({
             id: `rcpt-${Date.now()}`,
@@ -542,7 +550,7 @@ export function useMainBotInteractions({
         setBusyKey("");
       }
     },
-    [projectId, conversationId, effectiveThreadId, onFlashStatus, onRefreshAll, loadPendingProposals],
+    [projectId, conversationId, effectiveThreadId, receiptScope, onFlashStatus, onRefreshAll, loadPendingProposals],
   );
 
   const onRejectProposal = useCallback(
@@ -599,7 +607,7 @@ export function useMainBotInteractions({
       busyKey,
       errorsByKey,
       lastReceipt,
-      dismissReceipt: () => setLastReceipt(null),
+      dismissReceipt: () => saveReceipt(null),
       onAnswerToolApproval,
       onAnswerAskUser,
       onApproveProposal,

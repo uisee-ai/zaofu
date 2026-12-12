@@ -114,6 +114,22 @@ class AgentSessionRunRegistry:
             record = self._records.get(self._resolve_lookup(key))
             return bool(record and record.cancel_requested)
 
+    def steer(self, key: AgentSessionRunKey, message: str) -> str:
+        key = key.normalized()
+        with self._lock:
+            record = self._records.get(self._lookup(key))
+            if not record or record.key != key or record.cancel_requested:
+                return "unavailable"
+            send = getattr(record.process, "steer", None)
+        if not send:
+            return "unavailable"
+        # Never hold the registry lock over provider I/O. Lost responses
+        # cannot be retried automatically: the input may already be in use.
+        try:
+            return send(message)
+        except (OSError, RuntimeError, ValueError):
+            return "unknown"
+
     def cancel(self, key: AgentSessionRunKey) -> AgentSessionCancelResult:
         key = key.normalized()
         if not key.run_id or not key.thread_id:
@@ -237,6 +253,10 @@ def finish_agent_session_run(key: AgentSessionRunKey) -> None:
 
 def cancel_agent_session_run(key: AgentSessionRunKey) -> AgentSessionCancelResult:
     return _REGISTRY.cancel(key)
+
+
+def steer_agent_session_run(key: AgentSessionRunKey, message: str) -> str:
+    return _REGISTRY.steer(key, message)
 
 
 def agent_session_run_cancelled(key: AgentSessionRunKey) -> bool:

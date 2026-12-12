@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 import os
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
+from zf.core.events import ZfEvent
 from zf.core.security.redaction import redact_obj, redact_text
 from zf.web.agent_artifact_store import AgentArtifactStore
 from zf.web.agent_conversation_store import AgentConversationStore, ConversationNotFound
@@ -22,6 +24,7 @@ from zf.web.agent_turn_store import (
     TurnClaim,
 )
 from zf.web.headless_agent import HeadlessMessage
+from zf.web.main_bot_continuity import thread_context_snapshot
 
 
 def durable_webchat_enabled() -> bool:
@@ -54,6 +57,7 @@ def prepare_durable_webchat_run(
     turn_id: str,
     user_message_id: str,
     task_id: str = "",
+    events: Sequence[ZfEvent] = (),
 ) -> DurableWebChatRun:
     project_id = str(payload.get("project_id") or project_root.name or "default")
     conversation_id = str(payload.get("conversation_id") or f"kanban-agent:{project_id}")
@@ -180,12 +184,20 @@ def prepare_durable_webchat_run(
             "permission_profile": permission_profile,
         })
     )
-    context_digest = str(payload.get("context_digest") or digest_json({
+    base_digest = str(payload.get("context_digest") or digest_json({
         "task_id": task_id,
         "context_refs": payload.get("context_refs") or [],
         "workflow_context": payload.get("workflow_context") or {},
         "compact_summary_digest": (compact_summary or {}).get("summary_digest") or "",
     }))
+    thread_context = thread_context_snapshot(
+        state_dir, project_id=project_id, conversation_id=conversation_id,
+        thread_id=thread_id, task_id=task_id, events=events,
+    )
+
+    def context_digest(snapshot: dict[str, Any]) -> str:
+        return digest_json({"base": base_digest, "thread": snapshot}) if snapshot else base_digest
+
     store = AgentTurnStore(state_dir)
     turn, _ = store.submit(
         project_id=project_id,
@@ -203,12 +215,13 @@ def prepare_durable_webchat_run(
         permission_digest=permission_digest,
         tool_catalog_digest=str(tool_catalog["digest"]),
         profile_digest=profile_digest,
-        context_digest=context_digest,
+        context_digest=context_digest(thread_context),
         request={
             "message": message,
             "payload": redact_obj(dict(payload)),
             "project_root": str(project_root),
             "compact_summary": compact_summary or {},
+            "thread_context": thread_context,
             "retry_message_id": retry_message_id,
             "profile_revision": {
                 "profile_id": (current_profile or {}).get("profile_id") or "",
@@ -218,6 +231,10 @@ def prepare_durable_webchat_run(
             "agent_profile": redact_obj(profile_body),
         },
     )
+    if (turn["project_id"], turn["conversation_id"], turn["thread_id"], turn["backend"]) != (
+        project_id, conversation_id, thread_id, backend,
+    ):
+        raise AgentTurnConflict("turn identity reused across runtime scope")
     claim = store.claim(
         str(turn["turn_id"]),
         owner=f"web:{os.getpid()}",
@@ -226,7 +243,9 @@ def prepare_durable_webchat_run(
             "permission_digest": permission_digest,
             "tool_catalog_digest": str(tool_catalog["digest"]),
             "profile_digest": profile_digest,
-            "context_digest": context_digest,
+            # Recovery/answers resume the original turn. Newly saved goals and
+            # decisions apply to the next turn, never mutate an in-flight one.
+            "context_digest": context_digest(turn["request"].get("thread_context", {})),
         },
     )
     return DurableWebChatRun(

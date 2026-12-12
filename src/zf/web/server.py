@@ -758,7 +758,7 @@ def create_app(
         ),
     ))
     from zf.web.main_bot_routes import build_main_bot_router
-    app.include_router(build_main_bot_router(resolve_ctx=lambda project_id: _resolve_api_project(project_id, default_project_id=default_project_id, default_state_dir=state_dir, default_config=config, default_project_root=project_root), default_project_id=default_project_id, mutation_auth_error=_web_mutation_auth_error, session_cookie=_web_session_cookie))
+    app.include_router(build_main_bot_router(resolve_ctx=lambda project_id: _resolve_api_project(project_id, default_project_id=default_project_id, default_state_dir=state_dir, default_config=config, default_project_root=project_root), default_project_id=default_project_id, mutation_auth_error=_web_mutation_auth_error, session_cookie=_web_session_cookie, web_action=_web_action))
     from zf.web.delivery_workbench_routes import build_delivery_workbench_router
     app.include_router(build_delivery_workbench_router(resolve_ctx=lambda project_id: _resolve_api_project(project_id, default_project_id=default_project_id, default_state_dir=state_dir, default_config=config, default_project_root=project_root)))
     from zf.web.artifact_query_routes import build_artifact_query_router
@@ -7323,6 +7323,9 @@ def _run_headless_kanban_agent_turn(
             project_root=project_root,
             config=config,
         )
+        turn_request = (
+            AgentTurnStore(state_dir).get(durable_run.turn_id)["request"] if durable_run else {}
+        )
         result = agent.run_turn(
             backend=backend,
             message=message,
@@ -7344,16 +7347,9 @@ def _run_headless_kanban_agent_turn(
                 "current_channel_group": channel_group_context,
                 "workflow_context": workflow_context,
                 "attachment_refs": payload.get("attachment_refs") or [],
-                "conversation_summary": (
-                    durable_run
-                    and AgentTurnStore(state_dir).get(durable_run.turn_id)
-                    .get("request", {}).get("compact_summary", {})
-                ) or {},
-                "agent_profile": (
-                    durable_run
-                    and AgentTurnStore(state_dir).get(durable_run.turn_id)
-                    .get("request", {}).get("agent_profile", {})
-                ) or {},
+                "conversation_summary": turn_request.get("compact_summary") or {},
+                "thread_context": turn_request.get("thread_context") or {},
+                "agent_profile": turn_request.get("agent_profile") or {},
             },
             on_message=delta_emitter.emit,
             thinking_level=thinking_level,

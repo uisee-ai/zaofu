@@ -152,3 +152,102 @@ test("selecting a worktree binds the branch label, persists across reload, and r
   await expect.poll(() => writes.find((write) => write.path.endsWith("/chat-orchestrator"))?.body.payload)
     .toMatchObject({ checkout_id: "linked" });
 });
+
+test("a refused steer keeps the draft and explicitly queues the next turn once", async ({ page }) => {
+  const { errors } = await openAgent(page, true);
+  const input = page.getByTestId("mb-composer-textarea");
+  const queues: Record<string, unknown>[] = [];
+  await page.route("**/webchat/turns/running-turn/control", (route) =>
+    route.fulfill({ json: { ok: true, receipt: { status: "unavailable" } } }));
+  await page.route("**/webchat/queue", (route) => {
+    queues.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ok: true, item: { queue_id: "queued" } } });
+  });
+  await input.fill("Check quantity 4");
+  await page.getByRole("button", { name: "Add to message" }).click();
+  await page.getByTestId("mb-steer-btn").click();
+  await expect(page.getByTestId("mb-status-banner")).toContainText("Retry or queue");
+  await expect(input).toHaveValue("Check quantity 4");
+  expect(queues).toHaveLength(0);
+  await page.getByTestId("mb-queue-btn").click();
+  await expect(input).toHaveValue("");
+  expect(queues).toHaveLength(1);
+  expect(queues[0]).toMatchObject({
+    idempotency_key: expect.any(String), source_turn_id: "running-turn",
+    thread_id: "test-thread", message: "Check quantity 4", checkout_id: "primary",
+  });
+  expect(errors).toEqual([]);
+});
+
+test("a stale attempt keeps the draft and does not ask to poll a missing receipt", async ({ page }) => {
+  await openAgent(page, true);
+  await page.route("**/webchat/turns/running-turn/control", (route) =>
+    route.fulfill({ status: 409, json: { detail: "active attempt changed" } }));
+  const input = page.getByTestId("mb-composer-textarea");
+  await input.fill("Use the new quantity");
+  await page.getByRole("button", { name: "Add to message" }).click();
+  await page.getByTestId("mb-steer-btn").click();
+  await expect(page.getByTestId("mb-status-banner")).toContainText("active turn changed");
+  await expect(input).toHaveValue("Use the new quantity");
+  await expect(page.getByTestId("mb-delivery-check")).toHaveCount(0);
+  await expect(page.getByTestId("mb-queue-btn")).toBeEnabled();
+});
+
+test("an uncertain steer rechecks the original receipt and never clears newer input", async ({ page }) => {
+  const { errors } = await openAgent(page, true);
+  const attempts: Record<string, unknown>[] = [];
+  let acknowledge!: () => void;
+  const hold = new Promise<void>((resolve) => { acknowledge = resolve; });
+  await page.route("**/webchat/turns/running-turn/control", async (route) => {
+    attempts.push(route.request().postDataJSON());
+    if (attempts.length === 2) await hold;
+    await route.fulfill({ json: { receipt: { status: attempts.length === 1 ? "pending" : "delivered" } } });
+  });
+  const input = page.getByTestId("mb-composer-textarea");
+  await input.fill("Use the new quantity");
+  await page.getByRole("button", { name: "Add to message" }).click();
+  await page.getByTestId("mb-steer-btn").click();
+  const check = page.getByTestId("mb-delivery-check");
+  await expect(check).toBeVisible();
+  await expect(page.getByTestId("mb-queue-btn")).toBeDisabled();
+  await expect(input).toHaveValue("Use the new quantity");
+  await check.getByRole("button", { name: "Check again" }).click();
+  await expect.poll(() => attempts.length).toBe(2);
+  await input.fill("Unrelated new draft");
+  acknowledge();
+  await expect(page.getByTestId("mb-status-banner")).toContainText("Delivered to the active turn");
+  expect(attempts[0].idempotency_key).toBeTruthy();
+  expect(attempts[1]).toEqual(attempts[0]);
+  await expect(input).toHaveValue("Unrelated new draft");
+  expect(errors).toEqual([]);
+});
+
+test("the goal banner reflects saved revisions and a failed save keeps the command", async ({ page }) => {
+  await openAgent(page);
+  let attempt = 0;
+  let goal = "";
+  await page.route("**/main-bot/overview*", (route) => route.fulfill({ json: {
+    project_id: "ui-review", conversation_id: "kanban-agent:ui-review", default_thread_id: "test-thread",
+    counts: {}, threads: [{ thread_id: "test-thread", bucket: "active", title: "Order",
+      goal_text: goal, goal_revision: attempt - 1 }], child_activities: [], git_hooks: {},
+  } }));
+  await page.route("**/main-bot/threads/test-thread", (route) => {
+    if (++attempt === 1) return route.fulfill({ status: 409, json: { detail: "Goal conflict" } });
+    goal = route.request().postDataJSON().goal_text;
+    return route.fulfill({ json: { ok: true } });
+  });
+  const input = page.getByTestId("mb-composer-textarea");
+  await input.fill("/goal Reject negative quantities");
+  await input.press("Enter");
+  await expect(page.getByTestId("mb-status-banner")).toBeVisible();
+  await expect(input).toHaveValue("/goal Reject negative quantities");
+  await input.press("Enter");
+  const banner = page.getByTestId("mb-goal-banner");
+  await expect(banner).toContainText("v1 · Reject negative quantities");
+  await page.reload();
+  await expect(banner).toContainText("Reject negative quantities");
+  await input.fill("/goal clear");
+  await input.press("Enter");
+  await expect(banner).toHaveCount(0);
+  expect(goal).toBe("");
+});

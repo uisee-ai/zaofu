@@ -87,6 +87,7 @@ export interface MainBotThreadSummary {
   archived: boolean;
   settled: boolean;
   goal_text: string;
+  goal_revision?: number;
   linked_issue?: Record<string, unknown> | null;
   created_at: string;
   updated_at: string;
@@ -244,6 +245,24 @@ export function getMainBotOverview(
 ): Promise<MainBotOverview> {
   const qs = includeArchived ? "?include_archived=true" : "";
   return mbFetch<MainBotOverview>(projectId, `/overview${qs}`, { signal });
+}
+
+export function followUpWorkerReport(
+  projectId: string,
+  reportId: string,
+  payload: {
+    thread_id: string;
+    checkout_id: string;
+    head: string;
+    question: string;
+    request_id: string;
+    backend: string;
+    model?: string;
+  },
+): Promise<{ turn_id?: string; status: string }> {
+  return mbFetch(projectId, `/worker-reports/${encodeURIComponent(reportId)}/follow-ups`, {
+    method: "POST", body: payload,
+  });
 }
 
 export function createMainBotThread(
@@ -632,6 +651,12 @@ export interface MainBotPrdApproveResult {
   workflow_plan_event_id: string;
   workflow_plan_warning?: string;
   matched_routes?: string[];
+  workflow_preview?: {
+    route_id?: string;
+    objective?: string;
+    parameters?: Record<string, unknown>;
+    config_digest?: string;
+  };
   routing_recommendation?: MainBotPrdRoutingRecommendation | null;
 }
 
@@ -646,6 +671,12 @@ export interface MainBotWorkflowPreviewResponse {
   task_id: string;
   kind: string;
   status: string;
+  task_contract_digest?: string;
+  run_id?: string;
+  origin_binding?: Record<string, unknown>;
+  objective?: string;
+  scope?: string[];
+  acceptance?: string[];
   change_mode?: string;
   proposal_digest?: string;
   compiled_stages?: string[];
@@ -662,6 +693,7 @@ export interface MainBotWorkflowPreviewResponse {
     kind?: string;
     tier?: string;
     start_adapter?: string;
+    entry_pattern_id?: string;
     topology?: string;
     roles?: string[];
     writer_roles?: string[];

@@ -103,6 +103,7 @@ class ClaudeSdkHeadlessBackend:
         conversation_id: str = "",
         permission_profile: str = "workspace_writer",
         on_permission_request: PermissionCallback | None = None,
+        strict_read_only: bool = False,
         **extra: Any,
     ) -> HeadlessTurnResult:
         if not self._should_use_sdk():
@@ -124,6 +125,7 @@ class ClaudeSdkHeadlessBackend:
                 project_id=project_id,
                 conversation_id=conversation_id,
                 permission_profile=permission_profile,
+                strict_read_only=strict_read_only,
             )
             tel = dict(res.telemetry or {})
             tel.setdefault("effective_driver", "cli_stream_json")
@@ -153,6 +155,7 @@ class ClaudeSdkHeadlessBackend:
                 conversation_id=conversation_id,
                 permission_profile=permission_profile,
                 on_permission_request=on_permission_request or self._on_permission_request,
+                strict_read_only=strict_read_only,
             )
         )
 
@@ -175,6 +178,7 @@ class ClaudeSdkHeadlessBackend:
         conversation_id: str,
         permission_profile: str,
         on_permission_request: PermissionCallback | None,
+        strict_read_only: bool,
     ) -> HeadlessTurnResult:
         key = run_key(
             run_id=run_id,
@@ -194,6 +198,8 @@ class ClaudeSdkHeadlessBackend:
                 on_message(msg)
 
         async def can_use_tool(tool_name: str, tool_input: dict[str, Any], _ctx: Any = None) -> dict[str, Any]:
+            if strict_read_only and tool_name not in {"Read", "Glob", "Grep"}:
+                return {"behavior": "deny", "message": "Read-only worker investigation."}
             if permission_profile in _FULL_ACCESS_PROFILES:
                 return {"behavior": "allow", "updatedInput": tool_input}
             if permission_profile == "read_only" and tool_name in _READ_ONLY_TOOLS:
@@ -217,13 +223,18 @@ class ClaudeSdkHeadlessBackend:
             "permission_mode": "bypassPermissions" if permission_profile in _FULL_ACCESS_PROFILES else "default",
             "can_use_tool": can_use_tool,
         }
+        if strict_read_only:
+            option_kwargs.update(permission_mode="plan", tools=["Read", "Glob", "Grep"])
         if system_prompt.strip():
             option_kwargs["append_system_prompt"] = system_prompt.strip()
         if provider_session_id:
             option_kwargs["resume"] = provider_session_id
         if model:
             option_kwargs["model"] = model
-        options = _construct_options(options_cls, option_kwargs) if options_cls is not None else option_kwargs
+        options = option_kwargs
+        if options_cls is not None:
+            # An older SDK must fail closed if it cannot enforce the tool list.
+            options = options_cls(**option_kwargs) if strict_read_only else _construct_options(options_cls, option_kwargs)
 
         try:
             stream = sdk.query(prompt=prompt, options=options)

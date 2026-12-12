@@ -716,105 +716,91 @@ class AgentTurnStore(AgentTurnLifecycleMixin):
         idempotency_key: str,
         native_steer: bool = False,
         message: str = "",
+        expected_attempt_id: str = "",
     ) -> tuple[dict[str, Any], bool]:
-        """Persist control intent and apply only mechanical turn transitions."""
-
+        """Reserve one action against the current attempt before external I/O."""
         if operation not in CONTROL_OPERATIONS - {"queue"}:
             raise ValueError("operation must be steer, interrupt, or cancel")
         if not idempotency_key.strip():
-            raise ValueError("control idempotency_key is required")
-        with connect(self.state_dir) as conn:
-            existing = conn.execute(
+            raise ValueError("control idempotency key is required")
+        payload: dict[str, Any] = {}
+        if operation == "steer":
+            if not message.strip():
+                raise ValueError("steer message is required")
+            payload["input_digest"] = digest_json([message, native_steer])
+        with transaction(self.state_dir) as conn:
+            existing = _row(conn.execute(
                 "SELECT * FROM webchat_control_receipt WHERE idempotency_key = ?",
                 (idempotency_key,),
-            ).fetchone()
-        if existing is not None:
-            item = _row(existing) or {}
-            if str(item.get("operation") or "") != operation or str(item.get("turn_id") or "") != turn_id:
-                raise AgentTurnConflict("control idempotency key reused across operation or turn")
-            return item, False
-        turn = self.get(turn_id)
-        attempt_id = str(turn.get("current_attempt_id") or "")
-        turn_state = str(turn.get("state") or "")
-        if turn_state == "waiting_input" and operation == "interrupt":
-            raise AgentTurnConflict("cannot interrupt while waiting_input; answer, queue, or cancel")
-        if turn_state == "waiting_input" and operation == "steer" and native_steer:
-            raise AgentTurnConflict("cannot apply native steer while waiting_input")
-        fallback = ""
-        status = "accepted"
-        if operation == "steer" and not native_steer:
-            queued, _ = self.enqueue(
-                project_id=str(turn["project_id"]),
-                conversation_id=str(turn["conversation_id"]),
-                thread_id=str(turn["thread_id"]),
-                message=message,
-                idempotency_key=f"{idempotency_key}:queue-fallback",
-                request={"fallback_from": "steer", "source_turn_id": turn_id},
-                source_turn_id=turn_id,
-            )
-            fallback = "queue"
-            status = "queued_fallback"
-            payload = {"queue_id": queued["queue_id"]}
-        else:
-            payload = {}
-            now = utc_now()
-            with transaction(self.state_dir) as conn:
-                current = conn.execute(
-                    "SELECT state, current_attempt_id FROM webchat_turn WHERE turn_id = ?",
-                    (turn_id,),
-                ).fetchone()
-                if current is None:
-                    raise AgentTurnNotFound(turn_id)
-                if str(current["state"]) in TURN_TERMINAL_STATES:
-                    raise AgentTurnConflict(f"turn {turn_id} is already terminal")
-                if operation == "cancel":
-                    next_state = "cancelled"
-                    attempt_state = "cancelled"
-                elif operation == "interrupt":
-                    next_state = "resume_queued"
-                    attempt_state = "abandoned"
-                else:
-                    next_state = str(current["state"])
-                    attempt_state = "running"
-                    status = "applied"
-                if operation in {"cancel", "interrupt"}:
+            ).fetchone())
+            if existing:
+                if (existing["operation"] != operation or existing["turn_id"] != turn_id
+                        or (expected_attempt_id and existing["attempt_id"] != expected_attempt_id)
+                        or (payload and existing["payload"].get("input_digest") != payload["input_digest"])):
+                    raise AgentTurnConflict("control idempotency key reused across operation, turn or input")
+                return existing, False
+            turn = conn.execute("SELECT * FROM webchat_turn WHERE turn_id = ?", (turn_id,)).fetchone()
+            if turn is None:
+                raise AgentTurnNotFound(turn_id)
+            attempt_id = str(turn["current_attempt_id"] or "")
+            if expected_attempt_id and expected_attempt_id != attempt_id:
+                raise AgentTurnConflict("active attempt changed")
+            if turn["state"] in TURN_TERMINAL_STATES:
+                raise AgentTurnConflict(f"turn {turn_id} is already terminal")
+            if turn["state"] == "waiting_input" and (operation == "interrupt" or (operation == "steer" and native_steer)):
+                raise AgentTurnConflict("cannot interrupt or steer while waiting_input; answer, queue, or cancel")
+            fallback = ""
+            status = "accepted"
+            if operation == "steer" and not native_steer:
+                queued, _ = self._enqueue(
+                    conn,
+                    project_id=turn["project_id"], conversation_id=turn["conversation_id"],
+                    thread_id=turn["thread_id"], message=message,
+                    idempotency_key=f"{idempotency_key}:queue-fallback",
+                    request={"fallback_from": "steer", "source_turn_id": turn_id},
+                    source_turn_id=turn_id,
+                )
+                fallback = "queue"
+                status = "queued_fallback"
+                payload["queue_id"] = queued["queue_id"]
+            elif operation == "steer":
+                status = "pending" if attempt_id and turn["state"] == "running" else "unavailable"
+            else:
+                now = utc_now()
+                next_state = "cancelled" if operation == "cancel" else "resume_queued"
+                attempt_state = "cancelled" if operation == "cancel" else "abandoned"
+                conn.execute(
+                    """
+                    UPDATE webchat_turn SET state = ?, terminal_reason = ?,
+                      revision = revision + 1, updated_at = ?
+                    WHERE turn_id = ? AND current_attempt_id = ?
+                    """,
+                    (next_state, f"operator_{operation}", now, turn_id, attempt_id),
+                )
+                if attempt_id:
                     conn.execute(
                         """
-                        UPDATE webchat_turn SET state = ?, terminal_reason = ?,
-                          revision = revision + 1, updated_at = ?
-                        WHERE turn_id = ? AND current_attempt_id = ?
+                        UPDATE webchat_attempt SET state = ?, terminal_reason = ?, updated_at = ?
+                        WHERE attempt_id = ?
                         """,
-                        (next_state, f"operator_{operation}", now, turn_id, attempt_id),
+                        (attempt_state, f"operator_{operation}", now, attempt_id),
                     )
-                    if attempt_id:
-                        conn.execute(
-                            """
-                            UPDATE webchat_attempt SET state = ?, terminal_reason = ?, updated_at = ?
-                            WHERE attempt_id = ?
-                            """,
-                            (attempt_state, f"operator_{operation}", now, attempt_id),
-                        )
-                    if operation == "cancel":
-                        conn.execute(
-                            """
-                            UPDATE webchat_interaction SET status = 'cancelled', updated_at = ?
-                            WHERE turn_id = ? AND status = 'pending'
-                            """,
-                            (now, turn_id),
-                        )
-                        conn.execute(
-                            "UPDATE webchat_turn SET pending_interaction_id = '' WHERE turn_id = ?",
-                            (turn_id,),
-                        )
-        return self.record_control(
-            operation=operation,
-            turn_id=turn_id,
-            attempt_id=attempt_id,
-            idempotency_key=idempotency_key,
-            status=status,
-            fallback=fallback,
-            payload=payload,
-        )
+                if operation == "cancel":
+                    conn.execute(
+                        """
+                        UPDATE webchat_interaction SET status = 'cancelled', updated_at = ?
+                        WHERE turn_id = ? AND status = 'pending'
+                        """,
+                        (now, turn_id),
+                    )
+                    conn.execute(
+                        "UPDATE webchat_turn SET pending_interaction_id = '' WHERE turn_id = ?",
+                        (turn_id,),
+                    )
+            return self._record_control(
+                conn, operation=operation, turn_id=turn_id, attempt_id=attempt_id,
+                idempotency_key=idempotency_key, status=status, fallback=fallback, payload=payload,
+            )
 
     def enqueue(
         self,
@@ -827,48 +813,61 @@ class AgentTurnStore(AgentTurnLifecycleMixin):
         request: dict[str, Any] | None = None,
         source_turn_id: str = "",
     ) -> tuple[dict[str, Any], bool]:
+        with transaction(self.state_dir) as conn:
+            return self._enqueue(
+                conn, project_id=project_id, conversation_id=conversation_id, thread_id=thread_id,
+                message=message, idempotency_key=idempotency_key, request=request, source_turn_id=source_turn_id,
+            )
+
+    @staticmethod
+    def _enqueue(
+        conn: sqlite3.Connection, *, project_id: str, conversation_id: str, thread_id: str,
+        message: str, idempotency_key: str, request: dict[str, Any] | None, source_turn_id: str,
+    ) -> tuple[dict[str, Any], bool]:
+        if not idempotency_key.strip():
+            raise ValueError("queue idempotency_key is required")
         if not message.strip():
             raise ValueError("queued message is required")
         if not thread_id.strip():
             raise ValueError("queued message thread_id is required")
         now = utc_now()
-        with transaction(self.state_dir) as conn:
-            existing = conn.execute(
-                "SELECT * FROM webchat_queue WHERE idempotency_key = ?",
-                (idempotency_key,),
-            ).fetchone()
-            if existing is not None:
-                if any(
-                    str(existing[field]) != expected
-                    for field, expected in (
-                        ("project_id", project_id),
-                        ("conversation_id", conversation_id),
-                        ("thread_id", thread_id),
-                        ("message", message),
-                    )
-                ):
-                    raise AgentTurnConflict("queue idempotency key reused across runtime scope")
-                return _row(existing) or {}, False
-            queue_id = _id("queue")
-            conn.execute(
-                """
-                INSERT INTO webchat_queue(
-                  queue_id, idempotency_key, project_id, conversation_id,
-                  thread_id, message, request_json, state, source_turn_id,
-                  created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)
-                """,
-                (
-                    queue_id, idempotency_key, project_id, conversation_id,
-                    thread_id, message, dumps(request or {}), source_turn_id,
-                    now, now,
-                ),
-            )
-            row = conn.execute(
-                "SELECT * FROM webchat_queue WHERE queue_id = ?", (queue_id,),
-            ).fetchone()
-            assert row is not None
-            return _row(row) or {}, True
+        existing = conn.execute(
+            "SELECT * FROM webchat_queue WHERE idempotency_key = ?",
+            (idempotency_key,),
+        ).fetchone()
+        if existing is not None:
+            if loads(existing["request_json"], {}) != (request or {}) or any(
+                str(existing[field]) != expected
+                for field, expected in (
+                    ("project_id", project_id),
+                    ("conversation_id", conversation_id),
+                    ("thread_id", thread_id),
+                    ("source_turn_id", source_turn_id),
+                    ("message", message),
+                )
+            ):
+                raise AgentTurnConflict("queue idempotency key reused across runtime scope")
+            return _row(existing) or {}, False
+        queue_id = _id("queue")
+        conn.execute(
+            """
+            INSERT INTO webchat_queue(
+              queue_id, idempotency_key, project_id, conversation_id,
+              thread_id, message, request_json, state, source_turn_id,
+              created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)
+            """,
+            (
+                queue_id, idempotency_key, project_id, conversation_id,
+                thread_id, message, dumps(request or {}), source_turn_id,
+                now, now,
+            ),
+        )
+        row = conn.execute(
+            "SELECT * FROM webchat_queue WHERE queue_id = ?", (queue_id,),
+        ).fetchone()
+        assert row is not None
+        return _row(row) or {}, True
 
     def list_queue(
         self,

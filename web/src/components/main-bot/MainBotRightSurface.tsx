@@ -75,7 +75,7 @@ interface MainBotRightSurfaceProps {
   previewSourceHtml: string;
   onChangePreviewSourceHtml: (html: string) => void;
   workflowPreviewTarget: MainBotWorkflowPreviewTarget | null;
-  onChangeWorkflowPreviewTarget: (next: MainBotWorkflowPreviewTarget) => void;
+  onChangeWorkflowPreviewTarget: (next: MainBotWorkflowPreviewTarget | null) => void;
   onPrdApproved: (res: MainBotPrdApproveResult) => Promise<void>;
   onRequestPrdRevision: (title: string, revision: number, sourcePath: string) => void;
   onWorkflowSubmitted: (info: { requestId?: string; runId?: string; routeId?: string }) => Promise<void>;

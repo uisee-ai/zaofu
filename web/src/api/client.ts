@@ -864,6 +864,12 @@ export function getAgentSessionRawOutput(
   );
 }
 
+export class WebChatMutationError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
 async function webChatMutation<T>(
   projectId: string,
   path: string,
@@ -881,7 +887,7 @@ async function webChatMutation<T>(
   });
   const data = await response.json() as T & { detail?: string; reason?: string };
   if (!response.ok) {
-    throw new Error(String(data.detail || data.reason || `WebChat request failed: ${response.status}`));
+    throw new WebChatMutationError(String(data.detail || data.reason || `WebChat request failed: ${response.status}`), response.status);
   }
   clearGetCache(`${projectPrefix(projectId)}/webchat`);
   return data;

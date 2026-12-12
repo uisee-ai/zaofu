@@ -37,6 +37,9 @@
   font-size: var(--text-12);
 }
 
+.mb-delivery-check { flex-wrap: wrap; }
+.mb-delivery-check > span { flex: 1 1 180px; }
+
 .mb-goal-text {
   flex: 1;
   min-width: 0;
@@ -70,11 +73,37 @@
 }
 
 .mb-child-activity-list {
+  max-height: min(38vh, 360px);
+  overflow-y: auto;
   border-top: 1px solid var(--line-soft);
   padding: 6px 12px;
   display: flex;
   flex-direction: column;
   gap: 5px;
+}
+
+.mb-worker-report {
+  display: grid;
+  gap: 6px;
+  padding-block: 6px;
+  overflow-wrap: anywhere;
+  font-size: var(--text-12);
+}
+
+.mb-worker-report + .mb-worker-report,
+.mb-worker-reply {
+  border-top: 1px solid var(--line-soft);
+  padding-top: 6px;
+}
+
+.mb-worker-report form {
+  display: flex;
+  gap: 6px;
+}
+
+.mb-worker-report input {
+  min-width: 0;
+  flex: 1;
 }
 
 .mb-child-activity-row {

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -61,30 +62,56 @@ class AgentTurnLifecycleMixin:
         if operation not in CONTROL_OPERATIONS:
             raise ValueError(f"unsupported control operation {operation!r}")
         with transaction(self.state_dir) as conn:
-            existing = conn.execute(
-                "SELECT * FROM webchat_control_receipt WHERE idempotency_key = ?",
-                (idempotency_key,),
-            ).fetchone()
-            if existing is not None:
-                return decode_runtime_row(existing) or {}, False
-            receipt_id = new_runtime_id("receipt")
+            return self._record_control(
+                conn, operation=operation, turn_id=turn_id, attempt_id=attempt_id,
+                idempotency_key=idempotency_key, status=status, fallback=fallback, payload=payload,
+            )
+
+    @staticmethod
+    def _record_control(
+        conn: sqlite3.Connection, *, operation: str, turn_id: str, attempt_id: str,
+        idempotency_key: str, status: str, fallback: str, payload: dict[str, Any] | None,
+    ) -> tuple[dict[str, Any], bool]:
+        existing = conn.execute(
+            "SELECT * FROM webchat_control_receipt WHERE idempotency_key = ?",
+            (idempotency_key,),
+        ).fetchone()
+        if existing is not None:
+            return decode_runtime_row(existing) or {}, False
+        receipt_id = new_runtime_id("receipt")
+        conn.execute(
+            """
+            INSERT INTO webchat_control_receipt(
+              receipt_id, idempotency_key, operation, turn_id, attempt_id,
+              status, fallback, payload_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                receipt_id, idempotency_key, operation, turn_id, attempt_id,
+                status, fallback, dumps(payload or {}), utc_now(),
+            ),
+        )
+        row = conn.execute(
+            "SELECT * FROM webchat_control_receipt WHERE receipt_id = ?", (receipt_id,),
+        ).fetchone()
+        assert row is not None
+        return decode_runtime_row(row) or {}, True
+
+    def settle_steer(self, receipt_id: str, status: str) -> dict[str, Any]:
+        if status not in {"delivered", "unavailable", "rejected", "unknown"}:
+            raise ValueError("invalid steer outcome")
+        with transaction(self.state_dir) as conn:
             conn.execute(
-                """
-                INSERT INTO webchat_control_receipt(
-                  receipt_id, idempotency_key, operation, turn_id, attempt_id,
-                  status, fallback, payload_json, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    receipt_id, idempotency_key, operation, turn_id, attempt_id,
-                    status, fallback, dumps(payload or {}), utc_now(),
-                ),
+                "UPDATE webchat_control_receipt SET status = ? "
+                "WHERE receipt_id = ? AND operation = 'steer' AND status = 'pending'",
+                (status, receipt_id),
             )
             row = conn.execute(
                 "SELECT * FROM webchat_control_receipt WHERE receipt_id = ?", (receipt_id,),
             ).fetchone()
-            assert row is not None
-            return decode_runtime_row(row) or {}, True
+            if row is None:
+                raise AgentTurnNotFound(receipt_id)
+            return decode_runtime_row(row) or {}
 
     def list_control_receipts(
         self,

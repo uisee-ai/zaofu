@@ -173,11 +173,19 @@ def build_main_bot_workflow_preview(
 
     # Mode A: Existing workflow-request -> full request_graph preview
     if request_id:
-        from zf.runtime.workflow_requests import load_workflow_request
+        from zf.runtime.workflow_requests import (
+            WorkflowRequestError,
+            hydrate_workflow_requirement,
+            load_workflow_request,
+        )
         from zf.runtime.workflow_review_candidate import review_candidate
 
         wf_req = load_workflow_request(state_dir, request_id)
         if wf_req:
+            try:
+                requirement = hydrate_workflow_requirement(state_dir, wf_req)
+            except WorkflowRequestError as exc:
+                return {"ok": False, "reason": str(exc)}
             events = event_log_from_project(state_dir, config=config).read_all()
             try:
                 proposal, _ = review_candidate(state_dir, wf_req, events)
@@ -225,6 +233,11 @@ def build_main_bot_workflow_preview(
                 "preview_mode": "request_graph",
                 "project_id": project_id,
                 "request_id": request_id,
+                "origin_binding": wf_req.get("origin_binding") or {},
+                "run_id": str(wf_req.get("run_id") or ""),
+                "objective": str(requirement.get("objective") or ""),
+                "scope": requirement.get("scope") or [],
+                "acceptance": requirement.get("acceptance") or [],
                 "revision": str(wf_req.get("revision") or "1"),
                 "task_id": str(wf_req.get("task_id") or task_id),
                 "kind": str(wf_req.get("kind") or resolved_route.get("kind") or "workflow"),
@@ -242,6 +255,7 @@ def build_main_bot_workflow_preview(
                 "preflight": "ready",
                 "preflight_errors": [],
             })
+        return {"ok": False, "reason": "Workflow request no longer available"}
 
     # Mode B: Static route preview (works for Research routes & pre-request Delivery routes)
     if config is None:
@@ -255,7 +269,7 @@ def build_main_bot_workflow_preview(
 
     catalog = workflow_route_catalog(config)
     route = resolve_workflow_route(config, route_id) if route_id else None
-    if route is None:
+    if route is None and not route_id:
         routes = list(catalog.get("routes") or [])
         route = routes[0] if routes else None
     if route is None:
@@ -270,6 +284,7 @@ def build_main_bot_workflow_preview(
     resolved_route_id = str(route.get("route_id") or route_id)
     preflight_status = "ready"
     preflight_errors: list[str] = []
+    prepared: dict[str, Any] = {}
     if task_id:
         svc_preview = WorkflowStartService(state_dir, config, project_root=project_root).preview(
             {
@@ -282,14 +297,16 @@ def build_main_bot_workflow_preview(
             require_bindings=False,
             origin="web",
         )
-        if not svc_preview.get("ok"):
+        if svc_preview.get("ok"):
+            prepared = svc_preview["payload"]
+        else:
             preflight_status = str(svc_preview.get("status") or "preflight_blocked")
             reason = str(svc_preview.get("reason") or "").strip()
             if reason:
                 preflight_errors.append(reason)
 
     adapter = str(route.get("start_adapter") or "")
-    params_in = payload.get("parameters") if isinstance(payload.get("parameters"), dict) else {}
+    params_in = prepared.get("parameters") or (payload.get("parameters") if isinstance(payload.get("parameters"), dict) else {})
     static_graph = _build_static_graph_for_route(config, route, params_in)
     is_fast_prd = (
         str(route.get("kind") or "") == "prd"
@@ -315,6 +332,10 @@ def build_main_bot_workflow_preview(
         "request_id": "",
         "revision": "0",
         "task_id": task_id,
+        "task_contract_digest": prepared.get("task_contract_digest", ""),
+        "objective": prepared.get("objective") or str(payload.get("objective") or ""),
+        "acceptance": params_in["acceptance"] if isinstance(params_in.get("acceptance"), list) else [],
+        "scope": params_in["scope"] if isinstance(params_in.get("scope"), list) else [],
         "kind": str(route.get("kind") or "workflow"),
         "status": preflight_status,
         "fast_path": {
@@ -330,6 +351,7 @@ def build_main_bot_workflow_preview(
             "kind": str(route.get("kind") or ""),
             "tier": str(route.get("tier") or ""),
             "start_adapter": adapter,
+            "entry_pattern_id": str(route.get("entry_pattern_id") or ""),
             "topology": "approved_prd_fast_path" if is_fast_prd else str(route.get("topology") or ""),
             "roles": effective_roles,
             "writer_roles": list(route.get("writer_roles") or []),
@@ -342,7 +364,7 @@ def build_main_bot_workflow_preview(
         "effective_config_yaml": "",
         "config_diff": "",
         "short_flow_spec": None,
-        "can_prepare_request": adapter in _REQUEST_PREPARABLE_ADAPTERS,
+        "can_prepare_request": adapter in _REQUEST_PREPARABLE_ADAPTERS and preflight_status == "ready",
         "supports_preview_review": False,
         "preflight": preflight_status,
         "preflight_errors": preflight_errors,

@@ -2901,6 +2901,12 @@ class DispatchMixin(
                 "base_git_head": base_git_head or "",
                 "dispatch_id": dispatch_id,
                 "snapshot_ref": snapshot_ref,
+                # A no-op sync does not emit workdir.writer_synced. Pin the
+                # actual writer checkout here as well as on pipeline dispatches.
+                **({
+                    "workdir": writer_sync["project_path"],
+                    "source_branch": writer_sync["branch"],
+                } if writer_sync.get("project_path") and writer_sync.get("branch") else {}),
                 **dispatch_attempt_payload(context),
             },
         ))

@@ -7,11 +7,22 @@ from __future__ import annotations
 import re
 import sqlite3
 import uuid
+from contextlib import closing
 from pathlib import Path
 from typing import Any, Mapping
 
 from zf.web.agent_conversation_store import AgentConversationStore
 from zf.web.agent_runtime_db import connect, dumps, loads, transaction, utc_now
+
+
+def _decode_goal(raw: str) -> tuple[dict[str, Any], str, int]:
+    goal = loads(raw, {})
+    if not isinstance(goal, dict):
+        return {}, "", 0
+    text = str(goal.get("text") or goal.get("objective") or "").strip()
+    # Older thread metadata has no counter. Give a pre-existing goal revision 1.
+    revision = goal.pop("_zf_revision", None)
+    return goal, text, revision if isinstance(revision, int) else int(bool(text))
 
 
 def _ensure_main_bot_tables(conn: sqlite3.Connection) -> None:
@@ -112,7 +123,8 @@ class MainBotThreadMetaStore:
         self.ensure_thread(project_id=project_id, conversation_id=conversation_id, thread_id=thread_id)
         now = utc_now()
         with transaction(self.state_dir) as conn:
-            _ensure_main_bot_tables(conn)
+            # ensure_thread created the table already. A second executescript here
+            # would implicitly commit the transaction before reading the revision.
             row = conn.execute(
                 "SELECT * FROM main_bot_thread_meta WHERE thread_id = ?", (thread_id,),
             ).fetchone()
@@ -126,13 +138,17 @@ class MainBotThreadMetaStore:
             if "settled" in patch:
                 settled_at = now if bool(patch["settled"]) else ""
             linked_issue_json = dumps(dict(patch["linked_issue"])) if isinstance(patch.get("linked_issue"), Mapping) else str(row["linked_issue_json"])
-            if "goal_text" in patch:
-                gtext = str(patch["goal_text"] or "").strip()
-                goal_json = dumps({"text": gtext}) if gtext else "{}"
-            elif isinstance(patch.get("goal"), Mapping):
-                goal_json = dumps(dict(patch["goal"]))
-            else:
-                goal_json = str(row["goal_json"])
+            goal_json = str(row["goal_json"])
+            if "goal_text" in patch or isinstance(patch.get("goal"), Mapping):
+                previous, _, revision = _decode_goal(goal_json)
+                if "goal_text" in patch:
+                    text = str(patch["goal_text"] or "").strip()
+                    goal = {"text": text} if text else {}
+                else:
+                    goal = dict(patch["goal"])
+                    goal.pop("_zf_revision", None)
+                if goal != previous:
+                    goal_json = dumps({**goal, "_zf_revision": revision + 1})
             last_read_seq = int(patch["last_read_seq"]) if "last_read_seq" in patch else int(row["last_read_seq"])
 
             conn.execute(
@@ -165,6 +181,21 @@ class MainBotThreadMetaStore:
                 "SELECT * FROM main_bot_thread_meta WHERE thread_id = ?", (thread_id,),
             ).fetchone()
         return self._row_to_dict(updated)
+
+    def goal_snapshot(self, *, project_id: str, conversation_id: str, thread_id: str) -> dict[str, Any]:
+        with closing(connect(self.state_dir)) as conn:
+            _ensure_main_bot_tables(conn)
+            row = conn.execute(
+                """SELECT goal_json FROM main_bot_thread_meta
+                   WHERE project_id = ? AND conversation_id = ? AND thread_id = ?""",
+                (project_id, conversation_id, thread_id),
+            ).fetchone()
+        if not row:
+            return {}
+        _, text, revision = _decode_goal(row["goal_json"])
+        if text:
+            return {"text": text, "revision": revision}
+        return {"revision": revision, "cleared": True} if revision else {}
 
     def auto_title_if_empty(self, *, project_id: str, conversation_id: str, thread_id: str, prompt: str) -> str:
         clean = " ".join(str(prompt or "").strip().split())
@@ -333,8 +364,7 @@ class MainBotThreadMetaStore:
     @staticmethod
     def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
         keys = set(row.keys())
-        goal_obj = loads(row["goal_json"], {})
-        goal_text = str(goal_obj.get("text") or "") if isinstance(goal_obj, dict) else ""
+        goal_obj, goal_text, revision = _decode_goal(row["goal_json"])
         return {
             "thread_id": str(row["thread_id"]),
             "project_id": str(row["project_id"]),
@@ -351,6 +381,7 @@ class MainBotThreadMetaStore:
             "linked_issue": loads(row["linked_issue_json"], {}),
             "goal": goal_obj,
             "goal_text": goal_text,
+            "goal_revision": revision,
             "last_read_seq": int(row["last_read_seq"] or 0),
             "created_at": str(row["created_at"]),
             "updated_at": str(row["updated_at"]),

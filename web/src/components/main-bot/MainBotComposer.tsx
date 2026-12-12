@@ -63,6 +63,7 @@ interface MainBotComposerProps {
   openStash: boolean;
   onStashOpened: () => void;
   goalText: string;
+  deliveryCheck?: { check: () => void; dismiss: () => void };
   onClearGoal: () => Promise<void>;
   childActivities: Array<Record<string, unknown>>;
   interactionController: MainBotInteractionController;
@@ -133,6 +134,7 @@ export function MainBotComposer({
   openStash,
   onStashOpened,
   goalText,
+  deliveryCheck,
   onClearGoal,
   childActivities,
   interactionController,
@@ -512,6 +514,11 @@ export function MainBotComposer({
       <MainBotDockIsland
         projectId={projectId}
         threadId={threadId}
+        workerContext={{
+          backend: picker.provider, model: picker.model?.model,
+          checkoutId: checkout.selected?.id,
+          busy: Boolean(activeRunId || sending || checkout.busy || !picker.agents.length),
+        }}
         goalText={goalText}
         onClearGoal={onClearGoal}
         childActivities={childActivities}
@@ -523,6 +530,17 @@ export function MainBotComposer({
         onFlashToast={flashToast}
       />
 
+      {deliveryCheck && (
+        <div className="mb-goal-banner mb-delivery-check" role="status" data-testid="mb-delivery-check">
+          <span>{t("Delivery unconfirmed. Check before resending.")}</span>
+          <button type="button" className="mb-btn mb-btn-sm" disabled={sending} onClick={deliveryCheck.check}>
+            {t("Check again")}
+          </button>
+          <button type="button" className="mb-btn mb-btn-sm" disabled={sending} onClick={deliveryCheck.dismiss}>
+            {t("Allow a new request")}
+          </button>
+        </div>
+      )}
       {/* COMPOSER CARD */}
       <div className="mb-composer-card" data-testid="mb-composer">
         {/* Autocomplete popover (@ / $ #) */}
@@ -642,7 +660,7 @@ export function MainBotComposer({
                 <button type="button" onClick={() => { setCredentialRef(""); setMorePanel("credential"); }}>
                   <KeyRound size={15} />{t("Attach credential reference")}
                 </button>
-                {activeRunId && canSteer && <button type="button" data-testid="mb-steer-btn" disabled={!draft.trim() && chips.length === 0}
+                {activeRunId && canSteer && <button type="button" data-testid="mb-steer-btn" disabled={sending || Boolean(deliveryCheck) || (!draft.trim() && chips.length === 0)}
                   onClick={() => { setMorePanel(null); void onSubmit("steer"); }}><Zap size={14} />{t("Steer current run")}</button>}
               </div>
             )}
@@ -776,7 +794,7 @@ export function MainBotComposer({
                   type="button"
                   className="mb-btn-primary mb-btn-sm"
                   data-testid="mb-queue-btn"
-                  disabled={!checkout.ready || (!draft.trim() && chips.length === 0)}
+                  disabled={sending || Boolean(deliveryCheck) || !checkout.ready || (!draft.trim() && chips.length === 0)}
                   title="Queue follow-up message"
                   onClick={() => void onSubmit("queue")}
                 >
@@ -789,7 +807,7 @@ export function MainBotComposer({
                 className="mb-send-btn"
                 data-testid="mb-send-btn"
                 aria-label={t("Send message")}
-                disabled={sending || !checkout.ready || (!draft.trim() && chips.length === 0)}
+                disabled={sending || Boolean(deliveryCheck) || !checkout.ready || (!draft.trim() && chips.length === 0)}
                 onClick={() => void onSubmit("send")}
               >
                 <ArrowUp size={18} />

@@ -21,6 +21,7 @@ export function workflowStartActions(detail: WorkflowRequestDetail): { action: s
   }
   actions.push({ action: "workflow-submit", payload: {
     ...binding, intake_ref: String(links.intake_ref || ""), kind: request.kind, allow_missing_env: true,
+    idempotency_key: `web-submit-${encodeURIComponent(String(request.request_id))}-${encodeURIComponent(digest)}`,
   } });
   return actions;
 }
@@ -31,7 +32,7 @@ export async function startWorkflow(detail: WorkflowRequestDetail, onAction: (ac
   let result: ActionResponse;
   for (const step of actions) {
     result = await onAction(step.action, step.payload);
-    if (!result.ok) return result;
+    if (!result.ok || result.status === "duplicate_pending") return result;
   }
   return result!;
 }

@@ -45,7 +45,12 @@ export function useWorkflowRequests(projectId: string, reviewBusy: MutableRefObj
       if (!listGate.current.isCurrent(ticket) || controller.signal.aborted) return;
       setRequests(page.items);
       if (!page.items.some((item) => textValue(item.request_id) === selection.current)) {
-        const taskId = new URLSearchParams(window.location.search).get("task") || "";
+        const query = new URLSearchParams(window.location.search);
+        if (selection.current && query.get("request") === selection.current) {
+          setListError("The linked workflow is unavailable. Choose a different request or refresh.");
+          return;
+        }
+        const taskId = query.get("task") || "";
         const matches = taskId ? page.items.filter(item => textValue(item.task_id) === taskId) : [];
         const chosen = matches.find(item => ["running", "submitted"].includes(textValue(item.status))) ?? matches[0] ?? page.items[0];
         setSelectedId(textValue(chosen?.request_id));
@@ -71,6 +76,12 @@ export function useWorkflowRequests(projectId: string, reviewBusy: MutableRefObj
       const next = await getWorkflowRequestDetail(selectedId, projectId, controller.signal);
       if (!current()) return;
       if (textValue(next.result.request_id) !== selectedId) throw new Error("Workflow detail identity mismatch");
+      const query = new URLSearchParams(window.location.search);
+      const expectedRun = query.get("expected_run");
+      if (expectedRun && query.get("request") === selectedId
+        && expectedRun !== textValue(next.links.run_id || next.result.run_id)) {
+        throw new Error("The linked run no longer matches this request. Select a workflow to review its current run.");
+      }
       setDetail(next);
       setDetailError("");
     } catch (reason) {

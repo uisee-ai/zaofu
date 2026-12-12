@@ -23,6 +23,10 @@ from zf.web.codex_rpc_mux import CodexMultiplexedRouter, CodexSharedServerKey
 DEFAULT_IDLE_TTL_SECONDS = 600.0
 
 
+class CodexRpcRejected(RuntimeError):
+    """The provider returned a negative JSON-RPC acknowledgement."""
+
+
 def codex_pool_enabled(args: list[str]) -> bool:
     """Return True when the persistent Codex App Server pool should be used."""
     raw = str(os.environ.get("ZF_CODEX_POOL_ENABLED", "auto")).strip().lower()
@@ -164,7 +168,7 @@ class PooledCodexAppServer:
                     suffix = f": {tail}" if tail else ""
                     raise RuntimeError(f"codex app-server exited with code {code}{suffix}")
                 if "error" in frame:
-                    raise RuntimeError(str(frame["error"]))
+                    raise CodexRpcRejected(str(frame["error"]))
                 result = frame.get("result")
                 return result if isinstance(result, dict) else {}
         finally:
@@ -312,27 +316,6 @@ class CodexAppServerPool:
             if self._thread_to_server.get(tid) is server:
                 self._thread_to_server.pop(tid, None)
 
-    def steer_thread(self, thread_id: str, prompt: str, *, turn_id: str = "") -> bool:
-        """Send native mid-turn ``turn/steer`` directly over the live pooled server."""
-        tid = str(thread_id or "").strip()
-        if not tid or not str(prompt or "").strip():
-            return False
-        with self._lock:
-            server = self._thread_to_server.get(tid)
-        if server is None or not server.is_alive():
-            return False
-        params: dict[str, Any] = {
-            "threadId": tid,
-            "input": [{"type": "text", "text": str(prompt)}],
-        }
-        if turn_id:
-            params["turnId"] = turn_id
-        try:
-            server.request("turn/steer", params, timeout_s=10.0)
-            return True
-        except Exception:
-            return False
-
     def interrupt_thread(self, thread_id: str, *, turn_id: str = "") -> bool:
         """Send native ``turn/interrupt`` on one thread without killing sibling threads."""
         tid = str(thread_id or "").strip()
@@ -395,9 +378,25 @@ class CodexAppServerPool:
 class PooledProcessProxy:
     """Thread-scoped process handle so cancelling one turn interrupts ONLY its thread."""
 
-    def __init__(self, server: PooledCodexAppServer, get_thread_id: Any) -> None:
+    def __init__(self, server: PooledCodexAppServer, get_thread_id: Any, get_turn_id: Any) -> None:
         self._server = server
         self._get_thread_id = get_thread_id
+        self._get_turn_id = get_turn_id
+
+    def steer(self, message: str) -> str:
+        """Only steer the turn started by this particular process handle."""
+        tid, turn = self._get_thread_id(), self._get_turn_id()
+        if not tid or not turn or not self._server.is_alive():
+            return "unavailable"
+        try:
+            reply = self._server.request("turn/steer", {
+                "threadId": tid,
+                "expectedTurnId": turn,
+                "input": [{"type": "text", "text": message}],
+            }, timeout_s=10.0)
+        except CodexRpcRejected:
+            return "rejected"
+        return "delivered" if reply.get("turnId") == turn else "unknown"
 
     @property
     def pid(self) -> int:

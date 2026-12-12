@@ -728,6 +728,23 @@
   color: var(--text-secondary);
 }
 
+.mb-wf-preview-panel {
+  overflow-wrap: anywhere;
+}
+
+.mb-thread-workflows {
+  display: grid;
+  gap: 6px;
+  font-size: var(--text-13);
+}
+
+.mb-thread-workflows button {
+  height: auto;
+  white-space: normal;
+  text-align: left;
+  justify-content: space-between;
+}
+
 .mb-wf-meta-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

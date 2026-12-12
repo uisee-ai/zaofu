@@ -199,14 +199,17 @@ function WorkflowProposalWorkbench({
     if (reviewBusy.current) return;
     setPanel(null); setAgentOpen(false); setFeedback(null); setSelectedId(id);
     const url = new URL(location.href); url.searchParams.set("request", id); url.searchParams.delete("node");
+    url.searchParams.delete("expected_run");
     history.replaceState(null, "", url);
+    if (id === selectedId) void loadDetail();
   }
 
   return <div ref={pageRoot} className="workflow-proposal-page workflow-graph-page" data-testid="workflow-proposal-page">
     <header className="workflow-proposal-toolbar">
       <h2>Workflow</h2>
-      {requests.length > 1 && <label className="workflow-selector">
-        <select aria-label="Select workflow" value={selectedId} disabled={Boolean(busyAction)} onChange={e => selectRequest(e.target.value)}>
+      {(requests.length > 1 || (requests.length > 0 && error)) && <label className="workflow-selector">
+        <select aria-label="Select workflow" value={error && !detail ? "" : selectedId} disabled={Boolean(busyAction)} onChange={e => selectRequest(e.target.value)}>
+          {error && !detail && <option value="" disabled>Choose a workflow</option>}
           {requests.map(item => <option key={textValue(item.request_id)} value={textValue(item.request_id)}>{textValue(item.request_id)} · {textValue(item.selected_flow_family) || textValue(item.kind).toUpperCase()} · {textValue(item.status)} · R{textValue(item.revision)}</option>)}
         </select>
       </label>}

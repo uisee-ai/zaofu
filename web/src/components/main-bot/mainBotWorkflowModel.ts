@@ -1,0 +1,78 @@
+import type { MainBotWorkflowPreviewResponse } from "../../api/mainBotClient";
+import type { WorkflowRequestDetail } from "../../api/types";
+import type { MainBotWorkflowPreviewTarget } from "./types";
+
+export interface ChatWorkflowScope {
+  projectId: string;
+  conversationId: string;
+  threadId: string;
+}
+
+export function belongsToChat(origin: unknown, scope: ChatWorkflowScope) {
+  if (!origin || typeof origin !== "object") return false;
+  const binding = origin as Record<string, unknown>;
+  return binding.surface === "kanban_agent"
+    && binding.project_id === scope.projectId
+    && binding.conversation_id === scope.conversationId
+    && binding.thread_key === scope.threadId;
+}
+
+export function prepareWorkflowPayload(
+  scope: ChatWorkflowScope,
+  target: MainBotWorkflowPreviewTarget,
+  preview: MainBotWorkflowPreviewResponse,
+): Record<string, unknown> {
+  if (!preview.can_prepare_request || preview.preflight !== "ready"
+    || preview.preview_mode !== "static_route" || preview.project_id !== scope.projectId
+    || !preview.route.route_id || preview.route.route_id !== target.routeId
+    || (target.taskId && (preview.task_id !== target.taskId || !preview.task_contract_digest))) {
+    throw new Error("Workflow preview is out of date. Refresh it before preparing.");
+  }
+  // Only forward route inputs. Actor, task binding and origin come from the current review.
+  const parameters: Record<string, unknown> = {};
+  for (const field of ["source_root", "target_root", "backend", "lanes", "strictness", "prd_readiness",
+    "plan_mode", "skip_scan", "change_surface", "plan_review", "source_ref", "source_digest", "prd_revision"]) {
+    if (target.parameters?.[field] !== undefined) parameters[field] = target.parameters[field];
+  }
+  return {
+    ...parameters,
+    project_id: scope.projectId,
+    conversation_id: scope.conversationId,
+    thread_key: scope.threadId,
+    task_id: preview.task_id || undefined,
+    task_contract_digest: preview.task_contract_digest,
+    prepare_workflow: Boolean(preview.task_id),
+    kind: preview.route.kind || preview.kind,
+    pattern_id: preview.route.entry_pattern_id || undefined,
+    objective: preview.objective || target.objective || target.title,
+    allow_missing_env: true,
+    ...(preview.task_contract_digest && {
+      idempotency_key: "chat-prepare-" + encodeURIComponent(JSON.stringify([
+        scope.projectId, scope.conversationId, scope.threadId, preview.task_id,
+        preview.task_contract_digest, preview.route.route_id, preview.route.config_digest,
+      ])),
+    }),
+  };
+}
+
+export function checkWorkflowReview(
+  preview: MainBotWorkflowPreviewResponse,
+  detail: WorkflowRequestDetail,
+  scope: ChatWorkflowScope,
+) {
+  if (!preview.proposal_digest || detail.result.proposal_digest !== preview.proposal_digest
+    || detail.result.request_id !== preview.request_id
+    || String(detail.result.revision) !== preview.revision
+    || !belongsToChat(detail.result.origin_binding, scope)) {
+    throw new Error("The workflow or its origin changed. Refresh and review before submitting.");
+  }
+}
+
+export function openChatWorkflow(onOpenPage: (page: string) => void, requestId: string, runId?: string) {
+  const url = new URL(window.location.href);
+  url.searchParams.set("request", requestId);
+  if (runId) url.searchParams.set("expected_run", runId);
+  else url.searchParams.delete("expected_run");
+  window.history.replaceState(null, "", url);
+  onOpenPage("workflows");
+}

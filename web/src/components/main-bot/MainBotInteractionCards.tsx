@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useUiPreferences } from "../../app/UiPreferences";
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -31,6 +32,7 @@ import type {
   MainBotInteractionController,
 } from "./useMainBotInteractions";
 import type { MainBotWorkflowPreviewTarget } from "./types";
+import { openChatWorkflow } from "./mainBotWorkflowModel";
 
 function asRecord(val: unknown): Record<string, unknown> {
   return val && typeof val === "object" && !Array.isArray(val)
@@ -93,10 +95,12 @@ function proposalDetailRows(item: MainBotActionProposalCardItem): Array<[string,
   if (objective) rows.push(["Objective", objective]);
   if (templateId) rows.push(["Template", templateId]);
   if (typeof p.priority === "number") rows.push(["Priority", `P${p.priority}`]);
-  const scope = Array.isArray(p.scope) ? p.scope.map((v) => String(v)).filter(Boolean) : [];
-  if (scope.length) rows.push(["Scope", scope.join(", ")]);
   const params = asRecord(p.parameters);
-  const paramKeys = Object.keys(params);
+  const scope = p.scope ?? params.scope;
+  const acceptance = p.acceptance ?? params.acceptance;
+  if (Array.isArray(scope) && scope.length) rows.push(["Scope", scope.join(", ")]);
+  if (Array.isArray(acceptance) && acceptance.length) rows.push(["Acceptance", acceptance.join(" · ")]);
+  const paramKeys = Object.keys(params).filter(key => key !== "scope" && key !== "acceptance");
   if (paramKeys.length) {
     rows.push(["Parameters", paramKeys.map((k) => `${k}=${String(params[k])}`).join(", ")]);
   }
@@ -117,6 +121,7 @@ function AskUserPlanCard({
   onSubmit: (response: Record<string, unknown>) => Promise<void>;
   onPreviewWorkflow?: (target: MainBotWorkflowPreviewTarget) => void;
 }) {
+  const { t } = useUiPreferences();
   const { interaction } = item;
   const req = asRecord(interaction.request);
   const subjectType = text(req.subject_type);
@@ -335,7 +340,7 @@ function AskUserPlanCard({
                 })
               }
             >
-              <Eye size={13} /> Preview Workflow
+              <Eye size={13} /> {t("Preview Workflow")}
             </button>
           );
         })()}
@@ -359,6 +364,7 @@ export function MainBotInteractionCards({
 }: {
   controller: MainBotInteractionController;
 }) {
+  const { t } = useUiPreferences();
   const [declineWordsMap, setDeclineWordsMap] = useState<Record<string, string>>({});
   const {
     askUserItems,
@@ -387,10 +393,12 @@ export function MainBotInteractionCards({
               type="button"
               className="mb-btn-ghost mb-btn-sm"
               data-testid="mb-receipt-jump-btn"
-              onClick={() => onOpenPage(lastReceipt.targetPage!)}
+              onClick={() => lastReceipt.targetPage === "workflows" && lastReceipt.requestId
+                ? openChatWorkflow(onOpenPage, lastReceipt.requestId, lastReceipt.runId)
+                : onOpenPage(lastReceipt.targetPage!)}
             >
               {lastReceipt.targetPage === "workflows"
-                ? "View Workflows"
+                ? t("View Workflows")
                 : lastReceipt.targetPage === "delivery"
                   ? "View Delivery"
                   : lastReceipt.targetPage === "board"
@@ -452,7 +460,7 @@ export function MainBotInteractionCards({
               <dl className="mb-proposal-dl">
                 {rows.map(([label, val]) => (
                   <div key={label} className="mb-proposal-row">
-                    <dt>{label}</dt>
+                    <dt>{t(label)}</dt>
                     <dd className={label === "Route" || label === "Task" ? "mono" : ""}>{val}</dd>
                   </div>
                 ))}
@@ -484,7 +492,7 @@ export function MainBotInteractionCards({
                     ? "Launching…"
                     : "Applying…"
                   : isWf
-                    ? "Approve & Start Workflow"
+                    ? t("Approve & Start Workflow")
                     : "Approve & Execute"}
               </button>
               {isWf && onPreviewWorkflow && (
@@ -505,7 +513,7 @@ export function MainBotInteractionCards({
                     })
                   }
                 >
-                  <Eye size={12} /> Preview Workflow
+                  <Eye size={12} /> {t("Preview Workflow")}
                 </button>
               )}
               <button

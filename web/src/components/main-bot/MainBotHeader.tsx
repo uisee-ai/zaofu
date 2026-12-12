@@ -6,6 +6,7 @@ import {
   Edit3,
   FileText,
   GitBranch,
+  Layers,
   PanelLeft,
   PanelRight,
   Sparkles,
@@ -26,6 +27,7 @@ interface MainBotHeaderProps {
   onPromoteScratch: (thread: MainBotThreadSummary) => Promise<void>;
   onOpenDiff: () => void;
   onOpenPrd?: () => void;
+  onOpenWorkflow: () => void;
   onOpenTerminal: () => void;
 }
 
@@ -42,6 +44,7 @@ export function MainBotHeader({
   onPromoteScratch,
   onOpenDiff,
   onOpenPrd,
+  onOpenWorkflow,
   onOpenTerminal,
 }: MainBotHeaderProps) {
   const { t } = useUiPreferences();
@@ -145,6 +148,16 @@ export function MainBotHeader({
             <span>PRD</span>
           </button>
         )}
+
+        <button
+          type="button"
+          className="mb-icon-btn"
+          aria-label={t("Thread workflows")}
+          title={t("Preview and track workflows in this chat")}
+          onClick={onOpenWorkflow}
+        >
+          <Layers size={15} />
+        </button>
 
         <button
           type="button"

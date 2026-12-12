@@ -415,6 +415,7 @@ def handle_headless_kanban_agent_chat(
                 turn_id=turn_id,
                 user_message_id=str(payload.get("webchat_input_message_id") or user_message.id),
                 task_id=task_id or "",
+                events=writer.event_log.read_all(),
             )
         except AgentTurnConflict as exc:
             return {

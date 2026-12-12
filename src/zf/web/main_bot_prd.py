@@ -563,6 +563,7 @@ def approve_main_bot_prd(
     # Auto-match eligible workflow routes from zf.yaml without starting any worker
     workflow_plan_event_id = ""
     workflow_plan_warning = ""
+    workflow_preview: dict[str, Any] = {}
     matched_routes: list[str] = []
     routing_rec = recommend_prd_routing(markdown, prd_approved=True)
     if auto_match_workflow and config is not None:
@@ -696,6 +697,7 @@ def approve_main_bot_prd(
                 }
                 writer.append(plan_event)
                 workflow_plan_event_id = plan_event.id
+                workflow_preview = redact_obj(workflow_plan["options"][0]["submit_payload"])
 
     approval_ev = writer.emit(
         MAIN_BOT_PRD_APPROVED_EVENT,
@@ -729,6 +731,7 @@ def approve_main_bot_prd(
         "task_id": bound_task.id,
         "workflow_plan_event_id": workflow_plan_event_id,
         "workflow_plan_warning": workflow_plan_warning,
+        "workflow_preview": workflow_preview,
         "matched_routes": matched_routes,
         "routing_recommendation": routing_rec,
     }

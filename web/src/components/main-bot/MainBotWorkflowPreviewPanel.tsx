@@ -16,7 +16,10 @@ import {
   type MainBotWorkflowPreviewResponse,
 } from "../../api/mainBotClient";
 import type { RecentEvent } from "../../api/types";
+import { useUiPreferences } from "../../app/UiPreferences";
 import { startWorkflow } from "../workflow/workflowStartModel";
+import { belongsToChat, checkWorkflowReview, openChatWorkflow, prepareWorkflowPayload } from "./mainBotWorkflowModel";
+import { ThreadWorkflows } from "./ThreadWorkflows";
 import type { MainBotWorkflowPreviewTarget } from "./types";
 
 const WorkflowGraphWorkbench = lazy(() => import("../workflow/WorkflowGraphWorkbench"));
@@ -27,12 +30,17 @@ interface MainBotWorkflowPreviewPanelProps {
   threadId: string;
   target: MainBotWorkflowPreviewTarget | null;
   events: RecentEvent[];
-  onTargetChange: (next: MainBotWorkflowPreviewTarget) => void;
+  onTargetChange: (next: MainBotWorkflowPreviewTarget | null) => void;
   onWorkflowSubmitted: (info: { requestId?: string; runId?: string; routeId?: string }) => Promise<void>;
   onOpenPage?: (page: string) => void;
 }
 
-export function MainBotWorkflowPreviewPanel({
+export function MainBotWorkflowPreviewPanel(props: MainBotWorkflowPreviewPanelProps) {
+  const key = JSON.stringify([props.projectId, props.conversationId, props.threadId, props.target]);
+  return <WorkflowPreview key={key} {...props} />;
+}
+
+function WorkflowPreview({
   projectId,
   conversationId,
   threadId,
@@ -42,6 +50,7 @@ export function MainBotWorkflowPreviewPanel({
   onWorkflowSubmitted,
   onOpenPage,
 }: MainBotWorkflowPreviewPanelProps) {
+  const { t } = useUiPreferences();
   const [preview, setPreview] = useState<MainBotWorkflowPreviewResponse | null>(null);
   const [subTab, setSubTab] = useState<"graph" | "yaml" | "diff">("graph");
   const [loading, setLoading] = useState(false);
@@ -49,11 +58,13 @@ export function MainBotWorkflowPreviewPanel({
   const [submittedRequestId, setSubmittedRequestId] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const scope = { projectId, conversationId, threadId };
 
   const loadPreview = useCallback(async () => {
     if (!projectId || !target) return;
     setLoading(true);
     setError("");
+    setPreview(null);
     try {
       const res = await previewMainBotWorkflow(projectId, {
         request_id: target.requestId || undefined,
@@ -63,51 +74,38 @@ export function MainBotWorkflowPreviewPanel({
         parameters: target.parameters || undefined,
         config_digest: target.configDigest || undefined,
       });
+      if (res.project_id !== projectId || (target.requestId && res.request_id !== target.requestId)) {
+        throw new Error("Workflow preview identity mismatch");
+      }
+      if (res.request_id && !belongsToChat(res.origin_binding, { projectId, conversationId, threadId })) {
+        throw new Error("This workflow belongs to another chat. Open it from the original conversation.");
+      }
       setPreview(res);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load workflow preview");
     } finally {
       setLoading(false);
     }
-  }, [projectId, target]);
+  }, [projectId, conversationId, threadId, target]);
 
   useEffect(() => {
     void loadPreview();
   }, [loadPreview]);
 
   const handlePrepareRequest = async () => {
-    if (!preview || !target) return;
+    if (!preview || !target || busy) return;
     setBusy("prepare");
     setError("");
     setNotice("");
     try {
-      const params = target.parameters || {};
-      const res = await postAction(
-        "workflow-request",
-        {
-          project_id: projectId,
-          conversation_id: conversationId,
-          thread_id: threadId,
-          task_id: target.taskId || preview.task_id || undefined,
-          kind: preview.route.kind || preview.kind || "prd",
-          objective: target.objective || target.title || "Deliver approved PRD",
-          allow_missing_env: true,
-          ...params,
-        },
-        projectId,
-      );
-      if (res.ok === false) {
+      const res = await postAction("workflow-request", prepareWorkflowPayload(scope, target, preview), projectId);
+      if (!res.ok || res.status === "duplicate_pending") {
         throw new Error(res.reason || res.status || "Failed to prepare workflow request");
       }
       const resRec = res as unknown as Record<string, unknown>;
       const reqId = String(resRec.request_id || "");
-      if (reqId) {
-        setNotice(`Prepared preview graph (${reqId}) — inspect before starting`);
-        onTargetChange({ ...target, requestId: reqId });
-      } else {
-        setNotice("Workflow request prepared");
-        await loadPreview();
-      }
+      if (!reqId) throw new Error("Missing workflow request ID. Check this chat's workflows before retrying.");
+      onTargetChange({ ...target, requestId: reqId });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to prepare workflow graph");
     } finally {
@@ -116,15 +114,22 @@ export function MainBotWorkflowPreviewPanel({
   };
 
   const handleSubmitPrepared = async () => {
-    if (!preview || !preview.request_id) return;
+    if (!preview || !preview.request_id || busy) return;
     setBusy("submit");
     setError("");
     try {
-      const detail = await getWorkflowRequestDetail(preview.request_id, projectId);
+      // An explicit signal bypasses the shared GET cache for this final review.
+      const detail = await getWorkflowRequestDetail(preview.request_id, projectId, new AbortController().signal);
+      checkWorkflowReview(preview, detail, scope);
+      if (detail.lifecycle.submitted || detail.links.run_id) {
+        setSubmittedRequestId(preview.request_id);
+        setNotice(`Already submitted (${preview.request_id})`);
+        return;
+      }
       const res = await startWorkflow(detail, (action, payload) =>
         postAction(action, payload, projectId),
       );
-      if (res.ok === false) {
+      if (!res.ok || res.status === "duplicate_pending") {
         throw new Error(res.reason || res.status || "Failed to submit workflow");
       }
       setSubmittedRequestId(preview.request_id);
@@ -140,15 +145,19 @@ export function MainBotWorkflowPreviewPanel({
     }
   };
 
+  const submitted = Boolean(preview?.request_id && (
+    submittedRequestId === preview.request_id || preview.run_id || ["running", "submitted"].includes(preview.status)
+  ));
+  const history = onOpenPage && <ThreadWorkflows key={submittedRequestId} {...scope} onOpenPage={onOpenPage} />;
   if (!target) {
     return (
       <div className="mb-surface-panel mb-wf-preview-panel" data-testid="mb-workflow-preview-panel">
+        {history}
         <div className="mb-empty-surface">
           <GitBranch size={20} />
-          <p>No workflow route selected for preview.</p>
+          <p>{t("Continue in chat or preview a workflow.")}</p>
           <small className="mb-muted">
-            Match a workflow route in chat (or approve a PRD) and click <strong>Preview Workflow</strong> to
-            inspect stages, roles, gates, and YAML before launching.
+            {t("Choose Preview Workflow on a proposed route to review it before starting.")}
           </small>
         </div>
       </div>
@@ -163,7 +172,7 @@ export function MainBotWorkflowPreviewPanel({
     <div className="mb-surface-panel mb-wf-preview-panel" data-testid="mb-workflow-preview-panel">
       <div className="mb-surface-toolbar">
         <span className="mb-surface-title">
-          <GitBranch size={14} /> Workflow Preview
+          <GitBranch size={14} /> {t("Workflow Preview")}
           {route.route_id && <span className="mono mb-pill-route">{route.route_id}</span>}
         </span>
         <div className="mb-surface-toolbar-actions">
@@ -171,7 +180,7 @@ export function MainBotWorkflowPreviewPanel({
             <button
               type="button"
               className="mb-btn-ghost mb-btn-sm"
-              onClick={() => onOpenPage("workflows")}
+              onClick={() => openChatWorkflow(onOpenPage, preview.request_id, preview.run_id)}
             >
               Full View <ArrowUpRight size={12} />
             </button>
@@ -180,14 +189,32 @@ export function MainBotWorkflowPreviewPanel({
             type="button"
             className="mb-icon-btn"
             title="Refresh preview"
-            aria-label="Refresh workflow preview"
-            disabled={loading}
+            aria-label={t("Refresh workflow preview")}
+            disabled={loading || Boolean(busy)}
             onClick={() => void loadPreview()}
           >
             <RefreshCw size={13} />
           </button>
         </div>
       </div>
+
+      {preview && (
+        <div className="mb-wf-review" data-testid="mb-wf-review">
+          <dl className="mb-proposal-dl">
+            <div className="mb-proposal-row"><dt>{t("Objective")}</dt><dd>{preview.objective || target.objective || target.title}</dd></div>
+            <div className="mb-proposal-row"><dt>{t("Scope")}</dt><dd>{preview.scope?.join(", ") || t("See objective")}</dd></div>
+            <div className="mb-proposal-row"><dt>{t("Executors")}</dt><dd>{route.writer_roles?.join(", ") || route.roles?.join(", ") || t("See graph")}</dd></div>
+            <div className="mb-proposal-row"><dt>{t("Acceptance")}</dt><dd>{preview.acceptance?.join(" · ") || t("No explicit criteria")}</dd></div>
+          </dl>
+          {preview.change_mode === "config_change" && !submitted && <small>{t("Starting applies and commits the reviewed zf.yaml to the local Git baseline.")}</small>}
+        </div>
+      )}
+      {!submitted && (
+        <button type="button" className="mb-btn-ghost mb-btn-sm" disabled={Boolean(busy)}
+          data-testid="mb-wf-cancel-btn" onClick={() => onTargetChange(null)}>
+          {t("Cancel start and continue in chat")}
+        </button>
+      )}
 
       {preview && (
         <div className="mb-wf-meta-grid">
@@ -293,29 +320,29 @@ export function MainBotWorkflowPreviewPanel({
           )}
 
           <div className="mb-prd-footer">
-            {submittedRequestId === preview.request_id ? (
+            {submitted ? (
               <button
                 type="button"
                 className="mb-btn-primary mb-btn-sm"
                 data-testid="mb-wf-open-workflows-btn"
-                onClick={() => onOpenPage?.("workflows")}
+                onClick={() => onOpenPage && openChatWorkflow(onOpenPage, preview.request_id, preview.run_id)}
               >
-                View Workflows <ArrowUpRight size={12} />
+                {t("View Workflows")} <ArrowUpRight size={12} />
               </button>
             ) : (
               <button
                 type="button"
                 className="mb-btn-primary mb-btn-sm"
                 data-testid="mb-wf-submit-prepared-btn"
-                disabled={busy === "submit"}
+                disabled={Boolean(busy) || !preview.proposal_digest || preview.status !== "proposed"}
                 onClick={() => void handleSubmitPrepared()}
               >
                 <Play size={12} />{" "}
                 {busy === "submit"
                   ? "Applying & Launching…"
                   : preview.change_mode === "config_change"
-                    ? "Apply Fast-Path Config & Start"
-                    : "Approve & Start Workflow"}
+                    ? t("Apply Fast-Path Config & Start")
+                    : t("Approve & Start Workflow")}
               </button>
             )}
           </div>
@@ -386,12 +413,13 @@ export function MainBotWorkflowPreviewPanel({
                 onClick={() => void handlePrepareRequest()}
               >
                 <Layers size={13} />
-                {busy === "prepare" ? "Preparing Graph…" : "Prepare Full Graph (Dry Preview)"}
+                {busy === "prepare" ? "Preparing Graph…" : t("Prepare Full Graph (Dry Preview)")}
               </button>
             </div>
           )}
         </>
       )}
+      {history}
     </div>
   );
 }

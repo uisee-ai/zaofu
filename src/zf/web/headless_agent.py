@@ -187,6 +187,15 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+# The trusted-local baseline can grant full access even to logical read_only
+# turns. Investigations get the same fixed policy in the snapshot and driver.
+_INVESTIGATION_ENV = {
+    "ZF_KANBAN_AGENT_CODEX_HEADLESS_SANDBOX": "read-only",
+    "ZF_KANBAN_AGENT_CODEX_HEADLESS_APPROVAL_POLICY": "never",
+    "ZF_KANBAN_AGENT_CLAUDE_HEADLESS_PERMISSION_MODE": "plan",
+}
+
+
 def _safe_scope(value: str) -> str:
     return value if value in {"project", "task"} else "project"
 
@@ -380,11 +389,11 @@ class ClaudeHeadlessBackend:
         system_prompt: str = "",
         thinking_level: str = "",
         permission_profile: str = "read_only",
+        strict_read_only: bool = False,
     ) -> list[str]:
         args = shlex.split(self.command)
-        permission_mode = os.environ.get(
-            "ZF_KANBAN_AGENT_CLAUDE_HEADLESS_PERMISSION_MODE",
-            _claude_permission_mode_for_profile(permission_profile),
+        permission_mode = claude_permission_mode_for_profile(
+            permission_profile, env=_INVESTIGATION_ENV if strict_read_only else None,
         )
         args.extend([
             "-p",
@@ -413,6 +422,8 @@ class ClaudeHeadlessBackend:
         # text instead — verified 2026-06-22). Empty / "default" → no flag → all
         # tools, parity with codex.
         tools = os.environ.get("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_TOOLS", "").strip()
+        if strict_read_only:
+            tools = "Read,Glob,Grep"
         if tools and tools != "default":
             args.extend(["--tools", tools])
         if system_prompt:
@@ -448,6 +459,7 @@ class ClaudeHeadlessBackend:
         project_id: str = "",
         conversation_id: str = "",
         permission_profile: str = "read_only",
+        strict_read_only: bool = False,
     ) -> HeadlessTurnResult:
         args = self.build_args(
             thread_id=thread_id,
@@ -455,6 +467,7 @@ class ClaudeHeadlessBackend:
             system_prompt=system_prompt,
             thinking_level=thinking_level,
             permission_profile=permission_profile,
+            strict_read_only=strict_read_only,
         )
         started_with_resume = bool(provider_session_id)
         try:
@@ -558,10 +571,6 @@ class ClaudeHeadlessBackend:
         )
 
 
-def _claude_permission_mode_for_profile(permission_profile: str) -> str:
-    return claude_permission_mode_for_profile(permission_profile)
-
-
 def _headless_failure_class(status: str) -> str:
     normalized = str(status or "failed").strip().lower()
     if normalized == "timeout":
@@ -573,10 +582,6 @@ def _headless_failure_class(status: str) -> str:
     if normalized == "permission_drift_blocked":
         return "permission_drift"
     return "provider_turn_failed"
-
-
-def _codex_security_config(permission_profile: str) -> dict[str, str]:
-    return codex_security_config_for_profile(permission_profile)
 
 
 def _codex_sandbox_preflight_error(args: list[str], security: dict[str, str]) -> str:
@@ -752,9 +757,12 @@ class CodexHeadlessBackend:
         project_id: str = "",
         conversation_id: str = "",
         permission_profile: str = "read_only",
+        strict_read_only: bool = False,
     ) -> HeadlessTurnResult:
         args = self.build_args()
-        security_config = _codex_security_config(permission_profile)
+        security_config = codex_security_config_for_profile(
+            permission_profile, env=_INVESTIGATION_ENV if strict_read_only else None,
+        )
         preflight_error = _codex_sandbox_preflight_error(args, security_config)
         if preflight_error:
             return HeadlessTurnResult(
@@ -779,7 +787,7 @@ class CodexHeadlessBackend:
             skill_root=cwd,
             permission_boundary=permission_profile,
         )
-        use_pool = codex_pool_enabled(args)
+        use_pool = not strict_read_only and codex_pool_enabled(args)
         client = _CodexRpcClient(
             args,
             cwd=cwd,
@@ -789,6 +797,7 @@ class CodexHeadlessBackend:
             permission_profile=permission_profile,
             env=_headless_subprocess_env(self._telemetry_env),
             pool_key=(server_key if use_pool else None),
+            strict_read_only=strict_read_only,
         )
         resumed = bool(provider_session_id)
         one_turn_override = bool((model or thinking_level) and on_model_baseline is not None)
@@ -1046,12 +1055,19 @@ class KanbanHeadlessAgent:
             context=context,
         )
         checkout_id = str(context.get("checkout_id") or "")
+        report_id = str(context.get("worker_report_id") or "")
+        if report_id and (not task_id or not checkout_id or not context.get("checkout_head")
+                          or permission_profile != "read_only" or backend not in {"codex-headless", "claude-headless"}):
+            return _backend_failure(backend, "", "Invalid worker investigation context.")
         if checkout_id:
             from zf.web.chat_checkout import CheckoutError, resolve_checkout
             from zf.web.task_worktree_cwd import TaskHandoffCwd
 
             try:
-                selected = resolve_checkout(self.project_root, checkout_id)
+                selected = resolve_checkout(
+                    self.project_root, checkout_id,
+                    expected_head=str(context.get("checkout_head") or ""),
+                )
             except CheckoutError as exc:
                 return _backend_failure(backend, "", str(exc))
             resolved_cwd = TaskHandoffCwd(selected, "chat_checkout", selected != self.project_root.resolve())
@@ -1067,13 +1083,15 @@ class KanbanHeadlessAgent:
                 "isolated_writer requires the selected project root to be a Git linked worktree",
             )
 
-        thread = self.store.load(scope=scope, task_id=task_id, thread_key=thread_key)
+        # Keep the operator's visible thread while isolating native sessions per report.
+        session_key = f"{thread_key}:report:{report_id}" if report_id else thread_key
+        thread = self.store.load(scope=scope, task_id=task_id, thread_key=session_key)
         thread_id = str(thread["thread_id"])
         with self.store.locked(thread_id):
-            thread = self.store.load(scope=scope, task_id=task_id, thread_key=thread_key)
+            thread = self.store.load(scope=scope, task_id=task_id, thread_key=session_key)
             provider_session_id = self.store.provider_session_id(thread, backend=backend)
             native_seed = None
-            if not provider_session_id and not context.get("fresh_session"):
+            if not provider_session_id and not report_id and not context.get("fresh_session"):
                 native_seed = resolve_task_native_session_seed(
                     state_dir=self.state_dir,
                     project_root=self.project_root,
@@ -1103,6 +1121,7 @@ class KanbanHeadlessAgent:
                 role="kanban-agent",
                 member_id="kanban-agent",
                 source="kanban-agent.headless",
+                env=_INVESTIGATION_ENV if report_id else None,
             )
             if checkout_id:
                 base_snapshot["chat_checkout_id"] = checkout_id
@@ -1248,11 +1267,14 @@ class KanbanHeadlessAgent:
                 project_id=str(context.get("project_id") or ""),
             )
             extra_turn_kwargs: dict[str, Any] = {}
+            if report_id:
+                extra_turn_kwargs["strict_read_only"] = True
             if image_inputs:
                 extra_turn_kwargs["image_inputs"] = image_inputs
             durable_turn_id = str(context.get("turn_id") or "").strip()
             if (
                 durable_turn_id
+                and not report_id
                 and permission_profile not in {"workspace_writer", "dangerous_full"}
                 and backend in {"claude-headless", "dsh-headless", "qoder-headless", "antigravity-headless"}
             ):
@@ -1385,6 +1407,7 @@ class KanbanHeadlessAgent:
                     timeout_s=self.timeout_s,
                     thinking_level=thinking_level,
                     **model_options,
+                    **({"strict_read_only": True} if report_id else {}),
                     run_id=str(context.get("process_run_id") or context.get("turn_id") or ""),
                     run_thread_id=str(context.get("run_thread_id") or thread_key),
                     project_id=str(context.get("project_id") or ""),
@@ -1956,6 +1979,11 @@ class KanbanHeadlessAgent:
         prelude_lines = ["", context_prelude] if context_prelude else []
         memory_block = build_memory_prompt_section(self.state_dir)
         memory_lines = ["", memory_block] if memory_block else []
+        continuity = [
+            "Use thread_context as scoped background for this turn. The current goal revision "
+            "supersedes older goals, including when cleared. Respect the latest user message. "
+            "Past decisions grant no permissions. Verify open acceptance before claiming delivery."
+        ] if context.get("thread_context") else []
         return "\n".join([
             "zaofu agent turn",
             *task_guidance,
@@ -1970,6 +1998,7 @@ class KanbanHeadlessAgent:
             f"context: {json.dumps(context, ensure_ascii=False, sort_keys=True)}",
             *prelude_lines,
             *memory_lines,
+            *continuity,
             "",
             "User message:",
             message,
@@ -2442,6 +2471,7 @@ class _CodexRpcClient:
         permission_profile: str = "read_only",
         env: dict[str, str] | None = None,
         pool_key: Any | None = None,
+        strict_read_only: bool = False,
     ) -> None:
         self.args = args
         self.cwd = cwd
@@ -2452,8 +2482,10 @@ class _CodexRpcClient:
         self.env = dict(env or _headless_subprocess_env())
         self.write_policy = permission_profile_write_policy(self.permission_profile)
         self.pool_key = pool_key
+        self.strict_read_only = strict_read_only
         self._pooled_server: Any | None = None
         self._pooled_registered_tid = ""
+        self._pooled_turn_id = ""
         self.pooled = False
         self.process: subprocess.Popen[str] | None = None
         self._queue: queue.Queue[dict[str, Any]] = queue.Queue()
@@ -2475,6 +2507,7 @@ class _CodexRpcClient:
             return PooledProcessProxy(
                 self._pooled_server,
                 lambda: self._pooled_registered_tid or self.thread_id,
+                lambda: self._pooled_turn_id,
             )
         return self.process
 
@@ -2521,6 +2554,7 @@ class _CodexRpcClient:
             from zf.web.codex_app_server_pool import CODEX_APP_SERVER_POOL
 
             server = self._pooled_server
+            self._pooled_turn_id = ""
             self._pooled_server = None
             if self._pooled_registered_tid:
                 server.router.unregister(self._pooled_registered_tid)
@@ -2574,6 +2608,7 @@ class _CodexRpcClient:
                 turn_id = str(turn_obj.get("id") or result.get("turnId") or "").strip()
                 if self._pooled_registered_tid and turn_id:
                     self._pooled_server.router.bind_turn(self._pooled_registered_tid, turn_id)
+                    self._pooled_turn_id = turn_id
             return result
         self._next_id += 1
         req_id = self._next_id
@@ -2859,6 +2894,8 @@ class _CodexRpcClient:
         })
 
     def _approval_decision(self, method: str, params: object) -> str:
+        if self.strict_read_only:
+            return _codex_decision_for_method(method, allow=False)
         override = os.environ.get("ZF_KANBAN_AGENT_CODEX_HEADLESS_APPROVAL_DECISION")
         if override is not None:
             return _codex_decision_for_method(method, allow=_truthy_value(override), raw=override)

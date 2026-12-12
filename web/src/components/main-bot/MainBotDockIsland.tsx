@@ -18,6 +18,7 @@ import {
   reorderMainBotQueue,
 } from "../../api/mainBotClient";
 import { MainBotInteractionCards } from "./MainBotInteractionCards";
+import { MainBotWorkerReport, type WorkerContext } from "./MainBotWorkerReport";
 import type { MainBotInteractionController } from "./useMainBotInteractions";
 
 interface MainBotDockIslandProps {
@@ -26,6 +27,7 @@ interface MainBotDockIslandProps {
   goalText: string;
   onClearGoal: () => Promise<void>;
   childActivities: Array<Record<string, unknown>>;
+  workerContext: WorkerContext;
   interactionController: MainBotInteractionController;
   hasPendingInteractions: boolean;
   queue: WebChatQueueItem[];
@@ -40,6 +42,7 @@ export function MainBotDockIsland({
   goalText,
   onClearGoal,
   childActivities,
+  workerContext,
   interactionController,
   hasPendingInteractions,
   queue,
@@ -52,7 +55,7 @@ export function MainBotDockIsland({
   const [queueDraft, setQueueDraft] = useState("");
 
   const activeChildActivities = childActivities.filter(
-    (c) => String(c.status || "").toLowerCase() !== "completed",
+    (c) => ["active", "running"].includes(String(c.status || "").toLowerCase()),
   );
 
   const startEditQueue = async (item: WebChatQueueItem) => {
@@ -131,8 +134,13 @@ export function MainBotDockIsland({
           </button>
           {childDrawerOpen && (
             <div className="mb-child-activity-list">
-              {childActivities.slice(0, 6).map((item, idx) => (
-                <div key={String(item.id || idx)} className="mb-child-activity-row">
+              {childActivities.map((item, idx) => item.report_id ? (
+                <MainBotWorkerReport
+                  key={String(item.report_id)} report={item} context={workerContext}
+                  projectId={projectId} threadId={threadId} refresh={onRefreshRuntime}
+                />
+              ) : (
+                <div key={String(item.activity_id || item.id || idx)} className="mb-child-activity-row">
                   <span className="mono">{String(item.role || item.kind || "worker")}</span>
                   <span>{String(item.title || item.summary || item.task_id || "Running")}</span>
                   <span className="mb-muted">{String(item.status || "active")}</span>

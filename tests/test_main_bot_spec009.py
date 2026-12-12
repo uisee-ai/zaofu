@@ -409,6 +409,7 @@ def test_approved_prd_fast_path_skips_scan_in_preview_and_workflow_request(
         assert len(plan_evs) == 1
         prd_opt = plan_evs[0].payload["plan_request"]["options"][0]
         params = prd_opt["submit_payload"]["parameters"]
+        assert body["workflow_preview"] == prd_opt["submit_payload"]
         assert params["prd_readiness"] == "approved"
         assert params["plan_mode"] == "task_map_only"
         assert params["skip_scan"] is True
@@ -428,6 +429,13 @@ def test_approved_prd_fast_path_skips_scan_in_preview_and_workflow_request(
         )
         assert wf_static.status_code == 200
         s_body = wf_static.json()
+        assert s_body["preflight"] == "ready", s_body["preflight_errors"]
+        assert s_body["scope"] == ["docs/prd/fast-path.md"]
+        assert "AC-001" in " ".join(s_body["acceptance"])
+        assert s_body["task_contract_digest"]
+        assert not any(e.type == "workflow.invoke.requested" for e in EventLog(state / "events.jsonl").read_all())
+        for stale in ({"route_id": "unknown-route"}, {"request_id": "missing-request"}):
+            assert client.post("/api/projects/default/main-bot/workflow-preview", json=stale).status_code == 404
         assert s_body["fast_path"]["enabled"] is True
         node_ids = [n["id"] for n in s_body["static_graph"]["nodes"]]
         assert "prd-scan" not in node_ids
@@ -443,6 +451,11 @@ def test_approved_prd_fast_path_skips_scan_in_preview_and_workflow_request(
                 "project_id": "default",
                 "task_id": body["task_id"],
                 "kind": "prd",
+                "prepare_workflow": True,
+                "task_contract_digest": s_body["task_contract_digest"],
+                "thread_key": "kanban:default",
+                "conversation_id": "kanban-agent:default",
+                "pattern_id": s_body["route"]["entry_pattern_id"],
                 "objective": prd_opt["submit_payload"]["objective"],
                 "allow_missing_env": True,
                 **params,
@@ -462,6 +475,11 @@ def test_approved_prd_fast_path_skips_scan_in_preview_and_workflow_request(
         assert wf_req_prev.status_code == 200
         r_body = wf_req_prev.json()
         assert r_body["preview_mode"] == "request_graph"
+        assert r_body["scope"] == s_body["scope"]
+        assert r_body["acceptance"] == s_body["acceptance"]
+        assert r_body["origin_binding"]["thread_key"] == "kanban:default"
+        assert r_body["proposal_digest"] == req_body["proposal_digest"]
+        assert not any(e.type == "workflow.invoke.requested" for e in EventLog(state / "events.jsonl").read_all())
         assert r_body["change_mode"] == "config_change"
         assert "prdReadiness: approved" in r_body["effective_config_yaml"]
         assert "skipScan: true" in r_body["effective_config_yaml"]
@@ -493,3 +511,28 @@ def test_approved_prd_fast_path_skips_scan_in_preview_and_workflow_request(
         applied_zf = (root / "zf.yaml").read_text(encoding="utf-8")
         assert "prdReadiness: approved" in applied_zf
         assert "skipScan: true" in applied_zf
+
+        # Use the actual submit and invocation paths but never start a provider.
+        monkeypatch.setattr(
+            "zf.runtime.workflow_delivery.ensure_submitted_workflow_runtime",
+            lambda value, **kw: value,
+        )
+        approval = {
+            "request_id": req_id,
+            "proposal_ref": detail["result"]["proposal_ref"],
+            "proposal_digest": r_body["proposal_digest"],
+            "kind": detail["result"]["kind"],
+            "intake_ref": detail["links"]["intake_ref"],
+            "allow_missing_env": True,
+        }
+        envelope = {"project_id": "default", "payload": approval, "idempotency_key": f"web-submit-{req_id}-{r_body['proposal_digest']}"}
+        submit_url = "/api/projects/default/actions/workflow-submit"
+        submitted = client.post(submit_url, headers=headers, json=envelope)
+        assert submitted.status_code == 202, submitted.text
+        replay = client.post(submit_url, headers=headers, json=envelope)
+        assert replay.json()["idempotency"]["status"] == "replayed"
+        invokes = [e for e in EventLog(state / "events.jsonl").read_all() if e.type == "workflow.invoke.requested"]
+        assert len(invokes) == 1 and invokes[0].task_id == body["task_id"]
+        item = client.get("/api/projects/default/workflow-requests").json()["items"][0]
+        assert item["request_id"] == req_id and item["run_id"]
+        assert item["origin_binding"] == r_body["origin_binding"]

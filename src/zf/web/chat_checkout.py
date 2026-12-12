@@ -81,12 +81,14 @@ def checkout_catalog(root: Path) -> dict:
     }
 
 
-def resolve_checkout(root: Path, checkout_id: str) -> Path:
+def resolve_checkout(root: Path, checkout_id: str, *, expected_head: str = "") -> Path:
     if not checkout_id:
         return root
     for tree in _worktrees(root):
         if tree.id != checkout_id:
             continue
+        if expected_head and tree.head != expected_head:
+            raise CheckoutError("The worker checkout revision changed. Refresh the report.")
         cwd = Path(tree.path)
         # A linked directory can have been replaced on disk since Git registered it.
         def common(path: Path) -> Path:

@@ -1,3 +1,4 @@
+import { useRunInput } from "./useRunInput";
 import { useChatCheckout } from "./CheckoutBar";
 import { currentContextUsage } from "./contextUsage";
 import { chatTitle } from "./types";
@@ -6,7 +7,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   cancelWebChatQueue,
   controlWebChatTurn,
-  enqueueWebChatMessage,
   forkWebChatMessage,
   getWebChatRuntime,
   postAction,
@@ -129,13 +129,18 @@ export function MainBotPage({
   const [sideMessages, setSideMessages] = useState<SideChatMessage[]>([]);
   const [sideBusy, setSideBusy] = useState(false);
   const [previewSourceHtml, setPreviewSourceHtml] = useState("");
-  const [workflowPreviewTarget, setWorkflowPreviewTarget] = useState<MainBotWorkflowPreviewTarget | null>(null);
+  const [workflowSelection, setWorkflowSelection] = useState<{ scope: string; target: MainBotWorkflowPreviewTarget } | null>(null);
   const [statusBanner, setStatusBanner] = useState<string>("");
 
   const conversationId = overview?.conversation_id || `kanban-agent:${projectId}`;
   const effectiveThreadId = activeThreadId || overview?.default_thread_id || `kanban:${projectId}`;
+  const workflowScope = JSON.stringify([projectId, conversationId, effectiveThreadId]);
+  const workflowPreviewTarget = workflowSelection?.scope === workflowScope ? workflowSelection.target : null;
+  const setWorkflowPreviewTarget = (target: MainBotWorkflowPreviewTarget | null) =>
+    setWorkflowSelection(target ? { scope: workflowScope, target } : null);
   const checkout = useChatCheckout(projectId, effectiveThreadId);
   const checkoutId = checkout.selected?.id;
+  const runInput = useRunInput(projectId, conversationId, effectiveThreadId, checkoutId);
   const activeThread: MainBotThreadSummary | null = useMemo(
     () => overview?.threads.find((t) => t.thread_id === effectiveThreadId) ?? null,
     [overview, effectiveThreadId],
@@ -175,17 +180,26 @@ export function MainBotPage({
     }
   }, [consumeTerminalQuote, flashStatus]);
 
+  const threadStorageKey = `zf.chat.thread.v1:${projectId}`;
+  useEffect(() => {
+    if (overview?.project_id !== projectId || !activeThreadId || !activeThread) return;
+    try { sessionStorage.setItem(threadStorageKey, activeThreadId); } catch { /* Tab storage is optional. */ }
+  }, [threadStorageKey, projectId, overview?.project_id, activeThreadId, activeThread]);
+
   const loadOverview = useCallback(async () => {
     if (!projectId) return;
     try {
       const data = await getMainBotOverview(projectId, includeArchived);
       setOverview(data);
       onNeedsYouCountChange?.(data.counts?.needs_you ?? 0);
-      setActiveThreadId((cur) => cur || data.default_thread_id);
+      let savedThread = "";
+      try { savedThread = sessionStorage.getItem(threadStorageKey) || ""; } catch { /* Use default. */ }
+      const restored = data.threads.find(item => item.thread_id === savedThread && !item.archived);
+      setActiveThreadId((cur) => cur || restored?.thread_id || data.default_thread_id);
     } catch {
       /* handled gracefully on next refresh */
     }
-  }, [projectId, includeArchived, onNeedsYouCountChange]);
+  }, [projectId, includeArchived, onNeedsYouCountChange, threadStorageKey]);
 
   const loadRuntime = useCallback(async () => {
     if (!projectId || !effectiveThreadId) return;
@@ -522,6 +536,7 @@ export function MainBotPage({
 
   // Main Composer submit (handles slash commands + normal send/steer/queue + image/chip serialization)
   const handleSubmit = async (mode: "send" | "steer" | "queue") => {
+    if (sending) return;
     const rawText = draft.trim();
     if (!rawText && chips.length === 0) return;
 
@@ -549,19 +564,20 @@ export function MainBotPage({
       if (q) await handleSendSideChat(q);
       return;
     }
-    if (rawText === "/goal clear" || rawText === "/goal off") {
-      setDraft("");
-      await patchMainBotThread(projectId, effectiveThreadId, { goal_text: "" });
-      await loadOverview();
-      flashStatus("Cleared thread goal");
-      return;
-    }
     if (rawText.startsWith("/goal ")) {
       const goal = rawText.slice(6).trim();
-      setDraft("");
-      await patchMainBotThread(projectId, effectiveThreadId, { goal_text: goal });
-      await loadOverview();
-      flashStatus("Updated thread goal banner");
+      const clear = ["clear", "off"].includes(goal);
+      setSending(true);
+      try {
+        await patchMainBotThread(projectId, effectiveThreadId, { goal_text: clear ? "" : goal });
+        setDraft((value) => value === draft ? "" : value);
+        await loadOverview();
+        flashStatus(clear ? t("Thread goal cleared.") : t("Thread goal saved for the next turn."));
+      } catch (err) {
+        flashStatus(err instanceof Error ? err.message : t("Could not save the thread goal."));
+      } finally {
+        setSending(false);
+      }
       return;
     }
 
@@ -570,39 +586,31 @@ export function MainBotPage({
     const { composedMessage, imageInputs, attachmentsPayload } = serializeComposerChips(rawText, chips);
     const tierMeta = PERMISSION_TIERS.find((t) => t.id === permissionTier) ?? PERMISSION_TIERS[1];
 
+    if (runInput.pending?.input.composedMessage === composedMessage) mode = runInput.pending.mode;
+    if (mode !== "send") {
+      setSending(true);
+      try {
+        const outcome = await runInput.submit(mode, activeTurn, {
+          composedMessage, attachmentsPayload, imageInputs, provider,
+          model: selectedModel || undefined, effort: selectedEffort || undefined, profile: tierMeta.profile,
+        });
+        if (!outcome) return;
+        if (outcome.clearDraft) {
+          setDraft((value) => value === draft ? "" : value);
+          setChips((items) => items.filter((item) => !chips.includes(item)));
+        }
+        flashStatus(outcome.notice);
+        await loadRuntime();
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
     setDraft("");
     setChips([]);
     setSending(true);
 
     try {
-      if (mode === "steer" && activeTurn) {
-        await controlWebChatTurn(projectId, activeTurn.turn_id, {
-          operation: "steer",
-          native_steer: true,
-          message: composedMessage,
-        });
-        flashStatus("Steer instruction sent to active turn");
-        await loadRuntime();
-        return;
-      }
-
-      if (mode === "queue" && activeTurn) {
-        await enqueueWebChatMessage(projectId, {
-          conversation_id: conversationId,
-          thread_id: effectiveThreadId,
-          checkout_id: checkoutId,
-          message: composedMessage,
-          backend: provider,
-          model: selectedModel || undefined,
-          reasoning_effort: selectedEffort || undefined,
-          permission_profile: tierMeta.profile,
-          attachments: attachmentsPayload,
-        });
-        flashStatus("Message queued behind active turn");
-        await loadRuntime();
-        return;
-      }
-
       // Optimistic user bubble
       setOptimisticTurns([
         {
@@ -795,6 +803,7 @@ export function MainBotPage({
           onPromoteScratch={handlePromoteScratch}
           onOpenDiff={() => openRightTabByUser("diff")}
           onOpenPrd={() => openRightTabByUser("prd")}
+          onOpenWorkflow={() => openRightTabByUser("workflow")}
           onOpenTerminal={handleOpenTerminal}
         />
 
@@ -861,12 +870,16 @@ export function MainBotPage({
           contextUsage={contextUsage}
           openStash={openStash && !!overview}
           onStashOpened={onStashOpened}
-          goalText={activeThread?.goal_text || ""}
+          goalText={activeThread?.goal_text ? [activeThread.goal_revision && `v${activeThread.goal_revision}`, activeThread.goal_text].filter(Boolean).join(" · ") : ""}
+          deliveryCheck={runInput.pending && runInput.pending.input.composedMessage === serializeComposerChips(draft.trim(), chips).composedMessage
+            ? { check: () => void handleSubmit(runInput.pending!.mode), dismiss: runInput.dismiss } : undefined}
           onClearGoal={async () => {
             await patchMainBotThread(projectId, effectiveThreadId, { goal_text: "" });
             await loadOverview();
           }}
-          childActivities={overview?.child_activities ?? []}
+          childActivities={(overview?.child_activities ?? []).filter(
+            (row) => !row.thread_id || row.thread_id === effectiveThreadId,
+          )}
           interactionController={interactionController}
           hasPendingInteractions={hasPendingCards}
           queue={runtime?.queue ?? []}
@@ -874,7 +887,7 @@ export function MainBotPage({
             await cancelWebChatQueue(projectId, qid);
             await loadRuntime();
           }}
-          onRefreshRuntime={loadRuntime}
+          onRefreshRuntime={refreshCoreAsync}
           skillsCommands={skillsCommands}
           tasks={tasks}
           promptHistory={promptHistory}
@@ -937,11 +950,18 @@ export function MainBotPage({
           previewSourceHtml={previewSourceHtml}
           onChangePreviewSourceHtml={setPreviewSourceHtml}
           workflowPreviewTarget={workflowPreviewTarget}
-          onChangeWorkflowPreviewTarget={setWorkflowPreviewTarget}
+          onChangeWorkflowPreviewTarget={(target) => {
+            setWorkflowPreviewTarget(target);
+            if (!target) setRightOpen(false);
+          }}
           onPrdApproved={async (res) => {
             await Promise.all([loadOverview(), loadRuntime(), loadPendingProposals()]);
             if (res.matched_routes?.length) {
-              setWorkflowPreviewTarget({ routeId: res.matched_routes[0], taskId: res.task_id, title: res.title });
+              const route = res.workflow_preview;
+              setWorkflowPreviewTarget({
+                routeId: route?.route_id || res.matched_routes[0], taskId: res.task_id, title: res.title,
+                objective: route?.objective, parameters: route?.parameters, configDigest: route?.config_digest,
+              });
               flashStatus(`PRD v${res.revision} approved (${res.task_id}) — select & preview matched workflow below`);
             } else {
               flashStatus(`PRD v${res.revision} approved (${res.task_id})`);
@@ -953,7 +973,7 @@ export function MainBotPage({
           }}
           onWorkflowSubmitted={async ({ requestId, routeId }) => {
             await Promise.all([loadOverview(), loadRuntime(), loadPendingProposals()]);
-            flashStatus(requestId ? `Workflow started (${routeId || "workflow"} · ${requestId})` : "Workflow submitted");
+            flashStatus(requestId ? `Workflow submitted (${routeId || "workflow"} · ${requestId})` : "Workflow submitted");
           }}
           onOpenPage={onOpenPage}
         />

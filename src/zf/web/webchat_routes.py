@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import re
 import threading
@@ -36,7 +37,7 @@ from zf.web.agent_profile_builder import (
     AgentProfileNotFound,
 )
 from zf.web.agent_runtime_db import SCHEMA_VERSION
-from zf.web.agent_session_runtime import cancel_agent_session_run, run_key
+from zf.web.agent_session_runtime import cancel_agent_session_run, run_key, steer_agent_session_run
 from zf.web.agent_tool_policy import AgentToolCatalog
 from zf.web.agent_turn_store import AgentTurnConflict, AgentTurnNotFound, AgentTurnStore
 from zf.web.agent_turn_contract import (
@@ -328,7 +329,7 @@ def build_webchat_router(
                 conversation_id=str(payload.get("conversation_id") or ""),
                 thread_id=thread_id,
                 message=str(payload.get("message") or ""),
-                idempotency_key=str(payload.get("idempotency_key") or ""),
+                idempotency_key=str(payload.get("idempotency_key") or f"queue-{uuid.uuid4().hex}"),
                 request=dict(payload),
                 source_turn_id=str(payload.get("source_turn_id") or ""),
             )
@@ -419,30 +420,27 @@ def build_webchat_router(
                 idempotency_key=idem_key,
                 native_steer=bool(payload.get("native_steer", False)),
                 message=str(payload.get("message") or ""),
+                expected_attempt_id=str(payload.get("expected_attempt_id") or ""),
             )
         except AgentTurnNotFound:
             raise HTTPException(404, "turn not found") from None
         except (AgentTurnConflict, ValueError) as exc:
             raise HTTPException(409, str(exc)) from exc
         process = None
-        native_codex_dispatched = False
-        if created and operation == "steer" and bool(payload.get("native_steer", False)):
-            from zf.web.codex_app_server_pool import CODEX_APP_SERVER_POOL
-
-            turn_rec = turns.get(turn_id)
-            provider_sid = str(turn_rec.get("provider_session_id") or "").strip()
-            if provider_sid:
-                native_codex_dispatched = CODEX_APP_SERVER_POOL.steer_thread(
-                    provider_sid,
-                    str(payload.get("message") or ""),
-                )
+        if created and operation == "steer" and receipt["status"] == "pending":
+            key = run_key(
+                run_id=receipt["attempt_id"], thread_id=turn["thread_id"],
+                project_id=project_id, conversation_id=turn["conversation_id"],
+            )
+            outcome = await asyncio.to_thread(steer_agent_session_run, key, str(payload["message"]))
+            receipt = turns.settle_steer(receipt["receipt_id"], outcome)
         if (created and operation in {"interrupt", "cancel"}) or is_force_stop:
             from zf.web.codex_app_server_pool import CODEX_APP_SERVER_POOL
 
             turn = turns.get(turn_id)
             provider_sid = str(turn.get("provider_session_id") or "").strip()
             if provider_sid:
-                native_codex_dispatched = CODEX_APP_SERVER_POOL.interrupt_thread(provider_sid)
+                CODEX_APP_SERVER_POOL.interrupt_thread(provider_sid)
             process = cancel_agent_session_run(run_key(
                 run_id=str(turn.get("current_attempt_id") or turn_id),
                 thread_id=str(turn["thread_id"]),

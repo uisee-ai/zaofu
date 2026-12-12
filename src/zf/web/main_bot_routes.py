@@ -18,9 +18,8 @@ from starlette.concurrency import run_in_threadpool
 from zf.core.events import EventWriter
 from zf.core.events.factory import event_log_from_project
 from zf.core.security.redaction import redact_obj
-from zf.core.task.store import TaskStore
 from zf.web.chat_checkout import CheckoutError, checkout_catalog, resolve_checkout, select_branch
-from zf.web.agent_child_activity import build_child_activity_projection
+from zf.web.main_bot_workers import dispatch_worker_followup, main_bot_activities
 from zf.web.agent_turn_contract import TURN_ACTIVE_STATES
 from zf.web.agent_turn_store import AgentTurnNotFound, AgentTurnStore
 from zf.web.main_bot_checkpoints import (
@@ -116,6 +115,7 @@ def build_main_bot_router(
     mutation_auth_error: Callable[..., dict | None],
     session_cookie: Callable[[Request], str | None],
     default_project_id: str = "",
+    web_action: Callable[..., dict[str, Any]] | None = None,
 ) -> APIRouter:
     router = APIRouter()
 
@@ -184,6 +184,24 @@ def build_main_bot_router(
             return JSONResponse({"selected_id": selected, **await run_in_threadpool(checkout_catalog, ctx.project_root)})
         except CheckoutError as exc:
             raise HTTPException(409, str(exc)) from exc
+
+    @router.post("/api/projects/{project_id}/main-bot/worker-reports/{report_id}/follow-ups")
+    async def worker_followup(
+        project_id: str, report_id: str, request: Request,
+        authorization: str | None = Header(default=None),
+        x_zf_web_token: str | None = Header(default=None),
+    ) -> JSONResponse:
+        denied = auth("chat-orchestrator", request, authorization, x_zf_web_token)
+        if denied is not None:
+            return denied
+        if web_action is None:
+            raise HTTPException(503, "Web actions are unavailable.")
+        result = await run_in_threadpool(
+            dispatch_worker_followup, resolve_ctx(project_id), project_id, report_id,
+            await _request_json(request), web_action=web_action, authorization=authorization,
+            token=x_zf_web_token, session=session_cookie(request),
+        )
+        return JSONResponse(result, status_code=result.pop("_status_code", 200))
 
     @router.get("/api/projects/{project_id}/main-bot/overview")
     def overview(project_id: str, include_archived: bool = False) -> JSONResponse:
@@ -308,18 +326,7 @@ def build_main_bot_router(
             })
         enriched.sort(key=lambda item: (item["priority"], item["pin_order"], item["latest_updated_at"]))
 
-        # Passive child activity & tasks summary (solves Activity drawer 0-badge blindspot).
-        try:
-            tasks = TaskStore(ctx.state_dir / "kanban.json").list_tasks() if (ctx.state_dir / "kanban.json").is_file() else []
-            child_proj = build_child_activity_projection(
-                events,
-                tasks=tasks,
-                project_id=project_id,
-                turns=all_turns,
-            )
-            child_items = list(child_proj.get("items") or [])[:40]
-        except Exception:
-            child_items = []
+        child_items = main_bot_activities(ctx, project_id, events, all_turns)
 
         from zf.web.claude_sdk_headless import sdk_available as claude_sdk_available
         from zf.web.codex_app_server_pool import CODEX_APP_SERVER_POOL, codex_pool_enabled

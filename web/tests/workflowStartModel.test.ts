@@ -26,3 +26,13 @@ for (const blocked of [
 ]) {
   if (workflowStartActions(blocked as WorkflowRequestDetail).length) throw new Error("Blocked or submitted preview cannot start");
 }
+const submit = workflowStartActions(detail)[1].payload;
+if (!submit.idempotency_key || submit.idempotency_key !== workflowStartActions(applied)[1].payload.idempotency_key) {
+  throw new Error("Retry after applying the same reviewed configuration must keep the submission key");
+}
+if (submit.idempotency_key === workflowStartActions({ ...detail, result: { ...detail.result, proposal_digest: "new" } })[1].payload.idempotency_key) {
+  throw new Error("Different proposals must not reuse submission receipts");
+}
+calls.length = 0;
+await startWorkflow(detail, async action => { calls.push(action); return { ...ok(action), status: "duplicate_pending" }; });
+if (calls.join() !== "workflow-config-apply") throw new Error("Pending config changes must not advance to submission");

@@ -304,6 +304,8 @@ def test_web_proposal_projection_and_exact_controlled_decisions(
             "create-workflow-proposal",
             {
                 "request_id": "REQ-WEB-PROPOSAL",
+                "conversation_id": "kanban-agent:default",
+                "thread_key": "orders-chat",
                 "kind": "issue",
                 "objective": "Fix checkout expiry and add a regression test",
                 "acceptance": ["Checkout remains valid for an active session."],
@@ -397,6 +399,13 @@ def test_web_proposal_projection_and_exact_controlled_decisions(
     ).json()
     assert submitted_detail["lifecycle"]["submitted"] is True
     assert submitted_detail["links"]["run_contract_ref"]
+    receipts = client.get("/api/projects/default/workflow-requests").json()["items"]
+    assert len(receipts) == 1 and receipts[0]["request_id"] == request_id
+    assert receipts[0]["origin_binding"]["thread_key"] == "orders-chat"
+    assert receipts[0]["origin_binding"]["conversation_id"] == "kanban-agent:default"
+    preview = client.post("/api/projects/default/main-bot/workflow-preview", json={"request_id": request_id}).json()
+    assert preview["status"] in {"submitted", "running"}
+    assert preview["acceptance"] == detail["requirement"]["acceptance"]
 
 
 def test_web_clarification_prepares_current_prd_request_without_agent_roundtrip(
