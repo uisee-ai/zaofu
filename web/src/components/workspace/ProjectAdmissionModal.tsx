@@ -3,6 +3,7 @@ import { Code2, FolderOpen, KeyRound, LoaderCircle, Search, X } from "lucide-rea
 
 import type { WorkspaceProjectPathInspection } from "../../api/client";
 import type { OnboardingBackend } from "../../api/types";
+import { useUiPreferences } from "../../app/UiPreferences";
 
 export interface ProjectAdmissionDraft {
   root: string;
@@ -24,6 +25,7 @@ interface Props {
   error: string;
   inspection: WorkspaceProjectPathInspection | null;
   mixedAvailable: boolean;
+  privateProjectRoot?: string | null;
   onClose: () => void;
   onAuthorize: (credential: string) => Promise<{ ok: boolean; reason?: string }>;
   onDraftChange: (draft: ProjectAdmissionDraft) => void;
@@ -40,12 +42,14 @@ export function ProjectAdmissionModal({
   error,
   inspection,
   mixedAvailable,
+  privateProjectRoot,
   onClose,
   onAuthorize,
   onDraftChange,
   onInspect,
   onSubmit,
 }: Props) {
+  const { t } = useUiPreferences();
   const [authorizationBusy, setAuthorizationBusy] = useState(false);
   const [authorizationError, setAuthorizationError] = useState("");
   const [credential, setCredential] = useState("");
@@ -121,13 +125,16 @@ export function ProjectAdmissionModal({
 
         <div className="modal-body project-admission-body">
           <label className="project-admission-path">
-            <span>Server project path</span>
+            <span>{privateProjectRoot
+              ? <>{t("Project folder under")} <code>{privateProjectRoot}</code></>
+              : t("Server project path")}</span>
             <div className="project-admission-path-row">
               <input
                 autoFocus
                 className="filter-input"
                 data-testid="project-path-input"
-                placeholder="/path/to/project"
+                disabled={busy}
+                placeholder={privateProjectRoot ? "my-project" : "/path/to/project"}
                 value={draft.root}
                 onChange={(event) => update({
                   root: event.target.value,
@@ -152,7 +159,7 @@ export function ProjectAdmissionModal({
                 ) : (
                   <Search aria-hidden="true" size={16} strokeWidth={1.8} />
                 )}
-                Inspect
+                {t("Inspect")}
               </button>
             </div>
           </label>
@@ -215,7 +222,9 @@ export function ProjectAdmissionModal({
           ) : null}
           {error ? (
             <p className="compact-error" data-testid="project-admission-error" role="alert">
-              {error}
+              {error === "Project must be inside the private project directory" && privateProjectRoot
+                ? <>{t("Enter a folder name or a path inside")} <code>{privateProjectRoot}</code></>
+                : error}
             </p>
           ) : null}
 

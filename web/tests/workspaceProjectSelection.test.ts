@@ -1,4 +1,4 @@
-import { resolveWorkspaceProjectId } from "../src/app/workspaceProjectSelection.js";
+import { resolveWorkspaceProjectId, resolveWorkspaceProjectPath } from "../src/app/workspaceProjectSelection.js";
 import type { WorkspaceProject } from "../src/api/types.js";
 
 function assertEqual(actual: unknown, expected: unknown, message: string): void {
@@ -18,6 +18,15 @@ function project(projectId: string): WorkspaceProject {
 }
 
 const projects = [project("project-a"), project("project-b")];
+
+const base = "/custom/private";
+assertEqual(resolveWorkspaceProjectPath(" gm-work ", base), base + "/gm-work", "cloud folder");
+assertEqual(resolveWorkspaceProjectPath("team/app", base + "/"), base + "/team/app", "nested folder");
+assertEqual(resolveWorkspaceProjectPath("  ", base), "", "empty project folder");
+for (const path of ["~/gm-work", "/home/gm-work", base + "/gm-work"]) {
+  assertEqual(resolveWorkspaceProjectPath(path, base), path, "explicit paths are never relocated");
+}
+assertEqual(resolveWorkspaceProjectPath("gm-work"), "gm-work", "local paths still use the server cwd");
 
 assertEqual(
   resolveWorkspaceProjectId("project-b", "project-a", projects),

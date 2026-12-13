@@ -123,7 +123,7 @@ import {
   mergeChannelConversationRefresh,
 } from "./channelConversationState";
 import { useProjectRequestScope } from "./useProjectRequestScope";
-import { resolveWorkspaceProjectId } from "./workspaceProjectSelection";
+import { resolveWorkspaceProjectId, resolveWorkspaceProjectPath } from "./workspaceProjectSelection";
 import { ChannelRoute, MainBotRoute, ProjectionRoute, TaskReaderRoute, TracesRoute } from "./lazyRoutes";
 import { CommandPaletteMainBotSection } from "../components/main-bot/CommandPaletteMainBotSection";
 import type { TerminalHandoffRequest } from "../components/terminal/TerminalDrawer";
@@ -634,6 +634,7 @@ export function App() {
   const [addAgentDraft, setAddAgentDraft] = useState<AddAgentDraft>(() => emptyAddAgentDraft());
   const [onboardingStatus, setOnboardingStatus] = useState<OnboardingStatus | null>(null);
   const [projectWizardOpen, setProjectWizardOpen] = useState(false);
+  const projectWizardInstance = useRef(0);
   const [projectWizardDraft, setProjectWizardDraft] = useState<ProjectAdmissionDraft>(() => emptyProjectWizardDraft());
   const [projectWizardInspection, setProjectWizardInspection] = useState<WorkspaceProjectPathInspection | null>(null);
   const [projectWizardBusy, setProjectWizardBusy] = useState(false);
@@ -1542,12 +1543,16 @@ export function App() {
   }
 
   async function validateProjectWizardPath() {
+    const instance = projectWizardInstance.current;
     const root = projectWizardDraft.root.trim();
     if (!root) return;
     setProjectWizardBusy(true);
+    setProjectWizardInspection(null);
     setProjectWizardError("");
     try {
-      const result = await validateWorkspaceProjectPath(root);
+      const path = resolveWorkspaceProjectPath(root, onboardingStatus?.private_project_root);
+      const result = await validateWorkspaceProjectPath(path);
+      if (instance !== projectWizardInstance.current) return;
       setProjectWizardInspection(result);
       if (result.admission.action === "initialize_project") {
         setProjectWizardDraft((current) => (
@@ -1557,20 +1562,22 @@ export function App() {
         ));
       }
     } catch (err) {
+      if (instance !== projectWizardInstance.current) return;
       const reason = err instanceof Error ? err.message : String(err);
       if (reason.includes("missing or invalid web action token/session")) {
         window.localStorage.removeItem("zf.webActionToken");
         setWebActionTokenPresent(false);
       }
-      setProjectWizardInspection(null);
       setProjectWizardError(reason);
     } finally {
-      setProjectWizardBusy(false);
+      if (instance === projectWizardInstance.current) setProjectWizardBusy(false);
     }
   }
 
   async function submitProjectWizard() {
-    const root = projectWizardDraft.root.trim();
+    const root = onboardingStatus?.private_project_root
+      ? projectWizardInspection?.root_resolved
+      : projectWizardDraft.root.trim();
     const action = projectWizardInspection?.admission.action;
     if (!root || !action || action === "blocked") return;
     setProjectWizardBusy(true);
@@ -1923,6 +1930,7 @@ export function App() {
   }, []);
 
   function openProjectWizard() {
+    projectWizardInstance.current++;
     setProjectWizardDraft(emptyProjectWizardDraft(onboardingStatus));
     setProjectWizardInspection(null);
     setProjectWizardError("");
@@ -2512,6 +2520,7 @@ export function App() {
           }
           actionReady={actionGate.actionReady}
           availableBackends={onboardingStatus?.backends ?? []}
+          privateProjectRoot={onboardingStatus?.private_project_root}
           busy={projectWizardBusy}
           draft={projectWizardDraft}
           error={projectWizardError}
