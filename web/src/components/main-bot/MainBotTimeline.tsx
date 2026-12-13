@@ -1,3 +1,5 @@
+import { DeliveryCard } from "./DeliveryCard";
+import { useDeliveries, type Delivery } from "./useThreadDelivery";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
@@ -39,6 +41,8 @@ interface MainBotTimelineProps {
   projectId: string;
   projectName: string;
   turns: MainBotRenderedTurn[];
+  onDeliveryDraft: (text: string, marker: string) => void;
+  onOperations: () => void;
   hasActiveRun: boolean;
   onReplyTurn: (turn: MainBotRenderedTurn) => void;
   onForkTurn: (turn: MainBotRenderedTurn) => void;
@@ -319,6 +323,8 @@ export function MainBotTimeline({
   projectId,
   projectName,
   turns,
+  onDeliveryDraft,
+  onOperations,
   hasActiveRun,
   onReplyTurn,
   onForkTurn,
@@ -360,7 +366,18 @@ export function MainBotTimeline({
     el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
   }, []);
 
-  const firstTurnId = turns[0]?.id || "";
+  const delivery = useDeliveries();
+  const rows = useMemo(() => {
+    const list: Array<{ turn: MainBotRenderedTurn; idx: number } | { delivery: Delivery }> =
+      turns.map((turn, idx) => ({turn, idx}));
+    for (const item of delivery?.items || []) {
+      const time = Date.parse(item.ts);
+      const pos = turns.findIndex(turn => Date.parse(turn.ts) > time);
+      list.splice(pos === -1 ? turns.length : pos, 0, {delivery:item});
+    }
+    return list;
+  }, [turns, delivery?.items]);
+  const firstTurnId = turns[0]?.id || delivery?.items[0]?.id || "";
   const lastTurn = turns[turns.length - 1];
   const scrollSignal = `${turns.length}:${lastTurn?.id || ""}:${lastTurn?.content.length || 0}:${lastTurn?.parts.length || 0}`;
 
@@ -371,12 +388,12 @@ export function MainBotTimeline({
   }, [firstTurnId]);
 
   useEffect(() => {
-    if (!turns.length || !isPinnedBottomRef.current) return;
+    if (!rows.length || !isPinnedBottomRef.current) return;
     const el = scrollRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
     lastScrollTopRef.current = el.scrollTop;
-  }, [scrollSignal, turns.length]);
+  }, [scrollSignal, rows.length, delivery?.items[0]?.event_id]);
 
   // Keep pinned to bottom when lazy RichMarkdownText / Shiki hydrates and expands content height
   useEffect(() => {
@@ -390,7 +407,7 @@ export function MainBotTimeline({
     });
     ro.observe(inner);
     return () => ro.disconnect();
-  }, [turns.length]);
+  }, [rows.length]);
 
   const scrollToTurn = useCallback((turnDomId: string) => {
     const el = scrollRef.current?.querySelector<HTMLElement>(`[data-turn-anchor="${turnDomId}"]`);
@@ -403,7 +420,7 @@ export function MainBotTimeline({
     window.setTimeout(() => setCopiedId(null), 1400);
   };
 
-  if (!turns.length) {
+  if (!rows.length) {
     return (
       <div className="mb-timeline-wrap">
         <div className="mb-welcome-canvas" data-testid="mb-welcome-canvas">
@@ -445,7 +462,11 @@ export function MainBotTimeline({
         data-testid="mb-timeline"
       >
         <div className="mb-timeline-inner" ref={innerRef}>
-          {turns.map((turn, idx) => {
+          {rows.map(row => {
+            if ("delivery" in row) return <DeliveryCard
+              key={JSON.stringify([projectId, row.delivery.thread_id, row.delivery.id, row.delivery.commit, row.delivery.preview?.digest])}
+              item={row.delivery} projectId={projectId} onDraft={onDeliveryDraft} onOperations={onOperations}/>;
+            const {turn, idx} = row;
             if (turn.dividerKind) {
               return (
                 <div

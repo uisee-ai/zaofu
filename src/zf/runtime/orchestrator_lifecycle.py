@@ -1234,6 +1234,7 @@ class LifecycleManagerMixin(
             if force_fresh_session:
                 self._instance_state[role.instance_id] = "healthy"
                 self._hard_cap_exceeded.pop(role.instance_id, None)
+                self._hard_cap_sessions.pop(role.instance_id, None)
                 self._context_compact_attempts().discard(role.instance_id)
             self._set_worker_state(
                 role.instance_id,
@@ -1375,6 +1376,8 @@ class LifecycleManagerMixin(
           2. Recycle decisions: skipped for orchestrator (can't hot-swap
              Layer 2 mid-flight) and for mock/python backends.
         """
+        from zf.runtime.backend_session_reader import CodexSessionReader, read_role_usage
+
         self._rescue_orphan_pending_recycles()
         for role in self._runtime_active_role_configs():
             reader = self._session_readers.get(role.backend)
@@ -1393,12 +1396,9 @@ class LifecycleManagerMixin(
             except Exception:
                 pass
             session_id_str = str(cached_uuid) if cached_uuid else ""
-            if role.backend == "codex" and not session_id_str and cached_path is None:
+            if role.backend == "codex" and not session_id_str:
                 continue
-            # claude-code workers run in per-role worktrees; their session
-            # lives under the WORKTREE cwd, not the repo root, so resolve the
-            # path from the worktree. (Codex sessions are date-bucketed and
-            # cwd-independent, which is why only claude-code was untracked.)
+            # Claude sessions are scoped to the worker cwd; Codex lanes may share it.
             usage_cwd = str(self.project_root)
             wk = self.config.runtime.workdirs
             if (
@@ -1410,11 +1410,11 @@ class LifecycleManagerMixin(
                 if wt.exists():
                     usage_cwd = str(wt)
             try:
-                path = reader.session_path(  # type: ignore[attr-defined]
-                    usage_cwd,
-                    session_id_str,
-                    cached_path=cached_path,
-                )
+                if isinstance(reader, CodexSessionReader):
+                    path = reader.session_path(usage_cwd, session_id_str, cached_path=cached_path,
+                                               allow_project_fallback=False)
+                else:
+                    path = reader.session_path(usage_cwd, session_id_str, cached_path=cached_path)
             except Exception:
                 path = None
             if path is None:
@@ -1428,12 +1428,12 @@ class LifecycleManagerMixin(
             # Captured → clear any pending miss streak for this instance.
             self._usage_capture_misses.pop(role.instance_id, None)
             try:
-                from zf.runtime.backend_session_reader import read_role_usage
                 usage = read_role_usage(reader, path, state=self.state_dir, role=role,
                                         session=session_id_str, cached=cached_path)
             except Exception:
                 continue
-            if usage is None:
+            if usage is None or (isinstance(reader, CodexSessionReader)
+                                 and usage.provider_session_id != session_id_str):
                 continue
             # G-RECYCLE-8: synthesize agent.usage event so tmux-hosted
             # workers feed the cost tracker. Dedup via (instance, ts).
@@ -1447,11 +1447,13 @@ class LifecycleManagerMixin(
             # distinct. Warning checkpoints recovery facts; compact and
             # recycle are held until the compact threshold.
             # Drives _find_available_role skip + force-recycle path.
-            if usage.ratio >= role.context_hard_cap:
-                if role.instance_id not in self._hard_cap_exceeded:
+            if sample_is_new and usage.ratio >= role.context_hard_cap:
+                if self._hard_cap_sessions.get(role.instance_id) != session_id_str:
                     self._hard_cap_exceeded[role.instance_id] = self._now()
-            elif usage.ratio < role.context_warning_threshold:
+                    self._hard_cap_sessions[role.instance_id] = session_id_str
+            elif sample_is_new and usage.ratio < role.context_warning_threshold:
                 self._hard_cap_exceeded.pop(role.instance_id, None)
+                self._hard_cap_sessions.pop(role.instance_id, None)
             if usage.ratio < role.context_compact_threshold:
                 self._context_compact_attempts().discard(role.instance_id)
             if usage.ratio < role.context_warning_threshold:

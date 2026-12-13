@@ -292,6 +292,24 @@ class LifecycleObservationMixin:
 
     # -- G-RECYCLE-4/5/6/8: context recycle state machine --
 
+    def _clear_recycled_context_cap(self, event: ZfEvent) -> None:
+        """A CLI realignment identifies its lane in the payload, not in the actor."""
+        if event.origin not in {"", "kernel"}:
+            return
+        instance = str(event.actor or "")
+        if instance == "zf-cli":
+            instance = str(event.payload.get("instance_id") or "")
+        since = self._hard_cap_exceeded.get(instance)
+        if since is None:
+            return
+        previous = str(event.payload.get("old_session") or "")
+        owner = self._hard_cap_sessions.get(instance)
+        if owner and previous and owner != previous:
+            return
+        if datetime.fromisoformat(event.ts.replace("Z", "+00:00")).timestamp() < since:
+            return
+        self._hard_cap_exceeded.pop(instance, None)
+        self._hard_cap_sessions.pop(instance, None)
 
     def _synthesize_agent_usage(
         self,

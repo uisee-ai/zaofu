@@ -62,9 +62,9 @@ export async function mbFetch<T>(
     error?: string;
   };
   if (!response.ok) {
-    throw new Error(
+    throw Object.assign(new Error(
       String(data.detail || data.reason || data.error || `Agent API failed (${response.status})`),
-    );
+    ), { status: response.status });
   }
   if (method !== "GET") {
     clearGetCache(`${projectPrefix(projectId)}/webchat`);

@@ -635,7 +635,9 @@ class DispatchMixin(
         """
         decisions: list[WorkflowRuntimeDecision] = []
         layer2_active = self._find_role_by_name("orchestrator") is not None
-        candidates = list(self.task_store.ready())
+        from zf.runtime.interrupted_writer_recovery import ordinary_dispatch_candidates
+        dispatch_events = self.event_log.read_all()
+        candidates = ordinary_dispatch_candidates(self, list(self.task_store.ready()), dispatch_events)
         from zf.runtime.task_pipeline_runtime import (
             prepare_task_pipeline_dispatch,
         )
@@ -657,9 +659,7 @@ class DispatchMixin(
         cycle_dispatch_counts: dict[str, int] = {}
         exclusive_reservations = self._exclusive_file_reservations()
         try:
-            terminal_run_keys = _terminal_run_success_context_keys(
-                self.event_log.read_all()
-            )
+            terminal_run_keys = _terminal_run_success_context_keys(dispatch_events)
         except Exception:
             terminal_run_keys = set()
 

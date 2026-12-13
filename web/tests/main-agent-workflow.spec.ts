@@ -31,7 +31,8 @@ test("review, cancel, submit and reopen the exact workflow from the originating 
   });
   await page.route("**/workflow-requests", handle => handle.fulfill({ json: { items: [
     { ...request, request_id: "unrelated", origin_binding: { ...origin, thread_key: "foreign" } },
-    ...(submitted ? [{ ...request, status: "running", run_id: "run-21" }] : []),
+    ...(submitted ? [{ ...request, status: "running", run_id: "run-21" }]
+      : actions.length ? [{ ...request, status: "proposed" }] : []),
   ] } }));
   await page.route("**/workflow-requests/orders-request", handle => handle.fulfill({ json: {
     ok: true, result: { ...request, proposal_digest: stale ? "changed" : "reviewed", status: submitted ? "running" : "proposed" },
@@ -55,6 +56,10 @@ test("review, cancel, submit and reopen the exact workflow from the originating 
   expect(actions).toHaveLength(0);
   await page.getByTestId("mb-preview-workflow-btn").click();
   await page.getByTestId("mb-wf-prepare-graph-btn").click();
+  await expect(page.getByTestId("mb-wf-submit-prepared-btn")).toBeEnabled();
+  await page.reload();
+  await page.getByRole("button", { name: "Thread workflows" }).click();
+  await page.getByRole("button", { name: /Resume review/ }).click();
   const submit = page.getByTestId("mb-wf-submit-prepared-btn");
   await submit.click();
   await expect(page.getByTestId("mb-workflow-preview-panel")).toContainText("Refresh and review");

@@ -206,6 +206,21 @@ class CallResultAdmissionService(CallResultAuthorityMixin):
             execution_status="failed" if reader_failed else "",
         )
         issues = [dict(item) for item in adapted.issues] + policy_issues
+        if (not semantic_submit and not require_semantic_submit and operation
+                and operation.get("plan_candidate_validation") and adapted.schema_version == "workflow-read-result.v1"):
+            from zf.runtime.plan_candidate_submit_validation import legacy_plan_candidate_issues
+
+            report = dict(adapted.payload)
+            # The adapter prefers the nested report, while fanout materialization reads
+            # the envelope first. Never treat a conflicting producer as a template ref.
+            ref = str(payload.get("task_map_ref") or "").strip()
+            if ref and report.get("verdict") == "passed" and ref != str(report.get("task_map_ref") or "").strip():
+                issues.append({"field": "task_map_ref", "code": "task_map_producer_mismatch",
+                               "message": "task_map_ref differs between the event and its report"})
+            for key in ("task_map_digest", "task_map_sha256", "task_map_generation"):
+                if payload.get(key):
+                    report[key] = payload[key]
+            issues.extend(legacy_plan_candidate_issues(self.state_dir, operation, report))
         if step_ref and adapted.schema_version != "workflow-read-result.v1":
             from zf.runtime.workflow_program_dispatch import semantic_issues
             issues.extend(semantic_issues(self.state_dir, step_ref, adapted.payload))

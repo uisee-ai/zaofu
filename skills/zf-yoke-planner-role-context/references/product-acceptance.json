@@ -34,6 +34,14 @@
         "assertion": "Reopening the page displays the saved value"
       }
     ],
+    "product_milestones": [
+      {
+        "milestone_id": "save",
+        "task_ids": ["TASK-SAVE", "TASK-ASSEMBLY"],
+        "journey_ids": ["journey-save"],
+        "interfaces": {}
+      }
+    ],
     "candidate_reader_assignments": [
       {
         "role_instance": "candidate-reader",

@@ -510,6 +510,7 @@ class FanoutBriefingMixin:
                         verification_result[key] = value
         is_refactor_review = success_event == "zaofu.refactor.review.ready"
         is_refactor_plan = success_event in {"zaofu.refactor.plan.ready", "refactor.plan.ready"}
+        inline_plan = False
         is_plan_artifact_stage = self._is_plan_artifact_stage(
             role=role,
             stage_id=str(context.stage_id),
@@ -828,8 +829,9 @@ class FanoutBriefingMixin:
             # briefing 合同必须与 admission 合同一致:预填 JSON 路径 +
             # 明文 schema 要求。
             produces_task_map = success_event == "task_map.ready"
+            from zf.runtime.task_map_mechanical_gate import TASK_MAP_REF_PREFILL
             task_map_ref_prefill = (
-                "artifacts/plan/task_map.json"
+                TASK_MAP_REF_PREFILL
                 if produces_task_map else ""
             )
             success_payload.update({
@@ -852,20 +854,27 @@ class FanoutBriefingMixin:
                 "evidence_refs": [],
                 "plan_ports": [],
             })
-            from zf.runtime.plan_port_briefing import software_plan_options
+            from zf.runtime.plan_port_briefing import (
+                configure_inline_plan, inline_plan_contract_lines, software_plan_options,
+            )
 
-            result_guidance.extend(self._plan_artifact_contract_lines())
+            inline_plan = configure_inline_plan(self, child_payload, trigger_payload, success_event, success_payload)
+            result_guidance.extend(inline_plan_contract_lines() if inline_plan
+                                   else self._plan_artifact_contract_lines())
             result_guidance.extend(self._plan_port_contract_lines(
                 flow_kind=flow_kind,
                 **software_plan_options(self, child_payload.get("workflow_run_id") or context.trace_id),
             ))
-            if produces_task_map:
+            if produces_task_map and not inline_plan:
                 result_guidance.extend([
                     "THIS stage's success event is `task_map.ready`: write the JSON "
                     f"task map to the workdir-relative path `{task_map_ref_prefill}` "
                     "before emitting success. Report that same relative ref in the "
                     "payload; the kernel relocates it into runtime artifact storage. "
                     "Do not write the configured state dir directly.",
+                ])
+            if produces_task_map:
+                result_guidance.extend([
                     "The task map is JSON (not markdown): {\"tasks\": [{\"task_id\", "
                     "\"title\", \"description\", \"allowed_paths\", \"verification\", "
                     "\"acceptance_criteria\"}...]} — downstream writer-fanout admission "
@@ -1094,6 +1103,8 @@ class FanoutBriefingMixin:
                     target_commit=str(child_payload.get("target_commit") or ""),
                 ),
                 (
+                        "Planning reader. Submit the Plan inline and leave product files untouched."
+                        if inline_plan else
                         "This is a planning reader: do not modify product "
                         "implementation files, but write the plan/task-map artifacts "
                         "and inline plan_ports required by this briefing."

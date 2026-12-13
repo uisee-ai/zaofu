@@ -229,6 +229,12 @@ For browser validation and real E2E, see [Web Maintenance and E2E Validation](op
 
 ### Recover work and hand it over
 
+Check the delivery message in the original conversation. Use **Thread workflows** to resume a pending review. Acceptance, execution, correction requests and delivery readiness are separate states. Reloading the page restores progress from the ledger.
+
+- **Try verified version** opens a supported static project at its verified commit. Compare the short hash with the checkout. Use the worktree service below the composer to inspect local changes. Isolated previews do not persist scores across sessions.
+- **Give feedback** adds the version and preview size to your draft. **Plan next change** captures the new behavior, what to preserve and what to retest. Review the baseline before sending. Stash drafts you want to keep before reloading.
+- **Recovery** shows eligible retries for an active run. After termination, an operator can review a frozen candidate before confirming a linked successor. Without an eligible candidate, review the existing work before making a new request.
+
 Open the chat sidebar and choose **Operations**. Check the branch and worktree below the composer first.
 
 - **Run status** takes you back to the original question and its revision. Inspect each worker’s blockers, changes and reported costs. Review what will repeat before confirming a retry. A verification retry preserves the implementation. Rework repeats implementation and checks. A receipt confirms the request only. After a disconnect, check the receipt in the original browser before sending again.

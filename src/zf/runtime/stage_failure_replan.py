@@ -109,6 +109,7 @@ def _bind_current_plan_package_identity(
     events: list[ZfEvent],
     workflow_run_id: str,
     state_dir: Path | None = None,
+    rejected_plan_sources: set[str] | None = None,
 ) -> None:
     """Keep stage replans on the canonical admitted package for the run."""
 
@@ -133,6 +134,19 @@ def _bind_current_plan_package_identity(
     )
     current = projection.get("current")
     if not isinstance(current, dict) or not current:
+        # A cancelled admission leaves repair input, never execution authority.
+        # Keep the map ref/digest so the replacement must cover the original claims.
+        for row in projection["rejected"]:
+            if (row.get("reason") == "aborted_plan_admission"
+                    and row.get("source_event_id") in (rejected_plan_sources or ())
+                    and row.get("package_id") and all(
+                        payload.get(key) == row.get(key.removeprefix("plan_artifact_"))
+                        for key in _PLAN_PACKAGE_IDENTITY_KEYS
+                    )):
+                for key in (*_PLAN_PACKAGE_IDENTITY_KEYS, *_GOAL_CLAIM_SET_IDENTITY_KEYS,
+                            "task_map_generation", "plan_revision", "artifact_package_status"):
+                    payload.pop(key, None)
+                break
         return
     for key in _GOAL_CLAIM_SET_IDENTITY_KEYS:
         payload.pop(key, None)
@@ -864,6 +878,7 @@ def plan_reader_stage_replan(
         events=events,
         workflow_run_id=failure_run_id,
         state_dir=state_dir,
+        rejected_plan_sources=source_event_ids if failure_payload.get("failure_scope") == "plan_admission" else None,
     )
     if target_ref:
         origin_payload.setdefault("target_ref", target_ref)

@@ -1,3 +1,4 @@
+import { matchesDelivery, type Delivery } from "./useThreadDelivery";
 import { decisionChange } from "./mainBotRecovery";
 import { useCallback, useMemo, useState } from "react";
 import {
@@ -104,6 +105,7 @@ function findMatchingOption(
 }
 
 interface UseMainBotInteractionsParams {
+  deliveries: Delivery[];
   projectId: string;
   conversationId: string;
   effectiveThreadId: string;
@@ -118,6 +120,7 @@ interface UseMainBotInteractionsParams {
 }
 
 export function useMainBotInteractions({
+  deliveries,
   projectId,
   conversationId,
   effectiveThreadId,
@@ -211,8 +214,12 @@ export function useMainBotInteractions({
         },
       });
     }
-    return out;
-  }, [pendingInteractions, overviewPendingPlans, threadMatches, projectId, conversationId, effectiveThreadId]);
+    return out.filter(({ interaction }) => {
+      const req = asRecord(interaction.request);
+      return req.subject_type !== "task_workflow" ||
+        !matchesDelivery(deliveries, req.workflow_request_id, req.task_id, interaction.created_at);
+    });
+  }, [deliveries, pendingInteractions, overviewPendingPlans, threadMatches, projectId, conversationId, effectiveThreadId]);
 
   // 3. Action proposals (unified durable action_approval + Kernel pending-proposals, deduped)
   const proposalItems = useMemo<MainBotActionProposalCardItem[]>(() => {
@@ -275,8 +282,9 @@ export function useMainBotInteractions({
         linkedInteraction: inter,
       });
     }
-    return items;
-  }, [pendingInteractions, pendingProposals, threadMatches, effectiveThreadId]);
+    return items.filter(item => !isWorkflowAction(item.action)
+      || !matchesDelivery(deliveries, item.payload.request_id, item.payload.task_id, item.linkedInteraction?.created_at));
+  }, [deliveries, pendingInteractions, pendingProposals, threadMatches, effectiveThreadId]);
 
   const setKeyError = (key: string, message: string) => {
     setErrorsByKey((prev) => ({ ...prev, [key]: message }));

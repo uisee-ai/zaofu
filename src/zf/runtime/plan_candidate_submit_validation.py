@@ -9,6 +9,53 @@ from zf.core.events.model import ZfEvent
 from zf.runtime.call_result_adapters import ControlResultAdapterRegistry
 
 
+def _inline_plan_preflight_report(state_dir: Path, operation: Mapping[str, Any],
+                                  report: Mapping[str, Any]) -> Mapping[str, Any]:
+    """A legacy template seeded an output path before inline materialization."""
+    from zf.runtime.task_map import resolve_artifact_file
+    from zf.runtime.task_map_mechanical_gate import TASK_MAP_REF_PREFILL, uses_inline_task_map
+
+    metadata = operation["plan_candidate_validation"].get("metadata") or {}
+    if (report.get("task_map_ref") != TASK_MAP_REF_PREFILL or not uses_inline_task_map(metadata)
+            or any(report.get(key) for key in ("task_map_digest", "task_map_sha256", "task_map_generation"))):
+        return report
+    maps = [p for p in report.get("plan_ports") or []
+            if isinstance(p, Mapping) and p.get("logical_name") == "task_map"]
+    if (len(maps) != 1 or not isinstance(maps[0].get("body"), Mapping) or not maps[0]["body"]
+            or any(maps[0].get(key) for key in ("ref", "sha256", "digest"))):
+        return report
+    path = resolve_artifact_file(TASK_MAP_REF_PREFILL, state_dir=state_dir, project_root=operation["project_root"])
+    if path.exists() or path.is_symlink():
+        return report  # Existing producers must resolve and agree byte-for-byte after JSON normalization.
+    return {key: value for key, value in report.items() if key != "task_map_ref"}
+
+
+def legacy_plan_candidate_issues(
+    state_dir: Path, operation: Mapping[str, Any], report: Mapping[str, Any],
+) -> list[dict[str, str]]:
+    """Check the signed Planner's map before aggregation, leaving other team reports alone."""
+    from zf.runtime.plan_candidate_preflight import evaluate_plan_candidate_preflight
+
+    if report.get("verdict") != "passed":
+        return []
+    ports = report.get("plan_ports")
+    if not (report.get("task_map_ref") or "task_map" in report or (
+        isinstance(ports, list) and any(isinstance(p, Mapping) and p.get("logical_name") == "task_map" for p in ports)
+    )):
+        return []
+    context = operation["plan_candidate_validation"]
+    try:
+        report = _inline_plan_preflight_report(state_dir, operation, report)
+        preflight = evaluate_plan_candidate_preflight(
+            state_dir=state_dir, project_root=operation["project_root"], reports=[{"report": report}],
+            manifest=context["manifest"], metadata=context.get("metadata"),
+            writer_policy=context.get("writer_policy"), review_input_limits=context.get("review_input_limits"),
+        )
+        return preflight["errors"]
+    except (KeyError, OSError, TypeError, ValueError) as exc:
+        return [{"field": "task_map", "code": "task_map_invalid", "message": str(exc)}]
+
+
 def validate_plan_candidate_semantic(
     *,
     state_dir: Path,
@@ -241,6 +288,7 @@ def _raise_submit_error(code: str, message: str) -> None:
 
 
 __all__ = [
+    "legacy_plan_candidate_issues",
     "plan_synth_verdict_errors",
     "validate_plan_candidate_semantic",
     "validate_plan_synth_result",

@@ -34,6 +34,8 @@ def test_shipped_product_acceptance_descriptor_passes_preflight(tmp_path, backen
         {"task_id": "TASK-ASSEMBLY", "acceptance_criteria": [{"id": "AC-DISPLAY"}]},
     ]}
     assert descriptor["body"]["candidate_reader_assignments"][0]["integration_check_ids"] == ["save-and-view"]
+    from zf.runtime.product_milestones import milestones
+    assert milestones(descriptor["body"])["save"]["journey_ids"] == ["journey-save"]
     assert _product_acceptance_spec_errors(
         descriptor["body"], task_map=task_map, manifest={}, flow_kind="prd",
     ) == []

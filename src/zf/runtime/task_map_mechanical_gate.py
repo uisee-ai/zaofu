@@ -30,6 +30,15 @@ _CHANGE_SURFACE_RE = re.compile(
 
 VALID_CHANGE_SURFACES = frozenset({"auto", "library", "backend_library", "api", "ui", "fullstack"})
 LIBRARY_SURFACES = frozenset({"library", "backend_library"})
+TASK_MAP_REF_PREFILL = "artifacts/plan/task_map.json"
+
+
+def uses_inline_task_map(metadata: Mapping[str, Any]) -> bool:
+    if not isinstance(metadata, Mapping):
+        return False
+    review = metadata.get("plan_review")
+    return (metadata.get("plan_mode") == "task_map_only"
+            and isinstance(review, Mapping) and review.get("mode") == "none")
 
 
 @dataclass(frozen=True)
@@ -546,6 +555,7 @@ def materialize_inline_plan_outputs(
 
 __all__ = [
     "LIBRARY_SURFACES",
+    "TASK_MAP_REF_PREFILL",
     "TaskMapMechanicalGateResult",
     "VALID_CHANGE_SURFACES",
     "check_ac_coverage",
@@ -558,4 +568,5 @@ __all__ = [
     "materialize_inline_plan_outputs",
     "recommend_prd_routing",
     "should_skip_post_verify_discovery",
+    "uses_inline_task_map",
 ]

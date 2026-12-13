@@ -857,7 +857,9 @@ class FanoutDispatchLivenessMixin:
             reason_parts.append(f"role_activation_failed:{activation_error}")
         if alive_error:
             reason_parts.append(alive_error)
-        if not dispatchable:
+        if role.instance_id in getattr(self, "_hard_cap_exceeded", {}):
+            reason_parts.append("context_hard_cap_exceeded:session_reader")
+        elif not dispatchable:
             reason_parts.append(f"worker_state_not_dispatchable:{state}")
         reason = "; ".join(reason_parts) or "worker_not_dispatchable"
         respawn_action = ""
