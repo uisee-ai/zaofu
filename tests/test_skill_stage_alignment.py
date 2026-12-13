@@ -104,6 +104,16 @@ def test_stock_flow_checks_every_member_and_preserves_blindness():
         assert report["failures"] == 0 and report["outcomes"] is None
         assert len(report["workflow"]) == 4 and len(report["channels"]) == 25 * 6
         for row in report["channels"]:
+            if row["template"] == "quick-change":
+                candidate = row["candidate"]
+                blind = row["phase"] in study["BLIND"]
+                assert candidate["quick_controls"]
+                assert candidate["quick_synthesis"] is not blind
+                assert bool(candidate["quick_source"]) == blind
+                if not blind:
+                    assert candidate["quick_digest"] == row["full"]["quick_digest"]
+                else:
+                    assert candidate["quick_digest"] != candidate["quick_source"]
             if row["phase"] == "initial":
                 assert not row["full"]["methods"]
                 assert row["candidate"]["methods"] and not row["candidate"]["peer_leak"]
@@ -253,3 +263,26 @@ def test_counterexample_conversion_requires_bound_structured_acceptance():
         transfer(dict(files, implementation_prompt=("another", prompt)), labels)
     with pytest.raises(ValueError, match="duplicate"):
         stage["acceptance_packet"](json.dumps({"channel_synthesis": {"acceptance_criteria": [criterion, criterion]}}))
+
+
+def test_quick_change_projection_matches_experiment_and_preserves_previous_snapshots():
+    import hashlib
+    import runpy
+    from zf.runtime.channel_method_policy import project_selected_guidance
+
+    root = Path(__file__).resolve().parents[1]
+    ref = "skills/zf-channel-quick-change/SKILL.md"
+    source = (root / ref).read_text()
+    current = dict(logical_ref=ref, content=source, sha256=hashlib.sha256(source.encode()).hexdigest())
+    selected = project_selected_guidance([current], {ref}, blind=True, triggers={})[0]
+    study = runpy.run_path(str(root / "scripts/eval-skill-ablation.py"))
+    assert selected["content"] == study["channel_variant"](source, True)
+    assert selected["sha256"] == hashlib.sha256(selected["content"].encode()).hexdigest()
+    assert selected["source_sha256"] == current["sha256"]
+    assert "Do not edit code" in selected["content"] and "controlled proposal" in selected["content"]
+    assert project_selected_guidance([current], {ref}, blind=False, triggers={}) == [current]
+    original = source[:source.index("In a blind turn, give")] + source[source.index("## Method"):]
+    original = original.replace("JSON contract.", "JSON contract. Use the acceptance check below.")
+    previous = dict(current, content=original, sha256=hashlib.sha256(original.encode()).hexdigest())
+    assert previous["sha256"] == "0a4e6d49e4631c9637edbe413d6aa4d78326609616c1b3b15398da1354879b88"
+    assert project_selected_guidance([previous], {ref}, blind=True, triggers={}) == [previous]

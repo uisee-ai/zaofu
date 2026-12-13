@@ -66,7 +66,11 @@ def turn(root, state, member, refs, phase):
         channel=channel, member=member, request={"context_pack_id": pack["context_pack_id"]}, message=message,
     )
     methods = pack["skill_guidance"]
+    quick = next((m for m in methods if m["logical_ref"] == "skills/zf-channel-quick-change/SKILL.md"), {})
     return dict(methods=[m["logical_ref"].split("/")[1] for m in methods],
+                quick_digest=quick.get("sha256"), quick_source=quick.get("source_sha256"),
+                quick_controls="each one-sided absence" in prompt,
+                quick_synthesis="## Acceptance check for synthesis only" in prompt,
                 bytes=sum(len(m["content"].encode()) for m in methods),
                 prompt_bytes=len(prompt.encode()), tools_blocked="Do not call tools" in prompt,
                 peer_leak=phase in BLIND and "PRIVATE_PEER_VIEW" in prompt,

@@ -27,6 +27,12 @@ Use the supplied evidence. Label an unobserved behavior as a hypothesis.
   values when the contract supports that distinction. Identify a test that
   would settle any ambiguity.
 
+In a blind turn, give an observable expectation for the defect and for
+the unchanged control. For comparisons, state what happens on a match,
+a mismatch and each one-sided absence separately. Test both directions.
+Preserve supported behavior outside the change. Mark unsupported choices
+as pending rather than turning them into requirements.
+
 ## Method
 
 1. Confirm the desired behavior and explicit non-goals.
@@ -36,7 +42,7 @@ Use the supplied evidence. Label an unobserved behavior as a hypothesis.
 4. Name focused verification tiers. Add browser E2E only when the actual change
    includes a browser user path.
 5. The `tech_leader` synthesizes the result using the runtime-provided
-   `channel_synthesis` JSON contract. Use the acceptance check below.
+   `channel_synthesis` JSON contract.
 
 ## Acceptance check for synthesis only
 

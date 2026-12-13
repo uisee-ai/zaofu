@@ -45,6 +45,8 @@ Channel 单个成员可以直接声明最多 8 项。依赖扩展后最多 64 �
 
 已核定的通用参与者协议只提供当前阶段适用章节。盲答包含独立分析、冻结规则、权限红线和成员缺口判断，
 去重和交叉评审去掉已结束阶段的指令。节选记录完整正文的 `source_sha256` 与实际交付内容的 `sha256`。
+内置 quick-change 新版本的盲答保留角色视角、匹配与冲突、单侧缺失、双向对照和权限边界，
+仅省略综合专用的验收清单。综合阶段仍收到完整清单。旧快照按原版本回放。
 普通会话仍由成员引用提供方法。自定义角色或方法、混合阶段、未核定的新版本不做上述裁剪，盲审保留原有隔离。
 未指定策略的项目沿用 `full`，原 `phase-v1` 仍可用。需要回退时为新成员绑定选择 `full`。
 已有绑定与回放按保存的快照处理。
@@ -154,3 +156,30 @@ Verify 可读取完整草稿模板，将验证命令的 `--scratch` 换成 `--st
 与调用及测试记录交叉核对。评审者按 `acceptance_ids_by_point` 将保留点映射至明确预期的验收 ID。统计独立并集中
 有对应条件且已送达的比例。待定项、仅列探针、正文提及均不得作为已确定行为计分。
 送达只证明实际输入。补丁行为、独立验收和内核终态分别核实。
+
+## 单独测量方法增量
+
+在有两个版本源码的开发检出中运行 `scripts/eval-skill-ablation.py`。先选历史版本和改动前的当前版本，
+输出到不同的本地新目录。主实验覆盖开发目录、开发正文包、八个 Workflow 角色场景、三种独立发言、
+固定发言综合和独立的 AGENTS.md。附加实验用 `--transfer` 另行冻结，测精确短答及自由综合。
+方法对照固定取指定版本的完整原文。用 `--blind-candidate skills/zf-channel-quick-change/SKILL.md`
+仅比较三种独立发言，D 取候选盲答片段。另加 `--challenge` 换用迁移题，每轮各 12 次。
+用 `scripts/eval-skill-stages.py` 核对实际投递摘要与候选文本，避免把原文长度当作实际提示词长度。
+
+```bash
+study=reports/method-eval-main
+python scripts/eval-skill-ablation.py prepare "$study" --old 5d8bff1c --current 40d5269e --repeats 3
+# 人工核对输入、模型、费用上限，设置 SHA 为 prepare 打印的计划摘要
+python scripts/eval-skill-ablation.py run "$study" --plan-sha "$SHA" --max-provider-calls 180
+python scripts/eval-skill-ablation.py review "$study" --plan-sha "$SHA" > "$study/blind.json"
+# 仅填写各回答命中的 points 编号数组，从 1 开始，避免向评审展示原计划和调用日志
+python scripts/eval-skill-ablation.py score "$study" --plan-sha "$SHA" --labels "$study/blind.json" > "$study/scores.json"
+```
+
+只有 `run` 通过已登录的本机 Codex CLI 发起真实模型调用，默认预算为零。先确认允许传输方法和题目。
+用单个进程续跑同一计划，仅补缺失调用，禁止挑选重试。无效回复、工具调用、失败和超时均计入分母。
+主实验每轮 60 次，附加实验每轮 16 次。计划摘要和调用摘要用于发现改动，不能替代独立审计。
+按 `paired` 分开查看公开题、新题、同题胜负及持平。目录基线保留名称，历史目录包含当时的可见集合。
+自研正文包只能估计整包效应。角色只替换目标方法，未模拟真实路由。AGENTS.md 固定受管协议，只替换人工段。
+按 `panels` 查看每轮观点并集、仅一人提及的点和重复比例。综合使用固定来源，独立测量。语言改写和同次调用内的题目有关联，
+不可将题量当成独立样本量。用量取自 CLI，包含固定开销与缓存。真实工作流首次交付仍需另做端到端验证。

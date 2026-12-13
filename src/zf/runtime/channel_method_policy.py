@@ -16,6 +16,10 @@ def _fingerprint(role_ref, role_digest, bindings):
 # Pin whole member contracts, including the role, entry points and transitive dependencies.
 # A changed method must pass the template/phase regression suite before requalification.
 _QUALIFIED = {
+    # Quick change with separate blind controls and structured synthesis.
+    "d549780cbfc42da052333e75089c1e03a3d13f83cbc7c779e3fe9cb7525cd1c0",  # tech_leader
+    "84cacac1da6606da84ba254df8250d517a20d1d7a65e854bfed4701dfacc3ece",  # dev_reviewer
+    "baa299d1e68ccba1f12f932cb3ec732aaf89af279f2dc18f34ac6333bb8432e7",  # qa_analyst
     # Quick-change synthesis with structured acceptance checks.
     "40fea69e1cc9d7b839ca6431bcdd3b75dc29ccfc54edb326f5b2cc08bc211b37",  # tech_leader
     "2c40b4b6cf257daa1500c21cf26a2d81951416ac09666148a361f0acfbba9aeb",  # dev_reviewer
@@ -104,6 +108,10 @@ def stage_selection(
     return {names[name] for name in selected}
 
 
+# Older snapshots have no standalone compatibility controls. Replay them in full.
+_QUICK_BLIND_SHA256 = "38448feaf8c784b1d6ea6849af4b27c794f29c7b3fd5b23f138052c30dc59810"
+
+
 def project_selected_guidance(
     rows: list[dict[str, str]], selected: set[str], *, blind: bool, triggers: dict,
 ) -> list[dict[str, str]]:
@@ -112,8 +120,11 @@ def project_selected_guidance(
     for row in rows:
         if row["logical_ref"] not in selected:
             continue
-        if row["logical_ref"] == "skills/zf-channel-discussion-participant/SKILL.md":
-            text = row["content"]
+        text = row["content"]
+        if (blind and row["logical_ref"] == "skills/zf-channel-quick-change/SKILL.md"
+                and row["sha256"] == _QUICK_BLIND_SHA256):
+            text = text[:text.index("## Acceptance check for synthesis only")] + text[text.index("## Boundary"):]
+        elif row["logical_ref"] == "skills/zf-channel-discussion-participant/SKILL.md":
             # Exact section boundaries are part of the pinned bundle, never inferred from project prose.
             if blind:
                 text = (text[:text.index("## Phase 2")] +
@@ -125,8 +136,8 @@ def project_selected_guidance(
                 text = (text[:text.index("## Phase 1")] +
                         text[text.index("## Phase 2"):text.index("## 冻结")] +
                         text[text.index("## 红线"):])
-            if text != row["content"]:
-                row = dict(row, content=text, source_sha256=row["sha256"],
-                           sha256=hashlib.sha256(text.encode()).hexdigest())
+        if text != row["content"]:
+            row = dict(row, content=text, source_sha256=row["sha256"],
+                       sha256=hashlib.sha256(text.encode()).hexdigest())
         result.append(row)
     return result
