@@ -6,9 +6,16 @@
 
 发布分组以 [publication.json](publication.json) 为准。默认 8 项可隐式调用，另 8 项只可显式调用。两组同步开发镜像。其余方法由角色、阶段或显式引用提供，依赖从仓库 `skills/<name>/SKILL.md` 读取。镜像一致、项目入口可见、实际读取是不同证据。
 
-## skills/(harness 交付技能)
+## 按项目选择方法
 
-- `zaofu-bug-fix-cycle` — Operator playbook for resuming cangjie work after zaofu.bug.detected — stash, fix in ZaoFu repo, restart watcher, resume.
+- 造父自身开发通过开发镜像发现方法。内部架构专项评审使用 `zf-harness-design-impl-game-review`，受控修复与手工接管分别保留专用权限。
+- 外部项目的技术、产品、风险及架构讨论按目标项目给出的需求、代码与证据使用 `zf-project-suggest`。研究风险与计划审查分开，后者才使用 `zf-yoke-critic-role-context`。
+- 控制器的调度、审计与独立签收合同对交付仍然有效。它们不能要求目标工程复制控制器的目录、事件名或测试命令。
+- 分发核对与离线对照见[评估指南](../docs/manual/operations/skill-scope-evaluation.md)。
+
+## skills/
+
+- `zaofu-bug-fix-cycle` — Manual operator recovery after zaofu.bug.detected in a managed project, only when automatic repair has not taken ownership.
 - `zf-advisor` — Request an independent read-only second opinion from a different provider before a risky decision.
 - `zf-backlog-batch-closeout` — Execute or close an approved ZaoFu task batch. Link implementation commits and verification before archiving the task.
 - `zf-browser-e2e-contract` — Prepare or review a contracted Docker/Playwright browser check in a clean checkout. Use when the project selects this runner or requests the ZaoFu Docker browser convention.
@@ -41,7 +48,7 @@
 - `zf-harness-state-sync` — Use when a ZaoFu role reports progress, blockers, done intent, or state mismatch; keeps runtime truth in deterministic stores and events.
 - `zf-harness-verification-checklist` — Use before a ZaoFu Verify/test role issues a product verdict; checks target binding, acceptance coverage, reproducibility, and failure classification without owning runtime state.
 - `zf-integration-acceptance-review` — Bounded read-only semantic review for an admitted high/critical Task after independent Verify and before incremental Candidate integration.
-- `zf-project-suggest` — Evaluate external ideas, product requirements or architecture against the selected project's code, constraints and tests. Use for research and design review.
+- `zf-project-suggest` — Evaluate external ideas, product requirements or architecture against the selected project's code, constraints and tests. Use for product, technical or risk research and architecture review.
 - `zf-record-browser-demo` — Record a reproducible browser demo with deterministic frames, evidence and a video of the requested workflow.
 - `zf-refactor-generalization-audit` — Audit whether a refactor or bug fix transfers to another project. Identify assumptions and preflight checks.
 - `zf-refactor-parity-contract` — Unified parity contract for agent refactors across provider/model adapters, tools/skills, memory/context, and Web UI/TUI surfaces.

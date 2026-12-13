@@ -20,7 +20,10 @@ def test_v5_impl_handoff_loading_and_explicit_git_binding(tmp_path):
     assert "zf-project-suggest" in names and "zf-cr" not in names
     assert len(names) == 11
     assert sum(map(len, entries)) == 29
-    assert len({entry.name for group in entries for entry in group if entry.auto_inject}) == 6
+    required = {role.instance_id: [e.name for e in group if e.auto_inject] for role, group in zip(roles, entries)}
+    assert required["risk_critic"] == ["zf-project-suggest"]
+    assert required["plan-critic"] == ["zf-yoke-critic-role-context"]
+    assert sum(map(len, required.values())) == 21
     for role, group in zip(roles, entries):
         if role.instance_id.startswith("dev-lane-"):
             assert len(group) == 1

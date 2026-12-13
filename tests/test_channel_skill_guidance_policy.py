@@ -106,10 +106,11 @@ def test_opted_controller_reduces_only_qualified_method_bytes(tmp_path, stage):
         assert 0 < size(active) <= size(baseline) * 0.8
 
 
-def test_architecture_template_follows_target_project(tmp_path):
+@pytest.mark.parametrize("reviewer", ["arch", "dev_reviewer", "critic"])
+def test_architecture_template_follows_target_project(tmp_path, reviewer):
     from zf.runtime.channel_templates import CHANNEL_TEMPLATES
 
-    arch = next(m for m in CHANNEL_TEMPLATES["architecture-review"]["members"] if m["channel_role"] == "arch")
+    arch = next(m for m in CHANNEL_TEMPLATES["architecture-review"]["members"] if m["channel_role"] == reviewer)
     missing, refs = _materialize_channel_skill_refs(
         arch["skill_refs"], project_root=tmp_path, state_dir=tmp_path / "state",
         config=ZfConfig(project=ProjectConfig(name="outside")),

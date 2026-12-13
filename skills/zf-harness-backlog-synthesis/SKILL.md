@@ -28,8 +28,8 @@ Consume `user.message`, published arch `artifact.manifest.published` refs (`acce
 ## Synthesis Steps
 
 1. Query `arch.proposal.done` and `design.critique.done` for `task_id` via `zf events --type ... --last 50` (or `zf events trace`). Merge fragmented candidate docs into final artifacts and publish a manifest if needed.
-2. Build `.zf/tmp/contract.json` (`contract`, `source`, `reason`, `expected_authority_revision` from `zf kanban show <task_id>` or `""` for brand-new tasks; never `sprint_contract`).
-3. Request CAS transition: `zf emit task.contract.change.requested --task "$task_id" --actor orchestrator --payload-file .zf/tmp/contract.json`. Do not assign until `task.contract.revision.applied` lands.
+2. Resolve `project.state_dir` through the active project context. Create a unique private temporary directory there for this attempt, set `contract_file` to its `contract.json`, and build the payload (`contract`, `source`, `reason`, `expected_authority_revision` from `zf kanban show <task_id>` or `""` for brand-new tasks; never `sprint_contract`).
+3. Request CAS transition: `zf emit task.contract.change.requested --task "$task_id" --actor orchestrator --payload-file "$contract_file"`. Clean up only this temporary input after successful submission. Do not assign until `task.contract.revision.applied` lands.
 4. Assign writer role(s) (`zf kanban assign`). Keep slices vertical (`behavior + source + tests` per task, disjoint write paths). Only split parallel fanout when >= 2 independent packages justify coordination; never cross-cut code vs tests.
 
 ## Multi-Task & Affinity Map Rules

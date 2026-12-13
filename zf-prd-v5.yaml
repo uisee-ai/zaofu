@@ -186,7 +186,8 @@ spec:
       stuck_threshold_seconds: 900
       spawn_ready_timeout_seconds: 240
       budget_usd: 25
-      skills: [zf-yoke-critic-role-context]
+      skills: [zf-project-suggest]
+      skill_loading: {zf-project-suggest: required}
     - name: synthesizer
       instance_id: synthesizer
       role_kind: reader

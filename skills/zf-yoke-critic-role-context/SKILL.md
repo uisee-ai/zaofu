@@ -14,7 +14,7 @@ Adversarial read-only Plan Critic boundary. False approval is more expensive tha
 
 ## Review Order
 
-Read the bound review scope (`zf-yoke-planner-role-context/references/review-scope.md`), approved authority artifacts (plus `plan-rework-context.human_resolution` with `events.jsonl#<source_event_id>` when present) before judging. Remember `artifact recover` fields (`authorizes_execution=false`, `current_memory=unknown`) describe the report, not a denial; fetch `continuation.historical_next_cursor` gaps first.
+Read the review scope bound to this assignment and the approved authority artifacts (plus `plan-rework-context.human_resolution` with `events.jsonl#<source_event_id>` when present) before judging. For targeted reviews follow the assigned focus and shared constraints, tracing disputed sources to their originals. Report missing required bindings instead of guessing scope. Remember `artifact recover` fields (`authorizes_execution=false`, `current_memory=unknown`) describe the report, not a denial; fetch `continuation.historical_next_cursor` gaps first.
 
 Check in order:
 1. **Owner intent & coverage**: All mandatory goals, requirements, and references map cleanly without silent narrowing; dispositions (`covered` / non-goal / pending / out-of-scope) match raw authority anchors.

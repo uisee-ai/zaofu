@@ -23,7 +23,7 @@ Implement the assigned task slice within the active briefing's bound worktree, `
 - **Worktree & ref boundary**: Write only inside your bound `worker/<instance>` worktree (`allowed_paths` only). Never touch the main checkout, edit `.zf/` canonical stores directly, commit to `candidate/*`, rebase commits after `task/<TASK-ID>` minting, or bypass `remote_policy=local_only` push hooks. Use `git worktree add /tmp/x <commit>` for isolated experiments — never `git stash pop` (shared stash stack leaks conflicts).
 - **Clean staging**: Stage explicit paths only (`git add -- <path>...`; never `-A`, `.`, or `commit -a`), verify `git diff --cached --name-only` + clean `git status --short`, and use conventional commits (`feat:` for tests + code together; `fix:` for reproduction test + fix).
 - **TDD & real checks**: For new behavior or bug fixes, write failing reproduction/behavior tests first (load `tdd-evidence` when task-specific `skills_required` specifies it). Execute literal decoded contract commands unchanged in the bound workdir and record exact exit codes and logs without overwriting immutable artifacts.
-- **Browser UI / WRC**: For browser E2E tasks (`zf-browser-e2e-contract`), run Playwright in Docker with image/browser provenance and retain failure traces. When publishing optional non-terminal progress, consult [work-record](../zf-harness-evidence-collection/references/work-record.md).
+- **Browser UI / WRC**: For browser E2E tasks (`zf-browser-e2e-contract`), run Playwright in Docker with image/browser provenance and retain failure traces. For optional non-terminal progress use the briefing's authorized scratch or existing evidence refs. Work records never replace independent acceptance or grant write access.
 
 ## Completion Handoff or Recovery
 

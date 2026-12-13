@@ -1,6 +1,6 @@
 ---
 name: zaofu-bug-fix-cycle
-description: "Operator playbook for resuming cangjie work after zaofu.bug.detected — stash, fix in ZaoFu repo, restart watcher, resume."
+description: "Manual operator recovery after zaofu.bug.detected in a managed project, only when automatic repair has not taken ownership."
 ---
 
 # zaofu-bug-fix-cycle
@@ -21,11 +21,7 @@ Registered in `KNOWN_EVENT_TYPES` (`wake_pattern`), emitted by `orchestrator.py`
 ## Procedure (Step 0 Read-Only CLI + 4 Manual Steps)
 
 - **0. Diagnose**: Inside target repo run `zf bug-fix-cycle [--state-dir DIR] [--signature NAME] [--json]` (strictly read-only; reads snapshot, evidence IDs, and prints the 4 manual steps).
-- **1. Stash & Bookmark Target Tree**: `cd /path/to/project && git stash push -u -m "zaofu-fix-pause-<sig>"` and save branch/HEAD in `.zf/tmp/fix-cycle-bookmark`.
-- **2. Patch ZaoFu Repo**: Read referenced events, reproduce against current ZaoFu `HEAD` first, add a TDD regression test replaying those events (`yoke/tdd-evidence`), verify focused + `pytest --no-cov -q`, commit to `dev` (or work branch; never `master`, never force-push/amend pushed commits), and push per operator policy.
-- **3. Restart Target Watcher**: `cd /path/to/project`, stop old process and restart `zaofu/.venv/bin/python -m zf.cli.main start &`; confirm `session.started` + `loop.started`.
-- **4. Resume Target Task**: Run `git stash pop` in target repo, then emit skill-owned audit marker:
-  ```bash
-  zf emit zaofu.bug.fix_applied --payload '{"bug_signature":"<sig>","fix_commit":"<sha>","evidence_event_ids":[...]}'
-  ```
-  Note: `zaofu.bug.fix_applied` is audit-only (`KNOWN_EVENT_TYPES` does not route it); watcher restart + popped tree drive orchestrator's normal tick/wakeup resumption (`ship-block-loop` may need one manual ship retry). Note: automated β-3 CLI stash/restart remains unimplemented — keep running manual steps 1–4 after Step 0 CLI output.
+- **1. Bookmark the target**: Recheck repair ownership. Stop if another repair owns this incident. Resolve the target project's `project.state_dir` from its project context. In an approved, unique temporary directory under that state directory record the target, signature, branch, HEAD and working tree status. Never sweep unrelated changes into a stash. Pause if pending work needs a separate handoff.
+- **2. Patch ZaoFu**: Reproduce against the assigned ZaoFu checkout. Add a regression test, run affected checks, and commit only authorized paths in that checkout. Push only on explicit request.
+- **3. Restart the target watcher**: Only with operator approval, verify the intended project and process, use its documented restart command and confirm fresh `session.started` and `loop.started` events.
+- **4. Resume**: Confirm the bookmarked checkout and preserved edits, then verify the original blocker is cleared. An authorized operator may record `zaofu.bug.fix_applied` through `zf emit` with the signature, verified fix commit and evidence IDs. This audit event alone does not resume work.

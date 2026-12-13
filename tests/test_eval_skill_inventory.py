@@ -146,3 +146,82 @@ def test_preserve_projection_scope_and_unknown_verdict_without_task_ids(tmp_path
     assert group["observed_reads"] == group["dispatches"] == 1
     assert group["confirmed_false_releases"] is None
     assert "sensitive" not in json.dumps(result)
+
+
+def test_resources_must_exist_in_the_delivered_packages(tmp_path):
+    source = tmp_path / "worker"
+    other = tmp_path / "support"
+    source.mkdir()
+    (other / "references").mkdir(parents=True)
+    (other / "references/story.md").write_text("test")
+    entry = source / "SKILL.md"
+    entry.write_text("Follow [story](../support/references/story.md) and `grill`.")
+    issue, = MOD["resource_issues"]("worker", {"worker": source})
+    assert issue["missing_resources"] == ["support/references/story.md"]
+    assert issue["retired_names"] == ["grill"]
+    entry.write_text("Follow [story](../support/references/story.md).")
+    assert not MOD["resource_issues"]("worker", {"worker": source, "support": other})
+    entry.write_text("See `references/missing.md`.")
+    assert MOD["resource_issues"]("worker", {"worker": source})[0]["missing_resources"]
+
+
+def test_default_role_scope_and_negative_bindings():
+    catalog = MOD["_catalog_dirs"]()
+    for filename in ("zf.yaml", "zf-prd-v5.yaml"):
+        footprint = MOD["tier3_workflow_footprint"](ROOT / filename)
+        assert footprint["issues"] == []
+        scope = MOD["delivery_scope"](footprint, catalog)
+        assert len(scope["developer"]) == 16
+        assert not scope["issues"]
+        assert len(scope["channel_bindings"]) == 25
+        roles = {r["role"]: r for r in footprint["roles_summary"]}
+        assert roles["risk_critic"]["required_names"] == ["zf-project-suggest"]
+        assert roles["plan-critic"]["required_names"] == ["zf-yoke-critic-role-context"]
+    risk = roles["risk_critic"]
+    risk["on_demand_names"], risk["required_names"] = risk["required_names"], []
+    errors = MOD["delivery_scope"](footprint, catalog)["issues"]
+    assert any(row.get("expected") == "zf-project-suggest" for row in errors)
+    risk["on_demand_names"], risk["required_names"] = [], ["zf-yoke-critic-role-context"]
+    roles["planner"]["on_demand_names"].append("zf-cr")
+    errors = MOD["delivery_scope"](footprint, catalog)["issues"]
+    assert {"surface": "planner", "internal": "zf-cr"} in errors
+    assert any(row.get("expected") == "zf-project-suggest" for row in errors)
+
+
+def test_maintenance_paths_are_scoped():
+    for method in ("zaofu-bug-fix-cycle", "zf-harness-backlog-synthesis"):
+        body = (ROOT / "skills" / method / "SKILL.md").read_text()
+        assert "project.state_dir" in body and ".zf/tmp/" not in body
+    repair = (ROOT / "skills/zf-self-repair/SKILL.md").read_text()
+    assert "Do not archive the audit" in repair and "tasks/active/" in repair
+
+
+def test_compatibility_checks_current_materialized_roles(tmp_path, monkeypatch):
+    import sys
+
+    checker = runpy.run_path(str(ROOT / "scripts/eval-skill-compatibility.py"))
+    seen = {}
+    output = tmp_path / "compatibility"
+
+    def inspect(args, config, role, backend, project_root):
+        # Use the real materializer for both hosts, without claiming an external prediction.
+        from dataclasses import replace
+
+        pack = checker["materialize_role_skills"](
+            config=config, role=replace(role, backend=backend), project_root=project_root,
+            state_dir=output / role.instance_id / backend,
+        )
+        assert pack and all(entry.status == "resolved" for entry in pack.skills)
+        seen[role.instance_id, backend] = [entry.name for entry in pack.skills]
+        return []
+
+    monkeypatch.setitem(checker["main"].__globals__, "audit", inspect)
+    monkeypatch.setattr(checker["subprocess"], "check_output", lambda *args, **kwargs: "fixture")
+    monkeypatch.setattr(sys, "argv", ["compatibility", "--output", str(output),
+                                      "--changed-skill", "zf-project-suggest", "--changed-skill", "zf-cr"])
+    checker["main"]()
+    for backend in ("codex", "claude-code"):
+        assert seen["planner", backend] == ["zf-yoke-planner-role-context"]
+        assert seen["verify-lane-0", backend] == ["zf-yoke-test-evaluator-role-context"]
+        assert seen["risk_critic", backend] == ["zf-project-suggest"]
+        assert seen["changed-0", backend] == ["zf-cr"]

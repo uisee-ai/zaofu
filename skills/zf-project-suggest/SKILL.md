@@ -1,6 +1,6 @@
 ---
 name: zf-project-suggest
-description: "Evaluate external ideas, product requirements or architecture against the selected project's code, constraints and tests. Use for research and design review."
+description: "Evaluate external ideas, product requirements or architecture against the selected project's code, constraints and tests. Use for product, technical or risk research and architecture review."
 ---
 
 # Project-grounded review
@@ -19,7 +19,9 @@ terminology and requested language. Keep any assigned output schema and evidence
 4. Use the assigned lens. Product analysis explains user impact, alternatives and non-goals.
    Technical or architecture review compares design intent with reachable code, contracts,
    failure handling, permissions, compatibility and verification. Flag obsolete documentation
-   separately from defects. Synthesis reconciles disagreements using primary evidence,
+   separately from defects. Risk critics challenge the strongest claim with counter-evidence,
+   impact, uncertainty and a test that could change the conclusion. Do not issue plan verdicts
+   or require a task map in research. Synthesis reconciles disagreements using primary evidence,
    preserves unresolved risks and links recommendations to the original requirements.
 5. Return only supported gaps, ordered by impact and confidence. Include a concrete
    acceptance check, likely scope, tradeoffs and remaining unknowns. An empty list is valid.

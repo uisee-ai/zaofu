@@ -36,4 +36,4 @@ safe to route through a lightweight delivery workflow.
 - Do not claim implementation or verification is complete.
 - `recommended_workflow` is a recommendation only. Task creation and Workflow
   start require their separate controlled proposal and approval.
-- Apply `grill` when translating or narrowing owner intent.
+- Cite the source of each constraint. Ask the owner before narrowing scope or resolving conflicting preferences.

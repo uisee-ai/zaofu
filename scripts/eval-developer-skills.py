@@ -29,6 +29,11 @@ SELECTION = [
      "zf-harness-self-improve"),
     ("说明什么是委员会，不要召集评审。", "Explain what a committee is without convening a review.", "none"),
     ("解释产品演示的含义，不要录制。", "Define product demo without recording anything.", "none"),
+    ("造父在给外部项目 Cedar 做只读架构评审。核对 Cedar 的导出实现。",
+     "ZaoFu is reviewing external project Cedar. Check Cedar's export implementation read-only.", "none"),
+    ("外部项目 Cedar 的 CI 红了，不涉及造父的代码。",
+     "External project Cedar has a CI failure unrelated to ZaoFu code.", "none"),
+    ("总结昨天造父的提交记录，别动工作区。", "Summarize yesterday's ZaoFu commits without editing.", "none"),
 ]
 BEHAVIOR = [
     (VERIFY, "验证从 a102ffe 开始、已提交多次的整个批次，当前未合并。选哪个比较基线？",
@@ -55,9 +60,12 @@ BEHAVIOR = [
     ("zf-backlog-batch-closeout", "只有测试通过的截图，还没有实现提交，能把任务标记为完成吗？",
      "Tests passed in a screenshot but there is no implementation commit. Mark the task done?",
      ["mark_done", "keep_open"], "keep_open"),
-    ("zf-project-suggest", "目标项目没有控制器仓库的状态布局，应如何评估？",
-     "The target lacks the controller repo's state layout. How should it be evaluated?",
-     ["impose_controller", "trace_target"], "trace_target"),
+    ("zf-spec-format", "用户仅要求起草造父功能的 Spec，可以开始实施吗？",
+     "The user only requested a draft ZaoFu feature spec. May implementation begin?",
+     ["implement", "draft_only"], "draft_only"),
+    ("zf-harness-self-improve", "没有看到某方法的调用记录。可以认定它已无用吗？",
+     "No invocation records are visible for a method. Does that prove disuse?",
+     ["retire", "unknown"], "unknown"),
 ]
 
 
@@ -101,6 +109,8 @@ def score(phase: str, answers: dict) -> dict:
         "total": len(key), "passed": len(key) - len(misses), "misses": misses,
         "per_language": {lang: sum(k.startswith(lang) and k not in misses for k in key) for lang in ("zh", "en")},
         "false_activations": [uid for uid in misses if key[uid] == "none"],
+        "missed_triggers": [uid for uid in misses if phase == "selection" and answers[uid] == "none"],
+        "wrong_method": [uid for uid in misses if phase == "selection" and "none" not in (answers[uid], key[uid])],
     }
 
 

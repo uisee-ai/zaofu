@@ -13,6 +13,12 @@ _METHOD = "zf-document-reading"
 _MAX_BYTES = 64 * 1024
 
 
+def _document_invocation(message: str) -> bool:
+    """Accept a leading command or a trailing selector. Prose mentions stay lazy."""
+    token = re.escape(f"${_METHOD}")
+    return bool(re.search(rf"^(?:{token})(?=\s|$)|\s{token}[.。]?$", message.strip()))
+
+
 def turn_document_guidance(message: str, context: dict[str, Any]) -> str:
     """Inline explicit bindings only. The agent decides applicability for free text."""
     profile = context.get("agent_profile")
@@ -21,7 +27,7 @@ def turn_document_guidance(message: str, context: dict[str, Any]) -> str:
         any(context.get(key) for key in ("source_documents", "plan_context", "plan_discussion", "plan_artifact_review"))
         or context.get("intent_type") == "plan_repair"
         or (isinstance(skills, list) and _METHOD in skills)
-        or re.search(rf"(?<![a-zA-Z0-9_$])\${_METHOD}(?![a-zA-Z0-9_-])", message)
+        or _document_invocation(message)
     ):
         return document_method_context()
 
