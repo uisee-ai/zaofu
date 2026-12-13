@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { mbFetch } from "../../api/mainBotClient";
 import { useUiPreferences } from "../../app/UiPreferences";
+import { AnalysisNotice, analysisSettings, canAnalyze, type AnalysisModel } from "./AnalysisModel";
 import { IndependentTests } from "./MainBotReviewPane";
 import { analysisObjective, matchingRegression, reproductionDraft, type BugInput, type BugAnalysis } from "./bugReproduction";
 import { useReviewDiff } from "./useReviewDiff";
 import "./BugRegression.css";
 
-type Props = {
-  projectId: string; threadId: string; checkoutId?: string; backend: string;
+type Props = AnalysisModel & {
+  projectId: string; threadId: string; checkoutId?: string;
   screenshot?: string; screenshotDataUrl?: string; pageAnnotation?: string;
   onDraft: (text: string) => void;
 };
@@ -16,7 +17,7 @@ export function BugRegression(props: Props) {
   return <BugForm key={JSON.stringify([props.projectId, props.threadId, props.checkoutId])} {...props} />;
 }
 
-function BugForm({ projectId, threadId, checkoutId, screenshot, screenshotDataUrl, pageAnnotation, backend, onDraft }: Props) {
+function BugForm({ projectId, threadId, checkoutId, screenshot, screenshotDataUrl, pageAnnotation, onDraft, ...selection }: Props) {
   const { t } = useUiPreferences();
   const review = useReviewDiff(projectId, threadId, checkoutId);
   const [source, setSource] = useState<"description" | "log">("description");
@@ -66,7 +67,7 @@ function BugForm({ projectId, threadId, checkoutId, screenshot, screenshotDataUr
     <label>{t("Expected result")}
       <input className="mb-inline-input" maxLength={500} value={expected} onChange={(e) => setExpected(e.target.value)} />
     </label>
-    <BugDraft input={input} backend={backend} image={selectedImage} onDraft={onDraft} review={review}/>
+    <BugDraft input={input} selection={selection} image={selectedImage} onDraft={onDraft} review={review}/>
     {view && <>
       <strong>{t("Regression comparison")}</strong>
       {pairs.length ? pairs.map(({ before, after }) =>
@@ -83,8 +84,8 @@ function BugForm({ projectId, threadId, checkoutId, screenshot, screenshotDataUr
   </section>;
 }
 
-function BugDraft({ input, backend, image, onDraft, review }: {
-  input: BugInput; backend: string; image?: string; onDraft: Props["onDraft"]; review: ReturnType<typeof useReviewDiff>;
+function BugDraft({ input, selection, image, onDraft, review }: {
+  input: BugInput; selection: AnalysisModel; image?: string; onDraft: Props["onDraft"]; review: ReturnType<typeof useReviewDiff>;
 }) {
   const { t } = useUiPreferences();
   const [report, setReport] = useState<BugAnalysis>();
@@ -102,10 +103,10 @@ function BugDraft({ input, backend, image, onDraft, review }: {
     setError("");
     setBusy(false);
     return () => request.current?.abort();
-  }, [objective, image, backend, input.head, input.tree]);
+  }, [objective, image, selection.backend, selection.model, selection.effort, input.head, input.tree]);
 
   async function analyze(verify?: BugAnalysis) {
-    if (busy || !draft) return;
+    if (busy || !draft || !canAnalyze(selection)) return;
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);
@@ -114,7 +115,7 @@ function BugDraft({ input, backend, image, onDraft, review }: {
       const result = await mbFetch<BugAnalysis>(review.projectId,
         `/threads/${encodeURIComponent(review.threadId)}/operations/analyze`, {
           method: "POST", signal: controller.signal,
-          body: { kind: "bug", backend, checkout_id: input.checkoutId, confirmed: true,
+          body: { kind: "bug", ...analysisSettings(selection), checkout_id: input.checkoutId, confirmed: true,
             objective, image_data_url: image, verify_version: verify?.version, verify_ref: verify?.artifact_ref.ref },
         });
       if (controller.signal.aborted) return;
@@ -133,13 +134,12 @@ function BugDraft({ input, backend, image, onDraft, review }: {
     }
   }
   return <>
-    <small>{backend} · {t("Uses a read-only Agent and may incur model costs. No dispatch or changes.")}</small>
+    <AnalysisNotice selection={selection} error={error} />
     <small>{t("Check for private information before sending. Adding a draft does not run code.")}</small>
     {tooLong && <small>{t("Shorten the selected evidence to 4,000 characters for analysis.")}</small>}
     {badImage && <small>{t("Choose a PNG, JPEG or WebP image up to 5 MiB.")}</small>}
-    <button type="button" className="mb-btn-ghost mb-btn-sm" disabled={!draft || busy || review.loading || tooLong || !!badImage}
+    <button type="button" className="mb-btn-ghost mb-btn-sm" disabled={!draft || busy || review.loading || tooLong || !!badImage || !canAnalyze(selection)}
       onClick={() => void analyze()}>{t(busy ? "Working…" : "Generate reproduction steps")}</button>
-    {error && <p role="alert">{error}</p>}
     {draft && <details open={!!report}><summary>{t("Review reproduction steps")}</summary><pre>{draft}</pre></details>}
     <button type="button" className="mb-btn-primary mb-btn-sm" disabled={!draft || busy || review.loading}
       onClick={() => report ? void analyze(report) : onDraft(draft)}>{t("Add reproduction steps to draft")}</button>

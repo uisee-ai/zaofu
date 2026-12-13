@@ -1,3 +1,4 @@
+import { useChatPanels } from "./useChatPanels";
 import { useReviewDiff } from "./useReviewDiff";
 import { isCurrentNote, reviewChip } from "./reviewModel";
 import { useRunInput } from "./useRunInput";
@@ -95,8 +96,7 @@ export function MainBotPage({
   onStashOpened,
 }: MainBotPageProps) {
   const { t } = useUiPreferences();
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [rightOpen, setRightOpen] = useState(false);
+  const { shell, compact, sidebarOpen, rightOpen, setRightOpen, toggleSidebar, closeThreadList } = useChatPanels();
   const [rightTab, setRightTab] = useState<MainBotSurfaceTab>("diff");
   // Anti-focus-steal revision counter: ONLY user actions advance this; background refresh never switches tabs!
   const [userActionRevision, setUserActionRevision] = useState(0);
@@ -739,6 +739,7 @@ export function MainBotPage({
 
   return (
     <div
+      ref={shell}
       className={`mb-shell ${sidebarOpen ? "has-sidebar" : ""} ${rightOpen ? "has-right" : ""}`}
       data-testid="main-bot-page"
     >
@@ -752,8 +753,9 @@ export function MainBotPage({
           gitHooks={overview?.git_hooks}
           includeArchived={includeArchived}
           onToggleIncludeArchived={() => setIncludeArchived((v) => !v)}
-          onSelectThread={(tid) => setActiveThreadId(tid)}
-          onCreateThread={(scope) => void handleCreateThread(scope)}
+          onClose={compact ? closeThreadList : undefined}
+          onSelectThread={(tid) => { closeThreadList(); setActiveThreadId(tid); }}
+          onCreateThread={(scope) => { closeThreadList(); void handleCreateThread(scope); }}
           onRenameThread={handleRenameThread}
           onTogglePin={handleTogglePin}
           onPromoteScratch={handlePromoteScratch}
@@ -771,7 +773,7 @@ export function MainBotPage({
           effectiveThreadId={effectiveThreadId}
           statusBanner={statusBanner}
           diff={diff}
-          onToggleSidebar={() => setSidebarOpen((v) => !v)}
+          onToggleSidebar={toggleSidebar}
           onToggleRight={() => {
             setUserActionRevision((r) => r + 1);
             setRightOpen((v) => !v);
@@ -890,11 +892,13 @@ export function MainBotPage({
         <MainBotRightSurface
           key={checkoutId || projectId}
           operations={{
-            onThread: setActiveThreadId, backend: provider, draft,
+            onThread: (id) => { setActiveThreadId(id); if (compact) setRightOpen(false); },
+            backend: provider, model: selectedModel, effort: selectedEffort, draft,
             screenshot: screenshot?.label, screenshotDataUrl: screenshot?.dataUrl,
             pageAnnotation: annotation?.value,
             onDraft: (text) => {
               setDraft((value) => [value.trim(), text].filter(Boolean).join("\n\n"));
+              if (compact) setRightOpen(false);
               flashStatus(t("Added to your draft. Review before sending."));
             },
           }}

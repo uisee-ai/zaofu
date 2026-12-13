@@ -34,6 +34,7 @@ interface ThreadAttentionSidebarProps {
   gitHooks?: MainBotGitHooksStatus | null;
   includeArchived: boolean;
   onToggleIncludeArchived: () => void;
+  onClose?: () => void;
   onSelectThread: (threadId: string) => void;
   onCreateThread: (scopeKind: "project" | "scratch") => void;
   onRenameThread: (threadId: string, title: string) => Promise<void>;
@@ -78,6 +79,7 @@ export function ThreadAttentionSidebar({
   gitHooks,
   includeArchived,
   onToggleIncludeArchived,
+  onClose,
   onSelectThread,
   onCreateThread,
   onRenameThread,
@@ -360,6 +362,9 @@ export function ThreadAttentionSidebar({
             <FilePlus2 size={14} strokeWidth={1.9} />
             <span>Scratch</span>
           </button>
+          {onClose && <button type="button" className="mb-icon-btn" aria-label={t("Close thread list")} onClick={onClose}>
+            <X size={16} />
+          </button>}
         </div>
 
         <div className="mb-search-box">

@@ -146,10 +146,29 @@ def test_ci_deduplication_provenance_and_late_versions(order_project):
     assert main_bot_ci.ci_summary(ctx.state_dir, "default", "orders")[0]["status"] == "needs_evidence"
 
 
+@pytest.fixture
+def analysis_catalog(monkeypatch):
+    # The host-configured default was unavailable with the account in the reported failure.
+    catalog = {
+        "backend": "codex-headless", "session_defaults": {"model": "gpt-6.2-astra", "effort": "xhigh"},
+        "models": [
+            {"model": "gpt-6-astra", "default": True, "default_effort": "medium", "efforts": ["medium", "high"]},
+            {"model": "gpt-other", "default_effort": "high", "efforts": ["high"]},
+        ],
+    }
+
+    def fetch(root, *, backend, state_dir, thread_key):
+        assert backend == "codex-headless" and thread_key == "orders"
+        return catalog
+
+    monkeypatch.setattr("zf.web.main_bot_runtime.provider_model_catalog", fetch)
+    return catalog
+
+
 @pytest.mark.parametrize("kind,mode", [
     ("mode", "worker"), ("impact", "workflow"), ("ci", "direct"), ("bug", "direct"),
 ])
-def test_agent_analysis_checked_without_dispatch(order_project, monkeypatch, kind, mode):
+def test_agent_analysis_checked_without_dispatch(order_project, monkeypatch, analysis_catalog, kind, mode):
     ctx, client = order_project
     root = ctx.project_root
     checkout = client.get(_API).json()["default_id"]
@@ -167,7 +186,8 @@ def test_agent_analysis_checked_without_dispatch(order_project, monkeypatch, kin
     def provider(**kwargs):
         return KanbanHeadlessAgent(state_dir=ctx.state_dir, project_root=root, backends={"codex-headless": Backend()})
     monkeypatch.setattr("zf.web.observability.create_observed_headless_agent", provider)
-    payload = {"checkout_id": checkout, "kind": kind, "backend": "codex-headless", "objective": "Reject negatives"}
+    payload = {"checkout_id": checkout, "kind": kind, "backend": "codex-headless", "objective": "Reject negatives",
+               "model": "gpt-6-astra", "reasoning_effort": "high"}
     if kind == "ci":
         path, key, fields = wait_ci(client, _git(root, "rev-parse", "HEAD"), "run")
         outcome = client.post(path, headers=key, json={**fields, "result": "failed", "source_ref": "logs/test",
@@ -189,6 +209,10 @@ def test_agent_analysis_checked_without_dispatch(order_project, monkeypatch, kin
     assert data["advice"] == advice and len(calls) == 1 and calls[0][1] == root
     assert "Reject negatives" in calls[0][0]
     assert calls[0][3]["strict_read_only"] is True
+    assert calls[0][3]["model"] == "gpt-6-astra" and calls[0][3]["thinking_level"] == "high"
+    saved = json.loads((ctx.state_dir / data["artifact_ref"]["ref"]).read_text())
+    for selected in (data, saved):
+        assert (selected["model"], selected["reasoning_effort"]) == ("gpt-6-astra", "high")
     if kind == "ci":
         assert "negative quantity failed" in calls[0][0] and data["ci"]["evidence_ref"]
     assert (ctx.state_dir / data["artifact_ref"]["ref"]).is_file()
@@ -201,6 +225,12 @@ def test_agent_analysis_checked_without_dispatch(order_project, monkeypatch, kin
         assert encoded not in (ctx.state_dir / "events.jsonl").read_text()
         assert client.post(url, headers=_AUTH, json={**verify, "image_data_url": ""}).status_code == 409
     assert client.post(url, headers=_AUTH, json=verify).status_code == 200
+    for changed in ({"model": "gpt-other"}, {"reasoning_effort": "medium"}):
+        assert client.post(url, headers=_AUTH, json={**verify, **changed}).status_code == 409
+    previous_model = analysis_catalog["models"].pop(0)
+    assert client.post(url, headers=_AUTH, json=verify).status_code == 409
+    assert client.post(url, headers=_AUTH, json=payload).status_code == 409
+    analysis_catalog["models"].insert(0, previous_model)
     assert client.post(url, headers=_AUTH, json={**verify, "verify_ref": "../other"}).status_code == 409
     artifact = ctx.state_dir / data["artifact_ref"]["ref"]
     artifact.write_text("{}")
@@ -211,3 +241,106 @@ def test_agent_analysis_checked_without_dispatch(order_project, monkeypatch, kin
     advice["tasks"] = ["other-thread"]
     assert client.post(url, headers=_AUTH, json=payload).status_code == 409
     assert not any(e.type == "workflow.invoke.accepted" for e in event_log_from_project(ctx.state_dir).read_all())
+
+
+def test_analysis_catalog_defaults_invalid_pairs_and_safe_provider_errors(order_project, monkeypatch, analysis_catalog):
+    ctx, client = order_project
+    checkout = client.get(_API).json()["default_id"]
+    payload = {"checkout_id": checkout, "kind": "mode", "backend": "codex-headless",
+               "objective": "Fix totals", "confirmed": True}
+    url = _OP + "analyze"
+    calls = []
+    errors = []
+
+    class Agent:
+        def run_turn(self, **kwargs):
+            calls.append(kwargs)
+            issue = errors.pop() if errors else ""
+            if isinstance(issue, Exception):
+                raise issue
+            return HeadlessTurnResult(
+                ok=not issue, status="failed" if issue else "completed", backend="codex-headless", thread_id="turn",
+                provider_session_id="s", messages=[], usage={}, error=issue,
+                reply=json.dumps(dict(mode="direct", reason="One file", tasks=[], files=["order"], tests=[],
+                                      risks=[], questions=[], steps=["Check totals"])),
+            )
+
+    monkeypatch.setattr("zf.web.observability.create_observed_headless_agent", lambda **_: Agent())
+    for bad in ({"model": "--model"}, {"model": 1}, {"model": ""}, {"model": "gpt-6.2-astra"},
+                {"model": "gpt-other", "reasoning_effort": "medium"}, {"reasoning_effort": "unsupported"},
+                {"reasoning_effort": ["high"]}, {"model": "gpt-6-astra", "reasoning_effort": None}):
+        assert client.post(url, headers=_AUTH, json={**payload, **bad}).status_code == 409
+    assert not calls
+    response = client.post(url, headers=_AUTH, json=payload)
+    assert response.status_code == 200, response.text
+    assert (response.json()["model"], response.json()["reasoning_effort"]) == ("gpt-6-astra", "medium")
+    assert (calls[-1]["model"], calls[-1]["thinking_level"]) == ("gpt-6-astra", "medium")
+    analysis_catalog["session_defaults"] = {"model": "gpt-other", "effort": "high"}
+    for issue, reason in (
+        ('{"code":"model_not_found","message":"account private@example.org TOKEN=secret-value"}', "model"),
+        (RuntimeError("401 Unauthorized /home/private TOKEN=secret-value"), "sign in"),
+        ("429 rate_limit_exceeded TOKEN=secret-value", "rate limit"),
+        (TimeoutError("private timeout"), "timed out"),
+    ):
+        errors.append(issue)
+        error = client.post(url, headers=_AUTH, json=payload)
+        assert error.status_code == 409 and "gpt-other" in error.text and reason in error.text.lower()
+        assert "private" not in error.text and "secret-value" not in error.text
+    assert len(calls) == 5
+    analysis_catalog["models"] = []
+    assert client.post(url, headers=_AUTH, json=payload).status_code == 409
+    assert len(calls) == 5
+
+
+def test_claude_read_only_adapters_keep_model_and_effort(tmp_path, monkeypatch):
+    import shlex
+    import sys
+    from dataclasses import dataclass
+
+    from zf.web.claude_sdk_headless import ClaudeSdkHeadlessBackend
+    from zf.web.headless_agent import ClaudeHeadlessBackend
+
+    monkeypatch.delenv("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD", raising=False)
+    monkeypatch.setenv("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_MODEL", "host-default")
+    options_seen = []
+
+    class SDK:
+        @dataclass
+        class ClaudeAgentOptions:
+            cwd: str
+            system_prompt: dict
+            can_use_tool: object
+            tools: list
+            permission_mode: str
+            model: str
+            effort: str
+
+        @staticmethod
+        async def query(*, prompt, options):
+            options_seen.append(options)
+            yield {"session_id": "fake", "content": [{"type": "text", "text": "ok"}]}
+
+    kwargs = dict(prompt="Read only", cwd=tmp_path, system_prompt="System", thread_id="t1",
+                  provider_session_id="", on_message=None, on_session_id=lambda _: None, timeout_s=5,
+                  model="claude-sonnet-4-6", thinking_level="medium", permission_profile="read_only",
+                  strict_read_only=True)
+    script = tmp_path / "capture.py"
+    script.write_text(
+        "import json, sys\n"
+        "sys.stdin.readline()\n"
+        "with open('args.json', 'w') as f: json.dump(sys.argv, f)\n"
+        "print(json.dumps({'type':'result','session_id':'demo','result':'ok'}), flush=True)\n"
+    )
+    cli = ClaudeHeadlessBackend(command=shlex.join([sys.executable, str(script)]))
+    agent = ClaudeSdkHeadlessBackend(sdk_module=SDK(), cli_fallback=cli)
+    monkeypatch.setenv("ZF_KANBAN_AGENT_CLAUDE_DRIVER", "sdk")
+    assert agent.run_turn(**kwargs).ok
+    assert options_seen[0].model == kwargs["model"] and options_seen[0].effort == "medium"
+    assert options_seen[0].tools == ["Read", "Glob", "Grep"]
+    assert options_seen[0].system_prompt["append"] == "System"
+    monkeypatch.setenv("ZF_KANBAN_AGENT_CLAUDE_DRIVER", "cli")
+    assert agent.run_turn(**kwargs).ok
+    captured = json.loads((tmp_path / "args.json").read_text())
+    assert captured[captured.index("--model") + 1] == kwargs["model"] and "host-default" not in captured
+    assert captured[captured.index("--effort") + 1] == "medium"
+    assert "host-default" in cli.build_args(thread_id="other")

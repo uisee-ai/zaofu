@@ -2,14 +2,15 @@ import { useEffect, useRef, useState } from "react";
 import { Clipboard, RefreshCw } from "lucide-react";
 import { mbFetch } from "../../api/mainBotClient";
 import { useUiPreferences } from "../../app/UiPreferences";
+import { AnalysisNotice, analysisSettings, canAnalyze, type AnalysisModel } from "./AnalysisModel";
 import { BugRegression } from "./BugRegression";
 import { ProjectEvidence } from "./ProjectEvidence";
 import { RecoveryPanel } from "./RecoveryPanel";
 import "./OperationsPanel.css";
 
-export type OperationsContext = {
+export type OperationsContext = AnalysisModel & {
   onThread: (id: string) => void; onDraft: (text: string) => void;
-  backend: string; draft: string; screenshot?: string; screenshotDataUrl?: string; pageAnnotation?: string;
+  draft: string; screenshot?: string; screenshotDataUrl?: string; pageAnnotation?: string;
 };
 type Scope = OperationsContext & {
   projectId: string; threadId: string; checkoutId?: string; head?: string; onRefresh: () => Promise<void>;
@@ -20,11 +21,15 @@ const sections = {
 };
 type Section = keyof typeof sections;
 
-function useOperation({ projectId, threadId, checkoutId }: Scope) {
+function useOperation({ projectId, threadId, checkoutId }: Scope, selection?: string) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const current = useRef<AbortController>();
-  useEffect(() => () => current.current?.abort(), []);
+  useEffect(() => {
+    setError("");
+    setBusy(false);
+    return () => current.current?.abort();
+  }, [selection]);
   async function run<T>(action: string, body: Record<string, unknown> = {}) {
     current.current?.abort();
     const controller = new AbortController();
@@ -124,13 +129,18 @@ type Advice = {
   version: string; head: string; tree: string; artifact_ref: { ref: string };
 };
 
-function Analysis({ scope, check }: { scope: Scope; check?: Check }) {
+function Analysis({ scope, check, repair }: {
+  scope: Scope; check?: Check; repair?: { source_thread: string; repair_id: string };
+}) {
   const { t } = useUiPreferences();
-  const { run, busy, error } = useOperation(scope);
-  const [kind, choose] = useState(check ? "ci" : "impact");
-  const [objective, edit] = useState(check ? "" : scope.draft);
+  const settings = analysisSettings(scope);
+  const selection = JSON.stringify(settings);
+  const { run, busy, error } = useOperation(scope, selection);
+  const [kind, choose] = useState(check ? "ci" : repair ? "history" : "impact");
+  const [objective, edit] = useState(check ? "" : repair ? t("Does this repair apply to the current worktree?") : scope.draft);
   const [result, setResult] = useState<Advice>();
-  const body = { kind, objective, backend: scope.backend, check_id: check?.id, confirmed: true };
+  useEffect(() => setResult(undefined), [selection]);
+  const body = { ...settings, ...repair, kind, objective, check_id: check?.id, confirmed: true };
   const fields = Object.keys(labels) as (keyof typeof labels)[];
   const advice = result?.advice;
   async function apply() {
@@ -146,18 +156,21 @@ function Analysis({ scope, check }: { scope: Scope; check?: Check }) {
     scope.onDraft(text);
   }
   return <div className="mb-ops-form">
-    {!check && <>
+    {!check && !repair && <>
       <div className="mb-ops-nav">{[["impact", "Change impact"], ["mode", "Execution mode"]].map(([key, label]) =>
         <button key={key} aria-pressed={kind === key} disabled={busy} onClick={() => { choose(key); setResult(undefined); }}>{t(label)}</button>)}</div>
       <label>{t("Proposed requirement or objective")}<textarea value={objective} maxLength={4000} rows={5} disabled={busy}
         onChange={e => { edit(e.target.value); setResult(undefined); }}/></label>
     </>}
-    <small>{scope.backend} · {t("Uses a read-only Agent and may incur model costs. No dispatch or changes.")}</small>
-    <button className="mb-ops-primary" disabled={busy || (!check && !objective.trim())}
-      onClick={async () => { setResult(undefined); setResult(await run<Advice>("analyze", body)); }}>
-      {t(busy ? "Working…" : check ? "Investigate CI result" : "Analyze with Agent")}
+    <AnalysisNotice selection={scope} error={error} />
+    <button className="mb-ops-primary" disabled={busy || !canAnalyze(scope) || (!check && !objective.trim())}
+      onClick={async () => {
+        setResult(undefined);
+        const next = await run<Advice>("analyze", body);
+        if (next) setResult(next);
+      }}>
+      {t(busy ? "Working…" : check ? "Investigate CI result" : repair ? "Compare with current worktree" : "Analyze with Agent")}
     </button>
-    {error && <p role="alert">{error}</p>}
     {advice && result && <>
       <section><strong>{t(modeLabels[advice.mode])}</strong>
         <p>{advice.reason}</p>
@@ -231,14 +244,16 @@ function Checks({ scope }: { scope: Scope }) {
 export function OperationsPanel(scope: Scope) {
   const { t } = useUiPreferences();
   const [tab, setTab] = useState<Section>("recovery");
-  const key = JSON.stringify([scope.projectId, scope.threadId, scope.checkoutId, scope.backend]);
+  const key = JSON.stringify([scope.projectId, scope.threadId, scope.checkoutId]);
   return <section className="mb-surface-pane mb-operations" data-testid="mb-pane-operations">
     <nav className="mb-ops-nav" aria-label={t("Operations")}>
       {(Object.keys(sections) as Section[]).map(k => <button data-testid={"mb-ops-" + k} key={k} aria-pressed={tab === k}
         onClick={() => setTab(k)}>{t(sections[k])}</button>)}
     </nav>
     {tab === "recovery" ? <RecoveryPanel {...scope} />
-      : tab === "evidence" ? <ProjectEvidence {...scope} />
+      : tab === "evidence" ? <ProjectEvidence {...scope}
+        compare={scope.checkoutId ? (thread, id) => <Analysis key={JSON.stringify([key, thread, id])}
+          scope={scope} repair={{ source_thread: thread, repair_id: id }} /> : undefined} />
       : !scope.checkoutId ? <p>{t("Select a Git workspace first.")}</p>
       : tab === "handoff" ? <Handoff key={key} scope={scope} />
       : tab === "analysis" ? <Analysis key={key} scope={scope} />

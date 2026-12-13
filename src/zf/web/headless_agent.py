@@ -439,6 +439,7 @@ class ClaudeHeadlessBackend:
         provider_session_id: str = "",
         system_prompt: str = "",
         thinking_level: str = "",
+        model: str = "",
         permission_profile: str = "read_only",
         strict_read_only: bool = False,
     ) -> list[str]:
@@ -479,7 +480,7 @@ class ClaudeHeadlessBackend:
             args.extend(["--tools", tools])
         if system_prompt:
             args.extend(["--append-system-prompt", system_prompt])
-        model = os.environ.get("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_MODEL", "").strip()
+        model = model or os.environ.get("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_MODEL", "").strip()
         if model:
             args.extend(["--model", model])
         if thinking_level:
@@ -505,6 +506,7 @@ class ClaudeHeadlessBackend:
         execution_deadline: float | None = None,
         image_inputs: list[dict[str, str]] | None = None,
         thinking_level: str = "",
+        model: str = "",
         run_id: str = "",
         run_thread_id: str = "",
         project_id: str = "",
@@ -517,6 +519,7 @@ class ClaudeHeadlessBackend:
             provider_session_id=provider_session_id,
             system_prompt=system_prompt,
             thinking_level=thinking_level,
+            model=model,
             permission_profile=permission_profile,
             strict_read_only=strict_read_only,
         )

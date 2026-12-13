@@ -866,9 +866,17 @@
   .mb-shell.has-sidebar.has-right {
     grid-template-columns: minmax(0, 1fr);
   }
-  .mb-sidebar,
-  .mb-right-surface {
+  .mb-shell.has-sidebar .mb-center-column,
+  .mb-shell.has-right .mb-center-column {
     display: none;
+  }
+  .mb-sidebar-cta-row {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+  }
+  .mb-right-surface {
+    min-width: 0;
+    border-left: 0;
   }
   .mb-starter-grid {
     grid-template-columns: minmax(0, 1fr);

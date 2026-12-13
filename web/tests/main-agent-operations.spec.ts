@@ -8,6 +8,12 @@ test("handoff requires evidence, CI registration is scoped and analysis goes to 
   const scope = { project_id: "ui-review", thread_id: "orders" };
   const head = "c".repeat(40);
   const sent: Record<string, unknown>[] = [];
+  await page.route("**/main-bot/model-catalog?**", r => r.fulfill({ json: {
+    backend: "codex-headless", models: [
+      { model: "gpt-6.2-astra", label: "GPT-6.2-Astra", default: true, default_effort: "medium", efforts: ["medium"] },
+      { model: "gpt-6-astra", label: "GPT-6-Astra", default_effort: "medium", efforts: ["medium", "high"] },
+    ],
+  } }));
   await page.route("**/main-bot/overview*", r => r.fulfill({ json: {
     ...scope, default_thread_id: "orders", conversation_id: "kanban-agent:ui-review",
     threads: [], counts: {}, child_activities: [], git_hooks: {},
@@ -41,6 +47,9 @@ test("handoff requires evidence, CI registration is scoped and analysis goes to 
       case "ci-list": return r.fulfill({ json: { items: [check] } });
       case "ci-wait": return r.fulfill({ json: { ...check, id: "check-2", callback_token: "fixture-only" } });
       case "analyze":
+        if (body.model === "gpt-6.2-astra") return r.fulfill({ status: 409, json: {
+          detail: "The provider rejected this model. Choose another model in chat. · gpt-6.2-astra",
+        } });
         if (body.verify_version) return r.fulfill({ json: { version: "v2" } });
         return r.fulfill({ json: { head, version: "v2", tree: "version2", artifact_ref: { ref: "analysis.json" },
           advice: { mode: "worker", reason: "One isolated change", tasks: ["orders"], files: ["total.cjs"],
@@ -80,18 +89,34 @@ test("handoff requires evidence, CI registration is scoped and analysis goes to 
   await expect(panel.getByLabel("X-ZF-CI-Token")).toHaveCount(0);
   expect(sent.find(s => s.op === "ci-wait")).toMatchObject({ head, check: "integration", run_id: "run-6" });
   await button("Investigate CI result").click();
+  await expect(panel.getByRole("alert")).toContainText("Choose another model in chat. · gpt-6.2-astra");
+  const picker = page.getByTestId("agent-model-picker");
+  const menu = page.getByRole("dialog", { name: "Choose agent and model" });
+  await picker.click();
+  await menu.getByRole("button", { name: "Codex · GPT-6-Astra", exact: true }).click();
+  await menu.getByRole("button", { name: "High", exact: true }).click();
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+  await expect(panel.getByTestId("mb-analysis-model")).toContainText("gpt-6-astra · high");
+  await button("Investigate CI result").click();
   await expect(panel).toContainText("One isolated change");
   await button("Plan a change").click();
   await panel.getByLabel("Proposed requirement or objective").fill("Reject negatives");
   await button("Analyze with Agent").click();
   await expect(panel).toContainText("negative input");
+  await picker.click();
+  await menu.getByRole("button", { name: "Medium", exact: true }).click();
+  await expect(button("Check version and add to draft")).toHaveCount(0);
+  await expect(panel.getByLabel("Proposed requirement or objective")).toHaveValue("Reject negatives");
   await button("Execution mode").click();
   await button("Analyze with Agent").click();
   await expect(panel).toContainText("One worker");
   await page.screenshot({ path: info.outputPath("analysis.png") });
   await button("Check version and add to draft").click();
   await expect(page.getByTestId("mb-composer-textarea")).toHaveValue(/Reject negatives[\s\S]*Verify cart/);
-  expect(sent.filter(s => s.op === "analyze").map(s => s.kind)).toEqual(["ci","impact","mode","mode"]);
+  expect(sent.filter(s => s.op === "analyze").map(s => [s.kind, s.model, s.reasoning_effort])).toEqual([
+    ["ci", "gpt-6.2-astra", "medium"], ["ci", "gpt-6-astra", "high"], ["impact", "gpt-6-astra", "high"],
+    ["mode", "gpt-6-astra", "medium"], ["mode", "gpt-6-astra", "medium"],
+  ]);
   expect(sent.at(-1)).toMatchObject({ verify_version: "v2", verify_ref: "analysis.json" });
   expect(writes.some(w => w.path.endsWith("chat-orchestrator"))).toBeFalsy();
   expect(errors).toEqual([]);

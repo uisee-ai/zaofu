@@ -134,7 +134,8 @@ test("Agent sees only selected bug material, verifies its version and never runs
   const generate = panel.getByRole("button", { name: "Generate reproduction steps" });
   await generate.click();
   await expect(panel).toContainText("Enter a price and quantity");
-  expect(calls[0]).toMatchObject({ kind: "bug", confirmed: true, checkout_id: "primary" });
+  expect(calls[0]).toMatchObject({ kind: "bug", confirmed: true, checkout_id: "primary",
+    backend: "codex-headless", model: "gpt", reasoning_effort: "medium" });
   expect(calls[0].image_data_url).toBeUndefined();
   expect(calls[0].objective).not.toMatch(/private|Separate draft|cart.png/);
   await image.check();

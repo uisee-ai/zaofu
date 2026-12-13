@@ -6,6 +6,7 @@ import hashlib
 import json
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -166,6 +167,72 @@ def test_source_bounded_redacted_and_shared_with_real_new_turn(lab):
         assert source["text"] in prompts[-1] and source["digest"] in prompts[-1]
     for hidden in ("memory-secret", "repo-secret", "managed worker command", "another project's contents"):
         assert hidden not in prompts[-1] and hidden not in str(sources)
+
+    memory.write_text("New release: recheck totals at checkout.")
+    (root / "README.md").write_text("Order rules revision 2")
+    send("What changed?", thread_key="release-2").raise_for_status()
+    assert "Order rules revision 2" in prompts[-1] and "New release" in prompts[-1]
+    assert "Prefer integration tests." not in prompts[-1] and "Orders project" not in prompts[-1]
+
+    # A second project with the same relative paths must see its own notes only.
+    other = root.parent / "billing"
+    other.mkdir()
+    other_state = other / "billing-state"
+    other_memory = MainBotMemoryStore(other_state).memory_path
+    other_memory.parent.mkdir(parents=True, exist_ok=True)
+    other_memory.write_text("Billing notes")
+    from zf.web.main_bot_memory import build_memory_prompt_section
+    section = build_memory_prompt_section(other_state, project_root=other)
+    assert "Billing notes" in section and "New release" not in section
+    assert "Billing notes" not in build_memory_prompt_section(state, project_root=root)
+
+
+def test_history_advice_reloads_original_pair_and_current_tree(lab, monkeypatch):
+    client, send, view, _, _, cwd, state = lab
+    send("Calculate total").raise_for_status()
+    (cwd / "test_total.py").write_text("from pathlib import Path\n"
+                                        "def test_quantity(): assert 'RangeError' in Path('total.cjs').read_text()\n")
+    def run(name):
+        return client.post(URL + "/checks", headers=AUTH, json=_request(view(), name)).json()["check"]
+
+    red = run("before")
+    (cwd / "total.cjs").write_text("module.exports = (p,q) => { if(q<0) throw new RangeError(); return p*q; };")
+    green = run("after")
+    assert green["previous_failure_id"] == red["id"]
+    calls = []
+
+    def advise(**kwargs):
+        calls.append(kwargs)
+        reply = dict(reason="Check the current environment", mode="direct", steps=["run test_quantity"],
+                     files=[], tasks=[], tests=[], risks=[], questions=[])
+        return SimpleNamespace(ok=True, incomplete=False, reply=json.dumps(reply))
+
+    monkeypatch.setattr("zf.web.main_bot_runtime.provider_model_catalog",
+                        lambda *a, **kw: {"backend": "codex-headless", "models": [{"model": "gpt-6-astra", "efforts": ["high"]}]})
+    monkeypatch.setattr("zf.web.observability.create_observed_headless_agent",
+                        lambda **kw: SimpleNamespace(run_turn=advise))
+    endpoint = API + "/threads/orders/operations/analyze"
+    body = {"checkout_id": view()["checkout_id"], "kind": "history", "backend": "codex-headless",
+            "objective": "Does this repair apply?", "confirmed": True,
+            "source_thread": "orders", "repair_id": green["id"]}
+    for invalid in ({"source_thread": "private"}, {"repair_id": red["id"]}, {"repair_id": ""}):
+        assert client.post(endpoint, headers=AUTH, json={**body, **invalid}).status_code == 409
+    assert not calls
+    response = client.post(endpoint, headers=AUTH, json=body)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    call, = calls
+    assert call["permission_profile"] == "read_only"
+    assert all(v in call["message"] for v in (red["tree"], green["tree"], "RangeError", red["digest"]))
+    verify = {**body, "verify_version": result["version"], "verify_ref": result["artifact_ref"]["ref"]}
+    assert client.post(endpoint, headers=AUTH, json=verify).status_code == 200
+    (cwd / "total.cjs").write_text("// new version")
+    assert client.post(endpoint, headers=AUTH, json=verify).status_code == 409
+    store = AgentArtifactStore(state)
+    proof = store.get(red["artifact_ref"].split("//")[1], project_id="default")
+    store._storage_path(proof["storage_ref"]).write_text("invalid previous failure")
+    assert client.post(endpoint, headers=AUTH, json=body).status_code == 409
+    assert len(calls) == 1
 
 
 def test_handoff_and_run_status_recheck_latest_proof_and_untested_files(lab):

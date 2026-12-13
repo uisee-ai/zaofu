@@ -16,6 +16,11 @@ test("distinguish PR links, mentions and verified attempts, inspect read-only cl
       branch: "order-fix", workdir: "/work/old", missing: true, created_at: stamp,
     })),
   };
+  await page.route("**/main-bot/model-catalog?**", r => r.fulfill({ json: {
+    backend: "codex-headless", models: [
+      { model: "gpt-6-astra", label: "GPT-6-Astra", default: true, default_effort: "medium", efforts: ["medium"] },
+    ],
+  } }));
   await page.route("**/main-bot/overview*", (route) => route.fulfill({ json: {
     project_id: "ui-review", conversation_id: "kanban-agent:ui-review", default_thread_id: "orders",
     counts: {}, threads: [], child_activities: [], git_hooks: {},
@@ -48,13 +53,20 @@ test("distinguish PR links, mentions and verified attempts, inspect read-only cl
     };
     const checks = [
       { ...check, id: "green", tree: "fixed", status: "passed", verified: true, needs_recheck: true,
-        output: "Docker browser ready", previous_failure_id: "red" },
+        output: "Docker browser ready", previous_failure_id: "red", repair_diff: "+channel: chromium" },
       { ...check, id: "red", tree: "broken", status: "failed", output: "Docker browser failed" },
     ];
     return route.fulfill({ json: {
       current, threads: params.get("q") ? [{ ...thread, checks: kind === "history" ? checks : [] }] : [],
       mentions: [{ thread_id: "discussion", message_id: "m1", created_at: stamp, role: "user", snippet: "See " + pr }],
     } });
+  });
+  const comparisons: Record<string, unknown>[] = [];
+  await page.route("**/operations/analyze", r => {
+    comparisons.push(r.request().postDataJSON());
+    return r.fulfill({ json: { head: "rev-three", tree: "new", version: "3", artifact_ref: { ref: "proof" },
+      advice: { mode: "direct", reason: "Version changed. Repeat the check.", tasks: [], files: [], tests: [],
+        risks: [], questions: [], steps: ["Start Chromium"] } } });
   });
   await page.goto("/?project=ui-review&page=chat");
   await expect(page.getByRole("combobox", { name: "Worktree" })).toHaveValue("primary");
@@ -82,6 +94,12 @@ test("distinguish PR links, mentions and verified attempts, inspect read-only cl
   await panel.getByText("Recheck required", { exact: false }).click();
   await expect(panel.getByText("Docker browser ready")).toBeVisible();
   await expect(panel).toContainText("124.0");
+  await panel.getByRole("button", { name: "Compare with current worktree" }).click();
+  await expect(panel).toContainText("Version changed. Repeat the check.");
+  expect(comparisons).toHaveLength(1);
+  expect(comparisons[0]).toMatchObject({ source_thread: thread.thread_id, repair_id: "green", kind: "history",
+    checkout_id: "primary", confirmed: true });
+  expect(comparisons[0]).not.toHaveProperty("repair_diff");
   await page.screenshot({ path: info.outputPath("history-recheck.png") });
   await panel.getByTestId("mb-evidence-worktrees").click();
   await expect(panel.getByTestId("mb-evidence-tree")).toHaveCount(4);

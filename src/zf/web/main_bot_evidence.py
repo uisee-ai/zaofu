@@ -175,6 +175,34 @@ def _checks(ctx: Any, conn: sqlite3.Connection, project: str, allowed: set[str],
     return by_thread
 
 
+def repair_evidence(ctx: Any, project: str, source: str, check_id: str, checkout: str) -> dict:
+    """Reload the failure and its verified repair, scoped to the original project and thread."""
+    invalid = "Choose a verified repair with the original failure and diff still available."
+    if not isinstance(source, str) or not isinstance(check_id, str) or not re.fullmatch(r"[a-f0-9]{32}", check_id):
+        raise ValueError(invalid)
+    threads = MainBotThreadMetaStore(ctx.state_dir).list_threads(
+        project_id=project, conversation_id=f"kanban-agent:{project}", include_archived=True,
+    )
+    if not any(row["thread_id"] == source for row in threads):
+        raise ValueError(invalid)
+    with closing(connect(ctx.state_dir)) as conn:
+        checks = _checks(ctx, conn, project, {source}, [], {}, {source}, []).get(source, [])
+    repair = next((c for c in checks if c["id"] == check_id and c.get("repair_diff")), None)
+    if not repair:
+        raise ValueError(invalid)
+    failure = next(c for c in checks if c["id"] == repair["previous_failure_id"])
+    keys = ("id", "head", "tree", "checkout_id", "command", "path", "environment", "digest", "artifact_ref")
+    return {
+        "source_thread": source,
+        "failed": {**{key: failure[key] for key in keys}, "output": failure["output"][-2500:]},
+        "passed": {key: repair[key] for key in keys},
+        "diff": service_output(repair["repair_diff"]),
+        "truncated": repair["diff_truncated"],
+        "same_checkout": checkout == repair["checkout_id"],
+        "current_environment": check_environment(resolve_checkout(ctx.project_root, checkout)),
+    }
+
+
 def _executions(ctx: Any, conn: sqlite3.Connection, project: str, matched: set[str],
                 trees: dict[str, dict]) -> dict[str, list[dict]]:
     grouped: dict[str, list[dict]] = {tid: [] for tid in matched}

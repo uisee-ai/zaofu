@@ -120,6 +120,7 @@ class ClaudeSdkHeadlessBackend:
                 execution_deadline=execution_deadline,
                 image_inputs=image_inputs,
                 thinking_level=thinking_level,
+                **({"model": model} if model else {}),
                 run_id=run_id,
                 run_thread_id=run_thread_id,
                 project_id=project_id,
@@ -149,6 +150,7 @@ class ClaudeSdkHeadlessBackend:
                 on_message=on_message,
                 timeout_s=timeout_s,
                 model=model,
+                thinking_level=thinking_level,
                 run_id=run_id,
                 run_thread_id=run_thread_id,
                 project_id=project_id,
@@ -172,6 +174,7 @@ class ClaudeSdkHeadlessBackend:
         on_message: MessageCallback | None,
         timeout_s: float,
         model: str,
+        thinking_level: str,
         run_id: str,
         run_thread_id: str,
         project_id: str,
@@ -226,11 +229,20 @@ class ClaudeSdkHeadlessBackend:
         if strict_read_only:
             option_kwargs.update(permission_mode="plan", tools=["Read", "Glob", "Grep"])
         if system_prompt.strip():
-            option_kwargs["append_system_prompt"] = system_prompt.strip()
+            if strict_read_only and (model or thinking_level) and options_cls and (
+                "system_prompt" in getattr(options_cls, "__dataclass_fields__", {})
+            ):
+                option_kwargs["system_prompt"] = {
+                    "type": "preset", "preset": "claude_code", "append": system_prompt.strip(),
+                }
+            else:
+                option_kwargs["append_system_prompt"] = system_prompt.strip()
         if provider_session_id:
             option_kwargs["resume"] = provider_session_id
         if model:
             option_kwargs["model"] = model
+        if thinking_level:
+            option_kwargs["effort"] = thinking_level
         options = option_kwargs
         if options_cls is not None:
             # An older SDK must fail closed if it cannot enforce the tool list.

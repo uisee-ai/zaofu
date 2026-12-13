@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { ArrowUpRight, RefreshCw, Search } from "lucide-react";
 import { mbFetch } from "../../api/mainBotClient";
 import { useUiPreferences } from "../../app/UiPreferences";
@@ -8,6 +8,7 @@ interface Props {
   projectId: string;
   threadId: string;
   onThread: (threadId: string) => void;
+  compare?: (threadId: string, checkId: string) => ReactNode;
 }
 
 const modes = {
@@ -48,7 +49,7 @@ const short = (value?: string) => value?.slice(0, 9) || "—";
 const date = (value: string) => new Date(value).toLocaleString();
 const env = (values?: Environment) => Object.entries(values || {}).map(([k, v]) => k + " " + v).join(" · ") || "—";
 
-function CheckResult({ check, previous }: { check: Check; previous?: Check }) {
+function CheckResult({ check, previous, children }: { check: Check; previous?: Check; children?: ReactNode }) {
   const { t } = useUiPreferences();
   const valid = check.verified && !check.needs_recheck;
   return <details data-testid="mb-evidence-check">
@@ -68,6 +69,7 @@ function CheckResult({ check, previous }: { check: Check; previous?: Check }) {
         {check.diff_truncated && <small>{t("Diff truncated")}</small>}
         <pre className="mb-code-block mono">{check.repair_diff}</pre>
       </details>}
+      {check.repair_diff && check.verified && previous?.status === "failed" && children}
       <div>{t("Exit code")} {check.exit_code ?? "—"} · {check.artifact_ref}</div>
       <small>{check.digest}</small>
       {check.truncated && <small>{t("Showing the end of the output")}</small>}
@@ -97,7 +99,7 @@ function WorktreePreview({ results }: { results: Results }) {
   </>;
 }
 
-function EvidenceSearch({ projectId, threadId, onThread, kind }: Props & { kind: Mode }) {
+function EvidenceSearch({ projectId, threadId, onThread, compare, kind }: Props & { kind: Mode }) {
   const { t } = useUiPreferences();
   const [input, setInput] = useState("");
   const [query, setQuery] = useState("");
@@ -197,7 +199,9 @@ function EvidenceSearch({ projectId, threadId, onThread, kind }: Props & { kind:
           <strong>{t("Independent tests")} · {thread.checks.length}</strong>
           {!thread.checks.length && <small>{t("Unverified")}</small>}
           {thread.checks.map((check) => <CheckResult key={check.id} check={check}
-            previous={thread.checks.find((item) => item.id === check.previous_failure_id)} />)}
+            previous={thread.checks.find((item) => item.id === check.previous_failure_id)}>
+            {compare?.(thread.thread_id, check.id)}
+          </CheckResult>)}
         </article>)}
         <strong>{t("Chat mentions · unverified")} · {results.mentions?.length || 0}</strong>
         {results.mentions?.map((mention) => <article key={mention.message_id} data-testid="mb-evidence-mention">
