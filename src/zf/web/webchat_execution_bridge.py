@@ -177,7 +177,7 @@ def schedule_durable_webchat_recovery(
     answered_candidates = (
         [
             item for item in all_resume_queued
-            if str(item.get("terminal_reason") or "") == ""
+            if str(item.get("terminal_reason") or "") in {"", "pending_interaction"}
         ]
         if callable(getattr(store, "list_interactions", None))
         else []
@@ -189,6 +189,7 @@ def schedule_durable_webchat_recovery(
         answered_items = [
             it for it in store.list_interactions(turn_id=turn_id, status="answered", limit=5)
             if str(it.get("kind") or "") == "ask_user"
+            and it.get("attempt_id") == turn.get("current_attempt_id")
         ]
         if not answered_items:
             continue

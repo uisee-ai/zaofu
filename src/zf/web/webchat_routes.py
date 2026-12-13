@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import re
 import threading
 import uuid
@@ -17,6 +18,7 @@ from fastapi.responses import JSONResponse, Response
 from zf.core.events import EventWriter
 from zf.core.events.factory import event_log_from_project
 from zf.core.security.redaction import redact_obj
+from zf.core.state.locks import locked_path
 from zf.core.task.store import TaskStore
 from zf.web.agent_artifact_store import (
     AgentArtifactAccessDenied,
@@ -352,20 +354,34 @@ def build_webchat_router(
                 "consumed": consumed,
                 "resume_requested": payload.get("resume") is not False,
             })
-        current_turn = turns.get(str(item["turn_id"]))
-        # Only the transaction that consumed this answer schedules the provider.
-        # Recovery already handles answered turns left queued after a crash.
         resumed = None
         if consumed and item.get("kind") == "tool_approval":
             woke = TOOL_APPROVAL_BROKER.resolve(interaction_id, item.get("response") or {})
             resumed = {"status": "delivered_to_provider" if woke else "resolved_recorded"}
         elif (
-            consumed
-            and payload.get("resume") is not False
+            payload.get("resume") is not False
             and resume_turn is not None
             and item.get("kind") == "ask_user"
         ):
-            resumed = resume_turn(ctx, current_turn, item)
+            def resume_queued_answer():
+                # Serialize the read and provider claim across web processes.
+                # Bound the number of lock files and never use request paths.
+                turn_id = str(item["turn_id"])
+                slot = hashlib.sha256(turn_id.encode()).hexdigest()[:2]
+                with locked_path(ctx.state_dir / "locks" / ("answer-" + slot)):
+                    current = turns.get(turn_id)
+                    if current.get("state") != "resume_queued":
+                        return None
+                    # Only the original provider attempt can recover a committed
+                    # answer. A replay must not wake a newer question or attempt.
+                    attempt = item.get("attempt_id")
+                    if (not consumed and not attempt) or attempt != current.get("current_attempt_id"):
+                        return None
+                    if current.get("terminal_reason") not in ("", "pending_interaction") or item.get("status") != "answered":
+                        return None
+                    return resume_turn(ctx, current, item)
+
+            resumed = await asyncio.to_thread(resume_queued_answer)
         elif consumed and payload.get("resume") is False:
             resumed = {"status": "resolved_without_resume"}
         elif consumed:

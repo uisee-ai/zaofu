@@ -312,6 +312,19 @@ def test_t05_webchat_interrupted_answer_resumes_on_retry_and_startup_recovery(
     assert retry_again.status_code == 200
     assert len(resumed_calls) == 1
 
+    # A different interaction on the next attempt must not be woken by the old answer.
+    next_question, _ = store_a.request_interaction(
+        turn_id=turn_a["turn_id"], kind="ask_user", interaction_id="q-later",
+        request={"question": "Continue?", "options": ["yes", "no"]})
+    store_a.answer_interaction("q-later", revision=next_question["revision"], response={"answer": "no"})
+    old_retry = client_a.post(
+        "/api/projects/default/webchat/interactions/q-interrupted-a/answer",
+        headers={"X-Zf-Web-Token": "test-token"},
+        json={"revision": q_a["revision"], "response": {"answer": "yes"}},
+    )
+    assert old_retry.status_code == 200 and old_retry.json()["resume"] is None
+    assert len(resumed_calls) == 1 and store_a.get(turn_a["turn_id"])["state"] == "resume_queued"
+
     # Part B: Startup schedule_durable_webchat_recovery also picks up stranded answered resume_queued turns
     state_b = _init_state(tmp_path / "case_b")
     store_b = AgentTurnStore(state_b)
@@ -332,6 +345,8 @@ def test_t05_webchat_interrupted_answer_resumes_on_retry_and_startup_recovery(
         interaction_id="q-interrupted-b",
         request={"question": "Proceed?", "options": ["yes", "no"]},
     )
+    store_b.settle(claim_b, state="waiting_input", reason="pending_interaction",
+                   pending_interaction_id="q-interrupted-b")
     store_b.answer_interaction(
         "q-interrupted-b",
         revision=q_b["revision"],
