@@ -634,3 +634,39 @@
 }
 .web-terminal-quote button:disabled { opacity: 0.5; }
 .web-terminal-input-notice { gap: 8px; }
+
+.terminal-access {
+  width: min(396px, calc(100vw - 32px));
+  margin: auto;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+  color: var(--text);
+  box-shadow: 0 12px 40px var(--shadow);
+}
+.terminal-access::backdrop { background: rgb(0 0 0 / 24%); }
+.terminal-access header, .terminal-access footer { display: flex; align-items: center; gap: 8px; }
+.terminal-access header strong { flex: 1; }
+.terminal-access button:not(.primary-action) {
+  display: inline-flex;
+  padding: 6px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  background: transparent;
+  cursor: pointer;
+}
+.terminal-access button:not(.primary-action):hover { background: var(--secondary); color: var(--text); }
+.terminal-access p { margin: 12px 0 0; color: var(--text-secondary); line-height: 1.6; }
+.terminal-access form { display: grid; gap: 12px; margin-top: 16px; }
+.terminal-access input {
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--background);
+  color: var(--text);
+}
+.terminal-access [role="alert"] { color: var(--err); }
+.terminal-access footer { justify-content: flex-end; }

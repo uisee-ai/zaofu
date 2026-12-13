@@ -24,6 +24,35 @@ export function localWebActionToken(): string {
   return localTokenEnabled ? window.localStorage.getItem("zf.webActionToken")?.trim() ?? "" : "";
 }
 
+export function normalizeWebActionToken(value: string): string {
+  let base = value.trim();
+  if (
+    base.length >= 2
+    && ((base.startsWith('"') && base.endsWith('"'))
+      || (base.startsWith("'") && base.endsWith("'"))
+      || (base.startsWith("`") && base.endsWith("`")))
+  ) {
+    base = base.slice(1, -1).trim();
+  }
+  // Header values must be latin1 (ByteString). A token pasted from the masked
+  // password field (• = U+2022) or carrying stray unicode would otherwise
+  // crash fetch ("character ... greater than 255"). Keep only printable ASCII.
+  let out = "";
+  for (const ch of base) {
+    const code = ch.charCodeAt(0);
+    if (code >= 0x21 && code <= 0x7e) out += ch;
+  }
+  return out;
+}
+
+export function webActionAuthHeaders(): Record<string, string> {
+  const token = normalizeWebActionToken(localWebActionToken());
+  return token ? {
+    "X-ZF-Web-Token": token,
+    Authorization: `Bearer ${token}`,
+  } : {};
+}
+
 /** A rejected session returns the user to the owning login flow, including writes from nested panels. */
 export function watchDashboardLogin(managed: boolean): () => void {
   const original = window.fetch;

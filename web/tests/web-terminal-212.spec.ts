@@ -11,12 +11,12 @@ const second = { ...first, session_id: "two", title: "Review terminal", agent_st
 const projection = { enabled: true, backend: "herdr", allowed_providers: ["codex"], allow_takeover: true,
   capability: { available: true, version: "0.9.5", mouse: true }, sessions: [first, second] };
 
-async function dashboard(page: Page) {
+async function dashboard(page: Page, url = "/") {
   await page.addInitScript(token => localStorage.setItem("zf.webActionToken", token), process.env.ZF_WEB_ACTION_TOKEN_FOR_TEST!);
   await page.route("**/terminal-sessions/*/attachments", route => route.fulfill({json: {
     subprotocol: "zf-terminal-v1", ticket: "fixture-ticket",
   }}));
-  await page.goto("/");
+  await page.goto(url);
   const skip = page.getByTestId("welcome-skip");
   if (await skip.waitFor({state: "visible", timeout: 2000}).then(() => true, () => false)) await skip.click();
   await page.getByRole("button", {name: "Toggle Terminal"}).click();
@@ -84,6 +84,7 @@ test("older list success and failure cannot overwrite the latest title or error"
     await expect.poll(() => pending.length).toBe(i + 1);
   }
   await pending[2].fulfill({json: {...projection, sessions: [{...first, title: "Latest title"}]}});
+  await expect(drawer.getByRole("tab")).toHaveCount(1);
   await expect(drawer.getByRole("tab")).toContainText("Latest title");
   await pending[1].fulfill({json: projection});
   await pending[0].fulfill({status: 503, json: {reason: "stale fetch error"}});
@@ -374,7 +375,8 @@ test("mobile control follows the visual viewport when a keyboard opens and close
       if (value.type === "terminal.resize") rows.push(value.rows);
     });
   });
-  const drawer = await dashboard(page);
+  // The compact chat header hides the global terminal toggle. Open it from the board.
+  const drawer = await dashboard(page, "/?page=board");
   await expect(drawer.locator(".is-active .xterm-screen")).toContainText("Mobile input");
   await expect.poll(() => rows.length).toBeGreaterThan(0);
   const initial = rows.at(-1)!;

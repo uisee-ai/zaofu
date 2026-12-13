@@ -232,6 +232,70 @@ def test_terminal_routes_require_auth_and_issue_in_memory_ticket(tmp_path: Path)
     assert "ticket=" not in issued.text
 
 
+@pytest.mark.parametrize("read_only", [False, True])
+def test_terminal_reconnect_uses_the_dashboard_login(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, read_only: bool,
+) -> None:
+    from starlette.websockets import WebSocketDisconnect
+    from zf.core.workspace.project_initializer import ProjectInitializer
+    from zf.core.workspace.web_account import LocalAccount
+    from zf.web import terminal_routes
+
+    for name in ("ZF_PROJECT_ROOT", "ZF_WEB_ACTION_TOKEN", "ZF_WEB_PASSCODE", "ZF_WEB_TRUSTED_SESSION"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ZF_WORKSPACE_HOME", str(tmp_path / "workspace"))
+    account = LocalAccount()
+    login = {"username": account.username, "password": "terminal-fixture"}
+    account.initialize(login["password"])
+    service = _service(tmp_path)
+    ProjectInitializer().initialize(
+        cwd=tmp_path, explicit_state_dir=service.state_dir, workspace_register=False,
+        with_instruction_docs=False, with_git_hooks=False,
+    )
+
+    async def relay(websocket, **kwargs):
+        await websocket.send_text("fixture-frame")
+
+    monkeypatch.setattr(terminal_routes.TerminalServiceHub, "service", lambda self, project_id, ctx: service)
+    monkeypatch.setattr(terminal_routes, "relay_terminal_websocket", relay)
+    app = create_app(service.state_dir, project_root=tmp_path, local_account=account, read_only=read_only)
+    sessions = "/api/projects/default/terminal-sessions"
+    body = {"provider": "codex", "slot": "primary"}
+    with TestClient(app, headers={"origin": "http://testserver"}) as client:
+        assert client.post(sessions, json=body).status_code == 401
+        assert client.post("/auth/local/login", json=login).is_success
+        assert client.get("/api/web-session").json()["actions_enabled"] is (not read_only)
+        created = client.post(sessions, json=body)
+        if read_only:
+            assert created.status_code == 403 and created.json()["error"] == "read_only"
+            return
+        assert created.status_code == 200
+        prefix = sessions + "/" + created.json()["session"]["session_id"]
+
+        def issue_ticket() -> list[str]:
+            response = client.post(prefix + "/attachments", json={"mode": "control"})
+            assert response.status_code == 200
+            return [response.json()["subprotocol"], response.json()["ticket"]]
+
+        for _ in range(2):
+            with client.websocket_connect(prefix + "/control", subprotocols=issue_ticket()) as socket:
+                assert socket.receive_text() == "fixture-frame"
+        assert len(client.get(sessions).json()["sessions"]) == 1
+
+        invalid_origin = client.post(
+            prefix + "/attachments", json={"mode": "control"}, headers={"origin": "https://other.example"},
+        )
+        assert invalid_origin.status_code == 403 and invalid_origin.json()["error"] == "invalid_origin"
+        previous_login = issue_ticket()
+        assert client.post("/auth/local/login", json=login).is_success
+        with pytest.raises(WebSocketDisconnect):
+            with client.websocket_connect(prefix + "/control", subprotocols=previous_login):
+                pass
+        assert client.post("/auth/local/logout", json={}).is_success
+        denied = client.post(prefix + "/attachments", json={"mode": "control"})
+        assert denied.status_code == 401 and denied.headers["X-ZF-Login"] == "required"
+
+
 def test_terminal_read_projection_includes_usage_without_native_identity(
     tmp_path: Path,
 ) -> None:

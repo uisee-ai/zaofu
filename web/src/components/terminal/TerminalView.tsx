@@ -6,7 +6,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal } from "@xterm/xterm";
 import { useEffect, useRef, useState } from "react";
 import type { ThemeMode } from "../../app/sharedTypes";
-import { TerminalRequestError, issueTerminalAttachment, terminalWebSocketUrl } from "./api";
+import { type TerminalRejectionHandler, TerminalRequestError, issueTerminalAttachment, terminalWebSocketUrl } from "./api";
 import {
   acceptsTerminalFrame,
   terminalModifierBits,
@@ -28,6 +28,7 @@ interface TerminalViewProps extends QuoteDestinationProps {
   mouse: boolean;
   expectedClose: boolean;
   mode: TerminalAttachmentMode;
+  onRejected: TerminalRejectionHandler;
   onStatusChange: (sessionId: string, status: string, error: string) => void;
   projectId: string;
   session: TerminalSession;
@@ -158,6 +159,7 @@ export function TerminalView({
   expectedClose,
   mode,
   onStatusChange,
+  onRejected,
   projectId,
   session,
   themeMode,
@@ -173,7 +175,7 @@ export function TerminalView({
   const modeRef = useRef(mode);
   const mouseRef = useRef(mouse);
   const visibleRef = useRef(visible);
-  const takeoverSeenRef = useRef(0);
+  const takeoverSeenRef = useRef(takeoverNonce);
   const expectedCloseRef = useRef(expectedClose);
   const resumeOverloadOnShow = useRef(false);
   const retryTimerRef = useRef<number | null>(null);
@@ -538,15 +540,21 @@ export function TerminalView({
             return;
           }
           if (socketRef.current === socket) socketRef.current = null;
-          if (ended || expectedCloseRef.current || [1000, 1008, 4401, 4403].includes(event.code)) {
+          const rejected = event.code === 4401 || event.code === 4403;
+          if (ended || expectedCloseRef.current || rejected || [1000, 1008].includes(event.code)) {
             setStatus("closed");
             if (event.code !== 1000) setError(event.reason || "Terminal access ended.");
+            if (rejected && !ended && !expectedCloseRef.current) onRejected();
             return;
           }
           scheduleRetry();
         };
       } catch (reason) {
         if (!cancelled) {
+          if (!expectedCloseRef.current && reason instanceof TerminalRequestError && reason.sessionRejected) {
+            onRejected(reason);
+            return;
+          }
           if (!expectedCloseRef.current && (!(reason instanceof TerminalRequestError) || reason.status >= 500)) scheduleRetry();
           else setStatus("unavailable");
           setError(reason instanceof Error ? reason.message : String(reason));
@@ -567,7 +575,7 @@ export function TerminalView({
       if (socketRef.current === socket) socketRef.current = null;
       socket?.close(1000, "attachment detached");
     };
-  }, [mode, projectId, retryGeneration, session.session_id, session.state, takeoverNonce]);
+  }, [mode, onRejected, projectId, retryGeneration, session.session_id, session.state, takeoverNonce]);
 
   useEffect(() => {
     if (status !== "overloaded" || !resumeOverloadOnShow.current) return;

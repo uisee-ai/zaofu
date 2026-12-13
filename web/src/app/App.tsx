@@ -1,4 +1,4 @@
-import { configureDashboardSession, localWebActionToken, watchDashboardLogin } from "../api/dashboardLaunch.js";
+import { configureDashboardSession, localWebActionToken, normalizeWebActionToken, watchDashboardLogin } from "../api/dashboardLaunch.js";
 import { useOverviewPulse } from "./useOverviewPulse";
 import { useDashboardProjectionRefresh } from "./useDashboardProjectionRefresh";
 import { useBoardBootstrap } from "./useBoardBootstrap";
@@ -434,27 +434,6 @@ function skillRefOptions(summary: SkillsSummary | null | undefined): string[] {
   return Array.from(values).sort();
 }
 
-function normalizeWebActionToken(value: string): string {
-  let base = value.trim();
-  if (
-    base.length >= 2
-    && ((base.startsWith('"') && base.endsWith('"'))
-      || (base.startsWith("'") && base.endsWith("'"))
-      || (base.startsWith("`") && base.endsWith("`")))
-  ) {
-    base = base.slice(1, -1).trim();
-  }
-  // Header values must be latin1 (ByteString). A token pasted from the masked
-  // password field (• = U+2022) or carrying stray unicode would otherwise
-  // crash fetch ("character ... greater than 255"). Keep only printable ASCII.
-  let out = "";
-  for (const ch of base) {
-    const code = ch.charCodeAt(0);
-    if (code >= 0x21 && code <= 0x7e) out += ch;
-  }
-  return out;
-}
-
 function storedWebActionToken(): string {
   if (typeof window === "undefined") return "";
   return normalizeWebActionToken(localWebActionToken());
@@ -691,7 +670,7 @@ export function App() {
       .catch(() => { if (!cancelled) setWelcomeError(true); });
     return () => { cancelled = true; };
   }, [sessionMode, welcomeAttempt]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!sessionMode) return;
     configureDashboardSession(window.localStorage, sessionMode);
     window.dispatchEvent(new Event("zf:dashboard-session-ready"));
@@ -1932,7 +1911,7 @@ export function App() {
     return () => window.removeEventListener("keydown", dismiss);
   }, [boardTaskOpen]);
 
-  function saveWebActionToken(token: string) {
+  const saveWebActionToken = useCallback((token: string) => {
     const trimmed = normalizeWebActionToken(token);
     if (trimmed) {
       window.localStorage.setItem("zf.webActionToken", trimmed);
@@ -1941,7 +1920,7 @@ export function App() {
     }
     window.localStorage.removeItem("zf.webActionToken");
     setWebActionTokenPresent(false);
-  }
+  }, []);
 
   function openProjectWizard() {
     setProjectWizardDraft(emptyProjectWizardDraft(onboardingStatus));
@@ -2474,6 +2453,10 @@ export function App() {
         {terminalOpen && projectToolsAvailable && activeProjectId ? (
           <Suspense fallback={<div className="web-terminal-loading">Loading terminal UI…</div>}>
             <TerminalDrawer
+              access={actionGate}
+              onSession={setWebSessionStatus}
+              onSaveToken={saveWebActionToken}
+              onUnlockSession={unlockSession}
               quoteTargets={actionGate.actionReady ? [
                 { kind: "main_bot" as const, id: "default", title: t("Chat") },
                 ...(snapshot?.runtime.actions?.allowed?.includes("channel-post-message") ? channelsPage?.channels ?? [] : []).map(c => ({kind: "channel" as const, id: c.channel_id, title: c.name || c.channel_id})),
