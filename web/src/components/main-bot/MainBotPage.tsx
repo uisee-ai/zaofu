@@ -44,6 +44,7 @@ import { MainBotHeader } from "./MainBotHeader";
 import { MainBotRewindModal } from "./MainBotRewindModal";
 import { MainBotRightSurface } from "./MainBotRightSurface";
 import { MainBotTimeline } from "./MainBotTimeline";
+import { NewChatActions } from "./ChatToolsMenu";
 import { ThreadAttentionSidebar } from "./ThreadAttentionSidebar";
 import { buildRenderedTurns, serializeComposerChips } from "./turnProjection";
 import { useChatRuntime, useMainBotEventStream } from "./useMainBotEventStream";
@@ -99,7 +100,8 @@ export function MainBotPage({
   onStashOpened,
 }: MainBotPageProps) {
   const { t } = useUiPreferences();
-  const { shell, compact, sidebarOpen, rightOpen, setRightOpen, toggleSidebar, closeThreadList } = useChatPanels();
+  const panels = useChatPanels();
+  const { shell, compact, sidebarOpen, rightOpen, setRightOpen, toggleSidebar, closeThreadList } = panels;
   const { overview, activeThreadId, setActiveThreadId, includeArchived, setIncludeArchived, loadOverview } =
     useThreadOverview(projectId, onNeedsYouCountChange);
   const [memory, setMemory] = useState<MainBotMemoryResponse | null>(null);
@@ -701,6 +703,7 @@ export function MainBotPage({
     if (target) setDraft(turn.content, target);
   };
 
+  const newChat = <NewChatActions key={effectiveThreadId} onCreate={scope => { closeThreadList(); void handleCreateThread(scope); }} />;
   return (
     <DeliveryContext.Provider value={delivery}>
     <TurnDiffContext.Provider value={{ turns: diff?.turns, open: id => {
@@ -709,7 +712,7 @@ export function MainBotPage({
     } }}>
     <div
       ref={shell}
-      className={`mb-shell ${sidebarOpen ? "has-sidebar" : ""} ${rightOpen ? "has-right" : ""}`}
+      className={`mb-shell ${panels.sidebarClass} ${rightOpen ? "has-right" : ""}`}
       data-testid="main-bot-page"
     >
       {/* LEFT RAIL: Attention Sidebar */}
@@ -723,9 +726,10 @@ export function MainBotPage({
           gitHooks={overview?.git_hooks}
           includeArchived={includeArchived}
           onToggleIncludeArchived={() => setIncludeArchived((v) => !v)}
-          onClose={compact ? closeThreadList : undefined}
+          onClose={panels.canPin ? undefined : closeThreadList}
           onSelectThread={(tid) => { closeThreadList(); setActiveThreadId(tid); }}
-          onCreateThread={(scope) => { closeThreadList(); void handleCreateThread(scope); }}
+          pinned={panels.docked} onTogglePinList={panels.togglePin}
+          newChatActions={compact && newChat}
           onRenameThread={handleRenameThread}
           onTogglePin={handleTogglePin}
           onPromoteScratch={handlePromoteScratch}
@@ -738,6 +742,8 @@ export function MainBotPage({
       <section className="mb-center-column" aria-label={t("Chat")}>
         <MainBotHeader
           hasUnread={unread.size > 0}
+          needsCount={overview?.counts?.needs_you ?? 0}
+          newChatActions={!(compact && sidebarOpen) && newChat}
           sidebarOpen={sidebarOpen}
           rightOpen={rightOpen}
           activeThread={activeThread}

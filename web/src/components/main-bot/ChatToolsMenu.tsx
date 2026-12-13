@@ -1,4 +1,4 @@
-import { BookOpen, Brain, Camera, Code2, History, MessageSquareDashed, MoreHorizontal, Terminal } from "lucide-react";
+import { BookOpen, Brain, Camera, ChevronDown, Code2, FilePlus2, History, MessageSquareDashed, MoreHorizontal, Plus, Terminal, type LucideIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useUiPreferences } from "../../app/UiPreferences";
 import type { MainBotSurfaceTab } from "./types";
@@ -19,10 +19,6 @@ interface Props {
 
 export function ChatToolsMenu({ onSelect, terminal }: Props) {
   const { t } = useUiPreferences();
-  const [open, setOpen] = useState(false);
-  const id = useId();
-  const root = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
   const label = t(terminal ? "More chat actions" : "More context tools");
   const actions = tools.map(([tab, title, icon]) => ({
     icon, title: t(title), testId: "mb-menu-" + tab, select: () => onSelect(tab),
@@ -31,6 +27,38 @@ export function ChatToolsMenu({ onSelect, terminal }: Props) {
     icon: Terminal, title: t(terminal.resume ? "Continue in Terminal" : "New terminal in this worktree"),
     testId: "mb-continue-terminal-btn", select: terminal.open,
   });
+
+  return <ChatMenu label={label} icon={MoreHorizontal} actions={actions}
+    testId={terminal ? "mb-header-more-btn" : "mb-surface-more-btn"} />;
+}
+
+export function NewChatActions({ onCreate }: { onCreate: (scope: "project" | "scratch") => void }) {
+  const { t } = useUiPreferences();
+  return (
+    <div className="mb-new-chat-actions">
+      <button type="button" className="mb-icon-btn" data-testid="mb-new-chat-btn"
+        aria-label={t("New chat")} title={t("New chat")} onClick={() => onCreate("project")}>
+        <Plus size={17} />
+      </button>
+      <ChatMenu label={t("New chat options")} icon={ChevronDown} testId="mb-new-chat-menu-btn"
+        actions={[
+          { icon: Plus, title: t("New project chat"), testId: "mb-new-project-btn", select: () => onCreate("project") },
+          { icon: FilePlus2, title: t("New scratch chat"), testId: "mb-new-scratch-btn", select: () => onCreate("scratch") },
+        ]} />
+    </div>
+  );
+}
+
+function ChatMenu({ label, icon: Trigger, testId, actions }: {
+  label: string;
+  icon: LucideIcon;
+  testId: string;
+  actions: { icon: LucideIcon; title: string; testId: string; select: () => void }[];
+}) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -71,10 +99,10 @@ export function ChatToolsMenu({ onSelect, terminal }: Props) {
       }
     }}>
       <button ref={trigger} type="button" className={`mb-icon-btn ${open ? "is-active" : ""}`}
-        data-testid={terminal ? "mb-header-more-btn" : "mb-surface-more-btn"}
+        data-testid={testId}
         aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open}
         aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>
-        <MoreHorizontal size={16} />
+        <Trigger size={16} />
       </button>
       {open && <div id={id} className="mb-tools-menu" role="menu" aria-label={label}>
         {actions.map(({ icon: Icon, title, testId, select }) => (

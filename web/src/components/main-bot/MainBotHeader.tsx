@@ -17,6 +17,8 @@ import type { MainBotDiffResponse, MainBotThreadSummary } from "../../api/mainBo
 interface MainBotHeaderProps {
   sidebarOpen: boolean;
   hasUnread: boolean;
+  needsCount: number;
+  newChatActions?: React.ReactNode;
   rightOpen: boolean;
   activeThread: MainBotThreadSummary | null;
   effectiveThreadId: string;
@@ -36,6 +38,8 @@ interface MainBotHeaderProps {
 export function MainBotHeader({
   sidebarOpen,
   hasUnread,
+  needsCount,
+  newChatActions,
   rightOpen,
   activeThread,
   effectiveThreadId,
@@ -58,6 +62,8 @@ export function MainBotHeader({
 
   const sidebarLabel = t(sidebarOpen ? "Hide thread sidebar" : "Show thread sidebar");
   const unreadHint = !sidebarOpen && hasUnread ? t("Unread updates") : "";
+  const needsHint = !sidebarOpen && needsCount > 0 ? `${t("Needs You")} · ${needsCount}` : "";
+  const hint = [unreadHint, needsHint].filter(Boolean).join(" · ");
   const diffAdded = diff?.additions ?? diff?.insertions ?? 0;
   const diffRemoved = diff?.deletions ?? 0;
   const hasDiff = diffAdded > 0 || diffRemoved > 0;
@@ -65,18 +71,26 @@ export function MainBotHeader({
   return (
     <>
     <header className="mb-thread-header" data-testid="mb-thread-header">
-      <div className="mb-header-left">
+      <div className="mb-thread-actions">
         <button
           type="button"
           className="mb-icon-btn mb-thread-toggle"
           aria-label={sidebarLabel}
-          aria-description={unreadHint || undefined}
+          aria-description={hint || undefined}
+          aria-expanded={sidebarOpen}
+          data-testid="mb-thread-toggle"
           data-unread={!!unreadHint}
-          title={unreadHint || sidebarLabel}
+          title={hint ? `${sidebarLabel} · ${hint}` : sidebarLabel}
           onClick={onToggleSidebar}
         >
           <PanelLeft size={16} />
+          {needsHint && <span className="mb-thread-needs-count" data-testid="mb-thread-needs-count" aria-hidden="true">
+            {needsCount > 99 ? "99+" : needsCount}
+          </span>}
         </button>
+        {newChatActions}
+      </div>
+      <div className="mb-header-left">
 
         {editingTitle ? (
           <div className="mb-header-title-edit">

@@ -9,11 +9,9 @@ import {
   ChevronDown,
   ChevronRight,
   Edit3,
-  FilePlus2,
   MoreHorizontal,
   Pin,
   PinOff,
-  Plus,
   Search,
   ShieldCheck,
   Sparkles,
@@ -39,14 +37,14 @@ interface ThreadAttentionSidebarProps {
   onToggleIncludeArchived: () => void;
   onClose?: () => void;
   onSelectThread: (threadId: string) => void;
-  onCreateThread: (scopeKind: "project" | "scratch") => void;
+  newChatActions?: React.ReactNode;
   onRenameThread: (threadId: string, title: string) => Promise<void>;
   onTogglePin: (thread: MainBotThreadSummary) => Promise<void>;
   onPromoteScratch: (thread: MainBotThreadSummary) => Promise<void>;
   onSettleThread: (thread: MainBotThreadSummary) => Promise<void>;
   onArchiveThread: (thread: MainBotThreadSummary) => Promise<void>;
-  collapsed?: boolean;
-  onToggleCollapse?: () => void;
+  pinned: boolean;
+  onTogglePinList: () => void;
 }
 
 function renderHighlightedSnippet(snippet: string) {
@@ -85,7 +83,9 @@ export function ThreadAttentionSidebar({
   onToggleIncludeArchived,
   onClose,
   onSelectThread,
-  onCreateThread,
+  newChatActions,
+  pinned,
+  onTogglePinList,
   onRenameThread,
   onTogglePin,
   onPromoteScratch,
@@ -360,34 +360,26 @@ export function ThreadAttentionSidebar({
   const settledAndArchived = [...grouped.settled, ...grouped.archived];
 
   return (
-    <aside className="mb-sidebar" aria-label="Chat threads" data-testid="mb-sidebar">
+    <aside className="mb-sidebar" aria-label={t("Conversations")} data-testid="mb-sidebar">
       {deliveries?.error && <button type="button" className="mb-btn-ghost" onClick={() => void deliveries.refresh()}>
         {t("Delivery status unavailable")} · {t("Retry")}
       </button>}
       <div className="mb-sidebar-head">
         <div className="mb-sidebar-cta-row">
-          <button
-            type="button"
-            className="mb-btn-primary mb-new-chat-btn"
-            data-testid="mb-new-chat-btn"
-            onClick={() => onCreateThread("project")}
-          >
-            <Plus size={14} strokeWidth={2.2} />
-            <span>{t("New chat")}</span>
-          </button>
-          <button
-            type="button"
-            className="mb-btn-ghost mb-scratch-btn"
-            data-testid="mb-new-scratch-btn"
-            title="Start a lightweight scratch chat"
-            onClick={() => onCreateThread("scratch")}
-          >
-            <FilePlus2 size={14} strokeWidth={1.9} />
-            <span>Scratch</span>
-          </button>
-          {onClose && <button type="button" className="mb-icon-btn" aria-label={t("Close thread list")} onClick={onClose}>
-            <X size={16} />
-          </button>}
+          <strong>{t("Conversations")}</strong>
+          {newChatActions}
+          {onClose ? (
+            <button type="button" className="mb-icon-btn" aria-label={t("Close thread list")} onClick={onClose}>
+              <X size={16} />
+            </button>
+          ) : (
+            <button type="button" className={`mb-icon-btn ${pinned ? "is-active" : ""}`}
+              aria-label={t(pinned ? "Unpin thread list" : "Pin thread list")}
+              title={t(pinned ? "Unpin thread list" : "Pin thread list")}
+              data-testid="mb-thread-pin-toggle" aria-pressed={pinned} onClick={onTogglePinList}>
+              {pinned ? <PinOff size={15} /> : <Pin size={15} />}
+            </button>
+          )}
         </div>
 
         <div className="mb-search-box">
@@ -395,9 +387,9 @@ export function ThreadAttentionSidebar({
           <input
             type="search"
             className="mb-search-input"
-            aria-label="Search messages (FTS5)"
+            aria-label={t("Search messages")}
             data-testid="mb-fts-search-input"
-            placeholder="Search conversations…"
+            placeholder={t("Search conversations…")}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />
@@ -405,7 +397,7 @@ export function ThreadAttentionSidebar({
             <button
               type="button"
               className="mb-icon-btn"
-              aria-label="Clear search"
+              aria-label={t("Clear search")}
               onClick={() => setSearchQuery("")}
             >
               <X size={12} />
@@ -417,7 +409,7 @@ export function ThreadAttentionSidebar({
       {searchQuery.trim() ? (
         <div className="mb-search-results" data-testid="mb-fts-search-results">
           <div className="mb-bucket-header">
-            <span>Search results</span>
+            <span>{t("Search results")}</span>
             <span className="mb-bucket-count">
               {searching ? "…" : searchHits.length}
             </span>
@@ -446,7 +438,7 @@ export function ThreadAttentionSidebar({
             ))
           ) : (
             <p className="mb-empty-note">
-              {searching ? "Searching index…" : "No matching messages."}
+              {t(searching ? "Searching messages…" : "No matching messages.")}
             </p>
           )}
         </div>

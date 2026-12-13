@@ -1,4 +1,10 @@
 import type { Page } from "@playwright/test";
+
+export async function pinThreadSidebar(page: Page) {
+  await page.getByTestId("mb-thread-toggle").click();
+  await page.getByTestId("mb-thread-pin-toggle").click();
+}
+
 export const uiTasks = [
   { id: "UI-101", title: "Design a calmer workspace", status: "ready", assigned_to: "designer", priority: 1 },
   { id: "UI-102", title: "Build the shared task views", status: "in_progress", assigned_to: "dev-1", priority: 2 },

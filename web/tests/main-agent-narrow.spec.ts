@@ -58,6 +58,8 @@ test("narrow chat retains its draft across context, threads and desktop resize",
   await panel.getByRole("button", { name: "Close context panel" }).click();
   await expect(composer).toHaveValue("Check ORDER-243");
   await page.setViewportSize({ width: 1440, height: 960 });
+  await expect(sidebar).not.toBeVisible();
+  await button("Show thread sidebar").click();
   await expect(sidebar).toBeVisible();
   await button("Open context panel").click();
   await expect(panel).toBeVisible();

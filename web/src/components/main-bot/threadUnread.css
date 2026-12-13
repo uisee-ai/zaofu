@@ -1,4 +1,16 @@
-.mb-thread-toggle { position: relative; }
+.mb-thread-toggle { position: relative; flex: none; }
+.mb-thread-toggle:has(.mb-thread-needs-count) { width: auto; gap: 4px; padding: 0 4px; }
+.mb-thread-needs-count {
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  font-size: var(--text-12);
+  line-height: 16px;
+  font-weight: var(--font-weight-semibold);
+  background: var(--warn-subtle);
+  color: var(--warn-strong);
+}
+.mb-thread-toggle:has(.mb-thread-needs-count)[data-unread="true"]::after { left: 15px; }
 .mb-thread-toggle[data-unread="true"]::after {
   content: "";
   position: absolute;

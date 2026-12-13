@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { installUiFixture } from "./ui-alignment.fixture";
+import { installUiFixture, pinThreadSidebar } from "./ui-alignment.fixture";
 
 test("review, cancel, submit and reopen the exact workflow from the originating chat", async ({ page }) => {
   const { errors } = await installUiFixture(page);
@@ -50,6 +50,7 @@ test("review, cancel, submit and reopen the exact workflow from the originating 
     return handle.fulfill({ json: { ok: true, status: submitted ? "submitted" : "proposal_ready", request_id: request.request_id } });
   });
   await page.goto("/?project=ui-review&page=chat");
+  await pinThreadSidebar(page);
   await page.getByTestId("mb-thread-item-orders").getByText("Orders").click();
   await expect(page.getByTestId("mb-thread-activity")).toHaveText("Review workflow");
   await expect(page.getByTestId("mb-workflow-plan-card")).toHaveCount(1);

@@ -23,6 +23,7 @@
 }
 
 .mb-shell {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   flex: 1;
@@ -213,6 +214,17 @@
   background: var(--sidebar);
 }
 
+.mb-shell.peek-sidebar .mb-sidebar {
+  position: absolute;
+  inset: 48px auto 12px 8px;
+  z-index: 40;
+  width: min(300px, 100% - 16px);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--popover);
+  box-shadow: 0 8px 32px var(--shadow);
+}
+
 .mb-sidebar-head {
   display: flex;
   flex-direction: column;
@@ -224,11 +236,8 @@
 .mb-sidebar-cta-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
   gap: 6px;
-}
-
-.mb-new-chat-btn {
-  justify-content: center;
 }
 
 .mb-search-box {
@@ -246,6 +255,9 @@
   border-color: var(--brand);
   box-shadow: 0 0 0 2px var(--focus);
 }
+
+/* The containing search box draws the focus ring. */
+.mb-sidebar .mb-search-input:focus-visible { outline: none; }
 
 .mb-search-icon {
   color: var(--text-tertiary);
@@ -647,6 +659,25 @@
   background: var(--canvas);
   flex: none;
 }
+
+.mb-thread-actions, .mb-new-chat-actions {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+
+.mb-thread-actions { gap: 6px; }
+.mb-new-chat-actions {
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+}
+.mb-new-chat-actions > .mb-icon-btn { border-radius: 7px 0 0 7px; }
+.mb-new-chat-actions .mb-tools > .mb-icon-btn {
+  border-radius: 0 7px 7px 0;
+  width: 23px;
+}
+.mb-thread-actions .mb-tools-menu { left: -28px; right: auto; }
+.mb-new-chat-actions .mb-tools-menu { min-width: min(174px, 70vw); }
 
 .mb-header-left {
   display: flex;

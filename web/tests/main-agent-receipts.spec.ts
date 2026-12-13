@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { installUiFixture } from "./ui-alignment.fixture";
+import { installUiFixture, pinThreadSidebar } from "./ui-alignment.fixture";
 
 test.use({ viewport: { width: 1440, height: 960 }, locale: "en-US" });
 
@@ -14,6 +14,7 @@ async function openThread(page: Page) {
     backend: "codex-headless", models: [{ model: "gpt", label: "GPT", default: true, default_effort: "medium", efforts: ["medium"] }],
   } }));
   await page.goto("/?project=ui-review&page=chat");
+  await pinThreadSidebar(page);
   await expect(page.getByTestId("mb-thread-item-orders")).toHaveClass(/is-active/);
   return fixture;
 }

@@ -218,6 +218,12 @@ uv run zf doctor
 
 For browser validation and real E2E, see [Web Maintenance and E2E Validation](operations/web-maintainer-validation.en.md).
 
+### Start and switch conversations
+
+- The thread list starts closed. Select **+** beside the title to start a project chat. Open the adjacent menu and choose **New scratch chat** for a temporary conversation.
+- Open the thread list to search or switch conversations. Select a conversation, press Esc or click outside the popover to dismiss it. A dot on the list button indicates unread updates. The number counts conversations that need your input.
+- Pin the list to keep it open across conversations and refreshes in this browser. Closing it from the header clears the pin. On smaller screens, opening the context panel may temporarily hide the list. Close the panel to see the pinned list again. Phones always use a temporary list.
+
 ### Review requirements and track workflows in chat
 
 1. Ask Main Agent to turn the discussion into a PRD. A registered revision appears below the reply that produced it. Chat text and Markdown files alone do not submit a draft. Use **More chat actions** (⋯) for manual publication or history.

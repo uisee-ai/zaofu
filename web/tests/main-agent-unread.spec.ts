@@ -33,19 +33,21 @@ test("background replies and workflows stay unread through reload without replac
   const notes = page.getByTestId("mb-thread-item-notes");
   const draft = page.getByTestId("mb-composer-textarea");
   await page.goto("/?project=ui-review&page=chat");
+  const show = page.getByRole("button", { name: "Show thread sidebar" });
+  await show.click();
   await expect(cart).toContainText("Running");
   await expect(notes).toHaveAttribute("data-unread", "false");
   await notes.getByText("Notes").click();
   await draft.fill("Keep my notes");
-  await page.getByRole("button", { name: "Hide thread sidebar" }).click();
+  await expect(show).toBeVisible();
 
   conversation = { ...running, latest_state: "completed", bucket: "active", latest_updated_at: "2026-12-13T02:46:00Z" };
   result = { ...workflow, id: "finished", status: "completed", event_id: "finish", ts: "2026-12-13T02:46:00Z" };
   sequence++;
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
-  const show = page.getByRole("button", { name: "Show thread sidebar" });
   await expect(show).toHaveAccessibleDescription("Unread updates");
   await show.click();
+  await page.getByTestId("mb-thread-pin-toggle").click();
   await expect(orders).toContainText("New reply");
   await expect(cart).toContainText("Workflow completed");
   await expect(orders).toHaveAttribute("data-unread", "true");

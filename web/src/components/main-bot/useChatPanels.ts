@@ -2,15 +2,52 @@ import type { MainBotSurfaceTab, MainBotWorkflowPreviewTarget } from "./types";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 const compactQuery = "(max-width: 920px)";
+const pinKey = "zf.chat.sidebar-pinned.v1";
+
+function readPinned() {
+  try { return localStorage.getItem(pinKey) === "1"; }
+  catch { return false; }
+}
 
 export function useChatPanels() {
   const shell = useRef<HTMLDivElement>(null);
   const [compact, setCompact] = useState(() => window.matchMedia(compactQuery).matches);
-  const [desktopSidebar, setDesktopSidebar] = useState(true);
+  const [sidebarPinned, setSidebarPinned] = useState(readPinned);
   const [threadList, setThreadList] = useState(false);
   const [rightOpen, setRightOpen] = useState(false);
-  const sidebarOpen = compact ? threadList && !rightOpen : desktopSidebar;
-  const activePanel = compact && (rightOpen ? ".mb-right-surface" : sidebarOpen && ".mb-sidebar");
+  const [roomForBoth, setRoomForBoth] = useState(false);
+  const canPin = !compact && (!rightOpen || roomForBoth);
+  const docked = canPin && sidebarPinned;
+  const sidebarOpen = compact && rightOpen ? false : docked || threadList;
+  const sidebarClass = !sidebarOpen ? "" : (compact || docked ? "has-sidebar" : "peek-sidebar");
+  const activePanel = compact && rightOpen ? ".mb-right-surface" : !docked && threadList && ".mb-sidebar";
+
+  useLayoutEffect(() => {
+    const root = shell.current;
+    if (!root) return;
+    // Measure the workspace after project navigation. Keep space for the composer beside both panels.
+    const measure = () => setRoomForBoth(root.clientWidth >= 992);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, []);
+
+  function setPinned(pinned: boolean) {
+    setSidebarPinned(pinned);
+    try { localStorage.setItem(pinKey, pinned ? "1" : "0"); }
+    catch { /* Keep the current tab usable without persistent storage. */ }
+  }
+
+  function toggleSidebar() {
+    if (docked) setPinned(false);
+    setThreadList(!sidebarOpen);
+  }
+
+  function togglePin() {
+    setThreadList(sidebarPinned);
+    setPinned(!sidebarPinned);
+  }
 
   useEffect(() => {
     const media = window.matchMedia(compactQuery);
@@ -24,26 +61,38 @@ export function useChatPanels() {
 
   useLayoutEffect(() => {
     if (!activePanel) return;
-    const opener = document.activeElement;
+    const toggle = shell.current?.querySelector<HTMLElement>(".mb-thread-toggle");
+    const opener = activePanel === ".mb-sidebar" ? toggle : document.activeElement;
     const panel = shell.current?.querySelector(activePanel);
-    panel?.querySelector<HTMLElement>('button[aria-selected="true"], .mb-new-chat-btn')?.focus();
+    const focusTarget = compact ? 'button[aria-selected="true"], .mb-new-chat-actions > button' : ".mb-search-input";
+    panel?.querySelector<HTMLElement>(focusTarget)?.focus({ preventScroll: true });
+    function outside(event: Event) {
+      if (!panel?.contains(event.target as Node) && !toggle?.contains(event.target as Node)) setThreadList(false);
+    }
     function escape(event: KeyboardEvent) {
       if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open]")) return;
-      setThreadList(false);
-      setRightOpen(false);
+      if (activePanel === ".mb-sidebar") setThreadList(false);
+      else setRightOpen(false);
     }
     window.addEventListener("keydown", escape);
+    if (!compact) {
+      document.addEventListener("pointerdown", outside);
+      document.addEventListener("focusin", outside);
+    }
     return () => {
       window.removeEventListener("keydown", escape);
-      if (opener instanceof HTMLElement && opener.isConnected) {
-        requestAnimationFrame(() => opener.focus({ preventScroll: true }));
-      }
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("focusin", outside);
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body && opener instanceof HTMLElement && opener.isConnected) {
+          opener.focus({ preventScroll: true });
+        }
+      });
     };
-  }, [activePanel]);
+  }, [activePanel, compact]);
 
   return {
-    shell, compact, sidebarOpen, rightOpen, setRightOpen,
-    toggleSidebar: () => compact ? setThreadList(open => !open) : setDesktopSidebar(open => !open),
+    shell, compact, sidebarOpen, sidebarClass, canPin, docked, togglePin, rightOpen, setRightOpen, toggleSidebar,
     closeThreadList: () => setThreadList(false),
   };
 }
