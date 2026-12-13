@@ -597,6 +597,14 @@ def prepare_profiled_stage_result(
             tier=str(semantic_body.get("verification_tier") or "runtime"),
             submit_command=render_result_validate_command(command) + " --submit",
         ))
+        lines.append(
+            "- Read-only Verify: prefer the Success command below with only `--scratch` "
+            "replaced by `--stdin`. Read the signed template, then supply the complete "
+            "verification JSON for the observed outcome via a quoted heredoc. This replaces "
+            "the scratch editing step, including when file edits are unavailable. Keep all "
+            "required evidence and use the same input mode for preflight corrections. "
+            "Do not switch transports after admission or a denial of submission authority."
+        )
         lines[7:7] = [
             "- Verification command IDs are a closed set. Use `command_id` only "
             "for an exact command in the frozen verification contract; "
@@ -760,7 +768,7 @@ def prepare_writer_execution_card(
         "",
         "- profile: `implementation` revision `1`",
         *result_workspace_guidance(scratch),
-        f"- Edit the complete semantic result at `{scratch}`.",
+        f"- For manual submission edit the complete semantic result at `{scratch}`.",
         "- Update the prefilled scratch file in place. With apply_patch use "
         "`*** Update File`; never delete, add, move, or recreate the scratch path.",
         "- Blocked: execution_status=failed/verdict=blocked; target_commit=observed HEAD, "
@@ -780,7 +788,7 @@ def prepare_writer_execution_card(
         "- Self-check command IDs are a closed set. Include a command receipt "
         "only for an exact command already present in the prefilled template; "
         "record extra checks as evidence instead of inventing a `command_id`.",
-        "- Evidence: read done-contract's full lookup method. Hooks use --actor, not --task; "
+        "- Manual evidence recovery only: read done-contract's lookup method. Hooks use --actor, not --task; "
         "`event:<id>` can cite short output. Read truncated command previews in full.",
         "",
     ]

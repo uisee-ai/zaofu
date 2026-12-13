@@ -135,3 +135,22 @@ Light 写入角色使用本次派发的已验证目录。当前命令回执通�
 仅在有 `task-handoff` 前序时查询交接历史。用 `zf cost --operation <id> --json`
 检查总量、缓存读取和扣除读取后的余量消耗。按同一工作负载的两部分历史用量之和规划总额，
 预留独立验收和裁决空间。总量上限仍包含缓存读取。计量不完整时分类显示 null，未定价不能推算为免费。
+
+## 从 Writer 自检到独立验收
+
+[取证和验收转化 Spec](../../spec/approved/bound-writer-delivery-and-channel-acceptance.md)。
+普通 Light 写入者完成必读项、提交改动并确认工作树干净后，使用简报给出的
+`zf result deliver --operation ID --command '字面命令' --accept ID --summary '实际结论'`。
+按冻结顺序逐个重复 `--command`，只对已核实的本地条件逐个指定 `--accept`。
+无 `--submit` 只取证。显式追加后重新运行检查并调用原提交服务，返回 admitted 后不得重交。
+命令在当前 Worker 权限内运行，须像手动执行一样先检查脚本和副作用。命令输出留存上限 64 KiB，
+回执绑定执行身份、提交、合同和脱敏日志。遇到超时、非零、特殊证据或重做，排查后按简报走原草稿流程。
+Verify 可读取完整草稿模板，将验证命令的 `--scratch` 换成 `--stdin`，
+用带引号的 heredoc 提交实际完整 JSON。禁止借此绕过权限拒绝或替代缺失的验收证据。
+
+对照评估在交付案例启用 `acceptance_transfer`。用 `acceptance_packet` 序列化综合的
+`acceptance_criteria`，完整传入一次并绑定 `implementation_prompt` 及实际 `implementation_call`。
+用 `implementation` 记录综合稿摘要、验收包摘要、ID 列表、模型回复及被测文件摘要，
+与调用及测试记录交叉核对。评审者按 `acceptance_ids_by_point` 将保留点映射至明确预期的验收 ID。统计独立并集中
+有对应条件且已送达的比例。待定项、仅列探针、正文提及均不得作为已确定行为计分。
+送达只证明实际输入。补丁行为、独立验收和内核终态分别核实。

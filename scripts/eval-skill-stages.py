@@ -136,6 +136,58 @@ def _local_receipt(root, descriptor, key):
     return digest, body
 
 
+def acceptance_packet(synthesis: str) -> tuple[str, set[str]]:
+    """Render the structured criteria verbatim, without inferring any product rules."""
+    from zf.runtime.channel_reply_parsing import structured_reply_payload_with_error
+
+    payload, error = structured_reply_payload_with_error(synthesis, "channel_synthesis")
+    criteria = payload.get("acceptance_criteria") if not error else None
+    if not isinstance(criteria, list) or not criteria:
+        raise ValueError("missing structured acceptance criteria")
+    ids = set()
+    for criterion in criteria:
+        if not isinstance(criterion, dict) or not all(
+            isinstance(criterion.get(key), str) and criterion[key].strip()
+            for key in ("id", "statement", "evidence_method")
+        ) or criterion["id"] in ids:
+            raise ValueError("invalid or duplicate acceptance criterion")
+        ids.add(criterion["id"])
+    return json.dumps(criteria, ensure_ascii=False, sort_keys=True, separators=(",", ":")), ids
+
+
+def acceptance_transfer(files, labels):
+    """Verify observed prompt delivery. Quality labels remain a reviewer's judgment."""
+    import hashlib
+
+    if not {"synthesis", "implementation_prompt", "implementation_call", "implementation", "trace"}.issubset(files):
+        raise ValueError("missing acceptance handoff evidence")
+    packet, ids = acceptance_packet(files["synthesis"][1].decode())
+    digest, raw = files["implementation_prompt"]
+    call = json.loads(files["implementation_call"][1])
+    if (call.get("prompt_sha") != digest or call.get("completed") is not True
+            or raw.decode().count(packet) != 1):
+        raise ValueError("implementation prompt does not bind the complete acceptance packet")
+    impl = json.loads(files["implementation"][1])
+    subject = json.loads(files["trace"][1])["subject"]
+    if (not subject or impl.get("file_sha") != subject
+            or impl.get("synthesis_sha256") != files["synthesis"][0]
+            or impl.get("acceptance_packet_sha256") != hashlib.sha256(packet.encode()).hexdigest()
+            or impl.get("ac_ids") != sorted(ids) or not isinstance(impl.get("answer"), str)
+            or call.get("answer_sha") != hashlib.sha256(impl["answer"].encode()).hexdigest()):
+        raise ValueError("implementation result does not bind the synthesis, call and tested subject")
+    links = labels.get("acceptance_ids_by_point")
+    if not isinstance(links, dict) or set(links) != set(labels["retained"]):
+        raise ValueError("retained points must cite structured criteria")
+    for links_for_point in links.values():
+        if (not isinstance(links_for_point, list) or not links_for_point
+                or any(not isinstance(k, str) or k not in ids for k in links_for_point)):
+            raise ValueError("unknown or empty acceptance citation")
+    union = set(labels["independent"])
+    converted = set(links) & union
+    return dict(acceptance_ids_by_point=links, delivered_points=sorted(converted),
+                acceptance_conversion=len(converted) / len(union) if union else None)
+
+
 def _observations(root, case, arm, raw, seen, members):
     """Validate the local evidence chain. Never execute a command from a review."""
     import hashlib
@@ -148,6 +200,10 @@ def _observations(root, case, arm, raw, seen, members):
     names = {"input", "trace"}
     if members:
         names.update({"synthesis", "verification", "checks", "log", *("member/" + m for m in members)})
+    if case.get("acceptance_transfer"):
+        if not members:
+            raise ValueError("acceptance transfer requires a delivery pair")
+        names.update({"implementation_call", "implementation_prompt", "implementation"})
     if not names.issubset(artifacts):
         raise ValueError("missing evidence")
     files = {k: _local_receipt(root, v, "ref") for k, v in artifacts.items()}
@@ -174,6 +230,8 @@ def _observations(root, case, arm, raw, seen, members):
                   skill_hits=len(hits & expected), unexpected_skills=sorted(hits - expected),
                   skill_hit_rate=len(hits & expected) / len(expected) if expected else None)
     if members:
+        if case.get("acceptance_transfer"):
+            result.update(acceptance_transfer(files, case["arms"][arm]))
         checks = json.loads(files["checks"][1])
         verification = json.loads(files["verification"][1])
         subject = trace["subject"]

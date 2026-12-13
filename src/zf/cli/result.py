@@ -38,6 +38,14 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         help="Print bounded diagnostics; omit this option for the complete preflight report",
     )
     validate.set_defaults(func=_run_validate)
+    deliver = nested.add_parser("deliver", help="Run explicit local writer checks and optionally submit")
+    deliver.add_argument("--operation", required=True)
+    deliver.add_argument("--command", action="append", required=True, help="Literal check in contract order")
+    deliver.add_argument("--accept", action="append", required=True, help="Local criterion ID you affirm")
+    deliver.add_argument("--summary", required=True)
+    deliver.add_argument("--state-dir", type=Path)
+    deliver.add_argument("--submit", action="store_true", help="Submit the checked implementation for independent review")
+    deliver.set_defaults(func=_run_deliver)
     parser.set_defaults(func=_run_help)
 
 
@@ -67,6 +75,7 @@ def _add_result_input_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def _run_help(_args: argparse.Namespace) -> int:
+    print("usage: zf result deliver --operation ID --command CMD --accept ID --summary TEXT [--submit]")
     print(
         "usage: zf result {validate,submit} --operation ID "
         "(--stdin|--result-file PATH|--scratch)"
@@ -86,6 +95,28 @@ def _print_error(exc: Exception, *, fallback_code: str) -> None:
             "message": str(exc),
             "details": details,
         }, ensure_ascii=False, sort_keys=True), file=sys.stderr)
+
+
+def _run_deliver(args: argparse.Namespace) -> int:
+    from subprocess import SubprocessError
+    from zf.cli.writer_delivery import check_delivery
+
+    try:
+        context = resolve_project_context(explicit_state_dir=args.state_dir,
+                                          load_config_with_explicit=args.state_dir is not None)
+        log = event_log_from_project(context.state_dir, config=context.config, warn=False)
+        role, credential = credential_from_environment()
+        report = check_delivery(
+            SemanticResultSubmitService(state_dir=context.state_dir, event_log=log, event_writer=EventWriter(log)),
+            operation_id=args.operation, role=role, credential=credential,
+            commands=args.command,
+            accepted=args.accept, summary=args.summary, submit=args.submit,
+        )
+    except (ConfigError, ResultSubmitError, OSError, ValueError, SubprocessError) as exc:
+        _print_error(exc, fallback_code="writer_delivery_failed")
+        return 1
+    print(json.dumps(report, ensure_ascii=False, sort_keys=True))
+    return 0
 
 
 def _run_validate(args: argparse.Namespace) -> int:

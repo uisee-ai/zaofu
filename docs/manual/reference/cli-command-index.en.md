@@ -3,7 +3,7 @@
 > Generated from `src/zf/cli/main.py::build_parser()`; do not edit by hand.
 > Regenerate with `uv run python scripts/manual-docs.py generate`.
 
-The parser currently exposes **73** top-level families and **361** addressable command paths.
+The parser currently exposes **73** top-level families and **362** addressable command paths.
 Descriptions come directly from argparse help text.
 
 ## `zf agents`
@@ -637,6 +637,7 @@ Durable call-result commands
 | Command | Parser description |
 |---|---|
 | `zf result` | Durable call-result commands |
+| `zf result deliver` | Run explicit local writer checks and optionally submit |
 | `zf result submit` | Submit one operation semantic result |
 | `zf result validate` | Preflight one profiled result without consuming submit capability |
 

@@ -36,10 +36,29 @@ Use the supplied evidence. Label an unobserved behavior as a hypothesis.
 4. Name focused verification tiers. Add browser E2E only when the actual change
    includes a browser user path.
 5. The `tech_leader` synthesizes the result using the runtime-provided
-   `channel_synthesis` JSON contract. Check each distinct failure and control
-   against the final criteria, including minority findings. Merge duplicates.
-   Preserve conflicting predictions as open conditions with the deciding
-   evidence and its owner. Never turn an inferred edge case into a requirement.
+   `channel_synthesis` JSON contract. Use the acceptance check below.
+
+## Acceptance check for synthesis only
+
+- Trace each distinct independent failure and compatibility control, including
+  minority cases, to a stable ID in `acceptance_criteria`. Merge only cases
+  with equivalent preconditions and outcomes. A mention in prose, a risk
+  or a test name alone leaves the implementation without an expected result.
+- Resolve factual disagreements against supplied behavior and the requested
+  change. When compatibility is required, identify exactly which observation
+  proves the defect. For inputs outside that change, keep supported prior
+  behavior unless a stronger constraint contradicts it. Explain why in the
+  decision log. Explicitly test both directions of asymmetric inputs.
+- Write the setup, one changed fact, expected observable result and a
+  reproducible check in each structured criterion. A verifier reading only
+  those fields should be able to reject an overbroad fix. Give the same
+  expectation in the PRD and link the originating contribution where available.
+- For a genuine policy choice with insufficient evidence, retain alternatives,
+  a discriminating probe and the decision owner. Mark affected conditions
+  unresolved. Never invent approval, source IDs or a passing result.
+- Before returning, compare each independent case against the structured
+  criteria. Repair missing supported cases, contradictory expectations and
+  silent losses. Use existing coverage, dissent and decision fields.
 
 ## Boundary
 

@@ -141,10 +141,14 @@ def test_quick_change_role_lenses_and_synthesis_survive_projection():
     from zf.runtime.channel_method_policy import _QUALIFIED
 
     source = Path(__file__).resolve().parents[1] / "skills/zf-channel-quick-change/SKILL.md"
-    method = source.read_text()
+    method = " ".join(source.read_text().split())
     assert all(s in method for s in ("ownership boundary", "counterexample", "minimal pair",
-                                     "absent, malformed and conflicting", "open conditions"))
-    assert {"a548d92475d95b3190426f757c96c2997be5ea8b7cd401468518fdcd9b6e1544",
+                                     "absent, malformed and conflicting", "unresolved", "acceptance_criteria",
+                                     "including minority cases"))
+    assert {"886c48210cea7180f6fbfdf0078c310fdfdc1f8aca593b4c0d4d2ca5db25b566",
+            "b2047664d4ac5608b9f4bda0a07344e08fdb067d6e4df07e930894ae782a2acf",
+            "e23a74ed1e9988eb7d429c0df74a3cc86d862bca9844c97125a85e6d0ef7109b",
+            "a548d92475d95b3190426f757c96c2997be5ea8b7cd401468518fdcd9b6e1544",
             "635f37d296b5f1d1ab5e107f4e53cf75fa87d4c3899f02a690ca74774e7b035d",
             "cdbd46112a077e19cf33c84e9cd53c5519fa4123663cc10f7ff08f628eb63d1e"} <= _QUALIFIED
 
@@ -213,3 +217,39 @@ def test_project_pairs_require_distinct_bound_evidence_and_preserve_failures(tmp
     (tmp_path / original["artifacts"]["trace"]["ref"]).write_text("changed")
     with pytest.raises(ValueError, match="receipt"):
         run()
+
+
+def test_counterexample_conversion_requires_bound_structured_acceptance():
+    import hashlib
+    import json
+    import runpy
+
+    stage = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/eval-skill-stages.py"))
+    transfer = stage["acceptance_transfer"]
+    criterion = dict(id="AC-1", statement="Keep the prior result for unchanged inputs", evidence_method="replay")
+    body = json.dumps({"channel_synthesis": {"acceptance_criteria": [criterion]}})
+    packet, _ = stage["acceptance_packet"](body)
+    prompt = ("Task\n" + packet).encode()
+    digest = hashlib.sha256(prompt).hexdigest()
+    call = dict(completed=True, prompt_sha=digest, answer_sha=hashlib.sha256(b"done").hexdigest())
+    impl = dict(synthesis_sha256="summary", acceptance_packet_sha256=hashlib.sha256(packet.encode()).hexdigest(),
+                ac_ids=["AC-1"], answer="done", file_sha="tested")
+    files = dict(synthesis=("summary", body.encode()), implementation_prompt=(digest, prompt),
+                 trace=("trace", b'{"subject":"tested"}'), implementation=("impl", json.dumps(impl).encode()),
+                 implementation_call=("record", json.dumps(call).encode()))
+    labels = dict(independent=["x", "x", "y"], retained=["x"], acceptance_ids_by_point={"x": ["AC-1"]})
+    observed = transfer(files, labels)
+    assert observed["delivered_points"] == ["x"] and observed["acceptance_conversion"] == .5
+    for key in ("synthesis_sha256", "acceptance_packet_sha256", "ac_ids", "answer", "file_sha"):
+        swapped = json.dumps({**impl, key: "different"}).encode()
+        with pytest.raises(ValueError, match="implementation result"):
+            transfer(dict(files, implementation=("changed", swapped)), labels)
+    for wrong in ({}, {"x": []}, {"x": ["AC-2"]}):
+        with pytest.raises(ValueError):
+            transfer(files, dict(labels, acceptance_ids_by_point=wrong))
+    with pytest.raises(ValueError, match="prompt"):
+        transfer(dict(files, implementation_prompt=(digest, b"refer to the PRD")), labels)
+    with pytest.raises(ValueError, match="prompt"):
+        transfer(dict(files, implementation_prompt=("another", prompt)), labels)
+    with pytest.raises(ValueError, match="duplicate"):
+        stage["acceptance_packet"](json.dumps({"channel_synthesis": {"acceptance_criteria": [criterion, criterion]}}))
