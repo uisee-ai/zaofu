@@ -786,7 +786,7 @@ def run(args: argparse.Namespace) -> int:
     from zf.core.config.project_context import load_project_env
     load_project_env(project_root)
     from zf.integrations.controller.execution import check_project
-    check_project(project_root)
+    binding = check_project(project_root)
     config_path = project_root / "zf.yaml"
     dry_run = getattr(args, "dry_run", False)
     if not dry_run:
@@ -813,6 +813,9 @@ def run(args: argparse.Namespace) -> int:
     # 2. Load config
     try:
         config = load_config(config_path)
+        if binding is not None:
+            from zf.integrations.controller.project_runtime import apply_startup_policy
+            apply_startup_policy(config, binding[0].cpa_model_policy)
     except ConfigError as e:
         write_validation_report(
             state_dir=infer_state_dir(config_path),

@@ -203,6 +203,7 @@ class Collector:
                    "status": "registered", "kernel_status": "unknown", "configured_agents": len(self.config.roles)}
         from zf.runtime.workflow_runtime_start import _ready_owner, _runtime_owner
         if _ready_owner(self.state_dir):
+            payload['status'] = 'loaded'
             payload['kernel_status'] = 'ready'
         elif not _runtime_owner(self.state_dir):
             payload['kernel_status'] = 'stopped'

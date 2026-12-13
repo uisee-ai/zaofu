@@ -287,6 +287,20 @@ def test_managed_terminal_finish_does_not_project_a_reusable_idle_session(projec
     assert operation['operation_id'] == 'terminal-operation' and operation['status'] == 'cancelled'
 
 
+def test_project_watcher_ready_stop_and_restart_are_observable(project, monkeypatch):
+    from zf.runtime import workflow_runtime_start
+    _, config, state = project
+    collector = Collector(state, config)
+    monkeypatch.setattr(workflow_runtime_start, "_runtime_owner", lambda _: {})
+    for owner in (32, 32, 0, 33):
+        monkeypatch.setattr(workflow_runtime_start, "_ready_owner", lambda _, pid=owner: pid)
+        collector.project()
+    messages = collector.outbox.pending(32)
+    validate(messages)
+    assert [(row["payload"]["status"], row["payload"]["kernel_status"]) for row in messages] == [
+        ("loaded", "ready"), ("registered", "stopped"), ("loaded", "ready")]
+
+
 def test_project_configuration_can_return_to_a_previous_value(project):
     _, config, state = project
     collector = Collector(state, config)

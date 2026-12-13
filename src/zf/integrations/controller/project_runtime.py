@@ -14,6 +14,29 @@ from zf.integrations.controller.ledger import Ledger
 from zf.integrations.controller.workspace_transport import WorkspaceTransport
 
 
+def per_turn_only(policy, backend):
+    from zf.core.config.backend_identity import catalog_backend_id
+
+    client = catalog_backend_id(backend)
+    return policy is not None and ("claude-code" if client == "claude" else client) in policy.defaults
+
+
+def apply_startup_policy(config, policy):
+    """Do not prewarm ungrantable TUI processes or rewrite the user's YAML."""
+    from dataclasses import replace
+
+    if not policy:
+        return
+    manager = config.runtime.run_manager
+    if manager.resident_agent.transport == "tmux" and per_turn_only(policy, manager.backend):
+        manager.resident_agent.enabled = False
+        config.runtime.autoresearch_resident.enabled = False
+    for role in config.roles:
+        if (role.name != "orchestrator" and role.transport == "tmux"
+                and role.lifecycle.mode == "eager" and per_turn_only(policy, role.backend)):
+            role.lifecycle = replace(role.lifecycle, mode="on_demand")
+
+
 def managed_runtime(function):
     @wraps(function)
     def invoke(args):

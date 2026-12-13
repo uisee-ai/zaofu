@@ -1387,6 +1387,13 @@ def create_app(
                               generated_config.state_dir if generated_config else payload.get("state_dir"))
         except Exception as exc:
             return JSONResponse({"ok": False, "status": "init_failed", "reason": str(exc)}, status_code=422)
+        from zf.web.project_init_service import managed_greenfield
+        if generated_config is not None and managed_greenfield(root, payload, flow_kind):
+            body, status_code = initialize_admitted_project(
+                payload=payload, root=root, generated_config=generated_config,
+                admission_inspection={"root_exists": root.exists()},
+            )
+            return JSONResponse(body, status_code=status_code)
         if generated_config is not None:
             root.mkdir(parents=True, exist_ok=True)
             (root / "zf.yaml").write_text(
