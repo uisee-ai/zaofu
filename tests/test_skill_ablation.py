@@ -129,3 +129,82 @@ def test_reused_trace_and_incomplete_review_rejected(tmp_path, plan):
         E["review_packet"](tmp_path, spec)
     with pytest.raises(ValueError, match="incomplete"):
         E["reviewed_points"]({"items": {"id": {}}, "rubric": []}, {"items": {}, "rubric": []})
+
+
+def test_distinct_hidden_implementations_and_negative_controls():
+    from itertools import product
+
+    probes = E["PROBES"]
+    assert len(probes["mutants"]()) == 18
+    for domain, dimensions in probes["DOMAINS"].items():
+        outputs = [probes["outcomes"](domain, values) for values in product(*dimensions)]
+        assert len({bytes(row[k] for row in outputs) for k in outputs[0]}) == len(outputs[0])
+    valid = {"A": "x,x,x,X,90,1,1", "B": "0,2,3,1,0,1"}
+    scored = probes["probes"](valid, 5)
+    assert {"A.expiry", "A.literal_language", "B.surplus"} <= set(scored["hits"])
+    assert not scored["bad"]
+    wrong = {"A": "x,x,x,X,90,1,0", "B": "0,2,3,1,0,0"}
+    assert not probes["probes"](wrong, 5)["hits"]
+    assert len(probes["probes"](wrong, 5)["bad"]) == 2
+    oversized = {"A": ";".join([valid["A"]] * 6), "B": "1,4,3,1,0,0"}
+    assert not probes["probes"](oversized, 5)["hits"]
+    assert len(probes["probes"](oversized, 5)["bad"]) == 2
+
+
+def test_panels_keep_only_bound_cases_and_conservative_advice():
+    probes = E["PROBES"]
+    single = {"A": "x,x,x,x,0,1,1", "B": "0,0,0,1,0,1"}
+    extra = {"A": "x,x,x,x,90,1,1", "B": "0,0,0,1,0,1"}
+    team = dict.fromkeys(E["LENSES"], single)
+    one = probes["panel"]("tech_leader", team, extra)
+    assert one["invented"] and "A.zero" in one["lost"] and "A.expiry" not in one["retained"]
+    rows = [dict(repeat=r, arm=a, valid=True, **probes["panel"](a, team, single))
+            for r in range(3) for a in probes["PANELS"]]
+    full = probes["PANELS"][-1]
+    assert probes["recommend"](rows, high_risk=False) == "tech_leader"
+    assert probes["recommend"](rows, high_risk=True) == full
+    assert probes["recommend"](rows[:-1], high_risk=False) == full
+    rows[-1]["union"].append("A.expiry")
+    assert probes["recommend"](rows, high_risk=False) == full
+    rows[-1]["union"].pop()
+    rows[-1]["valid"] = False
+    assert probes["recommend"](rows, high_risk=False) == full
+
+
+def test_member_receipts_feed_only_same_round_and_selected_roles(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    context = E["prepare_study"].__globals__
+    monkeypatch.setitem(context, "git", lambda *_: "ref")
+    monkeypatch.setitem(context, "source", lambda *args: (
+        "blind lens\n## Acceptance check for synthesis only\nprivate\n## Boundary\n"
+        if "SKILL.md" in args[-1] else args[-1]))
+    args = SimpleNamespace(study="members", seed=7, model="test", repeats=3, current="HEAD", candidate_root=None)
+    member = tmp_path / "member"
+    E["prepare_study"](member, args)
+    plan = E["read"](member / "plan.json")
+    assert len(plan["jobs"]) == 9
+    assert all("private" not in body for body in plan["methods"]["members"].values())
+    sha = E["digest"](E["encode"](plan))
+    for idx, (code, job) in enumerate(plan["jobs"].items()):
+        answer = {"A": f"x,x,x,x,{idx},1,1", "B": "0,0,0,1,0,1"}
+        row = dict(code=code, plan=sha, prompt_sha=job["prompt_sha"], model="test", effort="low",
+                   status="complete", rc=0, elapsed=1, usage={"input_tokens": 12}, tools=0,
+                   answer=json.dumps(answer), trace_sha=code)
+        E["save"](member / "calls" / (code + ".json"), dict(record=row, sha256=E["digest"](E["encode"](row))))
+    args.study, args.members, args.members_sha = "synthesis", member, sha
+    synthesis = tmp_path / "synthesis"
+    E["prepare_study"](synthesis, args)
+    derived = E["read"](synthesis / "plan.json")
+    assert len(derived["jobs"]) == 21 and derived["parent"] == sha
+    for job in derived["jobs"].values():
+        prompt = E["method_for"](derived, job)
+        for r, responses in enumerate(derived["members"]):
+            for role, receipt in responses.items():
+                assert (receipt["answer"]["A"] in prompt) == (r == job["repeat"] and role in job["arm"].split("+"))
+    derived["members"][0]["tech_leader"]["answer"]["A"] = "swapped"
+    with pytest.raises(ValueError, match="drift"):
+        E["validate_plan"](derived)
+    args.seed += 1
+    with pytest.raises(ValueError, match="unpaired member"):
+        E["prepare_study"](tmp_path / "other", args)

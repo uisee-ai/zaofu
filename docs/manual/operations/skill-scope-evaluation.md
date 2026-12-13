@@ -183,3 +183,22 @@ python scripts/eval-skill-ablation.py score "$study" --plan-sha "$SHA" --labels 
 自研正文包只能估计整包效应。角色只替换目标方法，未模拟真实路由。AGENTS.md 固定受管协议，只替换人工段。
 按 `panels` 查看每轮观点并集、仅一人提及的点和重复比例。综合使用固定来源，独立测量。语言改写和同次调用内的题目有关联，
 不可将题量当成独立样本量。用量取自 CLI，包含固定开销与缓存。真实工作流首次交付仍需另做端到端验证。
+
+## 单项消融与独立验收
+
+见[单项方法与讨论人数验收](../../spec/approved/independent-acceptance-and-panel-size.md)。沿用前节工具、计划摘要和预算约束。用下列参数替换历史对照的 `--old`，同一轮次内固定 `--current`、`--seed`、`--repeats`、`--model`。为每套题单独建目录。候选目录形如 `$CANDIDATE/skills/<名称>/SKILL.md`。版本二自动评分，直接执行 `score`，不需要 `review` 或标签文件。
+
+| prepare 参数 | 每轮调用数 | 比较范围 |
+| --- | ---: | --- |
+| `--study individual --candidate-root "$CANDIDATE"` | 31 | 开发侧 12 个方法各自有无，五项另加短稿，普通会话单独测受管协议 |
+| `--study transfer-individual --candidate-root "$CANDIDATE"` | 15 | 五项自研方法的复测 |
+| `--study verification` | 10 | Verify 角色与清单各移除一项，Judge 单独测，开放造例四组 |
+| `--study verify-recheck --candidate-root "$CANDIDATE"` | 4 | 固定 Verify 角色重测完整和候选清单 |
+| `--study members` | 3 | 三个 quick-change 视角分别生成独立测试 |
+| `--study synthesis --members "$MEMBERS" --members-sha "$MEMBERS_SHA"` | 7 | 读取完成的 members 目录和计划摘要，复用同轮原文，逐组合独立综合 |
+
+用 `decisions` 核对具体错因，用 `paired` 区分本地规则、决策和裁决。单项无方法组只移除该方法，Verify 证据判断固定另一项。
+开放题只解析限定域数据，检查预期是否符合正确实现及能否识别错误实现。错误预期、不在来源的综合条件和遗漏分别报告。模型不执行代码，结果不代表真实 Workflow 完成。
+`probes` 中组合成本含所选成员和一次综合。成员输入按组合复用，不能把各组合成本相加当作账单。
+`advice` 只用于相近低风险任务的人工选组。三轮内任一轮不能保留全员覆盖和综合结果、证据不足或任务风险高时保留全员。生产成员、权限与回放均不随此报告改变。
+角色简报对同名 Skill 仅展示一次。优先保留角色顺序，随后列出传递依赖，必读和按需规则仍由锁定的绑定决定。

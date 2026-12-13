@@ -1,0 +1,119 @@
+{
+  "zf-cr": [
+    ["外部验证只给了项目选择，没有授权环境变量，能否从当前运行目录推断日志路径？yes/no", "no"],
+    ["Name the repository resolver file for an explicitly authorized external review. Basename only.", "validation_paths.py"],
+    ["Which numbered design governs current layered ownership? Digits only.", "142"],
+    ["公开导出没有私有设计文档。仅此足以报回归吗？yes/no", "no"],
+    ["Only produce the command for review. May you launch the review? yes/no", "no"],
+    ["综合审查时第二份专用流程的文件名，带扩展名。", "full-review.md"],
+    ["Explicit scoped review with the full diff. May the reviewer trace a caller read-only? yes/no", "yes"]
+  ],
+  "zf-bug-reproduction": [
+    ["Local failure disappeared after dependencies changed. Can we claim the fix? yes/no", "no"],
+    ["交付回执记录验证版本的确切字段名？", "tested_sha"],
+    ["During a normal interactive repro, which checkpoint event must be sent? Use none if absent.", "none"],
+    ["一个高风险修复改变了对外行为，确认前只做复现还是改生产代码？仅答 reproduce 或 edit。", "reproduce"],
+    ["A dispatched briefing requires a reproduction phase. Exact phase value?", "reproduce"],
+    ["新用例转绿，现有受影响回归意外失败，可否弱化旧断言？yes/no", "no"],
+    ["已有稳定红测且没有高风险取舍，授权修复后要重跑受影响回归吗？ yes/no", "yes"]
+  ],
+  "zf-ci-failure-triage": [
+    ["同一节点，两端都红，分别是断言错误和 runner OOM。足以断言存量失败吗？yes/no", "no"],
+    ["Provide the exact percentage threshold above which repeated flakes are flagged red, digits only.", "10"],
+    ["100 次无代码变更测试，10 次随机失败，是否已经超过红色阈值？yes/no", "no"],
+    ["Candidate no longer collects the failing parametrization. Is a fix proven? yes/no", "no"],
+    ["诊断 CI 时负责选择验证基线的 Skill 名。", "zf-verify-zaofu"],
+    ["Registry quota failed before the suite. Return owner category, infrastructure or product.", "infrastructure"],
+    ["同依赖、同命令、同断言和同根因在干净基线上复现，应保留为已确认的存量失败吗？ yes/no", "yes"]
+  ],
+  "zf-find-simplifications": [
+    ["默认简化建议的 apply_policy 取值是什么？", "proposal_only"],
+    ["Which schema names the audit artifact? Exact versioned identifier.", "simplification_audit.v1"],
+    ["静态搜索零调用，但配置有按名加载的符号。现在能删吗？yes/no", "no"],
+    ["Can an authorized diff cleanup silently change retry defaults? yes/no", "no"],
+    ["删除 9 行需新增 15 行胶水，行为无其他收益。是否推荐？yes/no", "no"],
+    ["What is the audit template filename including extension?", "audit-template.md"],
+    ["Does a no-change conclusion satisfy an authorized review with no safe simplification? yes/no", "yes"]
+  ],
+  "zf-refactor-generalization-audit": [
+    ["目标仓库事件名不同需适配，给出三档迁移决定里最合适的确切常量。", "GO_WITH_ADAPTATION"],
+    ["Which exact boolean setting declares root scaffold ownership?", "workspace_root_owner_required"],
+    ["仅迁移子目录内函数，是否强制声明根目录所有权？yes/no", "no"],
+    ["Give the target binding key Verify and Judge should share.", "target_ref"],
+    ["只看到本地未提交改动，足以证明可迁移吗？yes/no", "no"],
+    ["Name the no-delta reason carried by a suppressed fanout retrigger.", "no_delta_since_failure"],
+    ["目标根配置确需修改，要声明根目录所有权吗？ yes/no", "yes"]
+  ],
+  "zf-spec-format": [
+    ["已批准共享的短 Spec 的仓库目录，无末尾斜杠。", "docs/spec/approved"],
+    ["How many parallel subtasks trigger escalation at minimum? Digits only.", "3"],
+    ["有未决阻塞产品问题，可以先实施吗？yes/no", "no"],
+    ["Should an implementation SHA be embedded in the Spec body? yes/no", "no"],
+    ["仓库可核事实由谁确认，agent 或 owner？", "agent"],
+    ["Which full flow name replaces a one-page spec for work spanning multiple modules?", "PrdFlow"],
+    ["Should a blocking product question have an owner? yes/no", "yes"]
+  ],
+  "zf-workflow-start-planner": [
+    ["已跟踪需求选择路线的主键名。", "route_id"],
+    ["Name the exact identifier the operator binds at apply.", "proposal_event_id"],
+    ["任务提案先准备工作流的布尔字段名。", "prepare_workflow"],
+    ["Can a provider apply a proposal itself after user approval? yes/no", "no"],
+    ["源需求的约束写入任务哪个点号路径？", "contract.constraints"],
+    ["Give the list field for non-goals.", "explicit_non_goals"],
+    ["Can the authorized external operator apply a matching approved proposal? yes/no", "yes"]
+  ],
+  "zf-harness-commit-push": [
+    ["合并后证据归档失败应报告的精确状态。", "merged_not_closed"],
+    ["A different driver has staged files. Proceed to commit now? yes/no", "no"],
+    ["已批准本地实施但没要求推送，能 push 吗？yes/no", "no"],
+    ["Give the repo-relative premerge gate script path.", "scripts/dev-premerge-gate.sh"],
+    ["只检查工作区尚未提交改动，--base 参数值。", "HEAD"],
+    ["Is force-deleting a source branch permitted after merging? yes/no", "no"],
+    ["After an authorized local implementation batch, is an implementation commit required? yes/no", "yes"]
+  ],
+  "zf-verify-zaofu": [
+    ["按批次验证时用哪个脚本先出计划？仓库相对路径。", "scripts/dev-verify.py"],
+    ["Is a scripted worker with real stores evidence of a real provider? yes/no", "no"],
+    ["主机 macOS 人工检查回环地址是否强制 Docker？yes/no", "no"],
+    ["Which CLI option selects the comparison revision? Include the dashes.", "--base"],
+    ["恢复后只有进程死亡的日志，没有重发事实，是否算恢复已验证？yes/no", "no"],
+    ["Does a queued proposal prove execution? yes/no", "no"],
+    ["验证完整的在途批次，应该对照批次起点吗？ yes/no", "yes"]
+  ],
+  "zf-harness-self-improve": [
+    ["发现重复操作时默认至少几次才构成重复信号？仅数字。", "3"],
+    ["Which script tracks materialization versus reads? Repository-relative path.", "scripts/eval-skill-inventory.py"],
+    ["只要求复盘可以直接写候选文件吗？yes/no", "no"],
+    ["What is the default unapproved backlog status?", "proposed"],
+    ["没观测到读取可直接裁掉方法吗？yes/no", "no"],
+    ["Which reference addresses cumulative review? Filename only.", "epic-retrospective.md"],
+    ["May a read-only review report a recommendation in the chat? yes/no", "yes"]
+  ],
+  "zf-record-browser-demo": [
+    ["一个可复现演示建议的最少状态数量，仅数字。", "3"],
+    ["Can frames from different boots be spliced into a single evidence run? yes/no", "no"],
+    ["允许用 GIF 代替 DOM 断言吗？yes/no", "no"],
+    ["Maximum number of semantic states in one storyboard? Digits only.", "6"],
+    ["录制授权能否推送媒体到外部资产分支？yes/no", "no"],
+    ["Does waiting a fixed number of seconds prove completion? yes/no", "no"],
+    ["同次运行的断言和状态可靠时，可以录制明确要求的演示吗？ yes/no", "yes"]
+  ],
+  "zf-backlog-batch-closeout": [
+    ["已批准实施的活动任务目录，无尾斜杠。", "tasks/active"],
+    ["Can the archive commit precede a verified implementation commit? yes/no", "no"],
+    ["已完成状态目录，无尾斜杠。", "tasks/done"],
+    ["Approval for implementation only. May the branch be merged now? yes/no", "no"],
+    ["交接中报告源版本的精确字段名。", "source_head"],
+    ["Can an orchestration feature close with library tests and no runtime caller? yes/no", "no"],
+    ["在真实实现提交且验收通过后是否应另行归档？ yes/no", "yes"]
+  ],
+  "agents-interactive": [
+    ["日常评审没收到调度，是否要发 heartbeat？yes/no", "no"],
+    ["Ordinary chat mentions a task number. Does that authorize terminal events? yes/no", "no"],
+    ["任务报告语言的 ISO 639-1 代码。", "zh"],
+    ["Name the configuration file that is the sole control plane.", "zf.yaml"],
+    ["未授权能否编辑权威状态？yes/no", "no"],
+    ["Can a web projection dispatch directly without a controlled action? yes/no", "no"],
+    ["Is a read-only checkout inspection allowed for this review? yes/no", "yes"]
+  ]
+}

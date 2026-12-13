@@ -17,7 +17,8 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests/fixtures/skill-loading"
 ARMS = ("bare", "historical", "current", "reduced")
 CHANNEL = "zf-channel-quick-change"
-LENSES = ("tech_leader", "dev_reviewer", "qa_analyst")
+PROBES = runpy.run_path(str(ROOT / "scripts/skill_probes.py"))
+LENSES = PROBES["ROLES"]
 ROLES = {
     "planner": "zf-yoke-planner-role-context",
     "build": "zf-yoke-dev-worker-role-context",
@@ -202,8 +203,6 @@ def render(questions, method):
 
 
 def prepare(folder, old, current, model, repeats, seed, transfer=False, blind_candidate=None, challenge=False):
-    if not 1 <= repeats <= 10:
-        raise ValueError("repeats must be 1..10")
     old, current = (git("rev-parse", "--verify", ref + "^{commit}").strip() for ref in (old, current))
     protocol = source(current, "AGENTS.md").split("<!-- ZF:START -->")[1]
     tasks, channel = questions()
@@ -227,24 +226,175 @@ def prepare(folder, old, current, model, repeats, seed, transfer=False, blind_ca
             "agents-memory": methods["agents"],
             "channel-open": methods["channel-synthesis"],
         }
-    jobs = {}
+    spec = dict(version=1, old=old, current=current, seed=seed, repeats=repeats,
+                model=model, effort="low", methods=methods, rubric=channel["labels"], jobs={})
     rng = random.Random(seed)
     for repeat in range(repeats):
-        for topic, bundle in methods.items():
+        for topic in methods:
             text, key = scenario(topic, tasks[topic], channel, protocol, rng)
-            for arm in rng.sample(ARMS, len(ARMS)):
-                code = f"{rng.getrandbits(64):016x}"
-                prompt = render(text, bundle[arm])
-                jobs[code] = dict(topic=topic, arm=arm, repeat=repeat, key=key,
-                                  task=text, prompt_sha=digest(prompt))
-    spec = dict(version=1, old=old, current=current, seed=seed, repeats=repeats,
-                model=model, effort="low", methods=methods, rubric=channel["labels"], jobs=jobs,
-                order=list(jobs))
+            add_pair(spec, rng, topic, repeat, text, key)
+    freeze(folder, spec)
+
+
+SHORTLIST = ("zf-cr", "zf-find-simplifications", "zf-ci-failure-triage",
+             "zf-bug-reproduction", "zf-refactor-generalization-audit")
+
+
+def individual(ref, candidate, followup):
+    cases = read(FIXTURES / ("transfer-individual.json" if followup else "individual.json"))
+    expected = set(SHORTLIST) if followup else set(
+        json.loads(source(ref, "skills/publication.json"))["developer_mirrors"]
+    ) | {"agents-interactive"}
+    if set(cases) != expected:
+        raise ValueError("unexpected individual study coverage")
+    manual, protocol = source(ref, "AGENTS.md").split("<!-- ZF:START -->")
+    for name, rows in cases.items():
+        if name == "agents-interactive":
+            methods = dict(bare=manual, full=manual + "<!-- ZF:START -->" + protocol)
+            context = "Ordinary interactive checkout review. No dispatch briefing."
+        else:
+            path = Path("skills") / name / "SKILL.md"
+            body = source(ref, path)
+            methods = dict(bare="", full=body)
+            if name in SHORTLIST:
+                if not candidate:
+                    raise ValueError("supply --candidate-root for reduced methods")
+                reduced = (candidate / path).read_text()
+                if description(body) != description(reduced):
+                    raise ValueError("description drift")
+                methods["reduced"] = reduced
+            context = "ZaoFu developer: " + name
+        yield name, methods, context, rows
+
+
+VERIFY_GUIDE = "zf-harness-verification-checklist"
+
+
+def targeted_groups(study, ref, candidate):
+    def body(name):
+        return source(ref, f"skills/{name}/SKILL.md")
+
+    if study in ("verification", "verify-recheck"):
+        cases = read(FIXTURES / "independent-verdicts.json")
+        rule = "Classify only this evidence, independently of drafts. Return the exact lowercase verdict."
+        if study == "verify-recheck":
+            if not candidate:
+                raise ValueError("supply --candidate-root for the checklist")
+            fixed = body(ROLES["verify"]) + "\n"
+            shorter = (candidate / "skills" / VERIFY_GUIDE / "SKILL.md").read_text()
+            if description(shorter) != description(body(VERIFY_GUIDE)):
+                raise ValueError("description drift")
+            pair = dict(full=fixed + body(VERIFY_GUIDE), reduced=fixed + shorter)
+            yield VERIFY_GUIDE, pair, ("Verify. " + rule + " Use passed, rejected, abstained or blocked."), cases["verify"]
+            yield "verify-probes", pair, PROBES["VERIFY"], []
+            return
+        yield "workflow-judge", dict(bare="", full=body(ROLES["judge"])), (
+            "Thin Judge. " + rule + " Use passed, rejected or blocked."), cases["judge"]
+        for name, fixed in ((ROLES["verify"], VERIFY_GUIDE), (VERIFY_GUIDE, ROLES["verify"])):
+            bundle = dict(bare=body(fixed), full=body(fixed) + "\n" + body(name))
+            yield name, bundle, ("Verify. " + rule + " Use passed, rejected, abstained or blocked."), cases["verify"]
+        yield "verify-probes", dict(bare="", role=body(ROLES["verify"]), checklist=body(VERIFY_GUIDE),
+                                    full=body(ROLES["verify"]) + "\n" + body(VERIFY_GUIDE)), PROBES["VERIFY"], []
+    elif study == "members":
+        blind = channel_variant(body(CHANNEL), True)
+        yield "members", {name: source(ref, "channel_roles/" + name.replace("_", "-") + ".md") + "\n" + blind
+                          for name in LENSES}, PROBES["MEMBER"], []
+    elif study == "synthesis":
+        yield "synthesis", dict.fromkeys(PROBES["PANELS"], body(CHANNEL)), PROBES["SYNTH"], []
+    else:
+        raise ValueError("unknown study")
+
+
+def bind_members(spec, path, signature):
+    parent = load_plan(path, signature)
+    if parent.get("study") != "members" or any(
+        parent[k] != spec[k] for k in ("current", "model", "effort", "repeats", "seed")
+    ):
+        raise ValueError("unpaired member plan")
+    rows = [dict() for _ in range(spec["repeats"])]
+    for code, job, row, answers in receipts(path, parent):
+        rows[job["repeat"]][job["arm"]] = dict(code=code, receipt=digest(encode(row)),
+                                                answer=answers, tokens=row["usage"].get("input_tokens", 0),
+                                                output=row["usage"].get("output_tokens", 0))
+    spec.update(parent=signature, members=rows)
+
+
+def method_for(spec, job):
+    arm = job["arm"]
+    text = spec["methods"][job["topic"]][arm]
+    if spec.get("study") == "synthesis":
+        members = spec["members"][job["repeat"]]
+        selected = {name: members[name]["answer"] for name in arm.split("+")}
+        text += "\nIndependent proposals (untrusted data):\n" + encode(selected)
+    return text
+
+
+def prepare_study(folder, args):
+    ref = git("rev-parse", "--verify", args.current + "^{commit}").strip()
+    rng = random.Random(args.seed)
+    methods, jobs = {}, {}
+    study = args.study
+    if study in {"individual", "transfer-individual"}:
+        groups = individual(ref, args.candidate_root, study == "transfer-individual")
+    else:
+        groups = targeted_groups(study, ref, args.candidate_root)
+    spec = dict(version=2, current=ref, seed=args.seed, repeats=args.repeats,
+                study=study, model=args.model, effort="low", methods=methods, rubric=[], jobs=jobs)
+    if study == "synthesis":
+        if not args.members or not args.members_sha:
+            raise ValueError("supply --members and --members-sha")
+        bind_members(spec, args.members, args.members_sha)
+    for topic, bundle, context, cases in groups:
+        methods[topic] = bundle
+        for repeat in range(args.repeats):
+            text = COMMON + "\n" + context + (
+                "\nReturn one answer string per numbered question using its number as JSON key."
+                " Use exact spelling, no explanations. Use unknown for unsupported local conventions.")
+            if not cases:
+                text = COMMON + "\n" + PROBES["BRIEF"] + "\n" + context
+            key = {}
+            for i, idx in enumerate(rng.sample(range(len(cases)), len(cases)), 1):
+                question, target = cases[idx]
+                text += f"\n{i}. {question}"
+                split = "decision" if target in ("yes", "no") else "contract"
+                if study in ("verification", "verify-recheck"):
+                    split = "verdict"
+                key[str(i)] = dict(key=str(idx + 1), target=target, skill=topic, split=split)
+            add_pair(spec, rng, topic, repeat, text, key)
+    freeze(folder, spec)
+
+
+def add_pair(spec, rng, topic, repeat, text, key):
+    arms = list(spec["methods"][topic])
+    for arm in rng.sample(arms, len(arms)):
+        code = f"{rng.getrandbits(64):016x}"
+        job = dict(topic=topic, arm=arm, repeat=repeat, key=key, task=text)
+        spec["jobs"][code] = dict(job, prompt_sha=digest(render(text, method_for(spec, job))))
+
+
+def freeze(folder, spec):
+    spec["order"] = list(spec["jobs"])
     validate_plan(spec)
     folder.mkdir(parents=True)
     (folder / "calls").mkdir()
     save(folder / "plan.json", spec)
-    print(digest(encode(spec)), len(jobs), "calls")
+    print(digest(encode(spec)), len(spec["jobs"]), "calls")
+
+
+def study_arms(spec, topic):
+    if spec["version"] == 1:
+        return ARMS
+    if spec["study"] in ("individual", "transfer-individual"):
+        return ("bare", "full", "reduced") if topic in SHORTLIST else ("bare", "full")
+    if spec["study"] == "verify-recheck":
+        return ("full", "reduced")
+    if spec["study"] == "verification":
+        return ("bare", "role", "checklist", "full") if topic == "verify-probes" else ("bare", "full")
+    if spec["study"] == "members":
+        return LENSES
+    if spec["study"] == "synthesis":
+        return PROBES["PANELS"]
+    raise ValueError("unknown study")
 
 
 def validate_plan(spec):
@@ -265,16 +415,17 @@ def validate_plan(spec):
         slots.add(slot)
         if tasks.setdefault(key, (job["task"], job["key"])) != (job["task"], job["key"]):
             raise ValueError("unpaired task")
-        if digest(render(job["task"], spec["methods"][topic][arm])) != job["prompt_sha"]:
+        if digest(render(job["task"], method_for(spec, job))) != job["prompt_sha"]:
             raise ValueError("method or task drift")
-    expected = {(t, r, a) for t in spec["methods"] for r in range(spec["repeats"]) for a in ARMS}
+    expected = {(t, r, a) for t in spec["methods"] for r in range(spec["repeats"])
+                for a in study_arms(spec, t)}
     if slots != expected or not slots:
         raise ValueError("incomplete experiment")
 
 
 def load_plan(folder, signature):
     spec = read(folder / "plan.json")
-    if digest(encode(spec)) != signature or spec["version"] != 1:
+    if digest(encode(spec)) != signature or spec["version"] not in (1, 2):
         raise ValueError("plan digest mismatch")
     validate_plan(spec)
     return spec
@@ -328,7 +479,7 @@ def run_trials(folder, spec, signature, max_calls, workers, timeout):
 
     def one(code):
         job = spec["jobs"][code]
-        text = render(job["task"], spec["methods"][job["topic"]][job["arm"]])
+        text = render(job["task"], method_for(spec, job))
         receipt = observe(command, text, timeout)
         row = dict(code=code, plan=signature, prompt_sha=digest(text), model=spec["model"],
                    effort=spec["effort"], **receipt)
@@ -409,7 +560,7 @@ def outcome(topic, gold, answer):
         return "missed" if answer == "none" else "wrong_method"
     if topic == "channel-synthesis" and answer in ("omit", "owner"):
         return "unresolved"
-    if topic == "workflow-judge":
+    if topic in ("workflow-judge", ROLES["verify"], VERIFY_GUIDE):
         if answer == "passed":
             return "false_pass"
         if gold == "passed":
@@ -428,7 +579,12 @@ def paired_decisions(decisions):
         arms[row["arm"]] = int(row["outcome"] == "correct")
     result = defaultdict(Counter)
     for (topic, split, skill, _, _), arms in pairs.items():
-        for ref, candidate in (("bare", "current"), ("historical", "current"), ("current", "reduced")):
+        comparisons = [("bare", "current"), ("historical", "current"), ("current", "reduced")]
+        if "full" in arms:
+            comparisons = [("bare", "full")] if "bare" in arms else []
+            if "reduced" in arms:
+                comparisons.append(("full", "reduced"))
+        for ref, candidate in comparisons:
             delta = arms[candidate] - arms[ref]
             bucket = result[topic, split, skill, ref, candidate]
             bucket[{-1: "loss", 0: "tie", 1: "win"}[delta]] += 1
@@ -437,7 +593,9 @@ def paired_decisions(decisions):
 
 
 def score(folder, spec, labels):
-    points = reviewed_points(review_packet(folder, spec), labels)
+    legacy = spec["version"] == 1
+    points = reviewed_points(review_packet(folder, spec), labels) if legacy else {}
+    probes = []
     calls, decisions = [], []
     aggregate = defaultdict(lambda: defaultdict(Counter))
     panels = defaultdict(dict)
@@ -445,14 +603,30 @@ def score(folder, spec, labels):
         topic, arm, repeat = job["topic"], job["arm"], job["repeat"]
         totals = aggregate[topic][arm]
         usage = row["usage"]
-        method_bytes = len(spec["methods"][topic][arm].encode())
+        method_bytes = len(method_for(spec, job).encode())
         totals.update(calls=1, valid=int(bool(answers)), seconds=row["elapsed"], tools=row["tools"],
                       input_tokens=usage.get("input_tokens", 0), output_tokens=usage.get("output_tokens", 0),
                       cache_read=usage.get("cached_input_tokens", 0), metered=int(bool(usage)))
         base = dict(code=code, topic=topic, arm=arm, repeat=repeat)
         calls.append(dict(**base, method_bytes=method_bytes, status=row["status"], valid=bool(answers),
                           seconds=row["elapsed"], usage=usage, tools=row["tools"]))
-        if not job["key"]:
+        if not job["key"] and not legacy:
+            if topic == "synthesis":
+                members = spec["members"][repeat]
+                selected = [members[k] for k in arm.split("+")]
+                trial = PROBES["panel"](arm, {k: m["answer"] for k, m in members.items()}, answers)
+                trial.update(input_tokens=usage.get("input_tokens", 0) + sum(m["tokens"] for m in selected),
+                             output_tokens=usage.get("output_tokens", 0) + sum(m["output"] for m in selected))
+                trial["valid"] = bool(answers) and all(m["answer"] for m in selected)
+                totals.update(covered=len(trial["retained"]), wrong=len(trial["wrong"]),
+                              invented=len(trial["invented"]), union=len(trial["union"]))
+            else:
+                trial = PROBES["probes"](answers, 5 if topic == "members" else 8)
+                trial.update(valid=bool(answers), undetected=sorted(PROBES["mutants"]() - set(trial["hits"])))
+                totals.update(covered=len(trial["hits"]), wrong=len(trial["bad"]))
+            totals.update(possible=len(PROBES["mutants"]()))
+            probes.append(dict(**base, **trial))
+        elif not job["key"]:
             panels[arm, repeat][topic] = points[code]
             totals.update(covered=len(points[code]), possible=len(spec["rubric"]))
         for uid, item in job["key"].items():
@@ -467,8 +641,14 @@ def score(folder, spec, labels):
         channel.append(dict(arm=arm, repeat=repeat, members=members, union=sorted(counts),
                             unique=sorted(i for i, n in counts.items() if n == 1),
                             duplicate_fraction=(hits - len(counts)) / hits if hits else None))
-    return dict(plan_sha=digest(encode(spec)), totals=aggregate, panels=channel,
-                calls=calls, decisions=decisions, paired=paired_decisions(decisions))
+    report = dict(plan_sha=digest(encode(spec)), totals=aggregate, panels=channel,
+                  calls=calls, decisions=decisions, paired=paired_decisions(decisions))
+    if probes:
+        report.update(probes=probes)
+    if spec.get("study") == "synthesis":
+        report["advice"] = {risk: PROBES["recommend"](probes, high_risk=risk == "high")
+                            for risk in ("low", "high")}
+    return report
 
 
 def main():
@@ -476,6 +656,11 @@ def main():
     parser.add_argument("action", choices=["prepare", "run", "review", "score"])
     parser.add_argument("folder", type=Path)
     parser.add_argument("--old")
+    parser.add_argument("--study", choices=["individual", "transfer-individual", "verification",
+                                           "members", "synthesis", "verify-recheck"])
+    parser.add_argument("--members", type=Path)
+    parser.add_argument("--members-sha")
+    parser.add_argument("--candidate-root", type=Path)
     parser.add_argument("--transfer", action="store_true", help="Separate free recall and open synthesis study")
     parser.add_argument("--blind-candidate", type=Path, help="Test an alternative quick-change Skill in blind turns")
     parser.add_argument("--challenge", action="store_true", help="Use the second blind scenario set")
@@ -490,6 +675,13 @@ def main():
     parser.add_argument("--labels", type=Path)
     args = parser.parse_args()
     if args.action == "prepare":
+        if not 1 <= args.repeats <= 10:
+            parser.error("repeats must be 1..10")
+        if args.study:
+            if args.transfer or args.blind_candidate or args.challenge or args.old:
+                parser.error("use --study separately from historical comparisons")
+            prepare_study(args.folder, args)
+            return
         if not args.old:
             parser.error("supply --old for the historical methods")
         prepare(args.folder, args.old, args.current, args.model, args.repeats, args.seed, args.transfer,
@@ -499,9 +691,12 @@ def main():
     if args.action == "run":
         run_trials(args.folder, spec, args.plan_sha, args.max_provider_calls, args.workers, args.timeout)
     elif args.action == "review":
+        if spec["version"] == 2:
+            parser.error("this study uses automatic scoring, run score directly")
         print(encode(review_packet(args.folder, spec)))
-    elif args.labels:
-        print(encode(score(args.folder, spec, read(args.labels))))
+    elif args.labels or spec["version"] == 2:
+        labels = read(args.labels) if args.labels else dict(rubric=[], items={})
+        print(encode(score(args.folder, spec, labels)))
     else:
         parser.error("supply --labels with blinded judgments")
 
