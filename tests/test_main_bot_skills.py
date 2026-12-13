@@ -106,7 +106,10 @@ def test_repository_publication_controls_and_dependency_closure():
     publication = read_publication(root)
     defaults = {name for name, group in publication.items() if group == "developer_mirrors"}
     explicit = {name for name, group in publication.items() if group == "explicit_only"}
-    assert len(defaults) == len(explicit) == 8
+    assert len(defaults) == 12
+    assert explicit == {"zf-committee", "zf-advisor", "zf-dynamic-workflow", "zf-research-fanout-trigger"}
+    assert {"zf-record-browser-demo", "zf-refactor-generalization-audit",
+            "zf-workflow-start-planner", "zf-find-simplifications"} <= defaults
     assert "zf-cr" in defaults and "zf-committee" in explicit
     for name in defaults | explicit:
         source = root / "skills" / name

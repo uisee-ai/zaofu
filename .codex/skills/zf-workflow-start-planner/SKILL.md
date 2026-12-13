@@ -1,7 +1,6 @@
 ---
 name: zf-workflow-start-planner
-description: "Plan a tracked task from the active workflow catalog. Clarify inputs and propose a route for owner approval."
-disable-model-invocation: true
+description: "Propose a ZaoFu workflow route for a tracked task from the active catalog. Use for route planning, not status checks, plain code changes or execution."
 ---
 
 # ZaoFu Workflow Start Planner

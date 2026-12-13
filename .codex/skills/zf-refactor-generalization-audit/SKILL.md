@@ -1,7 +1,6 @@
 ---
 name: zf-refactor-generalization-audit
-description: "Audit whether a refactor or bug fix transfers to another project. Identify assumptions and preflight checks."
-disable-model-invocation: true
+description: "Assess whether a ZaoFu refactor or fix transfers to a different project. Identify assumptions and preflight checks. Use for transfer analysis, not a local fix."
 ---
 
 # ZaoFu Refactor Generalization Audit

@@ -1,10 +1,13 @@
 # 核对开发与外部项目的 Skill
 
-[返回手册](../00-index.md) · [发布清单](../../../skills/publication.json) · [设计与验收](../../spec/approved/skill-scope-evaluation.md)
+[返回手册](../00-index.md) · [发布清单](../../../skills/publication.json) · [分发范围](../../spec/approved/skill-scope-evaluation.md) · [阶段验收](../../spec/approved/skill-stage-alignment.md)
 
 ## 先区分使用者
 
-造父自身的评审、验证、Git 和任务生命周期约定从开发镜像发现。默认方法 8 项，另 8 项显式调用。
+造父自身的评审、验证、Git 和任务生命周期约定从开发镜像发现。12 项可按描述匹配，4 项须显式调用。
+代码简化、跨项目复用审计、明确要求录制的浏览器演示和工作流路线规划进入自动发现范围。
+跨提供方顾问、委员会、动态工作流和研究扇出保留显式入口。显式限制适用于客户端自动发现，
+运行时绑定或其他方法声明的依赖仍能提供对应方法。选择方法不授权启动工作流或发布录像。
 交付项目的角色和 Channel 从实际配置解析包及其依赖。固定研究的 risk_critic 判断目标项目的风险和反证，
 plan-critic 才审查任务图、交付责任与计划裁决。外部项目不需要复制控制器的代码布局和运维流程。
 内核仍然校验授权、来源、版本与证据。用户为项目配置的方法由其配置决定。
@@ -12,6 +15,39 @@ plan-critic 才审查任务图、交付责任与计划裁决。外部项目不�
 主对话中需要明确带入文档方法时，把 `$zf-document-reading` 作为首个独立词或末尾选择器。
 句中提及和引号内的名称只保留按需定位提示。末尾选择器有歧义时，用反引号引用该名称。
 绑定来源、计划上下文或角色声明仍会携带完整方法。没有因此授予新权限。
+
+## 规划工作与讨论
+
+任务的 `skills_required` 只列所有阶段都需要的方法。单阶段方法写在 `stage_skills_required` 下。
+例如仅实施方需要 TDD，验证方负责浏览器验收时，Task Map 中对应行可写为
+
+```yaml
+skills_required: []
+stage_skills_required:
+  impl: [tdd-evidence]
+  verify: [zf-browser-e2e-contract]
+```
+
+也支持单列已配置的 `acceptance_review`。新绑定中，任务和当前阶段的明确要求覆盖角色的按需默认值。找不到声明的方法时，等待可用的角色和方法。
+角色、资源池或工作者配置提供可用范围，其他方法沿用其加载策略。重试沿用已冻结的策略，历史任务不会自动升级。
+方法索引只给出名称、描述与要求。必读要求 Worker 在执行阶段工作前调用或读取正文。
+
+Channel 单个成员可以直接声明最多 8 项。依赖扩展后最多 64 项，正文总预算为 96 KiB，裁剪前检查整个包的摘要和预算。
+两个内置控制器使用 `channel.skill_guidance_policy: phase-v2`。下表适用于使用内置模板且角色和整个方法包版本符合要求的多视角讨论。
+
+| 阶段 | 交付内容 |
+| --- | --- |
+| 独立发言与下一轮盲答 | 给专业方法，无专用方法时给参与者协议。保留同伴意见隔离及工具限制 |
+| 问题去重 | 去掉文档写作和浏览器验收方法，保留原有问题归并约束 |
+| 交叉评审 | 去掉通用综合和浏览器验收方法 |
+| 综合 | 保留完整方法包 |
+| 共识 | 保留原有核查方法，去掉通用综合方法 |
+
+已核定的通用参与者协议只提供当前阶段适用章节。盲答包含独立分析、冻结规则、权限红线和成员缺口判断，
+去重和交叉评审去掉已结束阶段的指令。节选记录完整正文的 `source_sha256` 与实际交付内容的 `sha256`。
+普通会话仍由成员引用提供方法。自定义角色或方法、混合阶段、未核定的新版本不做上述裁剪，盲审保留原有隔离。
+未指定策略的项目沿用 `full`，原 `phase-v1` 仍可用。需要回退时为新成员绑定选择 `full`。
+已有绑定与回放按保存的快照处理。
 
 ## 先做离线验证
 
@@ -22,6 +58,10 @@ plan-critic 才审查任务图、交付责任与计划裁决。外部项目不�
 .venv/bin/python scripts/eval-skill-inventory.py --config zf-prd-v5.yaml --json
 .venv/bin/python scripts/eval-developer-skills.py selection
 .venv/bin/python scripts/eval-developer-skills.py behavior
+.venv/bin/python scripts/eval-developer-skills.py selection --compare-root "$BASE_CHECKOUT"
+.venv/bin/python scripts/eval-skill-stages.py --config zf-prd-v5.yaml
+.venv/bin/python scripts/eval-channel-skill-protocol.py --prepare-only --candidate-policy phase-v2 \
+  --output "$FRESH_CHANNEL_OUTPUT"
 .venv/bin/python scripts/eval-skill-content.py --prepare-only \
   --original-root "$BASE_CHECKOUT" --candidate-root "$PWD" --output "$FRESH_OUTPUT"
 ```
@@ -35,11 +75,28 @@ plan-critic 才审查任务图、交付责任与计划裁决。外部项目不�
 静态预测单列，不能证明实际读取。
 
 开发题用 `--minimal` 生成只留名称或最小合同的对照，`--answers` 对独立返回的答案判分。
-选择题包括外部项目同词反例，单列误触、漏触和方法选错。行为题只给默认开发方法。
+现有双语题包括 50 个选择输入与 28 个行为输入。比较目录时报告描述字节及题目需要但目录未提供的方法次数。
+`--compare-root` 只给操作员做诊断。向模型分别提供单独的 `selection --root` 输出，在相同题目上检查误触、漏触和方法选错。
+行为题在给定方法正文后考查决策。
 交付题 v2 按两个检出的 PRD v5 分别物化，加入不带可选方法的空包对照。三组都受同一只读约束。
 `templates.json` 记录安装文件摘要和读法，`prompts.json` 是双语输入。题目答案在被测项目外的 `suite.json`。
 当前公开题覆盖 7 个角色位置、21 个场景，两种语言共 126 个输入。准备不调用模型，不计作通过。
 新题是开发与回归样本。发布前另留未见任务，按任务计算差异，避免重复计算双语样本。
+
+## 核对交付与人工评审
+
+`eval-skill-stages.py` 对照共享和分阶段的任务声明，并在临时外部项目中将六个模板分别切换到多视角模式。
+它对 25 个成员位置逐一构造六个阶段，对照 `full` 和 `phase-v2` 的正文、隔离、来源、账本和提示体积。
+`eval-channel-skill-protocol.py --prepare-only` 另行生成真实回复合同格式的中英文去重与交叉评审对照输入。
+用 `--candidate-policy phase-v1` 可对照旧策略。上述命令使用合成场景，实际业务质量需要另外的端到端回执。
+
+可用 `--reviews reviews.json` 汇总独立评审完成并解盲后的配对样本。输入为 JSON 数组，每项包含
+`id`、`reviewer`、事前确定的关键点 ID 列表 `points` 和冲突 ID 列表 `conflicts`，
+以及 `arms.original` 与 `arms.candidate`。每组包含相对于清单目录的独立回执文件 `receipt` 及
+`sha256`、所有成员独立发现的关键点列表 `independent`（保留重复）、识别的冲突 `detected`、
+综合保留的关键点 `retained`、首次验收通过布尔值 `first_pass` 和返工次数 `rework`。
+独立覆盖、重复率、冲突召回、综合遗漏按同一任务逐组计算。没有分母的比率为未知。
+工具核对文件摘要和标签范围，标签是否符合源材料由独立评审负责。没有回执时 `outcomes` 为 null。
 
 ## 解读真实试验
 

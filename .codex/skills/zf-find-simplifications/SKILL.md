@@ -1,7 +1,6 @@
 ---
 name: zf-find-simplifications
-description: "Audit simplification opportunities with caller evidence and explicit tradeoffs. Return proposals only."
-disable-model-invocation: true
+description: "Audit ZaoFu simplification opportunities with caller evidence and tradeoffs. Use for a requested simplification review, not routine implementation or fixes."
 stages: [impl, fix, discovery, scan, reflection]
 tags: [simplification, architecture, autoresearch, maintenance]
 dependencies: []

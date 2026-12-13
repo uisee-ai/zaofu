@@ -4,7 +4,7 @@
 > `tests/test_structure_discipline.py::test_skills_index_matches_directory`
 > 在 dev premerge 门里按名字集校验,漂移即红。描述取自 frontmatter。
 
-发布分组以 [publication.json](publication.json) 为准。默认 8 项可隐式调用，另 8 项只可显式调用。两组同步开发镜像。其余方法由角色、阶段或显式引用提供，依赖从仓库 `skills/<name>/SKILL.md` 读取。镜像一致、项目入口可见、实际读取是不同证据。
+发布分组以 [publication.json](publication.json) 为准。默认 12 项可隐式调用，另 4 项只可显式调用。两组同步开发镜像。其余方法由角色、阶段或显式引用提供，第一方方法从 `skills/<name>/SKILL.md` 读取，独立 Yoke 方法从 `yoke/` 按声明解析。镜像一致、项目入口可见、实际读取是不同证据。
 
 ## 按项目选择方法
 
@@ -34,7 +34,7 @@
 - `zf-dynamic-artifact-gate` — Use in ZaoFu issue, PRD, or refactor workflows when plan, verify, judge, or replan stages must generate run-specific fact artifacts and artifact/matrix gate configs instead of hard-coding project facts in runtime or static JSON. Triggers on gate_config_ref, artifact_matrix_gate, scan inventory coverage, acceptance/test matrices, goal gap reports, or verify-rescan gap loops.
 - `zf-dynamic-workflow` — Author or preview a ZaoFu dynamic workflow with typed stages, session inputs and bounded execution.
 - `zf-evidence-synthesis` — 在 ZaoFu evidence-synthesis-v1 的 scope、采集、综合或独立验证阶段执行资料核验；沿用当前阶段的产物合同，不负责启动流程或批准交付。
-- `zf-find-simplifications` — Audit simplification opportunities with caller evidence and explicit tradeoffs. Return proposals only.
+- `zf-find-simplifications` — Audit ZaoFu simplification opportunities with caller evidence and tradeoffs. Use for a requested simplification review, not routine implementation or fixes.
 - `zf-gap-task-synth` — Use to synthesize bounded gap tasks from a failed verify/rescan result without duplicating the original task-map schema or reopening unrelated completed work.
 - `zf-goal-closure-judge-contract` — Use only for final read-only Thin Judge goal closure synthesis consuming admitted planning, verification, waiver, and closure-fact artifacts into goal-closure-result.v1.
 - `zf-goal-closure-replan-contract` — Use for ZaoFu post-verify discovery, module parity rescan, and incremental goal-gap replanning to either certify zero-gap closure evidence or synthesize bounded gap_tasks without reopening completed work.
@@ -49,8 +49,8 @@
 - `zf-harness-verification-checklist` — Use before a ZaoFu Verify/test role issues a product verdict; checks target binding, acceptance coverage, reproducibility, and failure classification without owning runtime state.
 - `zf-integration-acceptance-review` — Bounded read-only semantic review for an admitted high/critical Task after independent Verify and before incremental Candidate integration.
 - `zf-project-suggest` — Evaluate external ideas, product requirements or architecture against the selected project's code, constraints and tests. Use for product, technical or risk research and architecture review.
-- `zf-record-browser-demo` — Record a reproducible browser demo with deterministic frames, evidence and a video of the requested workflow.
-- `zf-refactor-generalization-audit` — Audit whether a refactor or bug fix transfers to another project. Identify assumptions and preflight checks.
+- `zf-record-browser-demo` — Record a reproducible browser demo only when a recording, GIF or video is requested. Ordinary UI checks and screenshots do not require recording.
+- `zf-refactor-generalization-audit` — Assess whether a ZaoFu refactor or fix transfers to a different project. Identify assumptions and preflight checks. Use for transfer analysis, not a local fix.
 - `zf-refactor-parity-contract` — Unified parity contract for agent refactors across provider/model adapters, tools/skills, memory/context, and Web UI/TUI surfaces.
 - `zf-requirement-reconciliation` — Reconcile raw chat/attachment inputs against deliverable specs, preserve qualitative constraints, gate unresolved decisions by latest decision point, and enforce the five PRD quality closures.
 - `zf-research-adaptive-root` — Execute one opt-in ZaoFu adaptive Research root operation with bounded provider-native read-only subagents, evidence reconciliation, one root result, and explicit provider-operation provenance. Use only for the registered research:adaptive-pilot route.
@@ -59,7 +59,7 @@
 - `zf-self-repair` — ZaoFu AUTHORIZED self-repair playbook for Claude or Codex. Use ONLY when the operator has authorized auto-repair through a verified kernel dispatch, control-plane policy, or explicit environment override and an autoresearch bug_candidate / supervisor attention names a harness self-bug to fix. Turns a detected harness failure into a tracked loop: write a backlog, fix in an isolated worktree, verify with the candidate's success criteria, then hand off a clean candidate and active audit record for independent validation — or, on red verify or over the attempt cap, leave it un-merged and escalate. Never merges an unverified change; the backlog + commit trail is the audit record the operator follows.
 - `zf-spec-format` — Write or review a ZaoFu feature spec with scope, owner decisions and verifiable acceptance criteria.
 - `zf-verify-zaofu` — Verify a ZaoFu change, release or recovery. Select the comparison base and test tiers, then report evidence and limitations.
-- `zf-workflow-start-planner` — Plan a tracked task from the active workflow catalog. Clarify inputs and propose a route for owner approval.
+- `zf-workflow-start-planner` — Propose a ZaoFu workflow route for a tracked task from the active catalog. Use for route planning, not status checks, plain code changes or execution.
 - `zf-workflow-synthesis` — Provider-neutral ZaoFu method for selecting IssueFlow, PrdFlow, RefactorFlow, or a registered Workflow from a confirmed Requirement and returning a short typed FlowSpec. Use only for Workflow Synthesis before Proposal compilation; do not decompose Tasks, edit zf.yaml, approve a Proposal, or start a Run.
 - `zf-yoke-critic-role-context` — Use for ZaoFu adversarial Plan Critic reviews auditing proposed task maps, vertical dependencies, ownership boundaries, and command readiness before writer fanout admission.
 - `zf-yoke-dev-worker-role-context` — Use for ZaoFu implementation workers (dev-lane / fix-lane) executing one task slice inside a bound worktree, running literal contract verification checks, and submitting exact committed revision handoffs.

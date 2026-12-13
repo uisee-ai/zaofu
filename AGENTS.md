@@ -1,7 +1,8 @@
 # ZaoFu 开发约定
 
 ZaoFu 是多 Agent 工程框架，产品名用 `ZaoFu`、`zf`、`zf-cli`。仓库说明、报告、任务和命令摘要默认中文。
-本约定适用于 Codex 和 Claude Code，任务简报只能缩小范围，不能放宽状态归属、安全、验证与 Git 约束。
+本仓库的开发约定供 Codex 和 Claude Code 共用。任务简报只能缩小范围，不能放宽状态归属、安全、验证与 Git 约束。
+交付外部项目时，遵循目标项目约定及已授权的任务合同。造父内部的分支、任务归档和代码布局不作为目标项目要求。
 Worker Protocol applies only to dispatch briefings starting with `Active task: <task_id>`.
 Without that marker, do not emit task/workflow events or heartbeats.
 
@@ -23,7 +24,7 @@ Without that marker, do not emit task/workflow events or heartbeats.
 - 内核确定性校验身份、授权、版本、结构、证据绑定、路径、密钥和预算，负责生命周期、恢复和外部副作用。禁止直改权威状态。
 - `events.jsonl` 只经 `EventWriter` / `EventLog` 追加发生、次序、因果、裁决与引用。当前状态由 `TaskStore`、`FeatureStore`、`SessionStore`、`RoleSessionRegistry` 各自更新。制品与 sidecar 用指定写入器原子保存完整语义和大证据，绑定摘要与引用，禁止当缓存清理。
 - Web/API、看板、Inbox、Trace/Graph/Loop 和集成投影默认只读，写操作只走令牌鉴权的确定性内核动作。集成禁止耦合调度器内部，飞书出站同步、入站意图及引用经 `EventWriter` 或受控动作。
-- `skills/` 是唯一源码。按 [发布清单](skills/publication.json) 同步两个开发镜像。显式方法和角色依赖查 [Skill 索引](skills/INDEX.md)。
+- 第一方 Skill 仅维护 `skills/` 源码，按[发布清单](skills/publication.json)同步两个开发镜像。独立 `yoke/` 方法按声明解析。[方法索引](skills/INDEX.md)区分开发发现与项目交付。
 
 ## 验证与交付
 
@@ -38,8 +39,7 @@ Without that marker, do not emit task/workflow events or heartbeats.
 - 并行会话各用 `wip/<driver>-<utc-date>-<slug>`，仅指定会话合入 `dev`。独占可直提 `dev`，提交前复核 `git log -1`，HEAD 意外变化改用工作分支。外部移动 dev 后，运行 Web 或工具前确认检出干净且同步。
 - 合入 `dev` 前必跑 `bash scripts/dev-premerge-gate.sh`，失败禁止合并，通过后仍须回归。
 - 合并验证通过后，除非用户要求保留，合并者按 [zf-harness-commit-push](skills/zf-harness-commit-push/SKILL.md) 收尾本次工作树与完全合入的本地分支，不依赖 push。
-- 先向实际 dev 的 `reports/worktree-archives/` 归档报告、截图、trace 与回放，核对清单、哈希、分支、源 HEAD 和合并 SHA。报告链接指向归档，历史回放保留原路径。
-- 确认已合入、检出干净、无未交接候选、无活跃 Agent、tmux 或服务。受阻报告 `merged_not_closed`，禁止强删或清理其他会话及运行时 Worker。在源树外用 `git worktree remove`、`git branch -d` 并核实删除。下次从最新 dev 新建。
+- 收尾必须先归档证据并检查未交接内容和活跃占用。受阻报告 `merged_not_closed`，禁止强删或清理其他会话及运行时 Worker。
 
 <!-- ZF:START -->
 ## Worker Protocol (managed by ZaoFu — do not edit between markers)

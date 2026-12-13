@@ -1,7 +1,6 @@
 ---
 name: zf-record-browser-demo
-description: "Record a reproducible browser demo with deterministic frames, evidence and a video of the requested workflow."
-disable-model-invocation: true
+description: "Record a reproducible browser demo only when a recording, GIF or video is requested. Ordinary UI checks and screenshots do not require recording."
 stages: [verify, test, demo]
 tags: [browser, playwright, gif, evidence]
 dependencies: [zf-browser-e2e-contract, zf-harness-evidence-collection]
@@ -24,8 +23,8 @@ substitute for DOM/API/trace assertions or a terminal gate.
 
 ## Trigger And Boundary
 
-Use when the operator asks for a GIF/demo, when a task explicitly requires one,
-or when a browser-visible change needs compact review evidence. Do not require a
+Record only when the operator or the assigned task requests a GIF, video or recorded demo.
+A request to inspect the UI or capture screenshots alone does not request a recording. Do not require a
 real-provider GIF for every UI change by default. A mock/fixture demo is valid
 only when labelled as such and cannot prove the real-provider path.
 

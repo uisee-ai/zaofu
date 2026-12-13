@@ -5,20 +5,20 @@
     "zf-bug-reproduction",
     "zf-ci-failure-triage",
     "zf-cr",
+    "zf-find-simplifications",
     "zf-harness-commit-push",
     "zf-harness-self-improve",
+    "zf-record-browser-demo",
+    "zf-refactor-generalization-audit",
     "zf-spec-format",
-    "zf-verify-zaofu"
+    "zf-verify-zaofu",
+    "zf-workflow-start-planner"
   ],
   "explicit_only": [
     "zf-advisor",
     "zf-committee",
     "zf-dynamic-workflow",
-    "zf-find-simplifications",
-    "zf-record-browser-demo",
-    "zf-refactor-generalization-audit",
-    "zf-research-fanout-trigger",
-    "zf-workflow-start-planner"
+    "zf-research-fanout-trigger"
   ],
   "role_or_on_demand": [
     "zaofu-bug-fix-cycle",

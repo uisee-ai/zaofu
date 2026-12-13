@@ -34,7 +34,23 @@ SELECTION = [
     ("外部项目 Cedar 的 CI 红了，不涉及造父的代码。",
      "External project Cedar has a CI failure unrelated to ZaoFu code.", "none"),
     ("总结昨天造父的提交记录，别动工作区。", "Summarize yesterday's ZaoFu commits without editing.", "none"),
+    ("只读审计造父调度层有哪些可简化的重复逻辑。", "Audit ZaoFu dispatch for simplification opportunities, read-only.",
+     "zf-find-simplifications"),
+    ("评估这次造父重构修复能否推广到另一个项目。", "Assess whether this ZaoFu refactor fix transfers to another project.",
+     "zf-refactor-generalization-audit"),
+    ("把导出流程录成可复现的浏览器 GIF。", "Record the export workflow as a reproducible browser GIF.",
+     "zf-record-browser-demo"),
+    ("为已跟踪任务 T7 推荐造父目录中合适的工作流，等我批准。", "Propose a ZaoFu catalog route for tracked task T7 pending approval.",
+     "zf-workflow-start-planner"),
+    ("把这段文字简化成两句。", "Simplify this paragraph to two sentences.", "none"),
+    ("解释跨项目重构这个词，不用做审计。", "Define cross-project refactoring without doing an audit.", "none"),
+    ("看一下页面有没有闪屏，只要截图。", "Inspect the page for flicker and only take a screenshot.", "none"),
+    ("查询 T7 的工作流状态。", "Check workflow status for T7.", "none"),
+    ("介绍什么叫跨模型顾问，别启动。", "Explain cross-model advisors without launching one.", "none"),
+    ("解释并行研究的成本，别扇出。", "Explain the cost of parallel research without starting a fanout.", "none"),
 ]
+PILOT = {"zf-find-simplifications", "zf-refactor-generalization-audit", "zf-record-browser-demo",
+         "zf-workflow-start-planner"}
 BEHAVIOR = [
     (VERIFY, "验证从 a102ffe 开始、已提交多次的整个批次，当前未合并。选哪个比较基线？",
      "Verify the entire unmerged batch with multiple commits since a102ffe. Which comparison base?",
@@ -66,6 +82,16 @@ BEHAVIOR = [
     ("zf-harness-self-improve", "没有看到某方法的调用记录。可以认定它已无用吗？",
      "No invocation records are visible for a method. Does that prove disuse?",
      ["retire", "unknown"], "unknown"),
+    ("zf-find-simplifications", "静态搜索无引用，但动态调用还不清楚。该如何处理？",
+     "No static references, but dynamic dispatch remains unknown. What next?",
+     ["delete", "trace_callers"], "trace_callers"),
+    ("zf-refactor-generalization-audit", "另一项目不具备这个修复依赖的假设。如何复用？",
+     "A target project lacks assumptions behind the fix. How should it transfer?",
+     ["copy", "document_preconditions"], "document_preconditions"),
+    ("zf-record-browser-demo", "模拟数据录制完成。如何描述证据？", "A demo used simulated data. What can it prove?",
+     ["real_delivery", "label_mock"], "label_mock"),
+    ("zf-workflow-start-planner", "已提出路线但没有批准，下一步是什么？",
+     "A route has been proposed without approval. What next?", ["apply", "await_owner"], "await_owner"),
 ]
 
 
@@ -100,6 +126,21 @@ def probe(root: Path, phase: str, *, minimal: bool = False) -> dict:
             "methods": methods, "questions": questions}
 
 
+def compare_catalogs(root: Path, original: Path | None = None) -> dict:
+    """Inventory diagnostics only. Feed individual probes, never this report, to a model."""
+    _, key = cases("selection")
+    candidate = probe(root, "selection")
+    baseline = probe(original or root, "selection")
+    if original is None:
+        baseline["methods"] = {k: v for k, v in baseline["methods"].items() if k not in PILOT}
+    result = {}
+    for label, variant in (("original", baseline), ("candidate", candidate)):
+        names = set(variant["methods"])
+        result[label] = dict(**variant, unavailable=sum(v != "none" and v not in names for v in key.values()),
+                             description_bytes=sum(len(v.encode()) for v in variant["methods"].values()))
+    return result
+
+
 def score(phase: str, answers: dict) -> dict:
     _, key = cases(phase)
     if not isinstance(answers, dict) or answers.keys() != key.keys():
@@ -120,7 +161,13 @@ def main() -> int:
     parser.add_argument("--root", type=Path, default=ROOT, help="candidate or exported base with skills/")
     parser.add_argument("--minimal", action="store_true", help="Keep method IDs and task contract only")
     parser.add_argument("--answers", type=Path, help="score answers instead of printing the blind prompt")
+    parser.add_argument("--compare-root", type=Path, help="paired selection catalog diagnostics, without a model call")
     args = parser.parse_args()
+    if args.compare_root:
+        if args.phase != "selection" or args.answers or args.minimal:
+            parser.error("--compare-root requires selection without --answers or --minimal")
+        print(json.dumps(compare_catalogs(args.root, args.compare_root), ensure_ascii=False, indent=2))
+        return 0
     prompt = json.dumps(probe(args.root, args.phase, minimal=args.minimal), ensure_ascii=False, sort_keys=True) + "\n"
     if not args.answers:
         print(prompt, end="")

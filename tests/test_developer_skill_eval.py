@@ -27,7 +27,7 @@ def test_description_and_body_are_separate_and_bilingual():
 @pytest.mark.parametrize("phase", ["selection", "behavior"])
 def test_missing_or_wrong_answers_do_not_pass(phase):
     _, answers = MOD["cases"](phase)
-    count = 15 if phase == "selection" else 10
+    count = 25 if phase == "selection" else 14
     assert MOD["score"](phase, answers)["passed"] == 2 * count
     answers["zh-5"] = "zf-verify-zaofu"
     result = MOD["score"](phase, answers)
@@ -63,3 +63,15 @@ def test_target_project_and_developer_misses_are_distinct():
     assert score["false_activations"] == ["zh-13"]
     assert score["missed_triggers"] == ["zh-1"]
     assert score["wrong_method"] == ["en-2"]
+
+
+def test_comparable_catalogs_are_scored_on_same_blind_requests():
+    pair = MOD["compare_catalogs"](ROOT)
+    assert pair["original"]["questions"] == pair["candidate"]["questions"]
+    assert len(pair["original"]["methods"]) == 8 and len(pair["candidate"]["methods"]) == 12
+    assert len(pair["candidate"]["questions"]) == 50
+    _, key = MOD["cases"]("selection")
+    assert pair["original"]["unavailable"] == 8
+    assert pair["candidate"]["unavailable"] == 0
+    assert all(key[f"en-{i}"] == "none" for i in range(20, 26))
+    assert not any("answer" in q for q in pair["candidate"]["questions"].values())
