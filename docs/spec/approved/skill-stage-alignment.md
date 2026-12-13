@@ -1,6 +1,6 @@
 # 按阶段交付方法与开发入口对照
 
-> 状态: active · [任务与验证](../../../tasks/active/2026-12-13-0212-approved-skill-stage-alignment.md)
+> 状态: done · [任务与验证](../../../tasks/done/2026-12-13-0212-approved-skill-stage-alignment.md)
 
 [本轮授权](codex://threads/01a21ba3-943a-7942-8fcd-2a1208fe2b6e)承接[开发与交付分流](skill-scope-evaluation.md)。本批由 ZaoFu 维护者负责，范围为 P0–P2，决策已明确。
 
@@ -21,3 +21,9 @@
 7. P2 精简入口 -> verify: AGENTS、CLAUDE、Rules 与 Skills 的归属一致，保留内核和受管 Worker 协议。
 
 不执行真实付费模型调用、迁移生产状态、修改已有会话、合并或推送。真实业务质量、用量与延迟缺少回执时记为未知。
+
+## 验收结论
+
+七项范围已实施并通过聚焦验证。两份配置在同一组 150 个成员阶段样本上均未发现投递违规，
+开发入口的 12+4 目录和两份镜像一致。[操作手册](../../manual/operations/skill-scope-evaluation.md)给出投递规则、回退和复测方法。
+大范围回归仍有基线同样失败的用例，详见任务记录。真实触发、交付质量及成本变化待配对回执评估。
