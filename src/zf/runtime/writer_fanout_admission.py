@@ -377,12 +377,17 @@ def load_writer_task_map(
         or str(payload.get("prd_readiness") or (data.get("prd_readiness") if isinstance(data, Mapping) else "") or "").lower()
         == "approved"
     )
+    items, requested_task_ids, wave, resume_scope = select_writer_task_items(
+        data, all_items, payload,
+    )
     mech_gate = evaluate_task_map_mechanical_gate(
         data if isinstance(data, Mapping) else None,
         all_items,
         prd_path=prd_path,
         strict_ac_coverage=strict_ac,
         strict_write_scope=True,
+        parallel_task_ids=(set(requested_task_ids)
+                           if resume_scope == "gap_tasks_only" and requested_task_ids else None),
         require_verification=False,
     )
     if not mech_gate.passed:
@@ -395,9 +400,6 @@ def load_writer_task_map(
     if policy_errors:
         raise WriterTaskMapPolicyError(policy_errors, all_items)
     completed_task_ids = _string_list(payload.get("completed_task_ids"))
-    items, requested_task_ids, wave, resume_scope = select_writer_task_items(
-        data, all_items, payload,
-    )
     validate_writer_task_items(items)
     if pipeline_spec is not None and not (
         resume_scope == "gap_tasks_only" and requested_task_ids

@@ -353,16 +353,14 @@ def build_webchat_router(
                 "resume_requested": payload.get("resume") is not False,
             })
         current_turn = turns.get(str(item["turn_id"]))
-        should_resume = consumed or (
-            str(item.get("status") or "") == "answered"
-            and str(current_turn.get("state") or "") == "resume_queued"
-        )
+        # Only the transaction that consumed this answer schedules the provider.
+        # Recovery already handles answered turns left queued after a crash.
         resumed = None
         if consumed and item.get("kind") == "tool_approval":
             woke = TOOL_APPROVAL_BROKER.resolve(interaction_id, item.get("response") or {})
             resumed = {"status": "delivered_to_provider" if woke else "resolved_recorded"}
         elif (
-            should_resume
+            consumed
             and payload.get("resume") is not False
             and resume_turn is not None
             and item.get("kind") == "ask_user"

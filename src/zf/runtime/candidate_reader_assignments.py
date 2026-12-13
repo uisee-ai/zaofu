@@ -366,6 +366,10 @@ def scope_reader_contract(aggregate: dict, spec: dict, *, role: str, target: str
     for command in aggregate["verification_commands"]:
         linked = set(command["acceptance_ids"])
         if not linked:
+            # A task hint can scope legacy static checks, but cannot grant
+            # acceptance authority to an explicitly owned verification.
+            if command.get("owner") == "candidate_verify":
+                raise ValueError("scoped Candidate commands require an explicit AC binding: " + command["command_id"])
             source_tasks = set(command.get("source_task_ids") or [])
             if source_tasks:
                 if source_tasks & reader_tasks:

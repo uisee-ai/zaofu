@@ -76,11 +76,14 @@ def consumer_dependency_digest(runtime, payload: dict) -> str | None:
         override = str(payload.get('workdir') or '').strip()
         from zf.runtime.reader_snapshots import ReaderSnapshotPool
 
-        pool = ReaderSnapshotPool(state_dir=runtime.state_dir, project_root=root, config=runtime.config)
-        if override and pool.find_snapshot_dir(Path(override)) is not None:
-            if pool.is_snapshot_tainted(Path(override)):
-                return None
-            root = Path(override)
+        if override:
+            pool = ReaderSnapshotPool(state_dir=runtime.state_dir, project_root=root, config=runtime.config)
+            if pool.find_snapshot_dir(Path(override)) is not None:
+                if pool.is_snapshot_tainted(Path(override)):
+                    return None
+                root = Path(override)
+            else:
+                root = Path(plan.project_path)
         else:
             root = Path(plan.project_path)
         if git(root, 'rev-parse', 'HEAD') != payload['target_commit']:
