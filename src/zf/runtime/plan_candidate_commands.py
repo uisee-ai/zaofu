@@ -70,6 +70,13 @@ def _claim_acceptance_command_errors(
                     )
             elif not refs:
                 _error(errors, "acceptance_command_missing", f"{path}.verification_command_ids", "mandatory acceptance criterion requires command ids")
+            elif (criterion.get("verification_owner") in {"impl_self_check", "task_verify"}
+                  and all(command_ids.get(key, {}).get("owner") in {"human", "candidate_verify"} for key in refs)):
+                _error(
+                    errors, "local_acceptance_requires_local_command", f"{path}.verification_command_ids",
+                    f"{criterion.get('id')} only references downstream commands. Bind a task-local check "
+                    "and keep independent or manual evidence under its original downstream owner.",
+                )
             for command_id in refs:
                 if command_id not in command_ids:
                     _error(errors, "acceptance_command_unknown", f"{path}.verification_command_ids", f"unknown verification command {command_id!r}")

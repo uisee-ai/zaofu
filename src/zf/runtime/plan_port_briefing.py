@@ -3,6 +3,59 @@
 from __future__ import annotations
 
 
+def inline_plan_contract_lines() -> list[str]:
+    return [
+        "For this direct Plan, submit the task map inline. Put task_map and source_index bodies "
+        "in top-level plan_ports and the Markdown plan in report.plan_md. The Kernel writes these files. "
+        "Omit task_map_ref, source_index_ref and plan_artifact_ref for inline outputs.",
+        "Each exclusive file has one owner. Keep writable paths disjoint, including across waves.",
+        *_plan_execution_contract_lines(),
+    ]
+
+
+def plan_artifact_contract_lines() -> list[str]:
+    return [
+        "Plan stages must produce a durable markdown plan artifact, not transcript-only prose.",
+        "Write plan artifacts inside the assigned project workdir using workdir-relative paths such as `docs/plans/<name>.md` or `artifacts/<stage>/<name>.json`. Never write the configured state dir or root project directly.",
+        "Include the same workdir-relative `plan_artifact_ref` or `plan_ref` in `artifact_refs`; the Kernel relocates admitted refs into canonical runtime artifact storage and computes their digests.",
+        "When a task map is produced, include `task_map_ref`; when source coverage is available, include `source_index_ref`.",
+        "Prefer exactly one Task Map producer: `task_map_ref` pointing to the workdir-relative JSON artifact. Do not duplicate the full Task Map inline in `task_map` or a `plan_ports` task-map descriptor unless the output contract explicitly requires another representation. If more than one representation is returned, every copy MUST contain identical JSON; Runtime rejects stale copies as `task_map_producer_mismatch`. Do not manually diff or print Task Map producers; the pre-submit validator performs the identity check. `exclusive_files` has exactly one owner even when tasks are serialized. Writer `allowed_paths` are writable scopes and cannot overlap across tasks or waves; keep sibling-owned read-only files out of another task's allowed_paths.",
+        *_plan_execution_contract_lines(),
+    ]
+
+
+def _plan_execution_contract_lines() -> list[str]:
+    return [
+        "When implementation must start from a non-default existing target, put its immutable git commit in top-level `task_map.target_commit`; do not leave the only baseline binding under metadata or prose.",
+        "If the plan splits work across more than one parallel bundle of writers (exclude verify-only tasks with write_free=true and empty write scope), it MUST include one separate task with `root_owner_class: \"assembly\"` that owns the shared entrypoint/wiring and merges the bundles. The writer fanout admission rejects a multi-bundle task_map lacking it and forces a replan — declare the assembly task up front.",
+        "Set task_map.workspace_root_owner_required=true only when this delivery must change or validate a root-level scaffold/entrypoint; then assign that root path to one task. Do not infer it from a local leaf patch.",
+        "Each task_map validation.commands[] tier must use the canonical vocabulary `static`, `runtime`, `e2e`, or `manual_evidence`. Common producer aliases are normalized at admission, but unknown tiers fail closed; use `static` for setup/install/build checks rather than inventing a `setup` tier.",
+        "When the active v4 Task Pipeline requires rolling smoke, every task must mark at least one cheap deterministic reusable `static` or `runtime` command with JSON boolean `rolling_smoke: true`; `rolling_smoke` is a command selector, never a tier.",
+        "For refactor plan handoff, include `scan_quality_audit_ref` and list that audit artifact in `artifact_refs`.",
+        "If the workflow asks for a full manifest, emit `artifact.manifest.published` with `kind=implementation_plan` and `kind=task_map` refs before the terminal success event.",
+    ]
+
+
+def configure_inline_plan(runtime, child_payload, trigger, success_event, success_payload):
+    """Align initial and retry templates with the direct OA materialization contract."""
+    from zf.core.workflow.flow_metadata import flow_metadata_for
+    from zf.runtime.task_map_mechanical_gate import uses_inline_task_map
+
+    context = child_payload.get("plan_candidate_validation") or {}
+    metadata = context.get("metadata") or flow_metadata_for(
+        getattr(runtime, "config", None), str(child_payload.get("flow_kind") or ""), payload=trigger,
+    )
+    if success_event != "task_map.ready" or not uses_inline_task_map(metadata):
+        return False
+    report = success_payload["report"]
+    for row in (success_payload, report):
+        for key in ("task_map_ref", "plan_artifact_ref", "source_index_ref", "artifact_refs"):
+            row.pop(key, None)
+    report.pop("plan_ports", None)
+    report.setdefault("plan_md", "## Plan\n\nReplace with the concise implementation plan.")
+    return True
+
+
 def software_plan_options(runtime, run_id):
     """Read the approved invocation when preparing a Planner, Critic or retry."""
     from zf.runtime.workflow_program_run_binding import admitted_program_sources
@@ -39,6 +92,10 @@ def plan_port_contract_lines(*, flow_kind: str = "", software_program: bool = Fa
         "`metadata.enrichment_contract.status: fulfilled`; do not overwrite "
         "kernel state or claim an unadapted draft as ready.",
         "Test Matrix has exactly one command registry: `test_matrix.commands[]`; never redefine commands under `tests[]`.",
+        "Bind local behavior to task_verify commands that Impl can run now. Independent verification "
+        "reruns them after handoff. Keep candidate_verify and human checks separate and mandatory. "
+        "Omit frozen_candidate_acceptance_ids for writable tasks. For every command, including "
+        "manual_evidence, omit timeout_seconds or supply a positive integer.",
         "Passing fixture: every required matrix is `status:ready` with `metadata.enrichment_contract.status:fulfilled`; Task `TASK-1` command `test-command` uses tier `runtime`, exact command `pytest -q tests/test_command.py`, and `acceptance_ids:[\"AC-1\"]`.",
         "Cross-links: capability `CAP-1` has `task_ids:[\"TASK-1\"]` and `acceptance_ids:[\"AC-1\"]`; acceptance `AC-1` has `capability_id:\"CAP-1\"`, `task_id:\"TASK-1\"`, and `verification_command_ids:[\"test-command\"]`; Test Matrix repeats the exact command and acceptance ids.",
         "A pure aggregator may validate and carry child-supplied `plan_ports`, "
@@ -73,6 +130,10 @@ def plan_port_contract_lines(*, flow_kind: str = "", software_program: bool = Fa
         "Register. Do not claim `derived_plan_full` when these are only implied "
         "by task titles, source excerpts, or command names.",
     ]
+    if not software_program:
+        lines.append("If declaring product_milestones, use only milestone_id, task_ids, journey_ids and "
+                     "interfaces (formal port SHA-256 map or {}). Assign independent Readers. Keep final-only "
+                     "journeys with verification_owner=candidate_verify outside milestones.")
     if software_program:
         lines.append("For separable product journeys, declare product_milestones in the Product Acceptance spec. "
                      "Each milestone has exactly four fields: milestone_id, task_ids, journey_ids, and interfaces (formal Plan port name to SHA-256). "
@@ -93,4 +154,9 @@ def plan_port_contract_lines(*, flow_kind: str = "", software_program: bool = Fa
     return lines
 
 
-__all__ = ["plan_port_contract_lines"]
+__all__ = [
+    "configure_inline_plan",
+    "inline_plan_contract_lines",
+    "plan_artifact_contract_lines",
+    "plan_port_contract_lines",
+]

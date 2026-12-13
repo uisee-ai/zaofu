@@ -2,7 +2,11 @@
 
 ## Success Payload
 
-Emit required refs at the top level of the event payload (`plan_artifact_ref`, `task_map_ref`, `source_index_ref`). Copy runtime identity fields (`pdd_id`, `feature_id`, `workflow_run_id`) strictly from the current pinned briefing — never invent product slugs or reuse stale candidate identities; omit unsupplied optional IDs. Never edit an admitted artifact in place; submit a new candidate.
+Copy runtime identity fields (`pdd_id`, `feature_id`, `workflow_run_id`) from the current pinned briefing. Omit unsupplied optional IDs. Never invent product slugs, reuse stale candidate identities, or edit admitted artifacts in place. Submit a new candidate.
+
+When the briefing requests inline delivery, put the complete `task_map` and `source_index` bodies in top-level `plan_ports` and the Markdown plan in `report.plan_md`. Omit their file refs. The Kernel writes and binds those files.
+
+For file delivery, emit the required refs at the top level of the event payload as shown below.
 
 ```json
 {
@@ -85,7 +89,8 @@ Emit required refs at the top level of the event payload (`plan_artifact_ref`, `
 
 ### Execution Modes (`standard` / `external_gate` / `verify_only`)
 
-- **Standard writer task**: omits `execution_mode` (or `"standard"`), non-empty `allowed_paths`, runs Impl -> Task Verify.
+- **Standard writer task**: omit `execution_mode` (or use `"standard"`), specify non-empty `allowed_paths`, and omit `frozen_candidate_acceptance_ids` entirely. Give each command a positive integer `timeout_seconds` or omit it, including for `manual_evidence`.
+- **Split responsibility**: if the requirement calls for both a local regression and an independent rerun, bind the behavior to one canonical `task_verify` command ID. Impl supplies its own receipt for that ID. Verify independently checks the candidate after handoff. If several local IDs already exist, each needs a receipt even when the command text matches. Preserve the source requirement and link separate mandatory `candidate_verify` or `human` criteria for assembled-product and manual checks. Keep those rows blocked in the Impl self-check. Never make a future verdict part of a local pass.
 - **External human gate**: `execution_mode: "external_gate"`, `allowed_paths: []`, `required_manual_evidence`, `human` owner + `manual_evidence` tier, pinned `continuation_checkpoint` (`git:<commit>`).
 - **Write-free candidate audit (`verify_only`)**: `execution_mode: "runtime_only"`, `runtime_only: true`, `write_free: true`, `allowed_paths: []`, exact `candidate_target` & `immutable_baseline`, `candidate_verify` criteria. Check `initial_readonly_verify` so local checks match available target code; defer integrated candidate ACs via `evidence_contract.frozen_candidate_acceptance_ids` (while retaining at least one executable local mandatory check). Use `required_external_digest_env` when consuming an upstream external gate receipt.
 - **Immutable E2E baseline reuse**: `evidence_mode: "immutable_baseline_only"`, tier `e2e`, `verification_command_ids: []`, pinned `git:<target_commit>` + retained artifact refs, matching `real_e2e_matrix` row with `command_required: false` and `origin_command`.

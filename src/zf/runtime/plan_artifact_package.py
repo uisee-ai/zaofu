@@ -482,6 +482,10 @@ def prepare_plan_artifact_package(
         project_root=project_root,
         task_map_ref=task_map_ref,
     )
+    # Never pin a generation that Writer cannot instantiate, even in shadow mode.
+    from zf.runtime.verification_commands import task_map_command_registry
+
+    task_map_command_registry(task_map)
     required_ports = required_plan_ports(
         flow_kind=flow_kind,
         metadata=metadata,

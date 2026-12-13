@@ -171,6 +171,11 @@ _HANDOFF_REF_FIELDS = (
     "prd_ref", "task_map_ref", "artifact_refs", "evidence_refs", "source_index_ref",
 )
 
+_ATTEMPT_READ_KEYS = (
+    "attempt_source_manifest_ref", "attempt_source_manifest_digest", "attempt_source_manifest",
+    "input_consumption_policy_ref", "input_consumption_policy", "input_consumption_policy_digest",
+    "required_reads",
+)
 _CONTRACT_HANDOFF_KEYS = (
     "verify_specialist_obligation",
     "contract_authority_revision",
@@ -208,13 +213,7 @@ _CONTRACT_HANDOFF_KEYS = (
     "request_hash",
     "attempt_id",
     "result_protocol_mode",
-    "attempt_source_manifest_ref",
-    "attempt_source_manifest_digest",
-    "attempt_source_manifest",
-    "input_consumption_policy_ref",
-    "input_consumption_policy",
-    "input_consumption_policy_digest",
-    "required_reads",
+    *_ATTEMPT_READ_KEYS,
     "admitted_call_result_ref",
     "admitted_call_result_digest",
     "control_result_ref",
@@ -2769,6 +2768,9 @@ class FanoutCoordinationMixin(
                             else {}
                         )
                         for key in _CONTRACT_HANDOFF_KEYS:
+                            # A new consumer binds its own trigger reads and source manifest.
+                            if key in _ATTEMPT_READ_KEYS:
+                                continue
                             value = upstream_child.get(key) or upstream_payload.get(key)
                             if value not in (None, ""):
                                 child_payload[key] = value
@@ -4478,6 +4480,7 @@ class FanoutCoordinationMixin(
             self._handle_fanout_synth_completed(event)
             return
         if event.type in {
+            "agent.turn.completed",  # Transport receipt, never a reader result.
             "fanout.requested",
             "fanout.started",
             "fanout.child.queued",
@@ -8131,6 +8134,7 @@ class FanoutCoordinationMixin(
                 *writer_completion_discipline_lines(
                     completion_command=completion_command,
                     blocked_command=blocked_command,
+                    self_check=completion_payload.get("impl_self_check"),
                 ),
             ])
         write_briefing_with_metrics(

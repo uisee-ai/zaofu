@@ -7,30 +7,29 @@ def writer_completion_discipline_lines(
     *,
     completion_command: str,
     blocked_command: str,
+    self_check: dict | None = None,
 ) -> list[str]:
+    local, later = [], []
+    for row in (self_check or {}).get("acceptance_results", []):
+        if row["status"] == "blocked":
+            later.append(row["acceptance_id"])
+        elif row["command_receipt_ids"]:
+            local.append(f"   Local receipt IDs for {row['acceptance_id']}: "
+                         + ", ".join(row["command_receipt_ids"]))
     return [
         "## Completion discipline (candidate integration depends on it)",
-        "1. COMMIT only this task's `files_touched` before emitting dev.build.done. "
-        "Stage them with explicit pathspecs (`git add -- <path>...`); never use "
-        "`git add -A`, `git add .`, or `git commit -a`. Materialized runtime files "
-        "such as `.claude/` and `.zf-setup.done` are not task output. An uncommitted "
-        "task file is rejected at integration (\"workdir has uncommitted\").",
-        "2. The `source_commit` you report MUST be the current branch HEAD. Do NOT "
-        "touch files or commit again after emitting dev.build.done; a later commit "
-        "makes the reported source_commit stale (\"source_commit is not HEAD\") and "
-        "the ref is rejected.",
-        "3. Stay strictly inside `allowed_paths`. Do NOT create or edit files another "
-        "slice owns; overlapping a sibling's paths is rejected (\"changes outside "
-        "contract scope\") and conflicts at cherry-pick integration.",
-        "4. Identity fields (`fanout_id`/`run_id`/`child_id`) are kernel audit fields, "
-        "pre-filled by this command; you never need to manage or update them. If you "
-        "re-emit after a re-dispatch, the kernel may adopt it only when the canonical "
-        "contract revision and task-map generation are unchanged. A stale contract "
-        "is superseded and cannot advance the current child.",
-        "5. Fill `impl_self_check` after running each declared command. Replace every "
-        "placeholder with the current HEAD, exact command receipt evidence, and one "
-        "result for every mandatory AC. Do not claim that a command or AC passed "
-        "without a durable artifact/event ref.",
+        "1. Commit all task-owned `files_touched` with explicit pathspecs (`git add -- <path>...`). "
+        "Never stage runtime output. Materialized runtime files include `.claude/` and `.zf-setup.done`. "
+        "For this task never use `git add -A`, `git add .`, or `git commit -a`.",
+        "2. Report the current branch HEAD as `source_commit`. Do not edit or commit after dev.build.done.",
+        "3. Stay inside `allowed_paths` and leave other slices untouched.",
+        "4. Keep the supplied fanout_id, run_id and child_id. A retry needs the same canonical "
+        "contract revision and task-map generation to adopt earlier work.",
+        "5. Fill `impl_self_check` for each mandatory AC at HEAD. Attach durable evidence for every "
+        "local pass. Run all listed IDs including `task_verify`, even for identical commands. "
+        "Verify runs independently after handoff. Never wait for or claim a future Reader, human or Judge result.",
+        *local,
+        *(["   Keep blocked for later verification: " + ", ".join(later)] if later else []),
         "6. If the contract is blocked after producing useful task-owned changes, "
         "preserve them before `dev.blocked`: first remove generated runtime/cache "
         "files, verify every remaining dirty path is inside `allowed_paths`, stage "
