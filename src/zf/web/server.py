@@ -144,7 +144,6 @@ from zf.core.workspace import (
     RuntimeManager,
     WorkspaceProject,
     WorkspaceRegistry,
-    inspect_project_admission,
     project_lifecycle,
     stable_project_id,
 )
@@ -165,6 +164,7 @@ from zf.web.project_init_policy import draft_project_init_config
 from zf.web.project_init_service import (
     apply_project_profile_overlay,
     initialize_admitted_project,
+    inspect_workspace_project_path,
     managed_greenfield,
 )
 from zf.web.headless_agent import (
@@ -1098,6 +1098,7 @@ def create_app(
 
     @app.get("/api/workspace/onboarding")
     def workspace_onboarding() -> JSONResponse:
+        from zf.integrations.controller.binding import managed_config
         from zf.core.workspace.onboarding import (
             detect_backends,
             mixed_backends_available,
@@ -1105,6 +1106,7 @@ def create_app(
         )
         from zf.runtime.env_preflight import check_tmux
 
+        managed = managed_config()
         state = read_onboarding()
         backends = detect_backends()
         tmux = check_tmux()
@@ -1116,6 +1118,7 @@ def create_app(
             "step": state.step,
             "backend": state.backend,
             "primary_backend": state.backend,
+            "private_project_root": str(managed.project_root) if managed and managed.hosting == "cloud" else None,
             "mixed_enabled": state.mixed_enabled,
             "mixed_available": mixed_backends_available(backends),
             "notifications": state.notifications,
@@ -1218,17 +1221,8 @@ def create_app(
         )
         if auth_response is not None:
             return auth_response
-        payload = await _request_json(request)
-        raw_root = str(payload.get("root") or "").strip()
-        if not raw_root:
-            return JSONResponse({"ok": False, "status": "invalid", "reason": "root is required"}, status_code=422)
-        return JSONResponse(
-            inspect_project_admission(
-                raw_root,
-                workspace=str(payload.get("workspace") or "default"),
-                requested_state_dir=str(payload.get("state_dir") or ""),
-            )
-        )
+        body, status_code = inspect_workspace_project_path(await _request_json(request))
+        return JSONResponse(body, status_code=status_code)
 
     @app.post("/api/workspace/projects/register")
     async def workspace_register_project(
@@ -1304,18 +1298,15 @@ def create_app(
                 "status": "invalid_payload",
                 "reason": "root is required",
             }, status_code=422)
-        root = Path(raw_root).expanduser()
         preset_arg = str(payload.get("preset") or "") or None
         flow_kind = str(payload.get("kind") or payload.get("request_kind") or "").strip().lower()
         implicit_admission = not preset_arg and not flow_kind
         admission_inspection: dict[str, Any] | None = None
         admission_action = ""
         if implicit_admission:
-            admission_inspection = inspect_project_admission(
-                root,
-                workspace=str(payload.get("workspace") or "default"),
-                requested_state_dir=str(payload.get("state_dir") or ""),
-            )
+            admission_inspection, status_code = inspect_workspace_project_path(payload)
+            if status_code != 200:
+                return JSONResponse({**admission_inspection, "status": "init_failed"}, status_code=status_code)
             admission_action = str(
                 (admission_inspection.get("admission") or {}).get("action") or ""
             )
@@ -1336,6 +1327,7 @@ def create_app(
                     "reason": "project state is already initialized",
                     "inspection": admission_inspection,
                 }, status_code=409)
+        root = Path(raw_root).expanduser()
         if implicit_admission and not (root / "zf.yaml").exists():
             flow_kind = "prd"
         if flow_kind and flow_kind not in {"multi", "issue", "prd", "refactor"}:

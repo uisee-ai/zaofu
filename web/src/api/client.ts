@@ -1,5 +1,5 @@
 import { receiptFetch, type TrackedRequest } from "./mainBotReceipts.js";
-import { localWebActionToken } from "./dashboardLaunch.js";
+import { webActionAuthHeaders } from "./dashboardLaunch.js";
 import type {
   FleetStats,
   MetricsSnapshotProjection,
@@ -83,39 +83,6 @@ function projectPrefix(projectId?: string): string {
 
 export function invalidateProjectReadCache(projectId: string): void {
   clearGetCache(projectPrefix(projectId));
-}
-
-function normalizeWebActionToken(value: string): string {
-  let base = value.trim();
-  if (
-    base.length >= 2
-    && ((base.startsWith('"') && base.endsWith('"'))
-      || (base.startsWith("'") && base.endsWith("'"))
-      || (base.startsWith("`") && base.endsWith("`")))
-  ) {
-    base = base.slice(1, -1).trim();
-  }
-  // Header values must be latin1 (ByteString). A token pasted from the masked
-  // password field (• = U+2022) or carrying stray unicode would otherwise
-  // crash fetch ("character ... greater than 255"). Keep only printable ASCII.
-  let out = "";
-  for (const ch of base) {
-    const code = ch.charCodeAt(0);
-    if (code >= 0x21 && code <= 0x7e) out += ch;
-  }
-  return out;
-}
-
-function webActionToken(): string {
-  return normalizeWebActionToken(localWebActionToken());
-}
-
-function webActionAuthHeaders(): Record<string, string> {
-  const token = webActionToken();
-  return token ? {
-    "X-ZF-Web-Token": token,
-    Authorization: `Bearer ${token}`,
-  } : {};
 }
 
 export interface KanbanModelCatalog {

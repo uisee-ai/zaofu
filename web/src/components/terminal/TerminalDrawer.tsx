@@ -29,6 +29,8 @@ import { useUiPreferences } from "../../app/UiPreferences";
 import { matchesTerminalHandoff, terminalBindingKey, terminalHandoffBlocker } from "./handoff";
 import type { ThemeMode } from "../../app/sharedTypes";
 import { WorkspaceModelAction } from "../WorkspaceModelAction";
+import type { TerminalRejectionHandler } from "./api";
+import { TerminalAccess, type TerminalAccessProps } from "./TerminalAccess";
 import { TerminalView } from "./TerminalView";
 import {
   activeTerminalAfterClose,
@@ -65,10 +67,7 @@ interface TerminalTabsState {
   openIds: string[];
 }
 
-interface TerminalAttachmentState {
-  mode: TerminalAttachmentMode;
-  takeoverNonce: number;
-}
+type AttachmentModes = Record<string, TerminalAttachmentMode>;
 
 interface TerminalConnectionState {
   error: string;
@@ -84,7 +83,6 @@ const PROVIDER_LABELS: Record<TerminalProvider, string> = {
   opencode: "OpenCode",
   pi: "Pi",
 };
-const DEFAULT_ATTACHMENT: TerminalAttachmentState = { mode: "control", takeoverNonce: 0 };
 const DEFAULT_DOCK_HEIGHT = 420;
 const MIN_DOCK_HEIGHT = 240;
 const DOCK_HEIGHT_KEY = "zf.webTerminalDockHeight.v1";
@@ -130,8 +128,26 @@ function connectionTone(session: TerminalSession, connection?: TerminalConnectio
   return "pending";
 }
 
-export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, onQuote, handoff, onHandoffConsumed }: TerminalDrawerProps) {
-  const { page, loading, busy, error, refresh, create, rename, stop } = useTerminalSessions(projectId);
+export function TerminalDrawer({ access, onSession, onSaveToken, onUnlockSession, ...drawer }: TerminalDrawerProps & TerminalAccessProps) {
+  // Keep the user's observation mode across reauthorization, never a takeover request.
+  const [modes, setModes] = useState<AttachmentModes>({});
+  return (
+    <TerminalAccess access={access} onSession={onSession} onSaveToken={onSaveToken}
+      onUnlockSession={onUnlockSession} onClose={drawer.onClose}>
+      {onRejected => <TerminalWorkspace {...drawer} modes={modes} setModes={setModes} onRejected={onRejected} />}
+    </TerminalAccess>
+  );
+}
+
+function TerminalWorkspace({
+  onClose, projectId, themeMode, quoteTargets, onQuote, handoff, onHandoffConsumed, onRejected,
+  modes, setModes,
+}: TerminalDrawerProps & {
+  modes: AttachmentModes;
+  setModes: React.Dispatch<React.SetStateAction<AttachmentModes>>;
+  onRejected: TerminalRejectionHandler;
+}) {
+  const { page, loading, busy, error, refresh, create, rename, stop } = useTerminalSessions(projectId, onRejected);
   const { t } = useUiPreferences();
   const [handoffError, setHandoffError] = useState("");
   const consumedHandoffIdRef = useRef<string>("");
@@ -144,7 +160,7 @@ export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, on
   const [tabs, setTabs] = useState<TerminalTabsState>(
     () => restoredTabsRef.current ?? { activeId: "", openIds: [] },
   );
-  const [attachments, setAttachments] = useState<Record<string, TerminalAttachmentState>>({});
+  const [takeovers, setTakeovers] = useState<Record<string, number>>({});
   const [connections, setConnections] = useState<Record<string, TerminalConnectionState>>({});
   const [visited, setVisited] = useState<string[]>([]);
   const [waitingOpen, setWaitingOpen] = useState(false);
@@ -263,9 +279,7 @@ export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, on
     (session) => !tabs.openIds.includes(session.session_id),
   );
   const hasLaunchableProvider = (page?.allowed_providers.length ?? 0) > 0;
-  const activeAttachment = active
-    ? (attachments[active.session_id] ?? DEFAULT_ATTACHMENT)
-    : DEFAULT_ATTACHMENT;
+  const activeMode = active ? modes[active.session_id] ?? "control" : "control";
   const capabilityLabel = page?.capability.available
     ? `${page.capability.backend} ${page.capability.version}`.trim()
     : (page?.capability.reason || "Terminal runtime unavailable");
@@ -309,10 +323,6 @@ export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, on
       setTabs((current) => ({
         activeId: session.session_id,
         openIds: openTerminalTab(current.openIds, session.session_id),
-      }));
-      setAttachments((current) => ({
-        ...current,
-        [session.session_id]: DEFAULT_ATTACHMENT,
       }));
     } catch {
       // useTerminalSessions owns the user-facing error state.
@@ -408,25 +418,13 @@ export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, on
   }
 
   function setAttachmentMode(sessionId: string, mode: TerminalAttachmentMode) {
-    setAttachments((current) => ({
-      ...current,
-      [sessionId]: { ...(current[sessionId] ?? DEFAULT_ATTACHMENT), mode },
-    }));
+    setModes(current => ({ ...current, [sessionId]: mode }));
     setActionsMenuOpen(false);
   }
 
   function takeOver(sessionId: string) {
-    setAttachments((current) => {
-      const previous = current[sessionId] ?? DEFAULT_ATTACHMENT;
-      return {
-        ...current,
-        [sessionId]: {
-          mode: "control",
-          takeoverNonce: previous.takeoverNonce + 1,
-        },
-      };
-    });
-    setActionsMenuOpen(false);
+    setAttachmentMode(sessionId, "control");
+    setTakeovers(current => ({ ...current, [sessionId]: (current[sessionId] ?? 0) + 1 }));
   }
 
   function startResize(event: ReactPointerEvent<HTMLDivElement>) {
@@ -658,22 +656,22 @@ export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, on
                   <button
                     type="button"
                     role="menuitemradio"
-                    aria-checked={activeAttachment.mode === "observe"}
+                    aria-checked={activeMode === "observe"}
                     title="Read-only; multiple browsers can watch without taking input control"
                     onClick={() => setAttachmentMode(active.session_id, "observe")}
                   >
                     <Eye aria-hidden="true" /> Observe
-                    {activeAttachment.mode === "observe" ? <Check aria-hidden="true" /> : null}
+                    {activeMode === "observe" ? <Check aria-hidden="true" /> : null}
                   </button>
                   <button
                     type="button"
                     role="menuitemradio"
-                    aria-checked={activeAttachment.mode === "control"}
+                    aria-checked={activeMode === "control"}
                     title="Request normal input and resize control; one controller per session"
                     onClick={() => setAttachmentMode(active.session_id, "control")}
                   >
                     <Keyboard aria-hidden="true" /> Control
-                    {activeAttachment.mode === "control" ? <Check aria-hidden="true" /> : null}
+                    {activeMode === "control" ? <Check aria-hidden="true" /> : null}
                   </button>
                   {page?.allow_takeover ? (
                     <button
@@ -783,7 +781,6 @@ export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, on
         <div className="web-terminal-panels">
           {openSessions.map((session) => {
             const selected = tabs.activeId === session.session_id;
-            const attachment = attachments[session.session_id] ?? DEFAULT_ATTACHMENT;
             return (
               <section
                 className={`web-terminal-session-panel ${selected ? "is-active" : ""}`}
@@ -801,13 +798,14 @@ export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, on
                   expectedClose={
                     session.state !== "active" || stoppingSessionIds.has(session.session_id)
                   }
-                  mode={attachment.mode}
+                  mode={modes[session.session_id] ?? "control"}
                   projectId={projectId}
                   session={session}
                   themeMode={themeMode}
-                  takeoverNonce={attachment.takeoverNonce}
+                  takeoverNonce={takeovers[session.session_id] ?? 0}
                   onTakeOver={page?.allow_takeover ? () => takeOver(session.session_id) : undefined}
                   visible={selected}
+                  onRejected={onRejected}
                   onStatusChange={updateTerminalStatus}
                 />}
               </section>

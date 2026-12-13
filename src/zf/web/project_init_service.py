@@ -5,9 +5,31 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Mapping
 
+from zf.core.workspace.project_admission import inspect_project_admission
 from zf.core.workspace.registry import WorkspaceRegistry
 from zf.web.project_init_policy import ProjectInitConfigDraft
 from zf.web.projections.workspace import _workspace_project_payload
+
+
+def inspect_workspace_project_path(payload: Mapping[str, Any]) -> tuple[dict[str, Any], int]:
+    """Check the same installation boundaries as Create and Register before offering actions."""
+    from zf.integrations.controller.binding import ManagedDenied, project_directory
+
+    root = str(payload.get("root") or "").strip()
+    if not root:
+        return {"ok": False, "status": "invalid", "reason": "root is required"}, 422
+    workspace = str(payload.get("workspace") or "default")
+    state_dir = str(payload.get("state_dir") or "").strip()
+    try:
+        workspace = project_directory(root, workspace, state_dir)
+        inspection = inspect_project_admission(root, workspace=workspace, requested_state_dir=state_dir)
+        if inspection["config_loadable"]:
+            project_directory(root, workspace, inspection["state_dir_resolved"])
+    except ManagedDenied as exc:
+        return {"ok": False, "status": "invalid", "reason": str(exc)}, 422
+    except (OSError, RuntimeError, ValueError):
+        return {"ok": False, "status": "invalid", "reason": "Unable to inspect this project path"}, 422
+    return inspection, 200
 
 
 def apply_project_profile_overlay(
@@ -162,4 +184,4 @@ def _directory_is_empty(root: Path) -> bool:
         return False
 
 
-__all__ = ["apply_project_profile_overlay", "initialize_admitted_project"]
+__all__ = ["apply_project_profile_overlay", "initialize_admitted_project", "inspect_workspace_project_path"]

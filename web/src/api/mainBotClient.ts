@@ -1,35 +1,10 @@
 import { browserReceiptId, receiptFetch, type TrackedRequest } from "./mainBotReceipts.js";
-import { localWebActionToken } from "./dashboardLaunch.js";
+import { webActionAuthHeaders } from "./dashboardLaunch.js";
 import { clearGetCache } from "./queryClient.js";
 import { uploadWebChatArtifact } from "./client.js";
 
 function projectPrefix(projectId: string): string {
   return `/api/projects/${encodeURIComponent(projectId)}`;
-}
-
-function normalizeToken(value: string): string {
-  let base = value.trim();
-  if (
-    base.length >= 2
-    && ((base.startsWith('"') && base.endsWith('"'))
-      || (base.startsWith("'") && base.endsWith("'"))
-      || (base.startsWith("`") && base.endsWith("`")))
-  ) {
-    base = base.slice(1, -1).trim();
-  }
-  let out = "";
-  for (const ch of base) {
-    const code = ch.charCodeAt(0);
-    if (code >= 0x21 && code <= 0x7e) out += ch;
-  }
-  return out;
-}
-
-function authHeaders(): Record<string, string> {
-  const token = normalizeToken(localWebActionToken());
-  return token
-    ? { "X-ZF-Web-Token": token, Authorization: `Bearer ${token}` }
-    : {};
 }
 
 export async function mbFetch<T>(
@@ -49,7 +24,7 @@ export async function mbFetch<T>(
     headers: {
       Accept: "application/json",
       ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
-      ...authHeaders(),
+      ...webActionAuthHeaders(),
       ...(options.checkReceipt ? { "X-ZF-Client-Id": browserReceiptId() } : {}),
     },
     body: options.body === undefined ? undefined : JSON.stringify(options.body),

@@ -1,4 +1,4 @@
-import { captureDashboardLaunchToken, configureDashboardSession } from "../src/api/dashboardLaunch.js";
+import { captureDashboardLaunchToken, configureDashboardSession, webActionAuthHeaders } from "../src/api/dashboardLaunch.js";
 
 function check(hash: string, initial: string | undefined, expected: string | undefined, url: string, sessionMode = "token_required"): void {
   const values = new Map<string, string>();
@@ -26,4 +26,17 @@ check("#zf-action-token=unused&panel=task", "stale", undefined, "/projects/test?
 check("", "stale", undefined, "", "controller_session");
 check("#zf-action-token=unused", "saved", "saved", "/projects/test?tab=kanban", "read_only");
 check("#zf-action-token=old", "stale", undefined, "/projects/test?tab=kanban", "local_account");
+// An old tab may leave a quoted token in storage, even after another tab signs in.
+const values = new Map<string, string>();
+const storage = {
+  getItem: (key: string) => values.get(key) ?? null,
+  removeItem: (key: string) => values.delete(key),
+} as unknown as Storage;
+Object.assign(globalThis, { window: { localStorage: storage } });
+for (const mode of ["token_required", "local_account", "controller_session", "read_only"]) {
+  configureDashboardSession(storage, mode);
+  values.set("zf.webActionToken", '"old-fixture"');
+  const expected = mode === "token_required" ? { "X-ZF-Web-Token": "old-fixture", Authorization: "Bearer old-fixture" } : {};
+  if (JSON.stringify(webActionAuthHeaders()) !== JSON.stringify(expected)) throw new Error("Wrong credential for " + mode);
+}
 console.log("dashboardLaunch tests passed");

@@ -1,4 +1,4 @@
-import { localWebActionToken } from "../../api/dashboardLaunch.js";
+import { webActionAuthHeaders } from "../../api/dashboardLaunch.js";
 import type {
   TerminalAttachmentMode,
   TerminalAttachmentTicket,
@@ -11,17 +11,14 @@ function projectTerminalPrefix(projectId: string): string {
   return `/api/projects/${encodeURIComponent(projectId)}/terminal-sessions`;
 }
 
-function actionHeaders(): Record<string, string> {
-  // This is the dashboard's existing mutation credential. Attachment tickets
-  // returned by these calls remain memory-only and never enter storage/URLs.
-  const token = localWebActionToken();
-  return token
-    ? { "X-ZF-Web-Token": token, Authorization: `Bearer ${token}` }
-    : {};
-}
+export type TerminalRejectionHandler = (error?: TerminalRequestError) => void;
+
+const TOKEN_REJECTED = "missing or invalid web action token/session";
 
 export class TerminalRequestError extends Error {
-  constructor(readonly status: number, reason: string) { super(reason); }
+  constructor(readonly status: number, reason: string, readonly sessionRejected = false) { super(reason); }
+
+  get tokenRejected() { return this.status === 403 && this.message === TOKEN_REJECTED; }
 }
 
 async function responseJson<T>(response: Response): Promise<T> {
@@ -31,7 +28,12 @@ async function responseJson<T>(response: Response): Promise<T> {
     const nested = typeof detail === "object" && detail !== null
       ? detail as Record<string, unknown>
       : null;
-    throw new TerminalRequestError(response.status, String(value.reason ?? nested?.reason ?? value.status ?? `request failed: ${response.status}`));
+    const reason = String(value.reason ?? nested?.reason ?? value.error ?? value.status ?? `request failed: ${response.status}`);
+    const sessionRejected = response.status === 401 || (response.status === 403 && (
+      value.status === "unauthorized" || value.error === "read_only"
+      || reason === TOKEN_REJECTED
+    ));
+    throw new TerminalRequestError(response.status, reason, sessionRejected);
   }
   return response.json() as Promise<T>;
 }
@@ -67,7 +69,7 @@ export async function createTerminalSession(
     headers: {
       Accept: "application/json",
       "Content-Type": "application/json",
-      ...actionHeaders(),
+      ...webActionAuthHeaders(),
     },
     body: JSON.stringify({ provider, slot, title, ...(options ?? {}) }),
   });
@@ -86,7 +88,7 @@ export async function renameTerminalSession(
       headers: {
         Accept: "application/json",
         "Content-Type": "application/json",
-        ...actionHeaders(),
+        ...webActionAuthHeaders(),
       },
       body: JSON.stringify({ title }),
     },
@@ -102,7 +104,7 @@ export async function stopTerminalSession(
     `${projectTerminalPrefix(projectId)}/${encodeURIComponent(sessionId)}/stop`,
     {
       method: "POST",
-      headers: { Accept: "application/json", ...actionHeaders() },
+      headers: { Accept: "application/json", ...webActionAuthHeaders() },
     },
   );
   return responseJson<TerminalMutationResponse>(response);
@@ -123,7 +125,7 @@ export async function issueTerminalAttachment(
       headers: {
         Accept: "application/json",
         "Content-Type": "application/json",
-        ...actionHeaders(),
+        ...webActionAuthHeaders(),
       },
       body: JSON.stringify({ mode, ...geometry }),
     },

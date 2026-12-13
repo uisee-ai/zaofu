@@ -233,7 +233,13 @@ For browser validation and real E2E, see [Web Maintenance and E2E Validation](op
 5. Configuration changes are applied and committed to local Git before submission. Parameter-only plans leave the configuration intact. A linked draft pauses the previous pending proposal until it is reviewed again after withdrawal. Submitted runs keep their original snapshots.
 6. Wait for run evidence after submission. Open the receipt to follow the same request or use Operations to inspect blockers and evidence. Completed deliveries remain in the conversation.
 
+### Terminal sign-in and reconnection
+
 Use the global Web Terminal to manage project terminals. To resume a conversation in the selected worktree, open ⋯ and choose **Continue in Terminal**. When there is no matching native session, **New terminal in this worktree** opens a standalone session without chat history.
+
+The global terminal and the terminal in chat share your Dashboard sign-in. Read-only workspaces cannot connect to a terminal. Only workspaces using legacy authorization ask for an action token or workspace passcode.
+
+If the terminal rejects your session, check that the Dashboard and terminal requests reach the same service, then select **Reconnect**. Reconnecting requests a fresh ticket for an existing terminal. If creation or takeover failed, check the terminal list before trying that action again. When your sign-in expires, the Dashboard returns to the login page.
 
 ### Send follow-ups during a reply
 
