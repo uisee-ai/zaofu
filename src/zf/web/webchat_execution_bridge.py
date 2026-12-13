@@ -425,10 +425,12 @@ def handle_headless_kanban_agent_chat(
         from zf.core.config.provider_registry import get_provider_descriptor
 
         desc = get_provider_descriptor(backend)
+        from zf.integrations.controller.model_catalog import configured_client
+        managed_client = {"codex-headless": "codex", "claude-headless": "claude-code"}.get(backend)
+        managed = managed_client and configured_client(project_root, managed_client)
         if (
-            desc is None
-            or not desc.supports_model_selection
-            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}", model)
+            (not managed and (desc is None or not desc.supports_model_selection))
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}", model)
         ):
             return {"_status_code": 400, "ok": False, "status": "invalid_model", "reason": "model selection is not supported"}
     from zf.web.chat_checkout import CheckoutError, resolve_checkout

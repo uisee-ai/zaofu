@@ -2341,6 +2341,7 @@ export function App() {
                 onRemoveMember={(memberId) => removeChannelMember(memberId)}
                 onResearchAdopt={channelActions.adoptResearchResult}
                 onCancelProviderRun={channelActions.cancelProviderRun}
+                onSetMemberModel={channelActions.setMemberModel}
                 onSetMemberPermission={(memberId, permissionProfile) => setChannelMemberPermission(memberId, permissionProfile)}
                 onWorkflowRequest={channelActions.submitWorkflowRequest}
                 onRequestProjectProfile={channelActions.requestProjectProfile}

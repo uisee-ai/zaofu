@@ -65,6 +65,7 @@ export function WorkspaceRail({
   snapshot: Snapshot | null;
 }) {
   const { t } = useUiPreferences();
+  const agentsPage = document.querySelector<HTMLScriptElement>("script[data-team-agents]")?.dataset.teamAgents;
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(() => {
     try { return localStorage.getItem(COLLAPSED_KEY) === "true"; }
@@ -307,6 +308,8 @@ export function WorkspaceRail({
       </div>
       <footer className="rail-footer">
         <RailNav title="" items={systemNav} activePage={railActivePage} onOpenPage={openPage} />
+        {agentsPage && <a className="rail-nav-button" href={agentsPage + "?project=" + encodeURIComponent(activeProjectId)}>
+          <Bot size={16} /><span>{t("Team agents")}</span></a>}
         {accountControls && <div className="rail-account">{accountControls}</div>}
       </footer>
     </section>

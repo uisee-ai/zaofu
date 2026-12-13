@@ -134,8 +134,10 @@ def _operator_backend_options(*, configured_backend: str = "") -> list[dict[str,
 
 def _light_operator_agent_surface(*, configured_backend: str = "") -> dict[str, Any]:
     """Return just enough provider truth for the always-available Web chat."""
+    from zf.integrations.controller.cpa_client import model_clients
     return {
         "configured_backend": configured_backend,
+        "model_clients": model_clients(),
         "backends": _operator_backend_options(configured_backend=configured_backend),
     }
 

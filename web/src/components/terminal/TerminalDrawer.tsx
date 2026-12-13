@@ -28,6 +28,7 @@ import type {
 import { useUiPreferences } from "../../app/UiPreferences";
 import { matchesTerminalHandoff, terminalBindingKey, terminalHandoffBlocker } from "./handoff";
 import type { ThemeMode } from "../../app/sharedTypes";
+import { WorkspaceModelAction } from "../WorkspaceModelAction";
 import { TerminalView } from "./TerminalView";
 import {
   activeTerminalAfterClose,
@@ -296,7 +297,7 @@ export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, on
     setAddMenuOpen(false);
   }
 
-  async function createSession(provider: TerminalProvider) {
+  async function createSession(provider: TerminalProvider, model = "") {
     setHandoffError("");
     const slot = `${provider.replace(/[^a-z0-9]/g, "-")}-${Date.now().toString(36)}`;
     const ordinal = activeSessions
@@ -304,7 +305,7 @@ export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, on
     const title = `${PROVIDER_LABELS[provider]} ${ordinal}`;
     setAddMenuOpen(false);
     try {
-      const session = await create(provider, slot, title);
+      const session = await create(provider, slot, title, model ? { model } : undefined);
       setTabs((current) => ({
         activeId: session.session_id,
         openIds: openTerminalTab(current.openIds, session.session_id),
@@ -533,7 +534,7 @@ export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, on
                       aria-controls={`terminal-panel-${session.session_id}`}
                       aria-selected={selected}
                       data-session-id={session.session_id}
-                      title={`${session.title} · ${PROVIDER_LABELS[session.provider]}`}
+                      title={`${session.title} · ${session.model || PROVIDER_LABELS[session.provider]}`}
                       onClick={() => activateSession(session.session_id)}
                       onDoubleClick={() => beginRename(session)}
                     >
@@ -594,13 +595,11 @@ export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, on
             {addMenuOpen ? (
               <div className="web-terminal-menu web-terminal-add-menu" role="menu">
                 <span className="web-terminal-menu-heading">New session</span>
-                {(page?.allowed_providers ?? []).map((value) => (
-                  <button
-                    key={value}
-                    type="button"
-                    role="menuitem"
-                    onClick={() => void createSession(value)}
-                  >
+                {(page?.allowed_providers ?? []).map((value) => page?.model_clients?.includes(value) ? (
+                  <WorkspaceModelAction key={projectId + value} projectId={projectId} provider={value} surface="terminal"
+                    label={`New ${PROVIDER_LABELS[value]} terminal`} onApply={model => void createSession(value, model)} />
+                ) : (
+                  <button key={value} type="button" role="menuitem" onClick={() => void createSession(value)}>
                     <Plus aria-hidden="true" /> New {PROVIDER_LABELS[value]} terminal
                   </button>
                 ))}

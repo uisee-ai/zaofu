@@ -472,7 +472,7 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset({
     "channel.member.invitation.proposed", "channel.member.invitation.decided",
     "channel.member.removed", "channel.member.resumed",
     "channel.member.suspended",
-    "channel.member.permissions.updated", "channel.member.permission_profile.audit",
+    "channel.member.permissions.updated", "channel.member.permission_profile.audit", "channel.member.model.updated",
     "channel.member.visibility.updated",
     "channel.mention.detected", "channel.route.defaulted",
     "channel.spine_review.requested",

@@ -10,10 +10,14 @@ from zf.cli.project import init_flow_project
 from zf.cli.project_controller import DEFAULT_PROJECT_CONTROLLER
 from zf.core.config.loader import load_config
 from zf.core.skills import validate_skill_sources
+from zf.runtime.channel_roles import load_role_definition_excerpt
 from zf.web.terminal_backend_herdr import HerdrTerminalBackend
 
 
 def main():
+    from zf.integrations.controller.model_guard import create_app
+    assert any(route.path == '/{client}/{path:path}' for route in create_app().routes)
+    assert load_role_definition_excerpt('channel_roles/tech-leader.md')['status'] == 'loaded', 'quick-change Channel role missing'
     prefix = 'zf-cloud-image-' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S-')
     with TemporaryDirectory(prefix=prefix) as temporary:
         root = Path(temporary)
@@ -30,7 +34,10 @@ def main():
             name='image-check', backend='codex', project_root=project, create_root=True,
             git_init=True, workspace_register=False)
         config = load_config(project / 'zf.yaml')
-        assert config.version == '5.0.1'
+        import yaml
+        from zf.core.profile.flows import read_flow_yaml
+        template = next(yaml.safe_load_all(read_flow_yaml(DEFAULT_PROJECT_CONTROLLER)))
+        assert config.version == template['metadata']['version'] == '5.1.0'
         assert result['git_readiness']['created']
         issues = validate_skill_sources(config=config, project_root=project)
         assert not issues, issues

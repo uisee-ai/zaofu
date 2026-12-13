@@ -334,3 +334,71 @@ def test_project_namespaces_prevent_cross_project_series_and_sample_collision(pr
     first(event); second(event)
     a, b = first.outbox.pending(32)[0]['payload'], second.outbox.pending(32)[0]['payload']
     assert a['record_id'] != b['record_id'] and a['series_id'] != b['series_id']
+
+
+@pytest.mark.parametrize("source,expected", [("kanban-agent.headless","kanban"), ("channel.headless","channel")])
+def test_turn_replay_reports_only_visible_output_and_tool_categories(project, source, expected):
+    _, config, state = project
+    collector = Collector(state, config)
+    log = event_log_from_project(state, config=config)
+    stream = AgentSessionStreamEmitter(writer=EventWriter(log), identity=AgentSessionIdentity(
+        run_id="turn-a", thread_id="thread-a", source=source, actor="web", target_member_id="agent-a",
+        run_generation=2))
+    stream.start()
+    stream.emit_message(SimpleNamespace(type="thinking", content="private-thought"))
+    for _ in range(2):
+        stream.emit_message(SimpleNamespace(type="tool_use", tool="Bash", content="", raw={"id":"call1"},
+                                           input={"private":"argument"}))
+    assert stream._first_output_ms is None
+    stream.emit_message(SimpleNamespace(type="text", content="private-answer"))
+    stream.complete(usage={"_controller_accounted":True, "_controller_execution_id":"exec-a"})
+    collector.turns = True
+    for event in log.read_all():
+        collector(event)
+        collector(event)
+    log.close()
+    messages = collector.outbox.pending(32)
+    validate(messages)
+    assert not [m for m in collector.outbox.pending(32, include_turns=False) if m["payload"]["kind"] == "turn"]
+    turn, = [m["payload"] for m in messages if m["payload"]["kind"] == "turn"]
+    assert (turn["agent_id"], turn["source"], turn["attempt"], turn["execution_id"]) == ("agent-a",expected,2,"exec-a")
+    assert 0 <= turn["first_output_ms"] <= turn["duration_ms"] and turn["tools"] == {"shell": 1}
+    if expected == "channel":
+        ops = [m["payload"] for m in messages if m["payload"]["kind"] == "operation"]
+        assert len({p["operation_id"] for p in ops}) == 1 and ops[0]["operation_id"] != "turn-a"
+        assert [p["status"] for p in ops] == ["running","completed"]
+    assert "private-" not in json.dumps(messages) and "argument" not in json.dumps(messages)
+
+
+def test_bound_terminal_exports_each_closed_native_turn_without_text(project, monkeypatch):
+    from dataclasses import asdict
+    from datetime import timedelta
+    from tests.test_web_terminal_usage import _append_jsonl, _record
+    from zf.integrations.controller.terminal import collect_terminal
+    from zf.web.terminal_registry import TerminalRegistry
+    root, config, state = project
+    collector = Collector(state, config, turns=True)
+    # The reader resolves the exact registry-bound rollout in an isolated provider directory.
+    monkeypatch.setenv("CODEX_HOME", str(root / "codex"))
+    path = root / "codex/sessions/2026/11/25/rollout-test-native.jsonl"
+    start = datetime.now(timezone.utc)
+    def stamp(ms):
+        return (start + timedelta(milliseconds=ms)).isoformat()
+    record = _record(provider="codex", provider_session_id="native", provider_session_path=str(path),
+                     project_root=str(root), usage_binding_status="bound")
+    registry = TerminalRegistry(state, project_id=record.project_id, project_root=root)
+    registry.mutate(lambda v: v["sessions"].append(asdict(replace(record,created_at=stamp(0)))))
+    _append_jsonl(path, {"type":"session_meta","payload":{"id":"native","cwd":str(root)}})
+    for n, ending in enumerate(("task_complete","turn_aborted")):
+        for offset, event in ((1,"task_started"),(11,ending)):
+            _append_jsonl(path, {"timestamp":stamp(20*n+offset),"type":"event_msg",
+                                 "payload":{"type":event,"turn_id":f"t{n}","text":"private-answer"}})
+    context = SimpleNamespace(state_dir=state, project_root=root)
+    collect_terminal(context, collector)
+    collect_terminal(context, collector)
+    batch = collector.outbox.pending(32)
+    validate(batch)
+    turns = [m["payload"] for m in batch if m["payload"]["kind"] == "turn"]
+    assert [(t["status"],t["duration_ms"]) for t in turns] == [("completed",10),("cancelled",10)]
+    assert all(t.get("first_output_ms") is None for t in turns)
+    assert "private-answer" not in json.dumps(batch)

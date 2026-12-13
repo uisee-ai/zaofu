@@ -284,6 +284,8 @@ def _probe_provider_auth(backend: str) -> tuple[bool, str]:
     url_var = URL_VARIABLE.get(command[0], "")
     if (url_var and os.environ.get(url_var)
             and shutil.which(command[0]) == str(WRAPPER_BIN / command[0])):
+        if os.environ.get('ZF_CPA_MODEL_GUARD') == '1':
+            return True, 'Workspace CPA model guard configured'
         try:
             read_key(KEY_FILE)
         except (OSError, ValueError):

@@ -45,6 +45,7 @@ export async function fetchTerminalSessions(projectId: string): Promise<Terminal
 }
 
 export interface CreateTerminalOptions {
+  model?: string;
   linked_task_id?: string;
   linked_binding_key?: string;
   checkout_id?: string;

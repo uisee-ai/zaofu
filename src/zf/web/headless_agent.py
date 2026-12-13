@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import queue
+import re
 import shlex
 import shutil
 import subprocess
@@ -80,6 +81,10 @@ def _headless_subprocess_env(extra_env: dict[str, str] | None = None) -> dict[st
             env.pop(key, None)
     env[ZF_CLI_CMD_ENV] = _headless_zf_cli_cmd()
     env.update(extra_env or {})
+    from zf.integrations.controller.cpa_client import ACTIVE_GRANT, GRANT_ENV
+    grant = ACTIVE_GRANT.get()
+    if grant:
+        env[GRANT_ENV] = grant
     return env
 
 
@@ -1085,7 +1090,10 @@ class KanbanHeadlessAgent:
         permission_profile = normalize_kanban_permission_profile(permission_profile)
         if not backend or backend not in self.backends:
             return _backend_failure(backend or "unknown", "", "unsupported headless backend")
-        if model:
+        from zf.integrations.controller.model_catalog import configured_client
+        client = {"codex-headless": "codex", "claude-headless": "claude-code"}.get(backend)
+        managed_models = client and configured_client(self.project_root, client)
+        if model and not managed_models:
             from zf.core.config.provider_registry import get_provider_descriptor
 
             desc = get_provider_descriptor(backend)
@@ -1305,6 +1313,8 @@ class KanbanHeadlessAgent:
             } if backend == "codex-headless" and (model or thinking_level or model_restore) else (
                 {"model": model} if model else {}
             ))
+            if managed_models:
+                model_options = {"model": model or provider.get("cpa_model", "")}
             from zf.web.main_bot_runtime import (
                 TOOL_APPROVAL_BROKER,
                 resolve_image_inputs_for_attachments,
@@ -1505,6 +1515,8 @@ class KanbanHeadlessAgent:
                 permission_drift=drift,
                 telemetry=merged_telemetry,
             )
+            if managed_models and model and result.ok:
+                provider["cpa_model"] = model
             if model_restore and not model and not thinking_level and result.ok:
                 provider.pop("one_turn_model_restore", None)
             thread["active_workdir"] = str(effective_cwd)
@@ -1880,6 +1892,7 @@ class _ClaudeStreamAccumulator:
         self.messages: list[HeadlessMessage] = []
         self.text_parts: list[str] = []
         self.usage: dict[str, Any] = {}
+        self.request_ids: set[str] = set()
         self.provider_session_id = ""
         self.result_text = ""
         self.is_error = False
@@ -1920,6 +1933,10 @@ class _ClaudeStreamAccumulator:
                 self._observe_stream_event(event)
             return
         if msg_type == "assistant":
+            request_id = msg.get("requestId")
+            if (len(self.request_ids) < 32 and isinstance(request_id, str)
+                    and re.fullmatch(r"req_[A-Za-z0-9_-]{16,120}", request_id)):
+                self.request_ids.add(request_id)
             assistant_message = (
                 msg.get("message")
                 if isinstance(msg.get("message"), dict)
@@ -2069,7 +2086,7 @@ class _ClaudeStreamAccumulator:
             provider_session_id=self.provider_session_id,
             reply=reply,
             messages=self.messages,
-            usage=self.usage,
+            usage={**self.usage, **({"_observed_request_ids": sorted(self.request_ids)} if self.request_ids else {})},
             is_error=self.is_error,
             error=self.error,
             incomplete=self.incomplete,

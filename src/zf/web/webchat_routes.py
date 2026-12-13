@@ -238,7 +238,12 @@ def build_webchat_router(
         authorization: str | None = Header(default=None),
         x_zf_web_token: str | None = Header(default=None),
     ) -> JSONResponse:
-        denied = auth("chat-orchestrator", request, authorization, x_zf_web_token)
+        surface = request.query_params.get("surface", "kanban")
+        action = {"kanban": "chat-orchestrator", "terminal": "terminal-session-create",
+                  "channel": "channel-update-member-permission"}.get(surface)
+        if action is None:
+            raise HTTPException(422, "unknown model catalog surface")
+        denied = auth(action, request, authorization, x_zf_web_token)
         if denied is not None:
             return denied
         from zf.core.config.provider_registry import canonical_headless_backend_id
@@ -246,6 +251,23 @@ def build_webchat_router(
 
         ctx = resolve_ctx(project_id)
         canonical = canonical_headless_backend_id(backend) or backend
+        from zf.integrations.controller.model_catalog import ModelAccessError, web_catalog
+        from zf.integrations.controller.binding import ManagedDenied
+        default_client = {"codex-headless": "codex", "claude-headless": "claude-code"}.get(canonical)
+        client = request.query_params.get("client", default_client)
+        if client is not None:
+            if client not in {"codex", "claude-code"}:
+                raise HTTPException(422, "unknown model client")
+            try:
+                managed = web_catalog(ctx.project_root, client, state_dir=ctx.state_dir, thread_key=thread_key if surface == 'kanban' else '', task_id=task_id)
+            except ModelAccessError as exc:
+                return JSONResponse({"error": exc.code, "last_success": exc.last_success}, status_code=exc.status)
+            except ManagedDenied:
+                raise HTTPException(403, "workspace_model_access_denied") from None
+            if managed is not None:
+                return JSONResponse(managed)
+        if surface != "kanban":
+            raise HTTPException(404, "model_catalog_not_supported")
         if canonical != "codex-headless" or cached:
             return JSONResponse(
                 provider_model_catalog(
