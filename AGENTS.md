@@ -1,45 +1,44 @@
 # ZaoFu 开发约定
 
-ZaoFu 是多 Agent 工程框架，产品名用 `ZaoFu`、`zf`、`zf-cli`。仓库说明、报告、任务和命令摘要默认中文。
-本仓库的开发约定供 Codex 和 Claude Code 共用。任务简报只能缩小范围，不能放宽状态归属、安全、验证与 Git 约束。
-交付外部项目时，遵循目标项目约定及已授权的任务合同。造父内部的分支、任务归档和代码布局不作为目标项目要求。
-Worker Protocol applies only to dispatch briefings starting with `Active task: <task_id>`.
-Without that marker, do not emit task/workflow events or heartbeats.
+ZaoFu 是多 Agent 工程框架。产品名用 `ZaoFu`、`zf`、`zf-cli`。仓库说明、报告、任务和命令摘要默认中文。
 
-## 按操作读取规则
+## 先判断会话与项目
 
-先说明重要假设。歧义会改变结果且无安全默认值时澄清。非简单的模糊需求先写 `step -> verify`。
-只做用户授权、直接相关、可验证的最小改动。操作前必读以下匹配项，跨领域取并集。
+- **普通会话**按授权开发、评审或排查。引用任务号或示例不触发 Worker 协议。
+- **Worker** 仅当派发简报以 `Active task: <task_id>` 开头时执行下方协议。
+  Without that marker, do not emit task/workflow events or heartbeats.
+- **外部交付**遵循目标项目约定和授权合同，不套用造父的分支、归档或代码布局。
 
-- 修改源码、配置、UI、Skill、测试或运行验证，读[开发与分层验证](.claude/rules/code.md)。
-- 整理候选、执行获批批次、归档或审计任务，读[任务生命周期](.claude/rules/backlogs.md)。
-- 写文档、Spec 或改架构、运行时、配置、Web/API、安全及对外行为，读[文档审批与索引](.claude/rules/docs.md)。
+Codex 与 Claude Code 共用本约定。简报只能收窄范围，不能放宽状态归属、安全、验证或 Git 约束。
+说明重要假设。歧义影响结果且无安全默认值时先澄清。复杂模糊需求先写 `step -> verify`。只做授权内可验证的最小改动。
+
+## 操作前必读，跨项取并集
+
+- 改源码、配置、UI、Skill、测试或运行验证 → [开发与验证](.claude/rules/code.md)
+- 运行时调度、状态、制品、恢复或集成投影（含调用方） → [运行时权责](src/zf/runtime/AGENTS.md)
+- 整理候选、执行获批批次、归档或审计 → [任务生命周期](.claude/rules/backlogs.md)
+- 写文档、Spec 或改架构、运行时、配置、Web/API、安全及对外行为 → [文档与索引](.claude/rules/docs.md)
 
 ## 权威边界
 
-- 以当前代码和测试为准。沿 [启动](src/zf/cli/start.py)、[Watcher](src/zf/runtime/watcher.py)、[调度](src/zf/runtime/orchestrator.py)、[受控动作](src/zf/runtime/control_actions.py) 核对。若有本地设计，查 `docs/design/00-index.md` 和 `142-layered-runtime-authority-and-orchestration-modes.md`，历史仅作背景。
-- `zf.yaml` 是唯一控制面配置。按项目解析 `project.state_dir`，禁止硬编码 `.zf` 或将运行状态当源码。任务只用 `contract`，禁止另建 `sprint_contract`。
-- Kernel `Orchestrator` owns dispatch and mechanical transitions. A configured `orchestrator` role agent may advise where enabled. Product Flow keeps dispatch in the kernel. Legacy safe-team may enable Layer 2 decisions.
-- Agent 判断业务、扫描、切分、等价性和质量，Skill 或 profile 承载可复用方法，提示词提供目标与上下文。只通过制品、事件或受控动作提交决策。
-- 内核确定性校验身份、授权、版本、结构、证据绑定、路径、密钥和预算，负责生命周期、恢复和外部副作用。禁止直改权威状态。
-- `events.jsonl` 只经 `EventWriter` / `EventLog` 追加发生、次序、因果、裁决与引用。当前状态由 `TaskStore`、`FeatureStore`、`SessionStore`、`RoleSessionRegistry` 各自更新。制品与 sidecar 用指定写入器原子保存完整语义和大证据，绑定摘要与引用，禁止当缓存清理。
-- Web/API、看板、Inbox、Trace/Graph/Loop 和集成投影默认只读，写操作只走令牌鉴权的确定性内核动作。集成禁止耦合调度器内部，飞书出站同步、入站意图及引用经 `EventWriter` 或受控动作。
-- 第一方 Skill 仅维护 `skills/` 源码，按[发布清单](skills/publication.json)同步两个开发镜像。独立 `yoke/` 方法按声明解析。[方法索引](skills/INDEX.md)区分开发发现与项目交付。
+- 以代码和测试为准。Kernel `Orchestrator` owns [dispatch](src/zf/runtime/orchestrator.py) and mechanical transitions. A configured `orchestrator` role agent may advise when enabled. 架构冲突可查本地 `docs/design/142-layered-runtime-authority-and-orchestration-modes.md`。
+- `zf.yaml` 是唯一控制面配置。按项目解析 `project.state_dir`，禁止硬编码 `.zf` 或把状态当源码。任务只用 `contract`，禁用 `sprint_contract`。
+- Agent 经制品、事件或受控动作提交业务判断，禁止直改权威状态。Web/API 与集成投影默认只读，写入只走令牌鉴权的确定性内核动作。
+- 提示词给目标与上下文，Skill 或 profile 提供方法。第一方 Skill 只改 `skills/`，按[发布清单](skills/publication.json)同步镜像。独立 `yoke/` 按声明解析。
 
 ## 验证与交付
 
-- 按批次起点或目标分支验证，仅本地未提交改动用 `--base HEAD`。按影响范围报告实际层级。macOS 交互验收优先用 Codex 内置浏览器，Playwright 自动化用 Docker。真实 Provider 与主机能力单列。
-- 配置、运行时、Schema、Web/API 变更补行为测试。新编排组件须接入真实入口或注册服务并有调用方测试。
-- 未批准候选只留本地，仅分析不自动提交。获批批次回复前完成聚焦验证、实现提交与状态提交。新任务用 `tasks/active/YYYY-MM-DD-HHMM-approved-<slug>.md`，有真实实现提交和验证证据后同名移至 `tasks/done/`，旧文件保留原位。
+- 基线取批次起点或目标分支，仅检查未提交改动用 `--base HEAD`。报告范围、结果与未测项，真实 Provider 和主机能力单列。
+- 配置、运行时、Schema、Web/API 变更补行为测试。新编排须接入实际入口或注册服务，补调用方测试。macOS 交互验收优先用 Codex 内置浏览器，Playwright 自动化用 Docker。
+- 改模型指令时用正反例[对照评估](docs/manual/operations/skill-scope-evaluation.md)。区分可见、读取与行为效果。
+- 仅分析不自动提交。未批候选只留本地 `backlogs/`。获批新任务用 `tasks/active/YYYY-MM-DD-HHMM-approved-<slug>.md`。回复前聚焦验证、提交实现，再凭证据同名归档到 `tasks/done/` 并提交状态。
 
 ## Git 与并行开发
 
-- 仅对自己的精确路径执行 `git add -- <paths>` 和 `git commit -m "<subject>" -- <paths>`。禁用 `git add -A`、`git add .`、`git commit -a` 和无路径提交。先查 `git diff --cached --name-only`，有他人文件立即停止提交，保留其暂存内容。
-- Git 标题与正文默认英文，前缀用 `feat:`、`fix:`、`docs:`、`style:`、`refactor:`、`test:` 或 `chore:`。功能和修复用 feat/fix，单功能 TDD 用 feat，纯工具用 chore，计划用 docs。合并也用此前缀，禁用默认合并标题。分支与工作树写入报告。仅用户明确要求才 push。
-- 并行会话各用 `wip/<driver>-<utc-date>-<slug>`，仅指定会话合入 `dev`。独占可直提 `dev`，提交前复核 `git log -1`，HEAD 意外变化改用工作分支。外部移动 dev 后，运行 Web 或工具前确认检出干净且同步。
-- 合入 `dev` 前必跑 `bash scripts/dev-premerge-gate.sh`，失败禁止合并，通过后仍须回归。
-- 合并验证通过后，除非用户要求保留，合并者按 [zf-harness-commit-push](skills/zf-harness-commit-push/SKILL.md) 收尾本次工作树与完全合入的本地分支，不依赖 push。
-- 收尾必须先归档证据并检查未交接内容和活跃占用。受阻报告 `merged_not_closed`，禁止强删或清理其他会话及运行时 Worker。
+- 仅用 `git add -- <paths>`、`git commit -m "<subject>" -- <paths>` 指定自己的精确路径。提交前查 `git diff --cached --name-only` 和 `git log -1`，有他人暂存立即停止提交并保留原状。仅按用户明确要求 push。
+- 标题与正文默认英文。功能及单功能 TDD 用 `feat:`，修复 `fix:`，计划 `docs:`，工具 `chore:`，其余按 `style:`、`refactor:`、`test:` 分类。合并也须带前缀。报告注明分支和工作树。
+- 并行用 `wip/<driver>-<utc-date>-<slug>`，仅指定会话合入 `dev`。独占可直提 `dev`，HEAD 意外变化改用工作分支。外部移动 `dev` 后，先确认检出干净且同步再用 Web 或工具。
+- 合入 `dev` 前必跑 `bash scripts/dev-premerge-gate.sh`，失败禁止合并。合并回归通过后，合并者按[收尾流程](skills/zf-harness-commit-push/SKILL.md)归档证据、检查交接与占用，再清理本次工作树和已合入分支（用户要求保留除外），无需等 push。受阻报 `merged_not_closed`，禁止强删或清理其他会话、运行时 Worker。
 
 <!-- ZF:START -->
 ## Worker Protocol (managed by ZaoFu — do not edit between markers)
