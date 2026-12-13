@@ -1,44 +1,50 @@
-# ZaoFu 开发约定
+# ZaoFu development guide
 
-ZaoFu 是多 Agent 工程框架。产品名用 `ZaoFu`、`zf`、`zf-cli`。仓库说明、报告、任务和命令摘要默认中文。
+ZaoFu is a multi-agent engineering framework. Use `ZaoFu`, `zf`, and `zf-cli` as product names.
+Codex and Claude Code share these rules. Briefings may narrow scope but cannot relax ownership, safety, verification, or Git constraints.
 
-## 先判断会话与项目
+## Language
 
-- **普通会话**按授权开发、评审或排查。引用任务号或示例不触发 Worker 协议。
-- **Worker** 仅当派发简报以 `Active task: <task_id>` 开头时执行下方协议。
+- Write repository instructions, developer docs, code comments, docstrings, and Skill descriptions, bodies, and reference guides in English. Translate existing guidance when revising it. Leave unrelated text alone.
+- Preserve protocol literals, commands, identifiers, quoted evidence, and localized UI copy. Follow the user's language preference. Default to Chinese for reports, task records, and command summaries.
+
+## Scope
+
+- Follow the user's authorization for development, review, and troubleshooting. Examples and quoted task IDs do not activate workers.
+- Apply the Worker Protocol below only when the dispatch briefing starts with `Active task: <task_id>`.
   Without that marker, do not emit task/workflow events or heartbeats.
-- **外部交付**遵循目标项目约定和授权合同，不套用造父的分支、归档或代码布局。
+- For external delivery, follow the target project's conventions and authorized contract. Do not impose ZaoFu's branches, task archive, or code layout.
 
-Codex 与 Claude Code 共用本约定。简报只能收窄范围，不能放宽状态归属、安全、验证或 Git 约束。
-说明重要假设。歧义影响结果且无安全默认值时先澄清。复杂模糊需求先写 `step -> verify`。只做授权内可验证的最小改动。
+State material assumptions. Clarify consequential ambiguity if no safe default exists. For complex, ambiguous work, start with `step -> verify`. Keep changes minimal and verifiable.
 
-## 操作前必读，跨项取并集
+## Read all applicable rules first
 
-- 改源码、配置、UI、Skill、测试或运行验证 → [开发与验证](.claude/rules/code.md)
-- 运行时调度、状态、制品、恢复或集成投影（含调用方） → [运行时权责](src/zf/runtime/AGENTS.md)
-- 整理候选、执行获批批次、归档或审计 → [任务生命周期](.claude/rules/backlogs.md)
-- 写文档、Spec 或改架构、运行时、配置、Web/API、安全及对外行为 → [文档与索引](.claude/rules/docs.md)
+- Code, configuration, UI, Skills, tests, or verification → [Development](.claude/rules/code.md)
+- Dispatch, runtime state, artifacts, recovery, integrations, or their callers → [Runtime ownership](src/zf/runtime/AGENTS.md)
+- Candidates, approved batches, archival, or audits → [Task lifecycle](.claude/rules/backlogs.md)
+- Docs, specs, architecture, runtime, configuration, Web/API, security, or external behavior → [Documentation](.claude/rules/docs.md)
 
-## 权威边界
+## Authority
 
-- 以代码和测试为准。Kernel `Orchestrator` owns [dispatch](src/zf/runtime/orchestrator.py) and mechanical transitions. A configured `orchestrator` role agent may advise when enabled. 架构冲突可查本地 `docs/design/142-layered-runtime-authority-and-orchestration-modes.md`。
-- `zf.yaml` 是唯一控制面配置。按项目解析 `project.state_dir`，禁止硬编码 `.zf` 或把状态当源码。任务只用 `contract`，禁用 `sprint_contract`。
-- Agent 经制品、事件或受控动作提交业务判断，禁止直改权威状态。Web/API 与集成投影默认只读，写入只走令牌鉴权的确定性内核动作。
-- 提示词给目标与上下文，Skill 或 profile 提供方法。第一方 Skill 只改 `skills/`，按[发布清单](skills/publication.json)同步镜像。独立 `yoke/` 按声明解析。
+- Use current code and tests. Kernel `Orchestrator` owns [dispatch](src/zf/runtime/orchestrator.py) and mechanical transitions. A configured `orchestrator` role agent may advise when enabled. For conflicts, consult `docs/design/142-layered-runtime-authority-and-orchestration-modes.md` if available.
+- `zf.yaml` is the sole control plane configuration. Resolve `project.state_dir` per project. Never hardcode `.zf` or treat runtime state as source. Use `contract`, never `sprint_contract`.
+- Submit judgments via artifacts, events, or controlled actions. Never edit authoritative state directly. Web/API and integration projections default to read-only. Writes require deterministic, token-authenticated kernel actions.
+- Prompts supply goals and context. Skills and profiles supply methods. Edit first-party Skills only in `skills/`. Sync mirrors per the [manifest](skills/publication.json). Resolve independent `yoke/` methods as declared.
 
-## 验证与交付
+## Verification and delivery
 
-- 基线取批次起点或目标分支，仅检查未提交改动用 `--base HEAD`。报告范围、结果与未测项，真实 Provider 和主机能力单列。
-- 配置、运行时、Schema、Web/API 变更补行为测试。新编排须接入实际入口或注册服务，补调用方测试。macOS 交互验收优先用 Codex 内置浏览器，Playwright 自动化用 Docker。
-- 改模型指令时用正反例[对照评估](docs/manual/operations/skill-scope-evaluation.md)。区分可见、读取与行为效果。
-- 仅分析不自动提交。未批候选只留本地 `backlogs/`。获批新任务用 `tasks/active/YYYY-MM-DD-HHMM-approved-<slug>.md`。回复前聚焦验证、提交实现，再凭证据同名归档到 `tasks/done/` 并提交状态。
+- Compare against the batch start or target branch. Use `--base HEAD` only for uncommitted changes. Report coverage and gaps. Separate host and real-provider results.
+- Test behavior for configuration, runtime, schema, and Web/API changes. Wire new orchestration into a real entry point or registered service and test its caller.
+- On macOS, prefer the Codex in-app browser for interactive checks. Run Playwright automation in Docker.
+- [Evaluate instruction changes](docs/manual/operations/skill-scope-evaluation.md) with positive and negative cases. Distinguish visibility, reads, and behavior.
+- Analysis alone does not authorize commits. Keep unapproved candidates local in `backlogs/`. Start approved tasks at `tasks/active/YYYY-MM-DD-HHMM-approved-<slug>.md`. Before replying, verify and commit the implementation. Record the commit and evidence, move the file to `tasks/done/` without renaming it, and commit the status separately.
 
-## Git 与并行开发
+## Git and concurrency
 
-- 仅用 `git add -- <paths>`、`git commit -m "<subject>" -- <paths>` 指定自己的精确路径。提交前查 `git diff --cached --name-only` 和 `git log -1`，有他人暂存立即停止提交并保留原状。仅按用户明确要求 push。
-- 标题与正文默认英文。功能及单功能 TDD 用 `feat:`，修复 `fix:`，计划 `docs:`，工具 `chore:`，其余按 `style:`、`refactor:`、`test:` 分类。合并也须带前缀。报告注明分支和工作树。
-- 并行用 `wip/<driver>-<utc-date>-<slug>`，仅指定会话合入 `dev`。独占可直提 `dev`，HEAD 意外变化改用工作分支。外部移动 `dev` 后，先确认检出干净且同步再用 Web 或工具。
-- 合入 `dev` 前必跑 `bash scripts/dev-premerge-gate.sh`，失败禁止合并。合并回归通过后，合并者按[收尾流程](skills/zf-harness-commit-push/SKILL.md)归档证据、检查交接与占用，再清理本次工作树和已合入分支（用户要求保留除外），无需等 push。受阻报 `merged_not_closed`，禁止强删或清理其他会话、运行时 Worker。
+- Use only your exact paths with `git add -- <paths>` and `git commit -m "<subject>" -- <paths>`. Check `git diff --cached --name-only` and `git log -1` first. Stop if others have staged changes. Preserve their index. Push only on explicit request.
+- Write commits in English. Use `feat:` for features including single-feature TDD, `fix:` for fixes, `docs:` for plans, `chore:` for tooling, or `style:`, `refactor:`, `test:` as applicable. Give merges descriptive prefixed subjects. Report branch and worktree separately.
+- Concurrent sessions use `wip/<driver>-<utc-date>-<slug>`. Only the designated session merges into `dev`. Direct commits there require exclusive access. Switch to a work branch if HEAD moves unexpectedly. If another checkout moves `dev`, confirm a clean, synchronized checkout before using Web or tools.
+- Require a passing `bash scripts/dev-premerge-gate.sh` before merging into `dev`. Rerun affected checks after merging. Unless asked to retain the checkout, the merger follows [closeout](skills/zf-harness-commit-push/SKILL.md) after verification, regardless of push. Archive evidence and check handoffs and active users before removing only this worktree and its fully merged branch. Report `merged_not_closed` if blocked. Never force removal or clean up other sessions or runtime workers.
 
 <!-- ZF:START -->
 ## Worker Protocol (managed by ZaoFu — do not edit between markers)
