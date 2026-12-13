@@ -89,6 +89,12 @@ def prepared_task_error(state_dir: Path, request: dict, *, actor: str = "") -> s
         "task_contract_digest"
     ):
         return "prepared Workflow Task changed; prepare a new proposal"
+    from zf.runtime.workflow_task_input_artifacts import verify_main_prd_reader
+
+    try:
+        verify_main_prd_reader(state_dir, request, task)
+    except (KeyError, OSError, ValueError) as exc:
+        return f"Prepared Main Agent PRD verification failed: {exc}"
     authority = channel_authority_context_from_task(task)
     if not authority:
         return ""

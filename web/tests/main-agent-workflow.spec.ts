@@ -11,7 +11,8 @@ test("review, cancel, submit and reopen the exact workflow from the originating 
   const requirement = { objective: input.objective, scope: ["orders/cart.ts"], acceptance: ["7 × 3 = 21"] };
   const actions: { action: string; key: string; payload: Record<string, unknown> }[] = [];
   let submitted = false;
-  let stale = true;
+  let stale = false;
+  let requestPreviews = 0;
   await page.route("**/main-bot/overview*", route => route.fulfill({ json: {
     project_id: origin.project_id, conversation_id: origin.conversation_id, default_thread_id: "other",
     counts: {}, threads: [{ thread_id: "other", title: "Other", bucket: "active" },
@@ -23,10 +24,12 @@ test("review, cancel, submit and reopen the exact workflow from the originating 
   } }));
   await page.route("**/main-bot/workflow-preview", routeHandle => {
     const prepared = !!routeHandle.request().postDataJSON().request_id;
+    const pending = prepared && ++requestPreviews === 1;
     return routeHandle.fulfill({ json: { ok: true, project_id: origin.project_id, task_id: "T1",
       route, preflight: "ready", task_contract_digest: "task", can_prepare_request: !prepared, ...requirement,
       preview_mode: prepared ? "request_graph" : "static_route",
       ...(prepared ? { ...request, revision: "1", status: "proposed" } : {}),
+      ...(pending && { status: "synthesis_queued", proposal_digest: "" }),
     } });
   });
   await page.route("**/workflow-requests", handle => handle.fulfill({ json: { items: [
@@ -57,8 +60,15 @@ test("review, cancel, submit and reopen the exact workflow from the originating 
   await expect(review).toHaveCount(0);
   expect(actions).toHaveLength(0);
   await page.getByTestId("mb-preview-workflow-btn").click();
+  await page.clock.install();
   await page.getByTestId("mb-wf-prepare-graph-btn").click();
+  await expect(page.getByTestId("mb-wf-preparing")).toBeVisible();
+  await expect(page.getByTestId("mb-wf-submit-prepared-btn")).toHaveCount(0);
+  await page.clock.fastForward(2000);
   await expect(page.getByTestId("mb-wf-submit-prepared-btn")).toBeEnabled();
+  await expect(page.getByTestId("mb-wf-preparing")).toHaveCount(0);
+  await page.clock.fastForward(4500);
+  expect(requestPreviews).toBe(2);
   await page.reload();
   await expect(page.getByTestId("mb-prepared-review")).toContainText("Fix order totals");
   await expect(page.getByTestId("mb-workflow-plan-card")).toHaveCount(0);
@@ -66,6 +76,8 @@ test("review, cancel, submit and reopen the exact workflow from the originating 
   await page.getByRole("menuitem", { name: "Workflow history" }).click();
   await page.getByTestId("mb-workflow-preview-panel").getByRole("button", { name: /Resume review/ }).click();
   const submit = page.getByTestId("mb-wf-submit-prepared-btn");
+  await expect(submit).toBeEnabled();
+  stale = true;
   await submit.click();
   await expect(page.getByTestId("mb-workflow-preview-panel")).toContainText("Refresh and review");
   expect(actions.map(x => x.action)).toEqual(["workflow-request"]);

@@ -1,0 +1,181 @@
+import { useRef, type ReactNode } from "react";
+import { ChevronRight, MessageSquarePlus, Play, ShieldCheck } from "lucide-react";
+import type { WorkflowRequestDetail } from "../../api/types";
+import { asRecord, asRecordArray, asStringArray, textValue } from "../../app/shared";
+import { useUiPreferences } from "../../app/UiPreferences";
+import { resolvedLanguage } from "../../lib/uiPreferences";
+import { stageLabels } from "./sdlcGraphModel";
+import { expectedOutputLabel } from "./workflowProposalModel";
+import { executionState, planChanges, planStages, stageGroups, stageQuote, type PlanStage, type StageQuote } from "./executionPlanModel";
+import { workflowStartActions } from "./workflowStartModel";
+import "./executionPlan.css";
+
+export function usePlanText() {
+  const { preferences } = useUiPreferences();
+  const zh = resolvedLanguage(preferences) === "zh-CN";
+  return (cn: string, en: string) => zh ? cn : en;
+}
+
+const englishStages: Record<string, string> = {
+  "问题分析": "Triage", "修复": "Fix", "验证": "Verification", "最终验收": "Final review", "规划": "Planning",
+  "需求扫描": "Review requirements", "实施": "Implementation", "扫描": "Discovery", "验证后扫描": "Post-verification review",
+  "模块对账": "Module review", "验证衔接": "Verification handoff",
+};
+
+export function stageName(id: string, label: string, t: ReturnType<typeof usePlanText>) {
+  const cn = stageLabels[id];
+  return (label !== id && label) || (cn && t(cn, englishStages[cn] || id)) || id;
+}
+
+function valueList(value: unknown) {
+  if (Array.isArray(value)) return value.map(item => typeof item === "string" ? item : JSON.stringify(item)).join(" · ");
+  return typeof value === "object" && value ? JSON.stringify(value) : textValue(value);
+}
+
+export function WorkflowExecutionPlan({ detail, onQuote, onRaw, onGraph }: {
+  detail: WorkflowRequestDetail;
+  onQuote?: (quote: StageQuote) => void;
+  onRaw: () => void;
+  onGraph: () => void;
+}) {
+  const t = usePlanText();
+  const { proposal, requirement, lifecycle, artifacts } = detail;
+  const refs = asRecord(lifecycle.refs);
+  const permissions = asStringArray(proposal.permissions);
+  const receipt = textValue(asRecord(refs.completion_receipt_ref).ref || refs.completion_receipt_ref);
+  const dossier = textValue(asRecord(refs.goal_dossier_ref).ref || refs.goal_dossier_ref);
+  const profile = asRecord(proposal.completion_profile);
+  const outputs = asRecordArray(profile.required_delivery_artifacts).map(expectedOutputLabel);
+  const acceptance = asStringArray(requirement.acceptance);
+  const constraints = asStringArray(requirement.constraints);
+  const blockers = [...asRecordArray(proposal.blockers), ...asRecordArray(asRecord(detail.preparation).blockers),
+    ...asRecordArray(asRecord(proposal.preflight).diagnostics).filter(entry => entry.severity === "STOP")];
+  const stages = planStages(detail);
+  const names = new Map(stages.map(s => [s.id, stageName(s.id, s.label, t)]));
+  const sections = useRef(new Map<string, HTMLDetailsElement>());
+  const changes = planChanges(detail);
+  const labels: Record<string,string> = {
+    stage: t("阶段","Stage"), roles: t("角色","Roles"), dependencies: t("依赖","Dependencies"), topology: t("拓扑","Topology"),
+    trigger: t("触发条件","Trigger"), permissions: t("权限","Permissions"), change_mode: t("配置影响","Configuration"),
+    risk_class: t("风险类型","Risk class"), delivery_policy: t("交付策略","Delivery"), input_ports: t("输入","Inputs"),
+    output_ports: t("输出","Outputs"), gate_profile: t("验收规则","Checks"), dependency_events: t("依赖事件","Dependency events"),
+    dependency_failure_events: t("失败分支","Failure branch"), config_diff: t("配置差异","Configuration diff"),
+  };
+  const unknown = t("未提供","Not provided");
+  const diff = textValue(proposal.config_diff || asRecord(artifacts.config_diff).unified_diff);
+  const policy = textValue(profile.delivery_policy);
+  const applied = Boolean(lifecycle.config_applied);
+  const modified = proposal.change_mode === "config_change";
+  const limited = ["run_parameters_only","unchanged"].includes(textValue(proposal.change_mode));
+  const state = executionState(detail);
+  const settled = ["completed","failed","cancelled"].includes(state) || !!lifecycle.terminal;
+  function focusStage(id: string) {
+    const target = sections.current.get(id);
+    if (!target) return;
+    target.open = true;
+    target.closest<HTMLDetailsElement>(".wf-plan-group")?.setAttribute("open", "");
+    target.querySelector("summary")?.focus();
+    target.scrollIntoView({ block: "nearest" });
+  }
+  const related = (ids: string[]) => ids.map(id => names.has(id)
+    ? <button type="button" className="wf-link" key={id} onClick={() => focusStage(id)}>{names.get(id)}</button>
+    : <code key={id}>{id}</code>);
+  function stageRow(s: PlanStage) {
+    const downstream = stages.filter(next => next.dependencies.includes(s.id)).map(next => next.id);
+    return <details className="wf-plan-step" key={s.id} ref={el => {
+      if (el) sections.current.set(s.id,el); else sections.current.delete(s.id);
+    }}>
+      <summary><span className="wf-step-num">{String(stages.indexOf(s) + 1).padStart(2, "0")}</span>
+        <span><strong>{names.get(s.id)}</strong>
+          <small>{s.roles.join(" · ") || textValue(s.node.operation) || unknown}
+            {s.topology.startsWith("fanout") && s.roles.length > 1 && <em>{t("并行","Parallel")}</em>}
+          </small></span><ChevronRight size={16} /></summary>
+      <dl><dt>{t("阶段标识","Stage ID")}</dt><dd><code>{s.id}</code></dd>
+        <dt>{t("计划角色","Planned roles")}</dt><dd>{s.roles.join(", ") || unknown}</dd>
+        <dt>{labels.trigger}</dt><dd>{s.trigger || unknown}</dd>
+        <dt>{t("上游","Upstream")}</dt><dd>{s.dependencies.length ? related(s.dependencies) : unknown}</dd>
+        {downstream.length > 0 && <><dt>{t("下游","Downstream")}</dt><dd>{related(downstream)}</dd></>}
+        {["dependency_events","dependency_failure_events","input_ports","output_ports","gate_profile"].map(field =>
+          <div key={field}><dt>{labels[field]}</dt><dd>{valueList(s.node[field]) || unknown}</dd></div>)}
+      </dl>
+      {onQuote && <button type="button" data-workflow-agent-trigger className="wf-link wf-quote-stage"
+        onClick={() => onQuote(stageQuote(detail,s))}><MessageSquarePlus size={13}/>{t("引用此阶段","Quote this stage")}</button>}
+    </details>;
+  }
+  return <div className="wf-plan" data-testid="workflow-execution-plan">
+    <section className="wf-plan-steps">
+      <div className="wf-plan-head"><h3>{t("执行步骤","Execution steps")}</h3>
+        <small>{stages.length} {t("个阶段","stages")} · {textValue(proposal.flow_family || detail.result.kind)}</small></div>
+      {stageGroups(stages).map(group => group.length === 1 ? stageRow(group[0]) :
+        <details key={group[0].id} className="wf-plan-group">
+          <summary>{t("同一上游的分支","Branches sharing dependencies")} · {group.length}</summary>
+          {group.map(stageRow)}
+        </details>)}
+      {!stages.length && <p>{t("尚无已绑定的阶段信息。","No stages are available for this revision.")}</p>}
+      <div className="wf-plan-footnote">{t("仅列计划角色，实际进度和依赖见","Planned roles only. Inspect live activity and dependencies in")}
+        <button type="button" className="wf-link" onClick={onGraph}>{t("执行图","Graph")}</button></div>
+    </section>
+    <aside className="wf-plan-impact">
+      {settled && <><h3>{t("交付记录","Delivery record")}</h3>
+        <p>{receipt || t("尚无交付凭据","No delivery receipt")}</p>
+        {dossier && <p>{dossier}</p>}<hr/></>}
+      <h3><ShieldCheck size={16}/>{t("启动影响","Launch impact")}</h3>
+      <p className={limited ? "wf-safe" : "wf-warning"}>{applied ? t("配置已提交到本地 Git","Configuration committed locally")
+        : modified ? t("将应用并提交 zf.yaml 到本地 Git","Applies and commits zf.yaml to local Git")
+        : limited ? t("不修改 zf.yaml","No changes to zf.yaml") : t("未提供配置影响","Configuration impact unavailable")}</p>
+      <dl>
+        <dt>{labels.delivery_policy}</dt><dd>{policy === "report_only" ? t("仅报告","Report only")
+          : policy === "ship_candidate" ? t("交付候选版本","Deliver candidate") : policy || unknown}</dd>
+        <dt>{labels.permissions}</dt>
+        <dd>{permissions.length > 3 ? <details><summary>{permissions.length} {t("个角色","roles")}</summary>
+          {permissions.map((item,i) => <div key={i}>{item}</div>)}</details> : permissions.join(" · ") || unknown}</dd>
+        <dt>{t("需求范围","Scope")}</dt><dd>{valueList(requirement.scope) || unknown}</dd>
+      </dl>
+      {detail.prd_blocker && <p role="alert">{detail.prd_blocker}</p>}
+      {blockers.map((item,i) => <p role="alert" key={i}>{textValue(item.message || item.reason || item.kind)} {textValue(item.fix_it)}</p>)}
+      <button className="wf-link" type="button" onClick={onRaw}>{t("查看配置原文","View configuration")} ↗</button>
+      <hr/><h3>{t("验收条件","Acceptance criteria")}</h3>
+      {acceptance.length ? acceptance.map((item,i) => <p key={i} data-review-field={'requirement.acceptance.' + i}>{item}</p>) : <p>{unknown}</p>}
+      {asRecordArray(requirement.clarification_answers).map((answer,i) => <blockquote key={i}>
+        <small>{t("澄清时补充","Clarification")}</small>{textValue(answer.answer)}</blockquote>)}
+      {!!constraints.length && <><h3>{t("约束","Constraints")}</h3>{constraints.map((item,i) => <p key={i}>{item}</p>)}</>}
+      <h3>{t("交付物","Deliverables")}</h3><p>{outputs.join(" · ") || unknown}</p>
+    </aside>
+    <details className="wf-plan-delta" open={modified && !applied}>
+      <summary>{t("方案与配置变化","Proposal and configuration changes")}{changes?.length ? ' · ' + changes.length : ''}</summary>
+      {changes === null ? <p>{t("无可核对的上一版，无法比较方案。","No verified previous revision to compare.")}</p>
+        : !changes.length ? <p>{t("可核对的阶段、角色、依赖和权限未改变。","No differences in the comparable plan fields.")}</p>
+        : changes.map(c => <div key={JSON.stringify([c.id,c.field])} className="wf-change">
+          <strong>{c.id && (names.has(c.id) ? related([c.id]) : c.id + ' · ')}{labels[c.field] || c.field}</strong>
+          {c.before && <del>{c.before}</del>}{c.after && <ins>{c.after}</ins>}</div>)}
+      <button type="button" className="wf-link" onClick={onRaw}>{t("查看本版原文","View this version")} ↗</button>
+      {modified && <><h3>{t("本地配置差异","Local configuration diff")}</h3>
+        {diff ? <pre>{diff}</pre> : <p>{t("配置差异不可用，请刷新后核对。","Diff unavailable. Refresh before approving.")}</p>}</>}
+    </details>
+  </div>;
+}
+
+export function WorkflowPlanActions({ detail, disabled, busy, onStart, onAdjust, children, testId = "workflow-start" }: {
+  detail: WorkflowRequestDetail; disabled: boolean; busy: boolean;
+  onStart: () => void; onAdjust?: () => void; children?: ReactNode; testId?: string;
+}) {
+  const t = usePlanText();
+  const modified = detail.proposal.change_mode === "config_change";
+  const applied = detail.lifecycle.config_applied === true;
+  return <div className="wf-launch">
+    <div><strong>{t("版本","Revision")} {String(detail.result.revision || "—")}</strong>
+      <small>{detail.prd_blocker || (modified
+        ? applied ? t("配置已提交，工作流未提交","Config committed, workflow not submitted")
+          : t("将提交 zf.yaml 到本地 Git","Commits zf.yaml to local Git")
+        : detail.proposal.change_mode === "run_parameters_only" ? t("仅提交运行参数","Run parameters only") : "")}</small>
+    </div>
+    <div className="wf-launch-buttons">
+      {children}
+      {onAdjust && <button type="button" data-workflow-agent-trigger onClick={onAdjust}>{t("请 Agent 调整","Ask Agent to revise")}</button>}
+      <button type="button" className="primary" data-testid={testId}
+        disabled={disabled || busy || !workflowStartActions(detail).length} onClick={onStart}>
+        <Play size={13}/>{modified ? t("批准配置变更并启动","Approve config and start") : t("批准并启动","Approve and start")}
+      </button>
+    </div>
+  </div>;
+}

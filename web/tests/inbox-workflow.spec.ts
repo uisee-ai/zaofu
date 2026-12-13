@@ -36,7 +36,7 @@ for (const failed of [false, true]) test(`late ${failed ? "error" : "detail"} ca
     await delayed;
     await route.fulfill({ status: failed ? 500 : 200, json: detail("A") }).catch(() => {});
   });
-  await page.goto("/tests/inbox-workflow.html?surface=workflow");
+  await page.goto("/tests/inbox-workflow.html?surface=workflow&graph=workflow");
   await page.getByLabel("Select workflow").selectOption("B");
   await openRaw(page);
   await expect(page.getByLabel("Select workflow")).toHaveValue("B");
@@ -56,7 +56,7 @@ test("project change hides old Workflow details while new identity loads", async
     await delayed;
     await route.fulfill({ json: { items: [request("NEW")] } });
   });
-  await page.goto("/tests/inbox-workflow.html");
+  await page.goto("/tests/inbox-workflow.html?graph=workflow");
   await openRaw(page);
   await page.getByRole("button", { name: "Switch project" }).click();
   await expect(page.getByTestId("workflow-start")).toHaveCount(0);
@@ -75,7 +75,7 @@ test("an old project's delayed list cannot select an action in the new project",
     await delayed;
     await route.fulfill({ json: { items: [request("OLD")] } }).catch(() => {});
   });
-  await page.goto("/tests/inbox-workflow.html");
+  await page.goto("/tests/inbox-workflow.html?graph=workflow");
   await page.getByRole("button", { name: "Switch project" }).click();
   await expect(page.getByLabel("Select workflow")).toHaveValue("A");
   release();
@@ -89,7 +89,7 @@ test("an old project's delayed list cannot select an action in the new project",
 test("a response bound to a different Request cannot expose approval actions", async ({ page }) => {
   await routes(page);
   await page.route("**/workflow-requests/A", (route) => route.fulfill({ json: detail("OTHER") }));
-  await page.goto("/tests/inbox-workflow.html");
+  await page.goto("/tests/inbox-workflow.html?graph=workflow");
   await expect(page.locator(".workflow-proposal-notice.tone-error")).toContainText("identity mismatch");
   await expect(page.getByTestId("workflow-start")).toHaveCount(0);
 });
@@ -105,7 +105,7 @@ test("slow preparation polls do not overlap or create an extra ordinary poll", a
     if (calls > 1) await delayed;
     await route.fulfill({ json: detail("A", "running") }).catch(() => {});
   });
-  await page.goto("/tests/inbox-workflow.html");
+  await page.goto("/tests/inbox-workflow.html?graph=workflow");
   await expect(page.getByLabel("Select workflow")).toHaveValue("A");
   await expect(page.getByRole("region", { name: "Workflow 图工作台" })).toBeVisible();
   const initial = calls;
@@ -262,7 +262,7 @@ test("Board summarizes blockers while List retains details and outcomes", async 
   await expect(card).toContainText("Ship checkout");
   await expect(card).toContainText("Blocked");
   await expect(card).not.toContainText("Waiting for owner");
-  await expect(card.locator(".task-assignee-avatar")).toHaveAttribute("title", "@dev-1");
+  await expect(card.locator(".task-assignee-avatar")).toHaveAttribute("title", "Assignee · @dev-1");
   await expect(card).not.toContainText(/internal-|Internal verify|secret-skill|rework|ctx|fanout/);
   await expect(page.locator('[data-task-id="TASK-2"]')).toContainText("cancelled");
   await expect(page.locator('[data-task-id="TASK-3"]')).not.toContainText("fanout_queue");
@@ -306,7 +306,7 @@ for (const failed of [false, true]) test(`a late Workflow ${failed ? "error" : "
       : { ok: true, draft_ref: { ref: "fixture-draft" }, changes: [{ field: "requirement.acceptance.0", before: "Test this change", after: "Keep this draft" }] } });
   });
   try {
-    await page.goto("/tests/inbox-workflow.html");
+    await page.goto("/tests/inbox-workflow.html?graph=workflow");
     await openRaw(page);
     await expect(page.getByTestId("workflow-start")).toBeEnabled();
     await expect(page.getByRole("region", { name: "Workflow 图工作台" })).toBeVisible();

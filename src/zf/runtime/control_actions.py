@@ -479,11 +479,10 @@ class ControlledActionService(
             "workflow-config-validate",
             "workflow-config-apply",
         }:
-            return self._workflow_config_action(
-                requested=requested,
-                action=action,
-                requested_action=requested_action,
-                payload=payload,
+            from zf.runtime.prd_review import guarded_workflow_action
+            return guarded_workflow_action(
+                self, self._workflow_config_action, requested=requested, action=action,
+                requested_action=requested_action, payload=payload,
             )
         if action in {"runtime-stop", "runtime-restart", "runtime-resume"}:
             return self._runtime_lifecycle_action(

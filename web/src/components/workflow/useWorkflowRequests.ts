@@ -18,12 +18,14 @@ export function useWorkflowRequests(projectId: string, reviewBusy: MutableRefObj
   const [detailError, setDetailError] = useState("");
   const listGate = useRef(new LatestRequestGate());
   const detailGate = useRef(new LatestRequestGate());
+  const reviewedPrd = useRef<string | undefined>(undefined);
   const listFlight = useRef<AbortController | null>(null);
   const detailFlight = useRef<AbortController | null>(null);
 
   const setSelectedId = useCallback((id: string) => {
     if (selection.current === id) return;
     selection.current = id;
+    reviewedPrd.current = undefined;
     detailGate.current.invalidate();
     detailFlight.current?.abort();
     detailFlight.current = null;
@@ -82,8 +84,12 @@ export function useWorkflowRequests(projectId: string, reviewBusy: MutableRefObj
         && expectedRun !== textValue(next.links.run_id || next.result.run_id)) {
         throw new Error("The linked run no longer matches this request. Select a workflow to review its current run.");
       }
+      // A background poll may revoke approval, but cannot silently authorize a revised or restored PRD.
+      const reviewId = next.prd_review_event_id || "";
+      if (force || reviewedPrd.current === undefined) reviewedPrd.current = reviewId;
       setDetail(next);
-      setDetailError("");
+      setDetailError(!next.lifecycle.submitted && !next.prd_blocker && reviewedPrd.current !== reviewId
+        ? "PRD approval changed. Refresh and review the proposal before starting." : "");
     } catch (reason) {
       if (current()) { setDetail(null); setDetailError(String(reason)); }
     } finally {
@@ -107,11 +113,16 @@ export function useWorkflowRequests(projectId: string, reviewBusy: MutableRefObj
   const currentDetail = textValue(detail?.result.request_id) === selectedId ? detail : null;
   const preparing = ["queued", "running"].includes(textValue(currentDetail?.operation?.queue_status));
   useEffect(() => {
-    const timer = window.setInterval(() => {
+    const refresh = () => {
       void loadRequests(false);
       void loadDetail(false);
-    }, preparing ? 1500 : 8000);
-    return () => window.clearInterval(timer);
+    };
+    const timer = window.setInterval(refresh, preparing ? 1500 : 8000);
+    window.addEventListener("online", refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("online", refresh);
+    };
   }, [preparing, loadRequests, loadDetail]);
 
   return { requests, selectedId, setSelectedId, detail: currentDetail, loading,

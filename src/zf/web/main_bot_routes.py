@@ -906,70 +906,31 @@ def build_main_bot_router(
         )
 
     @router.post("/api/projects/{project_id}/main-bot/threads/{thread_id:path}/prd/publish")
-    async def thread_prd_publish(
-        project_id: str,
-        thread_id: str,
-        request: Request,
-        authorization: str | None = Header(default=None),
-        x_zf_web_token: str | None = Header(default=None),
-    ) -> JSONResponse:
-        from zf.web.main_bot_prd import MainBotPrdError, publish_main_bot_prd
-
-        denied = auth("chat-orchestrator", request, authorization, x_zf_web_token)
-        if denied is not None:
-            return denied
-        ctx = resolve_ctx(project_id)
-        payload = await _request_json(request)
-        writer = EventWriter(event_log_from_project(ctx.state_dir, config=ctx.config))
-        try:
-            res = publish_main_bot_prd(
-                ctx.state_dir,
-                ctx.project_root,
-                writer,
-                project_id=project_id,
-                conversation_id=str(payload.get("conversation_id") or f"kanban-agent:{project_id}"),
-                thread_id=thread_id,
-                title=str(payload.get("title") or ""),
-                markdown=str(payload.get("markdown") or ""),
-                source_path=str(payload.get("source_path") or ""),
-                turn_id=str(payload.get("turn_id") or ""),
-            )
-            return JSONResponse(res, status_code=201)
-        except MainBotPrdError as exc:
-            raise HTTPException(exc.status_code, {"code": exc.code, "reason": str(exc)}) from exc
-
     @router.post("/api/projects/{project_id}/main-bot/threads/{thread_id:path}/prd/approve")
-    async def thread_prd_approve(
+    @router.post("/api/projects/{project_id}/main-bot/threads/{thread_id:path}/prd/withdraw")
+    @router.post("/api/projects/{project_id}/main-bot/threads/{thread_id:path}/prd/defer")
+    @router.post("/api/projects/{project_id}/main-bot/threads/{thread_id:path}/prd/rematch")
+    async def thread_prd_action(
         project_id: str,
         thread_id: str,
         request: Request,
         authorization: str | None = Header(default=None),
         x_zf_web_token: str | None = Header(default=None),
     ) -> JSONResponse:
-        from zf.web.main_bot_prd import MainBotPrdError, approve_main_bot_prd
+        from zf.web.main_bot_prd import MainBotPrdError
+        from zf.web.main_bot_prd_actions import apply_prd_action
 
-        denied = auth("create-task", request, authorization, x_zf_web_token)
+        action = request.url.path.rsplit("/", 1)[-1]
+        permission = "chat-orchestrator" if action in {"publish", "withdraw"} else "create-task"
+        denied = auth(permission, request, authorization, x_zf_web_token)
         if denied is not None:
             return denied
         ctx = resolve_ctx(project_id)
         payload = await _request_json(request)
         writer = EventWriter(event_log_from_project(ctx.state_dir, config=ctx.config))
         try:
-            res = approve_main_bot_prd(
-                ctx.state_dir,
-                ctx.project_root,
-                ctx.config,
-                writer,
-                project_id=project_id,
-                conversation_id=str(payload.get("conversation_id") or f"kanban-agent:{project_id}"),
-                thread_id=thread_id,
-                revision=int(payload.get("revision") or 0),
-                artifact_ref=str(payload.get("artifact_ref") or ""),
-                artifact_digest=str(payload.get("artifact_digest") or ""),
-                task_id=str(payload.get("task_id") or ""),
-                auto_match_workflow=bool(payload.get("auto_match_workflow", True)),
-            )
-            return JSONResponse(res)
+            res = apply_prd_action(action, ctx, writer, project_id, thread_id, payload)
+            return JSONResponse(res, status_code=201 if action == "publish" else 200)
         except MainBotPrdError as exc:
             raise HTTPException(exc.status_code, {"code": exc.code, "reason": str(exc)}) from exc
 

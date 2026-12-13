@@ -52,7 +52,7 @@ export function prdMarkdownView(
   return preamble + body;
 }
 
-function markdownHeadings(markdown: string): Heading[] {
+export function markdownHeadings(markdown: string): Heading[] {
   const headings: Heading[] = [];
   let offset = 0;
   let fence = "";

@@ -31,7 +31,7 @@ from zf.runtime.workflow_origin import (
 )
 from zf.runtime.workflow_task_input_artifacts import (
     dedupe_artifact_refs,
-    materialize_channel_prd_reader_source,
+    materialize_prd_reader_source,
     materialize_task_workflow_input,
 )
 from zf.runtime.workflow_paths import project_path
@@ -165,7 +165,8 @@ def build_flow_intake(
     )
     normalized_source_refs = task_input.source_refs
     if config is not None and task_input_contract:
-        reader_source = materialize_channel_prd_reader_source(
+        reader_source = materialize_prd_reader_source(
+            config=config, origin=normalized_origin_binding, source_ref=source_ref, refs=normalized_source_refs,
             state_dir=_state_dir_for_config(project_root / "zf.yaml", config),
             workflow_dir=workflow_dir, input_contract=task_input_contract,
         )

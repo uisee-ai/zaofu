@@ -1,6 +1,6 @@
 import { RefreshCw, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { clarifyWorkflowRequest, prepareWorkflowProposal } from "../../api/client";
+import { getWorkflowRequestDetail, clarifyWorkflowRequest, prepareWorkflowProposal } from "../../api/client";
 import type { ActionResponse, RecentEvent } from "../../api/types";
 import type { ProjectionKind } from "../../app/sharedTypes";
 import { asRecord, asRecordArray, asStringArray, textValue } from "../../app/shared";
@@ -9,6 +9,9 @@ import { WorkflowPreviewReview } from "./WorkflowPreviewReview";
 import { WorkflowProposalDetail } from "./WorkflowProposalDetail";
 import { useWorkflowRequests } from "./useWorkflowRequests";
 import { startWorkflow, workflowStartActions } from "./workflowStartModel";
+import { WorkflowExecutionPlan, WorkflowPlanActions, usePlanText } from "./WorkflowExecutionPlan";
+import { executionState, sameWorkflowVersion, type StageQuote } from "./executionPlanModel";
+import "./workflowGraph.css";
 import { preparationFeedback } from "./workflowProposalModel";
 const WorkflowGraphWorkbench = lazy(() => import("./WorkflowGraphWorkbench"));
 
@@ -38,8 +41,15 @@ function WorkflowProposalWorkbench({
   recentEvents = [],
   liveState = "",
 }: WorkflowProposalPageProps) {
+  const t = usePlanText();
+  const [stageQuote, setStageQuote] = useState<StageQuote | null>(null);
+  const [view, setView] = useState<"plan" | "graph" | null>(() => {
+    const query = new URLSearchParams(location.search);
+    return query.has("graph") || query.has("node") ? "graph" : null;
+  });
   const [busyAction, setBusyAction] = useState("");
   const [feedback, setFeedback] = useState<ActionResponse | null>(null);
+  const [receipt, setReceipt] = useState("");
   const [agentOpen, setAgentOpen] = useState(false);
   const [agentAnchor, setAgentAnchor] = useState<HTMLDivElement | null>(null);
   const [panel, setPanel] = useState<"review" | "raw" | null>(null);
@@ -114,16 +124,26 @@ function WorkflowProposalWorkbench({
   }
 
   async function start() {
-    if (!detail || busyAction || reviewBusy.current || !actionReady) return;
+    if (!detail || busyAction || reviewBusy.current || !actionReady || submitted || error) return;
     const requestId = selectedId;
     const isCurrent = () => mounted.current && actionSelection.current === requestId;
     reviewBusy.current = true;
     setBusyAction("workflow-start"); setFeedback(null);
+    let applied = false;
     try {
-      const result = await startWorkflow(detail, onAction);
-      if (isCurrent()) setFeedback(result);
+      const latest = await getWorkflowRequestDetail(requestId, projectId, new AbortController().signal);
+      if (!isCurrent()) return;
+      if (latest.prd_blocker || !sameWorkflowVersion(detail, latest)) {
+        throw new Error(latest.prd_blocker || t("方案已更新，请重新审阅。","Proposal changed. Refresh and review before submitting."));
+      }
+      const result = await startWorkflow(latest, onAction, () => { applied = true; });
+      if (!isCurrent()) return;
+      if (result.ok) setReceipt(receiptKey);
+      setFeedback(!result.ok && applied ? { ...result, reason:
+        t("配置已提交，工作流未提交","Config committed, workflow not submitted") + " · " + (result.reason || result.status) } : result);
     } catch (reason) {
-      if (isCurrent()) setFeedback({ ok: false, status: "failed", action: "workflow-submit", reason: String(reason) });
+      if (isCurrent()) setFeedback({ ok: false, status: "failed", action: "workflow-submit",
+        reason: (applied ? t("配置已提交，请刷新确认工作流状态。","Config committed. Refresh to check workflow status. ") : "") + String(reason) });
     } finally {
       if (isCurrent()) {
         reviewBusy.current = false; setBusyAction("");
@@ -183,7 +203,33 @@ function WorkflowProposalWorkbench({
   const preparationFailed = ["preparation_failed", "preparation_blocked"].includes(textValue(current?.status));
   const effectiveConfig = asRecord(detail?.artifacts.effective_config);
   const yaml = textValue(effectiveConfig.yaml);
-  const submitted = Boolean(detail?.lifecycle.submitted || detail?.links.run_id);
+  const receiptKey = JSON.stringify([selectedId, current?.revision, current?.proposal_digest]);
+  const projected = detail ? executionState(detail) : "unknown";
+  const phase = receipt === receiptKey && projected === "review" ? "submitted" : projected;
+  const submitted = Boolean(detail?.lifecycle.submitted || detail?.links.run_id || current?.run_id
+    || ["submitted", "running", "paused", "completed", "failed", "cancelled"].includes(phase));
+  const ready = current?.status === "proposed" || (current?.status === "ready" && !!detail?.proposal.approval_status);
+  const showPlan = view === "plan" || (!view && (ready || ["completed", "failed", "cancelled"].includes(phase)));
+  const superseded = feedback && ["workflow-clarify", "workflow-prepare"].includes(feedback.action)
+    && ["synthesis_queued", "synthesis_running"].includes(feedback.status) && phase !== "preparing";
+  const phases: Record<string,string> = {
+    submitted: t("已提交，等待运行","Submitted · waiting for run"),
+    running: t("运行中","Running"), paused: t("已暂停","Paused"),
+    completed: t("已完成","Completed"), failed: t("失败","Failed"), cancelled: t("已取消","Cancelled"),
+    blocked: t("已阻塞","Blocked"), preparing: t("正在准备执行方案","Preparing execution plan"),
+  };
+  function changeView(next: "plan" | "graph") {
+    if (reviewBusy.current) return;
+    setPanel(null); setAgentOpen(false); setView(next);
+    const url = new URL(location.href);
+    if (next === "graph") url.searchParams.set("graph", "workflow");
+    else { url.searchParams.delete("graph"); url.searchParams.delete("node"); }
+    history.replaceState(null, "", url);
+  }
+  function openRaw() {
+    if (reviewBusy.current) return;
+    setAgentOpen(false); setPanel("raw");
+  }
   const objective = textValue(detail?.requirement.objective) || textValue(current?.objective);
   const objectiveChars = Array.from(objective);
   const longObjective = objectiveChars.length > 140;
@@ -197,9 +243,9 @@ function WorkflowProposalWorkbench({
 
   function selectRequest(id: string) {
     if (reviewBusy.current) return;
-    setPanel(null); setAgentOpen(false); setFeedback(null); setSelectedId(id);
+    setView(view === "graph" ? "graph" : null); setStageQuote(null); setPanel(null); setAgentOpen(false); setFeedback(null); setSelectedId(id);
     const url = new URL(location.href); url.searchParams.set("request", id); url.searchParams.delete("node");
-    url.searchParams.delete("expected_run");
+    url.searchParams.delete("expected_run"); if (view !== "graph") url.searchParams.delete("graph");
     history.replaceState(null, "", url);
     if (id === selectedId) void loadDetail();
   }
@@ -213,12 +259,15 @@ function WorkflowProposalWorkbench({
           {requests.map(item => <option key={textValue(item.request_id)} value={textValue(item.request_id)}>{textValue(item.request_id)} · {textValue(item.selected_flow_family) || textValue(item.kind).toUpperCase()} · {textValue(item.status)} · R{textValue(item.revision)}</option>)}
         </select>
       </label>}
+      {detail && !showPlan && (ready || submitted) && <button className="icon-button" type="button" disabled={!!busyAction}
+        onClick={() => changeView("plan")}>{t("执行方案","Execution plan")}</button>}
+      {submitted && !showPlan && !panel && <button type="button" className="icon-button" onClick={() => setPanel("review")}>Run Controls</button>}
       {needsAnswers && <button className="icon-button" type="button" disabled={Boolean(busyAction)} onClick={() => setPanel("review")}>Answer Questions</button>}
       <button aria-label="Refresh workflows" className="icon-button" type="button" disabled={Boolean(busyAction)} onClick={() => { void loadRequests(); void loadDetail(); }}><RefreshCw size={16} /></button>
     </header>
     {detail && <section className="workflow-goal-context" aria-label="Goal context">
-      <div><small>Goal / Requirement</small><strong>{displayedObjective || "目标尚未确认"}</strong>{longObjective && <button className="workflow-goal-toggle" type="button" aria-expanded={goalExpanded} onClick={() => setGoalExpanded(value => !value)}>{goalExpanded ? "收起目标" : "展开目标"}</button>}</div>
-      <div className="workflow-goal-meta"><span>Task：{boundTask || "未绑定"}</span>{sourceTask && sourceTask !== boundTask && <span>来源 Task：{sourceTask}（关联未确认）</span>}<span>Run：{runId || "尚未启动"}</span>
+      <div><small>{t("目标与需求","Goal / Requirement")}{phases[phase] && " · " + phases[phase]}</small><strong>{displayedObjective || "目标尚未确认"}</strong>{longObjective && <button className="workflow-goal-toggle" type="button" aria-expanded={goalExpanded} onClick={() => setGoalExpanded(value => !value)}>{goalExpanded ? "收起目标" : "展开目标"}</button>}</div>
+      <div className="workflow-goal-meta"><span>Task：{boundTask || "未绑定"}</span>{sourceTask && sourceTask !== boundTask && <span>来源 Task：{sourceTask}（关联未确认）</span>}<span>Run · {runId || (submitted ? t("等待运行记录","Waiting for run record") : t("尚未启动","Not started"))}</span>
         {acceptance.length > 0 && <details><summary>验收条件 · {acceptance.length}</summary><ul>{acceptance.map((item, index) => <li key={index}>{item}</li>)}</ul></details>}
         {runId && <a href={`/?${loopUrl}`}>查看 Loop Timeline</a>}</div>
     </section>}
@@ -228,21 +277,41 @@ function WorkflowProposalWorkbench({
       <span>Review the failure and retry preparation before starting this workflow.</span>
       <button type="button" disabled={Boolean(busyAction)} onClick={() => setPanel("review")}>Review preparation</button>
     </div>}
-    {feedback && <div className={`workflow-proposal-notice ${feedback.ok ? "tone-ok" : "tone-error"}`} data-testid="workflow-proposal-feedback"><strong>{feedback.status}</strong><span>{feedback.reason || decisionFeedback(feedback)}</span></div>}
+    {feedback && !superseded && <div className={`workflow-proposal-notice ${feedback.ok ? "tone-ok" : "tone-error"}`} data-testid="workflow-proposal-feedback"><strong>{feedback.status}</strong><span>{feedback.reason || decisionFeedback(feedback)}</span></div>}
     {loading ? <WorkflowEmpty title="Loading workflows" /> : !requests.length ? <WorkflowEmpty title="No workflows" /> : !detail ? <WorkflowEmpty title="Loading workflow" /> :
-      <WorkflowPreviewReview key={`${projectId}:${selectedId}`} detail={detail} projectId={projectId} disabled={!actionReady}
+      <WorkflowPreviewReview key={`${projectId}:${selectedId}`} detail={detail} projectId={projectId} disabled={!actionReady || !!detail.prd_blocker} stageQuote={stageQuote}
         anchor={agentAnchor} open={agentOpen} onOpen={() => setAgentOpen(true)} onClose={() => setAgentOpen(false)}
         onBusy={busy => { reviewBusy.current = busy; setBusyAction(current => busy ? "preview-review" : current === "preview-review" ? "" : current); }}
         onRefresh={async () => { await loadRequests(); await loadDetail(); }}>
       <div className={`workflow-graph-layout${panel ? " has-panel" : ""}`}>
-        <main className="workflow-graph-main">
+        {showPlan ? <main className="wf-review-scroll">
+          <nav className="wf-plan-nav">
+            <button type="button" aria-pressed={!panel} disabled={!!busyAction} onClick={() => setPanel(null)}>{t("执行方案","Execution plan")}</button>
+            <button type="button" data-testid="workflow-plan-graph" disabled={!!busyAction} onClick={() => changeView("graph")}>{t("执行图","Execution graph")}</button>
+            <button type="button" aria-label="Raw" aria-pressed={panel === "raw"} disabled={!!busyAction} onClick={openRaw}>{t("配置原文","Raw YAML")}</button>
+            <button type="button" aria-pressed={panel === "review"} disabled={!!busyAction} onClick={() => setPanel("review")}>
+              {submitted && !panel ? "Run Controls" : t("详情","Details")}</button>
+          </nav>
+          <WorkflowExecutionPlan detail={detail} key={String(current?.proposal_digest)} onRaw={openRaw} onGraph={() => changeView("graph")}
+            onQuote={!busyAction && actionReady && !panel && !detail.prd_blocker ? quote => { setStageQuote(quote); setAgentOpen(true); } : undefined} />
+          {!panel && <>
+            {!submitted && ready ? <WorkflowPlanActions detail={detail} busy={!!busyAction}
+              disabled={!actionReady || !!error} onStart={() => void start()}
+              onAdjust={actionReady && !detail.prd_blocker && (!busyAction || busyAction === "preview-review") ? () => setAgentOpen(!agentOpen) : undefined}/>
+              : <div className="wf-plan-outcome">
+                <strong>{phases[phase]} · {selectedId}</strong>
+                {actionReady && submitted && yaml && <button type="button" data-workflow-agent-trigger onClick={() => setAgentOpen(!agentOpen)}>{t("询问 Agent","Ask Agent")}</button>}
+              </div>}
+            <div ref={setAgentAnchor} className="wf-inline-agent" />
+          </>}
+        </main> : <main className="workflow-graph-main">
           <Suspense fallback={<p>Loading graph…</p>}>
             <WorkflowGraphWorkbench key={`${projectId}:${selectedId}`} projectId={projectId} requestId={selectedId}
               revision={`${detail.result?.revision}:${detail.result?.proposal_digest}`} goalObjective={objective}
               recentEvents={recentEvents} liveState={liveState}
-              onOpenRaw={() => setPanel("raw")} />
+              inspectingProposal={panel === "raw" && !submitted} onOpenRaw={openRaw} />
           </Suspense>
-        </main>
+        </main>}
         {panel && <aside className="workflow-review-drawer" aria-label={panel === "raw" ? "Raw YAML" : "Workflow Details"}>
           <header><div><h3>{panel === "raw" ? "Raw YAML" : "Workflow Details"}</h3><small>Revision {textValue(current?.revision)} · {submitted ? "Run snapshot" : "Preview"}</small></div>
             {panel === "review" && <button type="button" disabled={Boolean(busyAction)} onClick={() => setPanel("raw")}>Raw YAML</button>}
@@ -255,7 +324,7 @@ function WorkflowProposalWorkbench({
               {submitted && <p>This run uses an immutable snapshot. Changes require a new reviewed proposal.</p>}
               {!submitted && yaml && detail.proposal.change_mode === "config_change" && <p>Starting commits only this approved zf.yaml to the local Git baseline. Other tracked changes must be resolved first.</p>}
               {!submitted && yaml && <button type="button" className="primary" data-testid="workflow-start"
-                disabled={!actionReady || Boolean(busyAction) || !workflowStartActions(detail).length}
+                disabled={!actionReady || !!error || Boolean(busyAction) || !workflowStartActions(detail).length}
                 title={!actionReady ? actionState : "Apply and commit this exact approved configuration, then start its workflow"}
                 onClick={() => void start()}>{busyAction === "workflow-start" ? "Starting…" : "Start Workflow"}</button>}
               <button type="button" data-workflow-agent-trigger aria-expanded={agentOpen} onClick={() => setAgentOpen(!agentOpen)}>Agent</button>

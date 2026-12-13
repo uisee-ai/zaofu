@@ -167,6 +167,9 @@ def build_main_bot_workflow_preview(
     payload: dict[str, Any],
 ) -> dict[str, Any]:
     """Build a unified read-only workflow preview for Main Bot's right-rail Workflow Tab."""
+    from zf.runtime.prd_review import prd_review_state
+    from zf.runtime.workflow_task_binding import project_request_task_id
+
     request_id = str(payload.get("request_id") or "").strip()
     route_id = str(payload.get("route_id") or "").strip()
     task_id = str(payload.get("task_id") or "").strip()
@@ -187,6 +190,8 @@ def build_main_bot_workflow_preview(
             except WorkflowRequestError as exc:
                 return {"ok": False, "reason": str(exc)}
             events = event_log_from_project(state_dir, config=config).read_all()
+            bound_task = project_request_task_id(state_dir, wf_req)
+            submitted = wf_req.get("run_id") or wf_req.get("status") in {"running", "submitted"}
             try:
                 proposal, _ = review_candidate(state_dir, wf_req, events)
             except Exception:
@@ -239,7 +244,8 @@ def build_main_bot_workflow_preview(
                 "scope": requirement.get("scope") or [],
                 "acceptance": requirement.get("acceptance") or [],
                 "revision": str(wf_req.get("revision") or "1"),
-                "task_id": str(wf_req.get("task_id") or task_id),
+                "task_id": bound_task or str(wf_req.get("task_id") or task_id),
+                **prd_review_state(events, "" if submitted else bound_task),
                 "kind": str(wf_req.get("kind") or resolved_route.get("kind") or "workflow"),
                 "status": str(wf_req.get("status") or "ready"),
                 "change_mode": str(proposal.get("change_mode") or "unchanged"),
@@ -305,6 +311,10 @@ def build_main_bot_workflow_preview(
             if reason:
                 preflight_errors.append(reason)
 
+    review = prd_review_state(event_log_from_project(state_dir, config=config).read_all() if task_id else [], task_id)
+    if blocker := review["prd_blocker"]:
+        preflight_status = "prd_revision_stale"
+        preflight_errors.append(blocker)
     adapter = str(route.get("start_adapter") or "")
     params_in = prepared.get("parameters") or (payload.get("parameters") if isinstance(payload.get("parameters"), dict) else {})
     static_graph = _build_static_graph_for_route(config, route, params_in)
@@ -367,6 +377,7 @@ def build_main_bot_workflow_preview(
         "can_prepare_request": adapter in _REQUEST_PREPARABLE_ADAPTERS and preflight_status == "ready",
         "supports_preview_review": False,
         "preflight": preflight_status,
+        **review,
         "preflight_errors": preflight_errors,
     })
 

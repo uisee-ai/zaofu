@@ -41,7 +41,7 @@ interface MainBotTimelineProps {
   projectId: string;
   projectName: string;
   turns: MainBotRenderedTurn[];
-  reviewCards?: React.ReactNode;
+  reviewCards?: Map<string, React.ReactNode[]>;
   onDeliveryDraft: (text: string, marker: string) => void;
   onOperations: () => void;
   hasActiveRun: boolean;
@@ -381,6 +381,10 @@ export function MainBotTimeline({
     }
     return list;
   }, [turns, delivery?.items]);
+  // A revision can outlive the visible slice of messages. Never attach it by timestamp.
+  const reviewAnchors = new Map(turns.flatMap(turn =>
+    turn.role === "assistant" && turn.turnId && !turn.dividerKind ? [[turn.turnId, turn.id] as const] : []));
+  const unbound = reviewCards && [...reviewCards].flatMap(([id, cards]) => reviewAnchors.has(id) ? [] : cards);
   const firstTurnId = turns[0]?.id || delivery?.items[0]?.id || "";
   const lastTurn = turns[turns.length - 1];
   const scrollSignal = `${turns.length}:${lastTurn?.id || ""}:${lastTurn?.content.length || 0}:${lastTurn?.parts.length || 0}`;
@@ -587,6 +591,7 @@ export function MainBotTimeline({
                       />
                     )}
 
+                    {turn.turnId && reviewAnchors.get(turn.turnId) === turn.id && reviewCards?.get(turn.turnId)}
                     <TurnDiffSummary turnId={turn.turnId} />
 
                     {isFailed && turn.turnId && (
@@ -635,7 +640,10 @@ export function MainBotTimeline({
               </article>
             );
           })}
-          {reviewCards}
+          {!!unbound?.length && <section className="mb-thread-reviews" data-testid="mb-thread-reviews">
+            <small className="mb-muted">{t("Reviews in this chat")}</small>
+            {unbound}
+          </section>}
           {hasActiveRun && (
             <div className="mb-timeline-tail-space" aria-hidden="true" />
           )}

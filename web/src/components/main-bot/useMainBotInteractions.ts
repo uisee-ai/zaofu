@@ -63,7 +63,7 @@ export interface MainBotInteractionController {
     item: MainBotAskUserCardItem,
     response: Record<string, unknown>,
   ) => Promise<void>;
-  onApproveProposal: (item: MainBotActionProposalCardItem) => Promise<void>;
+  onApproveProposal: (item: MainBotActionProposalCardItem, reviewEvent?: string) => Promise<void>;
   onRejectProposal: (item: MainBotActionProposalCardItem) => Promise<void>;
   onOpenPage?: (page: string) => void;
   onPreviewWorkflow?: (target: MainBotWorkflowPreviewTarget) => void;
@@ -480,7 +480,7 @@ export function useMainBotInteractions({
   );
 
   const onApproveProposal = useCallback(
-    async (item: MainBotActionProposalCardItem) => {
+    async (item: MainBotActionProposalCardItem, reviewEvent?: string) => {
       if (!item.valid) return;
       const setLastReceipt = (value: MainBotActionReceipt) => saveReceipt({ scope: receiptScope, value });
       setBusyKey(item.key);
@@ -495,8 +495,10 @@ export function useMainBotInteractions({
           proposal_event_id: item.proposalEventId || undefined,
           source: text(item.payload.source) || "main-bot-proposal",
           ...(isWorkflowAction(item.action) && {
+            prd_review_event_id: reviewEvent || undefined,
             idempotency_key: "chat-launch-" + encodeURIComponent(JSON.stringify([
               receiptScope, item.action, item.proposalEventId || item.proposalId || item.key,
+              ...(reviewEvent ? [reviewEvent] : []),
             ])),
           }),
         };

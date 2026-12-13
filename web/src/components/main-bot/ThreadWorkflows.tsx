@@ -11,14 +11,38 @@ export function useThreadWorkflows(scope: ChatWorkflowScope, refreshKey: string)
   const [feed, setFeed] = useState<{ project: string; items: Record<string, unknown>[]; error?: string }>();
   useEffect(() => {
     if (!projectId) return;
-    const controller = new AbortController();
-    getWorkflowRequests(projectId, controller.signal).then(res => {
-      if (!controller.signal.aborted) setFeed({ project: projectId, items: res.items || [] });
-    }).catch(err => {
-      if (!controller.signal.aborted) setFeed({ project: projectId, items: [],
-        error: err instanceof Error ? err.message : "Unable to load workflows" });
-    });
-    return () => controller.abort();
+    let controller: AbortController | undefined;
+    let timer: number | undefined;
+    const refresh = () => {
+      window.clearTimeout(timer);
+      if (document.hidden) return;
+      controller?.abort();
+      controller = new AbortController();
+      const { signal } = controller;
+      getWorkflowRequests(projectId, signal).then(res => {
+        if (signal.aborted) return;
+        const items = res.items || [];
+        setFeed({ project: projectId, items });
+        if (items.some(row => ["synthesis_queued", "synthesis_running"].includes(String(row.status))
+          && belongsToChat(row.origin_binding, { projectId, conversationId, threadId }))) {
+          timer = window.setTimeout(refresh, 3500);
+        }
+      }).catch(err => {
+        if (!signal.aborted) setFeed({ project: projectId, items: [],
+          error: err instanceof Error ? err.message : "Unable to load workflows" });
+      });
+    };
+    refresh();
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("online", refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.clearTimeout(timer);
+      controller?.abort();
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("online", refresh);
+      window.removeEventListener("focus", refresh);
+    };
   }, [projectId, conversationId, threadId, refreshKey]);
   const rows = feed?.project === projectId ? feed : undefined;
   return {

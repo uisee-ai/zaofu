@@ -24,7 +24,7 @@ async function setup(page: Page) {
 }
 
 async function open(page: Page) {
-  await page.goto("/tests/inbox-workflow.html?surface=graph-refresh");
+  await page.goto("/tests/inbox-workflow.html?surface=graph-refresh&graph=workflow");
   await page.locator("#root").evaluate(element => { element.style.height = "100vh"; });
   await expect(page.getByTestId("workflow-graph-canvas")).toBeVisible();
 }
@@ -182,11 +182,18 @@ test("partial stage details load execution only on request", async ({ page }) =>
 test("linked task attempts keep their bound workflow run", async ({ page }) => {
   await setup(page);
   await page.route("**/workflow-requests/A/graph/structure?*", route => route.fulfill({ json: structure("A") }));
+  // Bind the detail first so the graph's independent run guard is exercised too.
+  let run = "prior-run";
+  await page.route("**/workflow-requests/A", route => route.fulfill({ json: {
+    result: { ...request("A"), status: "running" }, requirement: {}, proposal: {}, artifacts: {},
+    lifecycle: { submitted: true }, links: { run_id: run },
+  } }));
   const path = "/tests/inbox-workflow.html?surface=graph-refresh&request=A&node=workflow%3Astage%3AA&expected_run=";
   await page.goto(path + "prior-run");
   await page.locator("#root").evaluate(element => { element.style.height = "100vh"; });
   await expect(page.getByRole("status").filter({hasText: "此任务链接绑定运行 prior-run"})).toBeVisible();
   await expect(page.getByTestId("workflow-graph-canvas")).toHaveCount(0);
+  run = "run-A";
   await page.goto(path + "run-A");
   await page.locator("#root").evaluate(element => { element.style.height = "100vh"; });
   await expect(page.getByTestId("workflow-graph-canvas")).toBeVisible();

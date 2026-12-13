@@ -1703,6 +1703,7 @@ class KanbanHeadlessAgent:
         permission_profile: str = KANBAN_AGENT_DEFAULT_PERMISSION_PROFILE,
     ) -> str:
         from zf.web.headless_methods import turn_action_guidance, turn_document_guidance
+        from zf.web.main_bot_prd_actions import prd_turn_guidance
         from zf.web.main_bot_memory import build_memory_prompt_section
 
         thread_key = str(context.get("thread_key") or "")
@@ -1732,6 +1733,7 @@ class KanbanHeadlessAgent:
             *task_guidance,
             turn_action_guidance(task_id, context),
             turn_document_guidance(message, context),
+            *prd_turn_guidance(context, profile),
             f"project_root: {self.project_root}",
             *workdir_lines,
             f"active_permission_profile: {profile} — {_permission_guidance(profile)}",

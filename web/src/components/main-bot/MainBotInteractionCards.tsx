@@ -110,12 +110,14 @@ function proposalDetailRows(item: MainBotActionProposalCardItem): Array<[string,
 
 function AskUserPlanCard({
   item,
+  prdTitle,
   busy,
   error,
   onSubmit,
   onPreviewWorkflow,
 }: {
   item: MainBotAskUserCardItem;
+  prdTitle?: string;
   busy: boolean;
   error: string;
   onSubmit: (response: Record<string, unknown>) => Promise<void>;
@@ -131,7 +133,7 @@ function AskUserPlanCard({
   const [draft, setDraft] = useState<WebChatInteractionDraft>(() => {
     const initial = emptyInteractionDraft();
     for (const q of questions) {
-      const recOpt = q.options.find((o) => o.recommended);
+      const recOpt = q.options.find((o) => o.recommended) || (isWorkflowPlan ? q.options.find(o => optionRouteMeta(req, o.id).routeId) : undefined);
       if (recOpt) {
         initial.answers[q.id] = { optionIds: [recOpt.id], text: "" };
       }
@@ -160,6 +162,12 @@ function AskUserPlanCard({
 
   if (!currentQuestion) return null;
   const currentAns = questionAnswer(draft, currentQuestion.id);
+  const pickedId = currentAns.optionIds[0] || "";
+  const pickedMeta = optionRouteMeta(req, pickedId);
+  const question = prdTitle ? t("Choose a workflow for {title}").replace("{title}", prdTitle)
+    : currentQuestion.question || heading;
+  const reason = prdTitle ? t("Previewing a route does not start it. You can switch routes or decide later.") : text(req.reason);
+  const workflowPreview = isWorkflowPlan && !!pickedMeta.routeId && !!onPreviewWorkflow;
 
   return (
     <div
@@ -189,19 +197,27 @@ function AskUserPlanCard({
       </div>
 
       <div className="mb-interaction-question">
-        <p>{currentQuestion.question || heading}</p>
-        {text(req.reason) && <small className="mb-muted">{text(req.reason)}</small>}
+        <p>{question}</p>
+        {reason && <small className="mb-muted">{reason}</small>}
       </div>
 
       {currentQuestion.options.length > 0 && (
         <div
           className="mb-plan-options"
           role={currentQuestion.multiSelect ? "group" : "radiogroup"}
-          aria-label={currentQuestion.question || heading}
+          aria-label={question}
         >
           {currentQuestion.options.map((opt) => {
             const selected = currentAns.optionIds.includes(opt.id);
             const meta = optionRouteMeta(req, opt.id);
+            const defer = opt.id === "defer-route";
+            const delivery = prdTitle && meta.routeId.startsWith("delivery:prd");
+            const research = prdTitle && meta.routeId === "research:fixed";
+            const label = defer ? t("Hold for now") : delivery ? t("Implement the approved requirements")
+              : research ? t("Research first") : opt.label;
+            const description = defer ? t("Keep this task and choose a workflow later.")
+              : delivery ? t("Use the approved scope to plan the work, implement changes and verify acceptance criteria.")
+              : research ? t("Investigate the requirements and risks in parallel, then summarize the findings.") : opt.description;
             const Icon = currentQuestion.multiSelect
               ? selected
                 ? SquareCheckBig
@@ -231,17 +247,17 @@ function AskUserPlanCard({
                 <Icon size={15} className="mb-plan-option-icon" />
                 <span className="mb-plan-option-body">
                   <span className="mb-plan-option-top">
-                    <strong>{opt.label}</strong>
-                    {opt.recommended && <span className="mb-pill-recommended">Recommended</span>}
-                    {meta.routeId && <span className="mono mb-pill-route">{meta.routeId}</span>}
+                    <strong>{label}</strong>
+                    {opt.recommended && <span className="mb-pill-recommended">{t("Recommended")}</span>}
+                    {meta.routeId && !label.includes(meta.routeId) && <span className="mono mb-pill-route">{meta.routeId}</span>}
                   </span>
-                  {opt.description && <small className="mb-plan-option-desc">{opt.description}</small>}
+                  {description && <small className="mb-plan-option-desc">{description}</small>}
                 </span>
               </button>
             );
           })}
 
-          {currentQuestion.allowOther && (
+          {currentQuestion.allowOther && !prdTitle && (
             <button
               type="button"
               role={currentQuestion.multiSelect ? "checkbox" : "radio"}
@@ -310,6 +326,15 @@ function AskUserPlanCard({
           >
             Next <ChevronRight size={13} />
           </button>
+        ) : workflowPreview ? (
+          <button type="button" className="mb-btn-primary mb-btn-sm" data-testid="mb-preview-workflow-btn"
+            disabled={busy} onClick={() => onPreviewWorkflow({
+              planKey: item.key, optionId: pickedId, routeId: pickedMeta.routeId,
+              taskId: pickedMeta.taskId, objective: pickedMeta.objective, parameters: pickedMeta.parameters,
+              configDigest: pickedMeta.configDigest, title: heading,
+            })}>
+            <Eye size={13} /> {t("Preview Workflow")}
+          </button>
         ) : (
           <button
             type="button"
@@ -319,34 +344,9 @@ function AskUserPlanCard({
             onClick={() => void onSubmit(buildQuestionResponse(draft, questions))}
           >
             <Check size={13} />
-            {busy ? t("Confirming…") : isWorkflowPlan ? t("Confirm Workflow Route") : "Submit Answer"}
+            {busy ? t("Confirming…") : pickedId === "defer-route" ? t("Hold for now") : t("Submit Answer")}
           </button>
         )}
-        {isWorkflowPlan && onPreviewWorkflow && (() => {
-          const pickedId = currentAns.optionIds[0] || currentQuestion.options[0]?.id || "";
-          const pickedMeta = optionRouteMeta(req, pickedId);
-          if (!pickedMeta.routeId) return null;
-          return (
-            <button
-              type="button"
-              className="mb-btn-ghost mb-btn-sm"
-              data-testid="mb-preview-workflow-btn"
-              disabled={busy}
-              onClick={() =>
-                onPreviewWorkflow({
-                  routeId: pickedMeta.routeId,
-                  taskId: pickedMeta.taskId,
-                  objective: pickedMeta.objective,
-                  parameters: pickedMeta.parameters,
-                  configDigest: pickedMeta.configDigest,
-                  title: heading,
-                })
-              }
-            >
-              <Eye size={13} /> {t("Preview Workflow")}
-            </button>
-          );
-        })()}
         {!isWorkflowPlan && (
           <button
             type="button"
@@ -363,8 +363,9 @@ function AskUserPlanCard({
 }
 
 export function MainBotInteractionCards({
-  controller,
+  controller, prdTitle,
 }: {
+  prdTitle?: string;
   controller: MainBotInteractionController;
 }) {
   const { t } = useUiPreferences();
@@ -423,6 +424,7 @@ export function MainBotInteractionCards({
 
       {askUserItems.map((item) => (
         <AskUserPlanCard
+          prdTitle={prdTitle}
           key={item.key}
           item={item}
           busy={busyKey === item.key}
@@ -434,6 +436,7 @@ export function MainBotInteractionCards({
 
       {proposalItems.map((prop) => {
         const isWf = prop.action === "workflow-start" || prop.action === "task-workflow-start";
+        const canPreview = isWf && onPreviewWorkflow && (text(prop.payload.route_id) || text(prop.payload.request_id));
         const rows = proposalDetailRows(prop);
         const busy = busyKey === prop.key;
         const err = errorsByKey[prop.key] || "";
@@ -485,7 +488,7 @@ export function MainBotInteractionCards({
             )}
 
             <div className="mb-approval-actions">
-              <button
+              {!canPreview && <button
                 type="button"
                 className="mb-btn-primary mb-btn-sm"
                 data-testid={isWf ? "mb-launch-workflow-btn" : "mb-approve-proposal-btn"}
@@ -500,15 +503,16 @@ export function MainBotInteractionCards({
                   : isWf
                     ? t("Approve & Start Workflow")
                     : "Approve & Execute"}
-              </button>
-              {isWf && onPreviewWorkflow && (
+              </button>}
+              {canPreview && onPreviewWorkflow && (
                 <button
                   type="button"
-                  className="mb-btn-ghost mb-btn-sm"
+                  className="mb-btn-primary mb-btn-sm"
                   data-testid="mb-proposal-preview-workflow-btn"
                   disabled={busy}
                   onClick={() =>
                     onPreviewWorkflow({
+                      proposalKey: prop.key,
                       routeId: text(prop.payload.route_id),
                       taskId: text(prop.payload.task_id),
                       objective: text(prop.payload.objective),

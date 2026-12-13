@@ -220,10 +220,12 @@ For browser validation and real E2E, see [Web Maintenance and E2E Validation](op
 
 ### Review requirements and track workflows in chat
 
-1. Open **More chat actions** (⋯) and choose **View requirements** or **Workflow history**. Diff, Operations and Files remain available in the context panel. Use **More context tools** to switch previews. Closing the panel dismisses the temporary tab.
-2. Choose **Review requirements** on the pending PRD card to check the revision and text. **Request changes** adds the revision to your draft. Add your feedback before sending. If the revision changed, refresh and review the latest version.
-3. When an approved PRD matches a workflow, preview its objective, scope, executors and acceptance criteria. After preparing the graph you can leave and resume review in the same conversation. Execution starts on explicit submission.
-4. Select the stage in the header to inspect the running request. A blocked status opens Operations. Completed deliveries remain in the conversation.
+1. Ask Main Agent to turn the discussion into a PRD. A registered revision appears below the reply that produced it. Chat text and Markdown files alone do not submit a draft. Use **More chat actions** (⋯) for manual publication or history.
+2. Choose **Review requirements** to read the first draft or compare a revision with its verified predecessor. **View context** opens the affected section. Quote a section or a selection within one section to add it to the composer. Esc returns to the conversation with the draft intact. Reselect outdated quotes before sending.
+3. **Confirm & match** creates or associates a task. The reply records the version, actor, time and task link. Preview a route, change it, or defer the choice. If no routes match, address the missing inputs and match again. Execution still requires approval.
+4. Prepare the plan and check the steps, roles, outputs and acceptance criteria. Ask the agent to adjust it or approve and start. Resume a prepared proposal from the original reply or **Workflow history**. Task and idea creation use the same plan without requiring a PRD or opening Raw YAML.
+5. Configuration changes are applied and committed to local Git before submission. Parameter-only plans leave the configuration intact. A linked draft pauses the previous pending proposal until it is reviewed again after withdrawal. Submitted runs keep their original snapshots.
+6. Wait for run evidence after submission. Open the receipt to follow the same request or use Operations to inspect blockers and evidence. Completed deliveries remain in the conversation.
 
 Use the global Web Terminal to manage project terminals. To resume a conversation in the selected worktree, open ⋯ and choose **Continue in Terminal**. When there is no matching native session, **New terminal in this worktree** opens a standalone session without chat history.
 

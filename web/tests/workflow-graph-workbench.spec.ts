@@ -19,7 +19,7 @@ test("real Workflow graph shows bound execution, every lens, stable selection an
   expect(graph.scope.execution_started).toBe(true);
   expect(graph.nodes.some((n: { kind: string }) => n.kind === "workflow")).toBeTruthy();
   expect(graph.nodes.some((n: { kind: string }) => n.kind === "operation")).toBeTruthy();
-  await page.goto(`/?page=workflows&project=${encodeURIComponent(project)}&request=${encodeURIComponent(requestId)}`);
+  await page.goto(`/?page=workflows&graph=workflow&project=${encodeURIComponent(project)}&request=${encodeURIComponent(requestId)}`);
   const workbench = page.getByRole("region", { name: "Workflow 图工作台" });
   await expect(workbench).toBeVisible();
   await expect(workbench.getByTestId("workflow-graph-canvas")).toBeVisible({ timeout: 30_000 });
@@ -133,7 +133,7 @@ test("completed fanout updates aggregate and role structure nodes", async ({ pag
     expect(trigger.status).toBe("reported");
     expect(trigger.data.source_event_ids.length).toBeGreaterThan(0);
   }
-  await page.goto(`/?page=workflows&project=${project}&request=${requestId}`);
+  await page.goto(`/?page=workflows&graph=workflow&project=${project}&request=${requestId}`);
   const workbench = page.getByRole("region", { name: "Workflow 图工作台" });
   await expect(workbench).toBeVisible();
   await selectView(workbench, "Dag");
@@ -173,7 +173,7 @@ test("terminal Run, Tasks and Goal coverage agree with kernel evidence", async (
   expect(graph.goal_coverage.summary.closed_claims).toBeGreaterThan(0);
   expect(graph.goal_coverage.summary.open_gaps).toBe(0);
   expect(graph.capabilities.production.status).toBe("unconnected");
-  await page.goto(`/?page=workflows&project=${project}&request=${requestId}`);
+  await page.goto(`/?page=workflows&graph=workflow&project=${project}&request=${requestId}`);
   const workbench = page.getByRole("region", { name: "Workflow 图工作台" });
   await expect(workbench).toBeVisible({ timeout: 30_000 });
   await workbench.getByRole("button", { name: "展开工作台", exact: true }).click();

@@ -4,6 +4,7 @@ import { useThreadUnread } from "./useThreadUnread";
 import { useThreadOverview } from "./useThreadOverview";
 import { DeliveryContext, useThreadDelivery, useThreadDraft } from "./useThreadDelivery";
 import { buildTerminalHandoff, terminalSessionId } from "./terminalHandoff";
+import { currentReviewQuotes, reviewComposer } from "./chatReviewActions";
 import { useChatReviews } from "./useChatReviews";
 import { useThreadPrd } from "./PrdReviewCard";
 import { useThreadWorkflows } from "./ThreadWorkflows";
@@ -123,9 +124,8 @@ export function MainBotPage({
   const workflowScope = JSON.stringify([projectId, conversationId, effectiveThreadId]);
   const currentScope = useRef(workflowScope);
   currentScope.current = workflowScope;
-  const { rightTab, userActionRevision, openRightTabByUser, selectTool, openWorkflow,
+  const { rightTab, prdRevision, userActionRevision, openRightTabByUser, selectTool, openWorkflow,
     workflowPreviewTarget, setWorkflowPreviewTarget } = useContextTabs(workflowScope, rightOpen, setRightOpen);
-  const prd = useThreadPrd(projectId, effectiveThreadId, events);
   const [matched, setMatched] = useState<MainBotWorkflowPreviewTarget | null>(null);
   const checkout = useChatCheckout(projectId, effectiveThreadId);
   const checkoutId = checkout.selected?.id;
@@ -140,6 +140,8 @@ export function MainBotPage({
   const { runtime, loadRuntime, isCurrent } = useChatRuntime(
     projectId, conversationId, effectiveThreadId, checkoutId, setOptimisticTurns,
   );
+  const finished = runtime?.turns?.find(turn => turn.state === "completed")?.turn_id;
+  const prd = useThreadPrd(projectId, effectiveThreadId, events, finished, loadOverview);
   const chips = pendingChips.filter((chip) => (!chip.attachmentScope || chip.attachmentScope === workflowScope)
     && (!chip.reviewNotes || chip.reviewNotes.every((note) =>
       note.projectId === projectId && note.threadId === effectiveThreadId && note.checkoutId === checkoutId)));
@@ -208,6 +210,7 @@ export function MainBotPage({
     setPreviewSourceHtml("");
     setSideMessages([]);
     setMatched(null);
+    setSubmitted("");
     setStatusBanner("");
   }, [workflowScope]);
 
@@ -257,18 +260,20 @@ export function MainBotPage({
     onPreviewWorkflow: openWorkflow,
   });
 
-  const requestRevision = (title: string, rev: number, sourcePath: string) => {
-    const id = `prd-rev:${workflowScope}:${rev}`;
-    setChips(prev => prev.some(chip => chip.id === id) ? prev : [...prev, {
-      id, kind: "quote", attachmentScope: workflowScope, label: `${t("Revise PRD")} v${rev}`,
-      detail: sourcePath || title, value: `${t("Revise PRD")} v${rev} (${sourcePath || title})`,
-    }]);
-    if (compact) setRightOpen(false);
-    requestAnimationFrame(() => shell.current?.querySelector<HTMLTextAreaElement>(".mb-composer-input")?.focus());
-  };
+  const { attachReview, requestRevision } = reviewComposer({
+    scope: workflowScope, currentScope, list: prd.list, setChips, label: t("Revise PRD"),
+    close: () => {
+      setRightOpen(false);
+      requestAnimationFrame(() => shell.current?.querySelector<HTMLTextAreaElement>(".mb-composer-input")?.focus());
+    },
+  });
+  const proposal = interactionController.proposalItems.find(item => item.key === workflowPreviewTarget?.proposalKey);
+  const routePlan = interactionController.askUserItems.find(item => item.key === workflowPreviewTarget?.planKey);
+  const scope = { projectId, threadId: effectiveThreadId, conversationId };
   const reviews = useChatReviews({
-    controller: interactionController, prd: prd.latest, onOpenPrd: () => selectTool("prd"), onRevise: requestRevision,
-    history, matched, openWorkflow, onOperations: () => selectTool("operations"), runs: delivery.items, stale: delivery.error,
+    controller: interactionController, prd, scope, onOpenPrd: rev => openRightTabByUser("prd", rev), onRevise: requestRevision,
+    refresh: async () => { setMatched(null); await Promise.all([refreshCoreAsync(), loadPendingProposals(), prd.refresh()]); },
+    history, matched, submitted, openWorkflow, onOperations: () => selectTool("operations"), runs: delivery.items, stale: delivery.error,
   });
 
   useEffect(() => {
@@ -525,6 +530,19 @@ export function MainBotPage({
 
     if (mode !== "steer" && !checkout.ready) { flashStatus(t("Select a Git workspace first.")); return; }
     if (mode !== "steer" && !picker.agents.length) { flashStatus("No agents available"); return; }
+    if (chips.some(chip => chip.reviewBinding)) {
+      setSending(true);
+      try {
+        const verified = await currentReviewQuotes(chips, scope).catch(() => false);
+        if (currentScope.current !== workflowScope) return;
+        if (!verified) {
+          flashStatus(t("The review source changed or is unavailable. Remove the quote and select it again."));
+          return;
+        }
+      } finally {
+        setSending(false);
+      }
+    }
     const { composedMessage, imageInputs, attachmentsPayload } = serializeComposerChips(rawText, chips);
     const tierMeta = PERMISSION_TIERS.find((t) => t.id === permissionTier) ?? PERMISSION_TIERS[1];
 
@@ -911,15 +929,26 @@ export function MainBotPage({
             if (currentScope.current !== workflowScope) return;
             const route = res.workflow_preview;
             setMatched(null);
-            if (res.matched_routes?.length) {
+            setRightOpen(false);
+            if (res.matched_routes?.length && !res.workflow_plan_event_id) {
               setMatched({ routeId: route?.route_id || res.matched_routes[0], taskId: res.task_id,
                 title: res.title, objective: route?.objective, parameters: route?.parameters, configDigest: route?.config_digest });
-              setRightOpen(false);
             }
             flashStatus(res.workflow_plan_warning || `PRD v${res.revision} · ${t("Approval recorded")}`);
-            await Promise.all([loadOverview(), loadRuntime(), loadPendingProposals()]);
+            await Promise.all([loadOverview(), loadRuntime(), loadPendingProposals(), prd.refresh()]);
           }}
+          prdRevision={prdRevision}
+          prdList={prd.list}
           onRequestPrdRevision={requestRevision}
+          onQuoteStage={attachReview}
+          proposalBusy={!!interactionController.busyKey}
+          onApproveProposal={proposal?.valid ? id => void interactionController.onApproveProposal(proposal, id) : undefined}
+          onSelectRoute={routePlan && workflowPreviewTarget?.optionId ? () => {
+            void interactionController.onAnswerAskUser(routePlan, {
+              option_id: workflowPreviewTarget.optionId, answer: workflowPreviewTarget.optionId,
+            });
+            setRightOpen(false);
+          } : undefined}
           onWorkflowSubmitted={async ({ requestId }) => {
             if (currentScope.current !== workflowScope) return;
             setSubmitted(requestId || "");

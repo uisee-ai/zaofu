@@ -9,7 +9,11 @@ export type MainBotSurfaceTab =
   | "prd"
   | "workflow";
 
+export type ReviewBinding = { revision: string; digest: string; requestId?: string };
 export interface MainBotWorkflowPreviewTarget {
+  proposalKey?: string;
+  planKey?: string;
+  optionId?: string;
   requestId?: string;
   routeId?: string;
   taskId?: string;
@@ -94,6 +98,7 @@ export interface ComposerChip {
   mimeType?: string;
   artifactRef?: string;
   attachmentScope?: string;
+  reviewBinding?: ReviewBinding;
   lineCount?: number;
   reviewNotes?: ReviewNote[];
   pageAnnotation?: { key: string; service_id: string; projectId: string; threadId: string; checkoutId: string };

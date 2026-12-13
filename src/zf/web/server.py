@@ -7455,6 +7455,11 @@ def _run_headless_kanban_agent_turn(
     )
     plan_started_at = provider_completed_at
     origin_message_event_id = str(payload.get("plan_origin_message_event_id") or "")
+    from zf.web.main_bot_prd_actions import register_headless_prd
+    result = register_headless_prd(
+        result, state_dir=state_dir, project_root=project_root, writer=writer,
+        turn_started=turn_started, message=message, payload=payload,
+    )
     prior_events = writer.event_log.read_all()
     result, action_proposal = plan_runtime.prepare_headless_action_reply(
         result, events=prior_events, payload=payload, message=message,
@@ -7466,17 +7471,14 @@ def _run_headless_kanban_agent_turn(
     task_candidates = TaskStore(state_dir / "kanban.json").list_all()
     task_binding_digests, task_contract_errors, workflow_route_eligibility = (
         plan_runtime.task_contract_context_for_plan(
-            task_candidates,
-            config=config,
-            project_root=project_root,
+            task_candidates, config=config, project_root=project_root,
         )
     )
     plan_draft, action_proposal = plan_runtime.prepare_headless_plan_draft(
         prior_events, answer=result.reply, action_proposal=action_proposal,
         project_id=project_id, conversation_id=conversation_id,
         thread_key=thread_key, fallback_thread_id=result.thread_id,
-        turn_id=turn_id, backend=backend,
-        provider_session_id=result.provider_session_id,
+        turn_id=turn_id, backend=backend, provider_session_id=result.provider_session_id,
         originating_message_event_id=origin_message_event_id or user_message.id,
         requirement_source_cutoff_event_id=user_message.id,
         task_id=task_id,

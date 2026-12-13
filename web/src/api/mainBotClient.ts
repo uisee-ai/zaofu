@@ -621,13 +621,25 @@ export interface MainBotPrdRevisionSummary {
   artifact_digest: string;
   byte_count: number;
   turn_id: string;
-  approval_state: "draft" | "approved" | "superseded" | string;
+  summary?: string;
+  acceptance?: string[];
+  changes?: string;
+  exclusions?: string[];
+  revises_revision?: number;
+  withdrawn?: boolean;
+  withdrawable?: boolean;
+  approval_state: "draft" | "approved" | "superseded" | "withdrawn" | string;
   approval?: {
     revision: number;
     approval_event_id: string;
     ts: string;
     task_id: string;
     workflow_plan_event_id: string;
+    actor?: string;
+    matched_routes?: string[];
+    workflow_plan_warning?: string;
+    workflow_paused?: boolean;
+    workflow_deferred?: boolean;
   } | null;
 }
 
@@ -681,6 +693,8 @@ export interface MainBotPrdPreviewDoc {
   markdown: string;
   read_views?: Record<string, unknown>;
   diff_from_previous: string;
+  diff_status?: "initial" | "changed" | "unchanged" | "unavailable";
+  previous_revision?: number;
   routing_recommendation?: MainBotPrdRoutingRecommendation | null;
   routing_if_approved?: MainBotPrdRoutingRecommendation | null;
   readiness?: { verdict?: string; gaps?: unknown[]; risks?: unknown[] } | null;
@@ -708,6 +722,8 @@ export interface MainBotPrdApproveResult {
 }
 
 export interface MainBotWorkflowPreviewResponse {
+  prd_blocker?: string;
+  prd_review_event_id?: string;
   schema_version: string;
   ok: boolean;
   reason?: string;
@@ -787,6 +803,9 @@ export function publishMainBotPrd(
     source_path?: string;
     conversation_id?: string;
     turn_id?: string;
+    idempotency_key?: string;
+    revises_revision?: number;
+    revises_digest?: string;
   },
 ): Promise<MainBotPrdRevisionSummary & { ok: boolean }> {
   return mbFetch(projectId, `/threads/${encodeURIComponent(threadId)}/prd/publish`, {
@@ -795,22 +814,46 @@ export function publishMainBotPrd(
   });
 }
 
+type PrdBinding = {
+  revision: number;
+  artifact_ref: string;
+  artifact_digest: string;
+  conversation_id?: string;
+};
+
 export function approveMainBotPrd(
   projectId: string,
   threadId: string,
-  payload: {
-    revision: number;
-    artifact_ref: string;
-    artifact_digest: string;
-    task_id?: string;
-    conversation_id?: string;
-    auto_match_workflow?: boolean;
-  },
+  payload: PrdBinding & { task_id?: string; auto_match_workflow?: boolean },
 ): Promise<MainBotPrdApproveResult> {
   return mbFetch(projectId, `/threads/${encodeURIComponent(threadId)}/prd/approve`, {
     method: "POST",
     body: payload,
   });
+}
+
+export function withdrawMainBotPrd(
+  projectId: string,
+  threadId: string,
+  payload: PrdBinding,
+): Promise<{ ok: boolean; status: "withdrawn"; revision: number; latest_revision: number }> {
+  return mbFetch(projectId, `/threads/${encodeURIComponent(threadId)}/prd/withdraw`, { method: "POST", body: payload });
+}
+
+export function rematchMainBotPrd(
+  projectId: string,
+  threadId: string,
+  payload: PrdBinding & { workflow_plan_event_id?: string },
+): Promise<MainBotPrdApproveResult> {
+  return mbFetch(projectId, `/threads/${encodeURIComponent(threadId)}/prd/rematch`, { method: "POST", body: payload });
+}
+
+export function deferMainBotPrd(
+  projectId: string,
+  threadId: string,
+  payload: PrdBinding & { workflow_plan_event_id?: string },
+): Promise<{ ok: boolean; status: "deferred"; revision: number }> {
+  return mbFetch(projectId, `/threads/${encodeURIComponent(threadId)}/prd/defer`, { method: "POST", body: payload });
 }
 
 export function previewMainBotWorkflow(

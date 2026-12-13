@@ -1,0 +1,225 @@
+dialog.prd-focus {
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  width: 100vw;
+  max-width: none;
+  height: 100vh;
+  height: 100dvh;
+  max-height: none;
+  overflow: hidden;
+  background: var(--card);
+  color: var(--text);
+  font: var(--text-14)/1.6 var(--font-sans);
+}
+.prd-focus[open] {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto;
+  grid-auto-rows: auto;
+  align-content: start;
+}
+.prd-focus[open]:has(.prd-focus-reader) { grid-template-rows: auto minmax(0,1fr) auto; }
+.prd-focus[open]:has(.prd-focus-reader):has(.mb-receipt-banner, .mb-interaction-error) {
+  grid-template-rows: auto auto minmax(0,1fr) auto;
+}
+.prd-focus::backdrop { background: var(--card); }
+.prd-focus > :not(.prd-focus-top,.prd-focus-meta) { grid-column: 1/-1; }
+.prd-focus .mb-receipt-banner, .prd-focus .mb-interaction-error {
+  margin: 0;
+  border-radius: 0;
+  max-height: 18dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.prd-focus button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 33px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  padding: 5px 10px;
+  font: 500 var(--text-13)/1.45 var(--font-sans);
+  cursor: pointer;
+}
+.prd-focus button:hover:not(:disabled,[aria-current],[aria-pressed=true]) { background: var(--secondary); color: var(--text); }
+.prd-focus button:disabled { opacity: .55; cursor: default; }
+.prd-focus button:focus-visible, .prd-focus select:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.prd-focus :is(.prd-focus-top,.prd-focus-meta,.prd-focus-tools,.prd-focus-actions) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px clamp(12px, 2.1vw, 32px);
+  min-width: 0;
+  border-bottom: 1px solid var(--line);
+}
+.prd-focus .prd-focus-top { padding-right: 10px; }
+.prd-focus .prd-focus-meta { gap: 14px; padding-left: 4px; }
+.prd-focus-meta .mb-icon-btn { margin-left: auto; width: 33px; flex-shrink: 0; padding: 4px; }
+.prd-focus-meta .mb-prd-status-pill { flex-shrink: 0; padding: 3px 9px; }
+.prd-focus-meta .mb-prd-status-pill.is-draft { background: var(--warn-subtle); color: var(--warn-strong); }
+.prd-focus-meta strong { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.prd-focus-meta .mb-select {
+  max-width: min(540px, 54vw);
+  min-width: 0;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text);
+  font: 500 var(--text-13)/1.45 var(--font-sans);
+  text-overflow: ellipsis;
+}
+.prd-focus-reader { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.prd-focus .prd-focus-tools { padding-block: 7px; gap: 4px; }
+.prd-focus-views { display: flex; overflow-x: auto; margin-right: auto; gap: 4px; padding: 2px; }
+.prd-focus-views button { white-space: nowrap; }
+.prd-focus button[aria-pressed="true"], .prd-focus button[aria-current] {
+  background: var(--brand-subtle);
+  color: var(--brand-strong);
+  font-weight: 600;
+}
+.prd-focus-grid {
+  display: grid;
+  position: relative;
+  grid-template-columns: clamp(225px, 22vw, 295px) minmax(0, 1fr);
+  min-height: 0;
+  flex: 1;
+}
+.prd-focus-index {
+  background: var(--canvas);
+  border-right: 1px solid var(--line);
+  padding: 24px 14px;
+  overflow-y: auto;
+}
+.prd-focus-index strong {
+  display: block;
+  margin: 0 12px 12px;
+  font-size: var(--text-13);
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+.prd-focus-index button {
+  display: flex;
+  width: 100%;
+  margin-bottom: 3px;
+  gap: 10px;
+  padding: 10px;
+  justify-content: flex-start;
+  font-size: var(--text-14);
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.prd-focus-index button span { font: var(--text-12) var(--font-mono); opacity: .8; }
+.prd-focus-index i { margin-left: auto; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ok-strong); }
+.prd-focus-select { display: none; }
+.prd-focus-paper {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-top: 12px;
+  scrollbar-gutter: stable;
+  --reading-font: var(--text-16);
+}
+.prd-focus-reader[data-large=true] .prd-focus-paper { --reading-font: var(--text-18); }
+.prd-focus-paper article {
+  width: min(100%, 826px);
+  margin: 0 auto;
+  padding: 34px clamp(20px, 4vw, 48px) 80px;
+  line-height: 1.8;
+  font-size: var(--reading-font);
+  overflow-wrap: anywhere;
+}
+.prd-focus-paper .document-reading-surface .agent-markdown.document-markdown {
+  font-size: var(--reading-font);
+  line-height: 1.84;
+}
+.prd-focus-paper .document-markdown.agent-markdown :is(h1,h2,h3):first-child { margin-top: 0; }
+.prd-focus-paper :is(h1,h2) { color: var(--text); margin: 0 0 14px; line-height: 1.45; }
+.prd-focus-paper h1 { font-size: var(--text-24); }
+.prd-focus-paper h2 { font-size: var(--text-20); }
+.prd-focus-paper .prd-focus-intro small { font-size: var(--text-13); color: var(--brand-strong); }
+.prd-focus-intro p { color: var(--text-secondary); font-size: var(--text-14); margin: 5px 0 18px; }
+.prd-focus-paper :is(section + section, .prd-focus-intro + section) {
+  border-top: 1px solid var(--line-soft);
+  padding-top: 24px;
+}
+.prd-focus-paper section { padding-bottom: 17px; }
+.prd-focus-paper section pre { max-width: 100%; overflow: auto; font-size: .9em; }
+.prd-focus-paper .agent-markdown-table-wrap { overflow-x: auto; max-width: 100%; }
+.prd-focus-warning { color: var(--warn-strong); font-size: var(--text-14); margin-bottom: 18px; }
+.prd-delta :is(del,ins) {
+  display: block;
+  white-space: pre-wrap;
+  font-family: var(--font-sans);
+  font-size: .95em;
+  padding: 9px 14px;
+  min-height: 2em;
+  border-radius: 9px;
+  margin: 8px 0;
+}
+.prd-delta del { background: var(--err-subtle); color: var(--err-strong); }
+.prd-delta ins { background: var(--ok-subtle); color: var(--ok-strong); text-decoration: none; }
+.prd-focus .prd-context { margin: 4px 0; border-color: var(--line); }
+.prd-focus .prd-quote { color: var(--text-secondary); min-height: 28px; padding: 4px 8px; }
+.prd-focus .prd-selection {
+  position: absolute;
+  right: 26px;
+  bottom: 12px;
+  background: var(--text);
+  color: var(--card);
+  box-shadow: 0 3px 14px var(--shadow);
+}
+.prd-focus .prd-focus-actions {
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+  padding-block: 13px max(13px, env(safe-area-inset-bottom));
+  justify-content: flex-end;
+}
+.prd-focus-actions span { margin-right: auto; color: var(--text-secondary); font-size: var(--text-13); }
+.prd-focus-actions button { border-color: var(--line); padding: 8px 14px; }
+.prd-focus-actions .prd-withdraw { color: var(--err-strong); border-color: transparent; }
+.prd-focus-actions .mb-btn-primary:not(:disabled) { background: var(--brand); color: var(--brand-foreground); }
+.prd-focus-actions .mb-btn-primary:hover:not(:disabled) { background: var(--brand-strong); color: var(--brand-foreground); }
+.prd-revise { display: flex; align-items: center; gap: 6px; font-size: var(--text-13); }
+@media (max-width: 840px) {
+  .prd-focus-grid { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); }
+  .prd-focus-index { display: none; }
+  .prd-focus-select {
+    display: block;
+    color: var(--text);
+    min-width: 0;
+    margin: 7px 14px;
+    padding: 5px 9px;
+    background: var(--card);
+    font-size: var(--text-13);
+    border: 1px solid var(--line);
+    border-radius: 7px;
+  }
+  .prd-focus .prd-focus-tools { padding: 4px 10px; gap: 0; }
+  .prd-focus .prd-focus-actions { flex-wrap: wrap; gap: 7px; padding-top: 9px; }
+  .prd-focus .prd-focus-actions span { width: 100%; font-size: var(--text-12); }
+  .prd-focus .prd-focus-meta { gap: 6px; }
+  .prd-focus-paper article { padding: 18px 18px 60px; }
+  .prd-focus-paper h1 { font-size: var(--text-20); }
+  .prd-focus-reader[data-view=diff] article { padding-top: 9px; }
+  .prd-focus-reader[data-view=diff] article section { padding: 13px 0 8px; }
+  .prd-focus-reader[data-view=diff] :is(h1,h2) { margin-bottom: 6px; }
+  .prd-focus-intro p { margin-bottom: 9px; }
+  .prd-delta :is(del,ins) { padding: 7px 10px; }
+  .prd-focus button { padding: 6px 8px; }
+  .prd-focus button.prd-withdraw { margin-right: auto; }
+  .prd-focus-actions svg { display: none; }
+  .prd-focus-actions button { font-size: var(--text-12); }
+}
+@media (max-width: 480px) {
+  .prd-focus .prd-focus-top { padding-inline: 4px; }
+  .prd-focus .prd-focus-meta { padding-right: 5px; }
+  .prd-focus-views { gap: 2px; }
+}

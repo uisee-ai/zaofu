@@ -1,0 +1,58 @@
+import type { WorkflowRequestDetail } from "../src/api/types.js";
+import { executionState, planChanges, planStages, sameWorkflowVersion, stageGroups, stageQuote } from "../src/components/workflow/executionPlanModel.js";
+import { readinessPresentation } from "../src/components/workflow/workflowProposalModel.js";
+import { workflowStartActions } from "../src/components/workflow/workflowStartModel.js";
+
+function check(value: unknown, why: string) {
+  if (!value) throw new Error(why);
+}
+const nodes = [
+  { id: "plan", roles: ["planner"] },
+  { id: "web", roles: ["writer"], dependencies: ["plan"], trigger: "plan.ready" },
+  { id: "service", roles: ["worker"], dependencies: ["plan"], trigger: "plan.ready" },
+  { id: "verify", roles: ["judge"], dependencies: ["web", "service"], dependency_failure_events: ["retry"] },
+  { id: "archive", roles: [] },
+];
+const detail = {
+  result: { request_id: "T1", revision: 3, kind: "workflow", status: "proposed",
+    proposal_digest: "D", proposal_ref: { ref: "proposal" } },
+  proposal: { stage_graph: { nodes }, change_mode: "run_parameters_only", approval_status: "approvable",
+    permissions: ["judge: read-only"], config_diff: "" },
+  previous_proposal: { request_revision: 2, stage_graph: { nodes: [
+    nodes[0], { ...nodes[1], roles: ["former"], dependencies: ["review"] }, { id: "review" },
+  ] }, permissions: ["judge: write"], config_diff: "previous" },
+  artifacts: { short_flow_spec: { generic_workflow_spec: { tasks: nodes.map(({ id }) => ({ name: id })) } } },
+  links: {}, lifecycle: {}, operation: {}, requirement: {},
+} as unknown as WorkflowRequestDetail;
+const stages = planStages(detail);
+check(stageGroups(stages).map(group => group.length).join() === "1,2,1,1", "Group only actual branches");
+check(stages.at(-1)?.dependencies.length === 0, "Do not invent a predecessor from list order");
+check(stages[3].node.dependency_failure_events?.toString() === "retry", "Retain declared failure events");
+const quote = stageQuote(detail, stages[3]);
+check(quote.digest === "D" && quote.requestId === "T1" && quote.revision === "3" && JSON.parse(quote.text).stage_id === "verify",
+  "A quote must reference the exact stage and proposal revision");
+const changes = planChanges(detail)!;
+check(changes.some(item => item.id === "review" && item.before && !item.after), "Keep removed stages despite current flow filtering");
+check(changes.some(item => item.id === "verify" && !item.before && item.after), "Report new stages");
+for (const field of ["roles", "dependencies", "permissions", "config_diff"]) {
+  check(changes.some(change => change.field === field), "Missing difference in " + field);
+}
+check(planChanges({ ...detail, previous_proposal: null }) === null, "Missing comparison is not zero changes");
+check(planChanges({ ...detail, previous_proposal: { ...detail.previous_proposal, request_revision: 1 } }) === null, "Reject a non-adjacent revision");
+check(sameWorkflowVersion(detail, detail), "Matching request, digest and proposal ref are valid");
+for (const change of [{ revision: 4 }, { proposal_digest: "other" }, { proposal_ref: { ref: "foreign" } }, { request_id: "T2" }]) {
+  check(!sameWorkflowVersion(detail, { ...detail, result: { ...detail.result, ...change } }), "Reject stale identity");
+}
+check(workflowStartActions(detail).map(step => step.action).join() === "workflow-submit", "Parameter changes do not apply configuration");
+check(!workflowStartActions({ ...detail, prd_blocker: "suspended" }).length, "Do not launch a paused PRD");
+check(!workflowStartActions({ ...detail, result: { ...detail.result, run_id: "run" } }).length, "Do not launch an existing run");
+check(executionState({ ...detail, lifecycle: { submitted: true } }) === "submitted", "A submission receipt is not a running process");
+for (const [terminal, state] of Object.entries({
+  "run.goal.completed": "completed", "run.completed": "completed", "run.goal.blocked": "blocked",
+  "run.failed": "failed", "run.abandoned": "cancelled", "run.cancelled": "cancelled",
+})) {
+  check(executionState({ ...detail, lifecycle: { submitted: true, run_started: true, terminal } }) === state, "Wrong status " + terminal);
+  const summary = readinessPresentation({ blockerCount: 0, requestStatus: "submitted", runStatus: "", terminal });
+  check((summary.tone === "ok") === (state === "completed"), "Only completion is a successful terminal state");
+}
+check(!sameWorkflowVersion(detail, { ...detail, prd_review_event_id: "restored" }), "Withdrawn review requires a new explicit approval");

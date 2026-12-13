@@ -166,7 +166,7 @@ test("accepted, retry requested and running are separate states and lost access 
   await expect(page.getByTestId("mb-wf-open-workflows-btn")).toBeVisible();
   await expect(page.getByTestId("mb-wf-submit-prepared-btn")).toHaveCount(0);
   expect(previews).toEqual([{request_id: "w1"}]);
-  await page.getByTestId("mb-toggle-right-btn").click();
+  await page.getByTestId("mb-wf-cancel-btn").click();
   feed.items = [{...retry, status:"blocked", reason:"Waiting for evidence"}];
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect(activity).toHaveText("Blocked");

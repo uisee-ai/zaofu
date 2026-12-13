@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+import pytest
 from fastapi.testclient import TestClient
 
 from zf.core.config.loader import load_config
@@ -176,7 +177,7 @@ def test_main_bot_prd_publish_preview_digest_guard_and_approve_auto_match(tmp_pa
         assert app_body["status"] == "approved"
         assert app_body["task_id"].startswith("TASK-PRD-")
         assert app_body["workflow_plan_event_id"]
-        assert "research:fixed" in app_body["matched_routes"]
+        assert app_body["matched_routes"] == ["research:fixed"]
 
         # Verify Task persisted with product_contract_ref and NO workflow.invoke.requested emitted
         task = TaskStore(state / "kanban.json").get(app_body["task_id"])
@@ -344,9 +345,11 @@ def test_main_bot_prd_approve_caps_plan_options_for_three_plus_routes(
         assert opts[-1]["submit_mode"] == "continue"
 
 
+@pytest.mark.parametrize("inline", [False, True])
 def test_approved_prd_fast_path_skips_scan_in_preview_and_workflow_request(
     tmp_path: Path,
     monkeypatch,
+    inline: bool,
 ) -> None:
     """Approved PRD with numbered AC-xxx triggers OA task-map-only fast-path (no prd-scan) in preview & workflow-request."""
     monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "spec009-tok")
@@ -357,29 +360,46 @@ def test_approved_prd_fast_path_skips_scan_in_preview_and_workflow_request(
     (root / "zf.yaml").write_text((repo_root / "zf.yaml").read_text(encoding="utf-8"), encoding="utf-8")
     (root / "examples").symlink_to(repo_root / "examples")
     (root / "skills").symlink_to(repo_root / "skills")
-    (root / "docs" / "prd" / "fast-path.md").write_text(
+    markdown = (
         "# Fast Path Library PRD\n\n"
         "change_surface: library\n\n"
         "## Product Overview\nAdd deterministic retry helper.\n\n"
         "## Acceptance Criteria\n"
         "- AC-001: GIVEN transient timeout, WHEN retry executes, THEN backoff completes.\n"
-        "- AC-002: GIVEN max retries exceeded, WHEN retry finishes, THEN original error surfaces.\n",
-        encoding="utf-8",
+        "- AC-002: GIVEN max retries exceeded, WHEN retry finishes, THEN original error surfaces.\n"
     )
-    subprocess.run(["git", "add", "zf.yaml", "docs/prd/fast-path.md"], cwd=str(root), check=True)
+    if not inline:
+        (root / "docs" / "prd" / "fast-path.md").write_text(markdown, encoding="utf-8")
+    subprocess.run(["git", "add", "--", "zf.yaml", *(["docs/prd/fast-path.md"] if not inline else [])], cwd=str(root), check=True)
     subprocess.run(["git", "commit", "-q", "-m", "add fast-path prd and zf.yaml"], cwd=str(root), check=True)
 
     cfg = load_config(root / "zf.yaml")
     app = create_app(state, project_root=root, config=cfg)
 
     with TestClient(app) as client:
-        pub = client.post(
-            "/api/projects/default/main-bot/threads/kanban:default/prd/publish",
-            json={"source_path": "docs/prd/fast-path.md"},
-            headers=headers,
-        )
-        assert pub.status_code == 201
-        v1 = pub.json()
+        prd_api = "/api/projects/default/main-bot/threads/kanban:default/prd"
+        if inline:
+            from zf.web.headless_agent import HeadlessTurnResult, KanbanHeadlessAgent
+
+            def agent(_self, **kwargs):
+                return HeadlessTurnResult(
+                    ok=True, status="completed", backend="codex-headless", thread_id="thread-1",
+                    provider_session_id="provider-1", messages=[], usage={},
+                    reply=json.dumps({"prd_draft": {"source_quote": kwargs["message"], "markdown": markdown}}),
+                )
+
+            monkeypatch.setattr(KanbanHeadlessAgent, "run_turn", agent)
+            chat = client.post("/api/actions/chat-orchestrator", headers=headers, json={
+                "backend": "codex-headless", "project_id": "default", "conversation_id": "kanban-agent:default",
+                "thread_key": "kanban:default", "sync": True, "message": "请生成 PRD",
+            })
+            assert chat.status_code == 200
+            v1 = client.get(prd_api).json()["latest"]
+            assert v1["turn_id"] and not v1["source_path"]
+        else:
+            pub = client.post(prd_api + "/publish", json={"source_path": "docs/prd/fast-path.md"}, headers=headers)
+            assert pub.status_code == 201
+            v1 = pub.json()
 
         prev = client.get(
             "/api/projects/default/main-bot/threads/kanban:default/prd/preview",
@@ -403,13 +423,23 @@ def test_approved_prd_fast_path_skips_scan_in_preview_and_workflow_request(
         assert app_res.status_code == 200
         body = app_res.json()
         assert body["routing_recommendation"]["recommended_prd_readiness"] == "approved"
+        if inline:
+            assert client.post(prd_api + "/defer", json=body, headers=headers).status_code == 200
+            body = client.post(prd_api + "/rematch", json=body, headers=headers).json()
 
         events = EventLog(state / "events.jsonl").read_all()
         plan_evs = [e for e in events if e.type == "kanban.agent.plan.requested"]
-        assert len(plan_evs) == 1
-        prd_opt = plan_evs[0].payload["plan_request"]["options"][0]
+        assert len(plan_evs) == (2 if inline else 1)
+        plan = plan_evs[-1]
+        def visible_plans():
+            return client.get("/api/projects/default/main-bot/overview").json()["pending_plan_requests"]
+
+        assert any(row["request_event_id"] == plan.id for row in visible_plans())
+        prd_opt = plan.payload["plan_request"]["options"][0]
         params = prd_opt["submit_payload"]["parameters"]
         assert body["workflow_preview"] == prd_opt["submit_payload"]
+        assert body["workflow_preview"]["objective"] == "Add deterministic retry helper."
+        assert TaskStore(state / "kanban.json").get(body["task_id"]).contract.behavior == body["workflow_preview"]["objective"]
         assert params["prd_readiness"] == "approved"
         assert params["plan_mode"] == "task_map_only"
         assert params["skip_scan"] is True
@@ -430,7 +460,7 @@ def test_approved_prd_fast_path_skips_scan_in_preview_and_workflow_request(
         assert wf_static.status_code == 200
         s_body = wf_static.json()
         assert s_body["preflight"] == "ready", s_body["preflight_errors"]
-        assert s_body["scope"] == ["docs/prd/fast-path.md"]
+        assert s_body["scope"] == (["docs/prd/"] if inline else ["docs/prd/fast-path.md"])
         assert "AC-001" in " ".join(s_body["acceptance"])
         assert s_body["task_contract_digest"]
         assert not any(e.type == "workflow.invoke.requested" for e in EventLog(state / "events.jsonl").read_all())
@@ -443,6 +473,17 @@ def test_approved_prd_fast_path_skips_scan_in_preview_and_workflow_request(
         assert "prd-plan" in node_ids
         plan_node = next(n for n in s_body["static_graph"]["nodes"] if n["id"] == "prd-plan")
         assert "orchestrator" in plan_node["label"].lower()
+
+        if inline:
+            for forged in ({"source_ref": "docs/prd/demo-feature.md"}, {"source_digest": "wrong"}, {"prd_revision": 2}):
+                denied = client.post("/api/actions/workflow-request", headers=headers, json={
+                    "project_id": "default", "task_id": body["task_id"], "kind": "prd", "prepare_workflow": True,
+                    "task_contract_digest": s_body["task_contract_digest"], "thread_key": "kanban:default",
+                    "conversation_id": "kanban-agent:default", "objective": prd_opt["submit_payload"]["objective"],
+                    **params, **forged,
+                })
+                assert denied.status_code == 409 and denied.json()["status"] == "prd_source_mismatch", denied.text
+            assert not client.get("/api/projects/default/workflow-requests").json()["items"]
 
         # 2. workflow-request materializes real PrdFlow fast-path candidate (Effective YAML + Diff, NO prd-scan!)
         req_res = client.post(
@@ -466,6 +507,10 @@ def test_approved_prd_fast_path_skips_scan_in_preview_and_workflow_request(
         req_body = req_res.json()
         req_id = req_body["request_id"]
         assert req_id
+        if inline:
+            manifest = json.loads(Path(req_body["workflow_input_manifest_ref"]).read_text())
+            assert Path(manifest["source_ref"]).read_text() == markdown
+            assert manifest["source_refs"]["task_source_ref"] == v1["artifact_ref"]
 
         wf_req_prev = client.post(
             "/api/projects/default/main-bot/workflow-preview",
@@ -492,12 +537,64 @@ def test_approved_prd_fast_path_skips_scan_in_preview_and_workflow_request(
         # 3. workflow-config-apply cleanly applies the reviewed fast-path config to zf.yaml
         detail = client.get(f"/api/projects/default/workflow-requests/{req_id}").json()
         prop = detail["proposal"]
+        # A new draft for this exact PRD invalidates old pre-start approvals, even
+        # when the caller only supplies a proposal descriptor for config apply.
+        path = "/api/projects/default/main-bot/threads/kanban:default/prd"
+        before = (root / "zf.yaml").read_bytes()
+        blocked_actions = (
+            ("workflow-start", prd_opt["submit_payload"]),
+            ("workflow-submit", {"request_id": req_id, "kind": detail["result"]["kind"],
+                                 "intake_ref": detail["links"]["intake_ref"], "allow_missing_env": True}),
+            ("workflow-config-apply", {
+                "proposal_id": prop["proposal_id"], "approval_ref": "web:stale",
+                "validation_result_ref": prop["validation_result_ref"],
+            }),
+        )
+
+        def reject_stale_tab(expected_status):
+            for action, payload in blocked_actions:
+                denied = client.post("/api/actions/" + action, headers=headers, json={
+                    "project_id": "default", "proposal_ref": detail["result"]["proposal_ref"],
+                    "proposal_digest": detail["result"]["proposal_digest"], **payload,
+                    "idempotency_key": f"{expected_status}-{action}",
+                })
+                assert denied.status_code == 409 and denied.json()["status"] == expected_status, denied.text
+            assert (root / "zf.yaml").read_bytes() == before
+
+        if inline:
+            reader = Path(manifest["source_ref"])
+            reader.write_text("unapproved replacement")
+            for action, payload in blocked_actions[1:]:
+                rejected = client.post("/api/actions/" + action, headers=headers, json={
+                    "project_id": "default", "proposal_ref": detail["result"]["proposal_ref"],
+                    "proposal_digest": detail["result"]["proposal_digest"], **payload,
+                    "idempotency_key": f"tampered-{action}",
+                })
+                assert rejected.status_code == 409 and rejected.json()["status"] == "workflow_task_stale", rejected.text
+            assert (root / "zf.yaml").read_bytes() == before
+            reader.write_text(markdown)
+        revision = client.post(path + "/publish", headers=headers, json={
+            "markdown": "# Fast path v2", "revises_revision": 1, "revises_digest": v1["artifact_digest"],
+        }).json()
+        assert client.get(f"/api/projects/default/workflow-requests/{req_id}").json()["prd_blocker"]
+        reject_stale_tab("prd_revision_stale")
+        assert client.post(path + "/withdraw", json=revision).status_code == 403
+        assert client.post(path + "/withdraw", json=revision, headers=headers).status_code == 200
+        reject_stale_tab("prd_review_required")
+        detail = client.get(f"/api/projects/default/workflow-requests/{req_id}").json()
+        assert not detail["prd_blocker"]
+        reviewed = detail["prd_review_event_id"]
+        assert reviewed and not r_body["prd_review_event_id"]
+        for params in [{"request_id": req_id}, prd_opt["submit_payload"]]:
+            preview = client.post("/api/projects/default/main-bot/workflow-preview", json=params).json()
+            assert preview["prd_review_event_id"] == reviewed
         apply_res = client.post(
             "/api/actions/workflow-config-apply",
             json={
                 "project_id": "default",
                 "request_id": req_id,
                 "proposal_id": prop["proposal_id"],
+                "prd_review_event_id": reviewed,
                 "proposal_ref": detail["result"]["proposal_ref"],
                 "proposal_digest": detail["result"]["proposal_digest"],
                 "validation_result_ref": prop["validation_result_ref"],
@@ -519,13 +616,17 @@ def test_approved_prd_fast_path_skips_scan_in_preview_and_workflow_request(
         )
         approval = {
             "request_id": req_id,
+            "prd_review_event_id": reviewed,
             "proposal_ref": detail["result"]["proposal_ref"],
             "proposal_digest": r_body["proposal_digest"],
             "kind": detail["result"]["kind"],
             "intake_ref": detail["links"]["intake_ref"],
             "allow_missing_env": True,
         }
-        envelope = {"project_id": "default", "payload": approval, "idempotency_key": f"web-submit-{req_id}-{r_body['proposal_digest']}"}
+        envelope = {
+            "project_id": "default", "payload": approval,
+            "idempotency_key": f"web-submit-{req_id}-{r_body['proposal_digest']}-{reviewed}",
+        }
         submit_url = "/api/projects/default/actions/workflow-submit"
         submitted = client.post(submit_url, headers=headers, json=envelope)
         assert submitted.status_code == 202, submitted.text
@@ -533,6 +634,165 @@ def test_approved_prd_fast_path_skips_scan_in_preview_and_workflow_request(
         assert replay.json()["idempotency"]["status"] == "replayed"
         invokes = [e for e in EventLog(state / "events.jsonl").read_all() if e.type == "workflow.invoke.requested"]
         assert len(invokes) == 1 and invokes[0].task_id == body["task_id"]
+        assert not any(row["request_event_id"] == plan.id for row in visible_plans())
+        from zf.runtime.kanban_plan_requests import plan_request_gate
+
+        stale = plan_request_gate(
+            EventLog(state / "events.jsonl").read_all(), request_event_id=plan.id,
+            request_id=plan.payload["request"]["request_id"], revision=plan.payload["request"]["revision"],
+        )
+        assert stale == {"ok": False, "status": "workflow_already_submitted"}
         item = client.get("/api/projects/default/workflow-requests").json()["items"][0]
         assert item["request_id"] == req_id and item["run_id"]
         assert item["origin_binding"] == r_body["origin_binding"]
+        # A second revision cannot modify or hide the submitted snapshot.
+        change = client.post(path + "/publish", headers=headers, json={
+            "markdown": "# Fast path v3", "revises_revision": 1, "revises_digest": v1["artifact_digest"],
+        }).json()
+        assert change["revision"] == 3
+        frozen = client.get(f"/api/projects/default/workflow-requests/{req_id}").json()
+        assert frozen["lifecycle"]["submitted"] and not frozen["prd_blocker"]
+        assert frozen["result"]["run_id"] == item["run_id"]
+        assert frozen["result"]["proposal_digest"] == r_body["proposal_digest"]
+
+
+def test_main_agent_prd_reply_requires_a_bound_structured_draft(tmp_path, monkeypatch):
+    from zf.web.headless_agent import HeadlessTurnResult, KanbanHeadlessAgent
+
+    root, state, cfg = _make_git_project(tmp_path)
+    monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "prd-token")
+    headers = {"X-ZF-Web-Token": "prd-token"}
+    path = "/api/projects/default/main-bot/threads/main/prd"
+    draft = {
+        "source_quote": "请登记 PRD", "title": "Cart", "markdown": "# Cart\nQuantity",
+        "acceptance": ["Remove at zero"], "summary": "Cart quantities", "exclusions": ["Payment"],
+    }
+    contexts = []
+
+    def fake_turn(_agent, **kwargs):
+        contexts.append(kwargs["context"])
+        prompt = _agent._build_prompt(
+            message=kwargs["message"], task_id="", context=kwargs["context"],
+            permission_profile=kwargs["permission_profile"],
+        )
+        assert ('"prd_draft"' in prompt) == (kwargs["permission_profile"] != "read_only")
+        return HeadlessTurnResult(
+            ok=True, status="completed", backend="codex-headless", thread_id="thread-1",
+            provider_session_id="provider-1", reply=reply, messages=[], usage={},
+        )
+
+    monkeypatch.setattr(KanbanHeadlessAgent, "run_turn", fake_turn)
+    with TestClient(create_app(state, project_root=root, config=cfg), headers=headers) as client:
+        def chat(message, profile="workspace_writer"):
+            response = client.post("/api/actions/chat-orchestrator", json={
+                "backend": "codex-headless", "project_id": "default", "conversation_id": "kanban-agent:default",
+                "thread_key": "main", "sync": True, "message": message, "permission_profile": profile,
+            })
+            assert response.status_code == 200, response.text
+            return client.get(path).json()["revisions"]
+
+        reply = "# PRD\nDiscuss changes; docs/prd/demo-feature.md"
+        assert chat("先讨论") == []
+        reply = json.dumps({"prd_draft": draft})
+        assert chat("先讨论，不生成") == []
+        assert chat("请登记 PRD", "read_only") == []
+        rev, = chat("请登记 PRD")
+        assert rev["turn_id"] == contexts[-1]["turn_id"]
+        assert rev["summary"] == draft["summary"]
+        assert rev["acceptance"] == draft["acceptance"]
+        assert rev["approval_state"] == "draft"
+        assert client.post(path.replace("/main/", "/other/") + "/publish", json={
+            "turn_id": rev["turn_id"], "markdown": "# Other",
+        }).status_code == 409
+        reply = "已记录。"
+        assert chat("好") == [rev]
+        assert contexts[-1]["current_prd"]["artifact_digest"] == rev["artifact_digest"]
+        assert not TaskStore(state / "kanban.json").list_all()
+        approved = client.post(path + "/approve", json=rev).json()
+        assert approved["workflow_preview"]["objective"] == draft["summary"]
+        assert TaskStore(state / "kanban.json").get(approved["task_id"]).contract.behavior == draft["summary"]
+
+
+def test_prd_durable_defer_and_rematch_do_not_run_or_duplicate_tasks(tmp_path, monkeypatch):
+    root, state, cfg = _make_git_project(tmp_path)
+    monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "prd-token")
+    from zf.runtime.kanban_plan_requests import pending_kanban_plan_requests
+
+    path = "/api/projects/default/main-bot/threads/main/prd"
+    draft = {"markdown": "# Test\nTest flow.", "idempotency_key": "intent-1"}
+    with TestClient(create_app(state, project_root=root, config=cfg), headers={"X-ZF-Web-Token": "prd-token"}) as client:
+        v1 = client.post(path + "/publish", json=draft).json()
+        assert client.post(path + "/publish", json=draft).json()["event_id"] == v1["event_id"]
+        assert client.post(path + "/publish", json={**draft, "markdown": "# Conflict"}).status_code == 409
+        assert client.post(path + "/approve", json={**v1, "conversation_id": "other"}).status_code == 409
+        approved = client.post(path + "/approve", json=v1).json()
+        plan_id = approved["workflow_plan_event_id"]
+        assert plan_id
+        assert client.post(path + "/rematch", json=approved).status_code == 409
+        assert client.post(path + "/defer", json={**approved, "workflow_plan_event_id": "other"}).status_code == 409
+        for _ in range(2):
+            deferred = client.post(path + "/defer", json=approved)
+            assert deferred.status_code == 200, deferred.text
+        assert not pending_kanban_plan_requests(EventLog(state / "events.jsonl").read_all())
+        receipt = client.get(path).json()["latest"]["approval"]
+        assert receipt["workflow_deferred"] and receipt["actor"] == "web" and receipt["ts"]
+        replay = client.post(path + "/approve", json=v1).json()
+        assert replay["status"] == "already_approved" and replay["workflow_deferred"]
+        resumed = client.post(path + "/rematch", json=approved).json()
+        assert resumed["task_id"] == approved["task_id"]
+        assert resumed["workflow_plan_event_id"] != plan_id
+        assert client.post(path + "/rematch", json=approved).status_code == 409
+        assert not client.get(path).json()["latest"]["approval"]["workflow_deferred"]
+        events = EventLog(state / "events.jsonl").read_all()
+        plans = [e.payload["plan_request"] for e in events if e.type == "kanban.agent.plan.requested"]
+        assert len(plans) == 2 and plans[0]["request_id"] == plans[1]["request_id"]
+        pending, = pending_kanban_plan_requests(events)
+        assert pending["request_event_id"] == resumed["workflow_plan_event_id"]
+        assert plans[1]["revision"] == plans[0]["revision"] + 1
+        assert len([e for e in events if e.type == "kanban.agent.plan.answered"]) == 1
+        assert len([e for e in events if e.type == "main_bot.prd.approved"]) == 1
+        assert len(TaskStore(state / "kanban.json").list_all()) == 1
+        assert not any(e.type in {"workflow.invoke.requested", "kanban.agent.turn.started"} for e in events)
+
+
+def test_prd_withdrawal_replay_and_unavailable_comparison(tmp_path, monkeypatch):
+    root, state, cfg = _make_git_project(tmp_path)
+    monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "prd-token")
+    path = "/api/projects/default/main-bot/threads/main/prd"
+    with TestClient(create_app(state, project_root=root, config=cfg), headers={"X-ZF-Web-Token": "prd-token"}) as client:
+        v1 = client.post(path + "/publish", json={"markdown": "# Cart"}).json()
+        with monkeypatch.context() as scoped:
+            scoped.setattr("zf.web.main_bot_prd.workflow_route_catalog", lambda _: {"routes": []})
+            approved = client.post(path + "/approve", json=v1).json()
+        assert not approved["workflow_plan_event_id"]
+        assert client.get(path).json()["latest"]["approval"]["workflow_plan_warning"]
+        assert client.post(path + "/rematch", json=approved).json()["task_id"] == approved["task_id"]
+        assert client.post(path + "/withdraw", json=v1).status_code == 409
+        edit = {"markdown": "# Cart 2", "revises_revision": 1, "revises_digest": v1["artifact_digest"]}
+        assert client.post(path + "/publish", json={**edit, "revises_digest": "wrong"}).status_code == 409
+        v2 = client.post(path + "/publish", json=edit).json()
+        assert client.get(path).json()["revisions"][0]["approval"]["workflow_paused"]
+        assert client.post(path + "/withdraw", json={**v2, "artifact_digest": "wrong"}).status_code == 409
+        assert client.post(path + "/withdraw", json=v2).json()["latest_revision"] == 1
+        assert not client.get(path).json()["latest"]["approval"]["workflow_paused"]
+        assert client.post(path + "/approve", json=v2).status_code == 409
+        v3 = client.post(path + "/publish", json={"markdown": "# Unrelated"}).json()
+        assert v3["revision"] == 3
+        assert not client.get(path).json()["revisions"][0]["approval"]["workflow_paused"]
+        v4 = client.post(path + "/publish", json={**edit, "revises_revision": 3,
+                                                   "revises_digest": v3["artifact_digest"]}).json()
+        (state / v3["artifact_ref"]).unlink()
+        preview = client.get(path + "/preview", params={"revision": v4["revision"]}).json()
+        assert preview["previous_revision"] == 3 and preview["diff_status"] == "unavailable"
+        assert preview["markdown"] == edit["markdown"]
+
+
+def test_prd_objective_ignores_routing_fields_in_legacy_summaries_and_front_matter():
+    from zf.web.main_bot_prd import _extract_summary
+
+    markdown = (
+        "---\nchange_surface: library\nversion: 3\n---\n# Cart\n"
+        "- **变更面**：library\nplan_mode: task_map_only\n\n## 目标\n购物车数量为零时移除商品。"
+    )
+    assert _extract_summary(markdown, "Cart", "change_surface: library") == "购物车数量为零时移除商品。"
+    assert _extract_summary(markdown, "Cart", "修改购物车数量") == "修改购物车数量"

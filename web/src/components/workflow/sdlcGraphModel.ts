@@ -30,7 +30,7 @@ export const statusLabels: Record<string, string> = {
 export const activeStatus = (status: string) => ["running", "in_progress", "dispatched"].includes(status);
 
 // These are presentation aliases for the built-in profiles, not stage inference.
-const stageLabels: Record<string, string> = {
+export const stageLabels: Record<string, string> = {
   "prd-scan": "需求扫描", "prd-plan": "规划", "prd-lanes-impl": "实施", "prd-lanes-verify": "验证", "prd-lanes-final": "最终验收",
   "issue-triage": "问题分析", "issue-lanes-impl": "修复", "issue-lanes-verify": "验证", "issue-lanes-final": "最终验收",
   "flow-scan": "扫描", "flow-plan": "规划", "flow-lanes-impl": "实施", "flow-lanes-verify": "验证", "flow-lanes-final": "最终验收",

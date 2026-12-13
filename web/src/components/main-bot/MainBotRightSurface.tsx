@@ -1,4 +1,6 @@
 import { ChatToolsMenu } from "./ChatToolsMenu";
+import type { PrdQuote } from "../prd/prdReadingModel";
+import type { ReviewBinding } from "./types";
 import type { WorkflowHistory } from "./ThreadWorkflows";
 import { MainBotReviewPane } from "./MainBotReviewPane";
 import { OperationsPanel, type OperationsContext } from "./OperationsPanel";
@@ -82,7 +84,13 @@ interface MainBotRightSurfaceProps {
   workflowPreviewTarget: MainBotWorkflowPreviewTarget | null;
   onChangeWorkflowPreviewTarget: (next: MainBotWorkflowPreviewTarget | null) => void;
   onPrdApproved: (res: MainBotPrdApproveResult) => Promise<void>;
-  onRequestPrdRevision: (title: string, revision: number, sourcePath: string) => void;
+  prdRevision?: number;
+  prdList?: MainBotThreadPrdList;
+  onRequestPrdRevision: (title: string, revision: number, sourcePath: string, quote?: PrdQuote) => void;
+  onQuoteStage: (label: string, value: string, binding?: ReviewBinding) => void;
+  onApproveProposal?: (reviewEvent?: string) => void;
+  onSelectRoute?: () => void;
+  proposalBusy: boolean;
   onWorkflowSubmitted: (info: { requestId?: string; runId?: string; routeId?: string }) => Promise<void>;
   onOpenPage?: (page: string) => void;
 }
@@ -132,7 +140,7 @@ export function MainBotRightSurface({
   workflowPreviewTarget,
   onChangeWorkflowPreviewTarget,
   onPrdApproved,
-  onRequestPrdRevision,
+  onRequestPrdRevision, prdRevision, prdList, onQuoteStage, onApproveProposal, onSelectRoute, proposalBusy,
   onWorkflowSubmitted,
   onOpenPage,
 }: MainBotRightSurfaceProps) {
@@ -703,6 +711,9 @@ export function MainBotRightSurface({
           {activeTab === "prd" && (
             <MainBotPrdPanel
               key={JSON.stringify([projectId, conversationId, threadId, userActionRevision])}
+              initialRevision={prdRevision}
+              observedList={prdList}
+              onClose={onClose}
               onListUpdated={onPrdListUpdated}
               projectId={projectId}
               conversationId={conversationId}
@@ -728,6 +739,10 @@ export function MainBotRightSurface({
               workflowHistory={workflowHistory}
               events={events}
               onTargetChange={onChangeWorkflowPreviewTarget}
+              onApproveProposal={onApproveProposal}
+              proposalBusy={proposalBusy}
+              onQuoteStage={onQuoteStage}
+              onSelectRoute={onSelectRoute}
               onWorkflowSubmitted={onWorkflowSubmitted}
               onOpenPage={onOpenPage}
             />
