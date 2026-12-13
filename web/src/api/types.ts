@@ -3839,6 +3839,7 @@ export interface OnboardingBackend {
 
 export interface OnboardingStatus {
   schema_version: string;
+  private_project_root?: string | null;
   show_welcome: boolean;
   completed: boolean;
   skipped: boolean;
