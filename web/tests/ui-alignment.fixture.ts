@@ -1,8 +1,7 @@
 import type { Page } from "@playwright/test";
 
-export async function pinThreadSidebar(page: Page) {
+export async function openThreadSidebar(page: Page) {
   await page.getByTestId("mb-thread-toggle").click();
-  await page.getByTestId("mb-thread-pin-toggle").click();
 }
 
 export const uiTasks = [

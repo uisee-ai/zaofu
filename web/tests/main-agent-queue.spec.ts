@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { WebChatQueueItem } from "../src/api/types";
-import { installUiFixture, pinThreadSidebar } from "./ui-alignment.fixture";
+import { installUiFixture, openThreadSidebar } from "./ui-alignment.fixture";
 
 test.use({ viewport: { width: 1440, height: 960 }, locale: "en-US" });
 
@@ -58,7 +58,7 @@ async function openQueue(page: Page, queue: WebChatQueueItem[], leases = new Set
     return route.fulfill({ json: { ok: true } });
   });
   await page.goto("/?project=ui-review&page=chat");
-  await pinThreadSidebar(page);
+  await openThreadSidebar(page);
   await expect(page.getByTestId("mb-thread-item-orders")).toHaveClass(/is-active/);
   await expect(page.getByTestId("mb-stop-btn")).toBeVisible();
   return { ...fixture, owners, leases, deletes, input: page.getByTestId("mb-composer-textarea"), track: page.getByTestId("mb-queue-track") };

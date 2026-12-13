@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { installUiFixture, pinThreadSidebar } from "./ui-alignment.fixture";
+import { installUiFixture, openThreadSidebar } from "./ui-alignment.fixture";
 
 const commit = "6410cfa" + "1".repeat(33);
 const root = { head: "9a278a5" + "2".repeat(33), branch: "main", dirty: false };
@@ -55,7 +55,7 @@ test("delivery in the original conversation opens the verified snapshot, preserv
   await expect(draft).toHaveValue(/Preserve this draft[\s\S]*6410cfa/);
   await card.getByTestId("mb-delivery-feedback").click();
   expect((await draft.inputValue()).split(commit)).toHaveLength(2);
-  await pinThreadSidebar(page);
+  await openThreadSidebar(page);
   await page.getByTestId("mb-thread-item-other").getByText("Other").click();
   await expect(card).toHaveCount(0);
   await expect(draft).toHaveValue("");

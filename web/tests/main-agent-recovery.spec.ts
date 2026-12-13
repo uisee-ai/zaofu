@@ -1,9 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
-import { installUiFixture, pinThreadSidebar } from "./ui-alignment.fixture";
+import { installUiFixture, openThreadSidebar } from "./ui-alignment.fixture";
 
 test.use({ viewport: { width: 1440, height: 960 }, locale: "en-US" });
 
 async function openPanel(page: Page) {
+  await openThreadSidebar(page);
   await expect(page.getByTestId("mb-thread-item-cart")).toHaveClass(/is-active/);
   if (!await page.getByTestId("mb-right-surface").isVisible()) await page.getByTestId("mb-toggle-right-btn").click();
   await page.getByTestId("mb-surface-tab-operations").click();
@@ -63,7 +64,6 @@ async function setup(page: Page) {
     return route.fulfill({ json: { status: "requested", event_id: "evt-retry" } });
   });
   await page.goto("/?project=ui-review&page=chat");
-  await pinThreadSidebar(page);
   await openPanel(page);
   return { answers, retries, errors };
 }

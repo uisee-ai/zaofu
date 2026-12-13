@@ -41,42 +41,44 @@ async function openChat(page: Page) {
   await expect(header).toContainText(cart.title);
   await expect(page.getByTestId("mb-turn-assistant")).toContainText("5 秒撤销");
   return { ...fixture, created, orders, header, toggle: page.getByTestId("mb-thread-toggle"),
-    sidebar: page.getByTestId("mb-sidebar"), pin: page.getByTestId("mb-thread-pin-toggle") };
+    sidebar: page.getByTestId("mb-sidebar") };
 }
 
-test("a temporary thread list dismisses on Escape and selection, only a pinned list survives reload", async ({ page }, info) => {
-  const { header, sidebar, toggle, pin, writes, errors } = await openChat(page);
+test("one toggle opens three inline columns and reload always starts closed", async ({ page }, info) => {
+  await page.addInitScript(() => localStorage.setItem("zf.chat.sidebar-pinned.v1", "1"));
+  const { header, sidebar, toggle, writes, errors } = await openChat(page);
   await expect(sidebar).toBeHidden();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
   const fullWidth = await header.evaluate(el => el.clientWidth);
   await page.screenshot({ path: info.outputPath("thread-collapsed.png") });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(sidebar).toBeVisible();
+  await expect(page.getByTestId("mb-thread-pin-toggle")).toHaveCount(0);
+  const nav = await page.getByRole("region", { name: "Navigation rail" }).boundingBox();
+  const list = await sidebar.boundingBox();
+  const chat = await header.boundingBox();
+  expect(nav!.x + nav!.width).toBeLessThanOrEqual(list!.x + 1);
+  expect(list!.x + list!.width).toBeLessThanOrEqual(chat!.x + 1);
+  expect(chat!.width).toBeLessThan(fullWidth);
+  await page.screenshot({ path: info.outputPath("thread-expanded.png") });
+
   const draft = page.getByTestId("mb-composer-textarea");
   await draft.fill("如果用户撤销，恢复原数量。");
-  await toggle.press("Enter");
-  await expect(sidebar).toBeVisible();
-  expect(await header.evaluate(el => el.clientWidth)).toBe(fullWidth);
-  await page.screenshot({ path: info.outputPath("thread-temporary.png") });
   await page.keyboard.press("Escape");
-  await expect(sidebar).toBeHidden();
-  await expect(toggle).toBeFocused();
-  await expect(draft).toHaveValue("如果用户撤销，恢复原数量。");
-  await toggle.click();
+  await expect(sidebar).toBeVisible();
   await page.getByTestId("mb-thread-item-orders").getByText("订单同步").click();
   await expect(header).toContainText("订单同步");
   await expect(draft).toHaveValue("");
-  await expect(sidebar).toBeHidden();
-
-  await toggle.click();
-  await pin.click();
+  await expect(sidebar).toBeVisible();
   await page.getByTestId("mb-thread-item-cart").getByText("购物车小计").click();
-  await expect(header).toContainText("购物车小计");
   await expect(draft).toHaveValue("如果用户撤销，恢复原数量。");
-  await expect(sidebar).toBeVisible();
-  await page.reload();
-  await expect(sidebar).toBeVisible();
-  await expect(page.getByTestId("mb-turn-assistant")).toContainText("5 秒撤销");
-  expect(await header.evaluate(el => el.clientWidth)).toBeLessThan(fullWidth);
-  await page.screenshot({ path: info.outputPath("thread-pinned.png") });
   await toggle.click();
+  await expect(sidebar).toBeHidden();
+  expect(await header.evaluate(el => el.clientWidth)).toBe(fullWidth);
+  await expect(draft).toHaveValue("如果用户撤销，恢复原数量。");
+  await toggle.press("Enter");
+  await expect(sidebar).toBeVisible();
   await page.reload();
   await expect(header).toContainText("购物车小计");
   await expect(sidebar).toBeHidden();
@@ -84,31 +86,26 @@ test("a temporary thread list dismisses on Escape and selection, only a pinned l
   expect(errors).toEqual([]);
 });
 
-test("the temporary list keeps context open and closes on outside click or search selection", async ({ page }) => {
-  const { toggle, sidebar, header, pin, errors } = await openChat(page);
+test("desktop keeps the thread list open while typing and selecting a search result", async ({ page }) => {
+  const { toggle, sidebar, header, errors } = await openChat(page);
   await page.route("**/main-bot/search?**", route => route.fulfill({ json: {
     items: [{ thread_id: "orders", thread_title: "订单同步", role: "user",
       message_id: "result", snippet: "请<mark>同步</mark>订单" }],
   } }));
   await page.getByTestId("mb-toggle-right-btn").click();
   await toggle.click();
-  await page.keyboard.press("Escape");
-  await expect(sidebar).toBeHidden();
   await expect(page.getByTestId("mb-right-surface")).toBeVisible();
-  await toggle.click();
   const draft = page.getByTestId("mb-composer-textarea");
   await draft.click();
   await expect(draft).toBeFocused();
-  await expect(sidebar).toBeHidden();
-  await toggle.click();
-  await pin.click();
-  await expect(pin).toHaveAttribute("aria-pressed", "true");
-  await pin.click();
-  await expect(pin).toHaveAttribute("aria-pressed", "false");
+  await expect(sidebar).toBeVisible();
   await page.getByTestId("mb-fts-search-input").fill("同步");
   await page.getByTestId("mb-fts-search-results").getByText("订单同步").click();
   await expect(header).toContainText("订单同步");
+  await expect(sidebar).toBeVisible();
+  await toggle.click();
   await expect(sidebar).toBeHidden();
+  await expect(page.getByTestId("mb-right-surface")).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -150,15 +147,16 @@ test("a pending count clears when a reply arrives and the unread indicator survi
   const row = page.getByTestId("mb-thread-item-orders");
   await expect(row).toHaveAttribute("data-unread", "true");
   await row.getByText("订单同步").click();
+  await expect(row).toHaveAttribute("data-unread", "false");
+  await toggle.click();
   await expect(sidebar).toBeHidden();
   await expect(toggle).toHaveAttribute("data-unread", "false");
   expect(errors).toEqual([]);
 });
 
-test("a narrow viewport ignores the desktop pin without overwriting it", async ({ page }, info) => {
-  const { toggle, sidebar, pin, header, errors } = await openChat(page);
+test("mobile selection returns to chat without changing the desktop layout", async ({ page }, info) => {
+  const { toggle, sidebar, header, errors } = await openChat(page);
   await toggle.click();
-  await pin.click();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(sidebar).toBeHidden();
   await expect(toggle).toBeInViewport();
@@ -166,24 +164,25 @@ test("a narrow viewport ignores the desktop pin without overwriting it", async (
   expect(await header.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
   await toggle.click();
   await expect(sidebar).toBeVisible();
-  await expect(pin).toBeHidden();
   await sidebar.getByTestId("mb-new-chat-menu-btn").click();
   await expect(sidebar.getByTestId("mb-new-scratch-btn")).toBeInViewport({ ratio: 0.99 });
   await page.keyboard.press("Escape");
   await expect(sidebar).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(toggle).toBeFocused();
+  await toggle.click();
+  await page.getByTestId("mb-thread-item-orders").getByText("订单同步").click();
+  await expect(sidebar).toBeHidden();
+  await expect(header).toContainText("订单同步");
   await page.setViewportSize(desktop);
   await expect(sidebar).toBeVisible();
-  await expect(pin).toBeVisible();
   expect(errors).toEqual([]);
 });
 
-test("pinned and context panels leave header actions reachable on a small desktop", async ({ page }, info) => {
-  const { toggle, pin, header } = await openChat(page);
+test("small desktops can switch between the list and context without clipping actions", async ({ page }, info) => {
+  const { toggle, sidebar, header } = await openChat(page);
   await page.setViewportSize({ width: 1024, height: 800 });
   await toggle.click();
-  await pin.click();
   await page.getByTestId("mb-toggle-right-btn").click();
   await expect(page.getByTestId("mb-right-surface")).toBeVisible();
   await expect(page.getByTestId("mb-sidebar")).toBeHidden();
@@ -193,5 +192,10 @@ test("pinned and context panels leave header actions reachable on a small deskto
   expect(await header.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
   await page.keyboard.press("Escape");
   await page.getByTestId("mb-toggle-right-btn").click();
-  await expect(pin).toHaveAttribute("aria-pressed", "true");
+  await expect(sidebar).toBeVisible();
+  await page.getByTestId("mb-toggle-right-btn").click();
+  await expect(sidebar).toBeHidden();
+  await toggle.click();
+  await expect(sidebar).toBeVisible();
+  await expect(page.getByTestId("mb-right-surface")).toBeHidden();
 });

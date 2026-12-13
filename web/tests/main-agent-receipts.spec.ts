@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { installUiFixture, pinThreadSidebar } from "./ui-alignment.fixture";
+import { installUiFixture, openThreadSidebar } from "./ui-alignment.fixture";
 
 test.use({ viewport: { width: 1440, height: 960 }, locale: "en-US" });
 
@@ -14,7 +14,7 @@ async function openThread(page: Page) {
     backend: "codex-headless", models: [{ model: "gpt", label: "GPT", default: true, default_effort: "medium", efforts: ["medium"] }],
   } }));
   await page.goto("/?project=ui-review&page=chat");
-  await pinThreadSidebar(page);
+  await openThreadSidebar(page);
   await expect(page.getByTestId("mb-thread-item-orders")).toHaveClass(/is-active/);
   return fixture;
 }
@@ -47,6 +47,7 @@ test("lost response survives refresh, stays in its original thread and checking 
   expect(JSON.stringify(stored)).not.toContain(text);
   await page.reload();
   await expect(panel).toBeVisible();
+  await openThreadSidebar(page);
   await page.getByTestId("mb-thread-item-other").getByText("Other").click();
   await expect(panel).toHaveCount(0);
   await page.getByTestId("mb-thread-item-orders").getByText("Orders").click();

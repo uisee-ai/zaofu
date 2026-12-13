@@ -43,8 +43,6 @@ interface ThreadAttentionSidebarProps {
   onPromoteScratch: (thread: MainBotThreadSummary) => Promise<void>;
   onSettleThread: (thread: MainBotThreadSummary) => Promise<void>;
   onArchiveThread: (thread: MainBotThreadSummary) => Promise<void>;
-  pinned: boolean;
-  onTogglePinList: () => void;
 }
 
 function renderHighlightedSnippet(snippet: string) {
@@ -84,8 +82,6 @@ export function ThreadAttentionSidebar({
   onClose,
   onSelectThread,
   newChatActions,
-  pinned,
-  onTogglePinList,
   onRenameThread,
   onTogglePin,
   onPromoteScratch,
@@ -368,16 +364,9 @@ export function ThreadAttentionSidebar({
         <div className="mb-sidebar-cta-row">
           <strong>{t("Conversations")}</strong>
           {newChatActions}
-          {onClose ? (
+          {onClose && (
             <button type="button" className="mb-icon-btn" aria-label={t("Close thread list")} onClick={onClose}>
               <X size={16} />
-            </button>
-          ) : (
-            <button type="button" className={`mb-icon-btn ${pinned ? "is-active" : ""}`}
-              aria-label={t(pinned ? "Unpin thread list" : "Pin thread list")}
-              title={t(pinned ? "Unpin thread list" : "Pin thread list")}
-              data-testid="mb-thread-pin-toggle" aria-pressed={pinned} onClick={onTogglePinList}>
-              {pinned ? <PinOff size={15} /> : <Pin size={15} />}
             </button>
           )}
         </div>

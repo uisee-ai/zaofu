@@ -221,8 +221,8 @@ For browser validation and real E2E, see [Web Maintenance and E2E Validation](op
 ### Start and switch conversations
 
 - The thread list starts closed. Select **+** beside the title to start a project chat. Open the adjacent menu and choose **New scratch chat** for a temporary conversation.
-- Open the thread list to search or switch conversations. Select a conversation, press Esc or click outside the popover to dismiss it. A dot on the list button indicates unread updates. The number counts conversations that need your input.
-- Pin the list to keep it open across conversations and refreshes in this browser. Closing it from the header clears the pin. On smaller screens, opening the context panel may temporarily hide the list. Close the panel to see the pinned list again. Phones always use a temporary list.
+- Select the thread list button to show project navigation, conversations and chat side by side. The list stays open while you search, switch conversations or type. Select the same button to close it. Reloading starts with the list closed.
+- A dot indicates unread updates. The number counts conversations that need your input. When space is limited, the list and the context panel take turns. On phones, selecting a conversation returns to the chat.
 
 ### Review requirements and track workflows in chat
 

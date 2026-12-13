@@ -23,7 +23,6 @@
 }
 
 .mb-shell {
-  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   flex: 1;
@@ -212,17 +211,6 @@
   min-height: 0;
   border-right: 1px solid var(--border);
   background: var(--sidebar);
-}
-
-.mb-shell.peek-sidebar .mb-sidebar {
-  position: absolute;
-  inset: 48px auto 12px 8px;
-  z-index: 40;
-  width: min(300px, 100% - 16px);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--popover);
-  box-shadow: 0 8px 32px var(--shadow);
 }
 
 .mb-sidebar-head {

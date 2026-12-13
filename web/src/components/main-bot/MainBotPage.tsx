@@ -100,8 +100,7 @@ export function MainBotPage({
   onStashOpened,
 }: MainBotPageProps) {
   const { t } = useUiPreferences();
-  const panels = useChatPanels();
-  const { shell, compact, sidebarOpen, rightOpen, setRightOpen, toggleSidebar, closeThreadList } = panels;
+  const { shell, compact, sidebarOpen, rightOpen, setRightOpen, toggleSidebar, closeMobileList } = useChatPanels();
   const { overview, activeThreadId, setActiveThreadId, includeArchived, setIncludeArchived, loadOverview } =
     useThreadOverview(projectId, onNeedsYouCountChange);
   const [memory, setMemory] = useState<MainBotMemoryResponse | null>(null);
@@ -703,7 +702,7 @@ export function MainBotPage({
     if (target) setDraft(turn.content, target);
   };
 
-  const newChat = <NewChatActions key={effectiveThreadId} onCreate={scope => { closeThreadList(); void handleCreateThread(scope); }} />;
+  const newChat = <NewChatActions key={effectiveThreadId} onCreate={scope => { closeMobileList(); void handleCreateThread(scope); }} />;
   return (
     <DeliveryContext.Provider value={delivery}>
     <TurnDiffContext.Provider value={{ turns: diff?.turns, open: id => {
@@ -712,7 +711,7 @@ export function MainBotPage({
     } }}>
     <div
       ref={shell}
-      className={`mb-shell ${panels.sidebarClass} ${rightOpen ? "has-right" : ""}`}
+      className={`mb-shell ${sidebarOpen ? "has-sidebar" : ""} ${rightOpen ? "has-right" : ""}`}
       data-testid="main-bot-page"
     >
       {/* LEFT RAIL: Attention Sidebar */}
@@ -726,9 +725,8 @@ export function MainBotPage({
           gitHooks={overview?.git_hooks}
           includeArchived={includeArchived}
           onToggleIncludeArchived={() => setIncludeArchived((v) => !v)}
-          onClose={panels.canPin ? undefined : closeThreadList}
-          onSelectThread={(tid) => { closeThreadList(); setActiveThreadId(tid); }}
-          pinned={panels.docked} onTogglePinList={panels.togglePin}
+          onClose={compact ? closeMobileList : undefined}
+          onSelectThread={(tid) => { closeMobileList(); setActiveThreadId(tid); }}
           newChatActions={compact && newChat}
           onRenameThread={handleRenameThread}
           onTogglePin={handleTogglePin}

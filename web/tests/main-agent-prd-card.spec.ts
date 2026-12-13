@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { expect, test } from "@playwright/test";
-import { installUiFixture, pinThreadSidebar } from "./ui-alignment.fixture";
+import { installUiFixture, openThreadSidebar } from "./ui-alignment.fixture";
 
 test("a chat shows only its latest pending PRD and approves the exact reviewed version", async ({ page }) => {
   const { errors } = await installUiFixture(page);
@@ -56,7 +56,7 @@ test("a chat shows only its latest pending PRD and approves the exact reviewed v
       preflight: "ready", task_contract_digest: "cart-task", acceptance: ["7 × 3 = 21"] } });
   });
   await page.goto("/?project=ui-review&page=chat");
-  await pinThreadSidebar(page);
+  await openThreadSidebar(page);
   await page.getByTestId("mb-thread-item-orders").getByText("Orders").click();
   const card = page.getByTestId("mb-prd-review-card");
   await page.getByTestId("mb-header-more-btn").click();

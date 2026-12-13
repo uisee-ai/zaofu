@@ -77,8 +77,6 @@ export const CHINESE_MESSAGES: Record<string, string> = {
   "Settled & Archived": "已结束和归档",
   "Hide thread sidebar": "隐藏对话列表",
   "Show thread sidebar": "显示对话列表",
-  "Pin thread list": "固定对话列表",
-  "Unpin thread list": "取消固定对话列表",
   "Conversations": "对话列表",
   "Search messages": "搜索消息",
   "Search results": "搜索结果",

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { installUiFixture, pinThreadSidebar } from "./ui-alignment.fixture";
+import { installUiFixture, openThreadSidebar } from "./ui-alignment.fixture";
 
 test.use({ locale: "zh-CN", viewport: { width: 1440, height: 960 } });
 
@@ -67,7 +67,7 @@ test("the PRD and its receipt stay with the originating response across reloads 
   await expect(card).toBeVisible();
   await expect(page.getByTestId("mb-prd-review-card")).toHaveCount(1);
   await page.screenshot({path:info.outputPath("reply-review.png")});
-  await pinThreadSidebar(page);
+  await openThreadSidebar(page);
   await page.getByTestId("mb-thread-item-other").click();
   await expect(page.getByTestId("mb-prd-review-card")).toHaveCount(0);
   approve();

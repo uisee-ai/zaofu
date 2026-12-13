@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { installUiFixture, pinThreadSidebar } from "./ui-alignment.fixture";
+import { installUiFixture, openThreadSidebar } from "./ui-alignment.fixture";
 
 test.use({ viewport: { width: 1220, height: 840 }, locale: "en-US" });
 
@@ -142,7 +142,7 @@ test("missing live support falls back visibly and a late ack cannot affect anoth
   await expect(page.getByText(/Live updates unavailable/)).toBeVisible();
   await draft.press("Enter");
   await draft.fill("unsent");
-  await pinThreadSidebar(page);
+  await openThreadSidebar(page);
   await page.getByTestId("mb-thread-item-two").getByText("two").click();
   await expect(draft).toHaveValue("");
   await draft.fill("two");
