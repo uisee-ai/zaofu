@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from zf.web.agent_runtime_db import connect, dumps, transaction, utc_now
+from zf.web.agent_runtime_db import connect, dumps, loads, transaction, utc_now
 from zf.web.agent_turn_contract import (
     AgentTurnConflict,
     AgentTurnNotFound,
@@ -22,12 +23,88 @@ class AgentTurnLifecycleMixin:
 
     state_dir: Path
 
+    def queue_source(self, project_id: str, queue_id: str, *, state: str = "queued") -> dict[str, Any] | None:
+        """Find a stopped source in the exact scope before trying to drain after a queue mutation."""
+        with connect(self.state_dir) as conn:
+            row = conn.execute(
+                "SELECT t.* FROM webchat_turn t JOIN webchat_queue q ON q.source_turn_id = t.turn_id "
+                "AND q.project_id = t.project_id AND q.conversation_id = t.conversation_id "
+                "AND q.thread_id = t.thread_id WHERE q.project_id = ? AND q.queue_id = ? AND q.state = ?",
+                (project_id, queue_id, state),
+            ).fetchone()
+        return decode_runtime_row(row) if row and row["state"] in TURN_TERMINAL_STATES else None
+
+    def claim_next_queue(
+        self, *, project_id: str, conversation_id: str, thread_id: str, claimed_turn_id: str,
+        is_leased: Callable[[str], bool] | None = None,
+    ) -> dict[str, Any] | None:
+        """Serialize auto-dispatch with other drains, edit leases and native promotion."""
+        scope = (project_id, conversation_id, thread_id)
+        where = "project_id = ? AND conversation_id = ? AND thread_id = ?"
+        with transaction(self.state_dir) as conn:
+            terminal = ",".join("?" for _ in TURN_TERMINAL_STATES)
+            if conn.execute(
+                f"SELECT 1 FROM webchat_turn WHERE {where} AND state NOT IN ({terminal}) "
+                f"UNION ALL SELECT 1 FROM webchat_queue q WHERE {where} AND (state = 'steering' "
+                "OR (state = 'claimed' AND NOT EXISTS "
+                "(SELECT 1 FROM webchat_turn t WHERE t.turn_id = q.claimed_turn_id))) LIMIT 1",
+                (*scope, *TURN_TERMINAL_STATES, *scope),
+            ).fetchone():
+                return None
+            row = conn.execute(
+                f"SELECT queue_id FROM webchat_queue WHERE {where} AND state = 'queued' "
+                "ORDER BY queue_position NULLS LAST, created_at, queue_id LIMIT 1", scope,
+            ).fetchone()
+            if row is None or (is_leased and is_leased(row["queue_id"])):
+                return None
+            conn.execute(
+                "UPDATE webchat_queue SET state = 'claimed', claimed_turn_id = ?, updated_at = ? "
+                "WHERE queue_id = ? AND state = 'queued'",
+                (claimed_turn_id, utc_now(), row["queue_id"]),
+            )
+            return decode_runtime_row(conn.execute(
+                "SELECT * FROM webchat_queue WHERE queue_id = ?", (row["queue_id"],),
+            ).fetchone())
+
+    @staticmethod
+    def _reserve_queue_steer(
+        conn: sqlite3.Connection, turn: sqlite3.Row, queue_id: str, message: str,
+        is_leased: Callable[[str], bool] | None,
+    ) -> None:
+        item = conn.execute(
+            "SELECT * FROM webchat_queue WHERE queue_id = ? AND project_id = ? "
+            "AND conversation_id = ? AND thread_id = ? AND state = 'queued' AND message = ?",
+            (queue_id, turn["project_id"], turn["conversation_id"], turn["thread_id"], message),
+        ).fetchone()
+        if item is None or (is_leased and is_leased(queue_id)):
+            raise AgentTurnConflict("queued item changed or is being edited")
+        queued = loads(item["request_json"], {})
+        request = loads(turn["request_json"], {})
+        active = request.get("payload", request)
+        if (queued.get("checkout_id") or "") != (active.get("checkout_id") or "") or any(
+            queued.get(field) and queued[field] != turn[field] for field in ("backend", "permission_profile")
+        ):
+            raise AgentTurnConflict("queued item belongs to a different checkout, provider or permission profile")
+        if any(queued.get(field) for field in ("attachments", "attachment_refs", "image_inputs")):
+            raise AgentTurnConflict("attachments require a new turn")
+        conn.execute(
+            "UPDATE webchat_queue SET state = 'steering', claimed_turn_id = ?, updated_at = ? WHERE queue_id = ?",
+            (turn["turn_id"], utc_now(), queue_id),
+        )
+
     def reconcile_queue_claims(self) -> int:
         """Requeue claims that crashed before their destination turn existed."""
 
         updated = 0
         now = utc_now()
         with transaction(self.state_dir) as conn:
+            # A process lost during provider I/O cannot safely infer rejection or resend.
+            conn.execute(
+                "UPDATE webchat_control_receipt SET status = 'unknown' WHERE operation = 'steer' "
+                "AND status = 'pending' AND json_extract(payload_json, '$.queue_id') IN "
+                "(SELECT queue_id FROM webchat_queue WHERE state = 'steering')"
+            )
+            conn.execute("UPDATE webchat_queue SET state = 'unconfirmed', updated_at = ? WHERE state = 'steering'", (now,))
             rows = conn.execute(
                 "SELECT queue_id, claimed_turn_id FROM webchat_queue WHERE state = 'claimed'",
             ).fetchall()
@@ -101,7 +178,7 @@ class AgentTurnLifecycleMixin:
         if status not in {"delivered", "unavailable", "rejected", "unknown"}:
             raise ValueError("invalid steer outcome")
         with transaction(self.state_dir) as conn:
-            conn.execute(
+            changed = conn.execute(
                 "UPDATE webchat_control_receipt SET status = ? "
                 "WHERE receipt_id = ? AND operation = 'steer' AND status = 'pending'",
                 (status, receipt_id),
@@ -111,7 +188,16 @@ class AgentTurnLifecycleMixin:
             ).fetchone()
             if row is None:
                 raise AgentTurnNotFound(receipt_id)
-            return decode_runtime_row(row) or {}
+            receipt = decode_runtime_row(row) or {}
+            queue_id = receipt["payload"].get("queue_id")
+            if changed.rowcount and queue_id:
+                state = {"delivered": "completed", "unknown": "unconfirmed"}.get(status, "queued")
+                conn.execute(
+                    "UPDATE webchat_queue SET state = ?, claimed_turn_id = ?, updated_at = ? "
+                    "WHERE queue_id = ? AND state = 'steering' AND claimed_turn_id = ?",
+                    (state, "" if state == "queued" else receipt["turn_id"], utc_now(), queue_id, receipt["turn_id"]),
+                )
+            return receipt
 
     def list_control_receipts(
         self,

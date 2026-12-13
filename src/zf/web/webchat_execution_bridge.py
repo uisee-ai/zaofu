@@ -279,19 +279,12 @@ def safe_dispatch_next_durable_webchat_queue(
         from zf.web.main_bot_runtime import QUEUE_EDIT_LEASES
 
         turn_store = AgentTurnStore(state_dir)
-        pending_queue = turn_store.list_queue(
-            project_id=project_id,
-            conversation_id=conversation_id,
-            thread_id=thread_id,
-            include_terminal=False,
-        )
-        if pending_queue and QUEUE_EDIT_LEASES.is_leased(str(pending_queue[0].get("queue_id") or "")):
-            return None
         item = turn_store.claim_next_queue(
             project_id=project_id,
             conversation_id=conversation_id,
             thread_id=thread_id,
             claimed_turn_id=str(uuid.uuid4()),
+            is_leased=QUEUE_EDIT_LEASES.is_leased,
         )
         if item is None:
             return None
@@ -312,6 +305,12 @@ def safe_dispatch_next_durable_webchat_queue(
             "source_queue_id": queue_id,
             "sync": False,
         }
+        if not payload.get("attachment_refs"):
+            # Queued drafts carry file chips and inline images separately. The provider reads attachment_refs.
+            payload["attachment_refs"] = [
+                ref for field in ("attachments", "image_inputs") if isinstance(payload.get(field), list)
+                for ref in payload[field]
+            ]
         requested = writer.emit(
             "web.action.requested",
             actor="web",

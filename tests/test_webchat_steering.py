@@ -58,6 +58,30 @@ def test_queue_replays_only_the_original_turn_and_input(running):
     assert len(store.list_queue(project_id="default")) == 1
 
 
+def test_runtime_advertises_only_a_live_matching_steer_target(running):
+    web, _, key, _ = running
+    path = "/api/projects/default/webchat/runtime?conversation_id=cart&thread_id="
+
+    def ready(thread="A"):
+        return web.get(path + thread).json()["capabilities"]["native_steer"]
+
+    class Process:
+        pid = 123
+        steer_ready = False
+
+        def steer(self, message):
+            pytest.fail("reading capabilities should never send input")
+
+    process = Process()
+    assert not ready()
+    with agent_session_process(key, provider="codex", process=process):
+        assert not ready()
+        process.steer_ready = True
+        assert ready()
+        assert not ready("other")
+    assert not ready()
+
+
 def test_no_live_turn_is_not_sent_or_implicitly_queued(running):
     web, url, key, store = running
     assert web.post(url, json={**REQUEST, "message": ""}).status_code == 409

@@ -19,7 +19,7 @@ async function openAgent(page: Page, running = false) {
   });
   if (running) await page.route("**/webchat/runtime?**", async (route) => {
     await route.fulfill({ json: {
-      capabilities: { native_steer: true }, turns: [{ turn_id: "running-turn", state: "running", backend: "codex-headless" }],
+      capabilities: { native_steer: true }, turns: [{ turn_id: "running-turn", current_attempt_id: "live", state: "running", backend: "codex-headless" }],
       messages: [], interactions: [], queue: [], threads: [], artifacts: [],
     } });
   });
@@ -79,21 +79,24 @@ test("one picker browses agents, favorites a model and dispatches the selected m
   expect(errors).toEqual([]);
 });
 
-test("compact composer leaves stop and queue visible and places steering under Add", async ({ page }) => {
+test("compact composer changes the primary action and keeps steering out of Add", async ({ page }) => {
   const { writes } = await openAgent(page, true);
   await expect(page.getByTestId("mb-stop-btn")).toBeVisible();
-  await expect(page.getByTestId("mb-queue-btn")).toBeVisible();
+  await expect(page.getByTestId("mb-queue-btn")).toHaveCount(0);
   await expect(page.getByTestId("mb-steer-btn")).toHaveCount(0);
   await page.getByRole("button", { name: "Add to message" }).click();
-  await expect(page.getByTestId("mb-steer-btn")).toBeDisabled();
+  await expect(page.getByTestId("mb-steer-btn")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Attach credential reference" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Secret vault" })).toHaveCount(0);
   await page.getByRole("button", { name: /Context usage/ }).click();
   await expect(page.getByTestId("mb-quick-compact-btn")).toBeVisible();
   await page.keyboard.press("Escape");
   await page.getByTestId("mb-composer-textarea").fill("Review the tests first");
-  await page.getByRole("button", { name: "Add to message" }).click();
+  await expect(page.getByTestId("mb-stop-btn")).toHaveCount(0);
+  await expect(page.getByTestId("mb-queue-btn")).toBeVisible();
+  await page.keyboard.down("Control");
   await page.getByTestId("mb-steer-btn").click();
+  await page.keyboard.up("Control");
   await expect.poll(() => writes.find((w) => w.path.includes("running-turn"))?.body).toMatchObject({
     operation: "steer", message: "Review the tests first",
   });
@@ -164,8 +167,7 @@ test("a refused steer keeps the draft and explicitly queues the next turn once",
     return route.fulfill({ json: { ok: true, item: { queue_id: "queued" } } });
   });
   await input.fill("Check quantity 4");
-  await page.getByRole("button", { name: "Add to message" }).click();
-  await page.getByTestId("mb-steer-btn").click();
+  await input.press("Control+Enter");
   await expect(page.getByTestId("mb-status-banner")).toContainText("Retry or queue");
   await expect(input).toHaveValue("Check quantity 4");
   expect(queues).toHaveLength(0);
@@ -185,8 +187,7 @@ test("a stale attempt keeps the draft and does not ask to poll a missing receipt
     route.fulfill({ status: 409, json: { detail: "active attempt changed" } }));
   const input = page.getByTestId("mb-composer-textarea");
   await input.fill("Use the new quantity");
-  await page.getByRole("button", { name: "Add to message" }).click();
-  await page.getByTestId("mb-steer-btn").click();
+  await input.press("Control+Enter");
   await expect(page.getByTestId("mb-status-banner")).toContainText("active turn changed");
   await expect(input).toHaveValue("Use the new quantity");
   await expect(page.getByTestId("mb-delivery-check")).toHaveCount(0);
@@ -211,8 +212,7 @@ test("an uncertain steer rechecks the original receipt and never clears newer in
   });
   const input = page.getByTestId("mb-composer-textarea");
   await input.fill("Use the new quantity");
-  await page.getByRole("button", { name: "Add to message" }).click();
-  await page.getByTestId("mb-steer-btn").click();
+  await input.press("Control+Enter");
   const check = page.getByTestId("mb-delivery-check");
   await expect(check).toBeVisible();
   await expect(page.getByTestId("mb-queue-btn")).toBeDisabled();

@@ -727,12 +727,6 @@
   border-color: var(--brand);
 }
 
-.mb-during-run-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
 .mb-send-btn {
   display: inline-flex;
   align-items: center;
@@ -817,25 +811,12 @@
   gap: 8px;
 }
 
-/* 2-Stage Force Stop & Edit-and-Rewind Modal */
-.mb-btn-force-stop {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
-  border: 1px solid var(--err);
-  border-radius: 8px;
+.mb-send-btn.mb-btn-force-stop {
   background: var(--err);
   color: var(--brand-foreground);
-  font-size: var(--text-12);
-  font-weight: var(--font-weight-semibold);
-  cursor: pointer;
 }
 
-.mb-btn-force-stop:hover {
-  filter: brightness(0.92);
-}
-
+/* Edit-and-Rewind Modal */
 .mb-rewind-modal {
   width: min(560px, 100%);
   max-height: calc(100dvh - 32px);

@@ -1,4 +1,4 @@
-import { Building2, LockKeyhole, KeyRound, Check, Globe2, Palette, Clock3, Sun, Moon, Monitor } from "lucide-react";
+import { Building2, MessageSquare, LockKeyhole, KeyRound, Check, Globe2, Palette, Clock3, Sun, Moon, Monitor } from "lucide-react";
 import { useState } from "react";
 import type { ReactNode, CSSProperties } from "react";
 import type { Snapshot } from "../../api/types";
@@ -10,6 +10,7 @@ import type { UiPreferences } from "../../lib/uiPreferences";
 
 const SECTIONS = [
   { id: "workspace", label: "Workspace", icon: Building2 },
+  { id: "chat", label: "Chat input", icon: MessageSquare },
   { id: "appearance", label: "Appearance", icon: Palette },
   { id: "language", label: "Language", icon: Globe2 },
   { id: "datetime", label: "Date & time", icon: Clock3 },
@@ -81,6 +82,15 @@ export function SettingsPage({ snapshot, localAccount, canChangePassword, projec
           {[["Project name", snapshot?.project.name], ["Project root", snapshot?.project.root], ["State directory", snapshot?.project.state_dir], ["Configuration", "zf.yaml"]].map(([label, value]) =>
             <SettingRow key={label} title={t(label || "")}><span className="settings-readonly">{value || "—"}</span></SettingRow>)}
           <details className="settings-runtime"><summary>{t("Runtime boundary")}</summary><dl><dt>Control plane</dt><dd>zf.yaml</dd><dt>Runtime truth</dt><dd>TaskStore / EventWriter</dd><dt>Web actions</dt><dd>{snapshot?.runtime.actions?.mutation_enabled ? "Token / session gated" : "Read-only"}</dd></dl></details>
+        </>}
+        {section === "chat" && <>
+          <SettingRow title={t("Enter while the agent is responding")}
+            description={t("Use ⌘ Enter or Ctrl Enter for the other action. Shift Enter adds a line.")}>
+            {select("followUpMode", "Enter while the agent is responding", [
+              ["queue", "Queue for the next turn"], ["steer", "Steer current run"],
+            ])}
+          </SettingRow>
+          <p className="settings-footnote">{t("Attachments and messages without live update support go to the next turn.")}</p>
         </>}
         {section === "appearance" && <>
           <p className="settings-description">{t("Choose how ZaoFu looks on this device.")}</p>

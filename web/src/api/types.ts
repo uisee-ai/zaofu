@@ -2877,7 +2877,7 @@ export interface AgentSessionRawOutput {
 export interface WebChatTurn {
   started_at?: string;
   ended_at?: string;
-  request?: { payload?: { model?: string } };
+  request?: { checkout_id?: string; payload?: { model?: string; checkout_id?: string } };
   schema_version: "webchat-turn.v1" | string;
   turn_id: string;
   project_id: string;
@@ -2911,6 +2911,7 @@ export interface WebChatInteraction {
 }
 
 export interface WebChatQueueItem {
+  steer_status?: "pending" | "unknown";
   queue_id: string;
   idempotency_key: string;
   project_id: string;

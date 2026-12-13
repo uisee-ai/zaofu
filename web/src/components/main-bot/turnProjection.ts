@@ -42,7 +42,8 @@ export function serializeComposerChips(
   }
 
   return {
-    composedMessage: [rawText, ...textAttachments].filter(Boolean).join("\n\n"),
+    composedMessage: [rawText, ...textAttachments].filter(Boolean).join("\n\n")
+      || chips.map((chip) => chip.label).join(", "),
     imageInputs,
     attachmentsPayload,
   };

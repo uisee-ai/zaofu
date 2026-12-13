@@ -373,10 +373,11 @@ export function leaseMainBotQueueItem(
   projectId: string,
   queueId: string,
   release = false,
+  owner = "web",
 ): Promise<{ ok: boolean; queue_id: string; leased: boolean }> {
   return mbFetch(projectId, `/queue/${encodeURIComponent(queueId)}/edit-lease`, {
     method: "POST",
-    body: { release, owner: "web" },
+    body: { release, owner },
   });
 }
 
@@ -384,10 +385,11 @@ export function patchMainBotQueueItem(
   projectId: string,
   queueId: string,
   message: string,
+  owner = "web",
 ): Promise<{ ok: boolean; item: Record<string, unknown> }> {
   return mbFetch(projectId, `/queue/${encodeURIComponent(queueId)}`, {
     method: "PATCH",
-    body: { message },
+    body: { message, owner },
   });
 }
 
@@ -395,10 +397,11 @@ export function reorderMainBotQueue(
   projectId: string,
   threadId: string,
   queueIds: string[],
+  conversationId?: string,
 ): Promise<{ ok: boolean; queue_ids: string[] }> {
   return mbFetch(projectId, "/queue/reorder", {
     method: "POST",
-    body: { thread_id: threadId, queue_ids: queueIds },
+    body: { thread_id: threadId, queue_ids: queueIds, conversation_id: conversationId },
   });
 }
 

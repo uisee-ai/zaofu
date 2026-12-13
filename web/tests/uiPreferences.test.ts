@@ -4,6 +4,8 @@ assert(readPreferences({ getItem: (key) => key === "zf.themeMode" ? "dark" : nul
 assert(readPreferences({ getItem: (key) => key === UI_PREFERENCES_KEY ? '{"theme":"light","taskDensity":"compact"}' : "dark" }).theme === "light", "new preferences override legacy theme");
 assert(readPreferences({ getItem: () => { throw new Error("denied"); } }).theme === "system", "storage denial recovers");
 assert(readPreferences({ getItem: (key) => key === UI_PREFERENCES_KEY ? "{broken" : "dark" }).theme === "dark", "corrupt preference document recovers legacy theme");
+assert(normalizePreferences({ followUpMode: "invalid" }).followUpMode === "queue", "queue follow-ups by default");
+assert(readPreferences({ getItem: () => '{"followUpMode":"steer"}' }).followUpMode === "steer", "restore live follow-ups");
 const sanitized = normalizePreferences({ accent: "invalid", timeZone: "Mars", motion: "invalid", theme: "dark" });
 assert(sanitized.theme === "dark" && sanitized.accent === "indigo" && sanitized.timeZone === "system", "invalid individual fields recover without erasing valid values");
 assert(resolvedLanguage(DEFAULT_PREFERENCES, "zh-TW") === "zh-CN", "system Chinese locale resolves");

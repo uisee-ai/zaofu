@@ -5,6 +5,7 @@ workspace diff/files, MEMORY.md, zero-transcript secrets, and safe HTML preview.
 
 from __future__ import annotations
 
+from asyncio import get_running_loop
 import os
 import uuid
 from collections.abc import Callable
@@ -38,8 +39,8 @@ from zf.web.main_bot_memory import (
     sanitize_inline_html_prologue,
 )
 from zf.web.main_bot_runtime import (
-    QUEUE_EDIT_LEASES,
     build_turn_diagnostics,
+    lease_queued_item,
     provider_model_catalog,
     reorder_queued_items,
     update_queued_item,
@@ -95,6 +96,7 @@ def build_main_bot_router(
     session_cookie: Callable[[Request], str | None],
     default_project_id: str = "",
     web_action: Callable[..., dict[str, Any]] | None = None,
+    dispatch_queue: Callable[[Any, dict[str, Any]], dict[str, Any] | None] | None = None,
 ) -> APIRouter:
     from zf.web.main_bot_delivery_routes import build_delivery_router
     from zf.web.main_bot_evidence import build_project_evidence_router
@@ -556,6 +558,10 @@ def build_main_bot_router(
         })
         return JSONResponse(res)
 
+    def wake_after_edit(ctx: Any, project_id: str, queue_id: str) -> None:
+        if dispatch_queue and (source := AgentTurnStore(ctx.state_dir).queue_source(project_id, queue_id)):
+            dispatch_queue(ctx, source)
+
     @router.post("/api/projects/{project_id}/main-bot/queue/{queue_id}/edit-lease")
     async def lease_queue_item(
         project_id: str,
@@ -568,10 +574,24 @@ def build_main_bot_router(
         if denied is not None:
             return denied
         payload = await _request_json(request)
-        if payload.get("release") is True:
-            QUEUE_EDIT_LEASES.release(queue_id)
-            return JSONResponse({"ok": True, "queue_id": queue_id, "leased": False})
-        lease = QUEUE_EDIT_LEASES.acquire(queue_id, owner=str(payload.get("owner") or "web"))
+        ctx = resolve_ctx(project_id)
+        try:
+            lease = lease_queued_item(
+                ctx.state_dir, project_id=project_id, queue_id=queue_id,
+                owner=str(payload.get("owner") or "web"), release=payload.get("release") is True,
+            )
+        except KeyError:
+            raise HTTPException(404, "queued item not found") from None
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        if lease["leased"] and dispatch_queue:
+            # An editor can disappear without releasing. Recheck the stored item and the
+            # current lease at admission, even if the source turn finished long ago.
+            loop = get_running_loop()
+            loop.call_later(lease["ttl_seconds"] + 0.1, loop.run_in_executor, None,
+                            wake_after_edit, ctx, project_id, queue_id)
+        elif not lease["leased"]:
+            await run_in_threadpool(wake_after_edit, ctx, project_id, queue_id)
         return JSONResponse({"ok": True, **lease})
 
     @router.patch("/api/projects/{project_id}/main-bot/queue/{queue_id}")
@@ -588,11 +608,15 @@ def build_main_bot_router(
         ctx = resolve_ctx(project_id)
         payload = await _request_json(request)
         try:
-            item = update_queued_item(ctx.state_dir, project_id=project_id, queue_id=queue_id, message=str(payload.get("message") or ""))
+            item = update_queued_item(
+                ctx.state_dir, project_id=project_id, queue_id=queue_id,
+                message=str(payload.get("message") or ""), owner=str(payload.get("owner") or "web"),
+            )
         except KeyError:
             raise HTTPException(404, "queued item not found") from None
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
+        await run_in_threadpool(wake_after_edit, ctx, project_id, queue_id)
         return JSONResponse({"ok": True, "item": item})
 
     @router.post("/api/projects/{project_id}/main-bot/queue/reorder")
@@ -607,12 +631,13 @@ def build_main_bot_router(
             return denied
         ctx = resolve_ctx(project_id)
         payload = await _request_json(request)
-        ordered = reorder_queued_items(
-            ctx.state_dir,
-            project_id=project_id,
-            thread_id=str(payload.get("thread_id") or ""),
-            queue_ids=list(payload.get("queue_ids") or []),
-        )
+        try:
+            ordered = reorder_queued_items(
+                ctx.state_dir, project_id=project_id, thread_id=str(payload.get("thread_id") or ""),
+                conversation_id=str(payload.get("conversation_id") or ""), queue_ids=list(payload.get("queue_ids") or []),
+            )
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(409, str(exc)) from exc
         return JSONResponse({"ok": True, "queue_ids": ordered})
 
     @router.get("/api/projects/{project_id}/main-bot/turns/{turn_id}/diagnostics")

@@ -383,6 +383,10 @@ class PooledProcessProxy:
         self._get_thread_id = get_thread_id
         self._get_turn_id = get_turn_id
 
+    @property
+    def steer_ready(self) -> bool:
+        return bool(self._get_thread_id() and self._get_turn_id() and self._server.is_alive())
+
     def steer(self, message: str) -> str:
         """Only steer the turn started by this particular process handle."""
         tid, turn = self._get_thread_id(), self._get_turn_id()

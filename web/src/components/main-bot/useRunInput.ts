@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { controlWebChatTurn, enqueueWebChatMessage, WebChatMutationError } from "../../api/client";
 import { pendingReceipts } from "../../api/mainBotReceipts";
-import type { WebChatTurn } from "../../api/types";
+import type { WebChatQueueItem, WebChatTurn } from "../../api/types";
 import { useUiPreferences } from "../../app/UiPreferences";
 import type { SerializedComposerPayload } from "./turnProjection";
 
@@ -27,6 +27,34 @@ export function useRunInput(projectId: string, conversationId: string, threadId:
   const [uncertain, setUncertain] = useState<Attempt | null>(null);
   const busy = useRef(false);
   const pending = uncertain?.scope === scope ? uncertain : null;
+
+  async function promote(turn: WebChatTurn, item: WebChatQueueItem) {
+    if (busy.current || pendingReceipts(projectId, threadId).some(r => r.kind === "steer")) {
+      return t("Delivery unconfirmed. Check before resending.");
+    }
+    if (item.state !== "queued" || item.thread_id !== threadId || item.project_id !== projectId
+      || item.conversation_id !== conversationId || !turn.current_attempt_id) {
+      return t("The queue changed. Check the latest messages.");
+    }
+    busy.current = true;
+    try {
+      // Reserve this exact queue entry on the server. Never cancel and repost its text.
+      const response = await controlWebChatTurn(projectId, turn.turn_id, {
+        operation: "steer", native_steer: true, queue_id: item.queue_id, message: item.message,
+        expected_attempt_id: turn.current_attempt_id, idempotency_key: crypto.getRandomValues(new Uint32Array(4)).join("-"),
+      }, threadId);
+      const status = (response.receipt as { status?: string } | undefined)?.status;
+      if (status === "delivered") return t("Delivered to the active turn. Verify the final output separately.");
+      if (status === "rejected" || status === "unavailable") return t("Could not send now. The message is still queued.");
+    } catch (error) {
+      if (error instanceof WebChatMutationError && [400, 401, 403, 404, 409, 422].includes(error.status)) {
+        return error.status === 409 ? t("The queue changed. Check the latest messages.") : error.message;
+      }
+    } finally {
+      busy.current = false;
+    }
+    return t("Delivery unconfirmed. Check before resending.");
+  }
 
   async function submit(mode: Attempt["mode"], turn: WebChatTurn | null, input: Input) {
     const message = input.composedMessage;
@@ -87,5 +115,5 @@ export function useRunInput(projectId: string, conversationId: string, threadId:
     setUncertain(request);
     return { notice: t("Delivery unconfirmed. Your draft is saved here."), clearDraft: false };
   }
-  return { pending, submit, dismiss: () => setUncertain(null) };
+  return { pending, submit, promote, dismiss: () => setUncertain(null) };
 }

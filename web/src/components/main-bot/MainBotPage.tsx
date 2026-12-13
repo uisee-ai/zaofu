@@ -22,7 +22,6 @@ import {
   cancelWebChatQueue,
   controlWebChatTurn,
   forkWebChatMessage,
-  getWebChatRuntime,
   postAction,
 } from "../../api/client";
 import {
@@ -35,7 +34,7 @@ import {
   type MainBotThreadSummary,
   type ThreadAttentionBucket,
 } from "../../api/mainBotClient";
-import type { RecentEvent, Snapshot, WebChatInteraction, WebChatRuntime } from "../../api/types";
+import type { RecentEvent, Snapshot, WebChatInteraction } from "../../api/types";
 import { allBoardTasks } from "../../app/shared";
 import type { TerminalHandoffRequest } from "../terminal/TerminalDrawer";
 import { useAgentModelPicker } from "./useAgentModelPicker";
@@ -46,7 +45,7 @@ import { MainBotRightSurface } from "./MainBotRightSurface";
 import { MainBotTimeline } from "./MainBotTimeline";
 import { ThreadAttentionSidebar } from "./ThreadAttentionSidebar";
 import { buildRenderedTurns, serializeComposerChips } from "./turnProjection";
-import { useMainBotEventStream } from "./useMainBotEventStream";
+import { useChatRuntime, useMainBotEventStream } from "./useMainBotEventStream";
 import { useMainBotInteractions } from "./useMainBotInteractions";
 import {
   PERMISSION_TIERS,
@@ -102,7 +101,6 @@ export function MainBotPage({
   const { shell, compact, sidebarOpen, rightOpen, setRightOpen, toggleSidebar, closeThreadList } = useChatPanels();
   const { overview, activeThreadId, setActiveThreadId, includeArchived, setIncludeArchived, loadOverview } =
     useThreadOverview(projectId, onNeedsYouCountChange);
-  const [lastRuntime, setRuntime] = useState<{scope: string; data: WebChatRuntime}>();
   const [memory, setMemory] = useState<MainBotMemoryResponse | null>(null);
 
   // Composer state — default provider is Codex per owner preference
@@ -139,8 +137,9 @@ export function MainBotPage({
   const workflowEvent = events.find(event => event.type?.startsWith("workflow."));
   const history = useThreadWorkflows({ projectId, conversationId, threadId: effectiveThreadId },
     JSON.stringify([workflowEvent?.id, submitted, workflowPreviewTarget?.requestId, rightOpen && rightTab === "workflow"]));
-  const runtimeScope = JSON.stringify([workflowScope, checkoutId]);
-  const runtime = lastRuntime?.scope === runtimeScope ? lastRuntime.data : null;
+  const { runtime, loadRuntime, isCurrent } = useChatRuntime(
+    projectId, conversationId, effectiveThreadId, checkoutId, setOptimisticTurns,
+  );
   const chips = pendingChips.filter((chip) => (!chip.attachmentScope || chip.attachmentScope === workflowScope)
     && (!chip.reviewNotes || chip.reviewNotes.every((note) =>
       note.projectId === projectId && note.threadId === effectiveThreadId && note.checkoutId === checkoutId)));
@@ -173,7 +172,7 @@ export function MainBotPage({
         ...prev,
         {
           id: `term-quote:${Date.now()}`,
-          kind: "quote",
+          kind: "quote", attachmentScope: workflowScope,
           label: "Terminal quote",
           detail: quoted.slice(0, 120),
           value: quoted,
@@ -182,27 +181,6 @@ export function MainBotPage({
       flashStatus("Terminal selection attached to Composer");
     }
   }, [consumeTerminalQuote, flashStatus]);
-
-  const runtimeRequest = useRef(0);
-  const loadRuntime = useCallback(async () => {
-    if (!projectId || !effectiveThreadId) return;
-    try {
-      const request = ++runtimeRequest.current;
-      const data = await getWebChatRuntime(projectId, {
-        conversationId,
-        threadId: effectiveThreadId,
-        surface: "kanban_agent",
-        checkoutId,
-      });
-      if (request !== runtimeRequest.current || (data.project_id && data.project_id !== projectId)
-        || (data.thread_id && data.thread_id !== effectiveThreadId)
-        || (checkoutId && data.checkout_id && data.checkout_id !== checkoutId)) return;
-      setRuntime({scope: runtimeScope, data});
-      setOptimisticTurns([]);
-    } catch {
-      /* ignore transient fetch failure */
-    }
-  }, [projectId, conversationId, effectiveThreadId, checkoutId, runtimeScope]);
 
   const review = useReviewDiff(projectId, effectiveThreadId, checkoutId);
   const { diff, loadDiff } = review;
@@ -230,9 +208,8 @@ export function MainBotPage({
     setPreviewSourceHtml("");
     setSideMessages([]);
     setMatched(null);
+    setStatusBanner("");
   }, [workflowScope]);
-
-  useEffect(() => { void loadRuntime(); }, [loadRuntime]);
 
   // Honor external thread switches triggered from global Cmd+K palette
   useEffect(() => {
@@ -244,13 +221,15 @@ export function MainBotPage({
   const activeTurn = useMemo(
     () =>
       (runtime?.turns ?? []).find((t) =>
-        ["queued", "submitted", "claimed", "running", "streaming", "resume_queued", "retry_wait"].includes(
+        ["queued", "submitted", "claimed", "running", "streaming", "resume_queued", "retry_wait", "waiting_input"].includes(
           String(t.state || ""),
         ),
       ) ?? null,
     [runtime],
   );
 
+  const canSteer = !!activeTurn?.current_attempt_id && activeTurn.state === "running"
+    && runtime?.capabilities?.native_steer === true;
   const pendingInteractions = useMemo<WebChatInteraction[]>(
     () => (runtime?.interactions ?? []).filter((i) => String(i.status || "") === "pending"),
     [runtime],
@@ -310,7 +289,7 @@ export function MainBotPage({
   const { liveStream, clearLiveStream } = useMainBotEventStream({
     events,
     effectiveThreadId,
-    hasActiveRun: Boolean(activeTurn),
+    hasActiveRun: Boolean(activeTurn || runtime?.queue?.some(q => q.state === "queued" || q.steer_status === "pending")),
     onRefreshCore: refreshCore,
     onRefreshArtifacts: refreshArtifacts,
   });
@@ -499,7 +478,7 @@ export function MainBotPage({
 
   // Main Composer submit (handles slash commands + normal send/steer/queue + image/chip serialization)
   const handleSubmit = async (mode: "send" | "steer" | "queue") => {
-    if (sending) return;
+    if (sending || !runtime) return;
     const rawText = draft.trim();
     if (!rawText && chips.length === 0) return;
 
@@ -585,7 +564,7 @@ export function MainBotPage({
           setDraft((value) => value === draft ? "" : value);
           setChips((items) => items.filter((item) => !chips.includes(item)));
         }
-        flashStatus(outcome.notice);
+        if (isCurrent()) flashStatus(outcome.notice);
         await loadRuntime();
       } finally {
         setSending(false);
@@ -646,26 +625,19 @@ export function MainBotPage({
     }
   };
 
-  const handleStopRun = async () => {
-    if (!activeTurn) return;
+  const handleStopRun = async (force = false) => {
+    if (!activeTurn) return false;
     try {
-      await controlWebChatTurn(projectId, activeTurn.turn_id, { operation: "cancel" });
-      flashStatus("Stop signal sent · Force stop unlocks after 10s if unresponsive");
-      await loadRuntime();
+      await controlWebChatTurn(projectId, activeTurn.turn_id, {
+        operation: force ? "force_stop" : "cancel", expected_attempt_id: activeTurn.current_attempt_id,
+      });
+      if (!isCurrent()) return true;
+      if (force) clearLiveStream();
+      await refreshCoreAsync();
+      return true;
     } catch (err) {
-      flashStatus(err instanceof Error ? err.message : "Failed to stop turn");
-    }
-  };
-
-  const handleForceStopRun = async () => {
-    if (!activeTurn) return;
-    try {
-      await controlWebChatTurn(projectId, activeTurn.turn_id, { operation: "force_stop" });
-      clearLiveStream();
-      flashStatus("Force stop executed — active run terminated");
-      await Promise.all([loadRuntime(), loadOverview()]);
-    } catch (err) {
-      flashStatus(err instanceof Error ? err.message : "Failed to force stop turn");
+      if (isCurrent()) flashStatus(err instanceof Error ? err.message : t("Could not stop the turn."));
+      return false;
     }
   };
 
@@ -784,7 +756,7 @@ export function MainBotPage({
               ...prev,
               {
                 id: `reply:${turn.id}`,
-                kind: "quote",
+                kind: "quote", attachmentScope: workflowScope,
                 label: `Reply to ${turn.role === "user" ? "your message" : "Agent"}`,
                 detail: turn.content.slice(0, 100),
                 value: `> ${turn.content.split("\n").slice(0, 4).join("\n> ")}`,
@@ -805,23 +777,25 @@ export function MainBotPage({
         />
 
         <MainBotComposer
+          key={workflowScope}
           projectId={projectId}
           threadId={effectiveThreadId}
           draft={draft}
           onDraftChange={setDraft}
           chips={chips}
           onAddChip={(chip) =>
-            setChips((prev) => (prev.some((c) => c.id === chip.id) ? prev
-              : [...prev, chip.kind === "image" ? { ...chip, attachmentScope: workflowScope } : chip]))
+            setChips((prev) => (prev.some((c) => c.id === chip.id && c.attachmentScope === workflowScope) ? prev
+              : [...prev, { ...chip, attachmentScope: workflowScope }]))
           }
-          onRemoveChip={(id) => setChips((prev) => prev.filter((c) => c.id !== id))}
+          onRemoveChip={(id) => setChips((prev) => prev.filter((c) => c.id !== id || !chips.includes(c)))}
           picker={picker}
           checkout={checkout}
           permissionTier={permissionTier}
           onPermissionTierChange={setPermissionTier}
-          activeRunId={activeTurn?.turn_id ?? null}
-          canSteer={runtime?.capabilities?.native_steer === true}
-          sending={sending}
+          activeTurn={activeTurn}
+          activeRunId={activeTurn?.current_attempt_id || activeTurn?.turn_id || null}
+          canSteer={canSteer}
+          sending={sending || !runtime}
           contextUsage={contextUsage}
           openStash={openStash && !!overview}
           onStashOpened={onStashOpened}
@@ -831,6 +805,7 @@ export function MainBotPage({
           receipts={<MainBotReceipts state={receipts}
             dismiss={(item) => { if (item.id === uncertain?.id) runInput.dismiss(); }}
             onConfirmed={(item, result) => {
+              if (item.kind === "queue" || item.kind === "steer") void loadRuntime();
               if (item.kind === "dispatch" || item.kind === "start") { void loadOverview(); void delivery.refresh(); }
               if (item.id !== uncertain?.id || !runInput.pending) return;
               flashStatus(t(result.status === "provider_received"
@@ -851,7 +826,19 @@ export function MainBotPage({
           )}
           interactionController={reviews.dock}
           hasPendingInteractions={reviews.hasDock}
-          queue={runtime?.queue ?? []}
+          queue={runtime?.queue?.filter(item => item.conversation_id === conversationId) ?? []}
+          leasedQueueIds={runtime?.queue_leased_ids}
+          onPromoteQueueItem={canSteer && activeTurn ? async (item) => {
+            if (sending) return;
+            setSending(true);
+            try {
+              const notice = await runInput.promote(activeTurn, item);
+              if (isCurrent()) flashStatus(notice);
+              await loadRuntime();
+            } finally {
+              setSending(false);
+            }
+          } : undefined}
           onCancelQueueItem={async (qid) => {
             await cancelWebChatQueue(projectId, qid);
             await loadRuntime();
@@ -861,7 +848,7 @@ export function MainBotPage({
           promptHistory={promptHistory}
           onSubmit={handleSubmit}
           onStopRun={handleStopRun}
-          onForceStopRun={handleForceStopRun}
+          onForceStopRun={() => handleStopRun(true)}
           onQuickCompact={() => handleCompact()}
         />
       </section>
@@ -903,14 +890,14 @@ export function MainBotPage({
           onRemoveReviewNote={(id) => setReviewNotes((prev) => prev.filter((n) => n.id !== id))}
           onSendReviewNotesToComposer={handleSendReviewNotesToComposer}
           onAttachFileToComposer={(path) => {
-            setChips((prev) => (prev.some((c) => c.id === `file:${path}`) ? prev : [...prev, { id: `file:${path}`, kind: "file", label: path.split("/").pop() || path, detail: path, value: path }]));
+            setChips((prev) => (prev.some((c) => c.id === `file:${path}` && c.attachmentScope === workflowScope) ? prev : [...prev, { id: `file:${path}`, kind: "file", attachmentScope: workflowScope, label: path.split("/").pop() || path, detail: path, value: path }]));
             flashStatus(`Attached @${path}`);
           }}
           sideMessages={sideMessages}
           sideBusy={sideBusy}
           onSendSideChat={handleSendSideChat}
           onAddSideReplyToMain={(content) => {
-            setChips((prev) => [...prev, { id: `btw:${Date.now()}`, kind: "quote", label: "From /btw Side Chat", detail: content.slice(0, 100), value: `Context from /btw side chat:\n${content}` }]);
+            setChips((prev) => [...prev, { id: `btw:${Date.now()}`, kind: "quote", attachmentScope: workflowScope, label: "From /btw Side Chat", detail: content.slice(0, 100), value: `Context from /btw side chat:\n${content}` }]);
             flashStatus("Added /btw answer to the composer");
           }}
           previewSourceHtml={previewSourceHtml}

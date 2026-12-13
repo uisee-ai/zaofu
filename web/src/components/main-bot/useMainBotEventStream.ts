@@ -1,6 +1,45 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { RecentEvent } from "../../api/types";
+import { getWebChatRuntime } from "../../api/client";
+import type { RecentEvent, WebChatRuntime } from "../../api/types";
 import { applyLiveStreamEvent, type LiveStreamOverlay } from "./turnProjection";
+
+// Refresh the server queue on return. An old thread's late write must not supersede a newer read.
+export function useChatRuntime(projectId: string, conversationId: string, threadId: string,
+  checkoutId: string | undefined, clearOptimistic: (empty: []) => void) {
+  const scope = JSON.stringify([projectId, conversationId, threadId, checkoutId]);
+  const [last, setLast] = useState<{ scope: string; data: WebChatRuntime }>();
+  const latest = useRef(scope);
+  latest.current = scope;
+  const revision = useRef(0);
+  const isCurrent = useCallback(() => latest.current === scope, [scope]);
+  const runtime = last?.scope === scope ? last.data : null;
+  const loadRuntime = useCallback(async () => {
+    if (!projectId || !threadId || !isCurrent()) return;
+    try {
+      const request = ++revision.current;
+      const data = await getWebChatRuntime(projectId, { conversationId, threadId, surface: "kanban_agent", checkoutId });
+      if (request !== revision.current || !isCurrent() || (data.project_id && data.project_id !== projectId)
+        || (data.conversation_id && data.conversation_id !== conversationId)
+        || (data.thread_id && data.thread_id !== threadId)
+        || (checkoutId && data.checkout_id && data.checkout_id !== checkoutId)) return;
+      setLast({ scope, data });
+      clearOptimistic([]);
+    } catch {
+      // Keep the last scoped projection while offline.
+    }
+  }, [projectId, threadId, conversationId, checkoutId, scope, clearOptimistic, isCurrent]);
+
+  useEffect(() => {
+    void loadRuntime();
+    window.addEventListener("online", loadRuntime);
+    window.addEventListener("focus", loadRuntime);
+    return () => {
+      window.removeEventListener("online", loadRuntime);
+      window.removeEventListener("focus", loadRuntime);
+    };
+  }, [loadRuntime]);
+  return { runtime, loadRuntime, isCurrent };
+}
 
 interface UseMainBotEventStreamParams {
   events: RecentEvent[];

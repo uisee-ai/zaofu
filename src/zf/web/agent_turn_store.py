@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -721,6 +721,8 @@ class AgentTurnStore(AgentTurnLifecycleMixin):
         native_steer: bool = False,
         message: str = "",
         expected_attempt_id: str = "",
+        queue_id: str = "",
+        is_leased: Callable[[str], bool] | None = None,
     ) -> tuple[dict[str, Any], bool]:
         """Reserve one action against the current attempt before external I/O."""
         if operation not in CONTROL_OPERATIONS - {"queue"}:
@@ -728,10 +730,14 @@ class AgentTurnStore(AgentTurnLifecycleMixin):
         if not idempotency_key.strip():
             raise ValueError("control idempotency key is required")
         payload: dict[str, Any] = {}
+        if queue_id:
+            if operation != "steer" or not native_steer or not expected_attempt_id:
+                raise AgentTurnConflict("queued updates require native steering and an exact attempt")
+            payload["queue_id"] = queue_id
         if operation == "steer":
             if not message.strip():
                 raise ValueError("steer message is required")
-            payload["input_digest"] = digest_json([message, native_steer])
+            payload["input_digest"] = digest_json([message, native_steer, queue_id] if queue_id else [message, native_steer])
         with transaction(self.state_dir) as conn:
             existing = _row(conn.execute(
                 "SELECT * FROM webchat_control_receipt WHERE idempotency_key = ?",
@@ -769,6 +775,8 @@ class AgentTurnStore(AgentTurnLifecycleMixin):
                 payload["queue_id"] = queued["queue_id"]
             elif operation == "steer":
                 status = "pending" if attempt_id and turn["state"] == "running" else "unavailable"
+                if queue_id and status == "pending":
+                    self._reserve_queue_steer(conn, turn, queue_id, message, is_leased)
             else:
                 now = utc_now()
                 next_state = "cancelled" if operation == "cancel" else "resume_queued"
@@ -890,33 +898,31 @@ class AgentTurnStore(AgentTurnLifecycleMixin):
         if thread_id:
             where.append("thread_id = ?")
             args.append(thread_id)
-        if not include_terminal:
-            where.append("state IN ('queued', 'claimed')")
+        active = "('queued', 'claimed', 'steering', 'unconfirmed')"
+        query = "SELECT * FROM webchat_queue WHERE " + " AND ".join(where)
+        order = " ORDER BY queue_position NULLS LAST, created_at, queue_id"
         with connect(self.state_dir) as conn:
             if include_terminal and terminal_limit is not None:
-                active = conn.execute(
-                    "SELECT * FROM webchat_queue WHERE " + " AND ".join(where)
-                    + " AND state IN ('queued', 'claimed') ORDER BY created_at ASC",
-                    tuple(args),
+                rows = conn.execute(
+                    f"{query} AND state IN {active} UNION ALL SELECT * FROM ("
+                    f"{query} AND state NOT IN {active} AND state NOT IN ('completed', 'dismissed') "
+                    "ORDER BY updated_at DESC LIMIT ?)" + order,
+                    (*args, *args, max(0, min(int(terminal_limit), 100))),
                 ).fetchall()
-                terminal = conn.execute(
-                    "SELECT * FROM webchat_queue WHERE " + " AND ".join(where)
-                    + " AND state NOT IN ('queued', 'claimed', 'completed') "
-                    + "ORDER BY updated_at DESC LIMIT ?",
-                    (*args, max(0, min(int(terminal_limit), 100))),
-                ).fetchall()
-                rows = sorted(
-                    [*active, *terminal],
-                    key=lambda row: (str(row["created_at"]), str(row["queue_id"])),
-                )
-                return [_row(row) or {} for row in rows]
-            rows = conn.execute(
-                "SELECT * FROM webchat_queue WHERE " + " AND ".join(where) + " ORDER BY created_at ASC",
-                tuple(args),
-            ).fetchall()
-        return [_row(row) or {} for row in rows]
+            else:
+                if not include_terminal:
+                    query += f" AND state IN {active}"
+                rows = conn.execute(query + order, args).fetchall()
+        items = [_row(row) or {} for row in rows]
+        for item in items:
+            if item["state"] in {"steering", "unconfirmed"}:
+                item["steer_status"] = "pending" if item["state"] == "steering" else "unknown"
+                item["state"] = "claimed"
+        return items
 
-    def cancel_queue(self, queue_id: str, *, project_id: str = "") -> dict[str, Any]:
+    def cancel_queue(
+        self, queue_id: str, *, project_id: str = "", is_leased: Callable[[str], bool] | None = None,
+    ) -> dict[str, Any]:
         now = utc_now()
         with transaction(self.state_dir) as conn:
             row = conn.execute(
@@ -926,11 +932,14 @@ class AgentTurnStore(AgentTurnLifecycleMixin):
                 raise AgentTurnNotFound(queue_id)
             if project_id and str(row["project_id"]) != project_id:
                 raise AgentTurnNotFound(queue_id)
-            if str(row["state"]) == "claimed":
-                raise AgentTurnConflict("claimed queue item cannot be cancelled")
+            if is_leased and is_leased(queue_id):
+                raise AgentTurnConflict("cannot remove a queue item during editing")
+            if row["state"] not in {"queued", "unconfirmed", "cancelled", "dismissed"}:
+                raise AgentTurnConflict("claimed or completed queue item cannot be cancelled")
+            state = "dismissed" if row["state"] in {"unconfirmed", "dismissed"} else "cancelled"
             conn.execute(
-                "UPDATE webchat_queue SET state = 'cancelled', updated_at = ? WHERE queue_id = ?",
-                (now, queue_id),
+                "UPDATE webchat_queue SET state = ?, updated_at = ? WHERE queue_id = ?",
+                (state, now, queue_id),
             )
             updated = conn.execute(
                 "SELECT * FROM webchat_queue WHERE queue_id = ?", (queue_id,),
@@ -938,45 +947,12 @@ class AgentTurnStore(AgentTurnLifecycleMixin):
             assert updated is not None
             return _row(updated) or {}
 
-    def claim_next_queue(
-        self,
-        *,
-        project_id: str,
-        conversation_id: str,
-        thread_id: str,
-        claimed_turn_id: str,
-    ) -> dict[str, Any] | None:
-        now = utc_now()
-        with transaction(self.state_dir) as conn:
-            row = conn.execute(
-                """
-                SELECT * FROM webchat_queue
-                WHERE project_id = ? AND conversation_id = ? AND thread_id = ?
-                  AND state = 'queued'
-                ORDER BY created_at ASC LIMIT 1
-                """,
-                (project_id, conversation_id, thread_id),
-            ).fetchone()
-            if row is None:
-                return None
-            conn.execute(
-                """
-                UPDATE webchat_queue SET state = 'claimed', claimed_turn_id = ?, updated_at = ?
-                WHERE queue_id = ? AND state = 'queued'
-                """,
-                (claimed_turn_id, now, str(row["queue_id"])),
-            )
-            updated = conn.execute(
-                "SELECT * FROM webchat_queue WHERE queue_id = ?", (str(row["queue_id"]),),
-            ).fetchone()
-            return _row(updated)
-
     def finish_queue(self, queue_id: str, *, state: str = "completed") -> None:
         if state not in {"completed", "failed", "cancelled"}:
             raise ValueError("invalid queue terminal state")
         with transaction(self.state_dir) as conn:
             conn.execute(
-                "UPDATE webchat_queue SET state = ?, updated_at = ? WHERE queue_id = ?",
+                "UPDATE webchat_queue SET state = ?, updated_at = ? WHERE queue_id = ? AND state = 'claimed'",
                 (state, utc_now(), queue_id),
             )
 

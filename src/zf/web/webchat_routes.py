@@ -37,7 +37,12 @@ from zf.web.agent_profile_builder import (
     AgentProfileNotFound,
 )
 from zf.web.agent_runtime_db import SCHEMA_VERSION
-from zf.web.agent_session_runtime import cancel_agent_session_run, run_key, steer_agent_session_run
+from zf.web.agent_session_runtime import (
+    can_steer_agent_session_run,
+    cancel_agent_session_run,
+    run_key,
+    steer_agent_session_run,
+)
 from zf.web.agent_tool_policy import AgentToolCatalog
 from zf.web.agent_turn_store import AgentTurnConflict, AgentTurnNotFound, AgentTurnStore
 from zf.web.agent_turn_contract import (
@@ -130,6 +135,12 @@ def build_webchat_router(
             visible_only=True,
         )
         hydrate_turn_times(turns, listed_turns)
+        active = next((turn for turn in listed_turns
+                       if turn["state"] in TURN_ACTIVE_STATES | TURN_CLAIMABLE_STATES), None)
+        native_steer = bool(active and active["state"] == "running" and can_steer_agent_session_run(run_key(
+            run_id=active["current_attempt_id"], thread_id=thread_id,
+            project_id=project_id, conversation_id=conversation_id,
+        )))
         payload = {
             "schema_version": "webchat-runtime.v1",
             "rollout": {
@@ -140,7 +151,7 @@ def build_webchat_router(
             "project_id": project_id,
             "conversation_id": conversation_id,
             "thread_id": thread_id,
-            "capabilities": capabilities_for_surface(surface, native_steer=True),
+            "capabilities": capabilities_for_surface(surface, native_steer=native_steer),
             "turns": listed_turns,
             "turn_parts": hydrate_recent_turn_parts(turns, listed_turns),
             "checkout_id": checkout_id,
@@ -354,30 +365,8 @@ def build_webchat_router(
             "source_turn_id": item["source_turn_id"],
         })
         queue_dispatch = None
-        source_turn_id = str(item.get("source_turn_id") or "")
-        if source_turn_id and dispatch_queue is not None:
-            try:
-                source_turn = turns.get(source_turn_id)
-            except AgentTurnNotFound:
-                source_turn = None
-            if (
-                source_turn is not None
-                and str(source_turn.get("project_id") or "") == project_id
-                and str(source_turn.get("conversation_id") or "")
-                == str(item.get("conversation_id") or "")
-                and str(source_turn.get("thread_id") or "")
-                == str(item.get("thread_id") or "")
-                and str(source_turn.get("state") or "") in TURN_TERMINAL_STATES
-            ):
-                blocking = turns.list_turns(
-                    project_id=project_id,
-                    conversation_id=str(item.get("conversation_id") or ""),
-                    thread_id=str(item.get("thread_id") or ""),
-                    states=tuple(TURN_ACTIVE_STATES | TURN_CLAIMABLE_STATES),
-                    limit=1,
-                )
-                if not blocking:
-                    queue_dispatch = dispatch_queue(ctx, source_turn)
+        if created and dispatch_queue and (source := turns.queue_source(project_id, item["queue_id"])):
+            queue_dispatch = dispatch_queue(ctx, source)
         return JSONResponse({
             "ok": True,
             "created": created,
@@ -396,12 +385,14 @@ def build_webchat_router(
         denied = auth("webchat-queue-cancel", request, authorization, x_zf_web_token)
         if denied is not None:
             return denied
-        _, turns, _, _ = services(project_id)
+        ctx, turns, _, _ = services(project_id)
         try:
-            return JSONResponse({
-                "ok": True,
-                "item": turns.cancel_queue(queue_id, project_id=project_id),
-            })
+            item = turns.cancel_queue(queue_id, project_id=project_id, is_leased=QUEUE_EDIT_LEASES.is_leased)
+            if item["state"] == "cancelled" and dispatch_queue:
+                source = turns.queue_source(project_id, queue_id, state="cancelled")
+                if source:
+                    dispatch_queue(ctx, source)
+            return JSONResponse({"ok": True, "item": item})
         except AgentTurnNotFound:
             raise HTTPException(404, "queue item not found") from None
         except AgentTurnConflict as exc:
@@ -424,6 +415,10 @@ def build_webchat_router(
         is_force_stop = raw_op == "force_stop"
         operation = "cancel" if is_force_stop else raw_op
         idem_key = str(payload.get("idempotency_key") or "").strip() or f"ctrl-{turn_id}-{raw_op}-{uuid.uuid4().hex[:8]}"
+        queue_id = str(payload.get("queue_id") or "").strip()
+        if "queue_id" in payload and (not queue_id or payload.get("native_steer") is not True
+                                      or not str(payload.get("idempotency_key") or "").strip()):
+            raise HTTPException(409, "queued updates require an item, native steering and an idempotency key")
         handle = ""
         try:
             turn = turns.get(turn_id)
@@ -439,6 +434,7 @@ def build_webchat_router(
                 native_steer=bool(payload.get("native_steer", False)),
                 message=str(payload.get("message") or ""),
                 expected_attempt_id=str(payload.get("expected_attempt_id") or ""),
+                queue_id=queue_id, is_leased=QUEUE_EDIT_LEASES.is_leased,
             )
         except AgentTurnNotFound:
             raise HTTPException(404, "turn not found") from None
@@ -451,8 +447,16 @@ def build_webchat_router(
                 run_id=receipt["attempt_id"], thread_id=turn["thread_id"],
                 project_id=project_id, conversation_id=turn["conversation_id"],
             )
-            outcome = await asyncio.to_thread(steer_agent_session_run, key, str(payload["message"]))
-            receipt = turns.settle_steer(receipt["receipt_id"], outcome)
+
+            def send_steer() -> dict[str, Any]:
+                # Finish the reservation even if the HTTP client disconnects during provider I/O.
+                outcome = steer_agent_session_run(key, str(payload["message"]))
+                settled = turns.settle_steer(receipt["receipt_id"], outcome)
+                if queue_id and dispatch_queue and (source := turns.get(turn_id))["state"] in TURN_TERMINAL_STATES:
+                    dispatch_queue(ctx, source)
+                return settled
+
+            receipt = await asyncio.to_thread(send_steer)
         if (created and operation in {"interrupt", "cancel"}) or is_force_stop:
             from zf.web.codex_app_server_pool import CODEX_APP_SERVER_POOL
 

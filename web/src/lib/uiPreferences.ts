@@ -1,6 +1,7 @@
 export const UI_PREFERENCES_KEY = "zf.uiPreferences.v1";
 export const ACCENTS = ["indigo", "blue", "violet", "teal", "rose", "graphite"] as const;
 export interface UiPreferences {
+  followUpMode: "queue" | "steer";
   theme: "light" | "dark" | "system";
   accent: typeof ACCENTS[number];
   sidebarDensity: "comfortable" | "compact";
@@ -12,6 +13,7 @@ export interface UiPreferences {
   hourCycle: "h12" | "h23";
 }
 export const DEFAULT_PREFERENCES: UiPreferences = {
+  followUpMode: "queue",
   theme: "system", accent: "indigo", sidebarDensity: "comfortable", taskDensity: "comfortable",
   motion: "system", language: "system", timeZone: "system", dateStyle: "medium", hourCycle: "h23",
 };
@@ -27,6 +29,7 @@ export function validTimeZone(value: unknown): value is string {
 export function normalizePreferences(value: unknown): UiPreferences {
   const p = value && typeof value === "object" ? value as Partial<UiPreferences> : {};
   return {
+    followUpMode: choice(p.followUpMode, ["queue", "steer"], "queue"),
     theme: choice(p.theme, ["light", "dark", "system"], "system"),
     accent: choice(p.accent, ACCENTS, "indigo"),
     sidebarDensity: choice(p.sidebarDensity, ["comfortable", "compact"], "comfortable"),

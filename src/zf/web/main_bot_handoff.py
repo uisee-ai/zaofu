@@ -83,7 +83,7 @@ def _idle(db, ctx, project, cwd, thread, checkout):
     states = sorted(TURN_ACTIVE_STATES | TURN_CLAIMABLE_STATES)
     active = db.execute(
         f"SELECT thread_id,request_json FROM webchat_turn WHERE state IN ({','.join('?' for _ in states)}) "
-        "UNION ALL SELECT thread_id,request_json FROM webchat_queue WHERE state IN ('queued','claimed')", states,
+        "UNION ALL SELECT thread_id,request_json FROM webchat_queue WHERE state IN ('queued','claimed','steering')", states,
     )
     for row in active:
         data = loads(row["request_json"], {})

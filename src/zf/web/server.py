@@ -733,6 +733,17 @@ def create_app(
     from zf.web.webchat_routes import build_webchat_router
     from zf.web.webchat_runtime import durable_webchat_enabled
 
+    def dispatch_queue(context: Any, source_turn: dict[str, Any]) -> dict[str, Any] | None:
+        if not durable_webchat_enabled():
+            return None
+        return safe_dispatch_next_durable_webchat_queue(
+            state_dir=context.state_dir,
+            writer=EventWriter(event_log_from_project(context.state_dir, config=context.config)),
+            durable_run=source_turn, backend=str(source_turn.get("backend") or ""),
+            permission_profile=normalize_kanban_permission_profile(source_turn.get("permission_profile")),
+            project_root=context.project_root, config=context.config, chat_handler=_handle_chat_orchestrator,
+        )
+
     app.include_router(build_webchat_router(
         resolve_ctx=resolve_chat_project,
         mutation_auth_error=_web_mutation_auth_error,
@@ -747,21 +758,10 @@ def create_app(
             if durable_webchat_enabled()
             else None
         ),
-        dispatch_queue=(
-            lambda context, source_turn: safe_dispatch_next_durable_webchat_queue(
-                state_dir=context.state_dir,
-                writer=EventWriter(event_log_from_project(context.state_dir, config=context.config)),
-                durable_run=source_turn,
-                backend=str(source_turn.get("backend") or ""),
-                permission_profile=normalize_kanban_permission_profile(source_turn.get("permission_profile")),
-                project_root=context.project_root,
-                config=context.config,
-                chat_handler=_handle_chat_orchestrator,
-            ) if durable_webchat_enabled() else None
-        ),
+        dispatch_queue=dispatch_queue,
     ))
     from zf.web.main_bot_routes import build_main_bot_router
-    app.include_router(build_main_bot_router(resolve_ctx=resolve_chat_project, default_project_id=default_project_id, mutation_auth_error=_web_mutation_auth_error, session_cookie=_web_session_cookie, web_action=_web_action))
+    app.include_router(build_main_bot_router(dispatch_queue=dispatch_queue, resolve_ctx=resolve_chat_project, default_project_id=default_project_id, mutation_auth_error=_web_mutation_auth_error, session_cookie=_web_session_cookie, web_action=_web_action))
     from zf.web.delivery_workbench_routes import build_delivery_workbench_router
     app.include_router(build_delivery_workbench_router(resolve_ctx=lambda project_id: _resolve_api_project(project_id, default_project_id=default_project_id, default_state_dir=state_dir, default_config=config, default_project_root=project_root)))
     from zf.web.artifact_query_routes import build_artifact_query_router

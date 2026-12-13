@@ -443,8 +443,12 @@ class QueueEditLeaseManager:
             self._leases[queue_id] = (owner, expires)
         return {"queue_id": queue_id, "owner": owner, "leased": True, "ttl_seconds": int(ttl_s or self._ttl_s)}
 
-    def release(self, queue_id: str) -> None:
+    def release(self, queue_id: str, *, owner: str = "web", require_lease: bool = False) -> None:
         with self._lock:
+            self._prune(time.monotonic())
+            held = self._leases.get(queue_id)
+            if (held and held[0] != owner) or (require_lease and not held):
+                raise ValueError("queue edit lease expired or changed")
             self._leases.pop(queue_id, None)
 
     def is_leased(self, queue_id: str) -> bool:
@@ -468,7 +472,27 @@ class QueueEditLeaseManager:
 QUEUE_EDIT_LEASES = QueueEditLeaseManager()
 
 
-def update_queued_item(state_dir: Path, *, project_id: str, queue_id: str, message: str) -> dict[str, Any]:
+def lease_queued_item(
+    state_dir: Path, *, project_id: str, queue_id: str, owner: str, release: bool,
+) -> dict[str, Any]:
+    # Take the same write lock as both dispatch paths before checking or publishing a lease.
+    with transaction(state_dir) as conn:
+        row = conn.execute(
+            "SELECT state FROM webchat_queue WHERE project_id = ? AND queue_id = ?", (project_id, queue_id),
+        ).fetchone()
+        if row is None:
+            raise KeyError(queue_id)
+        if release:
+            QUEUE_EDIT_LEASES.release(queue_id, owner=owner)
+            return {"queue_id": queue_id, "leased": False}
+        if row["state"] != "queued" or QUEUE_EDIT_LEASES.is_leased(queue_id):
+            raise ValueError("queued item changed or is being edited")
+        return QUEUE_EDIT_LEASES.acquire(queue_id, owner=owner)
+
+
+def update_queued_item(
+    state_dir: Path, *, project_id: str, queue_id: str, message: str, owner: str = "web",
+) -> dict[str, Any]:
     text = str(message or "").strip()
     if not text:
         raise ValueError("queued message cannot be empty")
@@ -487,7 +511,7 @@ def update_queued_item(state_dir: Path, *, project_id: str, queue_id: str, messa
             (text, now, queue_id),
         )
         updated = conn.execute("SELECT * FROM webchat_queue WHERE queue_id = ?", (queue_id,)).fetchone()
-    QUEUE_EDIT_LEASES.release(queue_id)
+        QUEUE_EDIT_LEASES.release(queue_id, owner=owner, require_lease=owner != "web")
     return {
         "queue_id": str(updated["queue_id"]),
         "thread_id": str(updated["thread_id"]),
@@ -498,22 +522,27 @@ def update_queued_item(state_dir: Path, *, project_id: str, queue_id: str, messa
 
 
 def reorder_queued_items(
-    state_dir: Path, *, project_id: str, thread_id: str, queue_ids: list[str],
+    state_dir: Path, *, project_id: str, thread_id: str, queue_ids: list[str], conversation_id: str = "",
 ) -> list[str]:
-    clean_ids = [str(qid).strip() for qid in queue_ids if str(qid).strip()]
-    if not clean_ids:
-        return []
-    base = time.time()
+    clean_ids = [str(qid).strip() for qid in queue_ids]
+    if not clean_ids or len(set(clean_ids)) != len(clean_ids):
+        raise ValueError("expected a complete ordered queue without duplicates")
     with transaction(state_dir) as conn:
-        for idx, qid in enumerate(clean_ids):
-            # Adjust created_at monotonically to preserve explicit ordering under existing ORDER BY created_at.
-            ts = f"2099-01-01T00:00:{idx:02d}.{int((base % 1) * 1000000):06d}Z" if idx < 60 else utc_now()
-            conn.execute(
-                "UPDATE webchat_queue SET created_at = ?, updated_at = ? WHERE queue_id = ? AND project_id = ? AND thread_id = ? AND state = 'queued'",
-                (ts, utc_now(), qid, project_id, thread_id),
-            )
+        rows = conn.execute(
+            "SELECT queue_id, conversation_id, state FROM webchat_queue WHERE project_id = ? AND thread_id = ? "
+            "AND state IN ('queued', 'steering') AND (? = '' OR conversation_id = ?)",
+            (project_id, thread_id, conversation_id, conversation_id),
+        ).fetchall()
+        if (len({row["conversation_id"] for row in rows}) != 1
+                or {row["queue_id"] for row in rows} != set(clean_ids)
+                or any(row["state"] != "queued" or QUEUE_EDIT_LEASES.is_leased(row["queue_id"]) for row in rows)):
+            raise ValueError("queue changed or is being edited")
+        now = utc_now()
+        conn.executemany(
+            "UPDATE webchat_queue SET queue_position = ?, updated_at = ? WHERE queue_id = ? AND state = 'queued'",
+            ((position, now, qid) for position, qid in enumerate(clean_ids, 1)),
+        )
     return clean_ids
-
 
 
 # ── 5. Turn Parts Hydration & Structured Diagnostics (MB8) ───────────────────
@@ -612,6 +641,7 @@ __all__ = [
     "hydrate_recent_turn_parts",
     "hydrate_turn_times",
     "invalidate_model_catalog_cache",
+    "lease_queued_item",
     "provider_model_catalog",
     "reorder_queued_items",
     "resolve_image_inputs_for_attachments",

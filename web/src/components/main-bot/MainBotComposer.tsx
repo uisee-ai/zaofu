@@ -10,9 +10,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import {
-  ArrowUp,
   Check,
-  CornerDownLeft,
   Paperclip,
   FileCode2,
   KeyRound,
@@ -20,12 +18,10 @@ import {
   Scissors,
   Shield,
   ShieldOff,
-  Square,
   Trash2,
   X,
-  Zap,
 } from "lucide-react";
-import type { WebChatQueueItem } from "../../api/types";
+import type { WebChatQueueItem, WebChatTurn } from "../../api/types";
 import {
   getMainBotSkillsCommands,
   listMainBotFiles,
@@ -35,6 +31,7 @@ import {
 } from "../../api/mainBotClient";
 import { AgentModelPicker } from "./AgentModelPicker";
 import type { AgentModelPickerState } from "./useAgentModelPicker";
+import { useComposerAction } from "./useComposerAction";
 import { MainBotDockIsland } from "./MainBotDockIsland";
 import { useUiPreferences } from "../../app/UiPreferences";
 import type { ContextUsage } from "./contextUsage";
@@ -59,6 +56,7 @@ interface MainBotComposerProps {
   permissionTier: PermissionTier;
   onPermissionTierChange: (tier: PermissionTier) => void;
   activeRunId: string | null;
+  activeTurn?: WebChatTurn | null;
   canSteer: boolean;
   sending: boolean;
   contextUsage: ContextUsage;
@@ -73,12 +71,14 @@ interface MainBotComposerProps {
   hasPendingInteractions: boolean;
   queue: WebChatQueueItem[];
   onCancelQueueItem: (queueId: string) => Promise<void>;
+  onPromoteQueueItem?: (item: WebChatQueueItem) => Promise<void>;
+  leasedQueueIds?: string[];
   onRefreshRuntime: () => Promise<void>;
   tasks: Array<{ id: string; title: string; status: string }>;
   promptHistory: string[];
   onSubmit: (mode: "send" | "steer" | "queue") => Promise<void>;
-  onStopRun: () => Promise<void>;
-  onForceStopRun: () => Promise<void>;
+  onStopRun: () => Promise<boolean>;
+  onForceStopRun: () => Promise<boolean>;
   onQuickCompact: () => Promise<void>;
 }
 
@@ -141,6 +141,7 @@ export function MainBotComposer({
   permissionTier,
   onPermissionTierChange,
   activeRunId,
+  activeTurn,
   canSteer,
   sending,
   contextUsage,
@@ -155,6 +156,8 @@ export function MainBotComposer({
   hasPendingInteractions,
   queue,
   onCancelQueueItem,
+  onPromoteQueueItem,
+  leasedQueueIds,
   onRefreshRuntime,
   tasks,
   promptHistory,
@@ -171,20 +174,6 @@ export function MainBotComposer({
   const [uploading, setUploading] = useState(false);
   const [toast, setToast] = useState<string>("");
   const [historyCursor, setHistoryCursor] = useState<number>(-1);
-  const [stopRequestedAt, setStopRequestedAt] = useState<number | null>(null);
-  const [forceStopReady, setForceStopReady] = useState(false);
-
-  // Reset 2-stage stop escalation whenever active run settles or switches
-  useEffect(() => {
-    setStopRequestedAt(null);
-    setForceStopReady(false);
-  }, [activeRunId]);
-
-  useEffect(() => {
-    if (!stopRequestedAt) return;
-    const timer = window.setTimeout(() => setForceStopReady(true), 10_000);
-    return () => window.clearTimeout(timer);
-  }, [stopRequestedAt]);
 
   // Popover & modal states
   const [morePanel, setMorePanel] = useState<"actions" | "credential" | "permissions" | "context" | "stash" | null>(null);
@@ -205,7 +194,11 @@ export function MainBotComposer({
       if (event.target instanceof Node && !moreRef.current?.contains(event.target)) setMorePanel(null);
     };
     const escape = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") { setMorePanel(null); (morePanel === "permissions" ? shieldButton : morePanel === "context" ? contextButton : morePanel === "stash" ? textareaRef : addButton).current?.focus(); }
+      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
+      setMorePanel(null);
+      const trigger = morePanel === "permissions" ? shieldButton : morePanel === "context" ? contextButton
+        : morePanel === "stash" ? textareaRef : addButton;
+      trigger.current?.focus();
     };
     document.addEventListener("pointerdown", dismiss);
     document.addEventListener("focusin", dismiss);
@@ -221,7 +214,7 @@ export function MainBotComposer({
   const validRef = /^secret-ref:[0-9a-f]{32}$/.test(credentialRef.trim());
 
   // Autocomplete (@ / $ #)
-  const [fileSuggestions, setFileSuggestions] = useState<Array<{ path: string }>>([]);
+  const [files, setFiles] = useState<{ scope: string; items: Array<{ path: string }> }>();
   const [acIndex, setAcIndex] = useState(0);
   const [acDismissed, setAcDismissed] = useState(false);
 
@@ -278,21 +271,26 @@ export function MainBotComposer({
     return () => controller.abort();
   }, [needsCatalog, scope, projectId, provider, checkoutId, checkout.ready]);
 
-  const catalogPending = !skillsCommands && (activeTrigger?.symbol === "$" || activeTrigger?.symbol === "/");
+  const fileQuery = activeTrigger?.symbol === "@" ? activeTrigger.query : undefined;
+  const fileScope = JSON.stringify([projectId, threadId, checkoutId, fileQuery]);
+  const fileSuggestions = files?.scope === fileScope ? files.items : undefined;
+  const catalogPending = (!skillsCommands && (activeTrigger?.symbol === "$" || activeTrigger?.symbol === "/"))
+    || (fileQuery !== undefined && !fileSuggestions);
   const references = useMemo(() => {
     const words = new Set(draft.split(/\s+/));
     return (skillsCommands?.skills ?? []).filter((s) => words.has(s.name)).map((s) => s.name);
   }, [draft, skillsCommands]);
 
   useEffect(() => {
-    if (activeTrigger?.symbol !== "@" || !projectId) return;
+    if (fileQuery === undefined || !projectId) return;
+    let current = true;
     const timer = window.setTimeout(() => {
-      void listMainBotFiles(projectId, activeTrigger.query, 20, checkout.selected?.id)
-        .then((res) => setFileSuggestions(res.items || []))
-        .catch(() => setFileSuggestions([]));
+      void listMainBotFiles(projectId, fileQuery, 20, checkoutId)
+        .then((res) => { if (current) setFiles({ scope: fileScope, items: res.items || [] }); })
+        .catch(() => { if (current) setFiles({ scope: fileScope, items: [] }); });
     }, 100);
-    return () => window.clearTimeout(timer);
-  }, [activeTrigger?.symbol, activeTrigger?.query, projectId, checkout.selected?.id]);
+    return () => { current = false; window.clearTimeout(timer); };
+  }, [fileScope, fileQuery, projectId, checkoutId]);
 
   const candidates = useMemo<AutocompleteCandidate[]>(() => {
     if (!activeTrigger) return [];
@@ -337,7 +335,7 @@ export function MainBotComposer({
         }));
     }
     // '@' mixes workspace files + tasks
-    const fileItems: AutocompleteCandidate[] = fileSuggestions.slice(0, 6).map((f) => ({
+    const fileItems: AutocompleteCandidate[] = (fileSuggestions ?? []).slice(0, 6).map((f) => ({
       id: `file:${f.path}`,
       trigger: "@",
       insertText: `@${f.path} `,
@@ -486,7 +484,19 @@ export function MainBotComposer({
     }
   };
 
+  const { button, handleActionKey, sendQueueHeadRef } = useComposerAction({
+    activeRunId, hasDraft: Boolean(draft.trim() || chips.length), canSteer,
+    hasAttachments: chips.length > 0,
+    checkoutReady: checkout.ready, blocked: sending || uploading || Boolean(deliveryCheck),
+    onSubmit, onStopRun, onForceStopRun, flashToast,
+  });
+
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.defaultPrevented || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || morePanel || picker.open) return;
+    if (e.repeat && (e.key === "Enter" || e.key === "Escape")) {
+      e.preventDefault();
+      return;
+    }
     // Mod+S -> Prompt Stash
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
       e.preventDefault();
@@ -495,7 +505,6 @@ export function MainBotComposer({
     }
 
     // A pending completion must not fall through to normal chat submission.
-    if (e.nativeEvent.isComposing) return;
     if (catalogPending && !e.shiftKey && (e.key === "Enter" || e.key === "Tab")) {
       e.preventDefault();
       return;
@@ -516,7 +525,7 @@ export function MainBotComposer({
         setAcIndex((i) => (i - 1 + candidates.length) % candidates.length);
         return;
       }
-      if (e.key === "Enter" || e.key === "Tab") {
+      if (!e.shiftKey && (e.key === "Enter" || e.key === "Tab")) {
         e.preventDefault();
         applyCandidate(candidates[acIndex] ?? candidates[0]);
         return;
@@ -539,12 +548,7 @@ export function MainBotComposer({
       return;
     }
 
-    // Enter submits (Shift+Enter inserts newline)
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault();
-      if (!draft.trim() && chips.length === 0) return;
-      void onSubmit(activeRunId ? "queue" : "send");
-    }
+    handleActionKey(e);
   };
 
   const { used, limit, estimated } = contextUsage;
@@ -578,8 +582,13 @@ export function MainBotComposer({
         childActivities={childActivities}
         interactionController={interactionController}
         hasPendingInteractions={hasPendingInteractions}
+        activeTurn={activeTurn}
         queue={queue}
         onCancelQueueItem={onCancelQueueItem}
+        onPromoteQueueItem={onPromoteQueueItem}
+        leasedQueueIds={leasedQueueIds}
+        queueBusy={sending}
+        sendQueueHeadRef={sendQueueHeadRef}
         onRefreshRuntime={onRefreshRuntime}
         onFlashToast={flashToast}
       />
@@ -731,8 +740,6 @@ export function MainBotComposer({
                 <button type="button" onClick={() => { setCredentialRef(""); setMorePanel("credential"); }}>
                   <KeyRound size={15} />{t("Attach credential reference")}
                 </button>
-                {activeRunId && canSteer && <button type="button" data-testid="mb-steer-btn" disabled={sending || Boolean(deliveryCheck) || (!draft.trim() && chips.length === 0)}
-                  onClick={() => { setMorePanel(null); void onSubmit("steer"); }}><Zap size={14} />{t("Steer current run")}</button>}
               </div>
             )}
             {morePanel === "credential" && (
@@ -830,60 +837,7 @@ export function MainBotComposer({
               )}
             </div>
 
-            {/* Primary Action Cluster: During-run Stop / 10s Force Stop / Steer / Queue OR Send */}
-            {activeRunId ? (
-              <div className="mb-during-run-actions">
-                {forceStopReady ? (
-                  <button
-                    type="button"
-                    className="mb-btn-force-stop mb-btn-sm"
-                    data-testid="mb-force-stop-btn"
-                    title={t("Force terminate stuck run immediately")}
-                    onClick={() => void onForceStopRun()}
-                  >
-                    <Square size={11} /> {t("Force stop")}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="mb-btn-danger-ghost mb-btn-sm"
-                    data-testid="mb-stop-btn"
-                    title={
-                      stopRequestedAt
-                        ? t("Stopping… Force stop unlocks after 10s")
-                        : t("Stop current generation")
-                    }
-                    onClick={() => {
-                      if (!stopRequestedAt) setStopRequestedAt(Date.now());
-                      void onStopRun();
-                    }}
-                  >
-                    <Square size={11} /> {t(stopRequestedAt ? "Stopping…" : "Stop")}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="mb-btn-primary mb-btn-sm"
-                  data-testid="mb-queue-btn"
-                  disabled={sending || Boolean(deliveryCheck) || !checkout.ready || (!draft.trim() && chips.length === 0)}
-                  title={t("Queue follow-up message")}
-                  onClick={() => void onSubmit("queue")}
-                >
-                  <CornerDownLeft size={12} /> {t("Queue")}
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                className="mb-send-btn"
-                data-testid="mb-send-btn"
-                aria-label={t("Send message")}
-                disabled={sending || Boolean(deliveryCheck) || !checkout.ready || (!draft.trim() && chips.length === 0)}
-                onClick={() => void onSubmit("send")}
-              >
-                <ArrowUp size={18} />
-              </button>
-            )}
+            {button}
           </div>
         </div>
       </div>

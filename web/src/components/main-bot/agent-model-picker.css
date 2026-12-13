@@ -57,7 +57,3 @@
 .agent-picker-permissions select {
   font: inherit; color: var(--text-primary); border: 0; border-radius: 4px; background: var(--surface-1); cursor: pointer;
 }
-@media (max-width: 520px) {
-  .mb-control-right:has(.mb-during-run-actions) .agent-picker-trigger small,
-  .mb-control-right:has(.mb-during-run-actions) .agent-picker-trigger > svg:first-child { display: none; }
-}

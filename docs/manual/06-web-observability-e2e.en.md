@@ -227,6 +227,16 @@ For browser validation and real E2E, see [Web Maintenance and E2E Validation](op
 
 Use the global Web Terminal to manage project terminals. To resume a conversation in the selected worktree, open ⋯ and choose **Continue in Terminal**. When there is no matching native session, **New terminal in this worktree** opens a standalone session without chat history.
 
+### Send follow-ups during a reply
+
+The composer has one primary button. Click ↑ to send. During a reply the empty composer shows ■ to stop. Typing or attaching a file brings back ↑. Esc stops the turn and keeps the draft. Open menus and input methods handle keys first.
+
+- Enter queues the next turn by default. Use ⌘ Enter or Ctrl Enter to add text to the current turn. Hold the modifier to preview the alternate action. Shift Enter adds a line. Swap the defaults in **Settings → Chat input**.
+- Attachments and conversations without live updates use the next turn. Send code review notes or page annotations after the turn finishes. Answer questions and approvals on their own cards.
+- The queue appears after admission. Drag a handle or focus it and press ↑ or ↓ to reorder. Edit a message with Enter to save or Esc to cancel. The edit lock lasts two minutes. If the page closes unexpectedly, dispatch can resume with the last saved message after expiry. Remove a queued message to cancel it.
+- When available, choose **Send to current turn** on an item. Use ⌘ Shift Enter or Ctrl Shift Enter to send the first queued text without touching your draft. With the default queue preference and an empty composer, ⌘ Enter or Ctrl Enter also sends that item.
+- After a rejection, review the draft or queued item. If delivery is unconfirmed, check the result and execution history before sending again. A delivery receipt confirms input only.
+
 ### Inspect a reply and its changes
 
 - Follow the status above a reply. Elapsed time starts with the first execution attempt and includes later waits and retries. Select the duration to inspect the operations. A request for approval, an interruption and a failure have distinct labels.
