@@ -4797,13 +4797,9 @@ class FanoutCoordinationMixin(
                 "signal",
             ) or "signal") == "fail_closed"
         )
-        from zf.runtime.reader_snapshot_runtime import snapshot_taint_rejection_reason
+        from zf.runtime.reader_snapshot_runtime import fanout_snapshot_rejection
 
-        taint_reason = snapshot_taint_rejection_reason(
-            self,
-            workdir=str(payload.get("workdir") or base_payload.get("workdir") or child_payload.get("workdir") or ""),
-            snapshot_id=str(payload.get("snapshot_id") or base_payload.get("snapshot_id") or child_payload.get("snapshot_id") or ""),
-        )
+        taint_reason = fanout_snapshot_rejection(self, payload, base_payload, child_payload)
         if failed_result or not report_result.valid or evidence_fail_closed or taint_reason:
             reason = (
                 taint_reason

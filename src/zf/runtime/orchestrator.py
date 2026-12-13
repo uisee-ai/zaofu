@@ -3633,21 +3633,9 @@ class WorkflowRuntimeCoordinator(
             plan = manager.plan(role)
             if plan.role_kind != "reader":
                 return
-            raw_workdir = str((event.payload or {}).get("workdir") or "").strip()
-            workdir_override = Path(raw_workdir) if raw_workdir else None
-            is_snapshot = bool(
-                workdir_override is not None
-                and workdir_override.resolve(strict=False).is_relative_to(
-                    (manager.root / "snapshots").resolve(strict=False)
-                )
-            )
-            status = manager.reset_reader_if_dirty(
-                role,
-                workdir_override=workdir_override,
-                actor=str(event.actor or role.instance_id),
-                operation_id=str((event.payload or {}).get("operation_id") or ""),
-                trigger_event=event.type,
-            )
+            from zf.runtime.reader_snapshot_runtime import inspect_reader_workdir
+
+            status, is_snapshot = inspect_reader_workdir(manager, role, event)
             status_classification = manager.classify_reader_status(status)
         except Exception:
             return

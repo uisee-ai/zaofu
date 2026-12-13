@@ -484,3 +484,31 @@ def checkout_fanout_reader_target(
             )
         return
     manager.checkout_reader_ref(role, target_ref)
+
+
+def inspect_reader_workdir(manager, role: RoleConfig, event: ZfEvent) -> tuple[str, bool]:
+    """Check the dispatched reader path and distinguish quarantine from a role worktree reset."""
+    raw_workdir = str((event.payload or {}).get("workdir") or "").strip()
+    workdir_override = Path(raw_workdir) if raw_workdir else None
+    is_snapshot = bool(
+        workdir_override is not None
+        and workdir_override.resolve(strict=False).is_relative_to(
+            (manager.root / "snapshots").resolve(strict=False)
+        )
+    )
+    status = manager.reset_reader_if_dirty(
+        role,
+        workdir_override=workdir_override,
+        actor=str(event.actor or role.instance_id),
+        operation_id=str((event.payload or {}).get("operation_id") or ""),
+        trigger_event=event.type,
+    )
+    return status, is_snapshot
+
+
+def fanout_snapshot_rejection(runtime, *payloads: Mapping[str, Any]) -> str:
+    """Resolve the result's snapshot identity from the result and dispatch envelopes."""
+    def first_value(key: str) -> str:
+        return next((str(payload[key]) for payload in payloads if payload.get(key)), "")
+
+    return snapshot_taint_rejection_reason(runtime, workdir=first_value("workdir"), snapshot_id=first_value("snapshot_id"))

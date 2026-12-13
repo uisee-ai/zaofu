@@ -107,6 +107,7 @@ from zf.runtime.channel_prd_context import (
     workflow_context_from_payload,
 )
 from zf.runtime.channel_profiles import public_channel_profile_catalog
+from zf.web.projections.workspace import empty_runtime_projection as _empty_runtime_projection
 from zf.web.kanban_channel_context import kanban_channel_group_context
 from zf.web.projections.board_summary import board_snapshot_summary
 from zf.runtime.channel_workflow_authority import (
@@ -4481,22 +4482,6 @@ def _snapshot_empty_defaults() -> dict:
         "cost": _empty_cost_projection(),
         "workers": [],
         "runtime": _empty_runtime_projection(),
-    }
-
-
-def _empty_runtime_projection() -> dict:
-    return {
-        "live": False,
-        "mode": "snapshot-light",
-        "actions": {
-            "mutation_enabled": False,
-            "requires_token": True,
-            "allowed": [],
-        },
-        "web_session": {},
-        "agent_surface": {},
-        "sessions": {},
-        "workdirs": {},
     }
 
 
