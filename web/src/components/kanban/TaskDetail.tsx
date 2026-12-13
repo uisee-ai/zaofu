@@ -1,3 +1,4 @@
+import { useUiPreferences } from "../../app/UiPreferences";
 import type { EventRecord, ExecutionRouteProjection, RecentEvent, SkillsSummary, Task, TaskDetail as TaskDetailModel, TaskDiff } from "../../api/types";
 import { contextBadgeTone, contextLabel } from "../../lib/format";
 import { routeStatusTone } from "../../lib/task-display";
@@ -19,6 +20,7 @@ export function ContractInvalidBanner({
   detail: TaskDetailModel | null;
   events: RecentEvent[];
 }) {
+  const { t: uiText } = useUiPreferences();
   // Prefer the detail.events list (server-truncated to last 80 for this task);
   // fall back to global events filtered by task id.
   const detailEvents = (detail?.events ?? []) as EventRecord[];
@@ -70,7 +72,7 @@ export function ContractInvalidBanner({
             </li>
           ))}
           {errors.length > 8 ? (
-            <li style={{ opacity: 0.7 }}>… +{errors.length - 8} more</li>
+            <li style={{ opacity: 0.7 }}>… +{errors.length - 8} {uiText("more")}</li>
           ) : null}
         </ul>
       ) : (
@@ -141,6 +143,7 @@ export function TaskActivityPanel({
   timelineLoading: boolean;
   traceId: string;
 }) {
+  const { t: uiText } = useUiPreferences();
   return (
     <div className="task-activity-view" data-testid="task-activity-view">
       <ExecutionRoutePanel
@@ -151,7 +154,7 @@ export function TaskActivityPanel({
         traceId={traceId}
       />
       <section className="subsection">
-        <div className="inline-heading"><h3>Recent Task Events</h3><span className="muted">{events.length} events</span></div>
+        <div className="inline-heading"><h3>{uiText("Recent Task Events")}</h3><span className="muted">{events.length} {uiText("events")}</span></div>
         <EventTable events={events} compact />
       </section>
       <TaskExecutionPanel detail={detail} onOpenProjection={onOpenProjection} />
@@ -161,6 +164,7 @@ export function TaskActivityPanel({
 
 
 export function TaskEvidencePanel({ detail, diff, projectId }: { detail: TaskDetailModel | null; diff: TaskDiff | null; projectId?: string }) {
+  const { t: uiText } = useUiPreferences();
   const operation = asRecord(detail?.task_run_panel?.active_operation);
   const pipelineAttempt = textValue(asRecord(detail?.handoff_summary?.pipeline).attempt_id);
   const attemptId = detail?.handoff_summary?.pipeline ? pipelineAttempt
@@ -179,8 +183,8 @@ export function TaskEvidencePanel({ detail, diff, projectId }: { detail: TaskDet
         {diff?.error ? <p className="empty-text">{diff.error}</p> : null}
         {diff?.diff ? <pre className="text-block diff-block">{diff.diff}</pre> : null}
       </section>
-      <section className="subsection"><h3>Verify</h3><PreBlock value={detail?.verify ?? {}} /></section>
-      <section className="subsection"><h3>Review</h3><PreBlock value={detail?.review ?? {}} /></section>
+      <section className="subsection"><h3>{uiText("Verify")}</h3><PreBlock value={detail?.verify ?? {}} /></section>
+      <section className="subsection"><h3>{uiText("Review")}</h3><PreBlock value={detail?.review ?? {}} /></section>
     </div>
   );
 }
@@ -195,6 +199,7 @@ export function TaskAdvancedPanel({
   skillsSummary: SkillsSummary | null;
   task: Task;
 }) {
+  const { t: uiText } = useUiPreferences();
   const workdir = asRecord(detail?.workdir);
   const statusModel = asRecord(detail?.status_model);
   const evidenceModel = asRecord(detail?.evidence_model);
@@ -218,16 +223,16 @@ export function TaskAdvancedPanel({
   return (
     <div className="task-advanced-view task-workbench" data-testid="task-advanced-view">
       <div className="workbench-grid evidence-grid">
-        <KeyValuePanel title="Session" rows={sessionRows} />
-        <KeyValuePanel title="Status Model" rows={statusRows} />
+        <KeyValuePanel title={uiText("Session")} rows={sessionRows} />
+        <KeyValuePanel title={uiText("Status Model")} rows={statusRows} />
       </div>
       <TaskEffectiveSkillsPanel skillsSummary={skillsSummary} task={task} />
-      <section className="subsection"><h3>Contract</h3><PreBlock value={detail?.contract ?? task} /></section>
+      <section className="subsection"><h3>{uiText("Contract")}</h3><PreBlock value={detail?.contract ?? task} /></section>
       <section className="subsection">
-        <h3>Briefing</h3>
-        {detail?.briefing?.text ? <pre className="text-block">{detail.briefing.text}</pre> : <p className="empty-text">No briefing projection.</p>}
+        <h3>{uiText("Briefing")}</h3>
+        {detail?.briefing?.text ? <pre className="text-block">{detail.briefing.text}</pre> : <p className="empty-text">{uiText("No briefing projection.")}</p>}
       </section>
-      <section className="subsection"><h3>Diagnostics</h3><PreBlock value={detail?.diagnostics ?? {}} /></section>
+      <section className="subsection"><h3>{uiText("Diagnostics")}</h3><PreBlock value={detail?.diagnostics ?? {}} /></section>
     </div>
   );
 }
@@ -242,6 +247,7 @@ export function TaskRunSummaryPanel({
   onOpenProjection: (kind: ProjectionKind, id: string) => void;
   task: Task;
 }) {
+  const { t: uiText } = useUiPreferences();
   const panel = asRecord(detail?.task_run_panel);
   const active = asRecord(panel.active_operation);
   const lastEvent = asRecord(active.last_event);
@@ -276,14 +282,14 @@ export function TaskRunSummaryPanel({
       <div className="task-run-header-main">
         <div className="task-run-title-row">
           <span className={`badge badge-${routeStatusTone(routeStatus)}`}>{stageLabel}</span>
-          <strong>Current run</strong>
+          <strong>{uiText("Current run")}</strong>
           <span className="muted truncate-value">{actorLabel}</span>
         </div>
         <div className="button-row task-run-actions">
-          <span className={`badge badge-${operationStateTone(state)}`}>run {state || "unknown"}</span>
+          <span className={`badge badge-${operationStateTone(state)}`}>{uiText("run")} {state || "unknown"}</span>
           {traceId ? (
             <button className="icon-button" type="button" onClick={() => onOpenProjection("trace", traceId)}>
-              Trace
+              {uiText("Trace")}
             </button>
           ) : null}
         </div>
@@ -291,30 +297,30 @@ export function TaskRunSummaryPanel({
       <div className="task-run-status-row">
         <span className={`badge badge-${contextBadgeTone(contextRatio)}`}>{contextLabel(contextRatio)}</span>
         <span className={`badge badge-${providerTone(textValue(health.provider_status))} task-run-provider-badge`}>
-          provider {textValue(health.provider_status) || "unknown"}
+          {uiText("provider")} {textValue(health.provider_status) || "unknown"}
         </span>
         {health.heartbeat_age_seconds != null ? (
           <span className="badge badge-muted">hb {formatAge(numberValue(health.heartbeat_age_seconds))}</span>
         ) : null}
-        <span className="badge badge-muted">{eventCount} events</span>
+        <span className="badge badge-muted">{eventCount} {uiText("events")}</span>
         {operationCount || runCount ? (
-          <span className="badge badge-muted task-run-ops-badge">{operationCount} ops · {runCount} runs</span>
+          <span className="badge badge-muted task-run-ops-badge">{operationCount} ops · {runCount} {uiText("runs")}</span>
         ) : null}
-        {textValue(lastEvent.type) ? <span className="badge badge-muted task-run-last-badge">last {textValue(lastEvent.type)}</span> : null}
+        {textValue(lastEvent.type) ? <span className="badge badge-muted task-run-last-badge">{uiText("last")} {textValue(lastEvent.type)}</span> : null}
       </div>
       <div className="task-run-handoff-strip">
         <span className={`badge badge-${handoffTone(handoff)}`}>
-          handoff {textValue(handoff.current_state) || "unknown"}
+          {uiText("handoff")} {textValue(handoff.current_state) || "unknown"}
         </span>
         <span className="task-run-next">
-          <span className="muted">next</span>
+          <span className="muted">{uiText("next")}</span>
           <span className="mono truncate-value">{nextEvent || "-"}</span>
           {nextAction ? <span className="truncate-value">{nextAction}</span> : null}
         </span>
-        {missingCount ? <span className="badge badge-warn">{missingCount} missing</span> : null}
-        {blockerCount ? <span className="badge badge-err">{blockerCount} blockers</span> : null}
-        {completedCount ? <span className={`badge badge-${detail?.handoff_summary?.pipeline ? "info" : "ok"}`}>{completedCount} {detail?.handoff_summary?.pipeline ? "admitted" : "done"}</span> : null}
-        {changedCount ? <span className="badge badge-muted task-run-files-badge">{changedCount} files</span> : null}
+        {missingCount ? <span className="badge badge-warn">{missingCount} {uiText("missing")}</span> : null}
+        {blockerCount ? <span className="badge badge-err">{blockerCount} {uiText("blockers")}</span> : null}
+        {completedCount ? <span className={`badge badge-${detail?.handoff_summary?.pipeline ? "info" : "ok"}`}>{completedCount} {detail?.handoff_summary?.pipeline ? uiText("admitted") : uiText("done")}</span> : null}
+        {changedCount ? <span className="badge badge-muted task-run-files-badge">{changedCount} {uiText("files")}</span> : null}
       </div>
       {latestMessage ? <p className="task-run-latest">{latestMessage}</p> : null}
     </section>
@@ -323,6 +329,7 @@ export function TaskRunSummaryPanel({
 
 
 export function HandoffSummaryPanel({ detail }: { detail: TaskDetailModel | null }) {
+  const { t: uiText } = useUiPreferences();
   const summary = asRecord(detail?.handoff_summary);
   const completed = asRecordArray(summary.completed).slice(0, 4);
   const missing = asRecordArray(summary.missing_evidence).slice(0, 4);
@@ -342,26 +349,26 @@ export function HandoffSummaryPanel({ detail }: { detail: TaskDetailModel | null
   return (
     <section className="subsection handoff-summary-panel">
       <div className="inline-heading">
-        <h3>交接</h3>
+        <h3>{uiText("Handoff")}</h3>
         <span className={`badge badge-${handoffTone(summary)}`}>
           {textValue(summary.current_state) || "unknown"}
         </span>
       </div>
       {(hasReceipt || hasDelivery) && <dl className="detail-grid compact-detail-grid task-run-grid">
         {hasReceipt && <>
-          <dt>接收状态</dt>
+          <dt>{uiText("Receipt status")}</dt>
           <dd data-testid="task-handoff-receipt">{receiptLabel[receiptStatus] || receiptStatus}</dd>
         </>}
         {hasDelivery ? <>
-          <dt>交接派发</dt>
-          <dd>{receipt.delivery_status === "dispatched" ? "已派发到目标执行" : "尚未派发到目标执行"}</dd>
+          <dt>{uiText("Handoff dispatch")}</dt>
+          <dd>{receipt.delivery_status === "dispatched" ? uiText("Dispatched to target") : uiText("Not dispatched yet")}</dd>
         </> : null}
       </dl>}
       {completed.length ? (
         <div className="compact-list">
           {completed.map((item, index) => (
             <span className="handoff-line" key={`done-${index}`}>
-              <span className={`badge badge-${item.kind === "admitted_result" ? "info" : "ok"}`}>{item.kind === "admitted_result" ? "admitted" : "done"}</span>
+              <span className={`badge badge-${item.kind === "admitted_result" ? "info" : "ok"}`}>{item.kind === "admitted_result" ? uiText("admitted") : uiText("done")}</span>
               <span>{textValue(item.summary || item.kind || item.type)}</span>
             </span>
           ))}
@@ -394,15 +401,16 @@ function TaskEffectiveSkillsPanel({
   skillsSummary: SkillsSummary | null;
   task: Task;
 }) {
+  const { t: uiText } = useUiPreferences();
   const rows = buildTaskEffectiveSkillRows(task, skillsSummary);
   return (
     <section className="subsection task-effective-skills-panel">
       <div className="inline-heading">
-        <h3>Effective Skills</h3>
-        <span className="muted">{rows.length} projected</span>
+        <h3>{uiText("Effective Skills")}</h3>
+        <span className="muted">{rows.length} {uiText("projected")}</span>
       </div>
       <TablePage
-        title="Effective Skills"
+        title={uiText("Effective Skills")}
         rows={rows}
         embedded
         emptyState={{
@@ -506,6 +514,7 @@ function boolish(value: unknown): boolean {
 
 
 function ArtifactLedgerPanel({ detail }: { detail: TaskDetailModel | null }) {
+  const { t: uiText } = useUiPreferences();
   const ledger = asRecord(detail?.artifact_refs);
   const artifacts = Array.isArray(ledger.artifact_refs)
     ? ledger.artifact_refs.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
@@ -538,8 +547,8 @@ function ArtifactLedgerPanel({ detail }: { detail: TaskDetailModel | null }) {
   return (
     <div className="subsection">
       <div className="inline-heading">
-        <h3>Artifact Ledger</h3>
-        <span className="muted">{accepted.length} accepted · {stale.length} stale</span>
+        <h3>{uiText("Artifact Ledger")}</h3>
+        <span className="muted">{accepted.length} accepted · {stale.length} {uiText("stale")}</span>
       </div>
       {diagnostics.length ? (
         <div className="badge-row">
@@ -564,20 +573,20 @@ function ArtifactLedgerPanel({ detail }: { detail: TaskDetailModel | null }) {
         </div>
       ) : null}
       <div className="detail-grid compact-detail-grid">
-        <dt>Manifest</dt>
+        <dt>{uiText("Manifest")}</dt>
         <dd className="mono">{stringify(ledger.manifest_event_id)}</dd>
-        <dt>Role</dt>
+        <dt>{uiText("Role")}</dt>
         <dd>{stringify(ledger.manifest_role)}</dd>
       </div>
       <div className="table-scroll">
         <table className="data-table">
           <thead>
             <tr>
-              <th>Kind</th>
-              <th>Path</th>
-              <th>Version</th>
-              <th>Status</th>
-              <th>Hash</th>
+              <th>{uiText("Kind")}</th>
+              <th>{uiText("Path")}</th>
+              <th>{uiText("Version")}</th>
+              <th>{uiText("Status")}</th>
+              <th>{uiText("Hash")}</th>
             </tr>
           </thead>
           <tbody>
@@ -599,9 +608,9 @@ function ArtifactLedgerPanel({ detail }: { detail: TaskDetailModel | null }) {
                     <details className="artifact-preview-inline">
                       <summary>{stringify(artifact.path) || stringify(key)}</summary>
                       <dl>
-                        <dt>profile</dt><dd>{profile}</dd>
-                        <dt>artifact</dt><dd>{stringify(key)}</dd>
-                        <dt>event</dt><dd>{stringify(artifact.event_id)}</dd>
+                        <dt>{uiText("profile")}</dt><dd>{profile}</dd>
+                        <dt>{uiText("artifact")}</dt><dd>{stringify(key)}</dd>
+                        <dt>{uiText("event")}</dt><dd>{stringify(artifact.event_id)}</dd>
                         <dt>ref</dt><dd>{stringify(artifact.uri || artifact.path)}</dd>
                       </dl>
                     </details>
@@ -628,17 +637,17 @@ function ArtifactLedgerPanel({ detail }: { detail: TaskDetailModel | null }) {
       {hasTaskMapSummary ? (
         <div className="subsection">
           <div className="inline-heading">
-            <h4>Final Task Map</h4>
+            <h4>{uiText("Final Task Map")}</h4>
             <span className={taskMapSummary.passed === false ? "badge badge-err" : "muted"}>
-              {taskMapSummary.passed === false ? "validation failed" : "validated"}
+              {taskMapSummary.passed === false ? uiText("validation failed") : uiText("validated")}
             </span>
           </div>
           <div className="detail-grid compact-detail-grid">
-            <dt>Tasks</dt>
+            <dt>{uiText("Tasks")}</dt>
             <dd>{numberValue(taskMapSummary.task_count) ?? 0}</dd>
-            <dt>Waves</dt>
+            <dt>{uiText("Waves")}</dt>
             <dd>{numberValue(taskMapSummary.wave_count) ?? 0}</dd>
-            <dt>Exclusive files</dt>
+            <dt>{uiText("Exclusive files")}</dt>
             <dd>{numberValue(taskMapSummary.exclusive_file_count) ?? 0}</dd>
           </div>
           {Object.keys(tasksByWave).length ? (
@@ -669,6 +678,7 @@ function TaskExecutionPanel({
   detail: TaskDetailModel | null;
   onOpenProjection: (kind: ProjectionKind, id: string) => void;
 }) {
+  const { t: uiText } = useUiPreferences();
   const runs = detail?.runs ?? [];
   const activeRuns = runs.filter((row) => !textValue(row.ended_at) && textValue(row.status) !== "completed");
   const historyRuns = runs.slice(0, 12);
@@ -676,13 +686,13 @@ function TaskExecutionPanel({
   return (
     <div className="subsection">
       <div className="inline-heading">
-        <h3>Execution</h3>
-        <span className="muted">{activeRuns.length} active · {historyRuns.length} history</span>
+        <h3>{uiText("Execution")}</h3>
+        <span className="muted">{activeRuns.length} active · {historyRuns.length} {uiText("history")}</span>
       </div>
       <div className="project-grid two compact-execution-grid">
         <TablePage
           embedded
-          title="Active Execution"
+          title={uiText("Active Execution")}
           rows={activeRuns}
           onOpen={(row) => {
             const runId = textValue(row.run_id);
@@ -691,7 +701,7 @@ function TaskExecutionPanel({
         />
         <TablePage
           embedded
-          title="Execution History"
+          title={uiText("Execution History")}
           rows={historyRuns}
           onOpen={(row) => {
             const runId = textValue(row.run_id);

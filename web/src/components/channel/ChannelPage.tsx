@@ -1,3 +1,4 @@
+import { useUiPreferences } from "../../app/UiPreferences";
 import { useChannelComposerDraft, useChannelThreadSelection, channelDraftStorageKey, type ComposerAttachment, type ChannelComposerDraft } from "./useChannelConversationState";
 import { useChannelDrawer } from "./useChannelDrawer";
 import { ChannelContextFailures } from "./ChannelContextFailures";
@@ -166,6 +167,7 @@ function ChannelReportPreviewRefs({
   rows: Record<string, unknown>[];
   title: string;
 }) {
+  const { t: uiText } = useUiPreferences();
   const items = rows.flatMap((row) => {
     const refs = recordValue(row.refs) ?? row;
     return previewItemsFromRefs(refs).map((item) => ({
@@ -178,7 +180,7 @@ function ChannelReportPreviewRefs({
     <div className="channel-report-preview-panel">
       <div className="inline-heading">
         <h3>{title}</h3>
-        <span className="muted">{items.length} refs</span>
+        <span className="muted">{items.length} {uiText("refs")}</span>
       </div>
       <div className="agent-ref-chips">
         {items.map((item, index) => (
@@ -484,6 +486,7 @@ export function ChannelPage({
   projectId?: string;
   onReviewPlans: () => void;
 }) {
+  const { t: uiText } = useUiPreferences();
   const composerRef = useRef<HTMLDivElement | null>(null);
   const [profileObjective, setProfileObjective] = useState("");
   const [activeChannelThreadId, setActiveChannelThreadId] = useChannelThreadSelection(projectId || "", selectedChannelId, detail);
@@ -2573,7 +2576,7 @@ export function ChannelPage({
               <button
                 aria-expanded={channelSwitcherOpen}
                 className={`channel-title-button ${channelSwitcherOpen ? "active" : ""}`}
-                title="Switch channel"
+                title={uiText("Switch channel")}
                 type="button"
                 onClick={() => {
                   setChannelSwitcherOpen((open) => !open);
@@ -2589,22 +2592,22 @@ export function ChannelPage({
                   <input
                     autoFocus
                     className="channel-switch-search"
-                    placeholder="Search channels"
+                    placeholder={uiText("Search channels")}
                     value={channelSearch}
                     onChange={(event) => setChannelSearch(event.target.value)}
                   />
                   {!normalizedChannelSearch ? (
                     <>
-                      <div className="channel-switch-section-title">Recent</div>
+                      <div className="channel-switch-section-title">{uiText("Recent")}</div>
                       <div className="channel-switch-list">
                         {recentChannels.map((channel) => renderChannelSwitchRow(channel))}
                       </div>
                     </>
                   ) : null}
-                  <div className="channel-switch-section-title">All Channels</div>
+                  <div className="channel-switch-section-title">{uiText("All Channels")}</div>
                   <div className="channel-switch-list">
                     {filteredChannels.length ? filteredChannels.map((channel) => renderChannelSwitchRow(channel)) : (
-                      <div className="empty-text">No channels found.</div>
+                      <div className="empty-text">{uiText("No channels found.")}</div>
                     )}
                   </div>
                   <button
@@ -2618,7 +2621,7 @@ export function ChannelPage({
                     }}
                   >
                     <Plus size={15} />
-                    New Channel
+                    {uiText("New Channel")}
                   </button>
                 </div>
               ) : null}
@@ -2639,7 +2642,7 @@ export function ChannelPage({
           <button
             aria-pressed={historySearchOpen}
             className={`channel-tool-button ${historySearchOpen ? "active" : ""}`}
-            title="Search messages"
+            title={uiText("Search messages")}
             type="button"
             onClick={openHistorySearch}
           >
@@ -2673,18 +2676,18 @@ export function ChannelPage({
               aria-pressed={drawer === "attention"}
               className={`channel-tool-button ${currentFailedReplyRows.length ? "channel-header-failure" : ""} ${drawer === "attention" ? "active" : ""}`}
               data-testid="channel-header-failures"
-              title="Activity"
+              title={uiText("Activity")}
               type="button"
               onClick={() => toggleDrawer("attention")}
             >
               <Bell size={16} />
-              <span className="channel-activity-label">Activity</span><span>{activityCount}</span>
+              <span className="channel-activity-label">{uiText("Activity")}</span><span>{activityCount}</span>
             </button>
           ) : null}
           <button
             aria-pressed={drawer === "settings"}
             className={`channel-tool-button ${drawer === "settings" ? "active" : ""}`}
-            title="More"
+            title={uiText("More")}
             type="button"
             onClick={() => toggleDrawer("settings")}
           >
@@ -2734,7 +2737,7 @@ export function ChannelPage({
                     type="button"
                     onClick={() => void loadEarlierMessages()}
                   >
-                    {historyLoadingEarlier ? "Loading…" : "Load earlier messages"}
+                    {historyLoadingEarlier ? uiText("Loading…") : uiText("Load earlier messages")}
                   </button>
                 ) : null}
                 {controlError ? <p role="alert" data-testid="channel-control-error">{controlError}</p> : null}
@@ -2812,7 +2815,7 @@ export function ChannelPage({
               {channelHasNewBelow ? (
                 <button className="channel-scroll-latest" type="button" onClick={showLatestChannelMessages}>
                   <ChevronDown size={15} />
-                  New messages
+                  {uiText("New messages")}
                 </button>
               ) : null}
               <form
@@ -2825,12 +2828,12 @@ export function ChannelPage({
                 {replyTarget ? (
                   <div className="channel-composer-reply" data-testid="channel-reply-target">
                     <span>
-                      Replying to <strong>{replyTarget.label}</strong>
+                      {uiText("Replying to")} <strong>{replyTarget.label}</strong>
                     </span>
                     <button
-                      aria-label="Cancel reply"
+                      aria-label={uiText("Cancel reply")}
                       className="icon-button"
-                      title="Cancel reply"
+                      title={uiText("Cancel reply")}
                       type="button"
                       onClick={() => setReplyTarget(null)}
                     >
@@ -2849,7 +2852,7 @@ export function ChannelPage({
                   }}
                 />
                 {formattingOpen ? (
-                  <div className="channel-format-toolbar" aria-label="Formatting toolbar">
+                  <div className="channel-format-toolbar" aria-label={uiText("Formatting toolbar")}>
                     {formatButtons.map(({ action, label, icon: Icon }) => (
                       <button
                         aria-label={label}
@@ -2939,14 +2942,14 @@ export function ChannelPage({
                 {composerError ? <div className="notice compact-error channel-composer-error">{composerError}</div> : null}
                 <div className="channel-composer-toolbar">
                   <div className="channel-composer-tools">
-                    <button className="channel-tool-button" title="Upload attachment" type="button" onClick={() => attachmentInputRef.current?.click()}>
+                    <button className="channel-tool-button" title={uiText("Upload attachment")} type="button" onClick={() => attachmentInputRef.current?.click()}>
                       <Plus size={16} />
                     </button>
                     <span className="channel-composer-divider" />
                     <button
                       aria-pressed={formattingOpen}
                       className={`channel-tool-button ${formattingOpen ? "active" : ""}`}
-                      title={formattingOpen ? "Hide formatting" : "Show formatting"}
+                      title={formattingOpen ? uiText("Hide formatting") : uiText("Show formatting")}
                       type="button"
                       onClick={() => {
                         setFormattingOpen((open) => !open);
@@ -2959,7 +2962,7 @@ export function ChannelPage({
                     <span className="channel-composer-tool-wrap">
                       <button
                         className={`channel-tool-button ${emojiOpen ? "active" : ""}`}
-                        title="Insert emoji"
+                        title={uiText("Insert emoji")}
                         type="button"
                         onClick={() => {
                           setEmojiOpen((open) => !open);
@@ -2970,7 +2973,7 @@ export function ChannelPage({
                       </button>
                       {emojiOpen ? (
                         <span className="channel-popover channel-emoji-popover">
-                          <Suspense fallback={<span className="muted">Loading emoji…</span>}>
+                          <Suspense fallback={<span className="muted">{uiText("Loading emoji…")}</span>}>
                             <ChannelEmojiPicker onEmojiSelect={handleEmojiSelect} />
                           </Suspense>
                         </span>
@@ -2980,7 +2983,7 @@ export function ChannelPage({
                       <button
                         aria-expanded={mentionOpen}
                         className={`channel-tool-button ${mentionOpen ? "active" : ""}`}
-                        title="Mention member"
+                        title={uiText("Mention member")}
                         type="button"
                         onClick={openMentionMenu}
                       >
@@ -2990,10 +2993,10 @@ export function ChannelPage({
                     </span>
                   </div>
                   <button
-                    aria-label="Send message"
+                    aria-label={uiText("Send message")}
                     className="channel-send-button"
                     disabled={!actionReady || composerAttachments.some((item) => !item.uploadedRef) || (!composerText.trim() && !composerAttachments.length)}
-                    title={posting ? "Sending in background" : "Send"}
+                    title={posting ? uiText("Sending in background") : uiText("Send")}
                     type="submit"
                   >
                     <Send size={16} />
@@ -3018,7 +3021,7 @@ export function ChannelPage({
                 <h3>{drawerTitles[drawer]}</h3>
                 <span className="muted mono">{selectedChannelId}</span>
               </div>
-              <button className="channel-tool-button" title="Close drawer" type="button" onClick={() => setDrawer(null)}>
+              <button className="channel-tool-button" title={uiText("Close drawer")} type="button" onClick={() => setDrawer(null)}>
                 <X size={16} />
               </button>
             </div> : null}

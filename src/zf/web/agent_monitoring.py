@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from zf.runtime.agent_live import project_agent_live
+from zf.web.monitor_usage import project_monitor_usage
 from zf.runtime.operator_reliability import project_agent_cockpit
 from zf.web.projections.common import _cost
 from zf.web.projections.events import events_read_days
@@ -73,6 +74,7 @@ def build_agent_monitoring(state_dir: Path, *, project_id: str, config=None,
                 "generated_at": now.isoformat(), "status": "ready",
                 "agents": agents,
                 "agent_live": live,
+                "execution_usage": project_monitor_usage(state_dir, events, now),
                 "agent_cockpit": cockpit,
                 "cost": _cost(state_dir),
                 "metrics_snapshot": metrics,

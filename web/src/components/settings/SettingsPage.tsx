@@ -1,4 +1,5 @@
-import { Building2, MessageSquare, LockKeyhole, KeyRound, Check, Globe2, Palette, Clock3, Sun, Moon, Monitor } from "lucide-react";
+import { ProviderSettings } from "./ProviderSettings";
+import { Bot, Building2, MessageSquare, LockKeyhole, KeyRound, Check, Globe2, Palette, Clock3, Sun, Moon, Monitor } from "lucide-react";
 import { useState } from "react";
 import type { ReactNode, CSSProperties } from "react";
 import type { Snapshot } from "../../api/types";
@@ -14,6 +15,7 @@ const SECTIONS = [
   { id: "appearance", label: "Appearance", icon: Palette },
   { id: "language", label: "Language", icon: Globe2 },
   { id: "datetime", label: "Date & time", icon: Clock3 },
+  { id: "providers", label: "Providers", icon: Bot },
 ] as const;
 const ZONES = ["system", "UTC", "America/New_York", "America/Los_Angeles", "Europe/London", "Europe/Berlin", "Asia/Shanghai", "Asia/Tokyo", "Asia/Kolkata", "Australia/Sydney"];
 function allTimeZones(): string[] {
@@ -35,7 +37,7 @@ function ThemePreview({ mode }: { mode: "light" | "dark" | "system" }) {
 export function SettingsPage({ snapshot, localAccount, canChangePassword, projectId, writable }: {
   snapshot: Snapshot | null; localAccount: boolean; canChangePassword: boolean; projectId: string; writable: boolean;
 }) {
-  const { preferences: p, updatePreferences: update, t, storageError } = useUiPreferences();
+  const { preferences: p, updatePreferences: update, t, text, storageError } = useUiPreferences();
   const [selected, setSection] = useState<typeof SECTIONS[number]["id"] | "password" | "credentials">(() => {
     const fromUrl = new URLSearchParams(window.location.search).get("settings");
     if (fromUrl === "password" || fromUrl === "credentials") return fromUrl;
@@ -43,7 +45,8 @@ export function SettingsPage({ snapshot, localAccount, canChangePassword, projec
   });
   const [previewDate] = useState(() => new Date().toISOString());
   const section = (selected === "password" && !localAccount) || (selected === "credentials" && !projectId) ? "workspace" : selected;
-  const title = section === "credentials" ? "Credentials" : section === "password" ? "Password" : SECTIONS.find(item => item.id === section)!.label;
+  const regional = section === "datetime" || section === "language";
+  const title = section === "language" ? text("settings.region") : section === "credentials" ? "Credentials" : section === "password" ? "Password" : SECTIONS.find(item => item.id === section)!.label;
   function navigate(id: typeof selected) {
     setSection(id);
     const url = new URL(window.location.href);
@@ -62,7 +65,9 @@ export function SettingsPage({ snapshot, localAccount, canChangePassword, projec
     <div className="general-settings-layout">
       <nav className="general-settings-nav" aria-label={t("General")}>
         <span className="settings-nav-caption">{t("General")}</span>
-        {SECTIONS.map(({ id, label, icon: Icon }) => <button key={id} type="button" aria-current={section === id ? "page" : undefined} onClick={() => navigate(id)}><Icon size={16} aria-hidden="true" />{t(label)}</button>)}
+        {SECTIONS.filter(item => item.id !== "providers").map(({ id, label, icon: Icon }) => <button key={id} type="button" aria-current={section === id ? "page" : undefined} onClick={() => navigate(id)}><Icon size={16} aria-hidden="true" />{t(label)}</button>)}
+        <span className="settings-nav-caption">{t("Agents")}</span>
+        <button type="button" aria-current={section === "providers" ? "page" : undefined} onClick={() => navigate("providers")}><Bot size={16} aria-hidden="true" />{text("settings.providers")}</button>
         {(localAccount || projectId) && <span className="settings-nav-caption">{t("Security")}</span>}
         {projectId && <button type="button" aria-current={section === "credentials" ? "page" : undefined} onClick={() => navigate("credentials")}>
           <LockKeyhole size={16} aria-hidden="true" />{t("Credentials")}
@@ -73,7 +78,7 @@ export function SettingsPage({ snapshot, localAccount, canChangePassword, projec
           </button>
         </>}
       </nav>
-      <section className="general-settings-content" aria-label={t(title)}>
+      <section key={section} className="general-settings-content" aria-label={t(title)}>
         <h3>{t(title)}</h3>
         {section === "credentials" && <CredentialSettings key={projectId} projectId={projectId} writable={writable} />}
         {section === "password" && <PasswordSettings writable={canChangePassword} />}
@@ -81,7 +86,7 @@ export function SettingsPage({ snapshot, localAccount, canChangePassword, projec
           <p className="settings-description">{t("Managed by the project configuration.")}</p>
           {[["Project name", snapshot?.project.name], ["Project root", snapshot?.project.root], ["State directory", snapshot?.project.state_dir], ["Configuration", "zf.yaml"]].map(([label, value]) =>
             <SettingRow key={label} title={t(label || "")}><span className="settings-readonly">{value || "—"}</span></SettingRow>)}
-          <details className="settings-runtime"><summary>{t("Runtime boundary")}</summary><dl><dt>Control plane</dt><dd>zf.yaml</dd><dt>Runtime truth</dt><dd>TaskStore / EventWriter</dd><dt>Web actions</dt><dd>{snapshot?.runtime.actions?.mutation_enabled ? "Token / session gated" : "Read-only"}</dd></dl></details>
+          <details className="settings-runtime"><summary>{t("Runtime boundary")}</summary><dl><dt>{t("Control plane")}</dt><dd>zf.yaml</dd><dt>{t("Runtime truth")}</dt><dd>TaskStore / EventWriter</dd><dt>{t("Web actions")}</dt><dd>{t(snapshot?.runtime.actions?.mutation_enabled ? "Token / session gated" : "Read-only")}</dd></dl></details>
         </>}
         {section === "chat" && <>
           <SettingRow title={t("Enter while the agent is responding")}
@@ -110,19 +115,18 @@ export function SettingsPage({ snapshot, localAccount, canChangePassword, projec
           <SettingRow title={t("Task density")} description={t("Applies to Board, List and Table.")}>{density("taskDensity", "Task density")}</SettingRow>
           <SettingRow title={t("Motion")} description={t("Respect your system preference or reduce animation.")}>{select("motion", "Motion", [["system", "System"], ["reduce", "Reduce motion"]])}</SettingRow>
         </>}
-        {section === "language" && <>
-          <SettingRow title={t("Display language")} description={t("Choose the language for navigation and these workspace views.")}>{select("language", "Display language", [["system", "System"], ["en", "English"], ["zh-CN", "简体中文"]])}</SettingRow>
-          <p className="settings-footnote">{t("Navigation, Tasks, Inbox and General settings are translated. Runtime diagnostics and content from your project keep their original language.")}</p>
-        </>}
-        {section === "datetime" && <>
+        {section === "providers" && <ProviderSettings key={projectId} projectId={projectId} />}
+        {regional && <>
+          {section === "language" && <SettingRow title={t("Display language")} description={text("settings.languageHint")}>{select("language", "Display language", [["system", "System"], ["en", "English"], ["zh-CN", "简体中文"]])}</SettingRow>}
+          {section === "language" && <div className="settings-section-intro"><h4>{t("Date & time")}</h4></div>}
           <SettingRow title={t("Time zone")} description={t("Changes display only; schedules keep their configured time zone.")}>
             <select aria-label={t("Time zone")} value={p.timeZone} onChange={(event) => validTimeZone(event.target.value) && update({ timeZone: event.target.value })}>{[...new Set([...TIME_ZONES, p.timeZone])].map((zone) => <option key={zone} value={zone}>{zone === "system" ? `${t("System")} (${Intl.DateTimeFormat().resolvedOptions().timeZone})` : zone}</option>)}</select>
           </SettingRow>
           <SettingRow title={t("Date format")}>{select("dateStyle", "Date format", [["medium", "Medium"], ["short", "Short"], ["iso", "YYYY-MM-DD"]])}</SettingRow>
           <SettingRow title={t("Time format")}>{select("hourCycle", "Time format", [["h23", "24 hour"], ["h12", "12 hour"]])}</SettingRow>
-          <div className="settings-time-preview"><span>{t("Preview")}</span><time dateTime={previewDate}>{formatDateTime(previewDate, p)}</time></div>
+          <div className="settings-time-preview"><span>{text("settings.example")}</span><time dateTime={previewDate}>{formatDateTime(previewDate, p)}</time></div>
         </>}
-        {section !== "password" && section !== "credentials" && <p className={`settings-footnote ${storageError ? "error" : ""}`} role="status">{t(storageError ? "Preferences could not be saved. Changes apply to this tab only." : "Local preferences are saved on this device.")}</p>}
+        {section !== "password" && section !== "credentials" && section !== "providers" && <p className={`settings-footnote ${storageError ? "error" : ""}`} role="status">{t(storageError ? "Preferences could not be saved. Changes apply to this tab only." : "Local preferences are saved on this device.")}</p>}
       </section>
     </div>
   </div>;

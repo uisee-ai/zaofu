@@ -1,3 +1,5 @@
+import { getUiPreferences, resolvedLanguage } from "../../lib/uiPreferences.js";
+
 export type MainBotSurfaceTab =
   | "operations"
   | "diff"
@@ -204,8 +206,9 @@ export function relativeTimeShort(iso: string | undefined): string {
   const ms = Date.parse(iso);
   if (!Number.isFinite(ms)) return "";
   const diff = Math.max(0, Math.floor((Date.now() - ms) / 1000));
-  if (diff < 45) return "just now";
-  if (diff < 3600) return `${Math.floor(diff / 60)}m`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)}h`;
-  return `${Math.floor(diff / 86400)}d`;
+  const zh = resolvedLanguage(getUiPreferences()) === "zh-CN";
+  if (diff < 45) return zh ? "刚刚" : "just now";
+  if (diff < 3600) return `${Math.max(1, Math.floor(diff / 60))}${zh ? " 分钟" : "m"}`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}${zh ? " 小时" : "h"}`;
+  return `${Math.floor(diff / 86400)}${zh ? " 天" : "d"}`;
 }

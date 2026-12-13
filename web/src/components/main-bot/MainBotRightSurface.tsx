@@ -310,11 +310,11 @@ export function MainBotRightSurface({
   return (
     <aside
       className="mb-right-surface"
-      aria-label="Workspace Context Surface"
+      aria-label={t("Workspace Context Surface")}
       data-testid="mb-right-surface"
     >
       <header className="mb-surface-header">
-        <div ref={tabs} className="mb-surface-tabs" role="tablist" aria-label="Context tabs">
+        <div ref={tabs} className="mb-surface-tabs" role="tablist" aria-label={t("Context tabs")}>
           {SURFACE_TABS.map((tab) => {
             if (tab.id !== activeTab && !["diff", "operations", "files"].includes(tab.id)) return null;
             const Icon = tab.icon;
@@ -387,7 +387,7 @@ export function MainBotRightSurface({
             <input
               type="search"
               className="mb-inline-input"
-              placeholder="Filter workspace files…"
+              placeholder={t("Filter workspace files…")}
               value={fileQuery}
               onChange={(e) => setFileQuery(e.target.value)}
             />
@@ -402,14 +402,14 @@ export function MainBotRightSurface({
                     className="mb-btn-primary mb-btn-sm"
                     onClick={() => onAttachFileToComposer(filePreview.path)}
                   >
-                    <Plus size={12} /> Attach @{filePreview.path.split("/").pop()}
+                    <Plus size={12} /> {t("Attach @")}{filePreview.path.split("/").pop()}
                   </button>
                   <button
                     type="button"
                     className="mb-btn-ghost mb-btn-sm"
                     onClick={() => setFilePreview(null)}
                   >
-                    Back
+                    {t("Back")}
                   </button>
                 </div>
               </div>
@@ -418,7 +418,7 @@ export function MainBotRightSurface({
           ) : (
             <div className="mb-file-list">
               {filesLoading && !fileList.length ? (
-                <p className="mb-empty-note">Scanning project files…</p>
+                <p className="mb-empty-note">{t("Scanning project files…")}</p>
               ) : fileList.length ? (
                 fileList.map((f) => (
                   <div key={f.path} className="mb-file-row">
@@ -433,7 +433,7 @@ export function MainBotRightSurface({
                     <button
                       type="button"
                       className="mb-icon-btn"
-                      title="Attach @file to Composer"
+                      title={t("Attach @file to Composer")}
                       aria-label={`Attach ${f.path}`}
                       onClick={() => onAttachFileToComposer(f.path)}
                     >
@@ -442,7 +442,7 @@ export function MainBotRightSurface({
                   </div>
                 ))
               ) : (
-                <p className="mb-empty-note">No files match filter.</p>
+                <p className="mb-empty-note">{t("No files match filter.")}</p>
               )}
             </div>
           )}
@@ -483,7 +483,7 @@ export function MainBotRightSurface({
                     <span className="mb-muted">{t(relativeTimeShort(chk.created_at))}</span>
                   </div>
                   <div className="mb-checkpoint-meta mono">
-                    <span>tree {chk.tree_sha.slice(0, 8)}</span>
+                    <span>{t("tree")} {chk.tree_sha.slice(0, 8)}</span>
                     <span>·</span>
                     <span>{chk.branch || "HEAD"}</span>
                   </div>
@@ -521,8 +521,8 @@ export function MainBotRightSurface({
           <div className="mb-pane-toolbar mb-memory-toolbar">
             <div className="mb-memory-title-stack">
               <span className="mb-pane-title mono">operator/MEMORY.md</span>
-              <span className="mb-guard-pill" title="Deleted lines cannot be silently re-added by agents for 14 days">
-                <ShieldAlert size={11} /> 14d Zombie Guard ({memory?.recent_deleted_count ?? 0})
+              <span className="mb-guard-pill" title={t("Deleted lines cannot be silently re-added by agents for 14 days")}>
+                <ShieldAlert size={11} /> {t("14d Zombie Guard (")}{memory?.recent_deleted_count ?? 0})
               </span>
             </div>
             <button
@@ -532,7 +532,7 @@ export function MainBotRightSurface({
               disabled={memorySaving || !memoryDirty}
               onClick={() => void handleSaveMemory()}
             >
-              <Save size={12} /> {memoryDirty ? "Save" : "Saved"}
+              <Save size={12} /> {memoryDirty ? t("Save") : t("Saved")}
             </button>
           </div>
           {memoryNotice && (
@@ -542,7 +542,7 @@ export function MainBotRightSurface({
           )}
           <textarea
             className="mb-memory-editor mono"
-            aria-label="Project MEMORY.md"
+            aria-label={t("Project MEMORY.md")}
             data-testid="mb-memory-editor"
             rows={12}
             placeholder="# Project Working Memory&#10;- Preferred architecture conventions, commands, constraints…"
@@ -553,7 +553,7 @@ export function MainBotRightSurface({
             }}
           />
           <div className="mb-memory-audit">
-            <h4 className="mb-subhead">Audit History</h4>
+            <h4 className="mb-subhead">{t("Audit History")}</h4>
             {memory?.history?.length ? (
               <div className="mb-audit-list">
                 {memory.history.slice(0, 12).map((entry) => (
@@ -570,18 +570,18 @@ export function MainBotRightSurface({
                         disabled={memorySaving}
                         onClick={() => void handleUndoMemory(entry.entry_id)}
                       >
-                        <RotateCcw size={11} /> Undo
+                        <RotateCcw size={11} /> {t("Undo")}
                       </button>
                     ) : (
-                      <span className="mb-redacted-badge" title="Redacted secrets cannot be undone">
-                        <Lock size={11} /> Redacted
+                      <span className="mb-redacted-badge" title={t("Redacted secrets cannot be undone")}>
+                        <Lock size={11} /> {t("Redacted")}
                       </span>
                     )}
                   </div>
                 ))}
               </div>
             ) : (
-              <p className="mb-empty-note">No memory edits recorded yet.</p>
+              <p className="mb-empty-note">{t("No memory edits recorded yet.")}</p>
             )}
           </div>
         </section>
@@ -593,15 +593,15 @@ export function MainBotRightSurface({
           data-testid="mb-pane-side-chat"
         >
           <div className="mb-pane-toolbar">
-            <span className="mb-pane-title">Side Chat (/btw)</span>
-            <span className="mb-muted">Isolated from main context</span>
+            <span className="mb-pane-title">{t("Side Chat (/btw)")}</span>
+            <span className="mb-muted">{t("Isolated from main context")}</span>
           </div>
           <div className="mb-side-messages">
             {sideMessages.length ? (
               sideMessages.map((msg) => (
                 <article key={msg.id} className={`mb-side-msg role-${msg.role}`}>
                   <div className="mb-side-msg-head">
-                    <span>{msg.role === "user" ? "You" : "Agent · /btw"}</span>
+                    <span>{msg.role === "user" ? t("You") : t("Agent · /btw")}</span>
                     {msg.role === "assistant" && msg.content.trim() && (
                       <button
                         type="button"
@@ -609,7 +609,7 @@ export function MainBotRightSurface({
                         data-testid="mb-side-add-to-chat-btn"
                         onClick={() => onAddSideReplyToMain(msg.content)}
                       >
-                        <ArrowUpRight size={12} /> Add to Chat
+                        <ArrowUpRight size={12} /> {t("Add to Chat")}
                       </button>
                     )}
                   </div>
@@ -619,9 +619,9 @@ export function MainBotRightSurface({
             ) : (
               <div className="mb-surface-empty">
                 <MessageSquareDashed size={20} strokeWidth={1.6} />
-                <p>Ask a quick side question</p>
+                <p>{t("Ask a quick side question")}</p>
                 <span className="mb-muted">
-                  Use /btw in the main composer or ask here without polluting the active thread&apos;s context window.
+                  {t("Use /btw in the main composer or ask here without polluting the active thread's context window.")}
                 </span>
               </div>
             )}
@@ -631,7 +631,7 @@ export function MainBotRightSurface({
               type="text"
               className="mb-inline-input"
               data-testid="mb-side-chat-input"
-              placeholder="Ask a side question…"
+              placeholder={t("Ask a side question…")}
               value={sideInput}
               disabled={sideBusy}
               onChange={(e) => setSideInput(e.target.value)}
@@ -661,7 +661,7 @@ export function MainBotRightSurface({
           data-testid="mb-pane-preview"
         >
           <div className="mb-pane-toolbar">
-            <span className="mb-pane-title">Prologue-CSP HTML Preview</span>
+            <span className="mb-pane-title">{t("Prologue-CSP HTML Preview")}</span>
             {previewCsp && <span className="mb-guard-pill">sandbox=allow-scripts</span>}
           </div>
           {previewError && (
@@ -671,7 +671,7 @@ export function MainBotRightSurface({
           )}
           <details className="mb-preview-source-details">
             <summary>
-              <Code2 size={12} /> Edit HTML source
+              <Code2 size={12} /> {t("Edit HTML source")}
             </summary>
             <textarea
               className="mb-memory-editor mono"
@@ -683,11 +683,11 @@ export function MainBotRightSurface({
             />
           </details>
           {previewBusy ? (
-            <p className="mb-empty-note">Applying Prologue CSP…</p>
+            <p className="mb-empty-note">{t("Applying Prologue CSP…")}</p>
           ) : sanitizedHtml ? (
             <iframe
               className="mb-preview-iframe"
-              title="Sanitized HTML Preview"
+              title={t("Sanitized HTML Preview")}
               data-testid="mb-html-preview-iframe"
               sandbox="allow-scripts"
               srcDoc={sanitizedHtml}
@@ -695,9 +695,9 @@ export function MainBotRightSurface({
           ) : (
             <div className="mb-surface-empty">
               <Eye size={20} strokeWidth={1.6} />
-              <p>No HTML preview active</p>
+              <p>{t("No HTML preview active")}</p>
               <span className="mb-muted">
-                Click &ldquo;Preview HTML&rdquo; on any HTML code block in the chat, or paste HTML above to inspect safely under strict Prologue CSP.
+                {t("Click “Preview HTML” on any HTML code block in the chat, or paste HTML above to inspect safely under strict Prologue CSP.")}
               </span>
             </div>
           )}

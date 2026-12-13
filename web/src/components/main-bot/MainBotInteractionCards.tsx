@@ -280,8 +280,8 @@ function AskUserPlanCard({
                 <Circle size={15} className="mb-plan-option-icon" />
               )}
               <span className="mb-plan-option-body">
-                <strong>Other</strong>
-                <small className="mb-plan-option-desc">Provide a custom answer</small>
+                <strong>{t("Other")}</strong>
+                <small className="mb-plan-option-desc">{t("Provide a custom answer")}</small>
               </span>
             </button>
           )}
@@ -294,7 +294,7 @@ function AskUserPlanCard({
             className="mb-inline-textarea"
             rows={2}
             disabled={busy}
-            placeholder="Type your answer…"
+            placeholder={t("Type your answer…")}
             value={currentAns.text}
             onChange={(e) => setAnswer(currentQuestion.id, currentAns.optionIds, e.target.value)}
           />
@@ -314,7 +314,7 @@ function AskUserPlanCard({
             disabled={busy}
             onClick={() => setStep((s) => Math.max(0, s - 1))}
           >
-            <ChevronLeft size={13} /> Back
+            <ChevronLeft size={13} /> {t("Back")}
           </button>
         )}
         {questions.length > 1 && step < questions.length - 1 ? (
@@ -324,7 +324,7 @@ function AskUserPlanCard({
             disabled={busy || !isQuestionAnswered(draft, currentQuestion)}
             onClick={() => setStep((s) => Math.min(questions.length - 1, s + 1))}
           >
-            Next <ChevronRight size={13} />
+            {t("Next")} <ChevronRight size={13} />
           </button>
         ) : workflowPreview ? (
           <button type="button" className="mb-btn-primary mb-btn-sm" data-testid="mb-preview-workflow-btn"
@@ -354,7 +354,7 @@ function AskUserPlanCard({
             disabled={busy}
             onClick={() => void onSubmit({ answer: "", skipped: true })}
           >
-            Skip
+            {t("Skip")}
           </button>
         )}
       </div>
@@ -414,7 +414,7 @@ export function MainBotInteractionCards({
           <button
             type="button"
             className="mb-icon-btn"
-            aria-label="Dismiss receipt"
+            aria-label={t("Dismiss receipt")}
             onClick={dismissReceipt}
           >
             <X size={12} />
@@ -445,7 +445,7 @@ export function MainBotInteractionCards({
             key={prop.key}
             className={`mb-interaction-card ${isWf ? "mb-interaction-workflow" : "mb-interaction-proposal"}`}
             role="region"
-            aria-label={isWf ? "Start Workflow Proposal" : "Action Proposal"}
+            aria-label={isWf ? t("Start Workflow Proposal") : t("Action Proposal")}
             data-testid={isWf ? "mb-workflow-start-proposal" : "mb-action-proposal-card"}
             data-action={prop.action}
             data-proposal-event-id={prop.proposalEventId || undefined}
@@ -456,7 +456,7 @@ export function MainBotInteractionCards({
             <div className="mb-approval-head">
               <span className="mb-interaction-badge">
                 {isWf ? <Play size={13} /> : <Sparkles size={13} />}
-                {isWf ? "Ready to Launch Workflow" : "Proposed Action"}
+                {isWf ? t("Ready to Launch Workflow") : t("Proposed Action")}
               </span>
               <span className="mono mb-approval-tool">{prop.action}</span>
             </div>
@@ -533,7 +533,7 @@ export function MainBotInteractionCards({
                 disabled={busy}
                 onClick={() => void onRejectProposal(prop)}
               >
-                Dismiss
+                {t("Dismiss")}
               </button>
             </div>
           </div>
@@ -553,7 +553,7 @@ export function MainBotInteractionCards({
             key={key}
             className="mb-approval-card"
             role="region"
-            aria-label="Approval required"
+            aria-label={t("Approval required")}
             data-recovery-id={inter.interaction_id}
             data-recovery-revision={inter.revision}
             data-recovery-digest={inter.request_digest || ""}
@@ -561,7 +561,7 @@ export function MainBotInteractionCards({
           >
             <div className="mb-approval-head">
               <span className="mb-approval-badge">
-                <ShieldAlert size={14} /> Approval required
+                <ShieldAlert size={14} /> {t("Approval required")}
               </span>
               <span className="mono mb-approval-tool">{toolName}</span>
             </div>
@@ -579,7 +579,7 @@ export function MainBotInteractionCards({
                 disabled={busy}
                 onClick={() => void onAnswerToolApproval(inter, "allow_once")}
               >
-                <Check size={12} /> Allow once
+                <Check size={12} /> {t("Allow once")}
               </button>
               <button
                 type="button"
@@ -588,14 +588,14 @@ export function MainBotInteractionCards({
                 disabled={busy}
                 onClick={() => void onAnswerToolApproval(inter, "allow_session")}
               >
-                <Sparkles size={12} /> Allow session
+                <Sparkles size={12} /> {t("Allow session")}
               </button>
               <div className="mb-decline-inline">
                 <input
                   type="text"
                   className="mb-inline-input"
                   data-testid="mb-decline-words-input"
-                  placeholder="Decline with instructions (optional)…"
+                  placeholder={t("Decline with instructions (optional)…")}
                   value={declineWords}
                   onChange={(e) =>
                     setDeclineWordsMap((prev) => ({
@@ -617,7 +617,7 @@ export function MainBotInteractionCards({
                   disabled={busy}
                   onClick={() => void onAnswerToolApproval(inter, "decline", declineWords)}
                 >
-                  Decline
+                  {t("Decline")}
                 </button>
               </div>
             </div>

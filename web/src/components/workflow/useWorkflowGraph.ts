@@ -1,3 +1,4 @@
+import { formatDateTime } from "../../lib/uiPreferences.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RecentEvent } from "../../api/types";
 import { LoopViewRefreshScheduler } from "../delivery-trace/loopViewRefreshScheduler";
@@ -64,7 +65,7 @@ export function useWorkflowGraph(projectId: string, requestId: string, revision:
           return;
         }
         if (response.status === 304) {
-          if (!disposed) setState(current => ({ ...current, error: "", updatedAt: new Date().toLocaleTimeString() }));
+          if (!disposed) setState(current => ({ ...current, error: "", updatedAt: formatDateTime(new Date().toISOString(), undefined, true) }));
         } else {
           if (!response.ok) throw new Error(`图读取失败 HTTP ${response.status}`);
           const graph = await response.json() as WorkflowGraphResult;
@@ -110,7 +111,7 @@ export function useWorkflowGraph(projectId: string, requestId: string, revision:
               replacementScope = null;
               generationConflicts = 0;
             }
-            setState({ identity, graph, error: "", updatedAt: new Date().toLocaleTimeString() });
+            setState({ identity, graph, error: "", updatedAt: formatDateTime(new Date().toISOString(), undefined, true) });
           }
         }
       } catch (reason) {

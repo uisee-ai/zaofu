@@ -100,7 +100,7 @@ export function MainBotPage({
   onStashOpened,
 }: MainBotPageProps) {
   const { t } = useUiPreferences();
-  const { shell, compact, sidebarOpen, rightOpen, setRightOpen, toggleSidebar, closeMobileList } = useChatPanels();
+  const { shell, compact, sidebarOpen, rightOpen, setRightOpen, closeMobileList, focused, headerPanels } = useChatPanels();
   const { overview, activeThreadId, setActiveThreadId, includeArchived, setIncludeArchived, loadOverview } =
     useThreadOverview(projectId, onNeedsYouCountChange);
   const [memory, setMemory] = useState<MainBotMemoryResponse | null>(null);
@@ -377,7 +377,7 @@ export function MainBotPage({
 
   // Side Chat (/btw) isolated execution
   const handleSendSideChat = async (question: string) => {
-    if (!picker.agents.length) { flashStatus("No agents available"); return; }
+    if (!picker.agents.length) { flashStatus(t("No agents available")); return; }
     if (!checkout.ready) { flashStatus(t("Select a Git workspace first.")); return; }
     const userMsg: SideChatMessage = {
       id: `side-u-${Date.now()}`,
@@ -530,7 +530,7 @@ export function MainBotPage({
     }
 
     if (mode !== "steer" && !checkout.ready) { flashStatus(t("Select a Git workspace first.")); return; }
-    if (mode !== "steer" && !picker.agents.length) { flashStatus("No agents available"); return; }
+    if (mode !== "steer" && !picker.agents.length) { flashStatus(t("No agents available")); return; }
     if (chips.some(chip => chip.reviewBinding)) {
       setSending(true);
       try {
@@ -712,7 +712,7 @@ export function MainBotPage({
     <div
       ref={shell}
       className={`mb-shell ${sidebarOpen ? "has-sidebar" : ""} ${rightOpen ? "has-right" : ""}`}
-      data-testid="main-bot-page"
+      data-testid="main-bot-page" data-focused={focused}
     >
       {/* LEFT RAIL: Attention Sidebar */}
       {sidebarOpen && (
@@ -742,14 +742,11 @@ export function MainBotPage({
           hasUnread={unread.size > 0}
           needsCount={overview?.counts?.needs_you ?? 0}
           newChatActions={!(compact && sidebarOpen) && newChat}
-          sidebarOpen={sidebarOpen}
-          rightOpen={rightOpen}
+          {...headerPanels}
           activeThread={activeThread}
           effectiveThreadId={effectiveThreadId}
           statusBanner={statusBanner}
           diff={diff}
-          onToggleSidebar={toggleSidebar}
-          onToggleRight={() => setRightOpen(v => !v)}
           onRenameThread={handleRenameThread}
           onPromoteScratch={handlePromoteScratch}
           onOpenDiff={() => openRightTabByUser("diff")}

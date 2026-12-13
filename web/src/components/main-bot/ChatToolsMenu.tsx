@@ -1,4 +1,4 @@
-import { BookOpen, Brain, Camera, ChevronDown, Code2, FilePlus2, History, MessageSquareDashed, MoreHorizontal, Plus, Terminal, type LucideIcon } from "lucide-react";
+import { PanelTop, Maximize2, Minimize2, BookOpen, Brain, Camera, ChevronDown, Code2, FilePlus2, History, MessageSquareDashed, MoreHorizontal, Plus, Terminal, type LucideIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useUiPreferences } from "../../app/UiPreferences";
 import type { MainBotSurfaceTab } from "./types";
@@ -14,11 +14,13 @@ const tools = [
 
 interface Props {
   onSelect: (tab: MainBotSurfaceTab) => void;
+  workspace?: { active: boolean; toggle: () => void };
+  focus?: { active: boolean; toggle: () => void };
   terminal?: { resume: boolean; open: () => void };
 }
 
-export function ChatToolsMenu({ onSelect, terminal }: Props) {
-  const { t } = useUiPreferences();
+export function ChatToolsMenu({ onSelect, terminal, focus, workspace }: Props) {
+  const { t, text } = useUiPreferences();
   const label = t(terminal ? "More chat actions" : "More context tools");
   const actions = tools.map(([tab, title, icon]) => ({
     icon, title: t(title), testId: "mb-menu-" + tab, select: () => onSelect(tab),
@@ -28,6 +30,15 @@ export function ChatToolsMenu({ onSelect, terminal }: Props) {
     testId: "mb-continue-terminal-btn", select: terminal.open,
   });
 
+  if (workspace) actions.push({
+    icon: PanelTop, title: t(workspace.active ? "Hide workspace tools" : "Show workspace tools"),
+    testId: "mb-menu-workspace", select: workspace.toggle,
+  });
+  if (focus) actions.push({
+    icon: focus.active ? Minimize2 : Maximize2,
+    title: text(focus.active ? "chat.exitFocus" : "chat.enterFocus"),
+    testId: "mb-menu-focus", select: focus.toggle,
+  });
   return <ChatMenu label={label} icon={MoreHorizontal} actions={actions}
     testId={terminal ? "mb-header-more-btn" : "mb-surface-more-btn"} />;
 }

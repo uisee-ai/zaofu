@@ -2173,7 +2173,7 @@ export function App() {
           <div className="topbar-search-control">
             <input
               className="search-input"
-              aria-label="Search workspace"
+              aria-label={t("Search workspace")}
               placeholder={t("Search workspace…")}
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
@@ -2184,16 +2184,16 @@ export function App() {
             <button
               className="topbar-search-button"
               type="button"
-              aria-label="Search"
-              title="Search workspace"
+              aria-label={t("Search")}
+              title={t("Search workspace")}
               onClick={() => void runSearch()}
             >
               <Search size={15} strokeWidth={1.9} aria-hidden="true" />
             </button>
           </div>
           <div className="topbar-runtime-cluster">
-            <div className="topbar-runtime-summary" aria-label="Dashboard data status">
-              <span className={`status-pill ${topbarStatus.className}`} title={topbarStatus.title}>{topbarStatus.label}</span>
+            <div className="topbar-runtime-summary" aria-label={t("Dashboard data status")}>
+              <span className={`status-pill ${topbarStatus.className}`} title={t(topbarStatus.title)}>{t(topbarStatus.label)}</span>
               {projectHealth ? (
                 <span className="topbar-activity mono" title={`snap #${projectHealth.seq} · projection ${projectHealth.projection?.state ?? "-"}`}>
                   {projectHealth.active} active{projectHealth.queued > 0 ? ` · ${projectHealth.queued} queued` : ""} · {projectHealth.blocked} blocked
@@ -2203,8 +2203,8 @@ export function App() {
             <button
               className="topbar-tool-button topbar-refresh-button"
               type="button"
-              aria-label="Refresh"
-              title="Refresh dashboard"
+              aria-label={t("Refresh")}
+              title={t("Refresh dashboard")}
               onClick={() => void refresh()}
             >
               <RefreshCw size={16} strokeWidth={1.9} aria-hidden="true" />
@@ -2214,9 +2214,9 @@ export function App() {
           <button
             className="topbar-tool-button topbar-terminal-button topbar-terminal-launch"
             type="button"
-            aria-label="Toggle Terminal"
+            aria-label={t("Toggle Terminal")}
             aria-pressed={terminalOpen}
-            title={terminalOpen ? "Close terminal" : "Open terminal"}
+            title={t(terminalOpen ? "Close terminal" : "Open terminal")}
             onClick={() => { if (selectProjectForTool()) setTerminalOpen(value => !value); }}
           >
             <Terminal size={16} strokeWidth={1.9} aria-hidden="true" />

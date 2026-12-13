@@ -1,3 +1,4 @@
+import { formatDateTime } from "../../lib/uiPreferences.js";
 import { type ReactNode, useEffect, useState } from "react";
 import { ArrowUpRight, RefreshCw, Search } from "lucide-react";
 import { mbFetch } from "../../api/mainBotClient";
@@ -46,7 +47,7 @@ interface Results {
   sources?: { source: string; digest: string; truncated: boolean; text: string }[];
 }
 const short = (value?: string) => value?.slice(0, 9) || "—";
-const date = (value: string) => new Date(value).toLocaleString();
+const date = (value: string) => formatDateTime(value);
 const env = (values?: Environment) => Object.entries(values || {}).map(([k, v]) => k + " " + v).join(" · ") || "—";
 
 function CheckResult({ check, previous, children }: { check: Check; previous?: Check; children?: ReactNode }) {

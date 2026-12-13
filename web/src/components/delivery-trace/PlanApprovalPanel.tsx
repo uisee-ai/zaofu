@@ -382,11 +382,11 @@ function OperatorInboxPanel(
       <div className="plan-approval-head operator-inbox-head">
         <div className="inbox-title-row"><h3>{t("Inbox")}</h3><span className="inbox-pending-count" title={`${pendingCount} ${t("pending decisions")}`}>{initialLoading ? t("loading") : pendingCount}</span>
           <label className="inbox-unread-toggle"><input type="checkbox" checked={unreadOnly} onChange={event => { setRetainedReadId(""); setUnreadOnly(event.target.checked); }} /> {t("Unread")}</label>
-          <button type="button" className="inbox-header-control" aria-label="Mark all read" title="Mark all as read" disabled={readOnly || Boolean(busy) || !unreadCount} onClick={() => void markRead()}><CheckCheck size={15} aria-hidden="true" /></button>
+          <button type="button" className="inbox-header-control" aria-label={t("Mark all read")} title={t("Mark all as read")} disabled={readOnly || Boolean(busy) || !unreadCount} onClick={() => void markRead()}><CheckCheck size={15} aria-hidden="true" /></button>
           <button type="button" className={`inbox-header-control ${query || kindFilter !== "all" ? "active" : ""}`} aria-label={t("Search inbox")} aria-expanded={searchOpen} onClick={() => setSearchOpen(!searchOpen)}><Search size={15} aria-hidden="true" /></button>
           <button type="button" className="inbox-header-control" aria-label={t("Refresh")} onClick={() => void refresh()} disabled={inboxRefreshing}><RefreshCw size={15} aria-hidden="true" /></button>
         </div>
-          <div className="operator-inbox-mode" aria-label="Inbox display view">
+          <div className="operator-inbox-mode" aria-label={t("Inbox display view")}>
             {VIEW_OPTIONS.filter(option => ["decisions", "resolved"].includes(option.value)).map((option) => (
               <button
                 key={option.value}
@@ -413,7 +413,7 @@ function OperatorInboxPanel(
             <SlidersHorizontal size={14} aria-hidden="true" />
             <select
               value={kindFilter}
-              aria-label="Inbox kind"
+              aria-label={t("Inbox kind")}
               onChange={(event) => { setRetainedReadId(""); setKindFilter(event.target.value as InboxKindFilter); }}
             >
               {KIND_OPTIONS.map((option) => (
@@ -426,7 +426,7 @@ function OperatorInboxPanel(
 
       {actionError ? <p className="error plan-approval-error">{actionError}</p> : null}
       {actionNotice ? <p className="muted plan-approval-notice">{actionNotice}</p> : null}
-      {loadError ? <p className="error plan-approval-error">Inbox refresh failed: {loadError}</p> : null}
+      {loadError ? <p className="error plan-approval-error">{t("Inbox refresh failed:")} {loadError}</p> : null}
 
       {initialLoading ? (
         <p className="muted plan-approval-empty operator-inbox-empty">{t("Loading inbox...")}</p>
@@ -435,7 +435,7 @@ function OperatorInboxPanel(
           {t(query || kindFilter !== "all" ? "No matching inbox items." : "No inbox items in this view.")}
         </p>
       ) : (
-        <div className="operator-inbox-list" role="list" aria-label="Operator inbox items">
+        <div className="operator-inbox-list" role="list" aria-label={t("Operator inbox items")}>
           {filteredItems.map((item) => renderRow(item))}
         </div>
       )}
@@ -541,11 +541,11 @@ function InboxRow({
       data-testid={item.kind === "plan_approval" ? "approval-card" : "operator-inbox-row"}
       role="listitem"
     >
-      {selected && item.unread === true && <button type="button" className="inbox-detail-read" aria-label="Mark read" title="Mark as read" disabled={disabled} onClick={onRead}><MailOpen size={15} aria-hidden="true" /></button>}
+      {selected && item.unread === true && <button type="button" className="inbox-detail-read" aria-label={t("Mark read")} title={t("Mark as read")} disabled={disabled} onClick={onRead}><MailOpen size={15} aria-hidden="true" /></button>}
       <div className="operator-inbox-row-grid">
         <div className="operator-inbox-avatar" aria-hidden="true">
           <Icon size={17} />
-          {item.unread === true ? <span className="operator-inbox-unread-dot" aria-label="Unread" /> : null}
+          {item.unread === true ? <span className="operator-inbox-unread-dot" aria-label={t("Unread")} /> : null}
         </div>
         <div className="operator-inbox-row-main">
           <div className="operator-inbox-title-line">
@@ -559,21 +559,21 @@ function InboxRow({
             <p className="muted">{t("Review the original context to determine the available action.")}</p>
           ) : null}
           {item.resolution ? <p>{t("Decision result")}: {item.resolution}</p> : null}
-          {item.execution_status ? <p>启动记录：{item.execution_status === "running" ? "已启动" : "已提交"}。授权通过不代表任务完成，最新结果请查看 Workflow。</p> : null}
-          <details className="operator-inbox-source"><summary>Source and records</summary><div className="operator-inbox-meta-line">
+          {item.execution_status ? <p>{t("Launch record")}{item.execution_status === "running" ? t("started") : t("Submitted")}。授权通过不代表任务完成，最新结果请查看 Workflow。</p> : null}
+          <details className="operator-inbox-source"><summary>{t("Source and records")}</summary><div className="operator-inbox-meta-line">
             {inboxItemPrimaryRef(item) ? <span className="mono">{inboxItemPrimaryRef(item)}</span> : null}
-            {item.stage_id ? <span>stage {item.stage_id}</span> : null}
-            {typeof item.task_count === "number" ? <span>{item.task_count} tasks</span> : null}
-            {item.trace_id ? <span>trace {item.trace_id}</span> : null}
-            {item.checkpoint_id ? <span>checkpoint {item.checkpoint_id}</span> : null}
-            {item.run_id ? <span>run {item.run_id}</span> : null}
-            {item.channel_id ? <span>channel {item.channel_id}</span> : null}
-            {item.thread_id ? <span>thread {item.thread_id}</span> : null}
-            {typeof item.revision === "number" ? <span>revision {item.revision}</span> : null}
-            {typeof item.question_count === "number" && item.question_count > 1 ? <span>{item.question_count} questions</span> : null}
+            {item.stage_id ? <span>{t("stage")} {item.stage_id}</span> : null}
+            {typeof item.task_count === "number" ? <span>{item.task_count} {t("tasks")}</span> : null}
+            {item.trace_id ? <span>{t("trace")} {item.trace_id}</span> : null}
+            {item.checkpoint_id ? <span>{t("checkpoint")} {item.checkpoint_id}</span> : null}
+            {item.run_id ? <span>{t("run")} {item.run_id}</span> : null}
+            {item.channel_id ? <span>{t("channel")} {item.channel_id}</span> : null}
+            {item.thread_id ? <span>{t("thread")} {item.thread_id}</span> : null}
+            {typeof item.revision === "number" ? <span>{t("revision")} {item.revision}</span> : null}
+            {typeof item.question_count === "number" && item.question_count > 1 ? <span>{item.question_count} {t("questions")}</span> : null}
             {item.category ? <span>{categoryLabel(item.category)}</span> : null}
             {item.source_role ? <span>{sourceLabel(item.source_role)}</span> : null}
-            {Number(item.dedupe_count || 0) > 1 ? <span>{item.dedupe_count} grouped</span> : null}
+            {Number(item.dedupe_count || 0) > 1 ? <span>{item.dedupe_count} {t("grouped")}</span> : null}
           </div></details>
         </div>
       </div>
@@ -630,7 +630,7 @@ function InboxRowActions({
     return (
       <div className="operator-inbox-inline-actions" onClick={(event) => event.stopPropagation()}>
         <button type="button" className="delivery-action-button" onClick={onPreview} disabled={disabled}>
-          <Eye size={14} /> {item.preview?.available ? "查看候选计划并答复" : "查看问题并答复"}
+          <Eye size={14} /> {item.preview?.available ? t("Review the candidate plan and reply") : t("Review questions and reply")}
         </button>
       </div>
     );
@@ -655,7 +655,7 @@ function InboxRowActions({
           <X size={14} /> {t("Reject")}
         </button>
         <button type="button" className="delivery-action-button" onClick={onRepair} disabled={disabled}>
-          <MessageSquare size={14} /> 引用编辑
+          <MessageSquare size={14} /> {t("Quote to edit")}
         </button>
       </div>
     );

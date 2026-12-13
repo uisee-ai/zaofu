@@ -5,7 +5,7 @@ const apiTarget = process.env.ZF_API_TARGET ?? "http://127.0.0.1:8001";
 
 function optionalFeatureChunk(id: string): string | undefined {
   const path = id.replaceAll("\\", "/");
-  if (path.endsWith("/src/lib/uiMessages.ts")) return "ui-messages";
+  if (/\/src\/lib\/(ui|workspace|studio)Messages\.ts$/.test(path)) return "ui-messages";
   // Keep optional diagram vendor families out of the main reading bundle.
   if (path.includes("/lodash-es/")) return "diagram-collections";
   if (path.includes("/cytoscape/")) return "diagram-cytoscape";

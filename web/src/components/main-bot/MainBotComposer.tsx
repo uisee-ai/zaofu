@@ -601,7 +601,7 @@ export function MainBotComposer({
           <div
             className="mb-ac-popover"
             role="listbox"
-            aria-label="Suggestions"
+            aria-label={t("Suggestions")}
             data-testid="mb-autocomplete-popover"
           >
             {candidates.map((cand, idx) => (
@@ -819,7 +819,7 @@ export function MainBotComposer({
                           <button
                             type="button"
                             className="mb-icon-btn"
-                            aria-label="Delete stash"
+                            aria-label={t("Delete stash")}
                             onClick={() => {
                               const next = stashes.filter((s) => s.id !== entry.id);
                               if (saveStashesSync(projectId, next)) setStashes(next);

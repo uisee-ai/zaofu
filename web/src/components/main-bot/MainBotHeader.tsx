@@ -9,6 +9,7 @@ import {
   Edit3,
   GitBranch,
   PanelLeft,
+  Minimize2,
   PanelRight,
   Sparkles,
 } from "lucide-react";
@@ -24,6 +25,9 @@ interface MainBotHeaderProps {
   effectiveThreadId: string;
   statusBanner: string;
   diff: MainBotDiffResponse | null;
+  compact: boolean;
+  focused: boolean;
+  onToggleFocus: () => void;
   onToggleSidebar: () => void;
   onToggleRight: () => void;
   onRenameThread: (threadId: string, title: string) => Promise<void>;
@@ -45,7 +49,7 @@ export function MainBotHeader({
   effectiveThreadId,
   statusBanner,
   diff,
-  onToggleSidebar,
+  onToggleSidebar, compact, focused, onToggleFocus,
   onToggleRight,
   onRenameThread,
   onPromoteScratch,
@@ -55,8 +59,9 @@ export function MainBotHeader({
   canResume,
   onOpenTerminal,
 }: MainBotHeaderProps) {
-  const { t } = useUiPreferences();
+  const { t, text } = useUiPreferences();
   const title = chatTitle(activeThread?.title, effectiveThreadId, activeThread?.project_id || "", t);
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
 
@@ -70,7 +75,7 @@ export function MainBotHeader({
 
   return (
     <>
-    <header className="mb-thread-header" data-testid="mb-thread-header">
+    <header className="mb-thread-header" data-testid="mb-thread-header" data-compact-tools={compact && !toolsOpen}>
       <div className="mb-thread-actions">
         <button
           type="button"
@@ -115,7 +120,7 @@ export function MainBotHeader({
                 }
               }}
             />
-            <button type="button" className="mb-icon-btn" aria-label="Confirm title">
+            <button type="button" className="mb-icon-btn" aria-label={t("Confirm title")}>
               <Check size={14} />
             </button>
           </div>
@@ -123,7 +128,7 @@ export function MainBotHeader({
           <button
             type="button"
             className="mb-header-title-btn"
-            title="Click to rename thread"
+            title={t("Click to rename thread")}
             onClick={() => {
               setTitleDraft(title);
               setEditingTitle(true);
@@ -152,12 +157,16 @@ export function MainBotHeader({
             data-testid="mb-header-promote-btn"
             onClick={() => void onPromoteScratch(activeThread)}
           >
-            <Sparkles size={12} /> Promote
+            <Sparkles size={12} /> {t("Promote")}
           </button>
         )}
       </div>
 
       <div className="mb-header-right">
+        {focused && <button type="button" className="mb-icon-btn is-active" data-testid="mb-exit-focus"
+          title={text("chat.exitFocus")} aria-label={text("chat.exitFocus")} onClick={onToggleFocus}>
+          <Minimize2 size={16} />
+        </button>}
         {activity && (
           <button type="button" data-testid="mb-thread-activity"
             className={`mb-header-status is-${activity.tone}`}
@@ -170,11 +179,11 @@ export function MainBotHeader({
           type="button"
           className={`mb-diff-pill ${hasDiff ? "has-changes" : ""}`}
           data-testid="mb-header-diff-pill"
-          title={`Open Workspace Diff (${diff?.branch || "workspace"})`}
+          title={`${t("Open Workspace Diff")} (${diff?.branch || t("Workspace")})`}
           onClick={onOpenDiff}
         >
           <GitBranch size={13} />
-          <span className="mono mb-diff-branch-label">{diff?.branch || "workspace"}</span>
+          <span className="mono mb-diff-branch-label">{diff?.branch || t("Workspace")}</span>
           {hasDiff ? (
             <>
               <span className="mb-stat-add">+{diffAdded}</span>
@@ -195,7 +204,8 @@ export function MainBotHeader({
         >
           <PanelRight size={16} />
         </button>
-        <ChatToolsMenu key={effectiveThreadId} onSelect={onSelectTool}
+        <ChatToolsMenu key={effectiveThreadId} onSelect={onSelectTool} focus={{ active: focused, toggle: onToggleFocus }}
+          workspace={compact ? { active: toolsOpen, toggle: () => setToolsOpen(value => !value) } : undefined}
           terminal={{ resume: canResume, open: onOpenTerminal }} />
       </div>
     </header>

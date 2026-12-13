@@ -1,3 +1,4 @@
+import { formatDateTime } from "../../lib/uiPreferences.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckCircle2, FileText, MessageSquarePlus } from "lucide-react";
 import {
@@ -112,7 +113,7 @@ export function PrdReceipt({ projectId, doc, onOpen }: { projectId: string; doc:
     </button>
     <small>{[decision && t("Approval recorded"), doc.withdrawn ? t("Withdrawn") :
       doc.approval_state === "superseded" && t("Superseded"), decision?.actor,
-      when && !isNaN(when.valueOf()) && when.toLocaleString()].filter(Boolean).join(" · ")}</small>
+      when && !isNaN(when.valueOf()) && formatDateTime(when.toISOString())].filter(Boolean).join(" · ")}</small>
     {decision?.task_id && <a className="mono" target="_blank" rel="noopener noreferrer"
       href={`?project=${encodeURIComponent(projectId)}&page=task&task=${encodeURIComponent(decision.task_id)}`}>
       {decision.task_id}

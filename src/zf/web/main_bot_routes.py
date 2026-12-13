@@ -486,6 +486,24 @@ def build_main_bot_router(
                         break
         return JSONResponse({"query": q, "items": items, "engine": "sqlite_fts5"})
 
+    @router.get("/api/projects/{project_id}/main-bot/providers")
+    def chat_providers(project_id: str) -> JSONResponse:
+        from zf.core.config.provider_registry import target_provider_descriptors
+        from zf.web.projections.operator import _operator_backend_command_status
+
+        resolve_ctx(project_id)
+        rows = []
+        for desc in target_provider_descriptors():
+            # The executable check does not establish login or model access.
+            # Never expose override commands, credentials or host paths.
+            available, _ = _operator_backend_command_status(desc.headless_id)
+            rows.append({
+                "id": desc.headless_id, "available": available, "commands": desc.cli_binaries,
+                "protocol": desc.kanban_protocol, "resume": desc.supports_native_resume_kanban,
+                "models": desc.supports_model_selection, "usage": desc.supports_usage_reader_workflow,
+            })
+        return JSONResponse({"providers": rows}, headers={"Cache-Control": "no-store"})
+
     @router.get("/api/projects/{project_id}/main-bot/model-catalog")
     def cached_model_catalog(
         project_id: str,

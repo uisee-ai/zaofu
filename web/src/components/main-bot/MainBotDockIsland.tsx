@@ -1,3 +1,4 @@
+import { useUiPreferences } from "../../app/UiPreferences";
 import { useState } from "react";
 import { Activity, ChevronDown, ChevronUp, Target, X } from "lucide-react";
 import { MainBotQueue, type MainBotQueueProps } from "./MainBotQueue";
@@ -23,6 +24,7 @@ export function MainBotDockIsland({
   hasPendingInteractions,
   ...queueProps
 }: MainBotDockIslandProps) {
+  const { t: uiText } = useUiPreferences();
   const { projectId, threadId, onRefreshRuntime } = queueProps;
   const queue = queueProps.queue.filter((item) =>
     item.project_id === projectId && item.thread_id === threadId &&
@@ -44,13 +46,13 @@ export function MainBotDockIsland({
         <div className="mb-goal-banner" data-testid="mb-goal-banner">
           <Target size={13} />
           <span className="mb-goal-text">
-            <strong>Goal:</strong> {goalText}
+            <strong>{uiText("Goal:")}</strong> {goalText}
           </span>
           <button
             type="button"
             className="mb-icon-btn"
-            title="Clear goal"
-            aria-label="Clear goal"
+            title={uiText("Clear goal")}
+            aria-label={uiText("Clear goal")}
             onClick={() => void onClearGoal()}
           >
             <X size={12} />
@@ -67,7 +69,7 @@ export function MainBotDockIsland({
           >
             <Activity size={13} />
             <span>
-              Background activity · {activeChildActivities.length} active / {childActivities.length} total
+              {uiText("Background activity ·")} {activeChildActivities.length} {uiText("active /")} {childActivities.length} {uiText("total")}
             </span>
             {childDrawerOpen ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
           </button>

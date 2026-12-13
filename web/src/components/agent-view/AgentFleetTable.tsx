@@ -25,10 +25,10 @@ export function AgentFleetTable({ workers, onSelect, onOpenTask }: { workers: Ag
         return <tr key={worker.instance_id}>
           <td><button className="fleet-agent-open" type="button" onClick={() => onSelect(worker.instance_id)}><span className="fleet-agent-icon"><Bot size={17} aria-hidden="true" /></span><span><strong>{worker.instance_id}</strong><small>{worker.parent_role || worker.role_type || "—"}</small></span></button></td>
           <td>{worker.backend || "—"}</td>
-          <td><span className={`overview-state ${needsAttention(worker.attention_state) ? "state-blocked" : ""}`}>{worker.stale ? `${t("Last known")}: ` : ""}{worker.lifecycle_state || worker.state || "—"}</span></td>
+          <td><span className={`overview-state ${needsAttention(worker.attention_state) ? "state-blocked" : ""}`}>{worker.stale ? `${t("Last known")}: ` : ""}{t(worker.lifecycle_state || worker.state || "—")}</span></td>
           <td>{task ? <button className="workspace-text-link" type="button" onClick={() => onOpenTask(task)}>{task}</button> : "—"}</td>
           <td>{worker.context_usage_ratio == null ? "—" : contextPercent(worker.context_usage_ratio)}</td>
-          <td>{worker.cost ? formatTokens((worker.cost.input_tokens ?? 0) + (worker.cost.output_tokens ?? 0)) : "—"}</td>
+          <td>{worker.cost && (worker.cost.entries || worker.cost.input_tokens || worker.cost.output_tokens) ? formatTokens((worker.cost.input_tokens ?? 0) + (worker.cost.output_tokens ?? 0)) : "—"}</td>
         </tr>;
       })}</tbody></table>
       {!visible.length && <p className="workspace-empty-inline">{t("No matching agents")}</p>}

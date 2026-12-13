@@ -1,3 +1,4 @@
+import { formatDateTime } from "../../lib/uiPreferences.js";
 import { useEffect, useRef, useState } from "react";
 import { Clipboard, RefreshCw } from "lucide-react";
 import { mbFetch } from "../../api/mainBotClient";
@@ -112,7 +113,7 @@ function Handoff({ scope }: { scope: Scope }) {
         ? <button className="mb-ops-primary" disabled={busy} onClick={() => void submit("accept")}>{t("Accept write access")}</button>
         : <p role="alert">{t("The checkout changed. Ask for a new handoff.")}</p>)}
       <details><summary>{t("Handoff history")}</summary>
-        {view.history.map(h => <p key={h.revision}>{new Date(h.at).toLocaleString()} · {h.actor} · {t(h.action)} · {h.next_step}</p>)}
+        {view.history.map(h => <p key={h.revision}>{formatDateTime(h.at)} · {h.actor} · {t(h.action)} · {h.next_step}</p>)}
       </details>
     </>}
   </div>;

@@ -1,5 +1,5 @@
 import type { MainBotSurfaceTab, MainBotWorkflowPreviewTarget } from "./types";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 const compactQuery = "(max-width: 920px)";
 
@@ -8,7 +8,26 @@ export function useChatPanels() {
   const [compact, setCompact] = useState(() => window.matchMedia(compactQuery).matches);
   const [desktopList, setDesktopList] = useState(false);
   const [mobileList, setMobileList] = useState(false);
-  const [rightOpen, setRightOpen] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [rightRequested, requestRight] = useState(false);
+  const rightOpen = rightRequested;
+  const setRightOpen = useCallback((next: boolean) => {
+    if (next) setFocused(false);
+    requestRight(next);
+  }, []);
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.repeat || document.querySelector('dialog[open], [role="dialog"], [role="menu"], [role="listbox"]')) return;
+      if (event.altKey && event.shiftKey && event.code === "KeyF" && !event.ctrlKey && !event.metaKey && !compact) {
+        event.preventDefault();
+        setFocused(value => !value);
+      } else if (event.key === "Escape" && focused) {
+        setFocused(false);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [focused, compact]);
   const [roomForBoth, setRoomForBoth] = useState(false);
   const sidebarOpen = compact ? mobileList && !rightOpen : desktopList && (!rightOpen || roomForBoth);
   const activePanel = compact && (rightOpen ? ".mb-right-surface" : sidebarOpen && ".mb-sidebar");
@@ -25,6 +44,13 @@ export function useChatPanels() {
   }, []);
 
   function toggleSidebar() {
+    setFocused(false);
+    if (focused) {
+      requestRight(false);
+      if (compact) setMobileList(true);
+      else setDesktopList(true);
+      return;
+    }
     if (compact) {
       setMobileList(open => !open);
       return;
@@ -37,6 +63,7 @@ export function useChatPanels() {
     const media = window.matchMedia(compactQuery);
     function resize() {
       setCompact(media.matches);
+      setFocused(false);
       setMobileList(false);
     }
     media.addEventListener("change", resize);
@@ -66,7 +93,13 @@ export function useChatPanels() {
   }, [activePanel]);
 
   return {
-    shell, compact, sidebarOpen, rightOpen, setRightOpen, toggleSidebar,
+    shell, compact, sidebarOpen, rightOpen, setRightOpen, focused,
+    headerPanels: {
+      compact, focused, sidebarOpen: sidebarOpen && !focused, rightOpen: rightOpen && !focused,
+      onToggleSidebar: toggleSidebar,
+      onToggleRight: () => setRightOpen(focused || !rightOpen),
+      onToggleFocus: () => setFocused(value => !value),
+    },
     closeMobileList: () => setMobileList(false),
   };
 }

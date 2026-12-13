@@ -1,3 +1,4 @@
+import { useUiPreferences } from "../../app/UiPreferences";
 import { RefreshCw, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { getWorkflowRequestDetail, clarifyWorkflowRequest, prepareWorkflowProposal } from "../../api/client";
@@ -41,6 +42,7 @@ function WorkflowProposalWorkbench({
   recentEvents = [],
   liveState = "",
 }: WorkflowProposalPageProps) {
+  const { t: uiText } = useUiPreferences();
   const t = usePlanText();
   const [stageQuote, setStageQuote] = useState<StageQuote | null>(null);
   const [view, setView] = useState<"plan" | "graph" | null>(() => {
@@ -252,33 +254,33 @@ function WorkflowProposalWorkbench({
 
   return <div ref={pageRoot} className="workflow-proposal-page workflow-graph-page" data-testid="workflow-proposal-page">
     <header className="workflow-proposal-toolbar">
-      <h2>Workflow</h2>
+      <h2>{uiText("Workflow")}</h2>
       {(requests.length > 1 || (requests.length > 0 && error)) && <label className="workflow-selector">
-        <select aria-label="Select workflow" value={error && !detail ? "" : selectedId} disabled={Boolean(busyAction)} onChange={e => selectRequest(e.target.value)}>
-          {error && !detail && <option value="" disabled>Choose a workflow</option>}
-          {requests.map(item => <option key={textValue(item.request_id)} value={textValue(item.request_id)}>{textValue(item.request_id)} · {textValue(item.selected_flow_family) || textValue(item.kind).toUpperCase()} · {textValue(item.status)} · R{textValue(item.revision)}</option>)}
+        <select aria-label={uiText("Select workflow")} value={error && !detail ? "" : selectedId} disabled={Boolean(busyAction)} onChange={e => selectRequest(e.target.value)}>
+          {error && !detail && <option value="" disabled>{uiText("Choose a workflow")}</option>}
+          {requests.map(item => <option key={textValue(item.request_id)} value={textValue(item.request_id)}>{textValue(item.request_id)} · {textValue(item.selected_flow_family) || textValue(item.kind).toUpperCase()} · {uiText(textValue(item.status))} · R{textValue(item.revision)}</option>)}
         </select>
       </label>}
       {detail && !showPlan && (ready || submitted) && <button className="icon-button" type="button" disabled={!!busyAction}
         onClick={() => changeView("plan")}>{t("执行方案","Execution plan")}</button>}
-      {submitted && !showPlan && !panel && <button type="button" className="icon-button" onClick={() => setPanel("review")}>Run Controls</button>}
-      {needsAnswers && <button className="icon-button" type="button" disabled={Boolean(busyAction)} onClick={() => setPanel("review")}>Answer Questions</button>}
-      <button aria-label="Refresh workflows" className="icon-button" type="button" disabled={Boolean(busyAction)} onClick={() => { void loadRequests(); void loadDetail(); }}><RefreshCw size={16} /></button>
+      {submitted && !showPlan && !panel && <button type="button" className="icon-button" onClick={() => setPanel("review")}>{uiText("Run Controls")}</button>}
+      {needsAnswers && <button className="icon-button" type="button" disabled={Boolean(busyAction)} onClick={() => setPanel("review")}>{uiText("Answer Questions")}</button>}
+      <button aria-label={uiText("Refresh workflows")} className="icon-button" type="button" disabled={Boolean(busyAction)} onClick={() => { void loadRequests(); void loadDetail(); }}><RefreshCw size={16} /></button>
     </header>
-    {detail && <section className="workflow-goal-context" aria-label="Goal context">
-      <div><small>{t("目标与需求","Goal / Requirement")}{phases[phase] && " · " + phases[phase]}</small><strong>{displayedObjective || "目标尚未确认"}</strong>{longObjective && <button className="workflow-goal-toggle" type="button" aria-expanded={goalExpanded} onClick={() => setGoalExpanded(value => !value)}>{goalExpanded ? "收起目标" : "展开目标"}</button>}</div>
-      <div className="workflow-goal-meta"><span>Task：{boundTask || "未绑定"}</span>{sourceTask && sourceTask !== boundTask && <span>来源 Task：{sourceTask}（关联未确认）</span>}<span>Run · {runId || (submitted ? t("等待运行记录","Waiting for run record") : t("尚未启动","Not started"))}</span>
-        {acceptance.length > 0 && <details><summary>验收条件 · {acceptance.length}</summary><ul>{acceptance.map((item, index) => <li key={index}>{item}</li>)}</ul></details>}
-        {runId && <a href={`/?${loopUrl}`}>查看 Loop Timeline</a>}</div>
+    {detail && <section className="workflow-goal-context" aria-label={uiText("Goal context")}>
+      <div><small>{t("目标与需求","Goal / Requirement")}{phases[phase] && " · " + phases[phase]}</small><strong>{displayedObjective || t("目标尚未确认", "Goal not confirmed")}</strong>{longObjective && <button className="workflow-goal-toggle" type="button" aria-expanded={goalExpanded} onClick={() => setGoalExpanded(value => !value)}>{goalExpanded ? uiText("Collapse goal") : uiText("Expand goal")}</button>}</div>
+      <div className="workflow-goal-meta"><span>{t("任务", "Task")} · {boundTask || t("未绑定", "Unassigned")}</span>{sourceTask && sourceTask !== boundTask && <span>{t("来源任务", "Source task")} · {sourceTask} {uiText("Link unconfirmed")}</span>}<span>{uiText("Run ·")} {runId || (submitted ? t("等待运行记录","Waiting for run record") : t("尚未启动","Not started"))}</span>
+        {acceptance.length > 0 && <details><summary>{uiText("Acceptance criteria ·")} {acceptance.length}</summary><ul>{acceptance.map((item, index) => <li key={index}>{item}</li>)}</ul></details>}
+        {runId && <a href={`/?${loopUrl}`}>{t("查看循环时间线", "View loop timeline")}</a>}</div>
     </section>}
     {error && <div className="workflow-proposal-notice tone-error" role="alert">{error}</div>}
     {preparationFailed && <div className="workflow-proposal-notice tone-error" role="alert" data-testid="workflow-preparation-failure">
-      <strong>{current?.status === "preparation_blocked" ? "Workflow preparation blocked" : "Workflow preparation failed"}</strong>
-      <span>Review the failure and retry preparation before starting this workflow.</span>
-      <button type="button" disabled={Boolean(busyAction)} onClick={() => setPanel("review")}>Review preparation</button>
+      <strong>{current?.status === "preparation_blocked" ? uiText("Workflow preparation blocked") : uiText("Workflow preparation failed")}</strong>
+      <span>{uiText("Review the failure and retry preparation before starting this workflow.")}</span>
+      <button type="button" disabled={Boolean(busyAction)} onClick={() => setPanel("review")}>{uiText("Review preparation")}</button>
     </div>}
     {feedback && !superseded && <div className={`workflow-proposal-notice ${feedback.ok ? "tone-ok" : "tone-error"}`} data-testid="workflow-proposal-feedback"><strong>{feedback.status}</strong><span>{feedback.reason || decisionFeedback(feedback)}</span></div>}
-    {loading ? <WorkflowEmpty title="Loading workflows" /> : !requests.length ? <WorkflowEmpty title="No workflows" /> : !detail ? <WorkflowEmpty title="Loading workflow" /> :
+    {loading ? <WorkflowEmpty title={uiText("Loading workflows")} /> : !requests.length ? <WorkflowEmpty title={uiText("No workflows")} /> : !detail ? <WorkflowEmpty title={uiText("Loading workflow")} /> :
       <WorkflowPreviewReview key={`${projectId}:${selectedId}`} detail={detail} projectId={projectId} disabled={!actionReady || !!detail.prd_blocker} stageQuote={stageQuote}
         anchor={agentAnchor} open={agentOpen} onOpen={() => setAgentOpen(true)} onClose={() => setAgentOpen(false)}
         onBusy={busy => { reviewBusy.current = busy; setBusyAction(current => busy ? "preview-review" : current === "preview-review" ? "" : current); }}
@@ -288,9 +290,9 @@ function WorkflowProposalWorkbench({
           <nav className="wf-plan-nav">
             <button type="button" aria-pressed={!panel} disabled={!!busyAction} onClick={() => setPanel(null)}>{t("执行方案","Execution plan")}</button>
             <button type="button" data-testid="workflow-plan-graph" disabled={!!busyAction} onClick={() => changeView("graph")}>{t("执行图","Execution graph")}</button>
-            <button type="button" aria-label="Raw" aria-pressed={panel === "raw"} disabled={!!busyAction} onClick={openRaw}>{t("配置原文","Raw YAML")}</button>
+            <button type="button" aria-label={uiText("Raw")} aria-pressed={panel === "raw"} disabled={!!busyAction} onClick={openRaw}>{t("配置原文","Raw YAML")}</button>
             <button type="button" aria-pressed={panel === "review"} disabled={!!busyAction} onClick={() => setPanel("review")}>
-              {submitted && !panel ? "Run Controls" : t("详情","Details")}</button>
+              {submitted && !panel ? uiText("Run Controls") : t("详情","Details")}</button>
           </nav>
           <WorkflowExecutionPlan detail={detail} key={String(current?.proposal_digest)} onRaw={openRaw} onGraph={() => changeView("graph")}
             onQuote={!busyAction && actionReady && !panel && !detail.prd_blocker ? quote => { setStageQuote(quote); setAgentOpen(true); } : undefined} />
@@ -305,30 +307,30 @@ function WorkflowProposalWorkbench({
             <div ref={setAgentAnchor} className="wf-inline-agent" />
           </>}
         </main> : <main className="workflow-graph-main">
-          <Suspense fallback={<p>Loading graph…</p>}>
+          <Suspense fallback={<p>{uiText("Loading graph…")}</p>}>
             <WorkflowGraphWorkbench key={`${projectId}:${selectedId}`} projectId={projectId} requestId={selectedId}
               revision={`${detail.result?.revision}:${detail.result?.proposal_digest}`} goalObjective={objective}
               recentEvents={recentEvents} liveState={liveState}
               inspectingProposal={panel === "raw" && !submitted} onOpenRaw={openRaw} />
           </Suspense>
         </main>}
-        {panel && <aside className="workflow-review-drawer" aria-label={panel === "raw" ? "Raw YAML" : "Workflow Details"}>
-          <header><div><h3>{panel === "raw" ? "Raw YAML" : "Workflow Details"}</h3><small>Revision {textValue(current?.revision)} · {submitted ? "Run snapshot" : "Preview"}</small></div>
-            {panel === "review" && <button type="button" disabled={Boolean(busyAction)} onClick={() => setPanel("raw")}>Raw YAML</button>}
-            <button type="button" aria-label="Close workflow panel" disabled={Boolean(busyAction)} onClick={() => { setPanel(null); setAgentOpen(false); }}><X size={16} /></button>
+        {panel && <aside className="workflow-review-drawer" aria-label={panel === "raw" ? uiText("Raw YAML") : uiText("Workflow Details")}>
+          <header><div><h3>{panel === "raw" ? uiText("Raw YAML") : uiText("Workflow Details")}</h3><small>{uiText("Revision")} {textValue(current?.revision)} · {submitted ? uiText("Run snapshot") : uiText("Preview")}</small></div>
+            {panel === "review" && <button type="button" disabled={Boolean(busyAction)} onClick={() => setPanel("raw")}>{uiText("Raw YAML")}</button>}
+            <button type="button" aria-label={uiText("Close workflow panel")} disabled={Boolean(busyAction)} onClick={() => { setPanel(null); setAgentOpen(false); }}><X size={16} /></button>
           </header>
             {panel === "raw" ? <section className="workflow-raw-yaml" data-testid="workflow-yaml-preview">
-              <p>{effectiveConfig.yaml_source === "compiled_snapshot" ? "Compiled configuration snapshot · original YAML unavailable · secrets redacted" : "Version-bound configuration · secrets redacted"}</p>
-              {yaml ? <pre tabIndex={0} data-review-field="yaml">{yaml}</pre> : <p>{submitted || effectiveConfig.status === "unreadable" ? "The bound configuration snapshot is unavailable." : "YAML will be available after clarification and workflow preparation."}</p>}
+              <p>{effectiveConfig.yaml_source === "compiled_snapshot" ? uiText("Compiled configuration snapshot · original YAML unavailable · secrets redacted") : uiText("Version-bound configuration · secrets redacted")}</p>
+              {yaml ? <pre tabIndex={0} data-review-field="yaml">{yaml}</pre> : <p>{submitted || effectiveConfig.status === "unreadable" ? uiText("The bound configuration snapshot is unavailable.") : uiText("YAML will be available after clarification and workflow preparation.")}</p>}
               {!yaml && asRecordArray(asRecord(detail.preparation).blockers).map((blocker, index) => <p role="alert" key={index}>{textValue(blocker.message)} {textValue(blocker.fix_it)}</p>)}
-              {submitted && <p>This run uses an immutable snapshot. Changes require a new reviewed proposal.</p>}
-              {!submitted && yaml && detail.proposal.change_mode === "config_change" && <p>Starting commits only this approved zf.yaml to the local Git baseline. Other tracked changes must be resolved first.</p>}
+              {submitted && <p>{uiText("This run uses an immutable snapshot. Changes require a new reviewed proposal.")}</p>}
+              {!submitted && yaml && detail.proposal.change_mode === "config_change" && <p>{uiText("Starting commits only this approved zf.yaml to the local Git baseline. Other tracked changes must be resolved first.")}</p>}
               {!submitted && yaml && <button type="button" className="primary" data-testid="workflow-start"
                 disabled={!actionReady || !!error || Boolean(busyAction) || !workflowStartActions(detail).length}
-                title={!actionReady ? actionState : "Apply and commit this exact approved configuration, then start its workflow"}
-                onClick={() => void start()}>{busyAction === "workflow-start" ? "Starting…" : "Start Workflow"}</button>}
-              <button type="button" data-workflow-agent-trigger aria-expanded={agentOpen} onClick={() => setAgentOpen(!agentOpen)}>Agent</button>
-              {(needsAnswers || submitted || !yaml) && <button type="button" disabled={Boolean(busyAction)} onClick={() => setPanel("review")}>{needsAnswers ? "Answer Questions" : submitted ? "Run Controls" : "Prepare Workflow"}</button>}
+                title={!actionReady ? actionState : uiText("Apply and commit this exact approved configuration, then start its workflow")}
+                onClick={() => void start()}>{busyAction === "workflow-start" ? uiText("Starting…") : uiText("Start Workflow")}</button>}
+              <button type="button" data-workflow-agent-trigger aria-expanded={agentOpen} onClick={() => setAgentOpen(!agentOpen)}>{uiText("Agent")}</button>
+              {(needsAnswers || submitted || !yaml) && <button type="button" disabled={Boolean(busyAction)} onClick={() => setPanel("review")}>{needsAnswers ? uiText("Answer Questions") : submitted ? "Run Controls" : "Prepare Workflow"}</button>}
             </section> : <WorkflowProposalDetail actionReady={actionReady} actionState={actionState} busyAction={busyAction} detail={detail}
               onCancel={payload => void execute("workflow-cancel", payload)} onClarify={payload => void executeRequestTransition("workflow-clarify", payload)}
               onOpenRuns={runId => onOpenProjection("run", runId)} onPrepare={payload => void executeRequestTransition("workflow-prepare", payload)}

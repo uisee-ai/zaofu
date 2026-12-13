@@ -309,7 +309,7 @@ function WorkflowPreview({
             onGraph={() => setSubTab("graph")} onRaw={() => setSubTab("yaml")} />}
           {subTab === "graph" && (
             <div className="mb-wf-graph-host" data-testid="mb-wf-request-graph">
-              <Suspense fallback={<div className="mb-muted">Loading workflow graph…</div>}>
+              <Suspense fallback={<div className="mb-muted">{t("Loading workflow graph…")}</div>}>
                 <WorkflowGraphWorkbench
                   projectId={projectId}
                   requestId={preview.request_id}
@@ -379,25 +379,25 @@ function WorkflowPreview({
             <dl className="mb-proposal-dl">
               {route.roles && route.roles.length > 0 && (
                 <div className="mb-proposal-row">
-                  <dt>Roles</dt>
+                  <dt>{t("Roles")}</dt>
                   <dd className="mono">{route.roles.join(", ")}</dd>
                 </div>
               )}
               {route.writer_roles && route.writer_roles.length > 0 && (
                 <div className="mb-proposal-row">
-                  <dt>Writers</dt>
+                  <dt>{t("Writers")}</dt>
                   <dd className="mono">{route.writer_roles.join(", ")}</dd>
                 </div>
               )}
               {route.verify_roles && route.verify_roles.length > 0 && (
                 <div className="mb-proposal-row">
-                  <dt>Verifiers</dt>
+                  <dt>{t("Verifiers")}</dt>
                   <dd className="mono">{route.verify_roles.join(", ")}</dd>
                 </div>
               )}
               {route.output_profile && (
                 <div className="mb-proposal-row">
-                  <dt>Output</dt>
+                  <dt>{t("Output")}</dt>
                   <dd className="mono">{route.output_profile}</dd>
                 </div>
               )}

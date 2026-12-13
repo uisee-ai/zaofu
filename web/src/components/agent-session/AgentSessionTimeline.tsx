@@ -1,3 +1,4 @@
+import { useUiPreferences } from "../../app/UiPreferences";
 import { createContext, Fragment, useContext, useEffect, useMemo, useState } from "react";
 import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { AlertTriangle, Bot, Check, CheckCircle2, ChevronRight, CircleSlash, Clock3, Copy, FileText, GitCompare, Hourglass, Info, ListChecks, Loader2, Maximize2, MessageSquare, Minimize2, Paperclip, PauseCircle, Pin, Reply, XCircle } from "lucide-react";
@@ -263,6 +264,7 @@ function ThreadPane({
   showRunProvider: boolean;
   thread: AgentSessionThread;
 }) {
+  const { t: uiText } = useUiPreferences();
   const taskConversation = !channelChatMode && thread.id.startsWith("task:");
   const [settledTurnLimit, setSettledTurnLimit] = useState(120);
   useEffect(() => setSettledTurnLimit(120), [thread.id]);
@@ -304,7 +306,7 @@ function ThreadPane({
             {turn.user ? (
               <div className={`agent-user-message ${turn.user.role}`}>
                 <div className="agent-message-meta">
-                  <span>{taskConversation && turn.user.label === "You" ? "你" : turn.user.label}</span>
+                  <span>{taskConversation && turn.user.label === "You" ? uiText("You") : turn.user.label}</span>
                   {turn.user.origin?.channel ? (
                     <span
                       className="agent-origin-chip"
@@ -323,9 +325,9 @@ function ThreadPane({
                   <div className="agent-message-actions">
                     {onReplyMessage ? (
                       <button
-                        aria-label="Reply to message"
+                        aria-label={uiText("Reply to message")}
                         className="icon-button"
-                        title="Reply"
+                        title={uiText("Reply")}
                         type="button"
                         onClick={() => onReplyMessage(turn.user!, thread.id)}
                       >
@@ -334,9 +336,9 @@ function ThreadPane({
                     ) : null}
                     {onPinMessage ? (
                       <button
-                        aria-label={turn.user.refs?.pinned ? "Unpin message" : "Pin message"}
+                        aria-label={turn.user.refs?.pinned ? uiText("Unpin message") : uiText("Pin message")}
                         className="icon-button"
-                        title={turn.user.refs?.pinned ? "Unpin" : "Pin"}
+                        title={turn.user.refs?.pinned ? uiText("Unpin") : uiText("Pin")}
                         type="button"
                         onClick={() => onPinMessage(turn.user!, thread.id)}
                       >
@@ -441,6 +443,7 @@ function RunBlock({
   showRunDetails: boolean;
   showRunProvider: boolean;
 }) {
+  const { t: uiText } = useUiPreferences();
   const capability = providerCapabilities.find((item) => item.provider === run.provider);
   const canCancel = (
     onCancelRun
@@ -520,7 +523,7 @@ function RunBlock({
             <details className={`agent-activity-fold ${activityFailed ? "error" : ""}`.trim()} open={activityFailed || undefined}>
               <summary>
                 <ChevronRight className="agent-run-detail-chevron" size={14} />
-                <span>{activityFailed ? "Activity needs attention" : `Activity · ${activityCount} ${activityCount === 1 ? "step" : "steps"}`}</span>
+                <span>{activityFailed ? uiText("Activity needs attention") : `Activity · ${activityCount} ${activityCount === 1 ? "step" : "steps"}`}</span>
               </summary>
               <div className="agent-activity-fold-body">
                 {thinking.length ? renderPartList(thinking, "agent-thinking-list") : null}
@@ -560,7 +563,7 @@ function RunBlock({
             {showThinkingIndicator ? (
               // Single status line: pulse dots + @member + "Thinking · 12s".
               <ThinkingIndicator
-                label={chatToolParts.length ? "Working" : "Thinking"}
+                label={chatToolParts.length ? uiText("Working") : uiText("Thinking")}
                 startedAt={runStartTimestamp(run)}
                 who={renderRunIdentity ? undefined : run.memberId}
               />
@@ -574,7 +577,7 @@ function RunBlock({
         ) : (
           <div className="agent-run-title">
             {!compactRunHeader ? statusIcon(run.status) : null}
-            <strong>{run.memberId ? `@${run.memberId}` : "Agent"}</strong>
+            <strong>{run.memberId ? `@${run.memberId}` : uiText("Agent")}</strong>
             {compactRunHeader ? statusIcon(run.status) : null}
             {showRunDetails && !channelChatMode ? <RunCapabilityPopover capability={capability} run={run} /> : null}
             {(showRunProvider || channelChatMode) && run.provider ? <span className="status-pill">{providerLabel(run.provider)}</span> : null}
@@ -586,7 +589,7 @@ function RunBlock({
         {canCancel ? (
           <div className="agent-run-actions">
             <button className="agent-inline-button" type="button" onClick={() => onCancelRun?.(run.id)}>
-              Cancel
+              {uiText("Cancel")}
             </button>
           </div>
         ) : null}
@@ -636,26 +639,27 @@ function RunCapabilityPopover({
   capability?: AgentProviderCapability;
   run: AgentSessionRun;
 }) {
+  const { t: uiText } = useUiPreferences();
   return (
     <details className="agent-capability-popover">
-      <summary title="Run details">
+      <summary title={uiText("Run details")}>
         <Info size={14} />
       </summary>
       <dl>
-        <dt>run</dt><dd className="mono">{run.id}</dd>
-        <dt>provider</dt><dd>{providerLabel(run.provider || "-")}</dd>
-        <dt>session</dt><dd className="mono">{run.providerSessionId || "unknown"}</dd>
-        <dt>started</dt><dd>{timeLabel(run.startedAt) || "-"}</dd>
-        <dt>tokens</dt><dd>{usageLabel(run.usage)}</dd>
-        <dt>stream</dt><dd>{boolLabel(capability?.streaming)}</dd>
-        <dt>cancel</dt><dd>{boolLabel(capability?.cancel)}</dd>
-        <dt>resume</dt><dd>{boolLabel(capability?.resume)}</dd>
-        <dt>interrupt</dt><dd>{boolLabel(capability?.interrupt)}</dd>
-        <dt>cost</dt><dd>{boolLabel(capability?.cost)}</dd>
-        <dt>test mode</dt><dd>{boolLabel(capability?.test_mode)}</dd>
-        <dt>tools</dt><dd>{boolLabel(capability?.tools)}</dd>
-        <dt>context</dt><dd>{capability?.context || "unknown"}</dd>
-        <dt>workdir</dt><dd>{capability?.workdir || "project"}</dd>
+        <dt>{uiText("run")}</dt><dd className="mono">{run.id}</dd>
+        <dt>{uiText("provider")}</dt><dd>{providerLabel(run.provider || "-")}</dd>
+        <dt>{uiText("session")}</dt><dd className="mono">{run.providerSessionId || "unknown"}</dd>
+        <dt>{uiText("started")}</dt><dd>{timeLabel(run.startedAt) || "-"}</dd>
+        <dt>{uiText("tokens")}</dt><dd>{usageLabel(run.usage)}</dd>
+        <dt>{uiText("stream")}</dt><dd>{boolLabel(capability?.streaming)}</dd>
+        <dt>{uiText("cancel")}</dt><dd>{boolLabel(capability?.cancel)}</dd>
+        <dt>{uiText("resume")}</dt><dd>{boolLabel(capability?.resume)}</dd>
+        <dt>{uiText("interrupt")}</dt><dd>{boolLabel(capability?.interrupt)}</dd>
+        <dt>{uiText("cost")}</dt><dd>{boolLabel(capability?.cost)}</dd>
+        <dt>{uiText("test mode")}</dt><dd>{boolLabel(capability?.test_mode)}</dd>
+        <dt>{uiText("tools")}</dt><dd>{boolLabel(capability?.tools)}</dd>
+        <dt>{uiText("context")}</dt><dd>{capability?.context || "unknown"}</dd>
+        <dt>{uiText("workdir")}</dt><dd>{capability?.workdir || "project"}</dd>
       </dl>
     </details>
   );
@@ -674,6 +678,7 @@ function PartRenderer({
   part: AgentSessionPart;
   runStatus: AgentSessionStatus;
 }) {
+  const { t: uiText } = useUiPreferences();
   const openPreview = useContext(PreviewOpenContext);
   const rawOutput = rawOutputRefFromRefs(part.refs);
   if (part.kind === "thinking") return <ThinkingPart part={part} runStatus={runStatus} />;
@@ -696,11 +701,11 @@ function PartRenderer({
         <button
           className="agent-inline-button"
           type="button"
-          title="Open full raw output"
+          title={uiText("Open full raw output")}
           onClick={() => openPreview(rawOutputPreviewPart(part, rawOutput))}
         >
           <Maximize2 size={12} />
-          Open raw
+          {uiText("Open raw")}
         </button>
       ) : null}
       {canCopy ? <ReplyCopyButton text={body} /> : null}
@@ -719,6 +724,7 @@ function omitProvenanceRefs(refs?: Record<string, unknown>): Record<string, unkn
 
 // Small copy affordance under a finished reply.
 function ReplyCopyButton({ text }: { text: string }) {
+  const { t: uiText } = useUiPreferences();
   const [copied, setCopied] = useState(false);
   const copy = () => {
     if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return;
@@ -728,7 +734,7 @@ function ReplyCopyButton({ text }: { text: string }) {
     }).catch(() => undefined);
   };
   return (
-    <button aria-label={copied ? "Copied" : "Copy reply"} className="agent-reply-copy" type="button" title={copied ? "Copied" : "Copy"} onClick={copy}>
+    <button aria-label={copied ? uiText("Copied") : uiText("Copy reply")} className="agent-reply-copy" type="button" title={copied ? uiText("Copied") : uiText("Copy")} onClick={copy}>
       {copied ? <Check size={13} /> : <Copy size={13} />}
     </button>
   );
@@ -748,6 +754,7 @@ function shouldShowTextPartTitle(part: AgentSessionPart): boolean {
 }
 
 function ThinkingPart({ part, runStatus }: { part: AgentSessionPart; runStatus: AgentSessionStatus }) {
+  const { t: uiText } = useUiPreferences();
   const streaming = runStatus === "streaming" || part.state === "streaming" || part.state === "submitted";
   const [expanded, setExpanded] = useState(streaming);
   const [tick, setTick] = useState(0);
@@ -772,7 +779,7 @@ function ThinkingPart({ part, runStatus }: { part: AgentSessionPart; runStatus: 
     <div className="agent-thinking-part">
       <button className="agent-thinking-header" type="button" onClick={() => setExpanded((value) => !value)}>
         <Hourglass size={14} />
-        <span className={streaming ? "agent-shimmer" : ""}>{streaming ? "Thinking" : "Thought"}</span>
+        <span className={streaming ? "agent-shimmer" : ""}>{streaming ? uiText("Thinking") : uiText("Thought")}</span>
         {elapsed ? <span className="mono muted">{elapsed}</span> : null}
         {!expanded && preview ? <span className="muted truncate">{preview}</span> : null}
         <ChevronRight className={expanded ? "open" : ""} size={14} />
@@ -787,6 +794,7 @@ function ThinkingPart({ part, runStatus }: { part: AgentSessionPart; runStatus: 
 }
 
 function ToolOrStatusPart({ part }: { part: AgentSessionPart }) {
+  const { t: uiText } = useUiPreferences();
   const openPreview = useContext(PreviewOpenContext);
   const isError = part.state === "failed" || part.kind === "error";
   const body = part.content || part.summary || part.state;
@@ -818,23 +826,23 @@ function ToolOrStatusPart({ part }: { part: AgentSessionPart }) {
           <summary>{detailLabel}</summary>
           {parameters ? (
             <div className="agent-tool-section">
-              <span className="agent-tool-section-label">parameters</span>
+              <span className="agent-tool-section-label">{uiText("parameters")}</span>
               <ToolOutput output={parameters} />
             </div>
           ) : null}
           {output ? (
             <div className="agent-tool-section">
-              {parameters ? <span className="agent-tool-section-label">output</span> : null}
+              {parameters ? <span className="agent-tool-section-label">{uiText("output")}</span> : null}
               <ToolOutput output={output} />
               {rawOutput?.raw_ref && openPreview ? (
                 <button
                   className="agent-inline-button"
                   type="button"
-                  title="Open full raw output"
+                  title={uiText("Open full raw output")}
                   onClick={() => openPreview(rawOutputPreviewPart(part, rawOutput))}
                 >
                   <Maximize2 size={12} />
-                  Open raw
+                  {uiText("Open raw")}
                 </button>
               ) : null}
             </div>
@@ -843,11 +851,11 @@ function ToolOrStatusPart({ part }: { part: AgentSessionPart }) {
               <button
                 className="agent-inline-button"
                 type="button"
-                title="Open full raw output"
+                title={uiText("Open full raw output")}
                 onClick={() => openPreview(rawOutputPreviewPart(part, rawOutput))}
               >
                 <Maximize2 size={12} />
-                Open raw
+                {uiText("Open raw")}
               </button>
             </div>
           ) : null}
@@ -901,6 +909,7 @@ function ToolStepsSegment({
   runStatus: AgentSessionStatus;
   segment: ToolRunSegment;
 }) {
+  const { t: uiText } = useUiPreferences();
   const renderParts = (parts: AgentSessionPart[]) =>
     parts.map((part) => (
       <PartRenderer channelChatMode={channelChatMode} key={part.id} part={part} runStatus={runStatus} />
@@ -910,7 +919,7 @@ function ToolStepsSegment({
   // of a black box. Completed runs keep the plain "See N steps" fold.
   const liveCallCount = segment.live ? toolCallCount([...segment.grouped, ...segment.standalone]) : 0;
   const liveCountLine = liveCallCount > 0 ? (
-    <div className="agent-tool-live-count mono">Tool call {liveCallCount}</div>
+    <div className="agent-tool-live-count mono">{uiText("Tool call")} {liveCallCount}</div>
   ) : null;
   if (segment.grouped.length === 0) return <>{liveCountLine}{renderParts(segment.standalone)}</>;
   const n = segment.total;
@@ -920,7 +929,7 @@ function ToolStepsSegment({
       <details className="agent-tool-steps" open={groupedFailed || undefined}>
         <summary>
           <ChevronRight className="agent-run-detail-chevron" size={13} />
-          <span>See {n} step{n === 1 ? "" : "s"}</span>
+          <span>See {n} {uiText("step")}{n === 1 ? "" : "s"}</span>
         </summary>
         <div className="agent-tool-steps-body">{renderParts(segment.grouped)}</div>
       </details>
@@ -974,6 +983,7 @@ function useLiveSeconds(active: boolean, startedAt?: string): number | undefined
 // Output preview with line/char caps, gradient fade, hidden-count stats,
 // expand/collapse, and copy-of-full-text.
 function ToolOutput({ output }: { output: string }) {
+  const { t: uiText } = useUiPreferences();
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
   const formatted = useMemo(() => prettyPrintIfJson(output), [output]);
@@ -1000,10 +1010,10 @@ function ToolOutput({ output }: { output: string }) {
           {canExpand ? (
             <button className="agent-inline-button" type="button" onClick={() => setExpanded((value) => !value)}>
               {expanded ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
-              {expanded ? "Collapse" : "Expand"}
+              {expanded ? uiText("Collapse") : uiText("Expand")}
             </button>
           ) : null}
-          <button aria-label={copied ? "Copied" : "Copy output"} className="agent-inline-button" type="button" onClick={copy}>
+          <button aria-label={copied ? uiText("Copied") : uiText("Copy output")} className="agent-inline-button" type="button" onClick={copy}>
             {copied ? <Check size={12} /> : <Copy size={12} />}
           </button>
         </span>
@@ -1017,6 +1027,7 @@ function previewProfileOf(part: AgentSessionPart): "diff" | "code" | "artifact" 
 }
 
 function PreviewPart({ part }: { part: AgentSessionPart }) {
+  const { t: uiText } = useUiPreferences();
   const profile = previewProfileOf(part);
   // In fullscreen, the card opens into the side pane; otherwise it stays inline.
   const openPreview = useContext(PreviewOpenContext);
@@ -1027,7 +1038,7 @@ function PreviewPart({ part }: { part: AgentSessionPart }) {
         <strong>{part.title || profile}</strong>
         <span className="badge">{profile}</span>
         {openPreview ? (
-          <button aria-label="Open preview" className="agent-preview-open" type="button" title="Open in split preview" onClick={() => openPreview(part)}>
+          <button aria-label={uiText("Open preview")} className="agent-preview-open" type="button" title={uiText("Open in split preview")} onClick={() => openPreview(part)}>
             <Maximize2 size={13} />
           </button>
         ) : null}
@@ -1042,6 +1053,7 @@ function PreviewPart({ part }: { part: AgentSessionPart }) {
 // Fullscreen side pane: renders a single preview (code/diff/artifact) beside
 // the chat, so the conversation stays readable while the artifact is inspected.
 function PreviewPane({ part, onClose, projectId }: { part: AgentSessionPart; onClose: () => void; projectId?: string }) {
+  const { t: uiText } = useUiPreferences();
   const profile = previewProfileOf(part);
   const rawOutput = rawOutputRefFromRefs(part.refs);
   const rawRef = part.contentRef || rawOutput?.raw_ref || "";
@@ -1088,16 +1100,16 @@ function PreviewPane({ part, onClose, projectId }: { part: AgentSessionPart; onC
     }).catch(() => undefined);
   };
   return (
-    <section className="agent-preview-pane" aria-label="Preview">
+    <section className="agent-preview-pane" aria-label={uiText("Preview")}>
       <header className="agent-preview-pane-head">
         {profile === "diff" ? <GitCompare size={14} /> : <FileText size={14} />}
         <strong className="truncate">{part.title || profile}</strong>
         <span className="badge">{profile}</span>
         {rawOutput ? <span className="mono muted">{rawOutputLabel(rawOutput)}</span> : null}
-        <button aria-label={copied ? "Copied" : "Copy preview"} className="agent-inline-button" type="button" onClick={copyRaw}>
+        <button aria-label={copied ? uiText("Copied") : uiText("Copy preview")} className="agent-inline-button" type="button" onClick={copyRaw}>
           {copied ? <Check size={13} /> : <Copy size={13} />}
         </button>
-        <button aria-label="Close preview" className="agent-inline-button agent-preview-close" type="button" onClick={onClose}>
+        <button aria-label={uiText("Close preview")} className="agent-inline-button agent-preview-close" type="button" onClick={onClose}>
           <XCircle size={15} />
         </button>
       </header>
@@ -1105,7 +1117,7 @@ function PreviewPane({ part, onClose, projectId }: { part: AgentSessionPart; onC
         {part.summary ? <p className="muted">{part.summary}</p> : null}
         {rawRef ? (
           <>
-            {rawLoading && !rawContent ? <p className="muted">Loading raw output...</p> : null}
+            {rawLoading && !rawContent ? <p className="muted">{uiText("Loading raw output...")}</p> : null}
             {rawError ? <p className="agent-action-warning">{rawError}</p> : null}
             {rawContent ? (
               <div className="agent-tool-output raw">
@@ -1114,16 +1126,16 @@ function PreviewPane({ part, onClose, projectId }: { part: AgentSessionPart; onC
                 </div>
                 {rawNextOffset !== null ? (
                   <div className="agent-tool-output-bar">
-                    <span className="mono muted">partial raw output loaded</span>
+                    <span className="mono muted">{uiText("partial raw output loaded")}</span>
                     <button className="agent-inline-button" disabled={rawLoading} type="button" onClick={loadMoreRaw}>
-                      {rawLoading ? "Loading" : "Load more"}
+                      {rawLoading ? "Loading" : uiText("Load more")}
                     </button>
                   </div>
                 ) : null}
               </div>
-            ) : !rawLoading ? <p className="muted">No raw output content.</p> : null}
+            ) : !rawLoading ? <p className="muted">{uiText("No raw output content.")}</p> : null}
           </>
-        ) : part.content ? <MarkdownText content={part.content} /> : <p className="muted">No preview content.</p>}
+        ) : part.content ? <MarkdownText content={part.content} /> : <p className="muted">{uiText("No preview content.")}</p>}
         <AttachmentChips refs={part.refs} />
       </div>
     </section>
@@ -1131,15 +1143,16 @@ function PreviewPane({ part, onClose, projectId }: { part: AgentSessionPart; onC
 }
 
 function AttachmentChips({ refs }: { refs?: Record<string, unknown> }) {
+  const { t: uiText } = useUiPreferences();
   const openPreview = useContext(ReferencePreviewContext);
   const items = refItems(refs);
   if (!items.length) return null;
   return (
-    <div className="agent-ref-chips" aria-label="Context ledger">
+    <div className="agent-ref-chips" aria-label={uiText("Context ledger")}>
       {items.map((item, index) => (
         openPreview && previewFileRef(item) ? <button type="button" className="agent-ref-chip channel-file-chip" key={`${item.kind}-${item.id}-${index}`}
           title={previewFileRef(item)} aria-label={`Preview ${item.name}`} onClick={() => openPreview(item)}>
-          <FileText size={14} /><span>{item.name.split("/").at(-1)}</span><small>Preview</small>
+          <FileText size={14} /><span>{item.name.split("/").at(-1)}</span><small>{uiText("Preview")}</small>
         </button> :
         <span className={`agent-ref-chip profile-${item.profile || "text"}`} key={`${item.kind}-${item.id || item.name}-${index}`}
           title={openPreview && ["artifact", "attachment"].includes(item.kind) ? "没有已保存的文件路径，无法预览正文" : undefined}>
@@ -1177,6 +1190,7 @@ function StackedCards({
   onCancelQueued?: (cardId: string) => void;
   onAdoptResearchResult?: (card: AgentSessionCard, cardId: string) => void;
 }) {
+  const { t: uiText } = useUiPreferences();
   return (
     <div className="agent-stacked-cards">
       {cards.map((card) => {
@@ -1191,7 +1205,7 @@ function StackedCards({
               <div className="agent-action-receipt muted">
                 <Loader2 aria-hidden="true" className="spin" size={14} />
                 <span className="agent-plan-receipt-copy">
-                  <small>Preparing</small>
+                  <small>{uiText("Preparing")}</small>
                   <strong>{card.title}</strong>
                 </span>
               </div>
@@ -1232,7 +1246,7 @@ function StackedCards({
           {!planCompleted && !(isApprove && card.status === "completed") ? (
             <div className="agent-interaction-copy">
               <span className="agent-card-kind">
-                {isPlan ? "Question" : taskEdit ? "待确认" : isApprove ? "Confirmation" : isResult ? "Result" : card.kind}
+                {isPlan ? uiText("Question") : taskEdit ? "待确认" : isApprove ? "Confirmation" : isResult ? "Result" : card.kind}
               </span>
               <strong>{presentation?.title || card.title}</strong>
               {card.body ? <p>{card.body}</p> : null}
@@ -1256,7 +1270,7 @@ function StackedCards({
                   <strong>
                     {proposalExecuted
                       ? presentation?.completedLabel || "Action completed"
-                      : "Cancelled"}
+                      : uiText("Cancelled")}
                   </strong>
                 </span>
               </div>
@@ -1282,7 +1296,7 @@ function StackedCards({
             card.status === "stale" || card.status === "cancelled" ? (
               <div className="agent-plan-receipt muted">
                 <CircleSlash aria-hidden="true" size={14} />
-                <span>{card.status === "cancelled" ? "Cancelled" : "Superseded"}</span>
+                <span>{card.status === "cancelled" ? uiText("Cancelled") : uiText("Superseded")}</span>
               </div>
             ) : (
               <PlanInteractionForm
@@ -1304,7 +1318,7 @@ function StackedCards({
           ) : null}
           {card.kind === "queue" && onCancelQueued ? (
             <button className="agent-inline-button" type="button" onClick={() => onCancelQueued(card.id)}>
-              Cancel
+              {uiText("Cancel")}
             </button>
           ) : null}
           {isResult ? (
@@ -1313,7 +1327,7 @@ function StackedCards({
                 <Check aria-hidden="true" size={14} />
                 <span className="agent-plan-receipt-copy">
                   <small>{card.title}</small>
-                  <strong>Adopted</strong>
+                  <strong>{uiText("Adopted")}</strong>
                 </span>
               </div>
             ) : onAdoptResearchResult ? (
@@ -1326,7 +1340,7 @@ function StackedCards({
                 {actionBusyId === card.id
                   ? <Loader2 className="spin" size={14} />
                   : <CheckCircle2 size={14} />}
-                Adopt result
+                {uiText("Adopt result")}
               </button>
             ) : null
           ) : null}
@@ -1381,6 +1395,7 @@ function WorkflowResultIdentity({
 }: {
   refs?: Record<string, unknown>;
 }) {
+  const { t: uiText } = useUiPreferences();
   const artifactRef = String(refs?.artifact_ref ?? "").trim();
   const artifactDigest = String(refs?.artifact_digest ?? "").trim();
   if (!artifactRef && !artifactDigest) return null;
@@ -1389,13 +1404,13 @@ function WorkflowResultIdentity({
       <dl>
         {artifactRef ? (
           <>
-            <dt>artifact</dt>
+            <dt>{uiText("artifact")}</dt>
             <dd className="mono">{artifactRef}</dd>
           </>
         ) : null}
         {artifactDigest ? (
           <>
-            <dt>digest</dt>
+            <dt>{uiText("digest")}</dt>
             <dd className="mono">{artifactDigest}</dd>
           </>
         ) : null}
@@ -1405,6 +1420,7 @@ function WorkflowResultIdentity({
 }
 
 function ActionPreviewBody({ proposal, refs }: { proposal: AgentSessionActionProposal; refs?: Record<string, unknown> }) {
+  const { t: uiText } = useUiPreferences();
   const rows = actionImpactRows(proposal.action, proposal.payload);
   const summaryLabels = new Set([
     "channel",
@@ -1435,7 +1451,7 @@ function ActionPreviewBody({ proposal, refs }: { proposal: AgentSessionActionPro
       {proposal.validationError ? <p className="agent-action-warning">{proposal.validationError}</p> : null}
       {detailRows.length || hasRefs ? (
         <details className="agent-interaction-details">
-          <summary>Details</summary>
+          <summary>{uiText("Details")}</summary>
           {detailRows.length ? <dl>
             {detailRows.map((row) => (
               <Fragment key={`${row.label}-${row.value}`}>
@@ -1456,6 +1472,7 @@ function threadById(conversation: AgentConversation, threadId: string): AgentSes
 }
 
 function SplitDivider({ onResize }: { onResize: (value: number) => void }) {
+  const { t: uiText } = useUiPreferences();
   function startDrag(event: ReactPointerEvent<HTMLButtonElement>) {
     const grid = event.currentTarget.parentElement;
     if (!grid) return;
@@ -1474,7 +1491,7 @@ function SplitDivider({ onResize }: { onResize: (value: number) => void }) {
   }
   return (
     <button
-      aria-label="Resize split pane"
+      aria-label={uiText("Resize split pane")}
       className="agent-split-divider"
       type="button"
       onPointerDown={startDrag}
