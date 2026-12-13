@@ -43,14 +43,14 @@ def _ensure(db):
     )""")
 
 
-def ci_summary(state_dir: Path, project_id: str, thread_id: str) -> list[dict]:
+def ci_summary(state_dir: Path, project_id: str, thread_id: str, *, limit: int | None = 50) -> list[dict]:
     if not database_path(state_dir).exists():
         return []
     with closing(connect(state_dir)) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name='main_agent_ci'").fetchone():
             return []
         rows = db.execute("SELECT id,payload,evidence,receipt,expires FROM main_agent_ci WHERE project=? AND thread=? "
-                          "ORDER BY rowid DESC LIMIT 50", (project_id, thread_id)).fetchall()
+                          "ORDER BY rowid DESC LIMIT ?", (project_id, thread_id, -1 if limit is None else limit)).fetchall()
     results = []
     for row in rows:
         data = loads(row["payload"], {})

@@ -11,9 +11,16 @@ from zf.core.security.redaction import redact_text
 from zf.core.task.store import TaskStore
 from zf.runtime.run_admission import build_run_admission_projection
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
+from zf.runtime.task_contract_snapshot import (
+    TASK_CONTRACT_AUTHORITY_FIELDS,
+    contract_snapshot_identity_fields,
+    current_task_contract_identity,
+    descriptor_from_payload,
+    hydrate_task_contract_snapshot,
+)
 from zf.runtime.task_pipeline_contexts import task_pipeline_generation_contexts
 from zf.runtime.thread_pipeline_retry import thread_retry, thread_runs
-from zf.runtime.workflow_operation import reduce_workflow_operations
+from zf.runtime.workflow_operation import operation_request_hash, reduce_workflow_operations
 from zf.web.chat_checkout import resolve_checkout
 from zf.web.main_bot_checkpoints import list_thread_checkpoints
 from zf.web.main_bot_review import review_view
@@ -49,14 +56,19 @@ def _operation(ctx, log, project_id, thread_id, events, op, costs):
     run_id = op["workflow_run_id"]
     stage = op.get("task_pipeline_stage") or op.get("operation_type")
     verdict = op["semantic_verdict"]
+    fanout = stage in {"fanout_writer_child", "fanout_reader_child"}
     result = {}
     evidence = op.get("admitted_control_result_ref") or {}
     if evidence and op.get("call_result_admitted_event_id"):
         try:
             body = hydrate_sidecar_ref(ctx.state_dir, evidence).payload
-            if isinstance(body, dict) and body.get("operation_id") == oid and body.get("workflow_run_id") == run_id:
+            expected = {"operation_id": oid, "workflow_run_id": run_id}
+            if fanout:
+                expected.update({k: op[k] for k in ("task_id", "task_map_generation", "role_instance")})
+                expected["attempt_id"] = op["active_attempt_id"]
+            if isinstance(body, dict) and all(body.get(k) == v for k, v in expected.items()):
                 result = body
-        except (OSError, ValueError):
+        except (KeyError, OSError, ValueError):
             pass
     reason = result.get("reason") or result.get("failure_reason") or result.get("summary") or op.get("reason")
     failed = verdict in {"failed", "blocked", "rejected", "abstained", "reject", "revise"}
@@ -67,7 +79,8 @@ def _operation(ctx, log, project_id, thread_id, events, op, costs):
         "gaps": [redact_text(g)[:300] for g in gaps[:10] if isinstance(g, str)] if isinstance(gaps, list) else [],
         "run_id": run_id, "operation_id": oid, "role": op.get("role_instance") or "",
         "stage": stage, "generation": op.get("operation_generation"), "status": op["status"],
-        "task_id": op["task_id"], "verdict": verdict, "event_id": op.get("last_event_id", ""),
+        "task_id": op["task_id"], "verdict": verdict if result or not fanout else "",
+        "event_id": op.get("last_event_id", ""), "result_schema": result.get("schema_version", ""),
         "reason": redact_text(str(reason or result.get("failure_class") or ""))[:350],
         "attempt_id": op["active_attempt_id"], "input_hash": op.get("request_hash", ""),
         "commit": result.get("target_commit") or result.get("source_commit") or "",
@@ -85,6 +98,46 @@ def _operation(ctx, log, project_id, thread_id, events, op, costs):
         except (ValueError, RuntimeError) as exc:
             item["blocked"] = redact_text(str(exc))[:400]
     return item
+
+
+def _fanout_requirements(state_dir, operations, tasks, covered):
+    """Fanout writers bind immutable task contracts without a task-pipeline generation."""
+    rows = {}
+    for op in operations:
+        if op["operation_type"] != "fanout_writer_child":
+            continue
+        run, tid = op["workflow_run_id"], op["task_id"]
+        if (run, tid) in covered:
+            continue
+        try:
+            request = hydrate_sidecar_ref(state_dir, op["request_ref"]).payload
+            if (not isinstance(request, dict) or operation_request_hash(request) != op["request_hash"]
+                    or any(request[k] != op[k] for k in ("operation_id", "workflow_run_id", "task_id"))):
+                continue
+            identity = request["request"]["result_identity"]
+            fields = ("workflow_run_id", "task_id", "task_map_generation")
+            if not isinstance(identity, dict) or any(not identity[k] or identity[k] != op[k] for k in fields):
+                continue
+            expected = contract_snapshot_identity_fields(identity)
+            if not expected.get("contract_revision"):
+                continue
+            descriptor = descriptor_from_payload(identity)
+            snapshot = hydrate_task_contract_snapshot(state_dir, descriptor, expected=expected)
+        except (KeyError, TypeError, ValueError, OSError):
+            continue
+        task = tasks.get(tid)
+        pinned = contract_snapshot_identity_fields(snapshot)
+        task_keys = (*fields, "contract_revision", *TASK_CONTRACT_AUTHORITY_FIELDS)
+        current = task and current_task_contract_identity(task) == {k: pinned[k] for k in task_keys if k in pinned}
+        rows[run, tid, descriptor["sha256"]] = {
+            "run_id": run, "task_id": tid, "contract_ref": descriptor["ref"],
+            "contract_revision": snapshot["contract_revision"],
+            "title": redact_text(str(snapshot.get("title") or snapshot.get("behavior") or ""))[:300],
+            "status": task.status if current else "unknown",
+            "blocked": redact_text(task.blocked_reason or ", ".join(task.blocked_by)) if current else "",
+            "event_id": op.get("started_event_id", ""), "files": [],
+        }
+    return list(rows.values())
 
 
 def _dispatches(ctx, project, thread, events, runs, tasks, covered, costs):
@@ -169,26 +222,31 @@ def run_status(ctx: Any, log, events, project_id: str, thread_id: str, checkout_
     tasks = {t.id: t for t in reversed(TaskStore(ctx.state_dir / "kanban.json").list_all_with_archive())}
     contexts = task_pipeline_generation_contexts(events)
     ops = reduce_workflow_operations(events)
-    workers = [_operation(ctx, log, project_id, thread_id, events, op, costs)
-               for op in ops.values() if op["workflow_run_id"] in runs]
+    linked = [op for op in ops.values() if op["workflow_run_id"] in runs]
+    workers = [_operation(ctx, log, project_id, thread_id, events, op, costs) for op in linked]
     direct = _dispatches(ctx, project_id, thread_id, events, runs, tasks, set(ops), costs)
     task_ids = {tid for tid, c in contexts.items() if c.get("workflow_run_id") in runs}
     task_ids.update(row["task_id"] for row in direct if not row["run_id"])
     requirements = []
     for tid in sorted(task_ids):
         task = tasks.get(tid)
-        if not task or (task.execution_binding.workflow_run_id and task.execution_binding.workflow_run_id not in runs):
-            requirements.append({"task_id": tid, "status": "unknown", "files": []})
+        run = contexts.get(tid, {}).get("workflow_run_id", "")
+        if run and run not in runs:
+            continue
+        if not task or (task.execution_binding.workflow_run_id and task.execution_binding.workflow_run_id != run):
+            requirements.append({"task_id": tid, "run_id": run, "status": "unknown", "files": []})
             continue
         evidence = task.evidence
         requirements.append({
-            "task_id": tid, "title": redact_text(task.title or task.contract.behavior)[:300],
+            "task_id": tid, "run_id": run, "title": redact_text(task.title or task.contract.behavior)[:300],
             "status": task.status, "blocked": redact_text(task.blocked_reason or ", ".join(task.blocked_by)),
             "commit": evidence.commit if evidence else "",
             "files": [redact_text(path) for path in evidence.files_touched[:25]] if evidence else [],
             "event_id": contexts.get(tid, {}).get("generation_admitted_event_id", ""),
         })
-    ci = ci_summary(ctx.state_dir, project_id, thread_id)
+    covered = {(row["run_id"], row["task_id"]) for row in requirements}
+    requirements.extend(_fanout_requirements(ctx.state_dir, linked, tasks, covered))
+    ci = ci_summary(ctx.state_dir, project_id, thread_id, limit=None)
     reviews = _review(ctx, project_id, thread_id, events, ci, checkout_id)
     heads = {row["checkout_id"]: row.get("head") for row in reviews}
     return {
