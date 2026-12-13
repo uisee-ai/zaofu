@@ -257,6 +257,14 @@ uv run zf doctor
 
 两位操作者都须有项目权限。双方在原对话和同一工作树的「交接」获取本机交接编号。当前写入方先独占写入，再填接收方编号和下一步。结束活动回合、队列、终端、服务和测试后发起交接。接收方刷新，核对目标、目录、改动与测试后接手。变更后需重新发起。交接只限制受控 Web 写入，审批仍按原权限核验。外部 CLI 和编辑器不受此锁限制。更换浏览器或清除站点数据前请先释放或完成交接。
 
+窗口宽度不超过 920 像素时，线程列表和项目操作各自占据聊天区域。按 Esc 或关闭按钮可回到原草稿。把建议加入草稿后，先检查内容，再决定是否发送。
+
+只读分析沿用聊天选择的模型与推理等级。更换模型后重新生成建议。在「历史经验」中展开同一测试的修复记录，选择「与当前工作树对比」。需要保留原始失败记录、修复后的通过记录和改动差异。Agent 会对照当前版本与环境提出复测建议。历史测试通过不代表新版本通过。
+
+交付摘要分别列出并行实现、工作流验证、裁决与未提交文件。上一提交的结果保留在「历史 CI 检查」。同一工作树、仓库、步骤和检查名在当前提交尚无结果时仍会告警。同一提交有多次运行时，任何未决或失败的结果都需要核对。
+
+**托管环境升级前**，请先释放旧版仍在持有或交接中的工作树。新版同时校验已认证的网关用户和浏览器身份。切换账号后需要重新登记，无法从旧版浏览器凭据推断用户归属。
+
 ### 在会话中等待 CI
 
 选择「项目操作」中的 CI，展开「等待 CI 回传」，登记仓库、运行 ID、步骤和检查名。登记会绑定当前工作树的 HEAD。仅向可信运行器传递面板给出的 POST 地址和专用的 `X-ZF-CI-Token` 请求头。令牌仅在创建时返回，有效期 24 小时。复制后可从面板移除。不要将项目凭据写入日志或对话。
@@ -278,3 +286,37 @@ uv run zf doctor
 ```
 
 `result` 支持 `passed`、`failed` 和 `needs_input`。缺少摘要或来源时返回 422，可补齐再投递。完全相同的重复投递只记录一次，冲突结果返回 409。刷新 CI 后可请求失败分析。此入口只更新原会话的检查，不自动修复、批准或发布。
+
+#### 用 GitHub Actions 上报一次检查
+
+将审核过的 [上报脚本](../../scripts/report-github-actions.py) 固定安装到专用、一次性的受信运行器上，确保仓库代码不可改写它。以下示例假设已有受保护的 `main` 分支和独立的 `verify` 作业。将 `report` 加到工作流的 `jobs` 下，按项目修改分支、运行器标签和可信服务地址。请在 GitHub 侧限制运行器组和环境只供受信工作流、受保护分支使用。上报作业无需检出仓库，也不执行 PR 脚本或读取测试制品。详见 [GitHub Actions 安全指南](https://docs.github.com/en/actions/reference/security/secure-use)。
+
+1. 在受保护的 `zf-ci-report` 环境启用人工审批。启动工作流，核对[本次运行的内置变量](https://docs.github.com/en/actions/reference/workflows-and-actions/variables)。在 ZaoFu 登记 `GITHUB_REPOSITORY`、数字 `GITHUB_RUN_ID`、步骤 `verify` 和检查 `integration`。当前工作树 HEAD 必须与完整 `GITHUB_SHA` 相同。
+2. 在批准上报作业前，将完整 POST 地址和本次检查令牌分别保存为环境密钥 `ZF_CI_CALLBACK_URL` 和 `ZF_CI_TOKEN`。仅在上报步骤注入。按次隔离凭据，避免并发作业共用，完成后删除。将 `ZF_CI_TRUSTED_ORIGIN` 独立固定为 HTTPS 服务地址，包含非默认端口，末尾不加斜杠。仅本机验收允许使用回环 IP，例如 `http://127.0.0.1:8002`。
+3. 批准后刷新原会话的 CI。脚本只上报[依赖作业结果](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#needs-context)中的 `success` 和 `failure`，分别对应 `passed` 和 `failed`，并附上摘要和具体运行次数的链接。跳过、取消或未知结果保持待确认。
+
+```yaml
+jobs:
+  # 保留原有的 verify 作业，它不需要回传凭据。
+  report:
+    needs: verify
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' &&
+          github.ref == 'refs/heads/main' &&
+          (needs.verify.result == 'success' || needs.verify.result == 'failure') }}
+    permissions: {}
+    runs-on: [self-hosted, zf-ci-report]
+    environment: zf-ci-report
+    steps:
+      - name: Report CI to ZaoFu
+        env:
+          ZF_CI_TRUSTED_ORIGIN: https://zf.example.org
+          ZF_CI_CALLBACK_URL: ${{ secrets.ZF_CI_CALLBACK_URL }}
+          ZF_CI_TOKEN: ${{ secrets.ZF_CI_TOKEN }}
+          ZF_CI_STEP: verify
+          ZF_CI_CHECK: integration
+          ZF_CI_RESULT: ${{ needs.verify.result }}
+        run: python3 -I /opt/zaofu/scripts/report-github-actions.py
+```
+
+上报成功时脚本退出码为 0，输出检查 ID、状态和重复标记。测试失败也可以成功上报。脚本拒绝重定向，投递失败或回执不符时返回非零。重新运行同一 GitHub 工作流会沿用运行 ID 并改变 `GITHUB_RUN_ATTEMPT`。已有结果时，另起一次新运行并重新登记，保留原有证据。

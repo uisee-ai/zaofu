@@ -239,6 +239,14 @@ Open the chat sidebar and choose **Operations**. Check the branch and worktree b
 
 Both people need project access. In the original conversation and worktree, open **Handoff** and identify each browser. The writer reserves writes, enters the recipient’s browser ID and describes the next step. Finish active turns, queues, terminals, services and tests before offering a handoff. The recipient refreshes and reviews the goal, directory, changes and checks before accepting. Refresh the offer after changes. The lock covers controlled Web writes. Approval rights stay separate. External editors and CLIs remain independent. Release or transfer ownership before switching browsers or clearing site data.
 
+At widths up to 920 pixels, threads and Operations each use the chat area. Press Escape or close the panel to return to the preserved draft. Review suggestions before sending them.
+
+Read-only analysis uses the model and effort selected in chat. Recompute advice after changing either setting. In Past checks, expand a verified repair and choose **Compare with current worktree**. The failed attempt, passing rerun and repair diff must still be available. Review the suggested retest against the current version and environment. Earlier success cannot establish a new result.
+
+Delivery review lists parallel implementation commits, verification, judgment and uncommitted changes separately. Previous CI checks retain earlier commits. A missing current result for the same checkout, repository, step and check remains a risk. A passing run cannot clear another pending or failed run on the same commit.
+
+**Before upgrading a managed deployment**, release outstanding worktree locks and handoffs. Registration now binds the authenticated gateway identity and browser. Register again after switching accounts. Older browser credentials do not establish which user owned the lock.
+
 ### Wait for a CI check
 
 Open **Operations**, choose **CI**, then **Wait for a CI check**. Register the repository, run ID, step and check against the selected worktree’s HEAD. Give only the trusted runner the displayed POST URL and the check-specific `X-ZF-CI-Token` header. The token is returned once and expires after 24 hours. Remove it from the panel after copying. Keep credentials out of logs and chat.
@@ -260,3 +268,37 @@ POST JSON to that URL. Match the first five fields exactly and replace the place
 ```
 
 Use `passed`, `failed` or `needs_input`. Missing summaries or source references return 422. Supply the missing evidence and retry. Identical callbacks count once. Conflicting results return 409. Refresh CI to investigate failures. The callback updates the original check only. Repair, approval and release require separate actions.
+
+#### Report a check from GitHub Actions
+
+Install a reviewed copy of the [reporter](../../scripts/report-github-actions.py) on a dedicated, ephemeral trusted runner where repository code cannot change it. This example assumes a protected `main` branch and a separate `verify` job. Add `report` under your existing `jobs` and adjust the branch, runner label and trusted origin. Restrict the runner group and environment to trusted workflows and protected branches. The reporting job requires no checkout and runs no PR code or test artifacts. See [GitHub Actions security guidance](https://docs.github.com/en/actions/reference/security/secure-use).
+
+1. Require approval for the protected `zf-ci-report` environment. Start the workflow and check the [built-in run variables](https://docs.github.com/en/actions/reference/workflows-and-actions/variables). In ZaoFu, register `GITHUB_REPOSITORY`, the numeric `GITHUB_RUN_ID`, step `verify` and check `integration`. The worktree HEAD must match the full `GITHUB_SHA`.
+2. Before approving the reporting job, store the full POST URL and check token as environment secrets `ZF_CI_CALLBACK_URL` and `ZF_CI_TOKEN`. Inject them only into the reporting step. Isolate concurrent runs and remove the secrets after use. Pin `ZF_CI_TRUSTED_ORIGIN` independently to the HTTPS origin with any nondefault port and no trailing slash. Local testing may use HTTP on a loopback IP such as `http://127.0.0.1:8002`.
+3. Approve the job and refresh CI in the original conversation. The script maps [upstream job results](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#needs-context) `success` and `failure` to `passed` and `failed`. It includes a summary and a link to the specific run attempt. Skipped, cancelled and unknown results stay unresolved.
+
+```yaml
+jobs:
+  # Keep the existing verify job here. It needs no callback credentials.
+  report:
+    needs: verify
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' &&
+          github.ref == 'refs/heads/main' &&
+          (needs.verify.result == 'success' || needs.verify.result == 'failure') }}
+    permissions: {}
+    runs-on: [self-hosted, zf-ci-report]
+    environment: zf-ci-report
+    steps:
+      - name: Report CI to ZaoFu
+        env:
+          ZF_CI_TRUSTED_ORIGIN: https://zf.example.org
+          ZF_CI_CALLBACK_URL: ${{ secrets.ZF_CI_CALLBACK_URL }}
+          ZF_CI_TOKEN: ${{ secrets.ZF_CI_TOKEN }}
+          ZF_CI_STEP: verify
+          ZF_CI_CHECK: integration
+          ZF_CI_RESULT: ${{ needs.verify.result }}
+        run: python3 -I /opt/zaofu/scripts/report-github-actions.py
+```
+
+Exit code 0 means the check was reported, including when the tests failed. Output contains the check ID, status and duplicate flag. Redirects, delivery failures and inconsistent receipts produce a nonzero exit code. A GitHub rerun keeps the run ID and changes `GITHUB_RUN_ATTEMPT`. Once a result has been recorded, start a new run and register a new check to preserve the earlier evidence.
