@@ -165,6 +165,7 @@ from zf.web.project_init_policy import draft_project_init_config
 from zf.web.project_init_service import (
     apply_project_profile_overlay,
     initialize_admitted_project,
+    managed_greenfield,
 )
 from zf.web.headless_agent import (
     KanbanHeadlessAgent,
@@ -1368,30 +1369,21 @@ def create_app(
                     "reason": str(exc),
                 }, status_code=422)
             preset_arg = None
-        if (
-            implicit_admission
-            and admission_action == "initialize_project"
-            and generated_config is not None
-            and admission_inspection is not None
-        ):
-            body, status_code = initialize_admitted_project(
-                payload=payload,
-                root=root,
-                generated_config=generated_config,
-                admission_inspection=admission_inspection,
-            )
-            return JSONResponse(body, status_code=status_code)
         try:
             from zf.integrations.controller.binding import project_directory
             project_directory(root, str(payload.get("workspace") or "default"),
                               generated_config.state_dir if generated_config else payload.get("state_dir"))
+            canonical_init = (
+                implicit_admission and admission_action == "initialize_project"
+            ) or managed_greenfield(root, payload, flow_kind)
         except Exception as exc:
             return JSONResponse({"ok": False, "status": "init_failed", "reason": str(exc)}, status_code=422)
-        from zf.web.project_init_service import managed_greenfield
-        if generated_config is not None and managed_greenfield(root, payload, flow_kind):
+        if generated_config is not None and canonical_init:
             body, status_code = initialize_admitted_project(
-                payload=payload, root=root, generated_config=generated_config,
-                admission_inspection={"root_exists": root.exists()},
+                payload=payload,
+                root=root,
+                generated_config=generated_config,
+                admission_inspection=admission_inspection or {"root_exists": root.exists()},
             )
             return JSONResponse(body, status_code=status_code)
         if generated_config is not None:
