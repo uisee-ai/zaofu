@@ -274,22 +274,17 @@ def settle_terminal_operation_attempt(
         and (not task_id or str(row.get("task_id") or "") == task_id)
     ]
     source_attempt_id = str(payload.get("source_attempt_id") or "").strip()
-    if source_attempt_id:
-        candidates = [
-            row
-            for row in candidates
-            if source_attempt_id
-            in {
-                str(row.get("attempt_id") or ""),
-                str(row.get("dispatch_id") or ""),
-            }
-        ]
-    else:
-        candidates = [
-            row
-            for row in candidates
-            if _attempt_existed_when_event_occurred(row, event)
-        ]
+    # A redriven operation can reuse the pre-delivery dispatch identifier.
+    # Only the canonical attempt id uniquely identifies an incarnation.
+    candidates = [
+        row for row in candidates
+        if (
+            source_attempt_id and source_attempt_id == str(row.get("attempt_id") or "")
+        ) or (
+            (not source_attempt_id or source_attempt_id == str(row.get("dispatch_id") or ""))
+            and _attempt_existed_when_event_occurred(row, event)
+        )
+    ]
     active = [
         row for row in candidates
         if str(row.get("status") or "") in {"prepared", "delivering", "sent"}

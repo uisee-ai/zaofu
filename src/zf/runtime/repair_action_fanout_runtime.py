@@ -13,6 +13,8 @@ class RepairActionFanoutRuntimeMixin:
         self,
         fanout_id: str,
         child_id: str,
+        *,
+        stop_event: ZfEvent | None = None,
     ) -> WorkflowRuntimeDecision:
         manifest = self._fanout_manifest(fanout_id)
         if not manifest:
@@ -119,7 +121,22 @@ class RepairActionFanoutRuntimeMixin:
             if operation_status in {"suspended", "cancelled", "blocked"}:
                 interrupted_dispatch = dispatches[-1][1]
         previous_dispatch = dispatches[-1][1] if dispatches else undelivered_anchor
+        kind = "writer" if manifest.get("topology") == "fanout_writer_scoped" else "reader"
         if interrupted_dispatch is not None:
+            if kind == "writer" and (
+                operation.get("request_ref")
+                or any(row.get("source_id") == "critical-reader-repair-context"
+                       for row in child.get("required_reads") or [])
+            ):
+                from zf.runtime.interrupted_writer_recovery import validate_writer_retry
+
+                try:
+                    validate_writer_retry(self, manifest, child, interrupted_dispatch, operation)
+                except (ValueError, KeyError, TypeError, OSError) as exc:
+                    return WorkflowRuntimeDecision(
+                        action="rerun_fanout_child_failed", role=role.instance_id,
+                        task_id=task_id, reason=f"writer retry preparation failed: {exc}",
+                    )
             interrupted_payload = (
                 interrupted_dispatch.payload
                 if isinstance(interrupted_dispatch.payload, dict)
@@ -142,7 +159,8 @@ class RepairActionFanoutRuntimeMixin:
                         interrupted_payload.get("operation_id") or ""
                     ),
                     "reason": f"{operation_status}_operation_replaced_by_controlled_rerun",
-                    "source": "repair_action_executor",
+                    "source": "interrupted_writer_recovery" if stop_event else "repair_action_executor",
+                    **({"interruption_event_id": stop_event.id} if stop_event else {}),
                 },
                 causation_id=interrupted_dispatch.id,
                 correlation_id=str(manifest.get("trace_id") or "") or None,
@@ -186,7 +204,7 @@ class RepairActionFanoutRuntimeMixin:
             # exception that leaves the operator waiting for nonexistent work.
             return WorkflowRuntimeDecision(
                 action="rerun_fanout_child_failed", role=role.instance_id,
-                task_id=task_id, reason=f"reader retry preparation failed: {exc}",
+                task_id=task_id, reason=f"{kind} retry preparation failed: {exc}",
             )
         if not dispatched:
             return WorkflowRuntimeDecision(

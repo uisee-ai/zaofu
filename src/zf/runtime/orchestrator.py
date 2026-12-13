@@ -520,6 +520,7 @@ class WorkflowRuntimeCoordinator(
         # _find_available_role (skip dispatch) and _check_context_
         # thresholds (force recycle after drain_hold_seconds).
         self._hard_cap_exceeded: dict[str, float] = {}
+        self._hard_cap_sessions: dict[str, str] = {}
         # B-COST-02: consecutive usage-capture misses per claude-code
         # instance. Debounces the cost.usage.capture_miss probe so a
         # transient/early-boot None doesn't false-alarm.
@@ -3546,8 +3547,8 @@ class WorkflowRuntimeCoordinator(
             self._maybe_update_writer_fanout(event)
             # LH-0.T4: clear hard-cap mark when the worker successfully
             # recycled (new session = fresh context).
-            if event.type == "worker.recycled" and event.actor:
-                self._hard_cap_exceeded.pop(event.actor, None)
+            if event.type == "worker.recycled":
+                self._clear_recycled_context_cap(event)
         except Exception:
             pass  # housekeeping never blocks the loop
 
