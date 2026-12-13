@@ -27,21 +27,33 @@ _BUSY = "Finish the active turn, queued work, terminal, service or test before h
 _DENIED = "Another browser holds this worktree. Open Operations → Handoff to review ownership."
 
 
-def cookie_name(ctx):
-    return COOKIE + "_" + hashlib.sha256(str(ctx.state_dir).encode()).hexdigest()[:16]
+def browser_scope(ctx, request: Request) -> str:
+    """Separate verified Gateway subjects sharing a browser, keeping local bindings stable."""
+    project = str(ctx.state_dir)
+    access = request.scope.get("zf.access")
+    if access is None:
+        return project
+    subject = access.get("sub")
+    if not isinstance(subject, str) or not subject.strip():
+        raise HTTPException(403, "A verified Gateway identity is required.")
+    return digest_json([project, access["iss"], access["workspace_id"], subject])
 
 
-def browser_id(ctx, secret: str) -> str:
+def cookie_name(scope: str) -> str:
+    return COOKIE + "_" + hashlib.sha256(scope.encode()).hexdigest()[:16]
+
+
+def browser_id(scope: str, secret: str) -> str:
     if not secret:
         return ""
-    return hashlib.sha256((str(ctx.state_dir) + "\0" + secret).encode()).hexdigest()[:24]
+    return hashlib.sha256((scope + "\0" + secret).encode()).hexdigest()[:24]
 
 
 def _lock(state: Path) -> Path:
     return state / "operator" / "main-agent-handoff.lock"
 
 
-def register(ctx, old: str) -> tuple[str, str]:
+def register(ctx, scope: str, old: str) -> tuple[str, str]:
     with transaction(ctx.state_dir) as db:
         db.execute("CREATE TABLE IF NOT EXISTS main_agent_browser (id TEXT PRIMARY KEY)")
         db.execute("""CREATE TABLE IF NOT EXISTS main_agent_handoff (
@@ -50,11 +62,11 @@ def register(ctx, old: str) -> tuple[str, str]:
             next_step TEXT NOT NULL, version TEXT NOT NULL)""")
         db.execute("""CREATE TABLE IF NOT EXISTS main_agent_transfer (
             id TEXT PRIMARY KEY, cwd TEXT NOT NULL, thread TEXT NOT NULL, entry TEXT NOT NULL)""")
-        current = browser_id(ctx, old)
+        current = browser_id(scope, old)
         if current and db.execute("SELECT 1 FROM main_agent_browser WHERE id=?", (current,)).fetchone():
             return old, current
         secret = secrets.token_hex(32)
-        identity = browser_id(ctx, secret)
+        identity = browser_id(scope, secret)
         db.execute("INSERT OR IGNORE INTO main_agent_browser VALUES (?)", (identity,))
     _lock(ctx.state_dir).touch(exist_ok=True)
     return secret, identity
@@ -265,7 +277,9 @@ def install_handoff_guard(app, resolve_ctx, authorize, session_cookie):
                 data = {}
             if chat and "project_id" in params and isinstance(data.get("payload"), dict):
                 data = data["payload"]
-            await run_in_threadpool(_check, ctx, params, data, browser_id(ctx, request.cookies.get(cookie_name(ctx), "")), route)
+            scope = browser_scope(ctx, request)
+            browser = browser_id(scope, request.cookies.get(cookie_name(scope), ""))
+            await run_in_threadpool(_check, ctx, params, data, browser, route)
             yield
 
     app.router.dependencies.append(Depends(guard))

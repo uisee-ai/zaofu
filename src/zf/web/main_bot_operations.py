@@ -19,12 +19,12 @@ def build_operations_router(*, resolve_ctx, mutation_auth_error, session_cookie)
     def respond(data, code=200):
         return JSONResponse(data, status_code=code, headers={"Cache-Control": "no-store"})
 
-    def operate(ctx, project, thread, action, body, secret):
+    def operate(ctx, project, thread, action, body, scope, secret):
         if action == "register":
-            session, identity = team.register(ctx, secret)
+            session, identity = team.register(ctx, scope, secret)
             return {"browser": identity}, session
         if action == "handoff":
-            result = team.change_handoff(ctx, project, thread, body, team.browser_id(ctx, secret))
+            result = team.change_handoff(ctx, project, thread, body, team.browser_id(scope, secret))
             if body.get("action") == "view":
                 return result, ""
             detail = result["history"][0]
@@ -59,11 +59,12 @@ def build_operations_router(*, resolve_ctx, mutation_auth_error, session_cookie)
         ctx = resolve_ctx(project_id)
         if not thread_id.strip() or len(thread_id) > 256:
             raise HTTPException(422, "Invalid thread.")
-        name = team.cookie_name(ctx)
+        scope = team.browser_scope(ctx, request)
+        name = team.cookie_name(scope)
         try:
             result, session = await run_in_threadpool(
                 operate, ctx, project_id, thread_id, operation, await _request_json(request),
-                request.cookies.get(name, ""),
+                scope, request.cookies.get(name, ""),
             )
         except (RuntimeError, ValueError, OSError) as exc:
             raise HTTPException(409, str(exc)) from exc
