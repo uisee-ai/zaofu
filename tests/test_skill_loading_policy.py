@@ -195,3 +195,18 @@ def test_native_task_stage_activation_writes_the_frozen_mode(tmp_path, mode, exp
         stage="verify",
         rework_affinity_id="g:verify",
     )["skill_loading"] == {"method": mode}
+
+
+def test_repeated_role_skills_render_one_required_locator_with_transitive_context():
+    from types import SimpleNamespace
+
+    name = "zf-yoke-test-evaluator-role-context"
+    role = _build_role({"name": "verify", "backend": "codex", "skills": [name, name, "optional"]})
+    entries = [SimpleNamespace(name=name, auto_inject=True, description="Review evidence"),
+               SimpleNamespace(name="extra", dependency_of=(name,), auto_inject=False)]
+    briefing = "\n".join(render_skill_briefing_section(role, entries))
+    assert briefing.count(f"`/{name}`") == 1
+    assert briefing.index("Required") < briefing.index("Review evidence") < briefing.index("Load-On-Demand")
+    assert briefing.index("`/optional`") < briefing.index("`/extra`")
+    assert f"dependency of: {name}" in briefing
+    assert role.skills == [name, name, "optional"]

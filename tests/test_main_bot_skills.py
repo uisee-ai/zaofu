@@ -97,3 +97,44 @@ def test_skill_sources_never_escape_a_checkout(tmp_path):
     declare(root, ["sample"], ["sample"])
     with pytest.raises(ValueError):
         read_publication(root)
+
+def test_repository_publication_controls_and_dependency_closure():
+    import yaml
+    from zf.core.skills import read_skill_metadata
+
+    root = Path(__file__).parents[1]
+    publication = read_publication(root)
+    defaults = {name for name, group in publication.items() if group == "developer_mirrors"}
+    explicit = {name for name, group in publication.items() if group == "explicit_only"}
+    assert len(defaults) == 12
+    assert explicit == {"zf-committee", "zf-advisor", "zf-dynamic-workflow", "zf-research-fanout-trigger"}
+    assert {"zf-record-browser-demo", "zf-refactor-generalization-audit",
+            "zf-workflow-start-planner", "zf-find-simplifications"} <= defaults
+    assert "zf-cr" in defaults and "zf-committee" in explicit
+    for name in defaults | explicit:
+        source = root / "skills" / name
+        skill = source / "SKILL.md"
+        header = yaml.safe_load(skill.read_text().split("---", 2)[1])
+        assert header.get("disable-model-invocation", False) is (name in explicit)
+        policy = source / "agents/openai.yaml"
+        document = yaml.safe_load(policy.read_text()) if policy.exists() else {}
+        assert document.get("policy", {}).get("allow_implicit_invocation", True) is (name in defaults)
+        metadata = read_skill_metadata(skill, expected_name=name)
+        assert 0 < len(metadata.description) <= 180
+        for dep in metadata.dependencies:
+            assert dep in publication and f"skills/{dep}/SKILL.md" in skill.read_text()
+    for backend in ("codex-headless", "claude-headless"):
+        rows = {row["id"]: row for row in skill_catalog(root, backend)}
+        for name in defaults | explicit:
+            assert rows[name]["mirror_status"] == "matched"
+        assert not rows["zf-yoke-critic-role-context"]["mirror_source"]
+        assert rows["zf-yoke-critic-role-context"]["source"]
+
+
+def test_explicit_method_cannot_also_be_implicit(tmp_path):
+    declare(tmp_path, ["shared"], [])
+    path = tmp_path / "skills/publication.json"
+    data = json.loads(path.read_text())
+    path.write_text(json.dumps(dict(data, explicit_only=["shared"])))
+    with pytest.raises(ValueError, match="duplicate"):
+        read_publication(tmp_path)

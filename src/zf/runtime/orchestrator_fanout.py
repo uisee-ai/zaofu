@@ -8097,6 +8097,7 @@ class FanoutCoordinationMixin(
                 f"- handoff_ref: `{self.config.runtime.git.task_ref_prefix}/{task_id}`",
                 "",
                 "Work only in the assigned workdir and branch.",
+                "handoff-evidence only reads a pinned predecessor.",
                 "Do not update main, candidate refs, or .zf truth files directly.",
                 "",
                 *rework_section,
@@ -8129,8 +8130,8 @@ class FanoutCoordinationMixin(
                 "```",
                 "",
                 *writer_completion_discipline_lines(
-                    completion_command=completion_command,
-                    blocked_command=blocked_command,
+                    completion_command=completion_command, blocked_command=blocked_command,
+                    contract=None if rework_feedback else contract_snapshot, check=completion_payload.get("impl_self_check"),
                 ),
             ])
         write_briefing_with_metrics(

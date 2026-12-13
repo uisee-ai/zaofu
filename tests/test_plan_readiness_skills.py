@@ -34,36 +34,28 @@ def test_active_roles_receive_current_review_and_evidence_methods(tmp_path, role
         assert any(row["name"] == "zf-document-reading" and row["dependency_of"] for row in manifest["skills"])
 
 
-def test_new_method_distribution_matches_canonical_source():
+@pytest.mark.parametrize("backend", ["codex", "claude-code"])
+@pytest.mark.parametrize("name", [
+    "zf-yoke-planner-role-context", "zf-channel-discussion-synthesizer", "zf-requirement-reconciliation",
+])
+def test_phase_methods_ship_only_to_assigned_roles(tmp_path, backend, name):
+    from zf.core.skills.publication import DEVELOPER_MIRRORS, read_publication
+
     root = Path(__file__).resolve().parents[1]
-    source = (root / "skills/zf-yoke-planner-role-context/SKILL.md").read_bytes()
-    for provider in (".codex", ".claude"):
-        assert (root / provider / "skills/zf-yoke-planner-role-context/SKILL.md").read_bytes() == source
-        for name in ("execution-consistency.md", "human-review.md", "epic-refinement.md", "epic-plan-example.json",
-                     "spec-design-readiness.md", "spec-revision-review.md", "delivery-validation.md", "final-package-review.md",
-                     "review-ports.md", "task-map-schema.md"):
-            reference = Path("references") / name
-            assert (
-                root / provider / "skills/zf-yoke-planner-role-context" / reference
-            ).read_bytes() == (
-                root / "skills/zf-yoke-planner-role-context" / reference
-            ).read_bytes()
-
-
-def test_task_map_contract_distribution_matches_canonical_source():
-    root = Path(__file__).resolve().parents[1]
-    source = (root / "skills/zf-yoke-planner-role-context/SKILL.md").read_bytes()
-    for provider in (".codex", ".claude"):
-        assert (root / provider / "skills/zf-yoke-planner-role-context/SKILL.md").read_bytes() == source
-
-
-@pytest.mark.parametrize("name", ["zf-channel-discussion-synthesizer", "zf-requirement-reconciliation"])
-def test_reconciliation_distribution_matches_source(name):
-    root = Path(__file__).resolve().parents[1]
-    for provider in (".codex", ".claude"):
-        assert (root / provider / "skills" / name / "SKILL.md").read_bytes() == (
-            root / "skills" / name / "SKILL.md"
-        ).read_bytes()
+    assert read_publication(root)[name] == "role_or_on_demand"
+    for directory in DEVELOPER_MIRRORS.values():
+        assert not (root / directory / name).exists()
+    role = RoleConfig(name="reader", backend=backend, skills=[name])
+    config = ZfConfig(project=ProjectConfig(name="readiness"), roles=[role])
+    result = materialize_role_skills(config=config, project_root=root, state_dir=tmp_path, role=role)
+    bundle = result.materialized_paths_under(root)[name]
+    canonical = root / "skills" / name
+    assert (bundle / "SKILL.md").read_bytes() == (canonical / "SKILL.md").read_bytes()
+    if name == "zf-yoke-planner-role-context":
+        for ref in ("execution-consistency.md", "human-review.md", "epic-refinement.md", "epic-plan-example.json",
+                    "spec-design-readiness.md", "spec-revision-review.md", "delivery-validation.md",
+                    "final-package-review.md", "review-ports.md", "task-map-schema.md"):
+            assert (bundle / "references" / ref).read_bytes() == (canonical / "references" / ref).read_bytes()
 
 
 def test_epic_draft_preserves_future_goal_in_task_reads_and_rejects_dispatch_schema():
@@ -125,4 +117,8 @@ def test_operator_methods_keep_references_in_provider_materialization(tmp_path, 
         relative = path.relative_to(source)
         assert (actual / relative).read_bytes() == path.read_bytes()
         for provider in (".claude", ".codex"):
-            assert (root / provider / "skills" / name / relative).read_bytes() == path.read_bytes()
+            mirror = root / provider / "skills" / name
+            if name in {"zf-workflow-start-planner", "zf-harness-self-improve"}:
+                assert (mirror / relative).read_bytes() == path.read_bytes()
+            else:
+                assert not mirror.exists()

@@ -31,7 +31,9 @@ paths:
 - 新建 Skill 用英文写明适用场景、`description`、正文和指导性引用。优化已有 Skill 时将中文指令译为英文。
   用户交付使用其指定语言。原文证据、本地化字符串、协议字面量、命令和标识符保留原样。
 - 语言调整分别评估描述的触发行为和正文的执行效果。用等价中英文任务对照，按需加载的 Skill 另测无关请求。
-  只修改 `skills/` 源文件，按发布范围同步并核对分发副本。
+  第一方方法只改 `skills/` 源文件，按发布范围同步并核对分发副本。独立的 `yoke/` 方法在其自身源目录维护，不写入开发镜像。
+- 开发端由客户端按描述发现方法。任务与阶段明确声明的方法对新绑定必读，角色可选方法按需。Channel 按成员快照和阶段投递。
+  加载方法不授予执行权限。目标项目遵循自身的实现与 Git 约定。
 - 受管 Worker Protocol 只改 `src/zf/core/agents_md.py`，运行 `zf update agents-md --write` 生成，
   再用 `zf update agents-md --check` 校验。禁止直接编辑 `ZF:START` 和 `ZF:END` 之间的内容。
 
@@ -65,13 +67,15 @@ paths:
 
 ## 浏览器与临时模拟
 
-- Playwright 或浏览器 E2E 使用 Docker 的 `mcp/playwright:latest`，API 和 UI 监听 `0.0.0.0`。
+- macOS 交互验收优先使用 Codex 内置浏览器，可直接操作本机回环地址，无需启动 Playwright 或 Docker。
+  记录检出版本、目标地址、操作、可观察结果和证据。标明真实 API 或模拟数据，区分手工验收与自动化测试。
+- 运行 Playwright 自动化时使用 Docker 的 `mcp/playwright:latest`，API 和 UI 监听 `0.0.0.0`。
   先核对本地镜像及容器内 Chromium 启动。已有镜像用 `--pull=never --rm --network host`，
   显式覆盖服务 `--entrypoint`，使用镜像内浏览器。未经要求禁止安装宿主浏览器或先运行 `playwright install chromium`。
 - 核对项目 Playwright 兼容性。只有完整 Chromium 时用 `channel: 'chromium'` 或指定 `executablePath`。
   禁止篡改 `browsers.json` 或伪造 revision。任意 UID 均须有可写的容器 HOME 和缓存目录。
 - 执行原有业务断言，保留退出码、trace、截图或 WebM、源码提交和实际镜像与浏览器版本。
-  环境故障先修入口再重跑。Docker 不可用时报告具体阻塞和拟运行命令。仅能启动或访问页面不得标记验收通过。
+  环境故障先修入口再重跑。需要自动化但 Docker 不可用时报告具体阻塞和拟运行命令。仅能启动或访问页面不得标记验收通过。
 - 模拟、演示和一次性 E2E 使用 `/tmp/zf-<purpose>-<utc-timestamp>/`。真实开发 Web 保留端口 8001，
   临时模拟用 8002 以上端口。模拟运行完成发出 `simulation.done`，结束自身 tmux 和 Web 进程。
   运行或诊断后归档证据并清理临时状态，避免陈旧状态掩盖问题。

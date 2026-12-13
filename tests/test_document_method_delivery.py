@@ -60,6 +60,8 @@ def test_isolated_kanban_actual_backend_gets_complete_method(tmp_path, message, 
 
 @pytest.mark.parametrize('message', [
     '生成 PRD', 'Draft the PRD', '7×4 是多少？', 'What is 7 times 4?',
+    '讲讲 $zf-document-reading 的含义，不要使用它。',
+    'What does $zf-document-reading mean?', 'Explain `$zf-document-reading`.',
     'Explain the word plan', '什么是 $zf-document-reading-extra？',
 ])
 def test_unbound_turns_offer_readable_method_without_eager_body(tmp_path, message):

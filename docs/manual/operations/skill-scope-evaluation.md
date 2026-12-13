@@ -1,0 +1,204 @@
+# 核对开发与外部项目的 Skill
+
+[返回手册](../00-index.md) · [发布清单](../../../skills/publication.json) · [分发范围](../../spec/approved/skill-scope-evaluation.md) · [阶段验收](../../spec/approved/skill-stage-alignment.md) · [闭环与独立评审](../../spec/approved/workflow-closure-and-channel-evaluation.md)
+
+## 先区分使用者
+
+造父自身的评审、验证、Git 和任务生命周期约定从开发镜像发现。12 项可按描述匹配，4 项须显式调用。
+代码简化、跨项目复用审计、明确要求录制的浏览器演示和工作流路线规划进入自动发现范围。
+跨提供方顾问、委员会、动态工作流和研究扇出保留显式入口。显式限制适用于客户端自动发现，
+运行时绑定或其他方法声明的依赖仍能提供对应方法。选择方法不授权启动工作流或发布录像。
+交付项目的角色和 Channel 从实际配置解析包及其依赖。固定研究的 risk_critic 判断目标项目的风险和反证，
+plan-critic 才审查任务图、交付责任与计划裁决。外部项目不需要复制控制器的代码布局和运维流程。
+内核仍然校验授权、来源、版本与证据。用户为项目配置的方法由其配置决定。
+
+主对话中需要明确带入文档方法时，把 `$zf-document-reading` 作为首个独立词或末尾选择器。
+句中提及和引号内的名称只保留按需定位提示。末尾选择器有歧义时，用反引号引用该名称。
+绑定来源、计划上下文或角色声明仍会携带完整方法。没有因此授予新权限。
+
+## 规划工作与讨论
+
+任务的 `skills_required` 只列所有阶段都需要的方法。单阶段方法写在 `stage_skills_required` 下。
+例如仅实施方需要 TDD，验证方负责浏览器验收时，Task Map 中对应行可写为
+
+```yaml
+skills_required: []
+stage_skills_required:
+  impl: [tdd-evidence]
+  verify: [zf-browser-e2e-contract]
+```
+
+也支持单列已配置的 `acceptance_review`。新绑定中，任务和当前阶段的明确要求覆盖角色的按需默认值。找不到声明的方法时，等待可用的角色和方法。
+角色、资源池或工作者配置提供可用范围，其他方法沿用其加载策略。重试沿用已冻结的策略，历史任务不会自动升级。
+方法索引只给出名称、描述与要求。必读要求 Worker 在执行阶段工作前调用或读取正文。
+
+Channel 单个成员可以直接声明最多 8 项。依赖扩展后最多 64 项，正文总预算为 96 KiB，裁剪前检查整个包的摘要和预算。
+两个内置控制器使用 `channel.skill_guidance_policy: phase-v2`。下表适用于使用内置模板且角色和整个方法包版本符合要求的多视角讨论。
+
+| 阶段 | 交付内容 |
+| --- | --- |
+| 独立发言与下一轮盲答 | 给专业方法，无专用方法时给参与者协议。保留同伴意见隔离及工具限制 |
+| 问题去重 | 去掉文档写作和浏览器验收方法，保留原有问题归并约束 |
+| 交叉评审 | 去掉通用综合和浏览器验收方法 |
+| 综合 | 保留完整方法包 |
+| 共识 | 保留原有核查方法，去掉通用综合方法 |
+
+已核定的通用参与者协议只提供当前阶段适用章节。盲答包含独立分析、冻结规则、权限红线和成员缺口判断，
+去重和交叉评审去掉已结束阶段的指令。节选记录完整正文的 `source_sha256` 与实际交付内容的 `sha256`。
+内置 quick-change 新版本的盲答保留角色视角、匹配与冲突、单侧缺失、双向对照和权限边界，
+仅省略综合专用的验收清单。综合阶段仍收到完整清单。旧快照按原版本回放。
+普通会话仍由成员引用提供方法。自定义角色或方法、混合阶段、未核定的新版本不做上述裁剪，盲审保留原有隔离。
+未指定策略的项目沿用 `full`，原 `phase-v1` 仍可用。需要回退时为新成员绑定选择 `full`。
+已有绑定与回放按保存的快照处理。
+
+## 先做离线验证
+
+在含开发依赖的检出根目录运行。用批次起点的提交或独立完整检出作为基线，输出目录必须尚不存在。
+
+```bash
+.venv/bin/python scripts/eval-skill-inventory.py --config zf.yaml --json
+.venv/bin/python scripts/eval-skill-inventory.py --config zf-prd-v5.yaml --json
+.venv/bin/python scripts/eval-developer-skills.py selection
+.venv/bin/python scripts/eval-developer-skills.py behavior
+.venv/bin/python scripts/eval-developer-skills.py selection --compare-root "$BASE_CHECKOUT"
+.venv/bin/python scripts/eval-skill-stages.py --config zf-prd-v5.yaml
+.venv/bin/python scripts/eval-channel-skill-protocol.py --prepare-only --candidate-policy phase-v2 \
+  --output "$FRESH_CHANNEL_OUTPUT"
+.venv/bin/python scripts/eval-skill-content.py --prepare-only \
+  --original-root "$BASE_CHECKOUT" --candidate-root "$PWD" --output "$FRESH_OUTPUT"
+```
+
+目录检查会验证内置配置的实际安装包和外部空项目中的 Channel 模板。查看 `hygiene_issues`、`tier3_footprint.issues` 和 `delivery_scope.issues`。
+检查范围是已识别的本地资源路径和已知退役名，不能代替全部语义审查。
+字词重叠仅作提示。只有传入由项目上下文解析的 `--state-dir` 才统计本机观察，缺少观察记为未知。
+
+安装 `skillevaluator`、Codex 和 Claude Code 后可选跑 `scripts/eval-skill-compatibility.py`。
+默认检查 PRD v5 的规划、验证和使用 `--changed-skill` 指定方法的角色。未绑定的方法按单包检查。
+静态预测单列，不能证明实际读取。
+
+开发题用 `--minimal` 生成只留名称或最小合同的对照，`--answers` 对独立返回的答案判分。
+现有双语题包括 50 个选择输入与 28 个行为输入。比较目录时报告描述字节及题目需要但目录未提供的方法次数。
+`--compare-root` 只给操作员做诊断。向模型分别提供单独的 `selection --root` 输出，在相同题目上检查误触、漏触和方法选错。
+行为题在给定方法正文后考查决策。
+交付题 v2 按两个检出的 PRD v5 分别物化，加入不带可选方法的空包对照。三组都受同一只读约束。
+`templates.json` 记录安装文件摘要和读法，`prompts.json` 是双语输入。题目答案在被测项目外的 `suite.json`。
+当前公开题覆盖 7 个角色位置、21 个场景，两种语言共 126 个输入。准备不调用模型，不计作通过。
+新题是开发与回归样本。发布前另留未见任务，按任务计算差异，避免重复计算双语样本。
+
+## 核对交付与人工评审
+
+`eval-skill-stages.py` 对照共享和分阶段的任务声明，并在临时外部项目中将六个模板分别切换到多视角模式。
+它对 25 个成员位置逐一构造六个阶段，对照 `full` 和 `phase-v2` 的正文、隔离、来源、账本和提示体积。
+`eval-channel-skill-protocol.py --prepare-only` 另行生成真实回复合同格式的中英文去重与交叉评审对照输入。
+用 `--candidate-policy phase-v1` 可对照旧策略。上述命令使用合成场景，实际业务质量需要另外的端到端回执。
+
+可用 `--reviews reviews.json` 汇总独立评审完成并解盲后的配对样本。输入为 JSON 数组，每项包含
+`id`、`reviewer`、事前确定的关键点 ID 列表 `points` 和冲突 ID 列表 `conflicts`，
+以及 `arms.original` 与 `arms.candidate`。每组包含相对于清单目录的独立回执文件 `receipt` 及
+`sha256`、所有成员独立发现的关键点列表 `independent`（保留重复）、识别的冲突 `detected`、
+综合保留的关键点 `retained`、首次验收通过布尔值 `first_pass` 和返工次数 `rework`。
+独立覆盖、重复率、冲突召回、综合遗漏按同一任务逐组计算。没有分母的比率为未知。
+工具核对文件摘要和标签范围，标签是否符合源材料由独立评审负责。没有回执时 `outcomes` 为 null。
+
+## 解读真实试验
+
+真实运行仅限获准的隔离 Codex 评估。在相同参数上去掉 `--prepare-only`，显式指定
+`--model`、`--reasoning-effort` 和足以覆盖全部试验的 `--max-provider-calls`，并使用新的输出目录。
+本机须有匹配的 CLI、授权、Docker 镜像和可执行环境。其他提供方不能以 Codex 结果代替。
+工具记录请求的模型与档位。真实模型身份、费用与不可见缓存需要提供方回执，不从入口字节估算。
+
+用 `scripts/eval-skill-content.py --replay --output "$RUN"` 重核已执行的试验。
+默认按归档版本选择 v1 或 v2 原题，使用自定义题包时提供相同的 `--suite`。保留 v1 旧题和回放约定。
+`replay.json` 将决策、读取和总断言分开。读取只证明工具返回过目标文件头。
+`paired` 分别对照原版与空包，列出补救、回退、双方正确、双方错误和未完成的题目。
+读取证据缺失不能计入整体通过。超时和无用量的运行单列，档案缺失或被修改则拒绝回放。
+不得仅凭公开题、短输入或重复验证减少就自动推广，也不能从这些结果推断完整交付成功率。
+
+## 实测配对与首次交付
+
+沿用 `scripts/eval-skill-stages.py --reviews reviews.json`。旧清单可回放。新的实测清单在每项增加
+`project`、正整数 `repeat`、`input_sha256` 和预先登记的 `expected_skills`，按项目、任务 ID 和轮次配对。
+开发场景用 `kind=discovery`，只比较读取。没有要求读取的方法时单列意外读取，不把空分母计作命中。
+交付场景两组还要提供相同独立成员的 `independent_by_member`，每人每个点只记一次。
+`unique_by_member` 只列一人提出的点。`loss_rate` 的分母是独立发现并集，空集时返回 null。
+`final_coverage_gap` 的分母是所有预设点，旧字段 `synthesis_omission` 保持这一历史口径。
+
+回执 JSON 的 `project`、`case`、`repeat`、`arm`、`input_sha256` 必须与清单一致。
+`artifacts` 为名称到本地文件描述符（相对路径 `ref` 与 `sha256`）的映射。
+两类均提供 `input` 和 `trace`。后者的 `reads` 逐条记录 `skill`、`body`、正文 `sha256`、
+`exit_code` 和 `output`。成功读取且输出包含完整正文才计入，不能用索引曝光代替。
+交付另需各 `member/<角色>`、`synthesis`、`verification`、`checks`、`log`。
+`trace.subject`、`checks.subject` 和 `verification.file_sha` 应绑定同一提交或文件摘要。
+核对 `checks.digest` 与日志、退出码、实施和验收 `scope_ok`、验收 `changes` 为空及 `answer` 首词 PASS。
+回执绑定能检测混用和改动。采集者仍须核实来源、冻结输入和首次尝试，保留失败及缺失场次，
+单独报告原生 Run 裁决。指标表中的首次通过不授予发布权限。
+
+Light 写入角色使用本次派发的已验证目录。当前命令回执通过角色、事件 ID 和提交复核，
+仅在有 `task-handoff` 前序时查询交接历史。用 `zf cost --operation <id> --json`
+检查总量、缓存读取和扣除读取后的余量消耗。按同一工作负载的两部分历史用量之和规划总额，
+预留独立验收和裁决空间。总量上限仍包含缓存读取。计量不完整时分类显示 null，未定价不能推算为免费。
+
+## 从 Writer 自检到独立验收
+
+[取证和验收转化 Spec](../../spec/approved/bound-writer-delivery-and-channel-acceptance.md)。
+普通 Light 写入者完成必读项、提交改动并确认工作树干净后，使用简报给出的
+`zf result deliver --operation ID --command '字面命令' --accept ID --summary '实际结论'`。
+按冻结顺序逐个重复 `--command`，只对已核实的本地条件逐个指定 `--accept`。
+无 `--submit` 只取证。显式追加后重新运行检查并调用原提交服务，返回 admitted 后不得重交。
+命令在当前 Worker 权限内运行，须像手动执行一样先检查脚本和副作用。命令输出留存上限 64 KiB，
+回执绑定执行身份、提交、合同和脱敏日志。遇到超时、非零、特殊证据或重做，排查后按简报走原草稿流程。
+Verify 可读取完整草稿模板，将验证命令的 `--scratch` 换成 `--stdin`，
+用带引号的 heredoc 提交实际完整 JSON。禁止借此绕过权限拒绝或替代缺失的验收证据。
+
+对照评估在交付案例启用 `acceptance_transfer`。用 `acceptance_packet` 序列化综合的
+`acceptance_criteria`，完整传入一次并绑定 `implementation_prompt` 及实际 `implementation_call`。
+用 `implementation` 记录综合稿摘要、验收包摘要、ID 列表、模型回复及被测文件摘要，
+与调用及测试记录交叉核对。评审者按 `acceptance_ids_by_point` 将保留点映射至明确预期的验收 ID。统计独立并集中
+有对应条件且已送达的比例。待定项、仅列探针、正文提及均不得作为已确定行为计分。
+送达只证明实际输入。补丁行为、独立验收和内核终态分别核实。
+
+## 单独测量方法增量
+
+在有两个版本源码的开发检出中运行 `scripts/eval-skill-ablation.py`。先选历史版本和改动前的当前版本，
+输出到不同的本地新目录。主实验覆盖开发目录、开发正文包、八个 Workflow 角色场景、三种独立发言、
+固定发言综合和独立的 AGENTS.md。附加实验用 `--transfer` 另行冻结，测精确短答及自由综合。
+方法对照固定取指定版本的完整原文。用 `--blind-candidate skills/zf-channel-quick-change/SKILL.md`
+仅比较三种独立发言，D 取候选盲答片段。另加 `--challenge` 换用迁移题，每轮各 12 次。
+用 `scripts/eval-skill-stages.py` 核对实际投递摘要与候选文本，避免把原文长度当作实际提示词长度。
+
+```bash
+study=reports/method-eval-main
+python scripts/eval-skill-ablation.py prepare "$study" --old 5d8bff1c --current 40d5269e --repeats 3
+# 人工核对输入、模型、费用上限，设置 SHA 为 prepare 打印的计划摘要
+python scripts/eval-skill-ablation.py run "$study" --plan-sha "$SHA" --max-provider-calls 180
+python scripts/eval-skill-ablation.py review "$study" --plan-sha "$SHA" > "$study/blind.json"
+# 仅填写各回答命中的 points 编号数组，从 1 开始，避免向评审展示原计划和调用日志
+python scripts/eval-skill-ablation.py score "$study" --plan-sha "$SHA" --labels "$study/blind.json" > "$study/scores.json"
+```
+
+只有 `run` 通过已登录的本机 Codex CLI 发起真实模型调用，默认预算为零。先确认允许传输方法和题目。
+用单个进程续跑同一计划，仅补缺失调用，禁止挑选重试。无效回复、工具调用、失败和超时均计入分母。
+主实验每轮 60 次，附加实验每轮 16 次。计划摘要和调用摘要用于发现改动，不能替代独立审计。
+按 `paired` 分开查看公开题、新题、同题胜负及持平。目录基线保留名称，历史目录包含当时的可见集合。
+自研正文包只能估计整包效应。角色只替换目标方法，未模拟真实路由。AGENTS.md 固定受管协议，只替换人工段。
+按 `panels` 查看每轮观点并集、仅一人提及的点和重复比例。综合使用固定来源，独立测量。语言改写和同次调用内的题目有关联，
+不可将题量当成独立样本量。用量取自 CLI，包含固定开销与缓存。真实工作流首次交付仍需另做端到端验证。
+
+## 单项消融与独立验收
+
+见[单项方法与讨论人数验收](../../spec/approved/independent-acceptance-and-panel-size.md)。沿用前节工具、计划摘要和预算约束。用下列参数替换历史对照的 `--old`，同一轮次内固定 `--current`、`--seed`、`--repeats`、`--model`。为每套题单独建目录。候选目录形如 `$CANDIDATE/skills/<名称>/SKILL.md`。版本二自动评分，直接执行 `score`，不需要 `review` 或标签文件。
+
+| prepare 参数 | 每轮调用数 | 比较范围 |
+| --- | ---: | --- |
+| `--study individual --candidate-root "$CANDIDATE"` | 31 | 开发侧 12 个方法各自有无，五项另加短稿，普通会话单独测受管协议 |
+| `--study transfer-individual --candidate-root "$CANDIDATE"` | 15 | 五项自研方法的复测 |
+| `--study verification` | 10 | Verify 角色与清单各移除一项，Judge 单独测，开放造例四组 |
+| `--study verify-recheck --candidate-root "$CANDIDATE"` | 4 | 固定 Verify 角色重测完整和候选清单 |
+| `--study members` | 3 | 三个 quick-change 视角分别生成独立测试 |
+| `--study synthesis --members "$MEMBERS" --members-sha "$MEMBERS_SHA"` | 7 | 读取完成的 members 目录和计划摘要，复用同轮原文，逐组合独立综合 |
+
+用 `decisions` 核对具体错因，用 `paired` 区分本地规则、决策和裁决。单项无方法组只移除该方法，Verify 证据判断固定另一项。
+开放题只解析限定域数据，检查预期是否符合正确实现及能否识别错误实现。错误预期、不在来源的综合条件和遗漏分别报告。模型不执行代码，结果不代表真实 Workflow 完成。
+`probes` 中组合成本含所选成员和一次综合。成员输入按组合复用，不能把各组合成本相加当作账单。
+`advice` 只用于相近低风险任务的人工选组。三轮内任一轮不能保留全员覆盖和综合结果、证据不足或任务风险高时保留全员。生产成员、权限与回放均不随此报告改变。
+角色简报对同名 Skill 仅展示一次。优先保留角色顺序，随后列出传递依赖，必读和按需规则仍由锁定的绑定决定。

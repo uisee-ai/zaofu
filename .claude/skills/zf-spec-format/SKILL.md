@@ -1,6 +1,6 @@
 ---
 name: zf-spec-format
-description: "Use when scoping a medium-sized feature or change in ZaoFu that needs crisp written alignment without a heavyweight multi-round PRD plan review. Produces a strict one-page Spec with owner-bound open questions."
+description: "Write or review a ZaoFu feature spec with scope, owner decisions and verifiable acceptance criteria."
 ---
 
 # ZaoFu One-Page Spec Format

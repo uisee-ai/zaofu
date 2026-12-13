@@ -1,6 +1,7 @@
 ---
 name: zf-research-fanout-trigger
-description: "ZaoFu project-level trigger for starting the fixed-role research fanout workflow from a channel or Kanban Agent request. Use when the user explicitly invokes this skill, asks to trigger/start/run research fanout, wants a channel/Kanban Agent research request turned into a fixed multi-role fanout, or wants research results prepared for PRD/refactor prompt generation. Do not use for generic web searching or ordinary channel discussion that has not requested research fanout."
+description: "Prepare the fixed-role ZaoFu research fanout for a supplied question, source set and output contract."
+disable-model-invocation: true
 ---
 
 # ZaoFu Research Fanout Trigger

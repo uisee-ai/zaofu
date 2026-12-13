@@ -442,6 +442,33 @@ def _has_limits(limits: Mapping[str, float | int]) -> bool:
     return any(float(value or 0) > 0 for value in limits.values())
 
 
+def token_breakdown(baseline: Mapping[str, Any], current: Mapping[str, Any], *,
+                    available: bool, recorded_total: int | None = None) -> dict:
+    """Diagnostic deltas only. Cache reads still count towards the full hard limit."""
+    unknown = {"cache_read_tokens": None, "non_cache_read_tokens": None}
+    if not available:
+        return unknown
+    for row in (baseline, current):
+        if type(row.get("cache_read_tokens")) is not int or row["cache_read_tokens"] < 0:
+            return unknown
+        if "total_tokens" in row and (type(row["total_tokens"]) is not int
+                                      or row["cache_read_tokens"] > row["total_tokens"]):
+            return unknown
+    if "total_tokens" in baseline and "total_tokens" in current:
+        total = current["total_tokens"] - baseline["total_tokens"]
+        if recorded_total is not None and total != recorded_total:
+            return unknown
+    elif "total_tokens" not in baseline and "total_tokens" not in current and type(recorded_total) is int:
+        # Older observations persisted the total delta only.
+        total = recorded_total
+    else:
+        return unknown
+    cached = current["cache_read_tokens"] - baseline["cache_read_tokens"]
+    if not 0 <= cached <= total or current.get("partial_entries", 0) != baseline.get("partial_entries", 0):
+        return unknown
+    return {"cache_read_tokens": cached, "non_cache_read_tokens": total - cached}
+
+
 def _measurement(
     *,
     baseline: object,
@@ -471,10 +498,11 @@ def _measurement(
         **{
             key: max(0, int(current.get(key) or 0) - int(baseline_map.get(key) or 0))
             for key in (
-                "input_tokens", "cache_read_tokens", "cache_creation_tokens",
+                "input_tokens", "cache_creation_tokens",
                 "cache_creation_1h_tokens", "output_tokens", "partial_entries",
             )
         },
+        **token_breakdown(baseline_map, current, available=available),
         "elapsed_seconds": round(elapsed_seconds, 3),
         "usage_samples": max(
             0,

@@ -212,3 +212,5 @@ def test_browser_planning_contract_keeps_future_evidence_out_of_blockers() -> No
     assert "window.isSecureContext" in browser
     assert "crypto.subtle" in browser
     assert "`skills_required` is the Planner-owned" in planner
+    assert "`stage_skills_required`" in planner and "acceptance_review" in planner
+    assert "yoke/" in _read("AGENTS.md") and "yoke/" in _read(".claude/rules/code.md")

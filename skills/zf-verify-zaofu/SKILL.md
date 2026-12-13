@@ -1,12 +1,12 @@
 ---
 name: zf-verify-zaofu
-description: "Use to verify a ZaoFu change, including startup, restart recovery, concurrent lanes and Dashboard behavior. Choose a comparison base and evidence tier. For acceptance of a different product use its own project method."
+description: "Verify a ZaoFu change, release or recovery. Select the comparison base and test tiers, then report evidence and limitations."
 dependencies: [zf-harness-verification-checklist]
 ---
 
 # Verify ZaoFu
 
-Use the general method in `zf-harness-verification-checklist`. This package identifies ZaoFu entry points and evidence limits. Keep Verify, Judge and Kernel responsibilities intact.
+Read the general method from the repository path `skills/zf-harness-verification-checklist/SKILL.md` when verifying a verdict. This package identifies ZaoFu entry points and evidence limits. Keep Verify, Judge and Kernel responsibilities intact.
 
 ## Select the comparison and scope
 
@@ -32,7 +32,9 @@ Use the general method in `zf-harness-verification-checklist`. This package iden
 
 For Kanban or Channel Group discussions, PRD creation, PRD v5 Workflow startup and full Plan preview, follow the [two UI journeys](references/prd-ui-journeys.md). Use the fake provider first. Run real providers only within explicit authorization. Keep origins and evidence separate.
 
-For UI changes, run the frontend tier. Use Docker `mcp/playwright:latest`, host networking, API/UI bound to `0.0.0.0`, explicit `ZF_WEB_BASE_URL` and temporary ports 8002 or higher. Reserve 8001 for dev. Treat browser version mismatches as infrastructure issues. Never install a host browser as a workaround.
+For UI changes, run the frontend tier. On macOS, prefer the Codex in-app browser for interactive acceptance on loopback. Record the checkout, URL, actions and visible outcomes. This path requires neither Docker nor Playwright. Report automated coverage separately.
+
+For Playwright automation use Docker `mcp/playwright:latest`, host networking, API/UI bound to `0.0.0.0`, explicit `ZF_WEB_BASE_URL` and temporary ports 8002 or higher. Reserve 8001 for dev. Treat browser version mismatches as infrastructure issues. Never install a host browser as a workaround.
 
 Label route fixtures (`page.route`) separately from live API journeys. A fixture proves only the exercised UI behavior. When needed, confirm facts for the same run via the controlled API. Keep deterministic assertions and candidate bindings when using Midscene. Mark missing models or tooling as unexecuted. Loading this skill grants no project, paid provider or release permission.
 

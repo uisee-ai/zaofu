@@ -1,6 +1,7 @@
 ---
 name: zf-committee
-description: Convene two heterogeneous high-reasoning read-only agents from distinct provider families to analyze a complex design or debugging problem in parallel and converge on consensus. Use when the user invokes $zf-committee or wants multi-model adversarial review.
+description: "Request a read-only cross-provider panel to compare two independent reviews and resolve material disagreements."
+disable-model-invocation: true
 ---
 
 # Heterogeneous Dual-Model Committee

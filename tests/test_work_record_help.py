@@ -34,12 +34,22 @@ def test_publish_help_example_reaches_existing_work_record_caller(tmp_path, monk
 
 @pytest.mark.parametrize("name", ["zf-harness-evidence-collection", "zf-yoke-dev-worker-role-context",
                                   "zf-yoke-test-evaluator-role-context", "zf-yoke-planner-role-context"])
-def test_work_record_method_provider_copies_match_canonical(name):
+def test_work_record_method_respects_publication_scope(name):
+    from zf.core.skills.provenance import resolve_builtin_skill_source
+    from zf.core.skills.publication import MIRRORED_GROUPS, read_publication
+
     root = Path(__file__).resolve().parents[1]
     source = root / "skills" / name
     files = [Path("SKILL.md")]
     if name == "zf-harness-evidence-collection":
         files.append(Path("references/work-record.md"))
+    scope = read_publication(root)[name]
+    assert resolve_builtin_skill_source(name).resolve() == (source / "SKILL.md").resolve()
+    assert all((source / relative).is_file() for relative in files)
     for provider in (".codex", ".claude"):
+        if scope not in MIRRORED_GROUPS:
+            assert scope == "role_or_on_demand"
+            assert not (root / provider / "skills" / name).exists()
+            continue
         for relative in files:
             assert (root / provider / "skills" / name / relative).read_bytes() == (source / relative).read_bytes()

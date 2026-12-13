@@ -143,11 +143,12 @@ spec:
     - <<: *research_reader
       name: technical_analyst
       instance_id: technical_analyst
-      skills: [zf-cr]
+      skills: [zf-project-suggest]
     - <<: *research_reader
       name: risk_critic
       instance_id: risk_critic
-      skills: [zf-yoke-critic-role-context]
+      skills: [zf-project-suggest]
+      skill_loading: {zf-project-suggest: required}
     - <<: *research_reader
       name: synthesizer
       instance_id: synthesizer

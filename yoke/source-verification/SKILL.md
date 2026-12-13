@@ -36,8 +36,7 @@ that is a higher authority).
    reuse it or explain why not; do not build a parallel implementation (a frequent failure in tasks that adapt existing work);
 3. **Consult authoritative sources**: gather evidence using the hierarchy above and record sources;
 4. **Implement from sources**: use documented patterns without mixing versions;
-5. **Escalate conflicts**: when official recommendations conflict with repo conventions, present evidence for both sides for a decision
-   (grill's fact/decision routing); do not silently choose one.
+5. **Escalate conflicts**: when official recommendations conflict with repo conventions, distinguish verifiable facts from owner preferences. Present both sources and request a decision only if an unresolved preference affects the result.
 
 ## Claims and sources (integration with evidence_refs)
 

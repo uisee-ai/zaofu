@@ -561,8 +561,13 @@ def sync_project_skill_entrypoints(
     source_root = root / "skills"
     if not source_root.is_dir():
         return {"source": {}, "agents": {}, "claude": {}}
+    from zf.core.skills.publication import MIRRORED_GROUPS, read_publication
+
+    publication = read_publication(root)
     source_digests: dict[str, str] = {}
     for skill_dir in sorted(p for p in source_root.iterdir() if p.is_dir() and (p / "SKILL.md").is_file()):
+        if publication is not None and publication.get(skill_dir.name) not in MIRRORED_GROUPS:
+            continue
         source_digests[skill_dir.name] = _hash_skill_tree(skill_dir)
     out: dict[str, dict[str, str]] = {"source": source_digests}
     for label, rel_target in (("agents", ".agents/skills"), ("claude", ".claude/skills")):

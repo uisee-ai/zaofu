@@ -1598,6 +1598,7 @@ stream-json = [
     { name = "claude-code-sdk" },
 ]
 web = [
+    { name = "claude-agent-sdk" },
     { name = "fastapi" },
     { name = "uvicorn", extra = ["standard"] },
     { name = "websockets" },
@@ -1607,6 +1608,7 @@ web = [
 requires-dist = [
     { name = "authlib", marker = "extra == 'controller'", specifier = ">=1.9.5,<2" },
     { name = "claude-agent-sdk", marker = "extra == 'kanban-sdk'", specifier = ">=0.1.0" },
+    { name = "claude-agent-sdk", marker = "extra == 'web'", specifier = ">=0.1.0" },
     { name = "claude-code-sdk", marker = "extra == 'stream-json'", specifier = ">=0.0.25" },
     { name = "cryptography", marker = "extra == 'controller'", specifier = ">=43" },
     { name = "fastapi", marker = "extra == 'web'", specifier = ">=0.115" },

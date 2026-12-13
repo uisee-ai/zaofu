@@ -34,7 +34,7 @@ def test_document_review_uses_existing_generic_workflow(suffix):
 def test_required_method_survives_distribution_and_runtime_materialization(tmp_path, name, backend):
     source = ROOT / "skills" / name
     for dist in (".codex/skills", ".claude/skills"):
-        assert (ROOT / dist / name / "SKILL.md").read_bytes() == (source / "SKILL.md").read_bytes()
+        assert not (ROOT / dist / name).exists()
     shutil.copytree(source, tmp_path / "skills" / name)
     role = RoleConfig(name="method-worker", backend=backend, role_kind="reader", skills=[name])
     config = ZfConfig(project=ProjectConfig(state_dir="state-custom"), roles=[role])

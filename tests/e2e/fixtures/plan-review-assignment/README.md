@@ -11,7 +11,7 @@
 真实 Provider 是显式测试层，先取得测试授权。逐例创建新的 `/tmp/zf-assignment-<UTC>/`
 目录，只复制该例为 `input.md`，把以下三个当前方法文件串联为 `method.md`：
 
-- `skills/zf-yoke-planner-role-context/references/review-scope.md`
+- `skills/zf-yoke-critic-role-context/SKILL.md`
 - `skills/zf-yoke-planner-role-context/references/final-package-review.md`
 - `skills/zf-yoke-planner-role-context/references/scenario-economy.md`
 

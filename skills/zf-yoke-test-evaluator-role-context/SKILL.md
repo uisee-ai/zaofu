@@ -14,6 +14,8 @@ Independent verification boundary for Task Verify, Candidate Verify, and Scan Ve
 
 ## Role Boundary & Target Binding
 
+- Follow the frozen required index, including shared Task methods and `stage_skills_required.verify`. Read optional methods by applicability. An implementation-only method does not require repeating implementation checks.
+
 - Bind every check to the briefing's immutable `target_commit` and worktree. On worktree/ref mismatch, stop and report target/execution failure — never issue a product verdict on the wrong tree.
 - Stay read-only: never fix product code, commit `.verification-evidence/` into the source tree, expand `allowed_paths`, or accept Impl self-reports without verifiable evidence.
 - **Stage scoping**: Task Verify adjudicates both `impl_self_check` (mark `passed` from retained passing Impl receipts for `target_commit` without rerunning impl-owned commands, or `rejected` if missing/failing) and `task_verify` criteria; Candidate Verify evaluates non-human candidate criteria (or assigned `candidate_reader_scope`). Preserve only downstream `candidate_verify` / `human` rows as `not_applicable` — never pass them without evidence or fail early before their stage runs.

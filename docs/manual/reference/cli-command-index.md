@@ -3,7 +3,7 @@
 > 本文件由 `src/zf/cli/main.py::build_parser()` 生成，禁止手工修改。
 > 重新生成：`uv run python scripts/manual-docs.py generate`。
 
-当前共 **73** 个顶层命令 family、**361** 条可寻址命令路径。
+当前共 **73** 个顶层命令 family、**362** 条可寻址命令路径。
 命令描述直接取自 argparse parser，因此描述语言以代码中的 help 为准。
 
 ## `zf agents`
@@ -637,6 +637,7 @@ Durable call-result commands
 | Command | Parser description |
 |---|---|
 | `zf result` | Durable call-result commands |
+| `zf result deliver` | Run explicit local writer checks and optionally submit |
 | `zf result submit` | Submit one operation semantic result |
 | `zf result validate` | Preflight one profiled result without consuming submit capability |
 

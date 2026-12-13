@@ -7,7 +7,41 @@ def writer_completion_discipline_lines(
     *,
     completion_command: str,
     blocked_command: str,
+    contract=None,
+    check=None,
 ) -> list[str]:
+    if contract and check and completion_command == blocked_command and " result submit " in completion_command:
+        from zf.runtime.writer_delivery_plan import delivery_plan
+        try:
+            specs, criteria = delivery_plan(contract, check)
+        except ValueError:
+            pass  # Complex contracts keep the original result scratch instructions.
+        else:
+            import shlex
+
+            args = shlex.split(completion_command)
+            pos = args.index("result")
+            if args[pos:pos + 2] == ["result", "submit"] and args[-1] == "--scratch":
+                argv = [*args[:pos], "result", "deliver", *args[pos + 2:-1]]
+                for spec in specs:
+                    argv.extend(["--command", spec["command"]])
+                for key in criteria:
+                    argv.extend(["--accept", key])
+                if len(shlex.join(argv)) < 1024:
+                    return [
+                        "## Completion discipline (candidate integration depends on it)",
+                        "After required reads and a focused reproduction, commit ONLY the task files in allowed_paths "
+                        "with explicit Git pathspecs. Review the diff, command scope and every acceptance claim.",
+                        "Preferred for a complete fix: from the clean assigned root run the command below once. "
+                        "Replace SUMMARY with your conclusion. Use --accept only for criteria you affirm. "
+                        "It runs the listed checks at HEAD, saves receipts and submits for independent Verify. "
+                        "No scratch edits, event searches or second submission are needed when admitted.",
+                        "```bash", shlex.join(argv) + " --summary 'SUMMARY' --submit", "```",
+                        "If unsupported, blocked or any claim is uncertain, use the signed scratch rules above. "
+                        "For a blocker preserve useful in-scope work in a clean checkpoint commit; no empty commit. "
+                        "Never report success for a failed check. Submit the completed scratch only via:",
+                        "```bash", completion_command, "```", "",
+                    ]
     return [
         "## Completion discipline (candidate integration depends on it)",
         "1. COMMIT only this task's `files_touched` before emitting dev.build.done. "

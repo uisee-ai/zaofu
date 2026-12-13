@@ -9,4 +9,4 @@
 - 批次、归档与 `/audit-backlogs` 见 [.claude/rules/backlogs.md](.claude/rules/backlogs.md)。
 - 文档与 Spec 见 [.claude/rules/docs.md](.claude/rules/docs.md)。
 
-在共用规则源维护流程。Claude 专用命令仅负责调用这些流程。
+开发方法与交付范围见 [Skill 索引](skills/INDEX.md)。Claude 专用命令沿用共用规则。

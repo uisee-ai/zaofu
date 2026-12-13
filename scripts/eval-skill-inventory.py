@@ -46,6 +46,97 @@ def _tokens(text: str) -> set[str]:
     return {t for t in TOKEN_RE.findall(text.lower()) if t not in stop}
 
 
+# Local and cross-package resources in prose, code spans or Markdown links.
+RESOURCE = re.compile(
+    r"(?<![\w.-])(?:(?P<owner>[a-z0-9][a-z0-9_-]*)/)?(?P<path>(?:references|assets|scripts)/"
+    r"[\w./-]+\.(?:md|json|yaml|yml|py|sh|txt|js))\b"
+)
+RETIRED = re.compile(r"(?<![\w-])(?:grill|verify-review|zf-plan-task-map-contract|zf-project-adapter-matrix-enrichment)(?![\w-])")
+INTERNAL = {"zaofu-bug-fix-cycle", "zf-self-repair", "zf-harness-design-impl-game-review"}
+
+
+def resource_issues(name: str, packages: dict[str, Path]) -> list[dict]:
+    """Use installed package roots when checking delivery, never a checkout fallback."""
+    folder = packages[name]
+    problems = []
+    for page in sorted(folder.rglob("*.md")):
+        body = page.read_text(encoding="utf-8")
+        missing = set()
+        for match in RESOURCE.finditer(body):
+            owner, path = match.groups()
+            if path.startswith("scripts/") and not owner and (ROOT / path).is_file():
+                # Repository commands are not bundled resources.
+                continue
+            target = packages.get(owner or name)
+            if not target or not (target / path).resolve().is_relative_to(target.resolve()) or not (target / path).is_file():
+                missing.add(match[0])
+        retired = sorted(set(RETIRED.findall(body)) - packages.keys())
+        if missing or retired:
+            problems.append(dict(skill=name, page=str(page.relative_to(folder)),
+                                 missing_resources=sorted(missing), retired_names=retired))
+    return problems
+
+
+def delivery_scope(footprint: dict, catalog: dict[str, Path]) -> dict:
+    """Audit stock configurations and templates. Never filter user-defined runtime roles."""
+    from zf.core.skills.publication import MIRRORED_GROUPS, read_publication
+    from zf.core.config.schema import ProjectConfig, ZfConfig
+    from zf.runtime.channel_skill_materialization import _materialize_channel_skill_refs
+    from zf.runtime.channel_templates import CHANNEL_TEMPLATES, materialize_channel_template
+
+    publication = read_publication(ROOT) or {}
+    development = {n for n, group in publication.items() if group in MIRRORED_GROUPS}
+    bindings = {row["role"]: row for row in footprint["roles_summary"]}
+    issues = []
+
+    def check(surface: str, names: list[str]) -> None:
+        seen = set()
+        pending = list(names)
+        while pending:
+            name = pending.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            if name not in catalog:
+                issues.append({"surface": surface, "unknown": name})
+                continue
+            if name in development or name in INTERNAL:
+                issues.append({"surface": surface, "internal": name})
+            pending.extend(read_skill_metadata(catalog[name] / "SKILL.md", expected_name=name).dependencies)
+
+    if footprint["config"] in {"zf.yaml", "zf-prd-v5.yaml"}:
+        for role, row in bindings.items():
+            check(role, row["required_names"] + row["on_demand_names"])
+        for role, target in (("risk_critic", "zf-project-suggest"), ("plan-critic", "zf-yoke-critic-role-context")):
+            binding = bindings.get(role)
+            if not binding or binding["required_names"] != [target] or binding["on_demand_names"]:
+                issues.append({"surface": role, "expected": target,
+                               "required": binding["required_names"] if binding else [],
+                               "on_demand": binding["on_demand_names"] if binding else []})
+    channels = {}
+    with tempfile.TemporaryDirectory(prefix="zf-channel-eval-") as tmp:
+        outside = Path(tmp) / "target"
+        outside.mkdir()
+        config = ZfConfig(project=ProjectConfig(name="external"))
+        for key in CHANNEL_TEMPLATES:
+            template, error = materialize_channel_template(key, overrides={"backend": "fake"})
+            if error:
+                raise ValueError(error)
+            for member in template["members"]:
+                label = key + "/" + member["channel_role"]
+                missing, refs = _materialize_channel_skill_refs(
+                    member["skill_refs"], project_root=outside, state_dir=Path(tmp) / "state", config=config,
+                )
+                paths = {r["logical_ref"].split("/")[1]: Path(r["resolved_path"]).parent for r in refs}
+                if missing:
+                    issues.append({"surface": label, "unresolved": missing})
+                channels[label] = list(paths)
+                check(label, list(paths))
+                for name in paths:
+                    issues.extend(dict(issue, surface=label) for issue in resource_issues(name, paths))
+    return {"developer": sorted(development), "channel_bindings": channels, "issues": issues}
+
+
 def tier1_hygiene(catalog: dict[str, Path], *, max_lines: int = 150) -> dict:
     issues: list[dict] = []
     oversized: list[dict] = []
@@ -55,6 +146,7 @@ def tier1_hygiene(catalog: dict[str, Path], *, max_lines: int = 150) -> dict:
         text = md.read_text(encoding="utf-8")
         lines = len(text.splitlines())
         meta = read_skill_metadata(md, expected_name=name)
+        issues.extend(resource_issues(name, catalog))
         if meta.warnings:
             issues.append({"skill": name, "warnings": list(meta.warnings)})
         dangling = [dep for dep in meta.dependencies if dep not in all_names]
@@ -100,6 +192,7 @@ def tier3_workflow_footprint(config_path: Path) -> dict:
     total_required_bytes = 0
     total_ondemand_bytes = 0
     roles_summary: list[dict] = []
+    issues = []
     with tempfile.TemporaryDirectory(prefix="zf-skill-eval-") as tmp:
         state_dir = Path(tmp) / "state"
         state_dir.mkdir(parents=True)
@@ -109,9 +202,16 @@ def tier3_workflow_footprint(config_path: Path) -> dict:
             opt_bytes = 0
             req_names: list[str] = []
             opt_names: list[str] = []
-            for entry in pack.skills:
+            paths = pack.materialized_paths_under(ROOT) if pack else {}
+            entries = pack.skills if pack else ()
+            for entry in entries:
+                path = paths.get(entry.name)
+                if entry.status != "resolved" or path is None or not (path / "SKILL.md").is_file():
+                    issues.append({"role": role.instance_id, "unresolved": entry.name})
+                else:
+                    issues.extend(dict(issue, role=role.instance_id) for issue in resource_issues(entry.name, paths))
                 distinct.add(entry.name)
-                md = Path(entry.source) if entry.source else None
+                md = path / "SKILL.md" if path else None
                 size = md.stat().st_size if md and md.is_file() else 0
                 if entry.auto_inject:
                     distinct_required.add(entry.name)
@@ -120,12 +220,14 @@ def tier3_workflow_footprint(config_path: Path) -> dict:
                 else:
                     opt_names.append(entry.name)
                     opt_bytes += size
-            total_slots += len(pack.skills)
+            total_slots += len(entries)
             total_required_bytes += req_bytes
             total_ondemand_bytes += opt_bytes
             roles_summary.append({
                 "role": role.instance_id,
-                "total": len(pack.skills),
+                "total": len(entries),
+                "required_names": req_names,
+                "on_demand_names": opt_names,
                 "required": len(req_names),
                 "required_bytes": req_bytes,
                 "ondemand_bytes": opt_bytes,
@@ -139,6 +241,7 @@ def tier3_workflow_footprint(config_path: Path) -> dict:
         "total_required_bytes": total_required_bytes,
         "total_ondemand_bytes": total_ondemand_bytes,
         "roles_summary": roles_summary,
+        "issues": issues,
     }
 
 
@@ -356,6 +459,9 @@ def main(argv: list[str] | None = None) -> int:
         "tier2_overlap": tier2_overlap(catalog, threshold=args.overlap_threshold),
         "tier3_footprint": tier3_workflow_footprint(ROOT / args.config),
     }
+    report["delivery_scope"] = delivery_scope(report["tier3_footprint"], catalog)
+    issues = (report["tier1_hygiene"]["hygiene_issues"] + report["tier3_footprint"]["issues"]
+              + report["delivery_scope"]["issues"])
     if args.state_dir:
         report["tier4_live_reads"] = tier4_live_read_telemetry(
             [Path(p) for p in args.state_dir],
@@ -368,9 +474,11 @@ def main(argv: list[str] | None = None) -> int:
         t1 = report["tier1_hygiene"]
         t3 = report["tier3_footprint"]
         print(f"[Tier 1] total_skills={t1['total_skills']} issues={len(t1['hygiene_issues'])} oversized(>{args.max_lines}L)={t1['oversized_count']}")
+        for issue in issues:
+            print("  issue", issue)
         for row in t1["oversized"]:
             print(f"  oversized: {row['skill']} ({row['lines']}L, {row['bytes']}B)")
-        print(f"[Tier 2] semantic overlap pairs (>={args.overlap_threshold}): {len(report['tier2_overlap'])}")
+        print(f"[Tier 2] lexical overlap pairs (>={args.overlap_threshold}): {len(report['tier2_overlap'])}")
         for row in report["tier2_overlap"][:10]:
             print(f"  overlap {row['jaccard']:.3f}: {row['left']} <-> {row['right']}")
         print(
@@ -397,7 +505,7 @@ def main(argv: list[str] | None = None) -> int:
                     f"  skill={sk} mat={stats['materialized_count']} path_mentions={stats['skill_reads']} "
                     f"ref_mentions={sum(stats['reference_reads'].values())} refs_without_mentions={len(stats['unused_references'])}"
                 )
-    return 1 if report["tier1_hygiene"]["hygiene_issues"] else 0
+    return int(bool(issues))
 
 
 if __name__ == "__main__":
