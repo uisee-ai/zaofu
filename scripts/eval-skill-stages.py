@@ -123,43 +123,138 @@ def evaluate(config):
                 workflow=tasks, channels=turns, outcomes=None)
 
 
-def reviewed_outcomes(path: Path):
-    """Aggregate human labels only for paired tasks with locally verifiable receipts."""
+def _local_receipt(root, descriptor, key):
     import hashlib
+
+    receipt = (root / descriptor[key]).resolve()
+    if not receipt.is_relative_to(root) or not receipt.is_file():
+        raise ValueError("missing local receipt")
+    body = receipt.read_bytes()
+    digest = hashlib.sha256(body).hexdigest()
+    if not body or digest != descriptor["sha256"]:
+        raise ValueError("mismatched receipt")
+    return digest, body
+
+
+def _observations(root, case, arm, raw, seen, members):
+    """Validate the local evidence chain. Never execute a command from a review."""
+    import hashlib
+
+    data = json.loads(raw)
+    identity = dict(project=case["project"], case=case["id"], repeat=case["repeat"], arm=arm)
+    if any(data.get(k) != v for k, v in identity.items()) or data.get("input_sha256") != case["input_sha256"]:
+        raise ValueError("receipt task or arm mismatch")
+    artifacts = data["artifacts"]
+    names = {"input", "trace"}
+    if members:
+        names.update({"synthesis", "verification", "checks", "log", *("member/" + m for m in members)})
+    if not names.issubset(artifacts):
+        raise ValueError("missing evidence")
+    files = {k: _local_receipt(root, v, "ref") for k, v in artifacts.items()}
+    if files["input"][0] != case["input_sha256"]:
+        raise ValueError("receipt input mismatch")
+    for name in names - {"input", "log", "checks"}:
+        # A batched Channel may cover multiple cases in one project/arm/round.
+        digest = files[name][0]
+        scope = (case["project"], case["repeat"], arm, name)
+        if not (name.startswith("member/") or name == "synthesis"):
+            scope += (case["id"],)
+        if seen.setdefault(digest, scope) != scope:
+            raise ValueError("reused evidence")
+    trace = json.loads(files["trace"][1])
+    hits = set()
+    for read in trace["reads"]:
+        name = read["skill"]
+        if (read["exit_code"] == 0 and read["body"].strip()
+                and hashlib.sha256(read["body"].encode()).hexdigest() == read["sha256"]
+                and read["body"].strip() in read["output"]):
+            hits.add(name)
+    expected = set(case["expected_skills"])
+    result = dict(expected_skills=sorted(expected), observed_skills=sorted(hits),
+                  skill_hits=len(hits & expected), unexpected_skills=sorted(hits - expected),
+                  skill_hit_rate=len(hits & expected) / len(expected) if expected else None)
+    if members:
+        checks = json.loads(files["checks"][1])
+        verification = json.loads(files["verification"][1])
+        subject = trace["subject"]
+        if (not subject or checks["subject"] != subject or verification["file_sha"] != subject
+                or checks["digest"] != files["log"][0]):
+            raise ValueError("unbound verification receipt")
+        passed = (checks["exit_code"] == 0 and verification["answer"].split()[:1] == ["PASS"]
+                  and trace["scope_ok"] is True and verification["scope_ok"] is True
+                  and not verification["changes"])
+        if case["arms"][arm]["first_pass"] is not passed:
+            raise ValueError("first pass contradicts receipts")
+    return result
+
+
+def reviewed_outcomes(path: Path):
+    """Keep v1 labels readable. Project-scoped pairs also require raw local evidence."""
+    from collections import Counter
 
     cases = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(cases, list) or not cases:
         raise ValueError("expected paired reviews")
-    ids = set()
-    rows = []
+    ids, digests, seen, rows = set(), set(), {}, []
+    root = path.parent.resolve()
     for case in cases:
-        if not case["id"] or case["id"] in ids:
+        scoped = "project" in case or "repeat" in case
+        identity = (case.get("project"), case["id"], case.get("repeat"))
+        if not case["id"] or identity in ids:
             raise ValueError("duplicate or empty case")
-        ids.add(case["id"])
-        goals = set(case["points"])
-        conflicts = set(case["conflicts"])
-        if not goals or not case.get("reviewer") or set(case["arms"]) != {"original", "candidate"}:
-            raise ValueError("missing rubric, reviewer or arm")
-        digests = set()
+        ids.add(identity)
+        if scoped and (not identity[0] or type(identity[2]) is not int or identity[2] < 1):
+            raise ValueError("invalid project or repeat")
+        discovery = scoped and case.get("kind") == "discovery"
+        if not case.get("reviewer") or set(case["arms"]) != {"original", "candidate"}:
+            raise ValueError("missing reviewer or arm")
+        roster = None
         for arm, result in case["arms"].items():
-            receipt = (path.parent / result["receipt"]).resolve()
-            if not receipt.is_relative_to(path.parent.resolve()) or not receipt.is_file():
-                raise ValueError("missing local receipt")
-            digest = hashlib.sha256(receipt.read_bytes()).hexdigest()
-            if digest != result["sha256"] or digest in digests or not receipt.stat().st_size:
-                raise ValueError("mismatched or reused receipt")
+            digest, body = _local_receipt(root, result, "receipt")
+            if digest in digests:
+                raise ValueError("reused receipt")
             digests.add(digest)
+            row = dict(case=case["id"], arm=arm)
+            if scoped:
+                members = result.get("independent_by_member", {})
+                if not discovery and (not isinstance(members, dict) or len(members) < 2):
+                    raise ValueError("missing independent members")
+                if roster is not None and set(members) != roster:
+                    raise ValueError("different member rosters")
+                roster = set(members)
+                row.update(project=case["project"], repeat=case["repeat"])
+                row.update(_observations(root, case, arm, body, seen, members))
+                if discovery:
+                    rows.append(row)
+                    continue
+            goals, conflicts = set(case["points"]), set(case["conflicts"])
+            if not goals or len(goals) != len(case["points"]):
+                raise ValueError("invalid rubric")
             first, rework = result["first_pass"], result["rework"]
-            if type(first) is not bool or type(rework) is not int or rework < 0:
+            if type(first) is not bool or type(rework) is not int or rework < 0 or (first and rework):
                 raise ValueError("invalid delivery outcome")
             found, detected, kept = result["independent"], set(result["detected"]), set(result["retained"])
             if not isinstance(found, list) or (set(found) | kept) - goals or detected - conflicts:
                 raise ValueError("labels outside the task rubric")
-            rows.append(dict(case=case["id"], arm=arm, first_pass=first, rework=rework,
-                             independent_coverage=len(set(found)) / len(goals),
-                             duplicate_rate=1 - len(set(found)) / len(found) if found else None,
-                             conflict_recall=len(detected) / len(conflicts) if conflicts else None,
-                             synthesis_omission=len(goals - kept) / len(goals)))
+            if scoped:
+                if any(not name or not isinstance(v, list) or len(set(v)) != len(v) for name, v in members.items()):
+                    raise ValueError("duplicate labels within a member")
+                counts = Counter(p for labels in members.values() for p in labels)
+                if Counter(found) != counts:
+                    raise ValueError("member labels disagree with union")
+                row["unique_by_member"] = {m: sorted(p for p in labels if counts[p] == 1)
+                                           for m, labels in members.items()}
+            union = set(found)
+            row.update(first_pass=first, rework=rework,
+                       independent_coverage=len(union) / len(goals),
+                       duplicate_rate=1 - len(union) / len(found) if found else None,
+                       conflict_recall=len(detected) / len(conflicts) if conflicts else None,
+                       lost_after_synthesis=sorted(union - kept),
+                       loss_rate=len(union - kept) / len(union) if union else None,
+                       final_missing=sorted(goals - kept),
+                       final_coverage_gap=len(goals - kept) / len(goals),
+                       synthesis_omission=len(goals - kept) / len(goals))
+            rows.append(row)
     return rows
 
 

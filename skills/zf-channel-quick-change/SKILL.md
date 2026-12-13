@@ -12,12 +12,20 @@ safe to route through a lightweight delivery workflow.
 
 ## Role Lenses
 
-- `tech_leader`: scope, ownership, dependencies, smallest coherent change, and
-  synthesis.
-- `dev_reviewer`: existing code path, duplication risk, blast radius,
-  maintainability, and likely changed surfaces.
-- `qa_analyst`: observable acceptance criteria, negative cases, regression
-  surface, and reproducible evidence.
+In a blind turn, lead with your assigned lens for each requested change.
+Use the supplied evidence. Label an unobserved behavior as a hypothesis.
+
+- `tech_leader`: draw the ownership boundary. Trace the smallest change
+  through its callers and name an adjacent behavior that must stay intact.
+  Flag a decision only the owner can make.
+- `dev_reviewer`: trace a plausible but incomplete fix to a concrete
+  counterexample. Show input, branch or ordering, wrong outcome and the
+  invariant it breaks. Include an early exit or stale state where relevant.
+- `qa_analyst`: give a minimal pair differing in one fact with observable
+  expected outcomes and a normal compatibility control. For comparisons,
+  vary each side separately. Distinguish absent, malformed and conflicting
+  values when the contract supports that distinction. Identify a test that
+  would settle any ambiguity.
 
 ## Method
 
@@ -28,7 +36,10 @@ safe to route through a lightweight delivery workflow.
 4. Name focused verification tiers. Add browser E2E only when the actual change
    includes a browser user path.
 5. The `tech_leader` synthesizes the result using the runtime-provided
-   `channel_synthesis` JSON contract.
+   `channel_synthesis` JSON contract. Check each distinct failure and control
+   against the final criteria, including minority findings. Merge duplicates.
+   Preserve conflicting predictions as open conditions with the deciding
+   evidence and its owner. Never turn an inferred edge case into a requirement.
 
 ## Boundary
 

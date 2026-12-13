@@ -16,6 +16,10 @@ def _fingerprint(role_ref, role_digest, bindings):
 # Pin whole member contracts, including the role, entry points and transitive dependencies.
 # A changed method must pass the template/phase regression suite before requalification.
 _QUALIFIED = {
+    # Quick-change counterexample lenses. Preserve previously frozen contracts.
+    "886c48210cea7180f6fbfdf0078c310fdfdc1f8aca593b4c0d4d2ca5db25b566",  # tech_leader
+    "b2047664d4ac5608b9f4bda0a07344e08fdb067d6e4df07e930894ae782a2acf",  # dev_reviewer
+    "e23a74ed1e9988eb7d429c0df74a3cc86d862bca9844c97125a85e6d0ef7109b",  # qa_analyst
     "564751b34dd74ab356e0e9e742d1370f162928eb76eec65c7bff638325f8619b",  # prd-clarification/product_pm
     "0088cc34d3a2ea46f013ec4348d98d02cf66061699470cc1335047c88e26ba5c",  # prd-clarification/arch
     "3922513ae7879c0ac974dba57b228d9304b40b9958e2ceebec3219c6e69eb1cf",  # prd-clarification/critic

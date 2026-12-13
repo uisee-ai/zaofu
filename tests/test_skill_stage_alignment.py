@@ -135,3 +135,81 @@ def test_quality_requires_independent_paired_receipts(tmp_path):
     (tmp_path / "original").write_text("changed")
     with pytest.raises(ValueError, match="receipt"):
         review(path)
+
+
+def test_quick_change_role_lenses_and_synthesis_survive_projection():
+    from zf.runtime.channel_method_policy import _QUALIFIED
+
+    source = Path(__file__).resolve().parents[1] / "skills/zf-channel-quick-change/SKILL.md"
+    method = source.read_text()
+    assert all(s in method for s in ("ownership boundary", "counterexample", "minimal pair",
+                                     "absent, malformed and conflicting", "open conditions"))
+    assert {"a548d92475d95b3190426f757c96c2997be5ea8b7cd401468518fdcd9b6e1544",
+            "635f37d296b5f1d1ab5e107f4e53cf75fa87d4c3899f02a690ca74774e7b035d",
+            "cdbd46112a077e19cf33c84e9cd53c5519fa4123663cc10f7ff08f628eb63d1e"} <= _QUALIFIED
+
+
+def test_project_pairs_require_distinct_bound_evidence_and_preserve_failures(tmp_path):
+    import hashlib
+    import json
+    import runpy
+
+    review = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/eval-skill-stages.py"))["reviewed_outcomes"]
+
+    def save(obj, key="ref"):
+        raw = json.dumps(obj).encode()
+        digest = hashlib.sha256(raw).hexdigest()
+        (tmp_path / digest).write_bytes(raw)
+        return {key: digest, "sha256": digest}
+
+    def pair(project, repeat):
+        source = save("source")
+        case = dict(project=project, repeat=repeat, id="fix", reviewer="reviewer", expected_skills=["method"],
+                    input_sha256=source["sha256"], points=["x", "y", "z"], conflicts=[], arms={})
+        for arm in ("original", "candidate"):
+            passed = arm == "original"
+            run = [project, repeat, arm]
+            files = {k: save([*run, k]) for k in ("member/qa", "member/dev", "synthesis", "log")}
+            files["input"] = source
+            files["trace"] = save(dict(run=run, subject="rev", scope_ok=True, reads=[
+                dict(skill="method", sha256=hashlib.sha256(b"text").hexdigest(), body="text",
+                     output="text" if passed else "title", exit_code=0)]))
+            files["checks"] = save(dict(subject="rev", exit_code=int(not passed), digest=files["log"]["sha256"]))
+            files["verification"] = save(dict(run=run, file_sha="rev", answer="PASS" if passed else "FAIL",
+                                               changes=[], scope_ok=True))
+            receipt = save(dict(project=project, repeat=repeat, arm=arm, case="fix",
+                                input_sha256=source["sha256"], artifacts=files), "receipt")
+            case["arms"][arm] = dict(**receipt, independent_by_member=dict(dev=["x"], qa=["y", "x"]),
+                                     first_pass=passed, rework=0, retained=["x"], detected=[],
+                                     independent=["x", "x", "y"])
+        return case
+
+    path = tmp_path / "reviews.json"
+    cases = [pair("first", 1), pair("first", 2), pair("second", 1)]
+
+    def run():
+        path.write_text(json.dumps(cases))
+        return review(path)
+
+    rows = run()
+    assert len(rows) == 6
+    assert rows[0]["unique_by_member"] == {"qa": ["y"], "dev": []}
+    assert rows[0]["loss_rate"] == .5 and rows[0]["final_coverage_gap"] == 2 / 3
+    assert rows[0]["skill_hits"] == 1 and rows[1]["skill_hits"] == 0 and not rows[1]["first_pass"]
+    a, b = cases[0]["arms"].values()
+    b["first_pass"] = True
+    with pytest.raises(ValueError, match="first pass"):
+        run()
+    b["first_pass"] = False
+    b["independent_by_member"]["qa"] = ["x", "x"]
+    with pytest.raises(ValueError, match="duplicate labels"):
+        run()
+    b["independent_by_member"]["qa"] = ["x", "y"]
+    original, candidate = [json.loads((tmp_path / x["receipt"]).read_text()) for x in (a, b)]
+    candidate["artifacts"]["trace"] = original["artifacts"]["trace"]
+    b.update(save(candidate, "receipt"))
+    with pytest.raises(ValueError, match="reused evidence"):
+        run()
+    (tmp_path / original["artifacts"]["trace"]["ref"]).write_text("changed")
+    with pytest.raises(ValueError, match="receipt"):
+        run()

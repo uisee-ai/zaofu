@@ -498,6 +498,12 @@ def test_light_profile_mock_e2e_exact_verify(
         _record_required_reads(state_dir, _dispatch_payload(child))
         task_id, path, content, _lane_id = deliverables[child["task_id"]]
         workdir = Path(child["workdir"])
+        from zf.runtime.work_record import authorize_work_record
+        binding, _, pinned = authorize_work_record(
+            submitter, child["operation_id"], child["role_instance"], submit_tokens[child["role_instance"]],
+        )
+        assert pinned == workdir.resolve()
+        assert binding["operation_id"] == child["operation_id"] and binding["dispatch_id"]
         contract = json.loads(
             (state_dir / child["contract_snapshot_ref"]).read_text(encoding="utf-8")
         )

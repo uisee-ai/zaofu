@@ -38,6 +38,11 @@ def budget_headroom(
             "remaining": max(0, limit - used) if known else None,
             "ratio": used / limit if known else None,
         }
+    if "tokens" in dimensions:
+        dimensions["tokens"].update({
+            key: measurement.get(key) if measurement.get("meter_available") else None
+            for key in ("cache_read_tokens", "non_cache_read_tokens")
+        })
     highest = max((row["ratio"] or 0 for row in dimensions.values()), default=0)
     level = 100 if highest >= 1 else 80 if highest >= .8 else 50 if highest >= .5 else 0
     return {

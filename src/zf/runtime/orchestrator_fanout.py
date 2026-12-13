@@ -8097,6 +8097,7 @@ class FanoutCoordinationMixin(
                 f"- handoff_ref: `{self.config.runtime.git.task_ref_prefix}/{task_id}`",
                 "",
                 "Work only in the assigned workdir and branch.",
+                "handoff-evidence only reads a pinned predecessor.",
                 "Do not update main, candidate refs, or .zf truth files directly.",
                 "",
                 *rework_section,

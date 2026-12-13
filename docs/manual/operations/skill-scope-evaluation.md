@@ -1,6 +1,6 @@
 # 核对开发与外部项目的 Skill
 
-[返回手册](../00-index.md) · [发布清单](../../../skills/publication.json) · [分发范围](../../spec/approved/skill-scope-evaluation.md) · [阶段验收](../../spec/approved/skill-stage-alignment.md)
+[返回手册](../00-index.md) · [发布清单](../../../skills/publication.json) · [分发范围](../../spec/approved/skill-scope-evaluation.md) · [阶段验收](../../spec/approved/skill-stage-alignment.md) · [闭环与独立评审](../../spec/approved/workflow-closure-and-channel-evaluation.md)
 
 ## 先区分使用者
 
@@ -111,3 +111,27 @@ Channel 单个成员可以直接声明最多 8 项。依赖扩展后最多 64 �
 `paired` 分别对照原版与空包，列出补救、回退、双方正确、双方错误和未完成的题目。
 读取证据缺失不能计入整体通过。超时和无用量的运行单列，档案缺失或被修改则拒绝回放。
 不得仅凭公开题、短输入或重复验证减少就自动推广，也不能从这些结果推断完整交付成功率。
+
+## 实测配对与首次交付
+
+沿用 `scripts/eval-skill-stages.py --reviews reviews.json`。旧清单可回放。新的实测清单在每项增加
+`project`、正整数 `repeat`、`input_sha256` 和预先登记的 `expected_skills`，按项目、任务 ID 和轮次配对。
+开发场景用 `kind=discovery`，只比较读取。没有要求读取的方法时单列意外读取，不把空分母计作命中。
+交付场景两组还要提供相同独立成员的 `independent_by_member`，每人每个点只记一次。
+`unique_by_member` 只列一人提出的点。`loss_rate` 的分母是独立发现并集，空集时返回 null。
+`final_coverage_gap` 的分母是所有预设点，旧字段 `synthesis_omission` 保持这一历史口径。
+
+回执 JSON 的 `project`、`case`、`repeat`、`arm`、`input_sha256` 必须与清单一致。
+`artifacts` 为名称到本地文件描述符（相对路径 `ref` 与 `sha256`）的映射。
+两类均提供 `input` 和 `trace`。后者的 `reads` 逐条记录 `skill`、`body`、正文 `sha256`、
+`exit_code` 和 `output`。成功读取且输出包含完整正文才计入，不能用索引曝光代替。
+交付另需各 `member/<角色>`、`synthesis`、`verification`、`checks`、`log`。
+`trace.subject`、`checks.subject` 和 `verification.file_sha` 应绑定同一提交或文件摘要。
+核对 `checks.digest` 与日志、退出码、实施和验收 `scope_ok`、验收 `changes` 为空及 `answer` 首词 PASS。
+回执绑定能检测混用和改动。采集者仍须核实来源、冻结输入和首次尝试，保留失败及缺失场次，
+单独报告原生 Run 裁决。指标表中的首次通过不授予发布权限。
+
+Light 写入角色使用本次派发的已验证目录。当前命令回执通过角色、事件 ID 和提交复核，
+仅在有 `task-handoff` 前序时查询交接历史。用 `zf cost --operation <id> --json`
+检查总量、缓存读取和扣除读取后的余量消耗。按同一工作负载的两部分历史用量之和规划总额，
+预留独立验收和裁决空间。总量上限仍包含缓存读取。计量不完整时分类显示 null，未定价不能推算为免费。
