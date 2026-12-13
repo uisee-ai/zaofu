@@ -52,7 +52,7 @@ def data_schema(raw: Any, name: str, depth: int = 0) -> dict:
     raise RunProgramError(f"{name}: unsupported schema")
 
 
-def program_contract(raw: Any) -> dict:
+def program_contract(raw: Any, *, allow_empty_outputs: bool = False) -> dict:
     if not isinstance(raw, dict) or set(raw) != {"request", "outputs", "max_operations", "max_members"}:
         raise RunProgramError("contract requires request, outputs, max_operations and max_members")
     try:
@@ -63,7 +63,8 @@ def program_contract(raw: Any) -> dict:
         raise RunProgramError("contract exceeds the 256 KiB limit")
     request = data_schema(raw["request"], "request")
     outputs = raw["outputs"]
-    if request["type"] != "object" or not isinstance(outputs, dict) or not 1 <= len(outputs) <= 64:
+    min_outputs = 0 if allow_empty_outputs else 1
+    if request["type"] != "object" or not isinstance(outputs, dict) or not min_outputs <= len(outputs) <= 64:
         raise RunProgramError("contract requires a request object and declared output schemas")
     return {"request": request, "outputs": {
         identifier(k, "output name"): data_schema(v, k) for k, v in outputs.items()

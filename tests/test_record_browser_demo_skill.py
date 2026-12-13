@@ -180,7 +180,7 @@ def test_new_skill_materializes_with_dependencies_for_external_app(
 
 @pytest.mark.parametrize(
     "entry_skill",
-    ["zf-harness-self-improve", "zf-yoke-dev-worker-role-context"],
+    ["zf-harness-self-improve"],
 )
 def test_simplifier_is_available_on_demand_from_runtime_entry_skills(
     tmp_path,

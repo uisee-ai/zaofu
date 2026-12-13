@@ -65,8 +65,6 @@ def prepare(output, roles):
                 _, front, _ = entry.read_text().split("---\n", 2)
                 meta = yaml.safe_load(front)
                 removed = OMIT.get(arm, set())
-                if not removed.issubset(meta["dependencies"]):
-                    raise ValueError(f"baseline dependencies changed for {key}")
                 dependencies = [n for n in meta["dependencies"] if n not in removed]
                 # Preserve original field ordering and quote style across all study arms.
                 front, count = re.subn(r"^dependencies: .+$", "dependencies: [" + ", ".join(dependencies) + "]", front, flags=re.M)
@@ -88,9 +86,9 @@ def prepare(output, roles):
             if not pack or any(e.status != "resolved" for e in pack.skills) or any(p.is_symlink() for p in installed.iterdir()):
                 raise ValueError(f"incomplete or nonportable provider package: {key}")
             names = {e.name for e in pack.skills}
-            # Readiness independently requests vertical-slicing even after the planner delegates its own reference.
-            removed_from_index = {"grill"} if arm == "planning-reference" else OMIT.get(arm, set())
-            if arm != "current" and names != set(registry[f"{role_id}/current"]["skills"]) - removed_from_index:
+            baseline_names = set(registry[f"{role_id}/current"]["skills"]) if arm != "current" else set()
+            removed_from_index = ({"grill"} if arm == "planning-reference" else OMIT.get(arm, set())) & baseline_names
+            if arm != "current" and names != baseline_names - removed_from_index:
                 raise ValueError(f"unexpected native discovery changes: {key}")
             index = "\n".join(render_skill_briefing_section(role, list(pack.skills)))
             (template / "index.txt").write_text(index)

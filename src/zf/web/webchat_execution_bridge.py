@@ -7,7 +7,7 @@ import os
 import re
 import threading
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable
 
@@ -76,6 +76,7 @@ def _headless_chat_sync(payload: dict[str, Any]) -> bool:
 def _headless_thinking_level(payload: dict[str, Any]) -> str:
     return str(
         payload.get("thinking_level")
+        or payload.get("reasoning_effort")
         or os.environ.get("ZF_KANBAN_AGENT_HEADLESS_THINKING_LEVEL", "")
     ).strip()
 
@@ -322,11 +323,15 @@ def safe_dispatch_next_durable_webchat_queue(
     if not all((project_id, conversation_id, thread_id)):
         return None
     try:
-        item = AgentTurnStore(state_dir).claim_next_queue(
+        from zf.web.main_bot_runtime import QUEUE_EDIT_LEASES
+
+        turn_store = AgentTurnStore(state_dir)
+        item = turn_store.claim_next_queue(
             project_id=project_id,
             conversation_id=conversation_id,
             thread_id=thread_id,
             claimed_turn_id=str(uuid.uuid4()),
+            is_leased=QUEUE_EDIT_LEASES.is_leased,
         )
         if item is None:
             return None
@@ -347,6 +352,12 @@ def safe_dispatch_next_durable_webchat_queue(
             "source_queue_id": queue_id,
             "sync": False,
         }
+        if not payload.get("attachment_refs"):
+            # Queued drafts carry file chips and inline images separately. The provider reads attachment_refs.
+            payload["attachment_refs"] = [
+                ref for field in ("attachments", "image_inputs") if isinstance(payload.get(field), list)
+                for ref in payload[field]
+            ]
         requested = writer.emit(
             "web.action.requested",
             actor="web",
@@ -410,8 +421,25 @@ def handle_headless_kanban_agent_chat(
 ) -> dict[str, Any]:
     task_id = task_id_from_payload(payload)
     model = str(payload.get("model") or "").strip()
-    if model and (backend != "codex-headless" or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}", model)):
-        return {"_status_code": 400, "ok": False, "status": "invalid_model", "reason": "model selection is not supported"}
+    if model:
+        from zf.core.config.provider_registry import get_provider_descriptor
+
+        desc = get_provider_descriptor(backend)
+        if (
+            desc is None
+            or not desc.supports_model_selection
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}", model)
+        ):
+            return {"_status_code": 400, "ok": False, "status": "invalid_model", "reason": "model selection is not supported"}
+    from zf.web.chat_checkout import CheckoutError, resolve_checkout
+
+    checkout_id = str(payload.get("checkout_id") or "")
+    if checkout_id and payload.get("scope", "project") != "project":
+        return {"_status_code": 400, "ok": False, "reason": "Git selection requires project chat."}
+    try:
+        workdir = resolve_checkout(project_root, checkout_id)
+    except CheckoutError as exc:
+        return {"_status_code": 409, "ok": False, "status": "checkout_changed", "reason": str(exc)}
     workflow_context = workflow_context_for_project(payload, project_root)
     thread_key = str(payload.get("thread_key") or "").strip()
     permission_profile = normalize_kanban_permission_profile(payload.get("permission_profile"))
@@ -419,6 +447,29 @@ def handle_headless_kanban_agent_chat(
     project_id = str(payload.get("project_id") or "")
     conversation_id = str(payload.get("conversation_id") or "")
     run_thread_id = thread_key or str(payload.get("thread_id") or "").strip() or "main"
+    if "page_annotation" in payload:
+        from fastapi import HTTPException
+        from zf.core.config.project_context import ProjectContext
+        from zf.web.main_bot_page_review import validate_annotation
+
+        try:
+            validate_annotation(
+                ProjectContext(project_root, project_root / "zf.yaml", config, state_dir),
+                project_id=project_id, thread_id=run_thread_id, checkout_id=checkout_id,
+                annotation=payload["page_annotation"], message=message,
+            )
+        except (RuntimeError, ValueError, HTTPException, OSError) as exc:
+            return {"_status_code": 409, "ok": False, "status": "stale_annotation", "reason": str(exc)}
+    if "review_notes" in payload:
+        from zf.web.main_bot_review import validate_review_notes
+
+        try:
+            validate_review_notes(
+                state_dir, workdir, project_id=project_id, thread_id=run_thread_id,
+                checkout_id=checkout_id, notes=payload["review_notes"], message=message,
+            )
+        except (RuntimeError, ValueError) as exc:
+            return {"_status_code": 409, "ok": False, "status": "stale_review", "reason": str(exc)}
 
     durable_run = None
     if durable_webchat_enabled():
@@ -433,6 +484,7 @@ def handle_headless_kanban_agent_chat(
                 turn_id=turn_id,
                 user_message_id=str(payload.get("webchat_input_message_id") or user_message.id),
                 task_id=task_id or "",
+                events=writer.event_log.read_all(),
             )
         except AgentTurnConflict as exc:
             return {
@@ -452,6 +504,32 @@ def handle_headless_kanban_agent_chat(
         project_id = project_id or project_root.name or "default"
         conversation_id = conversation_id or f"kanban-agent:{project_id}"
         thread_key = run_thread_id
+    if durable_run is not None and permission_profile in {
+        "project_writer",
+        "workspace_writer",
+        "isolated_writer",
+        "dangerous_full",
+    }:
+        try:
+            from zf.web.main_bot_checkpoints import capture_turn_checkpoint
+
+            checkpoint = capture_turn_checkpoint(
+                state_dir,
+                workdir,
+                project_id=project_id,
+                thread_id=thread_key,
+                turn_id=turn_id,
+                message_id=str(durable_run.user_message_id or ""),
+                prompt_preview=message,
+                checkout_id=checkout_id,
+            )
+            if checkpoint:
+                durable_run = replace(durable_run, review_checkpoint={
+                    "checkpoint_id": checkpoint["checkpoint_id"], "checkout_id": checkpoint["checkout_id"],
+                    "project_root": project_root, "workdir": workdir.resolve(),
+                })
+        except Exception:
+            pass
     process_run_id = (
         str(durable_run.claim.attempt_id) if durable_run is not None else turn_id
     )

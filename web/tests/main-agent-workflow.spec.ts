@@ -1,0 +1,104 @@
+import { expect, test } from "@playwright/test";
+import { installUiFixture, openThreadSidebar } from "./ui-alignment.fixture";
+
+test("review, cancel, submit and reopen the exact workflow from the originating chat", async ({ page }) => {
+  const { errors } = await installUiFixture(page);
+  const origin = { surface: "kanban_agent", project_id: "ui-review", conversation_id: "kanban-agent:ui-review", thread_key: "orders" };
+  const input = { task_id: "T1", route_id: "delivery:prd", objective: "Fix order totals" };
+  const route = { route_id: input.route_id, writer_roles: ["dev"], verify_roles: ["verifier"], kind: "prd" };
+  const request = { request_id: "orders-request", origin_binding: origin, revision: 1, proposal_digest: "reviewed",
+    proposal_ref: { ref: "orders-sidecar" }, kind: "prd", objective: input.objective, task_id: input.task_id };
+  const requirement = { objective: input.objective, scope: ["orders/cart.ts"], acceptance: ["7 × 3 = 21"] };
+  const actions: { action: string; key: string; payload: Record<string, unknown> }[] = [];
+  let submitted = false;
+  let stale = false;
+  let requestPreviews = 0;
+  await page.route("**/main-bot/overview*", route => route.fulfill({ json: {
+    project_id: origin.project_id, conversation_id: origin.conversation_id, default_thread_id: "other",
+    counts: {}, threads: [{ thread_id: "other", title: "Other", bucket: "active" },
+      { thread_id: origin.thread_key, title: "Orders", bucket: "active" }], child_activities: [], git_hooks: {},
+    pending_plan_requests: submitted ? [] : [{ request_id: "plan", request_event_id: "event", thread_key: origin.thread_key,
+      subject_type: "task_workflow", task_id: "T1", question: "Choose workflow", options: [
+        { id: "route-1", label: "Deliver", recommended: true, submit_payload: input },
+      ] }],
+  } }));
+  await page.route("**/main-bot/workflow-preview", routeHandle => {
+    const prepared = !!routeHandle.request().postDataJSON().request_id;
+    const pending = prepared && ++requestPreviews === 1;
+    return routeHandle.fulfill({ json: { ok: true, project_id: origin.project_id, task_id: "T1",
+      route, preflight: "ready", task_contract_digest: "task", can_prepare_request: !prepared, ...requirement,
+      preview_mode: prepared ? "request_graph" : "static_route",
+      ...(prepared ? { ...request, revision: "1", status: "proposed" } : {}),
+      ...(pending && { status: "synthesis_queued", proposal_digest: "" }),
+    } });
+  });
+  await page.route("**/workflow-requests", handle => handle.fulfill({ json: { items: [
+    { ...request, request_id: "unrelated", origin_binding: { ...origin, thread_key: "foreign" } },
+    ...(submitted ? [{ ...request, status: "running", run_id: "run-21" }]
+      : actions.length ? [{ ...request, status: "proposed" }] : []),
+  ] } }));
+  await page.route("**/workflow-requests/orders-request", handle => handle.fulfill({ json: {
+    ok: true, result: { ...request, proposal_digest: stale ? "changed" : "reviewed", status: submitted ? "running" : "proposed" },
+    requirement, proposal: { approval_status: "approvable", change_mode: "unchanged" }, lifecycle: { submitted },
+    links: { intake_ref: "orders", run_id: submitted ? "run-21" : "" }, artifacts: {}, operation: {},
+  } }));
+  await page.route("**/actions/workflow-*", handle => {
+    const action = handle.request().url().split("/").pop()!;
+    const body = handle.request().postDataJSON();
+    actions.push({ action, key: body.idempotency_key, payload: body.payload });
+    if (action === "workflow-submit") submitted = true;
+    return handle.fulfill({ json: { ok: true, status: submitted ? "submitted" : "proposal_ready", request_id: request.request_id } });
+  });
+  await page.goto("/?project=ui-review&page=chat");
+  await openThreadSidebar(page);
+  await page.getByTestId("mb-thread-item-orders").getByText("Orders").click();
+  await expect(page.getByTestId("mb-thread-activity")).toHaveText("Review workflow");
+  await expect(page.getByTestId("mb-workflow-plan-card")).toHaveCount(1);
+  await page.getByTestId("mb-preview-workflow-btn").click();
+  const review = page.getByTestId("mb-wf-review");
+  for (const label of ["orders/cart.ts", "dev", "7 × 3 = 21"]) await expect(review).toContainText(label);
+  await page.getByTestId("mb-wf-cancel-btn").click();
+  await expect(review).toHaveCount(0);
+  expect(actions).toHaveLength(0);
+  await page.getByTestId("mb-preview-workflow-btn").click();
+  await page.clock.install();
+  await page.getByTestId("mb-wf-prepare-graph-btn").click();
+  await expect(page.getByTestId("mb-wf-preparing")).toBeVisible();
+  await expect(page.getByTestId("mb-wf-submit-prepared-btn")).toHaveCount(0);
+  await page.clock.fastForward(2000);
+  await expect(page.getByTestId("mb-wf-submit-prepared-btn")).toBeEnabled();
+  await expect(page.getByTestId("mb-wf-preparing")).toHaveCount(0);
+  await page.clock.fastForward(4500);
+  expect(requestPreviews).toBe(2);
+  await page.reload();
+  await expect(page.getByTestId("mb-prepared-review")).toContainText("Fix order totals");
+  await expect(page.getByTestId("mb-workflow-plan-card")).toHaveCount(0);
+  await page.getByTestId("mb-header-more-btn").click();
+  await page.getByRole("menuitem", { name: "Workflow history" }).click();
+  await page.getByTestId("mb-workflow-preview-panel").getByRole("button", { name: /Resume review/ }).click();
+  const submit = page.getByTestId("mb-wf-submit-prepared-btn");
+  await expect(submit).toBeEnabled();
+  stale = true;
+  await submit.click();
+  await expect(page.getByTestId("mb-workflow-preview-panel")).toContainText("Refresh and review");
+  expect(actions.map(x => x.action)).toEqual(["workflow-request"]);
+  expect(actions[0].payload).toMatchObject({ task_id: "T1", thread_key: "orders", prepare_workflow: true, task_contract_digest: "task" });
+  stale = false;
+  await page.getByRole("button", { name: "Refresh workflow preview" }).click();
+  await submit.click();
+  await expect(page.getByTestId("mb-wf-open-workflows-btn")).toBeVisible();
+  expect(actions.map(x => x.action)).toEqual(["workflow-request", "workflow-submit"]);
+  expect(actions[1].key).toBe("web-submit-orders-request-reviewed");
+  await page.reload();
+  await openThreadSidebar(page);
+  await expect(page.getByTestId("mb-thread-item-orders")).toHaveClass(/is-active/);
+  await page.getByTestId("mb-header-more-btn").click();
+  await page.getByRole("menuitem", { name: "Workflow history" }).click();
+  const history = page.getByRole("region", { name: "Workflows in this chat" });
+  await expect(history).not.toContainText("unrelated");
+  await history.getByRole("button", { name: /run-21/ }).click();
+  await expect(page.getByRole("combobox", { name: "Select workflow" })).toHaveValue("orders-request");
+  await expect(page.getByLabel("Goal context")).toContainText("Fix order totals");
+  expect(new URL(page.url()).searchParams.get("expected_run")).toBe("run-21");
+  expect(errors).toEqual([]);
+});

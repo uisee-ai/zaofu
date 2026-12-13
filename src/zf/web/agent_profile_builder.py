@@ -14,7 +14,22 @@ from zf.web.agent_runtime_db import connect, digest_json, dumps, loads, transact
 from zf.web.agent_tool_policy import AgentToolCatalog
 
 
-KNOWN_PROVIDERS = frozenset({"claude-headless", "codex-headless", "opencode", "pi"})
+KNOWN_PROVIDERS = frozenset({
+    "claude-headless",
+    "codex-headless",
+    "dsh-headless",
+    "qoder-headless",
+    "antigravity-headless",
+    "opencode",
+    "pi",
+})
+KANBAN_HEADLESS_PROVIDERS = frozenset({
+    "claude-headless",
+    "codex-headless",
+    "dsh-headless",
+    "qoder-headless",
+    "antigravity-headless",
+})
 PROFILE_ROLES = frozenset({"operator", "channel", "ephemeral", "delivery"})
 _SECRET_FIELD_NAMES = frozenset({
     "secret", "token", "password", "api_key", "apikey", "credential", "credentials",
@@ -94,7 +109,7 @@ class AgentProfileBuilder:
         provider = str(profile.get("provider") or "")
         if provider not in KNOWN_PROVIDERS:
             errors.append({"field": "provider", "reason": f"unknown provider {provider!r}"})
-        elif profile_id == "kanban-agent" and provider not in {"claude-headless", "codex-headless"}:
+        elif profile_id == "kanban-agent" and provider not in KANBAN_HEADLESS_PROVIDERS:
             errors.append({
                 "field": "provider",
                 "reason": "kanban-agent profile requires a supported headless chat provider",

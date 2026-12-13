@@ -255,7 +255,11 @@ def permission_profile_write_policy(value: object) -> dict[str, Any]:
     return dict(CHANNEL_PERMISSION_PROFILE_WRITE_POLICY[profile])
 
 
-def normalize_channel_skill_refs(value: object, *, max_refs: int = 8) -> list[str]:
+MAX_DIRECT_CHANNEL_SKILLS = 8
+MAX_RESOLVED_CHANNEL_SKILLS = 64
+
+
+def normalize_channel_skill_refs(value: object, *, max_refs: int = MAX_DIRECT_CHANNEL_SKILLS) -> list[str]:
     refs: list[str] = []
     for raw in _string_list(value):
         item = raw.strip().replace("\\", "/")
@@ -296,20 +300,22 @@ def active_channel_resolved_skill_refs(
 ) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         return []
-    active = set(active_channel_skill_refs(
-        [
-            str(item.get("logical_ref") or "")
-            for item in value
-            if isinstance(item, dict)
-        ],
-        discussion_mode=discussion_mode,
+    # The direct-member limit must never truncate a resolved dependency graph.
+    if len(value) > MAX_RESOLVED_CHANNEL_SKILLS:
+        from zf.runtime.sidecar_refs import SidecarRefError
+        raise SidecarRefError("budget_exceeded", "channel skill closure exceeds 64 methods", ref="skills/")
+    active = set(normalize_channel_skill_refs(
+        [str(item.get("logical_ref") or "") for item in value if isinstance(item, dict)],
+        max_refs=MAX_RESOLVED_CHANNEL_SKILLS,
     ))
+    if discussion_engine_mode(discussion_mode) != "fanout_then_synthesis":
+        active.difference_update(CHANNEL_MULTI_LENS_SKILL_REFS)
     return [
         dict(item)
         for item in value
         if isinstance(item, dict)
         and str(item.get("logical_ref") or "") in active
-    ][:8]
+    ]
 
 
 def normalize_permissions(value: object, *, member_type: str = "") -> list[str]:
@@ -381,6 +387,8 @@ def validate_channel_member_contract(payload: dict[str, Any]) -> str:
         if not isinstance(skill_refs, str | list | tuple | set):
             return "skill_refs must be a comma string or a list of project skill refs"
         raw_refs = _string_list(skill_refs)
+        if len(raw_refs) > MAX_DIRECT_CHANNEL_SKILLS:
+            return "skill_refs supports at most 8 direct methods"
         normalized_refs = normalize_channel_skill_refs(skill_refs, max_refs=max(len(raw_refs), 1))
         if len(normalized_refs) != len({ref for ref in raw_refs if ref.strip()}):
             return "skill_refs must be repo-local project skill refs like skills/<name>/SKILL.md"

@@ -8,21 +8,20 @@
 - Channel 合成 PRD：现有合成请求携带阅读、需求证据和设计指导，无需手工绑定技能。
 - PRD 独立质量评估：使用冻结的 `prd-quality-review.v2`，沿用 PRD-Q1–Q8，给出每项
   证据和适用性；历史评估保留自身方法与摘要。方法版本变化不修改旧评估结果。
-- PRD/Plan 角色：`zf-prd-plan-synth` 读取产品阅读参考，并通过依赖物化
-  `zf-plan-execution-readiness` 的设计方法；Planner/Critic 按当前任务前沿消费。
+- PRD/Plan 角色：`zf-yoke-planner-role-context` 收口提供产品阅读与设计切片参考，Planner/Critic 按当前任务前沿消费。
 - Web PRD 预览：已有角色入口支持中英文标准章节，保留风险、决定和版本相关入口。
   完整正文仍是同版材料；角色视图不是完整审批范围的替代品。
 - 导出：已知目录字段显示中文含义及原始键，未知字段和完整正文保留。当前仍使用
   原有全文布局；四层默认展示与新的离线包能力尚未实施。
 
 方法入口：
-[产品阅读与证据](../../../skills/zf-prd-plan-synth/references/product-reading-evidence.md)、
-[设计调研与交接](../../../skills/zf-plan-execution-readiness/references/design-research-handoff.md)。
+[产品阅读与证据](../../../skills/zf-yoke-planner-role-context/references/product-reading-evidence.md)、
+[设计调研与交接](../../../skills/zf-yoke-planner-role-context/references/design-research-handoff.md)。
 可用[设计方法回归用例](../../../tests/test_prd_design_methods.py)核对 Channel 和 PRD 角色收到的指导。
 
 ## 从 Spec 形成任务并阅读
 
-Planner/Critic 使用[任务规格切片方法](../../../skills/zf-plan-execution-readiness/references/task-spec-slices.md)，
+Planner/Critic 使用[任务规格切片方法](../../../skills/zf-yoke-planner-role-context/references/task-spec-slices.md)，
 先明确可观察行为、拒绝及失败不变项，再按可演示结果、依赖和写入所有权分配任务。
 任务引用同版共享合同及具名场景，不复制整份 PRD，也不为增加任务数拆散事务。
 最终序列化的任务、决定登记、场景和正文须相互一致；配置的独立 Critic 负责语义复核。
@@ -111,7 +110,7 @@ Web Plan Preview 的「模块规格」按正式 task_id 定位任务。已有 ex
 proposed、deferred、pending_validation 自动归成已关闭；通用统计口径保持原样。
 
 编写规格时按“规则—具体例子—未知问题”澄清，共享规则按同版引用，Task 只展开本片
-义务与必要反例。评估方法效果按[评估协议](../../../skills/zf-plan-execution-readiness/references/spec-quality-evaluation.md)
+义务与必要反例。评估方法效果按[评估协议](../../../skills/zf-yoke-planner-role-context/references/spec-quality-evaluation.md)
 区分能力、产物和实际效果；给独立接手者规格及同版引用，移除作者聊天背景，记录
 澄清、遗漏、返工与实测成本。只读回放不能替代新的生成或实现实验。
 

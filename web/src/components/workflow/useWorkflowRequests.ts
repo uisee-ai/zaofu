@@ -18,12 +18,14 @@ export function useWorkflowRequests(projectId: string, reviewBusy: MutableRefObj
   const [detailError, setDetailError] = useState("");
   const listGate = useRef(new LatestRequestGate());
   const detailGate = useRef(new LatestRequestGate());
+  const reviewedPrd = useRef<string | undefined>(undefined);
   const listFlight = useRef<AbortController | null>(null);
   const detailFlight = useRef<AbortController | null>(null);
 
   const setSelectedId = useCallback((id: string) => {
     if (selection.current === id) return;
     selection.current = id;
+    reviewedPrd.current = undefined;
     detailGate.current.invalidate();
     detailFlight.current?.abort();
     detailFlight.current = null;
@@ -45,7 +47,12 @@ export function useWorkflowRequests(projectId: string, reviewBusy: MutableRefObj
       if (!listGate.current.isCurrent(ticket) || controller.signal.aborted) return;
       setRequests(page.items);
       if (!page.items.some((item) => textValue(item.request_id) === selection.current)) {
-        const taskId = new URLSearchParams(window.location.search).get("task") || "";
+        const query = new URLSearchParams(window.location.search);
+        if (selection.current && query.get("request") === selection.current) {
+          setListError("The linked workflow is unavailable. Choose a different request or refresh.");
+          return;
+        }
+        const taskId = query.get("task") || "";
         const matches = taskId ? page.items.filter(item => textValue(item.task_id) === taskId) : [];
         const chosen = matches.find(item => ["running", "submitted"].includes(textValue(item.status))) ?? matches[0] ?? page.items[0];
         setSelectedId(textValue(chosen?.request_id));
@@ -71,8 +78,18 @@ export function useWorkflowRequests(projectId: string, reviewBusy: MutableRefObj
       const next = await getWorkflowRequestDetail(selectedId, projectId, controller.signal);
       if (!current()) return;
       if (textValue(next.result.request_id) !== selectedId) throw new Error("Workflow detail identity mismatch");
+      const query = new URLSearchParams(window.location.search);
+      const expectedRun = query.get("expected_run");
+      if (expectedRun && query.get("request") === selectedId
+        && expectedRun !== textValue(next.links.run_id || next.result.run_id)) {
+        throw new Error("The linked run no longer matches this request. Select a workflow to review its current run.");
+      }
+      // A background poll may revoke approval, but cannot silently authorize a revised or restored PRD.
+      const reviewId = next.prd_review_event_id || "";
+      if (force || reviewedPrd.current === undefined) reviewedPrd.current = reviewId;
       setDetail(next);
-      setDetailError("");
+      setDetailError(!next.lifecycle.submitted && !next.prd_blocker && reviewedPrd.current !== reviewId
+        ? "PRD approval changed. Refresh and review the proposal before starting." : "");
     } catch (reason) {
       if (current()) { setDetail(null); setDetailError(String(reason)); }
     } finally {
@@ -96,11 +113,16 @@ export function useWorkflowRequests(projectId: string, reviewBusy: MutableRefObj
   const currentDetail = textValue(detail?.result.request_id) === selectedId ? detail : null;
   const preparing = ["queued", "running"].includes(textValue(currentDetail?.operation?.queue_status));
   useEffect(() => {
-    const timer = window.setInterval(() => {
+    const refresh = () => {
       void loadRequests(false);
       void loadDetail(false);
-    }, preparing ? 1500 : 8000);
-    return () => window.clearInterval(timer);
+    };
+    const timer = window.setInterval(refresh, preparing ? 1500 : 8000);
+    window.addEventListener("online", refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("online", refresh);
+    };
   }, [preparing, loadRequests, loadDetail]);
 
   return { requests, selectedId, setSelectedId, detail: currentDetail, loading,

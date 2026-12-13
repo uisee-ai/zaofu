@@ -77,7 +77,39 @@ def transaction(state_dir: Path) -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+def _ensure_queue_position(conn: sqlite3.Connection) -> None:
+    """Add ordering to existing v1 stores without rewriting their timestamps."""
+    column = "SELECT 1 FROM pragma_table_info('webchat_queue') WHERE name = 'queue_position'"
+    if conn.execute(column).fetchone():
+        return
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if conn.execute(column).fetchone():
+            return
+        conn.execute("ALTER TABLE webchat_queue ADD COLUMN queue_position INTEGER")
+        # Old reorders wrote dates in 2099. Preserve their order ahead of new unranked items.
+        conn.execute("""
+            WITH ordered AS (
+                SELECT queue_id, ROW_NUMBER() OVER (
+                    PARTITION BY project_id, conversation_id, thread_id ORDER BY created_at, rowid
+                ) AS position FROM webchat_queue WHERE state IN ('queued', 'claimed')
+            )
+            UPDATE webchat_queue SET queue_position = (
+                SELECT position FROM ordered WHERE ordered.queue_id = webchat_queue.queue_id
+            ) WHERE state IN ('queued', 'claimed')
+        """)
+
+
 def ensure_schema(conn: sqlite3.Connection) -> None:
+    try:
+        row = conn.execute(
+            "SELECT value FROM webchat_meta WHERE key = 'schema_version'"
+        ).fetchone()
+    except sqlite3.OperationalError:
+        row = None
+    if row is not None and str(row["value"]) == SCHEMA_VERSION:
+        _ensure_queue_position(conn)
+        return
     conn.executescript(
         """
         CREATE TABLE IF NOT EXISTS webchat_meta (
@@ -185,7 +217,8 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
           source_turn_id TEXT NOT NULL DEFAULT '',
           claimed_turn_id TEXT NOT NULL DEFAULT '',
           created_at TEXT NOT NULL,
-          updated_at TEXT NOT NULL
+          updated_at TEXT NOT NULL,
+          queue_position INTEGER
         );
         CREATE INDEX IF NOT EXISTS idx_webchat_queue_thread
           ON webchat_queue(project_id, conversation_id, thread_id, state, created_at);

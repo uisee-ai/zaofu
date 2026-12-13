@@ -13,8 +13,10 @@ from typing import Any, Mapping
 
 from zf.core.events.model import ZfEvent
 from zf.runtime.artifact_read_ledger import (
+    ArtifactReadError,
     build_input_consumption_policy,
     canonical_required_reads,
+    require_manifest_bindings,
     write_input_consumption_policy,
 )
 from zf.runtime.artifact_query.handoff import (
@@ -395,6 +397,13 @@ def prepare_call_operation(
         "attempt_source_manifest": source_descriptor,
     })
     explicit_required_reads = payload.get("required_reads")
+    # Canonical deduplication omits incomplete rows. Never drop an obligation
+    # authored by this stage because its source identity was not fully pinned.
+    if explicit_required_reads and (not isinstance(explicit_required_reads, list) or any(
+        not isinstance(row, Mapping) or not row.get("source_id") or not row.get("artifact_id")
+        or not (row.get("artifact_sha256") or row.get("sha256")) for row in explicit_required_reads
+    )):
+        raise ArtifactReadError("required_reads must pin source_id, artifact_id and artifact_sha256")
     if payload.get("workflow_template") == "bounded-agent-v1" or payload.get("program_step_ref"):
         # Programs pin the authored assignment and upstream evidence at operation registration.
         explicit_required_reads = [
@@ -485,9 +494,10 @@ def prepare_call_operation(
     ):
         payload.pop("plan_review_disposition_digest")
     if required_reads:
-        payload["required_reads"] = required_reads
         from zf.runtime.input_delivery_contract import operation_delivery_mode
 
+        require_manifest_bindings(source_manifest, required_reads)
+        payload["required_reads"] = required_reads
         input_delivery_mode = operation_delivery_mode(runtime, operation_id, payload)
         payload.pop("input_delivery_mode", None)
         if input_delivery_mode == "observed":
@@ -1044,6 +1054,19 @@ def admit_runtime_call_result(
                 payload.get("semantic_submit_admission_event_id") or ""
             ),
         )
+    plan_context = {}
+    if operation_request.get("plan_candidate_validation"):
+        from zf.runtime.reader_workspace_sync import reader_evidence_project_root
+
+        producer = next((role for role in getattr(runtime.config, "roles", ())
+                         if role.instance_id == operation_request.get("role_instance")), None)
+        plan_context = {
+            "plan_candidate_validation": operation_request["plan_candidate_validation"],
+            "project_root": reader_evidence_project_root(
+                state_dir=runtime.state_dir, project_root=runtime.project_root,
+                config=runtime.config, role=producer,
+            ) if producer else runtime.project_root,
+        }
     outcome = call_result_admission_service(runtime).report_legacy_result(
         source,
         mode=effective_mode,
@@ -1058,6 +1081,7 @@ def admit_runtime_call_result(
             "canonical_success_event": str(operation_request.get("canonical_success_event") or ""),
             "fanout_id": operation_request.get("fanout_id"),
             "candidate_reader_scope": operation_request.get("candidate_reader_scope"),
+            **plan_context,
             "judge_specialist_obligation": operation_request.get("judge_specialist_obligation"),
             "handoff_authority_contract": dict(operation_request.get("handoff_authority_contract") or {}),
         },

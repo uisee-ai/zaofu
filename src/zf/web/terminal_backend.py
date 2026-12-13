@@ -14,6 +14,9 @@ from typing import Protocol
 TERMINAL_PROVIDER_KINDS: dict[str, str] = {
     "claude-code": "claude",
     "codex": "codex",
+    "dsh": "dsh",
+    "qoder": "qoder",
+    "antigravity": "agy",
     "opencode": "opencode",
     "pi": "pi",
 }
@@ -62,6 +65,8 @@ class HerdrTerminalResource:
     terminal_id: str
     agent_name: str
     native_id: str = ""
+    native_session_source: str = ""
+    launch_mode: str = "agent_kind"
 
 
 @dataclass(frozen=True)
@@ -71,6 +76,7 @@ class TerminalAgent:
     provider: str
     status: str
     native_id: str = ""
+    native_session_source: str = ""
 
 
 @dataclass(frozen=True)
@@ -109,6 +115,11 @@ class TerminalSessionRecord:
     stopped_at: str = ""
     diagnostics: list[str] = field(default_factory=list)
     herdr_native_id: str = ""
+    native_session_source: str = ""
+    launch_mode: str = "agent_kind"
+    linked_task_id: str = ""
+    linked_binding_key: str = ""
+    link_mode: str = "standalone"
 
     @classmethod
     def from_mapping(cls, value: dict[str, object]) -> "TerminalSessionRecord":
@@ -133,6 +144,10 @@ class TerminalSessionRecord:
             "updated_at": self.updated_at,
             "stopped_at": self.stopped_at,
             "diagnostics": list(self.diagnostics),
+            "linked_task_id": self.linked_task_id,
+            "linked_binding_key": self.linked_binding_key,
+            "link_mode": self.link_mode,
+            "cwd": self.project_root,
         }
         if usage is not None:
             value["usage"] = usage

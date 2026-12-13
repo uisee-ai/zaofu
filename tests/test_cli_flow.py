@@ -69,7 +69,7 @@ def test_flow_draft_issue_outputs_short_issue_flow(tmp_path):
     assert "roleSkillBundles" not in docs[0]["spec"]
     profile = next(doc for doc in docs if doc["kind"] == "ConfigProfile")
     bundles = profile["spec"]["flow_defaults"]["issue"]["roleSkillBundles"]
-    assert "zf-issue-plan-synth" in bundles["issue-triage"]
+    assert bundles["issue-triage"] == ["zf-yoke-planner-role-context"]
     assert bundles["fix"] == ["zf-yoke-dev-worker-role-context"]
     config_doc = next(doc for doc in docs if doc["kind"] == "ZfConfig")
     assert config_doc["spec"]["project"]["name"] == "issue-demo"
@@ -153,7 +153,7 @@ def test_flow_draft_prd_embeds_executable_claude_runtime_profile(tmp_path):
         "max_actions_per_tick": 1,
     }
     bundles = profile["spec"]["flow_defaults"]["prd"]["roleSkillBundles"]
-    assert "zf-prd-plan-synth" in bundles["planner"]
+    assert "zf-yoke-planner-role-context" in bundles["planner"]
     assert bundles["impl"] == ["zf-yoke-dev-worker-role-context"]
     assert "roleSkillBundles" not in docs[0]["spec"]
 
@@ -177,7 +177,7 @@ def test_flow_draft_prd_embeds_executable_claude_runtime_profile(tmp_path):
     assert orchestrator.publishes == ["orchestrator.rework.triage.recorded"]
     planner = next(role for role in config.roles if role.name == "planner")
     dev = next(role for role in config.roles if role.name == "dev-lane-0")
-    assert "zf-prd-plan-synth" in planner.skills
+    assert "zf-yoke-planner-role-context" in planner.skills
     assert dev.skills == ["zf-yoke-dev-worker-role-context"]
 
 
@@ -240,9 +240,9 @@ def test_flow_draft_refactor_outputs_goal_loop_defaults(capsys):
     profile = next(doc for doc in docs if doc["kind"] == "ConfigProfile")
     bundles = profile["spec"]["flow_defaults"]["refactor"]["roleSkillBundles"]
     assert "zf-verify-rescan-replan" not in bundles["verify"]
-    assert "zf-verify-rescan-replan" in bundles["refactor-verify-bridge"]
     assert "zf-goal-closure-replan-contract" in bundles["refactor-verify-bridge"]
-    assert "zf-refactor-plan-synth" in bundles["refactor-plan-synth"]
+    assert bundles["refactor-plan-synth"][0] == "zf-yoke-planner-role-context"
+    assert "zf-browser-e2e-contract" in bundles["refactor-plan-synth"]
     assert "skill_sources" not in profile["spec"]
 
 

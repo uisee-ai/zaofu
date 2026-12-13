@@ -96,3 +96,24 @@ def test_replay_rejects_an_observation_that_disagrees_with_the_trace(tmp_path):
     TRIAL["save"](run / "observation.json", {"answer": case["expected"]})
     with pytest.raises(ValueError, match="observation differs from provider evidence"):
         TRIAL["summarize"](tmp_path)
+
+
+@pytest.mark.parametrize("policy", ["phase-v1", "phase-v2"])
+def test_channel_protocol_prepares_both_versions_without_provider(tmp_path, monkeypatch, policy):
+    import sys
+
+    study = runpy.run_path(str(ROOT / "scripts/eval-channel-skill-protocol.py"))
+    output = tmp_path / "offline"
+    monkeypatch.setattr(sys, "argv", ["study", "--output", str(output), "--candidate-policy", policy,
+                                     "--prepare-only", "--jobs", "1"])
+    study["main"]()
+    rows = json.loads((output / "inputs.json").read_text())
+    assert not (output / "report.json").exists()
+    assert len(rows) == len(study["CASES"]) * 4
+    browser = "skills/zf-browser-e2e-contract/SKILL.md"
+    for row in rows:
+        if row["arm"] == "current":
+            assert browser in row["guidance"]
+        elif row["stage"] == "cross_review":
+            assert (browser in row["guidance"]) == (policy == "phase-v1")
+        assert "grade" not in row and row["prompt_bytes"] > 0

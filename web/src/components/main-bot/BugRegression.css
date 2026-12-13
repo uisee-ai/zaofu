@@ -1,0 +1,11 @@
+.mb-bug, .mb-bug label { display: grid; gap: 7px; min-width: 0; }
+.mb-bug { padding: 12px; gap: 12px; font-size: var(--text-13); overflow-wrap: anywhere; }
+.mb-bug header { display: flex; justify-content: space-between; align-items: center; }
+.mb-bug .mb-inline-input { min-width: 0; box-sizing: border-box; width: 100%; }
+.mb-bug textarea { resize: vertical; min-height: 4em; }
+.mb-bug pre { white-space: pre-wrap; max-height: 280px; overflow: auto; font-size: var(--text-12); }
+.mb-bug small { color: var(--text-secondary); line-height: 1.5; }
+.mb-bug .mb-goal-banner { flex-wrap: wrap; }
+.mb-bug label.mb-bug-material { display: flex; align-items: center; }
+.mb-bug [role="alert"] { color: var(--danger); }
+.mb-bug > button { justify-content: center; }

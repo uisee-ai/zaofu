@@ -98,6 +98,22 @@ def render_codex_hook_settings(state_dir: Path) -> str:
     return json.dumps({"hooks": hooks}, indent=2)
 
 
+def render_stateless_codex_hook_shim() -> str:
+    """Render an env-routed Codex hooks.json for shared CODEX_HOME deployments.
+
+    Managed ZaoFu spawns inject ZF_STATE_DIR + ZF_HOOK_TOKEN + ZF_LAUNCH_NONCE;
+    manual developer CLI runs carry no ZF_HOOK_TOKEN and exit 0 silently.
+    """
+    hooks: dict[str, list[dict]] = {}
+    for engine_name, zf_event in CODEX_HOOK_EVENTS:
+        cmd = f"{zf_cli_cmd()} hook-recv --require-env-token --backend codex --event {zf_event}"
+        hooks[engine_name] = [{
+            "matcher": "",
+            "hooks": [{"type": "command", "command": cmd}],
+        }]
+    return json.dumps({"hooks": hooks}, indent=2)
+
+
 def _codex_event_label(zf_event: str) -> str:
     """`codex.hook.session_start` -> `session_start` (the codex key label)."""
     return zf_event.rsplit(".", 1)[-1]

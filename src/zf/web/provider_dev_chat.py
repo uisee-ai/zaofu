@@ -168,6 +168,11 @@ def handle_agent_session_cancel(
         except AgentTurnNotFound:
             turn = None
         if turn is not None:
+            requested_project = str(payload.get("project_id") or "").strip()
+            turn_project = str(turn.get("project_id") or "").strip()
+            if requested_project and turn_project and requested_project != turn_project:
+                return {"ok": False, "_status_code": 409, "status": "turn_conflict",
+                        "reason": "cancel project does not match the public turn"}
             if turn["thread_id"] != thread_id:
                 return {"ok": False, "_status_code": 409, "status": "turn_conflict",
                         "reason": "cancel thread does not match the public turn"}
@@ -184,7 +189,7 @@ def handle_agent_session_cancel(
     cancel_result = cancel_agent_session_run(run_key(
         run_id=process_run_id,
         thread_id=thread_id,
-        project_id=project_id,
+        project_id=str(payload.get("project_id") or project_id),
         conversation_id=str(payload.get("conversation_id") or ""),
     ))
     event = writer.emit(

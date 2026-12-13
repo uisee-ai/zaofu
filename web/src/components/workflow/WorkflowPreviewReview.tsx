@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { reviewWorkflowPreview } from "../../api/client";
+import type { StageQuote } from "./executionPlanModel";
 import type { WorkflowRequestDetail } from "../../api/types";
 import { asRecord } from "../../app/shared";
 import { previewQuote, reviewBinding, reviewFieldLabel, reviewText, reviewablePreview, discussablePreview, previewUnavailableReason } from "./workflowReviewModel";
@@ -9,7 +10,8 @@ import PreviewAgentReply from "./PreviewAgentReply";
 type Field = { value: unknown; editable: boolean; reason: string };
 type Change = { field: string; before: unknown; after: unknown };
 
-export function WorkflowPreviewReview({ detail, projectId, disabled, onBusy, onRefresh, children, open, onOpen, onClose, anchor }: {
+export function WorkflowPreviewReview({ detail, projectId, disabled, onBusy, onRefresh, children, open, onOpen, onClose, anchor, stageQuote }: {
+  stageQuote?: StageQuote | null;
   anchor: HTMLElement | null;
   open: boolean; onOpen: () => void; onClose: () => void;
   detail: WorkflowRequestDetail; projectId: string; disabled: boolean;
@@ -53,6 +55,12 @@ export function WorkflowPreviewReview({ detail, projectId, disabled, onBusy, onR
     }
     return () => { epoch.current += 1; };
   }, [identity, projectId, pending, canDiscuss, disabled]);
+  useEffect(() => {
+    if (stageQuote && binding.request_id === stageQuote.requestId && String(binding.revision) === stageQuote.revision
+        && binding.proposal_digest === stageQuote.digest) {
+      setField("stage"); setQuote(stageQuote.text); setQuoteRange(null);
+    }
+  }, [stageQuote]);
   function captureQuote() {
     if (working || draft) return;
     const selected = previewQuote(window.getSelection(), root.current);
@@ -69,9 +77,10 @@ export function WorkflowPreviewReview({ detail, projectId, disabled, onBusy, onR
     setMessages(previous => [...previous, { role: "You", text: message }]);
     let hasDraft = false;
     try {
+      const context = field === "stage" ? "工作流阶段" : field === "yaml" ? "YAML 片段" : "";
       const result = await reviewWorkflowPreview(projectId, { ...binding, operation: "discuss", mode: "chat",
-        message: quote && field === "yaml" ? `引用当前 YAML 片段（仅作修改上下文）：\n${quote}\n\n${message}` : message,
-        ...(quote && field !== "yaml" ? { field, quote: { text: quote, ...quoteRange } } : {}) });
+        message: quote && context ? `引用当前 ${context}（仅作修改上下文）：\n${quote}\n\n${message}` : message,
+        ...(quote && !context ? { field, quote: { text: quote, ...quoteRange } } : {}) });
       if (generation !== epoch.current) return;
       if (!result.ok) { setError(String(result.reason)); return; }
       setMessages(previous => [...previous, { role: "Agent", text: String(result.answer || "") }]); setMessage("");

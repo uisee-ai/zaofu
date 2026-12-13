@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { Terminal } from "@xterm/xterm";
 import type { TerminalSession } from "./types";
 
-export interface QuoteTarget { kind: "channel" | "task"; id: string; title: string }
+export interface QuoteTarget { kind: "channel" | "task" | "main_bot"; id: string; title: string }
 export interface QuoteDestinationProps {
   quoteTargets: QuoteTarget[];
   onQuote: (target: QuoteTarget, text: string) => void;

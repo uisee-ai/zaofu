@@ -29,3 +29,7 @@
 @import "./styles/25-traces.css";
 @import "./styles/27-webchat.css";
 @import "./styles/31-kanban-model-controls.css";
+@import "./styles/32-main-bot-shell.css";
+@import "./styles/33-main-bot-timeline.css";
+@import "./styles/34-main-bot-composer.css";
+@import "./styles/35-main-bot-surface.css";

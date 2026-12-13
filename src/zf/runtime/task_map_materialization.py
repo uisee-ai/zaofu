@@ -27,11 +27,20 @@ def prepare_task_map_materialization(
     package_id: str = "",
     package_ref: str = "",
     package_digest: str = "",
+    parent_task_id: str = "",
+    workflow_run_id: str = "",
     writer: EventWriter | None = None,
     causation_id: str = "",
     correlation_id: str = "",
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     task_list = list(tasks)
+    anchor_id = str(parent_task_id or "").strip()
+    run_id = str(workflow_run_id or "").strip()
+    for task in task_list:
+        if anchor_id and task.id != anchor_id and not str(task.contract.parent_task_id or "").strip():
+            task.contract.parent_task_id = anchor_id
+        if run_id and not str(task.execution_binding.workflow_run_id or "").strip():
+            task.execution_binding.workflow_run_id = run_id
     plan = {
         "schema_version": MATERIALIZATION_PLAN_SCHEMA,
         "task_map_ref": task_map_ref,
@@ -39,6 +48,8 @@ def prepare_task_map_materialization(
         "plan_artifact_package_id": package_id,
         "plan_artifact_package_ref": package_ref,
         "plan_artifact_package_digest": package_digest,
+        "parent_task_id": anchor_id,
+        "workflow_run_id": run_id,
         "tasks": [asdict(task) for task in task_list],
     }
     descriptor = write_immutable_json_sidecar(
@@ -97,6 +108,13 @@ def commit_task_map_materialization(
             return dict(committed)
     store = TaskStore(state_dir / "kanban.json")
     tasks = [store._to_task(row) for row in plan["tasks"]]
+    plan_parent_id = str(plan.get("parent_task_id") or "").strip()
+    plan_run_id = str(plan.get("workflow_run_id") or "").strip()
+    for task in tasks:
+        if plan_parent_id and task.id != plan_parent_id and not str(task.contract.parent_task_id or "").strip():
+            task.contract.parent_task_id = plan_parent_id
+        if plan_run_id and not str(task.execution_binding.workflow_run_id or "").strip():
+            task.execution_binding.workflow_run_id = plan_run_id
     # A revised dependency graph must not silently retain the old graph.
     # Running and terminal tasks need a separate lifecycle decision; changing
     # their prerequisites while an attempt may exist is not safe here.

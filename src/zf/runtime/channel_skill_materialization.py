@@ -14,7 +14,9 @@ from zf.core.skills.provenance import (
 )
 from zf.core.state.atomic_io import atomic_write_text
 from zf.core.state.locks import locked_path
+from zf.runtime.channel_contracts import MAX_RESOLVED_CHANNEL_SKILLS
 from zf.runtime.channel_skill_context import qualify_phase_bindings
+from zf.runtime.channel_method_policy import mark_builtin_bindings
 
 
 def _materialize_channel_skill_refs(
@@ -34,7 +36,7 @@ def _materialize_channel_skill_refs(
         if ref in seen:
             continue
         seen.add(ref)
-        if len(seen) > 64:
+        if len(seen) > MAX_RESOLVED_CHANNEL_SKILLS:
             raise ValueError("channel skill dependency closure exceeds 64 methods")
         parts = ref.split("/")
         if (len(parts) != 3 or parts[0] != "skills" or parts[2] != "SKILL.md"
@@ -79,8 +81,12 @@ def _materialize_channel_skill_refs(
                 raise ValueError(f"channel skill snapshot digest mismatch: {ref}")
         resolved.append(_resolved_channel_skill(logical_ref=ref, path=target, source=str(source)))
         pending.extend(_dependency_refs(target, name))
-    if not unresolved and getattr(getattr(config, "channel", None), "skill_guidance_policy", "full") == "phase-v1":
-        qualify_phase_bindings(resolved)
+    policy = getattr(getattr(config, "channel", None), "skill_guidance_policy", "full")
+    if not unresolved:
+        if policy == "phase-v1":
+            qualify_phase_bindings(resolved)
+        elif policy == "phase-v2":
+            mark_builtin_bindings(resolved)
     if resolved:
         _write_runtime_skill_manifest(state_dir, resolved)
     return unresolved, resolved

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,6 +23,11 @@ from zf.core.skills.provenance import (
 
 _SUPPORTED_KINDS = frozenset({"issue", "prd", "refactor"})
 _DEFAULT_POLICY_REF = Path("examples/prod/controller/common/skill-adapter-policy.yaml")
+_BROWSER_UI_TEXT_RE = re.compile(
+    r"(?:\b(?:web\s*ui|webui|browser|playwright|frontend|dashboard|"
+    r"react|vue|svelte|next\.js)\b|前端|浏览器|网页)",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -33,6 +40,8 @@ class AdapterSkillResolverInput:
     parity_scope: tuple[str, ...] = ()
     strictness: str = "standard"
     policy_path: Path | None = None
+    objective: str = ""
+    source_text: str = ""
 
 
 def build_project_adapter_skill_plan(
@@ -70,6 +79,16 @@ def build_project_adapter_skill_plan(
         if skill and skill not in recommended_roots:
             recommended_roots.append(skill)
             parity_skills.append(skill)
+
+    conditional_roots, conditional_role_overlays = _matched_conditional_skills(
+        policy,
+        request=request,
+        project_root=project_root,
+        parity_scope=parity_scope,
+    )
+    for skill in conditional_roots:
+        if skill not in recommended_roots:
+            recommended_roots.append(skill)
 
     loaded_by_name: dict[str, dict[str, Any]] = {}
     required, missing_required = _resolve_skill_closure(
@@ -122,6 +141,7 @@ def build_project_adapter_skill_plan(
             *parity_skills,
             *(str(item["name"]) for item in project_skills),
         ],
+        role_overlays=conditional_role_overlays,
     )
     strict_stop_values = _strictness_stop_values(policy)
     diagnostics = _diagnostics(
@@ -145,6 +165,7 @@ def build_project_adapter_skill_plan(
         "status": "STOP" if stop else "WARN" if warn else "PASS",
         "required_skills": required,
         "recommended_skills": recommended,
+        "conditional_skills": conditional_roots,
         "loaded_skills": list(loaded_by_name.values()),
         "missing_required_skills": missing_required,
         "missing_recommended_skills": missing_recommended,
@@ -547,6 +568,7 @@ def _role_skill_bundles(
     base_bundles: dict[str, list[str]],
     loaded_by_name: dict[str, dict[str, Any]],
     overlay_skill_names: list[str],
+    role_overlays: dict[str, list[str]] | None = None,
 ) -> dict[str, list[str]]:
     loaded_names = set(loaded_by_name)
     bundles = {
@@ -560,7 +582,114 @@ def _role_skill_bundles(
         for role in _overlay_roles(payload, available_roles=set(bundles)):
             if name not in bundles[role]:
                 bundles[role].append(name)
+    for role, extra_names in (role_overlays or {}).items():
+        if role not in bundles:
+            continue
+        for name in _dedupe_names(extra_names):
+            if name in loaded_names and name not in bundles[role]:
+                bundles[role].append(name)
     return {key: value for key, value in bundles.items() if value}
+
+
+def _matched_conditional_skills(
+    policy: dict[str, Any],
+    *,
+    request: AdapterSkillResolverInput,
+    project_root: Path,
+    parity_scope: tuple[str, ...],
+) -> tuple[list[str], dict[str, list[str]]]:
+    entries = policy.get("conditional_skills")
+    if not isinstance(entries, list):
+        return [], {}
+    roots: list[str] = []
+    role_overlays: dict[str, list[str]] = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("name") or "").strip()
+        if not name or not _conditional_entry_matches(
+            entry,
+            request=request,
+            project_root=project_root,
+            parity_scope=parity_scope,
+        ):
+            continue
+        if name not in roots:
+            roots.append(name)
+        for role in _dedupe_names(entry.get("roles") or []):
+            role_overlays.setdefault(role, []).append(name)
+    return roots, role_overlays
+
+
+def _conditional_entry_matches(
+    entry: dict[str, Any],
+    *,
+    request: AdapterSkillResolverInput,
+    project_root: Path,
+    parity_scope: tuple[str, ...],
+) -> bool:
+    markers = entry.get("markers")
+    if not isinstance(markers, dict):
+        return False
+    scope_hits = {
+        str(s).strip().lower()
+        for s in markers.get("scopes") or []
+        if str(s).strip()
+    }
+    if scope_hits & set(parity_scope):
+        return True
+    for rel in markers.get("files") or []:
+        rel_str = str(rel).strip()
+        if rel_str and (project_root / rel_str).is_file():
+            return True
+    pkg_deps = {
+        str(dep).strip().lower()
+        for dep in markers.get("package_dependencies") or []
+        if str(dep).strip()
+    }
+    if pkg_deps and (_project_package_deps(project_root) & pkg_deps):
+        return True
+    gate_terms = [
+        str(t).strip().lower()
+        for t in markers.get("gate_terms") or []
+        if str(t).strip()
+    ]
+    if gate_terms and _config_gates_match_terms(request.config, gate_terms):
+        return True
+    if str(entry.get("trigger") or "").strip() == "browser_ui":
+        combined = "\n".join(p for p in (request.objective, request.source_text) if p)
+        if combined and _BROWSER_UI_TEXT_RE.search(combined):
+            return True
+    return False
+
+
+def _project_package_deps(project_root: Path) -> set[str]:
+    pkg_path = project_root / "package.json"
+    if not pkg_path.is_file():
+        return set()
+    try:
+        data = json.loads(pkg_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    if not isinstance(data, dict):
+        return set()
+    deps: set[str] = set()
+    for section in ("dependencies", "devDependencies", "peerDependencies"):
+        raw = data.get(section)
+        if isinstance(raw, dict):
+            deps.update(str(k).strip().lower() for k in raw if str(k).strip())
+    return deps
+
+
+def _config_gates_match_terms(config: ZfConfig | None, terms: list[str]) -> bool:
+    if config is None or not isinstance(config.quality_gates, dict):
+        return False
+    checks: list[str] = []
+    for gate in config.quality_gates.values():
+        required = getattr(gate, "required_checks", None) or []
+        checks.extend(str(cmd).lower() for cmd in required)
+    haystack = "\n".join(checks)
+    return any(term in haystack for term in terms)
 
 
 def _overlay_roles(

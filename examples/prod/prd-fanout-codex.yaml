@@ -240,52 +240,52 @@ spec:
     name: prd-author
     instance_id: prd-author
     role_kind: reader
-    skills: [zf-prd-plan-synth, spec-driven-development, documentation-and-adrs]
+    skills: [zf-yoke-planner-role-context]
   - <<: *codex_common
     name: prd-critic
     instance_id: prd-critic
     role_kind: reader
-    skills: [zf-prd-plan-synth, doubt-driven-development, zf-yoke-critic-role-context]
+    skills: [zf-yoke-planner-role-context, zf-yoke-critic-role-context]
   - <<: *codex_common
     name: task-map-synth
     instance_id: task-map-synth
     role_kind: reader
-    skills: [zf-prd-plan-synth, zf-plan-task-map-contract, planning-and-task-breakdown]
+    skills: [zf-yoke-planner-role-context]
   - <<: *codex_common
     name: dev-api
     instance_id: dev-api
     role_kind: writer
     stuck_threshold_seconds: 1800  # B-STUCK-3: long coding turns
-    skills: [api-and-interface-design, incremental-implementation]
+    skills: []
   - <<: *codex_common
     name: dev-web
     instance_id: dev-web
     role_kind: writer
     stuck_threshold_seconds: 1800  # B-STUCK-3: long coding turns
-    skills: [frontend-ui-engineering, incremental-implementation]
+    skills: []
   - <<: *codex_common
     name: dev-runtime
     instance_id: dev-runtime
     role_kind: writer
     stuck_threshold_seconds: 1800  # B-STUCK-3: long coding turns
-    skills: [source-driven-development, incremental-implementation]
+    skills: []
   - <<: *codex_common
     name: verify-product
     instance_id: verify-product
     role_kind: reader
-    skills: [code-review-and-quality, zf-yoke-review-role-context]
+    skills: [zf-yoke-test-evaluator-role-context]
   - <<: *codex_common
     name: verify-api
     instance_id: verify-api
     role_kind: reader
-    skills: [api-and-interface-design, test-driven-development]
+    skills: []
   - <<: *codex_common
     name: verify-web
     instance_id: verify-web
     role_kind: reader
-    skills: [frontend-ui-engineering, browser-testing-with-devtools]
+    skills: []
   - <<: *codex_common
     name: judge-prd
     instance_id: judge-prd
     role_kind: reader
-    skills: [zf-harness-gate-evaluator, shipping-and-launch]
+    skills: [zf-harness-gate-evaluator]

@@ -259,7 +259,7 @@ test("Agents rejects a late response from the previous project", async ({ page }
     await page.goto("/?project=a&page=agents");
     await expect.poll(() => started).toBe(true);
     await page.getByLabel("Project", { exact: true }).selectOption("b");
-    await page.getByRole("button", { name: "Agents", exact: true }).click();
+    await page.getByRole("button", { name: "Agent Monitor", exact: true }).click();
     await expect(page.locator(".agent-fleet-summary-grid")).toHaveAttribute("data-source-seq", "20");
     release();
     await expect(page.locator(".fleet-agent-open strong").filter({ hasText: /^dev-b$/ })).toBeVisible();

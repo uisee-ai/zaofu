@@ -64,7 +64,15 @@ def run(args: argparse.Namespace) -> int:
         if expired:
             actions.append(f"Cleaned {expired} expired nonces")
 
-    # 3. Remove stale lock if the harness session is gone
+    # 3. Reap orphaned private tmux server if its owner is dead
+    from zf.runtime.tmux_socket import read_tmux_socket_metadata, reap_orphaned_tmux_server
+
+    socket_meta = read_tmux_socket_metadata(state_dir)
+    if socket_meta.get("socket_path"):
+        if reap_orphaned_tmux_server(Path(socket_meta["socket_path"])):
+            actions.append(f"Reaped orphaned private tmux server ({socket_meta['socket_path']})")
+
+    # 4. Remove stale lock if the harness session is gone
     lock_path = state_dir / "loop.lock"
     if lock_path.exists():
         from zf.runtime.transport import make_transport, TmuxTransport
@@ -75,7 +83,14 @@ def run(args: argparse.Namespace) -> int:
                 raise RuntimeError("missing zf.yaml")
             transport = make_transport(config)
         except Exception:
-            transport = TmuxTransport(TmuxSession(session_name="zf"))
+            fallback_sock = Path(socket_meta["socket_path"]) if socket_meta.get("socket_path") else None
+            transport = TmuxTransport(
+                TmuxSession(
+                    session_name=str(socket_meta.get("session_name") or "zf"),
+                    socket_path=fallback_sock,
+                    remain_on_exit=(fallback_sock is not None),
+                )
+            )
         if not transport.is_session_running():
             try:
                 PathGuard.assert_under(lock_path, state_dir)

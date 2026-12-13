@@ -1268,3 +1268,63 @@ def test_public_routes_omit_worker_conversations_from_ledger_and_historical_inde
     assert private not in json.dumps(_worker_signal_index(state))
     assert read_model.hydrate_event_by_id(state, "agent.text")[1].payload["text"] == private
     assert client.get(f"{base}/events/public").json()["event"]["payload"]["summary"] == public
+
+
+def test_agent_session_history_finds_old_thread_message_beyond_3200_other_thread_events(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    state_dir = tmp_path / ".zf"
+    _write_line(state_dir / "events.jsonl", ZfEvent(
+        type="user.message",
+        id="evt-target-first",
+        payload={
+            "target": "kanban-agent",
+            "runtime_delivery": "headless",
+            "message": "early thread question",
+            "project_id": "proj-scope",
+            "conversation_id": "kanban-agent:proj-scope",
+            "thread_key": "main",
+            "backend": "codex-headless",
+        },
+    ))
+    for idx in range(3500):
+        _write_line(state_dir / "events.jsonl", ZfEvent(
+            type="agent.session.part.delta",
+            id=f"evt-noise-{idx:04d}",
+            payload={
+                "project_id": "proj-scope",
+                "conversation_id": "kanban:proj-scope",
+                "thread_key": f"other-thread-{idx % 4}",
+                "run_id": f"noise-run-{idx}",
+                "delta": "noise",
+            },
+        ))
+    read_model.rebuild(state_dir)
+
+    hydrated_calls = 0
+    real_hydrate = read_model.hydrate_event_at
+
+    def counted_hydrate(*args, **kwargs):
+        nonlocal hydrated_calls
+        hydrated_calls += 1
+        return real_hydrate(*args, **kwargs)
+
+    monkeypatch.setattr(read_model, "hydrate_event_at", counted_hydrate)
+
+    page = read_model.agent_session_history(
+        state_dir,
+        surface="kanban_agent",
+        thread_id="kanban:proj-scope",
+        project_id="proj-scope",
+        conversation_id="kanban:proj-scope",
+        limit=160,
+    )
+
+    assert page is not None
+    assert [item["id"] for item in page["items"]] == ["evt-target-first"]
+    assert page["has_more"] is False
+    assert page["next_before_seq"] == 1
+    assert hydrated_calls == 1
+    assert page["items"][0]["payload"]["conversation_id"] == "kanban:proj-scope"
+    assert page["items"][0]["payload"]["thread_key"] == "kanban:proj-scope"

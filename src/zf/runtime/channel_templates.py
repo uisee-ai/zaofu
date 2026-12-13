@@ -16,7 +16,7 @@ from zf.runtime.channel_contracts import (
 )
 
 
-TEMPLATE_VERSION = "2026-11-02.1"
+TEMPLATE_VERSION = "2026-12-13.1"
 WRITER_PROFILES = {
     "artifact_writer",
     "project_writer",
@@ -162,8 +162,7 @@ CHANNEL_TEMPLATES: dict[str, dict[str, Any]] = {
                 skills=(
                     "zf-channel-discussion-participant",
                     "zf-channel-discussion-synthesizer",
-                    "zf-cr",
-                    "zf-harness-design-impl-game-review",
+                    "zf-project-suggest",
                 ),
             ),
             _member(
@@ -178,14 +177,14 @@ CHANNEL_TEMPLATES: dict[str, dict[str, Any]] = {
                 "dev_reviewer",
                 skills=(
                     "zf-channel-discussion-participant",
-                    "zf-harness-design-impl-game-review",
+                    "zf-project-suggest",
                 ),
             ),
             _member(
                 "critic",
                 skills=(
                     "zf-channel-discussion-participant",
-                    "zf-harness-gate-evaluator",
+                    "zf-project-suggest",
                 ),
             ),
         ],

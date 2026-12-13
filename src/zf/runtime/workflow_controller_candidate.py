@@ -50,17 +50,51 @@ def materialize_controller_candidate(
             base_path=base_path, short_spec=short_spec, requirement=requirement or {},
         )
         return _write_candidate(base_path, request_id, documents)
-    if ("plan_critic_enabled" in parameters or "plan_review" in parameters) and "lanes" not in parameters:
+    _prd_fast_keys = frozenset({"prd_readiness", "plan_mode", "skip_scan", "change_surface"})
+    is_prd_fast_path = family == "PrdFlow" and bool(_prd_fast_keys & parameters.keys())
+    if ("plan_critic_enabled" in parameters or "plan_review" in parameters) and "lanes" not in parameters and not is_prd_fast_path:
         raise ValueError("plan_critic_enabled requires explicit existing lanes")
     if "stage_teams" in parameters and family != "PrdFlow":
         raise ValueError("stage_teams requires PrdFlow")
-    if family not in {"IssueFlow", "PrdFlow", "RefactorFlow"} or not ({"lanes", "stage_teams"} & parameters.keys()):
+    if family not in {"IssueFlow", "PrdFlow", "RefactorFlow"} or not ({"lanes", "stage_teams"} & parameters.keys() or is_prd_fast_path):
         return base_path
     documents = list(yaml.safe_load_all(base_path.read_text(encoding="utf-8")))
     matches = [d for d in documents if isinstance(d, dict) and d.get("kind") == family]
     if len(matches) != 1 or not isinstance(matches[0].get("spec"), dict):
         raise ValueError("controller synthesis requires exactly one existing selected Flow")
     spec = matches[0]["spec"]
+    fast_path_changed = False
+    if is_prd_fast_path:
+        for param_key, spec_key in (
+            ("prd_readiness", "prdReadiness"),
+            ("plan_mode", "planMode"),
+            ("skip_scan", "skipScan"),
+            ("change_surface", "changeSurface"),
+        ):
+            if param_key in parameters and parameters[param_key] not in (None, ""):
+                val = parameters[param_key]
+                if spec.get(spec_key) != val:
+                    spec[spec_key] = val
+                    spec.pop(param_key, None)
+                    fast_path_changed = True
+        if "plan_review" in parameters and "lanes" not in parameters:
+            from zf.core.config.plan_review import resolve_plan_review
+
+            raw_pr = parameters["plan_review"]
+            pr_param = (
+                {"mode": raw_pr, "reason": "approved PRD preview uses OA task-map compilation with Kernel mechanical gate"}
+                if isinstance(raw_pr, str) and raw_pr.strip().lower() == "none"
+                else raw_pr
+            )
+            policy = resolve_plan_review({"plan_review": pr_param})
+            if spec.get("planReview") != policy:
+                spec["planReview"] = policy
+                spec.pop("plan_review", None)
+                spec.pop("planCriticEnabled", None)
+                spec.pop("plan_critic_enabled", None)
+                fast_path_changed = True
+        if "lanes" not in parameters and "stage_teams" not in parameters:
+            return _write_candidate(base_path, request_id, documents) if fast_path_changed else base_path
     if "stage_teams" in parameters:
         from zf.core.config.stage_teams import normalize_stage_teams
         spec["stageTeams"] = normalize_stage_teams(parameters["stage_teams"])

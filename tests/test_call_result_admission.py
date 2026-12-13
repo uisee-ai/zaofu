@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from zf.core.events.log import EventLog
 from zf.core.events.model import ZfEvent
 from zf.core.events.writer import EventWriter
@@ -516,8 +518,9 @@ def test_selected_fanout_aggregate_without_child_refs_requires_output_repair(
     assert operation["status"] != "settled"
 
 
+@pytest.mark.parametrize("snapshot_defaults", [False, True])
 def test_goal_closure_admission_accepts_current_identity_and_rejects_stale(
-    tmp_path: Path,
+    tmp_path: Path, snapshot_defaults: bool,
 ) -> None:
     admission, operations = _runtime(tmp_path)
     claim_descriptor = write_immutable_json_sidecar(
@@ -564,15 +567,24 @@ def test_goal_closure_admission_accepts_current_identity_and_rejects_stale(
         operation_type="agent",
         request={"goal": "GOAL-1", "generation": "generation-1"},
     )
+    payload = _goal_closure_payload(claim_descriptor=claim_descriptor, upstream_ref=upstream_ref)
+    if snapshot_defaults:
+        payload["goal_closure_result"].update(
+            product_acceptance_required=False,
+            provider_qualification_required=False,
+            provider_qualification_status="not_required",
+            product_acceptance_spec_ref="",
+            product_acceptance_spec_digest="",
+            product_acceptance_report_ref="",
+            product_acceptance_report_digest="",
+            product_acceptance_verdict="",
+        )
     current = admission.report_legacy_result(
         ZfEvent(
             type="judge.child.completed",
             actor="judge-prd",
             correlation_id="run-1",
-            payload=_goal_closure_payload(
-                claim_descriptor=claim_descriptor,
-                upstream_ref=upstream_ref,
-            ),
+            payload=payload,
         ),
         mode="blocking",
         operation={

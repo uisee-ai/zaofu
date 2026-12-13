@@ -198,7 +198,7 @@ def test_task_conversation_guidance_is_bound_to_the_current_task(
     assert ("matching delivery receipt" in prompt) is bound
 
 
-def test_system_prompt_requires_exact_artifact_lineage_for_create_task(
+def test_turn_requires_exact_artifact_lineage_for_create_task(
     state_dir: Path,
     tmp_path: Path,
 ) -> None:
@@ -207,7 +207,10 @@ def test_system_prompt_requires_exact_artifact_lineage_for_create_task(
         project_root=tmp_path,
     )
 
-    prompt = agent._system_prompt("read_only")
+    prompt = agent._system_prompt("read_only") + agent._build_prompt(
+        message="Prepare a handoff", task_id="T1",
+        context={"operation_kind": "channel_turn", "requested_action": "create-task"},
+    )
 
     assert "contract.spec_ref" in prompt
     assert "contract.source_ref" in prompt
@@ -1514,6 +1517,9 @@ def test_headless_permission_snapshot_blocking_drift_prevents_resume(
     assert result.provider_session_id == "old-session"
     assert result.permission_drift["status"] == "blocking"
     assert "cwd" in result.error
+    saved = store.load(scope="project", task_id="TASK-DRIFT")["providers"]["claude-headless"]
+    assert saved["provider_session_id"] == "old-session"
+    assert saved["workdir"] == saved["permission_snapshot"]["cwd"] == "/tmp/old-project"
 
 
 def test_chat_orchestrator_can_use_claude_headless_backend(
@@ -2920,3 +2926,21 @@ def test_create_task_proposal_requires_title():
     assert proposal["action"] == "create-task"
     assert proposal["valid"] is False
     assert "title is required" in proposal["validation_error"]
+
+def test_action_methods_follow_bindings_not_catalog_or_keywords(state_dir, tmp_path):
+    agent = KanbanHeadlessAgent(state_dir=state_dir, project_root=tmp_path)
+    system = agent._system_prompt("read_only")
+    assert len(system.encode()) <= 6000
+    assert "without action_proposal or plan_request JSON" in system
+    assert "Never mutate" in system and "workflow action token" in system
+    context = {"workflow_route_catalog": ["x"], "canonical_channel_prds": {"items": ["x"]},
+               "channel_profile_catalog": {"name": "x"}, "thread_context": {"prior": "x"}}
+    ordinary = agent._build_prompt(message="说明如何创建任务", task_id="", context=context)
+    assert "Past decisions grant no permissions" in ordinary
+    assert "headless_actions.md" in ordinary
+    assert "contract.handoff_artifacts" not in ordinary and "parameters may contain" not in ordinary
+    task = agent._build_prompt(message="continue", task_id="T1", context=context)
+    assert "parameters may contain" in task and "Profile registration" not in task
+    repair = agent._build_prompt(message="revise", task_id="", context={"plan_discussion": {"id": "p"}})
+    assert "Before saving the PRD" in repair and "Profile registration" in repair
+    assert "Action guide (fully included" in repair and "headless_actions.md" not in repair

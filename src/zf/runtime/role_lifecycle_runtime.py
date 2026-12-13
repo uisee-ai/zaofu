@@ -302,12 +302,18 @@ class RoleLifecycleRuntimeMixin:
                 if str(locked_meta.get("lifecycle_state") or "") == "active":
                     raise
 
+            from zf.runtime.session_archival import was_intentionally_rotated_fresh
             registry = self._role_lifecycle_registry()
             meta = registry.instance_meta().get(role.instance_id, {})
+            intentional_fresh_rotation = was_intentionally_rotated_fresh(meta)
             previous = str(meta.get("lifecycle_state") or "dormant")
             if previous not in _INACTIVE_LIFECYCLE_STATES:
                 previous = "suspended" if meta.get("spawned_at") else "dormant"
-            transition = "resuming" if previous == "suspended" else "activating"
+            transition = (
+                "resuming"
+                if previous == "suspended" and not intentional_fresh_rotation
+                else "activating"
+            )
             started = self._now()
             registry.update_instance_meta(
                 role.instance_id,
@@ -448,7 +454,7 @@ class RoleLifecycleRuntimeMixin:
                 force=True,
             )
             is_resume = self._latest_role_launch_is_resume(role.instance_id)
-            if previous == "suspended" and not is_resume:
+            if previous == "suspended" and not is_resume and not intentional_fresh_rotation:
                 self._emit_role_lifecycle_event(
                     "role.lifecycle.continuity.downgraded",
                     role,

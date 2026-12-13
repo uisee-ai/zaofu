@@ -151,9 +151,18 @@ def settle_admitted_operation_attempt(
             row
             for row in candidates
             if str(row.get("dispatch_id") or "") in dispatch_candidates
+            or str(row.get("attempt_id") or "") in dispatch_candidates
         ]
+        explicit_execution_ids = {
+            str(source_payload.get(key) or "").strip()
+            for key in ("dispatch_id", "attempt_id")
+            if str(source_payload.get(key) or "").strip()
+        }
+        source_run_id = str(source_payload.get("run_id") or "").strip()
         if matched:
             candidates = matched
+        elif explicit_execution_ids or (source_run_id and source_run_id != run_id):
+            return False
     if not candidates:
         return False
     current = max(
@@ -190,6 +199,7 @@ def settle_admitted_operation_attempt(
         ),
         retryable=False if terminal == "failed" else None,
         recovery_owner="workflow" if terminal == "failed" else "",
+        clear_failure=(terminal == "succeeded"),
     )
     if row is None:
         return False
@@ -264,22 +274,17 @@ def settle_terminal_operation_attempt(
         and (not task_id or str(row.get("task_id") or "") == task_id)
     ]
     source_attempt_id = str(payload.get("source_attempt_id") or "").strip()
-    if source_attempt_id:
-        candidates = [
-            row
-            for row in candidates
-            if source_attempt_id
-            in {
-                str(row.get("attempt_id") or ""),
-                str(row.get("dispatch_id") or ""),
-            }
-        ]
-    else:
-        candidates = [
-            row
-            for row in candidates
-            if _attempt_existed_when_event_occurred(row, event)
-        ]
+    # A redriven operation can reuse the pre-delivery dispatch identifier.
+    # Only the canonical attempt id uniquely identifies an incarnation.
+    candidates = [
+        row for row in candidates
+        if (
+            source_attempt_id and source_attempt_id == str(row.get("attempt_id") or "")
+        ) or (
+            (not source_attempt_id or source_attempt_id == str(row.get("dispatch_id") or ""))
+            and _attempt_existed_when_event_occurred(row, event)
+        )
+    ]
     active = [
         row for row in candidates
         if str(row.get("status") or "") in {"prepared", "delivering", "sent"}
@@ -324,6 +329,7 @@ def settle_terminal_operation_attempt(
         failure_class="" if superseded else provider_failure or "workflow_operation_terminal",
         retryable=False,
         recovery_owner=recovery_owner,
+        clear_failure=superseded,
     )
     if row is None:
         return False

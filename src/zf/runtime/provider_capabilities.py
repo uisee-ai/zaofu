@@ -1,4 +1,4 @@
-"""Read-only provider/backend capability projection."""
+"""Read-only provider/backend capability projection across Kanban, Terminal, and workflow."""
 
 from __future__ import annotations
 
@@ -7,11 +7,17 @@ from datetime import datetime, timezone
 from typing import Any
 
 from zf.core.config.backend_identity import canonical_backend_id
+from zf.core.config.provider_registry import (
+    get_provider_descriptor,
+    provider_family,
+    target_headless_backends,
+    target_workflow_backends,
+)
 from zf.runtime.backend import BackendCapabilities, get_adapter
 
 
-ADAPTER_BACKENDS = ("claude-code", "codex", "mock", "python")
-HEADLESS_BACKENDS = ("deterministic", "claude-headless", "codex-headless")
+ADAPTER_BACKENDS = (*target_workflow_backends(), "mock", "python")
+HEADLESS_BACKENDS = ("deterministic", *target_headless_backends())
 
 
 def project_provider_capabilities(
@@ -59,8 +65,11 @@ def project_provider_capabilities(
 def provider_capability_for_backend(backend: str) -> dict[str, Any]:
     backend = canonical_backend_id(backend)
     if backend in ADAPTER_BACKENDS:
-        caps = get_adapter(backend).capabilities
-        return _adapter_capability(backend, caps)
+        try:
+            caps = get_adapter(backend).capabilities
+            return _adapter_capability(backend, caps)
+        except ValueError:
+            return _descriptor_workflow_capability(backend)
     if backend == "deterministic":
         return _static_capability(
             backend,
@@ -71,47 +80,80 @@ def provider_capability_for_backend(backend: str) -> dict[str, Any]:
             test_mode=True,
             available=True,
         )
-    if backend in {"claude-headless", "codex-headless"}:
-        family = "claude" if backend.startswith("claude") else "codex"
+    desc = get_provider_descriptor(backend)
+    if desc is not None and backend == desc.headless_id:
         return _static_capability(
             backend,
-            label="Claude headless" if family == "claude" else "Codex headless",
-            family=family,
+            label=f"{desc.label} headless",
+            family=desc.family,
             surface="headless",
             source="headless",
-            native_resume=True,
+            native_resume=desc.supports_native_resume_kanban,
             streaming=True,
-            stream_json=True,
+            stream_json=(desc.kanban_protocol in {"claude_agent_sdk", "codex_app_server", "acp", "stream_json_canary"}),
             cancel=True,
             interrupt=True,
-            tools=True,
-            cost=True,
-            context_usage=True,
+            tools=(desc.kanban_protocol != "stream_json_canary"),
+            cost=bool(desc.cost_provider),
+            context_usage=desc.family in {"claude", "codex"},
             interactive_input="durable_next_turn",
             confidence="configured_provider",
+            protocol=desc.kanban_protocol,
+            target_matrix=desc.target_matrix,
+            opaque_session_id=desc.opaque_session_id,
+            supports_model_catalog=desc.supports_model_catalog,
+            supports_model_selection=desc.supports_model_selection,
+            supports_background_activity=desc.supports_background_activity,
         )
     return _static_capability(
         backend or "unknown",
         label=backend or "unknown",
-        family="unknown",
+        family=provider_family(backend),
         surface="unknown",
         source="unknown",
         confidence="unknown",
     )
 
 
+def _descriptor_workflow_capability(backend: str) -> dict[str, Any]:
+    desc = get_provider_descriptor(backend)
+    if desc is None:
+        return _static_capability(
+            backend, label=backend, family="unknown", surface="terminal", source="descriptor",
+        )
+    return _static_capability(
+        backend,
+        label=desc.label,
+        family=desc.family,
+        surface="terminal",
+        source="descriptor",
+        native_resume=desc.supports_native_resume_workflow,
+        tools=True,
+        cost=bool(desc.cost_provider),
+        context_usage=desc.supports_usage_reader_workflow,
+        interactive_input="provider_managed",
+        native_same_turn_input=True,
+        confidence="declared_only",
+        protocol="tui",
+        target_matrix=desc.target_matrix,
+        opaque_session_id=desc.opaque_session_id,
+        supports_model_selection=desc.supports_model_selection,
+    )
+
+
 def _adapter_capability(backend: str, caps: BackendCapabilities) -> dict[str, Any]:
-    family = "claude" if backend == "claude-code" else "codex" if backend == "codex" else "mock"
+    desc = get_provider_descriptor(backend)
     test_mode = backend in {"mock", "python"}
+    family = "mock" if test_mode else (desc.family if desc is not None else provider_family(backend))
+    label = (
+        {"mock": "Mock", "python": "Python/mock"}.get(backend, backend)
+        if test_mode
+        else (desc.label if desc is not None else backend)
+    )
     return {
         **_static_capability(
             backend,
-            label={
-                "claude-code": "Claude Code",
-                "codex": "Codex",
-                "mock": "Mock",
-                "python": "Python/mock",
-            }.get(backend, backend),
+            label=label,
             family=family,
             surface="mock" if test_mode else "terminal",
             source="adapter",
@@ -121,12 +163,14 @@ def _adapter_capability(backend: str, caps: BackendCapabilities) -> dict[str, An
             tools=not test_mode,
             cost=bool(caps.context_usage_reader and not test_mode),
             context_usage=caps.context_usage_reader,
-            interactive_input=(
-                "none" if test_mode else "provider_managed"
-            ),
+            interactive_input="none" if test_mode else "provider_managed",
             native_same_turn_input=not test_mode,
             test_mode=test_mode,
             confidence="adapter_static",
+            protocol="mock" if test_mode else "tui",
+            target_matrix=bool(desc and desc.target_matrix),
+            opaque_session_id=bool(desc.opaque_session_id) if desc is not None else True,
+            supports_model_selection=bool(desc.supports_model_selection) if desc is not None else False,
         ),
         "per_turn_hook": caps.per_turn_hook,
         "session_start_hook": caps.session_start_hook,
@@ -162,6 +206,12 @@ def _static_capability(
     test_mode: bool = False,
     available: bool | None = None,
     confidence: str = "conservative",
+    protocol: str = "",
+    target_matrix: bool = False,
+    opaque_session_id: bool = True,
+    supports_model_catalog: bool = False,
+    supports_model_selection: bool = False,
+    supports_background_activity: bool = False,
 ) -> dict[str, Any]:
     return {
         "backend": backend,
@@ -170,14 +220,20 @@ def _static_capability(
         "family": family,
         "surface": surface,
         "source": source,
+        "protocol": protocol,
+        "target_matrix": target_matrix,
         "available": available,
         "availability": (
             "available" if available is True
             else "unavailable" if available is False
             else "not_checked"
         ),
+        "availability_reason": "",
+        "cli_version": "",
+        "verification_status": "declared",
         "native_resume": native_resume,
         "resume": native_resume,
+        "opaque_session_id": opaque_session_id,
         "streaming": streaming,
         "stream_json": stream_json,
         "cancel": cancel,
@@ -187,6 +243,9 @@ def _static_capability(
         "context_usage": context_usage,
         "interactive_input": interactive_input,
         "native_same_turn_input": native_same_turn_input,
+        "supports_model_catalog": supports_model_catalog,
+        "supports_model_selection": supports_model_selection,
+        "supports_background_activity": supports_background_activity,
         "context": "provider_usage" if context_usage else "unknown",
         "workdir": "project",
         "test_mode": test_mode,
@@ -205,6 +264,11 @@ def _with_runtime_hints(
         available = bool(operator_backend.get("available"))
         out["available"] = available
         out["availability"] = "available" if available else "missing_command"
+        out["availability_reason"] = str(operator_backend.get("reason") or "")
+        out["cli_version"] = str(operator_backend.get("cli_version") or "")
+        out["verification_status"] = (
+            "probed" if operator_backend.get("cli_version") else "declared"
+        )
         out["default"] = bool(operator_backend.get("default"))
         out["source"] = str(operator_backend.get("source") or out.get("source") or "")
     out["roles"] = roles
@@ -234,6 +298,8 @@ def _surface_order(surface: str) -> int:
 
 
 __all__ = [
+    "ADAPTER_BACKENDS",
+    "HEADLESS_BACKENDS",
     "project_provider_capabilities",
     "provider_capability_for_backend",
 ]

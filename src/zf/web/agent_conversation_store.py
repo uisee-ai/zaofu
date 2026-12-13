@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import uuid
 from pathlib import Path
 from typing import Any
+
+_SAFE_MESSAGE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 from zf.core.security.redaction import redact_text
 from zf.core.state.atomic_io import atomic_write_text
@@ -100,16 +103,28 @@ class AgentConversationStore:
             conversation_id=conversation_id,
             thread_id=thread_id,
         )
-        message_id = message_id or _id("msg")
+        message_id = str(message_id or _id("msg")).strip()
+        if not _SAFE_MESSAGE_ID_RE.fullmatch(message_id) or ".." in message_id:
+            raise ValueError("invalid message_id")
         digest = _digest(content)
         now = utc_now()
         content_ref = f"operator/webchat-messages/{message_id}.json"
-        path = self.state_dir / content_ref
+        root = self.body_dir.resolve()
+        path = (self.state_dir / content_ref).resolve()
+        if not path.is_relative_to(root):
+            raise ValueError("invalid message_id")
         with transaction(self.state_dir) as conn:
             existing = conn.execute(
                 "SELECT * FROM webchat_message WHERE message_id = ?", (message_id,),
             ).fetchone()
             if existing is not None:
+                if (
+                    str(existing["project_id"]) != project_id
+                    or str(existing["conversation_id"]) != conversation_id
+                    or str(existing["thread_id"]) != thread_id
+                    or str(existing["role"]) != role
+                ):
+                    raise ConversationConflict("message identity belongs to another scope")
                 if str(existing["content_digest"]) != digest:
                     raise ConversationConflict("message identity reused with different content")
                 return self._public(existing, include_content=True), False

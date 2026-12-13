@@ -152,8 +152,9 @@ def test_terminal_operation_closes_attempt_and_active_read_ledger(
     )
 
 
+@pytest.mark.parametrize("source", ["", "dispatch-2"])
 def test_old_terminal_event_does_not_settle_later_redrive_attempt(
-    tmp_path: Path,
+    tmp_path: Path, source: str,
 ) -> None:
     runtime = _runtime(tmp_path)
     operation_id = "op-redrive"
@@ -168,6 +169,7 @@ def test_old_terminal_event_does_not_settle_later_redrive_attempt(
             "operation_id": operation_id,
             "request_hash": "a" * 64,
             "reason": "graceful_stop",
+            "source_attempt_id": source,
         },
     ))
     store = TaskAttemptStore(runtime.state_dir / "task_attempts.json")
@@ -193,6 +195,7 @@ def test_old_terminal_event_does_not_settle_later_redrive_attempt(
         updated_at="2026-07-31T00:00:04+00:00",
     )
 
+    reconcile_task_attempts(runtime)
     reconcile_task_attempts(runtime)
 
     current = store.get(attempt_id)

@@ -114,15 +114,15 @@ def test_cli_bootstrap_refactor_flow_copies_profile_sources_and_skills(tmp_path)
     }
     missing = sorted(enabled - vendored)
     assert not missing, f"enabled skills not vendored locally: {missing}"
-    # Self-containment must include the transitive dependency closure, not just
-    # directly-enabled skills: zf-yoke-*-role-context wrappers declare
-    # `dependencies:` (method skills) materialized on demand at runtime. If the
-    # closure isn't vendored the project breaks on another host / stale repo
-    # (2026-07-08 E2E finding). source-verification is a dep of the dev-worker
-    # wrapper and is never a directly-enabled bundle name here → proves closure.
+    # Option B: 每个阶段角色直挂 1 个自包含薄技能，bootstrap 将启用技能完整 vendor 进项目本地 skills/。
     assert "zf-yoke-dev-worker-role-context" in vendored
-    for dep in ("source-verification", "tdd-evidence", "verify-review"):
-        assert dep in vendored, f"dependency-closure skill not vendored: {dep}"
+    for expected in (
+        "zf-document-reading",
+        "zf-yoke-planner-role-context",
+        "zf-yoke-test-evaluator-role-context",
+        "zf-goal-closure-judge-contract",
+    ):
+        assert expected in vendored, f"enabled workflow skill not vendored: {expected}"
     report = build_config_inspection_report(
         config,
         config_path=tmp_path / "zf.yaml",

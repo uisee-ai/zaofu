@@ -666,7 +666,7 @@ _ACTION_ALIASES = {
 # Moved verbatim to operator_contract.CANONICAL_ACTIONS (kept import-aliased
 # so every existing _CANONICAL_ACTIONS reference keeps working).
 _CANONICAL_ACTIONS = CANONICAL_ACTIONS
-_ALLOWED_WEB_ACTIONS = set(_ACTION_ALIASES)
+_ALLOWED_WEB_ACTIONS = set(_ACTION_ALIASES) | set(PROJECT_OPERATOR_CONTROLLED_ACTIONS) | set(CANONICAL_ACTIONS)
 _CHANNEL_DISCUSSION_MODES = CHANNEL_DISCUSSION_MODES
 _OPERATOR_MANAGERS: dict[str, OperatorSessionManager] = {}
 _WEB_SESSION_COOKIE = "zf_web_session"
@@ -715,6 +715,15 @@ def create_app(
     )
     default_project_opened_at = datetime.now(timezone.utc).isoformat()
 
+    from functools import partial
+    from zf.web.main_bot_handoff import install_handoff_guard
+
+    resolve_chat_project = partial(
+        _resolve_api_project, default_project_id=default_project_id, default_state_dir=state_dir,
+        default_config=config, default_project_root=project_root,
+    )
+    install_handoff_guard(app, resolve_chat_project, _web_mutation_auth_error, _web_session_cookie)
+
     app.include_router(workflow_request_routes.build_workflow_request_router(
         default_project_id=default_project_id,
         default_state_dir=state_dir,
@@ -728,14 +737,19 @@ def create_app(
     from zf.web.webchat_routes import build_webchat_router
     from zf.web.webchat_runtime import durable_webchat_enabled
 
+    def dispatch_queue(context: Any, source_turn: dict[str, Any]) -> dict[str, Any] | None:
+        if not durable_webchat_enabled():
+            return None
+        return safe_dispatch_next_durable_webchat_queue(
+            state_dir=context.state_dir,
+            writer=EventWriter(event_log_from_project(context.state_dir, config=context.config)),
+            durable_run=source_turn, backend=str(source_turn.get("backend") or ""),
+            permission_profile=normalize_kanban_permission_profile(source_turn.get("permission_profile")),
+            project_root=context.project_root, config=context.config, chat_handler=_handle_chat_orchestrator,
+        )
+
     app.include_router(build_webchat_router(
-        resolve_ctx=lambda project_id: _resolve_api_project(
-            project_id,
-            default_project_id=default_project_id,
-            default_state_dir=state_dir,
-            default_config=config,
-            default_project_root=project_root,
-        ),
+        resolve_ctx=resolve_chat_project,
         mutation_auth_error=_web_mutation_auth_error,
         session_cookie=_web_session_cookie,
         resume_turn=(
@@ -748,19 +762,12 @@ def create_app(
             if durable_webchat_enabled()
             else None
         ),
-        dispatch_queue=(
-            lambda context, source_turn: safe_dispatch_next_durable_webchat_queue(
-                state_dir=context.state_dir,
-                writer=EventWriter(event_log_from_project(context.state_dir, config=context.config)),
-                durable_run=source_turn,
-                backend=str(source_turn.get("backend") or ""),
-                permission_profile=normalize_kanban_permission_profile(source_turn.get("permission_profile")),
-                project_root=context.project_root,
-                config=context.config,
-                chat_handler=_handle_chat_orchestrator,
-            ) if durable_webchat_enabled() else None
-        ),
+        dispatch_queue=dispatch_queue,
     ))
+    from zf.web.main_bot_routes import build_main_bot_router
+    app.include_router(build_main_bot_router(dispatch_queue=dispatch_queue, resolve_ctx=resolve_chat_project, default_project_id=default_project_id, mutation_auth_error=_web_mutation_auth_error, session_cookie=_web_session_cookie, web_action=_web_action))
+    from zf.web.delivery_workbench_routes import build_delivery_workbench_router
+    app.include_router(build_delivery_workbench_router(resolve_ctx=lambda project_id: _resolve_api_project(project_id, default_project_id=default_project_id, default_state_dir=state_dir, default_config=config, default_project_root=project_root)))
     from zf.web.artifact_query_routes import build_artifact_query_router
 
     app.include_router(build_artifact_query_router(
@@ -2935,6 +2942,15 @@ def create_app(
         )
         if not envelope["ok"]:
             return JSONResponse(envelope, status_code=int(envelope["_status_code"]))
+        if request.headers.get("x-zf-receipt-id"):
+            from zf.web.main_bot_receipts import bind_action_receipt
+
+            denied = await asyncio.to_thread(
+                bind_action_receipt, request, context.state_dir, project_id, action_name, envelope,
+                x_idempotency_key, _web_mutation_auth_error, _web_session_cookie(request),
+            )
+            if denied is not None:
+                return denied
         # OBS-A5-1: _web_action runs the action synchronously — for a sync:true
         # turn that is the whole headless run (observed 525s), which would block
         # the uvicorn event loop and freeze every other GET/SSE for its duration.
@@ -3844,6 +3860,14 @@ def create_app(
     )
 
     app.include_router(terminal_routes.build_terminal_router(resolve_ctx=_delivery_trace_ctx, authorize_mutation=_web_mutation_auth_error, host_config=terminal_routes.terminal_host_config(config)))
+
+    from zf.web.session_control_routes import build_session_control_router
+
+    app.include_router(build_session_control_router(
+        resolve_ctx=_delivery_trace_ctx,
+        authorize_mutation=_web_mutation_auth_error,
+        read_only=read_only,
+    ))
 
     # Overview pulse bands (overview-pulse.v1) — same sibling-router pattern.
     from zf.web.overview_pulse import build_overview_pulse_router
@@ -6030,13 +6054,16 @@ def _web_action(
         return response
 
     if canonical_action == "chat-orchestrator":
+        chat_payload = dict(request_payload)
+        if project_id and not str(chat_payload.get("project_id") or "").strip():
+            chat_payload["project_id"] = project_id
         response = _handle_chat_orchestrator(
             state_dir,
             writer,
             requested=requested,
             action=canonical_action,
             requested_action=action_name,
-            payload=request_payload,
+            payload=chat_payload,
             project_root=project_root,
             config=config,
         )
@@ -6564,21 +6591,10 @@ def _validate_action_payload(
             return plan_error
         backend = str(payload.get("backend") or "").strip()
         if backend:
-            allowed = {
-                "deterministic",
-                "codex",
-                "claude",
-                "claude-code",
-                "claude-headless",
-                "claude-code-headless",
-                "claude_headless",
-                "codex-headless",
-                "codex-app-server",
-                "codex_headless",
-                "kimi-headless-canary",
-            }
-            if backend not in allowed:
-                return "backend must be deterministic, codex, claude-code, claude-headless, codex-headless, or kimi-headless-canary"
+            from zf.core.config.provider_registry import canonical_headless_backend_id
+
+            if backend != "deterministic" and not canonical_headless_backend_id(backend):
+                return "backend must be deterministic or a supported headless provider"
     if action in _HUMAN_DECISION_ACTIONS:
         if not str(payload.get("decision_token") or payload.get("approval_ref") or "").strip():
             return "decision_token is required"
@@ -7326,6 +7342,9 @@ def _run_headless_kanban_agent_turn(
             project_root=project_root,
             config=config,
         )
+        turn_request = (
+            AgentTurnStore(state_dir).get(durable_run.turn_id)["request"] if durable_run else {}
+        )
         result = agent.run_turn(
             backend=backend,
             message=message,
@@ -7347,16 +7366,9 @@ def _run_headless_kanban_agent_turn(
                 "current_channel_group": channel_group_context,
                 "workflow_context": workflow_context,
                 "attachment_refs": payload.get("attachment_refs") or [],
-                "conversation_summary": (
-                    durable_run
-                    and AgentTurnStore(state_dir).get(durable_run.turn_id)
-                    .get("request", {}).get("compact_summary", {})
-                ) or {},
-                "agent_profile": (
-                    durable_run
-                    and AgentTurnStore(state_dir).get(durable_run.turn_id)
-                    .get("request", {}).get("agent_profile", {})
-                ) or {},
+                "conversation_summary": turn_request.get("compact_summary") or {},
+                "thread_context": turn_request.get("thread_context") or {},
+                "agent_profile": turn_request.get("agent_profile") or {},
             },
             on_message=delta_emitter.emit,
             thinking_level=thinking_level,
@@ -7450,6 +7462,11 @@ def _run_headless_kanban_agent_turn(
     )
     plan_started_at = provider_completed_at
     origin_message_event_id = str(payload.get("plan_origin_message_event_id") or "")
+    from zf.web.main_bot_prd_actions import register_headless_prd
+    result = register_headless_prd(
+        result, state_dir=state_dir, project_root=project_root, writer=writer,
+        turn_started=turn_started, message=message, payload=payload,
+    )
     prior_events = writer.event_log.read_all()
     result, action_proposal = plan_runtime.prepare_headless_action_reply(
         result, events=prior_events, payload=payload, message=message,
@@ -7461,17 +7478,14 @@ def _run_headless_kanban_agent_turn(
     task_candidates = TaskStore(state_dir / "kanban.json").list_all()
     task_binding_digests, task_contract_errors, workflow_route_eligibility = (
         plan_runtime.task_contract_context_for_plan(
-            task_candidates,
-            config=config,
-            project_root=project_root,
+            task_candidates, config=config, project_root=project_root,
         )
     )
     plan_draft, action_proposal = plan_runtime.prepare_headless_plan_draft(
         prior_events, answer=result.reply, action_proposal=action_proposal,
         project_id=project_id, conversation_id=conversation_id,
         thread_key=thread_key, fallback_thread_id=result.thread_id,
-        turn_id=turn_id, backend=backend,
-        provider_session_id=result.provider_session_id,
+        turn_id=turn_id, backend=backend, provider_session_id=result.provider_session_id,
         originating_message_event_id=origin_message_event_id or user_message.id,
         requirement_source_cutoff_event_id=user_message.id,
         task_id=task_id,
@@ -7499,7 +7513,9 @@ def _run_headless_kanban_agent_turn(
         "usage": result.usage,
         "status": result.status,
         "error": result.error,
-        "permission_profile": permission_profile, **turn_outcome,
+        "permission_profile": permission_profile,
+        **({"telemetry": dict(result.telemetry)} if result.telemetry else {}),
+        **turn_outcome,
     }
     try:
         from zf.runtime.agent_session_output import apply_agent_output_contract

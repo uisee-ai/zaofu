@@ -46,10 +46,10 @@ Workspace answers “what do I need to do?”:
 | Inbox | proposals, exceptions, and notices requiring owner judgment | what semantic or action decision needs a human |
 | Tasks | Kanban, Task contract, and detail | where is this Goal/PRD/Issue/Refactor now |
 | Workflows | Needs decision, Active, and History | which exact proposal can be approved and which Run is active |
-| Agents | role/provider/worker, usage, cost, skills, context | who is working and who is stuck or near a context boundary |
+| Agent Monitor | role/provider/worker, usage, cost, skills, context | who is working and who is stuck or near a context boundary |
 | Automations | Daily/Weekly/Project Monitor schedules | when it runs and whether its last execution succeeded |
 
-A practical route is Overview -> Inbox -> Tasks -> Workflows, with Agents as an execution drill-down.
+A practical route is Overview -> Inbox -> Tasks -> Workflows, with Agent Monitor as an execution drill-down.
 
 ## 3. Tasks: From Board to Evidence
 
@@ -217,3 +217,129 @@ uv run zf doctor
 ```
 
 For browser validation and real E2E, see [Web Maintenance and E2E Validation](operations/web-maintainer-validation.en.md).
+
+### Start and switch conversations
+
+- The thread list starts closed. Select **+** beside the title to start a project chat. Open the adjacent menu and choose **New scratch chat** for a temporary conversation.
+- Select the thread list button to show project navigation, conversations and chat side by side. The list stays open while you search, switch conversations or type. Select the same button to close it. Reloading starts with the list closed.
+- A dot indicates unread updates. The number counts conversations that need your input. When space is limited, the list and the context panel take turns. On phones, selecting a conversation returns to the chat.
+
+### Review requirements and track workflows in chat
+
+1. Ask Main Agent to turn the discussion into a PRD. A registered revision appears below the reply that produced it. Chat text and Markdown files alone do not submit a draft. Use **More chat actions** (⋯) for manual publication or history.
+2. Choose **Review requirements** to read the first draft or compare a revision with its verified predecessor. **View context** opens the affected section. Quote a section or a selection within one section to add it to the composer. Esc returns to the conversation with the draft intact. Reselect outdated quotes before sending.
+3. **Confirm & match** creates or associates a task. The reply records the version, actor, time and task link. Preview a route, change it, or defer the choice. If no routes match, address the missing inputs and match again. Execution still requires approval.
+4. Prepare the plan and check the steps, roles, outputs and acceptance criteria. Ask the agent to adjust it or approve and start. Resume a prepared proposal from the original reply or **Workflow history**. Task and idea creation use the same plan without requiring a PRD or opening Raw YAML.
+5. Configuration changes are applied and committed to local Git before submission. Parameter-only plans leave the configuration intact. A linked draft pauses the previous pending proposal until it is reviewed again after withdrawal. Submitted runs keep their original snapshots.
+6. Wait for run evidence after submission. Open the receipt to follow the same request or use Operations to inspect blockers and evidence. Completed deliveries remain in the conversation.
+
+Use the global Web Terminal to manage project terminals. To resume a conversation in the selected worktree, open ⋯ and choose **Continue in Terminal**. When there is no matching native session, **New terminal in this worktree** opens a standalone session without chat history.
+
+### Send follow-ups during a reply
+
+The composer has one primary button. Click ↑ to send. During a reply the empty composer shows ■ to stop. Typing or attaching a file brings back ↑. Esc stops the turn and keeps the draft. Open menus and input methods handle keys first.
+
+- Enter queues the next turn by default. Use ⌘ Enter or Ctrl Enter to add text to the current turn. Hold the modifier to preview the alternate action. Shift Enter adds a line. Swap the defaults in **Settings → Chat input**.
+- Attachments and conversations without live updates use the next turn. Send code review notes or page annotations after the turn finishes. Answer questions and approvals on their own cards.
+- The queue appears after admission. Drag a handle or focus it and press ↑ or ↓ to reorder. Edit a message with Enter to save or Esc to cancel. The edit lock lasts two minutes. If the page closes unexpectedly, dispatch can resume with the last saved message after expiry. Remove a queued message to cancel it.
+- When available, choose **Send to current turn** on an item. Use ⌘ Shift Enter or Ctrl Shift Enter to send the first queued text without touching your draft. With the default queue preference and an empty composer, ⌘ Enter or Ctrl Enter also sends that item.
+- After a rejection, review the draft or queued item. If delivery is unconfirmed, check the result and execution history before sending again. A delivery receipt confirms input only.
+
+### Inspect a reply and its changes
+
+- Follow the status above a reply. Elapsed time starts with the first execution attempt and includes later waits and retries. Select the duration to inspect the operations. A request for approval, an interruption and a failure have distinct labels.
+- Select **View changes** below a reply to compare the snapshots taken before and after that turn. Reading a file does not count as an edit. Binary changes contribute to file counts only. The summary requires both snapshots.
+- Hover the original question or focus its actions with the keyboard and select **Edit from here**. Without a matching snapshot you can only return the prompt to the composer. To save a snapshot manually, open **⋯ → Snapshot history**.
+- Expand **Workflow steps** on the delivery card to see up to 24 recent steps. Only role instances with evidence of execution count as active. The workflow may still be running when the reply ends.
+- In the same browser tab, new replies and deliveries in other conversations get an unread marker. Opening a conversation clears its marker. Refreshing restores the last conversation.
+
+### Fix a page in a Git worktree
+
+1. Choose the worktree and branch below the composer. Open **Worktree service** and review the directory, source and command. Only approve trusted scripts. They run as your local user. A remembered approval expires when you switch worktrees or the version changes.
+2. Optional setup uses `project.scripts.setup` in `zf.yaml`. Setup requiring an environment occupancy check needs Linux procfs. The foreground server must read the assigned `HOST=127.0.0.1` and `PORT`. It uses `scripts.dev` or `scripts.start` in the selected worktree's `package.json`. Check the log if the address remains unconfirmed. You can edit without a launch command.
+3. Choose **Open**, select incorrect text on the service home page and describe the expected behavior. For client-side rendering, use a local `mcp/playwright:latest` Docker image. Review the offline, redacted layout. Choose whether to share the URL, element location and cropped image before attaching the note to the original chat. Keep credentials out of notes.
+4. **Diff** shows changes since HEAD or a turn with both snapshots. Select deleted lines by their original line numbers. Confirm a Node or pytest test file to run local project code, which can change files. Run the same test before and after the fix. Older results are marked stale.
+5. Reopen the same service and choose **Recheck last annotation**. Compare the page, diff and test results separately. Only the home page is read. Clicks, sign-in and payments remain unverified. Reselect the target if the service, worktree or page context changes.
+6. To undo a turn, preview it in **⋯ → Snapshot history**. Chat-only rewind leaves all files intact. Stop this worktree’s service and writers before restoring files. Review the paths to overwrite. Restoration preserves the Git index and newly added files. Refresh a stale preview before confirming.
+
+### Recover work and hand it over
+
+Check the delivery message in the original conversation. Use **Thread workflows** to resume a pending review. Acceptance, execution, correction requests and delivery readiness are separate states. Reloading the page restores progress from the ledger.
+
+- **Try verified version** opens a supported static project at its verified commit. Compare the short hash with the checkout. Use the worktree service below the composer to inspect local changes. Isolated previews do not persist scores across sessions.
+- **Give feedback** adds the version and preview size to your draft. **Plan next change** captures the new behavior, what to preserve and what to retest. Review the baseline before sending. Stash drafts you want to keep before reloading.
+- **Recovery** shows eligible retries for an active run. After termination, an operator can review a frozen candidate before confirming a linked successor. Without an eligible candidate, review the existing work before making a new request.
+
+Open the chat sidebar and choose **Operations**. Check the branch and worktree below the composer first.
+
+- **Run status** takes you back to the original question and its revision. Inspect each worker’s blockers, changes and reported costs. Review what will repeat before confirming a retry. A verification retry preserves the implementation. Rework repeats implementation and checks. A receipt confirms the request only. After a disconnect, check the receipt in the original browser before sending again.
+- **Evidence** separates explicit issue and PR links from chat mentions. Past checks show commands, versions and original output. Retest when the environment changes. Cleanup preview explains which worktrees to keep. Project memory shows the excerpts available to new conversations.
+- **Plan a change** offers impact analysis or an execution recommendation. Read-only Codex and Claude calls may incur charges. Review the tasks, files, tests and reasoning before adding them to your draft. Repeat the analysis if the inputs change.
+- **Bug** accepts symptoms, expectations and known steps. You can opt in to sharing an attached screenshot or a page annotation. Remove sensitive material first. Review the draft, then authorize a test in Diff and compare the same test before and after the fix.
+- **Delivery review** in Run status separates requirements, independent tests, CI, open decisions and risks. Acceptance remains manual.
+
+Both people need project access. In the original conversation and worktree, open **Handoff** and identify each browser. The writer reserves writes, enters the recipient’s browser ID and describes the next step. Finish active turns, queues, terminals, services and tests before offering a handoff. The recipient refreshes and reviews the goal, directory, changes and checks before accepting. Refresh the offer after changes. The lock covers controlled Web writes. Approval rights stay separate. External editors and CLIs remain independent. Release or transfer ownership before switching browsers or clearing site data.
+
+At widths up to 920 pixels, threads and Operations each use the chat area. Press Escape or close the panel to return to the preserved draft. Review suggestions before sending them.
+
+Read-only analysis uses the model and effort selected in chat. Recompute advice after changing either setting. In Past checks, expand a verified repair and choose **Compare with current worktree**. The failed attempt, passing rerun and repair diff must still be available. Review the suggested retest against the current version and environment. Earlier success cannot establish a new result.
+
+Delivery review lists parallel implementation commits, verification, judgment and uncommitted changes separately. Previous CI checks retain earlier commits. A missing current result for the same checkout, repository, step and check remains a risk. A passing run cannot clear another pending or failed run on the same commit.
+
+**Before upgrading a managed deployment**, release outstanding worktree locks and handoffs. Registration now binds the authenticated gateway identity and browser. Register again after switching accounts. Older browser credentials do not establish which user owned the lock.
+
+### Wait for a CI check
+
+Open **Operations**, choose **CI**, then **Wait for a CI check**. Register the repository, run ID, step and check against the selected worktree’s HEAD. Give only the trusted runner the displayed POST URL and the check-specific `X-ZF-CI-Token` header. The token is returned once and expires after 24 hours. Remove it from the panel after copying. Keep credentials out of logs and chat.
+
+POST JSON to that URL. Match the first five fields exactly and replace the placeholder with the full commit ID.
+
+```json
+{
+  "repository": "shop/orders",
+  "head": "<full-commit-id>",
+  "run_id": "run-6",
+  "step": "verify",
+  "check": "integration",
+  "result": "failed",
+  "summary": "Order total mismatch",
+  "source_ref": "orders/6/log",
+  "failed_tests": ["total.test.cjs"]
+}
+```
+
+Use `passed`, `failed` or `needs_input`. Missing summaries or source references return 422. Supply the missing evidence and retry. Identical callbacks count once. Conflicting results return 409. Refresh CI to investigate failures. The callback updates the original check only. Repair, approval and release require separate actions.
+
+#### Report a check from GitHub Actions
+
+Install a reviewed copy of the [reporter](../../scripts/report-github-actions.py) on a dedicated, ephemeral trusted runner where repository code cannot change it. This example assumes a protected `main` branch and a separate `verify` job. Add `report` under your existing `jobs` and adjust the branch, runner label and trusted origin. Restrict the runner group and environment to trusted workflows and protected branches. The reporting job requires no checkout and runs no PR code or test artifacts. See [GitHub Actions security guidance](https://docs.github.com/en/actions/reference/security/secure-use).
+
+1. Require approval for the protected `zf-ci-report` environment. Start the workflow and check the [built-in run variables](https://docs.github.com/en/actions/reference/workflows-and-actions/variables). In ZaoFu, register `GITHUB_REPOSITORY`, the numeric `GITHUB_RUN_ID`, step `verify` and check `integration`. The worktree HEAD must match the full `GITHUB_SHA`.
+2. Before approving the reporting job, store the full POST URL and check token as environment secrets `ZF_CI_CALLBACK_URL` and `ZF_CI_TOKEN`. Inject them only into the reporting step. Isolate concurrent runs and remove the secrets after use. Pin `ZF_CI_TRUSTED_ORIGIN` independently to the HTTPS origin with any nondefault port and no trailing slash. Local testing may use HTTP on a loopback IP such as `http://127.0.0.1:8002`.
+3. Approve the job and refresh CI in the original conversation. The script maps [upstream job results](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#needs-context) `success` and `failure` to `passed` and `failed`. It includes a summary and a link to the specific run attempt. Skipped, cancelled and unknown results stay unresolved.
+
+```yaml
+jobs:
+  # Keep the existing verify job here. It needs no callback credentials.
+  report:
+    needs: verify
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' &&
+          github.ref == 'refs/heads/main' &&
+          (needs.verify.result == 'success' || needs.verify.result == 'failure') }}
+    permissions: {}
+    runs-on: [self-hosted, zf-ci-report]
+    environment: zf-ci-report
+    steps:
+      - name: Report CI to ZaoFu
+        env:
+          ZF_CI_TRUSTED_ORIGIN: https://zf.example.org
+          ZF_CI_CALLBACK_URL: ${{ secrets.ZF_CI_CALLBACK_URL }}
+          ZF_CI_TOKEN: ${{ secrets.ZF_CI_TOKEN }}
+          ZF_CI_STEP: verify
+          ZF_CI_CHECK: integration
+          ZF_CI_RESULT: ${{ needs.verify.result }}
+        run: python3 -I /opt/zaofu/scripts/report-github-actions.py
+```
+
+Exit code 0 means the check was reported, including when the tests failed. Output contains the check ID, status and duplicate flag. Redirects, delivery failures and inconsistent receipts produce a nonzero exit code. A GitHub rerun keeps the run ID and changes `GITHUB_RUN_ATTEMPT`. Once a result has been recorded, start a new run and register a new check to preserve the earlier evidence.

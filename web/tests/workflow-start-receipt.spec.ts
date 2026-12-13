@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { installUiFixture } from "./ui-alignment.fixture";
 
 test("an accepted request awaiting the consumer does not claim the workflow started", async ({ page }) => {
   await page.goto("/?fixture=agent-session");
@@ -12,16 +13,24 @@ test("an accepted request awaiting the consumer does not claim the workflow star
 
 for (const proposedBackend of [undefined, "claude-headless"]) {
   test(`pending proposal preserves its backend (${proposedBackend ?? "unspecified"})`, async ({ page }) => {
-    await page.addInitScript((token) => {
-      localStorage.setItem("zf.webActionToken", token);
+    const { errors } = await installUiFixture(page);
+    await page.addInitScript(() => {
+      localStorage.setItem("zf.webActionToken", "test-token");
       localStorage.setItem("zf.operatorBackend", "codex-headless");
-    }, process.env.ZF_WEB_ACTION_TOKEN_FOR_TEST ?? "test-token");
+    });
+    await page.route("**/main-bot/overview*", (route) => route.fulfill({ json: {
+      project_id: "ui-review", conversation_id: "kanban-agent:ui-review", default_thread_id: "orders",
+      threads: [{ thread_id: "orders", title: "Orders", bucket: "active" }],
+      counts: {}, child_activities: [], git_hooks: {},
+    } }));
+    const submissions: Record<string, unknown>[] = [];
     await page.route("**/kanban-agent/pending-proposals", (route) => route.fulfill({
       json: {
         schema_version: "kanban-agent.pending-proposals.v1",
-        items: [{
+        items: submissions.length ? [] : [{
           proposal_event_id: "evt-backend-proposal",
           proposal_id: "backend-proposal",
+          thread_key: "orders",
           action: "workflow-start",
           valid: true,
           title: "Start workflow",
@@ -29,17 +38,23 @@ for (const proposedBackend of [undefined, "claude-headless"]) {
         }],
       },
     }));
-    let submitted: Record<string, unknown> | undefined;
     await page.route("**/actions/workflow-start", async (route) => {
-      submitted = route.request().postDataJSON().payload;
+      submissions.push(route.request().postDataJSON().payload);
       await route.fulfill({ json: { ok: true, status: "accepted", run_id: "workflow-test" } });
     });
-    await page.goto("/");
-    await page.getByRole("button", { name: "Open zaofu", exact: true }).click();
-    await page.getByLabel("Pending proposals").getByRole("button", { name: "Start workflow", exact: true }).click();
-    await expect.poll(() => submitted).toBeDefined();
-    expect(submitted?.backend).toBe(proposedBackend);
-    expect(submitted?.task_id).toBe("TASK-PROPOSED");
-    expect(submitted?.proposal_event_id).toBe("evt-backend-proposal");
+    await page.goto("/?project=ui-review&page=chat");
+    const proposal = page.getByTestId("mb-workflow-start-proposal");
+    await expect(proposal).toHaveAttribute("data-proposal-event-id", "evt-backend-proposal");
+    await proposal.getByTestId("mb-launch-workflow-btn").click();
+    const receipt = page.getByTestId("mb-action-receipt-banner");
+    await expect(receipt).toContainText("Workflow start requested (workflow-test)");
+    await expect(receipt).not.toContainText("Workflow started");
+    await expect(proposal).toHaveCount(0);
+    expect(submissions).toHaveLength(1);
+    expect(submissions[0].backend).toBe(proposedBackend);
+    expect(submissions[0]).toMatchObject({
+      task_id: "TASK-PROPOSED", proposal_event_id: "evt-backend-proposal", thread_id: "orders",
+    });
+    expect(errors).toEqual([]);
   });
 }

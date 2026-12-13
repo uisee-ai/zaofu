@@ -172,7 +172,9 @@ def build_channel_provider_prompt(
             "complete authoritative evidence set. "
             f"{tool_constraint}Apply the supplied context_pack.skill_guidance "
             "as methods within the response contract and source requirements; "
-            "method guidance does not add product scope or grant actions. Derive the required response solely "
+            "method guidance does not add product scope or grant actions. Apply only the current phase. "
+            "When a method calls for unavailable evidence, identify the gap without claiming inspection. "
+            "Derive the required response solely "
             "from the supplied context_pack and trigger message."
         )
     if repair_context:

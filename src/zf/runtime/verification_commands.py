@@ -60,7 +60,10 @@ def normalize_verification_commands(
                 f"duplicate verification command id {command_id!r}"
             )
         seen_ids.add(command_id)
-        timeout = _positive_int(record.get("timeout_seconds"), default=900)
+        try:
+            timeout = _positive_int(record.get("timeout_seconds"), default=900)
+        except VerificationCommandError as exc:
+            raise VerificationCommandError(f"[{command_id}] {exc}") from exc
         normalized = {
             "id": command_id,
             "command": command,
@@ -295,6 +298,8 @@ def command_digest(command: str) -> str:
 def _positive_int(value: Any, *, default: int) -> int:
     if value in (None, ""):
         return default
+    if type(value) not in (int, str):
+        raise VerificationCommandError("timeout_seconds must be an integer")
     try:
         parsed = int(value)
     except (TypeError, ValueError) as exc:

@@ -470,7 +470,13 @@ def build_workflow_request_router(
             git_blockers=preparation_git_diagnostics(context.project_root),
         )
         effective_result["status"] = preparation["status"]
+        from zf.runtime.prd_review import prd_review_state
+        from zf.web.workflow_review_history import proposal_history
+
+        proposal, previous = proposal_history(context.state_dir, events, result, proposal)
         body = redact_obj({
+            "previous_proposal": previous,
+            **prd_review_state(events, "" if lifecycle.get("submitted") else effective_result["task_id"]),
             "ok": True,
             "status": effective_result.get("status"),
             "result": effective_result,

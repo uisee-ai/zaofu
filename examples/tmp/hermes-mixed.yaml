@@ -573,7 +573,6 @@ roles:
   permission_mode: bypass
   skills:
   - hermes-web-tui-verification
-  - test-driven-development
   stages:
   - refactor_scan
   publishes:
@@ -757,7 +756,6 @@ roles:
   - hermes-gateway-adapter-porting
   - hermes-web-tui-verification
   - python-to-typescript-migration
-  - test-driven-development
   stages:
   - independent_test
   publishes:
@@ -775,7 +773,6 @@ roles:
   - hermes-gateway-adapter-porting
   - hermes-web-tui-verification
   - python-to-typescript-migration
-  - test-driven-development
   stages:
   - independent_test
   publishes:
@@ -793,7 +790,6 @@ roles:
   - hermes-gateway-adapter-porting
   - hermes-web-tui-verification
   - python-to-typescript-migration
-  - test-driven-development
   stages:
   - independent_test
   publishes:
@@ -811,7 +807,6 @@ roles:
   - hermes-gateway-adapter-porting
   - hermes-web-tui-verification
   - python-to-typescript-migration
-  - test-driven-development
   stages:
   - independent_test
   publishes:

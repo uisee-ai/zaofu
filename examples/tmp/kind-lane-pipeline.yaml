@@ -27,7 +27,7 @@ spec:
     skillsByStage:
       impl: [code-refactoring]
       review: [requesting-code-review]
-      verify: [test-driven-development]
+      verify: []
   schemaProfile: refactor-flow/v1
 ---
 apiVersion: zaofu.dev/v1

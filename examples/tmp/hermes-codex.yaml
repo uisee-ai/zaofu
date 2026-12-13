@@ -653,7 +653,6 @@ roles:
   permission_mode: bypass
   skills:
   - hermes-web-tui-verification
-  - test-driven-development
   - hermes-deepscan-artifact-planning
   stages:
   - plan
@@ -883,7 +882,6 @@ roles:
   - hermes-gateway-adapter-porting
   - hermes-web-tui-verification
   - python-to-typescript-migration
-  - test-driven-development
   - hermes-artifact-handoff-integrity
   stages:
   - verify
@@ -902,7 +900,6 @@ roles:
   - hermes-gateway-adapter-porting
   - hermes-web-tui-verification
   - python-to-typescript-migration
-  - test-driven-development
   - hermes-artifact-handoff-integrity
   stages:
   - verify
@@ -921,7 +918,6 @@ roles:
   - hermes-gateway-adapter-porting
   - hermes-web-tui-verification
   - python-to-typescript-migration
-  - test-driven-development
   - hermes-artifact-handoff-integrity
   stages:
   - verify
@@ -940,7 +936,6 @@ roles:
   - hermes-gateway-adapter-porting
   - hermes-web-tui-verification
   - python-to-typescript-migration
-  - test-driven-development
   - hermes-artifact-handoff-integrity
   stages:
   - verify
@@ -959,7 +954,6 @@ roles:
   - hermes-gateway-adapter-porting
   - hermes-web-tui-verification
   - python-to-typescript-migration
-  - test-driven-development
   - hermes-artifact-handoff-integrity
   stages:
   - verify

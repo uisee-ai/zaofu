@@ -25,6 +25,8 @@ import type {
   KeyboardEvent as ReactKeyboardEvent,
   PointerEvent as ReactPointerEvent,
 } from "react";
+import { useUiPreferences } from "../../app/UiPreferences";
+import { matchesTerminalHandoff, terminalBindingKey, terminalHandoffBlocker } from "./handoff";
 import type { ThemeMode } from "../../app/sharedTypes";
 import { TerminalView } from "./TerminalView";
 import {
@@ -38,6 +40,7 @@ import {
 } from "./terminalModel";
 import type {
   TerminalAttachmentMode,
+  TerminalHandoffRequest,
   TerminalProvider,
   TerminalSession,
 } from "./types";
@@ -46,10 +49,14 @@ import "./terminal.css";
 
 import type { QuoteDestinationProps } from "./TerminalQuote";
 
+export type { TerminalHandoffRequest } from "./types";
+
 interface TerminalDrawerProps extends QuoteDestinationProps {
   onClose: () => void;
   projectId: string;
   themeMode: ThemeMode;
+  handoff?: TerminalHandoffRequest | null;
+  onHandoffConsumed?: () => void;
 }
 
 interface TerminalTabsState {
@@ -70,6 +77,9 @@ interface TerminalConnectionState {
 const PROVIDER_LABELS: Record<TerminalProvider, string> = {
   "claude-code": "Claude Code",
   codex: "Codex",
+  dsh: "DeepSeek Harness",
+  qoder: "Qoder",
+  antigravity: "Antigravity CLI",
   opencode: "OpenCode",
   pi: "Pi",
 };
@@ -119,8 +129,11 @@ function connectionTone(session: TerminalSession, connection?: TerminalConnectio
   return "pending";
 }
 
-export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, onQuote }: TerminalDrawerProps) {
+export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, onQuote, handoff, onHandoffConsumed }: TerminalDrawerProps) {
   const { page, loading, busy, error, refresh, create, rename, stop } = useTerminalSessions(projectId);
+  const { t } = useUiPreferences();
+  const [handoffError, setHandoffError] = useState("");
+  const consumedHandoffIdRef = useRef<string>("");
   const activeSessions = useMemo(
     () => activeTerminalSessions(page?.sessions ?? []),
     [page?.sessions],
@@ -175,7 +188,7 @@ export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, on
     initializedTabsRef.current = true;
     setTabs((current) => {
       let openIds = reconcileOpenTerminalTabs(current.openIds, page.sessions);
-      if (firstProjection && restoredTabsRef.current === null && openIds.length === 0) {
+      if (firstProjection && !handoff && restoredTabsRef.current === null && openIds.length === 0) {
         openIds = activeSessions.map((session) => session.session_id);
       }
       const activeId = openIds.includes(current.activeId)
@@ -186,7 +199,7 @@ export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, on
       }
       return { activeId, openIds };
     });
-  }, [activeSessions, page]);
+  }, [activeSessions, handoff, page]);
 
   useEffect(() => {
     if (!initializedTabsRef.current) return;
@@ -269,11 +282,13 @@ export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, on
   }, []);
 
   function activateSession(sessionId: string) {
+    setHandoffError("");
     setTabs((current) => ({ ...current, activeId: sessionId }));
     setActionsMenuOpen(false);
   }
 
   function openExistingSession(sessionId: string) {
+    setHandoffError("");
     setTabs((current) => ({
       activeId: sessionId,
       openIds: openTerminalTab(current.openIds, sessionId),
@@ -282,6 +297,7 @@ export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, on
   }
 
   async function createSession(provider: TerminalProvider) {
+    setHandoffError("");
     const slot = `${provider.replace(/[^a-z0-9]/g, "-")}-${Date.now().toString(36)}`;
     const ordinal = activeSessions
       .filter((session) => session.provider === provider).length + 1;
@@ -301,6 +317,54 @@ export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, on
       // useTerminalSessions owns the user-facing error state.
     }
   }
+
+  useEffect(() => {
+    if (!handoff || loading || consumedHandoffIdRef.current === handoff.requestId) return;
+    let cancelled = false;
+    const consume = async () => {
+      const binding = await terminalBindingKey(handoff);
+      if (cancelled) return;
+      consumedHandoffIdRef.current = handoff.requestId;
+      onHandoffConsumed?.();
+      setHandoffError("");
+      if (handoff.projectId !== projectId || !page?.enabled || !page.capability.available) return;
+      const blocker = terminalHandoffBlocker(page, handoff);
+      if (blocker) {
+        setHandoffError(blocker);
+        return;
+      }
+      const native = handoff.providerSessionId;
+      const existing = native && activeSessions.find(session => matchesTerminalHandoff(session, handoff, binding));
+      if (existing) {
+        openExistingSession(existing.session_id);
+        return;
+      }
+      const slot = `mb-${handoff.requestId}`;
+      try {
+        const session = await create(handoff.provider, slot, handoff.title, {
+          link_mode: native ? "resume" : "standalone",
+          resume_native: Boolean(native),
+          resume_provider_session_id: native,
+          linked_binding_key: binding,
+          checkout_id: handoff.checkoutId,
+        });
+        if (consumedHandoffIdRef.current !== handoff.requestId) return;
+        if (session.slot !== slot || !matchesTerminalHandoff(session, handoff, binding)) {
+          setHandoffError("Could not verify the terminal session. Reopen the chat and try again.");
+          return;
+        }
+        openExistingSession(session.session_id);
+      } catch {
+        // The terminal hook displays errors such as the single-writer lock.
+      }
+    };
+    void consume().catch(() => {
+      if (cancelled) return;
+      setHandoffError("Could not verify the terminal session. Reopen the chat and try again.");
+      onHandoffConsumed?.();
+    });
+    return () => { cancelled = true; };
+  }, [activeSessions, create, handoff, loading, onHandoffConsumed, page, projectId]);
 
   function beginRename(session: TerminalSession) {
     setRenamingSessionId(session.session_id);
@@ -480,6 +544,9 @@ export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, on
                         aria-hidden="true"
                       />
                       <span className="web-terminal-tab-label">{session.title}</span>
+                      <small data-provider-label={session.provider}>
+                        {PROVIDER_LABELS[session.provider] ?? session.provider} · {session.project_id}
+                      </small>
                       {session.state === "active" && session.agent_status && (
                         <small data-agent-status={session.agent_status}>
                           {{ idle: "Idle", working: "Working", blocked: "Needs input", done: "Done" }[session.agent_status]}
@@ -711,6 +778,7 @@ export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, on
             This Project has no supported Coding Agent provider in its effective configuration.
           </div>
         ) : null}
+        {handoffError && <div className="web-terminal-notice is-error" role="alert">{t(handoffError)}</div>}
         {error ? <div className="web-terminal-notice is-error">{error}</div> : null}
 
         <div className="web-terminal-panels">

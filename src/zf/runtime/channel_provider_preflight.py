@@ -12,10 +12,16 @@ from zf.runtime.preflight import probe_provider_auth
 CHANNEL_DISPATCH_POLICIES = frozenset({"auto", "trigger_only"})
 _FAKE_BACKENDS = frozenset({"fake", "mock", "deterministic", "python"})
 _PROVIDER_COMMANDS = {
-    "codex": "codex",
-    "codex-headless": "codex",
-    "claude-code": "claude",
-    "claude-headless": "claude",
+    "codex": ("codex",),
+    "codex-headless": ("codex",),
+    "claude-code": ("claude",),
+    "claude-headless": ("claude",),
+    "dsh": ("dsh",),
+    "dsh-headless": ("dsh",),
+    "qoder": ("qoder", "qodercli"),
+    "qoder-headless": ("qoder", "qodercli"),
+    "antigravity": ("agy",),
+    "antigravity-headless": ("agy",),
 }
 
 
@@ -67,18 +73,21 @@ def channel_provider_preflight(
                 "detail": "deterministic backend does not require external auth",
             })
             continue
-        command = _PROVIDER_COMMANDS.get(backend)
-        if command is None:
+        commands = _PROVIDER_COMMANDS.get(backend)
+        if commands is None:
             detail = f"no bounded readiness probe is registered for {backend!r}"
             checks.append({"backend": backend, "status": "blocked", "detail": detail})
             blockers.append(f"{backend}: {detail}")
             continue
-        if command_lookup(command) is None:
-            detail = f"command missing: {command!r}"
+        if not any(command_lookup(cmd) is not None for cmd in commands):
+            detail = f"command missing: {commands[0]!r}"
             checks.append({"backend": backend, "status": "blocked", "detail": detail})
             blockers.append(f"{backend}: {detail}")
             continue
-        probe_backend = "codex" if backend.startswith("codex") else "claude-code"
+        from zf.core.config.provider_registry import get_provider_descriptor
+
+        desc = get_provider_descriptor(backend)
+        probe_backend = desc.workflow_id if (desc is not None and desc.workflow_id) else backend
         ok, detail = auth_probe(probe_backend)
         checks.append({
             "backend": backend,

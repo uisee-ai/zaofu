@@ -165,12 +165,30 @@ def normalize_plan_request_revision(
     return {**request, "revision": revision}
 
 
+def _submitted_prd_plans(events: Iterable[ZfEvent]) -> set[str]:
+    """A prepared workflow can be submitted without answering the old route picker."""
+    by_task: dict[str, str] = {}
+    closed: set[str] = set()
+    for event in events:
+        if not event.task_id or event.origin not in {"", "kernel"}:
+            continue
+        if event.type in {"main_bot.prd.approved", "main_bot.prd.rematched"}:
+            plan = event.payload.get("workflow_plan_event_id")
+            if plan and event.payload.get("task_id") == event.task_id:
+                by_task[event.task_id] = str(plan)
+        elif (event.type == "workflow.submit.accepted" and event.task_id in by_task
+              and event.payload.get("request_id") and event.correlation_id == event.payload["request_id"]):
+            closed.add(by_task[event.task_id])
+    return closed
+
+
 def pending_kanban_plan_requests(
     events: Iterable[ZfEvent],
 ) -> list[dict[str, Any]]:
     """Fold requested/answered events into the current Plan inbox."""
     latest: dict[str, dict[str, Any]] = {}
-    answered_event_ids: set[str] = set()
+    events = list(events)
+    answered_event_ids = _submitted_prd_plans(events)
     answered_revisions: set[tuple[str, int]] = set()
     for event in events:
         payload = event.payload if isinstance(event.payload, dict) else {}
@@ -446,6 +464,8 @@ def plan_request_gate(
     if source is None:
         return {"ok": False, "status": "plan_request_not_found"}
     source_payload = source.payload if isinstance(source.payload, dict) else {}
+    if source_payload.get("source") == "main-bot-prd-approve" and source.id in _submitted_prd_plans(event_list):
+        return {"ok": False, "status": "workflow_already_submitted"}
     request = _event_request(source_payload)
     source_request_id = str(request.get("request_id") or source.id)
     source_revision = _revision(request.get("revision"))

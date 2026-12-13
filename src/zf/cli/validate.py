@@ -483,7 +483,11 @@ def _run_cold_start(config_path: Path) -> int:
                 f"research_route_contract={contract_error}"
             )
 
-    provider_results = run_preflight_checks(config, check_provider_auth=True)
+    provider_results = run_preflight_checks(
+        config,
+        check_provider_auth=True,
+        check_environment_readiness=True,
+    )
     provider_failures = [
         result for result in provider_results
         if result.name == "provider_auth_readiness" and not result.ok
@@ -491,6 +495,14 @@ def _run_cold_start(config_path: Path) -> int:
     for failure in provider_failures:
         print(f"  [FAIL] {failure.name}: {failure.detail}")
         handoff_fatal.append(f"{failure.name}={failure.detail}")
+
+    advisory_names = {"codex_model_readiness", "web_terminal_herdr", "reader_sandbox_capability"}
+    advisory_results = [r for r in provider_results if r.name in advisory_names]
+    if advisory_results:
+        print("\nHost & Tooling Readiness (advisory):")
+        for adv in advisory_results:
+            tag = "PASS" if adv.ok else "WARN"
+            print(f"  [{tag}] {adv.name}: {adv.detail}")
 
     # EVAL-BACKEND-ISOLATION-001: warn when adversarial roles share
     # backend with dev/builder (self-confirmation bias risk).

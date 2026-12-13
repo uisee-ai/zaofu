@@ -1,0 +1,28 @@
+.mb-service-trigger, .mb-service-panel button {
+  display: inline-flex; align-items: center; gap: 5px; font: inherit; color: inherit;
+  border: 1px solid transparent; background: transparent; border-radius: 5px; padding: 2px;
+}
+.mb-service-panel {
+  position: absolute; z-index: 5; inset-inline-end: 0; bottom: calc(100% + 7px);
+  display: grid; gap: 10px; width: min(430px, 100%); max-height: min(62vh, 510px);
+  overflow-y: auto; overflow-wrap: anywhere; box-sizing: border-box; padding: 14px;
+  color: var(--text-primary); line-height: 1.5; background: var(--surface-1);
+  border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 6px 22px var(--shadow);
+}
+.mb-service-panel :is(header, footer, label), .mb-service-steps, .mb-service-steps span {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+}
+.mb-service-panel header strong { flex: 1; }
+.mb-service-panel :is(p, pre) { margin: 0; }
+.mb-service-panel pre {
+  background: var(--surface-2); max-height: 160px; overflow: auto; border-radius: 6px;
+  padding: 8px; white-space: pre-wrap; font-size: inherit;
+}
+.mb-service-panel code, .mb-service-steps { color: var(--text-secondary); }
+.mb-service-steps [data-done="true"] svg { color: var(--brand); }
+.mb-service-panel [role="alert"] { color: var(--danger); }
+.mb-service-panel footer button { padding: 5px 8px; border-color: var(--border); }
+.mb-service-panel button:disabled { opacity: .5; cursor: not-allowed; }
+.mb-service-panel button:enabled:hover, .mb-service-trigger:hover, .mb-service-trigger[aria-expanded="true"] {
+  background: var(--surface-2); color: var(--text-primary); cursor: pointer;
+}

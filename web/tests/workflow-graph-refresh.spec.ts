@@ -19,7 +19,7 @@ async function setup(page: Page) {
   });
 }
 async function open(page: Page) {
-  await page.goto("/tests/inbox-workflow.html?surface=graph-refresh");
+  await page.goto("/tests/inbox-workflow.html?surface=graph-refresh&graph=workflow");
   // The component normally lives in a bounded workspace; this standalone
   // harness must provide the same containing height for its ResizeObserver.
   await page.locator("#root").evaluate(element => { element.style.height = "100vh"; });

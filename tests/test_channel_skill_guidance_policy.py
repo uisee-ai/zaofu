@@ -86,3 +86,86 @@ def test_project_role_definition_keeps_full_companions(tmp_path):
     role.write_text("Consult the full document method for every handoff.")
     refs = materialize(tmp_path, "phase-v1")
     assert methods(build(tmp_path, refs)) == {r["logical_ref"] for r in refs}
+
+@pytest.mark.parametrize("stage", ["question_dedup_request_id", "cross_review_request_id", "synthesis_request_id"])
+def test_opted_controller_reduces_only_qualified_method_bytes(tmp_path, stage):
+    from zf.core.config.loader import load_config
+
+    controller = load_config(Path(__file__).parents[1] / "zf-prd-v5.yaml")
+    baseline = build(tmp_path, materialize(tmp_path, "full"), stage=stage)
+    active = build(tmp_path, materialize(tmp_path, controller.channel.skill_guidance_policy), stage=stage)
+    for field in ("skill_refs", "question_ledger_digest", "semantic_source_manifest_digest"):
+        assert baseline[field] == active[field]
+
+    def size(pack):
+        return sum(len(r["content"].encode()) for r in pack["skill_guidance"])
+
+    if stage == "synthesis_request_id":
+        assert active["skill_guidance"] == baseline["skill_guidance"]
+    else:
+        assert 0 < size(active) <= size(baseline) * 0.8
+
+
+@pytest.mark.parametrize("reviewer", ["arch", "dev_reviewer", "critic"])
+def test_architecture_template_follows_target_project(tmp_path, reviewer):
+    from zf.runtime.channel_templates import CHANNEL_TEMPLATES
+
+    arch = next(m for m in CHANNEL_TEMPLATES["architecture-review"]["members"] if m["channel_role"] == reviewer)
+    missing, refs = _materialize_channel_skill_refs(
+        arch["skill_refs"], project_root=tmp_path, state_dir=tmp_path / "state",
+        config=ZfConfig(project=ProjectConfig(name="outside")),
+    )
+    assert not missing
+    names = {ref["logical_ref"] for ref in refs}
+    assert "skills/zf-project-suggest/SKILL.md" in names
+    assert not {"skills/zf-cr/SKILL.md", "skills/zf-harness-design-impl-game-review/SKILL.md"} & names
+    source = resolve_builtin_skill_source("zf-project-suggest").read_text()
+    assert "selected project" in source and "src/zf" not in source and "docs/design" not in source
+
+
+@pytest.mark.parametrize("custom", ["skill", "role", "profile", "ambiguous"])
+def test_phase_v2_preserves_unqualified_members(tmp_path, custom):
+    if custom == "skill":
+        dest = tmp_path / DOC
+        dest.parent.mkdir(parents=True)
+        dest.write_bytes(resolve_builtin_skill_source("zf-document-reading").read_bytes())
+    if custom == "role":
+        (tmp_path / "channel_roles").mkdir()
+        (tmp_path / "channel_roles/synthesizer.md").write_text("Use all methods")
+    refs = materialize(tmp_path, "phase-v2")
+    opts = dict(provenance="project_catalog") if custom == "profile" else {}
+    if custom == "ambiguous":
+        opts["extra"] = {"cross_review_request_id": "other"}
+    assert len(methods(build(tmp_path, refs, **opts))) == 5
+    assert not methods(build(tmp_path, refs, stage="adaptive_next_round_id", **opts))
+
+
+def test_omission_checks_the_omitted_body_first(tmp_path):
+    refs = materialize(tmp_path, "phase-v2")
+    assert DOC not in methods(build(tmp_path, refs))
+    Path(next(row for row in refs if row["logical_ref"] == DOC)["resolved_path"]).write_text("modified")
+    with pytest.raises(SidecarRefError) as error:
+        build(tmp_path, refs)
+    assert error.value.code == "hash_mismatch"
+
+
+def test_phase_v2_qualified_excerpts_have_distinct_source_and_delivery_hashes(tmp_path):
+    import hashlib
+
+    refs = materialize(tmp_path, "phase-v2")
+    participant = "skills/zf-channel-discussion-participant/SKILL.md"
+    original = next(row for row in refs if row["logical_ref"] == participant)
+    for stage in ("adaptive_next_round_id", "question_dedup_request_id", "cross_review_request_id"):
+        pack = build(tmp_path, refs, stage=stage)
+        selected = next(r for r in pack["skill_guidance"] if r["logical_ref"] == participant)
+        assert selected["source_sha256"] == original["sha256"]
+        assert selected["sha256"] == hashlib.sha256(selected["content"].encode()).hexdigest()
+        assert selected["sha256"] != original["sha256"]
+        assert "## 红线" in selected["content"]
+        assert ("## 冻结" in selected["content"]) == (stage == "adaptive_next_round_id")
+        assert ("## Phase 2" in selected["content"]) == (stage == "cross_review_request_id")
+        envelope = channel_context_pack_event_payload(tmp_path / "state", pack, created_by="probe")
+        replay = hydrate_channel_context_pack_payload(tmp_path / "state", envelope, strict=True)
+        assert replay["skill_guidance"] == pack["skill_guidance"]
+    complete = build(tmp_path, refs, stage="synthesis_request_id")
+    assert next(r for r in complete["skill_guidance"] if r["logical_ref"] == participant)["sha256"] == original["sha256"]

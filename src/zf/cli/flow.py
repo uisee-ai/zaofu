@@ -500,13 +500,17 @@ def draft_flow_spec(
     lanes = lanes or default_lanes_for_kind(kind)
     project = project_name or f"{kind}-flow"
     state = state_dir or f".zf-{project}"
+    root_path = project_root or Path.cwd()
+    source_text = _read_draft_source_text(root_path, source_ref)
     adapter_plan = _build_skill_adapter_plan(
         kind=kind,
-        project_root=project_root or Path.cwd(),
+        project_root=root_path,
         project_id=project,
         state_dir=Path(state),
         strictness=strictness,
         parity_scope=parity_scope,
+        objective=project_description,
+        source_text=source_text,
     )
     role_skill_bundles = _non_empty_mapping(adapter_plan.get("roleSkillBundles"))
     if kind == "issue":
@@ -834,6 +838,21 @@ def build_flow_start_proposal(
             ),
         },
     }
+
+
+def _read_draft_source_text(project_root: Path, source_ref: str) -> str:
+    raw = str(source_ref or "").strip()
+    if not raw or raw.startswith("TODO"):
+        return ""
+    candidate = Path(raw).expanduser()
+    if not candidate.is_absolute():
+        candidate = project_root / candidate
+    try:
+        if candidate.is_file():
+            return candidate.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return ""
+    return ""
 
 
 def _unique_project_name(kind: str) -> str:

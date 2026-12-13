@@ -495,9 +495,17 @@ def test_light_profile_mock_e2e_exact_verify(
     source_commits: set[str] = set()
     deliverables = {item[0]: item for item in DELIVERABLES}
     for child in impl_children:
-        _record_required_reads(state_dir, _dispatch_payload(child))
+        use_delivery = discovery_closeout and not reader_recovery_hook
+        if not use_delivery:
+            _record_required_reads(state_dir, _dispatch_payload(child))
         task_id, path, content, _lane_id = deliverables[child["task_id"]]
         workdir = Path(child["workdir"])
+        from zf.runtime.work_record import authorize_work_record
+        binding, _, pinned = authorize_work_record(
+            submitter, child["operation_id"], child["role_instance"], submit_tokens[child["role_instance"]],
+        )
+        assert pinned == workdir.resolve()
+        assert binding["operation_id"] == child["operation_id"] and binding["dispatch_id"]
         contract = json.loads(
             (state_dir / child["contract_snapshot_ref"]).read_text(encoding="utf-8")
         )
@@ -512,6 +520,61 @@ def test_light_profile_mock_e2e_exact_verify(
         source_commits.add(source_commit)
         receipt_id = f"receipt-{command['command_id']}"
         receipt_ids[task_id] = receipt_id
+        if use_delivery:
+            from contextlib import redirect_stdout
+            from io import StringIO
+
+            from zf.cli.main import main
+
+            argv = ["result", "deliver", "--operation", child["operation_id"], "--state-dir", str(state_dir),
+                    "--command", command["command"], "--accept", criterion["acceptance_id"],
+                    "--summary", f"implemented {task_id}"]
+            briefing = Path(_dispatch_payload(child)["briefing_path"]).read_text()
+            line = next(line for line in briefing.splitlines() if line.startswith("zf result deliver "))
+            rendered = shlex.split(line)[1:]
+            assert rendered[rendered.index("--command") + 1] == command["command"]
+            assert rendered[rendered.index("--accept") + 1] == criterion["acceptance_id"]
+            assert "--submit" in rendered
+            with monkeypatch.context() as scoped:
+                scoped.chdir(workdir)
+                scoped.setenv("ZF_ROLE_INSTANCE", child["role_instance"])
+                scoped.setenv("ZF_RESULT_SUBMIT_TOKEN", "invalid")
+                assert main([*argv, "--submit"]) == 1
+                scoped.setenv("ZF_RESULT_SUBMIT_TOKEN", submit_tokens[child["role_instance"]])
+                assert main([*argv, "--submit"]) == 1  # Required inputs still unread.
+                _record_required_reads(state_dir, _dispatch_payload(child))
+                assert main([*argv, "--command", "false", "--submit"]) == 1
+                assert main([*argv, "--accept", "foreign", "--submit"]) == 1
+                target.write_text("dirty")
+                assert main([*argv, "--submit"]) == 1
+                target.write_text(f"{content}\n", encoding="utf-8")
+                from zf.cli import writer_delivery
+                with scoped.context() as fail:
+                    fail.setattr(writer_delivery, "_run", lambda *_: {"exit_code": 3, "output": "failed"})
+                    assert main([*argv, "--submit"]) == 1
+                with scoped.context() as drift:
+                    original = writer_delivery._revision
+                    old = original(workdir, contract["base_commit"], child["source_branch"], contract)
+                    revisions = iter((old, old, ("f" * 40, old[1])))
+                    drift.setattr(writer_delivery, "_revision", lambda *_: next(revisions))
+                    assert main([*argv, "--submit"]) == 1
+                with redirect_stdout(StringIO()) as output:
+                    assert main(argv) == 0
+                checked = json.loads(output.getvalue())
+                assert checked["status"] == "checked"
+                ref = checked["evidence"][0]
+                body = hydrate_sidecar_ref(state_dir, ref).payload
+                assert body["exit_code"] == 0 and body["target_commit"] == source_commit
+                assert body["command"] == command["command"] and body["binding"] == binding
+                with redirect_stdout(StringIO()) as output:
+                    assert main([*argv, "--submit"]) == 0
+                submitted = json.loads(output.getvalue())
+                assert submitted["status"] == "admitted"
+                assert main([*argv, "--submit"]) == 1
+            completion = next(e for e in log.read_all() if e.id == submitted["canonical_event_id"])
+            assert completion.payload["semantic_result_profile"]["profile_id"] == "implementation"
+            orchestrator.run_once(events=[completion])
+            continue
         probe = run_contract_probe(
             state_dir=state_dir, workdir=workdir, target_commit=source_commit,
             command=command, receipt_id=receipt_id,
@@ -608,9 +671,9 @@ def test_light_profile_mock_e2e_exact_verify(
         verified_targets.add(verify_payload["target_commit"])
         verify_role = next(role for role in config.roles
                            if role.instance_id == verify_child["role_instance"])
-        verify_workdir = Path(WorkdirManager(
+        verify_workdir = WorkdirManager(
             state_dir=state_dir, project_root=tmp_path, config=config,
-        ).plan(verify_role).project_path)
+        ).effective_project_path(verify_role)
         probes = [run_contract_probe(
             state_dir=state_dir, workdir=verify_workdir,
             target_commit=verify_payload["target_commit"], command=command,
@@ -667,46 +730,65 @@ def test_light_profile_mock_e2e_exact_verify(
             "expires_at": (observed_at + timedelta(seconds=240)).isoformat(),
             "evidence_refs": [dict(product_evidence)],
         }]
-        submitted_verify = submitter.submit(
-            operation_id=verify_payload["operation_id"],
-            semantic_result={
-                "schema_version": "verification-result.v1",
-                "execution_status": "completed",
-                "verdict": "passed",
-                "verification_owner": "task_verify",
-                "verification_tier": "task_non_smoke",
-                "summary": "verified",
+        verify_body = {
+            "schema_version": "verification-result.v1",
+            "execution_status": "completed",
+            "verdict": "passed",
+            "verification_owner": "task_verify",
+            "verification_tier": "task_non_smoke",
+            "summary": "verified",
+            "evidence_refs": probe_refs,
+            "reused_command_receipt_ids": [],
+            "probe_receipts": [
+                {**probe, "probe_id": probe["receipt_id"]} for probe in probes
+            ],
+            "rework_items": [],
+            **({} if discovery_closeout else {
+                "product_acceptance_report": product_report,
+            }),
+            "requirement_results": [{
+                "acceptance_id": item["acceptance_id"],
+                "status": "passed",
+                "verification_owner": item["verification_owner"],
+                "verification_tier": item["verification_tier"],
                 "evidence_refs": probe_refs,
-                "reused_command_receipt_ids": [],
-                "probe_receipts": [
-                    {**probe, "probe_id": probe["receipt_id"]} for probe in probes
+                "findings": [],
+                "reproduction_commands": [
+                    command["command"]
+                    for command in verify_contract["verification_commands"]
+                    if command["command_id"]
+                    in item["verification_command_ids"]
                 ],
-                "rework_items": [],
-                **({} if discovery_closeout else {
-                    "product_acceptance_report": product_report,
-                }),
-                "requirement_results": [{
-                    "acceptance_id": item["acceptance_id"],
-                    "status": "passed",
-                    "verification_owner": item["verification_owner"],
-                    "verification_tier": item["verification_tier"],
-                    "evidence_refs": probe_refs,
-                    "findings": [],
-                    "reproduction_commands": [
-                        command["command"]
-                        for command in verify_contract["verification_commands"]
-                        if command["command_id"]
-                        in item["verification_command_ids"]
-                    ],
-                } for item in verify_contract["acceptance_criteria"]],
-            },
-            role_instance=verify_child["role_instance"],
-            credential=submit_tokens[verify_child["role_instance"]],
-        )
-        verify_result = next(
-            item for item in log.read_all()
-            if item.id == submitted_verify.canonical_event_id
-        )
+            } for item in verify_contract["acceptance_criteria"]],
+        }
+        if reader_recovery_hook:
+            verify_id = submitter.submit(
+                operation_id=verify_payload["operation_id"], semantic_result=verify_body,
+                role_instance=verify_child["role_instance"],
+                credential=submit_tokens[verify_child["role_instance"]],
+            ).canonical_event_id
+        else:
+            from contextlib import redirect_stdout
+            from io import BytesIO, StringIO
+            from types import SimpleNamespace
+
+            from zf.cli.main import main
+
+            instructions = verify_briefing.read_text()
+            assert "Read-only Verify" in instructions
+            success = next(line for line in instructions.splitlines()
+                           if line.startswith("zf result validate ") and "--scratch" in line)
+            argv = ["--stdin" if x == "--scratch" else x for x in shlex.split(success)[1:]]
+            assert "--submit" in argv
+            role = verify_child["role_instance"]
+            with monkeypatch.context() as scoped, redirect_stdout(StringIO()) as output:
+                scoped.chdir(verify_workdir)
+                scoped.setenv("ZF_ROLE_INSTANCE", role)
+                scoped.setenv("ZF_RESULT_SUBMIT_TOKEN", submit_tokens[role])
+                scoped.setattr("sys.stdin", SimpleNamespace(buffer=BytesIO(json.dumps(verify_body).encode())))
+                assert main(argv) == 0, output.getvalue()
+            verify_id = json.loads(output.getvalue())["canonical_event_id"]
+        verify_result = next(item for item in log.read_all() if item.id == verify_id)
         assert verify_result.payload["semantic_result_profile"] == {
             "profile_id": "task-verify" if discovery_closeout else "candidate-verify",
             "revision": "1",

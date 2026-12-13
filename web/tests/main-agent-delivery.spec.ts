@@ -1,0 +1,234 @@
+import { expect, test, type Page } from "@playwright/test";
+import { installUiFixture, openThreadSidebar } from "./ui-alignment.fixture";
+
+const commit = "6410cfa" + "1".repeat(33);
+const root = { head: "9a278a5" + "2".repeat(33), branch: "main", dirty: false };
+const digest = "c".repeat(64);
+const finished = {
+  id: "delivery", thread_id: "orders", run_id: "r1", request_id: "w1", event_id: "evt1", task_id: "T1",
+  ts: "2026-12-13T05:01:26Z", status: "completed", summary: "Fixed the narrow screen and pause controls",
+  verified: true, commit, verification_summary: "24/24", unverified: ["Physical devices"],
+  files: ["index.html", "src/game.js"], evidence_refs: ["report.json"], preview: { status: "available", digest, entry: "index.html" },
+};
+
+async function chat(page: Page, item: Record<string, unknown> = finished) {
+  const fixture = await installUiFixture(page);
+  const feed = { project_id: "ui-review", sequence: 3, root, items: [item] };
+  await page.route("**/main-bot/overview*", r => r.fulfill({ json: {
+    project_id: feed.project_id, conversation_id: "kanban-agent:ui-review", default_thread_id: "orders",
+    threads: [{ thread_id: "orders", title: "Star Harbor", bucket: "active" },
+      { thread_id: "other", title: "Other", bucket: "active" }], counts: {}, child_activities: [], git_hooks: {},
+    pending_plan_requests: [{ request_id: "plan", request_event_id: "p1", subject_type: "task_workflow", thread_key: "orders",
+      task_id: "T1", question: "Select a route", options: [{ id: "route", label: "Delivery", recommended: true,
+        submit_payload: { route_id: "delivery:prd", task_id: "T1" } }] }],
+  } }));
+  await page.route("**/main-bot/deliveries", r => r.fulfill({ json: feed }));
+  await page.goto("/?project=ui-review&page=chat");
+  const card = page.getByTestId("mb-delivery");
+  await expect(card).toBeVisible();
+  await expect(page.getByTestId("mb-workflow-plan-card")).toHaveCount(0);
+  return { ...fixture, feed, card };
+}
+
+test("delivery in the original conversation opens the verified snapshot, preserves feedback and scopes the draft", async ({page}) => {
+  const { card, errors, writes, feed } = await chat(page);
+  const opens: unknown[] = [];
+  await page.route("**/main-bot/deliveries/preview", r => {
+    opens.push(r.request().postDataJSON());
+    return r.fulfill({json: { commit, digest, entry: "index.html", files: [{ path:"index.html", sha256:"a".repeat(64) }],
+      html: '<button id="start" onclick="this.textContent=123">Start</button>' }});
+  });
+  await expect(card).toContainText("6410cfa");
+  await expect(card).toContainText("9a278a5");
+  await expect(card).toContainText("24/24");
+  const draft = page.getByTestId("mb-composer-textarea");
+  await draft.fill("Preserve this draft");
+  await page.getByTestId("mb-play-candidate").click();
+  const preview = page.getByTestId("mb-candidate-preview");
+  await expect(preview).toHaveAttribute("sandbox","allow-scripts");
+  const start = preview.contentFrame().locator("#start");
+  await start.click();
+  await expect(start).toHaveText("123");
+  expect(opens).toEqual([{thread_id:"orders",run_id:"r1",event_id:"evt1",commit,digest}]);
+  await page.getByTestId("mb-preview-feedback").click();
+  await expect(preview).toHaveCount(0);
+  await expect(draft).toHaveValue(/Preserve this draft[\s\S]*6410cfa/);
+  await card.getByTestId("mb-delivery-feedback").click();
+  expect((await draft.inputValue()).split(commit)).toHaveLength(2);
+  await openThreadSidebar(page);
+  await page.getByTestId("mb-thread-item-other").getByText("Other").click();
+  await expect(card).toHaveCount(0);
+  await expect(draft).toHaveValue("");
+  await page.getByTestId("mb-thread-item-orders").getByText("Star Harbor").click();
+  await expect(draft).toHaveValue(/Preserve this draft/);
+  await card.getByTestId("mb-next-change").click();
+  await page.getByTestId("mb-change-goal").fill("Dash on Space");
+  await page.getByTestId("mb-change-preserve").fill("High score");
+  await page.getByTestId("mb-change-regression").fill("Pause");
+  await page.getByTestId("mb-change-apply").click();
+  await expect(draft).toHaveValue(/Dash on Space[\s\S]*High score[\s\S]*Pause/);
+  feed.items = [finished, finished];
+  await page.reload();
+  await expect(card).toHaveCount(1);
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("a late event cannot regress the receipt or launch an unrelated preview", async ({page}) => {
+  const {card, feed, errors} = await chat(page);
+  let opened = 0;
+  await page.route("**/main-bot/deliveries/preview", route => {
+    opened++;
+    return route.fulfill({json:{ ...finished, commit:"not-the-same", digest, entry:"index.html", html:"<h1>Wrong project</h1>" }});
+  });
+  feed.sequence--;
+  feed.items = [{...finished, status:"running", verified:false, preview:{status:"missing"}}];
+  const refreshed = page.waitForResponse(r => r.url().endsWith("/deliveries"));
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await refreshed;
+  await card.getByTestId("mb-play-candidate").click();
+  await expect(card.getByRole("alert")).toContainText("snapshot changed");
+  await expect(page.getByTestId("mb-candidate-preview")).toHaveCount(0);
+  expect(opened).toBe(1);
+  expect(errors).toEqual([]);
+});
+
+test("continuing a stopped workflow checks eligibility first and submits the reviewed digest only once", async ({page}) => {
+  const {card} = await chat(page,{ ...finished, status:"cancelled", verified:false, can_continue:true, candidate_event_id:"freeze-1" });
+  await expect(card.getByTestId("mb-play-candidate")).toHaveCount(0);
+  const calls: unknown[] = [];
+  await page.route("**/main-bot/deliveries/continue", route => {
+    const body = route.request().postDataJSON();
+    calls.push(body);
+    return route.fulfill({json:body.confirmed ? {status:"submitted",run_id:"successor",event_id:"successor-1"}
+      : {status:"preview",commit,reviewed_digest:digest,task_ids:["T1"]}});
+  });
+  const input = {thread_id:"orders",run_id:"r1",event_id:"evt1",candidate_event_id:"freeze-1"};
+  await card.getByTestId("mb-check-continuation").click();
+  const submit = card.getByTestId("mb-confirm-continuation");
+  await expect(submit).toBeVisible();
+  expect(calls).toEqual([input]);
+  await submit.click();
+  await expect(card.getByRole("status")).toContainText("successor");
+  await expect(submit).toHaveCount(0);
+  await expect(card.getByTestId("mb-check-continuation")).toHaveCount(0);
+  expect(calls).toEqual([input,{...input,confirmed:true,reviewed_digest:digest}]);
+});
+
+test("a narrow view updates in place, preserves draft and shows missing resources without a root fallback", async ({page},info) => {
+  await page.setViewportSize({width:390,height:844});
+  const {card,feed} = await chat(page,{...finished,status:"running",verified:false,stage:"verify"});
+  const draft = page.getByTestId("mb-composer-textarea");
+  await draft.fill("Keep my notes");
+  await expect(card).toContainText("Running");
+  await expect(card.getByTestId("mb-play-candidate")).toHaveCount(0);
+  feed.sequence++;
+  feed.items = [{...finished,preview:{status:"missing",reason:"Missing game.js"}}];
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(card).toContainText("Missing game.js");
+  await expect(draft).toHaveValue("Keep my notes");
+  await expect(card.getByTestId("mb-play-candidate")).toHaveCount(0);
+  expect(await card.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
+  await page.screenshot({path:info.outputPath("missing-file.png")});
+});
+
+test("accepted, retry requested and running are separate states and lost access clears the preview", async ({page}) => {
+  const { card, feed } = await chat(page, {...finished, status:"running", verified:false, stage:"accepted", operation_status:"accepted"});
+  const activity = page.getByTestId("mb-thread-activity");
+  await expect(activity).toHaveText("Accepted");
+  await expect(card).toContainText("Accepted");
+  const retry = { ...finished, status:"running", verified:false, stage:"retry_requested", operation_status:"requested" };
+  feed.items = [retry];
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(activity).toHaveText("Retry requested");
+  await expect(card).toContainText("Retry requested");
+  feed.items = [{...retry, stage:"verify", role:"auditor", operation_status:"running"}];
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(activity).toHaveText("Verifying");
+  await expect(card).toContainText("auditor · verify · running");
+  feed.items = [{...retry, stage:"verify", role:"auditor", operation_status:"repair_requested", repair_round:1, repair_cap:2}];
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(card).toContainText("Correction requested");
+  await expect(card).toContainText("auditor · 1/2");
+  await expect(activity).toHaveText("Correction requested");
+  feed.items = [{...retry, stage:"fanout_writer_child", role:"dev", operation_status:"running"}];
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(activity).toHaveText("Implementing");
+  const previews: unknown[] = [];
+  await page.route("**/main-bot/workflow-preview", route => {
+    previews.push(route.request().postDataJSON());
+    return route.fulfill({json: { project_id: "ui-review", preview_mode: "request_graph", status: "running",
+      request_id: "w1", run_id: "r1", task_id: "T1", route: { route_id: "delivery:prd" },
+      objective: "Review the running delivery", origin_binding: { surface: "kanban_agent",
+        project_id: "ui-review", conversation_id: "kanban-agent:ui-review", thread_key: "orders" } }});
+  });
+  await activity.click();
+  await expect(page.getByTestId("mb-wf-review")).toContainText("Review the running delivery");
+  await expect(page.getByTestId("mb-wf-open-workflows-btn")).toBeVisible();
+  await expect(page.getByTestId("mb-wf-submit-prepared-btn")).toHaveCount(0);
+  expect(previews).toEqual([{request_id: "w1"}]);
+  await page.getByTestId("mb-wf-cancel-btn").click();
+  feed.items = [{...retry, status:"blocked", reason:"Waiting for evidence"}];
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(activity).toHaveText("Blocked");
+  await activity.click();
+  await expect(page.getByTestId("mb-surface-tab-operations")).toHaveAttribute("aria-selected","true");
+  await page.getByTestId("mb-toggle-right-btn").click();
+  feed.items = [finished];
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(card.getByTestId("mb-play-candidate")).toBeEnabled();
+  await expect(activity).toHaveCount(0);
+  const offline = (r: import("@playwright/test").Route) => r.fulfill({status:503, json:{detail:"Offline"}});
+  await page.route("**/main-bot/deliveries", offline);
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(card.getByTestId("mb-play-candidate")).toBeDisabled();
+  await page.unroute("**/main-bot/deliveries", offline);
+  await page.evaluate(() => window.dispatchEvent(new Event("zf:dashboard-session-ready")));
+  await expect(card.getByTestId("mb-play-candidate")).toBeEnabled();
+  await page.route("**/main-bot/deliveries", r => r.fulfill({status:403,json:{detail:"Access revoked"}}));
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(card).toHaveCount(0);
+});
+
+test("only live workflow roles accompany the expandable steps in the current chat", async ({page}, info) => {
+  const work = { ...finished, status: "running", verified: false, commit: "", summary: "",
+    preview: { status: "unavailable" }, stage: "impl", role: "dev-2", operation_status: "running",
+    active_roles: ["dev-1", "dev-2"], steps_total: 4, steps: [
+      { operation_id: "p", event_id: "p1", role: "planner", task_id: "T1", stage: "plan", status: "settled" },
+      { operation_id: "a", event_id: "a1", role: "dev-1", task_id: "T2", stage: "impl", status: "running" },
+      { operation_id: "b", event_id: "b1", role: "dev-2", task_id: "T3", stage: "impl", status: "running" },
+      { operation_id: "c", event_id: "c1", role: "audit", task_id: "T4", stage: "verify", status: "requested" },
+    ] };
+  const {card, feed, errors} = await chat(page, work);
+  const details = card.getByTestId("mb-delivery-steps");
+  const roles = card.getByTestId("mb-delivery-roles");
+  await expect(roles).toContainText("Active roles · 2");
+  await expect(roles).toContainText("dev-1, dev-2");
+  await expect(roles).not.toContainText("audit");
+  await expect(details.getByRole("list")).toBeHidden();
+  await details.locator("summary").click();
+  await expect(details.getByRole("listitem")).toHaveCount(4);
+  await expect(details.getByRole("listitem").first()).toContainText("planner");
+  await expect(details.getByRole("listitem").last()).toContainText("requested");
+  await page.setViewportSize({width: 390, height: 844});
+  await expect(roles).toBeVisible();
+  expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
+  expect(await page.getByTestId("mb-thread-activity").evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
+  await page.screenshot({path: info.outputPath("workflow-steps.png")});
+  const offline = (r: import("@playwright/test").Route) => r.fulfill({status:503, json:{detail:"Offline"}});
+  await page.route("**/main-bot/deliveries", offline);
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(card).toContainText("Delivery status unavailable");
+  await expect(details).toHaveCount(0);
+  await page.unroute("**/main-bot/deliveries", offline);
+  feed.items = [{...work, status:"paused", steps_total:1, steps:[work.steps[0]], active_roles:[]}];
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(card).toContainText("Paused");
+  await expect(roles).toHaveCount(0);
+  await expect(details.locator("li")).toHaveCount(1);
+  await expect(card).not.toContainText("dev-2");
+  feed.items = [finished];
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(details).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

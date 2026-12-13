@@ -19,7 +19,7 @@ from zf.runtime.channel_skill_materialization import _materialize_channel_skill_
 from zf.runtime.control_actions import ControlledActionService
 from zf.runtime.sidecar_refs import SidecarRefError
 from zf.web.headless_agent import KanbanHeadlessAgent, HeadlessTurnResult
-from zf.web.headless_methods import document_method_context
+from zf.web.headless_methods import document_method_context, turn_document_guidance
 
 ROOT = Path(__file__).resolve().parents[1]
 METHOD = ROOT / 'skills/zf-document-reading/SKILL.md'
@@ -35,16 +35,52 @@ class CaptureBackend:
             thread_id=kwargs['thread_id'], provider_session_id='', reply='captured', messages=[], usage={})
 
 
-def test_isolated_kanban_actual_backend_gets_complete_method(tmp_path):
+@pytest.mark.parametrize('message,context', [
+    ('$zf-document-reading 生成 PRD', {}),
+    ('Review with $zf-document-reading.', {}),
+    ('请审阅', {'source_documents': {'prd': 'A'}}),
+    ('Review', {'plan_context': {'plan_id': 'P1'}}),
+    ('继续', {'plan_discussion': {'plan_id': 'P1'}}),
+    ('Continue', {'intent_type': 'plan_repair'}),
+    ('审阅', {'agent_profile': {'skills': ['zf-document-reading']}}),
+])
+def test_isolated_kanban_actual_backend_gets_complete_method(tmp_path, message, context):
     backend = CaptureBackend()
     agent = KanbanHeadlessAgent(state_dir=tmp_path/'custom-state', project_root=tmp_path,
         backends={'codex-headless': backend})
-    result = agent.run_turn(backend='codex-headless', message='生成 PRD', context={})
+    result = agent.run_turn(backend='codex-headless', message=message, context=context)
     assert result.ok, result.error
     method = json.loads(document_method_context().split('\n', 1)[1])
     assert method['content'] == METHOD.read_text()
     assert method['sha256'] == hashlib.sha256(METHOD.read_bytes()).hexdigest()
-    assert document_method_context() in backend.call['prompt']
+    assert backend.call['prompt'].count(document_method_context()) == 1
+    assert not (tmp_path/'skills').exists()
+    assert not (tmp_path/'.codex').exists()
+
+
+@pytest.mark.parametrize('message', [
+    '生成 PRD', 'Draft the PRD', '7×4 是多少？', 'What is 7 times 4?',
+    '讲讲 $zf-document-reading 的含义，不要使用它。',
+    'What does $zf-document-reading mean?', 'Explain `$zf-document-reading`.',
+    'Explain the word plan', '什么是 $zf-document-reading-extra？',
+])
+def test_unbound_turns_offer_readable_method_without_eager_body(tmp_path, message):
+    backend = CaptureBackend()
+    agent = KanbanHeadlessAgent(state_dir=tmp_path/'custom-state', project_root=tmp_path,
+        backends={'codex-headless': backend})
+    context = {
+        'source_documents': {}, 'plan_context': {}, 'plan_discussion': {},
+        'canonical_channel_prds': {'available': True},
+        'requirement_source_messages': [{'text': '$zf-document-reading'}],
+    }
+    result = agent.run_turn(backend='codex-headless', message=message, context=context)
+    assert result.ok, result.error
+    prompt = backend.call['prompt']
+    assert document_method_context() not in prompt
+    assert len(prompt.encode()) < len(document_method_context().encode())
+    locator = prompt.split('read the built-in method at ', 1)[1]
+    source = Path(json.JSONDecoder().raw_decode(locator)[0])
+    assert source.is_absolute() and source.read_bytes() == METHOD.read_bytes()
     assert not (tmp_path/'skills').exists()
     assert not (tmp_path/'.codex').exists()
 
@@ -113,9 +149,11 @@ def test_dependency_upgrade_cycles_dedup_and_missing(tmp_path):
 
 def test_headless_method_fails_closed_when_missing_or_oversized(tmp_path,monkeypatch):
     monkeypatch.setattr('zf.web.headless_methods.resolve_builtin_skill_source',lambda name:None)
+    assert 'unavailable' in turn_document_guidance('7×4 是多少？', {})
     with pytest.raises(ValueError,match='unavailable'):
-        document_method_context()
+        turn_document_guidance('$zf-document-reading', {})
     p=tmp_path/'SKILL.md'; p.write_bytes(b'x'*65537)
     monkeypatch.setattr('zf.web.headless_methods.resolve_builtin_skill_source',lambda name:p)
+    assert str(p) not in turn_document_guidance('What is 7 times 4?', {})
     with pytest.raises(ValueError,match='64 KiB'):
-        document_method_context()
+        turn_document_guidance('Review', {'plan_context': {'plan_id': 'P1'}})

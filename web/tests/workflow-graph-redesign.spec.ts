@@ -46,7 +46,7 @@ test("graph views, themed cards and live projection updates preserve viewport", 
   let polls = 0;
   await page.route(`**/api/projects/*/workflow-requests/${id}/graph*`, route => { polls++; return route.fulfill({ json: graph }); });
   await page.setViewportSize({ width: 1600, height: 1100 });
-  await page.goto(`/?page=workflows&project=default&request=${id}`);
+  await page.goto(`/?page=workflows&graph=workflow&project=default&request=${id}`);
   const workbench = page.getByRole("region", { name: "Workflow 图工作台" });
   const canvas = workbench.getByTestId("workflow-graph-canvas");
   await expect(canvas).toBeVisible();
@@ -119,8 +119,10 @@ test("graph views, themed cards and live projection updates preserve viewport", 
   await expect(workbench.getByLabel("图节点详情")).toContainText("Build driving physics");
   await page.reload();
   await expect(workbench.getByLabel("图节点详情")).toContainText("Build driving physics");
-  await workbench.getByRole("button", { name: "Close node details" }).click();
+  // Task view filters out operations. Return to their execution view before measuring the mobile graph.
+  await selectView(workbench, "Dag");
   await page.setViewportSize({ width: 390, height: 844 });
+  await workbench.getByRole("button", { name: "Close node details" }).click();
   await noOverflow(page);
   await expect.poll(async () => (await canvas.locator(".react-flow__node").first().boundingBox())?.width || 0).toBeGreaterThan(160);
   await workbench.getByRole("button", { name: /fit view/i }).click();
@@ -142,7 +144,7 @@ test("large graphs fit shorter windows and Timeline remains available", async ({
   await page.route(`**/api/projects/*/workflow-requests/${id}/graph*`, route => route.fulfill({ json: { ...actual, nodes, edges: [], plans: [] } }));
   await page.route(`**/api/projects/*/workflow-requests/${id}/graph/structure?*`, route => route.fulfill({ status: 404 }));
   await page.setViewportSize({ width: 1280, height: 720 });
-  await page.goto(`/?page=workflows&project=default&request=${id}`);
+  await page.goto(`/?page=workflows&graph=workflow&project=default&request=${id}`);
   const workbench = page.getByRole("region", { name: "Workflow 图工作台" });
   const canvas = workbench.getByTestId("workflow-graph-canvas");
   const assertFits = async () => {
@@ -181,7 +183,7 @@ test("Agent dialog retains conversation and pending diff while Raw stays focused
   const id = `graph-raw-${Date.now()}`;
   const before = await prepare(request, id);
   await page.setViewportSize({ width: 1600, height: 1000 });
-  await page.goto(`/?page=workflows&project=default&request=${id}`);
+  await page.goto(`/?page=workflows&graph=workflow&project=default&request=${id}`);
   await expect(page.getByRole("button", { name: "Agent", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Raw", exact: true }).click();
   const raw = page.getByRole("complementary", { name: "Raw YAML", exact: true });
@@ -277,6 +279,18 @@ test("Agent dialog retains conversation and pending diff while Raw stays focused
   await expect(chat).toBeHidden();
   await page.unroute("**/actions/workflow-config-apply");
   calls.length = 0;
+  await page.route("**/actions/workflow-submit", route => route.fulfill({ status: 409,
+    json: { ok: false, status: "rejected", action: "workflow-submit", reason: "Fixture launch rejected" } }));
+  await start.click();
+  const feedback = page.getByTestId("workflow-proposal-feedback");
+  await expect(feedback).toContainText("Config committed, workflow not submitted");
+  await expect(feedback).toContainText("Fixture launch rejected");
+  expect(calls).toEqual(["workflow-config-apply", "workflow-submit"]);
+  const partial = await (await request.get(`/api/projects/default/workflow-requests/${id}`)).json();
+  expect(partial.lifecycle.config_applied).toBe(true);
+  expect(partial.lifecycle.submitted).toBe(false);
+  await page.unroute("**/actions/workflow-submit");
+  calls.length = 0;
   await start.click();
   await expect(raw.getByText("This run uses an immutable snapshot.", { exact: false })).toBeVisible();
   expect(calls).toEqual(["workflow-config-apply", "workflow-submit"]);
@@ -305,7 +319,7 @@ test("request selection retains deep links without showing Plan documents", asyn
   const other = `${id}-other`;
   await prepare(request, id);
   await prepare(request, other);
-  await page.goto(`/?page=workflows&project=default&request=${id}`);
+  await page.goto(`/?page=workflows&graph=workflow&project=default&request=${id}`);
   await expect(page.getByLabel("Select workflow")).toHaveValue(id);
   await page.getByLabel("Select workflow").selectOption(other);
   await expect(page).toHaveURL(new RegExp(`request=${other}`));

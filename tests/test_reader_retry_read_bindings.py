@@ -13,6 +13,47 @@ from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 from zf.runtime.workflow_operation import load_workflow_operation
 
 
+@pytest.mark.parametrize("fault", ["missing", "digest", "unpinned", "path", "none"])
+def test_explicit_reads_checked_against_current_manifest_before_registration(tmp_path, fault):
+    import hashlib
+    from tests.test_call_result_runtime import _runtime
+
+    runtime = _runtime(tmp_path)
+    source = runtime.project_root / "context.json"
+    source.write_bytes(b'{"facts": ["verified"]}')
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    row = {
+        "source_id": "critical-reader-repair-context" if fault == "missing" else "context",
+        "artifact_id": "context",
+        "artifact_sha256": "f" * 64 if fault == "digest" else digest,
+        "json_path": "$" if fault == "path" else "$.facts",
+    }
+    if fault == "unpinned":
+        row.pop("artifact_sha256")
+    payload = {
+        "workflow_run_id": "run", "stage_id": "collect", "role_instance": "reader",
+        "fanout_id": "F", "child_id": "reader", "output_profile_id": "workflow-read",
+        "artifact_refs": [{"source_id": "context", "artifact_id": "context",
+                           "ref": "context.json", "sha256": digest, "allowed_paths": ["$.facts"]}],
+        "required_reads": [row],
+    }
+
+    def register():
+        return prepare_call_operation(runtime, payload=payload, operation_type="fanout_reader_child",
+                                      operation_key="reader", stage_id="collect", task_id="",
+                                      dispatch_id="attempt")
+
+    if fault != "none":
+        with pytest.raises(ValueError, match="source not found|outside the published source scope|artifact_sha256"):
+            register()
+        assert not any(e.type == "workflow.operation.requested" for e in runtime.event_log.read_all())
+        return
+    register()
+    assert row in payload["required_reads"]
+    manifest = hydrate_sidecar_ref(runtime.state_dir, payload["attempt_source_manifest"]).payload
+    assert "verified" in read_attempt_artifact(runtime.state_dir, manifest=manifest, **row)["content"]
+
+
 @pytest.mark.parametrize('retain_stale_ancestor', [False, True])
 def test_retry_required_reads_resolve_to_current_manifest(evidence, retain_stale_ancestor):
     runtime, seeded, *_ = evidence

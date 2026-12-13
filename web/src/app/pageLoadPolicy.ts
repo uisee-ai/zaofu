@@ -86,6 +86,7 @@ const OBSERVABILITY_SNAPSHOT_PAGES = new Set<PageId>([
 ]);
 
 const LIGHT_SNAPSHOT_PAGES = new Set<PageId>([
+  "chat",
   "task",
   "triage",
   "runtime",

@@ -31,6 +31,11 @@ def project_ref(
         return ""
     contract = task_input_contract or {}
     evidence = contract.get("evidence_contract") or {}
+    if (raw.startswith("artifacts/main-bot-prd/") and raw == contract.get("source_ref")
+            and raw == contract.get("product_contract_ref")):
+        # Main Agent sidecars are relative to state_dir. Intake verifies the approved
+        # reference and projects the Markdown into the request's reader directory.
+        return raw
     if (isinstance(evidence, Mapping) and evidence.get("channel_id")
             and raw == contract.get("source_ref")):
         # A Channel ref is relative to state_dir, not project_root. Keep its

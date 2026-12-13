@@ -4,9 +4,12 @@ export function workflowStartActions(detail: WorkflowRequestDetail): { action: s
   const { result: request, proposal, lifecycle, links } = detail;
   const proposalRef = request.proposal_ref as Record<string, unknown> | undefined;
   const digest = String(request.proposal_digest || "");
-  if (request.status !== "proposed" || proposal.approval_status !== "approvable" || !digest || !proposalRef?.ref
+  if (detail.prd_blocker || request.run_id || request.status !== "proposed" || proposal.approval_status !== "approvable" || !digest || !proposalRef?.ref
     || lifecycle.submitted || links.run_id) return [];
-  const binding = { request_id: request.request_id, proposal_ref: proposalRef, proposal_digest: digest };
+  const reviewId = detail.prd_review_event_id;
+  const binding = { request_id: request.request_id, proposal_ref: proposalRef, proposal_digest: digest,
+    ...(reviewId && { prd_review_event_id: reviewId }) };
+  const key = `web-submit-${encodeURIComponent(String(request.request_id))}-${encodeURIComponent(digest)}`;
   const actions = [];
   // Replay exact apply to finish an interrupted checkpoint and detect drift.
   if (proposal.change_mode === "config_change") {
@@ -21,17 +24,30 @@ export function workflowStartActions(detail: WorkflowRequestDetail): { action: s
   }
   actions.push({ action: "workflow-submit", payload: {
     ...binding, intake_ref: String(links.intake_ref || ""), kind: request.kind, allow_missing_env: true,
+    idempotency_key: reviewId ? key + "-" + encodeURIComponent(reviewId) : key,
   } });
   return actions;
 }
 
-export async function startWorkflow(detail: WorkflowRequestDetail, onAction: (action: string, payload: Record<string, unknown>) => Promise<ActionResponse>): Promise<ActionResponse> {
+export async function startWorkflow(
+  detail: WorkflowRequestDetail,
+  onAction: (action: string, payload: Record<string, unknown>) => Promise<ActionResponse>,
+  onApplied?: () => void,
+): Promise<ActionResponse> {
   const actions = workflowStartActions(detail);
   if (!actions.length) throw new Error("This proposal is not ready to start. Refresh and resolve its blockers.");
   let result: ActionResponse;
   for (const step of actions) {
     result = await onAction(step.action, step.payload);
-    if (!result.ok) return result;
+    if (!result.ok || result.status === "duplicate_pending" || result.status === "interrupted_by_server_restart") {
+      return { ...result, ok: false };
+    }
+    if (step.action === "workflow-config-apply") {
+      if (!["completed", "applied"].includes(result.status)) {
+        return { ...result, ok: false, reason: result.reason || "Configuration apply is not confirmed. Refresh before retrying." };
+      }
+      onApplied?.();
+    }
   }
   return result!;
 }

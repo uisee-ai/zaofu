@@ -1060,9 +1060,31 @@ class DurableCallFanoutMixin(WriterFanoutRetryMixin):
         """Materialize writer inputs and operation identity before send."""
 
         from zf.runtime.workdirs import WorkdirManager
+        from zf.runtime.writer_failure_continuation import verified_writer_continuation
+        from zf.runtime.writer_fanout_admission import writer_task_dispatch_base_commit
 
         task_id = str(task_item.get("task_id") or "")
         task = self.task_store.get(task_id) if task_id else None
+        manager = WorkdirManager(
+            state_dir=self.state_dir,
+            project_root=self.project_root,
+            config=self.config,
+        )
+
+        source_ref = writer_task_dispatch_base_commit(
+            task_item,
+            fallback=str(
+                task_item.get("candidate_base_commit")
+                or task_item.get("source_commit")
+                or child.target_ref
+                or context.target_ref
+                or self.config.runtime.git.candidate_base_ref
+                or ""
+            ),
+        )
+        continuation = verified_writer_continuation(
+            self, task, task_item, context, child, role, manager, source_ref,
+        )
         if task is not None:
             from zf.runtime.task_contract_authority_runtime import (
                 bind_writer_dispatch_contract,
@@ -1088,32 +1110,19 @@ class DurableCallFanoutMixin(WriterFanoutRetryMixin):
             task_item["owner_role"] = role.name
             task_item["owner_instance"] = role.instance_id
         run_id = f"run-{context.fanout_id}-{child.child_id}"
-        manager = WorkdirManager(
-            state_dir=self.state_dir,
-            project_root=self.project_root,
-            config=self.config,
-        )
-        plan = manager.prepare(role)
-        from zf.runtime.writer_fanout_admission import (
-            writer_task_dispatch_base_commit,
-        )
-
-        source_ref = writer_task_dispatch_base_commit(
-            task_item,
-            fallback=str(
-                task_item.get("candidate_base_commit")
-                or task_item.get("source_commit")
-                or child.target_ref
-                or context.target_ref
-                or self.config.runtime.git.candidate_base_ref
-                or ""
-            ),
-        )
+        if continuation:
+            task_item.update(continuation)
+            source_ref = continuation["continuation_commit"]
+        plan = manager.plan(role) if continuation else manager.prepare(role)
         if source_ref:
             task_item["dispatch_base_commit"] = source_ref
             if isinstance(child.payload, dict):
                 child.payload["dispatch_base_commit"] = source_ref
-        workdir_sync = manager.sync_writer_to_source_ref(
+        workdir_sync = {
+            "project_path": plan.project_path, "branch": plan.branch_or_ref,
+            "before": source_ref, "after": source_ref, "synced": "false",
+            "source_ref": source_ref, "backup_ref": "", "stashed_ref": "",
+        } if continuation else manager.sync_writer_to_source_ref(
             role,
             source_ref_override=source_ref or None,
         )
@@ -1125,7 +1134,7 @@ class DurableCallFanoutMixin(WriterFanoutRetryMixin):
             )
             if str(task_id or "").strip()
         ]))
-        dependency_result = manager.apply_dependency_task_refs(
+        dependency_result = {} if continuation else manager.apply_dependency_task_refs(
             role,
             dependency_task_ids,
         )
@@ -1147,6 +1156,10 @@ class DurableCallFanoutMixin(WriterFanoutRetryMixin):
                 **snapshot_payload_fields(contract_descriptor),
                 **contract_snapshot_identity_fields(contract_snapshot),
             }
+        if continuation:
+            if contract_dispatch_fields.get("contract_snapshot_digest") != continuation["contract_snapshot_digest"]:
+                raise ValueError("writer continuation blocked: dispatch contract changed")
+            contract_dispatch_fields.update(continuation)
         operation_payload = {
             **(child.payload if isinstance(child.payload, dict) else {}),
             **task_item,

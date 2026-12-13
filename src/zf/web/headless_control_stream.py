@@ -65,6 +65,17 @@ class HeadlessControlStreamFilter:
 
         return ControlStreamBatch(tuple(visible), tuple(preparing))
 
+    def flush(self) -> ControlStreamBatch:
+        if not self._buffer:
+            return ControlStreamBatch()
+        remaining = self._buffer
+        self._buffer = ""
+        if remaining.startswith("```"):
+            opener_end = remaining.find("\n", 3)
+            if opener_end >= 0 and _control_kind(remaining + "```", opener_end):
+                return ControlStreamBatch()
+        return ControlStreamBatch(visible_text=(remaining,))
+
     def _trailing_backticks(self) -> int:
         count = len(self._buffer) - len(self._buffer.rstrip("`"))
         return min(count, 2)

@@ -13,8 +13,8 @@ Check the current proposal or discussion for:
 - secrets, tokens, personal data, retention, and redaction;
 - trust-boundary crossings and untrusted inputs;
 - path traversal, command execution, network, provider, and webhook effects;
-- bypasses around EventWriter, controlled actions, canonical stores, or
-  token-gated mutation;
+- bypasses around the target's actual authorization and persistence boundaries.
+  Check EventWriter and controlled actions only when reviewing ZaoFu itself;
 - unsafe defaults, rollback gaps, and missing negative tests.
 
 ## Output

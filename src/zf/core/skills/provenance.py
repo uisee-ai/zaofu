@@ -666,7 +666,11 @@ def _skill_routing_warnings(
             "visibility.roles does not include role "
             f"{role.name!r}/{role.instance_id!r}"
         )
-    if metadata.backends and not _matches((role.backend,), metadata.backends):
+    from zf.core.config.backend_identity import canonical_backend_id
+
+    canonical_role_backend = canonical_backend_id(role.backend)
+    canonical_vis = tuple(canonical_backend_id(b) for b in metadata.backends)
+    if metadata.backends and not _matches((role.backend, canonical_role_backend), (*metadata.backends, *canonical_vis)):
         warnings.append(
             f"visibility.backends does not include backend {role.backend!r}"
         )

@@ -171,6 +171,11 @@ _HANDOFF_REF_FIELDS = (
     "prd_ref", "task_map_ref", "artifact_refs", "evidence_refs", "source_index_ref",
 )
 
+_ATTEMPT_READ_KEYS = (
+    "attempt_source_manifest_ref", "attempt_source_manifest_digest", "attempt_source_manifest",
+    "input_consumption_policy_ref", "input_consumption_policy", "input_consumption_policy_digest",
+    "required_reads",
+)
 _CONTRACT_HANDOFF_KEYS = (
     "verify_specialist_obligation",
     "contract_authority_revision",
@@ -208,13 +213,7 @@ _CONTRACT_HANDOFF_KEYS = (
     "request_hash",
     "attempt_id",
     "result_protocol_mode",
-    "attempt_source_manifest_ref",
-    "attempt_source_manifest_digest",
-    "attempt_source_manifest",
-    "input_consumption_policy_ref",
-    "input_consumption_policy",
-    "input_consumption_policy_digest",
-    "required_reads",
+    *_ATTEMPT_READ_KEYS,
     "admitted_call_result_ref",
     "admitted_call_result_digest",
     "control_result_ref",
@@ -2769,6 +2768,9 @@ class FanoutCoordinationMixin(
                             else {}
                         )
                         for key in _CONTRACT_HANDOFF_KEYS:
+                            # A new consumer binds its own trigger reads and source manifest.
+                            if key in _ATTEMPT_READ_KEYS:
+                                continue
                             value = upstream_child.get(key) or upstream_payload.get(key)
                             if value not in (None, ""):
                                 child_payload[key] = value
@@ -2954,6 +2956,12 @@ class FanoutCoordinationMixin(
                 for child in context.expected_children:
                     child.payload["program_invocation_key"] = trigger_payload.get("program_invocation_key")
                     child.payload["program_logical_step"] = trigger_payload.get("program_logical_step")
+                    if trigger_payload.get("program_phase"):
+                        child.payload["program_phase"] = trigger_payload["program_phase"]
+                    if trigger_payload.get("program_session_affinity_key"):
+                        child.payload["program_session_affinity_key"] = trigger_payload["program_session_affinity_key"]
+                        child.payload["program_session_turn"] = trigger_payload.get("program_session_turn", 1)
+                        child.payload.setdefault("session_binding_key", trigger_payload["program_session_affinity_key"])
             apply_generic_workflow_stage_payload(
                 self.config,
                 stage,
@@ -4472,6 +4480,7 @@ class FanoutCoordinationMixin(
             self._handle_fanout_synth_completed(event)
             return
         if event.type in {
+            "agent.turn.completed",  # Transport receipt, never a reader result.
             "fanout.requested",
             "fanout.started",
             "fanout.child.queued",
@@ -5815,7 +5824,9 @@ class FanoutCoordinationMixin(
             from zf.runtime.plan_artifact_package_runtime import plan_output_payload
 
             artifact_payload = plan_output_payload(
-                manifest.get("trigger_payload") or {}, artifact_payload)
+                manifest.get("trigger_payload") or {}, artifact_payload,
+                state_dir=self.state_dir, project_root=self.project_root,
+                fanout_id=fanout_id, manifest=manifest)
         if final_status == "completed":
             contract_failure = self._success_payload_contract_failure(
                 success_event,
@@ -8092,6 +8103,7 @@ class FanoutCoordinationMixin(
                 f"- handoff_ref: `{self.config.runtime.git.task_ref_prefix}/{task_id}`",
                 "",
                 "Work only in the assigned workdir and branch.",
+                "handoff-evidence only reads a pinned predecessor.",
                 "Do not update main, candidate refs, or .zf truth files directly.",
                 "",
                 *rework_section,
@@ -8126,6 +8138,8 @@ class FanoutCoordinationMixin(
                 *writer_completion_discipline_lines(
                     completion_command=completion_command,
                     blocked_command=blocked_command,
+                    contract=None if rework_feedback else contract_snapshot,
+                    self_check=completion_payload.get("impl_self_check"),
                 ),
             ])
         write_briefing_with_metrics(

@@ -1,4 +1,4 @@
 interface:
-  display_name: "ZaoFu Project Suggest"
-  short_description: "Turn external signals into ZaoFu proposals"
-  default_prompt: "Use $zf-project-suggest to turn external context into prioritized ZaoFu-grounded suggestions."
+  display_name: "Project Review"
+  short_description: "Evaluate ideas against the target project"
+  default_prompt: "Use $zf-project-suggest to compare supplied evidence with the selected project."

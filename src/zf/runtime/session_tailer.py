@@ -31,9 +31,21 @@ from pathlib import Path
 
 from zf.core.events.log import EventLog
 from zf.core.events.model import ZfEvent
+from zf.runtime.ledger_slimming import DEFAULT_TAILER_INLINE_MAX_CHARS, head_tail_text
 
 
 _POLL_INTERVAL_S = 0.5
+_TAILER_MAX_CHARS = DEFAULT_TAILER_INLINE_MAX_CHARS
+
+
+def _tailer_preview(value: object) -> str:
+    if isinstance(value, str):
+        return head_tail_text(value, max_chars=_TAILER_MAX_CHARS)
+    try:
+        serialized = json.dumps(value, ensure_ascii=False, default=str)
+    except Exception:
+        serialized = str(value)
+    return head_tail_text(serialized, max_chars=_TAILER_MAX_CHARS)
 _SKIP_TYPES = {
     "permission-mode",
     "file-history-snapshot",
@@ -199,14 +211,14 @@ class ClaudeSessionTailer(_BaseSessionTailer):
                 if text.strip():
                     self._append(
                         "agent.thinking", instance_id,
-                        {"text": text[:2000]},
+                        {"text": _tailer_preview(text)},
                     )
             elif btype == "text":
                 text = block.get("text", "") or ""
                 if text.strip():
                     self._append(
                         "agent.text", instance_id,
-                        {"text": text[:2000],
+                        {"text": _tailer_preview(text),
                          "stop_reason": msg.get("stop_reason", "")},
                     )
             elif btype == "tool_use":
@@ -215,7 +227,7 @@ class ClaudeSessionTailer(_BaseSessionTailer):
                     {
                         "tool": block.get("name", ""),
                         "tool_use_id": block.get("id", ""),
-                        "input": _truncate(block.get("input", {}), 2000),
+                        "input": _truncate(block.get("input", {}), _TAILER_MAX_CHARS),
                     },
                 )
             elif btype == "tool_result":
@@ -224,7 +236,7 @@ class ClaudeSessionTailer(_BaseSessionTailer):
                     {
                         "tool_use_id": block.get("tool_use_id", ""),
                         "is_error": bool(block.get("is_error", False)),
-                        "content": _truncate(block.get("content", ""), 2000),
+                        "content": _tailer_preview(block.get("content", "")),
                     },
                 )
 
@@ -310,7 +322,7 @@ class CodexSessionTailer(_BaseSessionTailer):
             if text.strip():
                 self._append(
                     "agent.thinking", instance_id,
-                    {"text": text[:2000]},
+                    {"text": _tailer_preview(text)},
                 )
         elif ptype == "function_call":
             self._append(
@@ -318,7 +330,7 @@ class CodexSessionTailer(_BaseSessionTailer):
                 {
                     "tool": payload.get("name", ""),
                     "tool_use_id": payload.get("call_id", ""),
-                    "input": _truncate(payload.get("arguments", ""), 2000),
+                    "input": _truncate(payload.get("arguments", ""), _TAILER_MAX_CHARS),
                 },
             )
         elif ptype == "function_call_output":
@@ -334,7 +346,7 @@ class CodexSessionTailer(_BaseSessionTailer):
                 {
                     "tool_use_id": payload.get("call_id", ""),
                     "is_error": is_err,
-                    "content": _truncate(content, 2000),
+                    "content": _tailer_preview(content),
                 },
             )
         elif ptype == "message":
@@ -351,7 +363,7 @@ class CodexSessionTailer(_BaseSessionTailer):
             if text.strip():
                 self._append(
                     "agent.text", instance_id,
-                    {"text": text[:2000], "stop_reason": ""},
+                    {"text": _tailer_preview(text), "stop_reason": ""},
                 )
 
 

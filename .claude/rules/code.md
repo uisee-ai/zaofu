@@ -2,119 +2,80 @@
 paths:
   - "src/**"
   - "tests/**"
+  - "web/**"
+  - "scripts/**"
+  - "skills/**"
+  - "pyproject.toml"
+  - "zf.yaml"
 ---
 
-# Code Rules — src/ and tests/
+# 开发与验证
 
-This rule auto-loads only when working on Python source or tests. Keeps
-the main CLAUDE.md focused on architecture; pulls in code-specific
-discipline only when relevant.
+## 实现边界
 
-## Code Conventions
+- Python 3.11+，`src/` 布局，类型标注，优先标准库、`pathlib`、`dataclasses` 和 pytest。
+  复用 `src/zf/` 下 CLI、core、runtime、integrations、web 及 `web/` 现有模块。副作用置于边界，确定性内核禁止调用 LLM。
+- `zf start` 加载配置与项目状态，启动 tmux、stream-json 等已配置的传输和 sidecar。
+  `EventWatcher` 读取 `events.jsonl`，按事件唤醒 `Orchestrator.run_once()` 处理调度、扇出、返工和门禁。
+  Supervisor 观察，Run Manager 决定恢复，Autoresearch 深入诊断或有限修复，`ControlledActionService` 执行获准动作。
+- 工作目录和工作树可能含未提交代码，禁止视为可丢弃的投影。除非有更具体的设计，锁文件、进度、成本、
+  诊断与 Web 摘要属于运行投影。Provider 记录、频道正文、大型诊断及上下文包遵循 sidecar 持久化约束。
+- 新文件不超过 1000 行，约 800 行且存在两个独立职责时按职责拆分。禁止仅按行数拆为 `_part1.py` 等。
+  超长模块的新职责另建相邻模块，除非原模块明确负责。提高 `tests/test_structure_discipline.py` 中
+  `_OVERSIZED_FILE_CAPS` 上限须在同一 PR 的提交消息说明无法拆分的原因。缩减时同步下调至新行数加 10%。
+- 用 `git diff --stat` 复核范围。避免一次性抽象、防御性包装和无关格式化。新编排组件须列出实际入口或注册服务
+  和调用方测试（caller-level test），只有独立库测试不能验收。
 
-- Python 3.11+, `src/` layout, type hints
-- Prefer `pathlib`, `dataclasses`, stdlib first
-- Modules: `src/zf/cli/`, `src/zf/core/`, `src/zf/runtime/`, `src/zf/integrations/`, `src/zf/web/`
-- Deterministic kernel (zf-cli) — no LLM calls in core
-- Do not hard-code project semantics, business quality judgments, scan
-  strategy, semantic constraints, or project-specific gates into common
-  runtime. Prefer skill/prompt/agent artifacts for those decisions, and
-  promote repeated methods to reusable skills/profiles. Kernel code should
-  validate schemas, state transitions, evidence presence, permissions,
-  path/secret/budget safety, replay/resume, lifecycle, and external side
-  effects.
-- Side effects at the edges
-- Resolve runtime state through project context / `project.state_dir`;
-  do not hard-code `.zf`
+## Skill 与指令
 
-## Test Scope Discipline
+- 新建 Skill 用英文写明适用场景、`description`、正文和指导性引用。优化已有 Skill 时将中文指令译为英文。
+  用户交付使用其指定语言。原文证据、本地化字符串、协议字面量、命令和标识符保留原样。
+- 语言调整分别评估描述的触发行为和正文的执行效果。用等价中英文任务对照，按需加载的 Skill 另测无关请求。
+  第一方方法只改 `skills/` 源文件，按发布范围同步并核对分发副本。独立的 `yoke/` 方法在其自身源目录维护，不写入开发镜像。
+- 开发端由客户端按描述发现方法。任务与阶段明确声明的方法对新绑定必读，角色可选方法按需。Channel 按成员快照和阶段投递。
+  加载方法不授予执行权限。目标项目遵循自身的实现与 Git 约定。
+- 受管 Worker Protocol 只改 `src/zf/core/agents_md.py`，运行 `zf update agents-md --write` 生成，
+  再用 `zf update agents-md --check` 校验。禁止直接编辑 `ZF:START` 和 `ZF:END` 之间的内容。
 
-Start with `python scripts/dev-verify.py plan --base dev`; use the matching
-`run` command when the plan is correct. If an unmapped source change fails
-closed, add a direct test or pass an exact `--tests` path with a stated
-reason. Do not weaken the selector or classify an unknown source file as
-docs-only merely to obtain a green plan.
+## 选择验证范围
 
-Do not select pytest scope from changed-file count alone. Use the impact
-closure: changed module, direct callers, and shared Event/Schema/Store
-contracts. Web/UI and backend are separate default test domains; cross-domain
-tests are required when a change crosses an API, projection, EventLog, Store,
-or schema boundary.
+1. 用 `uv sync --extra dev --extra web` 安装完整测试依赖。已含提交的批次用实际起点或目标分支替换
+   `<ref>` 并核实可解析。仅验证未提交改动用 `--base HEAD`。不得把局部结果当作整批或合并验证。
+2. 先执行 `python scripts/dev-verify.py plan --base <ref>`，核对文件和调用范围，再执行
+   `python scripts/dev-verify.py run --base <ref>`。自动层未覆盖的必测项另跑，聚焦测试可用
+   `uv run pytest <focused-paths> -q --no-cov`。
+3. 未映射的 `src/` 变更须新增直接测试、用 `--tests` 指定并解释相关测试，或补共享边界规则。
+   禁止跳过或伪装为纯文档。报告实际基线、范围、执行层级、结果及未运行项。
 
-Required minimums:
+优先确定性行为测试，在变更附近覆盖状态转换、事件追加和查询、配置校验、编排、验证与恢复回归。
+按受影响领域取下表并集。跨 API、投影、EventLog、Store 或 Schema 时覆盖两侧。
 
-- UI-only: frontend build/typecheck and affected browser/component tests.
-- Backend module: affected module, direct callers, and contract tests.
-- EventLog/Store/schema/config/orchestration/recovery: impact closure,
-  `scripts/dev-premerge-gate.sh`, and relevant mock E2E.
-- Provider/tmux/worktree/host changes: isolated mock provider tests first;
-  real provider and host sensors are explicit test tiers.
+| 变更 | 最低验证 |
+| --- | --- |
+| 仅 UI | 前端构建、类型检查和受影响的浏览器或组件测试。默认不跑后端 pytest |
+| 后端 | 改动模块、直接调用方、共享的 Event、Schema 和 Store 契约 |
+| EventLog、Store、Schema、配置、编排、扇出、返工、恢复 | 上述影响范围、`bash scripts/dev-premerge-gate.sh`、相关确定性 mock E2E |
+| Provider、tmux、工作树、主机能力 | 先跑隔离的模拟 Provider 测试。主机能力和真实 Provider 单独显式验证 |
+| 纯文档或指令整理 | 文档与指令一致性检查、相关生成器聚焦测试 |
 
-Full pytest is for release, major cross-domain refactors, three-or-more core
-domain changes, or explicit owner request. It may be sharded by module,
-class, or node in fresh processes with time and memory budgets. A monolithic
-pytest process that exhausts resources is a test-infrastructure finding, not
-an automatic blocker for ordinary development.
+- 发布、重大跨领域重构、涉及至少三个核心领域或负责人明确要求时跑全量 `uv run pytest -q --no-cov`。
+  禁止按文件数量触发。覆盖率作为单独发布层运行 `uv run pytest --cov=zf --cov-report=term-missing ...`。
+- 全量可按模块、类或节点分片到新进程，设置时间和内存预算。单进程超时或耗尽资源按测试基础设施故障单列，
+  不自动阻塞普通开发，也不能算作通过。合入 `dev` 的哨兵门和发布所需验证均不得省略。
+- 全量可能触发已安装的 Provider CLI 或主机版本探测。单列此类故障，禁止盲改已验证的哈希或版本基线。
+  即使确定性测试并行运行，也须显式区分主机和真实 Provider 标记。真实 Provider E2E 单独隔离状态、运行并清理。
 
-## Module Size Discipline (Forward-Looking Only)
+## 浏览器与临时模拟
 
-Existing oversized files (e.g. `src/zf/web/server.py` ~7000 lines,
-`orchestrator_dispatch.py` / `orchestrator.py` each ~3000) are
-**out of scope** — do not refactor them as part of unrelated work.
-This rule applies to **new** code:
-
-- **New files start ≤1000 lines.** A 200-line module with one job beats
-  a 600-line module covering "related" things.
-- **Alarm at ~800 lines with 2+ orthogonal concerns** (e.g. reactor
-  handlers + state mutation + HTTP routes mixed) — split by
-  responsibility. Precedent: the
-  `orchestrator.py → orchestrator_dispatch / _lifecycle / _reactor`
-  split.
-- **Do not split by line count alone.** A long module that is N
-  parallel `_on_<event>` handlers each <30 lines is fine — cost is
-  scrolling, not cognition. Splitting into `_part1.py / _part2.py`
-  makes it worse.
-- **Adding new behavior to an already-oversized file → new sibling
-  module, not appending.** A new dispatch path goes in
-  `src/zf/runtime/<new-concern>.py`, not at line 3283 of
-  `orchestrator_dispatch.py`.
-- **Raising a size-freeze cap** (`tests/test_structure_discipline.py`
-  `_OVERSIZED_FILE_CAPS`) requires the same-PR commit message to answer
-  "why can this not be a sibling module". Shrinking a file → lower its
-  cap to new size +10% in the same PR.
-
-## Wire-Up Discipline (Library-Without-Callers Anti-Pattern)
-
-A recurring debt class in this codebase: write a class + tests, never
-import it from `src/zf/runtime/orchestrator.py` or `src/zf/cli/start.py`.
-Examples that bit us in past sprints: `EscalationManager` (Sprint A
-fix), `build_recovery_briefing` (Sprint D fix), `DriftDetector`,
-`RefreshPolicy`, `ScopeRatchet` (Sprint F fix).
-
-Before marking any new component "done":
-
-1. `rg <ClassName> src/zf/runtime src/zf/cli src/zf/web`
-2. Identify the actual runtime/CLI/Web entrypoint or registered service caller.
-3. If there is no caller plus caller-level test, the component is **library
-   code without callers**, not done.
-
-Acceptance criteria for any new orchestration component must include
-at least one caller reference and a caller-level verification proof.
-
-## Changeset Simplicity (borrowed from karpathy-skills CLAUDE.md §2)
-
-Module Size 上面讲的是 **per-file**(新文件 ≤1000)。Per-**changeset** 是另一维度:
-
-- 写了 200 行如果能 50 行 → 重写
-- 5 行根因的 bug 修动了 10 个文件 → 形状错了
-- "test plan + helper module + docstring 段 + defensive try/except"
-  包一个一行 fix = 4× 形状,strip back
-- 测:`git diff --stat` 行数 ≈ 任务复杂度本身,**不是"顺便想到的"**
-
-LLM 加塞最常见的 4 种"顺便":
-1. 防御性 try/except 包不会失败的代码
-2. 加 helper function 给只用一次的逻辑
-3. docstring 写成段落而不是一行
-4. 改名 / 调整格式 / "顺手清理" 无关代码(踩了 §Surgical 边界)
-
-如果发现 changeset 形状不对,**砍掉再交**而不是 commit。
+- macOS 交互验收优先使用 Codex 内置浏览器，可直接操作本机回环地址，无需启动 Playwright 或 Docker。
+  记录检出版本、目标地址、操作、可观察结果和证据。标明真实 API 或模拟数据，区分手工验收与自动化测试。
+- 运行 Playwright 自动化时使用 Docker 的 `mcp/playwright:latest`，API 和 UI 监听 `0.0.0.0`。
+  先核对本地镜像及容器内 Chromium 启动。已有镜像用 `--pull=never --rm --network host`，
+  显式覆盖服务 `--entrypoint`，使用镜像内浏览器。未经要求禁止安装宿主浏览器或先运行 `playwright install chromium`。
+- 核对项目 Playwright 兼容性。只有完整 Chromium 时用 `channel: 'chromium'` 或指定 `executablePath`。
+  禁止篡改 `browsers.json` 或伪造 revision。任意 UID 均须有可写的容器 HOME 和缓存目录。
+- 执行原有业务断言，保留退出码、trace、截图或 WebM、源码提交和实际镜像与浏览器版本。
+  环境故障先修入口再重跑。需要自动化但 Docker 不可用时报告具体阻塞和拟运行命令。仅能启动或访问页面不得标记验收通过。
+- 模拟、演示和一次性 E2E 使用 `/tmp/zf-<purpose>-<utc-timestamp>/`。真实开发 Web 保留端口 8001，
+  临时模拟用 8002 以上端口。模拟运行完成发出 `simulation.done`，结束自身 tmux 和 Web 进程。
+  运行或诊断后归档证据并清理临时状态，避免陈旧状态掩盖问题。

@@ -103,8 +103,16 @@ def test_unavailable_config_and_different_body_are_explicit():
 
 
 def test_split_keeps_all_source_sections_and_resolves_original_links():
-    root = SCRIPTS.parent / "skills" / PROBE["NAME"]
-    text = (root / "SKILL.md").read_text()
+    root = SCRIPTS.parent / "skills" / "zf-yoke-planner-role-context"
+    refs = sorted(p.name for p in (root / "references").iterdir() if p.is_file())
+    lines = ["line\n"] * 1200
+    for idx, start in enumerate(PROBE["CHAPTERS"].values()):
+        if idx == 0:
+            lines[start - 2] = "\n"
+        ref = refs[idx % len(refs)]
+        lines[start - 1] = f"## Chapter {idx}\n"
+        lines[start] = f"See [{ref}](references/{ref}) and [doc](../zf-document-reading/SKILL.md).\n"
+    text = "".join(lines)
     codes = {k: "read-" + k for k in PROBE["MARKS"]}
     whole = PROBE["instrument"](text, codes, False)["SKILL.md"]
     for layout in ["siblings", "references"]:
@@ -115,8 +123,8 @@ def test_split_keeps_all_source_sections_and_resolves_original_links():
             assert f"]({path})" in entry
             if layout == "references":
                 chunk = chunk.replace("](../../zf-", "](../zf-")
-                for ref in (root / "references").iterdir():
-                    chunk = chunk.replace(f"]({ref.name})", f"](references/{ref.name})")
+                for ref in refs:
+                    chunk = chunk.replace(f"]({ref})", f"](references/{ref})")
             joined += chunk
         assert joined == whole
 

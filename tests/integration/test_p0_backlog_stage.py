@@ -21,11 +21,13 @@ and asserts:
 from __future__ import annotations
 
 from pathlib import Path
+import shutil
 
 import pytest
 
 from zf.core.config.schema import ProjectConfig, RoleConfig, SessionConfig, ZfConfig
 from zf.core.events.log import EventLog
+from zf.core.skills.materialize import materialize_role_skills
 from zf.core.events.model import ZfEvent
 from zf.core.state.session import SessionStore
 from zf.core.task.schema import Task, TaskContract
@@ -218,20 +220,28 @@ def test_orchestrator_briefing_teaches_backlog_synthesis():
     )
 
 
-def test_orchestrator_role_context_skill_has_stage_routing():
-    """S3: the zf-yoke-orchestrator-role-context skill must document stage
-    ④ backlog ownership + the no-contract-at-intake rule."""
-    src = (
-        Path(__file__).resolve().parents[2]
-        / "skills/zf-yoke-orchestrator-role-context/SKILL.md"
+def test_orchestrator_role_context_skill_has_stage_routing(tmp_path: Path):
+    """An OA worker can follow the legacy reference from its deployed bundle."""
+    name = "zf-yoke-orchestrator-role-context"
+    source = Path(__file__).resolve().parents[2] / "skills" / name
+    shutil.copytree(source, tmp_path / "skills" / name)
+    role = RoleConfig(name="orchestrator", backend="codex", skills=[name])
+    config = ZfConfig(project=ProjectConfig(name="legacy", state_dir="state"), roles=[role])
+    config.runtime.skills.materialize = "copy"
+    deployed = materialize_role_skills(
+        config=config, project_root=tmp_path, state_dir=tmp_path / "state",
+        role=role, task_id="stage-routing",
     )
-    text = src.read_text(encoding="utf-8")
-
-    assert "Stage ④ backlog" in text or "stage ④" in text.lower() or "Stage Routing" in text
-    assert "backlog-synthesis" in text or "zf-harness-backlog-synthesis" in text
-    assert "required_backlog_refs" in text or "6 `required_backlog_refs`" in text
-    assert "no contract" in text.lower() or "no contract at intake" in text.lower() or \
-           "No contract at intake" in text
+    bundle = deployed.materialized_paths_under(tmp_path)[name]
+    ref = "references/recovery-and-legacy.md"
+    assert f"]({ref})" in (bundle / "SKILL.md").read_text()
+    routing = (bundle / ref).read_text().split("## Legacy Safe-Team Rules & Stage Routing")[1]
+    assert "only when an explicit Layer-2 safe-team topology is active" in routing
+    assert "Never write contracts at intake" in routing
+    assert "④ (`backlog` on `design.critique.done verdict=approve`" in routing
+    assert "zf-harness-backlog-synthesis" in routing
+    for key in ("spec_ref", "plan_ref", "tdd_ref", "critic_event_id", "critic_gate_ref", "evidence_contract"):
+        assert f"`{key}`" in routing
 
 
 def test_backlog_synthesis_skill_exists_and_has_frontmatter():

@@ -224,3 +224,110 @@ def _fingerprints(root: Path) -> dict[str, tuple[int, int, str]]:
         for path in sorted(root.rglob("*"))
         if path.is_file()
     }
+
+
+def test_retention_inventory_protects_task_attempts_custom_w_hardlinks_symlinks_and_candidates(
+    tmp_path: Path,
+    capsys,
+    monkeypatch,
+) -> None:
+    import os
+
+    project_root = tmp_path / "proj"
+    state_dir = project_root / ".zf-custom"
+    custom_w = tmp_path / "external-workdirs"
+    external_dir = tmp_path / "outside-secret"
+    external_dir.mkdir(parents=True)
+    external_file = external_dir / "huge.bin"
+    external_file.write_bytes(b"Z" * 100_000)
+
+    state_dir.mkdir(parents=True)
+    (project_root / "zf.yaml").write_text(
+        (
+            'version: "1.0"\n'
+            "project:\n"
+            "  name: custom-ret\n"
+            "  state_dir: .zf-custom\n"
+            "runtime:\n"
+            "  workdirs:\n"
+            f"    root: {custom_w}\n"
+        ),
+        encoding="utf-8",
+    )
+    (state_dir / "events.jsonl").write_text("", encoding="utf-8")
+    (state_dir / "kanban.json").write_text("[]\n", encoding="utf-8")
+    (state_dir / "task_attempts.json").write_text(json.dumps({
+        "schema_version": "task-attempt-store.v1",
+        "attempts": {
+            "att-1": {
+                "attempt_id": "att-1",
+                "task_id": "T-17",
+                "instance_id": "dev-lane-1",
+                "status": "sent",
+                "workdir": str(custom_w / "tasks" / "R1" / "T-17-abc" / "g1" / "project"),
+            },
+        },
+    }), encoding="utf-8")
+
+    # Task generation workdir under custom external W
+    task_gen = custom_w / "tasks" / "R1" / "T-17-abc" / "g1"
+    (task_gen / "project").mkdir(parents=True)
+    (task_gen / "meta.json").write_text(json.dumps({"task_id": "T-17"}), encoding="utf-8")
+    (task_gen / "project" / "app.py").write_text("print('ok')\n", encoding="utf-8")
+
+    # Two hardlinks on the same device inside projections/
+    (state_dir / "projections").mkdir()
+    hl_a = state_dir / "projections" / "link-a.bin"
+    hl_b = state_dir / "projections" / "link-b.bin"
+    hl_a.write_bytes(b"H" * 8192)
+    os.link(hl_a, hl_b)
+
+    # Symlinks pointing to external file & external directory (must NOT dereference)
+    (state_dir / "ext-file.link").symlink_to(external_file)
+    (state_dir / "ext-dir.link").symlink_to(external_dir)
+
+    # Active candidate + unknown file + unverified backup
+    cand_dir = state_dir / "candidates" / "cand-1"
+    cand_dir.mkdir(parents=True)
+    (cand_dir / "manifest.json").write_text(json.dumps({"candidate_id": "cand-1"}), encoding="utf-8")
+    (cand_dir / "bundle.txt").write_text("candidate data", encoding="utf-8")
+    (state_dir / "unverified-backup.tar").write_bytes(b"B" * 2048)
+
+    monkeypatch.chdir(project_root)
+    args = argparse.Namespace(state_dir=None, workdirs_root=None, json=True)
+    rc = state_cli._run_retention_plan(args)
+    assert rc == 0
+    report = json.loads(capsys.readouterr().out)
+
+    assert report["workdirs_root"] == str(custom_w.resolve())
+    assert _item_by_path(report, "task_attempts.json")["category"] == "canonical_store"
+    assert _item_by_path(report, "task_attempts.json")["status"] == "protected"
+
+    task_wd = _item_by_path(report, "workdirs/tasks/R1/T-17-abc/g1/**")
+    assert task_wd["category"] == "active_workdir"
+    assert task_wd["status"] == "protected"
+
+    cand = _item_by_path(report, "candidates/cand-1/**")
+    assert cand["category"] == "active_candidate"
+    assert cand["status"] == "protected"
+
+    # Unknown / unverified backup stay blocked (never eligible)
+    assert all(
+        item["path"] not in {"unverified-backup.tar", "candidates/cand-1/**"}
+        for item in report["candidates"]
+    )
+
+    # Hardlink deduplication: physical counted once per inode, shared_bytes > 0
+    item_a = _item_by_path(report, "projections/link-a.bin")
+    item_b = _item_by_path(report, "projections/link-b.bin")
+    assert item_a["logical_bytes"] == 8192
+    assert item_b["logical_bytes"] == 8192
+    assert item_a["physical_bytes"] > 0
+    assert item_b["physical_bytes"] == 0
+    assert item_b["shared_bytes"] == item_a["physical_bytes"]
+    assert report["totals"]["shared_bytes"] >= item_a["physical_bytes"]
+
+    # External symlinks must never pull in the 100,000-byte external target
+    assert report["totals"]["logical_bytes"] < 50_000
+    assert report["storage_accounting"]["hardlink_dedup"] == "per_device_inode_first_seen"
+    assert report["storage_accounting"]["estimation_limitations"]

@@ -20,9 +20,10 @@ import { activeStatus, expandedNodeIds, GraphLayoutCache, graphViews, isWaitingA
 
 const graphFitOptions = { padding: 0.22, maxZoom: 0.9, minZoom: 0 };
 
-export default function WorkflowGraphWorkbench({ projectId, requestId, revision, goalObjective = "", onOpenRaw, recentEvents, liveState }: {
+export default function WorkflowGraphWorkbench({ projectId, requestId, revision, goalObjective = "", onOpenRaw, inspectingProposal, recentEvents, liveState }: {
   projectId: string; requestId: string; revision: string; goalObjective?: string;
   onOpenRaw?: () => void;
+  inspectingProposal?: boolean;
   recentEvents: RecentEvent[];
   liveState: string;
 }) {
@@ -173,9 +174,10 @@ export default function WorkflowGraphWorkbench({ projectId, requestId, revision,
   }, [filtered, selected, view, layoutScope, fullStructure, graph, structureOnly, pick, executionMode]);
   const currentStage = filtered.nodes.find(n => n.id.startsWith("workflow:stage:") && ["blocked", "failed"].includes(n.status))
     || filtered.nodes.find(n => n.id.startsWith("workflow:stage:") && (activeStatus(n.status) || n.status === "aggregating"));
-  const focusIds = selected && filtered.nodes.some(n => n.id === selected) ? [selected] :
+  // Show the complete proposal beside its Raw drawer instead of cropping downstream stages.
+  const focusIds = inspectingProposal ? [] : selected && filtered.nodes.some(n => n.id === selected) ? [selected] :
     view === "workflow" && !fullStructure && currentStage ? [currentStage.id] :
-    view === "workflow" && !fullStructure ? [...filtered.nodes.filter(n => ["goal", "run"].includes(String(n.data.context_kind))), ...filtered.nodes.filter(n => n.id.startsWith("workflow:role:") || n.data.unassigned_execution).slice(0, 1), ...filtered.nodes.filter(n => n.id.startsWith("workflow:stage:")).slice(0, 1)].map(n => n.id) :
+    view === "workflow" && !fullStructure && filtered.nodes.some(n => n.data.context_kind || n.id.startsWith("workflow:")) ? [...filtered.nodes.filter(n => ["goal", "run"].includes(String(n.data.context_kind))), ...filtered.nodes.filter(n => n.id.startsWith("workflow:role:") || n.data.unassigned_execution).slice(0, 1), ...filtered.nodes.filter(n => n.id.startsWith("workflow:stage:")).slice(0, 1)].map(n => n.id) :
     filtered.nodes.length > 12 ? [filtered.nodes.find(n => ["goal", "requirement"].includes(n.kind))?.id || filtered.nodes[0]?.id].filter(Boolean) : [];
   const activeNodes = useMemo(() => new Set(filtered.nodes.filter(n => activeStatus(n.status)).map(n => n.id)), [filtered.nodes]);
   const canvasEdges: Edge[] = filtered.edges.map(e => ({ ...e, type: "default",
@@ -311,7 +313,8 @@ function FitResizedCanvas({ focusIds, focusKey }: { focusIds: string[]; focusKey
     const changed = previous.current !== size || firstDetail;
     previous.current = size;
     // Fit the first detailed graph, but do not reset the viewport on live polls.
-    if (changed) void fitView({ ...graphFitOptions, ...(focusIds.length ? { nodes: focusIds.map(id => ({ id })) } : {}), duration: 150 });
+    // An animated resize fit can overwrite an explicit Fit View clicked during the transition.
+    if (changed) void fitView({ ...graphFitOptions, ...(focusIds.length ? { nodes: focusIds.map(id => ({ id })) } : {}) });
   }, [width, height, initialized, fitView, focusIds, focusKey, nodes]);
   return null;
 }

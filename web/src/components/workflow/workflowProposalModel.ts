@@ -46,7 +46,10 @@ export function readinessPresentation({
   if (requestStatus === "cancelled" || runStatus === "cancelled") {
     return { title: "Workflow cancelled", tone: "info" };
   }
-  if (terminal) return { title: "Run completed", tone: "ok" };
+  if (terminal.endsWith(".blocked") || [runStatus, requestStatus].includes("blocked")) return { title: "Run blocked", tone: "error" };
+  if (terminal.endsWith(".failed") || [runStatus, requestStatus].includes("failed")) return { title: "Run failed", tone: "error" };
+  if (terminal === "run.abandoned" || terminal.endsWith(".cancelled")) return { title: "Run cancelled", tone: "info" };
+  if (terminal.endsWith(".completed") || [runStatus, requestStatus].includes("completed")) return { title: "Run completed", tone: "ok" };
   if (runStatus === "paused") return { title: "Run paused", tone: "info" };
   if (runStatus === "running" || requestStatus === "running") {
     return { title: "Run in progress", tone: "info" };

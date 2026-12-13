@@ -41,7 +41,10 @@ def classify_headless_turn(
             "stale": "stale",
         }.get(normalized, "blocked")
         return _outcome(normalized if normalized == "blocked" else "blocked", failure_class, retryable=False, next_action="owner_action", reason=reason)
-    provider_markers = ("provider", "codex", "app-server", "authentication", "login", "model")
+    provider_markers = (
+        "provider", "codex", "claude", "app-server", "acp", "dsh", "qoder",
+        "antigravity", "agy", "sdk", "authentication", "login", "model",
+    )
     if any(marker in lower_reason for marker in provider_markers):
         return _outcome("failed", "provider_error", retryable=True, next_action="retry_or_fix_provider", reason=reason)
     return _outcome("failed", "ordinary", retryable=True, next_action="retry", reason=reason)

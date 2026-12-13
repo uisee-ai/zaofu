@@ -5,6 +5,7 @@ from zf.core.events import ZfEvent
 from zf.core.state.locks import locked_path
 from zf.runtime.call_result_envelope import write_immutable_json_sidecar
 from zf.runtime.candidate_continuation import ACTION, SCHEMA, preview
+from zf.runtime.workflow_origin import workflow_origin_from_request
 
 
 def execute_action(service, *, requested, action, requested_action, payload):
@@ -20,8 +21,22 @@ def execute_action(service, *, requested, action, requested_action, payload):
 
 
 def _execute(service, requested, payload):
+    if "origin_binding" in payload:
+        raise ValueError("Candidate continuation cannot override the source origin")
     manifest = preview(service, source_run_id=str(payload.get("source_run_id") or ""),
                        candidate_event_id=str(payload.get("candidate_event_id") or ""))
+    events = service.writer.event_log.read_all()
+    source_invoke = next(e for e in events if e.id == manifest["source_invoke_event_id"])
+    source = source_invoke.payload
+    origin = workflow_origin_from_request(source)
+    accepted = [e for e in events if e.type == "workflow.invoke.accepted" and e.origin == "kernel"
+                and (e.payload.get("workflow_run_id") or e.payload.get("run_id")) == manifest["source_run_id"]]
+    if origin["surface"] == "kanban_agent" or any(
+        workflow_origin_from_request(e.payload)["surface"] == "kanban_agent" for e in accepted
+    ):
+        if not accepted or any(e.payload.get("source_event_id") != source_invoke.id
+                               or workflow_origin_from_request(e.payload) != origin for e in accepted):
+            raise ValueError("Candidate continuation requires the original accepted chat origin")
     if payload.get("dry_run") is True:
         return {"status": "preview", "manifest": manifest}
     reviewed = str(payload.get("reviewed_digest") or "")
@@ -29,7 +44,6 @@ def _execute(service, requested, payload):
     if reviewed != manifest["manifest_digest"] or not approval:
         raise ValueError("exact reviewed_digest and explicit approval_ref are required")
     run_id = "continuation-" + reviewed[:24]
-    events = service.writer.event_log.read_all()
     prior = next((e for e in events if e.type == "workflow.invoke.requested"
                   and e.payload.get("workflow_run_id") == run_id), None)
     if prior:
@@ -50,13 +64,13 @@ def _execute(service, requested, payload):
             origin="kernel", causation_id=requested.id, correlation_id=run_id,
             payload={"action": ACTION, "manifest_digest": reviewed, "receipt_ref": descriptor,
                      "workflow_run_id": run_id, "status": "authorized", "approval_ref": approval}))
-    source_invoke = next(e for e in events if e.id == manifest["source_invoke_event_id"])
-    source = source_invoke.payload
     inherited = {k: source[k] for k in (
         "flow_kind", "request_kind", "kind", "requirement_spec_ref", "requirement_spec_digest",
         "completion_profile", "source_refs", "run_contract_ref", "run_contract_digest",
         "workflow_input_manifest_ref", "effective_config_ref", "effective_config_digest",
     ) if k in source}
+    if origin["surface"] == "kanban_agent":
+        inherited["origin_binding"] = origin
     task_id = "CONT-" + reviewed[:24].upper()
     event = service.writer.append(ZfEvent(type="workflow.invoke.requested", actor=service.actor,
         origin="kernel", task_id=task_id, causation_id=requested.id, correlation_id=run_id,
@@ -65,5 +79,12 @@ def _execute(service, requested, payload):
                  "pattern_id": manifest["candidate_reader_stage_ids"][0],
                  "candidate_continuation_ref": descriptor,
                  "source": ACTION, "requested_by": service.actor}))
-    return {"status": "requested", "workflow_run_id": run_id, "event_id": event.id,
-            "receipt_ref": descriptor}
+    result = {"status": "requested", "workflow_run_id": run_id, "event_id": event.id,
+              "receipt_ref": descriptor}
+    if service.project_root is not None and (service.project_root / "zf.yaml").exists():
+        from zf.runtime.workflow_runtime_start import ensure_submitted_workflow_runtime
+
+        result = ensure_submitted_workflow_runtime(
+            result, config_path=service.project_root / "zf.yaml", config=service.config,
+        )
+    return result

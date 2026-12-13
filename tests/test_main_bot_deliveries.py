@@ -1,0 +1,417 @@
+"""Chat delivery contract exercised through the real application and local Git."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from tests.test_candidate_continuation import source as continuation_source
+from tests.test_goal_dossier_owner_delivery import RUN_ID, TARGET, _completion_events
+from tests.test_main_bot_recovery import AUTH, app, bind, confirm
+from tests.test_main_bot_review import git
+from tests.test_task_pipeline_verify_retry import seed
+from zf.core.events import EventLog, EventWriter, ZfEvent
+from zf.core.task.schema import Task
+from zf.core.task.store import TaskStore
+from zf.runtime.call_result_envelope import normalize_call_result_envelope
+from zf.runtime.sidecar_refs import write_sidecar_json
+from zf.runtime.workflow_origin import build_workflow_origin_binding
+from zf.web.server import create_app
+
+URL = "/api/projects/default/main-bot/deliveries"
+
+
+def _binding(thread, project="default"):
+    return build_workflow_origin_binding(
+        source="workflow-submit", project_id=project, conversation_id=f"kanban-agent:{project}", thread_key=thread,
+    )
+
+
+def seed_delivery(state: Path, commit: str, project="default", thread="orders", task_id="FLOW"):
+    """Build one isolated, admitted delivery with real evidence descriptors."""
+    state.mkdir(parents=True, exist_ok=True)
+    TaskStore(state / "kanban.json").add(Task(id="TASK-1", title="Implement owner delivery", status="done"))
+    log = EventLog(state / "events.jsonl")
+    writer = EventWriter(log)
+    writer.append(ZfEvent(type="workflow.invoke.accepted", task_id=task_id, origin="kernel", payload={
+        "workflow_run_id": RUN_ID, "request_id": "request-1", "request_revision": 1, "task_id": task_id,
+        "origin_binding": _binding(thread, project),
+    }))
+    events = _completion_events(state)
+    terminal = events[-1].payload
+    for name, kind in (("verify", "verification-result"), ("closure", "goal-closure-result")):
+        descriptor = write_sidecar_json(
+            state, f"artifacts/{name}/result.json",
+            {"workflow_run_id": RUN_ID, "target_commit": commit, "verdict": "passed",
+             "summary": "Navigation works", "known_gaps": ["Mobile device"]},
+            kind=kind, schema_version=kind + ".v1", created_by="test", required=True,
+        )
+        envelope = normalize_call_result_envelope(
+            source_payload={"attempt_id": name, "target_commit": commit}, control_result=descriptor,
+            workflow_run_id=RUN_ID, operation_id=name, request_hash="hash-" + name,
+            source_event_id="evt-" + name, source_event_type="fanout.child.completed", actor=name,
+            execution_status="completed",
+        )
+        descriptor = write_sidecar_json(
+            state, f"artifacts/{name}/envelope.json", envelope, kind="envelope",
+            schema_version="call-result-envelope.v1", created_by="test", required=True,
+        )
+        evidence = {k: descriptor[k] for k in ("ref", "sha256")}
+        next(e for e in events if e.id == "evt-" + name).payload["admitted_call_result_ref"] = evidence
+        terminal[("verification_" if name == "verify" else "") + "admitted_call_result_ref"] = evidence
+    for event in events:
+        event.origin = "kernel"
+        event.payload = json.loads(json.dumps(event.payload).replace(TARGET, commit))
+        writer.append(event)
+    return log
+
+
+@pytest.fixture(autouse=True)
+def isolated(tmp_path, monkeypatch):
+    monkeypatch.setenv("ZF_WORKSPACE_HOME", str(tmp_path / "test-home"))
+    monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", AUTH["x-zf-web-token"])
+    monkeypatch.setenv("ZF_KANBAN_WEBCHAT_RUNTIME", "durable")
+
+
+def project(tmp_path, html=None, link=False):
+    root = tmp_path / "project"
+    root.mkdir()
+    git(root, "init", "-q", "-b", "main")
+    (root / "index.html").write_text("<h1>older root</h1>")
+    git(root, "add", "--", "index.html")
+    git(root, "commit", "-qm", "fixture")
+    (root / "index.html").write_text(html or (
+        '<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="./game.css">'
+        '<script defer src="src/game.js"></script></head><body><button id="launch">Start</button></body></html>'
+    ))
+    (root / "game.css").write_text("#launch { color: red; }")
+    (root / "src").mkdir()
+    if link:
+        (root / "src/game.js").symlink_to("../../outside")
+    else:
+        (root / "src/game.js").write_text("document.querySelector('#launch').textContent = 'Pilot';")
+    git(root, "add", "--", "index.html", "src/game.js", "game.css")
+    git(root, "commit", "-qm", "candidate")
+    sha = git(root, "rev-parse", "HEAD")
+    git(root, "branch", "candidate", sha)
+    git(root, "switch", "-q", "--detach", "HEAD~")
+    state = root / "runtime"
+    log = seed_delivery(state, sha)
+    return app(state), root, log, sha
+
+
+def feed(web, **params):
+    response = web.get(URL, headers=AUTH, params=params)
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "no-store"
+    return response.json()
+
+
+def selection(item):
+    return {**{key: item[key] for key in ("thread_id", "run_id", "event_id", "commit")},
+            "digest": item["preview"]["digest"]}
+
+
+def test_admitted_terminal_reaches_original_chat_once_and_plays_the_pinned_tree(tmp_path):
+    web, root, log, sha = project(tmp_path)
+    before = log.path.read_bytes()
+    assert web.get(URL).status_code == 403
+    result = feed(web)
+    item, = result["items"]
+    assert item["verified"] and item["status"] == "completed" and item["readiness"] == "ready", item
+    assert item["commit"] == sha and item["task_id"] == "FLOW" and item["request_id"] == "request-1"
+    assert item["event_id"] == "evt-completed" and item["thread_id"] == "orders"
+    assert item["verification_summary"] == "Navigation works" and "Mobile device" in item["unverified"]
+    assert item["preview"]["status"] == "available", item
+    assert result["root"]["head"] == git(root, "rev-parse", "HEAD") != sha
+    assert result["root"]["dirty"] is False
+    assert not feed(web, thread_id="cart")["items"]
+    assert feed(app(root / "runtime"), thread_id="orders")["items"] == [item]
+    body = selection(item)
+    assert web.post(URL + "/preview", json=body).status_code == 403
+    first = web.post(URL + "/preview", json=body, headers=AUTH)
+    assert first.status_code == 200, first.text
+    bundle = first.json()
+    assert bundle["commit"] == sha and bundle["digest"] == body["digest"]
+    assert len(bundle["files"]) == 3
+    assert all(len(f["sha256"]) == 64 for f in bundle["files"])
+    html = bundle["html"]
+    assert "Pilot" in html and "#launch { color: red; }" in html and "older root" not in html
+    assert "default-src 'none'" in html and "script-src 'sha256-" in html and "base-uri 'none'" in html
+    assert 'src="src/game.js"' not in html and "allow-same-origin" not in html
+    (root / "index.html").write_text("<h1>uncommitted</h1>")
+    assert feed(web)["root"]["dirty"] is True
+    assert web.post(URL + "/preview", json=body, headers=AUTH).json() == bundle
+    for key in [*body, "path"]:
+        assert web.post(URL + "/preview", json={**body, key: "other"}, headers=AUTH).status_code in {400, 409}
+    assert log.path.read_bytes() == before
+
+
+@pytest.mark.parametrize("html,link,reason", [
+    ('<script src="src/game.js"></script>', True, "unavailable"),
+    ('<script src="../src/game.js"></script>', False, "unavailable"),
+    ('<script src="//outside.invalid/game.js"></script>', False, "unavailable"),
+    ('<link rel="stylesheet" href="missing.css">', False, "missing"),
+    ('<base href="https://outside.invalid">', False, "unavailable"),
+    ("""<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'none'">
+      <script src="src/game.js"></script>""", False, "unavailable"),
+    ("""<meta http-equiv="Content-Security-Policy" content="default-src 'self'"><script>alert(1)</script>""",
+     False, "unavailable"),
+    ('<meta http-equiv="refresh" content="0;https://outside.invalid">', False, "unavailable"),
+    ('<script>location.href="https://outside.invalid"</script>', False, "unavailable"),
+    ('<iframe src="/api/projects"></iframe>', False, "unavailable"),
+    ('<script src="runtime/leak.js"></script>', False, "unavailable"),
+])
+def test_preview_rejects_unsafe_or_missing_dependencies_without_falling_back(tmp_path, html, link, reason):
+    web, _, _, _ = project(tmp_path, html, link)
+    item, = feed(web)["items"]
+    assert item["verified"] and item["preview"]["status"] == reason and item["preview"]["reason"]
+    body = {**selection(item), "digest": "0" * 64}
+    assert web.post(URL + "/preview", headers=AUTH, json=body).status_code == 409
+
+
+def test_non_static_project_has_delivery_without_preview(tmp_path):
+    web, root, _, _ = project(tmp_path)
+    git(root, "switch", "-q", "candidate")
+    git(root, "rm", "-q", "--", "index.html")
+    git(root, "commit", "-qm", "remove entry")
+    state = root / "other"
+    seed_delivery(state, git(root, "rev-parse", "HEAD"))
+    item, = feed(app(state))["items"]
+    assert item["verified"] and item["preview"]["status"] == "unsupported"
+    assert item["summary"] and item["evidence_refs"]
+
+
+def test_exact_replay_is_idempotent_and_later_invalidation_revokes_preview(tmp_path):
+    web, _, log, _ = project(tmp_path)
+    item, = feed(web)["items"]
+    log.append(log.read_all()[-1])
+    assert feed(web)["items"] == [item]
+    log.append(ZfEvent(type="run.goal.completion.rejected", origin="kernel", payload={"workflow_run_id": RUN_ID}))
+    invalidated, = feed(web)["items"]
+    assert not invalidated["verified"]
+    assert web.post(URL + "/preview", headers=AUTH, json=selection(item)).status_code == 409
+
+
+def test_new_authorization_evidence_and_run_binding_required_on_each_open(tmp_path, monkeypatch):
+    web, root, log, _ = project(tmp_path)
+    item, = feed(web)["items"]
+    body = selection(item)
+    monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "changed")
+    assert web.post(URL + "/preview", headers=AUTH, json=body).status_code == 403
+    monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", AUTH["x-zf-web-token"])
+    verification = root / "runtime/artifacts/verify/result.json"
+    verification.write_text("{}")
+    unresolved, = feed(web)["items"]
+    assert not unresolved["verified"] and unresolved["status"] == "unconfirmed"
+    assert web.post(URL + "/preview", json=body, headers=AUTH).status_code == 409
+    log.append(ZfEvent(type="workflow.invoke.accepted", origin="kernel",
+                       payload={"workflow_run_id": RUN_ID, "origin_binding": _binding("cart")}))
+    assert feed(web)["items"] == []
+    assert web.post(URL + "/preview", json=body, headers=AUTH).status_code == 409
+
+
+def test_kernel_binding_only_and_no_success_from_request_or_status(tmp_path):
+    state = tmp_path / "runtime"
+    state.mkdir()
+    (state / "kanban.json").write_text("[]")
+    log = EventLog(state / "events.jsonl")
+    for origin, project_id, run in (("worker", "default", "spoof"), ("kernel", "other", "foreign"),
+                                    ("kernel", "default", "run")):
+        log.append(ZfEvent(type="workflow.invoke.accepted", origin=origin, payload={
+            "workflow_run_id": run, "origin_binding": _binding("orders", project_id)}))
+    web = app(state)
+    item, = feed(web)["items"]
+    assert item["run_id"] == "run" and not item["verified"]
+    log.append(ZfEvent(type="run.completed", origin="kernel", payload={"run_id": "run", "status": "completed"}))
+    item, = feed(web)["items"]
+    assert item["status"] == "unconfirmed" and not item["verified"] and item["reason"]
+    log.append(ZfEvent(type="run.goal.completed", origin="worker", payload={"run_id": "run"}))
+    item, = feed(web)["items"]
+    assert item["status"] == "unconfirmed" and not item["verified"]
+
+
+def test_stopped_run_without_frozen_candidate_has_no_retry_or_continuation(tmp_path):
+    state = tmp_path / "runtime"
+    state.mkdir()
+    (state / "kanban.json").write_text("[]")
+    log = EventLog(state / "events.jsonl")
+    log.append(ZfEvent(type="workflow.invoke.accepted", origin="kernel", payload={
+        "workflow_run_id": "run", "origin_binding": _binding("orders")}))
+    log.append(ZfEvent(type="run.cancelled", origin="kernel", payload={"run_id": "run"}))
+    stopped, = feed(app(state))["items"]
+    assert stopped["status"] == "cancelled"
+    assert not stopped.get("retry") and not stopped["can_continue"]
+    assert "冻结候选" in stopped["next_action"] and not stopped["verified"]
+
+
+def test_original_run_recovery_appears_only_for_the_current_attempt(tmp_path, monkeypatch):
+    state, log, writer, _, _ = seed(tmp_path, monkeypatch)
+    bind(writer)
+    web = app(state)
+    item, = feed(web)["items"]
+    assert item["status"] == "blocked" and item["retry"]["next_stage"] == "verify"
+    assert item["commit"] == "a" * 40
+    response = web.post("/api/projects/default/main-bot/threads/orders/recovery/retry",
+                        headers=AUTH, json=confirm(item["retry"]))
+    assert response.status_code == 200, response.text
+    after, = feed(web)["items"]
+    assert not after.get("retry") and not after["verified"]
+    assert after["stage"] == "retry_requested", after
+    assert after["progress_event_id"] == response.json()["event_id"]
+    assert len(log.query(type="workflow.operation.superseded")) == 1
+    previous = log.query(type="workflow.operation.requested")[-1]
+    replacement = {**previous.payload, "operation_generation": 3, "operation_id": "verify-3",
+                   "request_hash": "hash-verify-3", "active_attempt_id": "verify-attempt-3"}
+    for kind in ("requested", "started"):
+        writer.append(ZfEvent(type="workflow.operation." + kind, origin="kernel", task_id="T1", payload=replacement))
+    writer.append(ZfEvent(type="workflow.operation.settled", origin="kernel", task_id="T1", payload=previous.payload))
+    # A later shadow review finishing must not cover the active delivery worker.
+    shadow = {**replacement, "operation_id": "shadow", "request_hash": "hash-shadow",
+              "operation_type": "orchestrator_agent_semantic", "active_attempt_id": "shadow",
+              "role_instance": "orchestrator", "task_pipeline_stage": ""}
+    for kind in ("requested", "started", "settled"):
+        writer.append(ZfEvent(type="workflow.operation." + kind, origin="kernel", payload=shadow))
+    executing, = feed(web)["items"]
+    assert executing["stage"] == "verify" and executing["operation_status"] == "running"
+    assert executing["operation_id"] == "verify-3" and executing["attempt_id"] == "verify-attempt-3"
+    assert not executing.get("retry") and not executing["verified"]
+    repair = {"workflow_run_id": executing["run_id"], "operation_id": "verify-3", "request_hash": "hash-verify-3",
+              "repair_round": 1, "repair_cap": 2, "issues": [{"code": "missing_evidence"}]}
+    for origin, fields in (("worker", {}), ("kernel", {"request_hash": "obsolete"})):
+        writer.append(ZfEvent(type="workflow.call.result.repair.requested", origin=origin, payload={**repair, **fields}))
+    assert feed(web)["items"][0]["operation_status"] == "running"
+    writer.append(ZfEvent(type="workflow.call.result.repair.requested", origin="kernel", payload=repair))
+    correcting, = feed(web)["items"]
+    assert correcting["operation_status"] == "repair_requested" and not correcting["verified"]
+    assert correcting["repair_round"] == 1 and correcting["repair_cap"] == 2
+    assert correcting["progress_event_id"] != executing["progress_event_id"]
+    assert correcting["steps"][-1]["status"] == "repair_requested"
+    assert correcting["steps"][-1]["event_id"] == correcting["progress_event_id"]
+
+
+def test_frozen_continuation_checks_operator_and_binding_then_links_successor(continuation_source, monkeypatch):
+    from tests.test_run_admission import _Transport
+    from zf.runtime.orchestrator import Orchestrator
+
+    runtime, _, run, candidate = continuation_source
+    web = TestClient(create_app(runtime.state_dir, config=runtime.config, project_root=runtime.project_root))
+    monkeypatch.setenv("ZF_WEB_TRUSTED_SESSION", "1")
+    item, = feed(web)["items"]
+    assert item["status"] == "cancelled" and item["can_continue"], item
+    assert not web.get(URL).json()["items"][0]["can_continue"]
+    body = {k: item[k] for k in ("thread_id", "run_id", "event_id", "candidate_event_id")}
+    assert body["run_id"] == run and body["candidate_event_id"] == candidate.id
+    assert web.post(URL + "/continue", json=body).status_code == 403
+    for field in body:
+        response = web.post(URL + "/continue", headers=AUTH, json={**body, field: "other"})
+        assert response.status_code == 409, response.text
+    reviewed = web.post(URL + "/continue", headers=AUTH, json=body)
+    assert reviewed.status_code == 200, reviewed.text
+    assert reviewed.json()["task_ids"] == ["TASK-1"]
+    assert len(runtime.event_log.query(type="workflow.invoke.requested")) == 1
+    apply = {**body, "confirmed": True, "reviewed_digest": reviewed.json()["reviewed_digest"]}
+    assert web.post(URL + "/continue", headers=AUTH, json={**apply, "reviewed_digest": "wrong"}).status_code == 409
+    created = web.post(URL + "/continue", headers=AUTH, json=apply)
+    assert created.status_code == 200, created.text
+    child = created.json()["run_id"]
+    assert child != run and created.json()["status"] == "requested"
+    parent, = feed(web)["items"]
+    assert parent["continuation_run_id"] == child and not parent["can_continue"]
+    assert web.post(URL + "/continue", headers=AUTH, json=apply).status_code == 409
+    assert len(runtime.event_log.query(type="workflow.invoke.requested")) == 2
+    invoked = next(e for e in runtime.event_log.read_all() if e.id == created.json()["event_id"])
+    orchestrator = Orchestrator(runtime.state_dir, runtime.config, _Transport(), project_root=runtime.project_root)
+    assert orchestrator._on_workflow_invoke_requested(invoked).action == "workflow_invoke"
+    successor, original = feed(web)["items"]
+    assert not successor["verified"] and successor["parent_run_id"] == run
+    assert successor["thread_id"] == "orders" and original["status"] == "cancelled"
+    assert not feed(web, thread_id="cart")["items"]
+
+
+def test_new_writer_for_same_stage_supersedes_old_block_only_in_its_own_task(tmp_path):
+    state = tmp_path / "runtime"
+    state.mkdir()
+    (state / "kanban.json").write_text("[]")
+    log = EventLog(state / "events.jsonl")
+    log.append(ZfEvent(type="workflow.invoke.accepted", origin="kernel", payload={
+        "workflow_run_id": "run", "origin_binding": _binding("orders")}))
+    web = app(state)
+
+    def dispatch(task, operation, *events):
+        for kind in events:
+            log.append(ZfEvent(type="workflow.operation." + kind, origin="kernel", task_id=task, payload={
+                "workflow_run_id": "run", "operation_id": operation, "operation_type": "fanout_writer_child",
+                "parent_stage_id": "impl", "role_instance": "dev-0", "task_map_generation": "G1",
+                "task_id": task, "active_attempt_id": operation + "-attempt", "request_hash": "hash-" + operation,
+            }))
+
+    dispatch("TASK", "original", "requested", "started", "failed")
+    dispatch("OTHER", "sibling", "requested", "started")
+    first, = feed(web)["items"]
+    assert first["status"] == "blocked" and first["operation_id"] == "original"
+    dispatch("TASK", "replacement", "requested", "started")
+    dispatch("TASK", "original", "failed")
+    current, = feed(web)["items"]
+    assert {step["operation_id"] for step in current["steps"]} == {"replacement", "sibling"}
+    assert current["active_roles"] == ["dev-0"]
+    assert current["operation_id"] == "replacement"
+    assert current["status"] == current["operation_status"] == "running"
+    assert current["attempt_id"] == "replacement-attempt" and not current["verified"]
+
+
+def test_inline_steps_show_only_this_runs_current_operations_and_active_roles(tmp_path):
+    state = tmp_path / "runtime"
+    state.mkdir()
+    (state / "kanban.json").write_text("[]")
+    log = EventLog(state / "events.jsonl")
+    log.append(ZfEvent(type="workflow.invoke.accepted", origin="kernel", payload={
+        "workflow_run_id": "run", "origin_binding": _binding("orders")}))
+    log.append(ZfEvent(type="task.pipeline.generation.admitted", origin="kernel", payload={
+        "workflow_run_id": "run", "schema_version": "task-pipeline-generation.v1", "task_map_generation": "G2"}))
+
+    def operation(task, operation_id, role, *kinds, run="run", origin="kernel", generation="G2"):
+        for kind in ("requested", *kinds):
+            log.append(ZfEvent(type="workflow.operation." + kind, origin=origin, task_id=task, payload={
+                "workflow_run_id": run, "operation_id": operation_id, "task_map_generation": generation,
+                "operation_type": "fanout_writer_child", "parent_stage_id": "impl", "role_instance": role,
+                "active_attempt_id": operation_id + "-attempt", "provider_session_id": "private-session",
+                "request_hash": "hash-" + operation_id,
+            }))
+
+    operation("A", "old", "obsolete", "started", generation="G1")
+    operation("A", "plan", "planner", "started", "settled")
+    operation("B", "one", "dev-0", "started")
+    operation("C", "two", "dev-1", "started")
+    operation("D", "queue", "dev-2")
+    operation("E", "forged", "forged", "started", origin="worker")
+    operation("F", "one", "foreign", "started", run="different")
+    web = app(state)
+    item, = feed(web)["items"]
+    assert set(item["active_roles"]) == {"dev-0", "dev-1"}
+    assert [(step["operation_id"], step["status"]) for step in item["steps"]] == [
+        ("plan", "settled"), ("one", "running"), ("two", "running"), ("queue", "requested")]
+    assert all(step["event_id"] for step in item["steps"])
+    assert "private-session" not in json.dumps(item)
+    log.append(ZfEvent(type="run.cancelled", origin="kernel", payload={"run_id": "run"}))
+    stopped, = feed(web)["items"]
+    assert stopped["active_roles"] == []
+    assert [step["operation_id"] for step in stopped["steps"]] == ["plan"]
+
+
+def test_preview_translates_local_only_csp_to_isolated_script_hashes(tmp_path):
+    html = """<meta http-equiv="Content-Security-Policy" content="default-src 'self' file:;
+        script-src 'self' file:; style-src 'self' file:; connect-src 'none';
+        img-src 'self' file: data:; object-src 'none'">
+        <link rel="stylesheet" href="game.css"><script src="src/game.js"></script>"""
+    web, _, _, _ = project(tmp_path, html)
+    item, = feed(web)["items"]
+    assert item["preview"]["status"] == "available"
+    body = {**selection(item), "digest": item["preview"]["digest"]}
+    response = web.post(URL + "/preview", headers=AUTH, json=body)
+    assert response.status_code == 200
+    rendered = response.json()["html"]
+    assert "script-src 'sha256-" in rendered and "connect-src 'none'" in rendered
+    assert "file:" not in rendered and "Pilot" in rendered

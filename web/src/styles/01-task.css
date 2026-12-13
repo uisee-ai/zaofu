@@ -838,3 +838,136 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+.handoff-columns-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+  margin: 10px 0 12px;
+}
+
+.handoff-col {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: var(--surface-2, var(--surface));
+}
+
+.handoff-col-kernel {
+  border-left: 3px solid var(--accent, #2563eb);
+}
+
+.handoff-col-agent {
+  border-left: 3px solid var(--border-strong, var(--border));
+}
+
+.handoff-col-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: var(--text-13);
+}
+
+.handoff-non-auth-banner {
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px dashed var(--border);
+  font-size: var(--text-11);
+  color: var(--muted);
+}
+
+.handoff-warn-text {
+  color: var(--warn, #b45309);
+}
+
+.session-control-panel {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.session-control-panel h2 {
+  font-size: var(--text-13);
+  margin: 0 0 8px;
+}
+
+.session-control-panel h3 {
+  font-size: var(--text-12);
+  margin: 6px 0;
+}
+
+.session-lease-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-bottom: 10px;
+}
+
+.session-lease-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: var(--text-12);
+}
+
+.session-meta-line,
+.session-notice {
+  margin: 0;
+  font-size: var(--text-11);
+  overflow-wrap: anywhere;
+}
+
+.session-resume-cmd {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface-2, var(--surface));
+  font-size: var(--text-11);
+  overflow-wrap: anywhere;
+}
+
+.session-adopt-disclosure summary {
+  cursor: pointer;
+  font-size: var(--text-12);
+  font-weight: 500;
+}
+
+.session-adopt-body {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.session-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.session-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: var(--text-11);
+}
+
+.session-cwd {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}

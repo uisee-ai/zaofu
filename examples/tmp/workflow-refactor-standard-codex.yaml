@@ -338,7 +338,7 @@ roles:
   backend: codex
   role_kind: reader
   permission_mode: bypass
-  skills: [using-agent-skills, planning-and-task-breakdown, context-engineering, zf-yoke-orchestrator-role-context, zf-harness-state-sync, zf-harness-spec-bridge]
+  skills: [zf-yoke-orchestrator-role-context, zf-harness-state-sync, zf-harness-spec-bridge]
   stages: [meta]
   triggers: [user.message, task.contract.invalid, fanout.serialize, fanout.cancelled, worker.stuck]
   publishes: [refactor.scan.requested, task.created, task.dispatched, task.contract.update]
@@ -346,105 +346,105 @@ roles:
   backend: codex
   role_kind: reader
   permission_mode: bypass
-  skills: [using-agent-skills, source-driven-development, api-and-interface-design, zf-harness-evidence-collection]
+  skills: [zf-harness-evidence-collection]
   stages: [scan]
   publishes: [refactor.scan.completed, refactor.scan.failed]
 - name: scan-runtime
   backend: codex
   role_kind: reader
   permission_mode: bypass
-  skills: [using-agent-skills, source-driven-development, debugging-and-error-recovery, zf-harness-evidence-collection]
+  skills: [zf-harness-evidence-collection]
   stages: [scan]
   publishes: [refactor.scan.completed, refactor.scan.failed]
 - name: scan-verification
   backend: codex
   role_kind: reader
   permission_mode: bypass
-  skills: [using-agent-skills, test-driven-development, documentation-and-adrs, zf-harness-evidence-collection]
+  skills: [zf-harness-evidence-collection]
   stages: [scan]
   publishes: [refactor.scan.completed, refactor.scan.failed]
 - name: refactor-planner
   backend: codex
   role_kind: reader
   permission_mode: bypass
-  skills: [using-agent-skills, planning-and-task-breakdown, spec-driven-development, documentation-and-adrs, zf-harness-spec-bridge]
+  skills: [zf-harness-spec-bridge]
   stages: [plan]
   publishes: [refactor.plan.child.completed, refactor.plan.child.failed, task_map.ready, zaofu.refactor.plan.blocked]
 - name: dev-core
   backend: codex
   role_kind: writer
   permission_mode: bypass
-  skills: [using-agent-skills, incremental-implementation, test-driven-development, debugging-and-error-recovery, git-workflow-and-versioning, zf-yoke-dev-worker-role-context, zf-harness-lane-goal-continuation, zf-harness-done-contract]
+  skills: [zf-yoke-dev-worker-role-context]
   stages: [impl]
   publishes: [dev.build.done, dev.blocked, dev.failed]
 - name: dev-runtime
   backend: codex
   role_kind: writer
   permission_mode: bypass
-  skills: [using-agent-skills, incremental-implementation, test-driven-development, debugging-and-error-recovery, git-workflow-and-versioning, zf-yoke-dev-worker-role-context, zf-harness-lane-goal-continuation, zf-harness-done-contract]
+  skills: [zf-yoke-dev-worker-role-context]
   stages: [impl]
   publishes: [dev.build.done, dev.blocked, dev.failed]
 - name: dev-tests
   backend: codex
   role_kind: writer
   permission_mode: bypass
-  skills: [using-agent-skills, incremental-implementation, test-driven-development, debugging-and-error-recovery, git-workflow-and-versioning, zf-yoke-dev-worker-role-context, zf-harness-lane-goal-continuation, zf-harness-done-contract]
+  skills: [zf-yoke-dev-worker-role-context]
   stages: [impl]
   publishes: [dev.build.done, dev.blocked, dev.failed]
 - name: review-core
   backend: codex
   role_kind: reader
   permission_mode: bypass
-  skills: [using-agent-skills, code-review-and-quality, security-and-hardening, zf-yoke-review-role-context, zf-harness-verification-checklist]
+  skills: [zf-yoke-test-evaluator-role-context, zf-harness-verification-checklist]
   stages: [review]
   publishes: [review.child.completed, review.child.failed]
 - name: review-runtime
   backend: codex
   role_kind: reader
   permission_mode: bypass
-  skills: [using-agent-skills, code-review-and-quality, performance-optimization, zf-yoke-review-role-context, zf-harness-verification-checklist]
+  skills: [zf-yoke-test-evaluator-role-context, zf-harness-verification-checklist]
   stages: [review]
   publishes: [review.child.completed, review.child.failed]
 - name: review-tests
   backend: codex
   role_kind: reader
   permission_mode: bypass
-  skills: [using-agent-skills, code-review-and-quality, test-driven-development, zf-yoke-review-role-context, zf-harness-verification-checklist]
+  skills: [zf-yoke-test-evaluator-role-context, zf-harness-verification-checklist]
   stages: [review]
   publishes: [review.child.completed, review.child.failed]
 - name: verify-core
   backend: codex
   role_kind: reader
   permission_mode: bypass
-  skills: [using-agent-skills, test-driven-development, zf-yoke-test-evaluator-role-context, zf-harness-eval-harness, zf-harness-evaluator-scoring]
+  skills: [zf-yoke-test-evaluator-role-context]
   stages: [verify]
   publishes: [verify.child.completed, verify.child.failed]
 - name: verify-runtime
   backend: codex
   role_kind: reader
   permission_mode: bypass
-  skills: [using-agent-skills, test-driven-development, debugging-and-error-recovery, zf-yoke-test-evaluator-role-context, zf-harness-eval-harness, zf-harness-evaluator-scoring]
+  skills: [zf-yoke-test-evaluator-role-context]
   stages: [verify]
   publishes: [verify.child.completed, verify.child.failed]
 - name: verify-tests
   backend: codex
   role_kind: reader
   permission_mode: bypass
-  skills: [using-agent-skills, test-driven-development, zf-yoke-test-evaluator-role-context, zf-harness-eval-harness, zf-harness-evaluator-scoring]
+  skills: [zf-yoke-test-evaluator-role-context]
   stages: [verify]
   publishes: [verify.child.completed, verify.child.failed]
 - name: review-synth
   backend: codex
   role_kind: reader
   permission_mode: bypass
-  skills: [using-agent-skills, code-review-and-quality, zf-harness-evidence-collection]
+  skills: [zf-harness-evidence-collection]
   stages: [review]
   publishes: [review.approved, review.rejected]
 - name: judge-refactor
   backend: codex
   role_kind: reader
   permission_mode: bypass
-  skills: [using-agent-skills, shipping-and-launch, zf-yoke-quality-gate-role-context, zf-harness-verification-checklist, zf-harness-evaluator-scoring]
+  skills: [zf-goal-closure-judge-contract, zf-harness-verification-checklist]
   stages: [judge]
   publishes: [judge.child.completed, judge.child.failed, judge.passed, judge.failed]
 

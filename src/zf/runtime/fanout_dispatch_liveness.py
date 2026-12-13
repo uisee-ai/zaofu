@@ -98,6 +98,7 @@ class FanoutDispatchLivenessMixin:
         ):
             registry.update_instance_meta(
                 role.instance_id,
+                active_task_stage_binding_key="",
                 fanout_context_task_id=task_id,
                 fanout_context_trace_id=trace_id,
                 fanout_context_dispatch_id=dispatch_id,
@@ -204,6 +205,7 @@ class FanoutDispatchLivenessMixin:
         now = datetime.fromtimestamp(self._now(), tz=timezone.utc).isoformat()
         registry.update_instance_meta(
             role.instance_id,
+            active_task_stage_binding_key="",
             fanout_context_task_id=task_id,
             fanout_context_trace_id=trace_id,
             fanout_context_dispatch_id=dispatch_id,
@@ -710,6 +712,35 @@ class FanoutDispatchLivenessMixin:
             )
             return False
 
+        from zf.runtime.reader_workspace_sync import ensure_reader_cwd_aligned
+
+        cwd_aligned, cwd_defer_reason = ensure_reader_cwd_aligned(
+            self,
+            role,
+            task_id=task_id,
+            stage_id=stage_id,
+        )
+        if not cwd_aligned:
+            try:
+                cwd_transport_alive = bool(self.transport.is_alive(role.instance_id))
+            except Exception:
+                cwd_transport_alive = False
+            self._emit_fanout_dispatch_deferred_once(
+                fanout_id=fanout_id,
+                trace_id=trace_id,
+                stage_id=stage_id,
+                child_id=child_id,
+                run_id=run_id,
+                role_instance=role.instance_id,
+                prompt_kind=prompt_kind,
+                reason=cwd_defer_reason or "reader_cwd_drift_deferred",
+                state=state,
+                alive=cwd_transport_alive,
+                dispatchable=False,
+                causation_id=causation_id,
+            )
+            return False
+
         activation_error = ""
         if self._role_is_on_demand(role):
             try:
@@ -826,7 +857,9 @@ class FanoutDispatchLivenessMixin:
             reason_parts.append(f"role_activation_failed:{activation_error}")
         if alive_error:
             reason_parts.append(alive_error)
-        if not dispatchable:
+        if role.instance_id in getattr(self, "_hard_cap_exceeded", {}):
+            reason_parts.append("context_hard_cap_exceeded:session_reader")
+        elif not dispatchable:
             reason_parts.append(f"worker_state_not_dispatchable:{state}")
         reason = "; ".join(reason_parts) or "worker_not_dispatchable"
         respawn_action = ""

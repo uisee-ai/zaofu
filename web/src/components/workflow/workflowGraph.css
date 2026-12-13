@@ -143,3 +143,15 @@
 .stage-team-members > div { padding-block:3px; border-top:1px solid var(--line); }
 
 .stage-team-roster .team-member-facts { display:block; margin-top:2px; color:var(--text-secondary); }
+
+/* Preserve the graph controls and Fit view in short desktop windows. */
+@media (min-width: 1101px) and (max-height: 600px) {
+  .workflow-graph-page .workflow-proposal-toolbar { padding-block: 8px; }
+  .workflow-graph-page .workflow-goal-context { padding-block: 6px; margin-bottom: 4px; }
+  .workflow-graph-main .sdlc-main { padding-block: 4px; }
+  .workflow-graph-main .sdlc-heading { margin-bottom: 2px; }
+  .workflow-graph-main .sdlc-views button { padding-block: 6px; }
+  .workflow-graph-main .sdlc-graph-mode button { padding-block: 4px; }
+  .workflow-graph-main .sdlc-body { min-height: 112px; }
+  .workflow-graph-main .sdlc-footer { padding-block: 4px; }
+}

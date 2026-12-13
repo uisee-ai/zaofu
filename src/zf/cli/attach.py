@@ -18,6 +18,21 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     parser.set_defaults(func=run)
 
 
+def _fallback_attach_transport(cwd: Path) -> TmuxTransport:
+    from zf.runtime.tmux_socket import read_tmux_socket_metadata
+
+    meta = read_tmux_socket_metadata(cwd / ".zf")
+    sock = Path(meta["socket_path"]) if meta.get("socket_path") else None
+    session_name = str(meta.get("session_name") or "zf")
+    return TmuxTransport(
+        TmuxSession(
+            session_name=session_name,
+            socket_path=sock,
+            remain_on_exit=(sock is not None),
+        )
+    )
+
+
 def run(args: argparse.Namespace) -> int:
     config_path = Path.cwd() / "zf.yaml"
 
@@ -26,9 +41,9 @@ def run(args: argparse.Namespace) -> int:
             config = load_config(config_path)
             transport = make_transport(config)
         except ConfigError:
-            transport = TmuxTransport(TmuxSession(session_name="zf"))
+            transport = _fallback_attach_transport(Path.cwd())
     else:
-        transport = TmuxTransport(TmuxSession(session_name="zf"))
+        transport = _fallback_attach_transport(Path.cwd())
 
     role = getattr(args, "role", None)
     handle = transport.attach_handle(role)

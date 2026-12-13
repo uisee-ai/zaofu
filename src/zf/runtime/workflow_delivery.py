@@ -52,6 +52,7 @@ def build_flow_submit_preview(
     output: Path | None = None,
     allow_missing_env: bool = False,
     synthesis_result_ref: dict[str, Any] | None = None,
+    flow_parameters: dict[str, Any] | None = None,
     project_root: Path | None = None,
 ) -> dict[str, Any]:
     config_path, intake_path, bound_root = bind_project_paths(config_path, intake_path, project_root)
@@ -168,6 +169,17 @@ def build_flow_submit_preview(
                 intake_path=intake_path,
                 workflow_input_manifest_path=effective_manifest_path,
                 allow_missing_env=allow_missing_env,
+            )
+    elif request_projection and flow_parameters and _normalize_request_kind(flow_kind or str(manifest.get("kind") or "")) == "prd":
+        from zf.runtime.workflow_controller_candidate import materialize_controller_candidate
+        effective_config_path = materialize_controller_candidate(
+            base_path=config_path.resolve(), request_id=request_id,
+            short_spec={"flow_family": "PrdFlow", "parameters": dict(flow_parameters)},
+        )
+        if effective_config_path != config_path.resolve():
+            report = build_flow_preflight_report(
+                effective_config_path, flow_kind="prd", intake_path=intake_path,
+                workflow_input_manifest_path=effective_manifest_path, allow_missing_env=allow_missing_env,
             )
     resolved_kind = _normalize_request_kind(
         flow_kind or str(manifest.get("kind") or report.get("flow_kind") or "")
@@ -501,6 +513,7 @@ def apply_flow_submit(
     reason: str = "",
     output: Path | None = None,
     allow_missing_env: bool = False,
+    runtime_timeout_seconds: float | None = None,
     project_root: Path | None = None,
 ) -> dict[str, Any]:
     config_path, intake_path, bound_root = bind_project_paths(config_path, intake_path, project_root)
@@ -526,7 +539,7 @@ def apply_flow_submit(
                 state_dir=state_dir,
                 projection=projection,
                 events=request_writer.event_log.read_all(),
-            ), config_path=config_path, config=config)
+            ), config_path=config_path, config=config, timeout_seconds=runtime_timeout_seconds)
         if not bool(projection.get("confirmed")):
             projection = revise_workflow_request(
                 state_dir,
@@ -809,7 +822,7 @@ def apply_flow_submit(
         "next_action": invoke_visibility["next_action"],
         "event_ids": event_ids,
         "state_dir": str(state_dir),
-    }, config_path=config_path, config=config)
+    }, config_path=config_path, config=config, timeout_seconds=runtime_timeout_seconds)
 
 
 def _request_id_from_path(path: Path) -> str:

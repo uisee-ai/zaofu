@@ -720,6 +720,20 @@ def _admit_result(
     critic_enabled = parameters.get("plan_critic_enabled")
     if "plan_critic_enabled" in parameters and (flow_family != "PrdFlow" or type(critic_enabled) is not bool):
         raise WorkflowSynthesisError("plan_critic_enabled requires PrdFlow and a boolean")
+    if "plan_mode" in parameters:
+        pm = str(parameters.get("plan_mode") or "").strip().lower()
+        if flow_family != "PrdFlow" or pm not in {"full", "task_map_only"}:
+            raise WorkflowSynthesisError("plan_mode requires PrdFlow and value full|task_map_only")
+    if "prd_readiness" in parameters:
+        pr = str(parameters.get("prd_readiness") or "").strip().lower()
+        if flow_family != "PrdFlow" or pr not in {"raw", "approved"}:
+            raise WorkflowSynthesisError("prd_readiness requires PrdFlow and value raw|approved")
+    if "change_surface" in parameters:
+        cs = str(parameters.get("change_surface") or "").strip().lower()
+        if flow_family != "PrdFlow" or cs not in {"auto", "library", "backend_library", "api", "ui", "fullstack"}:
+            raise WorkflowSynthesisError("change_surface requires PrdFlow and valid surface")
+    if "skip_scan" in parameters and (flow_family != "PrdFlow" or type(parameters.get("skip_scan")) is not bool):
+        raise WorkflowSynthesisError("skip_scan requires PrdFlow and a boolean")
     if pipeline is not None:
         from zf.runtime.workflow_task_pipeline_inputs import validate_prd_task_pipeline
         try:

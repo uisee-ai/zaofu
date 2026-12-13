@@ -209,11 +209,7 @@ roles:
   orphan_warning_seconds: 600
   orphan_escalate_seconds: 1200
   skills:
-  - using-agent-skills
-  - planning-and-task-breakdown
-  - context-engineering
   - idea-refine
-  - spec-driven-development
   - zf-yoke-orchestrator-role-context
   - zf-harness-state-sync
   - zf-harness-instruction-hygiene
@@ -255,14 +251,6 @@ roles:
   orphan_warning_seconds: 600
   orphan_escalate_seconds: 1200
   skills:
-  - using-agent-skills
-  - source-driven-development
-  - spec-driven-development
-  - planning-and-task-breakdown
-  - test-driven-development
-  - api-and-interface-design
-  - documentation-and-adrs
-  - doubt-driven-development
   - zf-harness-instruction-hygiene
   - zf-harness-spec-bridge
   # P3/S2 (docs/impl/22): arch ↔ critic ↔ orchestrator shared payload
@@ -287,14 +275,7 @@ roles:
   orphan_warning_seconds: 600
   orphan_escalate_seconds: 1200
   skills:
-  - using-agent-skills
-  - spec-driven-development
-  - doubt-driven-development
   - zf-yoke-critic-role-context
-  - document-review
-  - plan-option-scoring
-  - skeptic-observation
-  - security-review
   - zf-harness-gate-evaluator
   - zf-harness-evidence-collection
   - zf-harness-spec-bridge
@@ -329,18 +310,7 @@ roles:
   orphan_warning_seconds: 600
   orphan_escalate_seconds: 1200
   skills:
-  - using-agent-skills
-  - incremental-implementation
-  - test-driven-development
-  - debugging-and-error-recovery
-  - source-driven-development
-  - git-workflow-and-versioning
-  - api-and-interface-design
-  - context-engineering
-  - documentation-and-adrs
-  - doubt-driven-development
   - zf-yoke-dev-worker-role-context
-  - zf-harness-done-contract
   - zf-harness-state-sync
   publishes:
   - dev.build.done
@@ -369,14 +339,9 @@ roles:
   orphan_warning_seconds: 600
   orphan_escalate_seconds: 1200
   skills:
-  - using-agent-skills
-  - code-review-and-quality
-  - code-simplification
-  - security-and-hardening
-  - performance-optimization
   - ci-cd-and-automation
   - deprecation-and-migration
-  - zf-yoke-review-role-context
+  - zf-yoke-test-evaluator-role-context
   - zf-harness-gate-evaluator
   - zf-harness-evidence-collection
   - zf-harness-verification-checklist
@@ -411,16 +376,10 @@ roles:
   orphan_warning_seconds: 600
   orphan_escalate_seconds: 1200
   skills:
-  - using-agent-skills
-  - test-driven-development
-  - debugging-and-error-recovery
-  - browser-testing-with-devtools
   - zf-yoke-test-evaluator-role-context
   - zf-harness-gate-evaluator
   - zf-harness-evidence-collection
   - zf-harness-verification-checklist
-  - zf-harness-eval-harness
-  - zf-harness-evaluator-scoring
   publishes:
   - test.passed
   - test.failed
@@ -439,19 +398,11 @@ roles:
   orphan_warning_seconds: 600
   orphan_escalate_seconds: 1200
   skills:
-  - using-agent-skills
-  - shipping-and-launch
-  - final-meta-review
-  - pre-release-review
-  - council
-  - documentation-and-adrs
   - zf-yoke-critic-role-context
-  - zf-yoke-quality-gate-role-context
+  - zf-goal-closure-judge-contract
   - zf-harness-archive-contract
   - zf-harness-evidence-collection
   - zf-harness-verification-checklist
-  - zf-harness-eval-harness
-  - zf-harness-evaluator-scoring
   publishes:
   - judge.passed
   - judge.failed

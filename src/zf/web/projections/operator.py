@@ -93,48 +93,43 @@ def _operator_task_evidence(state_dir: Path, task_id: str) -> dict:
 
 
 def _operator_backend_options(*, configured_backend: str = "") -> list[dict[str, Any]]:
-    return [
+    from zf.core.config.provider_registry import target_provider_descriptors
+
+    descriptors = target_provider_descriptors()
+    workflow_ids = {d.workflow_id for d in descriptors}
+    options: list[dict[str, Any]] = [
         {
             "id": "deterministic",
             "title": "deterministic",
             "available": True,
             "source": "builtin",
-            "default": configured_backend not in {"codex", "claude-code"},
+            "default": configured_backend not in workflow_ids,
             "capabilities": _operator_backend_capabilities("deterministic"),
         },
-        {
-            "id": "codex",
-            "title": "codex",
-            "available": _operator_backend_command_available("codex"),
-            "source": "cli",
-            "default": configured_backend == "codex",
-            "capabilities": _operator_backend_capabilities("codex"),
-        },
-        {
-            "id": "claude-code",
-            "title": "claude-code",
-            "available": _operator_backend_command_available("claude-code"),
-            "source": "cli",
-            "default": configured_backend == "claude-code",
-            "capabilities": _operator_backend_capabilities("claude-code"),
-        },
-        {
-            "id": "claude-headless",
-            "title": "claude headless",
-            "available": _operator_backend_command_available("claude-headless"),
-            "source": "headless",
-            "default": configured_backend == "claude-headless",
-            "capabilities": _operator_backend_capabilities("claude-headless"),
-        },
-        {
-            "id": "codex-headless",
-            "title": "codex headless",
-            "available": _operator_backend_command_available("codex-headless"),
-            "source": "headless",
-            "default": configured_backend == "codex-headless",
-            "capabilities": _operator_backend_capabilities("codex-headless"),
-        },
     ]
+    for desc in descriptors:
+        avail, reason = _operator_backend_command_status(desc.workflow_id)
+        options.append({
+            "id": desc.workflow_id,
+            "title": desc.workflow_id,
+            "available": avail,
+            "reason": reason,
+            "source": "cli",
+            "default": configured_backend == desc.workflow_id,
+            "capabilities": _operator_backend_capabilities(desc.workflow_id),
+        })
+    for desc in descriptors:
+        avail, reason = _operator_backend_command_status(desc.headless_id)
+        options.append({
+            "id": desc.headless_id,
+            "title": f"{desc.family} headless",
+            "available": avail,
+            "reason": reason,
+            "source": "headless",
+            "default": configured_backend == desc.headless_id,
+            "capabilities": _operator_backend_capabilities(desc.headless_id),
+        })
+    return options
 
 
 def _light_operator_agent_surface(*, configured_backend: str = "") -> dict[str, Any]:
@@ -146,8 +141,10 @@ def _light_operator_agent_surface(*, configured_backend: str = "") -> dict[str, 
 
 
 def _operator_backend_capabilities(backend: str) -> dict[str, Any]:
+    from zf.core.config.provider_registry import target_headless_backends
+
     capabilities = provider_capability_for_backend(backend)
-    if backend in {"claude-headless", "codex-headless"}:
+    if backend in set(target_headless_backends()):
         capabilities["cancel"] = "agent-session-cancel" in KANBAN_AGENT_ALLOWED_ACTIONS
     return capabilities
 
@@ -164,7 +161,9 @@ def _operator_backend_available(backend: str) -> bool:
     return _operator_backend_command_available(backend)
 
 
-def _operator_backend_command_available(backend: str) -> bool:
+def _operator_backend_command_status(backend: str) -> tuple[bool, str]:
+    from zf.core.config.provider_registry import get_provider_descriptor, resolve_cli_binary
+
     if backend == "codex":
         command = os.environ.get("ZF_KANBAN_AGENT_CODEX_CMD", "codex").strip()
     elif backend == "claude-code":
@@ -180,9 +179,23 @@ def _operator_backend_command_available(backend: str) -> bool:
             os.environ.get("ZF_KANBAN_AGENT_CLAUDE_CMD", "claude"),
         ).strip()
     else:
-        return False
+        desc = get_provider_descriptor(backend)
+        if desc is None:
+            return False, f"unsupported backend {backend!r}"
+        resolved = resolve_cli_binary(desc)
+        if resolved:
+            return True, ""
+        binaries = ", ".join(desc.cli_binaries) or desc.workflow_id
+        return False, f"missing CLI executable ({binaries})"
     binary = shlex.split(command)[0] if command else ""
-    return bool(binary and shutil.which(binary))
+    if binary and shutil.which(binary):
+        return True, ""
+    return False, f"missing CLI executable ({binary or backend})"
+
+
+def _operator_backend_command_available(backend: str) -> bool:
+    available, _ = _operator_backend_command_status(backend)
+    return available
 
 
 def _operator_session_id(

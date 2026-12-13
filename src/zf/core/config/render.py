@@ -969,8 +969,11 @@ def _classify_expected_event_sinks(
     except Exception:
         pass
     flow_metadata = dict(getattr(config.workflow, "flow_metadata", {}) or {})
-    has_flow_discovery_bridge = bool(flow_metadata.get("post_verify_discovery")) or any(
-        str(getattr(stage, "trigger", "") or "") == "flow.discovery.requested"
+    has_flow_discovery_bridge = bool(
+        flow_metadata.get("post_verify_discovery")
+        or flow_metadata.get("discovery_skipped_by_surface")
+    ) or any(
+        str(getattr(stage, "trigger", "") or "") in {"flow.discovery.requested", "flow.goal.closed"}
         for stage in getattr(config.workflow, "stages", []) or []
     )
     has_refactor_goal_loop = (

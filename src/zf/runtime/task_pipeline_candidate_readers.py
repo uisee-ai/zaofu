@@ -95,12 +95,28 @@ def _assigned_reader_stage(runtime: Any, stage: WorkflowStageConfig, event: ZfEv
     specialists = [m for m in (teams.get("judge") or {}).get("members", []) if not m.get("disposition")]
     required_roles = {row["role"] for row in specialists if row.get("required", True)}
     discovery_ids = {r.instance_id for r in discovery_roles}
-    if (kind not in {"prd", "issue"} or metadata.get("flow_kind") != kind
+    surface_skips_discovery = bool(
+        metadata.get("discovery_skipped_by_surface")
+        or str(metadata.get("change_surface") or "").strip().lower() in {"library", "backend_library"}
+    )
+    if surface_skips_discovery and discovery is None and not str(metadata.get("post_verify_discovery") or "").strip():
+        discovery_valid = (
+            kind in {"prd", "issue"}
+            and metadata.get("flow_kind") == kind
+            and not stage.children
+            and stage.aggregate.review_strategy in {"", "all_approve_or_one_rejects"}
+            and stage.aggregate.mode == "wait_for_all"
+        )
+    else:
+        discovery_valid = not (
+            kind not in {"prd", "issue"} or metadata.get("flow_kind") != kind
             or metadata.get("post_verify_discovery") != "product_completeness" or discovery is None
             or stage.children or (discovery.children and not specialists) or discovery.assignment.strategy != "static_index"
             or stage.aggregate.review_strategy not in {"", "all_approve_or_one_rejects"}
             or stage.aggregate.mode != "wait_for_all" or not required_roles <= discovery_ids
-            or len(discovery_ids) != 1 + len(required_roles)):
+            or len(discovery_ids) != 1 + len(required_roles)
+        )
+    if not discovery_valid:
         raise ValueError("assigned Candidate readers require wait_for_all and a wired independent product_completeness Reader")
     submit_modes = (metadata.get("result_protocol") or {}).get("semantic_submit_profiles") or {}
     if (result_protocol_mode(runtime.config, body) != "blocking"

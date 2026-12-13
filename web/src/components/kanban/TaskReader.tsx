@@ -6,6 +6,7 @@ import { taskIsEffectivelyTerminal } from "../../lib/task-display";
 import { TaskReadingBody } from "./TaskReadingBody";
 import { TaskProperties } from "./TaskProperties";
 import { TaskEditPanel } from "./TaskEditPanel";
+import { HandoffBindingDetails } from "./HandoffBindingDetails";
 import { latestInvalidContract, taskExecution } from "./taskExecution";
 
 interface Props {
@@ -79,6 +80,7 @@ export function TaskReader(props: Props) {
         {task ? <>
           <TaskReadingBody contract={contract} title={task.title} objective={detail?.handoff_summary?.objective} />
           <TaskResults detail={detail} projectId={projectId} />
+          {detail?.handoff_summary && <HandoffBindingDetails summary={detail.handoff_summary} />}
         </> : !loadError && <p role="status">正在读取任务…</p>}
         <TaskSkillEvaluationDisclosure key={JSON.stringify([projectId, selectedTaskId])} taskId={selectedTaskId} projectId={projectId} />
       </article>

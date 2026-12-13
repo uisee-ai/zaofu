@@ -80,25 +80,47 @@ def claude_permission_mode_for_profile(
     )).strip() or DEFAULT_CLAUDE_HEADLESS_PERMISSION_MODE
 
 
+def acp_security_config_for_profile(permission_profile: str) -> dict[str, str]:
+    """Return effective ACP host-capability and permission-request posture."""
+    normalized = normalize_permission_profile(permission_profile)
+    if normalized in {"workspace_writer", "dangerous_full"}:
+        return {
+            "approval_policy": "auto_workspace",
+            "fs_write": "allow",
+            "terminal_capability": "disabled",
+        }
+    return {
+        "approval_policy": "interactive",
+        "fs_write": "allow" if normalized == "isolated_writer" else "deny",
+        "terminal_capability": "disabled",
+    }
+
+
 def provider_security_for_backend(
     backend: str,
     permission_profile: str,
     *,
     env: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
-    normalized = str(backend or "")
+    from zf.core.config.provider_registry import get_provider_descriptor
+
+    normalized = str(backend or "").strip().lower()
     if normalized == "kimi-headless-canary":
         return {"permission_mode": "tool_free_canary", "native_delegation": "disabled",
                 "native_resume": "not_admitted"}
-    if normalized in {"codex", "codex-headless", "codex-app-server"}:
+    desc = get_provider_descriptor(normalized)
+    family = desc.family if desc is not None else ""
+    if family == "codex" or normalized in {"codex", "codex-headless", "codex-app-server"}:
         return codex_security_config_for_profile(permission_profile, env=env)
-    if normalized in {"claude", "claude-code", "claude-headless"}:
+    if family == "claude" or normalized in {"claude", "claude-code", "claude-headless"}:
         return {
             "permission_mode": claude_permission_mode_for_profile(
                 permission_profile,
                 env=env,
             )
         }
+    if desc is not None and desc.kanban_protocol == "acp":
+        return acp_security_config_for_profile(permission_profile)
     return {}
 
 

@@ -1,87 +1,29 @@
 ---
 name: zf-goal-closure-replan-contract
-description: "Use on demand after verified gaps require an incremental task-map amendment; preserves completed work and delegates event/schema mechanics to the gap producer and runtime."
+description: "Use for ZaoFu post-verify discovery, module parity rescan, and incremental goal-gap replanning to either certify zero-gap closure evidence or synthesize bounded gap_tasks without reopening completed work."
 stages: [verify, discovery, replan]
-tags: [contract, goal-closure, replan]
-dependencies: [zf-verify-gap-producer-contract]
-auto_inject: false
-load_on_demand: true
+tags: [contract, discovery, replan, gap-closure]
+dependencies: []
+auto_inject: true
+load_on_demand: false
 ---
 
-# ZaoFu Goal Closure Replan Contract
+# ZaoFu Discovery Rescan & Goal Closure Replan
 
-Use this reference only after admitted verification/discovery evidence proves
-that the current goal remains open and new implementation work is required.
-Normal pass/fail reporting does not need it.
+Unified contract for post-verify `flow-discovery`, `refactor-verify-bridge`, and `module-parity-scan`. Bind the frozen candidate target commit first, audit complete product/parity closure across admitted Verify shards and original Goal clauses, and either emit zero-gap closure evidence or produce bounded delta `gap_tasks` (`goal-gap-plan.v1`) without reopening unrelated completed work. Never load this in Thin Judge or ordinary single-task Verify.
 
-## Inputs
+## 1. Bind Target & Reconcile Full Product Completeness
 
-Start from the immutable verifier/discovery result and its evidence refs. The
-gap must identify:
+- **Pin commit first**: Verify workdir `HEAD` equals the briefing's `target_commit` / `candidate_head_commit` (reject with `fanout.child.workdir_mismatch` if mismatched). Never audit an older baseline tree.
+- **Check admitted shard + global receipts**: Read frozen `plan_ports` and admitted Verify envelopes/outcomes (`workflow_run_id`, `task_map_generation`, `candidate_head_commit`, `command` digests). Task-level passes do not prove assembled product closure: verify bidirectional goal coverage per [Product Convergence](references/product-convergence.md).
+- **Required `product_acceptance_report`**: When Plan declares `product_acceptance_spec`, confirm every mandatory journey and assertion has current candidate evidence (`zf-browser-e2e-contract` for UI journeys). Distinguish missing/stale sources (`execution_status: completed`, `verdict: blocked`, never fabricate passes) from real tool/provider errors (`execution_status: failed`, `verdict: abstained`). On `critical-continuation-context`, verify continuation historical lineage separately without treating prior-generation runs as current zero-intervention proof.
+- **No-Gap Closure**: If zero blocking P0/P1 product or parity gaps remain, submit explicit closure refs (`evidence_refs` plus `test_refs` / `e2e_refs` / `regression_refs` / `parity_refs`), deferring remaining optional items explicitly as findings.
 
-- the still-open goal/acceptance/parity claim;
-- the failed or missing behavior and reproducible evidence;
-- the affected task, assembly, candidate, or goal scope;
-- why existing work cannot close the gap without a new delta.
+## 2. Incremental Gap-Plan Synthesis (When Blocking Gaps Remain)
 
-Do not re-derive a gap from chat or a one-line reason when a typed result exists.
-
-## Incremental Planning Method
-
-1. Preserve accepted completed tasks and their evidence.
-2. Use `zf-gap-task-synth` to create the smallest additional task set that can
-   close the verified gap.
-3. Give every task explicit ownership, allowed paths, source anchors,
-   acceptance criteria, verification owner/tier, and dependencies. When a
-   command reads stable repository paths outside the writable claim, declare
-   them in `verification_read_paths`; never enlarge `allowed_paths` merely to
-   make admission pass.
-4. Reuse stable task identity where the contract is unchanged; mint a revised
-   contract/task only when the required behavior or ownership changed.
-5. Record what changed from the prior plan and which old attempt/task is
-   superseded. A replacement task must declare the full immutable
-   `base_commit` containing accepted prior work and bind it as
-   `git:<base_commit>` in task `source_refs`; prose-only continuation anchors
-   are not executable contracts. A same-id retry follows the same rule when it
-   resumes an accepted checkpoint; never substitute an alias such as
-   `implementation_base_commit`. If the latest delivery commit has complete
-   passing receipts and the blocker is only task identity/scope/admission
-   metadata, that delivery commit is the continuation base; an older commit
-   retained for unchanged-tree or compatibility checks belongs in the
-   verification command, not in `base_commit`.
-6. Declare the semantic `required_delta`: changed AC/evidence fields,
-   ownership paths, whether a Task Map revision is required, and the expected
-   postcondition. Preserve unchanged logical ports by explicit inheritance
-   from the current Package rather than rediscovering files.
-7. Before finalizing verification commands, apply the candidate-safe Git
-   evidence rules from `zf-gap-task-synth`. A worker commit may be recorded as
-   provenance, but must not be asserted equal to candidate `HEAD` or its
-   parents because candidate integration may cherry-pick and rewrite commit
-   hashes. Candidate identity comes from the later kernel event/manifest;
-   cross-check the patch/tree, owned paths, digests, task ref, and receipts.
-   Every command intended for candidate quality must also be valid in a
-   reconstructed cherry-picked candidate checkout. Mechanically reconcile its
-   path references against write scope, live-plan sibling scope, and explicit
-   read-only verification scope before submission.
-8. Persist the gap plan at the path supplied by the briefing, then use
-   `zf-verify-gap-producer-contract` for the exact canonical submission.
-
-The current runtime output profile is authoritative for artifact/event shape.
-Do not hand-build the amended full task map, emit task-map truth directly, or
-start a new run merely because a gap exists.
-
-## Convergence
-
-If runtime suppresses an equivalent pending plan, wait for its decision or
-change the semantic task set. If re-verification is suppressed because the
-target has no new delta, produce a new implementation commit or escalate the
-real blocker. Re-emitting an identical plan is not progress.
-
-## Boundary
-
-Planner/Synth decides task meaning, slicing, ownership, and acceptance.
-Runtime owns plan fingerprinting, task-map amendment/admission, generation,
-attempt/cap, stale/replay, Package currentness, Recovery Proposal admission,
-affinity dispatch, and truth transitions. Thin Judge
-does not load this Skill; a rejected Judge result is routed to the appropriate
-planner/synth owner first.
+Only when admitted evidence proves open blocking gaps require code/test changes (`gap_tasks`):
+1. **Preserve completed work**: Keep accepted tasks/commits as baseline inputs (`source_refs`, never `blocked_by`). Translate only must-fix findings (never Nits) into the smallest delta `gap_tasks` (`goal-gap-plan.v1` / `zf-gap-task-synth` fields: `task_id`, `owner_role`, `affinity_tag`, `allowed_paths`, explicit `verification_read_paths`, structured ACs, `validation.commands[]`, `goal_kind`, `gap_category`, `gap_kind`).
+2. **Task-local vs map amendment**: For task-local defects where the frozen contract still holds, route directly to the implementation owner (`parent_task_id`); synthesize replacement tasks only when scope/commands/ownership changed.
+3. **Replacement & continuation bindings**: Replacement/retry tasks must declare `base_commit` = verified `source_commit` containing preserved accepted work (`"git:" + base_commit` in `source_refs`), `supersedes_task_ids <= current_task_ids` (only terminal node in a multi-task subgraph carries `supersedes_task_ids`), and valid `evidence_contract.plan_input_selection` + `task_input_policy`. Never inherit candidate commit hashes verbatim inside verification commands (`candidate` cherry-picks rewrite SHAs).
+4. **Reconcile paths & convergence gates**: Put stable read-only scripts/tests in `verification_read_paths` (never widen `allowed_paths`). Re-emitting an identical task set triggers `plan.minting.suppressed`, and re-verifying the same `target_commit` without a new commit delta triggers `fanout.retrigger.suppressed`.
+5. Persist artifacts at the briefing's exact path and submit once via the current runtime output profile (`global-rescan` / gap bridge) — never hand-build amended full task maps or mutate `events.jsonl` / `kanban.json`.

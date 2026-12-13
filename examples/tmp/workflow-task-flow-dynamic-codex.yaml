@@ -178,7 +178,7 @@ roles:
   backend: codex
   role_kind: reader
   permission_mode: bypass
-  skills: [using-agent-skills, planning-and-task-breakdown, context-engineering]
+  skills: []
   stages: [plan]
   triggers: [user.message, clarification.needed, dispatch.silent_stall]
   publishes: [task_map.ready, task.contract.invalid, clarification.needed]
@@ -187,7 +187,7 @@ roles:
   backend: codex
   role_kind: writer
   permission_mode: bypass
-  skills: [using-agent-skills, incremental-implementation, test-driven-development]
+  skills: []
   stages: [impl]
   triggers: [task.assigned, verify.failed, integration.failed]
   publishes: [dev.build.done, dev.blocked, workflow.child.completed, workflow.child.failed]
@@ -196,7 +196,7 @@ roles:
   backend: codex
   role_kind: writer
   permission_mode: bypass
-  skills: [using-agent-skills, incremental-implementation, browser-testing-with-devtools]
+  skills: []
   stages: [impl]
   triggers: [task.assigned]
   publishes: [dev.build.done, dev.blocked, workflow.child.completed, workflow.child.failed]
@@ -205,7 +205,7 @@ roles:
   backend: codex
   role_kind: reader
   permission_mode: bypass
-  skills: [using-agent-skills, code-review-and-quality, zf-harness-gate-evaluator]
+  skills: [zf-harness-gate-evaluator]
   stages: [verify]
   triggers: [candidate.ready]
   publishes: [verify.child.completed, verify.child.failed, verify.passed, verify.failed]
@@ -214,7 +214,7 @@ roles:
   backend: codex
   role_kind: reader
   permission_mode: bypass
-  skills: [using-agent-skills, test-driven-development, debugging-and-error-recovery]
+  skills: []
   stages: [verify]
   triggers: [candidate.ready]
   publishes: [verify.child.completed, verify.child.failed, verify.passed, verify.failed]

@@ -1062,47 +1062,29 @@ spec:
                 triage = next(role for role in cfg.roles if role.name == "issue-triage")
                 fix = next(role for role in cfg.roles if role.name == "fix-lane-0")
                 verify = next(role for role in cfg.roles if role.name == "verify-lane-0")
-                assert "zf-issue-plan-synth" in triage.skills
-                assert "debugging-triage" in triage.skills
-                assert "zf-yoke-dev-worker-role-context" in fix.skills
-                assert "zf-harness-done-contract" not in fix.skills
-                assert "zf-verify-gap-producer-contract" not in verify.skills
-                assert "zf-yoke-test-evaluator-role-context" in verify.skills
+                assert triage.skills == ["zf-yoke-planner-role-context"]
+                assert fix.skills == ["zf-yoke-dev-worker-role-context"]
+                assert verify.skills == ["zf-yoke-test-evaluator-role-context"]
             if relative == "examples/prod/controller/prd-fanout-v3.yaml":
                 scan = next(role for role in cfg.roles if role.name == "product-scan")
                 planner = next(role for role in cfg.roles if role.name == "planner")
                 dev = next(role for role in cfg.roles if role.name == "dev-lane-0")
                 verify = next(role for role in cfg.roles if role.name == "verify-lane-0")
-                assert "zf-prd-plan-synth" in scan.skills
-                assert "zf-yoke-planner-role-context" in scan.skills
-                assert "grill" not in scan.skills
-                assert "source-verification" in scan.skills
-                assert "context-hygiene" in scan.skills
-                assert "zf-yoke-planner-role-context" in planner.skills
-                assert "zf-plan-task-map-contract" not in planner.skills
-                assert "zf-yoke-dev-worker-role-context" in dev.skills
-                assert "zf-verify-gap-producer-contract" not in verify.skills
+                assert scan.skills == ["zf-document-reading"]
+                assert planner.skills == ["zf-yoke-planner-role-context"]
+                assert dev.skills == ["zf-yoke-dev-worker-role-context"]
+                assert verify.skills == ["zf-yoke-test-evaluator-role-context"]
             if relative == "examples/prod/controller/refactor-lane-v3.yaml":
                 scan = next(role for role in cfg.roles if role.name == "scan-contract")
                 plan = next(role for role in cfg.roles if role.name == "refactor-plan-synth")
                 dev = next(role for role in cfg.roles if role.name == "dev-lane-0")
                 verify = next(role for role in cfg.roles if role.name == "verify-lane-0")
                 module = next(role for role in cfg.roles if role.name == "module-parity-scan")
-                assert "zf-refactor-plan-synth" in scan.skills
-                assert "source-verification" in scan.skills
-                assert "zf-plan-task-map-contract" not in plan.skills
-                assert "zf-yoke-planner-role-context" in plan.skills
-                assert "zf-yoke-dev-worker-role-context" in dev.skills
-                assert "zf-harness-done-contract" not in dev.skills
-                assert "zf-verify-rescan-replan" not in verify.skills
-                assert "zf-verify-gap-producer-contract" not in verify.skills
-                assert "zf-yoke-test-evaluator-role-context" in verify.skills
-                assert "zf-yoke-test-evaluator-role-context" in module.skills
-                assert "verify-review" not in module.skills
-                assert "zf-verify-rescan-replan" in module.skills
-                assert "zf-goal-closure-replan-contract" in module.skills
-                assert "zf-verify-gap-producer-contract" not in module.skills
-                assert "zf-provider-contract-parity" not in module.skills
+                assert scan.skills == ["zf-document-reading"]
+                assert plan.skills == ["zf-yoke-planner-role-context"]
+                assert dev.skills == ["zf-yoke-dev-worker-role-context"]
+                assert verify.skills == ["zf-yoke-test-evaluator-role-context"]
+                assert module.skills == ["zf-goal-closure-replan-contract"]
 
     def test_prod_controller_provider_lifecycle_rollout(self):
         root = Path(__file__).parent.parent

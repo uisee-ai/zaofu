@@ -53,7 +53,10 @@ class SubprocessCommandRunner:
 
 
 def _version_tuple(raw: str) -> tuple[int, int, int] | None:
-    match = re.search(r"(?:^|\s)v?(\d+)\.(\d+)\.(\d+)(?:\s|$)", raw.strip())
+    match = re.search(
+        r"(?:^|\s)v?(\d+)\.(\d+)\.(\d+)(?:[-+][A-Za-z0-9._-]+)?(?:\s|$)",
+        raw.strip(),
+    )
     if match is None:
         return None
     return tuple(int(part) for part in match.groups())  # type: ignore[return-value]
@@ -107,25 +110,37 @@ class HerdrTerminalBackend:
         allowed_error_codes: frozenset[str] = frozenset(),
     ) -> dict[str, object]:
         completed = self._run(argv, timeout=timeout)
-        raw = (
-            completed.stdout
+        candidates = (
+            (completed.stdout,)
             if completed.returncode == 0
-            else completed.stderr or completed.stdout
-        ).strip()
-        try:
-            value = json.loads(raw)
-        except json.JSONDecodeError as exc:
+            else (completed.stdout, completed.stderr)
+        )
+        value: object = None
+        parsed = False
+        raw = ""
+        for text in candidates:
+            stripped = (text or "").strip()
+            if not stripped:
+                continue
+            raw = raw or stripped
+            try:
+                value = json.loads(stripped)
+                parsed = True
+                break
+            except json.JSONDecodeError:
+                continue
+        if not parsed:
             if completed.returncode != 0:
                 raise TerminalRuntimeError(
                     "herdr_command_failed",
-                    raw or "Herdr command failed",
+                    (completed.stderr or completed.stdout or "Herdr command failed").strip(),
                     status_code=503,
-                ) from exc
+                )
             raise TerminalRuntimeError(
                 "herdr_protocol_error",
                 "Herdr command did not return JSON",
                 status_code=502,
-            ) from exc
+            )
         if not isinstance(value, dict):
             raise TerminalRuntimeError(
                 "herdr_protocol_error", "Herdr response must be an object", status_code=502
@@ -321,6 +336,7 @@ class HerdrTerminalBackend:
                 "Herdr create response omitted workspace/tab/pane identity",
                 status_code=502,
             )
+        launch_mode = "agent_kind"
         try:
             start_argv = self._session(
                 runtime.session_name,
@@ -339,10 +355,27 @@ class HerdrTerminalBackend:
             agent = self._run_json(
                 start_argv,
                 timeout=start_timeout_seconds + 5,
-                allowed_error_codes=frozenset({"agent_not_ready"}),
+                allowed_error_codes=frozenset({
+                    "agent_not_ready",
+                    "unsupported_agent_kind",
+                    "unknown_agent_kind",
+                    "invalid_kind",
+                }),
             )
             error = agent.get("error")
-            if isinstance(error, dict) and error.get("code") == "agent_not_ready":
+            err_code = str(error.get("code") or "") if isinstance(error, dict) else ""
+            if err_code in {"unsupported_agent_kind", "unknown_agent_kind", "invalid_kind"}:
+                resource = self._launch_managed_pane_fallback(
+                    runtime=runtime,
+                    workspace_id=workspace_id,
+                    tab_id=tab_id,
+                    pane_id=pane_id,
+                    agent_name=agent_name,
+                    provider_kind=provider_kind,
+                    provider_args=provider_args,
+                )
+                return resource
+            if err_code == "agent_not_ready":
                 # Herdr deliberately keeps a startup-blocked TUI alive and
                 # named so a human controller can complete trust/onboarding.
                 # Resolve the exact resource instead of treating that useful
@@ -389,8 +422,10 @@ class HerdrTerminalBackend:
             result.get("agent") if isinstance(result, dict) else None
         )
         native_id = ""
+        native_source = ""
         if metadata and metadata.name == agent_name and metadata.provider == provider_kind:
             native_id = metadata.native_id
+            native_source = metadata.native_session_source
         return HerdrTerminalResource(
             workspace_id=workspace_id,
             tab_id=tab_id,
@@ -398,6 +433,77 @@ class HerdrTerminalBackend:
             terminal_id=terminal_id,
             agent_name=agent_name,
             native_id=native_id,
+            native_session_source=native_source,
+            launch_mode=launch_mode,
+        )
+
+    def _launch_managed_pane_fallback(
+        self,
+        *,
+        runtime: HerdrProjectRuntime,
+        workspace_id: str,
+        tab_id: str,
+        pane_id: str,
+        agent_name: str,
+        provider_kind: str,
+        provider_args: tuple[str, ...],
+    ) -> HerdrTerminalResource:
+        """Controlled `exec` launch in Herdr 0.9.5 when native kind is unavailable.
+
+        Never returns an empty interactive shell: verifies the binary exists locally,
+        execs the fixed argv, and verifies foreground process identity via
+        `pane process-info` before admitting the terminal.
+        """
+        import shlex
+        from zf.core.config.provider_registry import get_provider_descriptor, resolve_cli_binary
+
+        desc = get_provider_descriptor(provider_kind)
+        if desc is None or not desc.herdr_managed_pane_fallback:
+            raise TerminalRuntimeError(
+                "herdr_kind_unsupported",
+                f"Herdr does not support provider kind {provider_kind!r}",
+                status_code=409,
+            )
+        binary = resolve_cli_binary(desc)
+        if not binary:
+            raise TerminalRuntimeError(
+                "terminal_provider_unavailable",
+                f"CLI executable for {desc.label} is not installed on this host",
+                status_code=503,
+            )
+        argv = [binary, *desc.tui_launch_args, *provider_args]
+        cmd_line = "exec " + " ".join(shlex.quote(arg) for arg in argv) + "\n"
+        sent = self._run(
+            self._session(runtime.session_name, "pane", "send-text", pane_id, cmd_line),
+            timeout=5.0,
+        )
+        if sent.returncode != 0:
+            raise TerminalRuntimeError(
+                "herdr_managed_pane_launch_failed",
+                (sent.stderr or sent.stdout or "failed to launch managed pane command").strip(),
+                status_code=503,
+            )
+        proc = self._run_json(
+            self._session(runtime.session_name, "pane", "process-info", pane_id),
+            timeout=5.0,
+        )
+        result = proc.get("result") if isinstance(proc.get("result"), dict) else {}
+        fg = result.get("foreground_processes") if isinstance(result, dict) else None
+        fg_text = json.dumps(fg or result, ensure_ascii=False).lower()
+        markers = tuple(m.lower() for m in (desc.process_markers or (Path(binary).name,)))
+        if not any(marker in fg_text for marker in markers):
+            raise TerminalRuntimeError(
+                "herdr_managed_pane_unverified",
+                f"Managed pane did not verify foreground {desc.label} process (refusing empty shell)",
+                status_code=503,
+            )
+        return HerdrTerminalResource(
+            workspace_id=workspace_id,
+            tab_id=tab_id,
+            pane_id=pane_id,
+            terminal_id=pane_id,
+            agent_name=agent_name,
+            launch_mode="managed_pane_exec",
         )
 
     @staticmethod
@@ -407,18 +513,26 @@ class HerdrTerminalBackend:
         provider = str(row.get("agent") or "").lower()
         ref = row.get("agent_session")
         native_id = ""
-        if (
-            provider == "codex"
-            and isinstance(ref, dict)
-            and ref.get("source") == "herdr:codex"
-            and ref.get("agent") == "codex"
-            and ref.get("kind") == "id"
-        ):
+        native_source = ""
+        if isinstance(ref, dict) and ref.get("kind") in {"id", "conversation_id", "session_id"}:
+            source = str(ref.get("source") or "").strip()
+            ref_agent = str(ref.get("agent") or "").strip().lower()
             value = ref.get("value")
-            if isinstance(value, str) and re.fullmatch(
-                r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", value, re.I
+            if (
+                isinstance(value, str)
+                and value.strip()
+                and source.startswith("herdr:")
+                and (not ref_agent or ref_agent == provider)
             ):
-                native_id = value
+                if provider == "codex":
+                    if source == "herdr:codex" and re.fullmatch(
+                        r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", value, re.I
+                    ):
+                        native_id = value
+                        native_source = source
+                else:
+                    native_id = value.strip()
+                    native_source = source
         status = row.get("agent_status")
         return TerminalAgent(
             str(row["terminal_id"]),
@@ -426,6 +540,7 @@ class HerdrTerminalBackend:
             provider,
             status if status in ("working", "blocked", "idle", "done") else "",
             native_id,
+            native_source,
         )
 
     def list_agents(self, runtime: HerdrProjectRuntime) -> list[TerminalAgent]:
@@ -454,7 +569,21 @@ class HerdrTerminalBackend:
     def stop_terminal(self, *, runtime: HerdrProjectRuntime, tab_id: str) -> None:
         completed = self._run(self._session(runtime.session_name, "tab", "close", tab_id))
         if completed.returncode != 0:
-            reason = (completed.stderr or completed.stdout or "Herdr tab close failed").strip()
+            raw_out = (completed.stdout or "").strip()
+            raw_err = (completed.stderr or "").strip()
+            for raw in (raw_out, raw_err):
+                try:
+                    decoded = json.loads(raw) if raw else None
+                except json.JSONDecodeError:
+                    decoded = None
+                if isinstance(decoded, dict):
+                    err = decoded.get("error")
+                    if isinstance(err, dict) and str(err.get("code") or "") in {
+                        "tab_not_found",
+                        "server_not_running",
+                    }:
+                        return
+            reason = (raw_err or raw_out or "Herdr tab close failed").strip()
             raise TerminalRuntimeError("herdr_stop_failed", reason, status_code=503)
 
     def rename_terminal(

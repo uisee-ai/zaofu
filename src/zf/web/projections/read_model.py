@@ -937,72 +937,93 @@ def agent_session_history(
         return None
     limit = max(1, min(int(limit or 120), 500))
     before = int(before_seq) if before_seq is not None else None
-    scan_limit = min(max(limit * 20, 500), 5000)
     type_placeholders = ", ".join("?" for _ in KANBAN_AGENT_HISTORY_TYPES)
     prefix_clause = " OR ".join("type LIKE ?" for _ in KANBAN_AGENT_HISTORY_PREFIXES)
-    where = [f"(type IN ({type_placeholders}) OR {prefix_clause})"]
-    args: list[Any] = [
+    selected_seq = int(status.get("projected_seq") or status.get("source_seq") or 0)
+    base_where = [
+        f"(type IN ({type_placeholders}) OR {prefix_clause})",
+        "seq <= ?",
+    ]
+    base_args: list[Any] = [
         *KANBAN_AGENT_HISTORY_TYPES,
         *(f"{prefix}%" for prefix in KANBAN_AGENT_HISTORY_PREFIXES),
+        selected_seq,
     ]
-    if before is not None:
-        where.append("seq < ?")
-        args.append(before)
-    selected_seq = int(status.get("projected_seq") or status.get("source_seq") or 0)
-    where.append("seq <= ?")
-    args.append(selected_seq)
-    sql_where = f"WHERE {' AND '.join(where)}"
-    try:
-        with connect_readonly(db_path(state_dir)) as conn:
-            rows = conn.execute(
-                f"""
-                SELECT seq, raw_segment, raw_offset, raw_length
-                FROM event_index
-                {sql_where}
-                ORDER BY seq DESC
-                LIMIT ?
-                """,
-                (*args, scan_limit),
-            ).fetchall()
-    except sqlite3.Error:
-        return None
+    filter_where, filter_args = _kanban_history_sql_predicates(
+        project_id=project_id,
+        conversation_id=conversation_id,
+        thread_id=thread_id,
+        task_id=task_id,
+    )
+    base_where.extend(filter_where)
+    base_args.extend(filter_args)
 
     # Hydrating each raw row used to construct a new EventLog (and load its
-    # side index) per event. A long Kanban history can inspect thousands of
-    # candidate rows, so share one signer-aware decoder for the whole query.
+    # side index) per event. A long Kanban history can inspect many candidate
+    # rows, so share one signer-aware decoder for the whole query.
     decoder = event_log_from_project(state_dir, config=config, warn=False)
     out: list[dict[str, Any]] = []
-    primary_oldest_seq: int | None = None
-    for row in rows:
-        seq = int(row["seq"])
-        event = hydrate_event_at(
-            state_dir,
-            segment=str(row["raw_segment"]),
-            offset=int(row["raw_offset"]),
-            length=int(row["raw_length"]),
-            config=config,
-            event_log=decoder,
-        )
-        if event is None:
-            continue
-        if not _kanban_agent_history_event_matches(
-            event,
-            project_id=project_id,
-            conversation_id=conversation_id,
-            thread_id=thread_id,
-            backend=backend,
-            task_id=task_id,
-        ):
-            continue
-        out.append(_bind_kanban_history_event(
-            _full_event_dict(seq, event),
-            project_id=project_id,
-            conversation_id=conversation_id,
-            thread_id=thread_id,
-        ))
-        primary_oldest_seq = seq
-        if len(out) >= limit:
-            break
+    has_more = False
+    cursor_before = before
+    batch_size = max(limit + 1, 200)
+    try:
+        with connect_readonly(db_path(state_dir)) as conn:
+            while len(out) <= limit:
+                where = list(base_where)
+                args = list(base_args)
+                if cursor_before is not None:
+                    where.append("seq < ?")
+                    args.append(cursor_before)
+                rows = conn.execute(
+                    f"""
+                    SELECT seq, raw_segment, raw_offset, raw_length
+                    FROM event_index
+                    WHERE {' AND '.join(where)}
+                    ORDER BY seq DESC
+                    LIMIT ?
+                    """,
+                    (*args, batch_size),
+                ).fetchall()
+                if not rows:
+                    break
+                for row in rows:
+                    seq = int(row["seq"])
+                    event = hydrate_event_at(
+                        state_dir,
+                        segment=str(row["raw_segment"]),
+                        offset=int(row["raw_offset"]),
+                        length=int(row["raw_length"]),
+                        config=config,
+                        event_log=decoder,
+                    )
+                    if event is None:
+                        continue
+                    if not _kanban_agent_history_event_matches(
+                        event,
+                        project_id=project_id,
+                        conversation_id=conversation_id,
+                        thread_id=thread_id,
+                        backend=backend,
+                        task_id=task_id,
+                    ):
+                        continue
+                    out.append(_bind_kanban_history_event(
+                        _full_event_dict(seq, event),
+                        project_id=project_id,
+                        conversation_id=conversation_id,
+                        thread_id=thread_id,
+                    ))
+                    if len(out) > limit:
+                        has_more = True
+                        break
+                if has_more or len(rows) < batch_size:
+                    break
+                cursor_before = int(rows[-1]["seq"])
+    except sqlite3.Error:
+        return None
+    if len(out) > limit:
+        out = out[:limit]
+    primary_oldest_seq = int(out[-1]["seq"]) if out else None
     primary_items = list(reversed(out))
     context_items = _kanban_agent_context_events(
         state_dir,
@@ -1025,7 +1046,7 @@ def agent_session_history(
         "items": items,
         "limit": limit,
         "next_before_seq": next_before_seq,
-        "has_more": bool(primary_items and len(primary_items) >= limit),
+        "has_more": has_more,
         "context_event_count": len(context_items),
         "current_seq": selected_seq,
         "projection_state": status.get("projection_state", "unknown"),
@@ -1290,6 +1311,81 @@ def _merge_full_events_by_seq(*groups: list[dict[str, Any]]) -> list[dict[str, A
     return sorted(by_key.values(), key=lambda item: int(item.get("seq") or 0))
 
 
+def _kanban_history_sql_predicates(
+    *,
+    project_id: str,
+    conversation_id: str,
+    thread_id: str,
+    task_id: str,
+    include_type_prefilters: bool = True,
+) -> tuple[list[str], list[Any]]:
+    clauses: list[str] = []
+    args: list[Any] = []
+    slim_clauses: list[str] = []
+    slim_args: list[Any] = []
+
+    if task_id:
+        clauses.append("(task_id IS NULL OR task_id = '' OR task_id = ?)")
+        args.append(task_id)
+
+    if project_id:
+        slim_clauses.append(
+            "(COALESCE(TRIM(CAST(json_extract(payload_slim, '$.project_id') AS TEXT)), '') = '' "
+            "OR TRIM(CAST(json_extract(payload_slim, '$.project_id') AS TEXT)) = ?)"
+        )
+        slim_args.append(project_id)
+
+    if conversation_id:
+        allowed_conversations = {conversation_id}
+        if project_id and conversation_id in {f"kanban:{project_id}", f"kanban-agent:{project_id}"}:
+            allowed_conversations.update({f"kanban:{project_id}", f"kanban-agent:{project_id}"})
+        ordered_convs = sorted(allowed_conversations)
+        placeholders = ", ".join("?" for _ in ordered_convs)
+        slim_clauses.append(
+            "(COALESCE(TRIM(CAST(json_extract(payload_slim, '$.conversation_id') AS TEXT)), '') = '' "
+            f"OR TRIM(CAST(json_extract(payload_slim, '$.conversation_id') AS TEXT)) IN ({placeholders}))"
+        )
+        slim_args.extend(ordered_convs)
+
+    if thread_id:
+        allowed_threads = {thread_id}
+        if project_id and thread_id in {f"kanban:{project_id}", "main"}:
+            allowed_threads.update({f"kanban:{project_id}", "main"})
+        ordered_threads = sorted(allowed_threads)
+        placeholders = ", ".join("?" for _ in ordered_threads)
+        slim_clauses.append(
+            "(type IN ('kanban.agent.proposal.resolved', 'operator.action.resolved', 'task.created') "
+            "OR COALESCE("
+            "NULLIF(TRIM(CAST(json_extract(payload_slim, '$.thread_key') AS TEXT)), ''), "
+            "NULLIF(TRIM(CAST(json_extract(payload_slim, '$.thread_id') AS TEXT)), ''), "
+            "'main'"
+            f") IN ({placeholders}))"
+        )
+        slim_args.extend(ordered_threads)
+
+    if include_type_prefilters:
+        slim_clauses.append(
+            "(type != 'user.message' OR ("
+            "TRIM(CAST(json_extract(payload_slim, '$.target') AS TEXT)) = 'kanban-agent' "
+            "AND TRIM(CAST(json_extract(payload_slim, '$.runtime_delivery') AS TEXT)) = 'headless'))"
+        )
+        slim_clauses.append(
+            "(type != 'task.created' OR "
+            "COALESCE(TRIM(CAST(json_extract(payload_slim, '$.proposal_event_id') AS TEXT)), '') != '')"
+        )
+        slim_clauses.append(
+            "(type NOT IN ('workflow.result.available', 'workflow.research.adopted') OR "
+            "COALESCE(TRIM(CAST(json_extract(payload_slim, '$.conversation_id') AS TEXT)), '') != '')"
+        )
+
+    if slim_clauses:
+        clauses.append(
+            f"(payload_slim IS NULL OR NOT json_valid(payload_slim) OR ({' AND '.join(slim_clauses)}))"
+        )
+        args.extend(slim_args)
+    return clauses, args
+
+
 def _kanban_agent_context_events(
     state_dir: Path,
     primary_items: list[dict[str, Any]],
@@ -1310,55 +1406,78 @@ def _kanban_agent_context_events(
         return []
     primary_seqs = {int(item.get("seq") or 0) for item in primary_items if item.get("seq") is not None}
     type_placeholders = ", ".join("?" for _ in KANBAN_AGENT_CONTEXT_TYPES)
-    try:
-        with connect_readonly(db_path(state_dir)) as conn:
-            rows = conn.execute(
-                f"""
-                SELECT seq, raw_segment, raw_offset, raw_length
-                FROM event_index
-                WHERE type IN ({type_placeholders}) AND seq <= ?
-                ORDER BY seq DESC
-                LIMIT ?
-                """,
-                (*KANBAN_AGENT_CONTEXT_TYPES, max_seq, 5000),
-            ).fetchall()
-    except sqlite3.Error:
-        return []
+    base_where = [f"type IN ({type_placeholders})", "seq <= ?"]
+    base_args: list[Any] = [*KANBAN_AGENT_CONTEXT_TYPES, max_seq]
+    filter_where, filter_args = _kanban_history_sql_predicates(
+        project_id=project_id,
+        conversation_id=conversation_id,
+        thread_id=thread_id,
+        task_id=task_id,
+    )
+    base_where.extend(filter_where)
+    base_args.extend(filter_args)
 
     out: list[dict[str, Any]] = []
-    for row in rows:
-        seq = int(row["seq"])
-        if seq in primary_seqs:
-            continue
-        event = hydrate_event_at(
-            state_dir,
-            segment=str(row["raw_segment"]),
-            offset=int(row["raw_offset"]),
-            length=int(row["raw_length"]),
-            config=config,
-            event_log=event_log,
-        )
-        if event is None:
-            continue
-        if not _kanban_agent_history_event_matches(
-            event,
-            project_id=project_id,
-            conversation_id=conversation_id,
-            thread_id=thread_id,
-            backend=backend,
-            task_id=task_id,
-        ):
-            continue
-        if not _kanban_agent_is_context_event(event, turn_ids=turn_ids, message_event_ids=message_event_ids):
-            continue
-        out.append(_bind_kanban_history_event(
-            _full_event_dict(seq, event),
-            project_id=project_id,
-            conversation_id=conversation_id,
-            thread_id=thread_id,
-        ))
-        if len(out) >= 80:
-            break
+    cursor_before: int | None = None
+    batch_size = 500
+    try:
+        with connect_readonly(db_path(state_dir)) as conn:
+            while len(out) < 80:
+                where = list(base_where)
+                args = list(base_args)
+                if cursor_before is not None:
+                    where.append("seq < ?")
+                    args.append(cursor_before)
+                rows = conn.execute(
+                    f"""
+                    SELECT seq, raw_segment, raw_offset, raw_length
+                    FROM event_index
+                    WHERE {' AND '.join(where)}
+                    ORDER BY seq DESC
+                    LIMIT ?
+                    """,
+                    (*args, batch_size),
+                ).fetchall()
+                if not rows:
+                    break
+                for row in rows:
+                    seq = int(row["seq"])
+                    if seq in primary_seqs:
+                        continue
+                    event = hydrate_event_at(
+                        state_dir,
+                        segment=str(row["raw_segment"]),
+                        offset=int(row["raw_offset"]),
+                        length=int(row["raw_length"]),
+                        config=config,
+                        event_log=event_log,
+                    )
+                    if event is None:
+                        continue
+                    if not _kanban_agent_history_event_matches(
+                        event,
+                        project_id=project_id,
+                        conversation_id=conversation_id,
+                        thread_id=thread_id,
+                        backend=backend,
+                        task_id=task_id,
+                    ):
+                        continue
+                    if not _kanban_agent_is_context_event(event, turn_ids=turn_ids, message_event_ids=message_event_ids):
+                        continue
+                    out.append(_bind_kanban_history_event(
+                        _full_event_dict(seq, event),
+                        project_id=project_id,
+                        conversation_id=conversation_id,
+                        thread_id=thread_id,
+                    ))
+                    if len(out) >= 80:
+                        break
+                if len(out) >= 80 or len(rows) < batch_size:
+                    break
+                cursor_before = int(rows[-1]["seq"])
+    except sqlite3.Error:
+        return []
     return list(reversed(out))
 
 

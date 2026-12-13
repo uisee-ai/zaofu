@@ -151,6 +151,7 @@ _BUILTIN_HANDLER_METHODS: tuple[tuple[str, str], ...] = (
     ("codex.hook.pre_tool_use", "_on_codex_hook_pre_tool_use"),
     ("codex.hook.post_tool_use", "_on_codex_hook_post_tool_use"),
     ("codex.hook.stop", "_on_codex_hook_stop"),
+    ("claude.hook.stop_failure", "_on_codex_hook_stop"),
     ("provider.turn.closed", "_on_provider_turn_closed"),
     ("worker.completed", "_on_worker_completed"),
     ("agent.api_blocked", "_on_agent_api_blocked"),
@@ -6868,6 +6869,15 @@ class EventReactorMixin(
                     task_id,
                     trigger_event=trigger_event,
                 )
+                try:
+                    from zf.core.state.role_sessions import RoleSessionRegistry
+
+                    RoleSessionRegistry(
+                        self.state_dir / "role_sessions.yaml",
+                        project_root=self.project_root,
+                    ).seal_task_stage_bindings_for_task(task_id)
+                except Exception:
+                    pass
             return True
         except InvalidTransition:
             try:

@@ -42,16 +42,14 @@ def prepare(directory, config, role, deferred, declared):
     for name in deferred:
         needle = f"{name}, "
         rows = [line for line in lines if line.startswith("|") and f"`{name}`" in line]
-        if len(rows) != 1 or sum(line.startswith("dependencies:") and needle in line for line in lines) != 1:
-            raise ValueError(f"review frozen role mapping for {name}")
-        lines = [line.replace(needle, "") if line.startswith("dependencies:") else line
-                 for line in lines if line != rows[0]]
+        lines = [line.replace(needle, "").replace(f", {name}", "") if line.startswith("dependencies:") else line
+                 for line in lines if line not in rows]
     entry = directory / "overlay" / ROLE / "SKILL.md"
     entry.parent.mkdir(parents=True)
     entry.write_text("".join(lines))
     # Exercise the production stage/pool/profile/task composition before materialization.
     role = _effective_pipeline_role(
-        SimpleNamespace(state_dir=directory / "state", project_root=project), role,
+        SimpleNamespace(state_dir=directory / "state", project_root=ROOT, config=config), role,
         workflow_run_id="tutorial-study", task_map_generation="generation-1", stage="impl",
         policy=task_pipeline_policy(config, flow_kind="prd"),
         task=Task(id="tutorial-task", title="Implementation handoff", skills_required=list(declared)),

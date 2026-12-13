@@ -32,6 +32,24 @@ test(`${action} asks, resumes, previews complete YAML, then starts only after ap
   await clarification.getByPlaceholder("Type a concrete answer.").fill("Keep active sessions valid; reject expired sessions.");
   await clarification.getByRole("button", { name: "Save & prepare proposal" }).click();
   await page.getByRole("button", { name: "Close workflow panel" }).click();
+  const plan = page.getByTestId("workflow-execution-plan");
+  await expect(plan).toBeVisible({ timeout: 30_000 });
+  await expect(plan.locator(".wf-plan-step").first()).toBeVisible();
+  await expect(page.getByTestId("workflow-proposal-feedback").filter({ hasText: "YAML is not ready" })).toHaveCount(0);
+  await expect(page.getByTestId("workflow-yaml-preview")).toHaveCount(0);
+  await expect(page.getByTestId("workflow-start")).toBeEnabled();
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 940 });
+    await expect.poll(() => plan.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await page.screenshot({ path: test.info().outputPath(action + "-plan-" + width + ".png"), animations: "disabled" });
+  }
+  await page.setViewportSize({ width: 1440, height: 940 });
+  const first = plan.locator(".wf-plan-step").first();
+  await first.locator("summary").click();
+  await first.locator(".wf-quote-stage").click();
+  await expect(page.getByTestId("review-quote")).toContainText(rid);
+  await page.getByLabel("Clear quote").click();
+  await page.getByLabel("Close agent chat").click();
   await page.getByRole("button", { name: "Raw", exact: true }).click();
   const yaml = page.getByTestId("workflow-yaml-preview");
   await expect(yaml).toBeVisible({ timeout: 30_000 });
@@ -44,6 +62,8 @@ test(`${action} asks, resumes, previews complete YAML, then starts only after ap
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBeTruthy();
   await expect(page.getByTestId("workflow-start")).toBeEnabled();
+  await page.getByRole("button", { name: "Close workflow panel" }).click();
+  await expect(yaml).toHaveCount(0);
   await page.getByTestId("workflow-start").click();
   await page.getByRole("button", { name: "Run Controls", exact: true }).click();
   await expect(page.getByTestId("workflow-open-run")).toBeVisible({ timeout: 20_000 });

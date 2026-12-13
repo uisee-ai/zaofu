@@ -1,0 +1,4 @@
+interface:
+  display_name: "Refactor Parity Contract"
+  short_description: "Verify provider, tool/skill, memory/context, and UI parity in refactors."
+  default_prompt: "Use this skill to verify scoped refactor parity across provider, tools/skills, memory/context, and UI."

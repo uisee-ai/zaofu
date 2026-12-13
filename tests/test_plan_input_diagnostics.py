@@ -88,7 +88,7 @@ def test_published_skill_example_uses_the_scheduler_and_consumer_contracts():
     from zf.runtime.writer_task_materialization import writer_task_pipeline_entry_mode
 
     root = Path(__file__).resolve().parents[1]
-    body = (root / "skills/zf-plan-task-map-contract/SKILL.md").read_text()
+    body = (root / "skills/zf-yoke-planner-role-context/references/task-map-schema.md").read_text()
     snippet = body.split("#### Scoped input and verify-only example", 1)[1].split("```json", 1)[1].split("```", 1)[0]
     task_map = json.loads(snippet)
     task = task_map["tasks"][0]

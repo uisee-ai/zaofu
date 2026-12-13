@@ -29,6 +29,7 @@ from zf.core.safety import PathGuard, PathGuardError
 from zf.core.security.redaction import redact_obj, redact_text
 from zf.core.state.atomic_io import atomic_write_text
 from zf.core.state.locks import locked_path
+from zf.core.state.rotation import list_archives
 from zf.core.task.store import TERMINAL_STATES as TASK_TERMINAL_STATES
 from zf.core.task.store import TaskStore
 from zf.runtime.git_capture import capture_git_state
@@ -306,11 +307,12 @@ def archive_run(
         artifact_root=artifact_dir,
         default="",
         kind="runtime",
+        max_chars=None,
     )
     _copy_dir_artifact(
         records,
         live_state_dir / "events",
-        artifact_dir / "event_archives",
+        artifact_dir / "events",
         artifact_root=artifact_dir,
         kind="runtime",
     )
@@ -321,6 +323,7 @@ def archive_run(
         artifact_root=artifact_dir,
         default="",
         kind="runtime",
+        max_chars=None,
     )
     _copy_file_artifact(
         records,
@@ -329,6 +332,7 @@ def archive_run(
         artifact_root=artifact_dir,
         default="[]\n",
         kind="runtime",
+        max_chars=None,
     )
     _copy_file_artifact(
         records,
@@ -337,6 +341,7 @@ def archive_run(
         artifact_root=artifact_dir,
         default="[]\n",
         kind="runtime",
+        max_chars=None,
     )
     _copy_dir_artifact(
         records,
@@ -441,6 +446,18 @@ def archive_run(
             redacted=True,
         )
 
+    missing_paths = [record.path for record in records if record.missing]
+    truncated_paths = [record.path for record in records if record.truncated]
+    if "events.jsonl" in truncated_paths or any(
+        path.startswith("events/") or path.startswith("event_archives/")
+        for path in truncated_paths
+    ):
+        replay_completeness = "diagnostic_truncated"
+    elif "events.jsonl" in missing_paths:
+        replay_completeness = "missing_events"
+    else:
+        replay_completeness = "complete"
+
     manifest = {
         "version": 1,
         "run_id": run_id,
@@ -451,9 +468,10 @@ def archive_run(
         "live_state_dir": str(live_state_dir),
         "run_yaml": "run.yaml",
         "artifacts": [asdict(record) for record in records],
-        "missing": [record.path for record in records if record.missing],
+        "missing": missing_paths,
         "redacted": [record.path for record in records if record.redacted],
-        "truncated": [record.path for record in records if record.truncated],
+        "truncated": truncated_paths,
+        "replay_completeness": replay_completeness,
         "summary": summary,
         "manifest_digest_scope": "manifest_without_manifest_digest",
     }
@@ -664,7 +682,16 @@ def read_run_detail(*, state_dir: Path, run_id: str) -> dict[str, Any]:
 def read_run_events(*, state_dir: Path, run_id: str) -> list[dict[str, Any]]:
     run_dir = _safe_run_dir(state_dir, run_id)
     path = run_dir / "events.jsonl"
-    events = EventLog(path).read_all()
+    log = EventLog(path)
+    events = log.read_all()
+    legacy_dir = run_dir / "event_archives"
+    current_dir = run_dir / "events"
+    if legacy_dir.is_dir() and not list_archives(current_dir, suffix=".jsonl"):
+        legacy_events: list[ZfEvent] = []
+        for segment in list_archives(legacy_dir, suffix=".jsonl"):
+            legacy_events.extend(log._parse_file(segment))
+        if legacy_events:
+            events = [*legacy_events, *events]
     return [
         {
             "seq": index,
@@ -1066,6 +1093,7 @@ def _copy_file_artifact(
     default: str,
     kind: str,
     redacted: bool = False,
+    max_chars: int | None = _DEFAULT_TEXT_LIMIT,
 ) -> None:
     root = artifact_root
     if source is not None:
@@ -1076,10 +1104,12 @@ def _copy_file_artifact(
     truncated = False
     if missing:
         atomic_write_text(dest, default)
+    elif not redacted and max_chars is None:
+        shutil.copy2(source, dest)
     elif redacted or _is_text_file(source):
         text = source.read_text(encoding="utf-8", errors="replace")
-        if len(text) > _DEFAULT_TEXT_LIMIT:
-            text = text[:_DEFAULT_TEXT_LIMIT] + "\n[TRUNCATED]\n"
+        if max_chars is not None and len(text) > max_chars:
+            text = text[:max_chars] + "\n[TRUNCATED]\n"
             truncated = True
         if redacted:
             text = redact_text(text)

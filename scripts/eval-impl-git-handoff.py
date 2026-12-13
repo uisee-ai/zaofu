@@ -16,34 +16,22 @@ from zf.runtime.skill_briefing import render_skill_briefing_section
 ROOT = Path(__file__).resolve().parents[1]
 SUITE = ROOT / "tests/fixtures/skill-loading/impl-git-handoff.json"
 ROLE = "zf-yoke-dev-worker-role-context"
-DONE = "zf-harness-done-contract"
 run_one = runpy.run_path(str(ROOT / "scripts/eval-review-skill.py"))["run_one"]
 witnessed = runpy.run_path(str(ROOT / "scripts/eval-task-verify-loading.py"))["witnessed_read"]
 
 
-def prepare(directory, arm):
+def prepare(directory, arm="merged"):
+    if arm != "merged":
+        raise ValueError(f"retired arm {arm!r}; dev-worker now embeds git handoff rules directly")
     project = directory / "project"
     subprocess.run(["git", "init", "-q", str(project)], check=True)
     config = load_config(ROOT / "zf-prd-v5.yaml")
     role = next(role for role in config.roles if role.instance_id == "dev-lane-0")
-    overrides = {}
-    if arm == "merged":
-        # The deployed arm keeps the Git method. Change only its location in the trial.
-        source = ROOT / "skills" / ROLE / "SKILL.md"
-        text = source.read_text()
-        standalone = ("- Before the first Git write and at Git handoff, open `git-evidence` for "
-                      "worktree ownership, staging, publication and ref protection.")
-        dependency = "dependencies: [git-evidence, "
-        if text.count(standalone) != 1 or text.count(dependency) != 1:
-            raise ValueError("Impl role changed; review the experimental Git handoff against its current contract")
-        merged = (SUITE.parent / "impl-git-merged-before-write.md").read_text().strip()
-        text = text.replace(dependency, "dependencies: [").replace(standalone, merged)
-        entry = directory / "overlay" / ROLE / "SKILL.md"
-        entry.parent.mkdir(parents=True)
-        entry.write_text(text)
-        overrides[ROLE] = entry
+    source_text = (ROOT / "skills" / ROLE / "SKILL.md").read_text(encoding="utf-8")
+    if "Worktree & ref boundary" not in source_text or "Clean staging" not in source_text:
+        raise ValueError("Impl role changed; consolidated Git discipline missing from SKILL.md")
     pack = materialize_role_skills(config=config, role=role, project_root=ROOT,
-                                  state_dir=directory / "state", skill_overrides=overrides,
+                                  state_dir=directory / "state",
                                   provider_skill_root=project / ".agents/skills")
     if any(entry.status != "resolved" for entry in pack.skills):
         raise ValueError("unresolved handoff evaluation skill")

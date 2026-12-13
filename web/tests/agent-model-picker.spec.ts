@@ -1,0 +1,259 @@
+import { expect, test, type Page } from "@playwright/test";
+import { installUiFixture } from "./ui-alignment.fixture";
+
+test.use({ viewport: { width: 1440, height: 960 }, locale: "en-US" });
+
+async function openAgent(page: Page, running = false) {
+  const fixture = await installUiFixture(page);
+  await page.route("**/main-bot/overview*", (route) => route.fulfill({ json: {
+    project_id: "ui-review", conversation_id: "kanban-agent:ui-review", default_thread_id: "test-thread",
+    counts: {}, threads: [], child_activities: [], git_hooks: {},
+  } }));
+  await page.route("**/main-bot/model-catalog?**", (route) => {
+    const backend = new URL(route.request().url()).searchParams.get("backend");
+    const labels = backend === "codex-headless" ? ["GPT-6.2-Sol", "GPT-6.2-Astra", "GPT-6.1 Terra", "GPT-6.1-Sol", "GPT-6-Astra", "GPT-6-Luna", "GPT-6"] : ["Gemini Neon", "Gemini Carbon"];
+    return route.fulfill({ json: { backend, models: labels.map((label, i) => ({
+      model: label.toLowerCase().replaceAll(" ", "-"), label, default: i === 0,
+      default_effort: "medium", efforts: i === 1 ? ["low", "high"] : ["low", "medium", "high", "xhigh"],
+    })) } });
+  });
+  if (running) await page.route("**/webchat/runtime?**", async (route) => {
+    await route.fulfill({ json: {
+      capabilities: { native_steer: true }, turns: [{ turn_id: "running-turn", current_attempt_id: "live", state: "running", backend: "codex-headless" }],
+      messages: [], interactions: [], queue: [], threads: [], artifacts: [],
+    } });
+  });
+  await page.goto("/?project=ui-review&page=chat");
+  await expect(page.getByTestId("agent-model-picker")).toContainText("GPT-6.2-Sol");
+  return fixture;
+}
+
+test("one picker browses agents, favorites a model and dispatches the selected model and effort", async ({ page }, info) => {
+  const { writes, errors } = await openAgent(page);
+  const trigger = page.getByTestId("agent-model-picker");
+  const add = page.getByRole("button", { name: "Add to message" });
+  const shield = page.getByTestId("mb-permission-trigger");
+  await expect(page.getByRole("button", { name: "Chat", exact: true })).toHaveAttribute("aria-current", "page");
+  const ring = page.getByRole("button", { name: "Context usage" });
+  const send = page.getByTestId("mb-send-btn");
+  const positions = await Promise.all([add, shield, trigger, ring, send].map(async (item) => (await item.boundingBox())!.x));
+  expect(positions).toEqual([...positions].sort((a, b) => a - b));
+  await expect(page.locator(".mb-control-bar")).toHaveCSS("border-top-width", "0px");
+  await shield.click();
+  const permissions = page.getByTestId("mb-permission-select");
+  await expect(page.getByRole("dialog", { name: "Choose agent and model" })).toHaveCount(0);
+  await page.getByRole("dialog", { name: "Permissions" }).getByRole("button", { name: "Full Access" }).click();
+  await expect(shield).toBeFocused();
+  await expect(shield).toHaveAccessibleName("Permissions · Full Access");
+  await add.click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Attach file" }).click();
+  await (await chooser).setFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("Review notes") });
+  await expect(page.getByTestId("mb-composer-chips")).toContainText("notes.txt");
+
+  await trigger.click();
+  const panel = page.getByRole("dialog", { name: "Choose agent and model" });
+  await expect(permissions).toHaveValue("full");
+  await expect(panel.getByRole("button", { name: "Show more" })).toBeVisible();
+  await panel.getByRole("button", { name: "Show more" }).click();
+  await expect(panel.getByRole("button", { name: "Codex · GPT-6", exact: true })).toBeVisible();
+  await page.screenshot({ path: info.outputPath("agent-picker-desktop.png") });
+  await panel.getByRole("button", { name: "Antigravity", exact: true }).click();
+  await panel.getByRole("textbox", { name: "Search models" }).fill("carbon");
+  await panel.getByRole("button", { name: "Favorite model · Gemini Carbon" }).click();
+  await page.keyboard.press("Escape");
+  await expect(trigger).toContainText("GPT-6.2-Sol");
+  await trigger.click();
+  await panel.getByRole("button", { name: "Favorites", exact: true }).click();
+  await panel.getByRole("button", { name: "Antigravity · Gemini Carbon" }).click();
+  await expect(panel.getByRole("button", { name: "Medium", exact: true })).toHaveCount(0);
+  await panel.getByRole("button", { name: "High", exact: true }).click();
+  await expect(trigger).toContainText("Gemini Carbon");
+  await expect(trigger).toContainText("High");
+
+  await page.getByTestId("mb-composer-textarea").fill("Review this change");
+  await page.getByRole("button", { name: "Send message" }).click();
+  await expect.poll(() => writes.find((w) => w.path.endsWith("/chat-orchestrator"))?.body.payload).toMatchObject({
+    backend: "antigravity-headless", model: "gemini-carbon", reasoning_effort: "high", thinking_level: "high", permission_profile: "workspace_writer",
+  });
+  expect(errors).toEqual([]);
+});
+
+test("compact composer changes the primary action and keeps steering out of Add", async ({ page }) => {
+  const { writes } = await openAgent(page, true);
+  await expect(page.getByTestId("mb-stop-btn")).toBeVisible();
+  await expect(page.getByTestId("mb-queue-btn")).toHaveCount(0);
+  await expect(page.getByTestId("mb-steer-btn")).toHaveCount(0);
+  await page.getByRole("button", { name: "Add to message" }).click();
+  await expect(page.getByTestId("mb-steer-btn")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Attach credential reference" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Secret vault" })).toHaveCount(0);
+  await page.getByRole("button", { name: /Context usage/ }).click();
+  await expect(page.getByTestId("mb-quick-compact-btn")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByTestId("mb-composer-textarea").fill("Review the tests first");
+  await expect(page.getByTestId("mb-stop-btn")).toHaveCount(0);
+  await expect(page.getByTestId("mb-queue-btn")).toBeVisible();
+  await page.keyboard.down("Control");
+  await page.getByTestId("mb-steer-btn").click();
+  await page.keyboard.up("Control");
+  await expect.poll(() => writes.find((w) => w.path.includes("running-turn"))?.body).toMatchObject({
+    operation: "steer", message: "Review the tests first",
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByTestId("agent-model-picker").click();
+  const bounds = await page.getByRole("dialog", { name: "Choose agent and model" }).boundingBox();
+  expect(bounds!.x).toBeGreaterThanOrEqual(0);
+  expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
+});
+
+test("drafts reopen from the palette and only an opaque credential reference enters chat", async ({ page }) => {
+  const { writes } = await openAgent(page);
+  const draft = page.getByTestId("mb-composer-textarea");
+  await draft.fill("Review after lunch");
+  await draft.press("Control+s");
+  await expect(draft).toHaveValue("");
+  await page.keyboard.press("Control+k");
+  await page.getByRole("button", { name: "Prompt stash", exact: true }).click();
+  await page.getByTestId("mb-stash-popover").getByRole("button", { name: "Review after lunch" }).click();
+  await expect(draft).toHaveValue("Review after lunch");
+
+  const reference = "secret-ref:0123456789abcdef0123456789abcdef";
+  await page.route("**/main-bot/secrets", (route) => route.fulfill({ status: 201, json: { secret_ref: reference } }));
+  await page.goto("/?project=ui-review&page=settings&settings=credentials");
+  await page.getByLabel("Credential name").fill("demo");
+  await page.getByLabel("Credential value").fill("fixture value");
+  await page.getByRole("button", { name: "Save credential" }).click();
+  await expect(page.getByLabel("Credential reference")).toHaveValue(reference);
+  await expect(page.getByLabel("Credential value")).toHaveValue("");
+  await page.getByRole("button", { name: "Chat", exact: true }).click();
+  await page.getByRole("button", { name: "Add to message" }).click();
+  await page.getByRole("button", { name: "Attach credential reference" }).click();
+  await page.getByLabel("Credential reference").fill("fixture value");
+  await expect(page.getByRole("button", { name: "Attach reference" })).toBeDisabled();
+  await page.getByLabel("Credential reference").fill(reference);
+  await page.getByRole("button", { name: "Attach reference" }).click();
+  await expect(page.getByTestId("mb-composer-chips")).toContainText("Credential");
+  await page.getByRole("button", { name: "Send message" }).click();
+  await expect.poll(() => writes.find((w) => w.path.endsWith("/chat-orchestrator"))?.body.payload)
+    .toMatchObject({ message: `Secret reference (Credential): ${reference}` });
+});
+
+test("selecting a worktree binds the branch label, persists across reload, and routes the next message", async ({ page }) => {
+  const { writes } = await openAgent(page);
+  const bar = page.getByRole("group", { name: "Git workspace" });
+  const worktree = bar.getByRole("combobox", { name: "Worktree" });
+  const branch = bar.getByRole("combobox", { name: "Branch" });
+  await expect(branch).toHaveValue("main");
+  await worktree.selectOption("linked");
+  await expect(branch).toHaveValue("feature");
+  await page.reload();
+  await expect(worktree).toHaveValue("linked");
+  await expect(branch).toHaveValue("feature");
+  await page.getByTestId("mb-composer-textarea").fill("Check selected workspace");
+  await page.getByTestId("mb-send-btn").click();
+  await expect.poll(() => writes.find((write) => write.path.endsWith("/chat-orchestrator"))?.body.payload)
+    .toMatchObject({ checkout_id: "linked" });
+});
+
+test("a refused steer keeps the draft and explicitly queues the next turn once", async ({ page }) => {
+  const { errors } = await openAgent(page, true);
+  const input = page.getByTestId("mb-composer-textarea");
+  const queues: Record<string, unknown>[] = [];
+  await page.route("**/webchat/turns/running-turn/control", (route) =>
+    route.fulfill({ json: { ok: true, receipt: { status: "unavailable" } } }));
+  await page.route("**/webchat/queue", (route) => {
+    queues.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ok: true, item: { queue_id: "queued" } } });
+  });
+  await input.fill("Check quantity 4");
+  await input.press("Control+Enter");
+  await expect(page.getByTestId("mb-status-banner")).toContainText("Retry or queue");
+  await expect(input).toHaveValue("Check quantity 4");
+  expect(queues).toHaveLength(0);
+  await page.getByTestId("mb-queue-btn").click();
+  await expect(input).toHaveValue("");
+  expect(queues).toHaveLength(1);
+  expect(queues[0]).toMatchObject({
+    idempotency_key: expect.any(String), source_turn_id: "running-turn",
+    thread_id: "test-thread", message: "Check quantity 4", checkout_id: "primary",
+  });
+  expect(errors).toEqual([]);
+});
+
+test("a stale attempt keeps the draft and does not ask to poll a missing receipt", async ({ page }) => {
+  await openAgent(page, true);
+  await page.route("**/webchat/turns/running-turn/control", (route) =>
+    route.fulfill({ status: 409, json: { detail: "active attempt changed" } }));
+  const input = page.getByTestId("mb-composer-textarea");
+  await input.fill("Use the new quantity");
+  await input.press("Control+Enter");
+  await expect(page.getByTestId("mb-status-banner")).toContainText("active turn changed");
+  await expect(input).toHaveValue("Use the new quantity");
+  await expect(page.getByTestId("mb-delivery-check")).toHaveCount(0);
+  await expect(page.getByTestId("mb-queue-btn")).toBeEnabled();
+});
+
+test("an uncertain steer rechecks the original receipt and never clears newer input", async ({ page }) => {
+  const { errors } = await openAgent(page, true);
+  const attempts: Record<string, unknown>[] = [];
+  let acknowledge!: () => void;
+  const hold = new Promise<void>((resolve) => { acknowledge = resolve; });
+  await page.route("**/webchat/turns/running-turn/control", async (route) => {
+    attempts.push(route.request().postDataJSON());
+    await route.fulfill({ json: { receipt: { status: "pending" } } });
+  });
+  let checks = 0;
+  await page.route("**/main-bot/threads/*/receipts/*", async (route) => {
+    expect(route.request().method()).toBe("GET");
+    checks++;
+    await hold;
+    await route.fulfill({ json: { kind: "steer", status: "provider_received", turn_id: "running-turn" } });
+  });
+  const input = page.getByTestId("mb-composer-textarea");
+  await input.fill("Use the new quantity");
+  await input.press("Control+Enter");
+  const check = page.getByTestId("mb-delivery-check");
+  await expect(check).toBeVisible();
+  await expect(page.getByTestId("mb-queue-btn")).toBeDisabled();
+  await expect(input).toHaveValue("Use the new quantity");
+  await check.getByRole("button", { name: "Check results" }).click();
+  await expect.poll(() => checks).toBe(1);
+  await input.fill("Unrelated new draft");
+  acknowledge();
+  await expect(page.getByTestId("mb-status-banner")).toContainText("Delivered to the active turn");
+  expect(attempts[0].idempotency_key).toBeTruthy();
+  expect(attempts).toHaveLength(1);
+  await expect(input).toHaveValue("Unrelated new draft");
+  expect(errors).toEqual([]);
+});
+
+test("the goal banner reflects saved revisions and a failed save keeps the command", async ({ page }) => {
+  await openAgent(page);
+  let attempt = 0;
+  let goal = "";
+  await page.route("**/main-bot/overview*", (route) => route.fulfill({ json: {
+    project_id: "ui-review", conversation_id: "kanban-agent:ui-review", default_thread_id: "test-thread",
+    counts: {}, threads: [{ thread_id: "test-thread", bucket: "active", title: "Order",
+      goal_text: goal, goal_revision: attempt - 1 }], child_activities: [], git_hooks: {},
+  } }));
+  await page.route("**/main-bot/threads/test-thread", (route) => {
+    if (++attempt === 1) return route.fulfill({ status: 409, json: { detail: "Goal conflict" } });
+    goal = route.request().postDataJSON().goal_text;
+    return route.fulfill({ json: { ok: true } });
+  });
+  const input = page.getByTestId("mb-composer-textarea");
+  await input.fill("/goal Reject negative quantities");
+  await input.press("Enter");
+  await expect(page.getByTestId("mb-status-banner")).toBeVisible();
+  await expect(input).toHaveValue("/goal Reject negative quantities");
+  await input.press("Enter");
+  const banner = page.getByTestId("mb-goal-banner");
+  await expect(banner).toContainText("v1 · Reject negative quantities");
+  await page.reload();
+  await expect(banner).toContainText("Reject negative quantities");
+  await input.fill("/goal clear");
+  await input.press("Enter");
+  await expect(banner).toHaveCount(0);
+  expect(goal).toBe("");
+});

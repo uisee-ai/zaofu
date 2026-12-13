@@ -227,6 +227,15 @@ class TestRenderCanonicalBlock:
         assert "ordinary interactive development" in out
         assert "do not emit task/workflow events" in out
 
+    def test_override_audit_is_conditional_and_kernel_owned(self):
+        section = render_canonical_block().split("### Inline-override audit")[1].split("###")[0]
+        text = " ".join(section.split())
+        assert "workflow.inline_overrides.enabled" in text
+        assert "human" in text and "user.message" in text
+        assert "The kernel records the audit event" in text
+        assert "Workers MUST NOT invent an override" in text
+        assert "MUST emit the corresponding audit event" not in text
+
     def test_references_stable_symbols_not_lines_or_commits(self):
         out = render_canonical_block()
         assert "injection.py::generate_task_briefing" in out

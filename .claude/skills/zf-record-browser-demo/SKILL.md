@@ -1,6 +1,6 @@
 ---
 name: zf-record-browser-demo
-description: "Use on demand to record a short, truthful browser workflow as deterministic frames plus an optimized GIF and provenance artifact. Reuses ZaoFu's Docker Playwright and evidence contracts; the GIF demonstrates one run but never replaces browser assertions or publishes remote assets automatically."
+description: "Record a reproducible browser demo only when a recording, GIF or video is requested. Ordinary UI checks and screenshots do not require recording."
 stages: [verify, test, demo]
 tags: [browser, playwright, gif, evidence]
 dependencies: [zf-browser-e2e-contract, zf-harness-evidence-collection]
@@ -14,6 +14,8 @@ Record three to six meaningful states from one isolated browser run, encode
 them deterministically, and bind the media to enough provenance that another
 person can tell what it actually proves.
 
+Read dependencies at `skills/zf-browser-e2e-contract/SKILL.md` and `skills/zf-harness-evidence-collection/SKILL.md` in a development checkout.
+
 This skill adds presentation evidence. The loaded `zf-browser-e2e-contract`
 still owns browser runner shape and environment classification;
 `zf-harness-evidence-collection` owns auditable evidence refs. A GIF is never a
@@ -21,8 +23,8 @@ substitute for DOM/API/trace assertions or a terminal gate.
 
 ## Trigger And Boundary
 
-Use when the operator asks for a GIF/demo, when a task explicitly requires one,
-or when a browser-visible change needs compact review evidence. Do not require a
+Record only when the operator or the assigned task requests a GIF, video or recorded demo.
+A request to inspect the UI or capture screenshots alone does not request a recording. Do not require a
 real-provider GIF for every UI change by default. A mock/fixture demo is valid
 only when labelled as such and cannot prove the real-provider path.
 

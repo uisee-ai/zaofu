@@ -282,6 +282,18 @@ class GracefulShutdown:
         self.steps_completed.append("kill_watcher")
 
         self.session_store.update(runtime_state="stopped")
+        try:
+            from zf.runtime.session_archival import append_daemon_log, archive_terminal_run_sessions
+
+            archive_terminal_run_sessions(
+                self.state_dir,
+                self.state_dir.parent,
+                mark_residents_stopped=True,
+                reason="graceful_stop",
+            )
+            append_daemon_log(self.state_dir, "zf stop graceful completed")
+        except Exception:
+            pass
         lock_path = self.state_dir / "loop.lock"
         lock_path.unlink(missing_ok=True)
         (self.state_dir / "shutdown-requested").unlink(missing_ok=True)
@@ -372,6 +384,18 @@ class GracefulShutdown:
         self.steps_completed.append("kill_watcher")
 
         self.session_store.update(runtime_state="stopped")
+        try:
+            from zf.runtime.session_archival import append_daemon_log, archive_terminal_run_sessions
+
+            archive_terminal_run_sessions(
+                self.state_dir,
+                self.state_dir.parent,
+                mark_residents_stopped=True,
+                reason="graceful_stop",
+            )
+            append_daemon_log(self.state_dir, "zf stop graceful completed")
+        except Exception:
+            pass
         lock_path = self.state_dir / "loop.lock"
         lock_path.unlink(missing_ok=True)
         (self.state_dir / "shutdown-requested").unlink(missing_ok=True)

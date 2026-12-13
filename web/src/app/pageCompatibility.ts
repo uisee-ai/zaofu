@@ -16,7 +16,7 @@ export function canBootstrapScopedPageBeforeWorkspace(
   page: PageId,
   projectId: string,
 ): boolean {
-  return (page === "traces" || page === "project" || page === "board" || isObservabilitySnapshotPage(page)) && Boolean(projectId.trim());
+  return (page === "chat" || page === "traces" || page === "project" || page === "board" || isObservabilitySnapshotPage(page)) && Boolean(projectId.trim());
 }
 
 const OBSERVABILITY_COMPATIBILITY_TABS = new Set([

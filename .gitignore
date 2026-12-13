@@ -31,9 +31,23 @@ htmlcov/
 /docs/*
 !/docs/manual/
 !/docs/manual/**
+!/docs/spec/
+/docs/spec/*
+!/docs/spec/approved/
+/docs/spec/approved/*
+!/docs/spec/approved/*.md
 artifacts/
 backlogs/
 tasks/
+# Publish approved work only. Legacy local task files stay private.
+!/tasks/
+/tasks/*
+!/tasks/active/
+!/tasks/done/
+/tasks/active/*
+/tasks/done/*
+!/tasks/active/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[0-9][0-9][0-9][0-9]-approved-*.md
+!/tasks/done/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[0-9][0-9][0-9][0-9]-approved-*.md
 !tests/fixtures/**/tasks/
 !tests/fixtures/**/tasks/**
 prompt/

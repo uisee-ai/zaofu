@@ -16,7 +16,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / 'tests/fixtures/spec_handoff_eval'
-METHOD = 'skills/zf-plan-execution-readiness/references/task-spec-slices.md'
+METHOD = 'skills/zf-yoke-planner-role-context/references/task-spec-slices.md'
 AUTHOR = '''你是规格作者。读取 requirement.md 和 method.md。只生成 Plan/Shared Spec/Task Spec，
 不执行工作流，不修改文件，不访问外部资料，不进行方法评测或读取评估协议。
 只读当前目录指定文件，不查找父目录、其他仓库、历史会话或隐藏测试。

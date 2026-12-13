@@ -476,6 +476,7 @@ class CodexSessionReader(BackendSessionReader):
         session_id: str,
         *,
         cached_path: Path | None = None,
+        allow_project_fallback: bool = True,
     ) -> Path | None:
         if cached_path is not None and cached_path.exists():
             return cached_path
@@ -497,7 +498,7 @@ class CodexSessionReader(BackendSessionReader):
         # candidate's first-line session_meta; returns the newest
         # matching file. Cost tracking stays alive even during the
         # observe→cache window.
-        return self._glob_by_cwd(project_root)
+        return self._glob_by_cwd(project_root) if allow_project_fallback else None
 
     def _glob_by_cwd(self, project_root: str) -> Path | None:
         pattern = str(

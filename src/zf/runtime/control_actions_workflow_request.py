@@ -39,6 +39,7 @@ from zf.runtime.workflow_task_request_rotation import (
 from zf.runtime.workflow_request_identity import request_source_ref, stable_request_id
 from zf.runtime.workflow_runtime_start import ensure_submitted_workflow_runtime
 from zf.runtime.workflow_paths import project_path
+from zf.runtime.session_archival import intake_uses_state_dir as _intake_uses_state_dir
 
 
 WORKFLOW_CONTROL_ACTIONS = frozenset({
@@ -77,12 +78,9 @@ class WorkflowRequestActionsMixin:
                 "workflow-request": self._workflow_request,
                 "workflow-submit": self._workflow_submit,
             }[action]
-        from zf.core.state.locks import locked_path
-        with locked_path(self.state_dir / "locks" / "workflow-preview-mutation"):
-            return handler(
-                requested=requested, action=action,
-                requested_action=requested_action, payload=payload,
-            )
+        from zf.runtime.prd_review import guarded_workflow_action
+        return guarded_workflow_action(self, handler, requested=requested, action=action,
+                                       requested_action=requested_action, payload=payload)
 
     def _workflow_start(
         self,
@@ -248,7 +246,12 @@ class WorkflowRequestActionsMixin:
             "route_id": route_id,
             "route": route,
         })
-        return ensure_submitted_workflow_runtime(result, config_path=self.project_root / "zf.yaml", config=self.config)
+        return ensure_submitted_workflow_runtime(
+            result,
+            config_path=self.project_root / "zf.yaml",
+            config=self.config,
+            timeout_seconds=1.5 if self.surface == "web" else None,
+        )
 
     def _workflow_request(
         self,
@@ -475,13 +478,9 @@ class WorkflowRequestActionsMixin:
                     if isinstance(payload.get("task_input_contract"), dict)
                     else {}
                 ),
-                output=(
-                    self.project_root
-                    / "docs"
-                    / "intake"
-                    / f"{request_id}.md"
-                ),
+                output=(self.state_dir / "artifacts" / "intake" / f"{request_id}.md" if _intake_uses_state_dir(self.config, payload) else self.project_root / "docs" / "intake" / f"{request_id}.md"),
                 project_root=self.project_root,
+                state_dir=self.state_dir if _intake_uses_state_dir(self.config, payload) else None,
             )
         except (TaskWorkflowInputCoverageError, SidecarRefError) as exc:
             invalid_source = isinstance(exc, SidecarRefError)
@@ -585,6 +584,7 @@ class WorkflowRequestActionsMixin:
             requested_by=self.actor,
             reason=_required_text(payload, "reason") or "workflow request proposal",
             allow_missing_env=bool(payload.get("allow_missing_env")),
+            flow_parameters={k: payload[k] for k in ("prd_readiness", "plan_mode", "skip_scan", "change_surface", "plan_review") if k in payload},
             project_root=self.project_root,
         )
         ready = preview.get("status") != "STOP"
@@ -778,6 +778,7 @@ class WorkflowRequestActionsMixin:
             requested_by=self.actor,
             reason=_required_text(payload, "reason") or "workflow request proposal",
             allow_missing_env=bool(payload.get("allow_missing_env")),
+            runtime_timeout_seconds=(1.5 if self.surface == "web" else None),
             project_root=self.project_root,
         )
         accepted = result.get("status") != "STOP"
