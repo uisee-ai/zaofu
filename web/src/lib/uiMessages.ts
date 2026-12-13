@@ -1,5 +1,8 @@
+import { WORKSPACE_MESSAGES } from "./workspaceMessages.js";
+
 // Backend bodies and protocol identifiers retain their source language.
 export const CHINESE_MESSAGES: Record<string, string> = {
+  ...WORKSPACE_MESSAGES,
   "Title (optional — inferred from # heading)": "标题（可选，默认取一级标题）",
   "Workspace path (optional, e.g. docs/prd/feature.md)": "工作区路径（可选，如 docs/prd/feature.md）",
   "Paste PRD markdown (or leave blank to read from workspace path above)…": "粘贴 PRD Markdown，留空则从上述工作区路径读取…",
@@ -652,5 +655,5 @@ export const CHINESE_MESSAGES: Record<string, string> = {
   "Open source": "打开来源", "Approve": "批准", "Reject": "拒绝", "Ack": "确认", "Ack all": "全部确认", "pending decisions": "项待决策", "pending": "待处理", "resolved": "已处理", "clear": "已清空", "loading": "加载中",
 };
 export function translate(message: string, language: "en" | "zh-CN"): string {
-  return language === "zh-CN" ? CHINESE_MESSAGES[message] ?? message : message;
+  return language === "zh-CN" && Object.hasOwn(CHINESE_MESSAGES, message) ? CHINESE_MESSAGES[message] : message;
 }

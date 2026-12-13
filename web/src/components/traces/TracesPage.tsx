@@ -1,3 +1,4 @@
+import { useUiPreferences } from "../../app/UiPreferences";
 import { Search } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
@@ -50,6 +51,7 @@ export function TracesPage({
   liveState: LiveState;
   projectId: string;
 }) {
+  const { t: uiText } = useUiPreferences();
   const [filters, setFilters] = useState<TraceFilters>(readInitialTraceFilters);
   const [rows, setRows] = useState<TraceSummary[]>([]);
   const [listLoading, setListLoading] = useState(true);
@@ -419,15 +421,15 @@ export function TracesPage({
       >
         <header className="traces-heading">
           <div>
-            <h2>Traces</h2>
-            <p className="muted">Scoped execution history, loaded from a bounded trace index.</p>
-            <a href={`?page=observability&obs_tab=operations&project=${encodeURIComponent(projectId)}`}>Operations</a>
+            <h2>{uiText("Traces")}</h2>
+            <p className="muted">{uiText("Scoped execution history, loaded from a bounded trace index.")}</p>
           </div>
+          <a className="icon-button" href={`?page=observability&obs_tab=operations&project=${encodeURIComponent(projectId)}`}>{uiText("Operations")}</a>
         </header>
 
         {liveState !== "live" ? (
           <div className="trace-stream-notice" role="status">
-            Live updates are {liveState}. The bounded trace index remains available.
+            {uiText("Live updates are")} {liveState}{uiText(". The bounded trace index remains available.")}
           </div>
         ) : null}
 
@@ -439,20 +441,20 @@ export function TracesPage({
         />
 
         <section className="trace-index-panel" aria-busy={listLoading}>
-          {listError ? <p className="trace-load-error" role="alert">Trace index unavailable: {listError}</p> : null}
+          {listError ? <p className="trace-load-error" role="alert">{uiText("Trace index unavailable:")} {listError}</p> : null}
           {listLoading && !rows.length ? (
-            <p className="trace-table-state muted">Loading traces...</p>
+            <p className="trace-table-state muted">{uiText("Loading traces...")}</p>
           ) : visibleRows.length ? (
             <TraceTable rows={visibleRows} selectedTraceId={selectedTraceId} onOpen={openTrace} />
           ) : (
             <p className="trace-table-state muted">
-              {rows.length ? "No traces match the current filters." : "No traces recorded yet."}
+              {rows.length ? uiText("No traces match the current filters.") : uiText("No traces recorded yet.")}
             </p>
           )}
           {hasMore && nextCursor ? (
             <div className="trace-load-more">
               <button className="icon-button" disabled={loadingMore} type="button" onClick={() => void loadMore()}>
-                {loadingMore ? "Loading..." : "Load more"}
+                {loadingMore ? uiText("Loading...") : uiText("Load more")}
               </button>
             </div>
           ) : null}
@@ -460,7 +462,7 @@ export function TracesPage({
       </div>
 
       {selectedTraceId ? (
-        <Suspense fallback={<section aria-label={`Trace ${selectedTraceId}`} className="trace-viewer-route-loading"><p className="muted">Loading trace viewer…</p></section>}>
+        <Suspense fallback={<section aria-label={`Trace ${selectedTraceId}`} className="trace-viewer-route-loading"><p className="muted">{uiText("Loading trace viewer…")}</p></section>}>
           <LazyTraceViewer
             actions={viewerActions}
             earlierError={earlierError}
@@ -498,71 +500,72 @@ function TraceToolbar({
   onChange: (filters: TraceFilters) => void;
   roles: string[];
 }) {
+  const { t: uiText } = useUiPreferences();
   const moreActive = Boolean(filters.role || filters.backend);
   return (
-    <div className="trace-toolbar" aria-label="Trace filters">
+    <div className="trace-toolbar" aria-label={uiText("Trace filters")}>
       <label className="trace-search-field">
         <Search aria-hidden="true" size={15} />
-        <span className="sr-only">Search traces</span>
+        <span className="sr-only">{uiText("Search traces")}</span>
         <input
-          aria-label="Search traces"
-          placeholder="Search trace, task, actor"
+          aria-label={uiText("Search traces")}
+          placeholder={uiText("Search trace, task, actor")}
           type="search"
           value={filters.query}
           onChange={(event) => onChange({ ...filters, query: event.target.value })}
         />
       </label>
       <label className="trace-filter-field">
-        <span>Status</span>
+        <span>{uiText("Status")}</span>
         <select
-          aria-label="Trace status"
+          aria-label={uiText("Trace status")}
           value={filters.status}
           onChange={(event) => onChange({ ...filters, status: event.target.value as TraceStatusFilter })}
         >
-          <option value="all">All</option>
-          <option value="running">Running</option>
-          <option value="completed">Completed</option>
-          <option value="failed">Failed</option>
-          <option value="blocked">Blocked</option>
-          <option value="observed">Observed</option>
+          <option value="all">{uiText("All")}</option>
+          <option value="running">{uiText("Running")}</option>
+          <option value="completed">{uiText("Completed")}</option>
+          <option value="failed">{uiText("Failed")}</option>
+          <option value="blocked">{uiText("Blocked")}</option>
+          <option value="observed">{uiText("Observed")}</option>
         </select>
       </label>
       <label className="trace-filter-field">
-        <span>Duration</span>
+        <span>{uiText("Duration")}</span>
         <select
-          aria-label="Trace duration"
+          aria-label={uiText("Trace duration")}
           value={filters.duration}
           onChange={(event) => onChange({ ...filters, duration: event.target.value as TraceDurationFilter })}
         >
-          <option value="all">All</option>
-          <option value="short">Under 1m</option>
-          <option value="medium">1–10m</option>
-          <option value="long">Over 10m</option>
-          <option value="unknown">Unknown</option>
+          <option value="all">{uiText("All")}</option>
+          <option value="short">{uiText("Under 1m")}</option>
+          <option value="medium">{uiText("1–10m")}</option>
+          <option value="long">{uiText("Over 10m")}</option>
+          <option value="unknown">{uiText("Unknown")}</option>
         </select>
       </label>
       <details className="trace-more-filters" open={moreActive || undefined}>
-        <summary>More{moreActive ? " · 1+" : ""}</summary>
+        <summary>{uiText("More")}{moreActive ? " · 1+" : ""}</summary>
         <div className="trace-more-popover">
           <label>
-            <span>Role / actor</span>
+            <span>{uiText("Role / actor")}</span>
             <select
-              aria-label="Trace role"
+              aria-label={uiText("Trace role")}
               value={filters.role}
               onChange={(event) => onChange({ ...filters, role: event.target.value })}
             >
-              <option value="">All roles</option>
+              <option value="">{uiText("All roles")}</option>
               {optionValues(roles, filters.role).map((role) => <option key={role} value={role}>{role}</option>)}
             </select>
           </label>
           <label>
-            <span>Backend</span>
+            <span>{uiText("Backend")}</span>
             <select
-              aria-label="Trace backend"
+              aria-label={uiText("Trace backend")}
               value={filters.backend}
               onChange={(event) => onChange({ ...filters, backend: event.target.value })}
             >
-              <option value="">All backends</option>
+              <option value="">{uiText("All backends")}</option>
               {optionValues(backends, filters.backend).map((backend) => (
                 <option key={backend} value={backend}>{backend}</option>
               ))}
@@ -583,16 +586,17 @@ function TraceTable({
   rows: TraceSummary[];
   selectedTraceId: string;
 }) {
+  const { t: uiText } = useUiPreferences();
   return (
     <div className="trace-table-scroll">
-      <table className="trace-table" aria-label="Trace index">
+      <table className="trace-table" aria-label={uiText("Trace index")}>
         <thead>
           <tr>
-            <th>Status</th>
-            <th>Trace / Task</th>
-            <th>Started</th>
-            <th>Duration</th>
-            <th>Events</th>
+            <th>{uiText("Status")}</th>
+            <th>{uiText("Trace / Task")}</th>
+            <th>{uiText("Started")}</th>
+            <th>{uiText("Duration")}</th>
+            <th>{uiText("Events")}</th>
           </tr>
         </thead>
         <tbody>
@@ -600,12 +604,12 @@ function TraceTable({
             const status = traceStatus(row);
             return (
               <tr className={selectedTraceId === row.trace_id ? "selected" : ""} key={row.trace_id}>
-                <td><span className={`trace-status trace-status-${status}`}>{status}</span></td>
+                <td><span className={`trace-status trace-status-${status}`}>{uiText(status)}</span></td>
                 <td>
                   <button className="trace-id-link mono" type="button" onClick={() => onOpen(row.trace_id)}>
                     {row.trace_id}
                   </button>
-                  <span className="trace-task-label mono">{row.task_ids?.[0] || "No task"}</span>
+                  <span className="trace-task-label mono">{row.task_ids?.[0] || uiText("No task")}</span>
                 </td>
                 <td><time dateTime={row.first_ts}>{formatTimestamp(row.first_ts)}</time></td>
                 <td>{formatDuration(traceDurationSeconds(row))}</td>

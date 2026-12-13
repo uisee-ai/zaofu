@@ -1188,6 +1188,7 @@ export function getRoles(projectId?: string): Promise<RoleSummary[]> {
 }
 
 export interface AgentMonitoring {
+  execution_usage?: import("./types").MonitorUsage;
   project_id: string;
   source_seq: number;
   source_version: string;

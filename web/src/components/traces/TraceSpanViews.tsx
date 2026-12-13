@@ -1,3 +1,4 @@
+import { useUiPreferences } from "../../app/UiPreferences";
 import { useMemo, type CSSProperties } from "react";
 
 import type { TraceLifecycleSpan } from "../../api/types";
@@ -37,9 +38,10 @@ function TraceSpanTree({
   selectedSpanId: string;
   spans: TraceLifecycleSpan[];
 }) {
+  const { t: uiText } = useUiPreferences();
   const rows = useMemo(() => buildTraceSpanRows(spans), [spans]);
   return (
-    <ol aria-label="Span tree" className="trace-span-tree" role="tree">
+    <ol aria-label={uiText("Span tree")} className="trace-span-tree" role="tree">
       {rows.map(({ depth, orphaned, span }) => (
         <li aria-level={depth + 1} key={span.span_id} role="treeitem">
           <button
@@ -68,12 +70,13 @@ function TraceSpanWaterfall({
   selectedSpanId: string;
   spans: TraceLifecycleSpan[];
 }) {
+  const { t: uiText } = useUiPreferences();
   const rows = useMemo(() => buildTraceWaterfallRows(spans), [spans]);
   return (
-    <div className="trace-waterfall" role="group" aria-label="Span waterfall">
+    <div className="trace-waterfall" role="group" aria-label={uiText("Span waterfall")}>
       <div className="trace-waterfall-header">
-        <span>Span</span>
-        <span>Start → end</span>
+        <span>{uiText("Span")}</span>
+        <span>{uiText("Start → end")}</span>
       </div>
       {rows.map((row) => (
         <button
@@ -100,7 +103,7 @@ function TraceSpanWaterfall({
                 style={{ left: `${row.offsetPercent}%`, width: `${row.widthPercent}%` }}
               />
             ) : (
-              <span className="trace-waterfall-unknown">Timing unavailable</span>
+              <span className="trace-waterfall-unknown">{uiText("Timing unavailable")}</span>
             )}
           </span>
         </button>
@@ -121,10 +124,11 @@ function SpanIdentity({ orphaned, span }: { orphaned: boolean; span: TraceLifecy
 }
 
 function SpanMetrics({ span }: { span: TraceLifecycleSpan }) {
+  const { t } = useUiPreferences();
   const status = traceStatus({ status: span.status, last_type: "" });
   return (
     <span className="trace-span-metrics">
-      <span className={`trace-status trace-status-${status}`}>{span.status}</span>
+      <span className={`trace-status trace-status-${status}`}>{t(span.status)}</span>
       <span className="mono muted">{formatDuration(spanDurationSeconds(span))}</span>
     </span>
   );

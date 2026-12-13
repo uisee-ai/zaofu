@@ -1,10 +1,11 @@
+import { MonitorInsights, type MonitorTab } from "./MonitorInsights";
 import { AgentFleetTable, WorkerDetailsDialog } from "./AgentFleetTable";
 // AgentViewPage + exclusive closure, extracted verbatim from App.tsx (P1 split).
 import { getAgents } from "../../api/client";
 import type { AgentSummary, ChannelSummary, ExecutionPatternProjection, Task, RecentEvent } from "../../api/types";
 import { pageTitle } from "../../app/pageMetadata";
 import { useUiPreferences } from "../../app/UiPreferences";
-import { formatTokens } from "../../lib/format";
+import { formatTime, formatTokens } from "../../lib/format";
 import { buildAgentAttentionRows, buildFleetMetrics, buildRoleFleetRows, contextPercent, isBackendWorker, needsAttention } from "../../app/cockpitModel";
 import { buildProjectCostPresentation } from "../../app/costPrecision";
 import { useAgentMonitoring } from "./useAgentMonitoring";
@@ -42,6 +43,7 @@ export function AgentViewPage({
   recovery: Record<string, unknown> | null;
 }) {
   const { t } = useUiPreferences();
+  const [tab, setTab] = useState<MonitorTab>("live");
   const monitoring = useAgentMonitoring(projectId, recentEvents, liveState);
   const [terminalProjection, setTerminalProjection] = useState<{
     page: TerminalSessionsPage | null;
@@ -418,47 +420,50 @@ export function AgentViewPage({
         <div>
           <h2>{t(pageTitle("agents"))}</h2>
           <span className="muted">
-            {agentsUnavailable ? "Agent status unavailable" : agentsLoading ? "Loading agents…" : `${workers.length} agents`}
-            {terminalPage?.enabled ? ` · ${activeTerminalCount} terminal tabs` : ""}
+            {agentsUnavailable ? t("Agent status unavailable") : agentsLoading ? t("Loading agents…") : `${workers.length} ${t(workers.length === 1 ? "agent" : "agents")}`}
+            {terminalPage?.enabled ? ` · ${activeTerminalCount} ${t("terminal tabs")}` : ""}
 
           </span>
         </div>
         <span className="muted" role="status">
-          {projectionSource}
+          {t(projectionSource)}
           {monitoring.data?.generated_at && <time dateTime={monitoring.data.generated_at}>
-            {` · ${new Date(monitoring.data.generated_at).toLocaleTimeString()}`}
+            {` · ${formatTime(monitoring.data.generated_at)}`}
           </time>}
         </span>
       </div>
 
-      {monitoring.error && <p role="alert">Metrics refresh failed. {metricsReady ? "Showing the previous reading." : "Retrying."}</p>}
+      {monitoring.error && <p role="alert">{t("Metrics refresh failed.")} {t(metricsReady ? "Showing the previous reading." : "Retrying.")}</p>}
+      <MonitorInsights key={projectId} tab={tab} select={setTab} usage={monitoring.data?.execution_usage} agents={workers}
+        ready={metricsReady} uncertain={Boolean(monitoring.error || monitoring.data?.read_projection?.state === "refreshing")} />
+      <div hidden={tab !== "live"} className="monitor-current">
       <div className="agent-fleet-summary-grid" aria-busy={monitoring.loading}
         data-metrics-ready={metricsReady && !monitoring.error}
         data-refreshing={monitoring.loading && metricsReady}
         data-source-seq={monitoring.data?.source_seq}>
         <RuntimeSummaryCard
-          label="Workers"
+          label={t("Workers")}
           value={agentsUnknown ? "—" : fleetMetrics.backendWorkers}
-          meta={agentsUnknown ? "—" : `${fleetMetrics.controlAgents} control / ${fleetMetrics.operatorAgents} operator`}
+          meta={agentsUnknown ? "—" : `${fleetMetrics.controlAgents} ${t("control")} / ${fleetMetrics.operatorAgents} ${t("operator")}`}
           tone={fleetMetrics.backendWorkers ? "info" : "muted"}
         />
         <RuntimeSummaryCard
-          label="Health"
-          value={agentsUnknown ? "—" : `${fleetMetrics.stuck} stuck`}
+          label={t("Health")}
+          value={agentsUnknown ? "—" : `${fleetMetrics.stuck} ${t("stuck")}`}
           meta={agentsUnknown ? "—" : typeof metricsSnapshot?.mtts === "number" && metricsSnapshot.mtts > 0
-            ? `MTTS ${metricsSnapshot.mtts.toFixed(1)}h · recovery ${Math.round((metricsSnapshot.stuck_recovery_rate ?? 0) * 100)}% · ${fleetMetrics.silent} silent`
-            : `${fleetMetrics.silent} silent / ${fleetMetrics.drift} drift`}
+            ? `MTTS ${metricsSnapshot.mtts.toFixed(1)}h · ${t("recovery")} ${Math.round((metricsSnapshot.stuck_recovery_rate ?? 0) * 100)}% · ${fleetMetrics.silent} ${t("silent")}`
+            : `${fleetMetrics.silent} ${t("silent")} / ${fleetMetrics.drift} ${t("drift")}`}
           tone={fleetMetrics.stuck || fleetMetrics.silent ? "err" : fleetMetrics.drift ? "warn" : "ok"}
         />
         <RuntimeSummaryCard
-          label="Context"
+          label={t("Context")}
           value={agentsUnknown ? "—" : contextPercent(fleetMetrics.maxContext)}
-          meta={agentsUnknown ? "—" : `${fleetMetrics.contextWarn} warning`}
+          meta={agentsUnknown ? "—" : `${fleetMetrics.contextWarn} ${t("warning")}`}
           tone={fleetMetrics.contextWarn ? "warn" : "ok"}
         />
         <RuntimeSummaryCard
-          label="Tokens"
-          value={agentsUnknown && !projectCost.hasUsage ? "—" : formatTokens(displayedTokens)}
+          label={t("Tokens")}
+          value={!projectCost.hasUsage && !displayedTokens && !workers.some(agent => agent.cost?.entries) ? "—" : formatTokens(displayedTokens)}
           meta={typeof metricsSnapshot?.cost_per_task === "number" && metricsSnapshot.cost_per_task > 0
             ? `${formatUsd(displayedCost)} · $${metricsSnapshot.cost_per_task.toFixed(2)}/task${projectCost.precisionLabel ? ` · ${projectCost.precisionLabel}` : ""}`
             : `${formatUsd(displayedCost)}${projectCost.precisionLabel ? ` · ${projectCost.precisionLabel}` : ""}`}
@@ -467,17 +472,17 @@ export function AgentViewPage({
             : "muted"}
         />
         <RuntimeSummaryCard
-          label="Providers"
+          label={t("Providers")}
           value={fleetMetrics.providerSummary}
-          meta={agentsUnavailable ? "Unavailable" : agentsLoading ? "Loading…" : "Live projection"}
+          meta={t(agentsUnavailable ? "Unavailable" : agentsLoading ? "Loading…" : "Live projection")}
           tone={fleetMetrics.providerSummary === "-" ? "muted" : "info"}
         />
       </div>
 
       {!agentsUnknown && <section className="subsection agent-attention-cockpit">
         <div className="inline-heading">
-          <h3 className="section-title">Runtime signals</h3>
-          <span className="muted">{agentAttentionRows.length} signals</span>
+          <h3 className="section-title">{t("Runtime signals")}</h3>
+          <span className="muted">{agentAttentionRows.length} {t("signals")}</span>
         </div>
         {agentAttentionRows.length ? (
           <div className="compact-list">
@@ -498,9 +503,9 @@ export function AgentViewPage({
           </div>
         ) : (
           <p className="empty-text">
-            {!metricsReady ? "Loading attention…" : fleetMetrics.stale
+            {t(!metricsReady ? "Loading attention…" : fleetMetrics.stale
               ? "Historical attention hidden — project runtime is archived/stopped."
-              : "No additional runtime signals reported."}
+              : "No additional runtime signals reported.")}
           </p>
         )}
       </section>}
@@ -508,7 +513,7 @@ export function AgentViewPage({
       {terminalPage?.enabled || terminalUsageRows.length ? (
         <section data-testid="interactive-terminals">
           <TablePage
-            title="Interactive Terminals"
+            title={t("Interactive Terminals")}
             rows={terminalUsageRows.map((row) => ({
               tab: row.tab,
               provider: row.provider,
@@ -531,30 +536,30 @@ export function AgentViewPage({
       ) : (
         <section className="subsection">
           <div className="inline-heading">
-            <h3 className="section-title">Role Fleet</h3>
-            <span className="muted">{agentsUnknown ? "—" : "0 workers"}</span>
+            <h3 className="section-title">{t("Role Fleet")}</h3>
+            <span className="muted">{agentsUnknown ? "—" : "0 " + t("workers")}</span>
           </div>
-          <p className="empty-text" role="status">{agentsUnavailable ? "Could not load agents. Try again." : agentsLoading ? "Loading agents…" : "No agents are running in this project."}</p>
-          {agentsUnavailable && <button className="icon-button" type="button" onClick={monitoring.retry}>Retry agents</button>}
+          <p className="empty-text" role="status">{t(agentsUnavailable ? "Could not load agents. Try again." : agentsLoading ? "Loading agents…" : "No agents are running in this project.")}</p>
+          {agentsUnavailable && <button className="icon-button" type="button" onClick={monitoring.retry}>{t("Retry agents")}</button>}
         </section>
       )}
 
       {providerHealthRows.length ? (
-        <TablePage title="Provider Health Attention" rows={providerHealthRows} embedded />
+        <TablePage title={t("Provider Health Attention")} rows={providerHealthRows} embedded />
       ) : null}
       {/* Stuck Cockpit deleted: same signal source as Attention Queue (counts in
           the Health card, detail rows in the queue) — the last duplicate surface. */}
       <RuntimeDetailSection
-        title="Advanced"
-        meta={`${assignmentRouteRows.length} routes / ${recoverySuggestionRows.length} recovery suggestions`}
+        title={t("Advanced")}
+        meta={`${assignmentRouteRows.length} ${t("routes")} / ${recoverySuggestionRows.length} ${t("recovery suggestions")}`}
         defaultOpen={false}
       >
-        <TablePage title="Worker efficiency" embedded rows={workers.map((worker) => {
+        <TablePage title={t("Worker efficiency")} embedded rows={workers.map((worker) => {
           const efficiency = (fleetStats?.role_efficiency ?? []).find((row) => row.role === (worker.parent_role || worker.role_type || worker.instance_id));
           return { instance: worker.instance_id, usd: formatUsd(worker.cost?.usd), done_7d: efficiency?.done ?? 0, rework: efficiency?.rework ?? 0, respawn: efficiency?.respawn ?? 0, attention: worker.attention_state || "idle" };
         })} />
         <TablePage
-          title="Assignment Routes"
+          title={t("Assignment Routes")}
           rows={assignmentRouteRows}
           embedded
           onOpen={(row) => {
@@ -563,7 +568,7 @@ export function AgentViewPage({
           }}
         />
         {recoverySuggestionRows.length ? (
-          <TablePage title="Recovery Suggestions" rows={recoverySuggestionRows} embedded />
+          <TablePage title={t("Recovery Suggestions")} rows={recoverySuggestionRows} embedded />
         ) : null}
       </RuntimeDetailSection>
 
@@ -574,11 +579,11 @@ export function AgentViewPage({
         {attentionWorkers.length > 0 && (
         <section className="subsection">
           <div className="inline-heading">
-            <h3 className="section-title">Attention Needed</h3>
-            <span className="muted">{metricsReady ? attentionWorkers.length : "…"} workers</span>
+            <h3 className="section-title">{t("Attention Needed")}</h3>
+            <span className="muted">{metricsReady ? attentionWorkers.length : "…"} {t(attentionWorkers.length === 1 ? "worker" : "workers")}</span>
           </div>
           {attentionWorkers.length === 0 ? (
-            <p className="empty-text">{metricsReady ? "No worker attention required." : "Loading attention…"}</p>
+            <p className="empty-text">{metricsReady ? t("No worker attention required.") : t("Loading attention…")}</p>
           ) : (
             <div className="compact-list">
               {attentionWorkers.map((worker) => (
@@ -589,7 +594,7 @@ export function AgentViewPage({
                   onClick={() => setSelectedId(worker.instance_id)}
                 >
                   <span className="mono">{worker.instance_id}</span>
-                  <span>{worker.attention_state || "attention"}</span>
+                  <span>{t(worker.attention_state || "attention")}</span>
                   <span className="muted mono">{worker.task_id || worker.active_task || "-"}</span>
                 </button>
               ))}
@@ -600,27 +605,28 @@ export function AgentViewPage({
 
       </div>
 
+      </div>
       {selected && (
       <WorkerDetailsDialog onClose={() => setSelectedId("")}>
         <section className="subsection agent-cockpit-panel">
           <div className="inline-heading">
-            <h3 className="section-title">Selected Worker</h3>
+            <h3 className="section-title">{t("Selected Worker")}</h3>
             <span className="muted">{selected.instance_id}</span>
-            <button className="icon-button" aria-label="Close worker details" type="button" onClick={() => setSelectedId("")}>
-              Close
+            <button className="icon-button" aria-label={t("Close worker details")} type="button" onClick={() => setSelectedId("")}>
+              {t("Close")}
             </button>
           </div>
           {selected ? (
             <>
-              <KeyValuePanel title="Runtime" rows={selectedRows} />
+              <KeyValuePanel title={t("Runtime")} rows={selectedRows} />
               <div className="agent-cockpit-grid">
                 {/* Controls only make sense against a live runtime; on
                     stale/archived workers they are dead buttons (F0-B ghosts). */}
                 {!selected.stale && (
                 <div className="subsection compact-subsection">
                   <div className="inline-heading">
-                    <h3 className="section-title">Worker Controls</h3>
-                    <span className="muted">token gated</span>
+                    <h3 className="section-title">{t("Worker Controls")}</h3>
+                    <span className="muted">{t("token gated")}</span>
                   </div>
                   <div className="action-row">
                     <button
@@ -629,7 +635,7 @@ export function AgentViewPage({
                       type="button"
                       onClick={() => runWorkerAction("reply")}
                     >
-                      Reply
+                      {t("Reply")}
                     </button>
                     <button
                       className="icon-button"
@@ -637,7 +643,7 @@ export function AgentViewPage({
                       type="button"
                       onClick={() => runWorkerAction("respawn")}
                     >
-                      Respawn
+                      {t("Respawn")}
                     </button>
                     <button
                       className="icon-button"
@@ -645,36 +651,36 @@ export function AgentViewPage({
                       type="button"
                       onClick={() => runWorkerAction("drain")}
                     >
-                      Drain
+                      {t("Drain")}
                     </button>
                     <button
                       className="icon-button"
                       type="button"
                       onClick={() => selected ? onAddAgentToChannel(selected) : undefined}
                     >
-                      Add to Channel
+                      {t("Add to Channel")}
                     </button>
                   </div>
                 </div>
                 )}
                 <div className="subsection compact-subsection">
                   <div className="inline-heading">
-                    <h3 className="section-title">Task / Evidence</h3>
-                    <span className="muted">gate-owned</span>
+                    <h3 className="section-title">{t("Task / Evidence")}</h3>
+                    <span className="muted">{t("gate-owned")}</span>
                   </div>
                   {selectedTaskId ? (
                     <button className="icon-button mono" type="button" onClick={() => onSelectTask(selectedTaskId)}>
-                      Open Task {selectedTaskId}
+                      {t("Open Task")} {selectedTaskId}
                     </button>
                   ) : (
-                    <p className="empty-text">No active task.</p>
+                    <p className="empty-text">{t("No active task.")}</p>
                   )}
                   <p className="muted mono">{selected.worktree_path || selected.project_path || selected.workdir || ""}</p>
                 </div>
               </div>
             </>
           ) : (
-            <p className="empty-text">{metricsReady ? "No backend worker projection data." : "Loading workers…"}</p>
+            <p className="empty-text">{metricsReady ? t("No backend worker projection data.") : t("Loading workers…")}</p>
           )}
         </section>
       </WorkerDetailsDialog>

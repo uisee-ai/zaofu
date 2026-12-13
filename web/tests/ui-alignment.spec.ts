@@ -208,7 +208,7 @@ test("density, locale and timezone affect actual task rows, cards and timestamps
   await expect(page.locator(".tasks-heading h2")).toHaveText("ZaoFu Studio");
   await expect(page.locator(".workbench-task-table time").first()).toContainText("2026-10-26 14:15:00");
   expect(await page.locator(".workbench-task-table tr[data-task-id] td").first().evaluate((el) => el.getBoundingClientRect().height)).toBe(34);
-  const views = page.getByRole("group", { name: "Task view" });
+  const views = page.getByRole("group", { name: "任务视图" });
   await views.getByRole("button", { name: "列表", exact: true }).click();
   expect(await page.locator(".workbench-task-row").first().evaluate((el) => el.getBoundingClientRect().height)).toBe(34);
   await views.getByRole("button", { name: "看板", exact: true }).click();

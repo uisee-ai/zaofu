@@ -2114,6 +2114,29 @@ export interface RoleSummary {
   cost: CostRole;
 }
 
+export interface UsageRow {
+  workflow_run_id: string;
+  stage_id: string;
+  operation_id: string;
+  role_instance: string;
+  attempt_id: string;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_creation_tokens: number;
+  cache_creation_1h_tokens: number;
+  total_tokens: number;
+  sample_count: number;
+}
+
+export interface MonitorUsage {
+  since: string;
+  groups: UsageRow[];
+  heartbeat_start: string;
+  heartbeat_counts: (number | null)[];
+  unattributed_samples: number;
+}
+
 export interface AgentSummary {
   instance_id: string;
   parent_role?: string;

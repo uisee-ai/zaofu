@@ -1,3 +1,4 @@
+import { useUiPreferences } from "../../app/UiPreferences";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DocumentMarkdown } from "../agent-session/DocumentMarkdown";
 import { previewQuote } from "./workflowReviewModel";
@@ -10,6 +11,7 @@ export default function PlanReviewDocument({ body, disabled, onSelect, agentCont
   agentControls: ReactNode;
   documentControls?: ReactNode;
 }) {
+  const { t: uiText } = useUiPreferences();
   const [raw, setRaw] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const select = useRef(onSelect); select.current = onSelect;
@@ -44,12 +46,12 @@ export default function PlanReviewDocument({ body, disabled, onSelect, agentCont
     };
   }, [body, raw, disabled]);
   return <>
-    <nav className="plan-source-toolbar" aria-label="Plan document view">
+    <nav className="plan-source-toolbar" aria-label={uiText("Plan document view")}>
       {documentControls}
-      <button type="button" title="格式化阅读" aria-pressed={!raw} onClick={() => { setRaw(false); onSelect(null); }}>Preview</button>
-      <button type="button" title="Markdown 源码" aria-pressed={raw} onClick={() => { setRaw(true); onSelect(null); }}>Raw</button>
+      <button type="button" title={uiText("Formatted view")} aria-pressed={!raw} onClick={() => { setRaw(false); onSelect(null); }}>{uiText("Preview")}</button>
+      <button type="button" title={uiText("Markdown source")} aria-pressed={raw} onClick={() => { setRaw(true); onSelect(null); }}>{uiText("Raw")}</button>
       {agentControls}
-      <small>选中文字，点击浮出的「引用到 Agent」提出修改</small>
+      <small>{uiText("Select text, then choose “Quote to Agent” to request a change.")}</small>
     </nav>
     <div ref={root} className="plan-bound-document" data-testid="plan-review-document">
       {raw ? <pre className="plan-artifact-source" data-review-field="plan-artifact" data-testid="plan-review-source" tabIndex={0}>{body}</pre>

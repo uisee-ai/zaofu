@@ -1,3 +1,4 @@
+import { useUiPreferences } from "../../app/UiPreferences";
 import { AutomationDirectory } from "./AutomationDirectory";
 // AutomationsPage + exclusive closure, extracted verbatim from App.tsx (P1 split).
 import type { ActionResponse } from "../../api/types";
@@ -27,6 +28,7 @@ export function AutomationsPage({
   automations: Record<string, unknown> | null;
   onRun: (automationId: string) => Promise<ActionResponse>;
 }) {
+  const { t: uiText } = useUiPreferences();
   const items = Array.isArray(automations?.items)
     ? automations.items.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
     : [];
@@ -123,8 +125,8 @@ export function AutomationsPage({
     <>
       <div className="section-heading">
         <div>
-          <h2>Automations</h2>
-          <span className="muted">Project-scoped reports, alerts, and proposals</span>
+          <h2>{uiText("Automations")}</h2>
+          <span className="muted">{uiText("Project-scoped reports, alerts, and proposals")}</span>
         </div>
 
       </div>
@@ -135,17 +137,17 @@ export function AutomationsPage({
             <div className="automation-control-head">
               <div className="automation-control-title">
                 <h3>{selectedTitle}</h3>
-                <span className="muted">Manual trigger and current execution health</span>
+                <span className="muted">{uiText("Manual trigger and current execution health")}</span>
               </div>
               <button
                 className="icon-button primary"
                 disabled={!actionReady || selectedRunning}
-                title={actionReady ? "Run this automation now" : actionState}
+                title={actionReady ? uiText("Run this automation now") : actionState}
                 type="button"
                 onClick={() => void runSelectedAutomation()}
               >
                 <PlayCircle size={16} />
-                {selectedRunning ? "Running" : "Run now"}
+                {selectedRunning ? uiText("Running") : uiText("Run now")}
               </button>
             </div>
             {selectedFeedback ? (
@@ -153,18 +155,18 @@ export function AutomationsPage({
                 <span className="mono">{selectedFeedback.status}</span>
                 {selectedFeedback.runId ? <span className="mono">{selectedFeedback.runId}</span> : null}
                 <span>{selectedFeedback.message}</span>
-                {selectedFeedback.eventId ? <span className="mono">event {selectedFeedback.eventId}</span> : null}
+                {selectedFeedback.eventId ? <span className="mono">{uiText("event")} {selectedFeedback.eventId}</span> : null}
               </div>
             ) : null}
             <div className="automation-control-grid">
               <section className="automation-detail-card">
-                <span className="eyebrow">Schedule</span>
+                <span className="eyebrow">{uiText("Schedule")}</span>
                 <dl>
-                  <dt>Window</dt>
+                  <dt>{uiText("Window")}</dt>
                   <dd>{selectedWindow}</dd>
-                  <dt>Next Run</dt>
+                  <dt>{uiText("Next Run")}</dt>
                   <dd>{nextRunLabel}</dd>
-                  <dt>Trigger</dt>
+                  <dt>{uiText("Trigger")}</dt>
                   <dd>
                     <span className="automation-trigger-list">
                       {triggerLabels.map((trigger) => (
@@ -175,31 +177,31 @@ export function AutomationsPage({
                 </dl>
               </section>
               <section className="automation-detail-card">
-                <span className="eyebrow">Execution Health</span>
+                <span className="eyebrow">{uiText("Execution Health")}</span>
                 <dl>
-                  <dt>Status</dt>
+                  <dt>{uiText("Status")}</dt>
                   <dd><span className={`badge badge-${automationStatusTone(selectedStatus)}`}>{selectedStatus}</span></dd>
-                  <dt>Last Run</dt>
+                  <dt>{uiText("Last Run")}</dt>
                   <dd className="mono" title={lastRunId || "none"}>{lastRunLabel}</dd>
-                  <dt>Success Rate</dt>
+                  <dt>{uiText("Success Rate")}</dt>
                   <dd>{successLabel}</dd>
-                  <dt>Terminal Runs</dt>
+                  <dt>{uiText("Terminal Runs")}</dt>
                   <dd>{stringify(runSummary.terminal_total ?? 0)}</dd>
                 </dl>
               </section>
               <section className="automation-detail-card">
-                <span className="eyebrow">Project</span>
+                <span className="eyebrow">{uiText("Project")}</span>
                 <dl>
-                  <dt>Workspace Project</dt>
+                  <dt>{uiText("Workspace Project")}</dt>
                   <dd>
                     <span>{projectLabel}</span>
                     {projectId && projectId !== projectLabel ? <small className="mono">{projectId}</small> : null}
                   </dd>
-                  <dt>Run Events</dt>
+                  <dt>{uiText("Run Events")}</dt>
                   <dd>{stringify(runSummary.events_total ?? 0)}</dd>
-                  <dt>Outputs</dt>
+                  <dt>{uiText("Outputs")}</dt>
                   <dd>{outputs.length}</dd>
-                  <dt>Proposals</dt>
+                  <dt>{uiText("Proposals")}</dt>
                   <dd>{proposals.length}</dd>
                 </dl>
               </section>
@@ -224,14 +226,14 @@ export function AutomationsPage({
             successLabel={successLabel}
           />
           <AutomationDecisionPanel panel={decisionPanel} />
-          <details className="workspace-disclosure"><summary>Report diagnostics</summary>
+          <details className="workspace-disclosure"><summary>{uiText("Report diagnostics")}</summary>
             <AutomationArchetypeMatrix matrix={archetypeMatrix} />
             <AutomationScorecard scorecard={scorecard} />
           </details>
 
           <section className="subsection automation-insight-section" id="automation-insights">
             <div className="inline-heading">
-              <h3>Insights</h3>
+              <h3>{uiText("Insights")}</h3>
               <span className="muted">{insights.length}</span>
             </div>
             <AutomationInsights insights={insights} />
@@ -243,10 +245,10 @@ export function AutomationsPage({
             <AutomationRunCounts rows={runCounts} />
             <AutomationRecentRuns runs={runs} />
           </div>
-          {allRuns.length > runs.length ? <TablePage title="Run Ledger" rows={allRuns} embedded /> : null}
+          {allRuns.length > runs.length ? <TablePage title={uiText("Run Ledger")} rows={allRuns} embedded /> : null}
           </div>}
           {reportTab === "proposals" && <div id="automation-proposals" className="automation-anchor-target automation-report-content">
-            <TablePage title="Proposals" rows={proposals} embedded />
+            <TablePage title={uiText("Proposals")} rows={proposals} embedded />
           </div>}
         </div>
       ) : (
@@ -283,6 +285,7 @@ function AutomationGlance({
   runSummary: Record<string, unknown>;
   selected: Record<string, unknown>;
 }) {
+  const { t: uiText } = useUiPreferences();
   const title = String(selected.title || selected.automation_id || "Automation");
   const status = String(selected.status || "idle");
   const windowLabel = String(selected.window || "current");
@@ -302,26 +305,26 @@ function AutomationGlance({
   return (
     <section className={`automation-glance-section tone-${tone}`}>
       <div className="automation-glance-head">
-        <span className={`badge badge-${tone}`}>At a Glance</span>
+        <span className={`badge badge-${tone}`}>{uiText("At a Glance")}</span>
         <span className="muted">{title} · {windowLabel}</span>
       </div>
       <p>
-        <strong>What's working:</strong> {title} is {status}; latest output says {latestSummary}
+        <strong>{uiText("What's working:")}</strong> {title} is {status}; latest output says {latestSummary}
       </p>
       <p>
-        <strong>What needs attention:</strong> {topAttention
+        <strong>{uiText("What needs attention:")}</strong> {topAttention
           ? `${criticalCount} critical and ${warningCount} warning insight(s). Top signal: ${String(topAttention.title || "Insight")} - ${String(topAttention.summary || "-")}`
-          : "No warning-level automation insight is currently projected."}
+          : uiText("No warning-level automation insight is currently projected.")}
       </p>
       <p>
-        <strong>Quick wins to try:</strong> {suggestedActions.length
+        <strong>{uiText("Quick wins to try:")}</strong> {suggestedActions.length
           ? suggestedActions.join(" ")
           : proposals.length
             ? `${proposals.length} proposal(s) are ready for operator triage.`
             : "Keep the projection current and review the next run after major task movement."}
       </p>
       <p>
-        <strong>Operating mode:</strong> last run {lastRunLabel}; success rate {successRate}; {actionMode}.
+        <strong>{uiText("Operating mode:")}</strong> {uiText("last run")} {lastRunLabel}; success rate {successRate}; {actionMode}.
       </p>
     </section>
   );
@@ -329,7 +332,8 @@ function AutomationGlance({
 
 
 function AutomationReportNav({ active, onChange }: { active: string; onChange: (tab: string) => void }) {
-  return <nav className="automation-report-nav workspace-view-tabs" aria-label="Automation report sections">
+  const { t: uiText } = useUiPreferences();
+  return <nav className="automation-report-nav workspace-view-tabs" aria-label={uiText("Automation report sections")}>
     {[["report", "Report"], ["runs", "Run history"], ["proposals", "Proposals"]].map(([id, label]) =>
       <button type="button" key={id} aria-pressed={active === id} onClick={() => onChange(id)}>{label}</button>)}
   </nav>;
@@ -396,6 +400,7 @@ function commitsLabel(commits: unknown, perFeature: unknown): string {
 
 
 function AutomationArchetypeMatrix({ matrix }: { matrix: Record<string, unknown> }) {
+  const { t: uiText } = useUiPreferences();
   const rows = ["feature", "refactor", "bugfix"]
     .map((key) => ({ key, data: asRecord(matrix[key]) }))
     .filter((row) => Object.keys(row.data).length > 0);
@@ -410,7 +415,7 @@ function AutomationArchetypeMatrix({ matrix }: { matrix: Record<string, unknown>
         <div className="automation-archetype-row automation-archetype-head">
           <span>场景</span>
           <span>Features</span>
-          <span>Done</span>
+          <span>{uiText("Done")}</span>
           <span>Cycle p50/p90</span>
           <span>FPY</span>
           <span>Commits/feat</span>
@@ -500,10 +505,11 @@ function AutomationDecisionPanel({ panel }: { panel: Record<string, unknown> }) 
 
 
 function AutomationOutputs({ outputs }: { outputs: Record<string, unknown>[] }) {
+  const { t: uiText } = useUiPreferences();
   return (
     <section className="subsection automation-output-section" id="automation-outputs">
       <div className="inline-heading">
-        <h3>Outputs</h3>
+        <h3>{uiText("Outputs")}</h3>
         <span className="muted">{outputs.length}</span>
       </div>
       {outputs.length === 0 ? (
@@ -543,10 +549,11 @@ function AutomationOutputs({ outputs }: { outputs: Record<string, unknown>[] }) 
 
 
 function ReportPreviewRefs({ refs }: { refs: Record<string, unknown> }) {
+  const { t: uiText } = useUiPreferences();
   const items = previewItemsFromRefs(refs).slice(0, 8);
   if (!items.length) return null;
   return (
-    <div className="agent-ref-chips automation-preview-refs" aria-label="Report preview refs">
+    <div className="agent-ref-chips automation-preview-refs" aria-label={uiText("Report preview refs")}>
       {items.map((item, index) => (
         <span className={`agent-ref-chip profile-${item.profile || "text"}`} key={`${item.kind}-${item.id || item.name}-${index}`}>
           <span>{item.name}</span>
@@ -559,10 +566,11 @@ function ReportPreviewRefs({ refs }: { refs: Record<string, unknown> }) {
 
 
 function AutomationRunCounts({ rows }: { rows: Record<string, unknown>[] }) {
+  const { t: uiText } = useUiPreferences();
   if (rows.length === 0) return null;  // zero-state noise (doc116 §12.2)
   return (
     <details className="subsection automation-run-counts-section">
-      <summary className="muted">Run Counts By Day · {rows.length} days</summary>
+      <summary className="muted">{uiText("Run Counts By Day ·")} {rows.length} {uiText("days")}</summary>
       {rows.length === 0 ? (
         <ProjectionEmptyState
           state={{
@@ -584,15 +592,15 @@ function AutomationRunCounts({ rows }: { rows: Record<string, unknown>[] }) {
                     {automationPercent(row.success_rate)}
                   </span>
                 </div>
-                <div className="automation-success-meter" aria-label="success rate">
+                <div className="automation-success-meter" aria-label={uiText("success rate")}>
                   <span style={{ width: `${Math.max(0, Math.min(100, rate * 100))}%` }} />
                 </div>
                 <div className="automation-day-metrics">
-                  <span><strong>{stringify(row.started ?? 0)}</strong>started</span>
-                  <span><strong>{stringify(row.completed ?? 0)}</strong>completed</span>
-                  <span><strong>{stringify(row.failed ?? 0)}</strong>failed</span>
-                  <span><strong>{stringify(row.skipped ?? 0)}</strong>skipped</span>
-                  <span><strong>{stringify(row.events_total ?? 0)}</strong>events</span>
+                  <span><strong>{stringify(row.started ?? 0)}</strong>{uiText("started")}</span>
+                  <span><strong>{stringify(row.completed ?? 0)}</strong>{uiText("completed")}</span>
+                  <span><strong>{stringify(row.failed ?? 0)}</strong>{uiText("failed")}</span>
+                  <span><strong>{stringify(row.skipped ?? 0)}</strong>{uiText("skipped")}</span>
+                  <span><strong>{stringify(row.events_total ?? 0)}</strong>{uiText("events")}</span>
                 </div>
               </article>
             );
@@ -605,12 +613,13 @@ function AutomationRunCounts({ rows }: { rows: Record<string, unknown>[] }) {
 
 
 function AutomationRecentRuns({ runs }: { runs: Record<string, unknown>[] }) {
+  const { t: uiText } = useUiPreferences();
   const recent = [...runs].reverse();
   return (
     <section className="subsection automation-recent-runs-section">
       <div className="inline-heading">
-        <h3>Recent Runs</h3>
-        <span className="muted">{runs.length} runs</span>
+        <h3>{uiText("Recent Runs")}</h3>
+        <span className="muted">{runs.length} {uiText("runs")}</span>
       </div>
       {recent.length === 0 ? (
         <ProjectionEmptyState
@@ -644,7 +653,7 @@ function AutomationRecentRuns({ runs }: { runs: Record<string, unknown>[] }) {
                   {String(run.completed_event_id || "").trim() ? (
                     <span className="mono">{automationShortId(String(run.completed_event_id || ""))}</span>
                   ) : null}
-                  {sourceEvents ? <span>{sourceEvents} refs</span> : null}
+                  {sourceEvents ? <span>{sourceEvents} {uiText("refs")}</span> : null}
                 </div>
               </article>
             );
@@ -657,6 +666,7 @@ function AutomationRecentRuns({ runs }: { runs: Record<string, unknown>[] }) {
 
 
 function AutomationInsights({ insights }: { insights: Record<string, unknown>[] }) {
+  const { t: uiText } = useUiPreferences();
   if (!insights.length) {
     return (
       <ProjectionEmptyState
@@ -693,8 +703,8 @@ function AutomationInsights({ insights }: { insights: Record<string, unknown>[] 
               {insight.metric !== null && insight.metric !== undefined ? (
                 <span className="mono">{stringify(insight.metric)}</span>
               ) : null}
-              {sourceEvents ? <span>{sourceEvents} refs</span> : null}
-              {taskIds ? <span>{taskIds} tasks</span> : null}
+              {sourceEvents ? <span>{sourceEvents} {uiText("refs")}</span> : null}
+              {taskIds ? <span>{taskIds} {uiText("tasks")}</span> : null}
             </div>
             {String(insight.suggested_action || "").trim() ? (
               <span className="muted">{String(insight.suggested_action)}</span>

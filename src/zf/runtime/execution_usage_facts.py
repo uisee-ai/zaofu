@@ -1,12 +1,14 @@
 """Read-only usage evidence for semantic execution planning; never a budget gate."""
 from __future__ import annotations
 
+from collections.abc import Iterable
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 from zf.core.cost.tracker import CostTracker
 from zf.core.events.factory import event_log_from_project
+from zf.core.events.model import ZfEvent
 
 TOKEN_FIELDS = ("input_tokens", "output_tokens", "cache_read_tokens",
                 "cache_creation_tokens", "cache_creation_1h_tokens")
@@ -23,6 +25,14 @@ def execution_usage_facts(state_dir: Path, *, workflow_run_id: str = "") -> dict
         events = {event.id: event for event in log.read_all()}
     finally:
         log.close()
+    return group_execution_usage(events, CostTracker(state_dir / "cost.jsonl").usage_records(),
+                                 workflow_run_id=workflow_run_id)
+
+
+def group_execution_usage(
+    events: dict[str, ZfEvent], receipts: Iterable[dict[str, Any]], *, workflow_run_id: str = "",
+) -> dict[str, Any]:
+    """Share exact receipt attribution with callers that already hold a coherent window."""
     operation_stages: dict[tuple[str, str], set[str]] = {}
     for event in events.values():
         if event.type != "workflow.operation.requested":
@@ -35,7 +45,7 @@ def execution_usage_facts(state_dir: Path, *, workflow_run_id: str = "") -> dict
             operation_stages.setdefault(binding, set()).add(stage)
     groups: dict[tuple[str, ...], list[dict[str, Any]]] = {}
     unbound = 0
-    for entry in CostTracker(state_dir / "cost.jsonl").usage_records():
+    for entry in receipts:
         event = events.get(str(entry.get("source_event_id") or ""))
         identity = event.payload if event is not None else {}
         run_id = str(identity.get("workflow_run_id") or identity.get("run_id") or "")

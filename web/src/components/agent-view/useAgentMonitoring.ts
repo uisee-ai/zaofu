@@ -21,13 +21,16 @@ export function useAgentMonitoring(projectId: string, events: RecentEvent[], liv
     let pending = false;
     let activeRequest: AbortController | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let reconcileTimer: ReturnType<typeof setTimeout> | undefined;
     latestSourceSeq.current = 0;
     dirtySeq.current = 0;
     forcePending.current = false;
     const refresh = async () => {
       if (cancelled || !projectId) return;
       if (inFlight) { pending = true; return; }
+      clearTimeout(reconcileTimer);
       inFlight = true;
+      let failed = false;
       forcePending.current = false;
       setState(current => ({ ...current, loading: true }));
       const controller = new AbortController();
@@ -44,15 +47,22 @@ export function useAgentMonitoring(projectId: string, events: RecentEvent[], liv
           if (refreshing) retryTimer = setTimeout(() => scheduler.invalidate(), 1000);
         }
       } catch (error) {
-        if (!cancelled) setState(current => ({ ...current, loading: false, error: String(error) }));
+        failed = true;
+        if (!cancelled) {
+          scheduler.cancel();
+          setState(current => ({ ...current, loading: false, error: String(error) }));
+        }
       } finally {
         window.clearTimeout(timeout);
         if (activeRequest === controller) activeRequest = null;
         inFlight = false;
-        if (pending && !cancelled) {
-          pending = false;
-          if (forcePending.current || dirtySeq.current > latestSourceSeq.current) scheduler.invalidate();
+        // Let operators see a timeout and retry immediately. A queued refresh
+        // must not hide the failure by racing the first reading.
+        if (!cancelled) {
+          reconcileTimer = setTimeout(() => scheduler.invalidate(), 10_000);
+          if (!failed && pending && (forcePending.current || dirtySeq.current > latestSourceSeq.current)) scheduler.invalidate();
         }
+        pending = false;
       }
     };
     const scheduler = new LoopViewRefreshScheduler({
@@ -62,12 +72,10 @@ export function useAgentMonitoring(projectId: string, events: RecentEvent[], liv
     schedulerRef.current = scheduler;
     setState({ projectId, data: null, loading: true, error: "" });
     const initial = setTimeout(() => { void refresh(); }, 0);
-    // Also reconcile clock ages and store-only changes without a ledger event.
-    const timer = setInterval(() => { if (!inFlight) scheduler.invalidate(); }, 10_000);
     const visible = () => { scheduler.visibilityChanged(); if (document.visibilityState === "visible") scheduler.invalidate(); };
     document.addEventListener("visibilitychange", visible);
     return () => {
-      cancelled = true; activeRequest?.abort(); clearTimeout(initial); clearTimeout(retryTimer); clearInterval(timer); scheduler.cancel();
+      cancelled = true; activeRequest?.abort(); clearTimeout(initial); clearTimeout(retryTimer); clearTimeout(reconcileTimer); scheduler.cancel();
       document.removeEventListener("visibilitychange", visible);
       if (schedulerRef.current === scheduler) schedulerRef.current = null;
     };

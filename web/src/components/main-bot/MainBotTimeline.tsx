@@ -272,18 +272,18 @@ function GenerationDiagnosticsCard({
       {open && (
         <div className="mb-diag-body" data-testid={`mb-diagnostics-body-${turnId}`}>
           {loading ? (
-            <p className="mb-muted">Loading turn diagnostics…</p>
+            <p className="mb-muted">{t("Loading turn diagnostics…")}</p>
           ) : loadErr ? (
             <p className="mb-muted">{loadErr}</p>
           ) : diag ? (
             <>
               <div className="mb-diag-grid">
-                <div><span className="mb-diag-k">Error kind</span><span className="mono">{diag.error_kind || "runtime"}</span></div>
-                <div><span className="mb-diag-k">Backend</span><span className="mono">{diag.backend}</span></div>
-                <div><span className="mb-diag-k">Model</span><span className="mono">{diag.model || "default"}</span></div>
-                <div><span className="mb-diag-k">Exit code</span><span className="mono">{diag.exit_code ?? "—"}</span></div>
-                <div><span className="mb-diag-k">Latency</span><span className="mono">{diag.latency_ms != null ? `${diag.latency_ms}ms` : "—"}</span></div>
-                <div><span className="mb-diag-k">Tokens</span><span className="mono">{diag.tokens_in} in / {diag.tokens_out} out</span></div>
+                <div><span className="mb-diag-k">{t("Error kind")}</span><span className="mono">{diag.error_kind || "runtime"}</span></div>
+                <div><span className="mb-diag-k">{t("Backend")}</span><span className="mono">{diag.backend}</span></div>
+                <div><span className="mb-diag-k">{t("Model")}</span><span className="mono">{diag.model || "default"}</span></div>
+                <div><span className="mb-diag-k">{t("Exit code")}</span><span className="mono">{diag.exit_code ?? "—"}</span></div>
+                <div><span className="mb-diag-k">{t("Latency")}</span><span className="mono">{diag.latency_ms != null ? `${diag.latency_ms}ms` : "—"}</span></div>
+                <div><span className="mb-diag-k">{t("Tokens")}</span><span className="mono">{diag.tokens_in} {t("in /")} {diag.tokens_out} {t("out")}</span></div>
               </div>
               {diag.stderr_tail && (
                 <pre className="mb-diag-stderr mono">{diag.stderr_tail}</pre>
@@ -436,9 +436,9 @@ export function MainBotTimeline({
             <span className="mb-welcome-eyebrow">
               <Sparkles size={13} /> ZaoFu Agent · {projectName || "Workspace"}
             </span>
-            <h2 className="mb-welcome-title">What are we shipping today?</h2>
+            <h2 className="mb-welcome-title">{t("What are we shipping today?")}</h2>
             <p className="mb-welcome-sub">
-              Ask directly, attach <code className="mb-inline-code mono">@files</code> or images, run <code className="mb-inline-code mono">/plan</code> or <code className="mb-inline-code mono">$zf-committee</code>, or promote work to multi-agent delivery.
+              {t("Ask directly, attach")} <code className="mb-inline-code mono">@files</code> {t("or images, run")} <code className="mb-inline-code mono">/plan</code> {t("or")} <code className="mb-inline-code mono">$zf-committee</code>{t(", or promote work to multi-agent delivery.")}
             </p>
           </div>
           <div className="mb-starter-grid">
@@ -486,11 +486,11 @@ export function MainBotTimeline({
                   <span className="mb-divider-line" />
                   <span className="mb-divider-pill">
                     {turn.dividerKind === "compact" ? (
-                      <><Scissors size={12} /> Context compacted</>
+                      <><Scissors size={12} /> {t("Context compacted")}</>
                     ) : turn.dividerKind === "rewind" ? (
-                      <><History size={12} /> Rewound to checkpoint</>
+                      <><History size={12} /> {t("Rewound to checkpoint")}</>
                     ) : (
-                      <><Layers size={12} /> New session</>
+                      <><Layers size={12} /> {t("New session")}</>
                     )}
                   </span>
                   <span className="mb-divider-line" />
@@ -498,8 +498,8 @@ export function MainBotTimeline({
                     <details className="mb-divider-summary">
                       <summary>
                         {turn.dividerKind === "compact"
-                          ? "View compacted summary"
-                          : "View details"}
+                          ? t("View compacted summary")
+                          : t("View details")}
                       </summary>
                       <div className="mb-divider-summary-body">{turn.content}</div>
                     </details>
@@ -658,14 +658,14 @@ export function MainBotTimeline({
           onClick={() => scrollToBottom(true)}
         >
           <ArrowDown size={13} />
-          <span>Jump to latest</span>
+          <span>{t("Jump to latest")}</span>
         </button>
       )}
 
       {/* Right-Edge Timeline Minimap Rail */}
       <nav
         className="mb-minimap"
-        aria-label="Conversation timeline minimap"
+        aria-label={t("Conversation timeline minimap")}
         data-testid="mb-minimap"
       >
         {turns.map((turn) => {

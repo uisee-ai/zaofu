@@ -1,3 +1,4 @@
+import { useUiPreferences } from "../../app/UiPreferences";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Check, X, MessageSquare } from "lucide-react";
 import "./planOwnerResponse.css";
@@ -46,6 +47,7 @@ export function PlanPreviewOverlay({
   decisionReady: boolean;
   actionKey: string;
 }) {
+  const { t: uiText } = useUiPreferences();
   const modal = useRef<HTMLDialogElement>(null);
   const [showContext, setShowContext] = useState(false);
   const [bodyRequested, setBodyRequested] = useState(false);
@@ -69,40 +71,40 @@ export function PlanPreviewOverlay({
     || preview?.pdd_id?.startsWith("TASK-")
     || preview?.trace_id?.includes("-prd-");
   return (
-    <dialog ref={modal} className={`plan-preview-overlay${focused ? " is-focused" : ""}`} aria-label="Plan preview" onCancel={(event) => { event.preventDefault(); if (!reviewBusy) onClose(); }}>
+    <dialog ref={modal} className={`plan-preview-overlay${focused ? " is-focused" : ""}`} aria-label={uiText("Plan preview")} onCancel={(event) => { event.preventDefault(); if (!reviewBusy) onClose(); }}>
       <div className="plan-preview-toolbar">
         <div>
           <strong>{preview?.content_profile === "derived_plan_full" ? "完整 PRD Preview" : isPrdPlan ? "PRD Plan Preview" : "Plan Preview"}</strong>
           <span className="mono">{planId || "loading"}</span>
-          <span>{preview?.status === "pending" ? "待审批" : preview?.status || "加载中"}</span>
+          <span>{preview?.status === "pending" ? uiText("Pending approval") : preview?.status || "加载中"}</span>
           {preview?.content_profile === "derived_plan_full" && preview.markdown ? (
-            <span className="muted">正文 {preview.markdown.length.toLocaleString()} 字符 · Task Map 为辅助拆分</span>
+            <span className="muted">{uiText("Document")} {preview.markdown.length.toLocaleString()} 字符 · Task Map 为辅助拆分</span>
           ) : null}
         </div>
         <div className="plan-preview-toolbar-actions">
           <button type="button" className="delivery-action-button" data-reading-mode aria-pressed={focused} disabled={editing || loading || !preview} onClick={toggleFocus}>
-            {focused ? "返回审阅" : "专注阅读"}
+            {focused ? uiText("Return to review") : uiText("Focus reading")}
           </button>
-          <button type="button" className="delivery-action-button" aria-expanded={showContext} onClick={() => setShowContext(!showContext)}>工程上下文</button>
+          <button type="button" className="delivery-action-button" aria-expanded={showContext} onClick={() => setShowContext(!showContext)}>{uiText("Engineering context")}</button>
           {!ownerDecision && <button type="button" className="delivery-action-button" onClick={onApprove} disabled={!preview || preview.status !== "pending" || !decisionReady || disabled || reviewBusy || loading || preview.content_kind === "unavailable"}>
-            <Check size={14} /> Approve
+            <Check size={14} /> {uiText("Approve")}
           </button>
           }
           {!ownerDecision && <>
           <input
             value={rejectReason}
-            placeholder="reject reason"
+            placeholder={uiText("reject reason")}
             onChange={(event) => onRejectReason(event.target.value)}
             disabled={!preview}
           />
           <button type="button" className="delivery-action-button" onClick={onReject} disabled={!preview || preview.status !== "pending" || !decisionReady || disabled || reviewBusy || !rejectReason.trim()}>
-            <X size={14} /> Reject
+            <X size={14} /> {uiText("Reject")}
           </button>
           </>}
           <button type="button" className="delivery-action-button" onClick={editing ? onRead : onRepair} disabled={!preview || disabled || reviewBusy}>
-            <MessageSquare size={14} /> {editing ? "返回审阅" : "引用编辑"}
+            <MessageSquare size={14} /> {editing ? uiText("Return to review") : uiText("Quote to edit")}
           </button>
-          <button type="button" className="icon-button" title="Close preview" onClick={onClose} disabled={reviewBusy}>
+          <button type="button" className="icon-button" title={uiText("Close preview")} onClick={onClose} disabled={reviewBusy}>
             <X size={16} />
           </button>
         </div>
@@ -127,7 +129,7 @@ export function PlanPreviewOverlay({
           {!loading && preview?.content_kind === "unavailable" && <p role="alert">完整计划不可用：{preview.content_error || "未找到可读正文"}</p>}
           {bodyError && <p role="alert">审阅正文读取失败：{bodyError}</p>}
           {bodyLoading && <p role="status">正在读取审阅正文，其他视图仍可使用…</p>}
-          {loading ? <p className="muted">Loading...</p> : <Suspense fallback={<p className="muted">Loading...</p>}>
+          {loading ? <p className="muted">{uiText("Loading...")}</p> : <Suspense fallback={<p className="muted">{uiText("Loading...")}</p>}>
             {preview && (editing
               ? (preview.content_state === "deferred" ? <p>正在加载可引用的同版正文…</p> : <PlanArtifactChat key={`${projectId}:${planId}`} preview={preview} projectId={projectId || "default"} disabled={disabled} onBusy={onReviewBusy} onApplied={onApplied} />)
               : <PlanReviewReader key={`${projectId}:${planId}`} preview={preview} projectId={projectId || "default"} onBodyRequested={setBodyRequested} />)}
@@ -136,17 +138,17 @@ export function PlanPreviewOverlay({
         <aside className="plan-preview-context" hidden={!showContext}>
           <p className="muted">{editing ? "选中文字，点击「引用到 Agent」说明修改要求，检查 Diff 后 Apply。" : "点击上方「引用编辑」，可选段并通过 Agent 修改。"}</p>
           <dl className="plan-approval-meta">
-            <div><dt>正文</dt><dd>{planContentKindLabel(preview)}</dd></div>
+            <div><dt>{uiText("Document")}</dt><dd>{planContentKindLabel(preview)}</dd></div>
             <div><dt>内容契约</dt><dd>{planContentProfileLabel(preview?.content_profile)}</dd></div>
-            <div><dt>版本</dt><dd className="mono">{planId || "-"}</dd></div>
-            <div><dt>status</dt><dd>{preview?.status || "-"}</dd></div>
-            <div><dt>stage</dt><dd>{preview?.stage_id || "-"}</dd></div>
-            <div><dt>tasks</dt><dd>{preview?.task_count ?? preview?.task_map_summary?.task_count ?? "-"}</dd></div>
+            <div><dt>{uiText("Version")}</dt><dd className="mono">{planId || "-"}</dd></div>
+            <div><dt>{uiText("status")}</dt><dd>{preview?.status || "-"}</dd></div>
+            <div><dt>{uiText("stage")}</dt><dd>{preview?.stage_id || "-"}</dd></div>
+            <div><dt>{uiText("tasks")}</dt><dd>{preview?.task_count ?? preview?.task_map_summary?.task_count ?? "-"}</dd></div>
             <div><dt>本次审批问题</dt><dd>{preview?.decision_count ?? preview?.owner_decision_items?.length ?? 0}</dd></div>
             <div><dt>全部决定登记</dt><dd>{preview?.decision_review?.available ? preview.decision_review.counts.total : "未绑定"}</dd></div>
             <div><dt>待决定 / 明确阻塞</dt><dd>{preview?.decision_review?.available ? `${preview.decision_review.counts.pending} / ${preview.decision_review.counts.blocking}` : "未声明"}</dd></div>
             <div><dt>已授权待落实</dt><dd>{preview?.decision_review?.available ? preview.decision_review.counts.follow_up : "未声明"}</dd></div>
-            <div><dt>trace</dt><dd>{preview?.trace_id || "-"}</dd></div>
+            <div><dt>{uiText("trace")}</dt><dd>{preview?.trace_id || "-"}</dd></div>
           </dl>
           {preview?.decision_review?.error && <p role="alert">{preview.decision_review.error}</p>}
           {preview?.review_packet && <details open>
@@ -201,7 +203,7 @@ export function PlanPreviewOverlay({
             <MarkdownText content={preview.task_map_markdown} />
           </details>}
           {preview?.artifacts_error && <p role="alert">计划附件不可用：{preview.artifacts_error}</p>}
-          {(preview?.artifacts?.length ?? 0) > 0 && <nav aria-label="Plan artifacts">
+          {(preview?.artifacts?.length ?? 0) > 0 && <nav aria-label={uiText("Plan artifacts")}>
             <h3>工程附件（同版）</h3>
             {preview?.artifacts?.map((artifact) => <p key={artifact.name}>
               <a href={`/api/projects/${encodeURIComponent(projectId || "default")}/plans/${encodeURIComponent(planId)}/artifacts/${encodeURIComponent(artifact.name)}`} target="_blank" rel="noreferrer">{artifact.name}</a>

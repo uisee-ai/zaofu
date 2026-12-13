@@ -186,7 +186,7 @@ export function ThreadAttentionSidebar({
             <input
               ref={editInputRef}
               className="mb-thread-edit-input"
-              aria-label="Rename thread"
+              aria-label={t("Rename thread")}
               value={editDraft}
               onChange={(e) => setEditDraft(e.target.value)}
               onKeyDown={(e) => {
@@ -203,7 +203,7 @@ export function ThreadAttentionSidebar({
             <button
               type="button"
               className="mb-icon-btn"
-              aria-label="Save thread title"
+              aria-label={t("Save thread title")}
               onMouseDown={(e) => {
                 e.preventDefault();
                 void commitRename(thread.thread_id);
@@ -229,7 +229,7 @@ export function ThreadAttentionSidebar({
                 {chatTitle(thread.title, thread.thread_id, projectId, t)}
               </span>
               {thread.pending_count > 0 ? (
-                <span className="mb-count-pill tone-err" title="Needs your input">
+                <span className="mb-count-pill tone-err" title={t("Needs your input")}>
                   {thread.pending_count}
                 </span>
               ) : (
@@ -240,9 +240,9 @@ export function ThreadAttentionSidebar({
             </div>
             <div className="mb-thread-line-sub">
               {isScratch ? (
-                <span className="mb-scope-tag scope-scratch">Scratch</span>
+                <span className="mb-scope-tag scope-scratch">{t("Scratch")}</span>
               ) : thread.scope_kind === "task" ? (
-                <span className="mb-scope-tag scope-task">Task</span>
+                <span className="mb-scope-tag scope-task">{t("Task")}</span>
               ) : null}
               {thread.latest_backend ? (
                 <span className="mb-thread-provider">
@@ -253,11 +253,11 @@ export function ThreadAttentionSidebar({
                 <span className="mb-thread-progress" title={t(progress)}>{t(progress)}</span>
               ) : thread.goal_text ? (
                 <span className="mb-thread-goal-preview" title={thread.goal_text}>
-                  Goal: {thread.goal_text}
+                  {t("Goal:")} {thread.goal_text}
                 </span>
               ) : thread.turn_count > 0 ? (
                 <span className="mb-thread-turns">
-                  {thread.turn_count} {thread.turn_count === 1 ? "turn" : "turns"}
+                  {thread.turn_count} {thread.turn_count === 1 ? t("turn") : t("turns")}
                 </span>
               ) : (
                 <span className="mb-thread-turns">{t("Ready")}</span>
@@ -271,8 +271,8 @@ export function ThreadAttentionSidebar({
             <button
               type="button"
               className={`mb-icon-btn mb-thread-more-btn ${menuOpenId === thread.thread_id ? "is-active" : ""}`}
-              title="Thread options"
-              aria-label="Thread options"
+              title={t("Thread options")}
+              aria-label={t("Thread options")}
               aria-expanded={menuOpenId === thread.thread_id}
               onClick={(e) => {
                 e.stopPropagation();
@@ -297,7 +297,7 @@ export function ThreadAttentionSidebar({
                       void onPromoteScratch(thread);
                     }}
                   >
-                    <Sparkles size={13} /> Promote to Project
+                    <Sparkles size={13} /> {t("Promote to Project")}
                   </button>
                 )}
                 <button
@@ -310,7 +310,7 @@ export function ThreadAttentionSidebar({
                     setEditingId(thread.thread_id);
                   }}
                 >
-                  <Edit3 size={13} /> Rename
+                  <Edit3 size={13} /> {t("Rename")}
                 </button>
                 <button
                   type="button"
@@ -321,7 +321,7 @@ export function ThreadAttentionSidebar({
                     void onTogglePin(thread);
                   }}
                 >
-                  {thread.pinned ? <><PinOff size={13} /> Unpin</> : <><Pin size={13} /> Pin to top</>}
+                  {thread.pinned ? <><PinOff size={13} /> {t("Unpin")}</> : <><Pin size={13} /> {t("Pin to top")}</>}
                 </button>
                 <button
                   type="button"
@@ -332,7 +332,7 @@ export function ThreadAttentionSidebar({
                     void onSettleThread(thread);
                   }}
                 >
-                  <CheckCircle2 size={13} /> {thread.settled ? "Mark active" : "Mark settled"}
+                  <CheckCircle2 size={13} /> {thread.settled ? t("Mark active") : t("Mark settled")}
                 </button>
                 <button
                   type="button"
@@ -343,7 +343,7 @@ export function ThreadAttentionSidebar({
                     void onArchiveThread(thread);
                   }}
                 >
-                  <Archive size={13} /> {thread.archived ? "Restore" : "Archive"}
+                  <Archive size={13} /> {thread.archived ? t("Restore") : t("Archive")}
                 </button>
               </div>
             )}
@@ -482,7 +482,7 @@ export function ThreadAttentionSidebar({
                     className="mb-text-link mb-archive-toggle"
                     onClick={onToggleIncludeArchived}
                   >
-                    {includeArchived ? "Hide archived" : "Show archived threads"}
+                    {includeArchived ? t("Hide archived") : t("Show archived threads")}
                   </button>
                 </div>
               )}
@@ -497,7 +497,7 @@ export function ThreadAttentionSidebar({
           title={
             gitHooks?.has_hooks
               ? `Verified pre-push hook SHA-256: ${gitHooks.digest}`
-              : "No custom pre-push git hook detected"
+              : t("No custom pre-push git hook detected")
           }
           data-testid="mb-git-hooks-badge"
         >
@@ -505,7 +505,7 @@ export function ThreadAttentionSidebar({
           <span>
             {gitHooks?.has_hooks
               ? `Hooks · ${gitHooks.digest.replace(/^sha256:/i, "").slice(0, 8)}`
-              : "Git hooks · clean"}
+              : t("Git hooks · clean")}
           </span>
         </div>
         {!includeArchived && (counts.archived ?? 0) > 0 && (
@@ -514,7 +514,7 @@ export function ThreadAttentionSidebar({
             className="mb-text-link"
             onClick={onToggleIncludeArchived}
           >
-            +{counts.archived} archived
+            +{counts.archived} {t("archived")}
           </button>
         )}
       </footer>

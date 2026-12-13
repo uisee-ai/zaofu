@@ -1,3 +1,4 @@
+import { useUiPreferences } from "../../app/UiPreferences";
 // RUN PULSE band on Overview — overview-pulse.v1 run_pulse liveness strip.
 // Null/missing values render as a muted "—": no-data is never shown as 0.
 import type { RunPulse } from "../../api/types";
@@ -33,12 +34,13 @@ function PulseItem({ label, value, tone, hint }: {
 }
 
 export function PulseBand({ pulse }: { pulse: RunPulse | null | undefined }) {
+  const { t: uiText } = useUiPreferences();
   if (!pulse) {
     return (
       <section className="pulse-band-section" data-testid="overview-pulse-band">
         <div className="pulse-band is-empty">
-          <span className="pulse-band-label section-title">RUN PULSE</span>
-          <span className="muted">no data</span>
+          <span className="pulse-band-label section-title">{uiText("RUN PULSE")}</span>
+          <span className="muted">{uiText("no data")}</span>
         </div>
       </section>
     );
@@ -76,19 +78,19 @@ export function PulseBand({ pulse }: { pulse: RunPulse | null | undefined }) {
   return (
     <section className="pulse-band-section" data-testid="overview-pulse-band">
       <div className="pulse-band">
-        <span className="pulse-band-label section-title">RUN PULSE</span>
-        <PulseItem label="last event" tone={lastWarn ? "warn" : undefined} value={lastAge} />
+        <span className="pulse-band-label section-title">{uiText("RUN PULSE")}</span>
+        <PulseItem label={uiText("last event")} tone={lastWarn ? "warn" : undefined} value={lastAge} />
         <PulseItem
-          label="loop"
+          label={uiText("loop")}
           tone={loopWarn ? "warn" : undefined}
           value={loopStatus ? `${loopStatus}${loopAge ? ` · ${loopAge}` : ""}` : null}
         />
         <span className="pulse-band-item" title={`per-bucket counts, ${Math.round(bucketSeconds / 60)}m buckets, old → new`}>
-          <span className="muted">events/min</span>
+          <span className="muted">{uiText("events/min")}</span>
           {perMinute == null ? (
             <strong className="mono pulse-no-data">—</strong>
           ) : !hasBucketEvents ? (
-            <strong className="mono pulse-no-data">idle</strong>
+            <strong className="mono pulse-no-data">{uiText("idle")}</strong>
           ) : (
             <>
               {eventRateLabel === "idle" ? null : <span className="mono pulse-sparkline">{sparkline(buckets)}</span>}
@@ -98,26 +100,26 @@ export function PulseBand({ pulse }: { pulse: RunPulse | null | undefined }) {
         </span>
         <PulseItem
           hint={cooldown.length ? `cooldown: ${cooldown.join(", ")}` : undefined}
-          label="respawn streak"
+          label={uiText("respawn streak")}
           tone={streak != null && streak >= RESPAWN_CRIT_STREAK ? "crit" : undefined}
           value={streak == null ? null : `${streak}${cooldown.length ? ` · ${cooldown.length} cooldown` : ""}`}
         />
         <PulseItem
           hint={sessHint}
-          label="sessions"
+          label={uiText("sessions")}
           tone={sessStale > 0 ? "warn" : undefined}
           value={sessActive == null ? null : `${sessActive} active${sessStale > 0 ? ` · ${sessStale} stale` : ""}`}
         />
-        <PulseItem label="source" value={pulse.versions?.source_revision?.slice(0, 8) || null} />
+        <PulseItem label={uiText("source")} value={pulse.versions?.source_revision?.slice(0, 8) || null} />
         <PulseItem
-          label="last loaded"
+          label={uiText("last loaded")}
           value={pulse.versions?.loaded_revision?.slice(0, 8) || null}
           tone={pulse.versions?.comparison === "different" ? "warn" : undefined}
           hint={pulse.versions?.comparison === "different"
             ? "The startup receipt differs from this checkout. Updating source does not reload running workers."
             : "Last startup receipt; matching revisions do not prove current worker code or uncommitted changes."}
         />
-        <PulseItem label="task adoption"
+        <PulseItem label={uiText("task adoption")}
           value={pulse.versions?.task_adoption
             ? `${pulse.versions.task_adoption.observed}/${pulse.versions.task_adoption.active} CLI observed`
             : "unverified"}

@@ -1,3 +1,4 @@
+import { formatDateTime, getUiPreferences, resolvedLanguage } from "../../lib/uiPreferences.js";
 import type { TraceSummary, TraceTimelineEvent } from "../../api/types";
 
 export type TraceStatusFilter = "all" | "running" | "completed" | "failed" | "blocked" | "observed";
@@ -10,13 +11,6 @@ export interface TraceFilters {
   role: string;
   backend: string;
 }
-
-const TRACE_DATE_TIME_FORMATTER = new Intl.DateTimeFormat(undefined, {
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  month: "short",
-});
 
 export function traceMatchesFilters(row: TraceSummary, filters: TraceFilters): boolean {
   if (filters.status !== "all" && traceStatus(row) !== filters.status) return false;
@@ -77,7 +71,8 @@ export function formatDuration(seconds: number | null | undefined): string {
 
 export function formatTimestamp(value: string): string {
   const timestamp = Date.parse(value);
-  return Number.isFinite(timestamp) ? TRACE_DATE_TIME_FORMATTER.format(timestamp) : "Unknown";
+  if (Number.isFinite(timestamp)) return formatDateTime(value);
+  return resolvedLanguage(getUiPreferences()) === "zh-CN" ? "未知" : "Unknown";
 }
 
 export function readInitialTraceFilters(): TraceFilters {

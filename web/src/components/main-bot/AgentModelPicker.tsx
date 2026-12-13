@@ -30,7 +30,7 @@ interface AgentModelPickerProps {
 }
 
 export function AgentModelPicker({ picker, onModelEntry, permissionTier, onPermissionTierChange }: AgentModelPickerProps) {
-  const { t } = useUiPreferences();
+  const { t, text } = useUiPreferences();
   const { agents, catalogs, provider, model, effort, open, setOpen, select } = picker;
   const [rail, setRail] = useState<MainBotProviderId | "favorites">(provider);
   const [query, setQuery] = useState("");
@@ -139,6 +139,11 @@ export function AgentModelPicker({ picker, onModelEntry, permissionTier, onPermi
             setRail(id); setQuery(""); setExpanded(false);
           }}><Glyph size={18} aria-hidden="true" /></button>;
         })}
+        {picker.unavailable.map(({ id, label }) => {
+          const Glyph = icons[id];
+          const hint = label + " · " + text("chat.unavailable");
+          return <button key={id} type="button" disabled aria-label={hint} title={hint}><Glyph size={17} aria-hidden="true" /></button>;
+        })}
       </div>
       <div className="agent-picker-center">
         <label className="agent-picker-search"><Search size={15} aria-hidden="true" />
@@ -173,7 +178,12 @@ export function AgentModelPicker({ picker, onModelEntry, permissionTier, onPermi
         ) : <p>{t(focusModel ? "Agent default" : "Select a model")}</p>}
       </div>
       <div className="agent-picker-permissions">
-        <small>{t(activeTier.description)}</small>
+        <div><small>{t(activeTier.description)}</small>
+          <a className="provider-link" target="_blank" rel="noopener noreferrer"
+            href={`?project=${encodeURIComponent(picker.project)}&page=settings&settings=providers`}>
+            {text("chat.manage")}{picker.unavailable.length ? ` · ${picker.unavailable.length} ${text("chat.unavailable")}` : ""} ↗
+          </a>
+        </div>
         <label><ShieldIcon size={14} /><select data-testid="mb-permission-select"
           aria-label={t("Permissions")} value={permissionTier} onChange={(event) => onPermissionTierChange(event.target.value as PermissionTier)}>
           {PERMISSION_TIERS.map((tier) => <option key={tier.id} value={tier.id}>{t(tier.label)}</option>)}

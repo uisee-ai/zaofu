@@ -1,3 +1,4 @@
+import { formatDateTime } from "../../lib/uiPreferences.js";
 import { useRef, useState } from "react";
 import { Check, FileCode2, GitBranch, RefreshCw, Send, X } from "lucide-react";
 import { mbFetch } from "../../api/mainBotClient";
@@ -82,7 +83,7 @@ export function IndependentTests({ review, view }: { review: Review; view: Revie
               </strong>{" "}
               {check.path} · <code title={check.tree}>{short(check.tree)}</code>
             </summary>
-            <p>{new Date(check.created_at).toLocaleString()} · HEAD {short(check.head)}</p>
+            <p>{formatDateTime(check.created_at)} · HEAD {short(check.head)}</p>
             <code>{check.command}</code>
             <pre className="mb-code-block mono">{check.summary}</pre>
             {check.artifact_ref && <small className="mono" title={check.digest}>{check.artifact_ref}</small>}

@@ -11,6 +11,7 @@ import "./cockpit.css";
 import "./styles/28-workbench.css";
 import "./styles/29-workspace-shell.css";
 import "./styles/30-workspace-pages.css";
+import "./styles/36-studio.css";
 
 const AgentSessionFixturePage = React.lazy(() => (
   import("./components/agent-session/AgentSessionFixturePage").then((module) => ({
