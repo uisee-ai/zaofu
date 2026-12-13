@@ -635,3 +635,25 @@
   background: var(--brand);
 }
 
+
+.mb-chat-decisions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  overflow-wrap: anywhere;
+  border-radius: 12px;
+}
+.mb-chat-decisions:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
+.mb-chat-plan {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  font-size: var(--text-13);
+}
+.mb-chat-plan strong { display: inline-flex; gap: 6px; align-items: center; color: var(--brand-strong); }
+.mb-chat-plan span { flex: 1 1 140px; overflow-wrap: anywhere; }

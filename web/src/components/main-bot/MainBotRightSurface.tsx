@@ -1,7 +1,9 @@
+import { ChatToolsMenu } from "./ChatToolsMenu";
+import type { WorkflowHistory } from "./ThreadWorkflows";
 import { MainBotReviewPane } from "./MainBotReviewPane";
 import { OperationsPanel, type OperationsContext } from "./OperationsPanel";
 import type { useReviewDiff } from "./useReviewDiff";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useUiPreferences } from "../../app/UiPreferences";
 import {
   ArrowUpRight,
@@ -34,6 +36,7 @@ import {
   type MainBotCheckpoint,
   type MainBotMemoryResponse,
   type MainBotPrdApproveResult,
+  type MainBotThreadPrdList,
 } from "../../api/mainBotClient";
 import type { RecentEvent } from "../../api/types";
 import { MainBotPrdPanel } from "./MainBotPrdPanel";
@@ -55,6 +58,8 @@ interface MainBotRightSurfaceProps {
   events: RecentEvent[];
   activeTab: MainBotSurfaceTab;
   userActionRevision: number;
+  onPrdListUpdated: (list: MainBotThreadPrdList) => void;
+  workflowHistory: WorkflowHistory;
   onSelectTab: (tab: MainBotSurfaceTab) => void;
   onClose: () => void;
   review: ReturnType<typeof useReviewDiff>;
@@ -102,6 +107,9 @@ export function MainBotRightSurface({
   threadId,
   events,
   activeTab,
+  userActionRevision,
+  onPrdListUpdated,
+  workflowHistory,
   onSelectTab,
   onClose,
   review,
@@ -129,6 +137,14 @@ export function MainBotRightSurface({
   onOpenPage,
 }: MainBotRightSurfaceProps) {
   const { t } = useUiPreferences();
+  const tabs = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const bar = tabs.current;
+    const selected = bar?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!bar || !selected) return;
+    const left = selected.getBoundingClientRect().left - bar.getBoundingClientRect().left;
+    bar.scrollLeft += left < 0 ? left : Math.max(0, left + selected.offsetWidth - bar.clientWidth);
+  }, [activeTab]);
   // Files tab state
   const [fileQuery, setFileQuery] = useState("");
   const [fileList, setFileList] = useState<Array<{ path: string; size: number; kind: string }>>([]);
@@ -147,6 +163,8 @@ export function MainBotRightSurface({
 
   // Side chat state
   const [sideInput, setSideInput] = useState("");
+
+  useEffect(() => setSideInput(""), [threadId]);
 
   // HTML Preview state
   const [sanitizedHtml, setSanitizedHtml] = useState("");
@@ -288,8 +306,9 @@ export function MainBotRightSurface({
       data-testid="mb-right-surface"
     >
       <header className="mb-surface-header">
-        <div className="mb-surface-tabs" role="tablist" aria-label="Context tabs">
+        <div ref={tabs} className="mb-surface-tabs" role="tablist" aria-label="Context tabs">
           {SURFACE_TABS.map((tab) => {
+            if (tab.id !== activeTab && !["diff", "operations", "files", "checkpoints"].includes(tab.id)) return null;
             const Icon = tab.icon;
             const isSelected = activeTab === tab.id;
             const badge =
@@ -303,11 +322,11 @@ export function MainBotRightSurface({
                 key={tab.id}
                 type="button"
                 role="tab"
-                title={tab.title}
+                title={t(tab.title)}
                 aria-selected={isSelected}
                 data-testid={`mb-surface-tab-${tab.id}`}
                 className={`mb-surface-tab ${isSelected ? "is-active" : ""}`}
-                onClick={() => onSelectTab(tab.id)}
+                onClick={() => { if (!isSelected) onSelectTab(tab.id); }}
               >
                 <Icon size={13} strokeWidth={1.9} />
                 <span>{t(tab.label)}</span>
@@ -316,11 +335,12 @@ export function MainBotRightSurface({
             );
           })}
         </div>
+        <ChatToolsMenu onSelect={onSelectTab} />
         <button
           type="button"
           className="mb-icon-btn"
-          aria-label="Close context panel"
-          title="Close panel"
+          aria-label={t("Close context panel")}
+          title={t("Close context panel")}
           onClick={onClose}
         >
           <X size={15} />
@@ -682,6 +702,8 @@ export function MainBotRightSurface({
         >
           {activeTab === "prd" && (
             <MainBotPrdPanel
+              key={JSON.stringify([projectId, conversationId, threadId, userActionRevision])}
+              onListUpdated={onPrdListUpdated}
               projectId={projectId}
               conversationId={conversationId}
               threadId={threadId}
@@ -698,10 +720,12 @@ export function MainBotRightSurface({
         >
           {activeTab === "workflow" && (
             <MainBotWorkflowPreviewPanel
+              key={JSON.stringify([projectId, conversationId, threadId, workflowPreviewTarget])}
               projectId={projectId}
               conversationId={conversationId}
               threadId={threadId}
               target={workflowPreviewTarget}
+              workflowHistory={workflowHistory}
               events={events}
               onTargetChange={onChangeWorkflowPreviewTarget}
               onWorkflowSubmitted={onWorkflowSubmitted}

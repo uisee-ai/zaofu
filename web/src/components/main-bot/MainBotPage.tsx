@@ -1,6 +1,10 @@
 import { useThreadOverview } from "./useThreadOverview";
 import { DeliveryContext, useThreadDelivery, useThreadDraft } from "./useThreadDelivery";
-import { useChatPanels } from "./useChatPanels";
+import { buildTerminalHandoff, terminalSessionId } from "./terminalHandoff";
+import { useChatReviews } from "./useChatReviews";
+import { useThreadPrd } from "./PrdReviewCard";
+import { useThreadWorkflows } from "./ThreadWorkflows";
+import { useChatPanels, useContextTabs } from "./useChatPanels";
 import { useReviewDiff } from "./useReviewDiff";
 import { isCurrentNote, reviewChip } from "./reviewModel";
 import { useRunInput } from "./useRunInput";
@@ -45,10 +49,8 @@ import { useMainBotEventStream } from "./useMainBotEventStream";
 import { useMainBotInteractions } from "./useMainBotInteractions";
 import {
   PERMISSION_TIERS,
-  toTerminalProvider,
   type ComposerChip,
   type MainBotRenderedTurn,
-  type MainBotSurfaceTab,
   type MainBotWorkflowPreviewTarget,
   type PermissionTier,
   type ReviewNote,
@@ -97,10 +99,6 @@ export function MainBotPage({
 }: MainBotPageProps) {
   const { t } = useUiPreferences();
   const { shell, compact, sidebarOpen, rightOpen, setRightOpen, toggleSidebar, closeThreadList } = useChatPanels();
-  const [rightTab, setRightTab] = useState<MainBotSurfaceTab>("diff");
-  // Anti-focus-steal revision counter: ONLY user actions advance this; background refresh never switches tabs!
-  const [userActionRevision, setUserActionRevision] = useState(0);
-
   const { overview, activeThreadId, setActiveThreadId, includeArchived, setIncludeArchived, loadOverview } =
     useThreadOverview(projectId, onNeedsYouCountChange);
   const [lastRuntime, setRuntime] = useState<{scope: string; data: WebChatRuntime}>();
@@ -123,19 +121,25 @@ export function MainBotPage({
   const [sideMessages, setSideMessages] = useState<SideChatMessage[]>([]);
   const [sideBusy, setSideBusy] = useState(false);
   const [previewSourceHtml, setPreviewSourceHtml] = useState("");
-  const [workflowSelection, setWorkflowSelection] = useState<{ scope: string; target: MainBotWorkflowPreviewTarget } | null>(null);
   const [statusBanner, setStatusBanner] = useState<string>("");
 
   const conversationId = overview?.conversation_id || `kanban-agent:${projectId}`;
   const effectiveThreadId = activeThreadId || overview?.default_thread_id || `kanban:${projectId}`;
   const [draft, setDraft] = useThreadDraft(projectId, effectiveThreadId);
   const workflowScope = JSON.stringify([projectId, conversationId, effectiveThreadId]);
-  const workflowPreviewTarget = workflowSelection?.scope === workflowScope ? workflowSelection.target : null;
-  const setWorkflowPreviewTarget = (target: MainBotWorkflowPreviewTarget | null) =>
-    setWorkflowSelection(target ? { scope: workflowScope, target } : null);
+  const currentScope = useRef(workflowScope);
+  currentScope.current = workflowScope;
+  const { rightTab, userActionRevision, openRightTabByUser, selectTool, openWorkflow,
+    workflowPreviewTarget, setWorkflowPreviewTarget } = useContextTabs(workflowScope, rightOpen, setRightOpen);
+  const prd = useThreadPrd(projectId, effectiveThreadId, events);
+  const [matched, setMatched] = useState<MainBotWorkflowPreviewTarget | null>(null);
   const checkout = useChatCheckout(projectId, effectiveThreadId);
   const checkoutId = checkout.selected?.id;
   const delivery = useThreadDelivery(projectId, effectiveThreadId, events, checkout.selected);
+  const [submitted, setSubmitted] = useState("");
+  const workflowEvent = events.find(event => event.type?.startsWith("workflow."));
+  const history = useThreadWorkflows({ projectId, conversationId, threadId: effectiveThreadId },
+    JSON.stringify([workflowEvent?.id, submitted, workflowPreviewTarget?.requestId, rightOpen && rightTab === "workflow"]));
   const runtimeScope = JSON.stringify([workflowScope, checkoutId]);
   const runtime = lastRuntime?.scope === runtimeScope ? lastRuntime.data : null;
   const chips = pendingChips.filter((chip) => (!chip.attachmentScope || chip.attachmentScope === workflowScope)
@@ -155,12 +159,6 @@ export function MainBotPage({
   const picker = useAgentModelPicker(projectId, effectiveThreadId, activeThread?.latest_backend, snapshot?.runtime.agent_surface?.backends);
   const { provider, effort: selectedEffort } = picker;
   const selectedModel = picker.model?.model;
-
-  const openRightTabByUser = useCallback((tab: MainBotSurfaceTab) => {
-    setUserActionRevision((r) => r + 1);
-    setRightTab(tab);
-    setRightOpen(true);
-  }, []);
 
   const flashStatus = useCallback((msg: string) => {
     setStatusBanner(msg);
@@ -240,8 +238,11 @@ export function MainBotPage({
   useEffect(() => {
     setLocalDividers([]);
     setOptimisticTurns([]);
+    setPreviewSourceHtml("");
+    setSideMessages([]);
+    setMatched(null);
     void loadCheckpoints();
-  }, [effectiveThreadId, loadCheckpoints]);
+  }, [workflowScope, loadCheckpoints]);
 
   useEffect(() => { void loadRuntime(); }, [loadRuntime]);
 
@@ -274,7 +275,6 @@ export function MainBotPage({
   const {
     controller: interactionController,
     loadPendingProposals,
-    hasPendingCards,
   } = useMainBotInteractions({
     projectId,
     conversationId,
@@ -287,10 +287,21 @@ export function MainBotPage({
     onRefreshAll: refreshCoreAsync,
     onFlashStatus: flashStatus,
     onOpenPage,
-    onPreviewWorkflow: (target) => {
-      setWorkflowPreviewTarget(target);
-      openRightTabByUser("workflow");
-    },
+    onPreviewWorkflow: openWorkflow,
+  });
+
+  const requestRevision = (title: string, rev: number, sourcePath: string) => {
+    const id = `prd-rev:${workflowScope}:${rev}`;
+    setChips(prev => prev.some(chip => chip.id === id) ? prev : [...prev, {
+      id, kind: "quote", attachmentScope: workflowScope, label: `${t("Revise PRD")} v${rev}`,
+      detail: sourcePath || title, value: `${t("Revise PRD")} v${rev} (${sourcePath || title})`,
+    }]);
+    if (compact) setRightOpen(false);
+    requestAnimationFrame(() => shell.current?.querySelector<HTMLTextAreaElement>(".mb-composer-input")?.focus());
+  };
+  const reviews = useChatReviews({
+    controller: interactionController, prd: prd.latest, onOpenPrd: () => selectTool("prd"), onRevise: requestRevision,
+    history, matched, openWorkflow, onOperations: () => selectTool("operations"), runs: delivery.items, stale: delivery.error,
   });
 
   useEffect(() => {
@@ -670,20 +681,9 @@ export function MainBotPage({
     }
   };
 
-  const handleOpenTerminal = () => {
-    if (!checkout.ready) { flashStatus(t("Select a Git workspace first.")); return; }
-    const terminalProvider = toTerminalProvider(provider);
-    const sessionsMap = runtime?.thread_id === effectiveThreadId && (runtime.checkout_id || "") === (checkoutId || "") ? runtime.provider_sessions ?? {} : {};
-    const providerSessionId = sessionsMap[provider] || sessionsMap[terminalProvider] || "";
-    onOpenTerminal({
-      requestId: `mb-handoff-${Date.now()}`,
-      provider: terminalProvider,
-      providerSessionId: providerSessionId || undefined,
-      checkoutId,
-      cwd: checkout.selected?.path,
-      threadId: effectiveThreadId,
-      title: chatTitle(activeThread?.title, effectiveThreadId, projectId, t).slice(0, 28),
-    });
+  const terminalContext = {
+    projectId, conversationId, provider, runtime, checkoutId, threadId: effectiveThreadId, cwd: checkout.selected?.path,
+    title: chatTitle(activeThread?.title, effectiveThreadId, projectId, t).slice(0, 28),
   };
 
   const handleAfterRewind = async (editedPrompt: string | undefined, restoreFiles: boolean) => {
@@ -761,22 +761,24 @@ export function MainBotPage({
           statusBanner={statusBanner}
           diff={diff}
           onToggleSidebar={toggleSidebar}
-          onToggleRight={() => {
-            setUserActionRevision((r) => r + 1);
-            setRightOpen((v) => !v);
-          }}
+          onToggleRight={() => setRightOpen(v => !v)}
           onRenameThread={handleRenameThread}
           onPromoteScratch={handlePromoteScratch}
           onOpenDiff={() => openRightTabByUser("diff")}
-          onOpenPrd={() => openRightTabByUser("prd")}
-          onOpenWorkflow={() => openRightTabByUser("workflow")}
-          onOpenTerminal={handleOpenTerminal}
+          activity={reviews.activity}
+          onSelectTool={selectTool}
+          canResume={checkout.ready && !!terminalSessionId(terminalContext)}
+          onOpenTerminal={() => {
+            if (!checkout.ready) { flashStatus(t("Select a Git workspace first.")); return; }
+            onOpenTerminal(buildTerminalHandoff(terminalContext));
+          }}
         />
 
         <MainBotTimeline
           projectId={projectId}
           projectName={projectName}
           turns={renderedTurns}
+          reviewCards={reviews.cards}
           onDeliveryDraft={(text, marker) => {
             setDraft(prev => prev.includes(marker) ? prev : [prev, text].filter(Boolean).join("\n\n"));
             requestAnimationFrame(() => shell.current?.querySelector<HTMLTextAreaElement>(".mb-composer-input")?.focus());
@@ -862,8 +864,8 @@ export function MainBotPage({
           childActivities={(overview?.child_activities ?? []).filter(
             (row) => !row.thread_id || row.thread_id === effectiveThreadId,
           )}
-          interactionController={interactionController}
-          hasPendingInteractions={hasPendingCards}
+          interactionController={reviews.dock}
+          hasPendingInteractions={reviews.hasDock}
           queue={runtime?.queue ?? []}
           onCancelQueueItem={async (qid) => {
             await cancelWebChatQueue(projectId, qid);
@@ -901,7 +903,9 @@ export function MainBotPage({
           events={events}
           activeTab={rightTab}
           userActionRevision={userActionRevision}
-          onSelectTab={(tab) => openRightTabByUser(tab)}
+          onSelectTab={selectTool}
+          workflowHistory={history}
+          onPrdListUpdated={prd.onListUpdated}
           onClose={() => setRightOpen(false)}
           review={review}
           checkpoints={checkpoints}
@@ -931,27 +935,25 @@ export function MainBotPage({
             setWorkflowPreviewTarget(target);
             if (!target) setRightOpen(false);
           }}
-          onPrdApproved={async (res) => {
-            await Promise.all([loadOverview(), loadRuntime(), loadPendingProposals()]);
+          onPrdApproved={async res => {
+            if (currentScope.current !== workflowScope) return;
+            const route = res.workflow_preview;
+            setMatched(null);
             if (res.matched_routes?.length) {
-              const route = res.workflow_preview;
-              setWorkflowPreviewTarget({
-                routeId: route?.route_id || res.matched_routes[0], taskId: res.task_id, title: res.title,
-                objective: route?.objective, parameters: route?.parameters, configDigest: route?.config_digest,
-              });
-              flashStatus(`PRD v${res.revision} approved (${res.task_id}) — select & preview matched workflow below`);
-            } else {
-              flashStatus(`PRD v${res.revision} approved (${res.task_id})`);
+              setMatched({ routeId: route?.route_id || res.matched_routes[0], taskId: res.task_id,
+                title: res.title, objective: route?.objective, parameters: route?.parameters, configDigest: route?.config_digest });
+              setRightOpen(false);
             }
-          }}
-          onRequestPrdRevision={(title, rev, sourcePath) => {
-            setChips((prev) => [...prev, { id: `prd-rev:${rev}:${Date.now()}`, kind: "quote", label: `Revise PRD v${rev}`, detail: sourcePath || title, value: `Please revise PRD v${rev} (${sourcePath || title}): ` }]);
-            flashStatus(`Attached PRD v${rev} revision request to Composer`);
-          }}
-          onWorkflowSubmitted={async ({ requestId, routeId }) => {
-            void delivery.refresh();
+            flashStatus(res.workflow_plan_warning || `PRD v${res.revision} · ${t("Approval recorded")}`);
             await Promise.all([loadOverview(), loadRuntime(), loadPendingProposals()]);
-            flashStatus(requestId ? `Workflow submitted (${routeId || "workflow"} · ${requestId})` : "Workflow submitted");
+          }}
+          onRequestPrdRevision={requestRevision}
+          onWorkflowSubmitted={async ({ requestId }) => {
+            if (currentScope.current !== workflowScope) return;
+            setSubmitted(requestId || "");
+            void delivery.refresh();
+            flashStatus(t("Workflow submitted"));
+            await Promise.all([loadOverview(), loadRuntime(), loadPendingProposals()]);
           }}
           onOpenPage={onOpenPage}
         />

@@ -18,8 +18,28 @@ test("narrow chat retains its draft across context, threads and desktop resize",
   const composer = page.getByRole("textbox", { name: "Message ZaoFu" });
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   await composer.fill("Check ORDER-243");
+  const menu = page.getByTestId("mb-header-more-btn");
+  await menu.click();
+  await expect(page.getByTestId("mb-continue-terminal-btn")).toBeVisible();
+  await page.getByTestId("mb-menu-workflow").click();
+  await expect(panel.getByTestId("mb-surface-tab-workflow")).toHaveAttribute("aria-selected", "true");
+  const more = panel.getByTestId("mb-surface-more-btn");
+  await more.click();
+  await page.keyboard.press("Escape");
+  await expect(more).toBeFocused();
+  await expect(panel).toBeVisible();
+  await more.click();
+  await panel.getByTestId("mb-menu-prd").click();
+  await expect(panel.getByTestId("mb-surface-tab-prd")).toHaveAttribute("aria-selected", "true");
+  await expect(panel.getByTestId("mb-surface-tab-workflow")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(panel).not.toBeVisible();
   await button("Open context panel").click();
   await expect(panel).toBeVisible();
+  await expect(panel.locator('[data-testid^="mb-surface-tab-"]')).toHaveCount(4);
+  for (const tab of ["diff", "operations", "files", "checkpoints"]) {
+    await expect(panel.getByTestId("mb-surface-tab-" + tab)).toBeVisible();
+  }
   await page.getByTestId("mb-surface-tab-operations").click();
   await page.getByTestId("mb-pane-operations").getByRole("button", { name: "Evidence" }).click();
   await expect(page.getByTestId("mb-evidence")).toBeVisible();

@@ -8,6 +8,17 @@ export type TerminalProvider =
   | "pi";
 export type TerminalAttachmentMode = "observe" | "control";
 
+export interface TerminalHandoffRequest {
+  projectId: string;
+  checkoutId?: string;
+  cwd?: string;
+  requestId: string;
+  provider: TerminalProvider;
+  providerSessionId?: string;
+  threadId: string;
+  title: string;
+}
+
 export interface TerminalProviderInfo {
   id: TerminalProvider;
   label: string;

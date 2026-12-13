@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -17,6 +17,7 @@ import {
   type MainBotPrdPreviewDoc,
   type MainBotThreadPrdList,
 } from "../../api/mainBotClient";
+import { useUiPreferences } from "../../app/UiPreferences";
 import type { PrdAudienceView, PrdViewIndex } from "../channel/prdMarkdownViews";
 import { PrdDocumentReader } from "../prd/PrdDocumentReader";
 
@@ -37,6 +38,8 @@ export function MainBotPrdPanel({
   onRequestRevision,
   onListUpdated,
 }: MainBotPrdPanelProps) {
+  const { t } = useUiPreferences();
+  const mounted = useRef(false);
   const [list, setList] = useState<MainBotThreadPrdList | null>(null);
   const [selectedRev, setSelectedRev] = useState<number>(0);
   const [preview, setPreview] = useState<MainBotPrdPreviewDoc | null>(null);
@@ -57,6 +60,9 @@ export function MainBotPrdPanel({
     setError("");
     try {
       const data = await getMainBotThreadPrds(projectId, threadId);
+      if (data.project_id !== projectId || data.thread_id !== threadId) {
+        throw new Error(t("PRD version changed. Refresh and review again."));
+      }
       setList(data);
       onListUpdated?.(data);
       if (data.latest_revision > 0) {
@@ -68,23 +74,24 @@ export function MainBotPrdPanel({
         setPreview(null);
       }
     } catch (err) {
+      setList(null);
       setError(err instanceof Error ? err.message : "Failed to load PRD list");
     } finally {
       setLoading(false);
     }
-  }, [projectId, threadId, onListUpdated]);
+  }, [projectId, threadId, onListUpdated, t]);
 
   useEffect(() => {
+    mounted.current = true;
     void loadList();
+    return () => { mounted.current = false; };
   }, [loadList]);
 
   const activeRevSummary = list?.revisions.find((r) => r.revision === selectedRev) ?? list?.latest ?? null;
 
   useEffect(() => {
-    if (!projectId || !threadId || !activeRevSummary) {
-      setPreview(null);
-      return;
-    }
+    setPreview(null);
+    if (!projectId || !threadId || !activeRevSummary) return;
     let cancelled = false;
     setError("");
     void getMainBotPrdPreview(
@@ -94,7 +101,12 @@ export function MainBotPrdPanel({
       activeRevSummary.artifact_digest,
     )
       .then((doc) => {
-        if (!cancelled) setPreview(doc);
+        if (cancelled) return;
+        if (doc.project_id !== projectId || doc.thread_id !== threadId || doc.revision !== activeRevSummary.revision
+          || doc.artifact_ref !== activeRevSummary.artifact_ref || doc.artifact_digest !== activeRevSummary.artifact_digest) {
+          throw new Error(t("PRD version changed. Refresh and review again."));
+        }
+        setPreview(doc);
       })
       .catch((err) => {
         if (!cancelled) setError(err instanceof Error ? err.message : "Failed to verify PRD preview");
@@ -102,13 +114,7 @@ export function MainBotPrdPanel({
     return () => {
       cancelled = true;
     };
-  }, [
-    projectId,
-    threadId,
-    activeRevSummary?.revision,
-    activeRevSummary?.artifact_digest,
-    activeRevSummary?.approval_state,
-  ]);
+  }, [projectId, threadId, activeRevSummary, t]);
 
   const handlePublishFile = async (sourcePath: string) => {
     setBusyAction(`publish:${sourcePath}`);
@@ -155,8 +161,12 @@ export function MainBotPrdPanel({
     }
   };
 
+  const canApprove = !busyAction && !loading && preview?.approval_state === "draft"
+    && preview.revision === preview.latest_revision && list?.latest_revision === preview.revision
+    && activeRevSummary?.revision === preview.revision && activeRevSummary.approval_state === "draft"
+    && activeRevSummary.artifact_digest === preview.artifact_digest;
   const handleApprove = async () => {
-    if (!preview) return;
+    if (!preview || !canApprove) return;
     setBusyAction("approve");
     setError("");
     setNotice("");
@@ -168,6 +178,10 @@ export function MainBotPrdPanel({
         conversation_id: conversationId,
         auto_match_workflow: true,
       });
+      if (!res.ok || res.revision !== preview.revision || res.artifact_ref !== preview.artifact_ref
+        || res.artifact_digest !== preview.artifact_digest || !res.approval_event_id) {
+        throw new Error(t("PRD version changed. Refresh and review again."));
+      }
       setPreview((cur) =>
         cur && cur.revision === res.revision
           ? {
@@ -187,7 +201,7 @@ export function MainBotPrdPanel({
           : `Approved PRD v${res.revision} (${res.task_id})`,
       );
       await loadList();
-      await onPrdApproved(res);
+      if (mounted.current) await onPrdApproved(res);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to approve PRD");
     } finally {
@@ -195,17 +209,16 @@ export function MainBotPrdPanel({
     }
   };
 
-  const isLatest = Boolean(preview && list && preview.revision === list.latest_revision);
   const isApproved = preview?.approval_state === "approved";
 
   return (
     <div className="mb-surface-panel mb-prd-panel" data-testid="mb-prd-panel">
       <div className="mb-surface-toolbar">
         <span className="mb-surface-title">
-          <FileText size={14} /> PRD Preview
+          <FileText size={14} /> {t("PRD preview")}
           {preview && (
             <span className={`mb-prd-status-pill is-${preview.approval_state}`} data-testid="mb-prd-status-badge">
-              v{preview.revision} · {preview.approval_state}
+              v{preview.revision} · {t(preview.approval_state)}
             </span>
           )}
         </span>
@@ -216,14 +229,14 @@ export function MainBotPrdPanel({
             data-testid="mb-prd-new-draft-btn"
             onClick={() => setDraftOpen((v) => !v)}
           >
-            <FilePlus2 size={12} /> Publish
+            <FilePlus2 size={12} /> {t("Publish")}
           </button>
           <button
             type="button"
             className="mb-icon-btn"
-            title="Refresh PRD list"
-            aria-label="Refresh PRD list"
-            disabled={loading}
+            title={t("Refresh PRD list")}
+            aria-label={t("Refresh PRD list")}
+            disabled={loading || !!busyAction}
             onClick={() => void loadList()}
           >
             <RefreshCw size={13} />
@@ -236,21 +249,21 @@ export function MainBotPrdPanel({
           <input
             type="text"
             className="mb-inline-input"
-            placeholder="Title (optional — inferred from # heading)"
+            placeholder={t("Title (optional — inferred from # heading)")}
             value={draftTitle}
             onChange={(e) => setDraftTitle(e.target.value)}
           />
           <input
             type="text"
             className="mb-inline-input mono"
-            placeholder="Workspace path (optional, e.g. docs/prd/feature.md)"
+            placeholder={t("Workspace path (optional, e.g. docs/prd/feature.md)")}
             value={draftPath}
             onChange={(e) => setDraftPath(e.target.value)}
           />
           <textarea
             className="mb-inline-textarea"
             rows={5}
-            placeholder="Paste PRD markdown (or leave blank to read from workspace path above)…"
+            placeholder={t("Paste PRD markdown (or leave blank to read from workspace path above)…")}
             value={draftMarkdown}
             onChange={(e) => setDraftMarkdown(e.target.value)}
           />
@@ -259,17 +272,17 @@ export function MainBotPrdPanel({
               type="button"
               className="mb-btn-primary mb-btn-sm"
               data-testid="mb-prd-publish-submit-btn"
-              disabled={busyAction === "publish-inline" || (!draftMarkdown.trim() && !draftPath.trim())}
+              disabled={loading || !!busyAction || (!draftMarkdown.trim() && !draftPath.trim())}
               onClick={() => void handlePublishInline()}
             >
-              {busyAction === "publish-inline" ? "Publishing…" : "Publish Revision"}
+              {busyAction === "publish-inline" ? t("Publishing…") : t("Publish revision")}
             </button>
             <button
               type="button"
               className="mb-btn-ghost mb-btn-sm"
               onClick={() => setDraftOpen(false)}
             >
-              Cancel
+              {t("Cancel")}
             </button>
           </div>
         </div>
@@ -289,10 +302,10 @@ export function MainBotPrdPanel({
                   type="button"
                   className="mb-btn-ghost mb-btn-sm"
                   data-testid={`mb-publish-file-${f.path}`}
-                  disabled={busyAction === `publish:${f.path}`}
+                  disabled={loading || !!busyAction}
                   onClick={() => void handlePublishFile(f.path)}
                 >
-                  {busyAction === `publish:${f.path}` ? "Publishing…" : "Preview & Pin"}
+                  {busyAction === `publish:${f.path}` ? t("Publishing…") : t("Preview and pin")}
                 </button>
               </div>
             ))}
@@ -302,16 +315,17 @@ export function MainBotPrdPanel({
 
       {list && list.revisions.length > 1 && (
         <div className="mb-prd-rev-bar">
-          <label htmlFor="mb-prd-rev-select" className="mb-muted">Revision:</label>
+          <label htmlFor="mb-prd-rev-select" className="mb-muted">{t("Revision")}</label>
           <select
             id="mb-prd-rev-select"
             className="mb-select"
+            disabled={loading || !!busyAction}
             value={selectedRev}
             onChange={(e) => setSelectedRev(Number(e.target.value))}
           >
             {[...list.revisions].reverse().map((r) => (
               <option key={r.revision} value={r.revision}>
-                v{r.revision} · {r.title} ({r.approval_state})
+                v{r.revision} · {r.title} ({t(r.approval_state)})
               </option>
             ))}
           </select>
@@ -373,32 +387,31 @@ export function MainBotPrdPanel({
               data-testid="mb-prd-request-revision-btn"
               onClick={() => onRequestRevision(preview.title, preview.revision, preview.source_path)}
             >
-              <MessageSquarePlus size={13} /> Request Revision
+              <MessageSquarePlus size={13} /> {t("Request changes")}
             </button>
             <button
               type="button"
               className="mb-btn-primary mb-btn-sm"
               data-testid="mb-prd-approve-btn"
-              disabled={busyAction === "approve" || !isLatest || isApproved}
+              disabled={!canApprove}
               onClick={() => void handleApprove()}
             >
               <GitBranch size={13} />
               {busyAction === "approve"
-                ? "Approving & Matching…"
+                ? t("Approving…")
                 : isApproved
-                  ? "Approved"
-                  : "Approve PRD & Match Workflow"}
+                  ? t("Approval recorded")
+                  : t("Approve requirements")}
             </button>
           </div>
         </>
       ) : (
         <div className="mb-empty-surface">
           <FileText size={20} />
-          <p>No PRD published in this thread yet.</p>
-          <small className="mb-muted">
-            Discuss requirements with Agent, save a PRD under <code>docs/prd/*.md</code>, or click{" "}
-            <strong>Publish</strong> above to verify, preview, and approve with automatic workflow matching.
-          </small>
+          {!error && (loading || activeRevSummary ? <p>{t("Loading…")}</p> : <>
+            <p>{t("No PRD published in this chat yet.")}</p>
+            <small className="mb-muted">{t("Publish a Markdown draft or choose a workspace file to start review.")}</small>
+          </>)}
         </div>
       )}
     </div>

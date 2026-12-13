@@ -645,7 +645,6 @@
   padding: 0 14px;
   border-bottom: 1px solid var(--line-soft);
   background: var(--canvas);
-  overflow: hidden;
   flex: none;
 }
 
@@ -684,14 +683,59 @@
 }
 
 @container (max-width: 650px) {
-  .mb-terminal-label,
-  .mb-diff-branch-label {
-    display: none;
-  }
-  .mb-terminal-launch-btn {
-    padding: 0 8px;
-  }
+  .mb-diff-branch-label, .mb-header-left .mb-scope-pill { display: none; }
+  .mb-thread-header { gap: 4px; padding: 0 7px; }
+  .mb-header-right, .mb-header-left { gap: 3px; }
+  .mb-header-right .mb-diff-pill { padding: 0 6px; }
+  .mb-header-right .mb-header-status { max-width: 26cqi; }
 }
+
+@container (max-width: 440px) {
+  .mb-diff-pill span, .mb-title-edit-cue { display: none; }
+  .mb-header-right .mb-header-status { max-width: 24cqi; }
+}
+
+.mb-tools { position: relative; display: flex; }
+.mb-tools-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 45;
+  display: grid;
+  gap: 2px;
+  min-width: min(204px, 70vw);
+  width: max-content;
+  max-width: min(290px, 74vw);
+  max-height: 62dvh;
+  overflow-y: auto;
+  background: var(--popover);
+  color: var(--text-primary);
+  box-shadow: 0 6px 22px var(--shadow);
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.mb-tools-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  padding: 6px 10px;
+  text-align: left;
+  font-size: var(--text-13);
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  color: inherit;
+}
+
+.mb-tools-menu svg { flex: none; color: var(--text-secondary); }
+.mb-tools-menu button:hover,
+.mb-tools-menu button:focus-visible { background: var(--surface-2); }
+.mb-tools-menu button:focus-visible { outline: 1px solid var(--brand); }
+
 
 .mb-header-title-btn {
   display: inline-flex;
@@ -760,11 +804,27 @@
   background: var(--brand-subtle);
   color: var(--brand-strong);
   font-size: var(--text-12);
-  max-width: 240px;
+  max-width: 162px;
+  border: 0;
+  cursor: pointer;
+  min-height: 26px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.mb-header-status::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.mb-header-status.is-attention { color: var(--warn-strong); background: var(--warn-subtle); }
+.mb-header-status:hover { box-shadow: inset 0 0 0 1px currentColor; }
+.mb-diff-branch-label { max-width: 16cqi; overflow: hidden; text-overflow: ellipsis; }
 
 .mb-diff-pill {
   display: inline-flex;

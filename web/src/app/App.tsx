@@ -849,6 +849,9 @@ export function App() {
   }, [terminalOpen, projectToolsAvailable, snapshot, loadSnapshot]);
 
   useEffect(() => { pendingTerminalQuote.current = null; }, [activeProjectId]);
+  useEffect(() => {
+    if (!terminalOpen || terminalHandoff?.projectId !== activeProjectId) setTerminalHandoff(null);
+  }, [activeProjectId, terminalHandoff, terminalOpen]);
 
   const loadEarlierChannelMessages = useCallback(async () => {
     const channelId = selectedChannelId || "ch-zaofu";
@@ -2486,7 +2489,7 @@ export function App() {
               key={activeProjectId}
               projectId={activeProjectId}
               themeMode={themeMode}
-              handoff={terminalHandoff}
+              handoff={terminalHandoff?.projectId === activeProjectId ? terminalHandoff : null}
               onHandoffConsumed={() => setTerminalHandoff(null)}
               onClose={() => setTerminalOpen(false)}
             />

@@ -1,0 +1,17 @@
+.mb-prd-review-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-1);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.mb-prd-review-card > svg { color: var(--brand-strong); }
+.mb-prd-review-card strong { display: block; margin: 4px 0; font-size: var(--text-16); }
+.mb-prd-review-card small { display: block; font-size: var(--text-13); color: var(--text-secondary); }
+.mb-prd-review-card .mb-approval-actions { margin-top: 12px; }
+.mb-prd-review-card button { min-height: 34px; }

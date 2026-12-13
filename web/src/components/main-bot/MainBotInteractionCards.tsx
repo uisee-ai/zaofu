@@ -176,7 +176,7 @@ function AskUserPlanCard({
       <div className="mb-approval-head">
         <span className="mb-interaction-badge">
           {isWorkflowPlan ? <GitBranch size={13} /> : <HelpCircle size={13} />}
-          {isWorkflowPlan ? "Workflow Route Match" : heading}
+          {isWorkflowPlan ? t("Workflow Route Match") : heading}
         </span>
         <div className="mb-interaction-meta">
           {taskId && <span className="mono mb-approval-tool">{taskId}</span>}
@@ -319,7 +319,7 @@ function AskUserPlanCard({
             onClick={() => void onSubmit(buildQuestionResponse(draft, questions))}
           >
             <Check size={13} />
-            {busy ? "Confirming…" : isWorkflowPlan ? "Confirm Workflow Route" : "Submit Answer"}
+            {busy ? t("Confirming…") : isWorkflowPlan ? t("Confirm Workflow Route") : "Submit Answer"}
           </button>
         )}
         {isWorkflowPlan && onPreviewWorkflow && (() => {

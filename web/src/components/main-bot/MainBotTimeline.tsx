@@ -41,6 +41,7 @@ interface MainBotTimelineProps {
   projectId: string;
   projectName: string;
   turns: MainBotRenderedTurn[];
+  reviewCards?: React.ReactNode;
   onDeliveryDraft: (text: string, marker: string) => void;
   onOperations: () => void;
   hasActiveRun: boolean;
@@ -323,6 +324,7 @@ export function MainBotTimeline({
   projectId,
   projectName,
   turns,
+  reviewCards,
   onDeliveryDraft,
   onOperations,
   hasActiveRun,
@@ -388,12 +390,12 @@ export function MainBotTimeline({
   }, [firstTurnId]);
 
   useEffect(() => {
-    if (!rows.length || !isPinnedBottomRef.current) return;
+    if ((!rows.length && !reviewCards) || !isPinnedBottomRef.current) return;
     const el = scrollRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
     lastScrollTopRef.current = el.scrollTop;
-  }, [scrollSignal, rows.length, delivery?.items[0]?.event_id]);
+  }, [scrollSignal, rows.length, !!reviewCards, delivery?.items[0]?.event_id]);
 
   // Keep pinned to bottom when lazy RichMarkdownText / Shiki hydrates and expands content height
   useEffect(() => {
@@ -407,7 +409,7 @@ export function MainBotTimeline({
     });
     ro.observe(inner);
     return () => ro.disconnect();
-  }, [rows.length]);
+  }, [rows.length, !!reviewCards]);
 
   const scrollToTurn = useCallback((turnDomId: string) => {
     const el = scrollRef.current?.querySelector<HTMLElement>(`[data-turn-anchor="${turnDomId}"]`);
@@ -420,7 +422,7 @@ export function MainBotTimeline({
     window.setTimeout(() => setCopiedId(null), 1400);
   };
 
-  if (!rows.length) {
+  if (!rows.length && !reviewCards) {
     return (
       <div className="mb-timeline-wrap">
         <div className="mb-welcome-canvas" data-testid="mb-welcome-canvas">
@@ -675,6 +677,7 @@ export function MainBotTimeline({
               </article>
             );
           })}
+          {reviewCards}
           {hasActiveRun && (
             <div className="mb-timeline-tail-space" aria-hidden="true" />
           )}

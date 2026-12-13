@@ -133,21 +133,50 @@ test("a narrow view updates in place, preserves draft and shows missing resource
 
 test("accepted, retry requested and running are separate states and lost access clears the preview", async ({page}) => {
   const { card, feed } = await chat(page, {...finished, status:"running", verified:false, stage:"accepted", operation_status:"accepted"});
+  const activity = page.getByTestId("mb-thread-activity");
+  await expect(activity).toHaveText("Accepted");
   await expect(card).toContainText("Accepted");
   const retry = { ...finished, status:"running", verified:false, stage:"retry_requested", operation_status:"requested" };
   feed.items = [retry];
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(activity).toHaveText("Retry requested");
   await expect(card).toContainText("Retry requested");
   feed.items = [{...retry, stage:"verify", role:"auditor", operation_status:"running"}];
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(activity).toHaveText("Verifying");
   await expect(card).toContainText("auditor · verify · running");
   feed.items = [{...retry, stage:"verify", role:"auditor", operation_status:"repair_requested", repair_round:1, repair_cap:2}];
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect(card).toContainText("Correction requested");
   await expect(card).toContainText("auditor · 1/2");
+  await expect(activity).toHaveText("Correction requested");
+  feed.items = [{...retry, stage:"fanout_writer_child", role:"dev", operation_status:"running"}];
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(activity).toHaveText("Implementing");
+  const previews: unknown[] = [];
+  await page.route("**/main-bot/workflow-preview", route => {
+    previews.push(route.request().postDataJSON());
+    return route.fulfill({json: { project_id: "ui-review", preview_mode: "request_graph", status: "running",
+      request_id: "w1", run_id: "r1", task_id: "T1", route: { route_id: "delivery:prd" },
+      objective: "Review the running delivery", origin_binding: { surface: "kanban_agent",
+        project_id: "ui-review", conversation_id: "kanban-agent:ui-review", thread_key: "orders" } }});
+  });
+  await activity.click();
+  await expect(page.getByTestId("mb-wf-review")).toContainText("Review the running delivery");
+  await expect(page.getByTestId("mb-wf-open-workflows-btn")).toBeVisible();
+  await expect(page.getByTestId("mb-wf-submit-prepared-btn")).toHaveCount(0);
+  expect(previews).toEqual([{request_id: "w1"}]);
+  await page.getByTestId("mb-toggle-right-btn").click();
+  feed.items = [{...retry, status:"blocked", reason:"Waiting for evidence"}];
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(activity).toHaveText("Blocked");
+  await activity.click();
+  await expect(page.getByTestId("mb-surface-tab-operations")).toHaveAttribute("aria-selected","true");
+  await page.getByTestId("mb-toggle-right-btn").click();
   feed.items = [finished];
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect(card.getByTestId("mb-play-candidate")).toBeEnabled();
+  await expect(activity).toHaveCount(0);
   const offline = (r: import("@playwright/test").Route) => r.fulfill({status:503, json:{detail:"Offline"}});
   await page.route("**/main-bot/deliveries", offline);
   await page.evaluate(() => window.dispatchEvent(new Event("online")));

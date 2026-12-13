@@ -5,32 +5,38 @@ import { getWorkflowRequests } from "../../api/client";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { belongsToChat, openChatWorkflow, type ChatWorkflowScope } from "./mainBotWorkflowModel";
 
-export function ThreadWorkflows({ projectId, conversationId, threadId, onOpenPage, onReview }: ChatWorkflowScope & {
+// The chat card and the history panel must agree on which prepared request can be reviewed.
+export function useThreadWorkflows(scope: ChatWorkflowScope, refreshKey: string) {
+  const { projectId, conversationId, threadId } = scope;
+  const [feed, setFeed] = useState<{ project: string; items: Record<string, unknown>[]; error?: string }>();
+  useEffect(() => {
+    if (!projectId) return;
+    const controller = new AbortController();
+    getWorkflowRequests(projectId, controller.signal).then(res => {
+      if (!controller.signal.aborted) setFeed({ project: projectId, items: res.items || [] });
+    }).catch(err => {
+      if (!controller.signal.aborted) setFeed({ project: projectId, items: [],
+        error: err instanceof Error ? err.message : "Unable to load workflows" });
+    });
+    return () => controller.abort();
+  }, [projectId, conversationId, threadId, refreshKey]);
+  const rows = feed?.project === projectId ? feed : undefined;
+  return {
+    items: (rows?.items || []).filter(item => item.request_id && belongsToChat(item.origin_binding, scope)),
+    error: rows?.error,
+  };
+}
+
+export type WorkflowHistory = ReturnType<typeof useThreadWorkflows>;
+
+export function ThreadWorkflows({ history, onOpenPage, onReview }: {
+  history: WorkflowHistory;
   onOpenPage: (page: string) => void;
   onReview: (request: string) => void;
 }) {
   const { t } = useUiPreferences();
   const delivery = useDeliveries();
-  const [items, setItems] = useState<Record<string, unknown>[]>([]);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    setItems([]);
-    setError("");
-    const controller = new AbortController();
-    async function load() {
-      try {
-        const res = await getWorkflowRequests(projectId, controller.signal);
-        if (controller.signal.aborted) return;
-        setItems((res.items || []).filter(item => item.request_id
-          && belongsToChat(item.origin_binding, { projectId, conversationId, threadId })));
-        setError("");
-      } catch (err) {
-        if (!controller.signal.aborted) setError(err instanceof Error ? err.message : "Unable to load workflows");
-      }
-    }
-    void load();
-    return () => controller.abort();
-  }, [projectId, conversationId, threadId]);
+  const { items, error } = history;
   const requests = [...items];
   for (const row of delivery?.items || []) {
     if (row.request_id && !requests.some(request => request.request_id === row.request_id)) requests.push({ ...row });

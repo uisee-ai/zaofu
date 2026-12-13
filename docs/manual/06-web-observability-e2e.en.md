@@ -218,6 +218,15 @@ uv run zf doctor
 
 For browser validation and real E2E, see [Web Maintenance and E2E Validation](operations/web-maintainer-validation.en.md).
 
+### Review requirements and track workflows in chat
+
+1. Open **More chat actions** (⋯) and choose **View requirements** or **Workflow history**. Diff, Operations, Files and Saved remain available in the context panel. Use **More context tools** to switch previews. Closing the panel dismisses the temporary tab.
+2. Choose **Review requirements** on the pending PRD card to check the revision and text. **Request changes** adds the revision to your draft. Add your feedback before sending. If the revision changed, refresh and review the latest version.
+3. When an approved PRD matches a workflow, preview its objective, scope, executors and acceptance criteria. After preparing the graph you can leave and resume review in the same conversation. Execution starts on explicit submission.
+4. Select the stage in the header to inspect the running request. A blocked status opens Operations. Completed deliveries remain in the conversation.
+
+Use the global Web Terminal to manage project terminals. To resume a conversation in the selected worktree, open ⋯ and choose **Continue in Terminal**. When there is no matching native session, **New terminal in this worktree** opens a standalone session without chat history.
+
 ### Fix a page in a Git worktree
 
 1. Choose the worktree and branch below the composer. Open **Worktree service** and review the directory, source and command. Only approve trusted scripts. They run as your local user. A remembered approval expires when you switch worktrees or the version changes.

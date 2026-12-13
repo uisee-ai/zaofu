@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, Code2, Copy } from "lucide-react";
+import { useUiPreferences } from "../../app/UiPreferences";
 import { DocumentMarkdown } from "../agent-session/DocumentMarkdown";
 import { documentReferences } from "../agent-session/documentReferences";
 import { prdMarkdownPages } from "../channel/prdMarkdownPages";
@@ -30,6 +31,7 @@ export function PrdDocumentReader({
   readViews,
   diffFromPrevious = "",
 }: PrdDocumentReaderProps) {
+  const { t } = useUiPreferences();
   const [audienceView, setAudienceView] = useState<PrdAudienceView>("product");
   const [mode, setMode] = useState<"rendered" | "source" | "diff">("rendered");
   const [pageIndex, setPageIndex] = useState(0);
@@ -61,7 +63,7 @@ export function PrdDocumentReader({
   return (
     <div className="mb-prd-reader" data-testid="prd-document-reader">
       <div className="mb-prd-toolbar">
-        <div className="mb-prd-view-pills" role="tablist" aria-label="PRD reading view">
+        <div className="mb-prd-view-pills" role="tablist" aria-label={t("PRD reading view")}>
           {AUDIENCE_VIEWS.map((v) => (
             <button
               key={v.id}
@@ -75,7 +77,7 @@ export function PrdDocumentReader({
                 setPageIndex(0);
               }}
             >
-              {v.label}
+              {t(v.label)}
             </button>
           ))}
           <button
@@ -85,7 +87,7 @@ export function PrdDocumentReader({
             className={`mb-prd-pill ${mode === "source" ? "active" : ""}`}
             onClick={() => setMode("source")}
           >
-            <Code2 size={12} /> Source
+            <Code2 size={12} /> {t("Source")}
           </button>
           {diffFromPrevious && (
             <button
@@ -103,8 +105,8 @@ export function PrdDocumentReader({
         <button
           type="button"
           className="mb-icon-btn"
-          title={`Copy ${title}`}
-          aria-label="Copy PRD markdown"
+          title={`${t("Copy")} ${title}`}
+          aria-label={t("Copy PRD markdown")}
           onClick={() => void handleCopy()}
         >
           {copied ? <Check size={13} /> : <Copy size={13} />}

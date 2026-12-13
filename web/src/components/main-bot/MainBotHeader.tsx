@@ -1,16 +1,15 @@
+import { ChatToolsMenu } from "./ChatToolsMenu";
+import type { MainBotSurfaceTab } from "./types";
 import { chatTitle } from "./types";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { useState } from "react";
 import {
   Check,
   Edit3,
-  FileText,
   GitBranch,
-  Layers,
   PanelLeft,
   PanelRight,
   Sparkles,
-  Terminal,
 } from "lucide-react";
 import type { MainBotDiffResponse, MainBotThreadSummary } from "../../api/mainBotClient";
 
@@ -26,8 +25,9 @@ interface MainBotHeaderProps {
   onRenameThread: (threadId: string, title: string) => Promise<void>;
   onPromoteScratch: (thread: MainBotThreadSummary) => Promise<void>;
   onOpenDiff: () => void;
-  onOpenPrd?: () => void;
-  onOpenWorkflow: () => void;
+  activity?: { label: string; tone: "active" | "attention"; open: () => void };
+  onSelectTool: (tab: MainBotSurfaceTab) => void;
+  canResume: boolean;
   onOpenTerminal: () => void;
 }
 
@@ -43,8 +43,9 @@ export function MainBotHeader({
   onRenameThread,
   onPromoteScratch,
   onOpenDiff,
-  onOpenPrd,
-  onOpenWorkflow,
+  activity,
+  onSelectTool,
+  canResume,
   onOpenTerminal,
 }: MainBotHeaderProps) {
   const { t } = useUiPreferences();
@@ -117,10 +118,10 @@ export function MainBotHeader({
           data-testid="mb-header-scope-badge"
         >
           {activeThread?.scope_kind === "scratch"
-            ? "Scratch"
+            ? t("Scratch")
             : activeThread?.scope_kind === "task"
-              ? "Task"
-              : "Project"}
+              ? t("Task")
+              : t("Project")}
         </span>
 
         {activeThread?.scope_kind === "scratch" && (
@@ -136,28 +137,13 @@ export function MainBotHeader({
       </div>
 
       <div className="mb-header-right">
-        {onOpenPrd && (
-          <button
-            type="button"
-            className="mb-btn-ghost mb-btn-sm"
-            data-testid="mb-header-prd-btn"
-            title="Open PRD Preview & Approve"
-            onClick={onOpenPrd}
-          >
-            <FileText size={13} />
-            <span>PRD</span>
+        {activity && (
+          <button type="button" data-testid="mb-thread-activity"
+            className={`mb-header-status is-${activity.tone}`}
+            title={t(activity.label)} onClick={activity.open}>
+            {t(activity.label)}
           </button>
         )}
-
-        <button
-          type="button"
-          className="mb-icon-btn"
-          aria-label={t("Thread workflows")}
-          title={t("Preview and track workflows in this chat")}
-          onClick={onOpenWorkflow}
-        >
-          <Layers size={15} />
-        </button>
 
         <button
           type="button"
@@ -174,32 +160,22 @@ export function MainBotHeader({
               <span className="mb-stat-del">-{diffRemoved}</span>
             </>
           ) : (
-            <span className="mb-muted">clean</span>
+            <span className="mb-muted">{t("clean")}</span>
           )}
         </button>
 
         <button
           type="button"
-          className="mb-btn-ghost mb-btn-sm mb-terminal-launch-btn"
-          data-testid="mb-continue-terminal-btn"
-          title="Continue in Terminal"
-          aria-label="Continue in Terminal"
-          onClick={onOpenTerminal}
-        >
-          <Terminal size={13} />
-          <span className="mb-terminal-label">Continue in Terminal</span>
-        </button>
-
-        <button
-          type="button"
           className={`mb-icon-btn ${rightOpen ? "is-active" : ""}`}
-          aria-label={rightOpen ? "Close context panel" : "Open context panel"}
+          aria-label={t(rightOpen ? "Close context panel" : "Open context panel")}
           data-testid="mb-toggle-right-btn"
-          title={rightOpen ? "Hide context panel" : "Show Diff, Files, Checkpoints & Memory"}
+          title={t(rightOpen ? "Close context panel" : "Open context panel")}
           onClick={onToggleRight}
         >
           <PanelRight size={16} />
         </button>
+        <ChatToolsMenu key={effectiveThreadId} onSelect={onSelectTool}
+          terminal={{ resume: canResume, open: onOpenTerminal }} />
       </div>
     </header>
     {statusBanner && (

@@ -48,6 +48,8 @@ test("review, cancel, submit and reopen the exact workflow from the originating 
   });
   await page.goto("/?project=ui-review&page=chat");
   await page.getByTestId("mb-thread-item-orders").getByText("Orders").click();
+  await expect(page.getByTestId("mb-thread-activity")).toHaveText("Review workflow");
+  await expect(page.getByTestId("mb-workflow-plan-card")).toHaveCount(1);
   await page.getByTestId("mb-preview-workflow-btn").click();
   const review = page.getByTestId("mb-wf-review");
   for (const label of ["orders/cart.ts", "dev", "7 × 3 = 21"]) await expect(review).toContainText(label);
@@ -58,8 +60,11 @@ test("review, cancel, submit and reopen the exact workflow from the originating 
   await page.getByTestId("mb-wf-prepare-graph-btn").click();
   await expect(page.getByTestId("mb-wf-submit-prepared-btn")).toBeEnabled();
   await page.reload();
-  await page.getByRole("button", { name: "Thread workflows" }).click();
-  await page.getByRole("button", { name: /Resume review/ }).click();
+  await expect(page.getByTestId("mb-prepared-review")).toContainText("Fix order totals");
+  await expect(page.getByTestId("mb-workflow-plan-card")).toHaveCount(0);
+  await page.getByTestId("mb-header-more-btn").click();
+  await page.getByRole("menuitem", { name: "Workflow history" }).click();
+  await page.getByTestId("mb-workflow-preview-panel").getByRole("button", { name: /Resume review/ }).click();
   const submit = page.getByTestId("mb-wf-submit-prepared-btn");
   await submit.click();
   await expect(page.getByTestId("mb-workflow-preview-panel")).toContainText("Refresh and review");
@@ -73,7 +78,8 @@ test("review, cancel, submit and reopen the exact workflow from the originating 
   expect(actions[1].key).toBe("web-submit-orders-request-reviewed");
   await page.reload();
   await expect(page.getByTestId("mb-thread-item-orders")).toHaveClass(/is-active/);
-  await page.getByRole("button", { name: "Thread workflows" }).click();
+  await page.getByTestId("mb-header-more-btn").click();
+  await page.getByRole("menuitem", { name: "Workflow history" }).click();
   const history = page.getByRole("region", { name: "Workflows in this chat" });
   await expect(history).not.toContainText("unrelated");
   await history.getByRole("button", { name: /run-21/ }).click();

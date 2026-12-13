@@ -20,7 +20,7 @@ import type { RecentEvent } from "../../api/types";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { startWorkflow } from "../workflow/workflowStartModel";
 import { belongsToChat, checkWorkflowReview, openChatWorkflow, prepareWorkflowPayload } from "./mainBotWorkflowModel";
-import { ThreadWorkflows } from "./ThreadWorkflows";
+import { ThreadWorkflows, type WorkflowHistory } from "./ThreadWorkflows";
 import type { MainBotWorkflowPreviewTarget } from "./types";
 
 const WorkflowGraphWorkbench = lazy(() => import("../workflow/WorkflowGraphWorkbench"));
@@ -30,6 +30,7 @@ interface MainBotWorkflowPreviewPanelProps {
   conversationId: string;
   threadId: string;
   target: MainBotWorkflowPreviewTarget | null;
+  workflowHistory: WorkflowHistory;
   events: RecentEvent[];
   onTargetChange: (next: MainBotWorkflowPreviewTarget | null) => void;
   onWorkflowSubmitted: (info: { requestId?: string; runId?: string; routeId?: string }) => Promise<void>;
@@ -46,6 +47,7 @@ function WorkflowPreview({
   conversationId,
   threadId,
   target,
+  workflowHistory,
   events,
   onTargetChange,
   onWorkflowSubmitted,
@@ -150,9 +152,9 @@ function WorkflowPreview({
   const submitted = Boolean(preview?.request_id && (
     accepted || submittedRequestId === preview.request_id || preview.run_id || ["running", "submitted"].includes(preview.status)
   ));
-  const history = onOpenPage && <ThreadWorkflows key={submittedRequestId} {...scope} onOpenPage={onOpenPage}
+  const history = onOpenPage && <ThreadWorkflows history={workflowHistory} onOpenPage={onOpenPage}
     onReview={requestId => onTargetChange({ requestId })} />;
-  if (!target || (accepted && !preview?.request_id)) {
+  if (!target || (accepted && !target.requestId && !preview?.request_id)) {
     return (
       <div className="mb-surface-panel mb-wf-preview-panel" data-testid="mb-workflow-preview-panel">
         {history}

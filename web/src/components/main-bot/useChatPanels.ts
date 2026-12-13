@@ -1,3 +1,4 @@
+import type { MainBotSurfaceTab, MainBotWorkflowPreviewTarget } from "./types";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 const compactQuery = "(max-width: 920px)";
@@ -44,5 +45,39 @@ export function useChatPanels() {
     shell, compact, sidebarOpen, rightOpen, setRightOpen,
     toggleSidebar: () => compact ? setThreadList(open => !open) : setDesktopSidebar(open => !open),
     closeThreadList: () => setThreadList(false),
+  };
+}
+
+// A preview belongs to the conversation that opened it. Reopening the context
+// panel after dismissing a temporary tool returns to the workbench.
+export function useContextTabs(scope: string, rightOpen: boolean, setRightOpen: (open: boolean) => void) {
+  const [tab, select] = useState<{ scope: string; name: MainBotSurfaceTab; revision: number }>();
+  const [selection, setSelection] = useState<{ scope: string; target: MainBotWorkflowPreviewTarget }>();
+  const pinned = tab?.name && ["diff", "operations", "files", "checkpoints"].includes(tab.name);
+  const rightTab = tab && (pinned || tab.scope === scope) ? tab.name : "diff";
+  useEffect(() => {
+    if (!pinned && tab && (!rightOpen || tab.scope !== scope)) select(undefined);
+    if (selection && selection.scope !== scope) setSelection(undefined);
+  }, [rightOpen, scope, tab, pinned, selection]);
+
+  function openRightTabByUser(name: MainBotSurfaceTab) {
+    select(prev => ({ scope, name, revision: (prev?.revision || 0) + 1 }));
+    setRightOpen(true);
+  }
+  function setWorkflowPreviewTarget(target: MainBotWorkflowPreviewTarget | null) {
+    setSelection(target ? { scope, target } : undefined);
+  }
+  function openWorkflow(target: MainBotWorkflowPreviewTarget) {
+    setWorkflowPreviewTarget(target);
+    openRightTabByUser("workflow");
+  }
+  function selectTool(name: MainBotSurfaceTab) {
+    if (name === "workflow") setWorkflowPreviewTarget(null);
+    openRightTabByUser(name);
+  }
+  return {
+    rightTab, userActionRevision: tab?.revision || 0, openRightTabByUser, selectTool, openWorkflow,
+    workflowPreviewTarget: selection?.scope === scope ? selection.target : null,
+    setWorkflowPreviewTarget,
   };
 }

@@ -164,6 +164,9 @@ for (const destination of ["channel", "task"] as const) {
       actions: {mutation_enabled: true, allowed: ["chat-orchestrator", "channel-post-message"]},
       web_session: {mode: "local_trusted", actions_enabled: true},
     } }});
+    await page.route("**/webchat/model-catalog?*", route => route.fulfill({json: {
+      backend: "codex-headless", models: [], session_defaults: {},
+    }}));
     const channel = {channel_id: "review", name: "Review room", members: [], messages: []};
     await page.route("**/channels", route => route.fulfill({json: {channels: [channel]}}));
     await page.route("**/channels/review/conversation?**", route => route.fulfill({json: channel}));
