@@ -188,3 +188,46 @@ test("accepted, retry requested and running are separate states and lost access 
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect(card).toHaveCount(0);
 });
+
+test("only live workflow roles accompany the expandable steps in the current chat", async ({page}, info) => {
+  const work = { ...finished, status: "running", verified: false, commit: "", summary: "",
+    preview: { status: "unavailable" }, stage: "impl", role: "dev-2", operation_status: "running",
+    active_roles: ["dev-1", "dev-2"], steps_total: 4, steps: [
+      { operation_id: "p", event_id: "p1", role: "planner", task_id: "T1", stage: "plan", status: "settled" },
+      { operation_id: "a", event_id: "a1", role: "dev-1", task_id: "T2", stage: "impl", status: "running" },
+      { operation_id: "b", event_id: "b1", role: "dev-2", task_id: "T3", stage: "impl", status: "running" },
+      { operation_id: "c", event_id: "c1", role: "audit", task_id: "T4", stage: "verify", status: "requested" },
+    ] };
+  const {card, feed, errors} = await chat(page, work);
+  const details = card.getByTestId("mb-delivery-steps");
+  const roles = card.getByTestId("mb-delivery-roles");
+  await expect(roles).toContainText("Active roles · 2");
+  await expect(roles).toContainText("dev-1, dev-2");
+  await expect(roles).not.toContainText("audit");
+  await expect(details.getByRole("list")).toBeHidden();
+  await details.locator("summary").click();
+  await expect(details.getByRole("listitem")).toHaveCount(4);
+  await expect(details.getByRole("listitem").first()).toContainText("planner");
+  await expect(details.getByRole("listitem").last()).toContainText("requested");
+  await page.setViewportSize({width: 390, height: 844});
+  await expect(roles).toBeVisible();
+  expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
+  expect(await page.getByTestId("mb-thread-activity").evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
+  await page.screenshot({path: info.outputPath("workflow-steps.png")});
+  const offline = (r: import("@playwright/test").Route) => r.fulfill({status:503, json:{detail:"Offline"}});
+  await page.route("**/main-bot/deliveries", offline);
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(card).toContainText("Delivery status unavailable");
+  await expect(details).toHaveCount(0);
+  await page.unroute("**/main-bot/deliveries", offline);
+  feed.items = [{...work, status:"paused", steps_total:1, steps:[work.steps[0]], active_roles:[]}];
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(card).toContainText("Paused");
+  await expect(roles).toHaveCount(0);
+  await expect(details.locator("li")).toHaveCount(1);
+  await expect(card).not.toContainText("dev-2");
+  feed.items = [finished];
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(details).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

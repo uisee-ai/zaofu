@@ -51,6 +51,7 @@ from zf.web.main_bot_runtime import (
     QUEUE_EDIT_LEASES,
     TOOL_APPROVAL_BROKER,
     hydrate_recent_turn_parts,
+    hydrate_turn_times,
     provider_model_catalog,
 )
 from zf.web.main_bot_threads import resolve_thread_native_sessions
@@ -128,6 +129,7 @@ def build_webchat_router(
             limit=160,
             visible_only=True,
         )
+        hydrate_turn_times(turns, listed_turns)
         payload = {
             "schema_version": "webchat-runtime.v1",
             "rollout": {

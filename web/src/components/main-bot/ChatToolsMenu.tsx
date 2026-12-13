@@ -1,4 +1,4 @@
-import { BookOpen, Brain, Code2, History, MessageSquareDashed, MoreHorizontal, Terminal } from "lucide-react";
+import { BookOpen, Brain, Camera, Code2, History, MessageSquareDashed, MoreHorizontal, Terminal } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useUiPreferences } from "../../app/UiPreferences";
 import type { MainBotSurfaceTab } from "./types";
@@ -6,6 +6,7 @@ import type { MainBotSurfaceTab } from "./types";
 const tools = [
   ["prd", "View requirements", BookOpen],
   ["workflow", "Workflow history", History],
+  ["checkpoints", "Snapshot history", Camera],
   ["memory", "Memory", Brain],
   ["side_chat", "Side chat", MessageSquareDashed],
   ["preview", "HTML preview", Code2],

@@ -37,7 +37,12 @@ export interface ReviewView extends MainBotDiffResponse {
   base_tree: string;
   target_tree: string;
   stale: boolean;
-  turns: Array<{ checkpoint_id: string; turn_id: string; title: string }>;
+  turns: Array<{
+    checkpoint_id: string;
+    turn_id: string;
+    title: string;
+    changes?: { files: number; additions: number; deletions: number } | null;
+  }>;
   rows: ReviewLine[];
   tests: TestChoice[];
   checks: ReviewCheck[];

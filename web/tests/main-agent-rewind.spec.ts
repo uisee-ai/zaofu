@@ -44,12 +44,15 @@ async function openAgent(page: Page) {
   await page.goto("/?project=ui-review&page=chat");
   await expect(page.getByRole("combobox", { name: "Worktree" })).toHaveValue("primary");
   if (!await page.getByTestId("mb-right-surface").isVisible()) await page.getByTestId("mb-toggle-right-btn").click();
-  await page.getByTestId("mb-surface-tab-checkpoints").click();
+  await expect(page.getByTestId("mb-surface-tab-checkpoints")).toHaveCount(0);
+  await page.getByTestId("mb-surface-more-btn").click();
+  await page.getByTestId("mb-menu-checkpoints").click();
+  await expect(page.getByTestId("mb-surface-tab-checkpoints")).toHaveText(/Snapshot history/);
   await expect(page.getByTestId("mb-rewind-files-tests")).toBeVisible();
   return { errors, requests, previews };
 }
 
-test("Saved previews retained edits, rejects stale confirmation and requires a fresh version", async ({ page }, info) => {
+test("Snapshot history previews retained edits, rejects stale confirmation and requires a fresh version", async ({ page }, info) => {
   const { errors, requests, previews } = await openAgent(page);
   await page.getByTestId("mb-composer-textarea").fill("Keep this draft");
   await page.getByTestId("mb-rewind-files-tests").click();
@@ -78,7 +81,7 @@ test("Saved previews retained edits, rejects stale confirmation and requires a f
 
 test("Edit & Rewind uses the bound message and never falls back to the latest checkpoint", async ({ page }) => {
   const { errors, requests, previews } = await openAgent(page);
-  const edit = page.getByTitle("Edit & Rewind", { exact: true });
+  const edit = page.getByTitle("Edit from here", { exact: true });
   await edit.last().click();
   await expect(page.getByTestId("mb-rewind-modal-chat-and-files")).toBeDisabled();
   await expect(page.getByTestId("mb-rewind-prompt-input")).toHaveValue("Edit unbound");

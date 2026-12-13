@@ -99,6 +99,7 @@ export interface MainBotThreadSummary {
   priority: number;
   turn_count: number;
   pending_count: number;
+  latest_turn_id?: string;
   latest_state: string;
   latest_backend: string;
   latest_updated_at: string;

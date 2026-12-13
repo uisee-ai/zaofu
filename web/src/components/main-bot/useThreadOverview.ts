@@ -34,5 +34,21 @@ export function useThreadOverview(projectId: string, onNeedsYouCountChange?: (co
 
   useEffect(() => { setActiveThreadId(""); }, [projectId]);
   useEffect(() => { void loadOverview(); }, [loadOverview]);
+  // The active turn already polls the overview. Use one project refresh while
+  // only background chats are working, even with the thread list closed.
+  const backgroundWork = overview?.threads.some(row => row.thread_id !== activeThreadId && row.bucket === "working")
+    && activeThread?.bucket !== "working";
+  useEffect(() => {
+    const refresh = () => { if (!document.hidden) void loadOverview(); };
+    window.addEventListener("online", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    const timer = backgroundWork ? window.setInterval(refresh, 15000) : undefined;
+    return () => {
+      window.removeEventListener("online", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+      window.clearInterval(timer);
+    };
+  }, [loadOverview, backgroundWork]);
+
   return { overview, activeThreadId, setActiveThreadId, includeArchived, setIncludeArchived, loadOverview };
 }

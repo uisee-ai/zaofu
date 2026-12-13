@@ -147,10 +147,11 @@ def _complete(ctx, events: list[ZfEvent], project: str, row: dict, terminal: ZfE
     return bundle
 
 
-def _in_progress(ctx, log, events, project, row, operations, indexes) -> None:
+def _current_operations(events: list[ZfEvent], run: str, indexes: dict[str, int]) -> list[dict]:
+    """Reduce each Run separately so an operation ID cannot cross thread boundaries."""
     # A request receipt is not an executing attempt. Do not synthesize progress
     # from elapsed time or from an obsolete operation generation.
-    context = latest_task_pipeline_generation_context(events, workflow_run_id=row["run_id"]) or {}
+    context = latest_task_pipeline_generation_context(events, workflow_run_id=run) or {}
     current = context.get("task_map_generation")
     pipeline = {}
     writers = {}
@@ -158,7 +159,9 @@ def _in_progress(ctx, log, events, project, row, operations, indexes) -> None:
     # The operation reducer preserves first request order. Retrying a failed
     # batch creates a new fanout ID, but retains the writer's task and stage.
     # A late terminal event from the old attempt must not win by timestamp.
-    for op in operations:
+    for op in reduce_workflow_operations(events, workflow_run_id=run).values():
+        if current and op["task_map_generation"] and op["task_map_generation"] != current:
+            continue
         if op["operation_type"] == "fanout_writer_child" and not op["task_pipeline_stage"]:
             slot = (op["parent_stage_id"], op["task_id"], op["role_instance"], op["task_map_generation"])
             if all(slot):
@@ -180,6 +183,39 @@ def _in_progress(ctx, log, events, project, row, operations, indexes) -> None:
         op["status"] == "running",
         indexes.get(op.get("last_event_id"), -1),
     ), reverse=True)
+    return operations
+
+
+def _inline_progress(row: dict, operations: list[dict], events: list[ZfEvent], indexes: dict[str, int]) -> None:
+    """Only show actual operation transitions, never planned or inferred steps."""
+    steps = []
+    roles = set()
+    for op in operations:
+        event_id = op["last_event_id"]
+        status = op["status"]
+        if status == "superseded" or any(events[indexes[eid]].origin != "kernel" for eid in op["source_event_ids"]):
+            continue
+        if row["status"] != "running" and status in {"running", "reserved", "requested"}:
+            continue
+        role = _text(op["role_instance"])
+        if op["operation_id"] == row["operation_id"]:
+            if row["operation_status"] == "repair_requested":
+                status = "repair_requested"
+                event_id = row["progress_event_id"]
+            elif row["status"] == "blocked" and status == "settled":
+                status = "blocked"
+        if status == "running" and role and op["active_attempt_id"] and (op["started_event_id"] or op["retry_count"]):
+            roles.add(role)
+        steps.append({
+            "operation_id": op["operation_id"], "event_id": event_id,
+            "task_id": _text(op["task_id"]), "role": role, "status": status,
+            "stage": _text(op["task_pipeline_stage"] or op["operation_type"]),
+        })
+    steps.sort(key=lambda step: indexes[step["event_id"]])
+    row.update(steps=steps[-24:], steps_total=len(steps), active_roles=sorted(roles))
+
+
+def _in_progress(ctx, log, events, project, row, operations, indexes) -> None:
     rows = [_operation(ctx, log, project, row["thread_id"], events, op, {}) for op in operations]
     row["files"] = list(dict.fromkeys(f for worker in rows for f in worker["files"]))[:50]
     row["commit"] = next((w["commit"] for w in rows if w["commit"] and w["verdict"] == "passed"), "")
@@ -245,7 +281,13 @@ def delivery_feed(ctx, log, project: str, *, thread: str = "", selected_run: str
     children = _continuations(ctx, log, events, bindings)
     parents = {child: parent for parent, child in children.items()}
     admission = build_run_admission_projection(events)
-    operations = reduce_workflow_operations(events) if bindings else {}
+    # Legacy operation rows without origin still participate in recovery. Only
+    # kernel-authored transitions are eligible for the inline activity view.
+    run_events: dict[str, list[ZfEvent]] = {run: [] for run in bindings}
+    for event in events:
+        run = _event_run(event)
+        if run in run_events and event.origin in {"kernel", ""}:
+            run_events[run].append(event)
     rows = []
     selected_bundle = None
     for run, binding in bindings.items():
@@ -270,6 +312,7 @@ def delivery_feed(ctx, log, project: str, *, thread: str = "", selected_run: str
             "candidate_event_id": "", "parent_run_id": parents.get(run, ""),
             "continuation_run_id": children.get(run, ""), "can_continue": False,
         }
+        operations = _current_operations(run_events[run], run, indexes)
         if status == "completed":
             try:
                 if not terminal:
@@ -281,8 +324,7 @@ def delivery_feed(ctx, log, project: str, *, thread: str = "", selected_run: str
                 row.update(status="unconfirmed", verified=False, readiness="unknown",
                            reason="无法核实同一运行的完成凭据或验证材料，请核对原始记录。")
         else:
-            _in_progress(ctx, log, events, project, row,
-                         [op for op in operations.values() if op["workflow_run_id"] == run], indexes)
+            _in_progress(ctx, log, events, project, row, operations, indexes)
             if terminal and terminal.origin == "kernel" and status in {"cancelled", "failed"}:
                 candidate = next((event for event in reversed(events[:indexes[terminal.id]])
                                   if event.type == "candidate.ready" and _event_run(event) == run), None)
@@ -298,6 +340,7 @@ def delivery_feed(ctx, log, project: str, *, thread: str = "", selected_run: str
                 row["next_action"] = "请项目操作员核对冻结候选和接续条件。"
         elif row["status"] == "paused":
             row["next_action"] = "运行已暂停，请负责人核对原运行的暂停原因。"
+        _inline_progress(row, operations, events, indexes)
         rows.append(row)
     rows.sort(key=lambda row: indexes[row["event_id"]], reverse=True)
     return {

@@ -1,0 +1,59 @@
+import type { WebChatRuntime } from "../src/api/types";
+import { responseStatus } from "../src/components/main-bot/responseStatus.js";
+import { applyLiveStreamEvent, buildRenderedTurns } from "../src/components/main-bot/turnProjection.js";
+
+function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
+const start = "2026-12-13T12:01:50Z";
+const end = "2026-12-13T12:03:02Z";
+const time = { startedAt: start, endedAt: end };
+const run = responseStatus({ ...time, state: "running" }, Date.parse(start) + 12000);
+assert(run.label === "Working" && run.elapsed === "12s", "count from execution, excluding queue time");
+const completed = responseStatus({ ...time, state: "completed" }, Date.parse(end) + 90000);
+assert(completed.elapsed === "1m 12s", "a settled turn never restarts its timer");
+for (const [state, label] of Object.entries({
+  queued: "Queued", submitted: "Submitted", claimed: "Preparing", retry_wait: "Waiting to retry",
+  resume_queued: "Waiting to resume", waiting_input: "Waiting for your input",
+})) {
+  const status = responseStatus({ ...time, state });
+  assert(status.label === label && !status.elapsed, "waiting never simulates execution: " + state);
+}
+for (const state of ["failed", "cancelled", "interrupted", "abandoned"]) {
+  const status = responseStatus({ ...time, state });
+  assert(status.tone === (state === "failed" ? "failed" : "stopped") && status.elapsed === "1m 12s",
+    "failure and interruption are separate from completion: " + state);
+}
+assert(!responseStatus({state: "running"}).elapsed, "a missing start cannot supply elapsed time");
+assert(!responseStatus({state: "completed", startedAt: start}).elapsed, "do not run a live clock for old replies");
+assert(!responseStatus({state: "completed", startedAt: end, endedAt: start}).elapsed, "reject negative times");
+
+const row = { turn_id: "t1", state: "running", started_at: start, created_at: start };
+const user = { role: "user", message_id: "m1", content: "Investigate", created_at: start, refs: { turn_id: "t1" } };
+const firstReply = { role: "assistant", message_id: "m2", created_at: end, content: "Reply", attachment_refs: [{ turn_id: "t1" }] };
+const history = {
+  thread_id: "cart", turns: [row],
+  messages: [{ role: "assistant", message_id: "old", content: "Older unbound answer" }, user],
+};
+const project = (data: unknown) => buildRenderedTurns(data as WebChatRuntime, [], [], []);
+const pending = project(history);
+assert(pending[0].turnId === undefined && pending.at(-1)?.startedAt === start, "an unbound reply cannot borrow another turn's work");
+const paused = { ...history, turns: [{...row, state: "waiting_input"}],
+  interactions: [{turn_id: "t1", status: "pending", kind: "tool_approval"}] };
+const event = { type: "kanban.agent.turn.delta", payload: { thread_id: "cart", turn_id: "t1", kind: "tool", tool_call_id: "c", command: "npm test" } };
+const live = applyLiveStreamEvent(null, event, "cart");
+const waiting = buildRenderedTurns(paused as unknown as WebChatRuntime, [], [], [], live).at(-1)!;
+assert(responseStatus(waiting).label === "Waiting for your approval", "late output cannot reopen a waiting turn");
+const result = applyLiveStreamEvent(live, { ...event, payload: { ...event.payload, kind: "tool_result", command: "", status: "failed" } }, "cart");
+assert(result?.parts[0].command === "npm test" && result.parts[0].status === "failed", "a tool result preserves the command and real failure");
+const done = project({ ...history, turns: [{ ...row, state: "completed", ended_at: end }],
+  messages: [user, firstReply, {role: "assistant", message_id: "m3", created_at: end, content: "Done"}],
+  turn_parts: {t1: [{kind: "final_text", refs: {message_id: "m3"}}]},
+});
+const owners = done.filter(turn => turn.role === "assistant" && turn.turnId === "t1");
+assert(owners.length === 1 && owners[0].messageId === "m3" && owners[0].endedAt === end,
+  "only the latest bound reply after a resume owns the activity and diff");
+const stopped = project({ ...history, turns: [{ ...row, state: "cancelled", ended_at: end }] });
+assert(stopped.at(-1)?.state === "cancelled", "an interrupted turn stays visible even without output");
+console.log("mainBotResponse.test.ts OK");

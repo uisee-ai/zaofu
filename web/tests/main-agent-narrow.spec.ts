@@ -36,8 +36,8 @@ test("narrow chat retains its draft across context, threads and desktop resize",
   await expect(panel).not.toBeVisible();
   await button("Open context panel").click();
   await expect(panel).toBeVisible();
-  await expect(panel.locator('[data-testid^="mb-surface-tab-"]')).toHaveCount(4);
-  for (const tab of ["diff", "operations", "files", "checkpoints"]) {
+  await expect(panel.locator('[data-testid^="mb-surface-tab-"]')).toHaveCount(3);
+  for (const tab of ["diff", "operations", "files"]) {
     await expect(panel.getByTestId("mb-surface-tab-" + tab)).toBeVisible();
   }
   await page.getByTestId("mb-surface-tab-operations").click();

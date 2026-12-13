@@ -220,12 +220,20 @@ For browser validation and real E2E, see [Web Maintenance and E2E Validation](op
 
 ### Review requirements and track workflows in chat
 
-1. Open **More chat actions** (⋯) and choose **View requirements** or **Workflow history**. Diff, Operations, Files and Saved remain available in the context panel. Use **More context tools** to switch previews. Closing the panel dismisses the temporary tab.
+1. Open **More chat actions** (⋯) and choose **View requirements** or **Workflow history**. Diff, Operations and Files remain available in the context panel. Use **More context tools** to switch previews. Closing the panel dismisses the temporary tab.
 2. Choose **Review requirements** on the pending PRD card to check the revision and text. **Request changes** adds the revision to your draft. Add your feedback before sending. If the revision changed, refresh and review the latest version.
 3. When an approved PRD matches a workflow, preview its objective, scope, executors and acceptance criteria. After preparing the graph you can leave and resume review in the same conversation. Execution starts on explicit submission.
 4. Select the stage in the header to inspect the running request. A blocked status opens Operations. Completed deliveries remain in the conversation.
 
 Use the global Web Terminal to manage project terminals. To resume a conversation in the selected worktree, open ⋯ and choose **Continue in Terminal**. When there is no matching native session, **New terminal in this worktree** opens a standalone session without chat history.
+
+### Inspect a reply and its changes
+
+- Follow the status above a reply. Elapsed time starts with the first execution attempt and includes later waits and retries. Select the duration to inspect the operations. A request for approval, an interruption and a failure have distinct labels.
+- Select **View changes** below a reply to compare the snapshots taken before and after that turn. Reading a file does not count as an edit. Binary changes contribute to file counts only. The summary requires both snapshots.
+- Hover the original question or focus its actions with the keyboard and select **Edit from here**. Without a matching snapshot you can only return the prompt to the composer. To save a snapshot manually, open **⋯ → Snapshot history**.
+- Expand **Workflow steps** on the delivery card to see up to 24 recent steps. Only role instances with evidence of execution count as active. The workflow may still be running when the reply ends.
+- In the same browser tab, new replies and deliveries in other conversations get an unread marker. Opening a conversation clears its marker. Refreshing restores the last conversation.
 
 ### Fix a page in a Git worktree
 
@@ -234,7 +242,7 @@ Use the global Web Terminal to manage project terminals. To resume a conversatio
 3. Choose **Open**, select incorrect text on the service home page and describe the expected behavior. For client-side rendering, use a local `mcp/playwright:latest` Docker image. Review the offline, redacted layout. Choose whether to share the URL, element location and cropped image before attaching the note to the original chat. Keep credentials out of notes.
 4. **Diff** shows changes since HEAD or a turn with both snapshots. Select deleted lines by their original line numbers. Confirm a Node or pytest test file to run local project code, which can change files. Run the same test before and after the fix. Older results are marked stale.
 5. Reopen the same service and choose **Recheck last annotation**. Compare the page, diff and test results separately. Only the home page is read. Clicks, sign-in and payments remain unverified. Reselect the target if the service, worktree or page context changes.
-6. To undo a turn, preview it in **Saved**. Chat-only rewind leaves all files intact. Stop this worktree’s service and writers before restoring files. Review the paths to overwrite. Restoration preserves the Git index and newly added files. Refresh a stale preview before confirming.
+6. To undo a turn, preview it in **⋯ → Snapshot history**. Chat-only rewind leaves all files intact. Stop this worktree’s service and writers before restoring files. Review the paths to overwrite. Restoration preserves the Git index and newly added files. Refresh a stale preview before confirming.
 
 ### Recover work and hand it over
 

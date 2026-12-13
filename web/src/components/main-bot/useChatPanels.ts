@@ -53,7 +53,7 @@ export function useChatPanels() {
 export function useContextTabs(scope: string, rightOpen: boolean, setRightOpen: (open: boolean) => void) {
   const [tab, select] = useState<{ scope: string; name: MainBotSurfaceTab; revision: number }>();
   const [selection, setSelection] = useState<{ scope: string; target: MainBotWorkflowPreviewTarget }>();
-  const pinned = tab?.name && ["diff", "operations", "files", "checkpoints"].includes(tab.name);
+  const pinned = tab?.name && ["diff", "operations", "files"].includes(tab.name);
   const rightTab = tab && (pinned || tab.scope === scope) ? tab.name : "diff";
   useEffect(() => {
     if (!pinned && tab && (!rightOpen || tab.scope !== scope)) select(undefined);

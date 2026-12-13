@@ -1,4 +1,5 @@
 import { ChatToolsMenu } from "./ChatToolsMenu";
+import "./threadUnread.css";
 import type { MainBotSurfaceTab } from "./types";
 import { chatTitle } from "./types";
 import { useUiPreferences } from "../../app/UiPreferences";
@@ -15,6 +16,7 @@ import type { MainBotDiffResponse, MainBotThreadSummary } from "../../api/mainBo
 
 interface MainBotHeaderProps {
   sidebarOpen: boolean;
+  hasUnread: boolean;
   rightOpen: boolean;
   activeThread: MainBotThreadSummary | null;
   effectiveThreadId: string;
@@ -33,6 +35,7 @@ interface MainBotHeaderProps {
 
 export function MainBotHeader({
   sidebarOpen,
+  hasUnread,
   rightOpen,
   activeThread,
   effectiveThreadId,
@@ -53,6 +56,8 @@ export function MainBotHeader({
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
 
+  const sidebarLabel = t(sidebarOpen ? "Hide thread sidebar" : "Show thread sidebar");
+  const unreadHint = !sidebarOpen && hasUnread ? t("Unread updates") : "";
   const diffAdded = diff?.additions ?? diff?.insertions ?? 0;
   const diffRemoved = diff?.deletions ?? 0;
   const hasDiff = diffAdded > 0 || diffRemoved > 0;
@@ -63,9 +68,11 @@ export function MainBotHeader({
       <div className="mb-header-left">
         <button
           type="button"
-          className="mb-icon-btn"
-          aria-label={sidebarOpen ? "Hide thread sidebar" : "Show thread sidebar"}
-          title={sidebarOpen ? "Hide threads" : "Show threads"}
+          className="mb-icon-btn mb-thread-toggle"
+          aria-label={sidebarLabel}
+          aria-description={unreadHint || undefined}
+          data-unread={!!unreadHint}
+          title={unreadHint || sidebarLabel}
           onClick={onToggleSidebar}
         >
           <PanelLeft size={16} />

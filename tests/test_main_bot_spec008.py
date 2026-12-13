@@ -515,6 +515,47 @@ def test_live_codex_fixes_permission_rotation_and_btw_sidebar_filtering(tmp_path
     assert seen_resumed_sids == ["", "", "codex-sid-2"]
 
 
+def test_main_bot_overview_tracks_latest_visible_turn_per_thread(tmp_path: Path) -> None:
+    root, state = _setup_state(tmp_path)
+    turns = AgentTurnStore(state)
+    messages = AgentConversationStore(state)
+    scope = {"project_id": "default", "conversation_id": "kanban-agent:default", "thread_id": "orders"}
+    messages.ensure_thread(**scope)
+
+    def submit(key: str, message_id: str = "") -> str:
+        turn, _ = turns.submit(
+            **scope, input_message_id=message_id, backend="codex-headless",
+            permission_profile="read_only", idempotency_key=key,
+        )
+        return turn["turn_id"]
+
+    turns.settle(turns.claim(submit("first"), owner="tester"), state="failed")
+    current = submit("current")
+    running = turns.claim(current, owner="tester")
+    turns.mark_running(running)
+    with TestClient(create_app(state, project_root=root)) as client:
+        def row() -> dict:
+            payload = client.get("/api/projects/default/main-bot/overview").json()
+            return next(item for item in payload["threads"] if item["thread_id"] == "orders")
+
+        assert row()["bucket"] == "working"
+        turns.settle(running, state="completed")
+        hidden, _ = messages.add_message(**scope, role="user", origin="web", content="Discarded")
+        turns.settle(turns.claim(submit("hidden", hidden["message_id"]), owner="tester"), state="failed")
+        messages.hide(hidden["message_id"])
+        assert row()["latest_turn_id"] == current
+        assert row()["latest_state"] == "completed"
+        # Activity in another thread must not evict this result from the sidebar.
+        scope["thread_id"] = "busy"
+        messages.ensure_thread(**scope)
+        for index in range(240):
+            submit(f"busy-{index}")
+        latest = row()
+        assert latest["latest_turn_id"] == current
+        assert latest["turn_count"] == 2
+        assert latest["bucket"] == "active"
+
+
 def test_main_bot_overview_marks_needs_you_for_workflow_plan_and_proposal(tmp_path: Path):
     """Overview exposes pending_plan_requests and marks threads needs_you for pending workflow plans & proposals."""
     from zf.core.events import EventWriter

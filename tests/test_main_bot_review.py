@@ -137,6 +137,8 @@ def test_real_turn_boundaries_scope_repair_and_stale_refusal(lab):
     all_changes = view()
     assert {f["path"] for f in all_changes["files"]} == {"total.cjs", "between.txt", "cart notes.ts", "new.ts"}
     second, first = all_changes["turns"]
+    assert first["changes"] == {"files": 1, "additions": 1, "deletions": 1}
+    assert second["changes"] == {"files": 2, "additions": 1, "deletions": 2}
     assert [f["path"] for f in view(checkpoint_id=first["checkpoint_id"])["files"]] == ["total.cjs"]
     scope = {"checkout_id": all_changes["checkout_id"], "checkpoint_id": second["checkpoint_id"]}
     changes = view(**scope)

@@ -87,6 +87,7 @@ const TERMINAL_TURN_STATES = new Set([
   "failed",
   "cancelled",
   "abandoned",
+  "interrupted",
 ]);
 
 function isControlJsonEnvelope(candidate: string): boolean {
@@ -176,19 +177,17 @@ function coalesceProcessParts(rawParts: MainBotTurnPart[]): MainBotTurnPart[] {
     // Fold tool_result output into its matching tool card when present
     if (kind === "tool_result") {
       const callId = String(part.payload?.tool_call_id || "");
-      const target =
-        (callId
-          ? [...out].reverse().find((p) => String(p.payload?.tool_call_id || "") === callId)
-          : undefined)
-        || [...out].reverse().find((p) => String(p.kind || "").toLowerCase().includes("tool"));
+      const target = [...out].reverse().find(p => callId
+        ? p.payload?.tool_call_id === callId
+        : p.kind === "tool" || p.kind === "tool_call");
       const snippet = (part.content || part.text || "").trim();
       if (target) {
         if (snippet) {
           target.content = target.content ? `${target.content}\n${snippet}` : snippet;
           target.text = target.content;
         }
-        target.status = "completed";
-        target.state = "completed";
+        target.status = part.status === "failed" ? "failed" : "completed";
+        target.state = target.status;
         continue;
       }
     }
@@ -225,7 +224,7 @@ export function applyLiveStreamEvent(
     || event.type === "agent.session.run.failed"
     || event.type === "agent.session.run.cancelled"
   ) {
-    return null;
+    return current && current.turnId !== turnId ? current : null;
   }
 
   // Consume strictly ONE canonical delta family (kanban.agent.*) so chunks are never doubled
@@ -284,17 +283,19 @@ export function applyLiveStreamEvent(
   if (kind.includes("tool") || kind === "command" || Boolean(toolName)) {
     const partId = String(payload.tool_call_id || payload.part_id || `live-tool-${toolName || base.parts.length}`);
     const existingIdx = base.parts.findIndex((p) => p.part_id === partId);
+    const previous = base.parts[existingIdx];
+    const state = String(payload.status || payload.state || (kind === "tool_result" ? "completed" : "streaming"));
     const nextPart: MainBotTurnPart = {
       part_id: partId,
       kind: "tool",
-      title: String(payload.title || toolName || "Tool"),
-      tool_name: toolName,
-      command,
-      file_path: filePath,
-      summary: String(payload.summary || command || filePath || ""),
-      content: existingIdx >= 0 ? `${base.parts[existingIdx].content || ""}${chunk}` : chunk,
-      status: kind === "tool_result" ? "completed" : String(payload.status || "streaming"),
-      state: kind === "tool_result" ? "completed" : String(payload.state || "streaming"),
+      title: String(payload.title || toolName || previous?.title || "Tool"),
+      tool_name: toolName || previous?.tool_name,
+      command: command || previous?.command,
+      file_path: filePath || previous?.file_path,
+      summary: String(payload.summary || command || filePath || previous?.summary || ""),
+      content: (previous?.content || "") + chunk,
+      status: state,
+      state,
     };
     if (existingIdx >= 0) base.parts[existingIdx] = nextPart;
     else base.parts.push(nextPart);
@@ -366,11 +367,26 @@ export function buildRenderedTurns(
   const turns = runtime?.turns ?? [];
   const turnById = new Map(turns.map((t) => [t.turn_id, t]));
   const consumedTurnIds = new Set<string>();
-  const chronologicalTurns = [...turns].sort((a, b) =>
-    String(a.created_at || "").localeCompare(String(b.created_at || "")),
-  );
+  const approvals = new Set(runtime?.interactions?.filter(item =>
+    item.status === "pending" && (item.kind === "tool_approval" || item.kind === "action_approval")
+  ).map(item => item.turn_id));
+  const timing = (turn: WebChatRuntime["turns"][number]) => ({
+    startedAt: turn.started_at,
+    endedAt: turn.ended_at,
+    waitingApproval: approvals.has(turn.turn_id),
+  });
 
-  for (const msg of messages) {
+  // A resumed turn can produce several messages. Only its latest reply owns the clock and diff.
+  // Never attribute work by position: the message and turn windows paginate independently.
+  const replyIds = new Map<string, string>();
+  for (const [turnId, parts] of Object.entries(partsByTurn)) {
+    for (const part of parts) {
+      if (part.kind === "final_text" && part.payload?.message_id) {
+        replyIds.set(String(part.payload.message_id), turnId);
+      }
+    }
+  }
+  for (const msg of [...messages].reverse()) {
     const msgRec = msg as unknown as Record<string, unknown>;
     const refs: Record<string, unknown> = {
       ...((msg.refs && typeof msg.refs === "object" ? msg.refs : {}) as Record<string, unknown>),
@@ -405,19 +421,11 @@ export function buildRenderedTurns(
       continue;
     }
 
-    const linkedTurnId = String(refs.turn_id || "");
-    let linkedTurn = linkedTurnId ? turnById.get(linkedTurnId) : undefined;
-    // Fallback chronological 1:1 pairing for persisted assistant turns without explicit turn_id ref
-    if (!linkedTurn && msg.role === "assistant") {
-      linkedTurn = chronologicalTurns.find((t) => !consumedTurnIds.has(t.turn_id));
-    }
+    const linkedTurnId = String(refs.turn_id || replyIds.get(msg.message_id) || "");
+    const linkedTurn = msg.role === "assistant" && !msg.inherited && !consumedTurnIds.has(linkedTurnId)
+      ? turnById.get(linkedTurnId) : undefined;
     if (linkedTurn) consumedTurnIds.add(linkedTurn.turn_id);
-
-    const rawParts = linkedTurn ? partsByTurn[linkedTurn.turn_id] ?? [] : [];
-    const processParts = coalesceProcessParts(rawParts);
-    const touchedFiles = processParts
-      .map((p) => p.file_path)
-      .filter((p): p is string => Boolean(p && p.trim()));
+    const processParts = linkedTurn ? coalesceProcessParts(partsByTurn[linkedTurn.turn_id] ?? []) : [];
 
     const linkedRec = (linkedTurn ?? null) as unknown as Record<string, unknown> | null;
     const linkedMeta = (linkedRec?.metadata && typeof linkedRec.metadata === "object"
@@ -426,7 +434,8 @@ export function buildRenderedTurns(
 
     out.push({
       id: msg.message_id,
-      turnId: linkedTurn?.turn_id || linkedTurnId || undefined,
+      turnId: linkedTurn?.turn_id || (msg.role === "user" ? linkedTurnId || undefined : undefined),
+      ...(linkedTurn && timing(linkedTurn)),
       role: msg.role === "user" ? "user" : msg.role === "system" ? "system" : "assistant",
       content: msg.role === "assistant" ? sanitizeAssistantControlReply(msg.content || "") : (msg.content || ""),
       ts: msg.created_at || "",
@@ -437,12 +446,13 @@ export function buildRenderedTurns(
       usage: linkedMeta.usage as Record<string, unknown> | undefined,
       messageId: msg.message_id,
       checkpointId: linkedTurn ? checkpointByTurn.get(linkedTurn.turn_id) : undefined,
-      touchedFiles: Array.from(new Set(touchedFiles)),
       errorMessage: String(
         linkedTurn?.terminal_reason || linkedMeta.error || linkedRec?.error_message || "",
       ),
     });
   }
+
+  out.reverse();
 
   for (const turn of turns) {
     if (consumedTurnIds.has(turn.turn_id)) continue;
@@ -462,21 +472,18 @@ export function buildRenderedTurns(
     if (
       !summaryText.trim()
       && processParts.length === 0
-      && TERMINAL_TURN_STATES.has(turnState)
-      && turnState !== "failed"
+      && turnState === "completed"
     ) {
       continue;
     }
     if (
       summaryText.trim()
-      && out.some((m) => m.role === "assistant" && m.content.trim() === summaryText.trim())
+      && turnState === "completed"
+      && out.some((m) => m.role === "assistant" && !m.turnId && m.content.trim() === summaryText.trim())
     ) {
       continue;
     }
     const promptText = String(meta.prompt || meta.user_message || "");
-    const touchedFiles = processParts
-      .map((p) => p.file_path)
-      .filter((p): p is string => Boolean(p && p.trim()));
 
     if (promptText && !messages.some((m) => m.role === "user" && m.content === promptText)) {
       out.push({
@@ -492,6 +499,7 @@ export function buildRenderedTurns(
     out.push({
       id: `turn-${turn.turn_id}`,
       turnId: turn.turn_id,
+      ...timing(turn),
       role: "assistant",
       content: sanitizeAssistantControlReply(summaryText),
       ts: turn.updated_at || turn.created_at || "",
@@ -501,7 +509,6 @@ export function buildRenderedTurns(
       parts: processParts,
       usage: meta.usage as Record<string, unknown> | undefined,
       checkpointId: checkpointByTurn.get(turn.turn_id),
-      touchedFiles: Array.from(new Set(touchedFiles)),
       errorMessage: String(turn.terminal_reason || meta.error || turnRec.error_message || ""),
     });
   }
@@ -510,10 +517,10 @@ export function buildRenderedTurns(
   const liveTurnPersisted = liveStream
     ? turns.find((t) => t.turn_id === liveStream.turnId)
     : undefined;
-  const liveTurnSettled = Boolean(
-    liveTurnPersisted && TERMINAL_TURN_STATES.has(String(liveTurnPersisted.state || "").toLowerCase()),
-  );
-  if (liveStream && !liveTurnSettled && (liveStream.text || liveStream.parts.length > 0)) {
+  // A stale delta cannot reopen a paused or already settled turn.
+  const canStream = !liveTurnPersisted || ["streaming", "running", "claimed"].includes(liveTurnPersisted.state);
+  if (liveStream && canStream && (!runtime || liveStream.threadId === runtime.thread_id)
+      && (liveStream.text || liveStream.parts.length > 0)) {
     const existingIdx = merged.findIndex(
       (t) => t.role === "assistant" && t.turnId && t.turnId === liveStream.turnId,
     );

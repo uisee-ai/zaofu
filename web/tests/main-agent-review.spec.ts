@@ -97,3 +97,47 @@ test("switch from all changes to one turn, request a repair from consecutive old
   await expect(results.first()).toContainText("Stale");
   expect(errors).toEqual([]);
 });
+
+test("a reply opens its frozen diff and never counts reads, another turn or workspace edits", async ({page}, info) => {
+  const { errors } = await installUiFixture(page);
+  const thread = { project_id: "ui-review", conversation_id: "kanban-agent:ui-review", thread_id: "orders" };
+  await page.route("**/main-bot/overview*", r => r.fulfill({json: {
+    ...thread, default_thread_id: thread.thread_id, counts: {}, threads: [], child_activities: [], git_hooks: {},
+  }}));
+  await page.route("**/webchat/runtime?**", r => r.fulfill({json: {
+    ...thread, queue: [], threads: [], interactions: [], artifacts: [],
+    turns: ["read", "edit"].map((turn_id, i) => ({ ...thread, state: "completed", turn_id,
+      created_at: `2026-12-01T00:0${2-i}:00Z`, started_at: `2026-12-01T00:0${2-i}:00Z`,
+      ended_at: `2026-12-01T00:0${2-i}:32Z` })),
+    messages: ["edit", "read"].map((id,i) => ({
+      role: "assistant", message_id: id, created_at: `2026-12-01T00:0${i+1}:32Z`,
+      content: id === "edit" ? "Updated the calculation." : "Checked the requirements.", attachment_refs: [{turn_id:id}],
+    })),
+    turn_parts: { read: [{kind:"tool", refs:{tool_name:"Read", file_path:"notes.md"}}] },
+  }}));
+  await page.route("**/main-bot/threads/orders/review?*", r => {
+    const query = new URL(r.request().url()).searchParams;
+    const checkpoint = query.get("checkpoint_id") || "";
+    return r.fulfill({json: {
+      checkout_id: query.get("checkout_id"), workspace_tree: "live", target_tree: checkpoint ? "then" : "live",
+      base_tree: "base", head: "head", checkpoint_id: checkpoint, branch: "main", stale: Boolean(checkpoint),
+      tests: [], checks: [], files: [], additions: checkpoint ? 2 : 41, deletions: 1,
+      turns: [
+        {checkpoint_id: "other", turn_id: "other", title: "Another task", changes:{files:3, additions:99, deletions:0}},
+        {checkpoint_id: "before", turn_id: "edit", title: "Update totals", changes:{files:1, additions:2, deletions:1}},
+        {checkpoint_id: "read-only", turn_id: "read", title: "Read notes", changes:null},
+      ],
+      rows: [{kind:"header", file:"cart.ts", text: checkpoint === "before" ? "cart.ts" : "later.ts"}],
+    }});
+  });
+  await page.goto("/?project=ui-review&page=chat");
+  const summary = page.getByTestId("mb-turn-changes");
+  await expect(summary).toHaveCount(1);
+  await expect(summary).toHaveText(/1 file changed\+2−1View changes/);
+  await expect(page.getByTestId("mb-turn-assistant").filter({hasText:"Checked the requirements."})).not.toContainText("View changes");
+  await summary.click();
+  await expect(page.getByTestId("mb-review-scope")).toHaveValue("before");
+  await expect(page.getByTestId("mb-diff-viewer")).toContainText("cart.ts");
+  await page.screenshot({path: info.outputPath("turn-diff.png")});
+  expect(errors).toEqual([]);
+});

@@ -12,6 +12,8 @@ export interface Delivery {
   candidate_event_id: string; parent_run_id: string; continuation_run_id: string;
   repair_round?: number; repair_cap?: number;
   role: string; operation_status: string; operation_id: string; attempt_id: string; progress_event_id: string;
+  steps?: Array<{ operation_id: string; event_id: string; stage: string; role: string; task_id: string; status: string }>;
+  steps_total?: number; active_roles?: string[];
   retry?: Retry; can_continue: boolean;
 }
 export interface DeliveryFeed {
@@ -45,7 +47,6 @@ export function useThreadDelivery(project: string, thread: string, events: Recen
   const [failed, setFailed] = useState("");
   const last = useRef<DeliveryFeed>();
   const inflight = useRef<AbortController>();
-  const [seen, setSeen] = useState<Record<string, string>>({});
   const current = feed?.project_id === project ? feed : undefined;
   const items = useMemo(() => current?.items.filter(x => x.thread_id === thread) ?? [], [current, thread]);
 
@@ -101,16 +102,7 @@ export function useThreadDelivery(project: string, thread: string, events: Recen
     };
   }, [refresh]);
 
-  const activeId = items[0]?.id;
-  useEffect(() => {
-    if (!activeId || document.hidden) return;
-    setSeen(prev => ({...prev, [JSON.stringify([project, thread])]: activeId}));
-  }, [project, thread, activeId]);
-  function unread(item: Delivery) {
-    return item.thread_id !== thread && item.status !== "running"
-      && seen[JSON.stringify([project, item.thread_id])] !== item.id;
-  }
-  return { feed: current, items, refresh, unread, error: !!project && failed === project, checkout };
+  return { feed: current, items, refresh, error: !!project && failed === project, checkout };
 }
 
 export const DeliveryContext = createContext<ReturnType<typeof useThreadDelivery> | null>(null);

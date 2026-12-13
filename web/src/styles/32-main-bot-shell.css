@@ -692,7 +692,7 @@
 
 @container (max-width: 440px) {
   .mb-diff-pill span, .mb-title-edit-cue { display: none; }
-  .mb-header-right .mb-header-status { max-width: 24cqi; }
+  .mb-header-right .mb-header-status { max-width: 32cqi; }
 }
 
 .mb-tools { position: relative; display: flex; }

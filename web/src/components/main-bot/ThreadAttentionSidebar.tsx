@@ -1,4 +1,5 @@
 import { deliveryLabel, useDeliveries } from "./useThreadDelivery";
+import type { ThreadUpdates } from "./useThreadUnread";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -30,6 +31,7 @@ import { chatTitle, providerLabel, relativeTimeShort } from "./types";
 interface ThreadAttentionSidebarProps {
   projectId: string;
   threads: MainBotThreadSummary[];
+  unread: ThreadUpdates;
   counts: Record<ThreadAttentionBucket, number>;
   activeThreadId: string;
   gitHooks?: MainBotGitHooksStatus | null;
@@ -75,6 +77,7 @@ const BUCKET_META: Record<
 export function ThreadAttentionSidebar({
   projectId,
   threads,
+  unread,
   counts,
   activeThreadId,
   gitHooks,
@@ -163,6 +166,15 @@ export function ThreadAttentionSidebar({
   const renderThreadRow = (thread: MainBotThreadSummary) => {
     const latest = deliveries?.feed?.items.find(item => item.thread_id === thread.thread_id);
     const isActive = thread.thread_id === activeThreadId;
+    const update = unread.get(thread.thread_id);
+    const state = thread.latest_state;
+    const reply = thread.pending_count > 0 || state?.startsWith("waiting_") ? "Waiting for input"
+      : thread.bucket === "working" ? "Running"
+      : state === "failed" ? "Reply failed"
+      : ["interrupted", "cancelled", "abandoned"].includes(state) ? "Reply interrupted"
+      : update === "reply" ? "New reply" : "";
+    const progress = latest && !deliveries?.error && (!reply || update === "delivery" || latest.status === "running")
+      ? deliveryLabel(latest) : reply;
     const isEditing = editingId === thread.thread_id;
     const isScratch = thread.scope_kind === "scratch";
 
@@ -171,6 +183,7 @@ export function ThreadAttentionSidebar({
         key={thread.thread_id}
         className={`mb-thread-row ${isActive ? "is-active" : ""} bucket-${thread.bucket}`}
         data-testid={`mb-thread-item-${thread.thread_id}`}
+        data-unread={!!update}
       >
         {isEditing ? (
           <div className="mb-thread-edit-wrap">
@@ -207,6 +220,8 @@ export function ThreadAttentionSidebar({
           <button
             type="button"
             className="mb-thread-select"
+            aria-current={isActive || undefined}
+            aria-description={update ? t("Unread updates") : undefined}
             onClick={() => onSelectThread(thread.thread_id)}
           >
             <div className="mb-thread-line-top">
@@ -223,7 +238,7 @@ export function ThreadAttentionSidebar({
                 </span>
               ) : (
                 <span className="mb-thread-age">
-                  {relativeTimeShort(thread.latest_updated_at || thread.updated_at)}
+                  {t(relativeTimeShort(thread.latest_updated_at || thread.updated_at))}
                 </span>
               )}
             </div>
@@ -238,8 +253,8 @@ export function ThreadAttentionSidebar({
                   {providerLabel(thread.latest_backend)}
                 </span>
               ) : null}
-              {latest ? (
-                <span className="mb-thread-delivery" data-unread={deliveries?.unread(latest)}>{t(deliveryLabel(latest))}</span>
+              {progress ? (
+                <span className="mb-thread-progress" title={t(progress)}>{t(progress)}</span>
               ) : thread.goal_text ? (
                 <span className="mb-thread-goal-preview" title={thread.goal_text}>
                   Goal: {thread.goal_text}
@@ -249,7 +264,7 @@ export function ThreadAttentionSidebar({
                   {thread.turn_count} {thread.turn_count === 1 ? "turn" : "turns"}
                 </span>
               ) : (
-                <span className="mb-thread-turns">Ready</span>
+                <span className="mb-thread-turns">{t("Ready")}</span>
               )}
             </div>
           </button>
@@ -449,11 +464,11 @@ export function ThreadAttentionSidebar({
                 key={bucket}
                 className={`mb-bucket mb-bucket-${bucket}`}
                 data-testid={`mb-bucket-${bucket}`}
-                aria-label={meta.label}
+                aria-label={t(meta.label)}
               >
                 <div className="mb-bucket-header">
                   <span className={`mb-bucket-label tone-${meta.tone}`}>
-                    {meta.label}
+                    {t(meta.label)}
                   </span>
                   <span className={`mb-bucket-count tone-${meta.tone}`}>
                     {list.length}
@@ -473,7 +488,9 @@ export function ThreadAttentionSidebar({
                 onClick={() => setSettledOpen((open) => !open)}
               >
                 {settledOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                <span>Settled & Archived</span>
+                <span>{t("Settled & Archived")}</span>
+                {!settledOpen && settledAndArchived.some(item => unread.has(item.thread_id)) &&
+                  <span className="mb-thread-dot dot-unread" role="img" aria-label={t("Unread updates")} />}
                 <span className="mb-bucket-count">{settledAndArchived.length}</span>
               </button>
               {settledOpen && (

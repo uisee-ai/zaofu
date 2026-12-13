@@ -49,6 +49,40 @@ def test_runtime_route_is_wired_and_read_only(client: tuple[TestClient, Path]) -
     assert body["capabilities"]["completion_authority"] is False
 
 
+def test_runtime_clock_starts_on_first_claim_and_freezes_only_on_settlement(client, monkeypatch):
+    web, state = client
+    store = AgentTurnStore(state)
+    url = "/api/projects/default/webchat/runtime?conversation_id=c&thread_id=main"
+    stamp = "2026-12-13T04:00:00+00:00"
+    monkeypatch.setattr("zf.web.agent_turn_store.utc_now", lambda: stamp)
+    turn, _ = store.submit(project_id="default", conversation_id="c", thread_id="main",
+                           backend="codex-headless", permission_profile="read_only", idempotency_key="clock")
+    assert "started_at" not in web.get(url).json()["turns"][0]
+    stamp = start = "2026-12-13T04:00:12+00:00"
+    claim = store.claim(turn["turn_id"], owner="first")
+    stamp = "2026-12-13T04:00:15+00:00"
+    store.settle(claim, state="retry_wait")
+    waiting = web.get(url).json()["turns"][0]
+    assert waiting["started_at"] == start and "ended_at" not in waiting
+    stamp = "2026-12-13T04:00:19+00:00"
+    claim = store.claim(turn["turn_id"], owner="next")
+    stamp = "2026-12-13T04:00:25+00:00"
+    store.settle(claim, state="completed")
+    finished = web.get(url).json()["turns"][0]
+    assert (finished["started_at"], finished["ended_at"]) == (start, stamp)
+
+
+def test_runtime_only_hydrates_latest_turn_window():
+    from zf.web.main_bot_runtime import hydrate_recent_turn_parts
+
+    class History:
+        def replay_parts(self, tid, **kwargs):
+            return {"items": [{"turn_id": tid}]}
+
+    rows = [{"turn_id": str(i)} for i in range(30, 0, -1)]
+    assert list(hydrate_recent_turn_parts(History(), rows, max_turns=2)) == ["30", "29"]
+
+
 def test_model_catalog_is_token_gated_and_reports_failure(
     client: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch,
 ) -> None:

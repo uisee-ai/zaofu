@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { CheckCircle2, CircleAlert, History, MessageSquarePlus, Play, X } from "lucide-react";
+import { CheckCircle2, CircleAlert, History, MessageSquarePlus, Play, Users, X } from "lucide-react";
 import { mbFetch } from "../../api/mainBotClient";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { deliveryLabel, useDeliveries, type Delivery } from "./useThreadDelivery";
@@ -40,6 +40,30 @@ function CandidatePreview({ bundle, onClose, onFeedback }: {
   </dialog>;
 }
 
+function WorkflowSteps({ item }: { item: Delivery }) {
+  const { t } = useUiPreferences();
+  const steps = item.steps?.filter(step => item.status === "running"
+    || !["running", "requested", "reserved"].includes(step.status));
+  if (!steps?.length) return null;
+  const roles = item.status === "running" ? item.active_roles : undefined;
+  return <details className="mb-delivery-steps" data-testid="mb-delivery-steps">
+    <summary>
+      {t("Workflow steps")}
+      {!!roles?.length && <span className="mb-delivery-roles" data-testid="mb-delivery-roles">
+        <Users size={13} aria-hidden="true" />{t("Active roles")} · {roles.length}
+        <span title={roles.join(", ")}>{roles.slice(0, 3).join(", ")}{roles.length > 3 && "…"}</span>
+      </span>}
+    </summary>
+    {(item.steps_total ?? 0) > steps.length && <small>{t("Showing latest steps")} · {steps.length}</small>}
+    <ol>
+      {steps.map(step => <li key={step.operation_id} data-status={step.status}>
+        <span>{[t(step.stage), step.role, step.task_id].filter(Boolean).join(" · ")}</span>
+        <span>{t(step.status)}</span>
+      </li>)}
+    </ol>
+  </details>;
+}
+
 export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) {
   const { t } = useUiPreferences();
   const { feed, refresh, checkout, error: stale } = useDeliveries()!;
@@ -57,7 +81,11 @@ export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) 
   const root = feed!.root;
   const worktree = checkout && (checkout.head !== root.head || checkout.branch !== root.branch);
   const different = root.head !== commit || root.dirty !== false || (worktree && checkout.head !== commit);
-  const title = t(deliveryLabel(item));
+  const live = item.status === "running";
+  const title = t(stale && live ? "Delivery status unavailable" : deliveryLabel(item));
+  const stage = item.operation_status === "running" && item.steps?.length
+    ? t(item.stage || "")
+    : [item.role, t(item.stage || ""), t(item.operation_status || "")].filter(Boolean).join(" · ");
   const binding = { thread_id, run_id, event_id };
   const fullId = [projectId, thread_id, run_id, event_id, commit, source?.digest].join("/");
   useEffect(() => () => pending.current?.abort(), [fullId]);
@@ -133,14 +161,15 @@ export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) 
   }
   return <article className="mb-delivery" data-testid="mb-delivery" data-state={item.status}>
     <header>
-      {verified ? <CheckCircle2 size={17}/> : item.status === "running" ? <History size={17}/> : <CircleAlert size={17}/>}
+      {verified ? <CheckCircle2 size={17}/> : live && !stale ? <History size={17}/> : <CircleAlert size={17}/>}
       <strong>{title}</strong>
-      {item.operation_status === "repair_requested" ?
+      {!stale && (item.operation_status === "repair_requested" ?
         <span>{item.role} · {item.repair_round}/{item.repair_cap}</span> :
         item.stage && !["completed", "retry_requested", "accepted"].includes(item.stage) &&
-        <span>{[item.role, t(item.stage), t(item.operation_status || "")].filter(Boolean).join(" · ")}</span>}
-      <time dateTime={item.ts} title={item.ts}>{relativeTimeShort(item.ts)}</time>
+        (live || item.operation_status !== "running") && <span>{stage}</span>)}
+      <time dateTime={item.ts} title={item.ts}>{t(relativeTimeShort(item.ts))}</time>
     </header>
+    {!stale && <WorkflowSteps item={item}/>}
     {item.summary && <p>{item.summary}</p>}
     {commit && <div className="mb-delivery-target">
       {t(verified ? "Verified version" : "Candidate")} <code title={commit}>{commit.slice(0,8)}</code>
@@ -148,7 +177,7 @@ export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) 
         {root.branch && " · " + root.branch}{root.dirty && " · " + t("Uncommitted changes")}</span>}
     </div>}
     {commit && worktree && <p>{t("Selected worktree")} · {checkout.name} · {checkout.branch} · <code>{checkout.head.slice(0,8)}</code></p>}
-    {stale && <p role="status">{t("Delivery status unavailable")}</p>}
+    {stale && !live && <p role="status">{t("Delivery status unavailable")}</p>}
     {item.reason && <p className="mb-delivery-warning">{item.reason}</p>}
     {item.verification_summary && <p>{item.verification_summary}</p>}
     {!!item.unverified?.length && <p>{t("Not verified")} · {item.unverified.join(" · ")}</p>}

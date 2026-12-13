@@ -162,7 +162,9 @@ export interface MainBotRenderedTurn {
   dividerKind?: "compact" | "clear" | "rewind";
   messageId?: string;
   checkpointId?: string;
-  touchedFiles?: string[];
+  startedAt?: string;
+  endedAt?: string;
+  waitingApproval?: boolean;
   errorMessage?: string;
 }
 

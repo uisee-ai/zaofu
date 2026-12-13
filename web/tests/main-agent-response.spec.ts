@@ -1,0 +1,94 @@
+import { expect, test, type Page } from "@playwright/test";
+import { installUiFixture } from "./ui-alignment.fixture";
+
+test.use({ locale: "en-US" });
+
+async function conversation(page: Page, state: string) {
+  const fixture = await installUiFixture(page);
+  const thread = { project_id: "ui-review", conversation_id: "kanban-agent:ui-review", thread_id: "orders" };
+  const started = Date.now() - 12_000;
+  const iso = (offset: number) => new Date(started + offset).toISOString();
+  await page.route("**/main-bot/overview*", route => route.fulfill({ json: {
+    ...thread, default_thread_id: thread.thread_id, counts: {}, threads: [], child_activities: [], git_hooks: {},
+  } }));
+  await page.route("**/main-bot/threads/orders/checkpoints", route => route.fulfill({ json: {
+    checkpoints: [{ ...thread, message_id: "question", turn_id: "current", checkpoint_id: "before" }],
+  } }));
+  await page.route("**/webchat/runtime?**", route => {
+    const finished = ["completed", "cancelled", "failed"].includes(state);
+    return route.fulfill({ json: {
+      ...thread, capabilities: {}, interactions: [], queue: [], threads: [], artifacts: [],
+      turns: [{ ...thread, turn_id: "current", state, backend: "codex-headless", request: { payload: { model: "example-model" } },
+        created_at: iso(-4000), updated_at: iso(8000), started_at: iso(0), ended_at: finished ? iso(8000) : undefined,
+        terminal_reason: state === "failed" ? "Check failed" : "" }],
+      messages: [
+        { role: "user", message_id: "question", created_at: iso(-4000), content: "Check order discounts" },
+        ...(state === "completed" ? [{ role: "assistant", message_id: "answer", attachment_refs: [{turn_id: "current"}],
+          content: "Discounts are correct.", created_at: iso(8000) }] : []),
+      ],
+      turn_parts: { current: [
+        {kind: "tool", state: "committed", refs: { tool_name: "Read", file_path: "cart.ts" }},
+        {kind: "tool", state: "committed", refs: { tool_name: "Shell", command: "npm test", tool_call_id: "test" }},
+        ...(finished ? [{ kind: "tool_result", preview: "Checked cart totals", refs: { tool_call_id: "test" } }] : []),
+      ] },
+    } });
+  });
+  await page.goto("/?project=ui-review&page=chat");
+  await expect(page.getByTestId("mb-turn-user")).toHaveCount(1);
+  return { ...fixture, update(next: string) { state = next; } };
+}
+
+test("live activity folds into a stable duration with tool details and preserves the final answer", async ({ page }, info) => {
+  const { errors, update } = await conversation(page, "running");
+  const toggle = page.getByTestId("mb-response-toggle");
+  const reply = page.getByTestId("mb-turn-assistant");
+  await expect(toggle).toHaveText(/Working\s*·\s*\d+s/);
+  const initial = await toggle.innerText();
+  await expect.poll(() => toggle.innerText()).not.toBe(initial);
+  await expect(page.getByTestId("mb-response-latest")).toHaveText("npm test");
+  await expect(reply).not.toContainText("cart.ts");
+  await expect(reply).not.toContainText("example-model");
+  await page.screenshot({ path: info.outputPath("working.png") });
+  await toggle.click();
+  await expect(reply).toContainText("cart.ts");
+  update("completed");
+  await expect(toggle).toHaveText(/Worked for\s*8s/);
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(reply).toContainText("Discounts are correct.");
+  await expect(reply).not.toContainText(/Generating|Checkpoint saved|files? touched|npm test|example-model/);
+  await page.screenshot({ path: info.outputPath("completed.png") });
+  await toggle.focus();
+  await page.keyboard.press("Enter");
+  await expect(reply).toContainText("example-model");
+  await expect(reply.getByTestId("mb-part-card-shell")).toHaveCount(1);
+  await reply.getByTestId("mb-part-card-shell").getByRole("button").click();
+  await expect(reply).toContainText("Checked cart totals");
+  await toggle.click();
+  await expect(reply).not.toContainText("Checked cart totals");
+  await expect(toggle).toHaveText(/Worked for\s*8s/);
+  const edit = page.getByTitle("Edit from here");
+  await edit.focus();
+  await expect(edit.locator("..")).toHaveCSS("opacity", "1");
+  expect(errors).toEqual([]);
+});
+
+for (const [state, label] of [["waiting_input", "Waiting for your input"], ["cancelled", "Stopped"], ["failed", "Failed"]]) {
+  test(`narrow response preserves ${state} without presenting it as running`, async ({ page }, info) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const { errors } = await conversation(page, state);
+    const response = page.getByTestId("mb-response");
+    await expect(response).toContainText(label);
+    await expect(response).not.toContainText(/Working|npm test/);
+    if (state === "waiting_input") await expect(response).not.toContainText(/\d+s/);
+    else await expect(response).toContainText("8s");
+    if (state === "failed") {
+      const diagnostics = page.getByTestId("mb-diagnostics-current");
+      await expect(diagnostics).toContainText("Check failed");
+      await diagnostics.getByRole("button", { name: "Retry" }).click();
+      await expect(page.getByTestId("mb-composer-textarea")).toHaveValue("Check order discounts");
+    }
+    expect(await response.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBeTruthy();
+    await page.screenshot({ path: info.outputPath(state + ".png") });
+    expect(errors).toEqual([]);
+  });
+}

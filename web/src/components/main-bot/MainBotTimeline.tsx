@@ -1,10 +1,12 @@
+import { ResponseActivity } from "./ResponseActivity";
+import { TurnDiffSummary } from "./TurnDiffSummary";
+import { useUiPreferences } from "../../app/UiPreferences";
 import { DeliveryCard } from "./DeliveryCard";
 import { useDeliveries, type Delivery } from "./useThreadDelivery";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowDown,
-  Bot,
   Brain,
   Check,
   ChevronDown,
@@ -14,7 +16,6 @@ import {
   Eye,
   FileDiff,
   FileSearch,
-  GitBranch,
   GitFork,
   History,
   Layers,
@@ -31,7 +32,6 @@ import {
 } from "../../api/mainBotClient";
 import { MarkdownText } from "../agent-session/MarkdownText";
 import {
-  providerLabel,
   relativeTimeShort,
   type MainBotRenderedTurn,
   type MainBotTurnPart,
@@ -48,8 +48,6 @@ interface MainBotTimelineProps {
   onReplyTurn: (turn: MainBotRenderedTurn) => void;
   onForkTurn: (turn: MainBotRenderedTurn) => void;
   onEditRewindTurn: (turn: MainBotRenderedTurn) => void;
-  onOpenDiffSurface: () => void;
-  onOpenCheckpointsSurface: () => void;
   onPreviewHtml: (html: string) => void;
   onStarterSelect: (prompt: string, autoSend?: boolean) => void;
   onRetryPrompt: (prompt: string) => void;
@@ -96,6 +94,7 @@ function classifyPart(part: MainBotTurnPart): SemanticPartCategory {
 
 function SemanticPartCard({ part }: { part: MainBotTurnPart }) {
   const [expanded, setExpanded] = useState(false);
+  const { t } = useUiPreferences();
   const category = classifyPart(part);
   const label =
     part.title
@@ -117,7 +116,7 @@ function SemanticPartCard({ part }: { part: MainBotTurnPart }) {
     || part.file_path
     || part.summary
     || (category === "thinking" && body ? body.slice(0, 72) : "");
-  const status = String(part.status || part.state || "completed").toLowerCase();
+  const status = String(part.status || part.state || "").toLowerCase();
 
   const Icon =
     category === "shell"
@@ -140,15 +139,18 @@ function SemanticPartCard({ part }: { part: MainBotTurnPart }) {
       <button
         type="button"
         className="mb-part-summary"
-        aria-expanded={expanded}
+        aria-expanded={body ? expanded : undefined}
+        disabled={!body}
         onClick={() => setExpanded((v) => !v)}
       >
         <span className="mb-part-icon">
           <Icon size={13} strokeWidth={1.9} />
         </span>
-        <span className="mb-part-label">{label}</span>
+        <span className="mb-part-label">{category === "thinking" ? t("Thinking") : t(label)}</span>
         {detail && <span className="mb-part-detail mono">{detail}</span>}
-        <span className={`mb-part-status status-${status}`}>{status}</span>
+        {status && status !== "committed" && (
+          <span className={`mb-part-status status-${status}`}>{t(status)}</span>
+        )}
         {body ? (
           expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />
         ) : null}
@@ -231,6 +233,7 @@ function GenerationDiagnosticsCard({
 }) {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const { t } = useUiPreferences();
   const [diag, setDiag] = useState<MainBotTurnDiagnostics | null>(null);
   const [loadErr, setLoadErr] = useState("");
 
@@ -257,12 +260,12 @@ function GenerationDiagnosticsCard({
           onClick={toggle}
         >
           <AlertCircle size={14} />
-          <span>Generation interrupted · {fallbackError || "Inspect diagnostics"}</span>
+          <span>{fallbackError || t("Inspect diagnostics")}</span>
           {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
         </button>
         {onRetry && (
           <button type="button" className="mb-btn-ghost mb-btn-xs" onClick={onRetry}>
-            <RefreshCw size={12} /> Retry
+            <RefreshCw size={12} /> {t("Retry")}
           </button>
         )}
       </div>
@@ -331,12 +334,11 @@ export function MainBotTimeline({
   onReplyTurn,
   onForkTurn,
   onEditRewindTurn,
-  onOpenDiffSurface,
-  onOpenCheckpointsSurface,
   onPreviewHtml,
   onStarterSelect,
   onRetryPrompt,
 }: MainBotTimelineProps) {
+  const { t } = useUiPreferences();
   const scrollRef = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
   const isPinnedBottomRef = useRef(true);
@@ -503,9 +505,9 @@ export function MainBotTimeline({
             }
 
             const isUser = turn.role === "user";
-            const isFailed = turn.state === "failed" || turn.state === "interrupted";
-            const isStreaming = turn.state === "streaming" || turn.state === "running" || turn.state === "submitted";
-            const prevUserTurn = !isUser
+            const isFailed = ["failed", "interrupted", "abandoned"].includes(turn.state);
+            const isStreaming = turn.state === "streaming" || turn.state === "running";
+            const prevUserTurn = isFailed && !isUser
               ? [...turns.slice(0, idx)].reverse().find((t) => t.role === "user")
               : null;
 
@@ -522,12 +524,12 @@ export function MainBotTimeline({
                       <div className="mb-user-text">{turn.content}</div>
                     </div>
                     <div className="mb-turn-meta-bar is-user">
-                      <span className="mb-muted">{relativeTimeShort(turn.ts)}</span>
+                      <span className="mb-muted">{t(relativeTimeShort(turn.ts))}</span>
                       <div className="mb-turn-hover-actions">
                         <button
                           type="button"
                           className="mb-icon-btn"
-                          title="Copy message"
+                          title={t("Copy message")}
                           onClick={() => copyText(turn.id, turn.content)}
                         >
                           {copiedId === turn.id ? <Check size={12} /> : <Copy size={12} />}
@@ -535,7 +537,7 @@ export function MainBotTimeline({
                         <button
                           type="button"
                           className="mb-icon-btn"
-                          title="Reply quoting this turn"
+                          title={t("Reply quoting this turn")}
                           onClick={() => onReplyTurn(turn)}
                         >
                           <CornerUpLeft size={12} />
@@ -543,7 +545,7 @@ export function MainBotTimeline({
                         <button
                           type="button"
                           className="mb-icon-btn"
-                          title="Fork thread from here"
+                          title={t("Fork thread from here")}
                           onClick={() => onForkTurn(turn)}
                         >
                           <GitFork size={12} />
@@ -551,7 +553,7 @@ export function MainBotTimeline({
                         <button
                           type="button"
                           className="mb-icon-btn"
-                          title="Edit & Rewind"
+                          title={t("Edit from here")}
                           onClick={() => onEditRewindTurn(turn)}
                         >
                           <Pencil size={12} />
@@ -561,75 +563,31 @@ export function MainBotTimeline({
                   </div>
                 ) : (
                   <div className="mb-assistant-block">
-                    <div className="mb-assistant-head">
-                      <span className="mb-assistant-avatar" aria-hidden="true">
-                        <Bot size={14} strokeWidth={2} />
-                      </span>
-                      <span className="mb-assistant-name">Agent</span>
-                      {turn.backend && (
-                        <span className="mb-provider-chip">
-                          {providerLabel(turn.backend)}
-                          {turn.model ? ` · ${turn.model}` : ""}
-                        </span>
+                    <ResponseActivity key={isStreaming ? "live" : turn.state} turn={turn}>
+                      {turn.parts.length > 0 && (
+                        <div
+                          className="mb-parts-stack"
+                          data-testid={`mb-turn-parts-${turn.turnId || turn.id}`}
+                        >
+                          {turn.parts.map((part, pIdx) => (
+                            <SemanticPartCard
+                              key={part.part_id || `${turn.id}-p-${pIdx}`}
+                              part={part}
+                            />
+                          ))}
+                        </div>
                       )}
-                      {isStreaming && (
-                        <span className="mb-live-pulse">Generating…</span>
-                      )}
-                      <span className="mb-muted">{relativeTimeShort(turn.ts)}</span>
-                    </div>
+                    </ResponseActivity>
 
-                    {turn.parts.length > 0 && (
-                      <div
-                        className="mb-parts-stack"
-                        data-testid={`mb-turn-parts-${turn.turnId || turn.id}`}
-                      >
-                        {turn.parts.map((part, pIdx) => (
-                          <SemanticPartCard
-                            key={part.part_id || `${turn.id}-p-${pIdx}`}
-                            part={part}
-                          />
-                        ))}
-                      </div>
-                    )}
-
-                    {turn.content ? (
+                    {turn.content && (
                       <RichMessageBody
                         text={turn.content}
                         isStreaming={isStreaming}
                         onPreviewHtml={onPreviewHtml}
                       />
-                    ) : isStreaming ? (
-                      <div className="mb-streaming-dots" aria-label="Streaming response">
-                        <span /><span /><span />
-                      </div>
-                    ) : null}
-
-                    {(turn.touchedFiles?.length || turn.checkpointId) && (
-                      <div className="mb-turn-rollup">
-                        {turn.touchedFiles?.length ? (
-                          <button
-                            type="button"
-                            className="mb-rollup-pill"
-                            onClick={onOpenDiffSurface}
-                          >
-                            <GitBranch size={12} />
-                            <span>
-                              {turn.touchedFiles.length} {turn.touchedFiles.length === 1 ? "file" : "files"} touched · Inspect Diff
-                            </span>
-                          </button>
-                        ) : null}
-                        {turn.checkpointId && (
-                          <button
-                            type="button"
-                            className="mb-rollup-pill"
-                            onClick={onOpenCheckpointsSurface}
-                          >
-                            <History size={12} />
-                            <span>Checkpoint saved</span>
-                          </button>
-                        )}
-                      </div>
                     )}
+
+                    <TurnDiffSummary turnId={turn.turnId} />
 
                     {isFailed && turn.turnId && (
                       <GenerationDiagnosticsCard
@@ -644,12 +602,12 @@ export function MainBotTimeline({
                       />
                     )}
 
-                    <div className="mb-turn-meta-bar">
+                    {turn.content && <div className="mb-turn-meta-bar">
                       <div className="mb-turn-hover-actions">
                         <button
                           type="button"
                           className="mb-icon-btn"
-                          title="Copy reply"
+                          title={t("Copy reply")}
                           onClick={() => copyText(turn.id, turn.content)}
                         >
                           {copiedId === turn.id ? <Check size={12} /> : <Copy size={12} />}
@@ -657,7 +615,7 @@ export function MainBotTimeline({
                         <button
                           type="button"
                           className="mb-icon-btn"
-                          title="Quote reply"
+                          title={t("Quote reply")}
                           onClick={() => onReplyTurn(turn)}
                         >
                           <CornerUpLeft size={12} />
@@ -665,13 +623,13 @@ export function MainBotTimeline({
                         <button
                           type="button"
                           className="mb-icon-btn"
-                          title="Fork from this turn"
+                          title={t("Fork from this turn")}
                           onClick={() => onForkTurn(turn)}
                         >
                           <GitFork size={12} />
                         </button>
                       </div>
-                    </div>
+                    </div>}
                   </div>
                 )}
               </article>

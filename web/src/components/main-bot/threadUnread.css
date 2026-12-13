@@ -1,0 +1,24 @@
+.mb-thread-toggle { position: relative; }
+.mb-thread-toggle[data-unread="true"]::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  right: 2px;
+  width: 7px;
+  height: 7px;
+  background: var(--brand);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.mb-thread-row[data-unread="true"] .mb-thread-title { font-weight: var(--font-weight-semibold); }
+.mb-thread-row[data-unread="true"] .mb-thread-dot,
+.mb-thread-dot.dot-unread {
+  background: var(--brand);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--brand) 14%, transparent);
+}
+.mb-thread-progress {
+  color: var(--brand-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

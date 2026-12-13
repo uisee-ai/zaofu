@@ -838,10 +838,10 @@ export function MainBotComposer({
                     type="button"
                     className="mb-btn-force-stop mb-btn-sm"
                     data-testid="mb-force-stop-btn"
-                    title="Force terminate stuck run immediately"
+                    title={t("Force terminate stuck run immediately")}
                     onClick={() => void onForceStopRun()}
                   >
-                    <Square size={11} /> Force stop
+                    <Square size={11} /> {t("Force stop")}
                   </button>
                 ) : (
                   <button
@@ -850,15 +850,15 @@ export function MainBotComposer({
                     data-testid="mb-stop-btn"
                     title={
                       stopRequestedAt
-                        ? "Stopping… Force stop unlocks after 10s"
-                        : "Stop current generation"
+                        ? t("Stopping… Force stop unlocks after 10s")
+                        : t("Stop current generation")
                     }
                     onClick={() => {
                       if (!stopRequestedAt) setStopRequestedAt(Date.now());
                       void onStopRun();
                     }}
                   >
-                    <Square size={11} /> {stopRequestedAt ? "Stopping…" : "Stop"}
+                    <Square size={11} /> {t(stopRequestedAt ? "Stopping…" : "Stop")}
                   </button>
                 )}
                 <button
@@ -866,10 +866,10 @@ export function MainBotComposer({
                   className="mb-btn-primary mb-btn-sm"
                   data-testid="mb-queue-btn"
                   disabled={sending || Boolean(deliveryCheck) || !checkout.ready || (!draft.trim() && chips.length === 0)}
-                  title="Queue follow-up message"
+                  title={t("Queue follow-up message")}
                   onClick={() => void onSubmit("queue")}
                 >
-                  <CornerDownLeft size={12} /> Queue
+                  <CornerDownLeft size={12} /> {t("Queue")}
                 </button>
               </div>
             ) : (

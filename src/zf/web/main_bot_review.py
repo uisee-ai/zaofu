@@ -157,11 +157,51 @@ def review_rows(diff: dict[str, Any]) -> list[dict[str, Any]]:
     return rows
 
 
+def _turn_change_counts(state_dir: Path, cwd: Path, turns: list[dict[str, str]]) -> dict[str, dict[str, int]]:
+    """Count frozen tree pairs in one Git invocation, independent of later workspace edits."""
+    pairs = dict.fromkeys(
+        f"{row['base_tree']} {row['target_tree']}" for row in turns
+        if row["base_tree"] != row["target_tree"]
+        and all(re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", row[k]) for k in ("base_tree", "target_tree"))
+    )
+    if not pairs:
+        return {}
+    try:
+        raw = git_output(
+            cwd, "diff-tree", "-r", "--relative", "--no-renames", "--no-color", "--no-ext-diff",
+            "--no-textconv", "--numstat", "-z", "--stdin", *_scope(state_dir, cwd),
+            stdin=("\n".join(pairs) + "\n").encode(),
+        )
+    except RuntimeError:
+        # Missing history must not prevent a review of the current working tree.
+        return {}
+    result: dict[str, dict[str, int]] = {}
+    counts = None
+    # Each pair has an LF header, followed by NUL-delimited numstat rows. File names may contain LF.
+    for record in raw.split("\0"):
+        while record and record.partition("\n")[0] in pairs:
+            pair, _, record = record.partition("\n")
+            counts = result[pair] = {"files": 0, "additions": 0, "deletions": 0}
+        if not record:
+            continue
+        values = record.split("\t", 2)
+        if counts is None or len(values) != 3:
+            return {}
+        added, deleted, _ = values
+        counts["files"] += 1
+        if added.isdigit() and deleted.isdigit():
+            counts["additions"] += int(added)
+            counts["deletions"] += int(deleted)
+    return result
+
+
 def review_view(
     state_dir: Path, cwd: Path, *, project_id: str, thread_id: str, checkout_id: str,
     checkpoint_id: str = "", check_id: str = "",
 ) -> dict[str, Any]:
     turns = _turns(state_dir, cwd, project_id=project_id, thread_id=thread_id, checkout_id=checkout_id)
+    counts = _turn_change_counts(state_dir, cwd, turns)
+    summaries = [{**turn, "changes": counts.get(f"{turn['base_tree']} {turn['target_tree']}")} for turn in turns]
     with preview_workspace_tree(state_dir, cwd) as (tree, env):
         head = git_output(cwd, "rev-parse", "HEAD")
         checks = review_checks(
@@ -186,7 +226,7 @@ def review_view(
         diff["rows"] = review_rows(diff)
         del diff["diff"]
         return {
-            **diff, "turns": turns, "workspace_tree": tree, "checkout_id": checkout_id,
+            **diff, "turns": summaries, "workspace_tree": tree, "checkout_id": checkout_id,
             "checkpoint_id": checkpoint_id, "check_id": check_id, "stale": tree != target or head != target_head,
             "checks": checks, "tests": available_tests(state_dir, cwd, tree, env),
         }

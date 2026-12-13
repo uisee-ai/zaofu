@@ -66,7 +66,7 @@ _BUILTIN_SLASH_COMMANDS: tuple[dict[str, Any], ...] = (
 def _derive_thread_bucket(
     *,
     meta: dict[str, Any],
-    turns: list[dict[str, Any]],
+    latest: dict[str, Any],
     pending_interactions: list[dict[str, Any]],
 ) -> tuple[str, int]:
     """Derive Paseo/T3-aligned priority bucket: needs_you > failed > working > waiting > pinned/active > settled."""
@@ -74,8 +74,7 @@ def _derive_thread_bucket(
         return ("archived", 99)
     if pending_interactions:
         return ("needs_you", 0)
-    latest = turns[-1] if turns else None
-    latest_state = str((latest or {}).get("state") or "")
+    latest_state = str(latest.get("state") or "")
     if latest_state in {"waiting_input", "waiting_user", "waiting_approval"}:
         return ("needs_you", 0)
     if latest_state in {"failed", "interrupted"}:
@@ -238,7 +237,15 @@ def build_main_bot_router(
             include_archived=include_archived,
         )
         turns_store = AgentTurnStore(ctx.state_dir)
-        all_turns = turns_store.list_turns(project_id=project_id, conversation_id=conversation_id, limit=240)
+        heads: dict[str, dict[str, Any]] = {}
+
+        def recent_turns(pid: str, conv: str) -> list[dict[str, Any]]:
+            rows = turns_store.list_turns(project_id=pid, conversation_id=conv, limit=240, visible_only=True)
+            if len(rows) == 240:
+                heads.update(meta_store.visible_turn_heads(pid, conv))
+            return rows
+
+        all_turns = recent_turns(project_id, conversation_id)
         all_interactions = turns_store.list_interactions(project_id=project_id, conversation_id=conversation_id, limit=200)
         peer_pid = alias_project_id(project_id)
         if peer_pid:
@@ -255,7 +262,7 @@ def build_main_bot_router(
                     threads.append(peer_thread)
                     seen_tids.add(ptid)
             seen_turn_ids = {str(t.get("turn_id") or "") for t in all_turns}
-            for pt in turns_store.list_turns(project_id=peer_pid, conversation_id=peer_conv, limit=240):
+            for pt in recent_turns(peer_pid, peer_conv):
                 if str(pt.get("turn_id") or "") not in seen_turn_ids:
                     all_turns.append(pt)
             seen_inter_ids = {str(i.get("interaction_id") or "") for i in all_interactions}
@@ -323,9 +330,10 @@ def build_main_bot_router(
                 if reid and reid in seen_plan_events:
                     continue
                 t_pending.append(plan)
-            bucket, priority = _derive_thread_bucket(meta=meta, turns=t_turns, pending_interactions=t_pending)
+            # AgentTurnStore returns the newest turn first.
+            latest = heads.get(tid) or (t_turns[0] if t_turns else {})
+            bucket, priority = _derive_thread_bucket(meta=meta, latest=latest, pending_interactions=t_pending)
             counts[bucket] = counts.get(bucket, 0) + 1
-            latest = t_turns[-1] if t_turns else None
             from zf.runtime.control_actions_workbench import get_l1_thread_lock
 
             l1_lock = get_l1_thread_lock(ctx.state_dir, tid)
@@ -333,11 +341,12 @@ def build_main_bot_router(
                 **meta,
                 "bucket": bucket,
                 "priority": priority,
-                "turn_count": len(t_turns),
+                "turn_count": latest.get("turn_count", len(t_turns)),
+                "latest_turn_id": str(latest.get("turn_id") or ""),
                 "pending_count": len(t_pending),
-                "latest_state": str((latest or {}).get("state") or "idle"),
-                "latest_backend": str((latest or {}).get("backend") or ""),
-                "latest_updated_at": str((latest or {}).get("updated_at") or meta.get("updated_at") or ""),
+                "latest_state": str(latest.get("state") or "idle"),
+                "latest_backend": str(latest.get("backend") or ""),
+                "latest_updated_at": str(latest.get("updated_at") or meta.get("updated_at") or ""),
                 "l1_read_only_lock": l1_lock,
             })
         enriched.sort(key=lambda item: (item["priority"], item["pin_order"], item["latest_updated_at"]))

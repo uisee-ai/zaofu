@@ -288,6 +288,8 @@ def test_original_run_recovery_appears_only_for_the_current_attempt(tmp_path, mo
     assert correcting["operation_status"] == "repair_requested" and not correcting["verified"]
     assert correcting["repair_round"] == 1 and correcting["repair_cap"] == 2
     assert correcting["progress_event_id"] != executing["progress_event_id"]
+    assert correcting["steps"][-1]["status"] == "repair_requested"
+    assert correcting["steps"][-1]["event_id"] == correcting["progress_event_id"]
 
 
 def test_frozen_continuation_checks_operator_and_binding_then_links_successor(continuation_source, monkeypatch):
@@ -353,9 +355,50 @@ def test_new_writer_for_same_stage_supersedes_old_block_only_in_its_own_task(tmp
     dispatch("TASK", "replacement", "requested", "started")
     dispatch("TASK", "original", "failed")
     current, = feed(web)["items"]
+    assert {step["operation_id"] for step in current["steps"]} == {"replacement", "sibling"}
+    assert current["active_roles"] == ["dev-0"]
     assert current["operation_id"] == "replacement"
     assert current["status"] == current["operation_status"] == "running"
     assert current["attempt_id"] == "replacement-attempt" and not current["verified"]
+
+
+def test_inline_steps_show_only_this_runs_current_operations_and_active_roles(tmp_path):
+    state = tmp_path / "runtime"
+    state.mkdir()
+    (state / "kanban.json").write_text("[]")
+    log = EventLog(state / "events.jsonl")
+    log.append(ZfEvent(type="workflow.invoke.accepted", origin="kernel", payload={
+        "workflow_run_id": "run", "origin_binding": _binding("orders")}))
+    log.append(ZfEvent(type="task.pipeline.generation.admitted", origin="kernel", payload={
+        "workflow_run_id": "run", "schema_version": "task-pipeline-generation.v1", "task_map_generation": "G2"}))
+
+    def operation(task, operation_id, role, *kinds, run="run", origin="kernel", generation="G2"):
+        for kind in ("requested", *kinds):
+            log.append(ZfEvent(type="workflow.operation." + kind, origin=origin, task_id=task, payload={
+                "workflow_run_id": run, "operation_id": operation_id, "task_map_generation": generation,
+                "operation_type": "fanout_writer_child", "parent_stage_id": "impl", "role_instance": role,
+                "active_attempt_id": operation_id + "-attempt", "provider_session_id": "private-session",
+                "request_hash": "hash-" + operation_id,
+            }))
+
+    operation("A", "old", "obsolete", "started", generation="G1")
+    operation("A", "plan", "planner", "started", "settled")
+    operation("B", "one", "dev-0", "started")
+    operation("C", "two", "dev-1", "started")
+    operation("D", "queue", "dev-2")
+    operation("E", "forged", "forged", "started", origin="worker")
+    operation("F", "one", "foreign", "started", run="different")
+    web = app(state)
+    item, = feed(web)["items"]
+    assert set(item["active_roles"]) == {"dev-0", "dev-1"}
+    assert [(step["operation_id"], step["status"]) for step in item["steps"]] == [
+        ("plan", "settled"), ("one", "running"), ("two", "running"), ("queue", "requested")]
+    assert all(step["event_id"] for step in item["steps"])
+    assert "private-session" not in json.dumps(item)
+    log.append(ZfEvent(type="run.cancelled", origin="kernel", payload={"run_id": "run"}))
+    stopped, = feed(web)["items"]
+    assert stopped["active_roles"] == []
+    assert [step["operation_id"] for step in stopped["steps"]] == ["plan"]
 
 
 def test_preview_translates_local_only_csp_to_isolated_script_hashes(tmp_path):

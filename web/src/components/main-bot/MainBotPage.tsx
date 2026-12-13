@@ -1,3 +1,6 @@
+import { useChatSnapshots } from "./useChatSnapshots";
+import { TurnDiffContext } from "./TurnDiffSummary";
+import { useThreadUnread } from "./useThreadUnread";
 import { useThreadOverview } from "./useThreadOverview";
 import { DeliveryContext, useThreadDelivery, useThreadDraft } from "./useThreadDelivery";
 import { buildTerminalHandoff, terminalSessionId } from "./terminalHandoff";
@@ -27,9 +30,7 @@ import {
   compactMainBotThread,
   createMainBotThread,
   getMainBotMemory,
-  listMainBotCheckpoints,
   patchMainBotThread,
-  type MainBotCheckpoint,
   type MainBotMemoryResponse,
   type MainBotThreadSummary,
   type ThreadAttentionBucket,
@@ -102,7 +103,6 @@ export function MainBotPage({
   const { overview, activeThreadId, setActiveThreadId, includeArchived, setIncludeArchived, loadOverview } =
     useThreadOverview(projectId, onNeedsYouCountChange);
   const [lastRuntime, setRuntime] = useState<{scope: string; data: WebChatRuntime}>();
-  const [checkpoints, setCheckpoints] = useState<MainBotCheckpoint[]>([]);
   const [memory, setMemory] = useState<MainBotMemoryResponse | null>(null);
 
   // Composer state — default provider is Codex per owner preference
@@ -113,10 +113,6 @@ export function MainBotPage({
   // Local transient state (dividers, optimistic turns, rewind modal, review notes, side chat, preview html)
   const [localDividers, setLocalDividers] = useState<MainBotRenderedTurn[]>([]);
   const [optimisticTurns, setOptimisticTurns] = useState<MainBotRenderedTurn[]>([]);
-  const [rewindTarget, setRewindTarget] = useState<{
-    prompt?: string;
-    checkpoint: MainBotCheckpoint | null;
-  } | null>(null);
   const [reviewNotes, setReviewNotes] = useState<ReviewNote[]>([]);
   const [sideMessages, setSideMessages] = useState<SideChatMessage[]>([]);
   const [sideBusy, setSideBusy] = useState(false);
@@ -136,6 +132,9 @@ export function MainBotPage({
   const checkout = useChatCheckout(projectId, effectiveThreadId);
   const checkoutId = checkout.selected?.id;
   const delivery = useThreadDelivery(projectId, effectiveThreadId, events, checkout.selected);
+  const unread = useThreadUnread(projectId, activeThreadId, overview, delivery.feed, delivery.error);
+  const { checkpoints, loadCheckpoints, editFromHere, rewindTarget, setRewindTarget } =
+    useChatSnapshots(projectId, effectiveThreadId, checkoutId);
   const [submitted, setSubmitted] = useState("");
   const workflowEvent = events.find(event => event.type?.startsWith("workflow."));
   const history = useThreadWorkflows({ projectId, conversationId, threadId: effectiveThreadId },
@@ -208,16 +207,6 @@ export function MainBotPage({
   const review = useReviewDiff(projectId, effectiveThreadId, checkoutId);
   const { diff, loadDiff } = review;
 
-  const loadCheckpoints = useCallback(async () => {
-    if (!projectId || !effectiveThreadId) return;
-    try {
-      const res = await listMainBotCheckpoints(projectId, effectiveThreadId);
-      setCheckpoints(res.checkpoints || []);
-    } catch {
-      setCheckpoints([]);
-    }
-  }, [projectId, effectiveThreadId]);
-
   const loadMemory = useCallback(async () => {
     if (!projectId) return;
     try {
@@ -234,15 +223,14 @@ export function MainBotPage({
     void loadMemory();
   }, [projectId, loadMemory]);
 
-  // Reload thread-scoped runtime & checkpoints when switching threads
+  // Reset transient tools when switching threads.
   useEffect(() => {
     setLocalDividers([]);
     setOptimisticTurns([]);
     setPreviewSourceHtml("");
     setSideMessages([]);
     setMatched(null);
-    void loadCheckpoints();
-  }, [workflowScope, loadCheckpoints]);
+  }, [workflowScope]);
 
   useEffect(() => { void loadRuntime(); }, [loadRuntime]);
 
@@ -725,6 +713,10 @@ export function MainBotPage({
 
   return (
     <DeliveryContext.Provider value={delivery}>
+    <TurnDiffContext.Provider value={{ turns: diff?.turns, open: id => {
+      review.select(id);
+      openRightTabByUser("diff");
+    } }}>
     <div
       ref={shell}
       className={`mb-shell ${sidebarOpen ? "has-sidebar" : ""} ${rightOpen ? "has-right" : ""}`}
@@ -733,6 +725,7 @@ export function MainBotPage({
       {/* LEFT RAIL: Attention Sidebar */}
       {sidebarOpen && (
         <ThreadAttentionSidebar
+          unread={unread}
           projectId={projectId}
           threads={overview?.threads ?? []}
           counts={overview?.counts ?? EMPTY_COUNTS}
@@ -754,6 +747,7 @@ export function MainBotPage({
       {/* CENTER: Thread Header + Semantic Timeline + Dock/Composer */}
       <section className="mb-center-column" aria-label={t("Chat")}>
         <MainBotHeader
+          hasUnread={unread.size > 0}
           sidebarOpen={sidebarOpen}
           rightOpen={rightOpen}
           activeThread={activeThread}
@@ -798,16 +792,7 @@ export function MainBotPage({
             ]);
           }}
           onForkTurn={(turn) => void handleForkTurn(turn)}
-          onEditRewindTurn={(turn) => {
-            const matched = checkpoints.find((c) => c.thread_id === effectiveThreadId && (
-              (turn.messageId && c.message_id === turn.messageId)
-              || (turn.checkpointId && c.checkpoint_id === turn.checkpointId)
-              || (turn.turnId && c.turn_id === turn.turnId)
-            ));
-            setRewindTarget({ prompt: turn.content, checkpoint: matched ?? null });
-          }}
-          onOpenDiffSurface={() => openRightTabByUser("diff")}
-          onOpenCheckpointsSurface={() => openRightTabByUser("checkpoints")}
+          onEditRewindTurn={editFromHere}
           onPreviewHtml={(html) => {
             setPreviewSourceHtml(html);
             openRightTabByUser("preview");
@@ -987,6 +972,7 @@ export function MainBotPage({
         />
       )}
     </div>
+    </TurnDiffContext.Provider>
     </DeliveryContext.Provider>
   );
 }

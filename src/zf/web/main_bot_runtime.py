@@ -23,7 +23,8 @@ from zf.core.config.provider_registry import (
 )
 from zf.core.security.redaction import redact_obj, redact_text
 from zf.web.agent_artifact_store import AgentArtifactStore
-from zf.web.agent_runtime_db import digest_json, transaction, utc_now
+from zf.web.agent_runtime_db import connect, digest_json, transaction, utc_now
+from zf.web.agent_turn_contract import TURN_TERMINAL_STATES
 from zf.web.agent_turn_store import AgentTurnStore
 from zf.web.main_bot_threads import (
     MainBotThreadMetaStore,
@@ -517,6 +518,24 @@ def reorder_queued_items(
 
 # ── 5. Turn Parts Hydration & Structured Diagnostics (MB8) ───────────────────
 
+def hydrate_turn_times(turns: AgentTurnStore, rows: list[dict[str, Any]]) -> None:
+    """Project wall time from first claim through settlement, excluding the initial queue."""
+    if not rows:
+        return
+    ids = [row["turn_id"] for row in rows]
+    placeholders = ",".join("?" for _ in ids)
+    with connect(turns.state_dir) as conn:
+        starts = dict(conn.execute(
+            f"SELECT turn_id, created_at FROM webchat_attempt WHERE attempt_no=1 AND turn_id IN ({placeholders})",
+            ids,
+        ))
+    for row in rows:
+        if start := starts.get(row["turn_id"]):
+            row["started_at"] = start
+            if row["state"] in TURN_TERMINAL_STATES:
+                row["ended_at"] = row["updated_at"]
+
+
 def hydrate_recent_turn_parts(
     turns: AgentTurnStore,
     turn_rows: list[dict[str, Any]],
@@ -526,7 +545,8 @@ def hydrate_recent_turn_parts(
 ) -> dict[str, list[dict[str, Any]]]:
     """Hydrate persisted `webchat_part` records so page refresh never drops tool/thinking traces."""
     hydrated: dict[str, list[dict[str, Any]]] = {}
-    for row in turn_rows[-max_turns:]:
+    # AgentTurnStore.list_turns returns the newest turn first.
+    for row in turn_rows[:max_turns]:
         tid = str(row.get("turn_id") or "")
         if not tid:
             continue
@@ -590,6 +610,7 @@ __all__ = [
     "execute_thread_clear",
     "execute_thread_compact",
     "hydrate_recent_turn_parts",
+    "hydrate_turn_times",
     "invalidate_model_catalog_cache",
     "provider_model_catalog",
     "reorder_queued_items",

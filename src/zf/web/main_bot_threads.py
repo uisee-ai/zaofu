@@ -266,6 +266,29 @@ class MainBotThreadMetaStore:
         finally:
             conn.close()
 
+    def visible_turn_heads(self, project_id: str, conversation_id: str) -> dict[str, dict[str, Any]]:
+        """Read each thread's latest visible turn when the recent activity page is full."""
+        with closing(connect(self.state_dir)) as conn:
+            rows = conn.execute(
+                """
+                SELECT thread_id, turn_id, state, backend, updated_at, turn_count FROM (
+                  SELECT t.thread_id, t.turn_id, t.state, t.backend, t.updated_at,
+                    COUNT(*) OVER (PARTITION BY t.thread_id) AS turn_count,
+                    ROW_NUMBER() OVER (
+                      PARTITION BY t.thread_id ORDER BY t.created_at DESC, t.rowid DESC
+                    ) AS position
+                  FROM webchat_turn t
+                  WHERE t.project_id = ? AND t.conversation_id = ?
+                    AND NOT EXISTS (
+                      SELECT 1 FROM webchat_message m WHERE m.message_id = t.input_message_id
+                        AND m.project_id = t.project_id AND m.thread_id = t.thread_id AND m.hidden = 1
+                    )
+                ) WHERE position = 1
+                """,
+                (project_id, conversation_id),
+            )
+            return {row["thread_id"]: dict(row) for row in rows}
+
     def index_message(
         self,
         *,

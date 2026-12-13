@@ -93,7 +93,7 @@ const SURFACE_TABS: Array<{ id: MainBotSurfaceTab; label: string; title: string;
   { id: "prd", label: "PRD", title: "PRD Preview, Diff & Approval", icon: FileText },
   { id: "workflow", label: "Workflow", title: "Workflow Preview & Graph", icon: Layers },
   { id: "files", label: "Files", title: "Project Files Explorer", icon: FolderSearch },
-  { id: "checkpoints", label: "Saved", title: "Git Ref Checkpoints & Rewind", icon: History },
+  { id: "checkpoints", label: "Snapshot history", title: "Snapshot history", icon: History },
   { id: "memory", label: "Memory", title: "operator/MEMORY.md & Audit", icon: Brain },
   { id: "side_chat", label: "/btw", title: "Isolated Side Chat (/btw)", icon: MessageSquareDashed },
   { id: "preview", label: "HTML", title: "Safe Prologue-CSP HTML Preview", icon: Eye },
@@ -282,9 +282,9 @@ export function MainBotRightSurface({
     setCheckpointBusy("create");
     setCheckpointNotice("");
     try {
-      await createMainBotCheckpoint(projectId, threadId, "Manual snapshot", checkoutId);
+      await createMainBotCheckpoint(projectId, threadId, t("Manual snapshot"), checkoutId);
       await onRefreshCheckpoints();
-      setCheckpointNotice("Snapshot captured under hidden refs/zf-checkpoints.");
+      setCheckpointNotice(t("Snapshot created."));
     } catch (err) {
       setCheckpointNotice(err instanceof Error ? err.message : "Failed to snapshot");
     } finally {
@@ -308,7 +308,7 @@ export function MainBotRightSurface({
       <header className="mb-surface-header">
         <div ref={tabs} className="mb-surface-tabs" role="tablist" aria-label="Context tabs">
           {SURFACE_TABS.map((tab) => {
-            if (tab.id !== activeTab && !["diff", "operations", "files", "checkpoints"].includes(tab.id)) return null;
+            if (tab.id !== activeTab && !["diff", "operations", "files"].includes(tab.id)) return null;
             const Icon = tab.icon;
             const isSelected = activeTab === tab.id;
             const badge =
@@ -447,7 +447,7 @@ export function MainBotRightSurface({
           data-testid="mb-pane-checkpoints"
         >
           <div className="mb-pane-toolbar">
-            <span className="mb-pane-title">Git Ref Checkpoints</span>
+            <span className="mb-pane-title">{t("Snapshot history")}</span>
             <button
               type="button"
               className="mb-btn-primary mb-btn-sm"
@@ -456,7 +456,7 @@ export function MainBotRightSurface({
               onClick={() => void handleCreateCheckpoint()}
             >
               <Plus size={12} />
-              <span>Snapshot now</span>
+              <span>{t("Snapshot now")}</span>
             </button>
           </div>
           {checkpointNotice && (
@@ -470,9 +470,9 @@ export function MainBotRightSurface({
                 <article key={chk.checkpoint_id} className="mb-checkpoint-card">
                   <div className="mb-checkpoint-head">
                     <span className="mb-checkpoint-title">
-                      {chk.prompt_preview || "Turn checkpoint"}
+                      {chk.prompt_preview || t("Turn snapshot")}
                     </span>
-                    <span className="mb-muted">{relativeTimeShort(chk.created_at)}</span>
+                    <span className="mb-muted">{t(relativeTimeShort(chk.created_at))}</span>
                   </div>
                   <div className="mb-checkpoint-meta mono">
                     <span>tree {chk.tree_sha.slice(0, 8)}</span>
@@ -496,9 +496,9 @@ export function MainBotRightSurface({
           ) : (
             <div className="mb-surface-empty">
               <History size={20} strokeWidth={1.6} />
-              <p>No checkpoints yet.</p>
+              <p>{t("No snapshots yet.")}</p>
               <span className="mb-muted">
-                Every writable turn automatically snapshots your working tree under hidden refs/zf-checkpoints without polluting git branches.
+                {t("A snapshot is taken before an editable turn. You can also create one manually.")}
               </span>
             </div>
           )}
