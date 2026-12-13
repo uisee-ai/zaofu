@@ -427,7 +427,7 @@ def test_prod_controller_profiles_wire_yoke_and_enforcement():
     ).read_text(encoding="utf-8")
     assert "dependencies: []" in wrapper
     assert "Clean staging" in wrapper
-    assert "Deliver exact revision" in wrapper
+    assert "`source_commit` = `git rev-parse HEAD`" in wrapper
     assert "tdd-evidence" in wrapper
     assert "incremental-delivery" not in wrapper
     assert "debugging-triage" not in wrapper
