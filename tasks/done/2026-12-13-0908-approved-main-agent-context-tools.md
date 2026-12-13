@@ -1,6 +1,7 @@
 # Main Agent 对话工具、需求审核与工作流进度
 
-> 状态: active
+> 状态: done
+> 实现 commit: 2dbc8496 feat: surface chat reviews on demand and distinguish terminal handoffs
 
 用户已批准本轮 P0–P1。范围为 Web 对话、上下文面板与终端接续，沿用已有动作和权限校验。使用说明见[对话中的需求和工作流](../../docs/manual/06-web-observability-e2e.md)。
 
@@ -14,3 +15,13 @@
 - 在中英文界面及窄屏检查工具 -> verify: 菜单可关闭、操作可见、输入草稿保留。
 
 本地实现记录位于 `docs/impl/main-agent-context-tools.md`。浏览器验证采用隔离的模拟 API。
+
+## 验收结果
+
+- 以 `d4f33f24` 为基线，Web 构建、分块预算、类型检查、90 个 Web 单元测试文件、10 项指令契约测试和双语手册检查均通过。
+- Docker Chromium 主回归 38/38，终端引用 2/2。覆盖历史恢复、过期版本、跨对话隔离、已受理请求防重、阶段切换和终端身份绑定。
+- 双语布局 6/6。1440、603、390 像素下各检查中英文界面，合计 60 个画面。留存 46 份 Trace 和 46 份录像。
+- 首轮发现切换对话丢失待审批项定位，修复后复测通过。终端引用到任务的测试在基线同样失败，已补齐模型目录模拟数据并保留原有业务断言。
+- 浏览器采用模拟 API，未启动真实模型或终端进程，未在已登录项目发起审批。本次仅变更前端和文档，未跑后端全量回归。
+
+本地验收目录为 `reports/main-agent-context-20261213/`。其中 `index.html` 提供可切换的界面截图，`run.json` 记录验证结果，`docker/README.md` 索引浏览器证据，`submitted-source.json` 记录提交与验收一致的 29 个 Web 文件摘要。
