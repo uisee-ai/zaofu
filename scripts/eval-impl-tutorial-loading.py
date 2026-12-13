@@ -49,7 +49,7 @@ def prepare(directory, config, role, deferred, declared):
     entry.write_text("".join(lines))
     # Exercise the production stage/pool/profile/task composition before materialization.
     role = _effective_pipeline_role(
-        SimpleNamespace(state_dir=directory / "state", project_root=project), role,
+        SimpleNamespace(state_dir=directory / "state", project_root=ROOT, config=config), role,
         workflow_run_id="tutorial-study", task_map_generation="generation-1", stage="impl",
         policy=task_pipeline_policy(config, flow_kind="prd"),
         task=Task(id="tutorial-task", title="Implementation handoff", skills_required=list(declared)),

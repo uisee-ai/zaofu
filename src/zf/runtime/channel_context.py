@@ -8,7 +8,10 @@ from pathlib import Path
 from typing import Any
 
 from zf.core.security.redaction import redact_obj
-from zf.runtime.channel_contracts import normalize_channel_skill_refs, normalize_permission_profile
+from zf.runtime.channel_contracts import (
+    MAX_DIRECT_CHANNEL_SKILLS, MAX_RESOLVED_CHANNEL_SKILLS, normalize_channel_skill_refs, normalize_permission_profile,
+)
+from zf.runtime.sidecar_refs import SidecarRefError
 from zf.runtime.channel_roles import (
     load_role_definition_excerpt,
     normalize_role_context_ref,
@@ -25,6 +28,7 @@ from zf.runtime.channel_question_graph import (
 from zf.runtime.channel_semantic_sources import DEFAULT_MAX_SEMANTIC_SOURCE_CHARS, build_semantic_source_bundle
 from zf.runtime.channel_templates import CHANNEL_TEMPLATES
 from zf.runtime.channel_skill_context import load_channel_skill_guidance, phase_omissions
+from zf.runtime.channel_method_policy import project_selected_guidance, stage_selection
 
 
 def build_channel_context_pack(
@@ -58,12 +62,14 @@ def build_channel_context_pack(
     normalized_permission_profile = normalize_permission_profile(permission_profile)
     safe_role_context_ref = normalize_role_context_ref(role_context_ref)
     safe_skill_refs = normalize_channel_skill_refs(skill_refs)
+    if isinstance(resolved_skill_refs, list) and len(resolved_skill_refs) > MAX_RESOLVED_CHANNEL_SKILLS:
+        raise SidecarRefError("budget_exceeded", "channel skill closure exceeds 64 methods", ref="skills/")
     safe_resolved_skill_refs = (
         [
             redact_obj(item)
             for item in resolved_skill_refs
             if isinstance(item, dict)
-        ][:8]
+        ]
         if isinstance(resolved_skill_refs, list)
         else []
     )
@@ -105,18 +111,28 @@ def build_channel_context_pack(
         or trigger_refs.get("cross_review_request_id")
         or trigger_refs.get("consensus_review_id")
     )
+    discussion = (channel or {}).get("discussion") or {}
+    mode = session.get("product_mode") or discussion.get("mode")
+    selected = stage_selection(
+        mode=mode, role=channel_role, member=member_profile, definition=role_definition,
+        bindings=safe_resolved_skill_refs, blind=blind, triggers=trigger_refs, project_root=project_root,
+    )
+    # Verify the entire frozen closure before omitting anything from the model's input.
     skill_guidance = (
         load_channel_skill_guidance(
             safe_resolved_skill_refs, state_dir=Path(state_dir),
             project_root=project_root,
         )
-        if requires_complete_ledger and state_dir is not None
+        if (requires_complete_ledger or (blind and selected)) and state_dir is not None
         else []
     )
-    if skill_guidance:
-        discussion = (channel or {}).get("discussion") or {}
+    if selected is not None:
+        skill_guidance = project_selected_guidance(
+            skill_guidance, selected, blind=blind, triggers=trigger_refs,
+        )
+    elif skill_guidance:
         omitted = phase_omissions(
-            session.get("product_mode") or discussion.get("mode"),
+            mode,
             channel_role, member_profile, role_definition, trigger_refs, safe_resolved_skill_refs,
         )
         skill_guidance = [row for row in skill_guidance if row["logical_ref"] not in omitted]
@@ -287,7 +303,8 @@ def build_channel_context_pack(
             "max_text_chars": profile_limits["max_text_chars"],
             "max_role_definition_chars": profile_limits["role_definition_chars"],
             "max_question_entries": profile_limits["question_entries"],
-            "max_skill_refs": 8,
+            "max_skill_refs": MAX_DIRECT_CHANNEL_SKILLS,
+            "max_resolved_skill_refs": MAX_RESOLVED_CHANNEL_SKILLS,
             "selected_messages": len(selected),
             "selected_questions": len(question_ledger),
             "frontier_questions": len(frontier),
@@ -337,7 +354,7 @@ def _skill_metadata(skill_refs: list[str]) -> list[dict[str, str]]:
             "source": "channel_member",
             "status": "referenced",
         }
-        for ref in skill_refs[:8]
+        for ref in skill_refs[:MAX_DIRECT_CHANNEL_SKILLS]
     ]
 
 

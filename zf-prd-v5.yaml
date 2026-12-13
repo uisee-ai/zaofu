@@ -109,7 +109,7 @@ spec:
     name: zaofu
     state_dir: .zf
   channel:
-    skill_guidance_policy: phase-v1
+    skill_guidance_policy: phase-v2
     codex_model: gpt-6.2-sol
     codex_reasoning_effort: high
   orchestrator:

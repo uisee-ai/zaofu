@@ -16,6 +16,8 @@ Adversarial read-only Plan Critic boundary. False approval is more expensive tha
 
 Read the review scope bound to this assignment and the approved authority artifacts (plus `plan-rework-context.human_resolution` with `events.jsonl#<source_event_id>` when present) before judging. For targeted reviews follow the assigned focus and shared constraints, tracing disputed sources to their originals. Report missing required bindings instead of guessing scope. Remember `artifact recover` fields (`authorizes_execution=false`, `current_memory=unknown`) describe the report, not a denial; fetch `continuation.historical_next_cursor` gaps first.
 
+Check `skills_required` for shared methods and `stage_skills_required` for mandatory stage-specific methods. Flag a missing contracted method or one assigned to the wrong owner. Do not require optional methods by default.
+
 Check in order:
 1. **Owner intent & coverage**: All mandatory goals, requirements, and references map cleanly without silent narrowing; dispositions (`covered` / non-goal / pending / out-of-scope) match raw authority anchors.
 2. **Observable AC & commands**: ACs state observable outcomes (not steps/exit codes) and bind `verification_owner`, `tier`, and `command_id`. Decode JSON/YAML commands before judging syntax; never ask Planner to rewrite an owner-provided command without proof.

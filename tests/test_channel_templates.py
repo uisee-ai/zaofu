@@ -1739,3 +1739,50 @@ def test_template_invitation_projects_qualified_policy_into_a_frozen_provider_pa
         "skills/zf-channel-discussion-participant/SKILL.md", "skills/zf-channel-discussion-synthesizer/SKILL.md",
         "skills/zf-requirement-reconciliation/SKILL.md",
     }
+
+
+def test_phase_v2_frozen_member_delivers_independent_lens_then_review(tmp_path):
+    from zf.runtime.channel_context import build_channel_context_pack
+    from zf.runtime.channel_provider_prompt import build_channel_provider_prompt
+
+    config = ZfConfig(project=ProjectConfig(name="target"), channel=ChannelConfig(skill_guidance_policy="phase-v2"))
+    state, _, writer, service = _runtime(tmp_path, config=config)
+    result = _execute(service, writer, "channel-create-from-template", {
+        "template_id": "architecture-review", "channel_id": "ch-stages",
+        "overrides": {"backend": "codex", "discussion_mode": "multi_lens"},
+    })
+    assert result["ok"], result
+    channel = project_channel(state, "ch-stages")
+    channel["discussions"] = {"main": {"product_mode": "multi_lens", "requirement_message_id": "initial"}}
+
+    def render(role, phase):
+        member = next(m for m in channel["members"] if m["member_id"] == role)
+        message = {"message_id": phase, "thread_id": "main", "role": "user", "text": "Review scope",
+                   "refs": {} if phase == "initial" else {phase: "r1"}}
+        channel["messages"] = [{"message_id": "pre", "thread_id": "main", "role": "assistant",
+                                "text": "UNSEEN_PEER_OPINION"}, message]
+        pack = build_channel_context_pack(channel, channel_id="ch-stages", thread_id="main",
+            trigger_message_id=phase, target_member_id=role, channel_role=role,
+            skill_refs=member["skill_refs"], resolved_skill_refs=member["resolved_skill_refs"],
+            role_context_ref=member["role_context_ref"], profile_binding=member, state_dir=state, project_root=tmp_path)
+        channel["context_packs"] = {pack["context_pack_id"]: pack}
+        prompt = build_channel_provider_prompt(channel=channel, member=member, message=message,
+                                              request={"context_pack_id": pack["context_pack_id"]})
+        assert "Do not call tools" in prompt
+        if phase in ("initial", "adaptive_next_round_id"):
+            assert "UNSEEN_PEER_OPINION" not in prompt
+        return {r["logical_ref"].split("/")[1] for r in pack["skill_guidance"]}, prompt
+
+    blind, prompt = render("security_reviewer", "initial")
+    assert "zf-channel-security-review" in blind and "Review Lens" in prompt
+    assert "zf-document-reading" not in blind
+    assert "zf-project-suggest" in render("arch", "adaptive_next_round_id")[0]
+    dedup, _ = render("arch", "question_dedup_request_id")
+    review, _ = render("arch", "cross_review_request_id")
+    synthesis, _ = render("arch", "synthesis_request_id")
+    assert "zf-browser-e2e-contract" not in dedup | review
+    assert "zf-requirement-reconciliation" in dedup
+    assert "zf-channel-discussion-synthesizer" not in review
+    assert len(synthesis) == 6 and "zf-browser-e2e-contract" in synthesis
+    consensus, _ = render("arch", "consensus_review_id")
+    assert "zf-project-suggest" in consensus and "zf-channel-discussion-synthesizer" not in consensus

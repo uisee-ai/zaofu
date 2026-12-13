@@ -38,18 +38,14 @@ def render_skill_briefing_section(
     lines = [
         "## Enabled Skills",
         "",
-        "Use only the matching `zf.yaml` skills below. This index contains "
-        "metadata, not skill bodies; full provenance remains in the runtime "
-        "skills manifest.",
+        "Use only listed skills. Follow their `SKILL.md` instructions.",
     ]
     if auto_lines:
         lines.extend([
             "",
             "### Auto-Injected Skills (Required)",
             "",
-            "Invoke or read every skill in this subsection before substantive "
-            "stage work. Their materialized `SKILL.md` bodies are active "
-            "instructions.",
+            "Invoke or read every skill in this section before stage work.",
             *auto_lines,
         ])
     if demand_lines:
@@ -57,8 +53,7 @@ def render_skill_briefing_section(
             "",
             "### Load-On-Demand Skills",
             "",
-            "Load a skill in this subsection only when its description matches "
-            "the current task.",
+            "Load only when the description matches this task.",
             *demand_lines,
         ])
     lines.append("")

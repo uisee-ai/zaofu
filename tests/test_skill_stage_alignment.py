@@ -1,0 +1,137 @@
+"""End-to-end boundaries from member contracts and task declarations to model input."""
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from zf.core.config.schema import ZfConfig
+from zf.core.skills.provenance import build_skill_lock_entries
+from zf.core.task.schema import Task
+from zf.runtime.channel_context import build_channel_context_pack
+from zf.runtime.channel_contracts import (
+    active_channel_resolved_skill_refs, validate_channel_member_contract,
+)
+from zf.runtime.channel_skill_materialization import _materialize_channel_skill_refs
+from zf.runtime.sidecar_refs import SidecarRefError
+from zf.runtime.skill_briefing import render_skill_briefing_section
+from zf.runtime.task_pipeline_runtime import _effective_pipeline_role
+from tests.test_role_lifecycle_runtime import _runtime
+
+
+def write_method(project: Path, name: str, dependencies=()):
+    method = project / "skills" / name / "SKILL.md"
+    method.parent.mkdir(parents=True, exist_ok=True)
+    method.write_text(f"---\nname: {name}\ndescription: Method {name}\ndependencies: {list(dependencies)}\n---\n{name}")
+    return method
+
+
+def test_channel_dependencies_survive_direct_limit(tmp_path):
+    direct = [f"skills/m{i}/SKILL.md" for i in range(6)]
+    for i in range(9):
+        last = write_method(tmp_path, f"m{i}", ["m6", "m7", "m8"] if i == 0 else [])
+    state = tmp_path / "state"
+    missing, refs = _materialize_channel_skill_refs(
+        direct, project_root=tmp_path, state_dir=state, config=ZfConfig(),
+    )
+    assert not missing and len(refs) == 9
+    active = active_channel_resolved_skill_refs(refs, discussion_mode="multi_lens")
+
+    def pack(entries):
+        return build_channel_context_pack(
+            {"messages": [{"message_id": "m", "thread_id": "main", "role": "user",
+                           "text": "review", "refs": {"cross_review_request_id": "x"}}]},
+            channel_id="ch", thread_id="main", target_member_id="arch", trigger_message_id="m",
+            project_root=tmp_path, state_dir=state, skill_refs=direct, resolved_skill_refs=entries,
+        )
+
+    assert len(pack(active)["skill_guidance"]) == 9
+    assert pack(active)["skill_guidance"][-1]["content"].endswith("m8")
+    last.write_text("drift")
+    with pytest.raises(SidecarRefError) as changed:
+        pack(active)
+    assert changed.value.code == "hash_mismatch"
+    with pytest.raises(SidecarRefError) as excess:
+        pack(refs * 8)
+    assert excess.value.code == "budget_exceeded"
+
+
+def test_direct_overflow_rejected_before_normalization():
+    payload = {"member_id": "agent", "member_type": "provider_agent", "provider": "codex",
+               "channel_role": "arch", "skill_refs": [f"m{i}" for i in range(8)]}
+    assert not validate_channel_member_contract(payload)
+    payload["skill_refs"].append("m8")
+    assert "8" in validate_channel_member_contract(payload)
+
+
+def test_shared_and_stage_requirements_override_lazy_role_only_for_new_binding(tmp_path):
+    runtime, base, _ = _runtime(tmp_path)
+    for name in ("common", "build", "checks", "optional"):
+        write_method(runtime.project_root, name)
+    role = replace(base, skills=["optional", "common"], skill_loading={"common": "on_demand"})
+    task = Task(id="sample", skills_required=["common"],
+                stage_skills_required={"impl": ["build"], "verify": ["checks"]})
+    for stage, expected, excluded in (("impl", "build", "checks"), ("verify", "checks", "build")):
+        effective = _effective_pipeline_role(
+            runtime, role, workflow_run_id="run", task_map_generation="v1",
+            policy={}, stage=stage, task=task,
+        )
+        entries = build_skill_lock_entries(project_root=runtime.project_root, state_dir=runtime.state_dir,
+                                           role=effective, config=runtime.config)
+        assert {x.name for x in entries if x.auto_inject} == {"common", expected}
+        assert {x.name for x in entries if x.load_on_demand} == {"optional"}
+        briefing = "\n".join(render_skill_briefing_section(effective, entries))
+        required, lazy = briefing.split("### Load-On-Demand Skills")
+        assert f"/{expected}" in required and "/common" in required
+        assert "/optional" in lazy and f"/{excluded}" not in briefing
+    assert role.skill_loading == {"common": "on_demand"}
+    from zf.runtime.task_pipeline_runtime import TaskPipelineWaiting
+
+    (runtime.project_root / "skills/common/SKILL.md").unlink()
+    with pytest.raises(TaskPipelineWaiting, match="common"):
+        _effective_pipeline_role(runtime, role, workflow_run_id="run", task_map_generation="new",
+                                 policy={}, stage="verify", task=task)
+
+
+def test_stock_flow_checks_every_member_and_preserves_blindness():
+    import runpy
+
+    root = Path(__file__).resolve().parents[1]
+    study = runpy.run_path(str(root / "scripts/eval-skill-stages.py"))
+    for name in ("zf.yaml", "zf-prd-v5.yaml"):
+        cfg = study["load_config"](root / name)
+        assert cfg.channel.skill_guidance_policy == "phase-v2"
+        report = study["evaluate"](cfg)
+        assert report["failures"] == 0 and report["outcomes"] is None
+        assert len(report["workflow"]) == 4 and len(report["channels"]) == 25 * 6
+        for row in report["channels"]:
+            if row["phase"] == "initial":
+                assert not row["full"]["methods"]
+                assert row["candidate"]["methods"] and not row["candidate"]["peer_leak"]
+            if row["phase"] in ("question_dedup_request_id", "cross_review_request_id"):
+                assert row["candidate"]["bytes"] <= row["full"]["bytes"]
+                assert "zf-browser-e2e-contract" not in row["candidate"]["methods"]
+        for phase in ("question_dedup_request_id", "cross_review_request_id"):
+            pairs = [r for r in report["channels"] if r["phase"] == phase]
+            assert sum(r["candidate"]["bytes"] for r in pairs) < sum(r["full"]["bytes"] for r in pairs)
+
+
+def test_quality_requires_independent_paired_receipts(tmp_path):
+    import runpy
+    import hashlib
+    import json
+
+    script = Path(__file__).resolve().parents[1] / "scripts/eval-skill-stages.py"
+    review = runpy.run_path(str(script))["reviewed_outcomes"]
+    path = tmp_path / "reviews.json"
+    arms = {}
+    for arm in ("original", "candidate"):
+        (tmp_path / arm).write_text(arm)
+        arms[arm] = dict(receipt=arm, sha256=hashlib.sha256(arm.encode()).hexdigest(),
+                         independent=["a", "a"], detected=["x"], retained=["a"], first_pass=False, rework=1)
+    path.write_text(json.dumps([dict(id="a", reviewer="independent", points=["a", "b"], conflicts=["x"], arms=arms)]))
+    row, other = review(path)
+    assert row["duplicate_rate"] == other["synthesis_omission"] == row["independent_coverage"] == 0.5
+    assert row["conflict_recall"] == 1 and row["rework"] == 1
+    (tmp_path / "original").write_text("changed")
+    with pytest.raises(ValueError, match="receipt"):
+        review(path)

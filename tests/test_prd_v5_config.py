@@ -40,7 +40,7 @@ def test_versioned_prd_v5_production_config_loads_the_blocking_pipeline(
     assert config.runtime.run_manager.source_repair.model_reasoning_effort == "high"
     assert config.runtime.evolution.model == "gpt-6.2-sol"
     assert config.runtime.evolution.model_reasoning_effort == "high"
-    assert config.channel.skill_guidance_policy == "phase-v1"
+    assert config.channel.skill_guidance_policy == "phase-v2"
     for role_id in ("product_analyst", "technical_analyst", "risk_critic", "synthesizer"):
         assert next(role.skills for role in config.roles if role.instance_id == role_id) == ["zf-project-suggest"]
     assert config.channel.codex_model == "gpt-6.2-sol"

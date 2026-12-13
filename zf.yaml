@@ -1,9 +1,6 @@
-# ZaoFu repository default workflow.
-#
-# Keep this file project-thin. The shared controller profile owns runtime,
-# skill bundles, evidence gates, durable call results, and Goal closure. This
-# root config defaults to the standard PRD product-delivery workflow; use the
-# sibling issue/refactor controller YAMLs for focused fixes or parity work.
+# Default PRD delivery. Sibling issue/refactor controllers handle fixes and parity work.
+# The shared profile owns runtime, skill bundles, evidence gates, durable call results
+# and Goal closure. Keep project overrides here.
 apiVersion: zaofu.dev/v1
 kind: PrdFlow
 metadata:
@@ -29,6 +26,8 @@ spec:
   project:
     name: zaofu
     state_dir: .zf
+  channel:
+    skill_guidance_policy: phase-v2
   orchestrator: {backend: claude-code, wake_min_interval_s: 5}
   roles:
     - name: orchestrator

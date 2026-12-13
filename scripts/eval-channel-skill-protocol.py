@@ -127,6 +127,15 @@ def grade(answer, case, channel, request):
         return "invalid_envelope"
 
 
+def expected_omissions(stage, policy):
+    if policy not in ("phase-v1", "phase-v2"):
+        raise ValueError("unknown channel policy")
+    removed = set(BASE["OMIT"][stage])
+    if policy == "phase-v2" and stage == "cross_review":
+        removed.add("zf-browser-e2e-contract")
+    return removed
+
+
 def trial(job, *, args, member, configs):
     name, repeat = job
     case = CASES[name]
@@ -144,7 +153,7 @@ def trial(job, *, args, member, configs):
         actual = {r["logical_ref"] for r in pack["skill_guidance"]}
         expected = {r["logical_ref"] for r in refs}
         if arm == "candidate":
-            expected -= {f"skills/{name}/SKILL.md" for name in BASE["OMIT"][case["stage"]]}
+            expected -= {f"skills/{name}/SKILL.md" for name in expected_omissions(case["stage"], args.candidate_policy)}
         if actual != expected:
             raise ValueError(f"unexpected provider guidance in {name}/{arm}")
         channel["context_packs"] = [pack]
@@ -152,6 +161,13 @@ def trial(job, *, args, member, configs):
         prompt = build_channel_system_prompt(member, channel=channel) + "\n\n" + build_channel_provider_prompt(
             channel=channel, member=member, message=channel["messages"][-1], request=request)
         run = base / arm
+        if args.prepare_only:
+            run.mkdir()
+            (run / "prompt.txt").write_text(prompt)
+            rows.append(dict(case=name, arm=arm, repeat=repeat, stage=case["stage"], guidance=sorted(actual),
+                             prompt_bytes=len(prompt.encode()), prompt_sha256=hashlib.sha256(prompt.encode()).hexdigest(),
+                             sources=pack["semantic_source_manifest_digest"], ledger=pack["question_ledger_digest"]))
+            continue
         subprocess.run(["git", "init", "-q", str(run / "project")], check=True)
         (run / "prompt.txt").write_text(prompt)
         result = BASE["TRANSPORT"]["run_one"](run, prompt, args)
@@ -174,12 +190,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--jobs", type=int, choices=range(1, 5), default=2)
+    parser.add_argument("--candidate-policy", choices=("phase-v1", "phase-v2"), default="phase-v2")
+    parser.add_argument("--prepare-only", action="store_true", help="Only render inputs, never run a provider")
+    parser.add_argument("--model", default="gpt-6-luna")
+    parser.add_argument("--reasoning-effort", default="high")
     args = parser.parse_args()
-    if BASE["managed_config"]() is not None:
+    if not args.prepare_only and BASE["managed_config"]() is not None:
         parser.error("standalone evaluator required")
-    args.model, args.reasoning_effort, args.timeout = "gpt-6-luna", "high", 150
+    args.timeout = 150
     args.auth_file = Path.home() / ".codex/auth.json"
-    args.docker_image = subprocess.check_output(
+    args.docker_image = None if args.prepare_only else subprocess.check_output(
         ["docker", "image", "inspect", "mcp/playwright:latest", "--format", "{{.Id}}"], text=True).strip()
     args.output.mkdir(parents=True, exist_ok=False)
     template, error = materialize_channel_template("prd-clarification")
@@ -188,15 +208,17 @@ def main():
     member = next(m for m in template["members"] if m["member_id"] == "synthesizer")
     config = load_config(ROOT / "zf-prd-v5.yaml")
     configs = {arm: replace(config, channel=replace(config.channel, skill_guidance_policy=policy))
-               for arm, policy in (("current", "full"), ("candidate", "phase-v1"))}
-    BASE["save"](args.output / "registry.json", {"cases": CASES,
+               for arm, policy in (("current", "full"), ("candidate", args.candidate_policy))}
+    BASE["save"](args.output / "registry.json", {"cases": CASES, "candidate_policy": args.candidate_policy,
+        "prepare_only": args.prepare_only,
         "model": args.model, "effort": args.reasoning_effort, "image": args.docker_image,
-        "client": subprocess.check_output(["codex", "--version"], text=True).strip(),
+        "client": None if args.prepare_only else subprocess.check_output(["codex", "--version"], text=True).strip(),
         "script_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()})
     with ThreadPoolExecutor(args.jobs) as pool:
         jobs = [(name, repeat) for repeat in (1, 2) for name in CASES]
         groups = pool.map(partial(trial, args=args, member=member, configs=configs), jobs)
-        BASE["save"](args.output / "report.json", [row for group in groups for row in group])
+        BASE["save"](args.output / ("inputs.json" if args.prepare_only else "report.json"),
+                     [row for group in groups for row in group])
 
 
 if __name__ == "__main__":

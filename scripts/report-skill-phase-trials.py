@@ -66,7 +66,8 @@ def verified(folder, *, channel=False, suite="cases"):
             refs = row["method_digests"]
             require(all(hashlib.sha256((ROOT / ref).read_bytes()).hexdigest() == digest
                         for ref, digest in refs.items()), key)
-            omitted = CHANNEL["BASE"]["OMIT"][case["stage"]] if arm == "candidate" else set()
+            policy = registry.get("candidate_policy", "phase-v1")
+            omitted = CHANNEL["expected_omissions"](case["stage"], policy) if arm == "candidate" else set()
             require(set(row["guidance"]) == {ref for ref in refs if ref.split("/")[1] not in omitted}, key)
             with TemporaryDirectory() as temp:
                 ch, pack = CHANNEL["fixture"](Path(temp), case, member, [])
@@ -122,7 +123,7 @@ def main():
     rows = (verified(args.roles) + verified(args.confirmation, suite="confirmation")
             + verified(args.channel, channel=True))
     versions = {key: {k: v for k, v in read(folder / "registry.json").items()
-                      if k in ("client", "image", "effort", "script_sha256", "fixtures", "templates")}
+                      if k in ("client", "image", "effort", "script_sha256", "fixtures", "templates", "candidate_policy")}
                 for key, folder in (("roles", args.roles), ("confirmation", args.confirmation), ("channel", args.channel))}
     versions["channel"]["method_digests"] = read(args.channel / "report.json")[0]["method_digests"]
     with args.output.open("x") as out:

@@ -1947,8 +1947,8 @@ class ChannelConfig:
     skill_guidance_policy: str = "full"
 
     def __post_init__(self) -> None:
-        if self.skill_guidance_policy not in ("full", "phase-v1"):
-            raise ValueError("channel.skill_guidance_policy must be full or phase-v1")
+        if self.skill_guidance_policy not in ("full", "phase-v1", "phase-v2"):
+            raise ValueError("channel.skill_guidance_policy must be full, phase-v1 or phase-v2")
         if (not isinstance(self.codex_model, str) or len(self.codex_model) > 200
                 or any(char.isspace() for char in self.codex_model)):
             raise ValueError("channel.codex_model must be a model identifier without whitespace")
