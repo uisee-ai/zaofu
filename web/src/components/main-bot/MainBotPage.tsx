@@ -1,3 +1,5 @@
+import { useThreadOverview } from "./useThreadOverview";
+import { DeliveryContext, useThreadDelivery, useThreadDraft } from "./useThreadDelivery";
 import { useChatPanels } from "./useChatPanels";
 import { useReviewDiff } from "./useReviewDiff";
 import { isCurrentNote, reviewChip } from "./reviewModel";
@@ -8,7 +10,7 @@ import { PageReview } from "./PageReview";
 import { currentContextUsage } from "./contextUsage";
 import { chatTitle } from "./types";
 import { useUiPreferences } from "../../app/UiPreferences";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   cancelWebChatQueue,
   controlWebChatTurn,
@@ -21,12 +23,10 @@ import {
   compactMainBotThread,
   createMainBotThread,
   getMainBotMemory,
-  getMainBotOverview,
   listMainBotCheckpoints,
   patchMainBotThread,
   type MainBotCheckpoint,
   type MainBotMemoryResponse,
-  type MainBotOverview,
   type MainBotThreadSummary,
   type ThreadAttentionBucket,
 } from "../../api/mainBotClient";
@@ -101,15 +101,13 @@ export function MainBotPage({
   // Anti-focus-steal revision counter: ONLY user actions advance this; background refresh never switches tabs!
   const [userActionRevision, setUserActionRevision] = useState(0);
 
-  const [includeArchived, setIncludeArchived] = useState(false);
-  const [overview, setOverview] = useState<MainBotOverview | null>(null);
-  const [activeThreadId, setActiveThreadId] = useState<string>("");
-  const [runtime, setRuntime] = useState<WebChatRuntime | null>(null);
+  const { overview, activeThreadId, setActiveThreadId, includeArchived, setIncludeArchived, loadOverview } =
+    useThreadOverview(projectId, onNeedsYouCountChange);
+  const [lastRuntime, setRuntime] = useState<{scope: string; data: WebChatRuntime}>();
   const [checkpoints, setCheckpoints] = useState<MainBotCheckpoint[]>([]);
   const [memory, setMemory] = useState<MainBotMemoryResponse | null>(null);
 
   // Composer state — default provider is Codex per owner preference
-  const [draft, setDraft] = useState("");
   const [pendingChips, setChips] = useState<ComposerChip[]>([]);
   const [permissionTier, setPermissionTier] = useState<PermissionTier>("ask");
   const [sending, setSending] = useState(false);
@@ -130,12 +128,16 @@ export function MainBotPage({
 
   const conversationId = overview?.conversation_id || `kanban-agent:${projectId}`;
   const effectiveThreadId = activeThreadId || overview?.default_thread_id || `kanban:${projectId}`;
+  const [draft, setDraft] = useThreadDraft(projectId, effectiveThreadId);
   const workflowScope = JSON.stringify([projectId, conversationId, effectiveThreadId]);
   const workflowPreviewTarget = workflowSelection?.scope === workflowScope ? workflowSelection.target : null;
   const setWorkflowPreviewTarget = (target: MainBotWorkflowPreviewTarget | null) =>
     setWorkflowSelection(target ? { scope: workflowScope, target } : null);
   const checkout = useChatCheckout(projectId, effectiveThreadId);
   const checkoutId = checkout.selected?.id;
+  const delivery = useThreadDelivery(projectId, effectiveThreadId, events, checkout.selected);
+  const runtimeScope = JSON.stringify([workflowScope, checkoutId]);
+  const runtime = lastRuntime?.scope === runtimeScope ? lastRuntime.data : null;
   const chips = pendingChips.filter((chip) => (!chip.attachmentScope || chip.attachmentScope === workflowScope)
     && (!chip.reviewNotes || chip.reviewNotes.every((note) =>
       note.projectId === projectId && note.threadId === effectiveThreadId && note.checkoutId === checkoutId)));
@@ -184,42 +186,26 @@ export function MainBotPage({
     }
   }, [consumeTerminalQuote, flashStatus]);
 
-  const threadStorageKey = `zf.chat.thread.v1:${projectId}`;
-  useEffect(() => {
-    if (overview?.project_id !== projectId || !activeThreadId || !activeThread) return;
-    try { sessionStorage.setItem(threadStorageKey, activeThreadId); } catch { /* Tab storage is optional. */ }
-  }, [threadStorageKey, projectId, overview?.project_id, activeThreadId, activeThread]);
-
-  const loadOverview = useCallback(async () => {
-    if (!projectId) return;
-    try {
-      const data = await getMainBotOverview(projectId, includeArchived);
-      setOverview(data);
-      onNeedsYouCountChange?.(data.counts?.needs_you ?? 0);
-      let savedThread = "";
-      try { savedThread = sessionStorage.getItem(threadStorageKey) || ""; } catch { /* Use default. */ }
-      const restored = data.threads.find(item => item.thread_id === savedThread && !item.archived);
-      setActiveThreadId((cur) => cur || restored?.thread_id || data.default_thread_id);
-    } catch {
-      /* handled gracefully on next refresh */
-    }
-  }, [projectId, includeArchived, onNeedsYouCountChange, threadStorageKey]);
-
+  const runtimeRequest = useRef(0);
   const loadRuntime = useCallback(async () => {
     if (!projectId || !effectiveThreadId) return;
     try {
+      const request = ++runtimeRequest.current;
       const data = await getWebChatRuntime(projectId, {
         conversationId,
         threadId: effectiveThreadId,
         surface: "kanban_agent",
         checkoutId,
       });
-      setRuntime(data);
+      if (request !== runtimeRequest.current || (data.project_id && data.project_id !== projectId)
+        || (data.thread_id && data.thread_id !== effectiveThreadId)
+        || (checkoutId && data.checkout_id && data.checkout_id !== checkoutId)) return;
+      setRuntime({scope: runtimeScope, data});
       setOptimisticTurns([]);
     } catch {
       /* ignore transient fetch failure */
     }
-  }, [projectId, conversationId, effectiveThreadId, checkoutId]);
+  }, [projectId, conversationId, effectiveThreadId, checkoutId, runtimeScope]);
 
   const review = useReviewDiff(projectId, effectiveThreadId, checkoutId);
   const { diff, loadDiff } = review;
@@ -245,12 +231,10 @@ export function MainBotPage({
 
   // Initial load & project change reset
   useEffect(() => {
-    setActiveThreadId("");
     setLocalDividers([]);
     setOptimisticTurns([]);
-    void loadOverview();
     void loadMemory();
-  }, [projectId, loadOverview, loadMemory]);
+  }, [projectId, loadMemory]);
 
   // Reload thread-scoped runtime & checkpoints when switching threads
   useEffect(() => {
@@ -298,6 +282,7 @@ export function MainBotPage({
     defaultThreadId: overview?.default_thread_id || `kanban:${projectId}`,
     provider,
     pendingInteractions,
+    deliveries: delivery.items,
     overviewPendingPlans: overview?.pending_plan_requests ?? [],
     onRefreshAll: refreshCoreAsync,
     onFlashStatus: flashStatus,
@@ -370,6 +355,7 @@ export function MainBotPage({
       setOptimisticTurns([]);
       clearLiveStream();
       flashStatus(scopeKind === "scratch" ? "Created scratch chat" : "Created new chat");
+      return res.thread.thread_id;
     } catch (err) {
       flashStatus(err instanceof Error ? err.message : "Failed to create thread");
     }
@@ -733,11 +719,12 @@ export function MainBotPage({
         /* fallback to new thread with quote */
       }
     }
-    await handleCreateThread("project");
-    setDraft(turn.content);
+    const target = await handleCreateThread("project");
+    if (target) setDraft(turn.content, target);
   };
 
   return (
+    <DeliveryContext.Provider value={delivery}>
     <div
       ref={shell}
       className={`mb-shell ${sidebarOpen ? "has-sidebar" : ""} ${rightOpen ? "has-right" : ""}`}
@@ -790,6 +777,11 @@ export function MainBotPage({
           projectId={projectId}
           projectName={projectName}
           turns={renderedTurns}
+          onDeliveryDraft={(text, marker) => {
+            setDraft(prev => prev.includes(marker) ? prev : [prev, text].filter(Boolean).join("\n\n"));
+            requestAnimationFrame(() => shell.current?.querySelector<HTMLTextAreaElement>(".mb-composer-input")?.focus());
+          }}
+          onOperations={() => openRightTabByUser("operations")}
           hasActiveRun={Boolean(activeTurn)}
           onReplyTurn={(turn) => {
             setChips((prev) => [
@@ -852,7 +844,7 @@ export function MainBotPage({
           receipts={<MainBotReceipts state={receipts}
             dismiss={(item) => { if (item.id === uncertain?.id) runInput.dismiss(); }}
             onConfirmed={(item, result) => {
-              if (item.kind === "dispatch" || item.kind === "start") void loadOverview();
+              if (item.kind === "dispatch" || item.kind === "start") { void loadOverview(); void delivery.refresh(); }
               if (item.id !== uncertain?.id || !runInput.pending) return;
               flashStatus(t(result.status === "provider_received"
                 ? "Delivered to the active turn. Verify the final output separately."
@@ -957,6 +949,7 @@ export function MainBotPage({
             flashStatus(`Attached PRD v${rev} revision request to Composer`);
           }}
           onWorkflowSubmitted={async ({ requestId, routeId }) => {
+            void delivery.refresh();
             await Promise.all([loadOverview(), loadRuntime(), loadPendingProposals()]);
             flashStatus(requestId ? `Workflow submitted (${routeId || "workflow"} · ${requestId})` : "Workflow submitted");
           }}
@@ -992,5 +985,6 @@ export function MainBotPage({
         />
       )}
     </div>
+    </DeliveryContext.Provider>
   );
 }

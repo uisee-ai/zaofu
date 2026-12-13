@@ -694,6 +694,7 @@ export function App() {
   useEffect(() => {
     if (!sessionMode) return;
     configureDashboardSession(window.localStorage, sessionMode);
+    window.dispatchEvent(new Event("zf:dashboard-session-ready"));
     setWebActionTokenPresent(Boolean(storedWebActionToken()));
   }, [sessionMode]);
   const [orchestratorFocusSignal, setOrchestratorFocusSignal] = useState(0);

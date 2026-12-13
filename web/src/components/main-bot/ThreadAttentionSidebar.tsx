@@ -1,3 +1,4 @@
+import { deliveryLabel, useDeliveries } from "./useThreadDelivery";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -158,7 +159,9 @@ export function ThreadAttentionSidebar({
     await onRenameThread(threadId, trimmed);
   };
 
+  const deliveries = useDeliveries();
   const renderThreadRow = (thread: MainBotThreadSummary) => {
+    const latest = deliveries?.feed?.items.find(item => item.thread_id === thread.thread_id);
     const isActive = thread.thread_id === activeThreadId;
     const isEditing = editingId === thread.thread_id;
     const isScratch = thread.scope_kind === "scratch";
@@ -235,7 +238,9 @@ export function ThreadAttentionSidebar({
                   {providerLabel(thread.latest_backend)}
                 </span>
               ) : null}
-              {thread.goal_text ? (
+              {latest ? (
+                <span className="mb-thread-delivery" data-unread={deliveries?.unread(latest)}>{t(deliveryLabel(latest))}</span>
+              ) : thread.goal_text ? (
                 <span className="mb-thread-goal-preview" title={thread.goal_text}>
                   Goal: {thread.goal_text}
                 </span>
@@ -341,6 +346,9 @@ export function ThreadAttentionSidebar({
 
   return (
     <aside className="mb-sidebar" aria-label="Chat threads" data-testid="mb-sidebar">
+      {deliveries?.error && <button type="button" className="mb-btn-ghost" onClick={() => void deliveries.refresh()}>
+        {t("Delivery status unavailable")} · {t("Retry")}
+      </button>}
       <div className="mb-sidebar-head">
         <div className="mb-sidebar-cta-row">
           <button

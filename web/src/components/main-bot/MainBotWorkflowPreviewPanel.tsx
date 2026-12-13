@@ -1,3 +1,4 @@
+import { matchesDelivery, useDeliveries } from "./useThreadDelivery";
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
@@ -145,11 +146,13 @@ function WorkflowPreview({
     }
   };
 
+  const accepted = matchesDelivery(useDeliveries()?.items || [], preview?.request_id || target?.requestId, target?.taskId);
   const submitted = Boolean(preview?.request_id && (
-    submittedRequestId === preview.request_id || preview.run_id || ["running", "submitted"].includes(preview.status)
+    accepted || submittedRequestId === preview.request_id || preview.run_id || ["running", "submitted"].includes(preview.status)
   ));
-  const history = onOpenPage && <ThreadWorkflows key={submittedRequestId} {...scope} onOpenPage={onOpenPage} />;
-  if (!target) {
+  const history = onOpenPage && <ThreadWorkflows key={submittedRequestId} {...scope} onOpenPage={onOpenPage}
+    onReview={requestId => onTargetChange({ requestId })} />;
+  if (!target || (accepted && !preview?.request_id)) {
     return (
       <div className="mb-surface-panel mb-wf-preview-panel" data-testid="mb-workflow-preview-panel">
         {history}
@@ -157,7 +160,7 @@ function WorkflowPreview({
           <GitBranch size={20} />
           <p>{t("Continue in chat or preview a workflow.")}</p>
           <small className="mb-muted">
-            {t("Choose Preview Workflow on a proposed route to review it before starting.")}
+            {t(accepted ? "This request was already accepted. Check its progress in this conversation." : "Choose Preview Workflow on a proposed route to review it before starting.")}
           </small>
         </div>
       </div>

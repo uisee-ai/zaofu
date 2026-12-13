@@ -97,6 +97,7 @@ def build_main_bot_router(
     default_project_id: str = "",
     web_action: Callable[..., dict[str, Any]] | None = None,
 ) -> APIRouter:
+    from zf.web.main_bot_delivery_routes import build_delivery_router
     from zf.web.main_bot_evidence import build_project_evidence_router
     from zf.web.main_bot_operations import build_operations_router
     from zf.web.main_bot_page_review import build_page_review_router
@@ -106,6 +107,10 @@ def build_main_bot_router(
     from zf.web.main_bot_receipts import bind_receipt, build_receipt_router
 
     router = APIRouter()
+    router.include_router(build_delivery_router(
+        resolve_ctx=resolve_ctx, mutation_auth_error=mutation_auth_error, session_cookie=session_cookie,
+        web_action=web_action,
+    ))
     router.include_router(build_project_evidence_router(
         resolve_ctx=resolve_ctx, mutation_auth_error=mutation_auth_error, session_cookie=session_cookie,
     ))

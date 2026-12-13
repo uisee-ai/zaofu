@@ -1,0 +1,199 @@
+import { useEffect, useRef, useState } from "react";
+import { CheckCircle2, CircleAlert, History, MessageSquarePlus, Play, X } from "lucide-react";
+import { mbFetch } from "../../api/mainBotClient";
+import { useUiPreferences } from "../../app/UiPreferences";
+import { deliveryLabel, useDeliveries, type Delivery } from "./useThreadDelivery";
+import { relativeTimeShort } from "./types";
+import "./DeliveryCard.css";
+
+type Preview = { html: string; commit: string; digest: string; entry: string; files: Array<{path: string; sha256: string}> };
+type Continuation = { status: string; reviewed_digest: string; commit: string; task_ids: string[] };
+type Props = {
+  projectId: string; item: Delivery;
+  onDraft: (text: string, marker: string) => void;
+  onOperations: () => void;
+};
+
+function CandidatePreview({ bundle, onClose, onFeedback }: {
+  bundle: Preview; onClose: () => void; onFeedback: (size: string) => void;
+}) {
+  const { t } = useUiPreferences();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const frame = useRef<HTMLIFrameElement>(null);
+  useEffect(() => {
+    const modal = dialog.current!;
+    modal.showModal();
+    return () => modal.close();
+  }, []);
+  return <dialog className="mb-delivery-preview" ref={dialog} aria-label={t("Verified preview")} onCancel={onClose}>
+    <header>
+      <strong>{t("Verified preview")} <code>{bundle.commit.slice(0, 8)}</code></strong>
+      <button type="button" className="mb-btn-ghost" data-testid="mb-preview-feedback" onClick={() => {
+        const el = frame.current!;
+        onFeedback(el.clientWidth + " × " + el.clientHeight);
+      }}><MessageSquarePlus size={15}/>{t("Give feedback")}</button>
+      <button type="button" className="mb-icon-btn" aria-label={t("Back to chat")} onClick={onClose}><X size={17}/></button>
+    </header>
+    <small>{t("Isolated preview. Local progress is not saved.")}</small>
+    <iframe ref={frame} srcDoc={bundle.html} title={t("Verified preview")} data-testid="mb-candidate-preview"
+      sandbox="allow-scripts" referrerPolicy="no-referrer"/>
+  </dialog>;
+}
+
+export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) {
+  const { t } = useUiPreferences();
+  const { feed, refresh, checkout, error: stale } = useDeliveries()!;
+  const [preview, setPreview] = useState<Preview>();
+  const [review, setReview] = useState<Continuation>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [changing, setChanging] = useState(false);
+  const [edit, setEdit] = useState({ goal: "", preserve: "", regression: "" });
+  const pending = useRef<AbortController>();
+  const { commit, thread_id, run_id, event_id, preview: source } = item;
+  const verified = item.status === "completed" && item.verified && !!commit;
+  const playable = verified && source?.status === "available" && !!source.digest;
+  const root = feed!.root;
+  const worktree = checkout && (checkout.head !== root.head || checkout.branch !== root.branch);
+  const different = root.head !== commit || root.dirty !== false || (worktree && checkout.head !== commit);
+  const title = t(deliveryLabel(item));
+  const binding = { thread_id, run_id, event_id };
+  const fullId = [projectId, thread_id, run_id, event_id, commit, source?.digest].join("/");
+  useEffect(() => () => pending.current?.abort(), [fullId]);
+  useEffect(() => { if (!playable) setPreview(undefined); }, [playable]);
+  useEffect(() => { setReview(undefined); }, [root.head, root.dirty, checkout?.id, stale]);
+  async function request<T>(path: string, body: Record<string, unknown>, apply: (response: T) => void) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    const c = new AbortController();
+    pending.current = c;
+    try {
+      const data = await mbFetch<T>(projectId, "/deliveries/" + path, {method:"POST", body, signal:c.signal});
+      if (!c.signal.aborted) apply(data);
+    } catch (e) {
+      if (!c.signal.aborted) {
+        setError(String(e));
+        setReview(undefined);
+        void refresh();
+      }
+    } finally {
+      if (!c.signal.aborted) setBusy(false);
+    }
+  }
+
+  function open() {
+    void request<Preview>("preview", { ...binding, commit, digest: source.digest }, data => {
+      if (!data.html || data.commit !== commit || data.digest !== source.digest || data.entry !== source.entry) {
+        throw new Error(t("The verified snapshot changed. Refresh and try again."));
+      }
+      setPreview(data);
+    });
+  }
+
+  function continueFromCandidate() {
+    const input = { ...binding, candidate_event_id:item.candidate_event_id };
+    if (!review) {
+      void request<Continuation>("continue", input, data => {
+        if (data.status !== "preview" || !data.reviewed_digest || data.commit !== commit) {
+          throw new Error(t("The candidate is no longer eligible."));
+        }
+        setReview(data);
+      });
+    } else {
+      void request<{event_id:string; run_id:string}>("continue", {
+        ...input, reviewed_digest:review.reviewed_digest, confirmed:true,
+      }, data => {
+        setReview(undefined);
+        if (!data.event_id || !data.run_id) throw new Error(t("Check the request before retrying."));
+        setNotice(t("Continuation requested") + " · " + data.run_id);
+        void refresh();
+      });
+    }
+  }
+
+  const version = [t("Verified version"), commit, t("Run"), run_id].join(" · ");
+  function feedback(size?: string) {
+    setPreview(undefined);
+    const marker = "[" + t("Feedback") + " · " + version + "]";
+    onDraft([marker, size && t("Preview size") + " · " + size,
+      different && t("Compare the verified version with the current checkout before editing."), t("Steps, expected and actual behavior")].filter(Boolean).join("\n"), marker);
+  }
+  function addChange() {
+    const marker = "[" + t("Proposed change") + " · " + version + "]";
+    const body = [marker, t("New behavior") + " · " + edit.goal.trim(),
+      t("Keep unchanged") + " · " + (edit.preserve.trim() || t("Review existing requirements")),
+      t("Regression checks") + " · " + (edit.regression.trim() || t("Recheck previously verified behavior")),
+      different && t("Compare the verified version with the current checkout before editing."),
+      t("Draft an incremental plan for review. Do not start implementation yet.")];
+    onDraft(body.filter(Boolean).join("\n"), body.slice(0,4).join("\n"));
+    setChanging(false);
+  }
+  return <article className="mb-delivery" data-testid="mb-delivery" data-state={item.status}>
+    <header>
+      {verified ? <CheckCircle2 size={17}/> : item.status === "running" ? <History size={17}/> : <CircleAlert size={17}/>}
+      <strong>{title}</strong>
+      {item.operation_status === "repair_requested" ?
+        <span>{item.role} · {item.repair_round}/{item.repair_cap}</span> :
+        item.stage && !["completed", "retry_requested", "accepted"].includes(item.stage) &&
+        <span>{[item.role, t(item.stage), t(item.operation_status || "")].filter(Boolean).join(" · ")}</span>}
+      <time dateTime={item.ts} title={item.ts}>{relativeTimeShort(item.ts)}</time>
+    </header>
+    {item.summary && <p>{item.summary}</p>}
+    {commit && <div className="mb-delivery-target">
+      {t(verified ? "Verified version" : "Candidate")} <code title={commit}>{commit.slice(0,8)}</code>
+      {different && <span>{t("Project root")} <code title={root.head}>{root.head?.slice(0,8) || t("Unknown")}</code>
+        {root.branch && " · " + root.branch}{root.dirty && " · " + t("Uncommitted changes")}</span>}
+    </div>}
+    {commit && worktree && <p>{t("Selected worktree")} · {checkout.name} · {checkout.branch} · <code>{checkout.head.slice(0,8)}</code></p>}
+    {stale && <p role="status">{t("Delivery status unavailable")}</p>}
+    {item.reason && <p className="mb-delivery-warning">{item.reason}</p>}
+    {item.verification_summary && <p>{item.verification_summary}</p>}
+    {!!item.unverified?.length && <p>{t("Not verified")} · {item.unverified.join(" · ")}</p>}
+    {verified && !playable && <p className="mb-delivery-warning">{source?.reason || t("No verified preview is available.")}</p>}
+    {item.next_action && <p>{item.next_action}</p>}
+    <div className="mb-delivery-actions">
+      {playable && <button type="button" className="mb-btn-primary" data-testid="mb-play-candidate" disabled={busy || stale}
+        onClick={open}><Play size={14}/>{t("Try verified version")}</button>}
+      {verified && <><button type="button" data-testid="mb-delivery-feedback" className="mb-btn-ghost"
+        disabled={stale} onClick={() => feedback()}>{t("Give feedback")}</button>
+      <button type="button" data-testid="mb-next-change" className="mb-btn-ghost" aria-expanded={changing}
+        onClick={() => setChanging(!changing)}>{t("Plan next change")}</button></>}
+      {item.can_continue && !item.continuation_run_id && !review && !notice &&
+        <button type="button" className="mb-btn-primary" disabled={busy || stale} onClick={continueFromCandidate}
+          data-testid="mb-check-continuation">{t("Check continuation eligibility")}</button>}
+      {!verified && <button type="button" className="mb-btn-ghost" onClick={onOperations}>
+        {t(item.retry?.status === "preview" ? "Review retry options" : "View run status")}</button>}
+    </div>
+    {item.continuation_run_id && <p>{t("Continued in")} · {item.continuation_run_id}</p>}
+    {review && item.can_continue && !item.continuation_run_id && <div className="mb-delivery-form">
+      <strong>{t("Create a new run with this frozen candidate?")}</strong>
+      <span>{review.commit.slice(0,8)} · {review.task_ids.join(", ")}</span>
+      <div className="mb-delivery-actions">
+        <button type="button" className="mb-btn-primary" disabled={busy || stale} onClick={continueFromCandidate}
+          data-testid="mb-confirm-continuation">{t("Confirm continuation")}</button>
+        <button type="button" className="mb-btn-ghost" disabled={busy || stale} onClick={() => setReview(undefined)}>{t("Cancel")}</button>
+      </div>
+    </div>}
+    {changing && verified && <div className="mb-delivery-form">
+      {different && <p>{t("Compare the verified version with the current checkout before editing.")}</p>}
+      {(["goal","preserve","regression"] as const).map(key =>
+        <label key={key}>{t({goal:"New behavior",preserve:"Keep unchanged",regression:"Regression checks"}[key])}
+          <textarea data-testid={"mb-change-" + key} rows={2} value={edit[key]} maxLength={2000}
+            onChange={e => setEdit({...edit, [key]:e.target.value})}/></label>)}
+      <button type="button" disabled={stale || !edit.goal.trim()} className="mb-btn-primary" onClick={addChange}
+        data-testid="mb-change-apply">{t("Add to draft")}</button>
+    </div>}
+    {error && <p role="alert">{error}</p>}
+    {notice && <p role="status">{notice}</p>}
+    <details>
+      <summary>{t("Changes and evidence")}{item.files?.length ? " · " + item.files.length : ""}</summary>
+      <div>{item.files?.map(file => <code key={file}>{file}</code>)}</div>
+      <p>{t("Run")} · {run_id}{item.parent_run_id && " ← " + item.parent_run_id}</p>
+      <code>{[commit, event_id, item.progress_event_id, item.operation_id, item.attempt_id, source?.digest, ...(item.evidence_refs || [])].filter(Boolean).join("\n")}</code>
+    </details>
+    {preview && playable && <CandidatePreview bundle={preview} onClose={() => setPreview(undefined)} onFeedback={feedback}/>}
+  </article>;
+}
