@@ -1,6 +1,6 @@
 # ZaoFu · 在原对话里审阅 PRD 与工作流
 
-> 状态: active · 2026-12-13 · [任务与验收矩阵](../../../tasks/active/2026-12-13-1226-approved-prd-workflow-review.md)
+> 状态: done · 2026-12-13 · [任务与验收矩阵](../../../tasks/done/2026-12-13-1226-approved-prd-workflow-review.md)
 
 ## Source Link · 来源
 
@@ -35,6 +35,8 @@
 | P0-4 | 从聊天、创建任务、从想法创建产品进入 -> verify: 同一提案可直接看计划、调整、批准，无须打开 Raw。配置提交影响提前可见。 |
 | P0-5 | 改版、跨页双击、断线重试 -> verify: 旧批准被拒，同版最多一次有效提交，已提交与运行中分开显示，旧提示自动消失。 |
 | P1-1～3 | 引用段落、比较修订、跟踪并行任务 -> verify: 引用有来源，能辨认改动与阻塞，结果可回查同一运行的证据。 |
+
+P0-1 至 P0-5、P1-1 至 P1-3 已实施。11 项验收结果及模拟范围见顶部任务链接。桌面和手机截图归档在本机 `reports/prd-workflow-implementation-20261213/`。
 
 ## Open Questions + Owner · 已决事项
 
