@@ -1,6 +1,6 @@
 # Skill 增量价值与模型适配
 
-> 状态: active · [任务与验证](../../../tasks/active/2026-12-13-0542-approved-skill-marginal-value.md)
+> 状态: done · [任务与验证](../../../tasks/done/2026-12-13-0542-approved-skill-marginal-value.md)
 
 [本轮授权](codex://threads/01a21ba3-943a-7942-8fcd-2a1208fe2b6e)承接[上轮交付评估](bound-writer-delivery-and-channel-acceptance.md)。由 ZaoFu 维护者验收，无待决产品问题。
 
@@ -20,3 +20,7 @@
 2. P1 按场景跑真实模型 -> verify: 追溯到每次调用，所有预登记样本进分母，报告保留题及预算限制。等价处理不得冒充能力提升。
 3. P2 逐项给出去留 -> verify: 结合职责、可归因的对照及失败样本分类。优先消除可实证的无关投递，保留安全边界。改动须有关键负例、实际入口验证、旧快照回放和针对性复测。若精简出现关键回退或无足够证据，保留现状。
 4. 完成 -> verify: 按批次起点验证、比对既有失败、提交实现并单独归档状态。
+
+## 落地
+
+实际采用 quick-change 的分阶段投递，保留本地契约与 AGENTS.md。原题与新增题各三轮复测均维持改前的组内覆盖，未证明观点多样性提高。其余方法保持原发布范围。执行入口见[评估手册](../../manual/operations/skill-scope-evaluation.md)，分组成绩见本页任务记录。
