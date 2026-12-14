@@ -17,6 +17,8 @@ TEAM = API + "/threads/orders/team"
 
 @pytest.fixture
 def lab(tmp_path, monkeypatch):
+    monkeypatch.setattr("zf.web.main_bot_providers._operator_backend_command_status", lambda key: (True, ""))
+    monkeypatch.setattr("zf.web.main_bot_providers._login", lambda key: "unknown")
     root = tmp_path / "repo"
     state = tmp_path / "state"
     state.mkdir()
@@ -193,3 +195,147 @@ def test_team_occupied_worktree_and_parent_approval(lab):
                 break
             time.sleep(.025)
         assert store.get(tid)["state"] == "completed"
+
+@pytest.fixture
+def comparison(lab, tmp_path):
+    from zf.web.agent_conversation_store import AgentConversationStore
+
+    client, dispatch, prompts, linked = lab
+    root = tmp_path / "repo"
+    (root / "demo.test.mjs").write_text('import test from "node:test"; test("demo", () => {});')
+    (root / "baseline.txt").write_text("historical")
+    checkout = checkout_catalog(root)["default_id"]
+    response = client.post("/api/actions/chat-orchestrator", json={
+        "project_id": "default", "thread_key": "orders", "turn_id": "anchor",
+        "conversation_id": "kanban-agent:default", "message": "anchor",
+        "checkout_id": checkout, "backend": "codex-headless", "sync": True,
+    })
+    assert response.is_success, response.text
+    store = AgentConversationStore(tmp_path / "state")
+    messages = store.list_messages(project_id="default", conversation_id="kanban-agent:default",
+                                   thread_id="orders")["items"]
+    msg = next(m for m in messages if m["role"] == "assistant")
+    (root / "baseline.txt").write_text("newer")
+    (root / "demo.test.mjs").unlink()
+    preview = dict(action="compare_preview", checkout_id=checkout, message_id=msg["message_id"])
+    result = client.post(TEAM, json=preview)
+    assert result.is_success, result.text
+    data = result.json()
+    assert len(data["tests"]) == 1
+    body = {**preview, "source": data["source"], "action": "compare_start", "test": data["tests"][0],
+            "A": dispatch["backend"], "B": dispatch["backend"], "message": "same assignment", "request_id": "g1"}
+    return client, root, prompts, body, store
+
+
+def comparison_result(client, group, count):
+    for _ in range(60):
+        result = client.get(TEAM, params={"group_id": group})
+        assert result.is_success, result.text
+        candidates = result.json()["candidates"]
+        if sum(bool(c.get("delivery")) for c in candidates) == count:
+            return candidates
+        time.sleep(.05)
+    pytest.fail(str(candidates)[:1500])
+
+
+def test_compare_frozen_forks_and_retry(comparison, monkeypatch):
+    from zf.web import main_bot_compare as compare
+
+    client, root, prompts, body, store = comparison
+    start = compare.select_branch
+    calls = []
+
+    def fail_second(*args, **kwargs):
+        calls.append(kwargs["branch"])
+        if len(calls) == 2:
+            raise ValueError("Fixture checkout failed")
+        return start(*args, **kwargs)
+
+    monkeypatch.setattr(compare, "select_branch", fail_second)
+    result = client.post(TEAM, json=body)
+    assert result.is_success, result.text
+    group = result.json()["group_id"]
+    assert client.post(TEAM, json=body).json()["replayed"]
+    assert client.post(TEAM, json={**body, "message": "different"}).status_code == 409
+    assert client.get(TEAM.replace("orders", "other"), params={"group_id": group}).status_code == 404
+    a, b = comparison_result(client, group, 1)
+    assert a["delivery"]["aligned"] and b["state"] == "start_failed"
+    retry = dict(action="compare_retry", group_id=group, slot="B", attempt=b["attempt"], request_id="next")
+    assert client.post(TEAM, json={**retry, "slot": "A", "attempt": a["attempt"]}).status_code == 409
+    assert client.post(TEAM, json=retry).is_success
+    assert client.post(TEAM, json=retry).status_code == 409
+    first, second = comparison_result(client, group, 2)
+    # A late report for the initial attempt cannot change the new slot's result.
+    with compare.transaction(root.parent / "state") as conn:
+        conn.execute("UPDATE main_bot_candidate SET state='unknown' WHERE attempt=?", (b["attempt"],))
+    _, current = comparison_result(client, group, 2)
+    assert current["attempt"] == second["attempt"] and current["state"] == "completed"
+    assert first["turn_id"] == a["turn_id"] and first["checkout_id"] == a["checkout_id"]
+    assert first["cost_usd"] == a["cost_usd"] and first["delivery"]["version"] == a["delivery"]["version"]
+    assert second["attempt"] != b["attempt"] and len(second["history"]) == 2
+    assert first["member"] != second["member"] and first["checkout_id"] != second["checkout_id"]
+    assert len(prompts) == 3 and len(calls) == 3
+    assert all("Recorded" in prompt and "same assignment" in prompt for prompt in prompts[1:])
+    for candidate in (first, second):
+        cwd = compare.resolve_checkout(root, candidate["checkout_id"])
+        assert (cwd / "baseline.txt").read_text() == "historical"
+        view = candidate["delivery"]
+        assert view["aligned"] and view["base_tree"] == body["source"]["tree"]
+        assert view["selectable"] and view["check"] == "uncovered"
+        history = store.list_messages(project_id="default", thread_id=candidate["member"],
+                                      conversation_id="kanban-agent:default")["items"]
+        assert any(m["message_id"] == body["message_id"] and m["inherited"] for m in history)
+    choose = dict(action="compare_select", group_id=group, slot="B", attempt=second["attempt"],
+                  request_id="select", version=second["delivery"]["version"])
+    assert client.post(TEAM, json={**choose, "attempt": b["attempt"]}).status_code == 409
+    assert client.post(TEAM, json={**choose, "version": "wrong"}).status_code == 409
+    (cwd / "demo.test.mjs").write_text("different test")
+    _, changed = comparison_result(client, group, 2)
+    assert changed["delivery"]["check"] == "test_changed" and not changed["delivery"]["selectable"]
+    (cwd / "demo.test.mjs").write_text('import test from "node:test"; test("demo", () => {});')
+    (cwd / "later").write_text("unrelated")
+    assert client.post(TEAM, json=choose).status_code == 409
+    (cwd / "later").unlink()
+    assert client.post(TEAM, json=choose).is_success
+    assert client.get(TEAM).json()["groups"][0]["winner"] == "B"
+    assert client.post(TEAM, json=choose).status_code == 409
+    assert (root / "baseline.txt").read_text() == "newer"
+    assert len(compare.team_view(root.parent / "state", "default", "orders")["members"]) == 2
+
+
+def test_compare_rejects_mismatches_and_unconfirmed_handoff(comparison, monkeypatch):
+    from zf.web import main_bot_compare as compare
+
+    client, root, prompts, body, _ = comparison
+    for delta in ({"message_id": "wrong"}, {"source": {}}, {"test": {**body["test"], "command": "false"}},
+                  {"B": "claude-headless"}):
+        assert client.post(TEAM, json={**body, **delta}).status_code == 409
+    assert len(prompts) == 1
+
+    def unavailable(*args, **kwargs):
+        raise TimeoutError("unknown")
+
+    original = compare._launch
+    monkeypatch.setattr(compare, "_launch", lambda ctx, group, slot, dispatch:
+                        original(ctx, group, slot, unavailable))
+    group = client.post(TEAM, json=body).json()["group_id"]
+    a, b = comparison_result(client, group, 0)
+    assert a["state"] == b["state"] == "unknown"
+    assert client.post(TEAM, json=dict(action="compare_retry", group_id=group, slot="B", attempt=b["attempt"],
+                                       request_id="next")).status_code == 409
+    assert len(prompts) == 1
+
+
+def test_provider_surface_rechecks(lab, monkeypatch):
+    client, dispatch, prompts, _ = lab
+    monkeypatch.setattr("zf.web.main_bot_providers._login", lambda key: "login_required")
+    providers = client.get(API + "/providers").json()["providers"]
+    codex = next(p for p in providers if p["id"] == dispatch["backend"])
+    assert not codex["available"] and codex["reasons"]["team"] == "login_required"
+    assert client.post(TEAM, json=dispatch).status_code == 409
+    response = client.post("/api/actions/chat-orchestrator", json={
+        "source": "main-bot", "project_id": "default", "thread_key": "orders",
+        "message": "blocked", "backend": dispatch["backend"], "sync": True,
+    })
+    assert response.status_code == 409 and not prompts
+    assert client.get(TEAM).is_success

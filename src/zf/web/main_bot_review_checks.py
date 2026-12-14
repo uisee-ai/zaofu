@@ -57,7 +57,7 @@ def check_environment(cwd: Path) -> dict[str, str]:
 
 
 def available_tests(
-    state_dir: Path, cwd: Path, tree: str, env: dict[str, str] | None = None,
+    state_dir: Path, cwd: Path, tree: str, env: dict[str, str] | None = None, *, frozen: bool = False,
 ) -> list[dict[str, str]]:
     """Offer only regular test files from the previewed project subtree."""
     listing = git_output(cwd, "ls-tree", "-rz", tree, "--", ".", env=env)
@@ -69,7 +69,7 @@ def available_tests(
                 or any(c in path for c in "*?[]{}\\:")):
             continue
         source = cwd / path
-        if (source.resolve() != source or not source.is_file()
+        if (not frozen and (source.resolve() != source or not source.is_file())
                 or state_dir.is_relative_to(cwd) and source.is_relative_to(state_dir)):
             continue
         items.append({"path": path, "blob": attrs.split()[2], "command": shlex.join(_argv(path))})

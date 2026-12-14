@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { mbFetch, getMainBotModelCatalog, type MainBotModelCatalog, type MainBotModelOption } from "../../api/mainBotClient";
+import { getMainBotModelCatalog, type MainBotModelCatalog, type MainBotModelOption } from "../../api/mainBotClient";
 import { MAIN_BOT_PROVIDERS, normalizeProviderId, type MainBotProviderId } from "./types";
 
-type Backend = { id: string; available: boolean };
+import { useProviders, type Backend } from "./ProviderOptions";
 type Catalogs = Partial<Record<MainBotProviderId, MainBotModelCatalog | null>>;
 type Choice = { provider: MainBotProviderId; model: string; effort: string };
 
@@ -18,24 +18,7 @@ export function useAgentModelPicker(
   const [open, setOpen] = useState(false);
   const [choice, setChoice] = useState<(Choice & { scope: string }) | null>(null);
   const [loaded, setLoaded] = useState<{ scope: string; catalogs: Catalogs }>({ scope: "", catalogs: {} });
-  const [detection, setDetection] = useState<{ scope: string; providers: Backend[] } | null>(null);
-  // The settings page can recheck commands in a separate tab. Refresh on open
-  // and keep the server snapshot as fallback for older installations.
-  useEffect(() => {
-    if (!open || !project) return;
-    const controller = new AbortController();
-    void mbFetch<{ providers: Backend[] }>(project, "/providers", { signal: controller.signal })
-      .then(({ providers }) => {
-        if (!controller.signal.aborted && Array.isArray(providers) && providers.length
-            && providers.every(p => p && typeof p.id === "string" && typeof p.available === "boolean")) {
-          setDetection({ scope, providers });
-        }
-      }).catch(() => {
-        if (!controller.signal.aborted) setDetection(null);
-      });
-    return () => controller.abort();
-  }, [open, project, scope]);
-  const detected = detection?.scope === scope ? detection.providers : backends;
+  const detected = useProviders(project, scope, open) ?? backends;
   const lastProvider = normalizeProviderId(latestBackend);
   const agents = MAIN_BOT_PROVIDERS.filter(({ id }) => detected
     ? detected.some((backend) => backend.id === id && backend.available)
@@ -72,7 +55,7 @@ export function useAgentModelPicker(
   }, [project, thread, scope, wanted, open]);
 
   return {
-    agents, catalogs, provider, model, effort, open, setOpen, project,
+    detected, agents, catalogs, provider, model, effort, open, setOpen, project,
     unavailable: detected ? MAIN_BOT_PROVIDERS.filter(({ id }) => !agents.some(a => a.id === id)) : [],
     select: (next: Choice) => setChoice({ ...next, scope }),
   };

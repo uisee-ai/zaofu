@@ -5,6 +5,10 @@ test.use({ viewport: { width: 1440, height: 960 }, locale: "en-US" });
 
 test("browser check needs a reviewed checkout and restores the receipt after reload", async ({page}) => {
   await installUiFixture(page);
+  await page.route("**/main-bot/providers", route => route.fulfill({json:{providers:[
+    {id:"codex-headless",available:true,reasons:{browser:"",team:"",chat:""}},
+    {id:"antigravity-headless",available:false,reasons:{browser:"missing_cli",team:"missing_cli",chat:"missing_cli"}},
+  ]}}));
   const id = (name: string) => page.getByTestId(name);
   const tree = { id: "linked", name: "test", path: "/board", head: "abcdef012", branch: "test" };
   const binding = { node: "test-node", head: tree.head, tree: "tree-123", checkout_id: tree.id,
@@ -35,6 +39,7 @@ test("browser check needs a reviewed checkout and restores the receipt after rel
   await page.goto("/?project=ui-review&page=chat");
   await page.locator(".agent-attach-btn").click();
   await id("browser-open").click();
+  await expect(id("browser-backend").locator('option[value="antigravity-headless"]')).toHaveJSProperty("disabled", true);
   await id("browser-preview").click();
   await expect(id("browser-checks")).toContainText("test-node");
   expect(starts).toBe(0);

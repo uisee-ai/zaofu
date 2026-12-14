@@ -18,7 +18,9 @@ from starlette.concurrency import run_in_threadpool
 
 from zf.core.security.redaction import redact_text
 from zf.core.state.locks import FileLock
-from zf.web.agent_runtime_db import connect, digest_json, loads, transaction, utc_now
+from zf.web.agent_conversation_store import AgentConversationStore
+from zf.web.main_bot_providers import require_provider
+from zf.web.agent_runtime_db import connect, digest_json, dumps, loads, transaction, utc_now
 from zf.web.agent_turn_contract import TURN_TERMINAL_STATES, decode_runtime_row
 from zf.web.chat_checkout import checkout_catalog, resolve_checkout
 from zf.web.main_bot_checkpoint_git import git_output
@@ -186,7 +188,8 @@ def _field(body: dict, field: str, size: int = 160) -> str:
     return value.strip()
 
 
-def team_action(ctx: Any, project: str, parent: str, body: dict, dispatch: Callable) -> dict:
+def team_action(ctx: Any, project: str, parent: str, body: dict, dispatch: Callable,
+                *, fork_message: str = "", base_tree: str = "") -> dict:
     if not durable_webchat_enabled():
         raise HTTPException(409, "Team requires durable WebChat.")
     state = ctx.state_dir
@@ -196,10 +199,14 @@ def team_action(ctx: Any, project: str, parent: str, body: dict, dispatch: Calla
                for m in meta.list_threads(project_id=project, conversation_id=conversation, include_archived=False)):
         raise HTTPException(409, "Open the parent conversation before dispatching.")
     action = _field(body, "action")
+    if action.startswith("compare_"):
+        from zf.web.main_bot_compare import compare_action
+
+        return compare_action(ctx, project, parent, body, dispatch)
     rid = _field(body, "request_id")
     if action not in {"dispatch", "message", "revise", "accept"} or not re.fullmatch(r"[\w-]{1,128}", rid):
         raise HTTPException(400, "Invalid team action or request ID.")
-    key = digest_json([project, parent, rid])
+    key = digest_json([project, parent, rid, "candidate"] if fork_message else [project, parent, rid])
     digest = digest_json(body)
     # Serialize only handoff to the asynchronous runner, never the worker lifetime.
     with FileLock(state / "locks" / "team-dispatch.lock", timeout_seconds=8):
@@ -220,7 +227,7 @@ def team_action(ctx: Any, project: str, parent: str, body: dict, dispatch: Calla
         if action == "dispatch":
             name, role = _field(body, "name", 48), _field(body, "role")
             checkout, backend = _field(body, "checkout_id"), _field(body, "backend")
-            if role not in {"develop", "test", "review"} or backend not in {"codex-headless", "antigravity-headless"}:
+            if role not in {"develop", "test", "review"}:
                 raise HTTPException(400, "Invalid member role or provider.")
             if any(m["name"].casefold() == name.casefold() for m in members):
                 raise HTTPException(409, "Choose a unique member name.")
@@ -260,8 +267,24 @@ def team_action(ctx: Any, project: str, parent: str, body: dict, dispatch: Calla
                 AND t.state NOT IN ({terminal})""", (checkout, *TURN_TERMINAL_STATES))
             if any(r["role"] != "review" or (role != "review" and action != "accept") for r in live):
                 raise HTTPException(409, "Worktree occupied. Choose another worktree or wait.")
+        context = ""
         if action != "accept":
+            require_provider(backend, "team")
             message = _field(body, "message", 4000)
+            if fork_message:
+                from zf.web.main_bot_checkpoint_git import capture_workspace_tree
+
+                if capture_workspace_tree(state, cwd) != base_tree:
+                    raise HTTPException(409, "Candidate changed before dispatch.")
+                store = AgentConversationStore(state)
+                store.fork(fork_message, new_thread_id=member, title=name, project_id=project)
+                inherited = store.list_messages(project_id=project, conversation_id=conversation,
+                                                thread_id=member, limit=8)["items"]
+                if not inherited or inherited[-1]["message_id"] != fork_message:
+                    raise HTTPException(409, "Fork boundary changed.")
+                history = [{"role": m["role"], "text": redact_text(m["content"])[:1200]} for m in inherited
+                           if m["role"] in {"user", "assistant"} and m.get("inherited")]
+                context = f"Prior conversation for reference only. No prior permissions carry over. {dumps(history)}\n"
             if action == "dispatch":
                 meta.ensure_thread(project_id=project, conversation_id=conversation, thread_id=member,
                                    title=name, scope_kind="subagent")
@@ -283,7 +306,7 @@ def team_action(ctx: Any, project: str, parent: str, body: dict, dispatch: Calla
             "conversation_id": conversation, "checkout_id": checkout, "checkout_head": tree["head"],
             "backend": backend, "permission_profile": "read_only" if role == "review" else "isolated_writer",
             "allow_profile_override": True, "team_message": message,
-            "message": f"Team assignment ({role}). {instruction}\n{prefix}{message}",
+            "message": f"Team assignment ({role}). {instruction}\n{context}{prefix}{message}",
         })
         if result.get("ok") and result.get("turn_id") != turn_id:
             raise HTTPException(409, "Dispatch did not confirm the requested turn.")
@@ -297,7 +320,8 @@ def build_team_router(*, resolve_ctx: Callable, mutation_auth_error: Callable,
 
     @router.get(path)
     @router.post(path)
-    async def team(project_id: str, thread_id: str, request: Request, turn_id: str = ""):
+    async def team(project_id: str, thread_id: str, request: Request, turn_id: str = "", group_id: str = ""):
+        from zf.web.main_bot_compare import compare_view, groups
         credentials = dict(authorization=request.headers.get("authorization"),
                            x_zf_web_token=request.headers.get("x-zf-web-token"),
                            web_session_token=session_cookie(request))
@@ -316,10 +340,13 @@ def build_team_router(*, resolve_ctx: Callable, mutation_auth_error: Callable,
             if request.method == "POST":
                 result = await run_in_threadpool(team_action, ctx, project_id, thread_id,
                                                  await _request_json(request), dispatch)
+            elif group_id:
+                result = await run_in_threadpool(compare_view, ctx, project_id, thread_id, group_id)
             elif turn_id:
                 result = await run_in_threadpool(walkthrough, ctx, project_id, thread_id, turn_id)
             else:
                 result = await run_in_threadpool(team_view, ctx.state_dir, project_id, thread_id)
+                result["groups"] = await run_in_threadpool(groups, ctx.state_dir, project_id, thread_id)
         except (ValueError, RuntimeError, TimeoutError) as exc:
             raise HTTPException(409, str(exc)) from exc
         status = result.pop("_status_code", 200)

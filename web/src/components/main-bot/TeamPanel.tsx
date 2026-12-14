@@ -4,6 +4,7 @@ import type { ChatWorktree } from "../../api/mainBotClient";
 import { latest, providerName, useTeamText, type AgentTeam, type Member, type TeamTurn } from "./useAgentTeam";
 import { Walkthrough } from "./Walkthrough";
 import { BoardChecks } from "./BoardChecks";
+import { optionsFor, ProviderOptions, useProviders, type Backend } from "./ProviderOptions";
 import "./TeamPanel.css";
 
 const pending = (turn: TeamTurn) => turn.interactions.some(i => i.status === "pending");
@@ -16,10 +17,12 @@ function Status({turn}: {turn: TeamTurn}) {
   return <span className="zt-status" data-tone={pending(turn) ? "wait" : turn.acceptance ? "done" : turn.active ? "live" : ""}>{label}</span>;
 }
 
-function Dispatch({team, trees, checkout, onDone}: {
+function Dispatch({team, trees, checkout, onDone, providers}: {
+  providers?: Backend[];
   team: AgentTeam; trees: ChatWorktree[]; checkout?: string; onDone: () => void;
 }) {
   const l = useTeamText();
+  const options = optionsFor(providers, "team");
   const [role, setRole] = useState("develop");
   const [chosen, setTree] = useState<string>();
   const treeId = chosen ?? checkout ?? "";
@@ -40,8 +43,7 @@ function Dispatch({team, trees, checkout, onDone}: {
         <option value="review">{l("评审 · 只读", "Review · Read only")}</option>
       </select></label>
       <label>{l("执行工具", "Provider")}<select name="backend">
-        <option value="codex-headless">Codex</option>
-        <option value="antigravity-headless">Antigravity CLI</option>
+        <ProviderOptions options={options}/>
       </select></label>
     </div>
     <label>{l("工作树", "Worktree")}<select name="checkout" value={treeId} required onChange={e => setTree(e.target.value)}>
@@ -52,7 +54,7 @@ function Dispatch({team, trees, checkout, onDone}: {
     <small>{tree?.path || l("请先在分支菜单创建或选择工作树", "Create or select a worktree in the branch menu first.")}</small>
     {linkedRequired && <small>{l("写入代码需要独立工作树。可在聊天分支菜单新建。","Choose a linked worktree or create one from the chat branch menu.")}</small>}
     <label>{l("任务与验收条件", "Task and acceptance criteria")}<textarea name="message" required rows={4} maxLength={4000}/></label>
-    <button className="zt-primary" disabled={!tree || linkedRequired || team.busy}><Send size={14}/>{l("派给成员", "Dispatch")}</button>
+    <button className="zt-primary" disabled={!options.some(p => !p.reason) || !tree || linkedRequired || team.busy}><Send size={14}/>{l("派给成员", "Dispatch")}</button>
   </form>;
 }
 
@@ -82,6 +84,7 @@ export function TeamSummary({team, open}: {team: AgentTeam; open: () => void}) {
   return <section className="zt-team zt-summary" data-testid="team-summary">
     <div className="zt-row"><strong className="zt-title"><Users size={16}/>{l("团队派工","Team assignments")}</strong>
       <button onClick={open}>Team · {team.members.length} <ChevronRight size={14}/></button></div>
+    <GroupLinks team={team}/>
     {team.members.map(m => {
       const t = latest(m);
       return <article key={m.id}>
@@ -97,6 +100,14 @@ export function TeamSummary({team, open}: {team: AgentTeam; open: () => void}) {
   </section>;
 }
 
+function GroupLinks({team}: {team: AgentTeam}) {
+  const l = useTeamText();
+  return <>{team.groups.map(g => <button key={g.id} className="zt-link" data-testid="compare-open"
+    onClick={() => team.compare({group:g.id})}>
+    {l("对比候选", "Compare")} · {g.id.slice(0,8)} · {g.winner ? l("已选 ", "Selected ") + g.winner : "A / B"}
+    <ArrowUpRight size={14}/></button>)}</>;
+}
+
 export function TeamPanel({team, trees, checkout, shell, returnToChat, browserEnabled}: {
   team: AgentTeam; trees: ChatWorktree[]; checkout?: string; shell: React.RefObject<HTMLElement>; browserEnabled?: boolean; returnToChat: () => void;
 }) {
@@ -110,7 +121,9 @@ export function TeamPanel({team, trees, checkout, shell, returnToChat, browserEn
   }
   const l = useTeamText();
   const [view, setView] = useState("members");
-  const [selected, select] = useState("");
+  const providers = useProviders(team.project, team.parent);
+  const selected = team.focused;
+  const select = team.focus;
   const [assign, setAssign] = useState(false);
   const [delivery, setDelivery] = useState("");
   const [drafts, setDrafts] = useState<Record<string,string>>({});
@@ -131,9 +144,10 @@ export function TeamPanel({team, trees, checkout, shell, returnToChat, browserEn
       <small>{approvals.length ? approvals.length + l(" 项待处理", " pending") : l("没有待处理事项", "All caught up")}</small>
       {m && <button onClick={() => setAssign(!assign)} data-testid="team-add"><Plus size={14}/>{assign ? l("收起","Close") : l("派工","Assign")}</button>}
     </div>
-    {browserEnabled && <BoardChecks key={JSON.stringify([team.project,team.parent,checkout])} team={team} trees={trees} checkout={checkout}/>}
+    <GroupLinks team={team}/>
+    {browserEnabled && <BoardChecks providers={providers} key={JSON.stringify([team.project,team.parent,checkout])} team={team} trees={trees} checkout={checkout}/>}
     {team.error && <div role="alert">{team.error}</div>}
-    {(assign || !m) && <Dispatch team={team} trees={trees} checkout={checkout} onDone={done}/>}
+    {(assign || !m) && <Dispatch providers={providers} team={team} trees={trees} checkout={checkout} onDone={done}/>}
     {m && !assign && <>
       <div className="zt-tabs">{[["members",l("成员","Members")],["tree",l("关系","Relations")],["activity",l("活动","Activity")]].map(([id,title]) =>
         <button key={id} aria-pressed={view === id} onClick={() => setView(id)}>{title}</button>)}</div>

@@ -39,6 +39,7 @@ import { allBoardTasks } from "../../app/shared";
 import type { TerminalHandoffRequest } from "../terminal/TerminalDrawer";
 import { useAgentModelPicker } from "./useAgentModelPicker";
 import { MainBotComposer } from "./MainBotComposer";
+import { CompareCandidates } from "./CompareCandidates";
 import { TeamPanel, TeamSummary } from "./TeamPanel";
 import { useAgentTeam } from "./useAgentTeam";
 import { MainBotHeader } from "./MainBotHeader";
@@ -396,7 +397,7 @@ export function MainBotPage({
           message: question,
           thread_key: sideTid,
           checkout_id: checkoutId,
-          backend: provider,
+          source: "main-bot", backend: provider,
           model: selectedModel || undefined,
           thinking_level: selectedEffort || undefined,
           reasoning_effort: selectedEffort || undefined,
@@ -611,7 +612,7 @@ export function MainBotPage({
           page_annotation: pageNote ? { key: pageNote.key, service_id: pageNote.service_id } : undefined,
           thread_key: effectiveThreadId,
           checkout_id: checkoutId,
-          backend: provider,
+          source: "main-bot", backend: provider,
           model: selectedModel || undefined,
           thinking_level: selectedEffort || undefined,
           reasoning_effort: selectedEffort || undefined,
@@ -676,24 +677,16 @@ export function MainBotPage({
   };
 
   const handleForkTurn = async (turn: MainBotRenderedTurn) => {
-    if (turn.messageId) {
-      try {
-        const res = await forkWebChatMessage(
-          projectId,
-          turn.messageId,
-          `Fork · ${(activeThread?.title || "Chat").slice(0, 28)}`,
-        );
-        const newTid = String((res.thread as Record<string, unknown> | undefined)?.thread_id || "");
-        await loadOverview();
-        if (newTid) setActiveThreadId(newTid);
-        flashStatus("Forked conversation into new thread");
-        return;
-      } catch {
-        /* fallback to new thread with quote */
-      }
+    if (!turn.messageId) return flashStatus(t("This reply cannot be forked. Use Quote instead."));
+    try {
+      const res = await forkWebChatMessage(projectId, turn.messageId, `Fork · ${(activeThread?.title || "Chat").slice(0, 28)}`);
+      const id = String((res.thread as Record<string, unknown> | undefined)?.thread_id || "");
+      if (!id) throw new Error(t("Fork did not return a thread."));
+      await loadOverview();
+      setActiveThreadId(id);
+    } catch (err) {
+      flashStatus(err instanceof Error ? err.message : t("Fork failed. Use Quote instead."));
     }
-    const target = await handleCreateThread("project");
-    if (target) setDraft(turn.content, target);
   };
 
   const newChat = <NewChatActions key={effectiveThreadId} onCreate={scope => { closeMobileList(); void handleCreateThread(scope); }} />;
@@ -759,7 +752,7 @@ export function MainBotPage({
           projectName={projectName}
           turns={renderedTurns}
           reviewCards={reviews.cards}
-          teamSummary={team.members.length ? <TeamSummary key={workflowScope} team={team}
+          teamSummary={team.members.length || team.groups.length ? <TeamSummary key={workflowScope} team={team}
             open={() => openRightTabByUser("team")} /> : undefined}
           onDeliveryDraft={(text, marker) => {
             setDraft(prev => prev.includes(marker) ? prev : [prev, text].filter(Boolean).join("\n\n"));
@@ -780,6 +773,7 @@ export function MainBotPage({
             ]);
           }}
           onForkTurn={(turn) => void handleForkTurn(turn)}
+          onCompare={turn => team.compare({message_id: turn.messageId || "", checkout_id: checkoutId || "", excerpt: turn.content})}
           onEditRewindTurn={editFromHere}
           onPreviewHtml={(html) => {
             setPreviewSourceHtml(html);
@@ -976,6 +970,8 @@ export function MainBotPage({
           }}
         />
       )}
+      {team.comparison && <CompareCandidates key={workflowScope} team={team} target={team.comparison}
+        continueWith={member => { team.focus(member); openRightTabByUser("team"); }} />}
       {rewindTarget && (
         <MainBotRewindModal
           key={JSON.stringify([projectId, effectiveThreadId, checkoutId, rewindTarget.checkpoint?.checkpoint_id])}

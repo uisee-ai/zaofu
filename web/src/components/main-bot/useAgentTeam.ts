@@ -4,6 +4,8 @@ import { mbFetch } from "../../api/mainBotClient";
 import type { WebChatInteraction } from "../../api/types";
 import { useUiPreferences } from "../../app/UiPreferences";
 
+export type Comparison = {group: string} | {message_id: string; checkout_id: string; excerpt: string};
+type Group = {id: string; winner: string; created: string};
 export type TeamTurn = {
   turn_id: string; current_attempt_id: string; created: string; updated_at: string; state: string;
   action_id: string; action: string; message: string; answer: string; area: string; previous: string;
@@ -26,7 +28,12 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
   const scope = JSON.stringify([project, parent]);
   const current = useRef(scope);
   current.current = scope;
-  const [feed, setFeed] = useState<{scope: string; members: Member[]}>();
+  const [feed, setFeed] = useState<{scope: string; members: Member[]; groups: Group[]}>();
+  const [modal, show] = useState<{scope: string; value: Comparison}>();
+  const [focus, pin] = useState({scope, member: ""});
+  const compare = (value?: Comparison) => {
+    if (current.current === scope) show(value && {scope, value});
+  };
   const [problem, setProblem] = useState({ scope, message: "" });
   const [busy, setBusy] = useState("");
   const pending = useRef("");
@@ -41,9 +48,9 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
     if (current.current !== scope) return;
     const id = ++seq.current;
     try {
-      const data = await mbFetch<{members: Member[]}>(project, path);
+      const data = await mbFetch<{members: Member[]; groups?: Group[]}>(project, path);
       if (id === seq.current && Array.isArray(data.members)) {
-        setFeed({ scope, members: data.members });
+        setFeed({ scope, members: data.members, groups: data.groups || [] });
         setFetchError({ scope, message: "" });
       }
     } catch (e) {
@@ -100,6 +107,9 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
     operation: "cancel", idempotency_key: "team-stop-" + turn.turn_id, expected_attempt_id: turn.current_attempt_id,
   }));
   return { members, approvals, act, refresh, stop, running, path, project, parent,
+    compare, comparison: modal?.scope === scope ? modal.value : undefined,
+    groups: feed?.scope === scope ? feed.groups : [], focused: focus.scope === scope ? focus.member : "",
+    focus: (member: string) => pin({scope, member}),
     busy: busy === scope, error: (problem.scope === scope && problem.message)
       || (fetchError.scope === scope ? fetchError.message : "") };
 }

@@ -16,7 +16,7 @@ import {
   Eye,
   FileDiff,
   FileSearch,
-  GitFork,
+  GitFork, GitCompareArrows,
   History,
   Layers,
   Pencil,
@@ -47,6 +47,7 @@ interface MainBotTimelineProps {
   onOperations: () => void;
   hasActiveRun: boolean;
   onReplyTurn: (turn: MainBotRenderedTurn) => void;
+  onCompare: (turn: MainBotRenderedTurn) => void;
   onForkTurn: (turn: MainBotRenderedTurn) => void;
   onEditRewindTurn: (turn: MainBotRenderedTurn) => void;
   onPreviewHtml: (html: string) => void;
@@ -333,13 +334,13 @@ export function MainBotTimeline({
   onOperations,
   hasActiveRun,
   onReplyTurn,
-  onForkTurn,
+  onForkTurn, onCompare,
   onEditRewindTurn,
   onPreviewHtml,
   onStarterSelect,
   onRetryPrompt,
 }: MainBotTimelineProps) {
-  const { t } = useUiPreferences();
+  const { t, language } = useUiPreferences();
   const scrollRef = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
   const isPinnedBottomRef = useRef(true);
@@ -634,6 +635,11 @@ export function MainBotTimeline({
                         >
                           <GitFork size={12} />
                         </button>
+                        {turn.state === "completed" && turn.messageId && <button type="button"
+                          className="mb-icon-btn" data-testid="compare-reply" onClick={() => onCompare(turn)}
+                          title={language === "zh-CN" ? "并行尝试" : "Try in parallel"}>
+                          <GitCompareArrows size={13} />
+                        </button>}
                       </div>
                     </div>}
                   </div>

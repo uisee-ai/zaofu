@@ -239,7 +239,7 @@ def operate(ctx, project, parent, subject, body):
     if not isinstance(checkout, str) or not checkout:
         raise ValueError("Choose a checkout")
     backend = body.get("backend")
-    if backend not in ("codex-headless", "antigravity-headless"):
+    if not isinstance(backend, str):
         raise ValueError("Choose a supported provider")
     key = body.get("request_id", "")
     if not isinstance(key, str):
@@ -255,6 +255,9 @@ def operate(ctx, project, parent, subject, body):
                 if old["digest"] != signature:
                     raise ValueError("Request ID already used")
                 return _summary(old)
+    from zf.web.main_bot_providers import require_provider
+
+    require_provider(backend, "browser")
     binding, files = snapshot(ctx, checkout, backend)
     if action == "preview":
         return binding

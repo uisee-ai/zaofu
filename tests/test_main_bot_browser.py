@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from zf.core.config.browser import BrowserConfig, parse_browser
 from zf.core.config.loader import load_config
 from zf.web import main_bot_browser as board
+from zf.web import main_bot_providers
 from zf.web.browser_provider import _permission
 from zf.web.browser_runner import FILES, STEPS
 from zf.web.browser_tool import process
@@ -21,6 +22,9 @@ BOARD = API + "/orders/browser"
 
 @pytest.fixture
 def lab(tmp_path, monkeypatch):
+    monkeypatch.setattr("zf.web.main_bot_providers._operator_backend_command_status", lambda key: (True, ""))
+    monkeypatch.setattr("zf.web.main_bot_providers._login", lambda key: "unknown")
+    monkeypatch.setitem(main_bot_providers._BOARD, "codex-headless", "git")
     root = tmp_path / "board"
     root.mkdir()
     state = tmp_path / "data"
@@ -110,6 +114,14 @@ def test_authenticated_snapshot_receipt(lab, monkeypatch):
     assert client.post(BOARD, json={"action": "report", "id": ident}).status_code == 409
     monkeypatch.setattr(board, "browser_scope", lambda *_: "another-user")
     assert client.post(BOARD, json={"action": "read", "id": ident}).status_code == 409
+
+
+def test_browser_rechecks_native_cli_after_preview(lab, monkeypatch):
+    client, _, body = lab
+    monkeypatch.setitem(main_bot_providers._BOARD, "codex-headless", "unavailable-board-command")
+    result = client.post(BOARD, json=body)
+    assert result.status_code == 409 and "missing_cli" in result.text
+    assert not client.post(BOARD, json={"action": "list"}).json()["runs"]
 
 
 def test_reject_unreviewed_provider_and_sensitive_sources(lab):

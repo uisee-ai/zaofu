@@ -69,10 +69,14 @@ function Evidence({run, close, download}: {run: Run; close: () => void; download
   </dialog>;
 }
 
-export function BoardChecks({team, trees, checkout}: {team: AgentTeam; trees: ChatWorktree[]; checkout?: string}) {
+import { optionsFor, ProviderOptions, type Backend } from "./ProviderOptions";
+
+export function BoardChecks({team, trees, checkout, providers}: {providers?: Backend[]; team: AgentTeam; trees: ChatWorktree[]; checkout?: string}) {
   const l = useTeamText();
   const [feed, show] = useState<Feed>();
-  const [backend, setBackend] = useState("codex-headless");
+  const options = optionsFor(providers, "browser");
+  const [chosen, setBackend] = useState("");
+  const backend = chosen || options.find(p => !p.reason)?.id || "";
   const [tree, setTree] = useState<string>();
   const [preview, setPreview] = useState<{binding: Binding; key: string}>();
   const [proof, open] = useState<Run>();
@@ -132,13 +136,13 @@ export function BoardChecks({team, trees, checkout}: {team: AgentTeam; trees: Ch
     {!running && !preview && <>
       <div className="zt-pair">
         <label>{l("工具","Provider")}<select data-testid="browser-backend" disabled={busy} value={backend} onChange={e => setBackend(e.target.value)}>
-          <option value="codex-headless">Codex</option><option value="antigravity-headless">Antigravity CLI</option>
+          <ProviderOptions options={options}/>
         </select></label>
         <label>{l("工作树","Worktree")}<select disabled={busy} value={id} onChange={e => setTree(e.target.value)}>
           {trees.map(t => <option key={t.id} value={t.id}>{t.branch || t.name} · {t.head.slice(0,7)}</option>)}
         </select></label>
       </div>
-      <button data-testid="browser-preview" disabled={busy || !current} onClick={() => act("preview")}>{l("核对验证范围","Review scope")}</button>
+      <button data-testid="browser-preview" disabled={busy || !current || !backend} onClick={() => act("preview")}>{l("核对验证范围","Review scope")}</button>
     </>}
     {b && !running && <>
       <strong>{provider(backend)} · {current?.branch || current?.name} · {b.head.slice(0,8)}</strong>
