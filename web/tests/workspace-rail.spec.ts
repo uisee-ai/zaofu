@@ -4,6 +4,14 @@ import { installUiFixture } from "./ui-alignment.fixture";
 test.use({ viewport: { width: 1440, height: 1000 }, locale: "en-US" });
 test.describe.configure({ timeout: 60_000 });
 
+async function expectOverviewIcon(rail: Locator, name = "Overview") {
+  const icon = rail.getByRole("button", { name, exact: true }).locator("svg.lucide-layout-dashboard");
+  await expect(icon).toBeVisible();
+  await expect(icon).toHaveAttribute("stroke-width", "1.8");
+  await expect(icon).toHaveAttribute("stroke", "currentColor");
+  expect(await icon.boundingBox()).toMatchObject({ width: 16, height: 16 });
+}
+
 async function expectSteedMark(rail: Locator) {
   const mark = rail.getByRole("heading", { name: "ZaoFu", exact: true }).locator("img.rail-brand-mark");
   await expect(mark).toHaveAttribute("src", "/assets/zaofu-steed-48.png");
@@ -16,7 +24,7 @@ for (const [locale, title] of [["en-US", "Agent Monitor"], ["zh-CN", "执行监�
   test.describe(locale, () => {
     test.use({ locale });
 
-    test("overview owns the localized monitor tab and preserves it after reload", async ({ page }) => {
+    test("overview owns the localized monitor tab and preserves it after reload", async ({ page }, info) => {
       await installUiFixture(page);
       await page.goto("/?project=ui-review&page=board");
       const rail = page.locator(".project-rail");
@@ -36,6 +44,8 @@ for (const [locale, title] of [["en-US", "Agent Monitor"], ["zh-CN", "执行监�
       await home.click();
       await expect(page.locator(".ov-stats")).toBeVisible();
       await expect(page).not.toHaveURL(/overview=agents/);
+      await expectOverviewIcon(rail, overview);
+      await rail.screenshot({ path: info.outputPath("overview-" + locale + ".png"), animations: "disabled" });
     });
   });
 }
@@ -55,6 +65,7 @@ test("sidebar preserves menu order, navigates as icons, and remembers collapse",
   await expect(rail.locator("footer").getByRole("button", { name: "Settings", exact: true })).toBeVisible();
   await rail.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
   expect((await rail.boundingBox())?.width).toBe(52);
+  await expectOverviewIcon(rail);
   expect((await page.locator(".topbar").boundingBox())?.x).toBe(52);
   expect((await page.locator(".board-column").first().boundingBox())?.x).toBe(76);
   await expect(rail.getByRole("button", { name: "Expand sidebar", exact: true })).toBeFocused();
@@ -101,6 +112,7 @@ test("mobile drawer closes by Escape, backdrop and navigation without losing des
   await open.click();
   await expect(drawer).toBeVisible();
   await expectSteedMark(drawer);
+  await expectOverviewIcon(drawer);
   await expect(drawer.locator('[aria-label="Agent Monitor"]')).toHaveCount(0);
   expect(await drawer.boundingBox()).toEqual({ x: 0, y: 0, width: 280, height: 844 });
   await expect(drawer.locator(".rail-brand-name")).toBeVisible();
