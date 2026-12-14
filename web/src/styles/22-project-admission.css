@@ -166,3 +166,64 @@
     border-bottom: 0;
   }
 }
+
+.setup-card .account-switcher {
+  min-width: 0;
+  max-width: 44%;
+  margin-inline-start: auto;
+}
+
+.setup-card .account-options {
+  width: min(248px, calc(100vw - 72px));
+}
+
+.project-admission-facts div,
+.project-admission-diagnostics li,
+.project-init-panel .compact-definition-list div {
+  grid-template-columns: 10em minmax(0, 1fr);
+}
+
+@media (max-width: 560px) {
+  .project-admission-facts div,
+  .project-admission-diagnostics li,
+  .project-init-panel .compact-definition-list div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}
+
+.project-admission-modal code,
+.project-admission-diagnostics details,
+.project-init-panel dd,
+.project-setup-notice {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.project-setup-notice {
+  display: flex;
+  gap: 12px;
+  align-items: start;
+  justify-content: space-between;
+  padding: 10px 16px;
+  max-height: 32dvh;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--line);
+  color: var(--text);
+  background: var(--panel);
+  font-size: var(--text-12);
+  line-height: 1.6;
+}
+
+.project-setup-notice pre {
+  white-space: pre-wrap;
+}
+
+.project-setup-notice summary,
+.project-admission-diagnostics summary {
+  cursor: pointer;
+}
+
+@media (min-width: 981px) {
+  .app-shell > .project-setup-notice { margin-left: var(--workspace-rail-width); }
+}

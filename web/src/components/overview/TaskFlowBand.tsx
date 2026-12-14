@@ -196,11 +196,11 @@ export function TaskFlowBand({
               else openBoard();
             }}
           >
-            blocked (side pocket) {fmtCount(blockedCount)}
+            {uiText("Blocked tasks ({count})").replace("{count}", fmtCount(blockedCount))}
             {topPocket ? ` — ${topPocket.reason || "blocked"}${pocketAge ? ` · ${pocketAge}` : ""}` : ""}
           </button>
           <span className={`task-flow-whynot${whyNotWarn ? " is-warn" : ""}`}>
-            why-not: {summary ?? "—"}
+            {uiText("Dispatch")} · {summary === "dispatching_normally" ? uiText("Running normally") : summary ?? "—"}
             {whyNotWarn && firstReason ? ` — ${firstReason}` : ""}
           </span>
         </div>
