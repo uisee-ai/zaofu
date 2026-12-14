@@ -46,7 +46,13 @@ Workspace answers “what do I need to do?”:
 | Inbox | proposals, exceptions, and notices requiring owner judgment | what semantic or action decision needs a human |
 | Tasks | Kanban, Task contract, and detail | where is this Goal/PRD/Issue/Refactor now |
 | Workflows | Needs decision, Active, and History | which exact proposal can be approved and which Run is active |
-| Automations | Daily/Weekly/Project Monitor schedules | when it runs and whether its last execution succeeded |
+| Schedules | Built-in reports, prompts, workflows, templates and executions | next trigger, execution outcome, downstream status and delivery receipts |
+
+Open **Schedules → Reports** and select a daily brief, weekly review or project monitor. Choose **Schedule report**, set an interval or Cron rule and IANA timezone, check the next three times, enable the rule and review changes before saving. Existing reports stay manual. Older links using `page=automations` still work. Pausing preserves work in flight. Resume starts from now. Run now keeps the original cadence. Deletion retains history.
+
+The writable Dashboard runs the project timer even with the page closed. Use `zf workflow schedule --serve` in the project for a standalone timer or `zf workflow schedule --tick` for one reconciliation. Both share claims. With both stopped, missed times are reconciled on restart. Check receipts, skipped windows and revisions under **Executions**. Reconcile unknown outcomes before trying again. Retry failed delivery independently.
+
+Project owners authorize profiles, templates, the bot and expiring workflow permissions in `workflow.schedule_policy` in `zf.yaml`. Workflow proposals retain existing approvals. Output acceptance limits do not cap provider billing. The workflow runtime continues to own bound waits.
 
 A practical route is Overview -> Inbox -> Tasks -> Workflows, with **Overview → Agent Monitor** for worker details.
 

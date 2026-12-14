@@ -29,6 +29,29 @@ def instant(value: str) -> datetime:
 def definitions(config: Any) -> list[dict]:
     metadata = getattr(getattr(config, "workflow", None), "flow_metadata", {}) or {}
     rows = metadata.get("orchestration_schedules", [])
+    return _validate_rows(rows)
+
+
+def valid_definitions(config):
+    """A malformed sibling must not block an independent bound wait."""
+    metadata = getattr(getattr(config, "workflow", None), "flow_metadata", {}) or {}
+    rows = metadata.get("orchestration_schedules", [])
+    if not isinstance(rows, list):
+        raise ValueError("orchestration_schedules requires a list")
+    valid, errors = {}, {}
+    for index, row in enumerate(rows):
+        key = str(row.get("id") or index) if isinstance(row, dict) else str(index)
+        try:
+            if key in valid or key in errors:
+                raise ValueError("duplicate schedule ID")
+            valid[key] = _validate_rows([row])[0]
+        except (TypeError, ValueError, KeyError, AttributeError) as exc:
+            errors[key] = str(exc)
+            valid.pop(key, None)
+    return list(valid.values()), errors
+
+
+def _validate_rows(rows):
     if not isinstance(rows, list):
         raise ValueError("orchestration_schedules requires a list")
     seen = set()
@@ -256,7 +279,9 @@ def _execute(runtime, d, claim, events):
 
 
 def reconcile_schedules(runtime, *, now=None, manual_id="", definition_id="") -> list:
-    definitions_ = definitions(runtime.config)
+    definitions_, invalid = valid_definitions(runtime.config)
+    if invalid and not definitions_:
+        definitions(runtime.config)
     locks = runtime.state_dir / "locks" / "schedule"
     if not definitions_ and not locks.exists() and not manual_id:
         return []
@@ -268,7 +293,7 @@ def reconcile_schedules(runtime, *, now=None, manual_id="", definition_id="") ->
         raise ValueError("manual run requires a definition")
     emitted = []
     if locks.exists() and not definition_id:
-        live_ids = {d["id"] for d in definitions_}
+        live_ids = {d["id"] for d in definitions_} | invalid.keys()
         history = [
             e
             for e in runtime.event_log.read_all()

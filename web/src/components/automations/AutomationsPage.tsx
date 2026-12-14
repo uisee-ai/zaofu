@@ -22,11 +22,13 @@ export function AutomationsPage({
   actionState,
   automations,
   onRun,
+  onSchedule,
 }: {
   actionReady: boolean;
   actionState: string;
   automations: Record<string, unknown> | null;
   onRun: (automationId: string) => Promise<ActionResponse>;
+  onSchedule?: (automationId: string) => void;
 }) {
   const { t: uiText } = useUiPreferences();
   const items = Array.isArray(automations?.items)
@@ -139,6 +141,9 @@ export function AutomationsPage({
                 <h3>{selectedTitle}</h3>
                 <span className="muted">{uiText("Manual trigger and current execution health")}</span>
               </div>
+              {onSchedule && <button className="icon-button" onClick={() => onSchedule(selectedAutomationId)}>
+                <CalendarClock size={16} />{uiText("Schedule report")}
+              </button>}
               <button
                 className="icon-button primary"
                 disabled={!actionReady || selectedRunning}

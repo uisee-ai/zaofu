@@ -47,7 +47,13 @@ Provider 操作时优先使用 launcher。
 | Inbox | 需要 owner 裁决的 proposal、异常和通知 | 哪个项目语义或动作需要人决定 |
 | Tasks | Kanban、Task contract 和详情 | Goal/PRD/Issue/Refactor 现在在哪一步 |
 | Workflows | Needs decision、Active、History | 哪个 exact proposal 可批准，哪个 Run 在执行 |
-| Automations | Daily/Weekly/Project Monitor 等计划任务 | 自动化何时触发、最近一次是否成功 |
+| 定时任务（Schedules） | 内置报告、提示词、Workflow、模板与执行记录 | 下次触发时间、执行结果、下游和通知回执 |
+
+在 **定时任务 → 原始报告** 选择日报、周报或项目监控。点击「设置周期」，选择间隔或 Cron 和 IANA 时区，核对未来三次，勾选启用，预览变更再确认保存。原链接 `page=automations` 继续可用，旧报告保留手动模式。暂停后在途工作继续，恢复从当前时间计时。立即执行不会重置原周期。删除保留历史。
+
+可写 Dashboard 提供项目定时器。关掉网页后仍然有效。需要独立于 Web 时在项目中运行 `zf workflow schedule --serve`，单次对账用 `zf workflow schedule --tick`。两个入口共用认领记录。服务均停止时不会触发，恢复时按设置合并漏跑。检查「执行记录」中的回执、合并时段及任务修订。遇到结果未知，先核对外部结果。通知失败时只重试通知。
+
+项目所有者通过 `zf.yaml` 的 `workflow.schedule_policy` 授予提示词身份、模板、Bot 和限时流程权限。默认只创建提案，不跳过工作流原审批。执行记录中的用量以执行器回执为准，输出验收上限无法约束供应商实际计费。工作流内的绑定等待仍由原运行时负责。
 
 推荐操作顺序：Overview 识别状态 -> Inbox 处理必要裁决 -> Tasks 进入具体交付 -> Workflows
 确认启动或运行状态 -> 需要定位执行者时进入「概览 → 执行监控」。

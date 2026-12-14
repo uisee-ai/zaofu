@@ -719,6 +719,9 @@ def create_app(
         default_config=config, default_project_root=project_root,
     )
     install_handoff_guard(app, resolve_chat_project, _web_mutation_auth_error, _web_session_cookie)
+    from zf.web.schedules import register_schedules
+    register_schedules(app, resolve_chat_project, _web_mutation_auth_error, _web_session_cookie,
+                       default_id=default_project_id, default_state=state_dir, read_only=read_only)
 
     app.include_router(workflow_request_routes.build_workflow_request_router(
         default_project_id=default_project_id,

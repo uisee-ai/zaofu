@@ -7,6 +7,7 @@ import type { LiveState, PageId, ProjectionKind } from "../../app/sharedTypes";
 import { KeyValuePanel, ProjectionEmptyState, eventKey, isObservabilityPage } from "../../app/shared";
 import { ObservabilityPage } from "../observability/ObservabilityPage";
 import { AutomationsPage } from "../automations/AutomationsPage";
+const ScheduleCenter = lazy(() => import("../automations/ScheduleCenter"));
 import { getProjectAutomations } from "../../api/client";
 import { WorkflowProposalPage } from "../workflow/WorkflowProposalPage";
 
@@ -73,13 +74,14 @@ export function ProjectionPage({
   // Automations data comes from the scoped /automations endpoint, not the
   // snapshot: this page loads the light snapshot (automations ∉
   // isObservabilityPage) where snapshot.automations is empty.
-  const [automationData, setAutomationData] = useState<Record<string, unknown> | null>(null);
+  const [reports, setReports] = useState<{ project: string; data: Record<string, unknown> } | null>(null);
+  const automationData = reports?.project === activeProjectId ? reports.data : null;
   useEffect(() => {
     if (page !== "automations" || !activeProjectId) return undefined;
     let cancelled = false;
     void getProjectAutomations(activeProjectId)
-      .then((data) => { if (!cancelled) setAutomationData(data); })
-      .catch(() => { if (!cancelled) setAutomationData(null); });
+      .then((data) => { if (!cancelled) setReports({ project: activeProjectId, data }); })
+      .catch(() => { if (!cancelled) setReports(null); });
     return () => { cancelled = true; };
   }, [activeProjectId, page]);
 
@@ -165,16 +167,23 @@ export function ProjectionPage({
 
   if (page === "automations") {
     return (
-      <AutomationsPage
-        actionReady={actionReady}
-        actionState={actionState}
-        automations={automationData}
-        onRun={(automationId) => onAction("automation-run", {
-          automation_id: automationId,
-          source: "web-automations-page",
-          trigger: "manual",
-        })}
-      />
+      <Suspense fallback={<progress />}>
+        <ScheduleCenter project={activeProjectId} key={activeProjectId} actionReady={actionReady}>
+          {(onSchedule) => (
+            <AutomationsPage
+              onSchedule={onSchedule}
+              actionReady={actionReady}
+              actionState={actionState}
+              automations={automationData}
+              onRun={(automationId) => onAction("automation-run", {
+                automation_id: automationId,
+                source: "web-automations-page",
+                trigger: "manual",
+              })}
+            />
+          )}
+        </ScheduleCenter>
+      </Suspense>
     );
   }
   if (page === "backlogs") {

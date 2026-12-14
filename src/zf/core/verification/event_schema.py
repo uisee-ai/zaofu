@@ -1721,13 +1721,21 @@ def automation_event_schema_rules() -> dict[str, dict[str, Any]]:
     """Canonical payload contracts for Project Automation projections."""
     base = ["automation_id", "project_id", "source"]
     return {
+        "schedule.definition.changed": {"required": ["id", "revision", "operation", "at", "definition_ref", "project"]},
+        "schedule.execution.claimed": {"required": ["id", "revision", "occurrence", "definition_ref", "scheduled_at", "trigger"]},
+        "schedule.execution.started": {"required": ["occurrence", "started_at", "attempt"]},
+        "schedule.execution.finished": {"required": ["occurrence", "finished_at", "status"]},
+        "schedule.execution.retry": {"required": ["occurrence", "retry_at"]},
+        "schedule.checkpoint.accepted": {"required": ["occurrence", "accepted", "result_ref"]},
+        "schedule.delivery.requested": {"required": ["occurrence", "channel", "delivery"]},
+        "schedule.delivery.finished": {"required": ["occurrence", "channel", "delivery"]},
         "automation.run.started": {
             "required": [*base, "run_id", "trigger"],
             "optional": ["window", "cursor"],
         },
         "automation.run.completed": {
             "required": [*base, "run_id", "status"],
-            "optional": ["window", "outputs", "source_events", "duration_seconds"],
+            "optional": ["window", "outputs", "source_events", "duration_seconds", "report_ref"],
         },
         "automation.run.failed": {
             "required": [*base, "run_id", "reason"],
