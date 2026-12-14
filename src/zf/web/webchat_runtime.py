@@ -320,6 +320,8 @@ class DurablePartRecorder:
             if fpath:
                 refs["file_path"] = fpath[:240]
         if isinstance(message.raw, dict):
+            if message.raw.get("item_type") == "collabAgentToolCall" and message.raw.get("native_children"):
+                refs["native_children"] = message.raw["native_children"]
             call_id = str(message.raw.get("call_id") or message.raw.get("tool_call_id") or "").strip()
             if call_id:
                 refs["tool_call_id"] = call_id

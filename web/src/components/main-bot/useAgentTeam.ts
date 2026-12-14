@@ -5,10 +5,15 @@ import type { WebChatInteraction } from "../../api/types";
 import { useUiPreferences } from "../../app/UiPreferences";
 
 export type Comparison = {group: string} | {message_id: string; checkout_id: string; excerpt: string};
+export type RepairGoal = {
+  id:string; source:string; checkout_id:string; brief:string; member:string; turn:string; phase:string;
+  reason?:string; paused:boolean; expires:number; replay?:string; report_digest?:string;
+};
 type Group = {id: string; winner: string; created: string};
 export type TeamTurn = {
   turn_id: string; current_attempt_id: string; created: string; updated_at: string; state: string;
   action_id: string; action: string; message: string; answer: string; area: string; previous: string;
+  helpers?: {id:string; name:string; state:string; parent_attempt:string; source:string; attempt?:string}[];
   active: boolean; interactions: WebChatInteraction[]; acceptance?: {id: string; at: string; version: string};
 };
 export type Member = {
@@ -28,7 +33,7 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
   const scope = JSON.stringify([project, parent]);
   const current = useRef(scope);
   current.current = scope;
-  const [feed, setFeed] = useState<{scope: string; members: Member[]; groups: Group[]}>();
+  const [feed, setFeed] = useState<{scope: string; members: Member[]; groups: Group[]; goals: RepairGoal[]}>();
   const [modal, show] = useState<{scope: string; value: Comparison}>();
   const [focus, pin] = useState({scope, member: ""});
   const compare = (value?: Comparison) => {
@@ -43,14 +48,19 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
   const members = useMemo(() => feed?.scope === scope ? feed.members : [], [feed, scope]);
   const approvals = useMemo(() => members.flatMap(m => latest(m).interactions.filter(i => i.status === "pending")
     .map(i => ({ ...i, request: { ...i.request, team_member: m.name, team_branch: m.branch } }))), [members]);
-  const running = members.some(m => latest(m).active);
+  const goals = useMemo(() => feed?.scope === scope ? feed.goals : [], [feed, scope]);
+  const active = goals.filter(g => ["repair","regression"].includes(g.phase) && (!g.paused || Date.now() >= g.expires * 1000));
+  const running = members.some(m => latest(m).active) || active.length > 0;
+  const ticks = JSON.stringify(active.filter(g =>
+    !members.some(m => m.id === g.member && latest(m).active) || Date.now() >= g.expires * 1000
+  ).map(({id, checkout_id}) => ({id, checkout_id})));
   const refresh = useCallback(async () => {
     if (current.current !== scope) return;
     const id = ++seq.current;
     try {
-      const data = await mbFetch<{members: Member[]; groups?: Group[]}>(project, path);
+      const data = await mbFetch<{members: Member[]; groups?: Group[]; goals?: RepairGoal[]}>(project, path);
       if (id === seq.current && Array.isArray(data.members)) {
-        setFeed({ scope, members: data.members, groups: data.groups || [] });
+        setFeed({ scope, members: data.members, groups: data.groups || [], goals:data.goals || [] });
         setFetchError({ scope, message: "" });
       }
     } catch (e) {
@@ -73,6 +83,26 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
       window.removeEventListener("zf:dashboard-session-ready", refresh);
     };
   }, [enabled, refresh, running]);
+  useEffect(() => {
+    if (!enabled || ticks === "[]") return;
+    let live = true, sending = false;
+    const advance = async () => {
+      if (document.hidden || sending || !live || pending.current) return;
+      sending = true;
+      try {
+        for (const tick of JSON.parse(ticks)) {
+          if (!live) break;
+          await mbFetch(project, path, {method:"POST", body:{action:"delivery_tick", ...tick}});
+        }
+        if (live) await refresh();
+      } catch (e) {
+        if (live) setProblem({scope, message:String(e)});
+      } finally { sending = false; }
+    };
+    void advance();
+    const timer = window.setInterval(advance, 3000);
+    return () => { live = false; window.clearInterval(timer); };
+  }, [enabled, ticks, project, path, refresh, scope]);
   const perform = async (fn: () => Promise<unknown>) => {
     if (pending.current || current.current !== scope) return false;
     setBusy(scope);
@@ -106,7 +136,7 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
   const stop = (turn: TeamTurn) => perform(() => controlWebChatTurn(project, turn.turn_id, {
     operation: "cancel", idempotency_key: "team-stop-" + turn.turn_id, expected_attempt_id: turn.current_attempt_id,
   }));
-  return { members, approvals, act, refresh, stop, running, path, project, parent,
+  return { members, goals, approvals, act, refresh, stop, running, path, project, parent,
     compare, comparison: modal?.scope === scope ? modal.value : undefined,
     groups: feed?.scope === scope ? feed.groups : [], focused: focus.scope === scope ? focus.member : "",
     focus: (member: string) => pin({scope, member}),

@@ -2,3 +2,6 @@
 .zb-tabs {display:flex;gap:6px;flex-wrap:wrap;margin:15px 0}
 .zb-proof .zb-tabs [aria-pressed=true] {border-color:var(--brand);color:var(--brand);background:var(--surface-2)}
 .zb-proof details {margin:12px 0}
+
+.zt-goal {border-left:3px solid var(--brand);background:var(--surface-2);border-radius:8px;padding:10px}
+.zt-goal .zt-row:last-child,.zb-proof .zt-form button {margin-top:10px}

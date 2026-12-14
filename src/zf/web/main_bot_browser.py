@@ -171,7 +171,7 @@ def _load(ctx, project, row):
             row["proof"], principal="browser-check", project_id=project
         )
         receipt = json.loads(data)
-        if any(receipt.get(k) != value for k, value in meta.items() if k != "status"):
+        if any(receipt.get(k) != value for k, value in meta.items() if k != "status" or meta["status"] != "cancelled"):
             raise ValueError("Receipt binding mismatch")
     except Exception:
         return {**meta, "status": "unverified"}

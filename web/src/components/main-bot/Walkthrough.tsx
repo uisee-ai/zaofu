@@ -7,6 +7,7 @@ import { latest, teamRequestId, useTeamText, type AgentTeam, type Member } from 
 
 type Version = ReviewView & {
   version: string; target_head: string; latest: boolean; can_review: boolean; can_accept: boolean;
+  delivery?: {phase:string; verified:boolean; digest?:string};
   preview?: {before: string; after: string}; truncated?: boolean;
 };
 
@@ -46,6 +47,9 @@ export function Walkthrough({ team, member, initial, close }: {
   const [loaded, setLoaded] = useState<{id: string; view: Version}>();
   const [error, setError] = useState("");
   const [seq, update] = useState(0);
+  const [lesson, write] = useState("");
+  const [saved, mark] = useState("");
+  const phase = team.goals.find(g => g.turn === id)?.phase;
   const [testing, setTesting] = useState(false);
   const versions = member.turns.filter(t => t.state === "completed");
   const turn = versions.find(t => t.turn_id === id);
@@ -70,7 +74,7 @@ export function Walkthrough({ team, member, initial, close }: {
       .then(v => { if (!c.signal.aborted) setLoaded({id, view: v}); })
       .catch(e => { if (!c.signal.aborted) setError(String(e)); });
     return () => c.abort();
-  }, [team.path, team.project, id, seq, last.turn_id, turn?.acceptance?.id]);
+  }, [team.path, team.project, id, seq, phase, last.turn_id, turn?.acceptance?.id]);
 
   async function verify(test: TestChoice) {
     if (!view || testing) return;
@@ -115,7 +119,7 @@ export function Walkthrough({ team, member, initial, close }: {
           <button aria-pressed={area === id} key={id} onClick={() => changeArea(id)}>{label}</button>)}</div>
         {area !== "evidence" ? <Compare key={id} view={view} diff={area === "diff"}/> : <>
           <h3>{l("验证清单", "Verification")}</h3>
-          {!view.checks.length && <p>{l("该版本暂无独立测试回执。","No independent checks on this version.")}</p>}
+          {!view.delivery && !view.checks.length && <p>{l("该版本暂无独立测试回执。","No independent checks on this version.")}</p>}
           {view.checks.map(c => <details key={c.id}><summary>{c.status} · {c.path}</summary>
             <pre>{c.command}{"\n"}{c.summary}</pre><small>{c.digest}</small></details>)}
           {canReview && view.tests.map(test => <div className="zt-row zt-check" key={test.path}>
@@ -139,14 +143,29 @@ export function Walkthrough({ team, member, initial, close }: {
         <small>{l("提交 / 文件树","HEAD / tree")}</small>
         <code title={view.version}>{view.target_head.slice(0,9)} · {view.target_tree.slice(0,9)}</code>
         <small>{l("任务","Assignment")}</small><p>{turn?.message}</p>
+        {view.delivery && <div data-testid="walk-replay" title={view.delivery.digest}>
+          <strong>{view.delivery.verified ? l("独立回归已通过","Independent replay passed") :
+            l("尚无当前版本的有效回归证据","No valid replay for this version")}</strong>
+          <small>Playwright · {view.delivery.digest?.slice(0,19) || view.delivery.phase}</small>
+        </div>}
         {feedback && <p className="zt-answer">{feedback.area} · {feedback.message}</p>}
         {turn?.acceptance && <><strong><Check size={15}/>{l("已验收","Accepted")}</strong>
           <small>{turn.acceptance.at}<br/>{turn.acceptance.id}</small></>}
+        {turn?.acceptance && view.latest && <details>
+          <summary data-testid="learn-open">{l("提炼为项目记忆","Remember a project lesson")}</summary>
+          <label>{l("只保存你确认的经验，可在记忆中撤销。","Save only a reviewed lesson. Undo in Memory.")}
+            <input data-testid="learn-note" value={lesson} maxLength={400} onChange={e=>write(e.target.value)}/></label>
+          <button data-testid="learn-save" disabled={!lesson.trim() || team.busy} onClick={async()=>{
+            if (await team.act({action:"learn", member:member.id, acceptance:turn.acceptance?.id,
+              version:view.version, confirmed:true, note:lesson})) {write(""); mark(id);}
+          }}>{l("确认保存","Save memory")}</button>
+          {saved===id && <small role="status">{l("已保存","Saved")}</small>}
+        </details>}
         {canReview && <>
-          <label>{l("反馈给","Feedback for")} @{member.name} · {areas[area as keyof typeof areas]}
+          {!view.delivery && <><label>{l("反馈给","Feedback for")} @{member.name} · {areas[area as keyof typeof areas]}
             <textarea rows={3} maxLength={4000} value={message} onChange={e=>setDrafts({...drafts,[key]:e.target.value})}/>
           </label>
-          <button disabled={!message.trim()} onClick={() => void decide("revise")}><RotateCcw size={14}/>{l("要求修改","Request changes")}</button>
+          <button disabled={!message.trim()} onClick={() => void decide("revise")}><RotateCcw size={14}/>{l("要求修改","Request changes")}</button></>}
           {view.can_accept && <button className="zt-primary" data-testid="walk-accept" onClick={() => void decide("accept")}>
             <Check size={14}/>{l("验收","Accept")} v{number}</button>}
           <small>{l("验收仅记录当前版本，不合并或发布。","Records this version only. No merge or release.")}</small>

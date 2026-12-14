@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Download, MonitorCheck, X } from "lucide-react";
 import { mbFetch, type ChatWorktree } from "../../api/mainBotClient";
 import { type AgentTeam, teamRequestId, useTeamText } from "./useAgentTeam";
+import { GoalList, RepairBrief } from "./RepairGoal";
 import "./BoardChecks.css";
 
 type Binding = {
@@ -27,7 +28,7 @@ const states: Record<string, string> = {
 const active = (r: Run) => ["running", "stopping"].includes(r.status);
 const provider = (name: string) => name === "codex-headless" ? "Codex" : "Antigravity CLI";
 
-function Evidence({run, close, download}: {run: Run; close: () => void; download: () => void}) {
+function Evidence({run, close, download, team, trees}: {team: AgentTeam; trees:ChatWorktree[]; run: Run; close: () => void; download: () => void}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const l = useTeamText();
   useEffect(() => { dialog.current?.showModal(); }, []);
@@ -46,6 +47,9 @@ function Evidence({run, close, download}: {run: Run; close: () => void; download
     </div>
     <p>{l(states[run.status] || run.status, run.status)} · {run.calls?.length ?? 0} MCP · {run.binding.node} · HEAD {run.binding.head.slice(0,8)} · tree {run.binding.tree.slice(0,8)}</p>
     {run.stale && <p role="alert">{l("工作树或策略已变化，仅供查阅。","Checkout or policy changed. Historical evidence only.")}</p>}
+    {run.status === "failed" && run.digest && !run.stale && !team.goals.some(g => g.source === run.id) &&
+      <RepairBrief team={team} tree={trees.find(t => t.id === run.binding.checkout_id)}
+        source={run.id} digest={run.digest} provider={provider(run.backend)} close={close}/>}
     {run.reason && <p>{run.reason}</p>}
     <div className="zb-tabs">{run.attempts?.map((a, i) =>
       <button key={a.mode} aria-pressed={index === i} onClick={() => setIndex(i)}>
@@ -88,6 +92,7 @@ export function BoardChecks({team, trees, checkout, providers}: {providers?: Bac
   const post = useCallback(<T,>(body: Record<string, unknown>) =>
     mbFetch<T>(team.project, path, {method: "POST", body}), [path, team.project]);
   const running = feed?.runs?.some(active);
+  const goalRuns = team.goals.map(g => g.id + g.phase).join();
   const seq = useRef(0);
   const refresh = useCallback(async () => {
     const generation = ++seq.current;
@@ -104,7 +109,7 @@ export function BoardChecks({team, trees, checkout, providers}: {providers?: Bac
       const timer = setInterval(refresh, 2000);
       return () => clearInterval(timer);
     }
-  }, [refresh, running]);
+  }, [refresh, running, goalRuns]);
   async function act(action: string, run?: Run) {
     lock(true); warn("");
     try {
@@ -133,6 +138,7 @@ export function BoardChecks({team, trees, checkout, providers}: {providers?: Bac
   return <section className="zt-block zt-form" data-testid="browser-checks">
     <div className="zt-row"><strong className="zt-title"><MonitorCheck size={16}/>{l("浏览器验证","Browser check")}</strong>
       <small>{l("工单筛选与清除","Issue board reset")}</small></div>
+    <GoalList team={team}/>
     {!running && !preview && <>
       <div className="zt-pair">
         <label>{l("工具","Provider")}<select data-testid="browser-backend" disabled={busy} value={backend} onChange={e => setBackend(e.target.value)}>
@@ -165,6 +171,6 @@ export function BoardChecks({team, trees, checkout, providers}: {providers?: Bac
       {active(run) ? <button disabled={busy || run.status === "stopping"} onClick={() => act("stop",run)}>{l("停止","Stop")}</button>
         : <button disabled={busy} data-testid="browser-read" onClick={() => act("read",run)}>{l("查看回执","Evidence")}</button>}
     </div>)}
-    {proof && <Evidence run={proof} close={() => open(undefined)} download={() => act("report",proof)}/>}
+    {proof && <Evidence run={proof} team={team} trees={trees} close={() => open(undefined)} download={() => act("report",proof)}/>}
   </section>;
 }

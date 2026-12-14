@@ -1,10 +1,35 @@
 import { useEffect, useState } from "react";
 import { getMainBotModelCatalog, type MainBotModelCatalog, type MainBotModelOption } from "../../api/mainBotClient";
-import { MAIN_BOT_PROVIDERS, normalizeProviderId, type MainBotProviderId } from "./types";
+import { MAIN_BOT_PROVIDERS, normalizeProviderId, type MainBotProviderId, type PermissionTier } from "./types";
 
 import { useProviders, type Backend } from "./ProviderOptions";
 type Catalogs = Partial<Record<MainBotProviderId, MainBotModelCatalog | null>>;
 type Choice = { provider: MainBotProviderId; model: string; effort: string };
+
+function readChoice(key: string): Choice | undefined {
+  try {
+    const value = JSON.parse(localStorage.getItem(key) || "null");
+    if (MAIN_BOT_PROVIDERS.some(p => p.id === value?.provider)
+      && typeof value.model === "string" && typeof value.effort === "string") return value;
+  } catch { /* Use session defaults when storage is unavailable. */ }
+}
+
+function remember(key: string, value: string) {
+  try { localStorage.setItem(key, value); } catch { /* Private mode can reject storage. */ }
+}
+
+export function useThreadPermission(project: string, thread: string) {
+  const key = "zf.chat.mode.v1:" + JSON.stringify([project, thread]);
+  const [mode, set] = useState<{key:string; tier:PermissionTier}>();
+  let tier: PermissionTier = "ask";
+  try { if (localStorage.getItem(key) === "plan") tier = "plan"; } catch { /* Use Ask. */ }
+  // A privileged selection is ephemeral and must never follow a switch or reload.
+  useEffect(() => { set(prev => prev?.key === key ? prev : undefined); }, [key]);
+  return [mode?.key === key ? mode.tier : tier, (next: PermissionTier) => {
+    remember(key, next === "plan" ? "plan" : "ask");
+    set({key, tier:next});
+  }] as const;
+}
 
 export function modelEffort(model: MainBotModelOption, preferred?: string | null) {
   return [preferred, model.default_effort].find((value) => value && model.efforts.includes(value)) || model.efforts[0] || "";
@@ -23,7 +48,9 @@ export function useAgentModelPicker(
   const agents = MAIN_BOT_PROVIDERS.filter(({ id }) => detected
     ? detected.some((backend) => backend.id === id && backend.available)
     : id === "codex-headless" || id === "antigravity-headless" || id === lastProvider);
-  const manual = choice?.scope === scope && agents.some((agent) => agent.id === choice.provider) ? choice : null;
+  const key = "zf.chat.model.v1:" + scope;
+  const preference = choice?.scope === scope ? choice : readChoice(key);
+  const manual = preference && agents.some(agent => agent.id === preference.provider) ? preference : null;
   const preferred = manual?.provider ?? lastProvider;
   const provider = agents.find((a) => a.id === preferred)?.id ?? agents[0]?.id ?? preferred;
   const catalogs = loaded.scope === scope ? loaded.catalogs : {};
@@ -57,7 +84,7 @@ export function useAgentModelPicker(
   return {
     detected, agents, catalogs, provider, model, effort, open, setOpen, project,
     unavailable: detected ? MAIN_BOT_PROVIDERS.filter(({ id }) => !agents.some(a => a.id === id)) : [],
-    select: (next: Choice) => setChoice({ ...next, scope }),
+    select: (next: Choice) => { remember(key, JSON.stringify(next)); setChoice({ ...next, scope }); },
   };
 }
 

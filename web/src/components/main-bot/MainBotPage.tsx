@@ -37,7 +37,7 @@ import {
 import type { RecentEvent, Snapshot, WebChatInteraction } from "../../api/types";
 import { allBoardTasks } from "../../app/shared";
 import type { TerminalHandoffRequest } from "../terminal/TerminalDrawer";
-import { useAgentModelPicker } from "./useAgentModelPicker";
+import { useAgentModelPicker, useThreadPermission } from "./useAgentModelPicker";
 import { MainBotComposer } from "./MainBotComposer";
 import { CompareCandidates } from "./CompareCandidates";
 import { TeamPanel, TeamSummary } from "./TeamPanel";
@@ -56,7 +56,6 @@ import {
   type ComposerChip,
   type MainBotRenderedTurn,
   type MainBotWorkflowPreviewTarget,
-  type PermissionTier,
   type ReviewNote,
   type SideChatMessage,
 } from "./types";
@@ -100,7 +99,6 @@ export function MainBotPage({
 
   // Composer state — default provider is Codex per owner preference
   const [pendingChips, setChips] = useState<ComposerChip[]>([]);
-  const [permissionTier, setPermissionTier] = useState<PermissionTier>("ask");
   const [sending, setSending] = useState(false);
 
   // Local transient state (dividers, optimistic turns, rewind modal, review notes, side chat, preview html)
@@ -114,6 +112,7 @@ export function MainBotPage({
 
   const conversationId = overview?.conversation_id || `kanban-agent:${projectId}`;
   const effectiveThreadId = activeThreadId || overview?.default_thread_id || `kanban:${projectId}`;
+  const [permissionTier, setPermissionTier] = useThreadPermission(projectId, effectiveThreadId);
   const [draft, setDraft] = useThreadDraft(projectId, effectiveThreadId);
   const workflowScope = JSON.stringify([projectId, conversationId, effectiveThreadId]);
   const currentScope = useRef(workflowScope);

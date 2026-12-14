@@ -100,7 +100,7 @@ def _probe_antigravity_models() -> list[dict[str, Any]]:
         line = re.sub(r"\x1b\[[0-9;]*[a-zA-Z]|\r[^\n]*", "", raw).strip()
         if not line or line.lower().startswith("fetching"):
             continue
-        parts = re.split(r"\s{2,}", line, maxsplit=1)
+        parts = re.split(r"\t+|\s{2,}", line, maxsplit=1)
         model_id = parts[0].strip()
         if not model_id or " " in model_id or len(model_id) > 128:
             continue

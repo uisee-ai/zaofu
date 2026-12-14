@@ -11,7 +11,7 @@ import {
 } from "react";
 import {
   Check,
-  Paperclip, MonitorCheck,
+  Paperclip, MonitorCheck, ListChecks,
   FileCode2,
   KeyRound,
   Plus,
@@ -179,7 +179,7 @@ export function MainBotComposer({
   const [historyCursor, setHistoryCursor] = useState<number>(-1);
 
   // Popover & modal states
-  const [morePanel, setMorePanel] = useState<"actions" | "credential" | "permissions" | "context" | "stash" | null>(null);
+  const [morePanel, setMorePanel] = useState<"actions" | "brief" | "credential" | "permissions" | "context" | "stash" | null>(null);
   const moreRef = useRef<HTMLDivElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const contextButton = useRef<HTMLButtonElement>(null);
@@ -717,8 +717,8 @@ export function MainBotComposer({
               }}
             />
             <button type="button" ref={addButton} className="mb-icon-btn agent-attach-btn"
-              title={t("Add to message")} aria-label={t("Add to message")} aria-expanded={morePanel === "actions" || morePanel === "credential"}
-              onClick={() => setMorePanel(morePanel === "actions" || morePanel === "credential" ? null : "actions")}>
+              title={t("Add to message")} aria-label={t("Add to message")} aria-expanded={morePanel === "actions" || morePanel === "credential" || morePanel === "brief"}
+              onClick={() => setMorePanel(morePanel === "actions" || morePanel === "credential" || morePanel === "brief" ? null : "actions")}>
               <Plus size={18} />
             </button>
             <button type="button" ref={shieldButton} className="mb-icon-btn" data-testid="mb-permission-trigger"
@@ -743,6 +743,9 @@ export function MainBotComposer({
                 <button type="button" disabled={uploading} onClick={() => { setMorePanel(null); fileInputRef.current?.click(); }}>
                   <Paperclip size={15} />{t("Attach file")}
                 </button>
+                <button type="button" data-testid="brief-open" onClick={() => setMorePanel("brief")}>
+                  <ListChecks size={15}/>{language === "zh-CN" ? "补齐需求" : "Clarify requirements"}
+                </button>
                 {onBrowserCheck && <button type="button" data-testid="browser-open" onClick={() => {
                   setMorePanel(null); onBrowserCheck();
                 }}><MonitorCheck size={15} />{browserLabel}</button>}
@@ -751,6 +754,12 @@ export function MainBotComposer({
                 </button>
               </div>
             )}
+            {morePanel === "brief" && <BriefForm key={JSON.stringify([projectId,threadId])}
+              zh={language === "zh-CN"} apply={text => {
+                onDraftChange([draft, text].filter(Boolean).join("\n\n"));
+                setMorePanel(null);
+                textareaRef.current?.focus();
+              }} />}
             {morePanel === "credential" && (
               <form className="mb-mini-popover mb-credential-ref" onSubmit={(event) => {
                 event.preventDefault();
@@ -853,4 +862,24 @@ export function MainBotComposer({
       <CheckoutBar key={JSON.stringify([projectId, threadId])} state={checkout} disabled={Boolean(activeRunId) || sending} />
     </div>
   );
+}
+
+function BriefForm({zh,apply}: {zh:boolean; apply:(text:string)=>void}) {
+  const fields = zh ? ["使用者", "改动范围与限制", "验收标准"] : ["Users", "Scope and constraints", "Acceptance criteria"];
+  return <form className="mb-mini-popover mb-brief-form" data-testid="brief-form" onSubmit={event=>{
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const lines = fields.flatMap((field,index)=>{
+      const value = String(data.get(String(index)) || "").trim();
+      return value ? [`- ${field} · ${value}`] : [];
+    });
+    if (lines.length) apply(lines.join("\n"));
+  }}>
+    <strong>{zh ? "补齐需求" : "Clarify requirements"}</strong>
+    {fields.map((field,index)=><label key={field} className="mb-field">{field}
+      <input className="mb-inline-input" name={String(index)} maxLength={800} autoFocus={!index} autoComplete="off"/>
+    </label>)}
+    <small className="mb-muted">{zh ? "已有信息可跳过，加入草稿后再发送。" : "Skip known details. Review the draft before sending."}</small>
+    <button type="submit" className="mb-btn-primary mb-btn-sm">{zh ? "加入草稿" : "Add to draft"}</button>
+  </form>;
 }

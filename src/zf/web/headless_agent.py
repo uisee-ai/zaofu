@@ -2857,6 +2857,10 @@ def _codex_item_message(item: dict[str, Any], *, message_type: str) -> HeadlessM
         "item_type": item_type,
         "call_id": call_id,
     }
+    if item_type == "collabAgentToolCall":
+        from zf.web.main_bot_helpers import native_children
+
+        raw["native_children"] = native_children(payload)
     if message_type == "tool_result":
         provider_status = str(payload.get("status") or "").lower()
         exit_code = payload.get("exitCode")
