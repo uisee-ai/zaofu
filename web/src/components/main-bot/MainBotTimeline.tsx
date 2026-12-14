@@ -22,7 +22,6 @@ import {
   Pencil,
   RefreshCw,
   Scissors,
-  Sparkles,
   Terminal,
   Users,
 } from "lucide-react";
@@ -39,7 +38,6 @@ import {
 
 interface MainBotTimelineProps {
   projectId: string;
-  projectName: string;
   turns: MainBotRenderedTurn[];
   reviewCards?: Map<string, React.ReactNode[]>;
   onDeliveryDraft: (text: string, marker: string) => void;
@@ -49,7 +47,6 @@ interface MainBotTimelineProps {
   onForkTurn: (turn: MainBotRenderedTurn) => void;
   onEditRewindTurn: (turn: MainBotRenderedTurn) => void;
   onPreviewHtml: (html: string) => void;
-  onStarterSelect: (prompt: string, autoSend?: boolean) => void;
   onRetryPrompt: (prompt: string) => void;
 }
 
@@ -296,36 +293,8 @@ function GenerationDiagnosticsCard({
   );
 }
 
-const STARTER_CARDS = [
-  {
-    tier: "L1 · Direct",
-    title: "Explore & explain codebase",
-    description: "Map architecture boundaries, entrypoints, and recent changes directly in this workspace.",
-    prompt: "Summarize the current project layout, active modules, and any uncommitted changes.",
-  },
-  {
-    tier: "L1 · Review",
-    title: "Audit current git diff",
-    description: "Review modified files for regressions, edge cases, and missing tests before committing.",
-    prompt: "Review my current workspace git diff and highlight any bugs, edge cases, or missing tests.",
-  },
-  {
-    tier: "L2 · Committee",
-    title: "Debate architecture ($zf-committee)",
-    description: "Consult multiple perspectives ($zf-advisor / $zf-committee) before locking a design.",
-    prompt: "$zf-committee Evaluate the trade-offs of our next architectural step and recommend the minimal safe design.",
-  },
-  {
-    tier: "L3 · Delivery",
-    title: "Launch structured task delivery",
-    description: "Promote a requirement into a scoped ZaoFu task with verification criteria and kernel gates.",
-    prompt: "Help me scope a new feature into a ZaoFu task contract with clear acceptance checks.",
-  },
-] as const;
-
 export function MainBotTimeline({
   projectId,
-  projectName,
   turns,
   reviewCards,
   onDeliveryDraft,
@@ -335,7 +304,6 @@ export function MainBotTimeline({
   onForkTurn,
   onEditRewindTurn,
   onPreviewHtml,
-  onStarterSelect,
   onRetryPrompt,
 }: MainBotTimelineProps) {
   const { t } = useUiPreferences();
@@ -427,39 +395,6 @@ export function MainBotTimeline({
     setCopiedId(id);
     window.setTimeout(() => setCopiedId(null), 1400);
   };
-
-  if (!rows.length && !reviewCards) {
-    return (
-      <div className="mb-timeline-wrap">
-        <div className="mb-welcome-canvas" data-testid="mb-welcome-canvas">
-          <div className="mb-welcome-hero">
-            <span className="mb-welcome-eyebrow">
-              <Sparkles size={13} /> ZaoFu Agent · {projectName || "Workspace"}
-            </span>
-            <h2 className="mb-welcome-title">{t("What are we shipping today?")}</h2>
-            <p className="mb-welcome-sub">
-              {t("Ask directly, attach")} <code className="mb-inline-code mono">@files</code> {t("or images, run")} <code className="mb-inline-code mono">/plan</code> {t("or")} <code className="mb-inline-code mono">$zf-committee</code>{t(", or promote work to multi-agent delivery.")}
-            </p>
-          </div>
-          <div className="mb-starter-grid">
-            {STARTER_CARDS.map((card) => (
-              <button
-                key={card.title}
-                type="button"
-                className="mb-starter-card"
-                data-testid="mb-starter-card"
-                onClick={() => onStarterSelect(card.prompt, false)}
-              >
-                <span className="mb-starter-tier">{card.tier}</span>
-                <strong className="mb-starter-title">{card.title}</strong>
-                <span className="mb-starter-desc">{card.description}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="mb-timeline-wrap">

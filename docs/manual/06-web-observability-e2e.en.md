@@ -220,6 +220,8 @@ For browser validation and real E2E, see [Web Maintenance and E2E Validation](op
 
 ### Start and switch conversations
 
+- A new chat opens with the composer beneath the project name. Choose **Explore project**, **Review changes**, **Plan a task**, or **Discuss options** to fill in an editable draft. The shortcuts hide when you type or attach a file. The composer moves below the conversation after your first message.
+- The old L1, L2 and L3 labels grouped examples. Choosing a shortcut leaves permissions unchanged and does not start delivery. Type `@` for files, `/` for commands or `$` for skills. **Discuss options** includes `$zf-committee` in the draft, which you can edit before sending.
 - The thread list starts closed. Select **+** beside the title to start a project chat. Open the adjacent menu and choose **New scratch chat** for a temporary conversation.
 - Select the thread list button to show project navigation, conversations and chat side by side. The list stays open while you search, switch conversations or type. Select the same button to close it. Reloading starts with the list closed.
 - A dot indicates unread updates. The number counts conversations that need your input. When space is limited, the list and the context panel take turns. On phones, selecting a conversation returns to the chat.

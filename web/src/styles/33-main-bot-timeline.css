@@ -1,4 +1,4 @@
-/* ── TIMELINE & WELCOME CANVAS ── */
+/* ── TIMELINE ── */
 .mb-timeline-wrap {
   position: relative;
   flex: 1;
@@ -20,102 +20,6 @@
   display: flex;
   flex-direction: column;
   gap: 20px;
-}
-
-.mb-welcome-canvas {
-  flex: 1;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: center;
-  padding: 36px 24px;
-  gap: 28px;
-}
-
-.mb-welcome-hero {
-  max-width: 620px;
-  text-align: center;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-}
-
-.mb-welcome-eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 12px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--surface-1);
-  color: var(--brand-strong);
-  font-size: var(--text-12);
-  font-weight: var(--font-weight-medium);
-}
-
-.mb-welcome-title {
-  margin: 0;
-  font-size: var(--text-24);
-  font-weight: var(--font-weight-semibold);
-  text-transform: none;
-  letter-spacing: -0.025em;
-  line-height: 1.25;
-  color: var(--text-primary);
-}
-
-.mb-welcome-sub {
-  margin: 0;
-  font-size: var(--text-13);
-  line-height: 1.6;
-  color: var(--text-secondary);
-}
-
-.mb-starter-grid {
-  width: 100%;
-  max-width: 720px;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.mb-starter-card {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  padding: 16px 18px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--surface-1);
-  text-align: left;
-  cursor: pointer;
-  transition: border-color 140ms ease, transform 140ms ease, background-color 140ms ease;
-}
-
-.mb-starter-card:hover {
-  border-color: var(--brand);
-  background: color-mix(in oklab, var(--brand-subtle) 35%, var(--surface-1));
-  transform: translateY(-1px);
-}
-
-.mb-starter-tier {
-  font-size: var(--text-12);
-  font-weight: var(--font-weight-medium);
-  color: var(--brand-strong);
-}
-
-.mb-starter-title {
-  font-size: var(--text-14);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-primary);
-}
-
-.mb-starter-desc {
-  font-size: var(--text-12);
-  line-height: 1.5;
-  color: var(--text-secondary);
 }
 
 /* Turns */
@@ -344,13 +248,6 @@
   padding: 4px 12px;
   border-left: 3px solid var(--border);
   color: var(--text-secondary);
-}
-
-.mb-inline-code {
-  padding: 1px 5px;
-  border-radius: 5px;
-  background: var(--surface-2);
-  font-size: 0.9em;
 }
 
 .mb-code-card {

@@ -111,6 +111,8 @@ test("desktop keeps the thread list open while typing and selecting a search res
 
 test("the header creates project and scratch conversations only on explicit activation", async ({ page }, info) => {
   const { header, sidebar, created, writes, errors } = await openChat(page);
+  const starters = page.getByTestId("mb-start-actions");
+  await expect(starters).toHaveCount(0);
   const menu = page.getByTestId("mb-new-chat-menu-btn");
   const scratch = page.getByTestId("mb-new-scratch-btn");
   await expect(scratch).toBeHidden();
@@ -123,9 +125,11 @@ test("the header creates project and scratch conversations only on explicit acti
   expect(created).toEqual([]);
   await page.getByTestId("mb-new-chat-btn").click();
   await expect(header.getByRole("heading")).toHaveText(/新对话|New chat/);
+  await expect(starters).toBeVisible();
   await menu.click();
   await scratch.click();
   await expect(page.getByTestId("mb-header-promote-btn")).toBeVisible();
+  await expect(starters).toBeVisible();
   await expect(scratch).toBeHidden();
   await expect(sidebar).toBeHidden();
   expect(created).toEqual([{ scope_kind: "project", title: "New chat" }, { scope_kind: "scratch", title: "Scratch" }]);

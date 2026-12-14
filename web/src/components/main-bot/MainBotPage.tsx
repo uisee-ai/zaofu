@@ -703,6 +703,9 @@ export function MainBotPage({
   };
 
   const newChat = <NewChatActions key={effectiveThreadId} onCreate={scope => { closeMobileList(); void handleCreateThread(scope); }} />;
+  const hasTimeline = renderedTurns.length > 0 || delivery.items.length > 0 || !!reviews.cards;
+  const showStart = runtime && !hasTimeline && !activeTurn && !reviews.hasDock && !receipts.items.length
+    && !runtime.queue?.some(item => item.conversation_id === conversationId);
   return (
     <DeliveryContext.Provider value={delivery}>
     <TurnDiffContext.Provider value={{ turns: diff?.turns, open: id => {
@@ -759,9 +762,8 @@ export function MainBotPage({
           }}
         />
 
-        <MainBotTimeline
+        {hasTimeline && <MainBotTimeline
           projectId={projectId}
-          projectName={projectName}
           turns={renderedTurns}
           reviewCards={reviews.cards}
           onDeliveryDraft={(text, marker) => {
@@ -788,15 +790,15 @@ export function MainBotPage({
             setPreviewSourceHtml(html);
             openRightTabByUser("preview");
           }}
-          onStarterSelect={(prompt) => setDraft(prompt)}
           onRetryPrompt={(prompt) => {
             setDraft(prompt);
             flashStatus("Loaded prompt into Composer for retry");
           }}
-        />
+        />}
 
         <MainBotComposer
           key={workflowScope}
+          startProject={showStart ? projectName || t("Workspace") : undefined}
           projectId={projectId}
           threadId={effectiveThreadId}
           draft={draft}

@@ -13,7 +13,11 @@ import {
   Check,
   Paperclip,
   FileCode2,
+  GitPullRequest,
   KeyRound,
+  ListChecks,
+  Map as MapIcon,
+  MessagesSquare,
   Plus,
   Scissors,
   Shield,
@@ -44,6 +48,7 @@ import {
 } from "./types";
 
 interface MainBotComposerProps {
+  startProject?: string;
   projectId: string;
   threadId: string;
   draft: string;
@@ -84,6 +89,17 @@ interface MainBotComposerProps {
 
 const STASH_STORAGE_KEY = "zf.mainBot.promptStash.v1";
 const LARGE_PASTE_BYTES = 32 * 1024;
+
+const STARTERS = [
+  { icon: MapIcon, label: "Explore project",
+    prompt: "Walk me through the main modules and entry points. Which three files should I read first?" },
+  { icon: GitPullRequest, label: "Review changes",
+    prompt: "Review my uncommitted changes for regressions and missing tests. If the working tree is clean, review the latest code commit." },
+  { icon: ListChecks, label: "Plan a task",
+    prompt: "Break the following requirement into tasks with acceptance checks. Wait for my confirmation before implementing." },
+  { icon: MessagesSquare, label: "Discuss options",
+    prompt: "$zf-committee Compare the following options from development, testing and maintenance perspectives. Explain the trade-offs and recommend one." },
+] as const;
 
 function loadStashes(projectId: string): PromptStashEntry[] {
   try {
@@ -129,6 +145,7 @@ const MIRROR_LABELS: Record<MainBotSkill["mirror_status"], string> = {
 };
 
 export function MainBotComposer({
+  startProject,
   projectId,
   threadId,
   draft,
@@ -557,10 +574,19 @@ export function MainBotComposer({
   const ShieldIcon = permissionTier === "full" ? ShieldOff : Shield;
   const activeTierMeta =
     PERMISSION_TIERS.find((t) => t.id === permissionTier) ?? PERMISSION_TIERS[1];
+  const canSuggest = !draft && !chips.length && !uploading && !sending;
+
+  function insertStarter(text: string) {
+    if (!canSuggest) return;
+    setAcDismissed(false);
+    setHistoryCursor(-1);
+    onDraftChange(text);
+    textareaRef.current?.focus();
+  }
 
   return (
     <div
-      className={`mb-composer-dock ${dragActive ? "is-drag-over" : ""}`}
+      className={`mb-composer-dock${startProject ? " is-start" : ""}${dragActive ? " is-drag-over" : ""}`}
       data-dock-fit="adaptive"
       onDragOver={(e) => {
         e.preventDefault();
@@ -594,6 +620,12 @@ export function MainBotComposer({
       />
 
       {receipts}
+      {startProject && (
+        <div className="mb-start-project" data-testid="mb-start-project">
+          <img src="/assets/zaofu-steed-48.png" width={26} height={26} alt="" />
+          <span title={startProject}>{startProject}</span>
+        </div>
+      )}
       {/* COMPOSER CARD */}
       <div className="mb-composer-card" data-testid="mb-composer">
         {/* Autocomplete popover (@ / $ #) */}
@@ -684,7 +716,7 @@ export function MainBotComposer({
           aria-label={t("Message ZaoFu")}
           data-testid="mb-composer-textarea"
           rows={2}
-          placeholder={t("Message ZaoFu, @ to add files, / for commands")}
+          placeholder={startProject ? t("Describe a task or ask a question…") : t("Message ZaoFu, @ to add files, / for commands")}
           value={draft}
           onChange={(e) => {
             setAcDismissed(false);
@@ -724,6 +756,12 @@ export function MainBotComposer({
               }}>
               <ShieldIcon size={16} />
             </button>
+            {startProject && canSuggest && (
+              <div className="mb-start-hints">
+                <button type="button" onClick={() => insertStarter("@")}>@ {t("Files")}</button>
+                <button type="button" onClick={() => insertStarter("/")}>/ {t("Commands")}</button>
+              </div>
+            )}
             {morePanel === "permissions" && (
               <div className="mb-mini-popover mb-more-actions" role="dialog" aria-label={t("Permissions")}>
                 {PERMISSION_TIERS.map((tier) => <button key={tier.id} type="button" autoFocus={tier.id === permissionTier} aria-pressed={tier.id === permissionTier}
@@ -842,6 +880,16 @@ export function MainBotComposer({
         </div>
       </div>
       <CheckoutBar key={JSON.stringify([projectId, threadId])} state={checkout} disabled={Boolean(activeRunId) || sending} />
+      {startProject && (
+        <div className="mb-start-actions" role="group" aria-label={t("Conversation starters")}
+          data-testid="mb-start-actions" aria-hidden={!canSuggest}>
+          {STARTERS.map(({ icon: Icon, label, prompt }) => (
+            <button key={label} type="button" disabled={!canSuggest} onClick={() => insertStarter(t(prompt))}>
+              <Icon size={15} aria-hidden="true" />{t(label)}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
