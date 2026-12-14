@@ -1,7 +1,7 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowUpRight, ChevronDown } from "lucide-react";
-import type { Feature, RecentEvent, Snapshot, Task } from "../../api/types";
-import type { PageId } from "../../app/sharedTypes";
+import type { AgentSummary, Feature, RecentEvent, Snapshot, Task } from "../../api/types";
+import type { OverviewTab, PageId } from "../../app/sharedTypes";
 import { getRecentEvents } from "../../api/client";
 import { formatTime } from "../../lib/format";
 import { useUiPreferences } from "../../app/UiPreferences";
@@ -11,6 +11,16 @@ import { UsagePanel } from "../agent-view/MonitorInsights";
 import { ExecutionOverview } from "./ExecutionOverview";
 import "./executionOverview.css";
 
+const AgentMonitor = lazy(() => import("../agent-view/AgentViewPage").then(m => ({ default: m.AgentMonitor })));
+
+export interface OverviewControls {
+  view: OverviewTab;
+  setView: (tab: OverviewTab) => void;
+  actionReady: boolean;
+  onAction: (action: string, payload: Record<string, unknown>) => void;
+  onAddAgentToChannel: (agent: AgentSummary) => void;
+}
+
 interface OverviewMetric {
   label: string;
   value: string;
@@ -18,7 +28,8 @@ interface OverviewMetric {
   onClick: () => void;
 }
 
-export function OverviewDashboard({ projectId, snapshot, metrics, focus, flow, pulse, insight, counts, events, liveState, tasks, onOpenTask, onOpenPage }: {
+export function OverviewDashboard({ overview, projectId, snapshot, metrics, focus, flow, pulse, insight, counts, events, liveState, tasks, onOpenTask, onOpenPage }: {
+  overview: OverviewControls;
   projectId: string;
   snapshot: Snapshot | null;
   metrics: OverviewMetric[];
@@ -34,9 +45,14 @@ export function OverviewDashboard({ projectId, snapshot, metrics, focus, flow, p
   onOpenPage: (page: PageId) => void;
 }) {
   const { t, text } = useUiPreferences();
-  const [view, setView] = useState<"home" | "agents" | "usage">("home");
+  const { view, setView } = overview;
+  const dashboard = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    dashboard.current?.closest(".board-panel")?.scrollTo({ top: 0 });
+  }, [view]);
   const [stage, setStage] = useState<string>();
-  const { data, error, retry } = useAgentMonitoring(projectId, events, liveState);
+  const monitoring = useAgentMonitoring(projectId, events, liveState);
+  const { data, error, retry } = monitoring;
   const stale = Boolean(data && (error || data.read_projection?.state === "refreshing"
     || staleFleet(data.agents)));
   const unavailable = stale ? text("overview.stale") : data ? "" : error ? text("overview.unavailable") : t("Loading…");
@@ -62,7 +78,7 @@ export function OverviewDashboard({ projectId, snapshot, metrics, focus, flow, p
   const recent = Array.from(new Map([...history, ...events].map((event) => [event.seq, event])).values())
     .sort((a, b) => Number(b.seq || 0) - Number(a.seq || 0)).slice(0, 5);
   return (
-    <section className="project-home overview-dashboard" data-testid="overview-dashboard">
+    <section ref={dashboard} className="project-home overview-dashboard" data-testid="overview-dashboard">
       <header className="workspace-page-heading overview-heading">
         <div>
           <h2>{snapshot?.project.name || t("Project overview")}</h2>
@@ -75,7 +91,7 @@ export function OverviewDashboard({ projectId, snapshot, metrics, focus, flow, p
         </div>
       </header>
       {!snapshot && pulse}
-      {(error || stale) && <div className="ov-notice" role="status">{unavailable}
+      {view !== "agents" && (error || stale) && <div className="ov-notice" role="status">{unavailable}
         <button type="button" className="ov-link" onClick={retry}>{t("Retry")}</button>
       </div>}
       {view === "usage" ? <section className="ov-paper ov-pad monitor-insights">
@@ -83,7 +99,15 @@ export function OverviewDashboard({ projectId, snapshot, metrics, focus, flow, p
         {data?.execution_usage
           ? <UsagePanel agents={data.agents} usage={data.execution_usage} uncertain={stale} initialStage={stage} />
           : <p className="monitor-caption">{unavailable || text("monitor.old")}</p>}
-      </section> : <ExecutionOverview key={view} roster={view === "agents"} data={data} unavailable={unavailable}
+      </section> : view === "agents" ? (
+        <Suspense fallback={<p className="muted" role="status">{t("Loading agents…")}</p>}>
+          <AgentMonitor projectId={projectId} monitoring={monitoring} uncertain={stale}
+            actionReady={overview.actionReady} onAddAgentToChannel={overview.onAddAgentToChannel}
+            onAction={overview.onAction} onSelectTask={onOpenTask} onOpenPage={onOpenPage} tasks={tasks}
+            assignmentRoutes={snapshot?.assignment_routes ?? null} executionPatterns={snapshot?.execution_patterns ?? null}
+            providerCapabilities={snapshot?.provider_capabilities ?? null} recovery={snapshot?.recovery ?? null} />
+        </Suspense>
+      ) : <ExecutionOverview data={data} unavailable={unavailable}
         tasks={tasks} total={total} done={snapshot ? counts.find(item => item.id === "done")?.count ?? 0 : null}
         events={recent} eventStatus={activityStatus} open={onOpenPage} openTask={onOpenTask}
         openRoster={() => setView("agents")} openUsage={openUsage} />}

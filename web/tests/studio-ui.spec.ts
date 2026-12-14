@@ -112,7 +112,7 @@ test("monitor separates runs, attempts, unknown attribution and gaps in heartbea
   const monitor = page.locator(".monitor-insights");
   await expect(monitor.locator("dd")).toHaveText(["1", "1", "0", "0"]);
   await page.screenshot({ path: info.outputPath("monitor-live.png") });
-  await monitor.getByText("Stage usage").click();
+  await page.locator(".ov-nav").getByText("Token usage").click();
   await expect(monitor.locator(".monitor-total")).toContainText("4,620");
   await monitor.locator("summary").first().click();
   await expect(monitor.locator(".monitor-entry:visible")).toHaveCount(2);
@@ -124,6 +124,7 @@ test("monitor separates runs, attempts, unknown attribution and gaps in heartbea
   await expect(monitor.locator("summary")).toContainText("developer-1");
   await monitor.locator("select").selectOption({ label: "Unattributed" });
   await expect(monitor.locator(".monitor-total")).toContainText("120");
+  await page.locator(".ov-nav").getByText("Agent Monitor").click();
   await monitor.getByText("Activity").click();
   const slider = monitor.getByRole("slider");
   await slider.press("ArrowLeft");
@@ -132,11 +133,12 @@ test("monitor separates runs, attempts, unknown attribution and gaps in heartbea
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => localStorage.setItem("zf.uiPreferences.v1", JSON.stringify({ language: "zh-CN", theme: "dark" })));
   await page.reload();
-  await monitor.getByText("阶段用量").click();
+  await page.locator(".ov-nav").getByText("Token 用量").click();
   await monitor.locator("summary").first().click();
   await expect(monitor.getByText(/尝试 two/)).toBeVisible();
   await checkWidth(page, ".monitor-insights");
   await page.screenshot({ path: info.outputPath("monitor-zh-mobile.png") });
+  await page.locator(".ov-nav").getByText("执行监控").click();
   await monitor.getByText("活动时间线").click();
   await checkWidth(page, ".monitor-insights");
   expect({ writes, errors }).toEqual({ writes: [], errors: [] });
@@ -145,7 +147,7 @@ test("monitor separates runs, attempts, unknown attribution and gaps in heartbea
 test("an older projection reports unavailable usage instead of zero", async ({ page }) => {
   await installWorkspacePages(page);
   await page.goto("/?project=ui-review&page=agents");
-  await page.getByRole("button", { name: "Stage usage" }).click();
+  await page.locator(".ov-nav").getByText("Token usage").click();
   await expect(page.getByText("Detailed monitoring data is unavailable.")).toBeVisible();
   await expect(page.locator(".monitor-total")).toHaveCount(0);
 });

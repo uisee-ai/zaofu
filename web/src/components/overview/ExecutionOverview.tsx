@@ -15,7 +15,6 @@ import { persistTraceFilters, writeTraceSelection } from "../traces/traceModel";
 interface Props {
   data: AgentMonitoring | null;
   unavailable: string;
-  roster: boolean;
   openRoster: () => void;
   tasks: Task[];
   done: number | null;
@@ -49,7 +48,7 @@ function WorkerIcon({ entry }: { entry: Execution }) {
   return <span className="ov-avatar" aria-hidden="true"><Icon size={16} /><i /></span>;
 }
 
-function WorkerDetail({ entry, task, close, open, openTask }: {
+export function WorkerDetail({ entry, task, close, open, openTask }: {
   entry: Execution; task?: Task; close: () => void; open: Props["open"]; openTask: Props["openTask"];
 }) {
   const { text, t } = useUiPreferences();
@@ -121,9 +120,9 @@ function Lane({ entry, task, now, timeline, select }: {
   </button>;
 }
 
-export function ExecutionOverview({ data, unavailable, roster, openRoster, tasks, total, done, events, eventStatus, open, openTask, openUsage }: Props) {
+export function ExecutionOverview({ data, unavailable, openRoster, tasks, total, done, events, eventStatus, open, openTask, openUsage }: Props) {
   const { text, language, preferences, t } = useUiPreferences();
-  const [mode, setMode] = useState<"timeline" | "list" | "events">(roster ? "list" : "timeline");
+  const [mode, setMode] = useState<"timeline" | "list" | "events">("timeline");
   const [selected, setSelected] = useState("");
   const usage = data?.execution_usage;
   const all = useMemo(() => data && !unavailable ? currentExecutions(data.agents, usage) : [], [data, unavailable]);
@@ -147,7 +146,7 @@ export function ExecutionOverview({ data, unavailable, roster, openRoster, tasks
   const summary = [[waiting.length, text("monitor.waiting")], [idle, text("monitor.idle")], [unknown.length, text("monitor.unknown")]]
     .filter(([n]) => n).map(pair => pair.join(" ")).join(" · ");
   return <div className="ov-work" data-testid="overview-executions">
-    {!roster && <div className="ov-stats ov-paper">
+    <div className="ov-stats ov-paper">
       <button type="button" onClick={() => open("board")}>
         <span><CircleCheckBig />{text("overview.done")}</span>
         <strong>{done ?? "—"}{done != null && <small> / {total}</small>}</strong>
@@ -167,14 +166,14 @@ export function ExecutionOverview({ data, unavailable, roster, openRoster, tasks
         <span><Coins />{text("monitor.total")}</span>
         <strong>{compact(hasUsage ? stages.total : null)}</strong><small>{text("overview.window")}</small>
       </button>
-    </div>}
+    </div>
     <section className="ov-paper ov-activity">
       <div className="ov-between ov-pad">
-        <div className="ov-inline"><h3>{text(roster ? "overview.instances" : "overview.execution")}</h3>{mode === "timeline" && <small>{text("overview.period")}</small>}</div>
-        {roster ? <button type="button" className="ov-link" onClick={() => open("agents")}>{text("overview.manage")} <ArrowUpRight size={14} /></button> : <div className="ov-switch" role="group" aria-label={text("overview.execution")}>
+        <div className="ov-inline"><h3>{text("overview.execution")}</h3>{mode === "timeline" && <small>{text("overview.period")}</small>}</div>
+        <div className="ov-switch" role="group" aria-label={text("overview.execution")}>
           {([["timeline", ChartNoAxesGantt], ["list", List], ["events", History]] as const).map(([key, Icon]) =>
             <button type="button" key={key} aria-pressed={mode === key} onClick={() => setMode(key)}><Icon size={14} />{text(`overview.${key}`)}</button>)}
-        </div>}
+        </div>
       </div>
       {mode === "events" ? <div className="ov-events">{events.length ? events.map((event, i) => {
         const info = <><time>{formatTime(event.ts)}</time><b>{String(event.type || "Event").replaceAll(".", " · ")}</b><span>{event.task_id || event.actor}</span></>;
@@ -191,11 +190,10 @@ export function ExecutionOverview({ data, unavailable, roster, openRoster, tasks
       <div className="ov-between ov-foot">
         <small>{unavailable ? "—" : <>{running.length} {text("monitor.running")} · {waiting.length} {text("monitor.waiting")}</>}</small>
         {mode === "events" ? <button type="button" className="ov-link" onClick={() => open("traces")}>{t("Traces")} <ArrowUpRight size={14} /></button>
-          : roster ? <button type="button" className="ov-link" onClick={() => openUsage()}>{text("overview.usage")} <ArrowUpRight size={14} /></button>
           : <button type="button" className="ov-link" onClick={openRoster}>{text("overview.instances")} · {unavailable ? "—" : all.length}<ArrowUpRight size={14} /></button>}
       </div>
     </section>
-    {!roster && <div className="ov-pair">
+    <div className="ov-pair">
       <section className="ov-paper ov-pad">
         <div className="ov-between"><h3>{text("overview.review")}</h3>
           {waiting.length === 1 && <button className="ov-link" type="button" onClick={() => setSelected(first.agent.instance_id)}>{text("overview.inspect")} <ArrowUpRight size={14} /></button>}
@@ -218,7 +216,7 @@ export function ExecutionOverview({ data, unavailable, roster, openRoster, tasks
           {stages.groups.length > 4 && <button type="button" className="ov-link" onClick={() => openUsage()}>{t("View all")} · {stages.groups.length}</button>}
         </> : <p>{unavailable || text(usage ? "monitor.missing" : "monitor.old")}</p>}
       </section>
-    </div>}
+    </div>
     {current && <WorkerDetail entry={current} task={taskMap.get(current.taskId)} close={() => setSelected("")} open={open} openTask={openTask} />}
   </div>;
 }

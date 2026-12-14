@@ -1,7 +1,7 @@
 /* 内容页共享阅读节奏；任务工作区沿用 28-workbench 的几何基线。 */
 .workspace-page-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .workspace-page-heading h2,
-.board-panel:is([data-page="agents"], [data-page="automations"]) > .projection-scroll > .section-heading h2,
+.board-panel[data-page="automations"] > .projection-scroll > .section-heading h2,
 .delivery-trace-page > .section-heading h2, .workflow-proposal-toolbar h2,
 .traces-heading h2, .loop-v2-page-heading h2 {
   font-size: var(--text-24); line-height: 1.2; font-weight: 600; letter-spacing: -.022em; text-transform: none;
@@ -121,20 +121,20 @@
 .overview-activity-row time { white-space: nowrap; }
 
 /* Agents and Automations use the same page rhythm and table treatment. */
-.board-panel:is([data-page="agents"], [data-page="automations"]) > .projection-scroll { padding: 28px 24px 40px; }
-.board-panel:is([data-page="agents"], [data-page="automations"]) > .projection-scroll > .section-heading { border: 0; padding: 0 0 20px; background: transparent; }
-.board-panel:is([data-page="agents"], [data-page="automations"]) > .projection-scroll > .section-heading .muted { display: block; font-size: var(--text-12-5); margin-top: 6px; }
-.board-panel[data-page="agents"] .agent-fleet-summary-grid { margin: 0 0 20px; padding: 0; gap: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
-.board-panel[data-page="agents"] .runtime-summary-card { border: 0; border-left: 1px solid var(--line); border-radius: 0; background: var(--panel); padding: 14px 16px; }
-.board-panel[data-page="agents"] .runtime-summary-card:first-child { border-left: 0; }
-.board-panel[data-page="agents"] .runtime-summary-card strong { font-size: var(--text-20); font-weight: 600; }
-.board-panel[data-page="agents"] .runtime-summary-card > span { font-size: var(--text-12-5); }
-.board-panel[data-page="agents"] .subsection { border: 0; border-radius: 0; padding: 0; margin-bottom: 20px; }
-.board-panel[data-page="agents"] .inline-heading { border: 0; padding: 0 0 12px; }
-.board-panel[data-page="agents"] .inline-heading h2, .board-panel[data-page="agents"] .inline-heading h3 { text-transform: none; font-size: var(--text-13-5); font-weight: 600; }
-.board-panel[data-page="agents"] .agent-attention-cockpit { padding: 14px; border: 1px solid var(--line); border-radius: 10px; }
-.board-panel[data-page="agents"] .agent-attention-cockpit .empty-text { padding: 0; }
-.board-panel[data-page="agents"] .data-table { font-size: var(--text-12-5); }
+.board-panel[data-page="automations"] > .projection-scroll { padding: 28px 24px 40px; }
+.board-panel[data-page="automations"] > .projection-scroll > .section-heading { border: 0; padding: 0 0 20px; background: transparent; }
+.board-panel[data-page="automations"] > .projection-scroll > .section-heading .muted { display: block; font-size: var(--text-12-5); margin-top: 6px; }
+.board-panel .ov-monitor .agent-fleet-summary-grid { margin: 0 0 20px; padding: 0; gap: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.board-panel .ov-monitor .runtime-summary-card { border: 0; border-left: 1px solid var(--line); border-radius: 0; background: var(--panel); padding: 14px 16px; }
+.board-panel .ov-monitor .runtime-summary-card:first-child { border-left: 0; }
+.board-panel .ov-monitor .runtime-summary-card strong { font-size: var(--text-20); font-weight: 600; }
+.board-panel .ov-monitor .runtime-summary-card > span { font-size: var(--text-12-5); }
+.board-panel .ov-monitor .subsection { border: 0; border-radius: 0; padding: 0; margin-bottom: 20px; }
+.board-panel .ov-monitor .inline-heading { border: 0; padding: 0 0 12px; }
+.board-panel .ov-monitor .inline-heading h2, .board-panel .ov-monitor .inline-heading h3 { text-transform: none; font-size: var(--text-13-5); font-weight: 600; }
+.board-panel .ov-monitor .agent-attention-cockpit { padding: 14px; border: 1px solid var(--line); border-radius: 10px; }
+.board-panel .ov-monitor .agent-attention-cockpit .empty-text { padding: 0; }
+.board-panel .ov-monitor .data-table { font-size: var(--text-12-5); }
 .agent-fleet-table { margin-bottom: 20px; }
 .fleet-agent-open { display: flex; align-items: center; gap: 10px; border: 0; background: none; padding: 0; color: var(--text); text-align: left; }
 .fleet-agent-open > span:last-child { display: grid; gap: 3px; }
@@ -250,14 +250,14 @@
 }
 @media (max-width: 1100px) {
   .workflow-proposal-workbench { grid-template-columns: 250px minmax(0, 1fr); }
-  .board-panel[data-page="agents"] .agent-fleet-summary-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .board-panel .ov-monitor .agent-fleet-summary-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 980px) {
-  .app-shell:has(.board-panel:is([data-page="project"], [data-page="agents"], [data-page="automations"], [data-page="workflows"], [data-page="delivery"], [data-page="delivery-trace"], [data-page="delivery-graph"], [data-page="behavior-loop"], [data-page="traces"])) { height: 100dvh; min-height: 100dvh; overflow: hidden; }
+  .app-shell:has(.board-panel:is([data-page="project"], [data-page="automations"], [data-page="workflows"], [data-page="delivery"], [data-page="delivery-trace"], [data-page="delivery-graph"], [data-page="behavior-loop"], [data-page="traces"])) { height: 100dvh; min-height: 100dvh; overflow: hidden; }
 }
 @media (max-width: 720px) {
   .overview-dashboard { padding: 20px 16px 96px; }
-  .board-panel:is([data-page="agents"], [data-page="automations"]) > .projection-scroll,
+  .board-panel[data-page="automations"] > .projection-scroll,
   .delivery-trace-page, .board-panel[data-page="behavior-loop"] .loop-v2-page, .trace-index-context { padding: 20px 16px 28px; }
   .workspace-page-heading { flex-wrap: wrap; }
   .workspace-stat-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -268,8 +268,8 @@
   .overview-card.project-focus-section .inline-row { grid-template-columns: 8px minmax(0, 1fr); }
   .overview-card.project-focus-section .inline-row > .muted:last-child { grid-column: 2; }
   .overview-description { flex-direction: column; gap: 4px; }
-  .board-panel[data-page="agents"] .agent-fleet-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .board-panel[data-page="agents"] .runtime-summary-card { border-top: 1px solid var(--line-soft); padding: 12px; }
+  .board-panel .ov-monitor .agent-fleet-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .board-panel .ov-monitor .runtime-summary-card { border-top: 1px solid var(--line-soft); padding: 12px; }
   .workspace-data-table { min-width: 680px; }
   .worker-detail-drawer { padding: 16px; }
   .automation-directory > button { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }

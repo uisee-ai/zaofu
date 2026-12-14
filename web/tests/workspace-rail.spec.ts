@@ -16,17 +16,26 @@ for (const [locale, title] of [["en-US", "Agent Monitor"], ["zh-CN", "执行监�
   test.describe(locale, () => {
     test.use({ locale });
 
-    test("execution monitor keeps its localized title after navigation and reload", async ({ page }) => {
+    test("overview owns the localized monitor tab and preserves it after reload", async ({ page }) => {
       await installUiFixture(page);
       await page.goto("/?project=ui-review&page=board");
       const rail = page.locator(".project-rail");
       await expect(rail.getByRole("button", { name: locale === "zh-CN" ? "对话" : "Chat", exact: true })).toBeVisible();
-      await rail.getByRole("button", { name: title, exact: true }).click();
-      await expect(page).toHaveURL(/[?&]page=agents(?:&|$)/);
-      await expect(page.locator(".topbar h1")).toHaveText(title);
+      const overview = locale === "zh-CN" ? "概览" : "Overview";
+      const home = rail.getByRole("button", { name: overview, exact: true });
+      const tab = page.locator(".ov-nav").getByRole("button", { name: title, exact: true });
+      await expect(rail.getByRole("button", { name: title, exact: true })).toHaveCount(0);
+      await home.click();
+      await tab.click();
+      await expect(page).toHaveURL(/page=project&overview=agents/);
+      await expect(page.locator(".topbar h1")).toHaveText(overview);
       await page.reload();
-      await expect(rail.getByRole("button", { name: title, exact: true })).toHaveAttribute("title", title);
-      await expect(page.locator('[data-page="agents"] .section-heading h2').first()).toHaveText(title);
+      await expect(home).toHaveAttribute("aria-current", "page");
+      await expect(tab).toHaveAttribute("aria-pressed", "true");
+      await expect(page.locator('[data-page="project"] .ov-monitor')).toHaveAccessibleName(title);
+      await home.click();
+      await expect(page.locator(".ov-stats")).toBeVisible();
+      await expect(page).not.toHaveURL(/overview=agents/);
     });
   });
 }
@@ -36,7 +45,7 @@ test("sidebar preserves menu order, navigates as icons, and remembers collapse",
   await page.goto("/?project=ui-review&page=board");
   await expect(page.locator(".task-card")).toHaveCount(6);
   const rail = page.getByRole("region", { name: "Navigation rail" });
-  const menu = ["Chat", "Overview", "Inbox", "Tasks", "Workflows", "Agent Monitor", "Automations", "Delivery", "Loop", "Traces", "Open Channels", "New Channel", "Settings"];
+  const menu = ["Chat", "Overview", "Inbox", "Tasks", "Workflows", "Automations", "Delivery", "Loop", "Traces", "Open Channels", "New Channel", "Settings"];
   expect(await rail.locator(".rail-nav-button").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-label")))).toEqual(menu);
   expect((await rail.boundingBox())?.width).toBe(252);
   await expect(rail.getByLabel("Project", { exact: true })).toBeVisible();
@@ -49,6 +58,7 @@ test("sidebar preserves menu order, navigates as icons, and remembers collapse",
   expect((await page.locator(".topbar").boundingBox())?.x).toBe(52);
   expect((await page.locator(".board-column").first().boundingBox())?.x).toBe(76);
   await expect(rail.getByRole("button", { name: "Expand sidebar", exact: true })).toBeFocused();
+  await expect(rail.locator('[aria-label="Agent Monitor"]')).toHaveCount(0);
   await expect(rail.getByRole("button", { name: "Chat", exact: true })).toHaveAttribute("title", "Chat");
   await expect(rail.locator(".rail-brand-name")).toBeHidden();
   await expectSteedMark(rail);
@@ -91,6 +101,7 @@ test("mobile drawer closes by Escape, backdrop and navigation without losing des
   await open.click();
   await expect(drawer).toBeVisible();
   await expectSteedMark(drawer);
+  await expect(drawer.locator('[aria-label="Agent Monitor"]')).toHaveCount(0);
   expect(await drawer.boundingBox()).toEqual({ x: 0, y: 0, width: 280, height: 844 });
   await expect(drawer.locator(".rail-brand-name")).toBeVisible();
   await expect(drawer.getByLabel("Project", { exact: true })).toBeVisible();

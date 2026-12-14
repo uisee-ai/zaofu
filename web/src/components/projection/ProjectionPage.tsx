@@ -1,11 +1,10 @@
 // ProjectionPage + exclusive closure, extracted verbatim from App.tsx (P1 split).
-import type { ActionResponse, AgentSummary, ChannelSummary, DeliveryFeaturesPage, EventsPage, Feature, RecentEvent, SearchResult, Snapshot } from "../../api/types";
+import type { ActionResponse, DeliveryFeaturesPage, EventsPage, Feature, RecentEvent, SearchResult, Snapshot } from "../../api/types";
 import { DeliveryTracePage } from "../../components/delivery-trace/DeliveryTracePage";
 import { Settings } from "lucide-react";
 import { lazy, Suspense, useEffect, useState } from "react";
 import type { LiveState, PageId, ProjectionKind } from "../../app/sharedTypes";
 import { KeyValuePanel, ProjectionEmptyState, eventKey, isObservabilityPage } from "../../app/shared";
-import { AgentViewPage } from "../agent-view/AgentViewPage";
 import { ObservabilityPage } from "../observability/ObservabilityPage";
 import { AutomationsPage } from "../automations/AutomationsPage";
 import { getProjectAutomations } from "../../api/client";
@@ -19,7 +18,6 @@ export function ProjectionPage({
   actionReady,
   actionState,
   activeProjectId,
-  channels,
   deliveryFeaturesPage,
   eventsPage,
   eventFilter,
@@ -32,7 +30,6 @@ export function ProjectionPage({
   setEventFilter,
   snapshot,
   onAction,
-  onAddAgentToChannel,
   onClearTaskScope,
   onOpenChannel,
   onOpenPage,
@@ -42,7 +39,6 @@ export function ProjectionPage({
   actionReady: boolean;
   actionState: string;
   activeProjectId: string;
-  channels: ChannelSummary[];
   deliveryFeaturesPage: DeliveryFeaturesPage | null;
   eventsPage: EventsPage | null;
   eventFilter: string;
@@ -55,7 +51,6 @@ export function ProjectionPage({
   setEventFilter: (value: string) => void;
   snapshot: Snapshot | null;
   onAction: (action: string, payload: Record<string, unknown>) => Promise<ActionResponse>;
-  onAddAgentToChannel: (agent: AgentSummary) => void;
   onClearTaskScope: () => void;
   onOpenChannel: (channelId: string) => void;
   onOpenPage: (page: PageId) => void;
@@ -168,25 +163,6 @@ export function ProjectionPage({
     );
   }
 
-  if (page === "agents") {
-    return (
-      <AgentViewPage
-        onOverview={() => onOpenPage("project")}
-        recentEvents={recentEvents}
-        liveState={liveState}
-        actionReady={actionReady}
-        assignmentRoutes={snapshot?.assignment_routes ?? null}
-        channels={channels.length ? channels : snapshot?.channels ?? []}
-        executionPatterns={snapshot?.execution_patterns ?? null}
-        onAddAgentToChannel={onAddAgentToChannel}
-        onAction={onAction}
-        onSelectTask={onSelectTask}
-        projectId={activeProjectId}
-        providerCapabilities={snapshot?.provider_capabilities ?? null}
-        recovery={snapshot?.recovery ?? null}
-      />
-    );
-  }
   if (page === "automations") {
     return (
       <AutomationsPage

@@ -46,14 +46,15 @@ Workspace answers “what do I need to do?”:
 | Inbox | proposals, exceptions, and notices requiring owner judgment | what semantic or action decision needs a human |
 | Tasks | Kanban, Task contract, and detail | where is this Goal/PRD/Issue/Refactor now |
 | Workflows | Needs decision, Active, and History | which exact proposal can be approved and which Run is active |
-| Agent Monitor | role/provider/worker, usage, cost, skills, context | who is working and who is stuck or near a context boundary |
 | Automations | Daily/Weekly/Project Monitor schedules | when it runs and whether its last execution succeeded |
 
-A practical route is Overview -> Inbox -> Tasks -> Workflows, with Agent Monitor as an execution drill-down.
+A practical route is Overview -> Inbox -> Tasks -> Workflows, with **Overview → Agent Monitor** for worker details.
 
 In **Project overview**, the timeline clips current worker activity to the last 30 minutes. Rows with missing start or wait times show status only.
 List includes idle workers. Events shows recent project events. Select a worker for attempt usage and links to its task or trace.
-Use **Agent monitor** and then **Manage agents** to open the full monitor, also available in the sidebar.
+Open **Agent Monitor** within **Overview** for worker management, context, runtime signals and heartbeat history.
+Select a worker name for its controls, or its attempt token count for the associated usage and trace.
+Legacy links with `page=agents` or `page=roles` now open `page=project&overview=agents`.
 Expand **Project details** for task flow, deliveries, cost and runtime health.
 
 **Token usage** covers the last seven UTC calendar days including today. Filter by workflow run or group by stage or instance.

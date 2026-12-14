@@ -1,14 +1,13 @@
 import { useMemo, useState } from "react";
-import { Activity, ChevronRight, Layers3, Users } from "lucide-react";
+import { Activity, ChevronRight, Users } from "lucide-react";
 import { useUiPreferences } from "../../app/UiPreferences";
 import type { AgentSummary, MonitorUsage, UsageRow } from "../../api/types";
 import { formatDateTime } from "../../lib/uiPreferences";
 import { currentExecutions, groupUsage, liveCounts, staleFleet } from "./monitorModel";
 import "./monitorInsights.css";
 
-export type MonitorTab = "live" | "usage" | "activity";
+export type MonitorTab = "live" | "activity";
 interface Props {
-  onOverview: () => void;
   tab: MonitorTab;
   select: (view: MonitorTab) => void;
   agents: AgentSummary[];
@@ -17,14 +16,13 @@ interface Props {
   ready: boolean;
 }
 
-export function MonitorInsights({ onOverview, tab, select, agents, usage, uncertain, ready }: Props) {
+export function MonitorInsights({ tab, select, agents, usage, uncertain, ready }: Props) {
   const { text, language } = useUiPreferences();
   const counts = liveCounts(agents);
   const stale = uncertain || staleFleet(agents);
   return <section className="monitor-insights">
     <div className="monitor-navigation" role="group" aria-label={text("monitor.live")}>
-      <button type="button" onClick={onOverview}>{text("overview.home")}</button>
-      {([["live", Users], ["usage", Layers3], ["activity", Activity]] as const).map(([name, Icon]) =>
+      {([["live", Users], ["activity", Activity]] as const).map(([name, Icon]) =>
         <button key={name} type="button" aria-pressed={tab === name} onClick={() => select(name)}>
           <Icon size={15} aria-hidden />{text(`monitor.${name}`)}
         </button>)}
@@ -37,8 +35,7 @@ export function MonitorInsights({ onOverview, tab, select, agents, usage, uncert
           </div>)}
       </dl>
       <p className="monitor-caption">{text(stale ? "monitor.last" : "monitor.scope")}</p>
-    </> : !usage ? <p className="monitor-caption">{text("monitor.old")}</p> : tab === "activity" ?
-      <HeartbeatTimeline usage={usage} /> : <UsagePanel agents={agents} usage={usage} uncertain={stale} />}
+    </> : !usage ? <p className="monitor-caption">{text("monitor.old")}</p> : <HeartbeatTimeline usage={usage} />}
   </section>;
 }
 

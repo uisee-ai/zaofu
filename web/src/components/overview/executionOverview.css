@@ -10,6 +10,9 @@
 .ov-detail p { margin: 0; }
 .ov-between, .ov-notice, .ov-inline, .ov-link, .ov-switch, .ov-switch button { display: flex; align-items: center; gap: 8px; }
 .ov-between, .ov-notice { justify-content: space-between; flex-wrap: wrap; }
+.ov-monitor { min-width: 0; }
+.ov-monitor-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--text-12-5); margin-bottom: 10px; }
+.ov-monitor .monitor-navigation { gap: 6px 20px; }
 .ov-notice { font-size: var(--text-13); color: var(--warn-strong); margin-bottom: 14px; }
 .ov-work small, .ov-project-details summary small { color: var(--text-secondary); font-size: var(--text-12); font-weight: 400; }
 .ov-work button, .ov-switch button, button.ov-link { background: transparent; color: inherit; cursor: pointer; border: 0; padding: 0; font: inherit; text-align: left; }

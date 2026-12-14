@@ -47,15 +47,17 @@ Provider 操作时优先使用 launcher。
 | Inbox | 需要 owner 裁决的 proposal、异常和通知 | 哪个项目语义或动作需要人决定 |
 | Tasks | Kanban、Task contract 和详情 | Goal/PRD/Issue/Refactor 现在在哪一步 |
 | Workflows | Needs decision、Active、History | 哪个 exact proposal 可批准，哪个 Run 在执行 |
-| 执行监控（Agent Monitor） | role/provider/worker、usage、cost、skills、context | 谁在做什么，是否 stuck 或接近上下文边界 |
 | Automations | Daily/Weekly/Project Monitor 等计划任务 | 自动化何时触发、最近一次是否成功 |
 
 推荐操作顺序：Overview 识别状态 -> Inbox 处理必要裁决 -> Tasks 进入具体交付 -> Workflows
-确认启动或运行状态 -> 需要定位执行者时进入「执行监控」。
+确认启动或运行状态 -> 需要定位执行者时进入「概览 → 执行监控」。
 
 在**项目概览**中，时间线展示当前工作实例最近 30 分钟内的执行区间。缺少开始或等待时间时只显示状态。
 列表包含空闲实例，事件视图展示最近的项目事件。选择实例可查看本次尝试的用量并进入任务或 Trace。
-**执行监控**中的「管理实例」和左栏同名入口都能打开完整监控页。展开「项目详情」可查看任务流、交付、成本与运行健康。
+在「概览」的**执行监控**页签中，可管理实例，查看上下文、运行信号和心跳历史。
+点击实例名称可查看管理操作，点击「本次 Token」数值可查看对应的用量明细并进入 Trace。
+旧链接 `page=agents` 和 `page=roles` 会自动打开 `page=project&overview=agents`。
+展开「项目详情」可查看任务流、交付、成本与运行健康。
 
 **Token 用量**默认汇总含今天在内的 7 个 UTC 自然日，可按工作流运行、阶段或实例查看。
 「当前执行」只统计能精确匹配实例、运行、操作和尝试编号的上报。历史重试仍计入七日总量。

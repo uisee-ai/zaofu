@@ -40,6 +40,24 @@ async function load(page: Page) {
   return result;
 }
 
+test("old monitor links open Overview without losing project context", async ({ page }) => {
+  const { writes, errors } = await installWorkspacePages(page);
+  for (const alias of ["agents", "roles"]) {
+    await page.goto("/?project=ui-review&page=" + alias);
+    await expect(page.locator(".fleet-agent-open")).toHaveCount(2);
+    await expect(page).toHaveURL(/project=ui-review&page=project&overview=agents/);
+    await expect(page.locator(".project-rail [aria-current=page]")).toHaveAccessibleName("Overview");
+    await expect(page.locator(".ov-nav [aria-pressed=true]")).toHaveText("Agent Monitor");
+    await page.locator(".ov-nav").getByText("Token usage").click();
+    await page.reload();
+    await expect(page.locator(".ov-nav [aria-pressed=true]")).toHaveText("Token usage");
+    await page.locator(".project-rail").getByRole("button", { name: "Traces", exact: true }).click();
+    await expect(page).toHaveURL(/page=traces/);
+    await expect(page).not.toHaveURL(/overview=/);
+  }
+  expect({ writes, errors }).toEqual({ writes: [], errors: [] });
+});
+
 test("overview drills into a live attempt without adding retries or other runs", async ({ page }, info) => {
   const { writes, errors } = await load(page);
   await expect(page.locator(".ov-stats strong")).toHaveText(["1 / 6", "4 / 6", "1", "1.28M"]);
@@ -72,11 +90,14 @@ test("overview drills into a live attempt without adding retries or other runs",
   await expect(page.locator(".monitor-total")).toContainText("61,200");
   await page.locator(".monitor-filter input").check();
   await expect(page.locator(".monitor-stage summary")).toHaveCount(5);
-  await page.locator(".ov-nav").getByText("Agent monitor").click();
-  await expect(page.locator(".ov-lane")).toHaveCount(6);
-  await page.getByRole("button", { name: "Manage agents" }).click();
+  await page.locator(".ov-nav").getByText("Agent Monitor").click();
+  await expect(page.locator(".fleet-agent-open")).toHaveCount(6);
+  await expect(page.locator(".ov-monitor")).toContainText("Runtime signals");
+  await page.getByRole("button", { name: "developer-1 · Attempt tokens · 10,240" }).click();
+  await expect(dialog).toContainText("attempt-0");
+  await page.keyboard.press("Escape");
   await expect(page.locator(".monitor-totals dd")).toHaveText(["4", "1", "1", "0"]);
-  await page.locator(".monitor-navigation").getByText("Project overview").click();
+  await page.locator(".ov-nav").getByText("Project overview").click();
   await expect(page.locator(".ov-stats")).toBeVisible();
   await page.locator(".ov-lane").first().click();
   await dialog.getByText("Open trace").click();
@@ -144,9 +165,17 @@ test("localized overview adapts to narrow displays and dark mode", async ({ page
   await page.setViewportSize({ width: 1440, height: 960 });
   await page.emulateMedia({ colorScheme: "light" });
   await page.locator(".ov-nav").getByText("执行监控").click();
-  await expect(page.locator(".ov-who small").first()).toHaveText("codex");
-  await expect(page.locator(".ov-lane")).toHaveCount(6);
+  await expect(page.locator(".agent-fleet-table tbody tr").first()).toContainText("codex");
+  await expect(page.locator(".fleet-agent-open")).toHaveCount(6);
+  await expect(page.locator(".project-rail")).not.toContainText("执行监控");
+  await expect(page.locator(".agent-fleet-table thead")).toContainText("输入 + 输出 Token");
+  await expect(page.locator(".agent-fleet-table thead")).toContainText("本次 Token");
   await page.screenshot({ animations: "disabled", path: info.outputPath("roster-zh.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator(".ov-nav [aria-pressed=true]")).toHaveText("执行监控");
+  expect(await page.locator(".ov-monitor").evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  await page.screenshot({ animations: "disabled", path: info.outputPath("monitor-mobile.png") });
+  await page.setViewportSize({ width: 1440, height: 960 });
   await page.locator(".ov-nav").getByText("Token 用量").click();
   await expect(page.locator(".monitor-total")).toContainText("1,281,200");
   await page.locator(".monitor-stage summary").first().click();

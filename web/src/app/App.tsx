@@ -211,7 +211,8 @@ import { AccountControls } from "../components/workspace/AccountControls";
 
 import { WelcomeWizard } from "../components/workspace/WelcomeWizard";
 import { AddAgentModal } from "../components/modals/AddAgentModal";
-import type { AddAgentDraft, ChannelPermissionProfile, LiveState, OrchestratorContext, PageId, ProjectionKind, UiTone, ViewMode, OperatorBackend } from "./sharedTypes";
+import type { OverviewControls } from "../components/overview/OverviewDashboard";
+import type { AddAgentDraft, ChannelPermissionProfile, LiveState, OrchestratorContext, OverviewTab, PageId, ProjectionKind, UiTone, ViewMode, OperatorBackend } from "./sharedTypes";
 import { KeyValuePanel, PreBlock, actionFailed, actionFailureReason, allBoardTasks, asRecord, asRecordArray, asStringArray, automationShortRunId, automationStatusTone, channelIdOf, channelNameOf, csvList, emptyAddAgentDraft, formatAge, isObservabilityPage, projectLabelFromId, recordString, recordValue, stringify, textValue } from "./shared";
 
 const REFRESH_EVENT_TYPES = new Set(["stream.gap"]);
@@ -305,8 +306,10 @@ function readInitialQuery() {
     window.history.replaceState(null, "", `?${params.toString()}`);
   }
   const view = params.get("view");
+  const overview = params.get("overview");
   const mobileDefaultList = window.matchMedia?.("(max-width: 680px)").matches ?? false;
   return {
+    overviewTab: (overview === "agents" || overview === "usage" ? overview : "home") as OverviewTab,
     page: params.get("agent") === "open"
       ? ("chat" as PageId)
       : (PAGES.includes(resolved.page as PageId) ? (resolved.page as PageId) : "chat"),
@@ -582,6 +585,7 @@ export function App() {
   const [taskDetail, setTaskDetail] = useState<TaskDetailModel | null>(null);
   const [taskLoadError, setTaskLoadError] = useState<string | null>(null);
   const [page, setPage] = useState<PageId>(initial.page);
+  const [overviewTab, setOverviewTab] = useState(initial.overviewTab);
   useDashboardProjectionRefresh(activeProjectId, page, snapshot, setSnapshot);
   const boardBootstrap = useBoardBootstrap(activeProjectId, page === "board", snapshot);
   const boardSource = snapshot?.project.project_id === activeProjectId ? snapshot : boardBootstrap;
@@ -1078,6 +1082,7 @@ export function App() {
     }
     if (activeProjectId) params.set("project", activeProjectId);
     params.set("page", page);
+    if (page === "project" && overviewTab !== "home") params.set("overview", overviewTab);
     if (page === "board") {
       params.set("view", viewMode);
       if (statusFilter !== "all") params.set("status", statusFilter);
@@ -1086,7 +1091,7 @@ export function App() {
     if (selectedTaskId && (page !== "board" || boardTaskOpen)) params.set("task", selectedTaskId);
     const planLocation = page === "inbox" && params.has("plan") ? window.location.hash : "";
     window.history.replaceState(page === "board" && boardTaskOpen ? window.history.state : null, "", `?${params.toString()}${planLocation}`);
-  }, [activeProjectId, page, selectedChannelId, selectedTaskId, statusFilter, boardTaskOpen, viewMode]);
+  }, [activeProjectId, page, overviewTab, selectedChannelId, selectedTaskId, statusFilter, boardTaskOpen, viewMode]);
 
   useEffect(() => {
     let cancelled = false;
@@ -2238,7 +2243,10 @@ export function App() {
           liveState={liveState}
           onAddProject={() => openProjectWizard()}
           onOpenChannel={openChannel}
-          onOpenPage={(nextPage) => setPage(nextPage)}
+          onOpenPage={(nextPage) => {
+            if (nextPage === "project") setOverviewTab("home");
+            setPage(nextPage);
+          }}
           onNewChannel={() => setNewChannelOpen(true)}
           onRemoveProject={() => void removeSelectedProject()}
           onSelectProject={switchProject}
@@ -2286,6 +2294,26 @@ export function App() {
             />
           ) : page === "project" ? (
             <ProjectHomePage
+              overview={{
+                view: overviewTab, setView: setOverviewTab, actionReady: actionGate.actionReady, onAction: submitAction,
+                onAddAgentToChannel: (agent) => {
+                  setAddAgentDraft({
+                    ...emptyAddAgentDraft(),
+                    memberId: agent.instance_id,
+                    memberType: "provider_agent",
+                    provider: agent.backend.includes("codex")
+                      ? "codex"
+                      : agent.backend === "claude" || agent.backend === "claude-code"
+                        ? "claude-code"
+                        : "runtime-role",
+                    channelRole: agent.role_kind === "reviewer" ? "dev_reviewer" : "tech_leader",
+                    visibilityProfile: agent.role_kind === "reviewer" ? "reviewer" : "planner",
+                    backend: agent.backend || "",
+                    reason: "added from agent roster",
+                  });
+                  openAddAgentModal();
+                },
+              }}
               recentEvents={events}
               onOpenPage={setPage}
               projectId={activeProjectId}
@@ -2430,29 +2458,11 @@ export function App() {
                   searchResult={searchResult}
                   selectedTaskId={selectedTaskId}
                   setEventFilter={setEventFilter}
-                  channels={channelsPage?.channels ?? []}
                   snapshot={snapshot}
                   deliveryFeaturesPage={deliveryFeaturesPage}
                   actionReady={actionGate.actionReady}
                   actionState={actionGate.actionState}
                   onOpenChannel={openChannel}
-                  onAddAgentToChannel={(agent) => {
-                    setAddAgentDraft({
-                      ...emptyAddAgentDraft(),
-                      memberId: agent.instance_id,
-                      memberType: "provider_agent",
-                      provider: agent.backend.includes("codex")
-                        ? "codex"
-                        : agent.backend === "claude" || agent.backend === "claude-code"
-                          ? "claude-code"
-                          : "runtime-role",
-                      channelRole: agent.role_kind === "reviewer" ? "dev_reviewer" : "tech_leader",
-                      visibilityProfile: agent.role_kind === "reviewer" ? "reviewer" : "planner",
-                      backend: agent.backend || "",
-                      reason: "added from agent roster",
-                    });
-                    openAddAgentModal();
-                  }}
                   onOpenPage={(nextPage) => setPage(nextPage)}
                   onOpenProjection={(kind, id) => void openProjection(kind, id)}
                   onAction={submitAction}
@@ -2700,6 +2710,7 @@ function deliveryCardDetail(taskFlowStats: TaskFlowStats, metrics: MetricsSnapsh
 }
 
 function ProjectHomePage({
+  overview,
   recentEvents,
   onOpenPage,
   projectId,
@@ -2707,6 +2718,7 @@ function ProjectHomePage({
   liveState,
   onOpenTask,
 }: {
+  overview: OverviewControls;
   recentEvents: RecentEvent[];
   onOpenPage: (page: PageId) => void;
   projectId: string;
@@ -2715,6 +2727,11 @@ function ProjectHomePage({
   onOpenTask: (taskId: string) => void;
 }) {
   const { t } = useUiPreferences();
+  function openAttention(domain?: string) {
+    if (domain === "runtime") onOpenPage("observability");
+    else if (domain === "delivery") onOpenPage("delivery");
+    else overview.setView("agents");
+  }
   const doneSummary = (done: number, total: number) => t("{done} done / {total} total")
     .replace("{done}", String(done)).replace("{total}", String(total));
   const pulse = useOverviewPulse(projectId.trim(), snapshot?.project.project_id === projectId ? snapshot.seq : undefined);
@@ -2792,7 +2809,7 @@ function ProjectHomePage({
       value: String(actionableAttention.length),
       detail: `${topAttention ? `${topAttention.target} · ${topAttention.reason}` : t("No issues")}${typeof pulse?.attention?.oldest_unacked_escalation_seconds === "number" ? ` · oldest ${formatAge(pulse.attention.oldest_unacked_escalation_seconds)}` : ""}`,
       tone: actionableAttention.length ? attentionTone(actionableAttention) : "info",
-      onClick: () => onOpenPage(topAttention?.domain === "runtime" ? "observability" : topAttention?.domain === "delivery" ? "delivery" : "agents"),
+      onClick: () => openAttention(topAttention?.domain),
     },
   ];
   const blockedTask = tasks.find((task) => taskColumn(task) === "blocked");
@@ -2805,7 +2822,7 @@ function ProjectHomePage({
     focusItems.push({
       action: row.recommended_action,
       body: `${row.target}: ${row.reason}. Evidence ${row.evidence}.`,
-      onClick: () => onOpenPage(row.domain === "runtime" ? "observability" : row.domain === "delivery" ? "delivery" : "agents"),
+      onClick: () => openAttention(row.domain),
       tone: row.severity,
       title: `${row.domain} attention`,
     });
@@ -2840,6 +2857,7 @@ function ProjectHomePage({
     <Suspense fallback={<PulseBand pulse={pulse?.run_pulse ?? null} />}>
       <ReadProjectionNotice status={pulse?.read_projection} />
       <OverviewDashboard
+        overview={overview}
         key={projectId}
         projectId={projectId}
         snapshot={snapshot}
