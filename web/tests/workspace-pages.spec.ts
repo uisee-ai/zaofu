@@ -9,6 +9,7 @@ async function noOverflow(page: Page) { expect(await page.evaluate(() => documen
 test("Overview scrolls at the viewport edge and keeps its content centered", async ({ page }) => {
   await installWorkspacePages(page);
   await open(page, "project");
+  await page.locator(".ov-project-details > summary").click();
   const panel = page.locator('.board-panel[data-page="project"]');
   const heading = page.locator(".overview-heading");
   await expect(heading).toContainText("ZaoFu Studio");
@@ -40,6 +41,7 @@ test("Overview prioritizes actionable work and preserves pulse-first loading", a
   await page.route(/\/snapshot(?:\/(?:light|board))?$/, async (route) => { await gate; return route.fallback(); });
   try {
     await open(page, "project");
+    await page.locator(".ov-project-details > summary").click();
     await expect(page.getByTestId("overview-pulse-band")).toContainText("7s");
     await expect(page.locator(".overview-metrics .workspace-stat strong")).toHaveText(["—", "—", "—", "—", "—"]);
     await expect(page.getByTestId("overview-dashboard")).not.toContainText("Runtime offline");
@@ -188,6 +190,7 @@ test("locked worker and workflow controls remain unavailable", async ({ page }) 
 test("Overview and Agents show truthful empty states", async ({ page }) => {
   const { writes, errors } = await installWorkspacePages(page, { empty: true });
   await open(page, "project");
+  await page.locator(".ov-project-details > summary").click();
   await expect(page.locator(".overview-metrics .workspace-stat strong")).toHaveText(["0", "0%", "0", "—", "0"]);
   await expect(page.locator(".overview-deliveries")).toContainText("No features yet");
   await expect(page.locator(".overview-activity")).toContainText("No recent activity");
@@ -240,6 +243,7 @@ test("Overview contains a populated execution flow within its card", async ({ pa
     why_not: { summary: "waiting_for_owner", notifications: [{ reason: "Review the pending workflow approval before continuing execution." }] },
   } }));
   await open(page, "project");
+  await page.locator(".ov-project-details > summary").click();
   const flow = page.locator(".overview-flow");
   await expect(flow).toContainText("WIP 1/8");
   await expect(flow).toContainText("Rework");

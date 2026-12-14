@@ -42,7 +42,7 @@ export function useAgentMonitoring(projectId: string, events: RecentEvent[], liv
         if (!cancelled) {
           latestSourceSeq.current = data.source_seq;
           const refreshing = data.read_projection?.state === "refreshing";
-          setState({ projectId, data, loading: refreshing, error: data.read_projection?.error || "" });
+          setState({ projectId, data, loading: refreshing, error: data.read_projection?.error || (data.read_projection?.state === "error" ? "Refresh failed" : "") });
           clearTimeout(retryTimer);
           if (refreshing) retryTimer = setTimeout(() => scheduler.invalidate(), 1000);
         }

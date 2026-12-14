@@ -105,7 +105,6 @@ import type { AgentConversation, AgentProviderCapability, AgentSessionActionProp
 import { BOARD_COLUMNS, isBoardColumnId, activeWorkflowColumn, taskColumn } from "../components/kanban/board";
 import { LogsPanel } from "../components/observability/LogsPanel";
 import { MetricsStrip, sparkline } from "../components/overview/MetricsStrip";
-import { OverviewDashboard } from "../components/overview/OverviewDashboard";
 import { PulseBand } from "../components/overview/PulseBand";
 import { TaskFlowBand } from "../components/overview/TaskFlowBand";
 import type { BoardColumnId } from "../components/kanban/board";
@@ -273,6 +272,7 @@ interface NewChannelDraft {
   channelId: string;
 }
 
+const OverviewDashboard = lazy(() => import("../components/overview/OverviewDashboard").then(m => ({ default: m.OverviewDashboard })));
 const SettingsRoute = lazy(() => import("../components/settings/SettingsPage").then(m => ({ default: m.SettingsPage })));
 const TerminalDrawer = lazy(() => import("../components/terminal/TerminalDrawer"));
 
@@ -2291,7 +2291,7 @@ export function App() {
               projectId={activeProjectId}
               snapshot={snapshot}
               onOpenTask={openTask}
-              onOpenProjection={(kind, id) => void openProjection(kind, id)}
+              liveState={liveState}
             />
           ) : page === "inbox" ? (
             <PlanApprovalPanel readOnly={sessionMode === "read_only"} projectId={activeProjectId} liveState={liveState} autoOpenPlanId={initial.plan} onInboxUpdate={(inbox) => {
@@ -2704,14 +2704,14 @@ function ProjectHomePage({
   onOpenPage,
   projectId,
   snapshot,
-  onOpenProjection,
+  liveState,
   onOpenTask,
 }: {
   recentEvents: RecentEvent[];
   onOpenPage: (page: PageId) => void;
   projectId: string;
   snapshot: Snapshot | null;
-  onOpenProjection: (kind: ProjectionKind, id: string) => void;
+  liveState: string;
   onOpenTask: (taskId: string) => void;
 }) {
   const { t } = useUiPreferences();
@@ -2837,25 +2837,25 @@ function ProjectHomePage({
     });
   }
   return (
-<>
+    <Suspense fallback={<PulseBand pulse={pulse?.run_pulse ?? null} />}>
       <ReadProjectionNotice status={pulse?.read_projection} />
-    <OverviewDashboard
-      key={projectId}
-      projectId={projectId}
-      snapshot={snapshot}
-      metrics={projectCards}
-      events={recentEvents}
-      counts={taskCounts}
-      onOpenPage={onOpenPage}
-      focus={<ProjectFocusPanel items={focusItems} />}
-      pulse={<PulseBand pulse={pulse?.run_pulse ?? null} />}
-      flow={<TaskFlowBand fallbackCounts={taskCounts} fallbackFlowStats={taskFlowStats ?? null}
-        flow={pulse?.task_flow ?? null} onOpenPage={onOpenPage} onOpenTask={onOpenTask}
-        tasks={tasks} whyNot={pulse?.why_not ?? null} />}
-      insight={Boolean(spineStatus === "ready" && spineVerdict && spineVerdict !== "continue")
-        ? <SpineReviewInsightCard insight={spineReview} /> : null}
-    />
-    </>
+      <OverviewDashboard
+        key={projectId}
+        projectId={projectId}
+        snapshot={snapshot}
+        metrics={projectCards}
+        events={recentEvents} liveState={liveState} onOpenTask={onOpenTask} tasks={tasks}
+        counts={taskCounts}
+        onOpenPage={onOpenPage}
+        focus={<ProjectFocusPanel items={focusItems} />}
+        pulse={<PulseBand pulse={pulse?.run_pulse ?? null} />}
+        flow={<TaskFlowBand fallbackCounts={taskCounts} fallbackFlowStats={taskFlowStats ?? null}
+          flow={pulse?.task_flow ?? null} onOpenPage={onOpenPage} onOpenTask={onOpenTask}
+          tasks={tasks} whyNot={pulse?.why_not ?? null} />}
+        insight={Boolean(spineStatus === "ready" && spineVerdict && spineVerdict !== "continue")
+          ? <SpineReviewInsightCard insight={spineReview} /> : null}
+      />
+    </Suspense>
   );
 }
 

@@ -12,6 +12,8 @@ test(`a scoped Project dashboard renders overview pulse before its snapshot and 
   let snapshotObserved = false;
   const pulseRequests: string[] = [];
 
+  await page.route("**/api/web-session", route => route.fulfill({ json: { mode: "read_only" } }));
+  await page.route("**/api/workspace/onboarding", route => route.fulfill({ json: { completed: true, skipped: true, backends: [] } }));
   await page.route("**/api/workspace/projects", async (route) => {
     workspaceObserved = true;
     await workspaceGate;

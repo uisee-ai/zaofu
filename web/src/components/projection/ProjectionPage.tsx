@@ -171,6 +171,7 @@ export function ProjectionPage({
   if (page === "agents") {
     return (
       <AgentViewPage
+        onOverview={() => onOpenPage("project")}
         recentEvents={recentEvents}
         liveState={liveState}
         actionReady={actionReady}

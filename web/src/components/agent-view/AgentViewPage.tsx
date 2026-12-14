@@ -16,6 +16,7 @@ import type { TerminalSessionsPage } from "../terminal/types";
 import { buildTerminalUsageRows } from "./terminalUsageRows";
 
 export function AgentViewPage({
+  onOverview,
   actionReady,
   recentEvents = [],
   liveState = "live",
@@ -29,6 +30,7 @@ export function AgentViewPage({
   providerCapabilities,
   recovery,
 }: {
+  onOverview: () => void;
   actionReady: boolean;
   recentEvents?: RecentEvent[];
   liveState?: string;
@@ -434,7 +436,7 @@ export function AgentViewPage({
       </div>
 
       {monitoring.error && <p role="alert">{t("Metrics refresh failed.")} {t(metricsReady ? "Showing the previous reading." : "Retrying.")}</p>}
-      <MonitorInsights key={projectId} tab={tab} select={setTab} usage={monitoring.data?.execution_usage} agents={workers}
+      <MonitorInsights key={projectId} onOverview={onOverview} tab={tab} select={setTab} usage={monitoring.data?.execution_usage} agents={workers}
         ready={metricsReady} uncertain={Boolean(monitoring.error || monitoring.data?.read_projection?.state === "refreshing")} />
       <div hidden={tab !== "live"} className="monitor-current">
       <div className="agent-fleet-summary-grid" aria-busy={monitoring.loading}

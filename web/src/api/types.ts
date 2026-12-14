@@ -2128,7 +2128,18 @@ export interface UsageRow {
   sample_count: number;
 }
 
+export interface MonitorAttempt {
+  instance_id: string;
+  task_id: string;
+  workflow_run_id: string;
+  operation_id: string;
+  attempt_id: string;
+  started_at: string;
+  waiting_since: string;
+}
+
 export interface MonitorUsage {
+  active_attempts?: MonitorAttempt[];
   since: string;
   groups: UsageRow[];
   heartbeat_start: string;

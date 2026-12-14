@@ -42,7 +42,7 @@ Workspace answers “what do I need to do?”:
 
 | Page | Main use | Key question |
 |---|---|---|
-| Overview | Project goal, task flow, cost, and health summary | what is the most important progress or risk now |
+| Overview | Task progress, execution activity, pending requests and reported tokens | which worker needs attention |
 | Inbox | proposals, exceptions, and notices requiring owner judgment | what semantic or action decision needs a human |
 | Tasks | Kanban, Task contract, and detail | where is this Goal/PRD/Issue/Refactor now |
 | Workflows | Needs decision, Active, and History | which exact proposal can be approved and which Run is active |
@@ -50,6 +50,15 @@ Workspace answers “what do I need to do?”:
 | Automations | Daily/Weekly/Project Monitor schedules | when it runs and whether its last execution succeeded |
 
 A practical route is Overview -> Inbox -> Tasks -> Workflows, with Agent Monitor as an execution drill-down.
+
+In **Project overview**, the timeline clips current worker activity to the last 30 minutes. Rows with missing start or wait times show status only.
+List includes idle workers. Events shows recent project events. Select a worker for attempt usage and links to its task or trace.
+Use **Agent monitor** and then **Manage agents** to open the full monitor, also available in the sidebar.
+Expand **Project details** for task flow, deliveries, cost and runtime health.
+
+**Token usage** covers the last seven UTC calendar days including today. Filter by workflow run or group by stage or instance.
+**Current attempts** includes only reports that match the instance, run, operation and attempt. Historical retries still count toward the seven-day total.
+A dash means no matching report. Unconfirmed readings are excluded from live counts.
 
 ## 3. Tasks: From Board to Evidence
 

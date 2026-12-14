@@ -1,5 +1,5 @@
 .monitor-insights { min-width: 0; margin-bottom: 20px; font-variant-numeric: tabular-nums; }
-.monitor-navigation { display: flex; align-items: stretch; gap: 20px; border-bottom: 1px solid var(--line); }
+.monitor-navigation { display: flex; align-items: stretch; flex-wrap: wrap; gap: 4px 20px; border-bottom: 1px solid var(--line); }
 .monitor-navigation button { border: 0; background: transparent; color: var(--text-secondary); font: inherit; padding: 8px 1px 10px; cursor: pointer; display: inline-flex; gap: 7px; align-items: center; text-align: left; }
 .monitor-navigation button[aria-pressed=true] { color: var(--brand); box-shadow: inset 0 -2px var(--brand); font-weight: 600; }
 .monitor-totals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 20px 0 12px; }
