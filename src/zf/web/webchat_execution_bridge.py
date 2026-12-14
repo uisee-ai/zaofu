@@ -457,12 +457,12 @@ def handle_headless_kanban_agent_chat(
         project_id = project_id or project_root.name or "default"
         conversation_id = conversation_id or f"kanban-agent:{project_id}"
         thread_key = run_thread_id
-    if durable_run is not None and permission_profile in {
+    if durable_run is not None and (payload.get("source") == "main-bot-team" or permission_profile in {
         "project_writer",
         "workspace_writer",
         "isolated_writer",
         "dangerous_full",
-    }:
+    }):
         try:
             from zf.web.main_bot_checkpoints import capture_turn_checkpoint
 

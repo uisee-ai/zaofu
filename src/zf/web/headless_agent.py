@@ -819,7 +819,8 @@ class CodexHeadlessBackend:
         on_permission_request: Callable | None = None,
     ) -> HeadlessTurnResult:
         args = self.build_args()
-        review = on_permission_request is not None and permission_profile == "project_writer" and not strict_read_only
+        review = (on_permission_request is not None and not strict_read_only
+                  and permission_profile in {"project_writer", "isolated_writer"})
         security_config = codex_security_config_for_profile(
             permission_profile, env=_INVESTIGATION_ENV if strict_read_only else _REVIEW_ENV if review else None,
         )
@@ -1142,7 +1143,12 @@ class KanbanHeadlessAgent:
         )
         durable_turn_id = str(context.get("turn_id") or "").strip()
         interactive = bool(durable_turn_id and context.get("process_run_id") and not report_id)
-        codex_review = interactive and backend == "codex-headless" and permission_profile == "project_writer"
+        team = context.get("team_member") is True
+        if team and (not interactive or not checkout_id or permission_profile not in {"isolated_writer", "read_only"}):
+            return _backend_failure(backend, "", "Team requires an interactive, checkout-bound turn.")
+        codex_review = interactive and backend == "codex-headless" and (
+            permission_profile == "project_writer" or team and permission_profile == "isolated_writer"
+        )
         if interactive and backend == "codex-headless" and permission_profile == "read_only":
             strict_read_only = True
         if report_id and (not task_id or not checkout_id or not context.get("checkout_head")
@@ -1361,6 +1367,8 @@ class KanbanHeadlessAgent:
                 extra_turn_kwargs["strict_read_only"] = True
             if image_inputs:
                 extra_turn_kwargs["image_inputs"] = image_inputs
+            if team and backend == "antigravity-headless":
+                extra_turn_kwargs["team_member"] = True
             if codex_review or (
                 durable_turn_id and not report_id and not strict_read_only
                 and permission_profile not in {"workspace_writer", "dangerous_full"}

@@ -1,0 +1,328 @@
+"""Parent-owned WebChat members and operator review of frozen turn outputs."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from contextlib import closing
+from html import escape
+from html.parser import HTMLParser
+from pathlib import Path
+import re
+import sqlite3
+from typing import Any
+from uuid import uuid4
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
+
+from zf.core.security.redaction import redact_text
+from zf.core.state.locks import FileLock
+from zf.web.agent_runtime_db import connect, digest_json, loads, transaction, utc_now
+from zf.web.agent_turn_contract import TURN_TERMINAL_STATES, decode_runtime_row
+from zf.web.chat_checkout import checkout_catalog, resolve_checkout
+from zf.web.main_bot_checkpoint_git import git_output
+from zf.web.main_bot_review import _turns, review_view
+from zf.web.main_bot_threads import MainBotThreadMetaStore
+from zf.web.projections.request_util import _request_json
+from zf.web.webchat_runtime import durable_webchat_enabled
+
+
+def _installed(conn: sqlite3.Connection) -> bool:
+    return bool(conn.execute("SELECT 1 FROM sqlite_master WHERE name='main_bot_team'").fetchone())
+
+
+def _install(conn: sqlite3.Connection) -> None:
+    # Store references and small decision receipts only. WebChat owns prompts,
+    # output, process lifecycle and tool approvals.
+    conn.execute("""CREATE TABLE IF NOT EXISTS main_bot_team (
+        action_id TEXT PRIMARY KEY, digest TEXT NOT NULL, project_id TEXT NOT NULL,
+        parent TEXT NOT NULL, member TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL,
+        checkout_id TEXT NOT NULL, branch TEXT NOT NULL, turn_id TEXT NOT NULL UNIQUE,
+        previous TEXT NOT NULL, action TEXT NOT NULL, area TEXT NOT NULL, created TEXT NOT NULL
+    )""")
+    conn.execute("CREATE INDEX IF NOT EXISTS team_parent ON main_bot_team(project_id, parent)")
+
+
+def team_parents(state: Path, project: str) -> dict[str, str]:
+    with closing(connect(state)) as conn:
+        if not _installed(conn):
+            return {}
+        return dict(conn.execute("""
+            SELECT a.turn_id, a.parent FROM main_bot_team a JOIN webchat_turn t
+            ON t.turn_id=a.turn_id AND t.project_id=a.project_id AND t.thread_id=a.member
+            WHERE a.project_id=?
+        """, (project,)))
+
+
+def team_view(state: Path, project: str, parent: str) -> dict[str, Any]:
+    members: dict[str, Any] = {}
+    with closing(connect(state)) as conn:
+        if not _installed(conn):
+            return {"members": []}
+        rows = conn.execute("""
+            SELECT a.*, t.state, t.current_attempt_id, t.backend, t.updated_at, t.terminal_reason,
+                t.request_json, (SELECT preview FROM webchat_part p WHERE p.turn_id=t.turn_id
+                    AND p.kind='final_text' ORDER BY seq DESC LIMIT 1) AS answer
+            FROM main_bot_team a LEFT JOIN webchat_turn t ON t.turn_id=a.turn_id
+                AND t.thread_id=a.member AND t.project_id=a.project_id
+            WHERE a.parent=? AND a.project_id=? ORDER BY a.rowid
+        """, (parent, project))
+        by_turn: dict[str, Any] = {}
+        for row in rows:
+            if row["action"] == "accept":
+                if row["previous"] in by_turn:
+                    by_turn[row["previous"]]["acceptance"] = {
+                        "id": row["action_id"], "at": row["created"], "version": row["area"],
+                    }
+                continue
+            if not row["state"]:
+                continue
+            key = row["member"]
+            member = members.setdefault(key, {
+                "id": key, "name": row["name"], "role": row["role"], "backend": row["backend"],
+                "checkout_id": row["checkout_id"], "branch": row["branch"], "turns": [],
+            })
+            payload = loads(row["request_json"], {}).get("payload", {})
+            turn = {k: row[k] for k in ("turn_id", "state", "action", "previous", "area", "created",
+                                        "current_attempt_id", "updated_at", "action_id")}
+            turn.update(message=redact_text(str(payload.get("team_message", "")))[:4000],
+                        answer=redact_text(row["answer"] or row["terminal_reason"] or "")[:2500],
+                        active=row["state"] not in TURN_TERMINAL_STATES, interactions=[])
+            by_turn[row["turn_id"]] = turn
+            member["turns"].append(turn)
+        for item in conn.execute("""
+            SELECT i.* FROM main_bot_team a JOIN webchat_interaction i ON i.turn_id=a.turn_id
+            WHERE a.parent=? AND a.project_id=? ORDER BY i.created_at
+        """, (parent, project)):
+            if item["turn_id"] in by_turn:
+                by_turn[item["turn_id"]]["interactions"].append(decode_runtime_row(item))
+    return {"members": list(members.values())}
+
+
+class _StaticPage(HTMLParser):
+    """Render text, layout and inline styles without loading URLs or running application code."""
+
+    elements = frozenset(("style main article header footer form section aside div span h1 h2 h3 h4 p "
+                          "ul ol li strong b em input label select option textarea button br table th tr td").split())
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.parts = ["""<!doctype html><meta http-equiv="Content-Security-Policy"
+            content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">"""]
+        self.skip = False
+        self.css = False
+
+    def handle_starttag(self, tag: str, attrs: list) -> None:
+        if tag in ("script", "title"):
+            self.skip = True
+        if tag in self.elements and not self.skip:
+            self.css = tag == "style"
+            kept = "".join(f' {k}="{escape(v or "")}"' for k, v in attrs
+                           if k in {"class", "id", "style", "type", "placeholder"})
+            self.parts.append(f"<{tag}{kept}>")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in ("script", "title"):
+            self.skip = False
+        if tag in self.elements and not self.skip:
+            self.parts.append(f"</{tag}>")
+            self.css = False
+
+    def handle_data(self, data: str) -> None:
+        if not self.skip:
+            self.parts.append(data.replace("<", " ") if self.css else escape(data))
+
+
+def _preview(cwd: Path, tree: str) -> str:
+    # Never read a live file, symlink or arbitrary client-supplied path.
+    row = git_output(cwd, "ls-tree", "-l", tree, "--", "index.html")
+    if not row.startswith("100") or int(row.split()[3]) > 128_000:
+        return ""
+    parser = _StaticPage()
+    parser.feed(redact_text(git_output(cwd, "cat-file", "blob", row.split()[2])))
+    parser.close()
+    return "".join(parser.parts)
+
+
+def walkthrough(ctx: Any, project: str, parent: str, turn_id: str) -> dict[str, Any]:
+    for member in team_view(ctx.state_dir, project, parent)["members"]:
+        history = member["turns"]
+        turn = next((t for t in history if t["turn_id"] == turn_id), None)
+        if not turn or turn["state"] != "completed":
+            continue
+        cwd = resolve_checkout(ctx.project_root, member["checkout_id"])
+        scope = dict(project_id=project, thread_id=member["id"], checkout_id=member["checkout_id"])
+        frozen = next((t for t in _turns(ctx.state_dir, cwd, **scope) if t["turn_id"] == turn_id), None)
+        if not frozen:
+            raise HTTPException(409, "No frozen result for this turn. Review unavailable.")
+        diff = review_view(ctx.state_dir, cwd, checkpoint_id=frozen["checkpoint_id"], **scope)
+        diff["checks"] = [c for c in diff["checks"] if c["tree"] == frozen["target_tree"]
+                          and c["head"] == frozen["target_head"]]
+        if any(f["path"] == "index.html" and not f["binary"] for f in diff["files"]):
+            try:
+                diff["preview"] = {"before": _preview(cwd, diff["base_tree"]),
+                                   "after": _preview(cwd, diff["target_tree"])}
+            except (RuntimeError, ValueError, AssertionError):
+                # A malformed or unavailable page still has a reviewable text diff.
+                pass
+        diff["latest"] = history[-1]["turn_id"] == turn_id
+        diff["target_head"] = frozen["target_head"]
+        diff["version"] = digest_json([project, parent, member["id"], member["checkout_id"], turn_id,
+                                       frozen["checkpoint_id"], diff["base_tree"], diff["target_tree"],
+                                       frozen["target_head"]])
+        diff["can_review"] = diff["latest"] and not diff["stale"] and not turn.get("acceptance")
+        diff["can_accept"] = diff["can_review"] and (
+            not diff["file_count"] if member["role"] == "review" else bool(diff["file_count"])
+        )
+        return diff
+    raise HTTPException(404, "Completed team turn not found.")
+
+
+def _field(body: dict, field: str, size: int = 160) -> str:
+    value = body.get(field)
+    if not isinstance(value, str) or not value.strip() or len(value) > size:
+        raise HTTPException(400, f"Invalid {field}.")
+    return value.strip()
+
+
+def team_action(ctx: Any, project: str, parent: str, body: dict, dispatch: Callable) -> dict:
+    if not durable_webchat_enabled():
+        raise HTTPException(409, "Team requires durable WebChat.")
+    state = ctx.state_dir
+    conversation = f"kanban-agent:{project}"
+    meta = MainBotThreadMetaStore(state)
+    if not any(m["thread_id"] == parent and m["scope_kind"] in {"project", "issue", "task"}
+               for m in meta.list_threads(project_id=project, conversation_id=conversation, include_archived=False)):
+        raise HTTPException(409, "Open the parent conversation before dispatching.")
+    action = _field(body, "action")
+    rid = _field(body, "request_id")
+    if action not in {"dispatch", "message", "revise", "accept"} or not re.fullmatch(r"[\w-]{1,128}", rid):
+        raise HTTPException(400, "Invalid team action or request ID.")
+    key = digest_json([project, parent, rid])
+    digest = digest_json(body)
+    # Serialize only handoff to the asynchronous runner, never the worker lifetime.
+    with FileLock(state / "locks" / "team-dispatch.lock", timeout_seconds=8):
+        with transaction(state) as conn:
+            _install(conn)
+            old = conn.execute("SELECT * FROM main_bot_team WHERE action_id=?", (key,)).fetchone()
+            if old:
+                if old["digest"] != digest:
+                    raise HTTPException(409, "Request already used with different inputs.")
+                if action != "accept" and not conn.execute(
+                    "SELECT 1 FROM webchat_turn WHERE turn_id=?", (old["turn_id"],),
+                ).fetchone():
+                    raise HTTPException(409, "Dispatch could not be confirmed. Refresh before retrying.")
+                return {"ok": True, "replayed": True, "member": old["member"], "action_id": key,
+                        "turn_id": old["previous"] if action == "accept" else old["turn_id"]}
+        area = previous = ""
+        members = team_view(state, project, parent)["members"]
+        if action == "dispatch":
+            name, role = _field(body, "name", 48), _field(body, "role")
+            checkout, backend = _field(body, "checkout_id"), _field(body, "backend")
+            if role not in {"develop", "test", "review"} or backend not in {"codex-headless", "antigravity-headless"}:
+                raise HTTPException(400, "Invalid member role or provider.")
+            if any(m["name"].casefold() == name.casefold() for m in members):
+                raise HTTPException(409, "Choose a unique member name.")
+            member = "team-" + uuid4().hex
+        else:
+            selected = next((m for m in members if m["id"] == body.get("member")), None)
+            if not selected:
+                raise HTTPException(404, "Member not found in this chat.")
+            last = selected["turns"][-1]
+            previous = _field(body, "previous")
+            if previous != last["turn_id"] or last["active"]:
+                raise HTTPException(409, "Member turn changed or still active. Refresh first.")
+            member, name, role = selected["id"], selected["name"], selected["role"]
+            checkout, backend = selected["checkout_id"], selected["backend"]
+            if action in {"accept", "revise"}:
+                view = walkthrough(ctx, project, parent, previous)
+                if not view["can_review"] or view["version"] != body.get("version"):
+                    raise HTTPException(409, "Delivery changed or already accepted. Refresh first.")
+                if action == "accept":
+                    if not view["can_accept"]:
+                        raise HTTPException(409, "No changes to accept.")
+                    area = view["version"]
+                else:
+                    area = _field(body, "area")
+                    if area not in {"comparison", "diff", "evidence"}:
+                        raise HTTPException(400, "Unknown review section.")
+        tree = next((r for r in checkout_catalog(ctx.project_root)["worktrees"] if r["id"] == checkout), None)
+        if not tree or (action == "dispatch" and tree["head"] != body.get("head")):
+            raise HTTPException(409, "Checkout changed. Refresh before dispatching.")
+        cwd = resolve_checkout(ctx.project_root, checkout, expected_head=tree["head"])
+        if role != "review" and not (cwd / ".git").is_file():
+            raise HTTPException(409, "Choose an isolated linked worktree for a writing member.")
+        with closing(connect(state)) as conn:
+            terminal = ",".join("?" for _ in TURN_TERMINAL_STATES)
+            live = conn.execute(f"""SELECT a.role FROM main_bot_team a
+                JOIN webchat_turn t USING(turn_id) WHERE a.checkout_id=?
+                AND t.state NOT IN ({terminal})""", (checkout, *TURN_TERMINAL_STATES))
+            if any(r["role"] != "review" or (role != "review" and action != "accept") for r in live):
+                raise HTTPException(409, "Worktree occupied. Choose another worktree or wait.")
+        if action != "accept":
+            message = _field(body, "message", 4000)
+            if action == "dispatch":
+                meta.ensure_thread(project_id=project, conversation_id=conversation, thread_id=member,
+                                   title=name, scope_kind="subagent")
+        turn_id = "team-turn-" + uuid4().hex
+        with transaction(state) as conn:
+            conn.execute("INSERT INTO main_bot_team VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+                key, digest, project, parent, member, name, role, checkout, tree["branch"] or tree["name"],
+                turn_id, previous, action, area, utc_now(),
+            ))
+        if action == "accept":
+            return {"ok": True, "turn_id": previous, "member": member, "action_id": key, "version": area}
+        prefix = f"Revision requested on {previous} ({area}). " if action == "revise" else ""
+        instruction = ("Read only. Do not modify files." if role == "review" else
+                       "Use the native patch or file editor. Each edit needs operator approval. "
+                       "Do not commit, push, merge or edit other checkouts.")
+        result = dispatch(state, "chat-orchestrator", config=ctx.config, project_id=project,
+                          project_root=ctx.project_root, x_idempotency_key="team:" + key, payload={
+            "source": "main-bot-team", "project_id": project, "thread_key": member, "turn_id": turn_id,
+            "conversation_id": conversation, "checkout_id": checkout, "checkout_head": tree["head"],
+            "backend": backend, "permission_profile": "read_only" if role == "review" else "isolated_writer",
+            "allow_profile_override": True, "team_message": message,
+            "message": f"Team assignment ({role}). {instruction}\n{prefix}{message}",
+        })
+        if result.get("ok") and result.get("turn_id") != turn_id:
+            raise HTTPException(409, "Dispatch did not confirm the requested turn.")
+        return {**result, "action_id": key, "member": member}
+
+
+def build_team_router(*, resolve_ctx: Callable, mutation_auth_error: Callable,
+                      session_cookie: Callable, web_action: Callable | None) -> APIRouter:
+    router = APIRouter()
+    path = "/api/projects/{project_id}/main-bot/threads/{thread_id}/team"
+
+    @router.get(path)
+    @router.post(path)
+    async def team(project_id: str, thread_id: str, request: Request, turn_id: str = ""):
+        credentials = dict(authorization=request.headers.get("authorization"),
+                           x_zf_web_token=request.headers.get("x-zf-web-token"),
+                           web_session_token=session_cookie(request))
+        denied = mutation_auth_error("chat-orchestrator", **credentials)
+        if denied is not None:
+            error = dict(denied)
+            return JSONResponse(error, status_code=error.pop("_status_code", 403))
+        ctx = resolve_ctx(project_id)
+
+        def dispatch(*args, **kwargs):
+            if web_action is None:
+                raise HTTPException(503, "Web actions unavailable.")
+            return web_action(*args, **credentials, **kwargs)
+
+        try:
+            if request.method == "POST":
+                result = await run_in_threadpool(team_action, ctx, project_id, thread_id,
+                                                 await _request_json(request), dispatch)
+            elif turn_id:
+                result = await run_in_threadpool(walkthrough, ctx, project_id, thread_id, turn_id)
+            else:
+                result = await run_in_threadpool(team_view, ctx.state_dir, project_id, thread_id)
+        except (ValueError, RuntimeError, TimeoutError) as exc:
+            raise HTTPException(409, str(exc)) from exc
+        status = result.pop("_status_code", 200)
+        return JSONResponse(result, status_code=status, headers={"Cache-Control": "no-store"})
+
+    return router

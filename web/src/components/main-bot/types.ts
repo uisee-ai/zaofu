@@ -1,6 +1,7 @@
 import { getUiPreferences, resolvedLanguage } from "../../lib/uiPreferences.js";
 
 export type MainBotSurfaceTab =
+  | "team"
   | "operations"
   | "diff"
   | "files"

@@ -22,6 +22,7 @@ def kanban_turn_context(
         "fanout_id": str(payload.get("fanout_id") or ""),
         "requested_action": requested_action,
         "thread_key": thread_key,
+        "team_member": payload.get("source") == "main-bot-team",
         "checkout_id": str(payload.get("checkout_id") or ""),
         "checkout_head": str(payload.get("checkout_head") or ""),
         "worker_report_id": str((payload.get("worker_followup") or {}).get("report_id") or "")

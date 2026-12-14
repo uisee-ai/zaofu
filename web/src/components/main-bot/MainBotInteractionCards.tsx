@@ -44,6 +44,20 @@ function text(val: unknown): string {
   return typeof val === "string" ? val.trim() : "";
 }
 
+function teamPatch(input: unknown): string {
+  const { changes, kind, rawInput } = asRecord(input);
+  if (Array.isArray(changes)) {
+    return changes.map(change => {
+      const { path, diff, kind } = asRecord(change);
+      const dest = text(asRecord(kind).move_path) || text(asRecord(kind).movePath);
+      return [text(path) + (dest ? " → " + dest : ""), text(asRecord(kind).type), text(diff)].join("\n");
+    }).join("\n\n");
+  }
+  const raw = asRecord(rawInput);
+  if (kind === "edit" && text(raw.Path) && typeof raw.Content === "string") return text(raw.Path) + "\n" + raw.Content;
+  return "";
+}
+
 function optionRouteMeta(
   req: Record<string, unknown>,
   optionId: string,
@@ -544,6 +558,7 @@ export function MainBotInteractionCards({
         const req = asRecord(inter.request);
         const toolName = text(req.tool) || inter.kind || "tool_approval";
         const provider = req.origin === "provider_tool";
+        const patch = provider && text(req.team_member) ? teamPatch(req.input) : "";
         const command = provider ? JSON.stringify(req.input, null, 2)
           : text(req.command) || text(req.summary) || text(req.question);
         const declineWords = declineWordsMap[inter.interaction_id] ?? "";
@@ -566,10 +581,13 @@ export function MainBotInteractionCards({
                 <ShieldAlert size={14} /> {t("Approval required")}
               </span>
               <span className="mono mb-approval-tool">
-                {[text(req.backend), text(req.workspace), toolName].filter(Boolean).join(" · ")}
+                {[text(req.team_member), text(req.team_branch), text(req.backend), text(req.workspace), toolName].filter(Boolean).join(" · ")}
               </span>
             </div>
-            {command && <pre className="mb-approval-cmd mono">{command}</pre>}
+            {patch ? <>
+              <pre className="mb-approval-cmd mono">{patch}</pre>
+              <details><summary>{t("Details")}</summary><pre className="mb-approval-cmd mono">{command}</pre></details>
+            </> : command && <pre className="mb-approval-cmd mono">{command}</pre>}
             {err && (
               <div className="mb-interaction-error" role="alert">
                 <AlertTriangle size={13} /> {err}

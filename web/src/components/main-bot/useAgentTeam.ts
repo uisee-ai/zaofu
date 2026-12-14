@@ -1,0 +1,107 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { controlWebChatTurn } from "../../api/client";
+import { mbFetch } from "../../api/mainBotClient";
+import type { WebChatInteraction } from "../../api/types";
+import { useUiPreferences } from "../../app/UiPreferences";
+
+export type TeamTurn = {
+  turn_id: string; current_attempt_id: string; created: string; updated_at: string; state: string;
+  action_id: string; action: string; message: string; answer: string; area: string; previous: string;
+  active: boolean; interactions: WebChatInteraction[]; acceptance?: {id: string; at: string; version: string};
+};
+export type Member = {
+  id: string; name: string; role: string; backend: string; checkout_id: string; branch: string; turns: TeamTurn[];
+};
+
+export const teamRequestId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,"0")).join("");
+export const latest = (m: Member) => m.turns[m.turns.length - 1];
+export const providerName = (m: Member) => m.backend === "codex-headless" ? "Codex" : "Antigravity CLI";
+export const useTeamText = () => {
+  const { language } = useUiPreferences();
+  return (zh: string, en: string) => language === "zh-CN" ? zh : en;
+};
+
+export function useAgentTeam(project: string, parent: string, enabled: boolean, refreshOverview: () => Promise<unknown>) {
+  const path = "/threads/" + encodeURIComponent(parent) + "/team";
+  const scope = JSON.stringify([project, parent]);
+  const current = useRef(scope);
+  current.current = scope;
+  const [feed, setFeed] = useState<{scope: string; members: Member[]}>();
+  const [problem, setProblem] = useState({ scope, message: "" });
+  const [busy, setBusy] = useState("");
+  const pending = useRef("");
+  const request = useRef<{key:string; id:string}>();
+  const [fetchError, setFetchError] = useState({ scope, message: "" });
+  const seq = useRef(0);
+  const members = useMemo(() => feed?.scope === scope ? feed.members : [], [feed, scope]);
+  const approvals = useMemo(() => members.flatMap(m => latest(m).interactions.filter(i => i.status === "pending")
+    .map(i => ({ ...i, request: { ...i.request, team_member: m.name, team_branch: m.branch } }))), [members]);
+  const running = members.some(m => latest(m).active);
+  const refresh = useCallback(async () => {
+    if (current.current !== scope) return;
+    const id = ++seq.current;
+    try {
+      const data = await mbFetch<{members: Member[]}>(project, path);
+      if (id === seq.current && Array.isArray(data.members)) {
+        setFeed({ scope, members: data.members });
+        setFetchError({ scope, message: "" });
+      }
+    } catch (e) {
+      if (id === seq.current) {
+        setFeed(undefined);
+        setFetchError({ scope, message: String(e) });
+      }
+    }
+  }, [project, path, scope]);
+  useEffect(() => {
+    if (!enabled) return;
+    void refresh();
+    const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, running ? 1500 : 10000);
+    window.addEventListener("focus", refresh);
+    window.addEventListener("zf:dashboard-session-ready", refresh);
+    return () => {
+      ++seq.current;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("zf:dashboard-session-ready", refresh);
+    };
+  }, [enabled, refresh, running]);
+  const perform = async (fn: () => Promise<unknown>) => {
+    if (pending.current || current.current !== scope) return false;
+    setBusy(scope);
+    pending.current = scope;
+    setProblem({ scope, message: "" });
+    try {
+      await fn();
+      return current.current === scope;
+    } catch (e) {
+      setProblem({ scope, message: e instanceof Error ? e.message : String(e) });
+      return false;
+    } finally {
+      pending.current = "";
+      setBusy("");
+      if (current.current === scope) {
+        void refresh();
+        void refreshOverview();
+      }
+    }
+  };
+  const act = (body: Record<string, unknown>) => perform(async () => {
+    // A network failure after dispatch must not launch a second turn on retry.
+    const key = JSON.stringify([scope, body]);
+    if (request.current?.key !== key) request.current = { key, id: teamRequestId() };
+    const reply = await mbFetch<{ok: boolean; reason?: string}>(project, path, {
+      method: "POST", body: { ...body, request_id: request.current.id },
+    });
+    request.current = undefined;
+    if (!reply.ok) throw new Error(reply.reason || "Team action failed.");
+  });
+  const stop = (turn: TeamTurn) => perform(() => controlWebChatTurn(project, turn.turn_id, {
+    operation: "cancel", idempotency_key: "team-stop-" + turn.turn_id, expected_attempt_id: turn.current_attempt_id,
+  }));
+  return { members, approvals, act, refresh, stop, running, path, project, parent,
+    busy: busy === scope, error: (problem.scope === scope && problem.message)
+      || (fetchError.scope === scope ? fetchError.message : "") };
+}
+
+export type AgentTeam = ReturnType<typeof useAgentTeam>;

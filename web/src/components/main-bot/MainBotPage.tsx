@@ -1,7 +1,7 @@
 import { useChatSnapshots } from "./useChatSnapshots";
 import { TurnDiffContext } from "./TurnDiffSummary";
 import { useThreadUnread } from "./useThreadUnread";
-import { useThreadOverview } from "./useThreadOverview";
+import { EMPTY_COUNTS, useThreadOverview } from "./useThreadOverview";
 import { DeliveryContext, useThreadDelivery, useThreadDraft } from "./useThreadDelivery";
 import { buildTerminalHandoff, terminalSessionId } from "./terminalHandoff";
 import { currentReviewQuotes, reviewComposer } from "./chatReviewActions";
@@ -33,13 +33,14 @@ import {
   patchMainBotThread,
   type MainBotMemoryResponse,
   type MainBotThreadSummary,
-  type ThreadAttentionBucket,
 } from "../../api/mainBotClient";
 import type { RecentEvent, Snapshot, WebChatInteraction } from "../../api/types";
 import { allBoardTasks } from "../../app/shared";
 import type { TerminalHandoffRequest } from "../terminal/TerminalDrawer";
 import { useAgentModelPicker } from "./useAgentModelPicker";
 import { MainBotComposer } from "./MainBotComposer";
+import { TeamPanel, TeamSummary } from "./TeamPanel";
+import { useAgentTeam } from "./useAgentTeam";
 import { MainBotHeader } from "./MainBotHeader";
 import { MainBotRewindModal } from "./MainBotRewindModal";
 import { MainBotRightSurface } from "./MainBotRightSurface";
@@ -74,15 +75,6 @@ export interface MainBotPageProps {
   openStash: boolean;
   onStashOpened: () => void;
 }
-
-const EMPTY_COUNTS: Record<ThreadAttentionBucket, number> = {
-  needs_you: 0,
-  working: 0,
-  pinned: 0,
-  active: 0,
-  settled: 0,
-  archived: 0,
-};
 
 export function MainBotPage({
   projectId,
@@ -234,14 +226,16 @@ export function MainBotPage({
 
   const canSteer = !!activeTurn?.current_attempt_id && activeTurn.state === "running"
     && runtime?.capabilities?.native_steer === true;
+  const team = useAgentTeam(projectId, effectiveThreadId,
+    !!activeThread?.has_team || (rightOpen && rightTab === "team"), loadOverview);
   const pendingInteractions = useMemo<WebChatInteraction[]>(
-    () => (runtime?.interactions ?? []).filter((i) => String(i.status || "") === "pending"),
-    [runtime],
+    () => [...(runtime?.interactions ?? []).filter(i => i.status === "pending"), ...team.approvals],
+    [runtime, team.approvals],
   );
 
   const refreshCoreAsync = useCallback(async () => {
-    await Promise.all([loadOverview(), loadRuntime()]);
-  }, [loadOverview, loadRuntime]);
+    await Promise.all([loadOverview(), loadRuntime(), ...(activeThread?.has_team ? [team.refresh()] : [])]);
+  }, [loadOverview, loadRuntime, activeThread?.has_team, team.refresh]);
 
   const {
     controller: interactionController,
@@ -740,6 +734,7 @@ export function MainBotPage({
       <section className="mb-center-column" aria-label={t("Chat")}>
         <MainBotHeader
           hasUnread={unread.size > 0}
+          teamCount={team.approvals.length}
           needsCount={overview?.counts?.needs_you ?? 0}
           newChatActions={!(compact && sidebarOpen) && newChat}
           {...headerPanels}
@@ -764,6 +759,8 @@ export function MainBotPage({
           projectName={projectName}
           turns={renderedTurns}
           reviewCards={reviews.cards}
+          teamSummary={team.members.length ? <TeamSummary key={workflowScope} team={team}
+            open={() => openRightTabByUser("team")} /> : undefined}
           onDeliveryDraft={(text, marker) => {
             setDraft(prev => prev.includes(marker) ? prev : [prev, text].filter(Boolean).join("\n\n"));
             requestAnimationFrame(() => shell.current?.querySelector<HTMLTextAreaElement>(".mb-composer-input")?.focus());
@@ -875,6 +872,8 @@ export function MainBotPage({
       {/* RIGHT SURFACE: Diff, Files, Checkpoints, Memory, Side /btw, HTML Preview */}
       {rightOpen && (
         <MainBotRightSurface
+          teamPanel={<TeamPanel key={workflowScope} team={team} trees={checkout.catalog?.worktrees || []} checkout={checkoutId}
+            shell={shell} returnToChat={() => { if (compact) setRightOpen(false); }} />}
           key={checkoutId || projectId}
           operations={{
             onThread: (id) => { setActiveThreadId(id); if (compact) setRightOpen(false); },

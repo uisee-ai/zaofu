@@ -56,6 +56,7 @@ export type ThreadAttentionBucket =
   | "archived";
 
 export interface MainBotThreadSummary {
+  has_team?: boolean;
   thread_id: string;
   project_id: string;
   conversation_id: string;
@@ -449,6 +450,7 @@ export function rewindMainBotThread(
 }
 
 export interface ChatWorktree {
+  linked?: boolean;
   id: string;
   path: string;
   name: string;

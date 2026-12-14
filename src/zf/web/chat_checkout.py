@@ -75,7 +75,7 @@ def checkout_catalog(root: Path) -> dict:
     branches = _required(root, "for-each-ref", "--format=%(refname)", "refs/heads/") if trees else ""
     return {
         "host": socket.gethostname().split(".")[0],
-        "worktrees": [asdict(tree) for tree in trees],
+        "worktrees": [{**asdict(tree), "linked": (Path(tree.path) / ".git").is_file()} for tree in trees],
         "default_id": next((tree.id for tree in trees if tree.path == str(root.resolve())), ""),
         "branches": [ref.removeprefix("refs/heads/") for ref in branches.splitlines()],
     }

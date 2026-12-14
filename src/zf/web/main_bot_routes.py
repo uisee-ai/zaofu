@@ -101,6 +101,7 @@ def build_main_bot_router(
     from zf.web.main_bot_delivery_routes import build_delivery_router
     from zf.web.main_bot_evidence import build_project_evidence_router
     from zf.web.main_bot_operations import build_operations_router
+    from zf.web.main_bot_team import build_team_router, team_parents
     from zf.web.main_bot_page_review import build_page_review_router
     from zf.web.main_bot_recovery import build_recovery_router
     from zf.web.main_bot_review_routes import build_main_bot_review_router
@@ -108,6 +109,10 @@ def build_main_bot_router(
     from zf.web.main_bot_receipts import bind_receipt, build_receipt_router
 
     router = APIRouter()
+    router.include_router(build_team_router(
+        resolve_ctx=resolve_ctx, mutation_auth_error=mutation_auth_error, session_cookie=session_cookie,
+        web_action=web_action,
+    ))
     router.include_router(build_delivery_router(
         resolve_ctx=resolve_ctx, mutation_auth_error=mutation_auth_error, session_cookie=session_cookie,
         web_action=web_action,
@@ -272,13 +277,21 @@ def build_main_bot_router(
                 if str(pi.get("interaction_id") or "") not in seen_inter_ids:
                     all_interactions.append(pi)
 
+        team_links = team_parents(ctx.state_dir, project_id)
+        if peer_pid:
+            team_links.update(team_parents(ctx.state_dir, peer_pid))
+        parents = set(team_links.values())
+        team_pending: dict[str, list[dict]] = {}
         turns_by_thread: dict[str, list[dict[str, Any]]] = {}
         for t in all_turns:
             turns_by_thread.setdefault(str(t.get("thread_id") or ""), []).append(t)
         pending_by_turn: dict[str, list[dict[str, Any]]] = {}
         for inter in all_interactions:
             if str(inter.get("status") or "") == "pending":
-                pending_by_turn.setdefault(str(inter.get("turn_id") or ""), []).append(inter)
+                if parent := team_links.get(inter["turn_id"]):
+                    team_pending.setdefault(parent, []).append(inter)
+                else:
+                    pending_by_turn.setdefault(str(inter.get("turn_id") or ""), []).append(inter)
 
         # Read ledger once for pending kernel proposals/plans + passive child activity.
         try:
@@ -309,7 +322,7 @@ def build_main_bot_router(
                 continue
             tid = meta["thread_id"]
             t_turns = turns_by_thread.get(tid, [])
-            t_pending: list[dict[str, Any]] = []
+            t_pending: list[dict[str, Any]] = list(team_pending.get(tid, []))
             seen_proposal_events: set[str] = set()
             seen_plan_events: set[str] = set()
             for turn in t_turns:
@@ -346,6 +359,7 @@ def build_main_bot_router(
                 "turn_count": latest.get("turn_count", len(t_turns)),
                 "latest_turn_id": str(latest.get("turn_id") or ""),
                 "pending_count": len(t_pending),
+                "has_team": tid in parents,
                 "latest_state": str(latest.get("state") or "idle"),
                 "latest_backend": str(latest.get("backend") or ""),
                 "latest_updated_at": str(latest.get("updated_at") or meta.get("updated_at") or ""),

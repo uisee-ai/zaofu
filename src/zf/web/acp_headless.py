@@ -433,6 +433,7 @@ class AcpHeadlessBackend:
         conversation_id: str = "",
         permission_profile: str = "workspace_writer",
         on_permission_request: PermissionCallback | None = None,
+        team_member: bool = False,
         **_extra: Any,
     ) -> HeadlessTurnResult:
         argv = self._build_argv(permission_profile=permission_profile)
@@ -530,15 +531,19 @@ class AcpHeadlessBackend:
 
         resources = ExitStack()
         try:
-            if self.descriptor.workflow_id == "antigravity" and permission_profile == "project_writer":
+            if self.descriptor.workflow_id == "antigravity" and (permission_profile == "project_writer" or team_member):
                 from zf.web.provider_approvals import antigravity_ask_argv
 
                 argv = antigravity_ask_argv(argv, Path(env.get("HOME") or Path.home()), resources)
+            # Team edits must pass the native permission exchange. No direct ACP file writes.
+            transport_profile = "project_writer" if team_member and permission_profile == "isolated_writer" else permission_profile
+            if team_member and permission_profile == "read_only":
+                permission_cb = None
             client = AcpJsonRpcClient(
                 argv,
                 cwd=cwd,
                 env=env,
-                permission_profile=permission_profile,
+                permission_profile=transport_profile,
                 on_permission_request=permission_cb,
                 on_notification=handle_notification,
             )
@@ -561,7 +566,7 @@ class AcpHeadlessBackend:
                 {
                     "protocolVersion": _ACP_PROTOCOL_VERSION,
                     "clientInfo": {"name": "zaofu", "version": "0.0.7"},
-                    "clientCapabilities": acp_client_capabilities_for_profile(permission_profile),
+                    "clientCapabilities": acp_client_capabilities_for_profile(transport_profile),
                 },
                 timeout=min(30.0, remaining_timeout()),
             )
@@ -608,6 +613,8 @@ class AcpHeadlessBackend:
             if active_session_id:
                 on_session_id(active_session_id)
 
+            if team_member and permission_profile == "read_only" and not resumed and "plan" not in session_modes:
+                raise ValueError("Cannot confirm read-only review mode.")
             if active_session_id and permission_profile == "read_only" and (
                 "plan" in session_modes or (resumed and self.descriptor.workflow_id == "antigravity")
             ):
@@ -618,7 +625,8 @@ class AcpHeadlessBackend:
                         timeout=min(10.0, remaining_timeout()),
                     )
                 except Exception:
-                    pass
+                    if team_member:
+                        raise
 
             if not active_session_id:
                 raise ValueError("ACP did not return a session ID")

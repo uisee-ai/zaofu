@@ -42,6 +42,7 @@ interface MainBotTimelineProps {
   projectName: string;
   turns: MainBotRenderedTurn[];
   reviewCards?: Map<string, React.ReactNode[]>;
+  teamSummary?: React.ReactNode;
   onDeliveryDraft: (text: string, marker: string) => void;
   onOperations: () => void;
   hasActiveRun: boolean;
@@ -327,7 +328,7 @@ export function MainBotTimeline({
   projectId,
   projectName,
   turns,
-  reviewCards,
+  reviewCards, teamSummary,
   onDeliveryDraft,
   onOperations,
   hasActiveRun,
@@ -396,12 +397,12 @@ export function MainBotTimeline({
   }, [firstTurnId]);
 
   useEffect(() => {
-    if ((!rows.length && !reviewCards) || !isPinnedBottomRef.current) return;
+    if ((!rows.length && !reviewCards && !teamSummary) || !isPinnedBottomRef.current) return;
     const el = scrollRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
     lastScrollTopRef.current = el.scrollTop;
-  }, [scrollSignal, rows.length, !!reviewCards, delivery?.items[0]?.event_id]);
+  }, [scrollSignal, rows.length, !!teamSummary, !!reviewCards, delivery?.items[0]?.event_id]);
 
   // Keep pinned to bottom when lazy RichMarkdownText / Shiki hydrates and expands content height
   useEffect(() => {
@@ -415,7 +416,7 @@ export function MainBotTimeline({
     });
     ro.observe(inner);
     return () => ro.disconnect();
-  }, [rows.length, !!reviewCards]);
+  }, [rows.length, !!teamSummary, !!reviewCards]);
 
   const scrollToTurn = useCallback((turnDomId: string) => {
     const el = scrollRef.current?.querySelector<HTMLElement>(`[data-turn-anchor="${turnDomId}"]`);
@@ -428,7 +429,7 @@ export function MainBotTimeline({
     window.setTimeout(() => setCopiedId(null), 1400);
   };
 
-  if (!rows.length && !reviewCards) {
+  if (!rows.length && !reviewCards && !teamSummary) {
     return (
       <div className="mb-timeline-wrap">
         <div className="mb-welcome-canvas" data-testid="mb-welcome-canvas">
@@ -644,6 +645,7 @@ export function MainBotTimeline({
             <small className="mb-muted">{t("Reviews in this chat")}</small>
             {unbound}
           </section>}
+          {teamSummary}
           {hasActiveRun && (
             <div className="mb-timeline-tail-space" aria-hidden="true" />
           )}
