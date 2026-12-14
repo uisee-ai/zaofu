@@ -1,12 +1,21 @@
 import json
+from pathlib import Path
 
 import pytest
 
 from zf.core.config.loader import _build_role
 from zf.core.config.schema import ProjectConfig, ZfConfig
 from zf.core.skills import build_skill_lock_entries, materialize_role_skills
+from zf.runtime.injection import generate_role_instructions
 from zf.runtime.skill_briefing import render_skill_briefing_section
 from zf.runtime.skill_dispatch_treatment import freeze_skill_dispatch_treatment
+
+
+def test_no_selection_prompt_without_skills():
+    role = _build_role({"name": "dev", "skills": []})
+    config = ZfConfig(project=ProjectConfig(name="demo"), roles=[role])
+    assert render_skill_briefing_section(role) == []
+    assert "skip all optional skills" not in generate_role_instructions(config, role)
 
 
 def test_role_policy_reaches_both_clients_and_preserves_frozen_dispatch(tmp_path):
@@ -39,10 +48,16 @@ def test_role_policy_reaches_both_clients_and_preserves_frozen_dispatch(tmp_path
             locks = build_skill_lock_entries(**args)
             required = policy.get("method") != "on_demand"
             assert result.skills[0].auto_inject is locks[0].auto_inject is required
-            assert (
-                "Auto-Injected Skills (Required)"
-                in "\n".join(render_skill_briefing_section(role, locks))
-            ) is required
+            briefing = "\n".join(render_skill_briefing_section(role, locks))
+            assert ("Auto-Injected Skills (Required)" in briefing) is required
+            instructions = generate_role_instructions(config, role, skill_entries=locks)
+            for prompt in (briefing, instructions):
+                assert prompt.count("skip all optional skills") == int(not required)
+                if not required:
+                    assert prompt.index("`/method`") < prompt.index("skip all optional skills")
+                    assert "required and explicitly requested skills" in prompt
+                    assert "match the task and improve the result" in prompt
+                    assert "# Review" not in prompt
             ref = freeze_skill_dispatch_treatment(
                 state_dir=state,
                 role_instance=role.instance_id,
@@ -96,6 +111,7 @@ spec: {version: "1.0", project: {name: demo}}
 
 def test_task_stage_retries_keep_their_policy_when_project_rolls_back(tmp_path):
     from dataclasses import replace
+
     from tests.test_role_lifecycle_runtime import _runtime
     from zf.core.state.role_sessions import RoleSessionRegistry
     from zf.core.task.schema import Task
@@ -147,8 +163,9 @@ def test_task_stage_retries_keep_their_policy_when_project_rolls_back(tmp_path):
 @pytest.mark.parametrize(
     "mode, expected", [("on_demand", "load-on-demand"), ("required", "auto-inject")]
 )
-def test_native_task_stage_activation_writes_the_frozen_mode(tmp_path, mode, expected):
+def test_native_task_stage_activation_writes_the_frozen_mode(tmp_path, mode, expected, monkeypatch):
     from dataclasses import replace
+
     from tests.test_role_lifecycle_runtime import _runtime
     from zf.core.state.role_sessions import RoleSessionRegistry
     from zf.core.task.schema import Task
@@ -157,6 +174,9 @@ def test_native_task_stage_activation_writes_the_frozen_mode(tmp_path, mode, exp
         _role_config_digest,
     )
 
+    # This isolated workspace has no provider process. Keep the actual resource locks.
+    if not Path("/proc/self/stat").exists():
+        monkeypatch.setattr("zf.runtime.environment_exec.resource_holders", lambda plan: [])
     runtime, base, _ = _runtime(tmp_path)
     source = tmp_path / "skills/method/SKILL.md"
     source.parent.mkdir(parents=True)
@@ -186,6 +206,7 @@ def test_native_task_stage_activation_writes_the_frozen_mode(tmp_path, mode, exp
     assert f"mode: {expected}" in next(
         line for line in instructions.splitlines() if line.startswith("- `/method`")
     )
+    assert ("skip all optional skills" in instructions) is (mode == "on_demand")
     registry = RoleSessionRegistry(
         runtime.state_dir / "role_sessions.yaml", project_root=tmp_path
     )
@@ -208,5 +229,6 @@ def test_repeated_role_skills_render_one_required_locator_with_transitive_contex
     assert briefing.count(f"`/{name}`") == 1
     assert briefing.index("Required") < briefing.index("Review evidence") < briefing.index("Load-On-Demand")
     assert briefing.index("`/optional`") < briefing.index("`/extra`")
+    assert briefing.index("`/extra`") < briefing.index("skip all optional skills")
     assert f"dependency of: {name}" in briefing
     assert role.skills == [name, name, "optional"]

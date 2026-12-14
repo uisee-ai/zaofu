@@ -7,6 +7,12 @@ from pathlib import Path
 
 from zf.core.config.schema import RoleConfig
 
+OPTIONAL_SKILL_GUIDANCE = (
+    "Follow required and explicitly requested skills within your authorized scope. "
+    "Load optional skills only when they match the task and improve the result. "
+    "You may skip all optional skills and work directly."
+)
+
 
 def render_skill_briefing_section(
     role: RoleConfig,
@@ -28,7 +34,7 @@ def render_skill_briefing_section(
     lines = [
         "## Enabled Skills",
         "",
-        "Use only listed skills. Follow their `SKILL.md` instructions.",
+        "Use only listed skills. Follow the `SKILL.md` instructions for each skill you use.",
     ]
     if auto_lines:
         lines.extend([
@@ -43,8 +49,9 @@ def render_skill_briefing_section(
             "",
             "### Load-On-Demand Skills",
             "",
-            "Load only when the description matches this task.",
             *demand_lines,
+            "",
+            OPTIONAL_SKILL_GUIDANCE,
         ])
     lines.append("")
     return lines
@@ -116,4 +123,4 @@ def _render_skill_line(skill: str, entry: object | None) -> str:
     return f"- `/{skill}`{description_suffix}{suffix}"
 
 
-__all__ = ["auto_injected_skill_entries", "render_skill_briefing_section"]
+__all__ = ["OPTIONAL_SKILL_GUIDANCE", "auto_injected_skill_entries", "render_skill_briefing_section"]
