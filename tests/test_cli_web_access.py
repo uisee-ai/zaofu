@@ -47,6 +47,22 @@ def login(client, password="zaofu"):
                        headers=ORIGIN)
 
 
+def test_login_page_can_load_only_the_public_favicon(launch):
+    with TestClient(launch(), follow_redirects=False) as client:
+        page = client.get("/", headers={"accept": "text/html"})
+        assert 'href="/favicon.ico"' in page.text
+        assert "img-src 'self'" in page.headers["content-security-policy"]
+        icon = client.get("/favicon.ico")
+        assert icon.status_code == 200
+        assert icon.headers["content-type"] == "image/x-icon"
+        assert icon.content.startswith(b"\x00\x00\x01\x00")
+        assert client.head("/favicon.ico").status_code == 200
+        assert client.post("/favicon.ico", headers=ORIGIN).status_code == 401
+        assert client.get("/static/index.html").status_code == 401
+        assert client.get("/assets/private.png").status_code == 401
+        assert client.get("/api/state").status_code == 401
+
+
 @pytest.mark.parametrize("host,read_only", [("127.0.0.1", False), ("0.0.0.0", False), ("127.0.0.1", True)])
 def test_cli_launch_access_controls_real_task_creation(launch, tmp_path, capsys, host, read_only):
     from zf.core.task.store import TaskStore

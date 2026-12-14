@@ -785,6 +785,8 @@ def create_app(
 
     react_dist = _react_dist_dir()
     react_assets = react_dist / "assets" if react_dist is not None else None
+    from zf.web.favicon import register_favicon_routes
+    register_favicon_routes(app, react_assets)
 
     if react_assets is not None and react_assets.exists():
         app.mount(

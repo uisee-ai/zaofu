@@ -50,7 +50,7 @@ class LocalLoginMiddleware:
     def page(self) -> HTMLResponse:
         return HTMLResponse(_PAGE.read_text(),
                             headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
-                                     "Content-Security-Policy": "default-src 'none'; font-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
+                                     "Content-Security-Policy": "default-src 'none'; img-src 'self'; font-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
 
     async def account_action(self, request: Request, path: str, token: str):
         from zf.web.server import (_web_session_ttl_seconds, _web_unlock_retry_after,
@@ -118,6 +118,8 @@ class LocalLoginMiddleware:
             response = _json({"ok": True})
         elif managed:
             response = _json({"error": "managed_workspace"}, 403)
+        elif path == "/favicon.ico" and method in {"GET", "HEAD"}:
+            return await self.app(scope, receive, send)
         elif path == _BASE + "/geist-latin.woff2" and method in {"GET", "HEAD"}:
             response = FileResponse(_PAGE.with_name("geist-latin.woff2"), media_type="font/woff2")
         elif not safe and not api and conn.headers.get("origin") != expected_origin:
