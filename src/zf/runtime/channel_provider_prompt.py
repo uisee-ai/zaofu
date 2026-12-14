@@ -20,10 +20,21 @@ from zf.runtime.channel_sidecar import (
     hydrate_channel_context_pack_payload,
 )
 from zf.runtime.sidecar_refs import safe_sidecar_ref, sidecar_path, verify_sidecar_ref
-
+from zf.runtime.skill_briefing import OPTIONAL_SKILL_GUIDANCE
 
 # Leave room for the response contract below the provider's text-input limit.
 MAX_INLINE_CONTEXT_CHARS = 750_000
+
+
+def channel_skill_selection_lines(context_pack: dict[str, Any]) -> list[str]:
+    """Offer a choice only before a member reads referenced methods on an ordinary turn."""
+    if (
+        context_pack.get("semantic_source_stage") == "relay"
+        and context_pack.get("skill_refs")
+        and not context_pack.get("skill_guidance")
+    ):
+        return [OPTIONAL_SKILL_GUIDANCE]
+    return []
 
 
 def build_channel_provider_prompt(
@@ -177,6 +188,8 @@ def build_channel_provider_prompt(
             "Derive the required response solely "
             "from the supplied context_pack and trigger message."
         )
+    else:
+        lines.extend(channel_skill_selection_lines(context_pack))
     if repair_context:
         lines.append(f"repair_context: {repair_context}")
     return "\n".join([
@@ -222,6 +235,7 @@ def channel_context_pack_by_id(
 
 __all__ = [
     "build_channel_provider_prompt",
+    "channel_skill_selection_lines",
     "channel_context_pack_by_id",
 ]
 

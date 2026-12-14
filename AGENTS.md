@@ -30,6 +30,7 @@ State material assumptions. Clarify consequential ambiguity if no safe default e
 - `zf.yaml` is the sole control plane configuration. Resolve `project.state_dir` per project. Never hardcode `.zf` or treat runtime state as source. Use `contract`, never `sprint_contract`.
 - Submit judgments via artifacts, events, or controlled actions. Never edit authoritative state directly. Web/API and integration projections default to read-only. Writes require deterministic, token-authenticated kernel actions.
 - Prompts supply goals and context. Skills and profiles supply methods. Edit first-party Skills only in `skills/`. Sync mirrors per the [manifest](skills/publication.json). Resolve independent `yoke/` methods as declared.
+- Follow required and explicitly requested skills within your authorized scope. Load optional skills only when they match the task and improve the result. You may skip all optional skills and work directly.
 
 ## Verification and delivery
 
