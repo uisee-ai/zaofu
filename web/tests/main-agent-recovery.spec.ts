@@ -30,7 +30,9 @@ async function setup(page: Page) {
     const thread_id = new URL(route.request().url()).searchParams.get("thread_id");
     const interactions = pending.filter(row => row.thread_id === thread_id).map(row => ({
       ...row, interaction_id: row.id, request_digest: row.digest, currentness: { thread_id },
-      request: { command: row.question, tool: "edit" }, status: "pending",
+      request: { origin: "provider_tool", input: { operation: row.question }, tool: "edit",
+        backend: "codex-headless", workspace: row.scope, session_allowed: row.thread_id !== "orders" },
+      status: "pending",
     }));
     return route.fulfill({ json: { ...scope, thread_id, interactions, turns: [], queue: [], threads: [], messages: [], artifacts: [] } });
   });
@@ -80,6 +82,8 @@ test("after reload an earlier decision opens its original thread and exact versi
   const card = page.getByTestId("mb-approval-card-approval-orders");
   await expect(card).toHaveAttribute("data-recovery-focus", "true");
   await expect(card).toContainText("Edit orders.ts");
+  await expect(card).toContainText("codex-headless · workspace-orders · edit");
+  await expect(card.getByTestId("mb-approve-session-btn")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("older-request.png") });
   expect(answers).toHaveLength(0);
   await card.getByTestId("mb-approve-once-btn").click();

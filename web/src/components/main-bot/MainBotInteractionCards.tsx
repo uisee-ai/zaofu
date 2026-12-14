@@ -543,7 +543,9 @@ export function MainBotInteractionCards({
       {toolApprovalItems.map((inter) => {
         const req = asRecord(inter.request);
         const toolName = text(req.tool) || inter.kind || "tool_approval";
-        const command = text(req.command) || text(req.summary) || text(req.question);
+        const provider = req.origin === "provider_tool";
+        const command = provider ? JSON.stringify(req.input, null, 2)
+          : text(req.command) || text(req.summary) || text(req.question);
         const declineWords = declineWordsMap[inter.interaction_id] ?? "";
         const key = `tool:${inter.interaction_id}:${inter.revision}`;
         const busy = busyKey === key;
@@ -563,7 +565,9 @@ export function MainBotInteractionCards({
               <span className="mb-approval-badge">
                 <ShieldAlert size={14} /> {t("Approval required")}
               </span>
-              <span className="mono mb-approval-tool">{toolName}</span>
+              <span className="mono mb-approval-tool">
+                {[text(req.backend), text(req.workspace), toolName].filter(Boolean).join(" · ")}
+              </span>
             </div>
             {command && <pre className="mb-approval-cmd mono">{command}</pre>}
             {err && (
@@ -581,15 +585,17 @@ export function MainBotInteractionCards({
               >
                 <Check size={12} /> {t("Allow once")}
               </button>
-              <button
-                type="button"
-                className="mb-btn-ghost mb-btn-sm"
-                data-testid="mb-approve-session-btn"
-                disabled={busy}
-                onClick={() => void onAnswerToolApproval(inter, "allow_session")}
-              >
-                <Sparkles size={12} /> {t("Allow session")}
-              </button>
+              {(!provider || req.session_allowed === true) && (
+                <button
+                  type="button"
+                  className="mb-btn-ghost mb-btn-sm"
+                  data-testid="mb-approve-session-btn"
+                  disabled={busy}
+                  onClick={() => void onAnswerToolApproval(inter, "allow_session")}
+                >
+                  <Sparkles size={12} /> {provider ? t("Same inputs this session") : t("Allow session")}
+                </button>
+              )}
               <div className="mb-decline-inline">
                 <input
                   type="text"

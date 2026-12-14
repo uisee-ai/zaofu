@@ -148,6 +148,9 @@
 
 .mb-approval-cmd {
   margin: 0;
+  max-height: 30vh;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   padding: 8px 10px;
   border-radius: 7px;
   background: var(--canvas);

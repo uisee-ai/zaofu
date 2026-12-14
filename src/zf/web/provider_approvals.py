@@ -1,0 +1,129 @@
+"""Bridge a durable Main Agent approval to exactly one native tool operation."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Callable
+
+from zf.web.agent_runtime_db import digest_json
+
+
+class ProviderApprovals:
+    def __init__(
+        self, *, state_dir: Path, turn_id: str, attempt_id: str, backend: str,
+        thread_id: str, project_id: str, checkout_id: str, cwd: Path,
+        profile: str, timeout_s: float,
+    ) -> None:
+        self.state_dir = state_dir
+        self.turn_id = turn_id
+        self.attempt_id = attempt_id
+        self.backend = backend
+        self.session_id = ""
+        self.timeout_s = min(timeout_s, 300.0)
+        self.boundary = [str(state_dir.resolve()), project_id, thread_id, backend,
+                         checkout_id, str(cwd.resolve()), profile]
+        self.workspace = cwd.name
+        self.profile = profile
+
+    def __call__(self, params: dict[str, Any]) -> dict[str, Any]:
+        from zf.web.main_bot_runtime import TOOL_APPROVAL_BROKER
+
+        call = params.get("toolCall")
+        if isinstance(call, dict):
+            title = call.get("title") or call.get("kind")
+            # The transport identifier is unique even for repeated identical calls.
+            data = {k: v for k, v in call.items() if k != "toolCallId"}
+            exact_input = call.get("rawInput")
+        else:
+            title = params.get("tool") or params.get("title")
+            data = params.get("input", params)
+            exact_input = params.get("input")
+        session = self.session_id
+        if params.get("sessionId") and params["sessionId"] != session:
+            return {"behavior": "deny", "message": "Provider session changed."}
+        # Never cache a generic title in isolation.
+        scope = ""
+        if session and exact_input and title and self.profile != "read_only":
+            scope = digest_json([*self.boundary, session])
+        response = TOOL_APPROVAL_BROKER.request_and_wait(
+            state_dir=self.state_dir, turn_id=self.turn_id, attempt_id=self.attempt_id,
+            session_scope=scope, tool_name=str(title or "tool"), tool_input=data,
+            timeout_s=self.timeout_s, backend=self.backend, workspace=self.workspace,
+        )
+        return {
+            "behavior": response["decision"],
+            "message": str(response.get("decline_words") or response.get("reason") or "Declined by operator"),
+        }
+
+
+class CodexPatchReview:
+    """Join a native patch to its approval request, retaining the project write policy."""
+
+    def __init__(self, callback: Callable, cwd: Path, write_policy: dict[str, Any]) -> None:
+        self.callback = callback
+        self.cwd = cwd
+        self.write_policy = write_policy
+        self.pending: dict[tuple[str, str, str], list[dict]] = {}
+
+    def observe(self, method: str, params: dict) -> None:
+        item = params.get("item")
+        if not isinstance(item, dict) or item.get("type") != "fileChange":
+            return
+        key = (params.get("threadId"), params.get("turnId"), item.get("id"))
+        if not all(isinstance(v, str) and v for v in key):
+            return
+        if method == "item/started":
+            self.pending[key] = item.get("changes") or []
+        elif method == "item/completed":
+            self.pending.pop(key, None)
+
+    def approve(self, thread: str, method: str, params: Any) -> bool:
+        from zf.web.headless_agent import _path_allowed_by_write_policy
+
+        if method != "item/fileChange/requestApproval" or not isinstance(params, dict):
+            return False
+        key = (params.get("threadId"), params.get("turnId"), params.get("itemId"))
+        if not all(isinstance(v, str) and v for v in key) or key[0] != thread:
+            return False
+        changes = self.pending.pop(key, None)
+        if not changes or not isinstance(changes, list) or params.get("grantRoot"):
+            return False
+        targets = []
+        for change in changes:
+            if not isinstance(change, dict) or not isinstance(change.get("kind"), dict):
+                return False
+            kind = change["kind"]
+            if not isinstance(change.get("diff"), str) or kind.get("type") not in {"add", "delete", "update"}:
+                return False
+            paths = [change.get("path")]
+            if kind.get("move_path") or kind.get("movePath"):
+                paths.append(kind.get("move_path") or kind.get("movePath"))
+            for path in paths:
+                if not isinstance(path, str) or not path:
+                    return False
+                target = self.cwd / path
+                try:
+                    if not target.resolve().is_relative_to(self.cwd.resolve()) or target.is_symlink():
+                        return False
+                    if not _path_allowed_by_write_policy(path, cwd=self.cwd, write_policy=self.write_policy):
+                        return False
+                except (OSError, RuntimeError, ValueError):
+                    return False
+                targets.append(target)
+
+        # The file or a parent symlink may change while the operator reads the card.
+        try:
+            before = [_target_identity(path) for path in targets]
+            result = self.callback({"tool": "apply_patch", "input": {"changes": changes}})
+            return result.get("behavior") == "allow" and before == [_target_identity(path) for path in targets]
+        except OSError:
+            return False
+
+
+def _target_identity(path: Path) -> tuple:
+    resolved = path.resolve()
+    try:
+        stat = path.lstat()
+    except FileNotFoundError:
+        return (resolved,)
+    return resolved, stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns

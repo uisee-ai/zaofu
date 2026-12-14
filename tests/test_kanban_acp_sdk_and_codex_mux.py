@@ -102,8 +102,10 @@ for raw in sys.stdin:
         if mode == "permission_and_write":
             perm = call_client("session/request_permission", {
                 "sessionId": sid,
-                "toolCall": {"toolCallId": "tc-1", "title": "edit file"},
+                "toolCall": {"toolCallId": "tc-1", "title": "edit file", "rawInput": {"path": "inside.txt"}},
                 "options": [
+                    {"optionId": "persist-allow", "kind": "allow_always"},
+                    {"optionId": "persist-deny", "kind": "reject_always"},
                     {"optionId": "opt-allow", "kind": "allow_once"},
                     {"optionId": "opt-deny", "kind": "reject_once"},
                 ],
@@ -590,3 +592,49 @@ def test_unsupported_sdk_settings_are_not_silently_filtered(tmp_path, monkeypatc
     )
     assert not result.ok and "system_prompt" in result.error
     assert result.telemetry["input_delivery"] == "not_sent"
+
+
+@pytest.mark.parametrize("decision,native", [
+    ("allow_once", "opt-allow"), ("allow_session", "opt-allow"), ("decline", "opt-deny"),
+])
+def test_antigravity_stdio_receives_one_shot_decision(tmp_path, monkeypatch, decision, native):
+    """Send through the Main Agent, durable broker and simulated ACP subprocess."""
+    from zf.web.agent_turn_store import AgentTurnStore
+    from zf.web.main_bot_runtime import TOOL_APPROVAL_BROKER
+
+    monkeypatch.setenv("FAKE_ACP_MODE", "permission_and_write")
+    backend = AcpHeadlessBackend("antigravity", command=_write_fake_acp(tmp_path))
+    root = tmp_path / "ws"
+    root.mkdir()
+    state = tmp_path / "state"
+    state.mkdir()
+    store = AgentTurnStore(state)
+    turn, _ = store.submit(
+        project_id="p", conversation_id="chat", thread_id="t", backend=backend.backend_id,
+        permission_profile="project_writer", idempotency_key="request",
+    )
+    claim = store.claim(turn["turn_id"], owner="test")
+    store.mark_running(claim)
+    wait = TOOL_APPROVAL_BROKER.request_and_wait
+
+    def answer(item):
+        iid = item["interaction_id"]
+        response = {"decision": decision}
+        store.answer_interaction(iid, revision=1, response=response)
+        TOOL_APPROVAL_BROKER.resolve(iid, response)
+
+    monkeypatch.setattr(TOOL_APPROVAL_BROKER, "request_and_wait", lambda **kw: wait(on_created=answer, **kw))
+    agent = KanbanHeadlessAgent(
+        project_root=root, state_dir=state, backends={backend.backend_id: backend}, timeout_s=5,
+    )
+    result = agent.run_turn(
+        backend=backend.backend_id, thread_key="t", message="Check approval",
+        context={"turn_id": claim.turn_id, "process_run_id": claim.attempt_id, "project_id": "p"},
+        permission_profile="project_writer",
+    )
+    assert result.ok, result.error
+    assert f"perm={native}|" in result.reply
+    assert not (root / "inside.txt").exists()  # ACP client file writes stay disabled in this profile.
+    [item] = store.list_interactions(turn_id=claim.turn_id)
+    assert item["request"]["session_allowed"] is True
+    assert item["status"] == "answered" and item["response"] == {"decision": decision}

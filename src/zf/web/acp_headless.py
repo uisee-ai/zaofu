@@ -244,20 +244,22 @@ class AcpJsonRpcClient:
 
     def _handle_permission_request(self, params: dict[str, Any]) -> dict[str, Any]:
         options = params.get("options") if isinstance(params.get("options"), list) else []
-        if self.permission_profile in _FULL_ACCESS_PROFILES:
-            selected = _pick_option(options, preferred_kinds=("allow_once", "allow_always"))
-            if selected:
-                return {"outcome": {"outcome": "selected", "optionId": selected}}
-            return {"outcome": {"outcome": "selected", "optionId": "allow"}}
-        if self.on_permission_request is not None:
+        allow = _once_option(options, "allow_once")
+        deny = _once_option(options, "reject_once")
+        selected = deny
+        if allow and self.permission_profile in _FULL_ACCESS_PROFILES:
+            selected = allow
+        elif allow and self.on_permission_request is not None:
             decision = self.on_permission_request(params)
-            if isinstance(decision, dict) and "outcome" in decision:
-                return decision
-        # Fail-closed under restricted permission profiles without an approval callback.
-        denied = _pick_option(options, preferred_kinds=("reject_once", "reject_always"))
-        if denied:
-            return {"outcome": {"outcome": "selected", "optionId": denied}}
-        return {"outcome": {"outcome": "cancelled"}}
+            if isinstance(decision, dict):
+                outcome = decision.get("outcome", {})
+                if decision.get("behavior") == "allow" and not outcome:
+                    selected = allow
+                elif "behavior" not in decision and outcome == {"outcome": "selected", "optionId": allow}:
+                    selected = allow
+        if not selected:
+            return {"outcome": {"outcome": "cancelled"}}
+        return {"outcome": {"outcome": "selected", "optionId": selected}}
 
     def _resolve_workspace_path(self, raw_path: str) -> Path:
         candidate = Path(raw_path)
@@ -290,13 +292,14 @@ class AcpJsonRpcClient:
         return {}
 
 
-def _pick_option(options: list[Any], *, preferred_kinds: tuple[str, ...]) -> str:
-    for kind in preferred_kinds:
-        for opt in options:
-            if isinstance(opt, dict) and str(opt.get("kind") or "") == kind:
-                opt_id = str(opt.get("optionId") or opt.get("id") or "").strip()
-                if opt_id:
-                    return opt_id
+def _once_option(options: list[Any], kind: str) -> str:
+    """A remembered grant is never a substitute for an unavailable one-shot option."""
+    ids = [opt.get("optionId") or opt.get("id") for opt in options if isinstance(opt, dict)]
+    for opt in options:
+        if isinstance(opt, dict) and opt.get("kind") == kind:
+            value = opt.get("optionId") or opt.get("id")
+            if isinstance(value, str) and value.strip() and ids.count(value) == 1:
+                return value
     return ""
 
 
