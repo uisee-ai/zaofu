@@ -75,7 +75,7 @@ def checkout_catalog(root: Path) -> dict:
     branches = _required(root, "for-each-ref", "--format=%(refname)", "refs/heads/") if trees else ""
     return {
         "host": socket.gethostname().split(".")[0],
-        "worktrees": [asdict(tree) for tree in trees],
+        "worktrees": [{**asdict(tree), "linked": (Path(tree.path) / ".git").is_file()} for tree in trees],
         "default_id": next((tree.id for tree in trees if tree.path == str(root.resolve())), ""),
         "branches": [ref.removeprefix("refs/heads/") for ref in branches.splitlines()],
     }
@@ -101,8 +101,11 @@ def resolve_checkout(root: Path, checkout_id: str, *, expected_head: str = "") -
     raise CheckoutError("The selected worktree or branch changed. Select a checkout again.")
 
 
-def select_branch(root: Path, state_dir: Path, *, source: str, branch: str, create: bool) -> str:
+def select_branch(root: Path, state_dir: Path, *, source: str, branch: str, create: bool,
+                  start_oid: str = "") -> str:
     """Reuse a checked-out local branch or materialize a separate linked worktree."""
+    if start_oid and (not create or not re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", start_oid)):
+        raise CheckoutError("Invalid base commit.")
     if not source or not branch or branch.startswith("-") or "\0" in branch:
         raise CheckoutError("Choose a worktree and a valid local branch name.")
     check = _git(root, "check-ref-format", "--branch", branch)
@@ -122,7 +125,7 @@ def select_branch(root: Path, state_dir: Path, *, source: str, branch: str, crea
             raise CheckoutError("This local branch no longer exists.")
         prefix = _required(cwd, "rev-parse", "--show-prefix").rstrip("\n/")
         if prefix:
-            start = "HEAD" if create else f"refs/heads/{branch}"
+            start = (start_oid or "HEAD") if create else f"refs/heads/{branch}"
             kind = _git(cwd, "cat-file", "-t", f"{start}:{prefix}")
             if kind.returncode or kind.stdout.strip() != "tree":
                 raise CheckoutError("The project directory is missing in that branch.")
@@ -134,7 +137,7 @@ def select_branch(root: Path, state_dir: Path, *, source: str, branch: str, crea
         key = hashlib.sha256(os.fsencode(root.resolve()) + b"\0" + os.fsencode(branch)).hexdigest()[:20]
         label = re.sub(r"[^A-Za-z0-9_-]", "-", branch)[:48].strip("-") or "branch"
         dest = parent / f"{label}-{key[:10]}"
-        args = ["-b", branch, "--", str(dest), "HEAD"] if create else ["--", str(dest), branch]
+        args = ["-b", branch, "--", str(dest), start_oid or "HEAD"] if create else ["--", str(dest), branch]
         _required(cwd, "-c", "core.hooksPath=/dev/null", "worktree", "add", *args)
         selected = next((tree for tree in _worktrees(root) if tree.branch == branch), None)
         if selected is None:

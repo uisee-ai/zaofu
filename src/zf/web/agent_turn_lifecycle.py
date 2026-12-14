@@ -23,6 +23,40 @@ class AgentTurnLifecycleMixin:
 
     state_dir: Path
 
+    @staticmethod
+    def _retire_provider_approvals(conn: sqlite3.Connection, attempt_id: str, now: str) -> None:
+        """A native callback cannot survive the loss of its owning attempt."""
+        conn.execute(
+            """UPDATE webchat_interaction SET status='cancelled', updated_at=?
+               WHERE attempt_id=? AND status='pending' AND kind='tool_approval'
+                 AND json_extract(request_json, '$.origin')='provider_tool'""",
+            (now, attempt_id),
+        )
+
+    def expire_provider_approval(self, interaction_id: str) -> dict[str, Any]:
+        """Release a timed-out native call without settling the provider turn."""
+        now = utc_now()
+        with transaction(self.state_dir) as conn:
+            conn.execute(
+                """UPDATE webchat_interaction SET status = 'expired', updated_at = ?
+                   WHERE interaction_id = ? AND status = 'pending' AND kind = 'tool_approval'
+                     AND json_extract(request_json, '$.origin') = 'provider_tool'
+                     AND expires_at != '' AND expires_at <= ?""",
+                (now, interaction_id, now),
+            )
+            row = conn.execute("SELECT * FROM webchat_interaction WHERE interaction_id = ?",
+                               (interaction_id,)).fetchone()
+            if row is None:
+                raise AgentTurnNotFound(interaction_id)
+            if row["status"] == "expired" and loads(row["request_json"], {}).get("origin") == "provider_tool":
+                conn.execute(
+                    """UPDATE webchat_turn SET state='running', pending_interaction_id='',
+                       updated_at=?, revision=revision+1 WHERE turn_id=? AND state='waiting_input'
+                       AND pending_interaction_id=? AND current_attempt_id=?""",
+                    (now, row["turn_id"], interaction_id, row["attempt_id"]),
+                )
+            return decode_runtime_row(row) or {}
+
     def queue_source(self, project_id: str, queue_id: str, *, state: str = "queued") -> dict[str, Any] | None:
         """Find a stopped source in the exact scope before trying to drain after a queue mutation."""
         with connect(self.state_dir) as conn:
@@ -242,6 +276,7 @@ class AgentTurnLifecycleMixin:
                 (now,),
             ).fetchall()
             for row in rows:
+                self._retire_provider_approvals(conn, row["attempt_id"], now)
                 conn.execute(
                     "UPDATE webchat_attempt SET state = 'abandoned', terminal_reason = ?, updated_at = ? WHERE attempt_id = ?",
                     ("lost_owner_lease_expired", now, str(row["attempt_id"])),
@@ -249,6 +284,10 @@ class AgentTurnLifecycleMixin:
                 conn.execute(
                     """
                     UPDATE webchat_turn SET state = 'resume_queued',
+                      pending_interaction_id = CASE WHEN pending_interaction_id IN (
+                          SELECT interaction_id FROM webchat_interaction
+                          WHERE turn_id=webchat_turn.turn_id AND status='cancelled'
+                      ) THEN '' ELSE pending_interaction_id END,
                       terminal_reason = 'lost_owner_lease_expired',
                       revision = revision + 1, updated_at = ?
                     WHERE turn_id = ? AND current_attempt_id = ?

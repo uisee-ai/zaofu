@@ -214,6 +214,9 @@
 
 .mb-approval-cmd {
   margin: 0;
+  max-height: 30vh;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   padding: 8px 10px;
   border-radius: 7px;
   background: var(--canvas);
@@ -747,6 +750,13 @@
   z-index: 30;
 }
 
+.mb-brief-form {
+  left: 10px;
+  right: auto;
+  width: min(340px, calc(100% - 20px));
+  max-height: 60dvh;
+  overflow: auto;
+}
 .mb-stash-popover {
   width: min(300px, calc(100% - 20px));
 }

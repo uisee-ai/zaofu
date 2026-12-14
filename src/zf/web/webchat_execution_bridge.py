@@ -384,6 +384,14 @@ def handle_headless_kanban_agent_chat(
             or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}", model)
         ):
             return {"_status_code": 400, "ok": False, "status": "invalid_model", "reason": "model selection is not supported"}
+    if payload.get("source") == "main-bot":
+        from zf.web.main_bot_providers import require_provider
+
+        try:
+            require_provider(backend, "chat")
+        except ValueError as exc:
+            return {"_status_code": 409, "ok": False, "status": "provider_unavailable", "reason": str(exc)}
+
     from zf.web.chat_checkout import CheckoutError, resolve_checkout
 
     checkout_id = str(payload.get("checkout_id") or "")
@@ -457,12 +465,12 @@ def handle_headless_kanban_agent_chat(
         project_id = project_id or project_root.name or "default"
         conversation_id = conversation_id or f"kanban-agent:{project_id}"
         thread_key = run_thread_id
-    if durable_run is not None and permission_profile in {
+    if durable_run is not None and (payload.get("source") == "main-bot-team" or permission_profile in {
         "project_writer",
         "workspace_writer",
         "isolated_writer",
         "dangerous_full",
-    }:
+    }):
         try:
             from zf.web.main_bot_checkpoints import capture_turn_checkpoint
 

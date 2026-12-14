@@ -10,6 +10,7 @@ import { useUiPreferences } from "../../app/UiPreferences";
 import {
   ArrowUpRight,
   Brain,
+  Users,
   ListChecks,
   Code2,
   Eye,
@@ -53,6 +54,7 @@ import {
 
 interface MainBotRightSurfaceProps {
   operations: OperationsContext;
+  teamPanel: React.ReactNode;
   checkoutId?: string;
   projectId: string;
   conversationId: string;
@@ -97,6 +99,7 @@ interface MainBotRightSurfaceProps {
 
 const SURFACE_TABS: Array<{ id: MainBotSurfaceTab; label: string; title: string; icon: typeof GitBranch }> = [
   { id: "diff", label: "Diff", title: "Workspace Git Diff & Review Notes", icon: GitBranch },
+  { id: "team", label: "Team", title: "Team", icon: Users },
   { id: "operations", label: "Operations", title: "Operations", icon: ListChecks },
   { id: "prd", label: "PRD", title: "PRD Preview, Diff & Approval", icon: FileText },
   { id: "workflow", label: "Workflow", title: "Workflow Preview & Graph", icon: Layers },
@@ -108,7 +111,7 @@ const SURFACE_TABS: Array<{ id: MainBotSurfaceTab; label: string; title: string;
 ];
 
 export function MainBotRightSurface({
-  operations,
+  operations, teamPanel,
   checkoutId,
   projectId,
   conversationId,
@@ -356,6 +359,7 @@ export function MainBotRightSurface({
       </header>
 
       <div className="mb-surface-body">
+        {activeTab === "team" && teamPanel}
         {activeTab === "operations" && (
           <OperationsPanel {...operations} projectId={projectId} threadId={threadId} checkoutId={checkoutId}
             head={review.diff?.head} onRefresh={review.loadDiff} />

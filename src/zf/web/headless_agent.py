@@ -234,6 +234,10 @@ def _permission_guidance(profile: str) -> str:
 
 # The trusted-local baseline can grant full access even to logical read_only
 # turns. Investigations get the same fixed policy in the snapshot and driver.
+_REVIEW_ENV = {
+    "ZF_KANBAN_AGENT_CODEX_HEADLESS_SANDBOX": "read-only",
+    "ZF_KANBAN_AGENT_CODEX_HEADLESS_APPROVAL_POLICY": "on-request",
+}
 _INVESTIGATION_ENV = {
     "ZF_KANBAN_AGENT_CODEX_HEADLESS_SANDBOX": "read-only",
     "ZF_KANBAN_AGENT_CODEX_HEADLESS_APPROVAL_POLICY": "never",
@@ -812,12 +816,27 @@ class CodexHeadlessBackend:
         conversation_id: str = "",
         permission_profile: str = "read_only",
         strict_read_only: bool = False,
+        on_permission_request: Callable | None = None,
     ) -> HeadlessTurnResult:
         args = self.build_args()
+        review = (on_permission_request is not None and not strict_read_only
+                  and permission_profile in {"project_writer", "isolated_writer"})
         security_config = codex_security_config_for_profile(
-            permission_profile, env=_INVESTIGATION_ENV if strict_read_only else None,
+            permission_profile, env=_INVESTIGATION_ENV if strict_read_only else _REVIEW_ENV if review else None,
         )
         preflight_error = _codex_sandbox_preflight_error(args, security_config)
+        if preflight_error and (review or strict_read_only):
+            # Some Codex builds can enforce read-only even when bare unshare is unavailable.
+            try:
+                probe = subprocess.run(
+                    [args[0], "sandbox", "-c", 'sandbox_mode="read-only"', "--", "true"],
+                    cwd=cwd, capture_output=True, timeout=10,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+            else:
+                if probe.returncode == 0:
+                    preflight_error = ""
         if preflight_error:
             return HeadlessTurnResult(
                 ok=False,
@@ -841,7 +860,7 @@ class CodexHeadlessBackend:
             skill_root=cwd,
             permission_boundary=permission_profile,
         )
-        use_pool = not strict_read_only and codex_pool_enabled(args)
+        use_pool = not strict_read_only and not review and codex_pool_enabled(args)
         client = _CodexRpcClient(
             args,
             cwd=cwd,
@@ -853,6 +872,15 @@ class CodexHeadlessBackend:
             pool_key=(server_key if use_pool else None),
             strict_read_only=strict_read_only,
         )
+        if review:
+            from zf.web.provider_approvals import CodexPatchReview
+
+            system_prompt = (
+                f"{system_prompt}\n\nThe read-only sandbox supports per-patch operator review. "
+                "For a requested edit within the allowed project paths, use apply_patch and wait "
+                "for the decision. Do not escalate shell commands or retry a declined change."
+            ).strip()
+            client.patch_review = CodexPatchReview(on_permission_request, cwd, client.write_policy)
         resumed = bool(provider_session_id)
         one_turn_override = bool((model or thinking_level) and on_model_baseline is not None)
         fallback_reason = ""
@@ -1113,6 +1141,16 @@ class KanbanHeadlessAgent:
         strict_read_only = bool(report_id) or (
             permission_profile == "read_only" and context.get("project_advice") is True
         )
+        durable_turn_id = str(context.get("turn_id") or "").strip()
+        interactive = bool(durable_turn_id and context.get("process_run_id") and not report_id)
+        team = context.get("team_member") is True
+        if team and (not interactive or not checkout_id or permission_profile not in {"isolated_writer", "read_only"}):
+            return _backend_failure(backend, "", "Team requires an interactive, checkout-bound turn.")
+        codex_review = interactive and backend == "codex-headless" and (
+            permission_profile == "project_writer" or team and permission_profile == "isolated_writer"
+        )
+        if interactive and backend == "codex-headless" and permission_profile == "read_only":
+            strict_read_only = True
         if report_id and (not task_id or not checkout_id or not context.get("checkout_head")
                           or permission_profile != "read_only" or backend not in {"codex-headless", "claude-headless"}):
             return _backend_failure(backend, "", "Invalid worker investigation context.")
@@ -1178,7 +1216,7 @@ class KanbanHeadlessAgent:
                 role="kanban-agent",
                 member_id="kanban-agent",
                 source="kanban-agent.headless",
-                env=_INVESTIGATION_ENV if strict_read_only else None,
+                env=_INVESTIGATION_ENV if strict_read_only else _REVIEW_ENV if codex_review else None,
             )
             if checkout_id:
                 base_snapshot["chat_checkout_id"] = checkout_id
@@ -1243,7 +1281,11 @@ class KanbanHeadlessAgent:
                     self.store.record_turn(thread, result=result, workdir=str(effective_cwd))
                     return result
 
+            approvals = None
+
             def pin(session_id: str) -> None:
+                if approvals is not None:
+                    approvals.session_id = session_id
                 self.store.pin_provider_session(
                     thread,
                     backend=backend,
@@ -1306,7 +1348,6 @@ class KanbanHeadlessAgent:
                 {"model": model} if model else {}
             ))
             from zf.web.main_bot_runtime import (
-                TOOL_APPROVAL_BROKER,
                 resolve_image_inputs_for_attachments,
             )
             from zf.web.native_session_mutex import (
@@ -1326,47 +1367,24 @@ class KanbanHeadlessAgent:
                 extra_turn_kwargs["strict_read_only"] = True
             if image_inputs:
                 extra_turn_kwargs["image_inputs"] = image_inputs
-            durable_turn_id = str(context.get("turn_id") or "").strip()
-            if (
-                durable_turn_id
-                and not report_id
+            if team and backend == "antigravity-headless":
+                extra_turn_kwargs["team_member"] = True
+            if codex_review or (
+                durable_turn_id and not report_id and not strict_read_only
                 and permission_profile not in {"workspace_writer", "dangerous_full"}
                 and backend in {"claude-headless", "dsh-headless", "qoder-headless", "antigravity-headless"}
             ):
-                def _on_perm_req(params: dict[str, Any]) -> dict[str, Any]:
-                    tool_title = str(
-                        (params.get("toolCall") or {}).get("title")
-                        if isinstance(params.get("toolCall"), dict)
-                        else params.get("tool") or params.get("title") or "tool"
-                    )
-                    res = TOOL_APPROVAL_BROKER.request_and_wait(
-                        state_dir=self.state_dir,
-                        turn_id=durable_turn_id,
-                        attempt_id=str(context.get("process_run_id") or ""),
-                        session_scope=f"{context.get('project_id') or ''}:{thread_key}",
-                        tool_name=tool_title,
-                        tool_input=params.get("toolCall") or params.get("input") or params,
-                        timeout_s=min(float(self.timeout_s), 300.0),
-                    )
-                    opts = params.get("options") if isinstance(params.get("options"), list) else []
-                    if res.get("decision") == "allow":
-                        allow_id = next(
-                            (str(o.get("optionId") or o.get("id") or "") for o in opts if isinstance(o, dict) and str(o.get("kind") or "").startswith("allow")),
-                            "allow",
-                        )
-                        return {"outcome": {"outcome": "selected", "optionId": allow_id or "allow"}, "behavior": "allow"}
-                    deny_id = next(
-                        (str(o.get("optionId") or o.get("id") or "") for o in opts if isinstance(o, dict) and str(o.get("kind") or "").startswith("reject")),
-                        "",
-                    )
-                    reason = str(res.get("decline_words") or res.get("reason") or "Declined by operator")
-                    return {
-                        "outcome": ({"outcome": "selected", "optionId": deny_id} if deny_id else {"outcome": "cancelled"}),
-                        "behavior": "deny",
-                        "message": reason,
-                    }
+                from zf.web.provider_approvals import ProviderApprovals
 
-                extra_turn_kwargs["on_permission_request"] = _on_perm_req
+                approvals = ProviderApprovals(
+                    state_dir=self.state_dir, turn_id=durable_turn_id,
+                    attempt_id=str(context.get("process_run_id") or ""), backend=backend,
+                    thread_id=thread_id, project_id=str(context.get("project_id") or ""),
+                    checkout_id=checkout_id, cwd=effective_cwd, profile=permission_profile,
+                    timeout_s=self.timeout_s,
+                )
+                approvals.session_id = provider_session_id
+                extra_turn_kwargs["on_permission_request"] = approvals
 
             try:
                 with acquire_kanban_agent_native_session_lock(
@@ -2244,6 +2262,7 @@ class _CodexRpcClient:
         self.thread_id = ""
         self._in_flight_tools = 0
         self.native_interaction_requested = False
+        self.patch_review = None
 
     @property
     def process_handle(self) -> Any:
@@ -2505,6 +2524,8 @@ class _CodexRpcClient:
         params = item.get("params")
         if not isinstance(params, dict):
             return None
+        if self.patch_review is not None:
+            self.patch_review.observe(method, params)
         if method.endswith("tokenUsage/updated"):
             usage = params.get("usage") or params
             if isinstance(usage, dict):
@@ -2642,6 +2663,9 @@ class _CodexRpcClient:
     def _approval_decision(self, method: str, params: object) -> str:
         if self.strict_read_only:
             return _codex_decision_for_method(method, allow=False)
+        if self.patch_review is not None:
+            allowed = self.patch_review.approve(self.thread_id, method, params)
+            return _codex_decision_for_method(method, allow=allowed)
         override = os.environ.get("ZF_KANBAN_AGENT_CODEX_HEADLESS_APPROVAL_DECISION")
         if override is not None:
             return _codex_decision_for_method(method, allow=_truthy_value(override), raw=override)
@@ -2833,6 +2857,10 @@ def _codex_item_message(item: dict[str, Any], *, message_type: str) -> HeadlessM
         "item_type": item_type,
         "call_id": call_id,
     }
+    if item_type == "collabAgentToolCall":
+        from zf.web.main_bot_helpers import native_children
+
+        raw["native_children"] = native_children(payload)
     if message_type == "tool_result":
         provider_status = str(payload.get("status") or "").lower()
         exit_code = payload.get("exitCode")

@@ -478,6 +478,11 @@ def build_webchat_router(
                         "UPDATE webchat_turn SET state = 'cancelled', terminal_reason = 'operator_force_stop', updated_at = ? WHERE turn_id = ?",
                         (utc_now(), turn_id),
                     )
+        helpers = []
+        if operation == "cancel":
+            from zf.web.main_bot_helpers import stop_helpers
+
+            helpers = await asyncio.to_thread(stop_helpers, ctx.state_dir, project_id, turn_id, receipt["attempt_id"])
         resumed = None
         if created and operation == "interrupt" and resume_turn is not None:
             resumed = resume_turn(ctx, turns.get(turn_id), {
@@ -497,7 +502,7 @@ def build_webchat_router(
         return JSONResponse({
             "ok": True, "created": created, "receipt": receipt,
             "turn": turns.get(turn_id),
-            "process": vars(process) if process is not None else None,
+            "process": vars(process) if process is not None else None, "helpers": helpers,
             "resume": resumed,
         })
 

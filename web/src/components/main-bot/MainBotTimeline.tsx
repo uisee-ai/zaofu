@@ -16,7 +16,7 @@ import {
   Eye,
   FileDiff,
   FileSearch,
-  GitFork,
+  GitFork, GitCompareArrows,
   History,
   Layers,
   Pencil,
@@ -40,10 +40,12 @@ interface MainBotTimelineProps {
   projectId: string;
   turns: MainBotRenderedTurn[];
   reviewCards?: Map<string, React.ReactNode[]>;
+  teamSummary?: React.ReactNode;
   onDeliveryDraft: (text: string, marker: string) => void;
   onOperations: () => void;
   hasActiveRun: boolean;
   onReplyTurn: (turn: MainBotRenderedTurn) => void;
+  onCompare: (turn: MainBotRenderedTurn) => void;
   onForkTurn: (turn: MainBotRenderedTurn) => void;
   onEditRewindTurn: (turn: MainBotRenderedTurn) => void;
   onPreviewHtml: (html: string) => void;
@@ -296,17 +298,17 @@ function GenerationDiagnosticsCard({
 export function MainBotTimeline({
   projectId,
   turns,
-  reviewCards,
+  reviewCards, teamSummary,
   onDeliveryDraft,
   onOperations,
   hasActiveRun,
   onReplyTurn,
-  onForkTurn,
+  onForkTurn, onCompare,
   onEditRewindTurn,
   onPreviewHtml,
   onRetryPrompt,
 }: MainBotTimelineProps) {
-  const { t } = useUiPreferences();
+  const { t, language } = useUiPreferences();
   const scrollRef = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
   const isPinnedBottomRef = useRef(true);
@@ -364,12 +366,12 @@ export function MainBotTimeline({
   }, [firstTurnId]);
 
   useEffect(() => {
-    if ((!rows.length && !reviewCards) || !isPinnedBottomRef.current) return;
+    if ((!rows.length && !reviewCards && !teamSummary) || !isPinnedBottomRef.current) return;
     const el = scrollRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
     lastScrollTopRef.current = el.scrollTop;
-  }, [scrollSignal, rows.length, !!reviewCards, delivery?.items[0]?.event_id]);
+  }, [scrollSignal, rows.length, !!teamSummary, !!reviewCards, delivery?.items[0]?.event_id]);
 
   // Keep pinned to bottom when lazy RichMarkdownText / Shiki hydrates and expands content height
   useEffect(() => {
@@ -383,7 +385,7 @@ export function MainBotTimeline({
     });
     ro.observe(inner);
     return () => ro.disconnect();
-  }, [rows.length, !!reviewCards]);
+  }, [rows.length, !!teamSummary, !!reviewCards]);
 
   const scrollToTurn = useCallback((turnDomId: string) => {
     const el = scrollRef.current?.querySelector<HTMLElement>(`[data-turn-anchor="${turnDomId}"]`);
@@ -568,6 +570,11 @@ export function MainBotTimeline({
                         >
                           <GitFork size={12} />
                         </button>
+                        {turn.state === "completed" && turn.messageId && <button type="button"
+                          className="mb-icon-btn" data-testid="compare-reply" onClick={() => onCompare(turn)}
+                          title={language === "zh-CN" ? "并行尝试" : "Try in parallel"}>
+                          <GitCompareArrows size={13} />
+                        </button>}
                       </div>
                     </div>}
                   </div>
@@ -579,6 +586,7 @@ export function MainBotTimeline({
             <small className="mb-muted">{t("Reviews in this chat")}</small>
             {unbound}
           </section>}
+          {teamSummary}
           {hasActiveRun && (
             <div className="mb-timeline-tail-space" aria-hidden="true" />
           )}

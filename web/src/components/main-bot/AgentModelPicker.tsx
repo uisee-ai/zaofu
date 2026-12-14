@@ -5,6 +5,7 @@ import type { MainBotModelOption } from "../../api/mainBotClient";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { PERMISSION_TIERS, type PermissionTier, providerLabel, type MainBotProviderId } from "./types";
 import { modelEffort, type AgentModelPickerState } from "./useAgentModelPicker";
+import { providerReason } from "./ProviderOptions";
 import "./agent-model-picker.css";
 
 const icons = {
@@ -30,7 +31,7 @@ interface AgentModelPickerProps {
 }
 
 export function AgentModelPicker({ picker, onModelEntry, permissionTier, onPermissionTierChange }: AgentModelPickerProps) {
-  const { t, text } = useUiPreferences();
+  const { t, text, language } = useUiPreferences();
   const { agents, catalogs, provider, model, effort, open, setOpen, select } = picker;
   const [rail, setRail] = useState<MainBotProviderId | "favorites">(provider);
   const [query, setQuery] = useState("");
@@ -141,7 +142,7 @@ export function AgentModelPicker({ picker, onModelEntry, permissionTier, onPermi
         })}
         {picker.unavailable.map(({ id, label }) => {
           const Glyph = icons[id];
-          const hint = label + " · " + text("chat.unavailable");
+          const hint = label + " · " + providerReason(picker.detected?.find(p => p.id === id)?.reasons?.chat, language === "zh-CN");
           return <button key={id} type="button" disabled aria-label={hint} title={hint}><Glyph size={17} aria-hidden="true" /></button>;
         })}
       </div>

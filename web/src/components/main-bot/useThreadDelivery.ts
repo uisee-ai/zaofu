@@ -108,13 +108,26 @@ export function useThreadDelivery(project: string, thread: string, events: Recen
 export const DeliveryContext = createContext<ReturnType<typeof useThreadDelivery> | null>(null);
 export const useDeliveries = () => useContext(DeliveryContext);
 
+// Keep unsent text in the tab that owns it. Neither credentials nor attachment data are serialized here.
+function readDraft(key: string) {
+  try { return sessionStorage.getItem("zf.agent.draft.v1:" + key) ?? ""; }
+  catch { return ""; }
+}
+
 // A late submit response must only change the draft of the originating conversation.
 export function useThreadDraft(project: string, thread: string) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const current = useRef(drafts);
   const key = JSON.stringify([project, thread]);
   const set = useCallback((next: SetStateAction<string>, target?: string) => {
     const id = target ? JSON.stringify([project, target]) : key;
-    setDrafts(prev => ({ ...prev, [id]: typeof next === "function" ? next(prev[id] || "") : next }));
+    const text = typeof next === "function" ? next(current.current[id] ?? readDraft(id)) : next;
+    current.current = { ...current.current, [id]: text };
+    setDrafts(current.current);
+    try {
+      if (text) sessionStorage.setItem("zf.agent.draft.v1:" + id, text);
+      else sessionStorage.removeItem("zf.agent.draft.v1:" + id);
+    } catch { /* Storage may be disabled. In-memory drafts still work. */ }
   }, [key, project]);
-  return [drafts[key] || "", set] as const;
+  return [drafts[key] ?? readDraft(key), set] as const;
 }

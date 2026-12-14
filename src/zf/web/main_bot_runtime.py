@@ -24,7 +24,7 @@ from zf.core.config.provider_registry import (
 from zf.core.security.redaction import redact_obj, redact_text
 from zf.web.agent_artifact_store import AgentArtifactStore
 from zf.web.agent_runtime_db import connect, digest_json, transaction, utc_now
-from zf.web.agent_turn_contract import TURN_TERMINAL_STATES
+from zf.web.agent_turn_contract import TURN_TERMINAL_STATES, lease_expiry, new_runtime_id
 from zf.web.agent_turn_store import AgentTurnStore
 from zf.web.main_bot_threads import (
     MainBotThreadMetaStore,
@@ -100,7 +100,7 @@ def _probe_antigravity_models() -> list[dict[str, Any]]:
         line = re.sub(r"\x1b\[[0-9;]*[a-zA-Z]|\r[^\n]*", "", raw).strip()
         if not line or line.lower().startswith("fetching"):
             continue
-        parts = re.split(r"\s{2,}", line, maxsplit=1)
+        parts = re.split(r"\t+|\s{2,}", line, maxsplit=1)
         model_id = parts[0].strip()
         if not model_id or " " in model_id or len(model_id) > 128:
             continue
@@ -324,7 +324,6 @@ def _resolve_artifact_image_path(
 @dataclass
 class _PendingApprovalSlot:
     event: threading.Event
-    response: dict[str, Any] | None = None
 
 
 class ToolApprovalBroker:
@@ -361,49 +360,72 @@ class ToolApprovalBroker:
         options: list[dict[str, Any]] | None = None,
         timeout_s: float = 300.0,
         on_created: Any = None,
+        backend: str = "",
+        workspace: str = "",
     ) -> dict[str, Any]:
-        tool_key = str(tool_name or "tool").strip().lower()
+        tool_key = digest_json([tool_name, tool_input])
+        store = AgentTurnStore(state_dir)
+
+        def live() -> bool:
+            turn = store.get(turn_id)
+            return bool(attempt_id and turn["current_attempt_id"] == attempt_id
+                        and turn["state"] in ("claimed", "running"))
+
+        if not live():
+            return {"decision": "deny", "reason": "inactive provider attempt"}
         if session_scope and self.is_allowed_for_session(session_scope, tool_key):
             return {"decision": "allow", "scope": "session_cached"}
-
-        store = AgentTurnStore(state_dir)
         sanitized_input = redact_obj(tool_input)
-        interaction, _created = store.request_interaction(
-            turn_id=turn_id,
-            attempt_id=attempt_id,
-            kind="tool_approval",
-            request={
-                "tool": str(tool_name or "tool"),
-                "args_digest": digest_json(sanitized_input),
-                "title": f"Approve {tool_name or 'tool'}",
-                "input": sanitized_input,
-                "options": list(options or [
-                    {"id": "allow_once", "label": "Allow once", "behavior": "allow"},
-                    {"id": "allow_session", "label": "Allow for session", "behavior": "allow"},
-                    {"id": "deny", "label": "Decline", "behavior": "deny"},
-                ]),
-                "supports_decline_words": True,
-            },
-        )
-        interaction_id = str(interaction["interaction_id"])
+        interaction_id = new_runtime_id("interaction")
         slot = _PendingApprovalSlot(event=threading.Event())
+        # Register first so a quick answer cannot miss the waiting callback.
         with self._lock:
             self._slots[interaction_id] = slot
-        if callable(on_created):
-            try:
-                on_created(interaction)
-            except Exception:
-                pass
         try:
-            signaled = slot.event.wait(timeout=max(1.0, float(timeout_s)))
-            if not signaled or slot.response is None:
-                return {"decision": "deny", "reason": "approval timed out"}
-            resp = dict(slot.response)
+            interaction, _ = store.request_interaction(
+                turn_id=turn_id, attempt_id=attempt_id, interaction_id=interaction_id,
+                kind="tool_approval", expires_at=lease_expiry(timeout_s),
+                request={
+                    "origin": "provider_tool", "backend": backend, "workspace": workspace,
+                    "tool": str(tool_name or "tool"), "args_digest": digest_json(sanitized_input),
+                    "title": f"Approve {tool_name or 'tool'}", "input": sanitized_input,
+                    "session_allowed": bool(session_scope),
+                    "options": list(options or [
+                        {"id": "allow_once", "label": "Allow once", "behavior": "allow"},
+                        *([{"id": "allow_session", "label": "Allow for session", "behavior": "allow"}]
+                          if session_scope else []),
+                        {"id": "deny", "label": "Decline", "behavior": "deny"},
+                    ]),
+                    "supports_decline_words": True,
+                },
+            )
+            if callable(on_created):
+                try:
+                    on_created(interaction)
+                except Exception:
+                    pass  # An observer cannot abandon the authoritative pending request.
+            while True:
+                slot.event.wait(timeout=0.5)
+                current = store.get_interaction(interaction_id)
+                if current["status"] == "answered":
+                    break
+                if current["status"] == "expired" or (
+                    current["status"] == "pending" and utc_now() >= interaction["expires_at"]
+                ):
+                    current = store.expire_provider_approval(interaction_id)
+                    if current["status"] == "answered":
+                        break
+                    return {"decision": "deny", "reason": "approval timed out"}
+                if current["status"] != "pending" or slot.event.is_set():
+                    return {"decision": "deny", "reason": current["status"]}
+            if not live():
+                return {"decision": "deny", "reason": "inactive provider attempt"}
+            resp = dict(current["response"])
             decision = str(resp.get("decision") or resp.get("option_id") or "deny").strip().lower()
-            if decision in {"allow_session", "accept_for_session", "always_allow_session"} and session_scope:
+            if decision == "allow_session" and session_scope:
                 self.remember_session_allow(session_scope, tool_key)
                 resp["decision"] = "allow"
-            elif decision in {"allow", "allow_once", "approve", "approved", "accept"}:
+            elif decision == "allow_once":
                 resp["decision"] = "allow"
             else:
                 resp["decision"] = "deny"
@@ -415,9 +437,8 @@ class ToolApprovalBroker:
     def resolve(self, interaction_id: str, response: Mapping[str, Any]) -> bool:
         with self._lock:
             slot = self._slots.get(str(interaction_id))
-            if slot is None:
+            if slot is None or slot.event.is_set():
                 return False
-            slot.response = dict(response)
             slot.event.set()
             return True
 

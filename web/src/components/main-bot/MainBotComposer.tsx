@@ -12,6 +12,7 @@ import {
 import {
   Check,
   Paperclip,
+  MonitorCheck,
   FileCode2,
   GitPullRequest,
   KeyRound,
@@ -59,6 +60,7 @@ interface MainBotComposerProps {
   picker: AgentModelPickerState;
   checkout: ChatCheckoutState;
   permissionTier: PermissionTier;
+  onBrowserCheck?: () => void;
   onPermissionTierChange: (tier: PermissionTier) => void;
   activeRunId: string | null;
   activeTurn?: WebChatTurn | null;
@@ -157,6 +159,7 @@ export function MainBotComposer({
   checkout,
   permissionTier,
   onPermissionTierChange,
+  onBrowserCheck,
   activeRunId,
   activeTurn,
   canSteer,
@@ -183,7 +186,8 @@ export function MainBotComposer({
   onForceStopRun,
   onQuickCompact,
 }: MainBotComposerProps) {
-  const { t } = useUiPreferences();
+  const { t, language } = useUiPreferences();
+  const browserLabel = language === "zh-CN" ? "浏览器验证" : "Browser check";
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -193,7 +197,7 @@ export function MainBotComposer({
   const [historyCursor, setHistoryCursor] = useState<number>(-1);
 
   // Popover & modal states
-  const [morePanel, setMorePanel] = useState<"actions" | "credential" | "permissions" | "context" | "stash" | null>(null);
+  const [morePanel, setMorePanel] = useState<"actions" | "brief" | "credential" | "permissions" | "context" | "stash" | null>(null);
   const moreRef = useRef<HTMLDivElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const contextButton = useRef<HTMLButtonElement>(null);
@@ -313,16 +317,18 @@ export function MainBotComposer({
     if (!activeTrigger) return [];
     const { symbol, query } = activeTrigger;
     if (symbol === "/") {
-      return (skillsCommands?.commands ?? [])
+      const local: AutocompleteCandidate[] = onBrowserCheck && "browser".startsWith(query)
+        ? [{id: "browser:preview", trigger: "/", insertText: "", label: "/browser", description: browserLabel}] : [];
+      return [...local, ...(skillsCommands?.commands ?? [])
         .filter((c) => !query || c.name.toLowerCase().includes(query) || c.description.toLowerCase().includes(query))
         .slice(0, 8)
-        .map((c) => ({
+        .map<AutocompleteCandidate>((c) => ({
           id: `cmd:${c.name}`,
           trigger: "/",
           insertText: `${c.name} `,
           label: c.name,
           description: c.description,
-        }));
+        }))];
     }
     if (symbol === "$") {
       return (skillsCommands?.skills ?? [])
@@ -372,7 +378,7 @@ export function MainBotComposer({
         attachTaskId: t.id,
       }));
     return [...fileItems, ...taskItems];
-  }, [activeTrigger, skillsCommands, tasks, fileSuggestions]);
+  }, [activeTrigger, skillsCommands, tasks, fileSuggestions, onBrowserCheck, browserLabel]);
 
   useEffect(() => {
     setAcIndex(0);
@@ -388,6 +394,7 @@ export function MainBotComposer({
       return `${leading}${cand.insertText}`;
     });
     onDraftChange(replaced);
+    if (cand.id === "browser:preview") onBrowserCheck?.();
     if (cand.attachFilePath) {
       onAddChip({
         id: `file:${cand.attachFilePath}`,
@@ -743,8 +750,8 @@ export function MainBotComposer({
               }}
             />
             <button type="button" ref={addButton} className="mb-icon-btn agent-attach-btn"
-              title={t("Add to message")} aria-label={t("Add to message")} aria-expanded={morePanel === "actions" || morePanel === "credential"}
-              onClick={() => setMorePanel(morePanel === "actions" || morePanel === "credential" ? null : "actions")}>
+              title={t("Add to message")} aria-label={t("Add to message")} aria-expanded={morePanel === "actions" || morePanel === "credential" || morePanel === "brief"}
+              onClick={() => setMorePanel(morePanel === "actions" || morePanel === "credential" || morePanel === "brief" ? null : "actions")}>
               <Plus size={18} />
             </button>
             <button type="button" ref={shieldButton} className="mb-icon-btn" data-testid="mb-permission-trigger"
@@ -775,11 +782,23 @@ export function MainBotComposer({
                 <button type="button" disabled={uploading} onClick={() => { setMorePanel(null); fileInputRef.current?.click(); }}>
                   <Paperclip size={15} />{t("Attach file")}
                 </button>
+                <button type="button" data-testid="brief-open" onClick={() => setMorePanel("brief")}>
+                  <ListChecks size={15}/>{language === "zh-CN" ? "补齐需求" : "Clarify requirements"}
+                </button>
+                {onBrowserCheck && <button type="button" data-testid="browser-open" onClick={() => {
+                  setMorePanel(null); onBrowserCheck();
+                }}><MonitorCheck size={15} />{browserLabel}</button>}
                 <button type="button" onClick={() => { setCredentialRef(""); setMorePanel("credential"); }}>
                   <KeyRound size={15} />{t("Attach credential reference")}
                 </button>
               </div>
             )}
+            {morePanel === "brief" && <BriefForm key={JSON.stringify([projectId,threadId])}
+              zh={language === "zh-CN"} apply={text => {
+                onDraftChange([draft, text].filter(Boolean).join("\n\n"));
+                setMorePanel(null);
+                textareaRef.current?.focus();
+              }} />}
             {morePanel === "credential" && (
               <form className="mb-mini-popover mb-credential-ref" onSubmit={(event) => {
                 event.preventDefault();
@@ -892,4 +911,24 @@ export function MainBotComposer({
       )}
     </div>
   );
+}
+
+function BriefForm({zh,apply}: {zh:boolean; apply:(text:string)=>void}) {
+  const fields = zh ? ["使用者", "改动范围与限制", "验收标准"] : ["Users", "Scope and constraints", "Acceptance criteria"];
+  return <form className="mb-mini-popover mb-brief-form" data-testid="brief-form" onSubmit={event=>{
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const lines = fields.flatMap((field,index)=>{
+      const value = String(data.get(String(index)) || "").trim();
+      return value ? [`- ${field} · ${value}`] : [];
+    });
+    if (lines.length) apply(lines.join("\n"));
+  }}>
+    <strong>{zh ? "补齐需求" : "Clarify requirements"}</strong>
+    {fields.map((field,index)=><label key={field} className="mb-field">{field}
+      <input className="mb-inline-input" name={String(index)} maxLength={800} autoFocus={!index} autoComplete="off"/>
+    </label>)}
+    <small className="mb-muted">{zh ? "已有信息可跳过，加入草稿后再发送。" : "Skip known details. Review the draft before sending."}</small>
+    <button type="submit" className="mb-btn-primary mb-btn-sm">{zh ? "加入草稿" : "Add to draft"}</button>
+  </form>;
 }

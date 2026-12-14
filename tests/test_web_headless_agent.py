@@ -136,7 +136,7 @@ def _fake_codex_script(tmp_path: Path, *, reply: str = "headless reply") -> Path
                 "    elif method == 'initialized':",
                 "        pass",
                 "    elif req_id and method == 'thread/start':",
-                "        assert msg['params']['approvalPolicy'] == 'never'",
+                "        assert msg['params']['approvalPolicy'] == os.getenv('FAKE_CODEX_POLICY', 'never')",
                 "        assert msg['params']['sandbox'] == expected_sandbox",
                 "        if expected_thinking and not expected_model and not os.environ.get('FAKE_CODEX_ONE_TURN'):",
                 "            assert msg['params']['config']['model_reasoning_effort'] == expected_thinking",
@@ -144,7 +144,7 @@ def _fake_codex_script(tmp_path: Path, *, reply: str = "headless reply") -> Path
                 "        print(json.dumps({'jsonrpc':'2.0','id':req_id,'result':{'threadId':'codex-thread-1', **baseline}}), flush=True)",
                 "    elif req_id and method == 'thread/resume':",
                 "        if expect_resume_security:",
-                "            assert msg['params']['approvalPolicy'] == 'never'",
+                "            assert msg['params']['approvalPolicy'] == os.getenv('FAKE_CODEX_POLICY', 'never')",
                 "            assert msg['params']['sandbox'] == expected_sandbox",
                 "            print(json.dumps({'jsonrpc':'2.0','id':req_id,'result':{'threadId':'codex-thread-resumed','model':'baseline-model','reasoningEffort':'low'}}), flush=True)",
                 "        else:",
@@ -1200,6 +1200,26 @@ def test_codex_headless_resume_reapplies_provider_security(
     assert result.ok is True
     assert result.resumed is True
     assert result.provider_session_id == "codex-thread-resumed"
+
+
+@pytest.mark.parametrize("session", ["", "resumed"])
+def test_interactive_codex_ask_uses_patch_review_on_start_and_resume(tmp_path, monkeypatch, session):
+    capture = tmp_path / "rpc.jsonl"
+    monkeypatch.setenv("FAKE_CODEX_CAPTURE", str(capture))
+    monkeypatch.setenv("FAKE_CODEX_SANDBOX", "read-only")
+    monkeypatch.setenv("FAKE_CODEX_POLICY", "on-request")
+    monkeypatch.setenv("FAKE_CODEX_EXPECT_RESUME_SECURITY", "1")
+    codex = CodexHeadlessBackend(command=f"{sys.executable} {_fake_codex_script(tmp_path)}")
+    result = codex.run_turn(
+        prompt="edit a plan", cwd=tmp_path, system_prompt="project policy", thread_id="t",
+        provider_session_id=session, on_session_id=lambda _: None, on_message=None, timeout_s=5,
+        permission_profile="project_writer", on_permission_request=lambda _: {"behavior": "deny"},
+    )
+    assert result.ok and result.resumed == bool(session)
+    calls = [json.loads(line) for line in capture.read_text().splitlines()]
+    [request] = [c for c in calls if c.get("method") in {"thread/start", "thread/resume"}]
+    instructions = request["params"]["developerInstructions"]
+    assert "project policy" in instructions and "apply_patch" in instructions
 
 
 def test_codex_headless_fails_fast_when_explicit_sandbox_is_unsupported(

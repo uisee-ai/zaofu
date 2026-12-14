@@ -230,6 +230,7 @@ export const WORKSPACE_MESSAGES: Record<string, string> = {
   "Approval required": "需要批准",
   "Allow once": "仅允许一次",
   "Allow session": "本次会话允许",
+  "Same inputs this session": "本次会话允许相同参数",
   "Decline with instructions (optional)…": "拒绝并补充说明（可选）…",
   "Decline": "拒绝",
   "Workspace Context Surface": "工作区上下文",
