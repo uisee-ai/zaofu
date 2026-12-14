@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from zf.core.config.browser import BrowserConfig
 from zf.core.config.durable_mailbox import DurableMailboxConfig
 from zf.core.config.host_verification import HostVerificationConfig
 from zf.core.config.task_publication import TaskPublicationConfig
@@ -2152,6 +2153,7 @@ class ZfConfig:
     skill_sources: list[SkillSourceConfig] = field(default_factory=list)
     cost: CostConfig = field(default_factory=CostConfig)
     observability: ObservabilityConfig = field(default_factory=ObservabilityConfig)
+    browser: BrowserConfig = field(default_factory=BrowserConfig)
     # G-COST-BLOCK-1: global hard cost cap. None = no cap.
     global_budget_usd: float | None = None
     # Global kill switch for dispatch-time hard budget enforcement.

@@ -11,7 +11,7 @@ import {
 } from "react";
 import {
   Check,
-  Paperclip,
+  Paperclip, MonitorCheck,
   FileCode2,
   KeyRound,
   Plus,
@@ -54,6 +54,7 @@ interface MainBotComposerProps {
   picker: AgentModelPickerState;
   checkout: ChatCheckoutState;
   permissionTier: PermissionTier;
+  onBrowserCheck?: () => void;
   onPermissionTierChange: (tier: PermissionTier) => void;
   activeRunId: string | null;
   activeTurn?: WebChatTurn | null;
@@ -140,6 +141,7 @@ export function MainBotComposer({
   checkout,
   permissionTier,
   onPermissionTierChange,
+  onBrowserCheck,
   activeRunId,
   activeTurn,
   canSteer,
@@ -166,7 +168,8 @@ export function MainBotComposer({
   onForceStopRun,
   onQuickCompact,
 }: MainBotComposerProps) {
-  const { t } = useUiPreferences();
+  const { t, language } = useUiPreferences();
+  const browserLabel = language === "zh-CN" ? "浏览器验证" : "Browser check";
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -296,16 +299,18 @@ export function MainBotComposer({
     if (!activeTrigger) return [];
     const { symbol, query } = activeTrigger;
     if (symbol === "/") {
-      return (skillsCommands?.commands ?? [])
+      const local: AutocompleteCandidate[] = onBrowserCheck && "browser".startsWith(query)
+        ? [{id: "browser:preview", trigger: "/", insertText: "", label: "/browser", description: browserLabel}] : [];
+      return [...local, ...(skillsCommands?.commands ?? [])
         .filter((c) => !query || c.name.toLowerCase().includes(query) || c.description.toLowerCase().includes(query))
         .slice(0, 8)
-        .map((c) => ({
+        .map<AutocompleteCandidate>((c) => ({
           id: `cmd:${c.name}`,
           trigger: "/",
           insertText: `${c.name} `,
           label: c.name,
           description: c.description,
-        }));
+        }))];
     }
     if (symbol === "$") {
       return (skillsCommands?.skills ?? [])
@@ -355,7 +360,7 @@ export function MainBotComposer({
         attachTaskId: t.id,
       }));
     return [...fileItems, ...taskItems];
-  }, [activeTrigger, skillsCommands, tasks, fileSuggestions]);
+  }, [activeTrigger, skillsCommands, tasks, fileSuggestions, onBrowserCheck, browserLabel]);
 
   useEffect(() => {
     setAcIndex(0);
@@ -371,6 +376,7 @@ export function MainBotComposer({
       return `${leading}${cand.insertText}`;
     });
     onDraftChange(replaced);
+    if (cand.id === "browser:preview") onBrowserCheck?.();
     if (cand.attachFilePath) {
       onAddChip({
         id: `file:${cand.attachFilePath}`,
@@ -737,6 +743,9 @@ export function MainBotComposer({
                 <button type="button" disabled={uploading} onClick={() => { setMorePanel(null); fileInputRef.current?.click(); }}>
                   <Paperclip size={15} />{t("Attach file")}
                 </button>
+                {onBrowserCheck && <button type="button" data-testid="browser-open" onClick={() => {
+                  setMorePanel(null); onBrowserCheck();
+                }}><MonitorCheck size={15} />{browserLabel}</button>}
                 <button type="button" onClick={() => { setCredentialRef(""); setMorePanel("credential"); }}>
                   <KeyRound size={15} />{t("Attach credential reference")}
                 </button>

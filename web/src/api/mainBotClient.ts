@@ -95,6 +95,7 @@ export interface MainBotProviderDriverStatus {
 }
 
 export interface MainBotOverview {
+  browser_enabled?: boolean;
   schema_version: string;
   project_id: string;
   conversation_id: string;

@@ -793,6 +793,7 @@ export function MainBotPage({
         />
 
         <MainBotComposer
+          onBrowserCheck={overview?.browser_enabled ? () => openRightTabByUser("team") : undefined}
           key={workflowScope}
           projectId={projectId}
           threadId={effectiveThreadId}
@@ -872,7 +873,7 @@ export function MainBotPage({
       {/* RIGHT SURFACE: Diff, Files, Checkpoints, Memory, Side /btw, HTML Preview */}
       {rightOpen && (
         <MainBotRightSurface
-          teamPanel={<TeamPanel key={workflowScope} team={team} trees={checkout.catalog?.worktrees || []} checkout={checkoutId}
+          teamPanel={<TeamPanel browserEnabled={overview?.browser_enabled} key={workflowScope} team={team} trees={checkout.catalog?.worktrees || []} checkout={checkoutId}
             shell={shell} returnToChat={() => { if (compact) setRightOpen(false); }} />}
           key={checkoutId || projectId}
           operations={{

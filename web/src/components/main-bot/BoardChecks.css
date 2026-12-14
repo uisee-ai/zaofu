@@ -1,0 +1,4 @@
+.zb-proof img,.zb-proof video {display:block;max-width:100%;margin:12px auto;border:1px solid var(--border);border-radius:10px}
+.zb-tabs {display:flex;gap:6px;flex-wrap:wrap;margin:15px 0}
+.zb-proof .zb-tabs [aria-pressed=true] {border-color:var(--brand);color:var(--brand);background:var(--surface-2)}
+.zb-proof details {margin:12px 0}

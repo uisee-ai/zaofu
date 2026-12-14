@@ -3,6 +3,7 @@ import { ArrowUpRight, AtSign, Check, ChevronRight, GitBranch, GitFork, Plus, Se
 import type { ChatWorktree } from "../../api/mainBotClient";
 import { latest, providerName, useTeamText, type AgentTeam, type Member, type TeamTurn } from "./useAgentTeam";
 import { Walkthrough } from "./Walkthrough";
+import { BoardChecks } from "./BoardChecks";
 import "./TeamPanel.css";
 
 const pending = (turn: TeamTurn) => turn.interactions.some(i => i.status === "pending");
@@ -96,8 +97,8 @@ export function TeamSummary({team, open}: {team: AgentTeam; open: () => void}) {
   </section>;
 }
 
-export function TeamPanel({team, trees, checkout, shell, returnToChat}: {
-  team: AgentTeam; trees: ChatWorktree[]; checkout?: string; shell: React.RefObject<HTMLElement>; returnToChat: () => void;
+export function TeamPanel({team, trees, checkout, shell, returnToChat, browserEnabled}: {
+  team: AgentTeam; trees: ChatWorktree[]; checkout?: string; shell: React.RefObject<HTMLElement>; browserEnabled?: boolean; returnToChat: () => void;
 }) {
   function reveal(id: string) {
     returnToChat();
@@ -130,6 +131,7 @@ export function TeamPanel({team, trees, checkout, shell, returnToChat}: {
       <small>{approvals.length ? approvals.length + l(" 项待处理", " pending") : l("没有待处理事项", "All caught up")}</small>
       {m && <button onClick={() => setAssign(!assign)} data-testid="team-add"><Plus size={14}/>{assign ? l("收起","Close") : l("派工","Assign")}</button>}
     </div>
+    {browserEnabled && <BoardChecks key={JSON.stringify([team.project,team.parent,checkout])} team={team} trees={trees} checkout={checkout}/>}
     {team.error && <div role="alert">{team.error}</div>}
     {(assign || !m) && <Dispatch team={team} trees={trees} checkout={checkout} onDone={done}/>}
     {m && !assign && <>

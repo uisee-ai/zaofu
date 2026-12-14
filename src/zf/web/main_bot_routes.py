@@ -101,6 +101,7 @@ def build_main_bot_router(
     from zf.web.main_bot_delivery_routes import build_delivery_router
     from zf.web.main_bot_evidence import build_project_evidence_router
     from zf.web.main_bot_operations import build_operations_router
+    from zf.web.main_bot_browser import build_browser_router
     from zf.web.main_bot_team import build_team_router, team_parents
     from zf.web.main_bot_page_review import build_page_review_router
     from zf.web.main_bot_recovery import build_recovery_router
@@ -109,6 +110,9 @@ def build_main_bot_router(
     from zf.web.main_bot_receipts import bind_receipt, build_receipt_router
 
     router = APIRouter()
+    router.include_router(build_browser_router(
+        resolve_ctx=resolve_ctx, mutation_auth_error=mutation_auth_error, session_cookie=session_cookie,
+    ))
     router.include_router(build_team_router(
         resolve_ctx=resolve_ctx, mutation_auth_error=mutation_auth_error, session_cookie=session_cookie,
         web_action=web_action,
@@ -401,6 +405,7 @@ def build_main_bot_router(
             "project_id": project_id,
             "conversation_id": conversation_id,
             "default_thread_id": default_tid,
+            "browser_enabled": bool(getattr(getattr(ctx.config, "browser", None), "enabled", False)),
             "counts": counts,
             "threads": enriched,
             "l3_needs_you": l3_needs_you,
