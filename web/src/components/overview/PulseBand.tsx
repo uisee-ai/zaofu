@@ -83,7 +83,7 @@ export function PulseBand({ pulse }: { pulse: RunPulse | null | undefined }) {
         <PulseItem
           label={uiText("loop")}
           tone={loopWarn ? "warn" : undefined}
-          value={loopStatus ? `${loopStatus}${loopAge ? ` · ${loopAge}` : ""}` : null}
+          value={loopStatus ? `${loopStatus === "not_running" ? uiText("Not running") : loopStatus}${loopAge ? ` · ${loopAge}` : ""}` : null}
         />
         <span className="pulse-band-item" title={`per-bucket counts, ${Math.round(bucketSeconds / 60)}m buckets, old → new`}>
           <span className="muted">{uiText("events/min")}</span>
@@ -108,7 +108,7 @@ export function PulseBand({ pulse }: { pulse: RunPulse | null | undefined }) {
           hint={sessHint}
           label={uiText("sessions")}
           tone={sessStale > 0 ? "warn" : undefined}
-          value={sessActive == null ? null : `${sessActive} active${sessStale > 0 ? ` · ${sessStale} stale` : ""}`}
+          value={sessActive == null ? null : uiText("{count} active").replace("{count}", String(sessActive)) + (sessStale > 0 ? ` · ${uiText("{count} stale").replace("{count}", String(sessStale))}` : "")}
         />
         <PulseItem label={uiText("source")} value={pulse.versions?.source_revision?.slice(0, 8) || null} />
         <PulseItem
@@ -121,8 +121,8 @@ export function PulseBand({ pulse }: { pulse: RunPulse | null | undefined }) {
         />
         <PulseItem label={uiText("task adoption")}
           value={pulse.versions?.task_adoption
-            ? `${pulse.versions.task_adoption.observed}/${pulse.versions.task_adoption.active} CLI observed`
-            : "unverified"}
+            ? uiText("CLI observed {observed}/{total}").replace("{observed}", String(pulse.versions.task_adoption.observed)).replace("{total}", String(pulse.versions.task_adoption.active))
+            : uiText("Unverified")}
           tone={pulse.versions?.task_adoption?.tasks.some(task => task.comparison === "different") ? "warn" : undefined}
           hint="Authenticated CLI observations for current task dispatches; this does not prove provider adoption or a clean checkout." />
       </div>

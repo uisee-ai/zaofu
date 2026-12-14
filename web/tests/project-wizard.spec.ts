@@ -1,5 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 
+const zh = process.env.ZF_E2E_LOCALE === "zh-CN";
+test.use({ locale: zh ? "zh-CN" : "en-US" });
+const addLabel = zh ? "添加项目" : "Add Project";
+const dialogLabel = zh ? "添加或打开项目" : "Add/Open Project";
+const projectLabel = zh ? "项目" : "Project";
 const actionToken = process.env.ZF_WEB_ACTION_TOKEN_FOR_TEST ?? "";
 const artifactDir = process.env.ZF_E2E_ARTIFACT_DIR ?? "";
 const bareProjectRoot = process.env.ZF_E2E_BARE_PROJECT_ROOT ?? "";
@@ -20,16 +25,14 @@ test.skip(
 );
 
 async function openProjectDialog(page: Page) {
-  const navigationToggle = page.getByRole("button", { name: "Open navigation" });
+  const navigationToggle = page.getByRole("button", { name: zh ? "打开导航" : "Open navigation" });
   if (await navigationToggle.isVisible()) {
     await navigationToggle.click();
   }
-  const addProjectButton = page.getByTitle("Add Project").or(
-    page.locator(".board-panel").getByRole("button", { name: "Add Project" }),
-  );
+  const addProjectButton = page.locator(".project-rail").getByRole("button", { name: addLabel, exact: true });
   await expect(addProjectButton).toBeVisible();
   await addProjectButton.click();
-  const dialog = page.getByRole("dialog", { name: "Add/Open Project" });
+  const dialog = page.getByRole("dialog", { name: dialogLabel });
   await expect(dialog).toBeVisible();
 
   const bounds = await dialog.boundingBox();
@@ -44,7 +47,7 @@ async function openProjectDialog(page: Page) {
 }
 
 async function inspectPath(page: Page, root: string) {
-  const dialog = page.getByRole("dialog", { name: "Add/Open Project" });
+  const dialog = page.getByRole("dialog", { name: dialogLabel });
   await dialog.getByTestId("project-path-input").fill(root);
   const response = page.waitForResponse((candidate) => (
     candidate.url().endsWith("/api/workspace/projects/validate-path")
@@ -74,7 +77,7 @@ test("authorizes an untrusted browser before inspecting a project path", async (
   await expect(dialog.getByTestId("project-inspect")).toBeDisabled();
   await expect(dialog.getByTestId("project-admission-access")).toBeVisible();
 
-  await dialog.getByLabel("Web action token").fill(actionToken);
+  await dialog.getByLabel(zh ? "网页操作令牌" : "Web action token").fill(actionToken);
   await dialog.getByTestId("project-admission-authorize").click();
   await expect(dialog.getByTestId("project-inspect")).toBeEnabled();
   await inspectPath(page, existingProjectRoot);
@@ -107,7 +110,7 @@ test("registers then opens an existing project without init or workflow intake",
   await expect(dialog.getByRole("button", { name: "Create" })).toHaveCount(0);
   await expect(dialog.locator("select")).toHaveCount(0);
   await inspectPath(page, existingProjectRoot);
-  await expect(dialog.getByTestId("project-admission-action")).toHaveText("register");
+  await expect(dialog.getByTestId("project-admission-action")).toHaveText(zh ? "添加" : "Register");
   await expect(dialog.getByTestId("project-admission-metadata")).toHaveCount(0);
 
   await dialog.getByTestId("project-path-input").fill(`${existingProjectRoot}-changed`);
@@ -129,12 +132,12 @@ test("registers then opens an existing project without init or workflow intake",
   expect((await registered).status()).toBe(200);
   await expect(dialog).toBeHidden();
   expect(intakeRequests).toHaveLength(0);
-  await expect(page.getByLabel("Project", { exact: true })).toHaveAttribute("title", existingProjectRoot);
+  await expect(page.getByLabel(projectLabel, { exact: true })).toHaveAttribute("title", existingProjectRoot);
 
   const mutationsBeforeOpen = mutationRequests.length;
   dialog = await openProjectDialog(page);
   await inspectPath(page, existingProjectRoot);
-  await expect(dialog.getByTestId("project-admission-action")).toHaveText("open");
+  await expect(dialog.getByTestId("project-admission-action")).toHaveText(zh ? "打开" : "Open");
   await dialog.getByTestId("project-admission-submit").click();
   await expect(dialog).toBeHidden();
   expect(mutationRequests).toHaveLength(mutationsBeforeOpen);
@@ -159,9 +162,11 @@ test("initializes an existing bare code repository with the internal default", a
   await page.goto("/?page=project");
   const dialog = await openProjectDialog(page);
   await inspectPath(page, bareProjectRoot);
-  await expect(dialog.getByTestId("project-admission-action")).toHaveText("initialize_project");
-  await expect(dialog.getByTestId("project-admission-submit")).toHaveText(/Initialize & Open/);
+  await expect(dialog.getByTestId("project-admission-action")).toHaveText(zh ? "初始化" : "Initialize");
+  await expect(dialog.getByTestId("project-admission-submit")).toHaveText(zh ? "初始化并打开" : "Initialize & Open");
   await expect(dialog.getByTestId("project-admission-metadata")).toBeVisible();
+  await expect(dialog.getByTestId("project-description-input")).toHaveAttribute("placeholder",
+    zh ? "业务背景、目标用户、项目范围和当前阶段" : "Business context, target users, scope, and current stage");
   await expect(dialog.getByTestId("project-name-input")).not.toHaveValue("");
   await dialog.getByTestId("project-name-input").fill("oap-bare-project");
   await dialog.getByTestId("project-description-input").fill(
@@ -216,18 +221,20 @@ test("initializes an existing bare code repository with the internal default", a
     confidence: "declared",
     languages: ["python"],
   });
-  await expect(page.getByLabel("Project", { exact: true })).toHaveAttribute("title", bareProjectRoot);
+  await expect(page.getByLabel(projectLabel, { exact: true })).toHaveAttribute("title", bareProjectRoot);
   await expect(page.getByTestId("project-description")).toHaveText(
     "Browser-verified durable project context",
   );
+  await expect(page.getByTestId("project-init-onboarding")).toContainText("pre-commit");
+  if (artifactDir) await page.screenshot({ path: `${artifactDir}/project-result.png` });
 });
 
 test("creates a missing project with the internal default", async ({ page }) => {
   await page.goto("/?page=project");
   const dialog = await openProjectDialog(page);
   await inspectPath(page, newProjectRoot);
-  await expect(dialog.getByTestId("project-admission-action")).toHaveText("initialize_project");
-  await expect(dialog.getByTestId("project-admission-submit")).toHaveText(/Create Project/);
+  await expect(dialog.getByTestId("project-admission-action")).toHaveText(zh ? "初始化" : "Initialize");
+  await expect(dialog.getByTestId("project-admission-submit")).toHaveText(zh ? "创建项目" : "Create Project");
   await dialog.getByTestId("project-name-input").fill("oap-new-project");
   await dialog.getByTestId("project-description-input").fill("New Project metadata");
   await dialog.getByTestId("project-stack-select").selectOption("go");
@@ -256,9 +263,9 @@ test("creates a missing project with the internal default", async ({ page }) => 
     controller_id: "zaofu-prd-v5-production-codex",
   });
   await expect(dialog).toBeHidden();
-  await expect(page.getByLabel("Project", { exact: true })).toHaveAttribute("title", newProjectRoot);
+  await expect(page.getByLabel(projectLabel, { exact: true })).toHaveAttribute("title", newProjectRoot);
   await page.reload();
-  await expect(page.getByLabel("Project", { exact: true })).toHaveAttribute("title", newProjectRoot);
+  await expect(page.getByLabel(projectLabel, { exact: true })).toHaveAttribute("title", newProjectRoot);
 });
 
 test("blocks an invalid project without register or init mutation", async ({ page }) => {
@@ -278,9 +285,11 @@ test("blocks an invalid project without register or init mutation", async ({ pag
   await page.goto("/?page=project");
   const dialog = await openProjectDialog(page);
   await inspectPath(page, blockedProjectRoot);
-  await expect(dialog.getByTestId("project-admission-action")).toHaveText("blocked");
+  await expect(dialog.getByTestId("project-admission-action")).toHaveText(zh ? "阻塞" : "Blocked");
   await expect(dialog.getByTestId("project-admission-metadata")).toHaveCount(0);
   await expect(dialog.getByTestId("project-admission-submit")).toHaveCount(0);
+  await expect(dialog.getByText(zh ? "zf.yaml 无效" : "Invalid zf.yaml", { exact: true })).toBeVisible();
+  await dialog.getByText(zh ? "技术详情" : "Technical details").click();
   await expect(dialog.getByText(/zf\.yaml is invalid/)).toBeVisible();
   if (artifactDir) {
     await page.screenshot({

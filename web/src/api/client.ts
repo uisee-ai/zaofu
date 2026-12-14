@@ -281,6 +281,7 @@ export async function registerWorkspaceProject(payload: {
   if (!response.ok && response.status >= 500) {
     throw new Error(String(data.reason || `workspace register returned ${response.status}`));
   }
+  if (response.ok && data.ok !== false) clearGetCache("/api/workspace/projects");
   return data;
 }
 

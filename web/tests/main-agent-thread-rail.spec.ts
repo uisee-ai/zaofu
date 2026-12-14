@@ -55,7 +55,7 @@ test("one toggle opens three inline columns and reload always starts closed", as
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
   await expect(sidebar).toBeVisible();
   await expect(page.getByTestId("mb-thread-pin-toggle")).toHaveCount(0);
-  const nav = await page.getByRole("region", { name: "Navigation rail" }).boundingBox();
+  const nav = await page.getByRole("region", { name: "侧栏导航" }).boundingBox();
   const list = await sidebar.boundingBox();
   const chat = await header.boundingBox();
   expect(nav!.x + nav!.width).toBeLessThanOrEqual(list!.x + 1);
