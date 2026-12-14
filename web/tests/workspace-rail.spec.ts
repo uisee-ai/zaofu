@@ -1,8 +1,16 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 import { installUiFixture } from "./ui-alignment.fixture";
 
 test.use({ viewport: { width: 1440, height: 1000 }, locale: "en-US" });
 test.describe.configure({ timeout: 60_000 });
+
+async function expectSteedMark(rail: Locator) {
+  const mark = rail.getByRole("heading", { name: "ZaoFu", exact: true }).locator("img.rail-brand-mark");
+  await expect(mark).toHaveAttribute("src", "/assets/zaofu-steed-48.png");
+  await expect(mark).toHaveJSProperty("naturalWidth", 48);
+  await expect(mark).toBeInViewport({ ratio: 1 });
+  expect(await mark.boundingBox()).toMatchObject({ width: 22, height: 22 });
+}
 
 for (const [locale, title] of [["en-US", "Agent Monitor"], ["zh-CN", "执行监控"]] as const) {
   test.describe(locale, () => {
@@ -33,7 +41,7 @@ test("sidebar preserves menu order, navigates as icons, and remembers collapse",
   expect((await rail.boundingBox())?.width).toBe(252);
   await expect(rail.getByLabel("Project", { exact: true })).toBeVisible();
   await expect(rail.getByRole("heading", { name: "ZaoFu", exact: true })).toHaveCSS("font-size", "13.5px");
-  expect((await rail.locator(".rail-brand-mark").boundingBox())?.width).toBe(22);
+  await expectSteedMark(rail);
   await page.screenshot({ path: info.outputPath("sidebar-expanded.png") });
   await expect(rail.locator("footer").getByRole("button", { name: "Settings", exact: true })).toBeVisible();
   await rail.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
@@ -43,6 +51,7 @@ test("sidebar preserves menu order, navigates as icons, and remembers collapse",
   await expect(rail.getByRole("button", { name: "Expand sidebar", exact: true })).toBeFocused();
   await expect(rail.getByRole("button", { name: "Chat", exact: true })).toHaveAttribute("title", "Chat");
   await expect(rail.locator(".rail-brand-name")).toBeHidden();
+  await expectSteedMark(rail);
   await expect(rail.getByLabel("Project", { exact: true })).toBeHidden();
   await expect(rail.getByRole("button", { name: "Settings", exact: true })).toBeVisible();
   await rail.getByRole("button", { name: "Inbox", exact: true }).click();
@@ -58,6 +67,7 @@ test("sidebar preserves menu order, navigates as icons, and remembers collapse",
   await page.getByRole("button", { name: "Appearance", exact: true }).click();
   await page.getByRole("button", { name: "Dark", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expectSteedMark(rail);
   await page.screenshot({ path: info.outputPath("sidebar-dark.png") });
   await rail.getByRole("button", { name: "Expand sidebar", exact: true }).click();
   expect((await rail.boundingBox())?.width).toBe(252);
@@ -76,8 +86,11 @@ test("mobile drawer closes by Escape, backdrop and navigation without losing des
   await page.setViewportSize({ width: 390, height: 844 });
   const open = page.getByRole("button", { name: "Open navigation", exact: true });
   const drawer = page.getByRole("dialog", { name: "Navigation rail" });
+  await expectSteedMark(page.getByRole("region", { name: "Navigation rail" }));
+  await page.screenshot({ path: info.outputPath("sidebar-mobile-header.png") });
   await open.click();
   await expect(drawer).toBeVisible();
+  await expectSteedMark(drawer);
   expect(await drawer.boundingBox()).toEqual({ x: 0, y: 0, width: 280, height: 844 });
   await expect(drawer.locator(".rail-brand-name")).toBeVisible();
   await expect(drawer.getByLabel("Project", { exact: true })).toBeVisible();

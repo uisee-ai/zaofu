@@ -183,7 +183,7 @@ export function WorkspaceRail({
       <div className="section-heading">
         <div>
           <h2 className="rail-brand" aria-label="ZaoFu">
-            <span className="rail-brand-mark" aria-hidden="true">Z</span>
+            <img className="rail-brand-mark" src="/assets/zaofu-steed-48.png" width={22} height={22} alt="" />
             <span className="rail-brand-name">ZaoFu</span>
           </h2>
           {/* count removed: the unified header is the single count source (doc116 §11.2) */}
