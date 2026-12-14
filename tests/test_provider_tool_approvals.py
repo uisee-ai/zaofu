@@ -206,3 +206,30 @@ def test_codex_does_not_apply_a_patch_to_a_changed_target(tmp_path):
     item = {"type": "fileChange", "id": "i", "changes": [change]}
     review.observe("item/started", {**params, "item": item})
     assert not review.approve("t", "item/fileChange/requestApproval", params)
+
+
+def test_antigravity_ask_isolated_scopes_and_invalid_policy(tmp_path):
+    import json
+    from contextlib import ExitStack
+
+    from zf.web.provider_approvals import antigravity_ask_argv
+
+    cli = tmp_path / ".gemini" / "antigravity-cli"
+    with pytest.raises(RuntimeError, match="provider failed"), ExitStack() as stack:
+        first, second = [antigravity_ask_argv(["agy", "acp"], tmp_path, stack) for _ in range(2)]
+        assert first[-1] != second[-1]
+        for argv in (first, second):
+            assert argv[:-1] == ["agy", "acp", "--cli_dir_name"]
+            rules = json.loads((cli / argv[-1] / "settings.json").read_text())
+            assert rules["permissions"]["ask"] == ["write_file(*)", "command(*)"]
+        raise RuntimeError("provider failed")
+    assert not list(cli.iterdir())
+    with ExitStack() as stack:
+        for option in ("--dangerously-skip-permissions", "--cli_dir_name=custom", "--app-data-dir", "--settings"):
+            with pytest.raises(ValueError, match="conflicting"):
+                antigravity_ask_argv(["agy", "acp", option], tmp_path, stack)
+        for bad in ("{", "[]", '{"permissions":null}', '{"permissions":{"ask":"invalid"}}'):
+            (cli / "settings.json").write_text(bad)
+            with pytest.raises(ValueError):
+                antigravity_ask_argv(["agy", "acp"], tmp_path, stack)
+            assert not list(cli.glob("zf-ask-*"))

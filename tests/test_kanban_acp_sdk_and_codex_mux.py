@@ -24,6 +24,15 @@ _FAKE_ACP_SCRIPT = r'''
 import json, os, sys
 
 mode = os.environ.get("FAKE_ACP_MODE", "normal")
+if os.environ.get("CHECK_AGY_ASK"):
+    from pathlib import Path
+    name = sys.argv[sys.argv.index("--cli_dir_name") + 1]
+    assert name.startswith("zf-ask-")
+    settings = Path.home() / ".gemini" / "antigravity-cli" / name / "settings.json"
+    assert settings.stat().st_mode & 0o077 == 0
+    rules = json.loads(settings.read_text())["permissions"]
+    assert rules["deny"] == ["write_file(/protected)"]
+    assert rules["ask"] == ["read_url(*)", "write_file(*)", "command(*)"]
 loaded = False
 req_seq = 100
 
@@ -603,6 +612,12 @@ def test_antigravity_stdio_receives_one_shot_decision(tmp_path, monkeypatch, dec
     from zf.web.main_bot_runtime import TOOL_APPROVAL_BROKER
 
     monkeypatch.setenv("FAKE_ACP_MODE", "permission_and_write")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CHECK_AGY_ASK", "1")
+    settings = tmp_path / ".gemini" / "antigravity-cli" / "settings.json"
+    settings.parent.mkdir(parents=True)
+    original = '{"permissions":{"deny":["write_file(/protected)"],"ask":["read_url(*)","write_file(*)"]}}'
+    settings.write_text(original)
     backend = AcpHeadlessBackend("antigravity", command=_write_fake_acp(tmp_path))
     root = tmp_path / "ws"
     root.mkdir()
@@ -634,6 +649,8 @@ def test_antigravity_stdio_receives_one_shot_decision(tmp_path, monkeypatch, dec
     )
     assert result.ok, result.error
     assert f"perm={native}|" in result.reply
+    assert settings.read_text() == original
+    assert list(settings.parent.iterdir()) == [settings]
     assert not (root / "inside.txt").exists()  # ACP client file writes stay disabled in this profile.
     [item] = store.list_interactions(turn_id=claim.turn_id)
     assert item["request"]["session_allowed"] is True

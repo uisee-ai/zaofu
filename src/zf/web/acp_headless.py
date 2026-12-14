@@ -6,6 +6,7 @@ qodercli), and Antigravity CLI (agy). Uses Python standard library only.
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from dataclasses import dataclass
 import json
 import os
@@ -527,7 +528,12 @@ class AcpHeadlessBackend:
                 return max(0.5, min(cap, execution_deadline - time.monotonic()))
             return max(0.5, cap)
 
+        resources = ExitStack()
         try:
+            if self.descriptor.workflow_id == "antigravity" and permission_profile == "project_writer":
+                from zf.web.provider_approvals import antigravity_ask_argv
+
+                argv = antigravity_ask_argv(argv, Path(env.get("HOME") or Path.home()), resources)
             client = AcpJsonRpcClient(
                 argv,
                 cwd=cwd,
@@ -536,8 +542,8 @@ class AcpHeadlessBackend:
                 on_permission_request=permission_cb,
                 on_notification=handle_notification,
             )
+            resources.callback(client.close)
             if register_agent_session_process(key, provider=self.backend_id, process=client.process):
-                client.close()
                 return HeadlessTurnResult(
                     ok=False,
                     status="cancelled",
@@ -723,8 +729,7 @@ class AcpHeadlessBackend:
             )
         finally:
             stop_watcher.set()
-            if client is not None:
-                client.close()
+            resources.close()
 
 
 def _merge_acp_usage(target: dict[str, Any], raw: dict[str, Any]) -> None:

@@ -2,10 +2,48 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
+import json
 from pathlib import Path
+import tempfile
 from typing import Any, Callable
 
 from zf.web.agent_runtime_db import digest_json
+
+
+def antigravity_ask_argv(argv: list[str], home: Path, stack: ExitStack) -> list[str]:
+    """Enable ACP permission requests even for edits inside the current workspace."""
+    # ACP does not reliably apply the top-level CLI --settings override. Give this
+    # process a private settings directory while sharing the native session store.
+    conflicting = {
+        "--dangerously-skip-permissions", "--cli-dir-name", "--gemini-dir", "--app-data-dir",
+        "--settings", "--mode",
+    }
+    if any(arg.partition("=")[0].replace("_", "-") in conflicting for arg in argv):
+        raise ValueError("Antigravity Ask cannot use conflicting permission or settings flags")
+    root = home / ".gemini" / "antigravity-cli"
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    source = root / "settings.json"
+    try:
+        settings = json.loads(source.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        settings = {}
+    if not isinstance(settings, dict):
+        raise ValueError("Invalid Antigravity settings")
+    permissions = settings.setdefault("permissions", {})
+    if not isinstance(permissions, dict):
+        raise ValueError("Invalid Antigravity permissions")
+    ask = permissions.setdefault("ask", [])
+    if not isinstance(ask, list) or not all(isinstance(rule, str) for rule in ask):
+        raise ValueError("Invalid Antigravity ask rules")
+    for rule in ("write_file(*)", "command(*)"):
+        if rule not in ask:
+            ask.append(rule)
+    directory = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=root, prefix="zf-ask-")))
+    path = directory / "settings.json"
+    path.touch(mode=0o600, exist_ok=False)
+    path.write_text(json.dumps(settings, ensure_ascii=False), encoding="utf-8")
+    return [*argv, "--cli_dir_name", directory.name]
 
 
 class ProviderApprovals:
