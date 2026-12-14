@@ -3,6 +3,8 @@ import { useOverviewPulse } from "./useOverviewPulse";
 import { useDashboardProjectionRefresh } from "./useDashboardProjectionRefresh";
 import { useBoardBootstrap } from "./useBoardBootstrap";
 import { ReadProjectionNotice } from "../components/shared/ReadProjectionNotice";
+import { ProjectInitOnboarding } from "../components/workspace/ProjectInitOnboarding";
+import { projectEntryText } from "../components/workspace/projectEntryText";
 import { useUiPreferences } from "./UiPreferences";
 import type { CSSProperties, PointerEvent, ReactNode, UIEvent as ReactUIEvent } from "react";
 import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -454,14 +456,6 @@ function projectCanOpenBoard(project: WorkspaceProject | null | undefined): bool
   return true;
 }
 
-function projectLifecycleReason(project: WorkspaceProject | null | undefined): string {
-  if (!project) return "No Project selected.";
-  return project.lifecycle?.reason
-    || (project.lifecycle?.has_config === false ? "zf.yaml is missing." : "")
-    || (project.lifecycle?.initialized === false ? "Project runtime state is not initialized." : "")
-    || "Project is not ready to open.";
-}
-
 function headlessActionProposal(payload: Record<string, unknown>): HeadlessActionProposal | null {
   // Web panel replies carry `action_proposal`; operator.action.proposed
   // events (e.g. the Feishu-surface loop) carry the same object as `proposal`.
@@ -554,7 +548,8 @@ function canonicalChatBackend(backend: OperatorBackend): OperatorBackend {
 
 export function App() {
   const initial = useMemo(() => readInitialQuery(), []);
-  const [workspaceProjects, setWorkspaceProjects] = useState<WorkspaceProject[]>([]);
+  const [loadedProjects, setWorkspaceProjects] = useState<WorkspaceProject[] | null>(null);
+  const workspaceProjects = loadedProjects ?? [];
   // The project `zf web` was started with. It is re-injected into every
   // /api/workspace/projects response, so deleting it from the registry is a
   // silent no-op — disable its delete affordance instead of faking success.
@@ -639,7 +634,7 @@ export function App() {
   const [projectWizardInspection, setProjectWizardInspection] = useState<WorkspaceProjectPathInspection | null>(null);
   const [projectWizardBusy, setProjectWizardBusy] = useState(false);
   const [projectWizardError, setProjectWizardError] = useState("");
-  const [projectSetupNotice, setProjectSetupNotice] = useState<{ projectId: string; message: string } | null>(null);
+  const [projectSetupNotice, setProjectSetupNotice] = useState<{ projectId: string; result: Record<string, unknown> } | null>(null);
   const [showWelcome, setShowWelcome] = useState<boolean | null>(null);
   const [welcomeAttempt, retryWelcome] = useState(0);
   const [welcomeError, setWelcomeError] = useState(false);
@@ -1619,15 +1614,18 @@ export function App() {
       if (!projectId) throw new Error("project action did not return a project id");
       await loadWorkspaceProjects();
       switchProject(projectId);
-      if (recordValue(result.git_readiness)?.ready === false) {
-        setProjectSetupNotice({ projectId, message: "Project created. Workflow preparation needs a Git baseline: review an explicit source file list and exclusions with zaofu agent, then approve initialization and retry preparation." });
-      }
+      showInitResult(projectId, result);
       setProjectWizardOpen(false);
     } catch (err) {
       setProjectWizardError(err instanceof Error ? err.message : String(err));
     } finally {
       setProjectWizardBusy(false);
     }
+  }
+
+  function showInitResult(projectId: string, result: Record<string, unknown>) {
+    const hasNotice = result.git_hook || result.setup_suggestion || recordValue(result.git_readiness)?.ready === false;
+    setProjectSetupNotice(hasNotice && !actionFailed(result) ? { projectId, result } : null);
   }
 
   async function initializeActiveProject() {
@@ -1637,6 +1635,7 @@ export function App() {
       workspace: "default",
     });
     setActionResult(result as unknown as ActionResponse);
+    showInitResult(activeProject.project_id, result);
     await loadWorkspaceProjects();
     await refresh();
   }
@@ -2124,12 +2123,12 @@ export function App() {
   const accountControls = localAccount || cloudSession
     ? <AccountControls username={webSessionStatus?.username} local={localAccount} />
     : null;
-  if (sessionError && !sessionMode) return <main role="alert">登录状态加载失败。
-    <button type="button" onClick={() => retrySession(n => n + 1)}>重试</button></main>;
-  if (!localSettings && welcomeError) return <main role="alert">首次设置状态加载失败。
-    <button type="button" onClick={() => retryWelcome(n => n + 1)}>重试</button>{accountControls}</main>;
+  if (sessionError && !sessionMode) return <main role="alert">{t("Could not load sign-in status.")}
+    <button type="button" onClick={() => retrySession(n => n + 1)}>{t("Retry")}</button></main>;
+  if (!localSettings && welcomeError) return <main role="alert">{t("Could not load setup status.")}
+    <button type="button" onClick={() => retryWelcome(n => n + 1)}>{t("Retry")}</button>{accountControls}</main>;
   if (!localSettings && showWelcome === null && (sessionMode === "local_account" || sessionMode === "controller_session")) {
-    return <main role="status">正在读取工作台设置…</main>;
+    return <main role="status">{t("Loading workspace settings…")}</main>;
   }
   if (!localSettings && showWelcome && onboardingStatus && sessionMode && sessionMode !== "read_only") {
     return (
@@ -2138,6 +2137,8 @@ export function App() {
         accessReady={actionGate.actionReady}
         sessionAuthorized={sessionMode === "controller_session" || sessionMode === "local_account"}
         accountControls={accountControls}
+        passcodeMode={sessionMode === "remote_passcode"}
+        onUnlock={unlockSession}
         tokenPresent={webActionTokenPresent}
         onSaveToken={saveWebActionToken}
         onDone={() => {
@@ -2182,8 +2183,9 @@ export function App() {
             <div className="topbar-runtime-summary" aria-label={t("Dashboard data status")}>
               <span className={`status-pill ${topbarStatus.className}`} title={t(topbarStatus.title)}>{t(topbarStatus.label)}</span>
               {projectHealth ? (
-                <span className="topbar-activity mono" title={`snap #${projectHealth.seq} · projection ${projectHealth.projection?.state ?? "-"}`}>
-                  {projectHealth.active} active{projectHealth.queued > 0 ? ` · ${projectHealth.queued} queued` : ""} · {projectHealth.blocked} blocked
+                <span className="topbar-activity mono" title={t("Snapshot #{seq} · projection {state}").replace("{seq}", String(projectHealth.seq)).replace("{state}", projectHealth.projection?.state ?? "-")}>
+                  {t("{count} active · {queued} queued · {blocked} blocked").replace("{count}", String(projectHealth.active))
+                    .replace("{queued}", String(projectHealth.queued)).replace("{blocked}", String(projectHealth.blocked))}
                 </span>
               ) : null}
             </div>
@@ -2212,9 +2214,14 @@ export function App() {
       </header>
 
       {error ? <div className="error-strip">{error}</div> : null}
-      {projectSetupNotice?.projectId === activeProjectId ? <div className="error-strip" role="status">
-        {projectSetupNotice.message}
-        <button type="button" onClick={() => setProjectSetupNotice(null)}>Dismiss</button>
+      {projectSetupNotice?.projectId === activeProjectId ? <div className="project-setup-notice" role="status">
+        <div>
+          {recordValue(projectSetupNotice.result.git_readiness)?.ready === false && (
+            <p>{t("Project created. To prepare a Git baseline, review the files and exclusions with the ZaoFu agent, approve initialization, then retry.")}</p>
+          )}
+          <ProjectInitOnboarding result={projectSetupNotice.result} />
+        </div>
+        <button type="button" className="icon-button" onClick={() => setProjectSetupNotice(null)}>{t("Dismiss")}</button>
       </div> : null}
       <ReadProjectionNotice snapshot={snapshot} />
 
@@ -2248,7 +2255,7 @@ export function App() {
                 canChangePassword={Boolean(webSessionStatus?.actions_enabled)} />
             </Suspense>
           ) : !activeProjectId ? (
-            <WorkspaceEmptyPanel onAddProject={() => openProjectWizard()} />
+            <WorkspaceEmptyPanel empty={loadedProjects?.length === 0} onAddProject={() => openProjectWizard()} />
           ) : activeProject && !activeProjectReady ? (
             <ProjectInitPanel
               actionReady={actionGate.actionReady}
@@ -2357,11 +2364,11 @@ export function App() {
               {boardBootstrap && <p className="muted" role="status" data-testid="board-tasks-loading-details">
                 {boardBootstrap.source === "projection"
                   ? boardBootstrap.read_projection.state === "error"
-                    ? "任务状态更新失败，当前显示上次结果。"
+                    ? t("Task update failed. Showing the previous result.")
                     : boardBootstrap.read_projection.state === "refreshing"
-                      ? "显示上次任务状态，正在更新任务与其他信息…"
-                      : "已显示任务状态，正在更新其他信息…"
-                  : "已显示任务记录，正在更新执行状态与详情…"}
+                      ? t("Showing the previous task status while updating…")
+                      : t("Task status loaded. Updating other data…")
+                  : t("Task history loaded. Updating status and details…")}
               </p>}
               <BoardWorkbench
                 projectId={activeProjectId || undefined}
@@ -2592,21 +2599,22 @@ export function App() {
   );
 }
 
-function WorkspaceEmptyPanel({ onAddProject }: { onAddProject: () => void }) {
+function WorkspaceEmptyPanel({ empty, onAddProject }: { empty: boolean; onAddProject: () => void }) {
+  const { t } = useUiPreferences();
   return (
     <section className="panel project-init-panel">
       <div className="section-heading">
         <div>
-          <h2>Workspace</h2>
-          <span className="muted">no active project</span>
+          <h2>{t("Workspace")}</h2>
+          <span className="muted">{t(empty ? "No projects added yet" : "no project")}</span>
         </div>
       </div>
       <p className="empty-text">
-        Add or initialize a Project to open its board, agents, channels, and runtime projection.
+        {t("Add or initialize a project to view its board, use agents and channels, and check runtime status.")}
       </p>
       <button className="primary-action" type="button" onClick={onAddProject}>
         <Plus aria-hidden="true" size={16} strokeWidth={1.8} />
-        Add Project
+        {t("Add Project")}
       </button>
     </section>
   );
@@ -2623,40 +2631,47 @@ function ProjectInitPanel({
   onInit: () => void;
   project: WorkspaceProject;
 }) {
-  const reason = projectLifecycleReason(project);
+  const { t } = useUiPreferences();
+  const raw = project.lifecycle?.reason ?? "";
+  const reason = raw.startsWith("config not found: ") || (!raw && project.lifecycle?.has_config === false)
+    ? t("zf.yaml is missing.")
+    : raw.startsWith("state dir not found: ") || (!raw && project.lifecycle?.initialized === false)
+      ? t("Project runtime state is not initialized.")
+      : raw.startsWith("missing runtime truth files: ") ? t("The project state is incomplete.")
+        : projectEntryText(raw, t) || t("Project is not ready to open.");
   return (
     <section className="panel project-init-panel">
       <div className="section-heading">
         <div>
           <h2>{project.name || project.project_id}</h2>
-          <span className="muted">Project needs initialization</span>
+          <span className="muted">{t("Project needs initialization")}</span>
         </div>
       </div>
       <dl className="compact-definition-list">
         <div>
-          <dt>root</dt>
+          <dt>{t("Project folder")}</dt>
           <dd>{project.root}</dd>
         </div>
         <div>
-          <dt>state</dt>
+          <dt>{t("State directory")}</dt>
           <dd>{project.state_dir_resolved || project.state_dir_hint}</dd>
         </div>
         <div>
-          <dt>reason</dt>
-          <dd>{reason}</dd>
+          <dt>{t("Reason")}</dt>
+          <dd>{reason}{raw && raw !== reason && <details><summary>{t("Technical details")}</summary>{raw}</details>}</dd>
         </div>
       </dl>
       <div className="action-row">
         <button className="primary-action" disabled={!actionReady} type="button" onClick={onInit}>
-          Initialize Project
+          {t("Initialize Project")}
         </button>
         <button className="icon-button" type="button" onClick={onAddProject}>
-          Open Wizard
+          {t("Open Wizard")}
         </button>
       </div>
       {!actionReady ? (
         <p className="empty-text compact-error">
-          Project initialization requires a writable Dashboard session.
+          {t("Project initialization requires a writable Dashboard session.")}
         </p>
       ) : null}
     </section>
@@ -2671,16 +2686,16 @@ type ProjectFocusItem = {
   title: string;
 };
 
-function deliveryCardDetail(taskFlowStats: TaskFlowStats, metrics: MetricsSnapshotProjection | null | undefined): string {
-  const parts = [`${taskFlowStats.throughput_per_hour_24h.toFixed(1)}/h throughput`];
+function deliveryCardDetail(taskFlowStats: TaskFlowStats, metrics: MetricsSnapshotProjection | null | undefined, t: (message: string) => string): string {
+  const parts = [t("{count}/h throughput").replace("{count}", taskFlowStats.throughput_per_hour_24h.toFixed(1))];
   if (typeof metrics?.rework_ratio === "number" && Number.isFinite(metrics.rework_ratio)) {
-    parts.push(`${Math.round(metrics.rework_ratio * 100)}% rework`);
+    parts.push(t("{percent}% rework").replace("{percent}", String(Math.round(metrics.rework_ratio * 100))));
   }
   const buckets = Array.isArray(taskFlowStats.done_7d) ? taskFlowStats.done_7d : [];
   if (buckets.some((count) => count > 0)) {
-    parts.push(`${sparkline(buckets)} 7d`);
+    parts.push(`${sparkline(buckets)} ${t("{days} days").replace("{days}", "7")}`);
   } else {
-    parts.push("7d quiet");
+    parts.push(t("No activity in 7 days"));
   }
   return parts.join(" · ");
 }
@@ -2700,6 +2715,9 @@ function ProjectHomePage({
   onOpenProjection: (kind: ProjectionKind, id: string) => void;
   onOpenTask: (taskId: string) => void;
 }) {
+  const { t } = useUiPreferences();
+  const doneSummary = (done: number, total: number) => t("{done} done / {total} total")
+    .replace("{done}", String(done)).replace("{total}", String(total));
   const pulse = useOverviewPulse(projectId.trim(), snapshot?.project.project_id === projectId ? snapshot.seq : undefined);
   const tasks = snapshot ? allBoardTasks(snapshot, { includeArchived: true }) : [];
   const activeTasks = tasks.filter((task) => task.status !== "done" && task.status !== "cancelled");
@@ -2731,13 +2749,13 @@ function ProjectHomePage({
   const activeFeatureCount = allFeatures.filter((feature) => feature.status !== "done" && feature.status !== "cancelled").length;
   const doneFeatureCount = allFeatures.filter((feature) => feature.status === "done").length;
   const deliveryDetail = taskFlowStats
-    ? deliveryCardDetail(taskFlowStats, kernelMetrics)
-    : `${doneCount} done / ${totalTasks} total`;
+    ? deliveryCardDetail(taskFlowStats, kernelMetrics, t)
+    : doneSummary(doneCount, totalTasks);
   const projectCards = [
     {
       label: "Work Queue",
       value: String(activeTasks.length),
-      detail: `${todoCount} todo · ${blockedCount} blocked`,
+      detail: t("{count} to do · {blocked} blocked").replace("{count}", String(todoCount)).replace("{blocked}", String(blockedCount)),
       tone: blockedCount ? "warn" : "info",
       zero: activeTasks.length === 0,
       meter: totalTasks ? activeTasks.length / totalTasks : 0,
@@ -2745,7 +2763,7 @@ function ProjectHomePage({
     },
     {
       label: "Delivery",
-      value: taskFlowStats ? `${taskFlowStats.done_24h} done · 24h` : `${Math.round(completionRate * 100)}%`,
+      value: taskFlowStats ? t("{count} done in 24h").replace("{count}", String(taskFlowStats.done_24h)) : `${Math.round(completionRate * 100)}%`,
       detail: deliveryDetail,
       tone: taskFlowStats && taskFlowStats.done_24h === 0 && inProgressCount > 0 ? "warn" : "info",
       zero: (taskFlowStats?.done_24h ?? doneCount) === 0,
@@ -2755,7 +2773,7 @@ function ProjectHomePage({
     {
       label: "Features",
       value: String(activeFeatureCount),
-      detail: `${doneFeatureCount} done / ${allFeatures.length} total · ship flow`,
+      detail: doneSummary(doneFeatureCount, allFeatures.length),
       onClick: () => onOpenPage("delivery"),
     },
     {
@@ -2765,7 +2783,7 @@ function ProjectHomePage({
         : costTokens > 0 ? `${fmtTok(costTokens)} tok` : "—",
       detail: costTokens > 0
         ? `${topCostRole ? `top ${topCostRole[0]} $${(topCostRole[1].usd ?? 0).toFixed(2)} · ` : ""}${fmtTok(costTokens)} tok${projectCost.precisionLabel ? ` · ${projectCost.precisionLabel}` : ""}`
-        : "no usage recorded",
+        : t("No usage recorded"),
       tone: projectCost.precisionTone,
       zero: !projectCost.hasUsage,
       onClick: () => onOpenPage("runtime"),
@@ -2773,7 +2791,7 @@ function ProjectHomePage({
     {
       label: "Attention",
       value: String(actionableAttention.length),
-      detail: `${topAttention ? `${topAttention.target} · ${topAttention.reason}` : "clean"}${typeof pulse?.attention?.oldest_unacked_escalation_seconds === "number" ? ` · oldest ${formatAge(pulse.attention.oldest_unacked_escalation_seconds)}` : ""}`,
+      detail: `${topAttention ? `${topAttention.target} · ${topAttention.reason}` : t("No issues")}${typeof pulse?.attention?.oldest_unacked_escalation_seconds === "number" ? ` · oldest ${formatAge(pulse.attention.oldest_unacked_escalation_seconds)}` : ""}`,
       tone: actionableAttention.length ? attentionTone(actionableAttention) : "info",
       onClick: () => onOpenPage(topAttention?.domain === "runtime" ? "observability" : topAttention?.domain === "delivery" ? "delivery" : "agents"),
     },
@@ -2795,28 +2813,28 @@ function ProjectHomePage({
   }
   if (spineStatus === "ready" && spineVerdict && spineVerdict !== "continue") {
     focusItems.push({
-      action: "Review spine insight",
+      action: t("Review spine insight"),
       body: spineBetterSolution || `Spine review verdict: ${spineVerdict}.`,
       tone: spineVerdict === "pause_and_repair_harness" ? "warn" : "info",
-      title: "Spine review",
+      title: t("Spine review"),
     });
   }
   if (blockedCount) {
     focusItems.push({
-      action: "Open blocked task",
-      body: `${blockedCount} blocked task(s) need unblock, defer, or reassignment.`,
+      action: t("Open blocked task"),
+      body: t("{count} blocked tasks need attention.").replace("{count}", String(blockedCount)),
       onClick: blockedTask ? () => onOpenTask(blockedTask.id) : undefined,
       tone: "warn",
-      title: "Blocked work",
+      title: t("Blocked work"),
     });
   }
   if (snapshot && !snapshot.runtime.live) {
     focusItems.push({
-      action: "Check Runtime",
+      action: t("Check Runtime"),
       onClick: () => onOpenPage("runtime"),
-      body: "Runtime is not live; project projections may be stale.",
+      body: t("The runtime is offline. Project data may be out of date."),
       tone: "warn",
-      title: "Runtime offline",
+      title: t("Runtime offline"),
     });
   }
   return (
@@ -2910,11 +2928,11 @@ function ProjectFocusPanel({ items }: { items: ProjectFocusItem[] }) {
   return (
     <section className="project-focus-section overview-card">
       <div className="inline-heading">
-        <h3 className="section-title">Needs attention</h3>
-        <span className="muted">{visibleItems.length}/{items.length} signal(s)</span>
+        <h3 className="section-title">{t("Needs attention")}</h3>
+        <span className="muted">{t("{shown} of {total} signals").replace("{shown}", String(visibleItems.length)).replace("{total}", String(items.length))}</span>
       </div>
       {items.length === 0 ? (
-        <p className="project-empty-state">No project-level attention signal.</p>
+        <p className="project-empty-state">{t("No project-level attention signal.")}</p>
       ) : (
         <div className="compact-list">
           {visibleItems.map((item) => {
@@ -2939,9 +2957,9 @@ function ProjectFocusPanel({ items }: { items: ProjectFocusItem[] }) {
           {hiddenCount ? (
             <div className="inline-row project-focus-more">
               <span className="badge badge-info">+{hiddenCount}</span>
-              <strong>More signals</strong>
+              <strong>{t("More signals")}</strong>
               <span className="project-focus-body">{t("Open Agent Monitor, Delivery, or Observability for the full attention queue.")}</span>
-              <span className="muted">triage later</span>
+              <span className="muted">{t("Review later")}</span>
             </div>
           ) : null}
         </div>

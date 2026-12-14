@@ -180,7 +180,7 @@ export function WorkspaceRail({
   return (
     <>
     {mobileOpen && <button className="rail-scrim" aria-label={t("Close navigation")} tabIndex={-1} type="button" onClick={() => setMobileOpen(false)} />}
-    <section ref={railRef} className={`panel project-rail ${mobileOpen ? "mobile-open" : ""} ${collapsed ? "is-collapsed" : ""}`} aria-label="Navigation rail" role={mobileOpen ? "dialog" : "region"} aria-modal={mobileOpen || undefined}>
+    <section ref={railRef} className={`panel project-rail ${mobileOpen ? "mobile-open" : ""} ${collapsed ? "is-collapsed" : ""}`} aria-label={t("Navigation rail")} role={mobileOpen ? "dialog" : "region"} aria-modal={mobileOpen || undefined}>
       <div className="section-heading">
         <div>
           <h2 className="rail-brand" aria-label="ZaoFu">
@@ -222,7 +222,7 @@ export function WorkspaceRail({
             <div className="project-switcher">
               <div className="project-switcher-row">
                 <select
-                  aria-label="Project"
+                  aria-label={t("Project")}
                   title={selectedProject?.root || selectedProjectValue}
                   value={selectedProjectValue}
                   onChange={(event) => {
@@ -236,14 +236,14 @@ export function WorkspaceRail({
                     </option>
                   ))}
                 </select>
-                <button className="project-switcher-add" title="Add Project" type="button" onClick={() => { setMobileOpen(false); onAddProject(); }}>
+                <button className="project-switcher-add" aria-label={t("Add Project")} title={t("Add Project")} type="button" onClick={() => { setMobileOpen(false); onAddProject(); }}>
                   <Plus aria-hidden="true" size={16} strokeWidth={1.8} />
                 </button>
                 <button
                   className="project-switcher-add danger"
-                  title={removeDisabled
+                  title={t(removeDisabled
                     ? "Server default project — restart `zf web` to remove it"
-                    : "Remove Project from Workspace"}
+                    : "Remove Project from Workspace")}
                   type="button"
                   disabled={removeDisabled}
                   onClick={() => { setMobileOpen(false); onRemoveProject(); }}
@@ -285,7 +285,7 @@ export function WorkspaceRail({
                 <span className="muted">{channel.members?.length ?? 0}</span>
             </button>
           )) : channelsLoaded ? (
-            <span className="empty-text">No channels</span>
+            <span className="empty-text">{t("No channels")}</span>
           ) : (
             <button className="rail-nav-button" aria-label={t("Open Channels")} title={t("Open Channels")} type="button" onClick={() => openPage("channels")}>
               <span className="rail-nav-label">

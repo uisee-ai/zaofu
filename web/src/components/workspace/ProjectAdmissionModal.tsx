@@ -3,6 +3,7 @@ import { Code2, FolderOpen, KeyRound, LoaderCircle, Search, X } from "lucide-rea
 
 import type { WorkspaceProjectPathInspection } from "../../api/client";
 import type { OnboardingBackend } from "../../api/types";
+import { assistantName, projectEntryText } from "./projectEntryText";
 import { useUiPreferences } from "../../app/UiPreferences";
 
 export interface ProjectAdmissionDraft {
@@ -56,6 +57,11 @@ export function ProjectAdmissionModal({
   const root = draft.root.trim();
   const admission = inspection?.admission;
   const initializesProject = admission?.action === "initialize_project";
+  const actionName = admission && {
+    open: t("Open"), register: t("Register"), initialize_state: t("Initialize"),
+    initialize_project: t("Initialize"), blocked: t("Blocked"),
+  }[admission.action];
+  const actionLabel = admission && t(admission.label);
   const actionable = Boolean(
     actionReady
       && admission
@@ -75,8 +81,8 @@ export function ProjectAdmissionModal({
     ];
   const detectedLanguages = inspection?.project_profile.languages ?? [];
   const autoStackLabel = detectedLanguages.length
-    ? `Auto detect (${detectedLanguages.join(" + ")})`
-    : "Auto detect";
+    ? t("Auto detect ({languages})").replace("{languages}", detectedLanguages.join(" + "))
+    : t("Auto detect");
   const update = (patch: Partial<ProjectAdmissionDraft>) => {
     onDraftChange({ ...draft, ...patch });
   };
@@ -90,7 +96,7 @@ export function ProjectAdmissionModal({
       if (result.ok) {
         setCredential("");
       } else {
-        setAuthorizationError(result.reason || "Authorization failed.");
+        setAuthorizationError(result.reason || t("Authorization failed."));
       }
     } catch (err) {
       setAuthorizationError(err instanceof Error ? err.message : String(err));
@@ -102,20 +108,20 @@ export function ProjectAdmissionModal({
   return (
     <div className="modal-backdrop" role="presentation">
       <section
-        aria-label="Add/Open Project"
+        aria-label={t("Add/Open Project")}
         aria-modal="true"
         className="modal-panel project-admission-modal"
         role="dialog"
       >
         <div className="section-heading project-admission-heading">
           <div>
-            <h2>Add/Open Project</h2>
-            <span className="muted">default workspace</span>
+            <h2>{t("Add/Open Project")}</h2>
+            <span className="muted">{t("Default workspace")}</span>
           </div>
           <button
-            aria-label="Close"
+            aria-label={t("Close")}
             className="icon-button"
-            title="Close"
+            title={t("Close")}
             type="button"
             onClick={onClose}
           >
@@ -173,13 +179,13 @@ export function ProjectAdmissionModal({
               <div className="project-admission-access-label">
                 <KeyRound aria-hidden="true" size={16} strokeWidth={1.8} />
                 <span>
-                  <strong>Project access</strong>
+                  <strong>{t("Project access")}</strong>
                   <span className="muted">
                     {accessMode === "passcode"
-                      ? "Web session locked"
+                      ? t("Web session locked")
                       : accessMode === "token"
-                        ? "Web action token required"
-                        : "Server actions are read only"}
+                        ? t("Web action token required")
+                        : t("Server actions are read only")}
                   </span>
                 </span>
               </div>
@@ -192,10 +198,10 @@ export function ProjectAdmissionModal({
                   }}
                 >
                   <input
-                    aria-label={accessMode === "passcode" ? "Web passcode" : "Web action token"}
+                    aria-label={t(accessMode === "passcode" ? "Workspace passcode" : "Web action token")}
                     autoComplete="off"
                     className="filter-input"
-                    placeholder={accessMode === "passcode" ? "web passcode" : "action token"}
+                    placeholder={t(accessMode === "passcode" ? "Enter passcode" : "Enter action token")}
                     type="password"
                     value={credential}
                     onChange={(event) => setCredential(event.target.value)}
@@ -211,12 +217,12 @@ export function ProjectAdmissionModal({
                     ) : (
                       <KeyRound aria-hidden="true" size={16} strokeWidth={1.8} />
                     )}
-                    {accessMode === "passcode" ? "Unlock" : "Authorize"}
+                    {t(accessMode === "passcode" ? "Unlock" : "Authorize")}
                   </button>
                 </form>
               ) : null}
               {authorizationError ? (
-                <span className="compact-error" role="alert">{authorizationError}</span>
+                <span className="compact-error" role="alert">{projectEntryText(authorizationError, t)}</span>
               ) : null}
             </div>
           ) : null}
@@ -224,7 +230,7 @@ export function ProjectAdmissionModal({
             <p className="compact-error" data-testid="project-admission-error" role="alert">
               {error === "Project must be inside the private project directory" && privateProjectRoot
                 ? <>{t("Enter a folder name or a path inside")} <code>{privateProjectRoot}</code></>
-                : error}
+                : projectEntryText(error, t)}
             </p>
           ) : null}
 
@@ -241,22 +247,22 @@ export function ProjectAdmissionModal({
                   }`}
                   data-testid="project-admission-action"
                 >
-                  {admission?.action}
+                  {actionName}
                 </span>
-                <strong>{admission?.label}</strong>
-                <span className="muted">{admission?.reason}</span>
+                <strong>{actionLabel}</strong>
+                <span className="muted">{admission && projectEntryText(admission.reason, t)}</span>
               </div>
               <dl className="project-admission-facts">
                 <div>
-                  <dt>root</dt>
+                  <dt>{t("Project folder")}</dt>
                   <dd>{inspection.root_resolved}</dd>
                 </div>
                 <div>
-                  <dt>config</dt>
-                  <dd>{inspection.has_config ? inspection.config_path : "not present"}</dd>
+                  <dt>{t("Configuration file")}</dt>
+                  <dd>{inspection.has_config ? inspection.config_path : t("Not present")}</dd>
                 </div>
                 <div>
-                  <dt>state</dt>
+                  <dt>{t("State directory")}</dt>
                   <dd>{inspection.state_dir_resolved}</dd>
                 </div>
               </dl>
@@ -264,8 +270,13 @@ export function ProjectAdmissionModal({
                 <ul className="project-admission-diagnostics">
                   {inspection.diagnostics.map((diagnostic, index) => (
                     <li key={`${diagnostic.kind}-${index}`}>
-                      <span className="mono">{diagnostic.severity}</span>
-                      <span>{diagnostic.message}</span>
+                      <span>{diagnostic.severity === "STOP" ? t("Cannot proceed")
+                        : diagnostic.severity === "WARN" ? t("Warning") : t("Information")}</span>
+                      <details>
+                        <summary>{diagnostic.kind === admission?.reason
+                          ? t("Technical details") : projectEntryText(diagnostic.kind, t)}</summary>
+                        <code>{diagnostic.message}</code>
+                      </details>
                     </li>
                   ))}
                 </ul>
@@ -277,7 +288,7 @@ export function ProjectAdmissionModal({
                 >
                   <div className="project-admission-field-grid">
                     <label>
-                      <span>Project name</span>
+                      <span>{t("Project name")}</span>
                       <input
                         className="filter-input"
                         data-testid="project-name-input"
@@ -287,7 +298,7 @@ export function ProjectAdmissionModal({
                       />
                     </label>
                     <label>
-                      <span>Project stack</span>
+                      <span>{t("Project stack")}</span>
                       <select
                         className="filter-input"
                         data-testid="project-stack-select"
@@ -302,12 +313,12 @@ export function ProjectAdmissionModal({
                       </select>
                     </label>
                     <label className="project-admission-description">
-                      <span>Project brief <span className="muted">optional</span></span>
+                      <span>{t("Project brief")} <span className="muted">{t("optional")}</span></span>
                       <textarea
                         className="filter-input"
                         data-testid="project-description-input"
                         maxLength={2000}
-                        placeholder="Business context, target users, scope, and current stage"
+                        placeholder={t("Business context, target users, scope, and current stage")}
                         rows={3}
                         value={draft.description}
                         onChange={(event) => update({ description: event.target.value })}
@@ -315,7 +326,7 @@ export function ProjectAdmissionModal({
                     </label>
                   </div>
                   <fieldset className="project-provider-policy">
-                    <legend>Primary provider</legend>
+                    <legend>{t("Primary provider")}</legend>
                     <div className="project-provider-options">
                       {providerOptions.map((provider) => (
                         <button
@@ -329,9 +340,9 @@ export function ProjectAdmissionModal({
                           onClick={() => update({ backend: provider.id })}
                         >
                           <Code2 aria-hidden="true" size={15} strokeWidth={1.8} />
-                          <span>{provider.id}</span>
+                          <span>{assistantName(provider.id)}</span>
                           <span className={provider.detected ? "provider-ready" : "muted"}>
-                            {provider.detected ? "detected" : "not detected"}
+                            {t(provider.detected ? "Detected" : "Not detected")}
                           </span>
                         </button>
                       ))}
@@ -346,11 +357,11 @@ export function ProjectAdmissionModal({
                       onChange={(event) => update({ mixedEnabled: event.target.checked })}
                     />
                     <span>
-                      <strong>Mixed team</strong>
+                      <strong>{t("Mixed team")}</strong>
                       <span className="muted">
                         {mixedAvailable
-                          ? "Independent verify lanes use the other provider."
-                          : "Requires Codex and Claude Code on this host."}
+                          ? t("Use a different coding assistant to verify results independently.")
+                          : t("Requires both Codex and Claude Code.")}
                       </span>
                     </span>
                   </label>
@@ -360,14 +371,14 @@ export function ProjectAdmissionModal({
           ) : (
             <div className="project-admission-empty" data-testid="project-admission-empty">
               <FolderOpen aria-hidden="true" size={18} strokeWidth={1.6} />
-              <span className="muted">No path inspected</span>
+              <span className="muted">{t("No path inspected")}</span>
             </div>
           )}
         </div>
 
         <div className="action-row project-admission-actions">
           <button className="icon-button" type="button" onClick={onClose}>
-            Cancel
+            {t("Cancel")}
           </button>
           {admission && admission.action !== "blocked" ? (
             <button
@@ -382,7 +393,7 @@ export function ProjectAdmissionModal({
               ) : (
                 <FolderOpen aria-hidden="true" size={16} strokeWidth={1.8} />
               )}
-              {admission.label}
+              {actionLabel}
             </button>
           ) : null}
         </div>

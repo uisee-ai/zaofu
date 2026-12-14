@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
 
+test.use({ locale: "zh-CN" });
+
 test.skip(process.env.ZF_E2E_FRESH_ACCOUNT !== "1", "Requires an isolated fresh standalone workspace");
 
 test("local login, first use, and password change across two browsers", async ({ browser, page }) => {
@@ -33,24 +35,24 @@ test("local login, first use, and password change across two browsers", async ({
     await expect(wizard).toBeVisible();
     await page.getByTestId("welcome-backend-codex").click();
     await page.getByTestId("welcome-continue").click();
-    await expect(page.getByRole("heading", { name: "Environment" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "环境检查" })).toBeVisible();
     await page.reload();
-    await expect(page.getByRole("heading", { name: "Environment" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "环境检查" })).toBeVisible();
     const logout = await page.request.post("/auth/local/logout", { headers: { Origin: origin }, data: {} });
     expect(logout.ok()).toBeTruthy();
     await page.getByRole("button", { name: "跳过此步" }).click();
     await expect(page.getByRole("heading", { name: "登录本地工作区" })).toBeVisible();
     await signIn(page, "zaofu");
-    await expect(page.getByRole("heading", { name: "Environment" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "环境检查" })).toBeVisible();
     await page.getByRole("button", { name: "跳过此步" }).click();
-    await expect(page.getByRole("heading", { name: "Ready" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "设置完成" })).toBeVisible();
     await expect(page.getByTestId("welcome-action-token")).toHaveCount(0);
     const legacy = await page.request.post("/api/workspace/onboarding", {
       headers: { Origin: origin }, data: { action: "step", step: 3 },
     });
     expect(legacy.ok()).toBeTruthy();
     await page.reload();
-    await expect(page.getByRole("heading", { name: "Ready" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "设置完成" })).toBeVisible();
     await page.getByTestId("welcome-finish").click();
     await expect(wizard).toBeHidden();
     await second.goto("/");
@@ -58,11 +60,11 @@ test("local login, first use, and password change across two browsers", async ({
     await expect(second.locator(".rail-account .account-switcher summary")).toHaveAccessibleName("zaofu");
     await expect(second.getByTestId("welcome-wizard")).toHaveCount(0);
 
-    for (const button of ["Open zaofu", "Toggle Terminal"]) {
-      await page.getByRole("button", { name: button }).click();
-      const dialog = page.getByRole("dialog", { name: "Add/Open Project" });
+    for (const button of ["添加项目", "切换终端"]) {
+      await page.locator(button === "添加项目" ? ".project-init-panel" : ".topbar").getByRole("button", { name: button }).click();
+      const dialog = page.getByRole("dialog", { name: "添加或打开项目" });
       await expect(dialog).toBeVisible();
-      await dialog.getByRole("button", { name: "Close" }).click();
+      await dialog.getByRole("button", { name: "关闭" }).click();
     }
     await page.getByRole("button", { name: /^(Settings|设置)$/ }).click();
     await page.getByRole("button", { name: /^(Password|密码)$/ }).click();

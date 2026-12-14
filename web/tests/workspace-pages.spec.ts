@@ -130,17 +130,19 @@ test("locked Automation controls cannot run", async ({ page }) => {
 
 test("Delivery, Workflows and monitoring retain their main views in both themes and widths", async ({ page }, info) => {
   const { writes, errors } = await installWorkspacePages(page);
-  for (const [route, selector] of [["delivery", ".delivery-overview"], ["workflows", ".workflow-proposal-detail-head"], ["traces", ".trace-index-panel"], ["behavior-loop", ".loop-v2-page"]]) {
+  for (const [route, selector] of [["delivery", ".delivery-overview"], ["workflows", ".workflow-goal-context"], ["traces", ".trace-index-panel"], ["behavior-loop", ".loop-v2-page"]]) {
     await page.setViewportSize({ width: 1440, height: 1000 }); await open(page, route);
     await expect(page.locator(selector)).toBeVisible();
     if (route === "workflows") {
-      await expect(page.locator('.workflow-request-row')).toContainText("Align the workspace");
+      await expect(page.getByRole("region", { name: "Goal context" })).toContainText("Align the workspace");
+      await expect(page.getByRole("button", { name: "Approve and start" })).toBeEnabled();
+      await page.getByRole("button", { name: "Details", exact: true }).click();
       await expect(page.getByTestId("workflow-readiness")).toBeVisible();
-      await expect(page.getByTestId("workflow-approve-run")).toBeEnabled();
-      await expect(page.locator(".workflow-graph-disclosure")).not.toHaveAttribute("open", "");
-      await page.getByText("Workflow graph", { exact: true }).click();
+      await page.getByRole("button", { name: "Execution plan", exact: true }).click();
+      await expect(page.locator(".react-flow")).not.toBeVisible();
+      await page.getByTestId("workflow-plan-graph").click();
       await expect(page.locator(".react-flow")).toBeVisible();
-      await page.getByText("Workflow graph", { exact: true }).click();
+      await page.getByRole("button", { name: "Execution plan", exact: true }).click();
     }
     if (route === "traces") await expect(page.locator(".trace-index-panel")).toContainText("trace-ui");
     await page.screenshot({ path: info.outputPath(`${route}-desktop.png`) });
@@ -177,8 +179,9 @@ test("locked worker and workflow controls remain unavailable", async ({ page }) 
   await expect(drawer.getByRole("button", { name: "Drain", exact: true })).toBeDisabled();
   await page.keyboard.press("Escape");
   await open(page, "workflows");
+  await expect(page.getByRole("button", { name: "Approve and start" })).toBeDisabled();
+  await page.getByRole("button", { name: "Details", exact: true }).click();
   await expect(page.getByTestId("workflow-readiness")).toBeVisible();
-  await expect(page.getByTestId("workflow-approve-run")).toBeDisabled();
   expect(writes).toEqual([]); expect(errors).toEqual([]);
 });
 
@@ -262,7 +265,7 @@ test("Overview contains a populated execution flow within its card", async ({ pa
     await noOverflow(page);
     if (width === 1440 || width === 390) await page.screenshot({ path: info.outputPath(`overview-flow-${width}.png`) });
   }
-  await flow.getByRole("button", { name: /blocked \(side pocket\)/ }).click();
+  await flow.getByRole("button", { name: /Blocked tasks \(/ }).click();
   await expect(page).toHaveURL(/page=task/);
   await page.getByLabel("编辑任务", { exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Title", exact: true })).toHaveValue("Resolve missing acceptance evidence");
