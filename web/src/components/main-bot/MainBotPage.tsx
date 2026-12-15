@@ -689,7 +689,7 @@ export function MainBotPage({
   };
 
   const newChat = <NewChatActions key={effectiveThreadId} onCreate={scope => { closeMobileList(); void handleCreateThread(scope); }} />;
-  const hasTeamSummary = team.members.length > 0 || team.groups.length > 0;
+  const hasTeamSummary = team.members.length > 0 || team.groups.length > 0 || team.agenda.some(j => j.phase === "pending");
   const hasTimeline = renderedTurns.length > 0 || delivery.items.length > 0 || !!reviews.cards || hasTeamSummary;
   const showStart = runtime && !hasTimeline && !activeTurn && !reviews.hasDock && !receipts.items.length
     && !runtime.queue?.some(item => item.conversation_id === conversationId);
@@ -788,7 +788,7 @@ export function MainBotPage({
         />}
 
         <MainBotComposer
-          onBrowserCheck={overview?.browser_enabled ? () => openRightTabByUser("team") : undefined}
+          onBrowserCheck={overview?.browser_enabled ? () => { team.visit("browser"); openRightTabByUser("team"); } : undefined}
           key={workflowScope}
           startProject={showStart ? projectName || t("Workspace") : undefined}
           projectId={projectId}

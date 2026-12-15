@@ -57,6 +57,11 @@ test("team approvals survive refresh and only the current delivery can be accept
   await expect(page.getByTestId("mb-start-project")).toHaveCount(0);
   await page.getByTestId("team-open").click();
   await expect(page.getByTestId("team-panel")).toContainText("1 pending");
+  await page.getByRole("button",{name:/Show approval/}).click();
+  await expect(card).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(card).toBeVisible();
+  expect(submitted).toBe(false);
   await card.getByTestId("mb-approve-once-btn").click();
   await expect(card).toHaveCount(0);
   await page.getByTestId("open-walkthrough").click();
@@ -65,6 +70,7 @@ test("team approvals survive refresh and only the current delivery can be accept
   await expect(dialog).toContainText("Version one");
   await expect(page.getByTestId("walk-accept")).toHaveCount(0);
   await dialog.getByText("View latest").click();
+  await expect(dialog.getByTestId("team-outcome")).toHaveText("Approved · Net file changes: 1");
   await expect(dialog.getByTestId("walk-replay")).not.toContainText("ready");
   await expect(dialog.getByTestId("walk-drift")).toContainText("outside.txt");
   await expect(dialog.getByTestId("walk-accept")).toHaveCount(0);
@@ -111,6 +117,10 @@ test("schedule binds checkout and the message board only inserts an editable quo
   await page.goto("/?project=ui-review&page=chat");
   await id("team-open").click();
   await id("agenda-open").click();
+  await id("agenda-interview").click();
+  await id("agenda-message").fill("Clarify filters");
+  await id("agenda-timer").click();
+  await expect(id("agenda-message")).toHaveValue("");
   await id("agenda-delay").fill("15");
   await id("agenda-count").fill("2");
   await id("agenda-message").fill("Check orders");
@@ -126,5 +136,63 @@ test("schedule binds checkout and the message board only inserts an editable quo
   await id("feed-forward").click();
   await expect(id("team-panel").locator(".zt-message textarea")).toHaveValue(/turn-A.*\nReply from A/);
   expect(actions).toHaveLength(2);
+  expect(errors).toEqual([]);
+});
+
+test("a plan or board entry opens the exact turn and drafts stay with each recipient", async ({page})=>{
+  const {errors} = await installUiFixture(page);
+  const id=(key:string)=>page.getByTestId(key);
+  const members=["Lin","Yi","Xi","Su","Mo","An"].map((name,i)=>({
+    id:name, name:name==="Mo"?"Interview · a74b5901":name, branch:"qa/"+name, checkout_id:"tree-"+name, backend:"codex-headless", role:"review",
+    turns:[0,1].map(n=>({turn_id:name+n,state:"completed",active:false,created:`2026-12-15T01:0${i}:0${n}Z`,
+      purpose:name==="Mo"?"interview":"", interactions:[],answer:name+" reply "+n,message:"Check "+name+" "+n})),
+  }));
+  const job={id:"planned",phase:"dispatched",kind:"timer",backend:"codex-headless",count:1,delay:15,
+    message:"Check orders",branch:"qa/Lin",runs:[{turn:"Lin0",member:"Lin",at:1797296400}]};
+  await page.route("**/main-bot/overview*",route=>route.fulfill({json:{
+    default_thread_id:"parent",project_id:"ui-review",conversation_id:"kanban-agent:ui-review",
+    threads:[{thread_id:"parent",title:"Orders",has_team:true,bucket:"active"}],counts:{},child_activities:[],
+  }}));
+  let writes=0;
+  await page.route("**/main-bot/threads/parent/team",route=>{
+    if(route.request().method()!=="GET") writes++;
+    return route.fulfill({json:{members,agenda:[job]}});
+  });
+  await page.goto("/?project=ui-review&page=chat");
+  const summary=id("team-summary");
+  await expect(summary.locator("article")).toHaveCount(3);
+  await summary.getByText("Show 3 more").click();
+  await expect(summary.locator("article")).toHaveCount(6);
+  await summary.getByText("Show less").click();
+  await id("team-open").click();
+  const panel=id("team-panel");
+  const member=(name:string)=>id("team-member").filter({hasText:"qa/"+name});
+  const input=panel.locator(".zt-message textarea");
+  await id("team-search").fill("Interview");
+  await expect(id("team-member")).toHaveCount(1);
+  await expect(id("team-member")).toContainText("qa/Mo");
+  await id("team-search").fill("qa/Yi");
+  await expect(id("team-member")).toHaveCount(1);
+  await member("Yi").click();
+  await input.fill("Private draft for Yi");
+  await member("Lin").click();
+  await expect(input).toHaveValue("");
+  await input.fill("Draft for Lin");
+  await member("Yi").click();
+  await expect(input).toHaveValue("Private draft for Yi");
+  await page.setViewportSize({width:390,height:700});
+  if (!await panel.isVisible()) await id("team-open").click();
+  await id("agenda-open").click();
+  await id("agenda-run").click();
+  const turn=panel.locator("article[aria-current=true]");
+  await expect(turn).toHaveAttribute("data-turn","Lin0");
+  await expect(turn).toContainText("Lin reply 0");
+  await expect(turn).toBeInViewport({ratio:0.8});
+  await id("team-feed-tab").click();
+  await id("team-feed").locator("article").filter({hasText:"Mo reply 0"}).getByRole("button",{name:/Interview/}).click();
+  await expect(turn).toHaveAttribute("data-turn","Mo0");
+  await expect(turn).toBeInViewport({ratio:0.8});
+  expect(await panel.evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
+  expect(writes).toBe(0);
   expect(errors).toEqual([]);
 });

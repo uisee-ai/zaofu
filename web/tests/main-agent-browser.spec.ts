@@ -15,6 +15,10 @@ test("browser check needs a reviewed checkout and restores the receipt after rel
     policy: { runtime: "native", container_engine: "podman", recording: "off", timeout_seconds: 300 } };
   const run = { id: "r1", backend: "codex-headless", status: "passed", binding, created: "2026-12-14T01:00:00Z" };
   let starts = 0;
+  const steps = ["seed","filter","clear","reload"].map((op,i)=>({
+    op, items:i===1 ? 1 : 2, ok:true, elapsed_ms:10, dataHash:"abc"+i, status:"", owner:"",
+    png:"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  }));
   await page.route("**/main-bot/overview*", route => route.fulfill({ json: {
     browser_enabled: true, default_thread_id: "parent", project_id: "ui-review", conversation_id: "kanban-agent:ui-review",
     threads: [{thread_id:"parent", title:"Orders", bucket:"active"}], counts:{}, child_activities:[],
@@ -32,7 +36,11 @@ test("browser check needs a reviewed checkout and restores the receipt after rel
         expect(body.request_id).toBeTruthy();
         starts++;
         return route.fulfill({json: run});
-      case "read": return route.fulfill({json: {...run, stale: true, digest: "sha256:receipt"}});
+      case "read": return route.fulfill({json: {...run, stale: true, digest: "sha256:receipt", attempts:[
+        {mode:"model",engine:"agent-browser",status:"failed",duration_ms:30,
+          steps:[steps[0],steps[1],{...steps[2],ok:false,items:1}]},
+        {mode:"fallback",engine:"playwright",status:"passed",duration_ms:40,steps},
+      ]}});
       default: return route.fulfill({json: {enabled:true, runs:starts ? [run] : []}});
     }
   });
@@ -54,5 +62,17 @@ test("browser check needs a reviewed checkout and restores the receipt after rel
   if (!(await id("team-panel").isVisible())) await id("team-open").click();
   await id("browser-read").click();
   await expect(page.locator(".zb-proof")).toContainText("Historical evidence only");
+  const current=id("browser-current-step");
+  await expect(current).toHaveText("Clear · Failed");
+  await expect(id("browser-step").nth(2)).toHaveAttribute("aria-pressed","true");
+  await id("browser-step").nth(1).click();
+  await expect(current).toHaveText("Filter · Passed");
+  await page.getByRole("button",{name:/Fallback · playwright/}).click();
+  await expect(current).toHaveText("Reload · Passed");
+  await page.setViewportSize({width:390,height:844});
+  await page.getByRole("button",{name:/Model · agent-browser/}).click();
+  await expect(current).toHaveText("Clear · Failed");
+  await expect(page.locator(".zb-frame img")).toHaveAttribute("alt","Clear");
+  expect(await page.locator(".zb-proof").evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
   expect(starts).toBe(1);
 });

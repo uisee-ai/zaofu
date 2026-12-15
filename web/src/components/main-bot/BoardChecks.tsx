@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Download, MonitorCheck, X } from "lucide-react";
+import { Download, MonitorCheck, X, Image as ImageIcon, Play, CheckCircle2, XCircle, ArrowUpRight } from "lucide-react";
 import { mbFetch, type ChatWorktree } from "../../api/mainBotClient";
 import { type AgentTeam, teamRequestId, useTeamText } from "./useAgentTeam";
 import { GoalList, RepairBrief } from "./RepairGoal";
@@ -42,49 +42,88 @@ function Evidence({run, close, download, team, trees}: {team: AgentTeam; trees:C
   const labels: Record<string, string> = {create:l("创建工单","Create"), refresh:l("首次刷新","First reload"),
     edit:l("修改状态","Edit status"), seed: l("创建工单","Create"), filter: l("组合筛选","Filter"),
     clear: l("清除筛选","Clear"), reload: l("刷新","Reload")};
-  const [index, setIndex] = useState(0);
-  const [op, select] = useState(persistence ? "reload" : "filter");
+  const [index, setIndex] = useState(()=>{
+    if (run.status!=="failed") return 0;
+    return Math.max(0,run.attempts?.findIndex(a=>a.status==="failed") ?? -1);
+  });
+  const [op, select] = useState("");
+  const [recording,play] = useState(false);
   const attempt = run.attempts?.[index];
-  const step = attempt?.steps?.find(s => s.op === op) ?? attempt?.steps?.at(-1);
-  const last = attempt?.steps?.at(-1);
+  const steps = attempt?.steps || [];
+  const step = steps.find(s=>s.op===op) || steps.find(s=>!s.ok) || steps.at(-1);
+  const last = steps.at(-1);
+  const tree=trees.find(t=>t.id===run.binding.checkout_id);
+  const reviewed = team.goals.some(g=>g.source===run.id || g.history?.some(h=>h.source===run.id));
+  const title = spec?.entry || (persistence ? l("工单创建与编辑","Create and edit") : l("工单筛选与清除","Issue board reset"));
+  const canRepair=!spec && run.status==="failed" && run.digest && !run.stale && !reviewed;
+  const label=(s:Step,i:number)=>{
+    const instruction=spec?.steps[i];
+    if (!instruction) return labels[s.op] || s.op;
+    const actions:Record<string,string>={fill:l("填写","Fill"),click:l("点击","Click"),expect:l("核对","Expect"),reload:labels.reload};
+    const {action,selector,value}=instruction;
+    return [actions[action] || action,action==="expect" ? value : selector].filter(Boolean).join(" ");
+  };
   return <dialog className="zt-walk zb-proof" ref={dialog} onClose={close} aria-label={l("浏览器验证回执","Browser receipt")}>
-    <div className="zt-row">
-      <strong>{provider(run.backend)} · {spec?.entry || (persistence ? l("工单创建与编辑","Create and edit") : l("工单筛选与清除","Issue board reset"))}</strong>
+    <header className="zb-top">
+      <div><small>{l("浏览器验证","Browser check")}　/　{provider(run.backend)}</small>
+        <h2>{title} <span className="zt-status" data-tone={run.status==="passed"?"done":run.status==="failed"?"error":""}>
+          {l(states[run.status]||run.status,run.status)}</span></h2></div>
       {run.digest && <button data-testid="browser-html" onClick={download}><Download size={15}/>HTML</button>}
       <button onClick={close} aria-label={l("关闭","Close")}><X size={16}/></button>
-    </div>
-    <p>{l(states[run.status] || run.status, run.status)} · {run.calls?.length ?? 0} MCP · {run.binding.node} · HEAD {run.binding.head.slice(0,8)} · tree {run.binding.tree.slice(0,8)}</p>
-    {run.stale && <p role="alert">{l("工作树或策略已变化，仅供查阅。","Checkout or policy changed. Historical evidence only.")}</p>}
-    {!spec && run.status === "failed" && run.digest && !run.stale && !team.goals.some(g => g.source === run.id || g.history?.some(h=>h.source===run.id)) &&
-      <RepairBrief persistence={persistence} team={team} tree={trees.find(t => t.id === run.binding.checkout_id)}
-        source={run.id} digest={run.digest} provider={provider(run.backend)} close={close}/>}
-    {run.reason && <p>{run.reason}</p>}
-    <div className="zb-tabs">{run.attempts?.map((a, i) =>
-      <button key={a.mode} aria-pressed={index === i} onClick={() => setIndex(i)}>
-        {a.mode === "model" ? l("模型操作","Model") : a.mode === "fallback" ? l("备用接替","Fallback") : l("独立重放","Replay")}
+    </header>
+    <small>{tree?.branch || tree?.name || run.binding.checkout_id} · {run.binding.head.slice(0,8)} · {run.calls?.length ?? 0} MCP</small>
+    {run.stale && <p className="zb-alert" role="alert">{l("工作树或策略已变化，仅供查阅。","Checkout or policy changed. Historical evidence only.")}</p>}
+    <div className="zb-tabs">{run.attempts?.map((a,i)=>
+      <button key={a.mode} aria-pressed={index===i} onClick={()=>{setIndex(i);select("");play(false);}}>
+        {a.mode==="model" ? l("模型操作","Model") : a.mode==="fallback" ? l("备用接替","Fallback") : l("独立重放","Replay")}
         {" · "}{a.engine} · {l(states[a.status] || a.status, a.status)}
       </button>)}</div>
-    {attempt && <small>{attempt.version} · {attempt.chrome} · {(attempt.duration_ms/1000).toFixed(1)} s {attempt.reason}</small>}
-    <div className="zb-tabs">{attempt?.steps?.map((s, i) =>
-      <button key={s.op} onClick={() => select(s.op)} aria-pressed={step === s}>
-        {i+1}　{spec?.steps[i]?.action || labels[s.op]} {spec ? "" : "· "+s.items} {s.ok ? "✓" : "×"}
-      </button>)}</div>
-    {step && <>
-      <div className="zt-row"><strong>{spec ? Object.values(spec.steps[Number(step.op.slice(-1))-1] || {}).join(" · ") : persistence ? <>{l("工单状态","Ticket status")} · {step.ticket_status || "—"} · {step.ticket_id_hash?.slice(0,10)}</>
-        : <>{step.owner || l("全部负责人","All owners")} · {step.status || l("全部状态","All statuses")}</>}</strong>
-        <small>{step.elapsed_ms} ms · SHA-256 {step.dataHash.slice(0,12)}</small></div>
-      <img src={"data:image/png;base64,"+step.png} alt={labels[step.op] || step.op}/>
-    </>}
-    {last?.mediaError && <small>{l("录屏不可用","Recording unavailable")}</small>}
-    {last?.video && <details><summary>{l("查看录屏","Recording")}</summary>
-      <video controls preload="metadata" src={"data:video/webm;base64,"+last.video}/></details>}
-    <small>{run.digest}</small>
+    {run.reason && !steps.some(s=>!s.ok) && <p role="alert">{run.reason}</p>}
+    <div className="zb-layout">
+      <section className="zb-frame">
+        {step && <>
+          <div className="zt-row"><strong data-testid="browser-current-step">
+            {label(step,steps.indexOf(step))} · {step.ok ? l("通过","Passed") : l("断言失败","Failed")}
+          </strong>
+          {last?.video && <button className="zb-play" aria-pressed={recording} onClick={()=>play(!recording)}>
+            {recording ? <><ImageIcon size={14}/>{l("截图","Screenshot")}</> : <><Play size={14}/>{l("查看录屏","Recording")}</>}</button>}</div>
+          {recording && last?.video ? <video controls autoPlay muted playsInline src={"data:video/webm;base64,"+last.video}/>
+            : <img src={"data:image/png;base64,"+step.png} alt={label(step,steps.indexOf(step))}/>}
+          <div className="zt-row"><strong>{spec ? Object.values(spec.steps[steps.indexOf(step)]||{}).join(" · ")
+            : persistence ? <>{l("工单状态","Ticket status")} · {step.ticket_status || "—"} · {step.ticket_id_hash?.slice(0,10)}</>
+            : <>{step.owner || l("全部负责人","All owners")} · {step.status || l("全部状态","All statuses")}</>}</strong>
+            <small title={step.dataHash}>{step.elapsed_ms} ms · SHA-256 {step.dataHash.slice(0,10)}</small></div>
+        </>}
+        {last?.mediaError && <small>{l("录屏不可用","Recording unavailable")}</small>}
+        {!step && <p>{attempt?.reason || l("暂无步骤截图","No step captured")}</p>}
+      </section>
+      <aside>
+        <div className="zt-row"><strong>{l("验证步骤","Steps")}</strong>
+          <small>{steps.filter(s=>s.ok).length} / 4 {l("通过","passed")}</small></div>
+        <div className="zb-tabs zb-steps">{steps.map((s,i)=>
+          <button data-testid="browser-step" data-ok={s.ok} key={s.op} aria-pressed={step===s}
+            onClick={()=>{select(s.op);play(false);}}>
+            <span>{i+1}</span><b>{label(s,i)}</b>
+            {!spec && <small>{s.items} {l("条","items")}</small>}
+            {s.ok ? <CheckCircle2 size={16} aria-label={l("通过","Passed")}/> : <XCircle size={16} aria-label={l("失败","Failed")}/>}
+          </button>)}</div>
+        {steps.some(s=>!s.ok) && <p className="zb-alert">{spec ? l("页面与预期不符，请核对步骤和截图。","Review the step against the captured page.") :
+          persistence ? l("刷新前后的工单内容或状态不符合预期。","The ticket or persisted state did not match.") :
+          l("核对两个筛选条件和工单数量，预期为 2 → 1 → 2 → 2。","Check both filters and the expected counts 2 → 1 → 2 → 2.")}</p>}
+        {attempt && <small>{attempt.version} · {(attempt.duration_ms/1000).toFixed(1)} s</small>}
+      </aside>
+    </div>
+    {canRepair && <RepairBrief persistence={persistence} team={team} tree={tree}
+      source={run.id} digest={run.digest!} provider={provider(run.backend)} close={()=>{close();team.visit("browser");}}/>}
+    <details className="zb-meta"><summary>{l("环境与回执摘要","Runtime and digests")}</summary>
+      <small>{run.binding.node} · {attempt?.chrome} · HEAD {run.binding.head} · tree {run.binding.tree}</small>
+      <small>{attempt?.reason || run.reason}</small><code>{run.digest}</code></details>
   </dialog>;
 }
 
 import { optionsFor, ProviderOptions, type Backend } from "./ProviderOptions";
 
-export function BoardChecks({team, trees, checkout, providers}: {providers?: Backend[]; team: AgentTeam; trees: ChatWorktree[]; checkout?: string}) {
+export function BoardChecks({team, trees, checkout, providers, visible, recent}: {visible:boolean; recent:boolean; providers?: Backend[]; team: AgentTeam; trees: ChatWorktree[]; checkout?: string}) {
   const l = useTeamText();
   const [feed, show] = useState<Feed>();
   const options = optionsFor(providers, "browser");
@@ -142,10 +181,12 @@ export function BoardChecks({team, trees, checkout, providers}: {providers?: Bac
       }
     } catch (e) { warn(String(e)); } finally { lock(false); }
   }
-  if (!feed?.enabled) return error ? <div role="alert">{error}</div> : null;
+  if (!feed?.enabled) return visible ? <p role={error ? "alert" : "status"}>{error || (feed ?
+    l("项目未启用浏览器验证。","Browser checks disabled.") : l("正在加载验证记录…","Loading checks…"))}</p> : null;
   const b = preview?.binding;
   const recordings: Record<string, string> = {always:"全程", on_failure:"仅失败时保留", off:"关闭"};
-  return <section className="zt-block zt-form" data-testid="browser-checks">
+  return <>
+    <section className="zb-controls zt-form" hidden={!visible} data-testid="browser-checks">
     <div className="zt-row"><strong className="zt-title"><MonitorCheck size={16}/>{l("浏览器验证","Browser check")}</strong>
       <small>{scenario === journey ? feed?.policy?.journey?.entry : scenario === persist ? l("工单创建与编辑","Create and edit") : l("工单筛选与清除","Issue board reset")}</small></div>
     <GoalList team={team}/>
@@ -155,15 +196,15 @@ export function BoardChecks({team, trees, checkout, providers}: {providers?: Bac
         <option value={reset}>{l("工单筛选与清除","Issue board reset")}</option>
         <option value={persist}>{l("创建、编辑与刷新","Create, edit and reload")}</option>
       </select></label>
-      <div className="zt-pair">
+      <div className="zb-inputs">
         <label>{l("工具","Provider")}<select data-testid="browser-backend" disabled={busy} value={backend} onChange={e => setBackend(e.target.value)}>
           <ProviderOptions options={options}/>
         </select></label>
-        <label>{l("工作树","Worktree")}<select disabled={busy} value={id} onChange={e => setTree(e.target.value)}>
+        <label>{l("工作树","Worktree")}<select data-testid="browser-tree" disabled={busy} value={id} onChange={e => setTree(e.target.value)}>
           {trees.map(t => <option key={t.id} value={t.id}>{t.branch || t.name} · {t.head.slice(0,7)}</option>)}
         </select></label>
       </div>
-      <button data-testid="browser-preview" disabled={busy || !current || !backend} onClick={() => act("preview")}>{l("核对验证范围","Review scope")}</button>
+      <button className="zt-primary" data-testid="browser-preview" disabled={busy || !current || !backend} onClick={() => act("preview")}>{l("核对验证范围","Review scope")}</button>
     </>}
     {b && !running && <>
       <strong>{provider(backend)} · {current?.branch || current?.name} · {b.head.slice(0,8)}</strong>
@@ -182,14 +223,30 @@ export function BoardChecks({team, trees, checkout, providers}: {providers?: Bac
       </div>
     </>}
     {error && <div role="alert">{error}</div>}
-    {feed.runs?.map(run => <div className="zt-row" key={run.id} data-run={run.status}>
-      <span>{provider(run.backend)} · {l(states[run.status] || run.status, run.status)}
-        {run.progress && active(run) && <small>{run.progress.mode === "model" ? "agent-browser" : "Playwright"}
-          {" · "}{run.progress.completed}/4</small>}
-        <small>{run.binding.scenario === journey ? run.binding.policy.journey?.entry : run.binding.scenario === persist ? l("创建与编辑","Create and edit") : l("筛选与清除","Filter and reset")} · {new Date(run.created).toLocaleString()} · {run.binding.tree.slice(0,7)}</small></span>
-      {active(run) ? <button disabled={busy || run.status === "stopping"} onClick={() => act("stop",run)}>{l("停止","Stop")}</button>
-        : <button disabled={busy} data-testid="browser-read" onClick={() => act("read",run)}>{l("查看回执","Evidence")}</button>}
-    </div>)}
-    {proof && <Evidence run={proof} team={team} trees={trees} close={() => open(undefined)} download={() => act("report",proof)}/>}
-  </section>;
+    </section>
+    {(visible || recent) && !!feed.runs?.length && <section className="zb-list">
+      <div className="zt-row"><strong>{visible ? l("验证记录","History") : l("最近验证","Last check")}</strong>
+        {!visible && <button className="zt-quiet" onClick={()=>team.visit("browser")}>{l("全部","All")} <ArrowUpRight size={14}/></button>}
+      </div>
+      {!visible && error && <div role="alert">{error}</div>}
+      {(visible ? feed.runs : feed.runs.slice(0,1)).map(run=>
+        <div className="zb-run" key={run.id} data-run={run.status}>
+          <div className="zt-row"><b>{run.binding.scenario===journey ? run.binding.policy.journey?.entry :
+            run.binding.scenario===persist ? l("创建与编辑","Create and edit") : l("筛选与清除","Filter and reset")}</b>
+            <span className="zt-status" data-tone={run.status==="passed"?"done":run.status==="failed"?"error":active(run)?"live":""}>
+              {l(states[run.status] || run.status,run.status)}
+            </span></div>
+          {run.progress && active(run) && <div>
+            <small>{run.progress.mode==="model"?"agent-browser":"Playwright"} · {run.progress.completed}/4</small>
+            <progress max={4} value={run.progress.completed}/></div>}
+          <div className="zt-row">
+            <small>{provider(run.backend)} · {trees.find(t=>t.id===run.binding.checkout_id)?.branch || run.binding.tree.slice(0,7)}
+              <br/>{new Date(run.created).toLocaleString()} · {run.binding.tree.slice(0,7)}</small>
+            {active(run) ? <button disabled={busy || run.status==="stopping"} onClick={()=>act("stop",run)}>{l("停止","Stop")}</button>
+              : <button disabled={busy} data-testid="browser-read" onClick={()=>act("read",run)}>{l("查看回执","Evidence")}</button>}
+          </div>
+        </div>)}
+    </section>}
+    {proof && <Evidence run={proof} team={team} trees={trees} close={()=>open(undefined)} download={()=>act("report",proof)}/>}
+  </>;
 }

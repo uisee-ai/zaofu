@@ -4,9 +4,10 @@ import { mbFetch } from "../../api/mainBotClient";
 import type { WebChatInteraction } from "../../api/types";
 import { useUiPreferences } from "../../app/UiPreferences";
 
+export type TeamSection = "members" | "agenda" | "browser" | "feed";
 export type Comparison = {group: string} | {message_id: string; checkout_id: string; excerpt: string};
 export type Schedule = {
-  id:string; phase:string; armed:boolean; related?:string; message:string; branch:string; checkout_id:string;
+  id:string; phase:string; armed:boolean; related?:string; related_turn?:string; message:string; branch:string; checkout_id:string;
   count:number; delay:number; due:number; expires:number; reason?:string; kind:"after"|"timer"; backend:string;
   runs:{turn:string;member:string;at:number}[];
 };
@@ -41,7 +42,11 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
   current.current = scope;
   const [feed, setFeed] = useState<{scope: string; members: Member[]; groups: Group[]; goals: RepairGoal[]; agenda:Schedule[]}>();
   const [modal, show] = useState<{scope: string; value: Comparison}>();
-  const [focus, pin] = useState({scope, member: ""});
+  const [page, navigate] = useState<{scope:string; section:TeamSection}>({scope,section:"members"});
+  const visit = (section:TeamSection) => {
+    if (current.current === scope) navigate({scope,section});
+  };
+  const [focus, pin] = useState({scope, member: "", turn: ""});
   const compare = (value?: Comparison) => {
     if (current.current === scope) show(value && {scope, value});
   };
@@ -78,7 +83,7 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
     }
   }, [project, path, scope]);
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled && !running) return;
     void refresh();
     const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, running ? 1500 : 10000);
     window.addEventListener("focus", refresh);
@@ -139,15 +144,19 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
     });
     request.current = undefined;
     if (!reply.ok) throw new Error(reply.reason || "Team action failed.");
-    if (body.action==="interview" && reply.member && current.current===scope) pin({scope,member:reply.member});
+    if ((body.action==="interview" || body.action==="dispatch") && reply.member && current.current===scope) {
+      pin({scope,member:reply.member,turn:""});
+      visit("members");
+    }
   });
   const stop = (turn: TeamTurn) => perform(() => controlWebChatTurn(project, turn.turn_id, {
     operation: "cancel", idempotency_key: "team-stop-" + turn.turn_id, expected_attempt_id: turn.current_attempt_id,
   }));
   return { members, goals, agenda, approvals, act, refresh, stop, running, path, project, parent,
     compare, comparison: modal?.scope === scope ? modal.value : undefined,
-    groups: feed?.scope === scope ? feed.groups : [], focused: focus.scope === scope ? focus.member : "",
-    focus: (member: string) => pin({scope, member}),
+    groups: feed?.scope === scope ? feed.groups : [], selection: focus.scope === scope ? focus : undefined,
+    section: page.scope === scope ? page.section : "members" as TeamSection, visit,
+    focus: (member: string, turn="") => { pin({scope, member, turn}); visit("members"); },
     busy: busy === scope, error: (problem.scope === scope && problem.message)
       || (fetchError.scope === scope ? fetchError.message : "") };
 }
