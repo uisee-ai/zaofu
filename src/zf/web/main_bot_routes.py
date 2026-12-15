@@ -679,7 +679,8 @@ def build_main_bot_router(
             parts = turns.replay_parts(turn_id, after_seq=0, limit=100).get("items") or []
         except AgentTurnNotFound:
             raise HTTPException(404, "turn not found") from None
-        return JSONResponse(build_turn_diagnostics(turn, parts=parts))
+        events = event_log_from_project(ctx.state_dir, config=ctx.config).read_all()
+        return JSONResponse(build_turn_diagnostics(turn, parts=parts, events=events))
 
     @router.get("/api/projects/{project_id}/main-bot/threads/{thread_id}/checkpoints")
     def get_checkpoints(project_id: str, thread_id: str) -> JSONResponse:

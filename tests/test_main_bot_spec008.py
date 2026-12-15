@@ -632,3 +632,34 @@ def test_main_bot_overview_merges_default_and_canonical_project_alias(
         assert "thr-alias-visible" in tids
         assert "kanban:default" not in tids
 
+
+def test_turn_diagnostics_reports_only_bound_provider_usage(tmp_path):
+    from zf.core.events import EventLog, EventWriter
+
+    root, state = _setup_state(tmp_path)
+    store = AgentTurnStore(state)
+    turn, _ = store.submit(project_id="default", conversation_id="kanban-agent:default",
+                           thread_id="kanban:default", backend="codex-headless",
+                           permission_profile="read_only", idempotency_key="usage")
+    tid = turn["turn_id"]
+    claim = store.claim(tid, owner="worker")
+    store.settle(claim, state="completed")
+    writer = EventWriter(EventLog(state / "events.jsonl"))
+    scope = dict(run_id=tid, thread_id=turn["thread_id"], project_id="default",
+                 conversation_id=turn["conversation_id"], backend="codex-headless")
+    with TestClient(create_app(state, project_root=root)) as client:
+        def counters():
+            response = client.get(f"/api/projects/default/main-bot/turns/{tid}/diagnostics")
+            assert response.status_code == 200
+            data = response.json()
+            return data["tokens_in"], data["tokens_out"]
+
+        assert counters() == (None, None)
+        usage = {"tokenUsage": {"last": {"inputTokens": 14, "outputTokens": 0},
+                                "total": {"inputTokens": 314, "outputTokens": 83}}}
+        for overrides in ({"run_id": "other"}, {"thread_id": "other"}, {"project_id": "other"}):
+            writer.emit("agent.session.run.completed", actor="web",
+                        payload={**scope, **overrides, "usage": usage})
+        assert counters() == (None, None)
+        writer.emit("agent.session.run.completed", actor="web", payload={**scope, "usage": usage})
+        assert counters() == (14, 0)

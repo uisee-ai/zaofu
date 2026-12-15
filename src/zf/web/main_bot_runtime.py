@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import threading
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
@@ -21,6 +22,8 @@ from zf.core.config.provider_registry import (
     get_provider_descriptor,
     resolve_cli_binary,
 )
+from zf.core.events import ZfEvent
+from zf.runtime.provider_usage import normalize_provider_usage
 from zf.core.security.redaction import redact_obj, redact_text
 from zf.web.agent_artifact_store import AgentArtifactStore
 from zf.web.agent_runtime_db import connect, digest_json, transaction, utc_now
@@ -610,14 +613,19 @@ def hydrate_recent_turn_parts(
     return hydrated
 
 
-def build_turn_diagnostics(turn: Mapping[str, Any], parts: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+def build_turn_diagnostics(
+    turn: Mapping[str, Any], parts: list[dict[str, Any]] | None = None, *, events: Sequence[ZfEvent] = (),
+) -> dict[str, Any]:
     """Build LoopForge-inspired staged failure/execution diagnostics for any turn."""
     state = str(turn.get("state") or "")
     reason = str(turn.get("terminal_reason") or "")
     lower = reason.lower()
     stage = "execution"
     remediation = "Retry this turn or inspect the latest tool output."
-    if any(tok in lower for tok in ("unavailable", "not found", "binary", "cli")):
+    if "sandbox" in lower:
+        stage = "orchestration"
+        remediation = "Check the host sandbox prerequisites for the selected provider."
+    elif any(tok in lower for tok in ("unavailable", "not found", "binary", "cli")):
         stage = "setup"
         remediation = "Verify the selected coding CLI is installed on PATH or switch to an available provider."
     elif any(tok in lower for tok in ("auth", "login", "401", "403", "token", "oauth")):
@@ -629,14 +637,29 @@ def build_turn_diagnostics(turn: Mapping[str, Any], parts: list[dict[str, Any]] 
     elif any(tok in lower for tok in ("timeout", "timed out", "connection", "eof", "broken pipe")):
         stage = "connection"
         remediation = "Check local provider process health; avoid blind resend if input delivery was unknown."
-    elif any(tok in lower for tok in ("sandbox", "permission", "drift")):
+    elif any(tok in lower for tok in ("permission", "drift")):
         stage = "orchestration"
         remediation = "Review permission profile or retry with full access (`workspace_writer`)."
     elif any(tok in lower for tok in ("json", "protocol", "rpc", "acp")):
         stage = "protocol"
         remediation = "Inspect provider stderr or upgrade the CLI to a verified protocol version."
+
+    counters = {}
+    for event in reversed(events):
+        if event.type not in {"agent.session.run.completed", "agent.session.run.failed", "agent.session.run.started"}:
+            continue
+        payload = event.payload
+        if payload.get("run_id") != turn.get("turn_id") or any(
+            payload.get(key) != turn.get(key) for key in ("project_id", "thread_id", "conversation_id", "backend")
+        ):
+            continue
+        if event.type != "agent.session.run.started":
+            counters = normalize_provider_usage(payload.get("usage"), backend=turn["backend"])["turn"]
+        break
     return {
         "schema_version": "main-bot-diagnostics.v1",
+        "tokens_in": counters.get("input_tokens"),
+        "tokens_out": counters.get("output_tokens"),
         "turn_id": str(turn.get("turn_id") or ""),
         "backend": str(turn.get("backend") or ""),
         "state": state,

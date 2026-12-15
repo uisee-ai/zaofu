@@ -642,7 +642,7 @@ def _headless_failure_class(status: str) -> str:
     return "provider_turn_failed"
 
 
-def _codex_sandbox_preflight_error(args: list[str], security: dict[str, str]) -> str:
+def _codex_sandbox_preflight_error(args: list[str], security: dict[str, str], cwd: Path) -> str:
     sandbox = str(security.get("sandbox") or "")
     if sandbox == "danger-full-access":
         return ""
@@ -650,24 +650,15 @@ def _codex_sandbox_preflight_error(args: list[str], security: dict[str, str]) ->
         return ""
     if not args or Path(args[0]).name != "codex":
         return ""
-    unshare = shutil.which("unshare")
-    if not unshare:
+    from zf.runtime.provider_sandbox import probe_codex_sandbox
+
+    profiles = {"read-only": ":read-only", "workspace-write": ":workspace"}
+    if sandbox not in profiles:
+        return f"Unsupported Codex sandbox configuration: {sandbox}"
+    probe = probe_codex_sandbox(cwd, codex=args[0], permission_profile=profiles[sandbox])
+    if probe["returncode"] == 0:
         return ""
-    try:
-        probe = subprocess.run(
-            [unshare, "-n", "true"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            timeout=5,
-            check=False,
-        )
-    except Exception:
-        return ""
-    text = f"{probe.stdout}\n{probe.stderr}"
-    if probe.returncode == 0 or "operation not permitted" not in text.lower():
-        return ""
-    detail = _tail(text, limit=600)
+    detail = _tail(probe["stderr"] or probe["stdout"], limit=600)
     return _codex_sandbox_error_with_hint(
         f"Codex sandbox unsupported for sandbox={sandbox}: {detail}"
     )
@@ -677,6 +668,7 @@ def _is_codex_sandbox_unsupported_error(error: str) -> bool:
     text = error.lower()
     return (
         "bwrap: loopback" in text
+        or "bwrap: no permissions to create a new namespace" in text
         or "failed rtm_newaddr" in text
         or ("unshare" in text and "operation not permitted" in text)
     )
@@ -698,10 +690,7 @@ def _codex_failure_status(error: str) -> str:
 
 
 def _codex_sandbox_error_with_hint(error: str) -> str:
-    hint = (
-        "Fix host namespace/bubblewrap support, or for an explicitly trusted local "
-        "smoke set ZF_KANBAN_AGENT_CODEX_HEADLESS_SANDBOX=danger-full-access and restart webkanban."
-    )
+    hint = "Run zf doctor provider --backend codex and check the host sandbox prerequisites."
     if hint in error:
         return error
     return f"{error}\n{hint}"
@@ -824,19 +813,7 @@ class CodexHeadlessBackend:
         security_config = codex_security_config_for_profile(
             permission_profile, env=_INVESTIGATION_ENV if strict_read_only else _REVIEW_ENV if review else None,
         )
-        preflight_error = _codex_sandbox_preflight_error(args, security_config)
-        if preflight_error and (review or strict_read_only):
-            # Some Codex builds can enforce read-only even when bare unshare is unavailable.
-            try:
-                probe = subprocess.run(
-                    [args[0], "sandbox", "-c", 'sandbox_mode="read-only"', "--", "true"],
-                    cwd=cwd, capture_output=True, timeout=10,
-                )
-            except (OSError, subprocess.TimeoutExpired):
-                pass
-            else:
-                if probe.returncode == 0:
-                    preflight_error = ""
+        preflight_error = _codex_sandbox_preflight_error(args, security_config, cwd)
         if preflight_error:
             return HeadlessTurnResult(
                 ok=False,

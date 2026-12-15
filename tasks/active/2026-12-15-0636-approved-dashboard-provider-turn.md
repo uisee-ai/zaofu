@@ -1,0 +1,15 @@
+# Dashboard provider turn verification
+
+> 状态: active
+
+- 使用与回合一致的原生 Codex 权限探针 -> verify: 受限启动只依据所选 Codex 配置的结果，失败保留原生错误。
+- 从真实 Dashboard 输入唯一消息 -> verify: 记录面板鉴权、回合最终响应及实际用量，单列本机与云端环境。
+- 核查聊天诊断展示 -> verify: 区分本回合用量、未上报和零值。
+
+本机 8001 的匿名发送返回 403。独立已鉴权 Dashboard 的浏览器点击发送，
+HTTP 202 后回合因 Codex 原生 bwrap 启动失败而终止，用量显示为缺失。
+本机原生 Codex 对真实 CPA 的无工具调用通过，输入 11935、输出 11 token。
+云端 jump-fish 的受管 Claude 调用通过，输入 4377、输出 11 token。
+云端 Codex 只读探针也因命名空间被拒绝而退出。两个部署的 Codex 网页正向验收待办，
+依赖面板登录和支持受限 Codex 启动的宿主配置。交互验收回执保存在该 worktree 的
+`reports/cpa-provider-auth-20261215/live-followup/`。

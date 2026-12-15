@@ -223,11 +223,13 @@ function GenerationDiagnosticsCard({
   projectId,
   turnId,
   fallbackError,
+  usageOnly = false,
   onRetry,
 }: {
   projectId: string;
   turnId: string;
   fallbackError?: string;
+  usageOnly?: boolean;
   onRetry?: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -236,17 +238,23 @@ function GenerationDiagnosticsCard({
   const [diag, setDiag] = useState<MainBotTurnDiagnostics | null>(null);
   const [loadErr, setLoadErr] = useState("");
 
-  const toggle = () => {
-    const next = !open;
-    setOpen(next);
-    if (next && !diag && !loading && turnId) {
-      setLoading(true);
-      void getMainBotTurnDiagnostics(projectId, turnId)
-        .then((res) => setDiag(res))
-        .catch((err) => setLoadErr(err instanceof Error ? err.message : "Unable to load diagnostics"))
-        .finally(() => setLoading(false));
-    }
-  };
+  const visible = open || usageOnly;
+  useEffect(() => {
+    if (!visible || !turnId || diag) return;
+    let current = true;
+    setLoading(true);
+    setLoadErr("");
+    getMainBotTurnDiagnostics(projectId, turnId)
+      .then((res) => { if (current) setDiag(res); })
+      .catch(() => { if (current) setLoadErr("Unable to load diagnostics"); })
+      .finally(() => { if (current) setLoading(false); });
+    return () => { current = false; };
+  }, [projectId, turnId, visible, diag]);
+
+  const usage = diag && <>{diag.tokens_in ?? "—"} {t("in /")} {diag.tokens_out ?? "—"} {t("out")}</>;
+  if (usageOnly) return <div className="mb-response-provider" data-testid="mb-turn-usage">
+    {diag ? <>{t("Tokens")} · {usage}</> : loadErr ? t(loadErr) : t("Loading turn diagnostics…")}
+  </div>;
 
   return (
     <div className="mb-diag-card" data-testid={`mb-diagnostics-${turnId}`}>
@@ -256,7 +264,7 @@ function GenerationDiagnosticsCard({
           className="mb-diag-toggle"
           aria-expanded={open}
           data-testid={`mb-diagnostics-toggle-${turnId}`}
-          onClick={toggle}
+          onClick={() => setOpen(!open)}
         >
           <AlertCircle size={14} />
           <span>{fallbackError || t("Inspect diagnostics")}</span>
@@ -282,7 +290,7 @@ function GenerationDiagnosticsCard({
                 <div><span className="mb-diag-k">{t("Model")}</span><span className="mono">{diag.model || "default"}</span></div>
                 <div><span className="mb-diag-k">{t("Exit code")}</span><span className="mono">{diag.exit_code ?? "—"}</span></div>
                 <div><span className="mb-diag-k">{t("Latency")}</span><span className="mono">{diag.latency_ms != null ? `${diag.latency_ms}ms` : "—"}</span></div>
-                <div><span className="mb-diag-k">{t("Tokens")}</span><span className="mono">{diag.tokens_in} {t("in /")} {diag.tokens_out} {t("out")}</span></div>
+                <div><span className="mb-diag-k">{t("Tokens")}</span><span className="mono">{usage}</span></div>
               </div>
               {diag.stderr_tail && (
                 <pre className="mb-diag-stderr mono">{diag.stderr_tail}</pre>
@@ -505,6 +513,9 @@ export function MainBotTimeline({
                 ) : (
                   <div className="mb-assistant-block">
                     <ResponseActivity key={isStreaming ? "live" : turn.state} turn={turn}>
+                      {turn.state === "completed" && turn.turnId && (
+                        <GenerationDiagnosticsCard key={turn.turnId} projectId={projectId} turnId={turn.turnId} usageOnly />
+                      )}
                       {turn.parts.length > 0 && (
                         <div
                           className="mb-parts-stack"

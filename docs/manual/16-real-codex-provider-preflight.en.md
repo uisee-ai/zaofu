@@ -14,6 +14,15 @@ truth. It checks whether the `codex` CLI is on `PATH`, whether
 `codex --version` executes, and whether the installed Codex can launch a command through its own workspace permission profile.
 The probe does not call a model or qualify credentials; unknown interfaces and failed probes return nonzero.
 
+For restricted Dashboard turns, ZaoFu starts a model-free command in the selected
+Codex profile in the turn's working directory. Plan uses `:read-only` and
+workspace-write uses `:workspace`. Codex applies managed requirements to both.
+A failed probe stops the turn before inference and supplies its diagnostic.
+
+Expand the activity on a completed reply to see its provider-reported input and
+output tokens. Failed turns show the same counters in diagnostics. A dash means
+the provider supplied no counter for that field. An explicit zero is shown as zero.
+
 If the result says `sandbox: unsupported`, normal Codex sandbox startup may
 fail with an error such as:
 

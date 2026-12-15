@@ -209,8 +209,8 @@ export interface MainBotTurnDiagnostics {
   error_message: string;
   exit_code: number | null;
   latency_ms: number | null;
-  tokens_in: number;
-  tokens_out: number;
+  tokens_in: number | null;
+  tokens_out: number | null;
   stderr_tail: string;
   parts_count: number;
   created_at: string;
