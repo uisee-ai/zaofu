@@ -12,8 +12,13 @@ import {
 import {
   Check,
   Paperclip,
+  MonitorCheck,
   FileCode2,
+  GitPullRequest,
   KeyRound,
+  ListChecks,
+  Map as MapIcon,
+  MessagesSquare,
   Plus,
   Scissors,
   Shield,
@@ -44,6 +49,7 @@ import {
 } from "./types";
 
 interface MainBotComposerProps {
+  startProject?: string;
   projectId: string;
   threadId: string;
   draft: string;
@@ -54,6 +60,7 @@ interface MainBotComposerProps {
   picker: AgentModelPickerState;
   checkout: ChatCheckoutState;
   permissionTier: PermissionTier;
+  onBrowserCheck?: () => void;
   onPermissionTierChange: (tier: PermissionTier) => void;
   activeRunId: string | null;
   activeTurn?: WebChatTurn | null;
@@ -84,6 +91,17 @@ interface MainBotComposerProps {
 
 const STASH_STORAGE_KEY = "zf.mainBot.promptStash.v1";
 const LARGE_PASTE_BYTES = 32 * 1024;
+
+const STARTERS = [
+  { icon: MapIcon, label: "Explore project",
+    prompt: "Walk me through the main modules and entry points. Which three files should I read first?" },
+  { icon: GitPullRequest, label: "Review changes",
+    prompt: "Review my uncommitted changes for regressions and missing tests. If the working tree is clean, review the latest code commit." },
+  { icon: ListChecks, label: "Plan a task",
+    prompt: "Break the following requirement into tasks with acceptance checks. Wait for my confirmation before implementing." },
+  { icon: MessagesSquare, label: "Discuss options",
+    prompt: "$zf-committee Compare the following options from development, testing and maintenance perspectives. Explain the trade-offs and recommend one." },
+] as const;
 
 function loadStashes(projectId: string): PromptStashEntry[] {
   try {
@@ -129,6 +147,7 @@ const MIRROR_LABELS: Record<MainBotSkill["mirror_status"], string> = {
 };
 
 export function MainBotComposer({
+  startProject,
   projectId,
   threadId,
   draft,
@@ -140,6 +159,7 @@ export function MainBotComposer({
   checkout,
   permissionTier,
   onPermissionTierChange,
+  onBrowserCheck,
   activeRunId,
   activeTurn,
   canSteer,
@@ -166,7 +186,8 @@ export function MainBotComposer({
   onForceStopRun,
   onQuickCompact,
 }: MainBotComposerProps) {
-  const { t } = useUiPreferences();
+  const { t, language } = useUiPreferences();
+  const browserLabel = language === "zh-CN" ? "浏览器验证" : "Browser check";
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -176,7 +197,7 @@ export function MainBotComposer({
   const [historyCursor, setHistoryCursor] = useState<number>(-1);
 
   // Popover & modal states
-  const [morePanel, setMorePanel] = useState<"actions" | "credential" | "permissions" | "context" | "stash" | null>(null);
+  const [morePanel, setMorePanel] = useState<"actions" | "brief" | "credential" | "permissions" | "context" | "stash" | null>(null);
   const moreRef = useRef<HTMLDivElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const contextButton = useRef<HTMLButtonElement>(null);
@@ -296,16 +317,18 @@ export function MainBotComposer({
     if (!activeTrigger) return [];
     const { symbol, query } = activeTrigger;
     if (symbol === "/") {
-      return (skillsCommands?.commands ?? [])
+      const local: AutocompleteCandidate[] = onBrowserCheck && "browser".startsWith(query)
+        ? [{id: "browser:preview", trigger: "/", insertText: "", label: "/browser", description: browserLabel}] : [];
+      return [...local, ...(skillsCommands?.commands ?? [])
         .filter((c) => !query || c.name.toLowerCase().includes(query) || c.description.toLowerCase().includes(query))
         .slice(0, 8)
-        .map((c) => ({
+        .map<AutocompleteCandidate>((c) => ({
           id: `cmd:${c.name}`,
           trigger: "/",
           insertText: `${c.name} `,
           label: c.name,
           description: c.description,
-        }));
+        }))];
     }
     if (symbol === "$") {
       return (skillsCommands?.skills ?? [])
@@ -355,7 +378,7 @@ export function MainBotComposer({
         attachTaskId: t.id,
       }));
     return [...fileItems, ...taskItems];
-  }, [activeTrigger, skillsCommands, tasks, fileSuggestions]);
+  }, [activeTrigger, skillsCommands, tasks, fileSuggestions, onBrowserCheck, browserLabel]);
 
   useEffect(() => {
     setAcIndex(0);
@@ -371,6 +394,7 @@ export function MainBotComposer({
       return `${leading}${cand.insertText}`;
     });
     onDraftChange(replaced);
+    if (cand.id === "browser:preview") onBrowserCheck?.();
     if (cand.attachFilePath) {
       onAddChip({
         id: `file:${cand.attachFilePath}`,
@@ -557,10 +581,19 @@ export function MainBotComposer({
   const ShieldIcon = permissionTier === "full" ? ShieldOff : Shield;
   const activeTierMeta =
     PERMISSION_TIERS.find((t) => t.id === permissionTier) ?? PERMISSION_TIERS[1];
+  const canSuggest = !draft && !chips.length && !uploading && !sending;
+
+  function insertStarter(text: string) {
+    if (!canSuggest) return;
+    setAcDismissed(false);
+    setHistoryCursor(-1);
+    onDraftChange(text);
+    textareaRef.current?.focus();
+  }
 
   return (
     <div
-      className={`mb-composer-dock ${dragActive ? "is-drag-over" : ""}`}
+      className={`mb-composer-dock${startProject ? " is-start" : ""}${dragActive ? " is-drag-over" : ""}`}
       data-dock-fit="adaptive"
       onDragOver={(e) => {
         e.preventDefault();
@@ -594,6 +627,12 @@ export function MainBotComposer({
       />
 
       {receipts}
+      {startProject && (
+        <div className="mb-start-project" data-testid="mb-start-project">
+          <img src="/assets/zaofu-steed-48.png" width={26} height={26} alt="" />
+          <span title={startProject}>{startProject}</span>
+        </div>
+      )}
       {/* COMPOSER CARD */}
       <div className="mb-composer-card" data-testid="mb-composer">
         {/* Autocomplete popover (@ / $ #) */}
@@ -684,7 +723,7 @@ export function MainBotComposer({
           aria-label={t("Message ZaoFu")}
           data-testid="mb-composer-textarea"
           rows={2}
-          placeholder={t("Message ZaoFu, @ to add files, / for commands")}
+          placeholder={startProject ? t("Describe a task or ask a question…") : t("Message ZaoFu, @ to add files, / for commands")}
           value={draft}
           onChange={(e) => {
             setAcDismissed(false);
@@ -711,8 +750,8 @@ export function MainBotComposer({
               }}
             />
             <button type="button" ref={addButton} className="mb-icon-btn agent-attach-btn"
-              title={t("Add to message")} aria-label={t("Add to message")} aria-expanded={morePanel === "actions" || morePanel === "credential"}
-              onClick={() => setMorePanel(morePanel === "actions" || morePanel === "credential" ? null : "actions")}>
+              title={t("Add to message")} aria-label={t("Add to message")} aria-expanded={morePanel === "actions" || morePanel === "credential" || morePanel === "brief"}
+              onClick={() => setMorePanel(morePanel === "actions" || morePanel === "credential" || morePanel === "brief" ? null : "actions")}>
               <Plus size={18} />
             </button>
             <button type="button" ref={shieldButton} className="mb-icon-btn" data-testid="mb-permission-trigger"
@@ -724,9 +763,18 @@ export function MainBotComposer({
               }}>
               <ShieldIcon size={16} />
             </button>
+            {permissionTier === "text" && <small title={t(activeTierMeta.description)}>{t(activeTierMeta.label)}</small>}
+            {startProject && canSuggest && (
+              <div className="mb-start-hints">
+                <button type="button" onClick={() => insertStarter("@")}>@ {t("Files")}</button>
+                <button type="button" onClick={() => insertStarter("/")}>/ {t("Commands")}</button>
+              </div>
+            )}
             {morePanel === "permissions" && (
               <div className="mb-mini-popover mb-more-actions" role="dialog" aria-label={t("Permissions")}>
                 {PERMISSION_TIERS.map((tier) => <button key={tier.id} type="button" autoFocus={tier.id === permissionTier} aria-pressed={tier.id === permissionTier}
+                  disabled={tier.id === "text" && !picker.supportsText}
+                  title={tier.id === "text" && !picker.supportsText ? t("Text only is unavailable for this agent.") : t(tier.description)}
                   onClick={() => { onPermissionTierChange(tier.id); setMorePanel(null); shieldButton.current?.focus(); }}>
                   <span>{t(tier.label)}</span>{tier.id === permissionTier && <Check size={14} />}
                 </button>)}
@@ -737,11 +785,23 @@ export function MainBotComposer({
                 <button type="button" disabled={uploading} onClick={() => { setMorePanel(null); fileInputRef.current?.click(); }}>
                   <Paperclip size={15} />{t("Attach file")}
                 </button>
+                <button type="button" data-testid="brief-open" onClick={() => setMorePanel("brief")}>
+                  <ListChecks size={15}/>{language === "zh-CN" ? "补齐需求" : "Clarify requirements"}
+                </button>
+                {onBrowserCheck && <button type="button" data-testid="browser-open" onClick={() => {
+                  setMorePanel(null); onBrowserCheck();
+                }}><MonitorCheck size={15} />{browserLabel}</button>}
                 <button type="button" onClick={() => { setCredentialRef(""); setMorePanel("credential"); }}>
                   <KeyRound size={15} />{t("Attach credential reference")}
                 </button>
               </div>
             )}
+            {morePanel === "brief" && <BriefForm key={JSON.stringify([projectId,threadId])}
+              zh={language === "zh-CN"} apply={text => {
+                onDraftChange([draft, text].filter(Boolean).join("\n\n"));
+                setMorePanel(null);
+                textareaRef.current?.focus();
+              }} />}
             {morePanel === "credential" && (
               <form className="mb-mini-popover mb-credential-ref" onSubmit={(event) => {
                 event.preventDefault();
@@ -842,6 +902,36 @@ export function MainBotComposer({
         </div>
       </div>
       <CheckoutBar key={JSON.stringify([projectId, threadId])} state={checkout} disabled={Boolean(activeRunId) || sending} />
+      {startProject && (
+        <div className="mb-start-actions" role="group" aria-label={t("Conversation starters")}
+          data-testid="mb-start-actions" aria-hidden={!canSuggest}>
+          {STARTERS.map(({ icon: Icon, label, prompt }) => (
+            <button key={label} type="button" disabled={!canSuggest} onClick={() => insertStarter(t(prompt))}>
+              <Icon size={15} aria-hidden="true" />{t(label)}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
+}
+
+function BriefForm({zh,apply}: {zh:boolean; apply:(text:string)=>void}) {
+  const fields = zh ? ["使用者", "改动范围与限制", "验收标准"] : ["Users", "Scope and constraints", "Acceptance criteria"];
+  return <form className="mb-mini-popover mb-brief-form" data-testid="brief-form" onSubmit={event=>{
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const lines = fields.flatMap((field,index)=>{
+      const value = String(data.get(String(index)) || "").trim();
+      return value ? [`- ${field} · ${value}`] : [];
+    });
+    if (lines.length) apply(lines.join("\n"));
+  }}>
+    <strong>{zh ? "补齐需求" : "Clarify requirements"}</strong>
+    {fields.map((field,index)=><label key={field} className="mb-field">{field}
+      <input className="mb-inline-input" name={String(index)} maxLength={800} autoFocus={!index} autoComplete="off"/>
+    </label>)}
+    <small className="mb-muted">{zh ? "已有信息可跳过，加入草稿后再发送。" : "Skip known details. Review the draft before sending."}</small>
+    <button type="submit" className="mb-btn-primary mb-btn-sm">{zh ? "加入草稿" : "Add to draft"}</button>
+  </form>;
 }

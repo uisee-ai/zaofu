@@ -79,6 +79,77 @@ test("one picker browses agents, favorites a model and dispatches the selected m
   expect(errors).toEqual([]);
 });
 
+test("text-only sends require native support and stay restricted on an agent change", async ({ page }) => {
+  const { writes } = await openAgent(page);
+  await page.route("**/main-bot/providers", route => route.fulfill({ json: { providers: [
+    { id: "codex-headless", available: true, text_only: false },
+    { id: "claude-headless", available: true, text_only: true },
+  ] } }));
+  const picker = page.getByTestId("agent-model-picker");
+  const tier = page.getByTestId("mb-permission-select");
+  const input = page.getByTestId("mb-composer-textarea");
+  await picker.click();
+  await expect(tier.locator('option[value="text"]')).toHaveJSProperty("disabled", true);
+  await page.getByRole("button", { name: "Claude", exact: true }).click();
+  await page.getByRole("button", { name: "Claude · Gemini Neon", exact: true }).click();
+  await tier.selectOption("text");
+  await page.keyboard.press("Escape");
+  await input.fill("A single question");
+  await page.getByTestId("mb-send-btn").click();
+  const sent = () => writes.filter(w => w.path.endsWith("/chat-orchestrator"));
+  await expect.poll(() => sent()[0]?.body.payload).toMatchObject({
+    backend: "claude-headless", text_only: true, permission_profile: "read_only",
+  });
+  await picker.click();
+  await page.getByRole("button", { name: "Codex", exact: true }).click();
+  await page.getByRole("button", { name: "Codex · GPT-6.2-Sol", exact: true }).click();
+  await expect(tier).toHaveValue("text");
+  await page.keyboard.press("Escape");
+  await input.fill("Do not promote this message");
+  await page.getByTestId("mb-send-btn").click();
+  await expect(page.getByText("Text only is unavailable for this agent.", { exact: true })).toBeVisible();
+  expect(sent()).toHaveLength(1);
+});
+
+test("reload restores this chat's model, effort and Plan but never Full Access", async ({ page }) => {
+  await openAgent(page);
+  const picker = page.getByTestId("agent-model-picker");
+  const tier = page.getByTestId("mb-permission-select");
+  await picker.click();
+  await tier.selectOption("plan");
+  await page.getByRole("button", {name: "Codex · GPT-6.2-Astra", exact: true}).click();
+  await page.getByRole("button", {name: "High", exact: true}).click();
+  await page.reload();
+  await expect(picker).toHaveAccessibleName(/GPT-6.2-Astra · high/);
+  await picker.click();
+  await expect(tier).toHaveValue("plan");
+  await tier.selectOption("full");
+  await page.reload();
+  await expect(picker).toHaveAccessibleName(/GPT-6.2-Astra · high/);
+  await picker.click();
+  await expect(tier).toHaveValue("ask");
+});
+
+test("requirements append to the current draft without starting a turn", async ({page}) => {
+  const {writes} = await openAgent(page);
+  const box = page.getByTestId("mb-composer-textarea");
+  await box.fill("Reset filters");
+  await page.getByRole("button", {name:"Add to message", exact:true}).click();
+  await page.getByTestId("brief-open").click();
+  const form = page.getByTestId("brief-form");
+  await form.getByLabel("Users").fill("Operators");
+  await form.getByLabel("Acceptance criteria").fill("Clear both selects");
+  await form.getByRole("button", {name:"Add to draft"}).click();
+  const expected = "Reset filters\n\n- Users · Operators\n- Acceptance criteria · Clear both selects";
+  await expect(box).toHaveValue(expected);
+  await page.reload();
+  await expect(box).toHaveValue(expected);
+  await box.fill("");
+  await page.reload();
+  await expect(box).toHaveValue("");
+  expect(writes.filter(item=>item.path.includes("chat-orchestrator"))).toHaveLength(0);
+});
+
 test("compact composer changes the primary action and keeps steering out of Add", async ({ page }) => {
   const { writes } = await openAgent(page, true);
   await expect(page.getByTestId("mb-stop-btn")).toBeVisible();
@@ -127,6 +198,8 @@ test("drafts reopen from the palette and only an opaque credential reference ent
   await expect(page.getByLabel("Credential reference")).toHaveValue(reference);
   await expect(page.getByLabel("Credential value")).toHaveValue("");
   await page.getByRole("button", { name: "Chat", exact: true }).click();
+  await expect(draft).toHaveValue("Review after lunch");
+  await draft.fill("");
   await page.getByRole("button", { name: "Add to message" }).click();
   await page.getByRole("button", { name: "Attach credential reference" }).click();
   await page.getByLabel("Credential reference").fill("fixture value");

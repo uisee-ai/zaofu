@@ -9,6 +9,35 @@ class ProviderCallNotStarted(RuntimeError):
     """The provider call boundary rejected admission before invoking the provider."""
 
 
+def codex_turn_snapshot(previous: dict[str, Any], update: dict[str, Any]) -> dict[str, Any]:
+    """Keep the native last request intact and accumulate one bound RPC turn."""
+    snapshot = dict(update)
+    snapshot.pop("codex_turn_usage", None)
+    native = _dict_value(snapshot, "tokenUsage")
+    last = _normalize_bucket(_dict_value(native, "last"))
+    total = _normalize_bucket(_dict_value(native, "total"))
+    required = {"input_tokens", "output_tokens"}
+    if not required <= last.keys() & total.keys():
+        return snapshot
+    if any(last[key] > total[key] for key in last.keys() & total.keys()):
+        return snapshot
+    if not previous:
+        # The first total includes all earlier turns in a resumed thread.
+        snapshot["codex_turn_usage"] = last
+        return snapshot
+
+    prior = _normalize_bucket(_dict_value(_dict_value(previous, "tokenUsage"), "total"))
+    turn = _dict_value(previous, "codex_turn_usage")
+    keys = turn.keys() & prior.keys() & total.keys()
+    if not required <= keys or any(total[key] < prior[key] for key in keys):
+        # A reset or missing baseline leaves only a last-request receipt.
+        return snapshot
+    snapshot["codex_turn_usage"] = {
+        key: turn[key] + (total[key] - prior[key]) for key in keys
+    }
+    return snapshot
+
+
 def normalize_provider_usage(
     usage: dict[str, Any] | None,
     *,
@@ -29,6 +58,8 @@ def normalize_provider_usage(
 
     if turn_source:
         mode = "provider_cumulative_with_turn_delta"
+        if backend in {"codex", "codex-headless"}:
+            turn_source = _dict_value(raw, "codex_turn_usage") or turn_source
         turn = _normalize_bucket(turn_source)
         cumulative = _normalize_bucket(cumulative_source)
     else:
@@ -176,7 +207,7 @@ def _normalize_bucket(value: dict[str, Any]) -> dict[str, int]:
     normalized: dict[str, int] = {}
     for target, names in aliases.items():
         for name in names:
-            if name not in value:
+            if value.get(name) is None:
                 continue
             try:
                 normalized[target] = max(int(value.get(name) or 0), 0)
@@ -200,6 +231,7 @@ def _dict_value(value: dict[str, Any], key: str) -> dict[str, Any]:
 
 __all__ = [
     "canonical_usage_tokens",
+    "codex_turn_snapshot",
     "normalize_provider_usage",
     "sum_turn_usage",
 ]

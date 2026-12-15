@@ -278,7 +278,7 @@ def test_analysis_catalog_defaults_invalid_pairs_and_safe_provider_errors(order_
     analysis_catalog["session_defaults"] = {"model": "gpt-other", "effort": "high"}
     for issue, reason in (
         ('{"code":"model_not_found","message":"account private@example.org TOKEN=secret-value"}', "model"),
-        (RuntimeError("401 Unauthorized /home/private TOKEN=secret-value"), "sign in"),
+        (RuntimeError("401 Unauthorized /home/private TOKEN=secret-value"), "selected credential"),
         ("429 rate_limit_exceeded TOKEN=secret-value", "rate limit"),
         (TimeoutError("private timeout"), "timed out"),
     ):

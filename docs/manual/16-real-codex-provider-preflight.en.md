@@ -14,6 +14,44 @@ truth. It checks whether the `codex` CLI is on `PATH`, whether
 `codex --version` executes, and whether the installed Codex can launch a command through its own workspace permission profile.
 The probe does not call a model or qualify credentials; unknown interfaces and failed probes return nonzero.
 
+For restricted Dashboard turns, ZaoFu starts a model-free command in the selected
+Codex profile in the turn's working directory. Interactive Plan and Ask use
+`:read-only`, with approval policies `never` and `on-request` respectively.
+Workspace-write uses `:workspace`. Codex applies managed requirements to both
+profiles. A failed command probe stops the turn before inference. It does not
+test whether the upstream provider can answer a text request.
+
+### Dashboard capability checks
+
+The agent picker checks CLI availability and known credential requirements.
+Configured credentials do not prove a successful model call. The inventory
+leaves inference and tool execution untested. A Dashboard authorization error
+requires a valid Web session or action token. A provider credential error
+refers to that provider's login, configured key or workspace binding. For
+accepted turns, expand the failure diagnostics to see the failing stage,
+reported usage and next check. A failed command probe shows blocked tool
+execution and inference that never started. Keep the original approval policy
+while repairing host prerequisites.
+
+For a single question, select a supported agent and choose **Text only** in
+the permissions menu. Only the current message is sent. Each request uses a
+fresh native session without project context, chat history, tools or MCP.
+Attachments, slash commands, queueing and steering are unavailable. Replies
+are displayed as text and cannot trigger plans, proposals or PRD registration.
+Switch back to Plan or Ask explicitly to resume agent work.
+
+This option requires a compatible native Claude Code CLI and durable WebChat.
+Codex, Antigravity and the other adapters keep their existing agent modes.
+The UI blocks sending if the selected agent loses text-only support.
+
+Expand the activity on a completed reply to see its provider-reported input and
+output tokens. **Turn tokens** include all observed Codex requests in that turn.
+**Last request tokens** identify older snapshots or a reset in the cumulative
+counters where the whole turn cannot be reconstructed. The context indicator
+continues to use the last request. Failed turns show the same counters in
+diagnostics. A dash means the provider supplied no counter for that field.
+An explicit zero is shown as zero.
+
 If the result says `sandbox: unsupported`, normal Codex sandbox startup may
 fail with an error such as:
 
@@ -136,3 +174,24 @@ Never print real tokens. Show only keys or redacted values:
 ```bash
 env | grep -E 'CODEX|OPENAI|ZF_' | sed -E 's/(=.).+$/=***REDACTED***/' | sort
 ```
+
+### Custom provider credentials
+
+Main Bot, Channel auto-dispatch and Workflow check the selected Codex provider.
+An explicit `env_key` must contain a nonblank value, including when an OAuth
+account or another API key is present. Use the operator's Codex Home to select
+the provider and API endpoint. If a service uses a separate Home, set
+`ZF_SERVICE_CODEX_HOME` in the service environment. Web lists an installed
+credential command as configured without executing it. The execution preflight
+can run that command and checks for nonempty standard output. Direct CPA
+clients require the mounted workspace credential. Guarded CPA clients receive
+an execution grant at admission. Configuring both paths blocks the check.
+The Main Agent model picker uses the managed catalog when a workspace model
+policy applies. Denial never selects a local fallback model.
+A configured credential still requires a successful inference
+request to establish upstream access.
+
+On tmux launches the selected variable is refreshed for the new Codex pane.
+The credential value travels through tmux stdin and is excluded from launch
+arguments and command logs. Changing the service environment affects subsequent
+worker launches.

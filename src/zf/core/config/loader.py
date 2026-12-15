@@ -388,7 +388,7 @@ _KNOWN_TOP_LEVEL_KEYS = frozenset({
     "autopilot", "autoresearch", "skill_sources", "global_budget_usd",
     "budget_enforcement", "budget_enforcement_enabled",
     # P0-8 存量遗漏(与 attempt_lease_grace_s 同族白名单坑)+ 133/G 批
-    "budget_fail_closed", "goal", "channel", "cost", "observability",
+    "budget_fail_closed", "goal", "channel", "cost", "observability", "browser",
 })
 _KNOWN_COST_KEYS = frozenset({
     "pricing_catalog_url",
@@ -3145,7 +3145,13 @@ def load_config(path: Path, *, source_text: str | None = None) -> ZfConfig:
         )
     )
 
+    from zf.core.config.browser import parse_browser
+    try:
+        browser = parse_browser(raw.get("browser", {}))
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
     cfg = ZfConfig(
+        browser=browser,
         version=str(raw.get("version", "1.0")),
         preset=raw.get("preset", ""),
         project=ProjectConfig(

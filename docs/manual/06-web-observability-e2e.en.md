@@ -42,14 +42,24 @@ Workspace answers “what do I need to do?”:
 
 | Page | Main use | Key question |
 |---|---|---|
-| Overview | Project goal, task flow, cost, and health summary | what is the most important progress or risk now |
+| Overview | Task progress, execution activity, pending requests and reported tokens | which worker needs attention |
 | Inbox | proposals, exceptions, and notices requiring owner judgment | what semantic or action decision needs a human |
 | Tasks | Kanban, Task contract, and detail | where is this Goal/PRD/Issue/Refactor now |
 | Workflows | Needs decision, Active, and History | which exact proposal can be approved and which Run is active |
-| Agent Monitor | role/provider/worker, usage, cost, skills, context | who is working and who is stuck or near a context boundary |
 | Automations | Daily/Weekly/Project Monitor schedules | when it runs and whether its last execution succeeded |
 
-A practical route is Overview -> Inbox -> Tasks -> Workflows, with Agent Monitor as an execution drill-down.
+A practical route is Overview -> Inbox -> Tasks -> Workflows, with **Overview → Agent Monitor** for worker details.
+
+In **Project overview**, the timeline clips current worker activity to the last 30 minutes. Rows with missing start or wait times show status only.
+List includes idle workers. Events shows recent project events. Select a worker for attempt usage and links to its task or trace.
+Open **Agent Monitor** within **Overview** for worker management, context, runtime signals and heartbeat history.
+Select a worker name for its controls, or its attempt token count for the associated usage and trace.
+Legacy links with `page=agents` or `page=roles` now open `page=project&overview=agents`.
+Expand **Project details** for task flow, deliveries, cost and runtime health.
+
+**Token usage** covers the last seven UTC calendar days including today. Filter by workflow run or group by stage or instance.
+**Current attempts** includes only reports that match the instance, run, operation and attempt. Historical retries still count toward the seven-day total.
+A dash means no matching report. Unconfirmed readings are excluded from live counts.
 
 ## 3. Tasks: From Board to Evidence
 
@@ -220,6 +230,8 @@ For browser validation and real E2E, see [Web Maintenance and E2E Validation](op
 
 ### Start and switch conversations
 
+- A new chat opens with the composer beneath the project name. Choose **Explore project**, **Review changes**, **Plan a task**, or **Discuss options** to fill in an editable draft. The shortcuts hide when you type or attach a file. The composer moves below the conversation after your first message.
+- The old L1, L2 and L3 labels grouped examples. Choosing a shortcut leaves permissions unchanged and does not start delivery. Type `@` for files, `/` for commands or `$` for skills. **Discuss options** includes `$zf-committee` in the draft, which you can edit before sending.
 - The thread list starts closed. Select **+** beside the title to start a project chat. Open the adjacent menu and choose **New scratch chat** for a temporary conversation.
 - Select the thread list button to show project navigation, conversations and chat side by side. The list stays open while you search, switch conversations or type. Select the same button to close it. Reloading starts with the list closed.
 - A dot indicates unread updates. The number counts conversations that need your input. When space is limited, the list and the context panel take turns. On phones, selecting a conversation returns to the chat.

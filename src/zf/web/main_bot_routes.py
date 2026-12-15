@@ -101,6 +101,8 @@ def build_main_bot_router(
     from zf.web.main_bot_delivery_routes import build_delivery_router
     from zf.web.main_bot_evidence import build_project_evidence_router
     from zf.web.main_bot_operations import build_operations_router
+    from zf.web.main_bot_browser import build_browser_router
+    from zf.web.main_bot_team import build_team_router, team_parents
     from zf.web.main_bot_page_review import build_page_review_router
     from zf.web.main_bot_recovery import build_recovery_router
     from zf.web.main_bot_review_routes import build_main_bot_review_router
@@ -108,6 +110,13 @@ def build_main_bot_router(
     from zf.web.main_bot_receipts import bind_receipt, build_receipt_router
 
     router = APIRouter()
+    router.include_router(build_browser_router(
+        resolve_ctx=resolve_ctx, mutation_auth_error=mutation_auth_error, session_cookie=session_cookie,
+    ))
+    router.include_router(build_team_router(
+        resolve_ctx=resolve_ctx, mutation_auth_error=mutation_auth_error, session_cookie=session_cookie,
+        web_action=web_action,
+    ))
     router.include_router(build_delivery_router(
         resolve_ctx=resolve_ctx, mutation_auth_error=mutation_auth_error, session_cookie=session_cookie,
         web_action=web_action,
@@ -223,9 +232,9 @@ def build_main_bot_router(
     @router.get("/api/projects/{project_id}/main-bot/overview")
     def overview(project_id: str, include_archived: bool = False) -> JSONResponse:
         ctx = resolve_ctx(project_id)
-        conversation_id = f"kanban-agent:{project_id}"
         meta_store = MainBotThreadMetaStore(ctx.state_dir)
         default_tid = f"kanban:{project_id}"
+        conversation_id = meta_store.conversation_for_thread(project_id, default_tid)
         meta_store.ensure_thread(
             project_id=project_id,
             conversation_id=conversation_id,
@@ -250,13 +259,17 @@ def build_main_bot_router(
         all_turns = recent_turns(project_id, conversation_id)
         all_interactions = turns_store.list_interactions(project_id=project_id, conversation_id=conversation_id, limit=200)
         peer_pid = alias_project_id(project_id)
+        additional_scopes = []
+        if conversation_id != f"kanban-agent:{project_id}":
+            additional_scopes.append((project_id, f"kanban-agent:{project_id}"))
         if peer_pid:
-            peer_conv = f"kanban-agent:{peer_pid}"
-            peer_placeholder = f"kanban:{peer_pid}"
+            additional_scopes.append((peer_pid, f"kanban-agent:{peer_pid}"))
+        for other_pid, other_conv in additional_scopes:
+            peer_placeholder = f"kanban:{other_pid}"
             seen_tids = {str(t.get("thread_id") or "") for t in threads}
             for peer_thread in meta_store.list_threads(
-                project_id=peer_pid,
-                conversation_id=peer_conv,
+                project_id=other_pid,
+                conversation_id=other_conv,
                 include_archived=include_archived,
             ):
                 ptid = str(peer_thread.get("thread_id") or "")
@@ -264,21 +277,31 @@ def build_main_bot_router(
                     threads.append(peer_thread)
                     seen_tids.add(ptid)
             seen_turn_ids = {str(t.get("turn_id") or "") for t in all_turns}
-            for pt in recent_turns(peer_pid, peer_conv):
+            for pt in recent_turns(other_pid, other_conv):
                 if str(pt.get("turn_id") or "") not in seen_turn_ids:
                     all_turns.append(pt)
             seen_inter_ids = {str(i.get("interaction_id") or "") for i in all_interactions}
-            for pi in turns_store.list_interactions(project_id=peer_pid, conversation_id=peer_conv, limit=200):
+            for pi in turns_store.list_interactions(project_id=other_pid, conversation_id=other_conv, limit=200):
                 if str(pi.get("interaction_id") or "") not in seen_inter_ids:
                     all_interactions.append(pi)
 
+        team_links = team_parents(ctx.state_dir, project_id)
+        if peer_pid:
+            team_links.update(team_parents(ctx.state_dir, peer_pid))
+        from zf.web.main_bot_compare import group_parents
+
+        parents = set(team_links.values()) | group_parents(ctx.state_dir, project_id)
+        team_pending: dict[str, list[dict]] = {}
         turns_by_thread: dict[str, list[dict[str, Any]]] = {}
         for t in all_turns:
             turns_by_thread.setdefault(str(t.get("thread_id") or ""), []).append(t)
         pending_by_turn: dict[str, list[dict[str, Any]]] = {}
         for inter in all_interactions:
             if str(inter.get("status") or "") == "pending":
-                pending_by_turn.setdefault(str(inter.get("turn_id") or ""), []).append(inter)
+                if parent := team_links.get(inter["turn_id"]):
+                    team_pending.setdefault(parent, []).append(inter)
+                else:
+                    pending_by_turn.setdefault(str(inter.get("turn_id") or ""), []).append(inter)
 
         # Read ledger once for pending kernel proposals/plans + passive child activity.
         try:
@@ -309,7 +332,7 @@ def build_main_bot_router(
                 continue
             tid = meta["thread_id"]
             t_turns = turns_by_thread.get(tid, [])
-            t_pending: list[dict[str, Any]] = []
+            t_pending: list[dict[str, Any]] = list(team_pending.get(tid, []))
             seen_proposal_events: set[str] = set()
             seen_plan_events: set[str] = set()
             for turn in t_turns:
@@ -346,6 +369,7 @@ def build_main_bot_router(
                 "turn_count": latest.get("turn_count", len(t_turns)),
                 "latest_turn_id": str(latest.get("turn_id") or ""),
                 "pending_count": len(t_pending),
+                "has_team": tid in parents,
                 "latest_state": str(latest.get("state") or "idle"),
                 "latest_backend": str(latest.get("backend") or ""),
                 "latest_updated_at": str(latest.get("updated_at") or meta.get("updated_at") or ""),
@@ -387,6 +411,7 @@ def build_main_bot_router(
             "project_id": project_id,
             "conversation_id": conversation_id,
             "default_thread_id": default_tid,
+            "browser_enabled": bool(getattr(getattr(ctx.config, "browser", None), "enabled", False)),
             "counts": counts,
             "threads": enriched,
             "l3_needs_you": l3_needs_you,
@@ -437,7 +462,8 @@ def build_main_bot_router(
             return denied
         ctx = resolve_ctx(project_id)
         payload = await _request_json(request)
-        conversation_id = str(payload.get("conversation_id") or f"kanban-agent:{project_id}")
+        conversation_id = str(payload.get("conversation_id") or
+                              MainBotThreadMetaStore(ctx.state_dir).conversation_for_thread(project_id, thread_id))
         # Support scratch promotion (`promote: true`) -> scope_kind='project'.
         patch = dict(payload)
         if patch.pop("promote", False):
@@ -488,33 +514,31 @@ def build_main_bot_router(
 
     @router.get("/api/projects/{project_id}/main-bot/providers")
     def chat_providers(project_id: str) -> JSONResponse:
-        from zf.core.config.provider_registry import target_provider_descriptors
-        from zf.web.projections.operator import _operator_backend_command_status
+        from zf.web.main_bot_providers import providers
 
         resolve_ctx(project_id)
-        rows = []
-        for desc in target_provider_descriptors():
-            # The executable check does not establish login or model access.
-            # Never expose override commands, credentials or host paths.
-            available, _ = _operator_backend_command_status(desc.headless_id)
-            rows.append({
-                "id": desc.headless_id, "available": available, "commands": desc.cli_binaries,
-                "protocol": desc.kanban_protocol, "resume": desc.supports_native_resume_kanban,
-                "models": desc.supports_model_selection, "usage": desc.supports_usage_reader_workflow,
-            })
-        return JSONResponse({"providers": rows}, headers={"Cache-Control": "no-store"})
+        return JSONResponse({"providers": providers()}, headers={"Cache-Control": "no-store"})
 
     @router.get("/api/projects/{project_id}/main-bot/model-catalog")
     def cached_model_catalog(
         project_id: str,
+        request: Request,
         backend: str = "codex-headless",
         thread_key: str = "",
         task_id: str = "",
         refresh: bool = False,
+        authorization: str | None = Header(default=None),
+        x_zf_web_token: str | None = Header(default=None),
     ) -> JSONResponse:
+        from zf.integrations.controller.binding import ManagedDenied
+        from zf.integrations.controller.model_catalog import ModelAccessError
+
+        denied = auth("chat-orchestrator", request, authorization, x_zf_web_token)
+        if denied is not None:
+            return denied
         ctx = resolve_ctx(project_id)
-        return JSONResponse(
-            provider_model_catalog(
+        try:
+            catalog = provider_model_catalog(
                 ctx.project_root,
                 backend=backend,
                 state_dir=ctx.state_dir,
@@ -522,7 +546,11 @@ def build_main_bot_router(
                 task_id=task_id,
                 refresh=refresh,
             )
-        )
+        except ModelAccessError as exc:
+            return JSONResponse({"error": exc.code, "last_success": exc.last_success}, status_code=exc.status)
+        except ManagedDenied:
+            raise HTTPException(403, "workspace_model_access_denied") from None
+        return JSONResponse(catalog, headers={"Cache-Control": "no-store"})
 
     @router.post("/api/projects/{project_id}/main-bot/threads/{thread_id}/compact")
     async def compact_thread(
@@ -537,7 +565,8 @@ def build_main_bot_router(
             return denied
         ctx = resolve_ctx(project_id)
         payload = await _request_json(request)
-        conversation_id = str(payload.get("conversation_id") or f"kanban-agent:{project_id}")
+        conversation_id = str(payload.get("conversation_id") or
+                              MainBotThreadMetaStore(ctx.state_dir).conversation_for_thread(project_id, thread_id))
         res = execute_thread_compact(
             ctx.state_dir,
             ctx.project_root,
@@ -669,7 +698,8 @@ def build_main_bot_router(
             parts = turns.replay_parts(turn_id, after_seq=0, limit=100).get("items") or []
         except AgentTurnNotFound:
             raise HTTPException(404, "turn not found") from None
-        return JSONResponse(build_turn_diagnostics(turn, parts=parts))
+        events = event_log_from_project(ctx.state_dir, config=ctx.config).read_all()
+        return JSONResponse(build_turn_diagnostics(turn, parts=parts, events=events))
 
     @router.get("/api/projects/{project_id}/main-bot/threads/{thread_id}/checkpoints")
     def get_checkpoints(project_id: str, thread_id: str) -> JSONResponse:

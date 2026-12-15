@@ -2129,7 +2129,18 @@ export interface UsageRow {
   sample_count: number;
 }
 
+export interface MonitorAttempt {
+  instance_id: string;
+  task_id: string;
+  workflow_run_id: string;
+  operation_id: string;
+  attempt_id: string;
+  started_at: string;
+  waiting_since: string;
+}
+
 export interface MonitorUsage {
+  active_attempts?: MonitorAttempt[];
   since: string;
   groups: UsageRow[];
   heartbeat_start: string;
@@ -2904,7 +2915,7 @@ export interface AgentSessionRawOutput {
 export interface WebChatTurn {
   started_at?: string;
   ended_at?: string;
-  request?: { checkout_id?: string; payload?: { model?: string; checkout_id?: string } };
+  request?: { checkout_id?: string; payload?: { model?: string; checkout_id?: string; text_only?: boolean } };
   schema_version: "webchat-turn.v1" | string;
   turn_id: string;
   project_id: string;

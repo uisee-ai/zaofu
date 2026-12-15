@@ -1,0 +1,199 @@
+"""Exercise the board pilot through its authenticated parent-chat action."""
+
+import subprocess
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from zf.core.config.browser import BrowserConfig, parse_browser
+from zf.core.config.loader import load_config
+from zf.web import main_bot_browser as board
+from zf.web import main_bot_providers
+from zf.web.browser_provider import _permission
+from zf.web.browser_runner import FILES, STEPS
+from zf.web.browser_tool import process
+from zf.web.chat_checkout import checkout_catalog
+from zf.web.server import create_app
+
+API = "/api/projects/default/main-bot/threads"
+BOARD = API + "/orders/browser"
+
+
+@pytest.fixture
+def lab(tmp_path, monkeypatch):
+    monkeypatch.setattr("zf.web.main_bot_providers._operator_backend_command_status", lambda key: (True, ""))
+    monkeypatch.setattr("zf.web.main_bot_providers._login", lambda key: "unknown")
+    monkeypatch.setitem(main_bot_providers._BOARD, "codex-headless", "git")
+    root = tmp_path / "board"
+    root.mkdir()
+    state = tmp_path / "data"
+    state.mkdir()
+    (state / "kanban.json").write_text("[]")
+    (state / "events.jsonl").touch()
+    for name in FILES:
+        (root / name).write_text("fixture\n")
+    cfg = root / "zf.yaml"
+    cfg.write_text(f"project:\n  name: board\n  state_dir: {state}\nbrowser:\n  enabled: true\n")
+    monkeypatch.setenv("ZF_WORKSPACE_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "board-test")
+    monkeypatch.setenv("ZF_KANBAN_WEBCHAT_RUNTIME", "durable")
+    for args in (["init", "-q"], ["add", "--", *FILES], ["commit", "-qm", "fixture"]):
+        subprocess.run(
+            ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", *args],
+            cwd=root,
+            check=True,
+        )
+    tree = checkout_catalog(root)["worktrees"][0]
+    client = TestClient(create_app(state, config=load_config(cfg), project_root=root))
+    assert client.post(BOARD, json={"action": "list"}).status_code in (401, 403)
+    client.headers["x-zf-web-token"] = "board-test"
+    assert client.post(API, json={"thread_id": "orders"}).is_success
+    body = {"action": "preview", "checkout_id": tree["id"], "backend": "codex-headless"}
+    preview = client.post(BOARD, json=body)
+    assert preview.is_success, preview.text
+    yield (
+        client,
+        root,
+        {**body, "action": "start", "binding": preview.json(), "request_id": "request-01", "confirmed": True},
+    )
+    client.close()
+
+
+def wait_for_finish(client, ident):
+    for _ in range(100):
+        status = client.post(BOARD, json={"action": "list"}).json()["runs"][0]["status"]
+        if status not in ("running", "stopping"):
+            return client.post(BOARD, json={"action": "read", "id": ident}).json()
+        time.sleep(0.05)
+    pytest.fail("browser did not stop")
+
+
+def test_authenticated_snapshot_receipt(lab, monkeypatch):
+    client, root, body = lab
+    seen = []
+
+    def run(policy, engine, files, deadline, cancelled, attempt, provider, progress):
+        seen.append(engine)
+        progress(attempt["mode"], 4)
+        assert set(files) == set(FILES)
+        attempt.update(
+            status="passed",
+            steps=[
+                dict(
+                    op=s,
+                    items=1 if s == "filter" else 2,
+                    ok=True,
+                    owner="",
+                    status="",
+                    dataHash="hash",
+                    png="fixture",
+                )
+                for s in STEPS
+            ],
+        )
+
+    monkeypatch.setattr(board, "run_check", run)
+    assert client.post(BOARD, json={**body, "confirmed": False}).status_code == 409
+    first = client.post(BOARD, json=body).json()
+    ident = first["id"]
+    assert client.post(BOARD, json=body).json()["id"] == ident
+    assert client.post(BOARD, json={**body, "backend": "antigravity-headless"}).status_code == 409
+    proof = wait_for_finish(client, ident)
+    assert proof["status"] == "passed" and not proof["stale"], proof
+    assert proof["digest"].startswith("sha256:")
+    assert seen == ["agent-browser", "playwright"]
+    exported = client.post(BOARD, json={"action": "report", "id": ident}).json()["html"]
+    assert "independent" in exported and "<script" not in exported
+    (root / "board.mjs").write_text("other")
+    assert client.post(BOARD, json={**body, "request_id": "request-02"}).status_code == 409
+    assert client.post(BOARD, json={"action": "read", "id": ident}).json()["stale"]
+    artifact = next((root.parent / "data" / "artifacts" / "webchat").glob("*/*/body"))
+    artifact.write_bytes(b"wrong")
+    assert client.post(BOARD, json={"action": "read", "id": ident}).json()["status"] == "unverified"
+    assert client.post(BOARD, json={"action": "report", "id": ident}).status_code == 409
+    monkeypatch.setattr(board, "browser_scope", lambda *_: "another-user")
+    assert client.post(BOARD, json={"action": "read", "id": ident}).status_code == 409
+
+
+def test_browser_rechecks_native_cli_after_preview(lab, monkeypatch):
+    client, _, body = lab
+    monkeypatch.setitem(main_bot_providers._BOARD, "codex-headless", "unavailable-board-command")
+    result = client.post(BOARD, json=body)
+    assert result.status_code == 409 and "missing_cli" in result.text
+    assert not client.post(BOARD, json={"action": "list"}).json()["runs"]
+
+
+def test_reject_unreviewed_provider_and_sensitive_sources(lab):
+    client, root, body = lab
+    assert client.post(BOARD, json={**body, "backend": "antigravity-headless"}).status_code == 409
+    preview = {**body, "action": "preview"}
+    (root / "index.html").write_text('<input type="password">')
+    assert client.post(BOARD, json=preview).status_code == 409
+    (root / "index.html").unlink()
+    (root / "index.html").symlink_to("model.mjs")
+    assert client.post(BOARD, json=preview).status_code == 409
+    assert not client.post(BOARD, json={"action": "list"}).json()["runs"]
+
+
+def test_stop_no_restart(lab, monkeypatch):
+    client, _, body = lab
+
+    def wait(policy, engine, files, deadline, cancelled, attempt, provider, progress):
+        while not cancelled() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        raise board.Blocked("stopped")
+
+    monkeypatch.setattr(board, "run_check", wait)
+    ident = client.post(BOARD, json=body).json()["id"]
+    assert client.post(BOARD, json={**body, "request_id": "request-02"}).status_code == 409
+    assert client.post(BOARD, json={"action": "stop", "id": ident}).is_success
+    assert wait_for_finish(client, ident)["status"] == "cancelled"
+    assert client.post(BOARD, json=body).json()["status"] == "cancelled"
+
+
+@pytest.mark.parametrize("failure", ["startup", "denied", "assertion", "unknown_write", "stopped"])
+def test_fallback_is_limited_to_pristine_startup(failure, monkeypatch):
+    result = {"attempts": [], "calls": []}
+
+    def fail(policy, engine, files, deadline, cancelled, attempt, provider, progress):
+        if engine != "agent-browser":
+            attempt.update(status="passed")
+            return
+        if failure == "unknown_write":
+            attempt.update(steps=[{"ok": True}])
+        if failure == "assertion":
+            attempt.update(steps=[{"ok": False}])
+        if failure in ("startup", "unknown_write", "stopped"):
+            raise board.StartupFailure(failure)
+        raise board.Blocked(failure)
+
+    monkeypatch.setattr(board, "run_check", fail)
+    args = (
+        BrowserConfig(),
+        {},
+        "codex-headless",
+        time.monotonic() + 50,
+        lambda: failure == "stopped",
+        result,
+    )
+    if failure == "startup":
+        board._check(*args)
+        assert [x["mode"] for x in result["attempts"]] == ["model", "fallback", "independent"]
+    else:
+        with pytest.raises(board.Blocked, match=failure):
+            board._check(*args)
+        assert len(result["attempts"]) == 1
+
+
+def test_provider_and_config_fail_closed():
+    assert not parse_browser({}).enabled
+    for value in (None, {"enabled": "yes"}, {"max_steps": True}, {"runtime": "other"}, {"args": "--foo"}):
+        with pytest.raises(ValueError):
+            parse_browser(value)
+    args = {"ServerName": "zfboard", "ToolName": "board_step", "Arguments": {"op": "seed"}}
+    request = {"toolCall": {"name": "call_mcp_tool", "rawInput": args}}
+    assert _permission(request, "seed") == {"behavior": "allow"}
+    assert _permission(request, "reload") == {"behavior": "deny"}
+    with pytest.raises(ValueError):
+        process("tools/call", {"name": "board_step", "arguments": {"op": "seed", "url": "x"}}, "")

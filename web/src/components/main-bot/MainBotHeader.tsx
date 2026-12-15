@@ -12,6 +12,7 @@ import {
   Minimize2,
   PanelRight,
   Sparkles,
+  Users,
 } from "lucide-react";
 import type { MainBotDiffResponse, MainBotThreadSummary } from "../../api/mainBotClient";
 
@@ -19,6 +20,7 @@ interface MainBotHeaderProps {
   sidebarOpen: boolean;
   hasUnread: boolean;
   needsCount: number;
+  teamCount: number;
   newChatActions?: React.ReactNode;
   rightOpen: boolean;
   activeThread: MainBotThreadSummary | null;
@@ -42,7 +44,7 @@ interface MainBotHeaderProps {
 export function MainBotHeader({
   sidebarOpen,
   hasUnread,
-  needsCount,
+  needsCount, teamCount,
   newChatActions,
   rightOpen,
   activeThread,
@@ -167,6 +169,8 @@ export function MainBotHeader({
           title={text("chat.exitFocus")} aria-label={text("chat.exitFocus")} onClick={onToggleFocus}>
           <Minimize2 size={16} />
         </button>}
+        <button type="button" className="mb-icon-btn zt-trigger" data-testid="team-open" title="Team" aria-label="Team"
+          onClick={() => onSelectTool("team")}><Users size={16}/>{!compact && "Team"}{teamCount > 0 && <b>{teamCount}</b>}</button>
         {activity && (
           <button type="button" data-testid="mb-thread-activity"
             className={`mb-header-status is-${activity.tone}`}

@@ -1,12 +1,12 @@
 import { useMemo, useState } from "react";
-import { Activity, ChevronRight, Layers3, Users } from "lucide-react";
+import { Activity, ChevronRight, Users } from "lucide-react";
 import { useUiPreferences } from "../../app/UiPreferences";
 import type { AgentSummary, MonitorUsage, UsageRow } from "../../api/types";
 import { formatDateTime } from "../../lib/uiPreferences";
-import { groupUsage, liveCounts } from "./monitorModel";
+import { currentExecutions, groupUsage, liveCounts, staleFleet } from "./monitorModel";
 import "./monitorInsights.css";
 
-export type MonitorTab = "live" | "usage" | "activity";
+export type MonitorTab = "live" | "activity";
 interface Props {
   tab: MonitorTab;
   select: (view: MonitorTab) => void;
@@ -19,14 +19,10 @@ interface Props {
 export function MonitorInsights({ tab, select, agents, usage, uncertain, ready }: Props) {
   const { text, language } = useUiPreferences();
   const counts = liveCounts(agents);
-  const [selected, setSelected] = useState<string | null>(null);
-  const runs = useMemo(() => [...new Set(usage?.groups.map(row => row.workflow_run_id))], [usage]);
-  const scope = selected !== null && runs.includes(selected) ? selected : null;
-  const rows = useMemo(() => usage?.groups.filter(row => scope === null || row.workflow_run_id === scope) ?? [], [usage, scope]);
-  const stale = uncertain || (agents.length > 0 && agents.every(a => a.stale));
+  const stale = uncertain || staleFleet(agents);
   return <section className="monitor-insights">
     <div className="monitor-navigation" role="group" aria-label={text("monitor.live")}>
-      {([["live", Users], ["usage", Layers3], ["activity", Activity]] as const).map(([name, Icon]) =>
+      {([["live", Users], ["activity", Activity]] as const).map(([name, Icon]) =>
         <button key={name} type="button" aria-pressed={tab === name} onClick={() => select(name)}>
           <Icon size={15} aria-hidden />{text(`monitor.${name}`)}
         </button>)}
@@ -39,24 +35,37 @@ export function MonitorInsights({ tab, select, agents, usage, uncertain, ready }
           </div>)}
       </dl>
       <p className="monitor-caption">{text(stale ? "monitor.last" : "monitor.scope")}</p>
-    </> : !usage ? <p className="monitor-caption">{text("monitor.old")}</p> : tab === "activity" ?
-      <HeartbeatTimeline usage={usage} /> : <>
-        <div className="monitor-filter">
-          <label>{text("monitor.choose")}
-            <select value={scope === null ? "" : JSON.stringify(scope)}
-              onChange={e => setSelected(e.target.value ? JSON.parse(e.target.value) as string : null)}>
-              <option value="">{text("monitor.all")}</option>
-              {runs.map(id => <option key={id} value={JSON.stringify(id)}>{id || text("monitor.unbound")}</option>)}
-            </select>
-          </label>
-          <span>{text("monitor.window")}</span>
-        </div>
-        <UsageBreakdown key={JSON.stringify(scope)} rows={rows} />
-      </>}
+    </> : !usage ? <p className="monitor-caption">{text("monitor.old")}</p> : <HeartbeatTimeline usage={usage} />}
   </section>;
 }
 
-function UsageBreakdown({ rows }: { rows: UsageRow[] }) {
+export function UsagePanel({ agents, usage, uncertain, initialStage }: {
+  agents: AgentSummary[]; usage: MonitorUsage; uncertain: boolean; initialStage?: string;
+}) {
+  const { text } = useUiPreferences();
+  const [selected, setSelected] = useState("");
+  const runs = useMemo(() => [...new Set(usage.groups.map(row => row.workflow_run_id))], [usage]);
+  const scope = selected === "current" || runs.some(id => JSON.stringify(id) === selected) ? selected : "";
+  const rows = useMemo(() => {
+    if (scope === "current") return uncertain ? [] : currentExecutions(agents, usage).flatMap(item => item.rows);
+    return scope ? usage.groups.filter(row => JSON.stringify(row.workflow_run_id) === scope) : usage.groups;
+  }, [scope, agents, usage, uncertain]);
+  return <>
+    <div className="monitor-filter">
+      <label>{text("monitor.choose")}
+        <select value={scope} onChange={e => setSelected(e.target.value)}>
+          <option value="">{text("monitor.all")}</option>
+          {usage.active_attempts && <option value="current" disabled={uncertain}>{text("overview.current")}</option>}
+          {runs.map(id => <option key={id} value={JSON.stringify(id)}>{id || text("monitor.unbound")}</option>)}
+        </select>
+      </label>
+      <span>{text("monitor.window")}</span>
+    </div>
+    <UsageBreakdown key={scope} rows={rows} initialStage={initialStage} />
+  </>;
+}
+
+function UsageBreakdown({ rows, initialStage }: { rows: UsageRow[]; initialStage?: string }) {
   const { text, language } = useUiPreferences();
   const [byAgent, setByAgent] = useState(false);
   const { total, groups } = useMemo(() => groupUsage(rows, byAgent ? "role_instance" : "stage_id"), [rows, byAgent]);
@@ -68,7 +77,7 @@ function UsageBreakdown({ rows }: { rows: UsageRow[] }) {
       <label><input type="checkbox" checked={byAgent} onChange={e => setByAgent(e.target.checked)} />{text("monitor.perAgent")}</label>
     </div>
     <p className="monitor-caption">{text("monitor.incomplete")}</p>
-    {groups.map(group => <details className="monitor-stage" key={JSON.stringify([byAgent, group.id])}>
+    {groups.map(group => <details className="monitor-stage" open={(!byAgent && group.id === initialStage) || undefined} key={JSON.stringify([byAgent, group.id])}>
       <summary>
         <ChevronRight size={14} aria-hidden />
         <strong>{group.id || text("monitor.unbound")}</strong>

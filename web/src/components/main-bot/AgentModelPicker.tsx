@@ -5,6 +5,7 @@ import type { MainBotModelOption } from "../../api/mainBotClient";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { PERMISSION_TIERS, type PermissionTier, providerLabel, type MainBotProviderId } from "./types";
 import { modelEffort, type AgentModelPickerState } from "./useAgentModelPicker";
+import { providerReason } from "./ProviderOptions";
 import "./agent-model-picker.css";
 
 const icons = {
@@ -30,7 +31,7 @@ interface AgentModelPickerProps {
 }
 
 export function AgentModelPicker({ picker, onModelEntry, permissionTier, onPermissionTierChange }: AgentModelPickerProps) {
-  const { t, text } = useUiPreferences();
+  const { t, text, language } = useUiPreferences();
   const { agents, catalogs, provider, model, effort, open, setOpen, select } = picker;
   const [rail, setRail] = useState<MainBotProviderId | "favorites">(provider);
   const [query, setQuery] = useState("");
@@ -141,7 +142,7 @@ export function AgentModelPicker({ picker, onModelEntry, permissionTier, onPermi
         })}
         {picker.unavailable.map(({ id, label }) => {
           const Glyph = icons[id];
-          const hint = label + " · " + text("chat.unavailable");
+          const hint = label + " · " + providerReason(picker.detected?.find(p => p.id === id)?.reasons?.chat, language === "zh-CN");
           return <button key={id} type="button" disabled aria-label={hint} title={hint}><Glyph size={17} aria-hidden="true" /></button>;
         })}
       </div>
@@ -178,7 +179,8 @@ export function AgentModelPicker({ picker, onModelEntry, permissionTier, onPermi
         ) : <p>{t(focusModel ? "Agent default" : "Select a model")}</p>}
       </div>
       <div className="agent-picker-permissions">
-        <div><small>{t(activeTier.description)}</small>
+        <div><small>{permissionTier === "text" && !picker.supportsText
+          ? t("Text only is unavailable for this agent.") : t(activeTier.description)}</small>
           <a className="provider-link" target="_blank" rel="noopener noreferrer"
             href={`?project=${encodeURIComponent(picker.project)}&page=settings&settings=providers`}>
             {text("chat.manage")}{picker.unavailable.length ? ` · ${picker.unavailable.length} ${text("chat.unavailable")}` : ""} ↗
@@ -186,7 +188,8 @@ export function AgentModelPicker({ picker, onModelEntry, permissionTier, onPermi
         </div>
         <label><ShieldIcon size={14} /><select data-testid="mb-permission-select"
           aria-label={t("Permissions")} value={permissionTier} onChange={(event) => onPermissionTierChange(event.target.value as PermissionTier)}>
-          {PERMISSION_TIERS.map((tier) => <option key={tier.id} value={tier.id}>{t(tier.label)}</option>)}
+          {PERMISSION_TIERS.map((tier) => <option key={tier.id} value={tier.id}
+            disabled={tier.id === "text" && !picker.supportsText}>{t(tier.label)}</option>)}
         </select></label>
       </div>
     </div>, document.body)}

@@ -8,10 +8,10 @@ from __future__ import annotations
 import base64
 import mimetypes
 import re
-import shutil
 import subprocess
 import threading
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
@@ -21,10 +21,12 @@ from zf.core.config.provider_registry import (
     get_provider_descriptor,
     resolve_cli_binary,
 )
+from zf.core.events import ZfEvent
+from zf.runtime.provider_usage import normalize_provider_usage
 from zf.core.security.redaction import redact_obj, redact_text
 from zf.web.agent_artifact_store import AgentArtifactStore
 from zf.web.agent_runtime_db import connect, digest_json, transaction, utc_now
-from zf.web.agent_turn_contract import TURN_TERMINAL_STATES
+from zf.web.agent_turn_contract import TURN_TERMINAL_STATES, lease_expiry, new_runtime_id
 from zf.web.agent_turn_store import AgentTurnStore
 from zf.web.main_bot_threads import (
     MainBotThreadMetaStore,
@@ -100,7 +102,7 @@ def _probe_antigravity_models() -> list[dict[str, Any]]:
         line = re.sub(r"\x1b\[[0-9;]*[a-zA-Z]|\r[^\n]*", "", raw).strip()
         if not line or line.lower().startswith("fetching"):
             continue
-        parts = re.split(r"\s{2,}", line, maxsplit=1)
+        parts = re.split(r"\t+|\s{2,}", line, maxsplit=1)
         model_id = parts[0].strip()
         if not model_id or " " in model_id or len(model_id) > 128:
             continue
@@ -128,6 +130,15 @@ def provider_model_catalog(
 ) -> dict[str, Any]:
     """Return cached model & reasoning-effort catalog for any of the 5 target providers."""
     canonical = canonical_headless_backend_id(backend) or str(backend or "codex-headless").strip()
+    client = {"codex-headless": "codex", "claude-headless": "claude-code"}.get(canonical)
+    if client:
+        from zf.integrations.controller.model_catalog import web_catalog
+
+        # Model admission and session defaults can change independently of the local cache.
+        managed = web_catalog(project_root, client, state_dir=state_dir, thread_key=thread_key, task_id=task_id)
+        if managed is not None:
+            return {**managed, "schema_version": "kanban-model-catalog.v1", "supported": True,
+                    "source": "runtime_profile", "cached": False}
     cache_key = (str(project_root.resolve()), canonical)
     now = time.monotonic()
     if not refresh:
@@ -324,7 +335,6 @@ def _resolve_artifact_image_path(
 @dataclass
 class _PendingApprovalSlot:
     event: threading.Event
-    response: dict[str, Any] | None = None
 
 
 class ToolApprovalBroker:
@@ -361,49 +371,72 @@ class ToolApprovalBroker:
         options: list[dict[str, Any]] | None = None,
         timeout_s: float = 300.0,
         on_created: Any = None,
+        backend: str = "",
+        workspace: str = "",
     ) -> dict[str, Any]:
-        tool_key = str(tool_name or "tool").strip().lower()
+        tool_key = digest_json([tool_name, tool_input])
+        store = AgentTurnStore(state_dir)
+
+        def live() -> bool:
+            turn = store.get(turn_id)
+            return bool(attempt_id and turn["current_attempt_id"] == attempt_id
+                        and turn["state"] in ("claimed", "running"))
+
+        if not live():
+            return {"decision": "deny", "reason": "inactive provider attempt"}
         if session_scope and self.is_allowed_for_session(session_scope, tool_key):
             return {"decision": "allow", "scope": "session_cached"}
-
-        store = AgentTurnStore(state_dir)
         sanitized_input = redact_obj(tool_input)
-        interaction, _created = store.request_interaction(
-            turn_id=turn_id,
-            attempt_id=attempt_id,
-            kind="tool_approval",
-            request={
-                "tool": str(tool_name or "tool"),
-                "args_digest": digest_json(sanitized_input),
-                "title": f"Approve {tool_name or 'tool'}",
-                "input": sanitized_input,
-                "options": list(options or [
-                    {"id": "allow_once", "label": "Allow once", "behavior": "allow"},
-                    {"id": "allow_session", "label": "Allow for session", "behavior": "allow"},
-                    {"id": "deny", "label": "Decline", "behavior": "deny"},
-                ]),
-                "supports_decline_words": True,
-            },
-        )
-        interaction_id = str(interaction["interaction_id"])
+        interaction_id = new_runtime_id("interaction")
         slot = _PendingApprovalSlot(event=threading.Event())
+        # Register first so a quick answer cannot miss the waiting callback.
         with self._lock:
             self._slots[interaction_id] = slot
-        if callable(on_created):
-            try:
-                on_created(interaction)
-            except Exception:
-                pass
         try:
-            signaled = slot.event.wait(timeout=max(1.0, float(timeout_s)))
-            if not signaled or slot.response is None:
-                return {"decision": "deny", "reason": "approval timed out"}
-            resp = dict(slot.response)
+            interaction, _ = store.request_interaction(
+                turn_id=turn_id, attempt_id=attempt_id, interaction_id=interaction_id,
+                kind="tool_approval", expires_at=lease_expiry(timeout_s),
+                request={
+                    "origin": "provider_tool", "backend": backend, "workspace": workspace,
+                    "tool": str(tool_name or "tool"), "args_digest": digest_json(sanitized_input),
+                    "title": f"Approve {tool_name or 'tool'}", "input": sanitized_input,
+                    "session_allowed": bool(session_scope),
+                    "options": list(options or [
+                        {"id": "allow_once", "label": "Allow once", "behavior": "allow"},
+                        *([{"id": "allow_session", "label": "Allow for session", "behavior": "allow"}]
+                          if session_scope else []),
+                        {"id": "deny", "label": "Decline", "behavior": "deny"},
+                    ]),
+                    "supports_decline_words": True,
+                },
+            )
+            if callable(on_created):
+                try:
+                    on_created(interaction)
+                except Exception:
+                    pass  # An observer cannot abandon the authoritative pending request.
+            while True:
+                slot.event.wait(timeout=0.5)
+                current = store.get_interaction(interaction_id)
+                if current["status"] == "answered":
+                    break
+                if current["status"] == "expired" or (
+                    current["status"] == "pending" and utc_now() >= interaction["expires_at"]
+                ):
+                    current = store.expire_provider_approval(interaction_id)
+                    if current["status"] == "answered":
+                        break
+                    return {"decision": "deny", "reason": "approval timed out"}
+                if current["status"] != "pending" or slot.event.is_set():
+                    return {"decision": "deny", "reason": current["status"]}
+            if not live():
+                return {"decision": "deny", "reason": "inactive provider attempt"}
+            resp = dict(current["response"])
             decision = str(resp.get("decision") or resp.get("option_id") or "deny").strip().lower()
-            if decision in {"allow_session", "accept_for_session", "always_allow_session"} and session_scope:
+            if decision == "allow_session" and session_scope:
                 self.remember_session_allow(session_scope, tool_key)
                 resp["decision"] = "allow"
-            elif decision in {"allow", "allow_once", "approve", "approved", "accept"}:
+            elif decision == "allow_once":
                 resp["decision"] = "allow"
             else:
                 resp["decision"] = "deny"
@@ -415,9 +448,8 @@ class ToolApprovalBroker:
     def resolve(self, interaction_id: str, response: Mapping[str, Any]) -> bool:
         with self._lock:
             slot = self._slots.get(str(interaction_id))
-            if slot is None:
+            if slot is None or slot.event.is_set():
                 return False
-            slot.response = dict(response)
             slot.event.set()
             return True
 
@@ -589,33 +621,86 @@ def hydrate_recent_turn_parts(
     return hydrated
 
 
-def build_turn_diagnostics(turn: Mapping[str, Any], parts: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+def build_turn_diagnostics(
+    turn: Mapping[str, Any], parts: list[dict[str, Any]] | None = None, *, events: Sequence[ZfEvent] = (),
+) -> dict[str, Any]:
     """Build LoopForge-inspired staged failure/execution diagnostics for any turn."""
     state = str(turn.get("state") or "")
     reason = str(turn.get("terminal_reason") or "")
     lower = reason.lower()
-    stage = "execution"
-    remediation = "Retry this turn or inspect the latest tool output."
-    if any(tok in lower for tok in ("unavailable", "not found", "binary", "cli")):
-        stage = "setup"
-        remediation = "Verify the selected coding CLI is installed on PATH or switch to an available provider."
-    elif any(tok in lower for tok in ("auth", "login", "401", "403", "token", "oauth")):
-        stage = "provider"
-        remediation = "Re-authenticate the provider CLI or switch to another configured provider."
+    request = turn.get("request") or {}
+    inputs = request.get("payload") or {}
+    text_only = inputs.get("text_only") is True
+    stage, kind = "execution", "runtime" if reason else ""
+    inference = "unknown"
+    tools = "disabled" if text_only else "untested"
+    remediation = "Inspect the latest output before retrying." if reason else ""
+    if "sandbox" in lower or "bwrap" in lower:
+        stage, kind, tools = "orchestration", "tool_sandbox", "blocked"
+        if "before model inference" in lower:
+            inference = "not_started"
+        remediation = "Check the host sandbox prerequisites for the selected provider."
     elif any(tok in lower for tok in ("rate limit", "429", "quota", "usage limit")):
-        stage = "provider"
+        stage, kind, inference = "provider", "provider_quota", "rejected"
         remediation = "Wait for provider quota reset or hand off this thread to another provider."
+    elif re.search(r"\b(401|403|unauthorized|forbidden|oauth|login|auth|authentication)\b|"
+                   r"credential|api[ _-]?key|not logged in|invalid token|/login", lower):
+        stage, kind, inference = "provider", "provider_credentials", "rejected"
+        remediation = "Check the selected provider's native login or configured credentials."
     elif any(tok in lower for tok in ("timeout", "timed out", "connection", "eof", "broken pipe")):
-        stage = "connection"
-        remediation = "Check local provider process health; avoid blind resend if input delivery was unknown."
-    elif any(tok in lower for tok in ("sandbox", "permission", "drift")):
-        stage = "orchestration"
-        remediation = "Review permission profile or retry with full access (`workspace_writer`)."
+        stage, kind = "connection", "provider_connection"
+        remediation = "Check provider connectivity and confirm delivery before retrying."
+    elif any(tok in lower for tok in ("command is unavailable", "not found", "binary", "missing_cli", "no such file")):
+        stage, kind = "setup", "provider_setup"
+        remediation = "Verify the selected coding CLI is installed on PATH or switch to an available provider."
+    elif any(tok in lower for tok in ("permission", "drift")):
+        stage, kind, tools = "orchestration", "tool_permissions", "blocked"
+        remediation = "Review the selected permission profile and pending approvals."
     elif any(tok in lower for tok in ("json", "protocol", "rpc", "acp")):
-        stage = "protocol"
+        stage, kind = "protocol", "provider_protocol"
         remediation = "Inspect provider stderr or upgrade the CLI to a verified protocol version."
+
+    counters = {}
+    token_scope = "unavailable"
+    for event in reversed(events):
+        if event.type not in {"agent.session.run.completed", "agent.session.run.failed", "agent.session.run.started"}:
+            continue
+        payload = event.payload
+        if payload.get("run_id") != turn.get("turn_id") or any(
+            payload.get(key) != turn.get(key) for key in ("project_id", "thread_id", "conversation_id", "backend")
+        ):
+            continue
+        if event.type != "agent.session.run.started":
+            usage = payload.get("usage") or {}
+            accounting = normalize_provider_usage(usage, backend=turn["backend"])
+            counters = accounting["turn"]
+            if "input_tokens" in counters or "output_tokens" in counters:
+                last_only = (turn["backend"] == "codex-headless" and accounting["mode"] != "per_turn"
+                             and not usage.get("codex_turn_usage"))
+                token_scope = "last_request" if last_only else "turn"
+        break
+    if state == "completed" and token_scope != "unavailable":
+        inference = "completed"
+    elif any(counters.get(key, 0) for key in ("input_tokens", "output_tokens")):
+        inference = "observed"
+    if tools == "untested" and any(p.get("kind") == "tool_result" for p in parts or []):
+        tools = "observed"
+    credentials = "unknown"
+    if kind == "provider_credentials":
+        credentials = "rejected"
+    elif inference in {"observed", "completed"}:
+        credentials = "accepted"
     return {
         "schema_version": "main-bot-diagnostics.v1",
+        "error_kind": kind,
+        "web_authorization": "accepted" if inputs.get("source") == "main-bot" else "unknown",
+        "provider_credentials": credentials,
+        "inference": inference,
+        "tool_execution": tools,
+        "model": str(inputs.get("model") or ""),
+        "tokens_in": counters.get("input_tokens"),
+        "tokens_out": counters.get("output_tokens"),
+        "token_scope": token_scope,
         "turn_id": str(turn.get("turn_id") or ""),
         "backend": str(turn.get("backend") or ""),
         "state": state,
@@ -627,7 +712,7 @@ def build_turn_diagnostics(turn: Mapping[str, Any], parts: list[dict[str, Any]] 
         "part_count": len(parts or []),
         "created_at": str(turn.get("created_at") or ""),
         "updated_at": str(turn.get("updated_at") or ""),
-        "cli_available": bool(resolve_cli_binary(str(turn.get("backend") or "")) or shutil.which("claude")),
+        "cli_available": bool(resolve_cli_binary(str(turn.get("backend") or ""))),
     }
 
 

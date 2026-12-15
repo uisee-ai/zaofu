@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getMainBotOverview, type MainBotOverview } from "../../api/mainBotClient";
 
+export const EMPTY_COUNTS: MainBotOverview["counts"] = {
+  needs_you: 0,
+  working: 0,
+  pinned: 0,
+  active: 0,
+  settled: 0,
+  archived: 0,
+};
+
 // A late response from another project must not activate a conversation here.
 export function useThreadOverview(projectId: string, onNeedsYouCountChange?: (count: number) => void) {
   const [includeArchived, setIncludeArchived] = useState(false);

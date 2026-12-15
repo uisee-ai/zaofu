@@ -878,9 +878,6 @@
     min-width: 0;
     border-left: 0;
   }
-  .mb-starter-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .mb-minimap {
     display: none;
   }

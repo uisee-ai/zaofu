@@ -56,6 +56,7 @@ export type ThreadAttentionBucket =
   | "archived";
 
 export interface MainBotThreadSummary {
+  has_team?: boolean;
   thread_id: string;
   project_id: string;
   conversation_id: string;
@@ -94,6 +95,7 @@ export interface MainBotProviderDriverStatus {
 }
 
 export interface MainBotOverview {
+  browser_enabled?: boolean;
   schema_version: string;
   project_id: string;
   conversation_id: string;
@@ -197,6 +199,11 @@ export interface MainBotMemoryWriteResponse extends MainBotMemoryResponse {
 }
 
 export interface MainBotTurnDiagnostics {
+  web_authorization?: string;
+  provider_credentials?: string;
+  inference?: string;
+  tool_execution?: string;
+  remediation?: string;
   turn_id: string;
   state: string;
   backend: string;
@@ -207,8 +214,9 @@ export interface MainBotTurnDiagnostics {
   error_message: string;
   exit_code: number | null;
   latency_ms: number | null;
-  tokens_in: number;
-  tokens_out: number;
+  tokens_in: number | null;
+  tokens_out: number | null;
+  token_scope?: "turn" | "last_request" | "unavailable";
   stderr_tail: string;
   parts_count: number;
   created_at: string;
@@ -449,6 +457,7 @@ export function rewindMainBotThread(
 }
 
 export interface ChatWorktree {
+  linked?: boolean;
   id: string;
   path: string;
   name: string;

@@ -23,6 +23,9 @@ def test_root_agents_routes_authority_and_scopes_worker_protocol() -> None:
     assert "Without that marker, do not" in text
     assert "Kernel `Orchestrator`" in text
     assert "configured `orchestrator` role agent" in text
+    guidance = text.partition("<!-- ZF:START -->")[0]
+    assert "skip all optional skills" in guidance
+    assert "required and explicitly requested skills" in guidance
     assert extract_managed_block(text) == render_canonical_block().strip()
     assert "Skills, workdirs, lockfiles" not in text
     assert "Web, Kanban, Feishu" not in text

@@ -941,6 +941,7 @@ def run(args: argparse.Namespace) -> int:
 
         preflight_results = run_preflight_checks(
             config,
+            state_dir=state_dir,
             check_provider_auth=not dry_run,
         )
         if not preflight_ok(preflight_results):

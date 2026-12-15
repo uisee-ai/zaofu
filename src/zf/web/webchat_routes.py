@@ -406,6 +406,17 @@ def build_webchat_router(
         ctx, turns, _, _ = services(project_id)
         payload = await _request_json(request)
         thread_id = str(payload.get("thread_id") or payload.get("thread_key") or "")
+        if payload.get("text_only", False) is not False:
+            raise HTTPException(409, "Text only requires a direct Main Agent message.")
+        source_id = str(payload.get("source_turn_id") or "")
+        if source_id:
+            try:
+                source_turn = turns.get(source_id)
+            except AgentTurnNotFound:
+                source_turn = None
+            if (source_turn and source_turn["project_id"] == project_id
+                    and source_turn["request"].get("payload", {}).get("text_only") is True):
+                raise HTTPException(409, "Text-only turns do not accept queued updates.")
         handle = bind_receipt(request, ctx.state_dir, project_id, "queue",
                               str(payload.get("idempotency_key") or ""), payload, thread=thread_id)
         try:
@@ -485,6 +496,9 @@ def build_webchat_router(
             turn = turns.get(turn_id)
             if str(turn["project_id"]) != project_id:
                 raise AgentTurnNotFound(turn_id)
+            if operation != "cancel" and (payload.get("text_only", False) is not False
+                                         or turn["request"].get("payload", {}).get("text_only") is True):
+                raise AgentTurnConflict("Text-only turns support cancellation only.")
             if operation == "steer":
                 handle = bind_receipt(request, ctx.state_dir, project_id, operation, idem_key,
                                       {**payload, "turn_id": turn_id}, thread=turn["thread_id"])
@@ -539,6 +553,11 @@ def build_webchat_router(
                         "UPDATE webchat_turn SET state = 'cancelled', terminal_reason = 'operator_force_stop', updated_at = ? WHERE turn_id = ?",
                         (utc_now(), turn_id),
                     )
+        helpers = []
+        if operation == "cancel":
+            from zf.web.main_bot_helpers import stop_helpers
+
+            helpers = await asyncio.to_thread(stop_helpers, ctx.state_dir, project_id, turn_id, receipt["attempt_id"])
         resumed = None
         if created and operation == "interrupt" and resume_turn is not None:
             resumed = resume_turn(ctx, turns.get(turn_id), {
@@ -558,7 +577,7 @@ def build_webchat_router(
         return JSONResponse({
             "ok": True, "created": created, "receipt": receipt,
             "turn": turns.get(turn_id),
-            "process": vars(process) if process is not None else None,
+            "process": vars(process) if process is not None else None, "helpers": helpers,
             "resume": resumed,
         })
 

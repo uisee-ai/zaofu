@@ -13,6 +13,18 @@ function resolve(query: string) {
   return resolvePageCompatibility(new URLSearchParams(query));
 }
 
+for (const legacy of ["agents", "roles"]) {
+  const resolved = resolve("project=alpha&page=" + legacy);
+  assert(resolved.changed && resolved.page === "project", "Monitor aliases should load Overview");
+  assert(resolved.params.get("overview") === "agents" && resolved.params.get("project") === "alpha",
+    "Legacy monitor links retain the selected project and tab");
+  assert(!resolve(resolved.params.toString()).changed, "Canonical links are stable");
+  assert(!projectionPageQuery(resolved.params, "trace", "T1").params.has("overview"),
+    "Leaving Overview clears its tab");
+}
+assert(!resolve("page=project&overview=unknown").params.has("overview"), "Invalid tabs open the summary");
+assert(!resolve("page=board&overview=agents").params.has("overview"), "Other pages cannot select an Overview tab");
+
 function testTraceAliasesBecomeCanonicalBeforeBootstrap(): void {
   for (const query of [
     "project=p1&page=observability",

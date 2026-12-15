@@ -74,8 +74,10 @@ export function resolvePageCompatibility(source: URLSearchParams): CompatiblePag
   const params = new URLSearchParams(source);
   let page = params.get("page") ?? "";
 
-  if (page === "roles") page = "agents";
-  else if (page === "workflow") page = "workflows";
+  if (page === "agents" || page === "roles") {
+    page = "project";
+    params.set("overview", "agents");
+  } else if (page === "workflow") page = "workflows";
   else if (page === "goal-coverage") page = "delivery-graph";
   else if (page === "process" || page === "runtime" || page === "control-room") {
     page = "observability";
@@ -102,6 +104,7 @@ export function resolvePageCompatibility(source: URLSearchParams): CompatiblePag
   if (page === "events") moveLegacyParam(params, "obs_task", "task");
   if (page === "runs") moveLegacyParam(params, "obs_run_id", "run_id");
   if (page !== "observability") params.delete("obs_tab");
+  if (page !== "project" || !["agents", "usage"].includes(params.get("overview") ?? "")) params.delete("overview");
   if (page) params.set("page", page);
   else params.delete("page");
 
@@ -125,6 +128,7 @@ export function projectionPageQuery(
   params.delete("obs_task");
   params.delete("obs_run_id");
   params.delete("obs_tab");
+  params.delete("overview");
   params.set("page", page);
   params.set(PROJECTION_QUERY_KEY[kind], id);
   return {

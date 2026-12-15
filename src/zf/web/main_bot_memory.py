@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from zf.core.security.redaction import redact_text
+from zf.core.state.locks import FileLock
 from zf.web.agent_runtime_db import utc_now
 
 _ZOMBIE_GUARD_SECONDS = 14 * 24 * 3600
@@ -108,6 +109,25 @@ class MainBotMemoryStore:
         user_prompt_context: str = "",
         enforce_zombie_guard: bool = False,
     ) -> dict[str, Any]:
+        with FileLock(self.state_dir / "locks" / "memory-edit.lock", timeout_seconds=5):
+            return self._write(content, actor=actor, reason=reason, user_prompt_context=user_prompt_context,
+                               enforce_zombie_guard=enforce_zombie_guard)
+
+    def append_lesson(self, note: str, receipt: str) -> dict[str, Any]:
+        entry = "- " + note
+        with FileLock(self.state_dir / "locks" / "memory-edit.lock", timeout_seconds=5):
+            previous = self.read()["content"]
+            if entry in previous.splitlines():
+                return {"ok": True, "replayed": True}
+            if previous != redact_text(previous):
+                raise ValueError("Review redacted memory in the memory editor first.")
+            content = previous + ("\n" if previous and not previous.endswith("\n") else "") + entry + "\n"
+            result = self._write(content, actor="owner", reason="delivery:" + receipt,
+                                 user_prompt_context="", enforce_zombie_guard=True, reject_blocked=True)
+            return {"ok": True, "entry_id": result["entry"]["entry_id"]}
+
+    def _write(self, content: str, *, actor: str, reason: str, user_prompt_context: str,
+               enforce_zombie_guard: bool, reject_blocked: bool = False) -> dict[str, Any]:
         old = self.memory_path.read_text(encoding="utf-8") if self.memory_path.is_file() else ""
         new_content = str(content or "")
         intercepted: list[str] = []
@@ -119,6 +139,8 @@ class MainBotMemoryStore:
                 user_prompt_context=user_prompt_context,
             )
 
+        if reject_blocked and intercepted:
+            raise ValueError("Recently removed memory. Review it in the memory editor.")
         redacted_old = redact_text(old)
         redacted_new = redact_text(new_content)
         redacted_fired = (redacted_new != new_content) or (redacted_old != old)

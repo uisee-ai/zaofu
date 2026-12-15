@@ -1,26 +1,28 @@
 import { MonitorInsights, type MonitorTab } from "./MonitorInsights";
 import { AgentFleetTable, WorkerDetailsDialog } from "./AgentFleetTable";
-// AgentViewPage + exclusive closure, extracted verbatim from App.tsx (P1 split).
 import { getAgents } from "../../api/client";
-import type { AgentSummary, ChannelSummary, ExecutionPatternProjection, Task, RecentEvent } from "../../api/types";
-import { pageTitle } from "../../app/pageMetadata";
+import type { AgentSummary, ExecutionPatternProjection, Task } from "../../api/types";
+import type { PageId } from "../../app/sharedTypes";
+import { WorkerDetail } from "../overview/ExecutionOverview";
+import { currentExecutions } from "./monitorModel";
 import { useUiPreferences } from "../../app/UiPreferences";
-import { formatTime, formatTokens } from "../../lib/format";
+import { formatTokens } from "../../lib/format";
 import { buildAgentAttentionRows, buildFleetMetrics, buildRoleFleetRows, contextPercent, isBackendWorker, needsAttention } from "../../app/cockpitModel";
 import { buildProjectCostPresentation } from "../../app/costPrecision";
-import { useAgentMonitoring } from "./useAgentMonitoring";
+import type { useAgentMonitoring } from "./useAgentMonitoring";
 import { useEffect, useMemo, useState } from "react";
 import { KeyValuePanel, RuntimeDetailSection, RuntimeSummaryCard, TablePage, asRecord, formatUsd, needsOperatorAttention, textValue } from "../../app/shared";
 import { fetchTerminalSessions } from "../terminal/api";
 import type { TerminalSessionsPage } from "../terminal/types";
 import { buildTerminalUsageRows } from "./terminalUsageRows";
 
-export function AgentViewPage({
+export function AgentMonitor({
+  monitoring,
+  uncertain,
   actionReady,
-  recentEvents = [],
-  liveState = "live",
+  tasks,
+  onOpenPage,
   assignmentRoutes,
-  channels,
   executionPatterns,
   onAddAgentToChannel,
   onAction,
@@ -29,11 +31,12 @@ export function AgentViewPage({
   providerCapabilities,
   recovery,
 }: {
+  monitoring: ReturnType<typeof useAgentMonitoring>;
+  uncertain: boolean;
   actionReady: boolean;
-  recentEvents?: RecentEvent[];
-  liveState?: string;
+  tasks: Task[];
+  onOpenPage: (page: PageId) => void;
   assignmentRoutes: Record<string, unknown> | null;
-  channels: ChannelSummary[];
   executionPatterns: ExecutionPatternProjection | null;
   onAddAgentToChannel: (agent: AgentSummary) => void;
   onAction: (action: string, payload: Record<string, unknown>) => void;
@@ -42,9 +45,14 @@ export function AgentViewPage({
   providerCapabilities: Record<string, unknown> | null;
   recovery: Record<string, unknown> | null;
 }) {
-  const { t } = useUiPreferences();
+  const { t, text } = useUiPreferences();
   const [tab, setTab] = useState<MonitorTab>("live");
-  const monitoring = useAgentMonitoring(projectId, recentEvents, liveState);
+  const [inspectId, setInspectId] = useState("");
+  const attempts = useMemo(() => {
+    const rows = monitoring.data && !uncertain ? currentExecutions(monitoring.data.agents, monitoring.data.execution_usage) : [];
+    return new Map(rows.map(row => [row.agent.instance_id, row]));
+  }, [monitoring.data, uncertain]);
+  const inspected = attempts.get(inspectId);
   const [terminalProjection, setTerminalProjection] = useState<{
     page: TerminalSessionsPage | null;
     projectId: string;
@@ -415,27 +423,18 @@ export function AgentViewPage({
     }));
 
   return (
-    <>
-      <div className="section-heading">
-        <div>
-          <h2>{t(pageTitle("agents"))}</h2>
-          <span className="muted">
-            {agentsUnavailable ? t("Agent status unavailable") : agentsLoading ? t("Loading agents…") : `${workers.length} ${t(workers.length === 1 ? "agent" : "agents")}`}
-            {terminalPage?.enabled ? ` · ${activeTerminalCount} ${t("terminal tabs")}` : ""}
-
-          </span>
-        </div>
-        <span className="muted" role="status">
-          {t(projectionSource)}
-          {monitoring.data?.generated_at && <time dateTime={monitoring.data.generated_at}>
-            {` · ${formatTime(monitoring.data.generated_at)}`}
-          </time>}
+    <section className="ov-monitor" aria-label={text("overview.agents")}>
+      <div className="ov-monitor-header">
+        <span className="muted">
+          {agentsUnavailable ? t("Agent status unavailable") : agentsLoading ? t("Loading agents…") : `${workers.length} ${t(workers.length === 1 ? "agent" : "agents")}`}
+          {terminalPage?.enabled ? ` · ${activeTerminalCount} ${t("terminal tabs")}` : ""}
         </span>
+        <span className="muted" role="status">{t(projectionSource)}</span>
       </div>
 
       {monitoring.error && <p role="alert">{t("Metrics refresh failed.")} {t(metricsReady ? "Showing the previous reading." : "Retrying.")}</p>}
-      <MonitorInsights key={projectId} tab={tab} select={setTab} usage={monitoring.data?.execution_usage} agents={workers}
-        ready={metricsReady} uncertain={Boolean(monitoring.error || monitoring.data?.read_projection?.state === "refreshing")} />
+      <MonitorInsights tab={tab} select={setTab} usage={monitoring.data?.execution_usage} agents={workers}
+        ready={metricsReady} uncertain={uncertain} />
       <div hidden={tab !== "live"} className="monitor-current">
       <div className="agent-fleet-summary-grid" aria-busy={monitoring.loading}
         data-metrics-ready={metricsReady && !monitoring.error}
@@ -457,7 +456,7 @@ export function AgentViewPage({
         />
         <RuntimeSummaryCard
           label={t("Context")}
-          value={agentsUnknown ? "—" : contextPercent(fleetMetrics.maxContext)}
+          value={agentsUnknown || fleetMetrics.maxContext == null ? "—" : contextPercent(fleetMetrics.maxContext)}
           meta={agentsUnknown ? "—" : `${fleetMetrics.contextWarn} ${t("warning")}`}
           tone={fleetMetrics.contextWarn ? "warn" : "ok"}
         />
@@ -532,7 +531,8 @@ export function AgentViewPage({
       ) : null}
 
       {workers.length ? (
-        <AgentFleetTable workers={workers} onSelect={setSelectedId} onOpenTask={onSelectTask} />
+        <AgentFleetTable workers={workers} attempts={attempts} onInspect={setInspectId}
+          onSelect={setSelectedId} onOpenTask={onSelectTask} />
       ) : (
         <section className="subsection">
           <div className="inline-heading">
@@ -606,6 +606,8 @@ export function AgentViewPage({
       </div>
 
       </div>
+      {inspected && <WorkerDetail entry={inspected} task={tasks.find(task => task.id === inspected.taskId)}
+        open={onOpenPage} openTask={onSelectTask} close={() => setInspectId("")} />}
       {selected && (
       <WorkerDetailsDialog onClose={() => setSelectedId("")}>
         <section className="subsection agent-cockpit-panel">
@@ -685,6 +687,6 @@ export function AgentViewPage({
         </section>
       </WorkerDetailsDialog>
       )}
-    </>
+    </section>
   );
 }

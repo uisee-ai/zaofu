@@ -1,10 +1,38 @@
 import { useEffect, useState } from "react";
-import { mbFetch, getMainBotModelCatalog, type MainBotModelCatalog, type MainBotModelOption } from "../../api/mainBotClient";
-import { MAIN_BOT_PROVIDERS, normalizeProviderId, type MainBotProviderId } from "./types";
+import { getMainBotModelCatalog, type MainBotModelCatalog, type MainBotModelOption } from "../../api/mainBotClient";
+import { MAIN_BOT_PROVIDERS, normalizeProviderId, type MainBotProviderId, type PermissionTier } from "./types";
 
-type Backend = { id: string; available: boolean };
+import { useProviders, type Backend } from "./ProviderOptions";
 type Catalogs = Partial<Record<MainBotProviderId, MainBotModelCatalog | null>>;
 type Choice = { provider: MainBotProviderId; model: string; effort: string };
+
+function readChoice(key: string): Choice | undefined {
+  try {
+    const value = JSON.parse(localStorage.getItem(key) || "null");
+    if (MAIN_BOT_PROVIDERS.some(p => p.id === value?.provider)
+      && typeof value.model === "string" && typeof value.effort === "string") return value;
+  } catch { /* Use session defaults when storage is unavailable. */ }
+}
+
+function remember(key: string, value: string) {
+  try { localStorage.setItem(key, value); } catch { /* Private mode can reject storage. */ }
+}
+
+export function useThreadPermission(project: string, thread: string) {
+  const key = "zf.chat.mode.v1:" + JSON.stringify([project, thread]);
+  const [mode, set] = useState<{key:string; tier:PermissionTier}>();
+  let tier: PermissionTier = "ask";
+  try {
+    const stored = localStorage.getItem(key);
+    if (stored === "plan" || stored === "text") tier = stored;
+  } catch { /* Use Ask. */ }
+  // A privileged selection is ephemeral and must never follow a switch or reload.
+  useEffect(() => { set(prev => prev?.key === key ? prev : undefined); }, [key]);
+  return [mode?.key === key ? mode.tier : tier, (next: PermissionTier) => {
+    remember(key, next === "plan" || next === "text" ? next : "ask");
+    set({key, tier:next});
+  }] as const;
+}
 
 export function modelEffort(model: MainBotModelOption, preferred?: string | null) {
   return [preferred, model.default_effort].find((value) => value && model.efforts.includes(value)) || model.efforts[0] || "";
@@ -12,35 +40,20 @@ export function modelEffort(model: MainBotModelOption, preferred?: string | null
 
 export function useAgentModelPicker(
   project: string, thread: string, latestBackend: string | undefined,
-  backends?: Backend[],
+  backends?: Backend[], textOnly = false,
 ) {
   const scope = JSON.stringify([project, thread]);
   const [open, setOpen] = useState(false);
   const [choice, setChoice] = useState<(Choice & { scope: string }) | null>(null);
   const [loaded, setLoaded] = useState<{ scope: string; catalogs: Catalogs }>({ scope: "", catalogs: {} });
-  const [detection, setDetection] = useState<{ scope: string; providers: Backend[] } | null>(null);
-  // The settings page can recheck commands in a separate tab. Refresh on open
-  // and keep the server snapshot as fallback for older installations.
-  useEffect(() => {
-    if (!open || !project) return;
-    const controller = new AbortController();
-    void mbFetch<{ providers: Backend[] }>(project, "/providers", { signal: controller.signal })
-      .then(({ providers }) => {
-        if (!controller.signal.aborted && Array.isArray(providers) && providers.length
-            && providers.every(p => p && typeof p.id === "string" && typeof p.available === "boolean")) {
-          setDetection({ scope, providers });
-        }
-      }).catch(() => {
-        if (!controller.signal.aborted) setDetection(null);
-      });
-    return () => controller.abort();
-  }, [open, project, scope]);
-  const detected = detection?.scope === scope ? detection.providers : backends;
+  const detected = useProviders(project, scope, open || textOnly || latestBackend === "claude-headless") ?? backends;
   const lastProvider = normalizeProviderId(latestBackend);
   const agents = MAIN_BOT_PROVIDERS.filter(({ id }) => detected
     ? detected.some((backend) => backend.id === id && backend.available)
     : id === "codex-headless" || id === "antigravity-headless" || id === lastProvider);
-  const manual = choice?.scope === scope && agents.some((agent) => agent.id === choice.provider) ? choice : null;
+  const key = "zf.chat.model.v1:" + scope;
+  const preference = choice?.scope === scope ? choice : readChoice(key);
+  const manual = preference && agents.some(agent => agent.id === preference.provider) ? preference : null;
   const preferred = manual?.provider ?? lastProvider;
   const provider = agents.find((a) => a.id === preferred)?.id ?? agents[0]?.id ?? preferred;
   const catalogs = loaded.scope === scope ? loaded.catalogs : {};
@@ -72,9 +85,10 @@ export function useAgentModelPicker(
   }, [project, thread, scope, wanted, open]);
 
   return {
-    agents, catalogs, provider, model, effort, open, setOpen, project,
+    detected, agents, catalogs, provider, model, effort, open, setOpen, project,
+    supportsText: detected?.some(row => row.id === provider && row.available && row.text_only === true) === true,
     unavailable: detected ? MAIN_BOT_PROVIDERS.filter(({ id }) => !agents.some(a => a.id === id)) : [],
-    select: (next: Choice) => setChoice({ ...next, scope }),
+    select: (next: Choice) => { remember(key, JSON.stringify(next)); setChoice({ ...next, scope }); },
   };
 }
 

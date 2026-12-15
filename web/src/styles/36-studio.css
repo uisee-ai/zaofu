@@ -79,12 +79,11 @@
 .studio-providers dl { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 10px 0 0; }
 .studio-providers dl div { display: flex; gap: 5px; }
 .studio-providers dd { margin: 0; font-weight: 500; color: var(--text); }
-.board-panel[data-page="agents"] .monitor-current .runtime-summary-card strong { font-size: var(--text-16); overflow-wrap:anywhere; }
-.board-panel[data-page="agents"] .monitor-current .agent-fleet-summary-grid { grid-template-columns: repeat(auto-fit, minmax(min(140px,100%),1fr)); }
+.board-panel .ov-monitor .monitor-current .runtime-summary-card strong { font-size: var(--text-16); overflow-wrap:anywhere; }
+.board-panel .ov-monitor .monitor-current .agent-fleet-summary-grid { grid-template-columns: repeat(auto-fit, minmax(min(140px,100%),1fr)); }
 .monitor-current[hidden] { display:none; }
 @media (max-width: 640px) {
-  .board-panel[data-page="agents"] > .projection-scroll { padding: 16px 14px 36px; }
-  .board-panel[data-page="agents"] .monitor-current .runtime-summary-card { padding: 12px; }
+  .board-panel .ov-monitor .monitor-current .runtime-summary-card { padding: 12px; }
   .app-shell-main-bot .mb-timeline-scroll { padding: 18px 16px 24px; }
   .app-shell-main-bot .mb-composer-dock { padding: 8px 12px max(env(safe-area-inset-bottom),10px); }
   .app-shell-main-bot .mb-composer-input { font-size: var(--text-16); }
