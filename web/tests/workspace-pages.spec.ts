@@ -101,35 +101,6 @@ test("Agents filters and opens a keyboard-safe worker drawer", async ({ page }, 
   expect(writes).toEqual([]); expect(errors).toEqual([]);
 });
 
-test("Automations separates reports from history and keeps explicit run actions", async ({ page }, info) => {
-  const { writes, errors } = await installWorkspacePages(page);
-  await open(page, "automations");
-  await expect(page.locator(".automation-directory > button")).toHaveCount(2);
-  await page.locator(".automation-directory > button").filter({ hasText: "Weekly review" }).click();
-  await expect(page.locator(".automation-control-title")).toContainText("Weekly review");
-  await page.getByRole("button", { name: "Run history", exact: true }).click();
-  await expect(page.locator("#automation-runs")).toContainText("completed");
-  await page.getByRole("button", { name: "Proposals", exact: true }).click();
-  await expect(page.locator("#automation-proposals")).toContainText("Review blocked acceptance");
-  await page.getByRole("button", { name: "Report", exact: true }).click();
-  await expect(page.locator(".workspace-disclosure")).not.toHaveAttribute("open", "");
-  expect(writes).toEqual([]);
-  await page.getByRole("button", { name: "Run now", exact: true }).click();
-  await expect.poll(() => writes.length).toBe(1);
-  expect(JSON.stringify(writes[0])).toContain("weekly-review");
-  await page.screenshot({ path: info.outputPath("automations-desktop.png") });
-  await page.setViewportSize({ width: 390, height: 844 }); await noOverflow(page);
-  await page.screenshot({ path: info.outputPath("automations-mobile.png") });
-  expect(errors).toEqual([]);
-});
-
-test("locked Automation controls cannot run", async ({ page }) => {
-  const { writes, errors } = await installWorkspacePages(page, { locked: true });
-  await open(page, "automations");
-  await expect(page.getByRole("button", { name: "Run now", exact: true })).toBeDisabled();
-  expect(writes).toEqual([]); expect(errors).toEqual([]);
-});
-
 test("Delivery, Workflows and monitoring retain their main views in both themes and widths", async ({ page }, info) => {
   const { writes, errors } = await installWorkspacePages(page);
   for (const [route, selector] of [["delivery", ".delivery-overview"], ["workflows", ".workflow-goal-context"], ["traces", ".trace-index-panel"], ["behavior-loop", ".loop-v2-page"]]) {

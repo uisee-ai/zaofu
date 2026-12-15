@@ -3,7 +3,6 @@ import { WORKSPACE_MESSAGES } from "./workspaceMessages.js";
 // Backend bodies and protocol identifiers retain their source language.
 export const CHINESE_MESSAGES: Record<string, string> = {
   ...WORKSPACE_MESSAGES,
-  "Schedules": "定时任务",
   "Schedule report": "设置周期",
   "Terminal": "终端",
   "Close terminal dock": "关闭终端面板",

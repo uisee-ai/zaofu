@@ -10,6 +10,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from zf.core.workspace import WorkspaceRegistry
+from zf.runtime.automation_projection import REPORT_HISTORY_DAYS, report_history
 from zf.runtime.call_result_envelope import canonical_json_sha256 as digest
 from zf.runtime.control_actions import ControlledActionService
 from zf.runtime.project_schedules import ProjectSchedules
@@ -37,6 +38,19 @@ def register_schedules(app, resolve, auth_error, cookie, *, default_id, default_
             ctx.project_root, ctx.state_dir, ctx.config, default_id if pid == "default" else pid
         )
 
+    @app.get(path + "/report-history")
+    def recorded_reports(project_id: str):
+        from zf.web.projections.events import events_read_days
+
+        ctx = resolve(project_id)
+        pid = default_id if project_id == "default" else project_id
+        # Archive selection uses UTC dates. Include the partial day at the start of the rolling window.
+        events = events_read_days(ctx.state_dir, REPORT_HISTORY_DAYS + 1, config=ctx.config)
+        return JSONResponse(
+            {"project_id": pid, "runs": report_history(events, project_id=pid)},
+            headers={"Cache-Control": "no-store"},
+        )
+
     @app.get(path)
     def schedule_view(
         project_id: str,
@@ -45,6 +59,7 @@ def register_schedules(app, resolve, auth_error, cookie, *, default_id, default_
         follow_task: str = "",
         notices: bool = False,
         q: str = "",
+        job_id: str = "",
         status: str = "",
         since: str = "",
         until: str = "",
@@ -82,7 +97,7 @@ def register_schedules(app, resolve, auth_error, cookie, *, default_id, default_
                     {"run": row, "job": read_body(s.state, row["definition_ref"]), "result": result},
                     headers={"Cache-Control": "no-store"},
                 )
-            view = s.view(query=q, status=status, since=since, until=until)
+            view = s.view(query=q, status=status, since=since, until=until, job_id=job_id)
             legacy, errors = valid_definitions(s.config)
             view["bound"] = [
                 {

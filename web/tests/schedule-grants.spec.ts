@@ -81,12 +81,12 @@ test("Inbox keeps schedule notifications out of decisions and links to their exe
     }] } });
   });
   await page.goto("/?project=ui-review&page=inbox");
-  const notice = page.locator(".operator-inbox-mode").getByRole("button", { name: "Schedules" });
+  const notice = page.locator(".operator-inbox-mode").getByRole("button", { name: "Automations" });
   await expect(notice).toBeVisible();
   expect(reads).toBe(0);
   await expect(page.getByText("Account summary")).toHaveCount(0);
   await notice.click();
-  const dialog = page.getByRole("dialog", { name: "Schedule notifications" });
+  const dialog = page.getByRole("dialog", { name: "Automation notifications" });
   await expect(dialog).toContainText("Account summary");
   await expect(dialog).toContainText("evt-notice");
   await expect(dialog.getByRole("link")).toHaveAttribute("href", "?project=ui-review&page=automations&occurrence=notice-1");

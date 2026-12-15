@@ -6,9 +6,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import type { LiveState, PageId, ProjectionKind } from "../../app/sharedTypes";
 import { KeyValuePanel, ProjectionEmptyState, eventKey, isObservabilityPage } from "../../app/shared";
 import { ObservabilityPage } from "../observability/ObservabilityPage";
-import { AutomationsPage } from "../automations/AutomationsPage";
 const ScheduleCenter = lazy(() => import("../automations/ScheduleCenter"));
-import { getProjectAutomations } from "../../api/client";
 import { WorkflowProposalPage } from "../workflow/WorkflowProposalPage";
 
 const LazyLoopPageV2 = lazy(() => import("../../components/delivery-trace/LoopPageV2").then((module) => ({
@@ -70,20 +68,6 @@ export function ProjectionPage({
     setSelectedEventKey(eventKey(eventItems[0], 0));
   }, [eventItems, page, selectedEventKey]);
   const selectedEvent = eventItems.find((event, index) => eventKey(event, index) === selectedEventKey) ?? eventItems[0] ?? null;
-
-  // Automations data comes from the scoped /automations endpoint, not the
-  // snapshot: this page loads the light snapshot (automations ∉
-  // isObservabilityPage) where snapshot.automations is empty.
-  const [reports, setReports] = useState<{ project: string; data: Record<string, unknown> } | null>(null);
-  const automationData = reports?.project === activeProjectId ? reports.data : null;
-  useEffect(() => {
-    if (page !== "automations" || !activeProjectId) return undefined;
-    let cancelled = false;
-    void getProjectAutomations(activeProjectId)
-      .then((data) => { if (!cancelled) setReports({ project: activeProjectId, data }); })
-      .catch(() => { if (!cancelled) setReports(null); });
-    return () => { cancelled = true; };
-  }, [activeProjectId, page]);
 
   // 保留完整 Feature 对象(含 title/source):选择器要按 source 区分真
   // feature 与 fallback:trace-ref 升格的运维/子流 trace(racing 评审)。
@@ -168,21 +152,7 @@ export function ProjectionPage({
   if (page === "automations") {
     return (
       <Suspense fallback={<progress />}>
-        <ScheduleCenter project={activeProjectId} key={activeProjectId} actionReady={actionReady}>
-          {(onSchedule) => (
-            <AutomationsPage
-              onSchedule={onSchedule}
-              actionReady={actionReady}
-              actionState={actionState}
-              automations={automationData}
-              onRun={(automationId) => onAction("automation-run", {
-                automation_id: automationId,
-                source: "web-automations-page",
-                trigger: "manual",
-              })}
-            />
-          )}
-        </ScheduleCenter>
+        <ScheduleCenter project={activeProjectId} key={activeProjectId} actionReady={actionReady} />
       </Suspense>
     );
   }

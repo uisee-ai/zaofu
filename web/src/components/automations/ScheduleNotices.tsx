@@ -11,7 +11,7 @@ export function ScheduleNotices({ project }: { project: string }) {
   const zh = useUiPreferences().language === "zh-CN";
   const [open, setOpen] = useState(false);
   const [feed, setFeed] = useState<Feed | null>();
-  const title = zh ? "定时通知" : "Schedules";
+  const title = zh ? "自动化通知" : "Automations";
 
   useEffect(() => {
     if (!open) return;
@@ -28,11 +28,11 @@ export function ScheduleNotices({ project }: { project: string }) {
       {title}
     </button>
     {open && (
-      <Drawer name={zh ? "定时任务通知" : "Schedule notifications"} close={() => setOpen(false)}>
+      <Drawer name={zh ? "自动化通知" : "Automation notifications"} close={() => setOpen(false)}>
         <div className="sc-editor">
           {feed === undefined && <p role="status">{zh ? "正在加载…" : "Loading…"}</p>}
           {feed === null && <p role="alert">{zh ? "无法读取通知，请核对项目权限后重试。" : "Cannot load notifications. Check project access and try again."}</p>}
-          {feed?.total === 0 && <p>{zh ? "暂无定时任务通知" : "No schedule notifications yet"}</p>}
+          {feed?.total === 0 && <p>{zh ? "暂无自动化通知" : "No automation notifications yet"}</p>}
           {!!feed?.total && <small>{zh ? "最近收到" : "Most recent"} · {feed.notices.length} / {feed.total}</small>}
           {feed?.notices.map(n => (
             <div className="sc-handoff" key={n.delivery_event_id}>

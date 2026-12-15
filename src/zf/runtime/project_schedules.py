@@ -22,6 +22,39 @@ class ScheduleConflict(ValueError):
     pass
 
 
+def _execution_summary(rows: list[dict]) -> dict:
+    """Summarize the filtered receipts, independently of the table's display limit."""
+    elapsed = []
+    tokens = []
+    for row in rows:
+        if row.get("started_at") and row.get("finished_at"):
+            try:
+                duration = (instant(row["finished_at"]) - instant(row["started_at"])).total_seconds()
+            except (TypeError, ValueError):
+                duration = -1
+            if duration >= 0:
+                elapsed.append(duration)
+        # project_outcomes has already normalized per-turn usage for prompt jobs.
+        usage = row.get("usage") or {}
+        if row.get("kind") == "prompt" and "total_tokens" in usage:
+            tokens.append(usage["total_tokens"])
+    return {
+        "completed": sum(r["status"] == "completed" for r in rows),
+        "failed": sum(r["status"] == "failed" for r in rows),
+        "pending_approvals": sum(r.get("proposed", 0) for r in rows),
+        "dispatched": sum(r.get("dispatched", 0) for r in rows),
+        "no_dispatch": sum(
+            r.get("kind") == "workflow" and r["status"] == "completed"
+            and r.get("dispatched") == 0 and not r.get("downstream")
+            for r in rows
+        ),
+        "timed": len(elapsed),
+        "average_ms": round(1000 * sum(elapsed) / len(elapsed)) if elapsed else None,
+        "metered": len(tokens),
+        "tokens": sum(tokens) if tokens else None,
+    }
+
+
 class ProjectSchedules:
     def __init__(self, root: Path, state: Path, config, project_id: str):
         self.root, self.state = Path(root), Path(state)
@@ -191,7 +224,7 @@ class ProjectSchedules:
             return prior
         return self._run(key, now, request, revision, enqueue=True, approval=approval)
 
-    def view(self, now=None, *, query="", status="", since="", until=""):
+    def view(self, now=None, *, query="", status="", since="", until="", job_id=""):
         from zf.runtime.schedule_executors import capabilities
 
         now = now or datetime.now(UTC)
@@ -221,6 +254,8 @@ class ProjectSchedules:
             jobs.append(item)
 
         def matches(row):
+            if job_id and job_id != row["id"]:
+                return False
             if status and status != row["status"]:
                 return False
             if since and instant(row["scheduled_at"]) < instant(since):
@@ -253,6 +288,7 @@ class ProjectSchedules:
             "follows": projection(self) if history.has_follows else [],
             "runs": runs[:500],
             "run_count": len(runs),
+            "execution_summary": _execution_summary(runs),
             "attention_ids": sorted(attention),
             "hours": hours,
             "as_of": now.isoformat(),

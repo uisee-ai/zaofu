@@ -46,9 +46,13 @@ Workspace answers “what do I need to do?”:
 | Inbox | proposals, exceptions, and notices requiring owner judgment | what semantic or action decision needs a human |
 | Tasks | Kanban, Task contract, and detail | where is this Goal/PRD/Issue/Refactor now |
 | Workflows | Needs decision, Active, and History | which exact proposal can be approved and which Run is active |
-| Schedules | Built-in reports, prompts, workflows, templates and executions | next trigger, execution outcome, downstream status and delivery receipts |
+| Automations | All tasks, Agent tasks, Workflow tasks, Templates and Executions | next trigger, execution outcome, downstream status and delivery receipts |
 
-Open **Schedules → Reports** and select a daily brief, weekly review or project monitor. Choose **Schedule report**, set an interval or Cron rule and IANA timezone, check the next three times, enable the rule and review changes before saving. Existing reports stay manual. Older links using `page=automations` still work. Pausing preserves work in flight. Resume starts from now. Run now keeps the original cadence. Deletion retains history.
+In **Automations**, **New schedule** opens an Agent task by default. From **Workflow tasks** it opens a Workflow task. For a daily brief, weekly review or project monitor, open **Templates** and choose **Use template**. Drafts start disabled with notifications off. Set an interval or Cron rule and IANA timezone, check the next three times, enable the rule and review changes before saving. Choose **Manual** to run on demand.
+
+New report templates suggest 09:00 daily for Daily brief, Fridays at 17:00 for Weekly review, and every 60 minutes for Project monitor. Confirm the timezone and upcoming times before enabling. Filter **Executions** by task, scheduled date and status. The overview covers all matching records. The success rate counts completed and failed executions. Pending proposals and dispatched tasks are shown separately. A dash indicates missing usage data.
+
+Saved report tasks remain in **All tasks**. Pausing preserves work in flight. Resume starts from now. Run now keeps the original cadence. Deletion retains history. Expand **Executions → Earlier reports** to read saved summaries from other sources over the last 14 days. Reports run through Schedules appear once in the execution list. Older links using `page=automations` still work.
 
 The writable Dashboard runs the project timer even with the page closed. Use `zf workflow schedule --serve` in the project for a standalone timer or `zf workflow schedule --tick` for one reconciliation. Both share claims. With both stopped, missed times are reconciled on restart. Check receipts, skipped windows and revisions under **Executions**. Reconcile unknown outcomes before trying again. Retry failed delivery independently.
 

@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { GrantConfirmation, ScheduleGrant } from "./ScheduleGrant";
 import { AlertCircle, CalendarClock, Check, ChevronRight, Play, ShieldCheck } from "lucide-react";
 import {
+  cadence,
   draft,
   label,
   scheduleApi,
@@ -71,6 +72,11 @@ export function ScheduleEditor({
     set({ ...job, ...part });
   };
   const profile = data.profiles.find((p) => p.id === job.profile);
+  const sessionHelp = job.session === "fixed"
+    ? tr("沿用本版本上一次的会话。原会话不可用时，本次执行进入等待。", "Continue the previous session for this revision. An unavailable session needs review.")
+    : job.session === "checkpoint"
+      ? tr("首次新建会话，后续使用本版本最近一次已验收的输出。缺少检查点时等待验收。", "Start fresh, then use the most recent accepted output for this revision. Without one, the task waits.")
+      : tr("每次从空白会话开始，适合独立巡检或定期汇总。", "Start fresh for each independent check or summary.");
   const baseline = data.jobs.find((j) => j.id === original.id) ?? original;
   const changes = Object.keys(preview?.job || {}).filter(
     (k) => JSON.stringify(baseline[k as keyof Job]) !== JSON.stringify(preview?.job[k as keyof Job]),
@@ -132,33 +138,35 @@ export function ScheduleEditor({
     >
       <div className="sc-editor">
         <section>
-          <div className="sc-segments">
-            {(["report", "prompt", "workflow"] as Kind[]).map((kind) => (
-              <button
-                type="button"
-                key={kind}
-                aria-pressed={job.kind === kind}
-                disabled={Boolean(original.id)}
-                onClick={() => {
-                  if (job.kind !== kind) change({ ...draft(kind, job.timezone), name: job.name });
-                }}
-              >
-                {label(kind, zh)}
-              </button>
-            ))}
-          </div>
+          {job.kind === "report" ? (
+            <h3>{label(job.report || "report", zh)}</h3>
+          ) : (
+            <div className="sc-segments">
+              {(["prompt", "workflow"] as Kind[]).map((kind) => (
+                <button
+                  type="button"
+                  key={kind}
+                  aria-pressed={job.kind === kind}
+                  disabled={Boolean(original.id)}
+                  onClick={() => {
+                    if (job.kind !== kind) change({ ...draft(kind, job.timezone), name: job.name });
+                  }}
+                >
+                  {label(kind, zh)}
+                </button>
+              ))}
+            </div>
+          )}
           <Field name={tr("任务名称", "Name")}>
             <input
               name="name"
               required
               maxLength={80}
               value={job.name}
-              placeholder={tr("例如，工作日项目简报", "e.g. Weekday project briefing")}
+              placeholder={tr("例如，工作日检查待办", "e.g. Weekday backlog check")}
               onChange={(e) => change({ name: e.target.value })}
             />
           </Field>
-          {job.kind === "report" &&
-            select("report", tr("内置报告", "Built-in report"), [["daily-brief"], ["weekly-review"], ["project-monitor"]])}
           {job.kind === "prompt" && (
             <>
               {data.task_grants ? (
@@ -216,6 +224,7 @@ export function ScheduleEditor({
                   required
                   maxLength={6000}
                   rows={4}
+                  placeholder={tr("说明检查范围、预期结果和需要提醒的情况。", "Describe what to check, the expected output and when to notify you.")}
                   value={job.prompt || ""}
                   onChange={(e) => change({ prompt: e.target.value })}
                 />
@@ -242,6 +251,9 @@ export function ScheduleEditor({
                   ["fixed", tr("固定会话", "Fixed")],
                   ["checkpoint", tr("已验收检查点", "Accepted checkpoint")],
                 ])}
+              </div>
+              <small className="sc-session-help">{sessionHelp}</small>
+              <div className="sc-pair">
                 {number("timeout", tr("超时（秒）", "Timeout (s)"), 1, profile?.timeout || 14400)}
                 {number(
                   "max_tokens",
@@ -252,7 +264,7 @@ export function ScheduleEditor({
               </div>
               <small>
                 {tr(
-                  "按修订留存输入与输出。更换身份会重新开始。用量按执行器上报，输出上限不等同于支付限额。",
+                  "按版本留存输入和输出。修改授权会开启新版本，输出上限不限制实际费用。",
                   "Inputs and outputs are retained per revision. Identity changes start fresh. Usage is provider-reported. Output checks do not cap billing.",
                 )}
               </small>
@@ -293,7 +305,7 @@ export function ScheduleEditor({
                 </Field>
                 {number("limit", tr("单次派发上限", "Dispatch limit"), 1, 10)}
               </div>
-              <div className="sc-tags">
+              <div className="sc-tags" role="group" aria-label={tr("任务状态", "Task states")}>
                 {["backlog", "ready", "todo", "new", "assigned", "pending", "blocked"].map((s) => (
                   <label className="sc-check" key={s}>
                     <input
@@ -305,7 +317,7 @@ export function ScheduleEditor({
                         })
                       }
                     />
-                    {s}
+                    {label(s, zh)}
                   </label>
                 ))}
               </div>
@@ -313,6 +325,12 @@ export function ScheduleEditor({
                 ["propose", tr("仅提案", "Proposals only")],
                 ["approved", tr("仅派发已授权的精确提案", "Dispatch explicitly approved proposals")],
               ])}
+              {preview?.candidates && (
+                <div>
+                  <h3>{tr("候选任务", "Candidates")} · {preview.candidates.length}</h3>
+                  <Candidates rows={preview.candidates} zh={zh} />
+                </div>
+              )}
               <small>
                 {tr(
                   "Worker 并行度由原工作流控制，沿用依赖、基线和审批。",
@@ -327,6 +345,20 @@ export function ScheduleEditor({
             <CalendarClock size={16} />
             {tr("触发规则", "Timing")}
           </h3>
+          <div className="sc-presets" role="group" aria-label={tr("常用周期", "Common schedules")}>
+            {[
+              { name: tr("每小时", "Hourly"), cron: "" },
+              { name: tr("每天 09:00", "Daily 09:00"), cron: cadence.daily },
+              { name: tr("工作日 09:00", "Weekdays 09:00"), cron: cadence.weekdays },
+              { name: tr("周五 17:00", "Friday 17:00"), cron: cadence.weekly },
+            ].map(({ name, cron }) => (
+              <button type="button" key={name}
+                aria-pressed={cron ? job.mode === "cron" && job.cron === cron : job.mode === "interval" && job.interval === 60}
+                onClick={() => change(cron ? { mode: "cron", cron } : { mode: "interval", interval: 60 })}>
+                {name}
+              </button>
+            ))}
+          </div>
           <div className="sc-pair">
             {select("mode", tr("方式", "Frequency"), [
               ["interval", tr("固定间隔", "Interval")],
@@ -367,11 +399,8 @@ export function ScheduleEditor({
               </label>
               <div className="sc-preview">
                 <strong>{scheduleRule(job, zh)}</strong> · {tr("启用后预计触发时间", "Upcoming triggers if enabled")}
-                {preview?.next.map((d) => (
-                  <div key={d}>
-                    {when(d, job.timezone)} · {job.timezone}
-                  </div>
-                ))}
+                {!!preview?.next.length && <small>{job.timezone}</small>}
+                <div className="sc-next">{preview?.next.map(d => <span key={d}>{when(d, job.timezone)}</span>)}</div>
               </div>
               <details>
                 <summary>{tr("补跑与重试", "Catch-up and retries")}</summary>
@@ -432,7 +461,6 @@ export function ScheduleEditor({
             )}
           </small>
         </section>
-        {preview?.candidates && <Candidates rows={preview.candidates} zh={zh} />}
         {review && preview && (
           <section className="sc-review">
             <h3>

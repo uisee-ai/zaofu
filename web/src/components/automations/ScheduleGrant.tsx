@@ -71,7 +71,17 @@ export function ScheduleGrant({ job, project, zh, change }: {
         ))}
       </select>
     </label>
-    <small>{tr("复用本机登录，仅限当前任务只读执行。", "Uses the local sign-in for this read-only schedule only.")}</small>
+    {providers && <div className="sc-providers">
+      {options.map(({name, state}) => (
+        <span key={name} data-ready={!!state?.available}>
+          {name} · {state?.available ? tr("可用", "Ready") : providerReason(state?.reasons?.chat, zh)}
+        </span>
+      ))}
+      <a target="_blank" rel="noopener noreferrer" href={`?project=${encodeURIComponent(project)}&page=settings&settings=providers`}>
+        {tr("执行器设置", "Provider settings")} ↗
+      </a>
+    </div>}
+    <small>{tr("复用本机登录，仅授权当前任务只读执行。", "Use the local sign-in for this read-only task.")}</small>
     {((providers && !options.some(o => o.state?.available)) || (providers && backend && !status?.available) || catalog === null) &&
       <div className="sc-alert" role="alert">
         {tr("请检查执行器登录和模型目录。", "Check provider sign-in and model availability.")}

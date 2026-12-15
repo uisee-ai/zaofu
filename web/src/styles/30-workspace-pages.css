@@ -146,28 +146,6 @@
 .worker-detail-drawer .agent-cockpit-panel { border: 0; padding: 0; }
 .worker-detail-drawer .inline-heading { flex-wrap: wrap; }
 .worker-detail-drawer .kv-grid { grid-template-columns: minmax(0, 1fr); }
-.automation-directory { display: grid; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; margin-bottom: 20px; }
-.automation-directory > button { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 24px; border: 0; border-radius: 0; border-top: 1px solid var(--line-soft); background: var(--panel); padding: 12px 14px; text-align: left; color: var(--text); }
-.automation-directory > button:first-child { border-top: 0; }
-.automation-directory > button[aria-pressed="true"] { background: var(--brand-subtle); box-shadow: inset 2px 0 var(--brand); }
-.automation-directory-name { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.automation-directory-name > span { display: grid; gap: 3px; min-width: 0; }
-.automation-directory-name strong { font-size: var(--text-13); font-weight: 500; }
-.automation-directory-name small, .automation-directory-next { font-size: var(--text-12); color: var(--text-secondary); }
-.board-panel[data-page="automations"] .automation-dashboard { padding: 0; gap: 16px; }
-.board-panel[data-page="automations"] .automation-control-section { padding: 16px; border: 1px solid var(--line); border-radius: 10px; }
-.board-panel[data-page="automations"] .automation-control-title h3 { font-size: var(--text-16); font-weight: 600; }
-.board-panel[data-page="automations"] .automation-control-grid { gap: 20px; }
-.board-panel[data-page="automations"] .automation-detail-card { border: 0; padding: 0; background: transparent; }
-.board-panel[data-page="automations"] .automation-detail-card .eyebrow { text-transform: none; font-size: var(--text-12-5); letter-spacing: 0; }
-.board-panel[data-page="automations"] .automation-report-nav { padding: 0; margin: 0; background: transparent; border-radius: 0; }
-.automation-report-content { grid-column: 1 / -1; min-width: 0; display: grid; gap: 16px; }
-.board-panel[data-page="automations"] .automation-glance-section { padding: 14px 16px; border-color: var(--line); background: var(--panel); }
-.board-panel[data-page="automations"] .automation-report-stats { gap: 0; border: 1px solid var(--line); border-radius: 10px; }
-
-.board-panel[data-page="automations"] .automation-report-stat { border: 0; border-left: 1px solid var(--line); border-radius: 0; background: var(--panel); padding: 12px; }
-.board-panel[data-page="automations"] .automation-report-stat:first-child { border-left: 0; }
-.board-panel[data-page="automations"] .automation-report-stat span { font-size: var(--text-11); text-transform: none; }
 
 /* Delivery: a compact status header and cards that fit their contents. */
 .delivery-trace-page { padding: 28px 24px 40px; background: var(--panel); }
@@ -272,10 +250,6 @@
   .board-panel .ov-monitor .runtime-summary-card { border-top: 1px solid var(--line-soft); padding: 12px; }
   .workspace-data-table { min-width: 680px; }
   .worker-detail-drawer { padding: 16px; }
-  .automation-directory > button { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
-  .automation-directory-next { grid-column: 1; grid-row: 2; }
-  .automation-directory > button > .overview-state { grid-column: 2; grid-row: 1 / 3; }
-  .board-panel[data-page="automations"] .automation-control-grid { grid-template-columns: minmax(0, 1fr); }
   .delivery-overview .delivery-overview-grid { grid-template-columns: minmax(0, 1fr); }
   .delivery-overview .delivery-overview-card:first-child { grid-row: auto; }
   .delivery-overview .delivery-overview-grid > .delivery-overview-card:last-child:nth-child(odd) { grid-column: 1; }

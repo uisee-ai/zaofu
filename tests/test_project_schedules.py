@@ -251,6 +251,53 @@ def test_profile_approval_session_reuse_and_checkpoint(tmp_path, monkeypatch):
         project(tmp_path).change("run", dict(j, request_id="r4"))
 
 
+def test_report_archive_only_reads_saved_project_results(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from zf.core.task.store import TaskStore, Task
+    from zf.web.server import create_app
+
+    monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "simulated-only")
+    monkeypatch.delenv("ZF_WEB_TRUSTED_SESSION", raising=False)
+    s = project(tmp_path)
+    TaskStore(s.state / "kanban.json").add(Task("demo"))
+    s.log.append(ZfEvent(type="loop.started", actor="zf-cli"))
+    monkeypatch.setattr("zf.web.schedules.WorkspaceRegistry.list_projects", lambda self: [])
+    monkeypatch.setattr("zf.runtime.automation_projection._default_outputs",
+                        lambda *a, **kw: pytest.fail("historical reports must not recalculate today's metrics"))
+    with TestClient(create_app(s.state, s.config, tmp_path)) as client:
+        url = "/api/projects/default/schedules"
+        current = client.get(url)
+        assert current.status_code == 200, current.text
+        pid = current.json()["project_id"]
+        for run_id, owner, source in [
+            ("previous", pid, "web-automations-page"),
+            ("foreign", "other", "web-automations-page"),
+            ("tracked", pid, "schedule"),
+        ]:
+            s.log.append(ZfEvent(type="automation.run.completed", actor="zf-cli", payload={
+                "project_id": owner, "automation_id": "weekly-review", "run_id": run_id,
+                "trigger": "manual", "source": source, "status": "completed",
+                "outputs": [{"summary": "Saved metrics", "window": "7d", "private": "not-for-the-browser"}],
+            }))
+        # A project that has not rotated its active log can still contain older events.
+        s.log.append(ZfEvent(
+            type="automation.run.completed", actor="zf-cli",
+            ts=(datetime.now(timezone.utc) - timedelta(days=16)).isoformat(),
+            payload={"project_id": pid, "automation_id": "daily-brief", "run_id": "old"},
+        ))
+        before = len(s.log.read_all())
+        assert client.get(url).json()["jobs"] == []
+        response = client.get(url + "/report-history")
+        assert response.status_code == 200, response.text
+        assert response.headers["cache-control"] == "no-store"
+        assert "not-for-the-browser" not in response.text
+        [row] = response.json()["runs"]
+        assert row["run_id"] == "previous" and row["automation_id"] == "weekly-review"
+        assert row["at"] and row["outputs"] == [{"summary": "Saved metrics", "window": "7d"}]
+        assert len(s.log.read_all()) == before
+    s.close()
+
+
 def test_project_api_auth_redaction_and_resident_timer(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
     from zf.web.server import create_app
@@ -284,6 +331,11 @@ def test_project_api_auth_redaction_and_resident_timer(tmp_path, monkeypatch):
         assert not public.json()["writable"]
         data = client.get(url, headers=auth).json()
         assert data["writable"]
+        assert data["execution_summary"]["completed"] == data["run_count"] > 0
+        assert public.json()["execution_summary"] == data["execution_summary"]
+        empty = client.get(url, params={"job_id": "other-job"}).json()
+        assert empty["run_count"] == empty["execution_summary"]["completed"] == 0
+        assert empty["jobs"][0]["id"] == public.json()["jobs"][0]["id"]
         body = {
             "policy": data["policy"],
             "operation": "save",
@@ -748,3 +800,36 @@ def test_provider_socket_failure_cannot_authorize_blind_retry(tmp_path, monkeypa
     assert s.tick(NOW + timedelta(minutes=15))["runs"][0]["status"] == "needs_owner"
     assert not s.tick(NOW + timedelta(hours=2))["runs"]
     assert len(s.ledger.read().runs) == 1
+
+
+def test_schedule_summary_uses_entire_filtered_projection_before_row_limit(tmp_path, monkeypatch):
+    from zf.runtime.schedule_ledger import History
+
+    service = project(tmp_path)
+    history = History()
+    base = dict(id="a", name="Review", claimed_at=NOW.isoformat(), scheduled_at=NOW.isoformat())
+    history.runs = {
+        str(i): dict(base, status="completed", kind="report") for i in range(501)
+    }
+    history.runs.update(
+        agent=dict(base, status="completed", kind="prompt", started_at=NOW.isoformat(),
+                   finished_at=(NOW + timedelta(seconds=2)).isoformat(),
+                   usage={"last": {"inputTokens": 9, "outputTokens": 4}, "total": {"totalTokens": 900}}),
+        failed=dict(base, status="failed", kind="prompt", usage={"total_tokens": 0},
+                    started_at=NOW.isoformat(), finished_at="invalid"),
+        waiting=dict(base, status="waiting", kind="workflow", proposed=2, dispatched=1),
+        empty=dict(base, status="completed", kind="workflow", dispatched=0),
+        other=dict(base, id="ab", status="failed", kind="prompt", usage={"total_tokens": 100}),
+    )
+    monkeypatch.setattr(service.ledger, "read", lambda: history)
+    result = service.view(NOW, job_id="a", query="review", since=NOW.isoformat())
+    assert len(result["runs"]) == 500
+    assert result["run_count"] == 505
+    assert result["execution_summary"] == {
+        "completed": 503, "failed": 1, "pending_approvals": 2, "dispatched": 1,
+        "no_dispatch": 1, "timed": 1, "average_ms": 2000, "metered": 2, "tokens": 13,
+    }
+    waiting = service.view(NOW, status="waiting")["execution_summary"]
+    assert waiting["completed"] == waiting["failed"] == 0
+    assert waiting["tokens"] is None and waiting["average_ms"] is None
+    assert service.view(NOW, until=NOW.isoformat())["run_count"] == 0

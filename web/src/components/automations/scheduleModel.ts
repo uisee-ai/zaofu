@@ -92,7 +92,7 @@ export type Profile = {
   cost_limit?: number;
   cost_per_run?: number;
 };
-export type Template = Pick<Job, "kind" | "prompt" | "report" | "name" | "strategy"> & { id: string; version: string };
+export type Template = Pick<Job, "kind" | "prompt" | "report" | "strategy"> & { id: string; version: string; name?: string };
 export type Candidate = {
   task_id: string;
   title: string;
@@ -128,6 +128,17 @@ export interface Overview {
   follows?: Follow[];
   runs: Occurrence[];
   run_count: number;
+  execution_summary?: {
+    completed: number;
+    failed: number;
+    pending_approvals: number;
+    dispatched: number;
+    no_dispatch: number;
+    timed: number;
+    average_ms: number | null;
+    metered: number;
+    tokens: number | null;
+  };
   hours: number[];
   errors: Record<string, string>;
   bound: {
@@ -182,17 +193,25 @@ export async function scheduleApi<T>(
   );
   const data = await response.json();
   if (!response.ok) throw Error(data.reason || (typeof data.detail === "string" && data.detail) || response.statusText);
-  if (!body && !occurrence && !filters?.has("follow_task") && !filters?.has("notices") && !Array.isArray(data.jobs)) throw Error("Schedules unavailable");
+  if (!body && !occurrence && !filters?.has("follow_task") && !filters?.has("notices") && !Array.isArray(data.jobs)) throw Error("Automations unavailable");
   return data;
 }
 
+export const cadence = {
+  daily: "0 9 * * *",
+  weekdays: "0 9 * * 1-5",
+  weekly: "0 17 * * 5",
+};
+
 export function draft(kind: Kind, timezone: string, template?: Template): Job {
+  const report = kind === "report" ? template?.report : undefined;
+  const cron = report === "daily-brief" ? cadence.daily : report === "weekly-review" ? cadence.weekly : undefined;
   return {
     name: template?.name || "",
     kind,
-    mode: "interval",
+    mode: cron ? "cron" : "interval",
     interval: 60,
-    cron: "0 9 * * 1-5",
+    cron: cron ?? cadence.weekdays,
     timezone,
     enabled: false,
     overlap: "latest",
@@ -203,7 +222,7 @@ export function draft(kind: Kind, timezone: string, template?: Template): Job {
     format: "summary",
     template: template?.id,
     version: template?.version,
-    report: template?.report || "daily-brief",
+    report,
     prompt: template?.prompt || "",
     session: "fresh",
     profile: undefined,
@@ -217,6 +236,18 @@ export function draft(kind: Kind, timezone: string, template?: Template): Job {
     preferred: true,
     limit: 1,
   };
+}
+
+/** Calendar boundaries in the viewer's local timezone, matching the displayed timestamps. */
+export function executionWindow(day: string, now = new Date()) {
+  if (!day || day === "custom") return {};
+  const span = { today: 1, "7d": 7, "30d": 30 }[day];
+  const start = span ? new Date(now) : new Date(day + "T00:00:00");
+  start.setHours(0, 0, 0, 0);
+  const end = new Date(start);
+  end.setDate(end.getDate() + 1);
+  if (span) start.setDate(start.getDate() - span + 1);
+  return { since: start.toISOString(), until: end.toISOString() };
 }
 
 export const statusOf = (j: Job) =>
@@ -238,20 +269,25 @@ export function when(iso?: string, timezone?: string) {
 export function scheduleRule(job: Job, zh: boolean) {
   if (job.mode === "manual") return zh ? "仅手动" : "Manual only";
   if (job.mode === "interval") return zh ? `每 ${job.interval} 分钟` : `Every ${job.interval} min`;
-  const match = /^(\d+) (\d+) \* \* (\*|1-5)$/.exec(job.cron);
+  const match = /^(\d+) (\d+) \* \* (\*|1-5|5)$/.exec(job.cron);
   if (!match) return job.cron;
-  const day = match[3] === "*" ? (zh ? "每天" : "Daily") : zh ? "周一至周五" : "Mon–Fri";
+  const day = match[3] === "5" ? (zh ? "每周五" : "Fridays") : match[3] === "*" ? (zh ? "每天" : "Daily") : zh ? "周一至周五" : "Mon–Fri";
   return day + " " + match[2].padStart(2, "0") + ":" + match[1].padStart(2, "0");
 }
 
 const labels: Record<string, [string, string]> = {
+  backlog: ["Backlog", "待规划"],
+  ready: ["Ready", "已就绪"],
+  todo: ["To do", "待处理"],
+  new: ["New", "新建"],
+  assigned: ["Assigned", "已分配"],
+  pending: ["Pending", "待定"],
   all: ["All tasks", "全部任务"],
-  prompt: ["Prompts", "提示词"],
-  workflow: ["Workflow", "Workflow 触发"],
-  report: ["Built-in", "内置任务"],
-  templates: ["Templates", "模板"],
+  prompt: ["Agent tasks", "Agent 任务"],
+  workflow: ["Workflow tasks", "Workflow 任务"],
+  report: ["Report", "报告"],
+  templates: ["Templates", "模板中心"],
   history: ["Executions", "执行记录"],
-  reports: ["Reports", "原始报告"],
   "daily-brief": ["Daily brief", "项目日报"],
   "weekly-review": ["Weekly review", "每周复盘"],
   "project-monitor": ["Project monitor", "项目监控"],

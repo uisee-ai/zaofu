@@ -10,7 +10,7 @@ const PAGE_TITLES: Record<PageId, string> = {
   triage: "Triage",
   observability: "Observability",
   events: "Events",
-  automations: "Schedules",
+  automations: "Automations",
   backlogs: "Backlogs",
   workdirs: "Workdirs",
   skills: "Skills",
