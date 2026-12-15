@@ -199,6 +199,7 @@ export interface MainBotMemoryWriteResponse extends MainBotMemoryResponse {
 }
 
 export interface MainBotTurnDiagnostics {
+  permission_profile?: string;
   web_authorization?: string;
   provider_credentials?: string;
   inference?: string;

@@ -758,6 +758,8 @@ export function MainBotPage({
         {hasTimeline && <MainBotTimeline
           projectId={projectId}
           turns={renderedTurns}
+          onReviewPermissions={provider === "codex-headless" && permissionTier === "ask" && !sending && !activeTurn
+            ? () => picker.setEntry("permissions") : undefined}
           reviewCards={reviews.cards}
           teamSummary={hasTeamSummary ? <TeamSummary key={workflowScope} team={team}
             open={() => openRightTabByUser("team")} /> : undefined}

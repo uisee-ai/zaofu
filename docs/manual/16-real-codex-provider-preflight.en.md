@@ -33,6 +33,20 @@ reported usage and next check. A failed command probe shows blocked tool
 execution and inference that never started. Keep the original approval policy
 while repairing host prerequisites.
 
+If the latest Codex Ask turn fails its sandbox check before inference,
+**Review permissions** opens the picker with Ask still selected. Opening
+the picker leaves your draft intact and sends nothing. Repair the sandbox
+to keep per-patch review. Plan stays read-only.
+
+In a trusted, isolated workspace, you can explicitly choose **Full Access**.
+Check the draft and select **Send**. This selects `workspace_writer` and
+uses the configured Codex execution policy. The default allows commands
+and file changes without individual approvals. Consider everything the
+process can access, including mounted credentials. A managed policy may
+still restrict execution. The composer shows Full Access while selected.
+Switching chats or reloading clears that selection. A successful Full Access
+turn does not establish that Plan or Ask can start.
+
 For a single question, select a supported agent and choose **Text only** in
 the permissions menu. Only the current message is sent. Each request uses a
 fresh native session without project context, chat history, tools or MCP.

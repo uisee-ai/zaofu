@@ -50,6 +50,7 @@ interface MainBotTimelineProps {
   onEditRewindTurn: (turn: MainBotRenderedTurn) => void;
   onPreviewHtml: (html: string) => void;
   onRetryPrompt: (prompt: string) => void;
+  onReviewPermissions?: () => void;
 }
 
 type SemanticPartCategory =
@@ -224,13 +225,14 @@ function GenerationDiagnosticsCard({
   turnId,
   fallbackError,
   usageOnly = false,
-  onRetry,
+  onRetry, onReviewPermissions,
 }: {
   projectId: string;
   turnId: string;
   fallbackError?: string;
   usageOnly?: boolean;
   onRetry?: () => void;
+  onReviewPermissions?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -238,7 +240,7 @@ function GenerationDiagnosticsCard({
   const [diag, setDiag] = useState<MainBotTurnDiagnostics | null>(null);
   const [loadErr, setLoadErr] = useState("");
 
-  const visible = open || usageOnly;
+  const visible = open || usageOnly || Boolean(onReviewPermissions);
   useEffect(() => {
     if (!visible || !turnId || diag) return;
     let current = true;
@@ -249,8 +251,12 @@ function GenerationDiagnosticsCard({
       .catch(() => { if (current) setLoadErr("Unable to load diagnostics"); })
       .finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
-  }, [projectId, turnId, visible, diag]);
+  }, [projectId, turnId, visible, open, diag]);
 
+  const blockedAsk = diag?.turn_id === turnId && diag.state === "failed"
+    && diag.backend === "codex-headless" && diag.permission_profile === "project_writer"
+    && diag.web_authorization === "accepted" && diag.error_kind === "tool_sandbox"
+    && diag.inference === "not_started" && diag.tool_execution === "blocked";
   const tokenLabel = diag?.token_scope === "last_request" ? t("Last request tokens")
     : diag?.token_scope === "turn" ? t("Turn tokens") : t("Tokens");
   const usage = diag && <>{diag.tokens_in ?? "—"} {t("in /")} {diag.tokens_out ?? "—"} {t("out")}</>;
@@ -269,7 +275,8 @@ function GenerationDiagnosticsCard({
           onClick={() => setOpen(!open)}
         >
           <AlertCircle size={14} />
-          <span>{fallbackError || t("Inspect diagnostics")}</span>
+          <span>{blockedAsk && !open ? t("Codex could not start the Ask sandbox. No model request was sent.")
+            : fallbackError || t("Inspect diagnostics")}</span>
           {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
         </button>
         {onRetry && (
@@ -278,6 +285,14 @@ function GenerationDiagnosticsCard({
           </button>
         )}
       </div>
+      {blockedAsk && onReviewPermissions && (
+        <div className="mb-sandbox-help">
+          <span>{t("Repair the sandbox to keep Ask approvals. In a trusted workspace you can choose Full Access and send again.")}</span>
+          <button type="button" className="mb-btn-ghost mb-btn-xs" onClick={onReviewPermissions}>
+            {t("Review permissions")}
+          </button>
+        </div>
+      )}
       {open && (
         <div className="mb-diag-body" data-testid={`mb-diagnostics-body-${turnId}`}>
           {loading ? (
@@ -321,7 +336,7 @@ export function MainBotTimeline({
   onForkTurn, onCompare,
   onEditRewindTurn,
   onPreviewHtml,
-  onRetryPrompt,
+  onRetryPrompt, onReviewPermissions,
 }: MainBotTimelineProps) {
   const { t, language } = useUiPreferences();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -553,7 +568,10 @@ export function MainBotTimeline({
                       <GenerationDiagnosticsCard
                         projectId={projectId}
                         turnId={turn.turnId}
+                        key={JSON.stringify([projectId, turn.turnId])}
                         fallbackError={turn.errorMessage}
+                        onReviewPermissions={idx === turns.length - 1 && turn.backend === "codex-headless"
+                          && turn.state === "failed" ? onReviewPermissions : undefined}
                         onRetry={
                           prevUserTurn
                             ? () => onRetryPrompt(prevUserTurn.content)

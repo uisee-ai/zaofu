@@ -330,3 +330,75 @@ test("the goal banner reflects saved revisions and a failed save keeps the comma
   await expect(banner).toHaveCount(0);
   expect(goal).toBe("");
 });
+
+async function sandboxFailure(page: Page, diagnostic: Record<string, unknown> = {}) {
+  const fixture = await openAgent(page);
+  const turn = {
+    turn_id: "blocked", state: "failed", backend: "codex-headless", permission_profile: "project_writer",
+    terminal_reason: "Codex sandbox unsupported for sandbox=read-only. The command probe failed before model inference.",
+  };
+  await page.route("**/webchat/runtime?**", route => route.fulfill({ json: {
+    turns: [turn], interactions: [], queue: [], threads: [], artifacts: [],
+    messages: [{ role: "user", content: "Read the test file", message_id: "m1", refs: { turn_id: turn.turn_id } }],
+  } }));
+  await page.route("**/main-bot/turns/blocked/diagnostics", route => route.fulfill({ json: {
+    ...turn, error_kind: "tool_sandbox", inference: "not_started", tool_execution: "blocked",
+    web_authorization: "accepted", ...diagnostic,
+  } }));
+  await page.reload();
+  await expect(page.getByTestId("mb-diagnostics-blocked")).toBeVisible();
+  return fixture;
+}
+
+test("Codex sandbox failure offers permission review without granting or resending", async ({ page }) => {
+  const { writes, errors } = await sandboxFailure(page);
+  const review = page.getByRole("button", { name: "Review permissions" });
+  const trigger = page.getByTestId("mb-permission-trigger");
+  const box = page.getByTestId("mb-composer-textarea");
+  const sent = () => writes.filter(w => w.path.endsWith("/chat-orchestrator"));
+  await expect(review).toBeVisible();
+  await expect(trigger).toHaveAccessibleName("Permissions · Ask");
+  await box.fill("My next question");
+  await review.click();
+  const tier = page.getByTestId("mb-permission-select");
+  await expect(tier).toHaveValue("ask");
+  await expect(tier).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(box).toHaveValue("My next question");
+  await expect(trigger).toHaveAccessibleName("Permissions · Ask");
+  await review.click();
+  await tier.selectOption("plan");
+  await page.keyboard.press("Escape");
+  await expect(review).toHaveCount(0);
+  await trigger.click();
+  await page.getByRole("button", {name: "Ask", exact: true}).click();
+  await review.click();
+  await tier.selectOption("full");
+  await expect(page.locator(".agent-picker-permissions")).toContainText("without asking");
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("mb-full-access")).toBeVisible();
+  await expect(review).toHaveCount(0);
+  expect(sent()).toHaveLength(0);
+  await page.getByTestId("mb-send-btn").click();
+  await expect.poll(() => sent()[0]?.body.payload).toMatchObject({
+    backend: "codex-headless", message: "My next question", permission_profile: "workspace_writer",
+  });
+  await page.reload();
+  await expect(trigger).toHaveAccessibleName("Permissions · Ask");
+  await expect(page.getByTestId("mb-full-access")).toHaveCount(0);
+  expect(sent()).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
+
+for (const other of [
+  { permission_profile: "read_only" }, { backend: "claude-headless" }, { turn_id: "older" },
+  { inference: "observed" }, { error_kind: "provider_credentials" },
+]) {
+  test(`Codex permission review excludes ${JSON.stringify(other)}`, async ({ page }) => {
+    const { writes } = await sandboxFailure(page, other);
+    await page.getByTestId("mb-diagnostics-toggle-blocked").click();
+    await expect(page.locator(".mb-diag-grid")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Review permissions" })).toHaveCount(0);
+    expect(writes.filter(w => w.path.endsWith("/chat-orchestrator"))).toHaveLength(0);
+  });
+}
