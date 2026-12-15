@@ -69,7 +69,9 @@ def draft_project_init_config(
             if "mixed_enabled" in payload
             else onboarding.mixed_enabled
         )
-        verify_backend = secondary_backend_for(backend) if mixed_enabled else ""
+        if not verify_backend and backend == onboarding.backend:
+            verify_backend = onboarding.verify_backend
+        verify_backend = secondary_backend_for(backend, verify_backend) if mixed_enabled else ""
     elif mixed_enabled and not verify_backend:
         backend = normalize_primary_backend(backend, default="codex")
         verify_backend = secondary_backend_for(backend)

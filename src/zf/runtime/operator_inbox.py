@@ -74,6 +74,15 @@ def _project_operator_requests(
         if project_workflow_approval_event(state_dir, items, event):
             continue
 
+        if etype in {
+            OWNER_VISIBLE_MESSAGE_REQUESTED, "owner.visible_message.superseded",
+            "schedule.definition.changed", "workflow.operation.settled",
+        }:
+            from zf.runtime.schedule_inbox import project_review
+
+            if project_review(items, event):
+                continue
+
         if etype == OWNER_VISIBLE_MESSAGE_REQUESTED:
             # Older owner alerts can be the only evidence of an outstanding
             # human request. Keep them visible for reconciliation, without

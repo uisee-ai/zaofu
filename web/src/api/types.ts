@@ -3842,6 +3842,8 @@ export interface LoopViewProjection {
 // First-run welcome onboarding (see core/workspace/onboarding.py)
 export interface OnboardingBackend {
   id: string;
+  label?: string;
+  commands?: string[];
   detected: boolean;
   path: string;
   note: string;
@@ -3857,6 +3859,7 @@ export interface OnboardingStatus {
   step: number;
   backend: string;
   primary_backend: string;
+  verify_backend?: string;
   mixed_enabled: boolean;
   mixed_available: boolean;
   notifications: string;

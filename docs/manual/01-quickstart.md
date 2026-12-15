@@ -39,7 +39,7 @@
 必需环境：
 
 - Python 3.11+、`uv`、Git、`tmux`；
-- 至少一个已安装并登录的 provider CLI：Codex 或 Claude Code；
+- 至少一个已安装并登录的编程助手命令行工具，支持列表见下方配置向导。
 - 使用 Claude Code stream-json transport 时安装 `stream-json` extra。
 
 Kanban Agent 使用运行 ZaoFu 的主机上的 Codex CLI。若 ChatGPT 登录提示所选模型不受支持，在同一运行用户下检查 `codex --version` 和交互终端的 `/model`。较旧的客户端可能看不到账号已可用的模型。更新实际启动的 CLI 后，可在原会话重新发送。若配置了 `ZF_KANBAN_AGENT_CODEX_HEADLESS_CMD`，检查该命令指向的客户端。可见模型以当前客户端与登录返回的目录为准。[Codex 模型说明](https://developers.openai.com/codex/models/)
@@ -96,8 +96,8 @@ runtime:
 ```
 
 不要配置 terminal-only Provider 名单。New Session 会读取所选 Project 初始化后生效的
-orchestrator/roles backend：single Project 只显示一个 Provider，Mixed team 显示 Claude Code
-与 Codex。安装、鉴权、三种连接模式和生产检查见 [Web Terminal 专题](24-web-terminal.md)；
+orchestrator 和角色配置，列出该项目实际使用且支持终端的助手。
+安装、鉴权、三种连接模式和生产检查见 [Web Terminal 专题](24-web-terminal.md)；
 可先观看[跨终端与离线恢复中文演示](showcases/web-terminal.md)。
 
 ## 2. Bootstrap（必需）
@@ -105,7 +105,11 @@ orchestrator/roles backend：single Project 只显示一个 Provider，Mixed tea
 首次进入本地工作台先用 `zaofu / zaofu` 登录。云端在空间获批后使用已有的 Keycloak 会话进入。
 选择 Provider、检查 Environment 后，在 Ready 页进入工作台，也可以直接跳过向导。
 已建立的登录会话用于保存进度和授权操作。使用旧 Token 的安装仍显示 Access 步骤。
-选择 Codex 或 Claude Code 作为主 Provider。两者都可用时可启用 Mixed team。
+主助手下拉菜单按命令的检测结果分组。PRD v5 支持 Claude Code、Codex、DeepSeek Harness、Qoder 和 Antigravity CLI。检测到两种及以上时，可开启混合团队并指定不同的独立验证助手。新建项目时可以调整这一组合。已有项目继续遵循各自的 `zf.yaml`。
+
+在「设置 → 提供方 → 编程助手配置向导」可重新选择默认助手。检测读取 Dashboard 进程的 `PATH`，只检查命令是否可见。若安装在另一用户或容器外部，请检查启动服务时的路径和挂载范围。路径已在服务中可见时点击「重新检测」。启动环境有变更时先重启服务。登录和模型权限在实际调用时核验。
+
+新对话默认使用向导中的主助手。已有对话优先沿用本机在该对话中手动选择的助手和模型，其次沿用最近一轮使用的助手。打开聊天页或模型菜单时，Dashboard 会检查对话可用性。若显示「Codex · 需要登录」，请在运行 Dashboard 的同一服务环境中登录 Codex，再点「重新检测」。草稿会保留，切换助手需要手动选择其他助手的模型。
 
 Bootstrap 只写 Workspace/onboarding 设置，不调用 Project init。零 Project 的空
 Workspace 是正确结果。

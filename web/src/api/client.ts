@@ -170,6 +170,7 @@ export async function updateOnboarding(payload: {
   step?: number;
   backend?: string;
   primary_backend?: string;
+  verify_backend?: string;
   mixed_enabled?: boolean;
   notifications?: string;
 }): Promise<Record<string, unknown>> {
@@ -417,12 +418,21 @@ export async function removeWorkspaceProject(projectId: string): Promise<Record<
   return data;
 }
 
-// Scoped, fast automation projection. The Automations page must NOT read
-// snapshot.automations: that field is only populated in the full snapshot,
-// which the page never loads (it loads the light slice), and the full
-// snapshot replays the whole event log (can take 45s+ on a busy project).
-export function getProjectAutomations(projectId?: string): Promise<Record<string, unknown>> {
-  return requestJson<Record<string, unknown>>(`${projectPrefix(projectId)}/automations`);
+export interface ArchivedReport {
+  run_id: string;
+  automation_id: string;
+  at: string;
+  event_id: string;
+  status: string;
+  failure_reason?: string;
+  outputs: { summary: string; window?: string }[];
+}
+
+export function getReportHistory(projectId: string, signal: AbortSignal) {
+  return requestJson<{ project_id: string; runs: ArchivedReport[] }>(
+    `${projectPrefix(projectId)}/schedules/report-history`,
+    { signal, bypassCache: true },
+  );
 }
 
 // Scoped trace roll-up: the Event Traces page fetches this (fast read-model

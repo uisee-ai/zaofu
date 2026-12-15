@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { useUiPreferences } from "../../app/UiPreferences";
 import { getMainBotModelCatalog, type MainBotModelCatalog, type MainBotModelOption } from "../../api/mainBotClient";
-import { MAIN_BOT_PROVIDERS, normalizeProviderId, type MainBotProviderId, type PermissionTier } from "./types";
+import { MAIN_BOT_PROVIDERS, normalizeProviderId, providerLabel, type MainBotProviderId, type PermissionTier } from "./types";
 
-import { useProviders, type Backend } from "./ProviderOptions";
+import { providerReason, useProviderCheck } from "./ProviderOptions";
 type Catalogs = Partial<Record<MainBotProviderId, MainBotModelCatalog | null>>;
 type Choice = { provider: MainBotProviderId; model: string; effort: string };
 
@@ -35,26 +36,36 @@ export function modelEffort(model: MainBotModelOption, preferred?: string | null
   return [preferred, model.default_effort].find((value) => value && model.efforts.includes(value)) || model.efforts[0] || "";
 }
 
-export function useAgentModelPicker(
-  project: string, thread: string, latestBackend: string | undefined,
-  backends?: Backend[],
-) {
+export function useAgentModelPicker(project: string, thread: string, defaultBackend?: string) {
+  const { text, language } = useUiPreferences();
   const scope = JSON.stringify([project, thread]);
-  const [open, setOpen] = useState(false);
+  const [open, show] = useState(false);
+  const [revision, refresh] = useState(0);
+  const recheck = useCallback(() => refresh(value => value + 1), []);
+  const setOpen = useCallback((next: boolean) => {
+    if (next) recheck();
+    show(next);
+  }, [recheck]);
   const [choice, setChoice] = useState<(Choice & { scope: string }) | null>(null);
   const [loaded, setLoaded] = useState<{ scope: string; catalogs: Catalogs }>({ scope: "", catalogs: {} });
-  const detected = useProviders(project, scope, open) ?? backends;
-  const lastProvider = normalizeProviderId(latestBackend);
-  const agents = MAIN_BOT_PROVIDERS.filter(({ id }) => detected
-    ? detected.some((backend) => backend.id === id && backend.available)
-    : id === "codex-headless" || id === "antigravity-headless" || id === lastProvider);
+  const check = useProviderCheck(project, scope, true, revision);
+  const detected = check?.providers;
+  const agents = MAIN_BOT_PROVIDERS.filter(({ id }) => detected?.some(row => row.id === id && row.available));
   const key = "zf.chat.model.v1:" + scope;
-  const preference = choice?.scope === scope ? choice : readChoice(key);
-  const manual = preference && agents.some(agent => agent.id === preference.provider) ? preference : null;
-  const preferred = manual?.provider ?? lastProvider;
-  const provider = agents.find((a) => a.id === preferred)?.id ?? agents[0]?.id ?? preferred;
+  const manual = choice?.scope === scope ? choice : readChoice(key);
+  // Availability controls dispatch, never the user's destination.
+  const provider = manual?.provider ?? normalizeProviderId(defaultBackend);
+  const label = providerLabel(provider);
+  const reasonFor = (id: MainBotProviderId) => {
+    if (!check) return text("settings.checking");
+    if (!detected) return text("settings.fetchError");
+    const row = detected.find(item => item.id === id);
+    return row?.available ? "" : providerReason(row?.reasons?.chat || row?.login, language === "zh-CN");
+  };
+  const reason = reasonFor(provider);
+  const blocked = reason && label + " · " + reason;
   const catalogs = loaded.scope === scope ? loaded.catalogs : {};
-  const catalog = agents.length ? catalogs[provider] : undefined;
+  const catalog = blocked ? undefined : catalogs[provider];
   const model = catalog?.models.find((item) => item.model === (manual?.model || catalog.session_defaults?.model))
     ?? catalog?.models.find((item) => item.default) ?? catalog?.models[0];
   const defaults = catalog?.session_defaults;
@@ -69,7 +80,7 @@ export function useAgentModelPicker(
   const effort = model ? modelEffort(model, preferredEffort) : "";
   const wanted = (open ? agents.map((a) => a.id) : agents.filter((a) => a.id === provider).map((a) => a.id)).join(",");
 
-  useEffect(() => { setOpen(false); }, [scope]);
+  useEffect(() => { show(false); }, [scope]);
   useEffect(() => {
     if (!project || !wanted) return;
     const controller = new AbortController();
@@ -89,11 +100,13 @@ export function useAgentModelPicker(
   }, [project, thread, scope, wanted, open]);
 
   return {
-    detected, agents, catalogs, provider, model, effort, open, setOpen, project,
-    unavailable: detected ? MAIN_BOT_PROVIDERS.filter(({ id }) => !agents.some(a => a.id === id)) : [],
+    agents, catalogs, provider, label, model, effort, open, setOpen, project, blocked, reasonFor, recheck,
+    checking: check?.revision !== revision, detected,
+    unavailableCount: detected ? MAIN_BOT_PROVIDERS.length - agents.length : 0,
     storedEffort,
     effortUnavailable: !!preferredEffort && preferredEffort !== effort,
     select: (next: Choice) => {
+      if (reasonFor(next.provider)) return;
       // Preserve a previous v1 selection when the user switches away for the first time.
       for (const entry of [manual, next]) {
         if (entry?.model && entry.effort) remember(effortKey(entry.provider, entry.model), entry.effort);

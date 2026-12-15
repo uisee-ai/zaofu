@@ -165,6 +165,22 @@ class OpsActionsMixin:
             outputs = selected.get("outputs") if isinstance(selected, dict) else []
             outputs_list = outputs if isinstance(outputs, list) else []
             compact_outputs = _compact_automation_outputs(outputs_list)
+            if (
+                requested.type == "schedule.execution.started"
+                and requested.origin == "kernel"
+            ):
+                from zf.runtime.schedule_ledger import write_body
+
+                base_payload["report_ref"] = write_body(
+                    self.state_dir,
+                    {
+                        "outputs": outputs_list,
+                        "proposals": selected.get("proposals", []),
+                        "sources": selected.get("source_events", []),
+                        "generated_at": projection["generated_at"],
+                    },
+                    "schedule_report",
+                )
             proposals = selected.get("proposals") if isinstance(selected, dict) else []
             proposals_list = proposals if isinstance(proposals, list) else []
             source_events = [

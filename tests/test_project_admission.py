@@ -126,6 +126,27 @@ def test_admission_blocks_invalid_config_and_partial_state(tmp_path: Path) -> No
     assert partial_result["missing_truth_files"] == ["kanban.json"]
 
 
+@pytest.mark.parametrize("primary,verify", [("dsh", "qoder"), ("qoder", "antigravity"), ("antigravity", "codex")])
+def test_wizard_provider_pair_reaches_project_roles(tmp_path, monkeypatch, primary, verify):
+    client = _client(tmp_path, monkeypatch)
+    headers = {"x-zf-web-token": "test-token"}
+    url = "/api/workspace/onboarding"
+    payload = {"action": "complete", "primary_backend": primary, "mixed_enabled": True, "verify_backend": verify}
+    assert client.post(url, json=payload, headers=headers).status_code == 200
+    assert client.get(url).json()["verify_backend"] == verify
+    invalid = {**payload, "verify_backend": primary}
+    assert client.post(url, json=invalid, headers=headers).status_code == 400
+    root = tmp_path / "provider-project"
+    response = client.post("/api/workspace/projects/init", headers=headers, json={
+        "root": str(root), "stack": "python", "name": "provider-project",
+    })
+    assert response.status_code == 201, response.text
+    config = load_config(root / "zf.yaml")
+    assert config.orchestrator.backend == config.runtime.run_manager.backend == primary
+    assert {role.backend for role in config.roles if "verify-lane" in role.name} == {verify}
+    assert {role.backend for role in config.roles if role.role_kind == "writer"} == {primary}
+
+
 def test_implicit_init_generates_v5_config_without_workflow_request(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

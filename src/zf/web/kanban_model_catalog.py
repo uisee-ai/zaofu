@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from zf.web.codex_models import read_codex_models
 from zf.web.headless_agent import CodexHeadlessBackend, HeadlessThreadStore, _CodexRpcClient
 
 
@@ -17,7 +18,6 @@ def codex_model_catalog(
     client = _CodexRpcClient(
         backend.build_args(), cwd=project_root, timeout_s=10, tool_timeout_s=10,
     )
-    rows: list[dict[str, Any]] = []
     try:
         client.start()
         client.request("initialize", {
@@ -52,37 +52,7 @@ def codex_model_catalog(
                                         "effort": _public_value(current.get("reasoningEffort")), "source": "provider_session"}
                     except RuntimeError:
                         pass
-        cursor: str | None = None
-        seen: set[str] = set()
-        for _ in range(10):
-            page = client.request("model/list", {"limit": 100, "cursor": cursor})
-            for item in page.get("data", []):
-                if not isinstance(item, dict) or item.get("hidden"):
-                    continue
-                model = str(item.get("model") or "").strip()
-                if not model or len(model) > 128:
-                    continue
-                efforts = [
-                    str(option.get("reasoningEffort") or "")
-                    for option in item.get("supportedReasoningEfforts", [])
-                    if isinstance(option, dict) and option.get("reasoningEffort")
-                ]
-                rows.append({
-                    "model": model,
-                    "label": str(item.get("displayName") or model),
-                    "default": bool(item.get("isDefault")),
-                    "default_effort": str(item.get("defaultReasoningEffort") or ""),
-                    "efforts": efforts,
-                })
-            next_cursor = str(page.get("nextCursor") or "")
-            if not next_cursor:
-                break
-            if next_cursor in seen:
-                raise RuntimeError("provider repeated model cursor")
-            seen.add(next_cursor)
-            cursor = next_cursor
-        else:
-            raise RuntimeError("provider model catalog exceeds page limit")
+        rows = read_codex_models(client.request)
     finally:
         client.close()
     return {"backend": "codex-headless", "models": rows, "session_defaults": defaults}

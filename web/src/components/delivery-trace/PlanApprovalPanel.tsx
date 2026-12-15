@@ -1,5 +1,6 @@
 import { PlanPreviewOverlay } from "./PlanPreviewOverlay";
 import { InboxQueueItem } from "./InboxQueueItem";
+import { ScheduleNotices } from "../automations/ScheduleNotices";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { formatDateTime } from "../../lib/uiPreferences";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -398,6 +399,7 @@ function OperatorInboxPanel(
                 {t(option.label)}
               </button>
             ))}
+            {!readOnly && <ScheduleNotices project={projectId} />}
           </div>
         {searchOpen && <div className="operator-inbox-tools">
           <label className="operator-inbox-search">

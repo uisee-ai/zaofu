@@ -460,6 +460,13 @@ EVENT_PROBLEM_SPECS: dict[str, EventProblemSpec] = {
             required_scope_any=("action",),
         ),
         _failure_envelope(
+            "scheduler.action.failed",
+            title="Scheduled action result failed",
+            source="scheduled_action",
+            producer_kind="kernel",
+            required_scope_any=("action",),
+        ),
+        _failure_envelope(
             "cli.action.failed",
             title="CLI action result failed",
             source="cli_action",

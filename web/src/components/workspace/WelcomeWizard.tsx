@@ -2,6 +2,8 @@
 import { useState } from "react";
 
 import { useUiPreferences } from "../../app/UiPreferences";
+import { AssistantPicker } from "./AssistantPicker";
+import { initialAssistants, validAssistants } from "./assistantSelection";
 import { assistantName, projectEntryText } from "./projectEntryText";
 import { getOnboarding, updateOnboarding } from "../../api/client";
 import type { OnboardingStatus } from "../../api/types";
@@ -16,6 +18,7 @@ const TONE = {
 
 interface Props {
   initialStatus: OnboardingStatus;
+  review?: boolean;
   accessReady: boolean;
   onDone: () => void;
   passcodeMode: boolean;
@@ -27,13 +30,13 @@ interface Props {
 }
 
 export function WelcomeWizard({
-  initialStatus, accessReady,
+  initialStatus, accessReady, review = false,
   onDone,
   onSaveToken, passcodeMode, onUnlock,
   tokenPresent,
   sessionAuthorized, accountControls,
 }: Props) {
-  const { t } = useUiPreferences();
+  const { t, text } = useUiPreferences();
   // Persist the original step numbers even when the session omits authorization.
   const steps = [
     { id: "backend", num: 1, title: t("Choose a coding assistant"), subtitle: t("Choose a coding assistant available in this environment.") },
@@ -43,14 +46,15 @@ export function WelcomeWizard({
   ];
   const [status, setStatus] = useState<OnboardingStatus>(initialStatus);
   const [stepIdx, setStepIdx] = useState(() => {
+    if (review) return 0;
     const saved = Math.min(Math.max((initialStatus.step || 1) - 1, 0), steps.length - 1);
     if (sessionAuthorized && saved === 2) return 3;
     return !sessionAuthorized && !accessReady && saved === 3 ? 2 : saved;
   });
-  const primary = status.backends.filter(item => item.id === "codex" || item.id === "claude-code");
-  const [backend, setBackend] = useState(() => initialStatus.primary_backend || initialStatus.backend
-    || primary.find(item => item.detected)?.id || primary[0]?.id || "");
-  const [mixedEnabled, setMixedEnabled] = useState(Boolean(initialStatus.mixed_enabled && initialStatus.mixed_available));
+  const [selection, setSelection] = useState(() => initialAssistants(initialStatus));
+  const { backend, mixedEnabled, verifyBackend } = selection;
+  const selectionOk = validAssistants(selection, status.backends);
+  const policy = { primary_backend: backend, mixed_enabled: mixedEnabled, verify_backend: verifyBackend };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ message: string; detail?: string } | null>(null);
   const [credential, setCredential] = useState("");
@@ -120,8 +124,7 @@ export function WelcomeWizard({
       await updateOnboarding({
         action: "step",
         step: nextIdx + 1,
-        primary_backend: backend,
-        mixed_enabled: mixedEnabled,
+        ...policy,
       });
       setStepIdx(nextIdx);
     } catch (err) {
@@ -135,7 +138,7 @@ export function WelcomeWizard({
     setError(null);
     try {
       await updateOnboarding(skip ? { action: "skip" } : {
-        action: "complete", primary_backend: backend, mixed_enabled: mixedEnabled,
+        action: review ? "step" : "complete", ...policy,
       });
       onDone();
     } catch (err) {
@@ -146,7 +149,7 @@ export function WelcomeWizard({
   }
 
   const canContinue =
-    (cur.id === "backend" && !!backend)
+    (cur.id === "backend" && selectionOk)
     || (cur.id === "preflight" && preflightOk)
     || (cur.id === "access" && accessReady)
     || cur.id === "ready";
@@ -157,13 +160,13 @@ export function WelcomeWizard({
         {/* header + progress rail */}
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 4, marginBottom: 4 }}>
           <div style={{ fontSize: 11, letterSpacing: 0, color: TONE.muted, flex: "1 1 auto" }}>
-            {progress}
+            {review ? text("assistant.setup") : progress}
           </div>
-          <button type="button" onClick={() => finish(true)} disabled={busy || checking || !accessReady} data-testid="welcome-skip"
-            style={linkBtn}>{t("Skip all")}</button>
+          {!review && <button type="button" onClick={() => finish(true)} disabled={busy || checking || !accessReady} data-testid="welcome-skip"
+            style={linkBtn}>{t("Skip all")}</button>}
           {accountControls}
         </div>
-        <div style={{ display: "flex", gap: 6, alignItems: "center", margin: "8px 0 18px" }}>
+        {!review && <div style={{ display: "flex", gap: 6, alignItems: "center", margin: "8px 0 18px" }}>
           {visibleSteps.map((s) => (
             <button type="button" key={s.id} data-testid={`welcome-rail-${s.id}`}
               aria-label={s.title} aria-current={s.num - 1 === stepIdx ? "step" : undefined}
@@ -174,9 +177,9 @@ export function WelcomeWizard({
                 background: s.num - 1 < stepIdx ? TONE.ok : s.num - 1 === stepIdx ? TONE.brand : TONE.line,
               }} />
           ))}
-        </div>
-        <h2 style={{ margin: "0 0 2px", fontSize: 18, textTransform: "none" }}>{cur.title}</h2>
-        <div style={{ color: TONE.muted, fontSize: 13, marginBottom: 16 }}>{cur.subtitle}</div>
+        </div>}
+        <h2 style={{ margin: review ? "16px 0 6px" : "0 0 2px", fontSize: 18, textTransform: "none" }}>{cur.title}</h2>
+        <div style={{ color: TONE.muted, fontSize: 13, marginBottom: 16 }}>{review ? text("assistant.review") : cur.subtitle}</div>
         {error ? (
           <div
             role="alert"
@@ -189,57 +192,10 @@ export function WelcomeWizard({
         ) : null}
 
         <div style={{ minHeight: "clamp(130px, 22vh, 220px)" }}>
-          {cur.id === "backend" ? (
-            <div style={{ display: "grid", gap: 12 }}>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 158px), 1fr))", gap: 10 }}>
-                {primary.map((b) => (
-                  <button key={b.id} type="button" data-testid={`welcome-backend-${b.id}`}
-                    aria-pressed={backend === b.id} onClick={() => setBackend(b.id)}
-                    style={{
-                      textAlign: "left", padding: "12px 14px", borderRadius: 8, cursor: "pointer",
-                      border: `1px solid ${backend === b.id ? TONE.brand : TONE.line}`,
-                      background: backend === b.id ? "color-mix(in oklab, var(--brand) 8%, transparent)" : TONE.panel,
-                      opacity: b.detected ? 1 : 0.5,
-                    }}>
-                    <div style={{ fontWeight: 600 }}>
-                      {backend === b.id ? "● " : "○ "}{assistantName(b.id)}
-                      {b.detected ? <span style={{ color: TONE.ok, fontSize: 11, marginLeft: 8 }}>✓ {t("Detected")}</span>
-                        : <span style={{ color: TONE.faint, fontSize: 11, marginLeft: 8 }}>{t("Not detected")}</span>}
-                    </div>
-                    <div style={{ fontSize: 11, color: TONE.faint, fontFamily: "var(--font-mono, monospace)", marginTop: 3 }}>
-                      {b.path || (b.note === "推荐 · 默认" ? t("Recommended · Default") : b.note) || t("Install later")}
-                    </div>
-                  </button>
-                ))}
-              </div>
-              <label style={{
-                display: "grid",
-                gridTemplateColumns: "auto minmax(0, 1fr)",
-                gap: 10,
-                alignItems: "start",
-                padding: "11px 12px",
-                border: `1px solid ${TONE.line}`,
-                borderRadius: 8,
-                color: status.mixed_available ? TONE.text : TONE.faint,
-              }}>
-                <input
-                  checked={mixedEnabled}
-                  data-testid="welcome-mixed-enabled"
-                  disabled={!status.mixed_available}
-                  type="checkbox"
-                  onChange={(event) => setMixedEnabled(event.target.checked)}
-                />
-                <span>
-                  <strong style={{ display: "block", fontSize: 13 }}>{t("Mixed team")}</strong>
-                  <span style={{ display: "block", marginTop: 2, fontSize: 11, color: TONE.faint }}>
-                    {status.mixed_available
-                      ? t("Use a different coding assistant to verify results independently.")
-                      : t("Requires both Codex and Claude Code.")}
-                  </span>
-                </span>
-              </label>
-            </div>
-          ) : null}
+          {cur.id === "backend" && (
+            <AssistantPicker context="welcome" rows={status.backends} value={selection} disabled={busy}
+              onChange={setSelection} onRefresh={setStatus} />
+          )}
 
           {cur.id === "preflight" ? (
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -319,8 +275,9 @@ export function WelcomeWizard({
           {cur.id === "ready" ? (
             <div>
               <div style={{ display: "flex", gap: 16, flexWrap: "wrap", fontSize: 13, marginBottom: 16 }}>
-                <span>{t("Coding assistant")} · <b>{assistantName(backend) || t("Not specified")}</b></span>
+                <span>{t("Coding assistant")} · <b>{assistantName(backend, status.backends) || t("Not specified")}</b></span>
                 <span>{t("Team mode")} · <b>{t(mixedEnabled ? "Mixed team" : "Single assistant")}</b></span>
+                {mixedEnabled && <span>{text("assistant.verifier")} · <b>{assistantName(verifyBackend, status.backends)}</b></span>}
                 <span>{t("Environment check")} · {t(preflightOk && !skippedCheck ? "Passed" : "Skipped")}</span>
                 <span>{t("Access")} · {t(accessReady ? "Authorized" : "Authorization required")}</span>
               </div>
@@ -333,13 +290,18 @@ export function WelcomeWizard({
 
         {/* footer nav */}
         <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6, marginTop: 20, paddingTop: 14, borderTop: `1px solid ${TONE.line}` }}>
+          {review ? <>
+            <button type="button" disabled={busy} onClick={onDone} style={ghostBtn}>{t("Cancel")}</button>
+            <button type="button" data-testid="welcome-finish" disabled={busy || !selectionOk || !accessReady}
+              onClick={() => finish()} style={{ ...primaryBtn, marginLeft: "auto" }}>{text("assistant.save")}</button>
+          </> : <>
           <button type="button" disabled={stepIdx === 0 || busy || checking}
             onClick={() => persistStep(stepIdx - 1)} style={ghostBtn}>← {t("Back")}</button>
           <div style={{ flex: 1, textAlign: "center", fontSize: 12, color: TONE.faint }}>
             {current}/{visibleSteps.length}
           </div>
           {cur.id !== "ready" && cur.id !== "access" ? (
-            <button type="button" disabled={busy || checking} onClick={() => persistStep(stepIdx + 1, true)} style={linkBtn}>{t("Skip this step")}</button>
+            <button type="button" disabled={busy || checking || (cur.id === "backend" && !selectionOk)} onClick={() => persistStep(stepIdx + 1, true)} style={linkBtn}>{t("Skip this step")}</button>
           ) : null}
           {cur.id === "ready" ? (
             <button type="button" data-testid="welcome-finish" disabled={busy || !accessReady}
@@ -349,6 +311,7 @@ export function WelcomeWizard({
               onClick={() => persistStep(stepIdx + 1)}
               style={{ ...primaryBtn, opacity: canContinue ? 1 : 0.4 }}>{t("Continue")} →</button>
           )}
+          </>}
         </div>
       </div>
     </div>

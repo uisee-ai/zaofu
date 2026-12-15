@@ -58,6 +58,30 @@ class WorkflowCalendar:
             (dom or dow) if self.either_day else (dom and dow)
         )
 
+    def upcoming(self, after: datetime, *, limit: int = 3) -> list[datetime]:
+        """Use the same civil-time and fold rules as due()."""
+        if after.tzinfo is None or not 1 <= limit <= 100:
+            raise ValueError("expected an aware clock and a bounded preview")
+        start = after.astimezone(timezone.utc)
+        first = start.astimezone(self.zone).date()
+        found = []
+        # Even a leap-day-only schedule has a match in an eight-year window.
+        for offset in range(366 * 8 * limit):
+            day = first + timedelta(days=offset)
+            if not self._matches_day(day):
+                continue
+            for hour in self.hours:
+                for minute in self.minutes:
+                    local = datetime.combine(day, time(hour, minute), self.zone)
+                    utc = local.astimezone(timezone.utc)
+                    if utc > start and utc.astimezone(self.zone).replace(
+                        tzinfo=None
+                    ) == local.replace(tzinfo=None):
+                        found.append(utc)
+                        if len(found) == limit:
+                            return found
+        raise ValueError("cron expression has no reachable date")
+
     def due(
         self, after: datetime, through: datetime, *, limit: int = 1
     ) -> list[datetime]:

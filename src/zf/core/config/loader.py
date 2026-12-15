@@ -349,6 +349,7 @@ _KNOWN_CHANNEL_AGENT_PROFILE_KEYS = frozenset({
     "lifecycle",
 })
 _KNOWN_WORKFLOW_KEYS = frozenset({
+    "orchestration_schedules", "schedule_policy",
     "attempt_lease_grace_s",  # 131-P2-3 lease 宽限(r6 首用)
     "harness_profile", "affinity_lanes", "stages", "rework_routing",
     "gan_rounds", "event_actions", "wake_extensions", "dag",
@@ -2766,6 +2767,38 @@ def _load_profile_source_documents(
     return documents, sources
 
 
+def _promote_legacy_schedules(documents: list) -> None:
+    """Preserve only the legacy schedules when profile merging strips private keys."""
+    for document in documents:
+        if not isinstance(document, dict) or document.get("kind") != "ZfConfig":
+            continue
+        spec = document.get("spec")
+        workflow = spec.get("workflow") if isinstance(spec, dict) else None
+        old = workflow.get("_flow_metadata") if isinstance(workflow, dict) else None
+        if isinstance(old, dict) and "orchestration_schedules" in old:
+            jobs = old["orchestration_schedules"]
+            if workflow.get("orchestration_schedules", jobs) != jobs:
+                raise ConfigError("conflicting orchestration_schedules")
+            spec["workflow"] = {**workflow, "orchestration_schedules": jobs}
+
+
+def _workflow_metadata(workflow: dict) -> dict:
+    """Carry public scheduling options across profile and flow expansion."""
+    metadata = dict(workflow.get("_flow_metadata") or {})
+    for name, expected in (
+        ("orchestration_schedules", list),
+        ("schedule_policy", dict),
+    ):
+        if name not in workflow:
+            continue
+        if not isinstance(workflow[name], expected):
+            raise ConfigError(f"workflow.{name} must be a {expected.__name__}")
+        if name in metadata and metadata[name] != workflow[name]:
+            raise ConfigError(f"conflicting definitions for workflow.{name}")
+        metadata[name] = workflow[name]
+    return metadata
+
+
 def load_config(path: Path, *, source_text: str | None = None) -> ZfConfig:
     """Resolve relative inputs at path when loading from disk or a supplied YAML body."""
     import sys
@@ -2808,6 +2841,7 @@ def load_config(path: Path, *, source_text: str | None = None) -> ZfConfig:
         assemble_envelope_stream,
     )
     try:
+        _promote_legacy_schedules(documents)
         raw, _envelope_profiles = assemble_envelope_stream(
             documents,
             profile_source_files=profile_source_files,
@@ -3122,7 +3156,7 @@ def load_config(path: Path, *, source_text: str | None = None) -> ZfConfig:
                 workflow_data.get("replan_eval"),
                 harness_profile=harness_profile,
             ),
-            flow_metadata=workflow_data.get("_flow_metadata", {}) or {},
+            flow_metadata=_workflow_metadata(workflow_data),
             flow_metadata_by_kind=_build_flow_metadata_by_kind(
                 workflow_data.get("_flow_metadata_by_kind")
             ),

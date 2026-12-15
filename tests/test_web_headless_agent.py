@@ -141,7 +141,10 @@ def _fake_codex_script(tmp_path: Path, *, reply: str = "headless reply") -> Path
                 "        if expected_thinking and not expected_model and not os.environ.get('FAKE_CODEX_ONE_TURN'):",
                 "            assert msg['params']['config']['model_reasoning_effort'] == expected_thinking",
                 "        baseline = {} if os.environ.get('FAKE_CODEX_NO_BASELINE') else {'model':'baseline-model','reasoningEffort':'low'}",
+                "        if os.environ.get('FAKE_CODEX_CATALOG'): baseline['reasoningEffort'] = None",
                 "        print(json.dumps({'jsonrpc':'2.0','id':req_id,'result':{'threadId':'codex-thread-1', **baseline}}), flush=True)",
+                "    elif req_id and method == 'model/list':",
+                "        print(json.dumps({'jsonrpc':'2.0','id':req_id,'result':{'data':json.loads(os.environ['FAKE_CODEX_CATALOG'])}}), flush=True)",
                 "    elif req_id and method == 'thread/resume':",
                 "        if expect_resume_security:",
                 "            assert msg['params']['approvalPolicy'] == os.getenv('FAKE_CODEX_POLICY', 'never')",
@@ -1005,10 +1008,20 @@ def test_codex_model_is_sent_to_provider_turn(tmp_path: Path, monkeypatch: pytes
     assert result.ok
 
 
+@pytest.mark.parametrize("missing_effort", [False, True])
 def test_one_turn_model_restores_provider_baseline_across_agent_instances(
-    state_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    state_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, missing_effort: bool,
 ) -> None:
     script = _fake_codex_script(tmp_path)
+    capture = tmp_path / "rpc.jsonl"
+    monkeypatch.setenv("FAKE_CODEX_CAPTURE", str(capture))
+    if missing_effort:
+        monkeypatch.setenv("FAKE_CODEX_CATALOG", json.dumps([
+            {"model": "example-model", "isDefault": True, "defaultReasoningEffort": "high",
+             "supportedReasoningEfforts": [{"reasoningEffort": "high"}]},
+            {"model": "baseline-model", "defaultReasoningEffort": "low",
+             "supportedReasoningEfforts": [{"reasoningEffort": "low"}]},
+        ]))
     monkeypatch.setenv("FAKE_CODEX_MODEL", "example-model")
     monkeypatch.setenv("FAKE_CODEX_THINKING_LEVEL", "high")
     make_agent = lambda: KanbanHeadlessAgent(
@@ -1028,6 +1041,9 @@ def test_one_turn_model_restores_provider_baseline_across_agent_instances(
     monkeypatch.setenv("FAKE_CODEX_EXPECT_RESUME_SECURITY", "1")
     second = make_agent().run_turn(backend="codex-headless", message="second", thread_key="main", permission_profile="read_only")
     assert second.ok, second.error
+    methods = [json.loads(line)["method"] for line in capture.read_text().splitlines()]
+    assert methods.count("model/list") == int(missing_effort)
+    assert methods.count("turn/start") == 2
     stored = HeadlessThreadStore(state_dir=state_dir, project_root=tmp_path).load(thread_key="main")
     assert "one_turn_model_restore" not in stored["providers"]["codex-headless"]
 
@@ -1078,6 +1094,27 @@ def test_effort_only_after_model_override_returns_to_original_model(
     assert second.ok, second.error
     stored = HeadlessThreadStore(state_dir=state_dir, project_root=tmp_path).load(thread_key="main")
     assert stored["providers"]["codex-headless"]["one_turn_model_restore"]["model"] == "baseline-model"
+
+
+@pytest.mark.parametrize("catalog", [
+    [{"model": "other", "defaultReasoningEffort": "low", "supportedReasoningEfforts": [{"reasoningEffort": "low"}]}],
+    [{"model": "baseline-model", "defaultReasoningEffort": "high", "supportedReasoningEfforts": [{"reasoningEffort": "low"}]}],
+    [{"model": "baseline-model", "defaultReasoningEffort": "low", "supportedReasoningEfforts": [{"reasoningEffort": "low"}]}] * 2,
+])
+def test_one_turn_missing_effort_requires_unambiguous_supported_default(
+    state_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, catalog: list[dict],
+) -> None:
+    script = _fake_codex_script(tmp_path)
+    capture = tmp_path / "rpc.jsonl"
+    monkeypatch.setenv("FAKE_CODEX_CAPTURE", str(capture))
+    monkeypatch.setenv("FAKE_CODEX_CATALOG", json.dumps(catalog))
+    agent = KanbanHeadlessAgent(state_dir=state_dir, project_root=tmp_path,
+                                backends={"codex-headless": CodexHeadlessBackend(command=f"{sys.executable} {script}")})
+    result = agent.run_turn(backend="codex-headless", message="hello", thread_key="main",
+                            model="other", thinking_level="high", permission_profile="read_only")
+    assert not result.ok
+    assert "restorable model and effort" in result.error
+    assert "turn/start" not in [json.loads(line)["method"] for line in capture.read_text().splitlines()]
 
 
 def test_one_turn_override_fails_closed_when_baseline_is_unknown(

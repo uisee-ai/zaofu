@@ -408,12 +408,13 @@ class ControlledActionService(
                 requested=requested, action=action,
                 requested_action=requested_action, payload=payload,
             )
+        if action == "schedule-control":
+            from zf.runtime.project_schedules import controlled_change
+            return controlled_change(self, payload, requested)
         if action == "automation-run":
             return self._automation_run(
-                requested=requested,
-                action=action,
-                requested_action=requested_action,
-                payload=payload,
+                requested=requested, action=action,
+                requested_action=requested_action, payload=payload,
             )
         if action == "maintenance-prepare":
             return self._maintenance_prepare(

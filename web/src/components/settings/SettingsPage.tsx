@@ -115,7 +115,12 @@ export function SettingsPage({ snapshot, localAccount, canChangePassword, projec
           <SettingRow title={t("Task density")} description={t("Applies to Board, List and Table.")}>{density("taskDensity", "Task density")}</SettingRow>
           <SettingRow title={t("Motion")} description={t("Respect your system preference or reduce animation.")}>{select("motion", "Motion", [["system", "System"], ["reduce", "Reduce motion"]])}</SettingRow>
         </>}
-        {section === "providers" && <ProviderSettings key={projectId} projectId={projectId} />}
+        {section === "providers" && <>
+          {writable && <a className="icon-button" href={`?page=settings&settings=providers&setup=providers&project=${encodeURIComponent(projectId)}`}>
+            <Bot size={15} aria-hidden />{text("assistant.setup")}
+          </a>}
+          <ProviderSettings key={projectId} projectId={projectId} />
+        </>}
         {regional && <>
           {section === "language" && <SettingRow title={t("Display language")} description={text("settings.languageHint")}>{select("language", "Display language", [["system", "System"], ["en", "English"], ["zh-CN", "简体中文"]])}</SettingRow>}
           {section === "language" && <div className="settings-section-intro"><h4>{t("Date & time")}</h4></div>}
