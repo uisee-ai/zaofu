@@ -379,7 +379,6 @@ def _check_codex_model_readiness(config) -> CheckResult:
             text=True,
             timeout=5,
             check=False,
-            **({"env": {**os.environ, "CODEX_HOME": str(codex_home)}} if codex_home else {}),
         )
         out = f"{proc.stdout}\n{proc.stderr}".lower()
         if "chatgpt" in out:
