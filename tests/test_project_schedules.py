@@ -302,9 +302,18 @@ def test_project_api_auth_redaction_and_resident_timer(tmp_path, monkeypatch):
         j = r.json()["job"]
         assert send(operation="save", id=j["id"], revision=0).status_code == 409
         r = send(operation="run", id=j["id"], revision=1, request_id="a")
-        assert r.json()["run"]["status"] == "completed", r.text
-        result = url + "?occurrence=" + r.json()["run"]["occurrence"]
+        assert r.status_code == 202 and r.json()["run"]["status"] == "claimed", r.text
+        occurrence = r.json()["run"]["occurrence"]
+        again = send(operation="run", id=j["id"], revision=1, request_id="a")
+        assert again.json()["run"]["occurrence"] == occurrence
+        result = url + "?occurrence=" + occurrence
         assert client.get(result).status_code == 403
+        assert client.get(url + "?follow_task=T1").status_code == 403
+        assert client.get(url + "?follow_task=T1", headers=auth).json()["targets"] == []
+        until = time.monotonic() + 8
+        while not s.ledger.read().runs[occurrence].get("finished_at") and time.monotonic() < until:
+            time.sleep(0.1)
+        assert s.ledger.read().runs[occurrence]["status"] == "completed"
         assert client.get(result, headers=auth).json()["result"]["outputs"]
 
 

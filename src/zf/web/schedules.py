@@ -42,6 +42,7 @@ def register_schedules(app, resolve, auth_error, cookie, *, default_id, default_
         project_id: str,
         request: Request,
         occurrence: str = "",
+        follow_task: str = "",
         q: str = "",
         status: str = "",
         since: str = "",
@@ -50,6 +51,16 @@ def register_schedules(app, resolve, auth_error, cookie, *, default_id, default_
         writable = allowed(request)
         s = open_project(project_id)
         try:
+            if follow_task:
+                if not writable:
+                    raise HTTPException(403, "operator access required for task follow-up")
+                from zf.runtime.schedule_follow import choices, projection
+
+                return JSONResponse(
+                    {"targets": choices(s, follow_task), "policy": s.grant,
+                     "follows": [f for f in projection(s) if f["task_id"] == follow_task]},
+                    headers={"Cache-Control": "no-store"},
+                )
             if occurrence:
                 if not writable:
                     raise HTTPException(403, "operator access required for evidence")
@@ -95,13 +106,15 @@ def register_schedules(app, resolve, auth_error, cookie, *, default_id, default_
                     for key in ("prompt", "assets", "target", "profile", "policy"):
                         j.pop(key, None)
                 view.update(
+                    follows=[],
                     profiles=[],
                     draft_profile="",
                     routes=[],
                     templates=[t for t in view["templates"] if t.get("kind") == "report"],
                 )
                 for row in view["runs"]:
-                    for key in ("definition_ref", "result_ref"):
+                    for key in ("definition_ref", "result_ref", "approval_ref", "submission_ref", "receipt_ref",
+                                "review_ref", "submitting_task", "downstream_refs", "run_ids"):
                         row.pop(key, None)
             return JSONResponse(view, headers={"Cache-Control": "no-store"})
         except (ValueError, KeyError, TypeError) as exc:

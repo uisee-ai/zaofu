@@ -9,7 +9,7 @@ from zf.core.state.locks import FileLock
 from zf.core.task.store import TaskStore
 from zf.runtime.automation_projection import AUTOMATIONS
 from zf.runtime.call_result_envelope import canonical_json_sha256 as digest
-from zf.runtime.schedule_ledger import ACTOR, read_body, record, write_body
+from zf.runtime.schedule_ledger import ACTOR, read_body, record
 from zf.runtime.workflow_route_catalog import workflow_route_catalog
 from zf.runtime.workflow_requests import load_workflow_request
 from zf.runtime.workflow_start import WorkflowStartService
@@ -92,6 +92,14 @@ def check_profile(policy, job):
     return resolve_profile(policy, job)
 
 
+def _start_input(service, task_id, route, request_id):
+    payload = {"task_id": task_id, "route_id": route}
+    if route.startswith("delivery:") and not request_id:
+        # The operator approves the current project, never a browser-supplied working directory.
+        payload["parameters"] = {"target_root": str(service.root.resolve())}
+    return payload
+
+
 def candidates(service, job):
     wf = WorkflowStartService(service.state, service.config, project_root=service.root)
     catalog = _approval_catalog(service)
@@ -106,6 +114,10 @@ def candidates(service, job):
         status, reason = "matched", ""
         scope = ""
         if binding.workflow_run_id or task.active_dispatch_id:
+            status, reason = "skipped", "active_or_bound"
+        elif binding.request_id and load_workflow_request(service.state, binding.request_id).get("status") in {
+            "submitted", "running"
+        }:
             status, reason = "skipped", "active_or_bound"
         elif job["source"] and source != job["source"]:
             status, reason = "skipped", "source"
@@ -132,7 +144,7 @@ def candidates(service, job):
                 if len(choices) == 1:
                     route = choices[0]
             preview = wf.preview(
-                {"task_id": task.id, "route_id": route},
+                _start_input(service, task.id, route, binding.request_id),
                 require_bindings=False,
                 origin="web",
             )
@@ -198,7 +210,14 @@ def _has_grant(service, job, scope):
 
 def _workflow(service, job, row, control, start):
     wf = WorkflowStartService(service.state, service.config, project_root=service.root)
+    from zf.runtime.schedule_recovery import submit, workflow_result
+
     items = candidates(service, job)
+    approval = read_body(service.state, row["approval_ref"]) if row.get("approval_ref") else None
+    if approval:
+        items = [i for i in items if i["task_id"] == approval["task_id"]]
+        if not items or items[0]["status"] != "matched":
+            return {"status": "cancelled", "reason": "candidate_changed"}
     catalog = _approval_catalog(service)
     launched = proposed = 0
     for item in items:
@@ -213,7 +232,7 @@ def _workflow(service, job, row, control, start):
             continue
         proposal = wf.propose(
             service.writer,
-            {"task_id": item["task_id"], "route_id": item["route"]},
+            _start_input(service, item["task_id"], item["route"], item["request_id"]),
             actor=ACTOR,
             origin="web",
             causation_id=start.id,
@@ -230,39 +249,17 @@ def _workflow(service, job, row, control, start):
             proposal_digest=proposal["proposal_digest"],
             approval_scope=scope,
         )
-        if not _has_grant(service, job, scope):
+        if approval and (
+            proposal["proposal_digest"] != approval["proposal_digest"]
+            or proposal["proposal_event_id"] != approval["proposal_event_id"]
+        ):
+            return {"status": "cancelled", "reason": "proposal_changed"}
+        if not approval and not _has_grant(service, job, scope):
             proposed += 1
             continue
-        result = control.execute(
-            action="workflow-start",
-            requested_action="workflow-start",
-            requested=start,
-            payload={
-                **proposal["payload"],
-                "proposal_event_id": proposal["proposal_event_id"],
-            },
-        )
-        if result.get("ok"):
-            item.update(
-                status="dispatched",
-                reason="",
-                run_id=result.get("workflow_run_id") or result.get("run_id", ""),
-                request_id=result.get("request_id") or item["request_id"],
-                invoke_id=result.get("workflow_invoke_event_id", ""),
-            )
-            launched += 1
-        else:
-            item.update(reason=result.get("reason") or result["status"])
-    return {
-        "status": "waiting"
-        if any(i["status"] == "waiting" for i in items)
-        else "completed",
-        "dispatched": launched,
-        "proposed": proposed,
-        "result_ref": write_body(
-            service.state, {"candidates": items}, "schedule_workflow"
-        ),
-    }
+        submit(service, control, start, items, item, proposal)
+        launched += item["status"] == "dispatched"
+    return workflow_result(service, items)
 
 
 class AdmissionBusy(Exception):
@@ -343,7 +340,18 @@ def evidence(service, history, row):
                 "stalls": build_no_progress_projection(events),
                 "repairs": build_repair_ledger(events),
             }
+    from zf.runtime.schedule_recovery import approval_request, project_outcomes
+
+    project_outcomes(history, [row])
+    if row.get("review_ref"):
+        result["owner_review"] = read_body(service.state, row["review_ref"])
     for item in result.get("candidates", []):
+        if item.get("proposal_digest") and item.get("reason") == "approval_required":
+            key = digest([row["id"], row["revision"], "approval", approval_request(item)])
+            decision = history.runs.get(key)
+            if decision and decision.get("approval_ref"):
+                item["decision"] = decision["status"]
+                item["decision_occurrence"] = decision["occurrence"]
         if item.get("request_id"):
             request = load_workflow_request(service.state, item["request_id"])
             item["downstream"] = request.get("status", "unknown")
@@ -354,6 +362,9 @@ def evidence(service, history, row):
                     if t.execution_binding.workflow_run_id == item["run_id"]:
                         counts = item["worker_counts"]
                         counts[t.status] = counts.get(t.status, 0) + 1
+        if item.get("run_id"):
+            status, ref = history.outcomes.get(item["run_id"], ("submitted", ""))
+            item.update(downstream=status, downstream_event_id=ref)
     return result
 
 
@@ -400,6 +411,11 @@ def redeliver(service, occurrence, *, initial=False):
             channel == "feishu" and service.policy.get("feishu") is not True
         ):
             result = {"delivery": "failed", "delivery_error": "channel_not_authorized"}
+        elif channel == "inbox" and (row.get("proposed") or row["status"] == "needs_owner"):
+            from zf.runtime.schedule_inbox import publish
+
+            messages = publish(service, row)
+            result = {"delivery": "delivered", "delivery_event_id": messages[0], "delivery_event_ids": messages}
         else:
             # Never send freeform prompt, result, task title or raw evidence to an external channel.
             summary = f"{row['kind']} · {row['status']} · {occurrence[:12]}"

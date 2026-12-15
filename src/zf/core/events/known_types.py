@@ -446,6 +446,8 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset({
     "schedule.definition.changed", "schedule.execution.claimed",
     "schedule.checkpoint.accepted", "scheduler.action.completed", "scheduler.action.failed",
     "schedule.execution.started", "schedule.execution.finished",
+    "schedule.execution.submitting", "schedule.execution.receipted", "schedule.execution.reviewed",
+    "schedule.follow.registered", "schedule.follow.cancelled",
     "schedule.execution.retry", "schedule.delivery.requested", "schedule.delivery.finished",
     "automation.run.started", "automation.run.completed",
     "automation.run.failed", "automation.run.skipped",

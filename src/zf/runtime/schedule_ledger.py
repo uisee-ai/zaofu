@@ -19,9 +19,31 @@ class History:
     runs: dict = field(default_factory=dict)
     receipts: dict = field(default_factory=dict)
     errors: dict = field(default_factory=dict)
+    outcomes: dict = field(default_factory=dict)
+    follows: set = field(default_factory=set)
+    has_follows: bool = False
 
     def accept(self, event, state):
         p = event.payload
+        if event.origin == "kernel" and event.actor == ACTOR:
+            if event.type == "schedule.follow.registered":
+                self.has_follows = True
+                self.follows.add(p["id"])
+            elif event.type == "schedule.follow.cancelled":
+                self.follows.discard(p["id"])
+        if event.origin == "kernel" and event.actor == "workflow-scheduler" and event.type == "workflow.schedule.finished":
+            self.follows.discard(p["definition_id"])
+        if event.origin == "kernel" and event.type in {
+            "workflow.invoke.accepted", "workflow.invoke.rejected", "workflow.run.completed",
+            "workflow.run.failed", "workflow.run.cancelled", "run.completed", "run.failed",
+            "run.goal.completed", "run.goal.blocked", "workflow.program.returned", "workflow.program.blocked",
+        }:
+            from zf.runtime.workflow_run_wait import _terminal_status_for
+
+            run_id = p.get("workflow_run_id") or p.get("run_id")
+            if isinstance(run_id, str) and run_id:
+                status = "running" if event.type == "workflow.invoke.accepted" else _terminal_status_for(event.type)
+                self.outcomes[run_id] = (status, event.id)
         if event.type in {"automation.run.completed", "automation.run.failed"} and event.actor == ACTOR:
             self.receipts[p.get("run_id")] = event
         if event.type.startswith("owner.visible_message.") and str(p.get("message_id", "")).startswith(
@@ -103,6 +125,9 @@ class ScheduleLog:
                 {k: r.copy() for k, r in self.index.runs.items()},
                 self.index.receipts.copy(),
                 self.index.errors.copy(),
+                self.index.outcomes.copy(),
+                self.index.follows.copy(),
+                self.index.has_follows,
             )
 
 

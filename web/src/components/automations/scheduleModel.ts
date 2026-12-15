@@ -59,6 +59,11 @@ export interface Occurrence {
   skipped_window?: string[];
   receipt_id?: string;
   dispatched?: number;
+  downstream?: string;
+  downstream_refs?: string[];
+  run_ids?: string[];
+  proposed?: number;
+  submitting_task?: string;
   accepted?: boolean;
   retry_at?: string;
   usage?: Record<string, number>;
@@ -85,10 +90,29 @@ export type Candidate = {
   reason: string;
   run_id?: string;
   downstream?: string;
+  proposal_digest?: string;
+  decision?: string;
+  decision_occurrence?: string;
+  request_id?: string;
+  invoke_id?: string;
+  downstream_event_id?: string;
+  blockers?: { kind?: string; title?: string; fix_it?: string }[];
 };
+export interface Follow {
+  id: string;
+  binding: string;
+  task_id: string;
+  source_task_id: string;
+  workflow_run_id: string;
+  deadline: string;
+  status: string;
+  follow_mode: "notify" | "resume";
+  evidence_event_id?: string;
+}
 export type Preview = { job: Job; next: string[]; candidates?: Candidate[] };
 export interface Overview {
   jobs: Job[];
+  follows?: Follow[];
   runs: Occurrence[];
   run_count: number;
   hours: number[];
@@ -118,6 +142,7 @@ export interface Evidence {
   run: Occurrence;
   result: Record<string, unknown> & {
     candidates?: Candidate[];
+    owner_review?: { decision: string; reason: string };
     outputs?: {
       summary?: string;
       window?: string;
@@ -144,7 +169,7 @@ export async function scheduleApi<T>(
   );
   const data = await response.json();
   if (!response.ok) throw Error(data.reason || (typeof data.detail === "string" && data.detail) || response.statusText);
-  if (!body && !occurrence && !Array.isArray(data.jobs)) throw Error("Schedules unavailable");
+  if (!body && !occurrence && !filters?.has("follow_task") && !Array.isArray(data.jobs)) throw Error("Schedules unavailable");
   return data;
 }
 
@@ -227,7 +252,22 @@ const labels: Record<string, [string, string]> = {
   retry: ["Retry pending", "等待重试"],
   running: ["Running", "运行中"],
   cancelled: ["Cancelled", "已取消"],
-  claimed: ["Claimed", "已认领"],
+  claimed: ["Accepted · queued", "已受理 · 排队中"],
+  submitted: ["Awaiting acceptance", "等待下游验收"],
+  requested: ["Wake requested", "已请求接续"],
+  sent: ["Wake delivered", "接续已送达"],
+  notified: ["Notified", "已提醒"],
+  stale: ["Binding changed", "原任务已变更"],
+  expired: ["Expired", "已到期"],
+  mixed: ["Mixed outcomes", "多项结果"],
+  blocked: ["Blocked", "已阻塞"],
+  rejected: ["Rejected", "已拒绝"],
+  pending_receipt: ["Check prior receipt", "需核对之前的回执"],
+  owner_closed_unknown: ["Closed by owner", "负责人已终止本次"],
+  external_outcome_unknown: ["Outcome unknown", "外部结果未知"],
+  proposal_changed: ["Proposal changed", "提案已变更"],
+  authorization_changed: ["Authorization changed", "授权已变更"],
+  candidate_changed: ["Candidate changed", "候选已变更"],
   delivered: ["Delivered", "已送达"],
   queued: ["Queued", "待投递"],
   sending: ["Sending", "投递中"],

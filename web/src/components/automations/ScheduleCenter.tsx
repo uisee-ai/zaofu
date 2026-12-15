@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { ScheduleEditor } from "./ScheduleEditor";
+import { FollowList } from "./ScheduleFollow";
 import { EvidenceView } from "./ScheduleEvidence";
 import {
   draft,
@@ -87,8 +88,9 @@ export default function ScheduleCenter({
   const zh = useUiPreferences().language === "zh-CN";
   const tr = (cn: string, en: string) => (zh ? cn : en);
   const l = (key: string) => label(key, zh);
-  const [tab, setTab] = useState("all");
-  const [search, query] = useState("");
+  const focus = new URLSearchParams(window.location.search).get("occurrence") ?? "";
+  const [tab, setTab] = useState(focus ? "history" : "all");
+  const [search, query] = useState(focus);
   const [filter, select] = useState("");
   const [day, setDay] = useState("");
   const [data, set] = useState<Overview>();
@@ -124,17 +126,18 @@ export default function ScheduleCenter({
       if (seq === last.current) stale(String(e));
     }
   }, [project, tab, day, filter, search]);
+  const pendingRun = data?.runs.some(r => ["claimed", "running", "retry"].includes(r.status));
   useEffect(() => {
     const soon = window.setTimeout(() => void refresh(), tab === "history" ? 200 : 0);
     const timer = window.setInterval(() => {
       if (!document.hidden) void refresh();
-    }, 15000);
+    }, pendingRun ? 2500 : 15000);
     return () => {
       window.clearTimeout(soon);
       window.clearInterval(timer);
       last.current++;
     };
-  }, [refresh, actionReady, tab]);
+  }, [refresh, actionReady, tab, pendingRun]);
   function go(t: string, q = "") {
     setTab(t);
     select("");
@@ -185,7 +188,7 @@ export default function ScheduleCenter({
         if (result.run) go("history", result.run.occurrence);
       }
       show();
-      note(tr("操作已记录", "Action recorded") + " · " + j.name);
+      note((run || op === "run" ? tr("操作已记录 · 已受理，请查看执行记录", "Action recorded · Accepted for processing") : tr("操作已记录", "Action recorded")) + " · " + j.name);
     });
     await refresh();
   }
@@ -414,6 +417,16 @@ export default function ScheduleCenter({
             </button>
           ))}
         </nav>
+        {tab === "all" && !!data.follows?.length && (
+          <details open className="sc-handoff">
+            <summary>{tr("原任务跟进", "Task follow-ups")} · {data.follows.length}</summary>
+            <FollowList rows={data.follows} project={project} zh={zh} disabled={!write}
+              cancel={f => void perform(async () => {
+                await send("unfollow", { id: f.id, binding: f.binding });
+                await refresh();
+              })} />
+          </details>
+        )}
         {tab === "templates" ? (
           <div className="sc-cards">
             {data.templates.map((t) => {
@@ -495,7 +508,9 @@ export default function ScheduleCenter({
                         </span>
                         <span>
                           {badge(r.status)}
-                          <small>{r.reason}</small>
+                          {r.downstream && <small>{tr("下游", "Downstream")} · {l(r.downstream)}</small>}
+                          {!!r.proposed && <small>{l("approval_required")} · {r.proposed}</small>}
+                          {r.reason && <small>{l(r.reason)}</small>}
                         </span>
                         <span>
                           {r.delivery ? (
@@ -565,6 +580,7 @@ export default function ScheduleCenter({
                               {lastRun && (
                                 <small>
                                   {tr("上次", "Last")} · {l(lastRun.status)}
+                                  {lastRun.downstream && " · " + l(lastRun.downstream)}
                                 </small>
                               )}
                             </div>
@@ -642,12 +658,17 @@ export default function ScheduleCenter({
           ) : dialog.kind === "evidence" ? (
             <EvidenceView
               detail={dialog.detail}
+              project={project}
               zh={zh}
               busy={!write}
-              act={(op) =>
+              act={(op, fields) =>
                 void perform(async () => {
-                  await send(op, { occurrence: dialog.detail.run.occurrence });
+                  const result = await send<{ run?: Occurrence }>(op, { occurrence: dialog.detail.run.occurrence, ...fields });
                   show();
+                  if (op === "approve" && result.run) {
+                    go("history", result.run.occurrence);
+                    note(tr("批准已登记，等待派发", "Approval recorded. Awaiting dispatch"));
+                  }
                   await refresh();
                 })
               }

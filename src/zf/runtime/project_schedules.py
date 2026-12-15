@@ -96,6 +96,14 @@ class ProjectSchedules:
                 row["trace_id"],
             )
             return {"accepted": True}
+        if operation in {"follow", "unfollow"}:
+            from zf.runtime.schedule_follow import change
+
+            return change(self, operation, payload, now)
+        if operation in {"approve", "reconcile", "abandon"}:
+            from zf.runtime.schedule_recovery import review
+
+            return review(self, operation, payload, now)
         if operation == "run":
             request = text(payload, "request_id")
             if not key or not request:
@@ -147,6 +155,19 @@ class ProjectSchedules:
             )
             return {"job": job}
 
+    def enqueue(self, payload, now, *, approval=None):
+        """Publish the claim only. The resident host reopens the project before execution."""
+        key = text(payload, "id")
+        request = text(payload, "request_id")
+        revision = payload.get("revision")
+        if not key or not request or type(revision) is not int:
+            raise ValueError("id, revision and stable request_id are required")
+        token = digest([key, revision, "approval" if approval else "manual", request])
+        # A retry while the worker holds its long execution lock still gets its receipt.
+        if prior := self.ledger.read().runs.get(token):
+            return prior
+        return self._run(key, now, request, revision, enqueue=True, approval=approval)
+
     def view(self, now=None, *, query="", status="", since="", until=""):
         from zf.runtime.schedule_executors import capabilities
 
@@ -184,8 +205,14 @@ class ProjectSchedules:
         runs = sorted(
             (r for r in history.runs.values() if matches(r)), key=lambda r: r["claimed_at"], reverse=True
         )
+        from zf.runtime.schedule_recovery import project_outcomes
+
+        from zf.runtime.schedule_follow import projection
+
+        project_outcomes(history, runs[:500])
         return {
             "jobs": jobs,
+            "follows": projection(self) if history.has_follows else [],
             "runs": runs[:500],
             "run_count": len(runs),
             "hours": hours,
@@ -198,6 +225,13 @@ class ProjectSchedules:
         now = now or datetime.now(UTC)
         history = self.ledger.read()
         errors = dict(history.errors)
+        if history.follows:
+            from zf.runtime.schedule_follow import sweep
+
+            try:
+                sweep(self, now)
+            except (ValueError, OSError, TypeError, KeyError) as exc:
+                errors["follow"] = type(exc).__name__
         results = []
         for key, j in history.definitions.items():
             try:
@@ -231,29 +265,31 @@ class ProjectSchedules:
             row["trace_id"],
         )
         answer = {**row, **event.payload}
+        if row.get("approval_ref"):
+            from zf.runtime.schedule_inbox import close_reviews
+
+            close_reviews(self, answer)
         if answer["status"] != "cancelled":
             notify(self, answer)
         return answer
 
     def _recover(self, row, history, now):
-        receipt = history.receipts.get(row["occurrence"])
-        if receipt:
-            return self._finish(
-                row, now, {"status": receipt.payload.get("status", "failed"), "receipt_id": receipt.id}
-            )
-        return self._finish(row, now, {"status": "needs_owner", "reason": "external_outcome_unknown"})
+        from zf.runtime.schedule_recovery import recover
 
-    def _run(self, key, now, manual="", revision=None):
+        result = recover(self, history, row)
+        return self._finish(row, now, result or {"status": "needs_owner", "reason": "external_outcome_unknown"})
+
+    def _run(self, key, now, manual="", revision=None, *, enqueue=False, approval=None):
         from zf.runtime.schedule_executors import AdmissionBusy, execute
 
-        with FileLock(self.locks / digest(key), timeout_seconds=0):
+        with FileLock(self.locks / digest(key), timeout_seconds=0.3 if enqueue else 0):
             history = self.ledger.read()
             j = history.definitions.get(key)
             if not j or (manual and (j.get("deleted") or j["revision"] != revision)):
                 raise ScheduleConflict("stale definition")
             rows = [r for r in history.runs.values() if r["id"] == key]
             same = [r for r in rows if r["revision"] == j["revision"]]
-            manual_key = digest([key, j["revision"], "manual", manual])
+            manual_key = digest([key, j["revision"], "approval" if approval else "manual", manual])
             if manual and manual_key in history.runs:
                 return history.runs[manual_key]
             pending = next((r for r in rows if not r.get("finished_at")), None)
@@ -267,9 +303,14 @@ class ProjectSchedules:
                 return self._finish(pending, now, {"status": "cancelled", "reason": "definition_changed"})
             if not j["enabled"] and not ((manual or pending) and j["mode"] == "manual"):
                 raise ScheduleConflict("schedule paused")
-            if any(r["status"] == "needs_owner" for r in same):
+            if any(r["status"] == "needs_owner" for r in rows):
                 raise ScheduleConflict("unverified external outcome; reconcile before proceeding")
-            self.authorized(j)
+            try:
+                self.authorized(j)
+            except ValueError:
+                if pending:
+                    return self._finish(pending, now, {"status": "cancelled", "reason": "authorization_changed"})
+                raise
             if pending:
                 if pending.get("retry_at") and instant(pending["retry_at"]) > now:
                     return None
@@ -298,11 +339,15 @@ class ProjectSchedules:
                         **due,
                         "occurrence": occurrence,
                         "trigger": "manual" if manual else "timer",
+                        **({"approval_ref": write_body(self.state, approval, "schedule_approval")}
+                           if approval else {}),
                         "status": "claimed",
                         "definition_ref": write_body(self.state, j, "schedule_definition"),
                     },
                 )
                 row = {**claim.payload, "trace_id": claim.id}
+            if enqueue:
+                return row
             if self.ledger.read().definitions.get(key) != j:
                 return self._finish(row, now, {"status": "cancelled", "reason": "definition_changed"})
             start = record(
@@ -337,7 +382,17 @@ class ProjectSchedules:
                     return {**row, **retry.payload}
                 result = {"status": "failed", "reason": "resource_busy"}
             except Exception as exc:
-                result = {"status": "needs_owner", "reason": type(exc).__name__}
+                from zf.runtime.schedule_recovery import recover
+
+                fresh = self.ledger.read()
+                result = recover(self, fresh, fresh.runs[row["occurrence"]]) or {
+                    "status": "needs_owner", "reason": type(exc).__name__
+                }
+            if result["status"] != "needs_owner" and j["kind"] != "report":
+                record(self, "execution.receipted", {
+                    "occurrence": row["occurrence"],
+                    "receipt_ref": write_body(self.state, result, "schedule_receipt"),
+                }, start.id)
             return self._finish(row, now + (datetime.now(UTC) - began), result)
 
 
@@ -362,9 +417,15 @@ def controlled_change(control, payload, requested):
         data = read_body(s.state, payload["input_ref"])
         if data.get("policy") != s.grant:
             raise ScheduleConflict("project policy changed; refresh to review")
-        result = s.change(text(data, "operation"), data)
-        control._completed(**args, event=requested, status="completed")
-        return {"ok": True, "status": "completed", **result}
+        operation = text(data, "operation")
+        if operation == "run":
+            result = {"run": s.enqueue(data, datetime.now(UTC))}
+        else:
+            result = s.change(operation, data)
+        queued = operation in ("run", "approve") and not result["run"].get("finished_at")
+        status = "accepted" if queued else "completed"
+        control._completed(**args, event=requested, status=status)
+        return {"ok": True, "status": status, "_status_code": 202 if queued else 200, **result}
     except TimeoutError:
         return control._failed(**args, status_code=409, reason="schedule in progress")
     except (ValueError, KeyError, TypeError) as exc:

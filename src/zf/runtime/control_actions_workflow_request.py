@@ -770,6 +770,7 @@ class WorkflowRequestActionsMixin:
                 status="invalid_payload",
             )
         result = apply_flow_submit(
+            **({"causation_id": requested.id} if self.surface == "scheduler" else {}),
             config_path=config_ref,
             intake_path=intake_path,
             flow_kind=_required_text(payload, "kind"),

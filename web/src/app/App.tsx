@@ -228,6 +228,7 @@ const PAGE_QUERY_KEYS: Partial<Record<PageId, ReadonlySet<string>>> = {
   channels: new Set(["thread", "question", "preview", "reader"]),
   workflows: new Set(["request", "graph", "node", "expected_run"]),
   inbox: new Set(["plan"]),
+  automations: new Set(["occurrence"]),
   settings: new Set(["settings"]),
   delivery: new Set(["feature"]),
   "delivery-trace": new Set(["feature"]),
