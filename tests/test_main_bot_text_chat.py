@@ -143,6 +143,8 @@ def test_native_text_only_isolated_metered_and_inert(chat, monkeypatch):
         diag = client.get(API + "/turns/" + data["turn_id"] + "/diagnostics").json()
         assert (diag["tokens_in"], diag["tokens_out"]) == (19, 8)
         assert (diag["inference"], diag["tool_execution"]) == ("completed", "disabled")
+        assert diag["terminal_reason"] == "provider_completed"
+        assert diag["error_kind"] == diag["remediation"] == ""
         assert diag["web_authorization"] == diag["provider_credentials"] == "accepted"
     assert bindings == [state.parent, state.parent]
     launches = [json.loads(row) for row in calls.read_text().splitlines()]

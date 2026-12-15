@@ -86,7 +86,7 @@ export const PERMISSION_TIERS: readonly PermissionTierDescriptor[] = [
     label: "Full Access",
     shortLabel: "Full",
     profile: "workspace_writer",
-    description: "Write across this workspace, subject to project gates.",
+    description: "Use only in a trusted workspace. The agent can run commands and change files without asking.",
     tone: "err",
   },
   {

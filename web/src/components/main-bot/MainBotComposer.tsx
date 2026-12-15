@@ -758,11 +758,13 @@ export function MainBotComposer({
               aria-label={`${t("Permissions")} · ${t(activeTierMeta.label)}`} title={`${t("Permissions")} · ${t(activeTierMeta.label)}`}
               aria-haspopup="dialog" aria-expanded={morePanel === "permissions"}
               onClick={() => {
-                picker.setOpen(false);
+                picker.setEntry(null);
                 setMorePanel(morePanel === "permissions" ? null : "permissions");
               }}>
               <ShieldIcon size={16} />
             </button>
+            {permissionTier === "full" && <small className="mb-full-access" data-testid="mb-full-access"
+              title={t(activeTierMeta.description)}>{t(activeTierMeta.label)}</small>}
             {permissionTier === "text" && <small title={t(activeTierMeta.description)}>{t(activeTierMeta.label)}</small>}
             {startProject && canSuggest && (
               <div className="mb-start-hints">

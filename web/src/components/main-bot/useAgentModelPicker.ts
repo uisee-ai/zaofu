@@ -43,7 +43,8 @@ export function useAgentModelPicker(
   backends?: Backend[], textOnly = false,
 ) {
   const scope = JSON.stringify([project, thread]);
-  const [open, setOpen] = useState(false);
+  const [entry, setEntry] = useState<"model" | "permissions" | null>(null);
+  const open = entry !== null;
   const [choice, setChoice] = useState<(Choice & { scope: string }) | null>(null);
   const [loaded, setLoaded] = useState<{ scope: string; catalogs: Catalogs }>({ scope: "", catalogs: {} });
   const detected = useProviders(project, scope, open || textOnly || latestBackend === "claude-headless") ?? backends;
@@ -65,7 +66,7 @@ export function useAgentModelPicker(
   const effort = model ? modelEffort(model, preferredEffort) : "";
   const wanted = (open ? agents.map((a) => a.id) : agents.filter((a) => a.id === provider).map((a) => a.id)).join(",");
 
-  useEffect(() => { setOpen(false); }, [scope]);
+  useEffect(() => { setEntry(null); }, [scope]);
   useEffect(() => {
     if (!project || !wanted) return;
     const controller = new AbortController();
@@ -85,7 +86,7 @@ export function useAgentModelPicker(
   }, [project, thread, scope, wanted, open]);
 
   return {
-    detected, agents, catalogs, provider, model, effort, open, setOpen, project,
+    detected, agents, catalogs, provider, model, effort, open, entry, setEntry, project,
     supportsText: detected?.some(row => row.id === provider && row.available && row.text_only === true) === true,
     unavailable: detected ? MAIN_BOT_PROVIDERS.filter(({ id }) => !agents.some(a => a.id === id)) : [],
     select: (next: Choice) => { remember(key, JSON.stringify(next)); setChoice({ ...next, scope }); },

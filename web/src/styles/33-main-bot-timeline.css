@@ -396,6 +396,17 @@
   cursor: pointer;
 }
 
+.mb-sandbox-help {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px 10px;
+  color: var(--text-secondary);
+  font-size: var(--text-12);
+}
+.mb-sandbox-help span { flex: 1 1 240px; }
+
 .mb-diag-body {
   padding: 10px 12px 12px;
   border-top: 1px solid color-mix(in oklab, var(--err) 20%, var(--border));
