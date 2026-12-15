@@ -30,7 +30,7 @@ interface AgentModelPickerProps {
 }
 
 export function AgentModelPicker({ picker, onModelEntry, permissionTier, onPermissionTierChange }: AgentModelPickerProps) {
-  const { t, text } = useUiPreferences();
+  const { t, text, language } = useUiPreferences();
   const { agents, catalogs, provider, model, effort, open, setOpen, select } = picker;
   const [rail, setRail] = useState<MainBotProviderId | "favorites" | null>(null);
   const [query, setQuery] = useState("");
