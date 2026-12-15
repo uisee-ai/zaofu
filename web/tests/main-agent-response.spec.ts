@@ -15,7 +15,7 @@ async function conversation(page: Page, state: string) {
     checkpoints: [{ ...thread, message_id: "question", turn_id: "current", checkpoint_id: "before" }],
   } }));
   await page.route("**/main-bot/turns/current/diagnostics", route => route.fulfill({ json: {
-    turn_id: "current", tokens_in: 12, tokens_out: 0,
+    turn_id: "current", tokens_in: 12, tokens_out: 0, token_scope: "last_request",
   } }));
   await page.route("**/webchat/runtime?**", route => {
     const finished = ["completed", "cancelled", "failed"].includes(state);
@@ -63,7 +63,7 @@ test("live activity folds into a stable duration with tool details and preserves
   await toggle.focus();
   await page.keyboard.press("Enter");
   await expect(reply).toContainText("example-model");
-  await expect(reply.getByTestId("mb-turn-usage")).toContainText("12 in / 0 out");
+  await expect(reply.getByTestId("mb-turn-usage")).toContainText("Last request tokens · 12 in / 0 out");
   await expect(reply.getByTestId("mb-part-card-shell")).toHaveCount(1);
   await reply.getByTestId("mb-part-card-shell").getByRole("button").click();
   await expect(reply).toContainText("Checked cart totals");

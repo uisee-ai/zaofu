@@ -27,6 +27,7 @@ from zf.integrations.controller.execution import managed_turn
 from zf.core.state.atomic_io import atomic_write_text
 from zf.core.state.locks import FileLock
 from zf.runtime.operations_metrics import OperationsMetricsRegistry
+from zf.runtime.provider_usage import codex_turn_snapshot
 from zf.runtime.provider_telemetry import (
     ProviderTelemetryRuntime,
     TelemetryOperationContextV1,
@@ -57,6 +58,7 @@ from zf.web.agent_session_runtime import (
 )
 
 from zf.web.codex_public_text import CodexPublicText
+from zf.web.codex_rpc_mux import _extract_thread_id as _rpc_thread_id, _extract_turn_id
 
 logger = logging.getLogger(__name__)
 
@@ -660,7 +662,8 @@ def _codex_sandbox_preflight_error(args: list[str], security: dict[str, str], cw
         return ""
     detail = _tail(probe["stderr"] or probe["stdout"], limit=600)
     return _codex_sandbox_error_with_hint(
-        f"Codex sandbox unsupported for sandbox={sandbox}: {detail}"
+        f"Codex sandbox unsupported for sandbox={sandbox}. "
+        f"The command probe failed before model inference. {detail}"
     )
 
 
@@ -2235,6 +2238,7 @@ class _CodexRpcClient:
         self.turn_submitted = False
         self.turn_outcome_known = False
         self._usage: dict[str, Any] = {}
+        self._usage_turn_id: str | None = None
         self._stderr_parts: list[str] = []
         self.thread_id = ""
         self._in_flight_tools = 0
@@ -2317,6 +2321,18 @@ class _CodexRpcClient:
                 process.kill()
 
     def request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        if method != "turn/start":
+            return self._request(method, params)
+        self._usage = {}
+        self._usage_turn_id = ""
+        result = self._request(method, params)
+        turn_id = _extract_turn_id(result)
+        if turn_id and self._usage_turn_id and self._usage_turn_id != turn_id:
+            self._usage = {}
+        self._usage_turn_id = turn_id or self._usage_turn_id
+        return result
+
+    def _request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         if self.pool_key is not None:
             from zf.web.codex_app_server_pool import CODEX_APP_SERVER_POOL
 
@@ -2346,8 +2362,7 @@ class _CodexRpcClient:
                 if tid:
                     self._register_pooled_route(tid)
             elif method == "turn/start":
-                turn_obj = result.get("turn") if isinstance(result.get("turn"), dict) else {}
-                turn_id = str(turn_obj.get("id") or result.get("turnId") or "").strip()
+                turn_id = _extract_turn_id(result)
                 if self._pooled_registered_tid and turn_id:
                     self._pooled_server.router.bind_turn(self._pooled_registered_tid, turn_id)
                     self._pooled_turn_id = turn_id
@@ -2399,9 +2414,7 @@ class _CodexRpcClient:
                 continue
             method = str(item.get("method") or "")
             params = item.get("params") if isinstance(item.get("params"), dict) else {}
-            from zf.web.codex_rpc_mux import _extract_thread_id
-
-            item_thread_id = _extract_thread_id(params)
+            item_thread_id = _rpc_thread_id(params)
             if self.thread_id and item_thread_id and item_thread_id != self.thread_id:
                 continue
             if "id" in item and method:
@@ -2504,9 +2517,21 @@ class _CodexRpcClient:
         if self.patch_review is not None:
             self.patch_review.observe(method, params)
         if method.endswith("tokenUsage/updated"):
+            if self._usage_turn_id is None:
+                return None  # Resume can publish prior usage before turn/start.
+            thread_id = _rpc_thread_id(params)
+            turn_id = _extract_turn_id(params)
+            if self.thread_id and thread_id and thread_id != self.thread_id:
+                return None
+            if self._usage_turn_id and turn_id and turn_id != self._usage_turn_id:
+                return None
             usage = params.get("usage") or params
             if isinstance(usage, dict):
-                self._usage.update(usage)
+                if turn_id:
+                    self._usage_turn_id = turn_id
+                    self._usage = codex_turn_snapshot(self._usage, usage)
+                else:
+                    self._usage = dict(usage)
             return None
         if method.endswith("turn/started"):
             return HeadlessMessage(

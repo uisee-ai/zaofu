@@ -645,6 +645,7 @@ def build_turn_diagnostics(
         remediation = "Inspect provider stderr or upgrade the CLI to a verified protocol version."
 
     counters = {}
+    token_scope = "unavailable"
     for event in reversed(events):
         if event.type not in {"agent.session.run.completed", "agent.session.run.failed", "agent.session.run.started"}:
             continue
@@ -654,12 +655,19 @@ def build_turn_diagnostics(
         ):
             continue
         if event.type != "agent.session.run.started":
-            counters = normalize_provider_usage(payload.get("usage"), backend=turn["backend"])["turn"]
+            usage = payload.get("usage") or {}
+            accounting = normalize_provider_usage(usage, backend=turn["backend"])
+            counters = accounting["turn"]
+            if "input_tokens" in counters or "output_tokens" in counters:
+                last_only = (turn["backend"] == "codex-headless" and accounting["mode"] != "per_turn"
+                             and not usage.get("codex_turn_usage"))
+                token_scope = "last_request" if last_only else "turn"
         break
     return {
         "schema_version": "main-bot-diagnostics.v1",
         "tokens_in": counters.get("input_tokens"),
         "tokens_out": counters.get("output_tokens"),
+        "token_scope": token_scope,
         "turn_id": str(turn.get("turn_id") or ""),
         "backend": str(turn.get("backend") or ""),
         "state": state,

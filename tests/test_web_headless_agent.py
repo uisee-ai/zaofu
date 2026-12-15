@@ -1254,6 +1254,8 @@ def test_codex_headless_fails_fast_when_explicit_sandbox_is_unsupported(
     assert result.ok is False
     assert result.status == "sandbox_unsupported"
     assert "Codex sandbox unsupported" in result.error
+    assert "before model inference" in result.error
+    assert result.usage == {}
     assert "Failed RTM_NEWADDR" in result.error
 
 

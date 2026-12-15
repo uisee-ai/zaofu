@@ -251,9 +251,11 @@ function GenerationDiagnosticsCard({
     return () => { current = false; };
   }, [projectId, turnId, visible, diag]);
 
+  const tokenLabel = diag?.token_scope === "last_request" ? t("Last request tokens")
+    : diag?.token_scope === "turn" ? t("Turn tokens") : t("Tokens");
   const usage = diag && <>{diag.tokens_in ?? "—"} {t("in /")} {diag.tokens_out ?? "—"} {t("out")}</>;
   if (usageOnly) return <div className="mb-response-provider" data-testid="mb-turn-usage">
-    {diag ? <>{t("Tokens")} · {usage}</> : loadErr ? t(loadErr) : t("Loading turn diagnostics…")}
+    {diag ? <>{tokenLabel} · {usage}</> : loadErr ? t(loadErr) : t("Loading turn diagnostics…")}
   </div>;
 
   return (
@@ -290,7 +292,7 @@ function GenerationDiagnosticsCard({
                 <div><span className="mb-diag-k">{t("Model")}</span><span className="mono">{diag.model || "default"}</span></div>
                 <div><span className="mb-diag-k">{t("Exit code")}</span><span className="mono">{diag.exit_code ?? "—"}</span></div>
                 <div><span className="mb-diag-k">{t("Latency")}</span><span className="mono">{diag.latency_ms != null ? `${diag.latency_ms}ms` : "—"}</span></div>
-                <div><span className="mb-diag-k">{t("Tokens")}</span><span className="mono">{usage}</span></div>
+                <div><span className="mb-diag-k">{tokenLabel}</span><span className="mono">{usage}</span></div>
               </div>
               {diag.stderr_tail && (
                 <pre className="mb-diag-stderr mono">{diag.stderr_tail}</pre>

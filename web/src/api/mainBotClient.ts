@@ -211,6 +211,7 @@ export interface MainBotTurnDiagnostics {
   latency_ms: number | null;
   tokens_in: number | null;
   tokens_out: number | null;
+  token_scope?: "turn" | "last_request" | "unavailable";
   stderr_tail: string;
   parts_count: number;
   created_at: string;

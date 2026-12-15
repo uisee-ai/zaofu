@@ -652,17 +652,20 @@ def test_turn_diagnostics_reports_only_bound_provider_usage(tmp_path):
             response = client.get(f"/api/projects/default/main-bot/turns/{tid}/diagnostics")
             assert response.status_code == 200
             data = response.json()
-            return data["tokens_in"], data["tokens_out"]
+            return data["tokens_in"], data["tokens_out"], data["token_scope"]
 
-        assert counters() == (None, None)
+        assert counters() == (None, None, "unavailable")
         usage = {"tokenUsage": {"last": {"inputTokens": 14, "outputTokens": 0},
                                 "total": {"inputTokens": 314, "outputTokens": 83}}}
         for overrides in ({"run_id": "other"}, {"thread_id": "other"}, {"project_id": "other"}):
             writer.emit("agent.session.run.completed", actor="web",
                         payload={**scope, **overrides, "usage": usage})
-        assert counters() == (None, None)
+        assert counters() == (None, None, "unavailable")
         writer.emit("agent.session.run.completed", actor="web", payload={**scope, "usage": usage})
-        assert counters() == (14, 0)
+        assert counters() == (14, 0, "last_request")
+        usage["codex_turn_usage"] = {"input_tokens": 140, "output_tokens": 7}
+        writer.emit("agent.session.run.completed", actor="web", payload={**scope, "usage": usage})
+        assert counters() == (140, 7, "turn")
 
 
 def test_overview_keeps_legacy_default_and_modern_threads_in_their_conversations(tmp_path, monkeypatch):
