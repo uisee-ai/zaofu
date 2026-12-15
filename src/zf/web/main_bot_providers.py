@@ -54,23 +54,37 @@ def _capabilities(backend: str) -> dict[str, Any]:
     reason = "" if login in {"authenticated", "configured", "unknown"} else login
     chat = reason if available else "missing_cli"
     unsupported = "unsupported_permissions"
-    return {"available": not chat, "login": login, "reasons": {
-        "chat": chat, "team": chat if backend in _BOARD else unsupported,
-        "browser": (reason if native else "missing_cli") if backend in _BOARD else unsupported,
-    }}
+    return {
+        "available": not chat, "login": login, "inference": "untested", "tool_execution": "untested",
+        "reasons": {
+            "chat": chat, "team": chat if backend in _BOARD else unsupported,
+            "browser": (reason if native else "missing_cli") if backend in _BOARD else unsupported,
+        },
+    }
+
+
+def _inventory(backend: str) -> dict[str, Any]:
+    from zf.web.main_bot_text_chat import text_only_reason
+
+    row = _capabilities(backend)
+    reason = row["reasons"]["chat"] or text_only_reason(backend)
+    row["reasons"]["text_only"] = reason
+    row["text_only"] = not reason
+    return row
 
 
 def providers() -> list[dict[str, Any]]:
     return [{
         "id": d.headless_id, "commands": d.cli_binaries, "protocol": d.kanban_protocol,
         "resume": d.supports_native_resume_kanban, "models": d.supports_model_selection,
-        "usage": d.supports_usage_reader_workflow, **_capabilities(d.headless_id),
+        "usage": d.supports_usage_reader_workflow, **_inventory(d.headless_id),
     } for d in target_provider_descriptors()]
 
 
 def require_provider(backend: str, surface: str) -> None:
     if not any(d.headless_id == backend for d in target_provider_descriptors()):
         raise ValueError("Unknown provider")
-    reason = _capabilities(backend)["reasons"][surface]
+    row = _inventory(backend) if surface == "text_only" else _capabilities(backend)
+    reason = row["reasons"][surface]
     if reason:
         raise ValueError(f"{backend}: {reason}")

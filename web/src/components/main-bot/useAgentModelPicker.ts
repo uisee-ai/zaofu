@@ -22,11 +22,14 @@ export function useThreadPermission(project: string, thread: string) {
   const key = "zf.chat.mode.v1:" + JSON.stringify([project, thread]);
   const [mode, set] = useState<{key:string; tier:PermissionTier}>();
   let tier: PermissionTier = "ask";
-  try { if (localStorage.getItem(key) === "plan") tier = "plan"; } catch { /* Use Ask. */ }
+  try {
+    const stored = localStorage.getItem(key);
+    if (stored === "plan" || stored === "text") tier = stored;
+  } catch { /* Use Ask. */ }
   // A privileged selection is ephemeral and must never follow a switch or reload.
   useEffect(() => { set(prev => prev?.key === key ? prev : undefined); }, [key]);
   return [mode?.key === key ? mode.tier : tier, (next: PermissionTier) => {
-    remember(key, next === "plan" ? "plan" : "ask");
+    remember(key, next === "plan" || next === "text" ? next : "ask");
     set({key, tier:next});
   }] as const;
 }
@@ -37,13 +40,13 @@ export function modelEffort(model: MainBotModelOption, preferred?: string | null
 
 export function useAgentModelPicker(
   project: string, thread: string, latestBackend: string | undefined,
-  backends?: Backend[],
+  backends?: Backend[], textOnly = false,
 ) {
   const scope = JSON.stringify([project, thread]);
   const [open, setOpen] = useState(false);
   const [choice, setChoice] = useState<(Choice & { scope: string }) | null>(null);
   const [loaded, setLoaded] = useState<{ scope: string; catalogs: Catalogs }>({ scope: "", catalogs: {} });
-  const detected = useProviders(project, scope, open) ?? backends;
+  const detected = useProviders(project, scope, open || textOnly || latestBackend === "claude-headless") ?? backends;
   const lastProvider = normalizeProviderId(latestBackend);
   const agents = MAIN_BOT_PROVIDERS.filter(({ id }) => detected
     ? detected.some((backend) => backend.id === id && backend.available)
@@ -83,6 +86,7 @@ export function useAgentModelPicker(
 
   return {
     detected, agents, catalogs, provider, model, effort, open, setOpen, project,
+    supportsText: detected?.some(row => row.id === provider && row.available && row.text_only === true) === true,
     unavailable: detected ? MAIN_BOT_PROVIDERS.filter(({ id }) => !agents.some(a => a.id === id)) : [],
     select: (next: Choice) => { remember(key, JSON.stringify(next)); setChoice({ ...next, scope }); },
   };

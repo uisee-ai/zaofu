@@ -287,6 +287,10 @@ function GenerationDiagnosticsCard({
           ) : diag ? (
             <>
               <div className="mb-diag-grid">
+                <div><span className="mb-diag-k">{t("Web authorization")}</span><span>{diag.web_authorization || "—"}</span></div>
+                <div><span className="mb-diag-k">{t("Provider credentials")}</span><span>{diag.provider_credentials || "—"}</span></div>
+                <div><span className="mb-diag-k">{t("Model inference")}</span><span>{diag.inference || "—"}</span></div>
+                <div><span className="mb-diag-k">{t("Tool execution")}</span><span>{diag.tool_execution || "—"}</span></div>
                 <div><span className="mb-diag-k">{t("Error kind")}</span><span className="mono">{diag.error_kind || "runtime"}</span></div>
                 <div><span className="mb-diag-k">{t("Backend")}</span><span className="mono">{diag.backend}</span></div>
                 <div><span className="mb-diag-k">{t("Model")}</span><span className="mono">{diag.model || "default"}</span></div>
@@ -294,6 +298,7 @@ function GenerationDiagnosticsCard({
                 <div><span className="mb-diag-k">{t("Latency")}</span><span className="mono">{diag.latency_ms != null ? `${diag.latency_ms}ms` : "—"}</span></div>
                 <div><span className="mb-diag-k">{tokenLabel}</span><span className="mono">{usage}</span></div>
               </div>
+              {diag.remediation && <p>{t(diag.remediation)}</p>}
               {diag.stderr_tail && (
                 <pre className="mb-diag-stderr mono">{diag.stderr_tail}</pre>
               )}

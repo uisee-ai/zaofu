@@ -414,6 +414,7 @@ class HeadlessThreadStore:
 
 class ClaudeHeadlessBackend:
     backend_id = "claude-headless"
+    process_cwd: Path | None = None
 
     def __init__(self, *, command: str | None = None, max_turns: int | None = None) -> None:
         self.command = command or os.environ.get(
@@ -533,7 +534,7 @@ class ClaudeHeadlessBackend:
         try:
             process = subprocess.Popen(
                 args,
-                cwd=str(cwd),
+                cwd=str(self.process_cwd or cwd),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,

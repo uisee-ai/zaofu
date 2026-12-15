@@ -79,6 +79,38 @@ test("one picker browses agents, favorites a model and dispatches the selected m
   expect(errors).toEqual([]);
 });
 
+test("text-only sends require native support and stay restricted on an agent change", async ({ page }) => {
+  const { writes } = await openAgent(page);
+  await page.route("**/main-bot/providers", route => route.fulfill({ json: { providers: [
+    { id: "codex-headless", available: true, text_only: false },
+    { id: "claude-headless", available: true, text_only: true },
+  ] } }));
+  const picker = page.getByTestId("agent-model-picker");
+  const tier = page.getByTestId("mb-permission-select");
+  const input = page.getByTestId("mb-composer-textarea");
+  await picker.click();
+  await expect(tier.locator('option[value="text"]')).toHaveJSProperty("disabled", true);
+  await page.getByRole("button", { name: "Claude", exact: true }).click();
+  await page.getByRole("button", { name: "Claude · Gemini Neon", exact: true }).click();
+  await tier.selectOption("text");
+  await page.keyboard.press("Escape");
+  await input.fill("A single question");
+  await page.getByTestId("mb-send-btn").click();
+  const sent = () => writes.filter(w => w.path.endsWith("/chat-orchestrator"));
+  await expect.poll(() => sent()[0]?.body.payload).toMatchObject({
+    backend: "claude-headless", text_only: true, permission_profile: "read_only",
+  });
+  await picker.click();
+  await page.getByRole("button", { name: "Codex", exact: true }).click();
+  await page.getByRole("button", { name: "Codex · GPT-6.2-Sol", exact: true }).click();
+  await expect(tier).toHaveValue("text");
+  await page.keyboard.press("Escape");
+  await input.fill("Do not promote this message");
+  await page.getByTestId("mb-send-btn").click();
+  await expect(page.getByText("Text only is unavailable for this agent.", { exact: true })).toBeVisible();
+  expect(sent()).toHaveLength(1);
+});
+
 test("reload restores this chat's model, effort and Plan but never Full Access", async ({ page }) => {
   await openAgent(page);
   const picker = page.getByTestId("agent-model-picker");

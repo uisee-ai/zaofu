@@ -150,7 +150,8 @@ export function MainBotPage({
   const receipts = useDeliveryReceipts(projectId, effectiveThreadId);
   const uncertain = receipts.items.find((item) => item.kind === runInput.pending?.mode);
 
-  const picker = useAgentModelPicker(projectId, effectiveThreadId, activeThread?.latest_backend, snapshot?.runtime.agent_surface?.backends);
+  const textOnly = permissionTier === "text";
+  const picker = useAgentModelPicker(projectId, effectiveThreadId, activeThread?.latest_backend, snapshot?.runtime.agent_surface?.backends, textOnly);
   const { provider, effort: selectedEffort } = picker;
   const selectedModel = picker.model?.model;
 
@@ -482,6 +483,8 @@ export function MainBotPage({
     if (sending || !runtime) return;
     const rawText = draft.trim();
     if (!rawText && chips.length === 0) return;
+    const blocked = runInput.textRestriction(textOnly, picker.supportsText, mode, activeTurn, rawText, chips.length);
+    if (blocked) return flashStatus(blocked);
 
     // Built-in slash commands
     if (rawText === "/compact" || rawText.startsWith("/compact ")) {
@@ -613,6 +616,7 @@ export function MainBotPage({
           thread_key: effectiveThreadId,
           checkout_id: checkoutId,
           source: "main-bot", backend: provider,
+          text_only: textOnly || undefined,
           model: selectedModel || undefined,
           thinking_level: selectedEffort || undefined,
           reasoning_effort: selectedEffort || undefined,
@@ -629,7 +633,7 @@ export function MainBotPage({
       if (result.ok === false) throw new Error(result.reason);
       await Promise.all([loadOverview(), loadRuntime(), loadPendingProposals(), loadCheckpoints(), loadDiff()]);
     } catch (err) {
-      flashStatus(err instanceof Error ? err.message : "Failed to send message");
+      flashStatus(runInput.sendError(err));
       setOptimisticTurns([]);
       setDraft((value) => value || rawText);
       setChips((items) => [...items, ...chips]);

@@ -4,7 +4,7 @@ import { MAIN_BOT_PROVIDERS } from "./types";
 import { useUiPreferences } from "../../app/UiPreferences";
 
 export type Backend = {
-  id: string; available: boolean; login?: string;
+  id: string; available: boolean; login?: string; text_only?: boolean;
   reasons?: Record<"chat" | "team" | "browser", string>;
 };
 

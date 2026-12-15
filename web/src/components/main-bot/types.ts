@@ -38,7 +38,7 @@ export function chatTitle(title: string | undefined, threadId: string, projectId
   return title;
 }
 
-export type PermissionTier = "plan" | "ask" | "full";
+export type PermissionTier = "plan" | "ask" | "full" | "text";
 
 export interface ProviderDescriptor {
   id: MainBotProviderId;
@@ -88,6 +88,14 @@ export const PERMISSION_TIERS: readonly PermissionTierDescriptor[] = [
     profile: "workspace_writer",
     description: "Write across this workspace, subject to project gates.",
     tone: "err",
+  },
+  {
+    id: "text",
+    label: "Text only",
+    shortLabel: "Text only",
+    profile: "read_only",
+    description: "Send just this message without tools, project files or chat history.",
+    tone: "ok",
   },
 ] as const;
 

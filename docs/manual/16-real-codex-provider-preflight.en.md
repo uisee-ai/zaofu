@@ -21,6 +21,29 @@ Workspace-write uses `:workspace`. Codex applies managed requirements to both
 profiles. A failed command probe stops the turn before inference. It does not
 test whether the upstream provider can answer a text request.
 
+### Dashboard capability checks
+
+The agent picker checks CLI availability and known credential requirements.
+Configured credentials do not prove a successful model call. The inventory
+leaves inference and tool execution untested. A Dashboard authorization error
+requires a valid Web session or action token. A provider credential error
+refers to that provider's login, configured key or workspace binding. For
+accepted turns, expand the failure diagnostics to see the failing stage,
+reported usage and next check. A failed command probe shows blocked tool
+execution and inference that never started. Keep the original approval policy
+while repairing host prerequisites.
+
+For a single question, select a supported agent and choose **Text only** in
+the permissions menu. Only the current message is sent. Each request uses a
+fresh native session without project context, chat history, tools or MCP.
+Attachments, slash commands, queueing and steering are unavailable. Replies
+are displayed as text and cannot trigger plans, proposals or PRD registration.
+Switch back to Plan or Ask explicitly to resume agent work.
+
+This option requires a compatible native Claude Code CLI and durable WebChat.
+Codex, Antigravity and the other adapters keep their existing agent modes.
+The UI blocks sending if the selected agent loses text-only support.
+
 Expand the activity on a completed reply to see its provider-reported input and
 output tokens. **Turn tokens** include all observed Codex requests in that turn.
 **Last request tokens** identify older snapshots or a reset in the cumulative

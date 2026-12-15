@@ -5737,8 +5737,11 @@ def _web_action(
     if auth_error is not None:
         return auth_error
     from zf.web.run_workflow_command import workflow_command
+    text_request = payload.get("text_only", False) is not False
+    if text_request and action_name != "chat-orchestrator":
+        return {"_status_code": 400, "ok": False, "reason": "Text only requires direct Main Agent chat."}
     try:
-        command = workflow_command(action_name, payload)
+        command = None if text_request else workflow_command(action_name, payload)
     except ValueError as exc:
         return {"_status_code": 422, "ok": False, "status": "invalid_payload", "reason": str(exc)}
     if command is not None:
@@ -7044,6 +7047,12 @@ def _handle_chat_orchestrator(
     project_root: Path | None = None,
     config: ZfConfig | None = None,
 ) -> dict:
+    if "text_only" in payload:
+        from zf.web.main_bot_text_chat import validate_text_chat
+
+        if error := validate_text_chat(payload, requested_action):
+            return {"_status_code": 400, "ok": False, "status": "invalid_text_chat",
+                    "reason": error, "inference": "not_started"}
     if str(payload.get("source") or "") == "web-channel-workflow-plan":
         authority_error = _channel_workflow_planning_authority_error(
             state_dir,
@@ -7214,6 +7223,7 @@ def _run_headless_kanban_agent_turn(
 ) -> dict:
     turn_started_at = time.monotonic()
     context_started_at = turn_started_at
+    text_only = payload.get("text_only") is True
     runtime_snapshot_ref = ""
     task = None
     durable_part_recorder = None
@@ -7329,39 +7339,49 @@ def _run_headless_kanban_agent_turn(
             project_root=project_root,
             config=config,
         )
-        turn_request = (
-            AgentTurnStore(state_dir).get(durable_run.turn_id)["request"] if durable_run else {}
-        )
-        result = agent.run_turn(
-            backend=backend,
-            message=message,
-            scope=str(payload.get("scope") or "project"),
-            task_id=task_id or "",
-            thread_key=thread_key,
-            context={
-                **kanban_turn_context(
-                    writer, user_message, payload, requested_action=requested_action,
-                    thread_key=thread_key, turn_id=turn_id, run_thread_id=run_thread_id,
-                    project_id=project_id, conversation_id=conversation_id,
-                    runtime_snapshot_ref=runtime_snapshot_ref,
-                ),
-                "process_run_id": process_run_id or turn_id,
-                "workflow_route_catalog": workflow_route_catalog(config),
-                "canonical_channel_prds": channel_prd_context,
-                "channel_profile_catalog": public_channel_profile_catalog(config),
-                "channel_profile_registration": registration_context(project_root, state_dir, config),
-                "current_channel_group": channel_group_context,
-                "workflow_context": workflow_context,
-                "attachment_refs": payload.get("attachment_refs") or [],
-                "conversation_summary": turn_request.get("compact_summary") or {},
-                "thread_context": turn_request.get("thread_context") or {},
-                "agent_profile": turn_request.get("agent_profile") or {},
-            },
-            on_message=delta_emitter.emit,
-            thinking_level=thinking_level,
-            **({"model": model} if model else {}),
-            permission_profile=permission_profile,
-        )
+        if text_only:
+            from zf.web.main_bot_text_chat import run_text_chat
+
+            result = run_text_chat(
+                agent, backend=backend, message=message, thread_id=thread_key, turn_id=turn_id,
+                project_id=project_id, conversation_id=conversation_id, model=model,
+                thinking_level=thinking_level, on_message=delta_emitter.emit,
+                trace_id=user_message.correlation_id or "", process_run_id=process_run_id or turn_id,
+            )
+        else:
+            turn_request = (
+                AgentTurnStore(state_dir).get(durable_run.turn_id)["request"] if durable_run else {}
+            )
+            result = agent.run_turn(
+                backend=backend,
+                message=message,
+                scope=str(payload.get("scope") or "project"),
+                task_id=task_id or "",
+                thread_key=thread_key,
+                context={
+                    **kanban_turn_context(
+                        writer, user_message, payload, requested_action=requested_action,
+                        thread_key=thread_key, turn_id=turn_id, run_thread_id=run_thread_id,
+                        project_id=project_id, conversation_id=conversation_id,
+                        runtime_snapshot_ref=runtime_snapshot_ref,
+                    ),
+                    "process_run_id": process_run_id or turn_id,
+                    "workflow_route_catalog": workflow_route_catalog(config),
+                    "canonical_channel_prds": channel_prd_context,
+                    "channel_profile_catalog": public_channel_profile_catalog(config),
+                    "channel_profile_registration": registration_context(project_root, state_dir, config),
+                    "current_channel_group": channel_group_context,
+                    "workflow_context": workflow_context,
+                    "attachment_refs": payload.get("attachment_refs") or [],
+                    "conversation_summary": turn_request.get("compact_summary") or {},
+                    "thread_context": turn_request.get("thread_context") or {},
+                    "agent_profile": turn_request.get("agent_profile") or {},
+                },
+                on_message=delta_emitter.emit,
+                thinking_level=thinking_level,
+                **({"model": model} if model else {}),
+                permission_profile=permission_profile,
+            )
         delta_emitter.flush()
     except Exception as exc:
         provider_completed_at = time.monotonic()
@@ -7448,46 +7468,22 @@ def _run_headless_kanban_agent_turn(
         correlation_id=user_message.correlation_id,
     )
     plan_started_at = provider_completed_at
-    origin_message_event_id = str(payload.get("plan_origin_message_event_id") or "")
-    from zf.web.main_bot_prd_actions import register_headless_prd
-    result = register_headless_prd(
-        result, state_dir=state_dir, project_root=project_root, writer=writer,
-        turn_started=turn_started, message=message, payload=payload,
-    )
-    prior_events = writer.event_log.read_all()
-    result, action_proposal = plan_runtime.prepare_headless_action_reply(
-        result, events=prior_events, payload=payload, message=message,
-        project_id=project_id, conversation_id=conversation_id,
-        thread_key=thread_key, turn_id=turn_id, message_event_id=user_message.id,
-        validate_payload=lambda action, body: _validate_action_payload(action, body, config=config),
-    )
-    turn_outcome = classify_headless_result(result)
-    task_candidates = TaskStore(state_dir / "kanban.json").list_all()
-    task_binding_digests, task_contract_errors, workflow_route_eligibility = (
-        plan_runtime.task_contract_context_for_plan(
-            task_candidates, config=config, project_root=project_root,
+    plan_draft = action_proposal = None
+    if not text_only:
+        result, plan_draft, action_proposal = plan_runtime.prepare_headless_artifacts(
+            result, state_dir=state_dir, project_root=project_root, writer=writer, turn_started=turn_started,
+            user_message=user_message, message=message, payload=payload, config=config,
+            project_id=project_id, conversation_id=conversation_id, thread_key=thread_key, turn_id=turn_id,
+            backend=backend, task_id=task_id, workflow_context=workflow_context,
+            channel_prd_context=channel_prd_context,
+            validate_payload=lambda action, body: _validate_action_payload(action, body, config=config),
         )
-    )
-    plan_draft, action_proposal = plan_runtime.prepare_headless_plan_draft(
-        prior_events, answer=result.reply, action_proposal=action_proposal,
-        project_id=project_id, conversation_id=conversation_id,
-        thread_key=thread_key, fallback_thread_id=result.thread_id,
-        turn_id=turn_id, backend=backend, provider_session_id=result.provider_session_id,
-        originating_message_event_id=origin_message_event_id or user_message.id,
-        requirement_source_cutoff_event_id=user_message.id,
-        task_id=task_id,
-        task_binding_digests=task_binding_digests,
-        workflow_route_eligibility=workflow_route_eligibility,
-        task_contract_errors=task_contract_errors,
-        workflow_context=workflow_context,
-        canonical_channel_prds=channel_prd_context,
-        correlation_id=user_message.correlation_id,
-        config=config,
-    )
+    turn_outcome = classify_headless_result(result)
     reply = {
         "source": "kanban-agent.headless",
         "backend": result.backend,
         "answer": result.reply,
+        **({"text_only": True} if text_only else {}),
         "mutates_task_state": False,
         "turn_id": turn_id,
         "thread_key": thread_key,
@@ -9101,6 +9097,8 @@ def _web_mutation_auth_error(
             "ok": False,
             "status": "unauthorized",
             "action": action_name,
+            "error_kind": "web_authorization",
+            "inference": "not_started",
             "reason": "missing or invalid web action token/session",
         }
     return None
