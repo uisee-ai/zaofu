@@ -103,6 +103,7 @@ def complete(client, body):
 def test_team_round_trip(lab):
     client, body, prompts, root = lab
     member, first, view = complete(client, body)
+    assert first["changed_files"] == 1
     assert first["answer"] == "Recorded" and view["can_accept"] and view["files"][0]["path"] == "note.txt"
     assert client.post(TEAM, json=body).json()["replayed"] and len(prompts) == 1
     assert client.post(TEAM, json={**body, "message": "reuse"}).status_code == 409
@@ -156,7 +157,7 @@ def test_team_static_preview_and_primary_checkout(lab):
 def test_team_no_change_does_not_create_a_delivery(lab):
     client, body, _, _ = lab
     member, turn, view = complete(client, {**body, "message": "diagnose"})
-    assert not view["can_accept"]
+    assert not view["can_accept"] and turn["changed_files"] == 0
     assert client.post(TEAM, json={
         "action": "accept", "member": member["id"], "previous": turn["turn_id"],
         "request_id": "noop", "version": view["version"],
@@ -560,6 +561,10 @@ def test_board_repair_requires_current_authorized_replay_and_report(lab, monkeyp
         assert not client.get(TEAM).json()["goals"]
         assert client.post(TEAM, json=accept).status_code == 409
     (linked / "change.txt").write_text("drift")
+    changed = client.get(TEAM, params={"turn_id": tid}).json()
+    assert changed["drift"] == {"paths": ["change.txt"], "total": 1, "head_changed": False}
+    assert changed["stale"] and not changed["delivery"]["verified"] and not changed["can_accept"]
+    assert client.get(TEAM).json()["members"][0]["turns"][-1]["changed_files"] == 1
     assert client.post(TEAM, json=accept).status_code == 409
     (linked / "change.txt").unlink()
     artifact = AgentArtifactStore(state).get(result["report"], project_id="default")

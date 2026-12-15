@@ -7,6 +7,7 @@ import { latest, teamRequestId, useTeamText, type AgentTeam, type Member } from 
 
 type Version = ReviewView & {
   version: string; target_head: string; latest: boolean; can_review: boolean; can_accept: boolean;
+  drift?: {paths:string[]; total:number; head_changed:boolean};
   delivery?: {phase:string; verified:boolean; digest?:string};
   preview?: {before: string; after: string}; truncated?: boolean;
 };
@@ -144,9 +145,23 @@ export function Walkthrough({ team, member, initial, close }: {
         <code title={view.version}>{view.target_head.slice(0,9)} · {view.target_tree.slice(0,9)}</code>
         <small>{l("任务","Assignment")}</small><p>{turn?.message}</p>
         {view.delivery && <div data-testid="walk-replay" title={view.delivery.digest}>
-          <strong>{view.delivery.verified ? l("独立回归已通过","Independent replay passed") :
-            l("尚无当前版本的有效回归证据","No valid replay for this version")}</strong>
-          <small>Playwright · {view.delivery.digest?.slice(0,19) || view.delivery.phase}</small>
+          {view.delivery.verified && !view.stale ? <>
+            <strong>{l("独立回归已通过","Independent replay passed")}</strong>
+            <small>Playwright · {view.delivery.digest?.slice(0,19)}</small>
+          </> : <strong>{view.stale ? l("当前工作树不能沿用历史回归","Replay does not cover the current worktree")
+            : l("尚无当前版本的有效回归证据","No valid replay for this version")}</strong>}
+        </div>}
+        {(view.stale || (view.delivery && !view.delivery.verified)) && <div className="zt-drift" data-testid="walk-drift">
+          {view.drift?.head_changed && <small>{l("HEAD 已变化","HEAD changed")}</small>}
+          {!!view.drift?.total && <details open>
+            <summary>{l("偏离交付版本的文件","Files changed since delivery")} · {view.drift.total}</summary>
+            {view.drift.paths.map((path,i) => <div key={i}><code>{path}</code></div>)}
+            {view.drift.total > view.drift.paths.length && <small>{l("仅显示前 12 项","First 12 shown")}</small>}
+          </details>}
+          {view.stale && <small>{l("恢复原版本后重新核对。若保留新改动，请为新版本单独验证。","Restore the reviewed version and recheck, or verify new changes separately.")}</small>}
+          <button data-testid="walk-recheck" onClick={() => update(v => v + 1)}>
+            <RotateCcw size={14}/>{l("重新核对当前版本","Recheck current version")}
+          </button>
         </div>}
         {feedback && <p className="zt-answer">{feedback.area} · {feedback.message}</p>}
         {turn?.acceptance && <><strong><Check size={15}/>{l("已验收","Accepted")}</strong>
@@ -166,7 +181,7 @@ export function Walkthrough({ team, member, initial, close }: {
             <textarea rows={3} maxLength={4000} value={message} onChange={e=>setDrafts({...drafts,[key]:e.target.value})}/>
           </label>
           <button disabled={!message.trim()} onClick={() => void decide("revise")}><RotateCcw size={14}/>{l("要求修改","Request changes")}</button></>}
-          {view.can_accept && <button className="zt-primary" data-testid="walk-accept" onClick={() => void decide("accept")}>
+          {view.can_accept && !view.stale && (!view.delivery || view.delivery.verified) && <button className="zt-primary" data-testid="walk-accept" onClick={() => void decide("accept")}>
             <Check size={14}/>{l("验收","Accept")} v{number}</button>}
           <small>{l("验收仅记录当前版本，不合并或发布。","Records this version only. No merge or release.")}</small>
         </>}

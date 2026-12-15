@@ -6,11 +6,12 @@ import { GoalList, RepairBrief } from "./RepairGoal";
 import "./BoardChecks.css";
 
 type Binding = {
-  node: string; head: string; tree: string; scenario: string; checkout_id: string;
+  backend: string; node: string; head: string; tree: string; scenario: string; checkout_id: string;
   policy: {runtime: string; container_engine: string; recording: string; timeout_seconds: number};
 };
 type Step = {
   op: string; items: number; ok: boolean; owner: string; status: string; elapsed_ms: number;
+  ticket_status?: string; ticket_id_hash?: string;
   png: string; video?: string; mediaError?: boolean; dataHash: string;
 };
 type Run = {
@@ -21,6 +22,8 @@ type Run = {
     version?: string; duration_ms: number; steps?: Step[]}[];
 };
 type Feed = {enabled: boolean; runs?: Run[]};
+const persist = "issue-board.persist.v1";
+const reset = "issue-board.reset.v1";
 const states: Record<string, string> = {
   running: "验证中", stopping: "停止中", passed: "通过", blocked: "阻塞", failed: "断言失败", fallback: "备用验证通过",
   stale: "已过期", cancelled: "已停止", unverified: "证据未核验", interrupted: "已中断",
@@ -32,23 +35,25 @@ function Evidence({run, close, download, team, trees}: {team: AgentTeam; trees:C
   const dialog = useRef<HTMLDialogElement>(null);
   const l = useTeamText();
   useEffect(() => { dialog.current?.showModal(); }, []);
-  const labels: Record<string, string> = {seed: l("创建工单","Create"), filter: l("组合筛选","Filter"),
+  const persistence = run.binding.scenario === persist;
+  const labels: Record<string, string> = {create:l("创建工单","Create"), refresh:l("首次刷新","First reload"),
+    edit:l("修改状态","Edit status"), seed: l("创建工单","Create"), filter: l("组合筛选","Filter"),
     clear: l("清除筛选","Clear"), reload: l("刷新","Reload")};
   const [index, setIndex] = useState(0);
-  const [op, select] = useState("filter");
+  const [op, select] = useState(persistence ? "reload" : "filter");
   const attempt = run.attempts?.[index];
   const step = attempt?.steps?.find(s => s.op === op) ?? attempt?.steps?.at(-1);
   const last = attempt?.steps?.at(-1);
   return <dialog className="zt-walk zb-proof" ref={dialog} onClose={close} aria-label={l("浏览器验证回执","Browser receipt")}>
     <div className="zt-row">
-      <strong>{provider(run.backend)} · {l("工单筛选与清除","Issue board reset")}</strong>
+      <strong>{provider(run.backend)} · {persistence ? l("工单创建与编辑","Create and edit") : l("工单筛选与清除","Issue board reset")}</strong>
       {run.digest && <button data-testid="browser-html" onClick={download}><Download size={15}/>HTML</button>}
       <button onClick={close} aria-label={l("关闭","Close")}><X size={16}/></button>
     </div>
     <p>{l(states[run.status] || run.status, run.status)} · {run.calls?.length ?? 0} MCP · {run.binding.node} · HEAD {run.binding.head.slice(0,8)} · tree {run.binding.tree.slice(0,8)}</p>
     {run.stale && <p role="alert">{l("工作树或策略已变化，仅供查阅。","Checkout or policy changed. Historical evidence only.")}</p>}
     {run.status === "failed" && run.digest && !run.stale && !team.goals.some(g => g.source === run.id) &&
-      <RepairBrief team={team} tree={trees.find(t => t.id === run.binding.checkout_id)}
+      <RepairBrief persistence={persistence} team={team} tree={trees.find(t => t.id === run.binding.checkout_id)}
         source={run.id} digest={run.digest} provider={provider(run.backend)} close={close}/>}
     {run.reason && <p>{run.reason}</p>}
     <div className="zb-tabs">{run.attempts?.map((a, i) =>
@@ -62,7 +67,8 @@ function Evidence({run, close, download, team, trees}: {team: AgentTeam; trees:C
         {i+1}　{labels[s.op]} · {s.items} {s.ok ? "✓" : "×"}
       </button>)}</div>
     {step && <>
-      <div className="zt-row"><strong>{step.owner || l("全部负责人","All owners")} · {step.status || l("全部状态","All statuses")}</strong>
+      <div className="zt-row"><strong>{persistence ? <>{l("工单状态","Ticket status")} · {step.ticket_status || "—"} · {step.ticket_id_hash?.slice(0,10)}</>
+        : <>{step.owner || l("全部负责人","All owners")} · {step.status || l("全部状态","All statuses")}</>}</strong>
         <small>{step.elapsed_ms} ms · SHA-256 {step.dataHash.slice(0,12)}</small></div>
       <img src={"data:image/png;base64,"+step.png} alt={labels[step.op]}/>
     </>}
@@ -81,6 +87,7 @@ export function BoardChecks({team, trees, checkout, providers}: {providers?: Bac
   const options = optionsFor(providers, "browser");
   const [chosen, setBackend] = useState("");
   const backend = chosen || options.find(p => !p.reason)?.id || "";
+  const [scenario, setScenario] = useState(reset);
   const [tree, setTree] = useState<string>();
   const [preview, setPreview] = useState<{binding: Binding; key: string}>();
   const [proof, open] = useState<Run>();
@@ -122,11 +129,11 @@ export function BoardChecks({team, trees, checkout, providers}: {providers?: Bac
         link.click();
         setTimeout(() => URL.revokeObjectURL(link.href), 5000);
       } else if (action === "preview") {
-        const binding = await post<Binding>({action, backend, checkout_id: id});
+        const binding = await post<Binding>({action, backend, checkout_id: id, scenario});
         setPreview({binding, key: teamRequestId()});
       } else {
         await post(action === "stop" ? {action, id: run?.id} : {action, backend, checkout_id: id,
-          binding: preview?.binding, request_id: preview?.key, confirmed: true});
+          scenario, binding: preview?.binding, request_id: preview?.key, confirmed: true});
         setPreview(undefined);
         await refresh();
       }
@@ -137,9 +144,13 @@ export function BoardChecks({team, trees, checkout, providers}: {providers?: Bac
   const recordings: Record<string, string> = {always:"全程", on_failure:"仅失败时保留", off:"关闭"};
   return <section className="zt-block zt-form" data-testid="browser-checks">
     <div className="zt-row"><strong className="zt-title"><MonitorCheck size={16}/>{l("浏览器验证","Browser check")}</strong>
-      <small>{l("工单筛选与清除","Issue board reset")}</small></div>
+      <small>{scenario === persist ? l("工单创建与编辑","Create and edit") : l("工单筛选与清除","Issue board reset")}</small></div>
     <GoalList team={team}/>
     {!running && !preview && <>
+      <label>{l("验证场景","Scenario")}<select data-testid="browser-scenario" disabled={busy} value={scenario} onChange={e => setScenario(e.target.value)}>
+        <option value={reset}>{l("工单筛选与清除","Issue board reset")}</option>
+        <option value={persist}>{l("创建、编辑与刷新","Create, edit and reload")}</option>
+      </select></label>
       <div className="zt-pair">
         <label>{l("工具","Provider")}<select data-testid="browser-backend" disabled={busy} value={backend} onChange={e => setBackend(e.target.value)}>
           <ProviderOptions options={options}/>
@@ -154,11 +165,11 @@ export function BoardChecks({team, trees, checkout, providers}: {providers?: Bac
       <strong>{provider(backend)} · {current?.branch || current?.name} · {b.head.slice(0,8)}</strong>
       <small>{b.node} · tree {b.tree.slice(0,8)} · {b.policy.timeout_seconds} s</small>
       <small>agent-browser ({b.policy.runtime}) → Playwright ({b.policy.container_engine})</small>
-      <span>{l("仅加载三个本地文件。创建林和王的测试工单，筛选、清除并刷新，核对 2 → 1 → 2 → 2。","Three local files. Create two test issues, filter, clear and reload. Expect 2 → 1 → 2 → 2.")}</span>
+      <span>{b.scenario === persist ? l("仅加载三个本地文件。创建一张工单，刷新后标为已完成，再次刷新。核对编号、内容和状态。","Three local files. Create one ticket, reload, mark it done and reload again. Verify identity, content and status.") : l("仅加载三个本地文件。创建林和王的测试工单，筛选、清除并刷新，核对 2 → 1 → 2 → 2。","Three local files. Create two test issues, filter, clear and reload. Expect 2 → 1 → 2 → 2.")}</span>
       <small>{l("逐步截图 · 录屏","Screenshots · recording")} {l(recordings[b.policy.recording], b.policy.recording)} · {l("启动失败可自动接替一次","One fallback on startup failure")}</small>
       <div className="zt-row">
         <button disabled={busy} onClick={() => setPreview(undefined)}>{l("取消","Cancel")}</button>
-        <button data-testid="browser-start" disabled={busy || !current || b.checkout_id !== id} className="zt-primary"
+        <button data-testid="browser-start" disabled={busy || !current || b.checkout_id !== id || (b.scenario ?? reset) !== scenario || b.backend !== backend} className="zt-primary"
           onClick={() => act("start")}>{l("确认并运行","Confirm and run")}</button>
       </div>
     </>}
@@ -167,7 +178,7 @@ export function BoardChecks({team, trees, checkout, providers}: {providers?: Bac
       <span>{provider(run.backend)} · {l(states[run.status] || run.status, run.status)}
         {run.progress && active(run) && <small>{run.progress.mode === "model" ? "agent-browser" : "Playwright"}
           {" · "}{run.progress.completed}/4</small>}
-        <small>{new Date(run.created).toLocaleString()} · {run.binding.tree.slice(0,7)}</small></span>
+        <small>{run.binding.scenario === persist ? l("创建与编辑","Create and edit") : l("筛选与清除","Filter and reset")} · {new Date(run.created).toLocaleString()} · {run.binding.tree.slice(0,7)}</small></span>
       {active(run) ? <button disabled={busy || run.status === "stopping"} onClick={() => act("stop",run)}>{l("停止","Stop")}</button>
         : <button disabled={busy} data-testid="browser-read" onClick={() => act("read",run)}>{l("查看回执","Evidence")}</button>}
     </div>)}

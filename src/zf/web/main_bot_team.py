@@ -27,7 +27,7 @@ from zf.web.agent_runtime_db import connect, digest_json, dumps, loads, transact
 from zf.web.agent_turn_contract import TURN_TERMINAL_STATES, decode_runtime_row
 from zf.web.chat_checkout import checkout_catalog, resolve_checkout
 from zf.web.main_bot_checkpoint_git import git_output
-from zf.web.main_bot_review import _turns, review_view
+from zf.web.main_bot_review import _turn_change_counts, _turns, review_view
 from zf.web.main_bot_threads import MainBotThreadMetaStore
 from zf.web.projections.request_util import _request_json
 from zf.web.webchat_runtime import durable_webchat_enabled
@@ -60,7 +60,31 @@ def team_parents(state: Path, project: str) -> dict[str, str]:
         """, (project,)))
 
 
-def team_view(state: Path, project: str, parent: str) -> dict[str, Any]:
+def _file_counts(conn, state: Path, root: Path, project: str, parent: str, turns: dict) -> None:
+    """Count net changes across frozen attempts, never infer edits from approval or prose."""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='main_bot_turn_result'").fetchone():
+        return
+    pairs = {}
+    for row in conn.execute("""
+        SELECT c.turn_id, c.tree_sha, r.target_tree FROM main_bot_team a
+        JOIN main_bot_checkpoint c ON c.turn_id=a.turn_id AND c.project_id=a.project_id AND c.thread_id=a.member
+        JOIN main_bot_checkpoint_checkout b ON b.checkpoint_id=c.checkpoint_id AND b.checkout_id=a.checkout_id
+        LEFT JOIN main_bot_turn_result r ON r.checkpoint_id=c.checkpoint_id
+        WHERE a.parent=? AND a.project_id=? ORDER BY c.created_at, c.rowid
+    """, (parent, project)):
+        tid = row["turn_id"]
+        if tid in turns and not turns[tid]["active"]:
+            pair = pairs.setdefault(tid, {"base_tree": row["tree_sha"]})
+            pair["target_tree"] = row["target_tree"]
+    frozen = [p for p in pairs.values() if p["base_tree"] and p["target_tree"]]
+    counts = _turn_change_counts(state, root, frozen)
+    for tid, pair in pairs.items():
+        start, end = pair["base_tree"], pair["target_tree"]
+        if start and end:
+            turns[tid]["changed_files"] = 0 if start == end else counts.get(f"{start} {end}", {}).get("files")
+
+
+def team_view(state: Path, project: str, parent: str, root: Path | None = None) -> dict[str, Any]:
     members: dict[str, Any] = {}
     with closing(connect(state)) as conn:
         if not _installed(conn):
@@ -102,6 +126,8 @@ def team_view(state: Path, project: str, parent: str) -> dict[str, Any]:
         """, (parent, project)):
             if item["turn_id"] in by_turn:
                 by_turn[item["turn_id"]]["interactions"].append(decode_runtime_row(item))
+        if root is not None:
+            _file_counts(conn, state, root, project, parent, by_turn)
         attach_helpers(conn, project, parent, by_turn)
     return {"members": list(members.values())}
 
@@ -162,7 +188,7 @@ def walkthrough(ctx: Any, project: str, parent: str, turn_id: str, *, subject: s
         frozen = next((t for t in _turns(ctx.state_dir, cwd, **scope) if t["turn_id"] == turn_id), None)
         if not frozen:
             raise HTTPException(409, "No frozen result for this turn. Review unavailable.")
-        diff = review_view(ctx.state_dir, cwd, checkpoint_id=frozen["checkpoint_id"], **scope)
+        diff = review_view(ctx.state_dir, cwd, checkpoint_id=frozen["checkpoint_id"], include_drift=True, **scope)
         diff["checks"] = [c for c in diff["checks"] if c["tree"] == frozen["target_tree"]
                           and c["head"] == frozen["target_head"]]
         if any(f["path"] == "index.html" and not f["binary"] for f in diff["files"]):
@@ -368,7 +394,7 @@ def build_team_router(*, resolve_ctx: Callable, mutation_auth_error: Callable,
             elif turn_id:
                 result = await run_in_threadpool(walkthrough, ctx, project_id, thread_id, turn_id, subject=subject)
             else:
-                result = await run_in_threadpool(team_view, ctx.state_dir, project_id, thread_id)
+                result = await run_in_threadpool(team_view, ctx.state_dir, project_id, thread_id, ctx.project_root)
                 result["goals"] = await run_in_threadpool(goals, ctx.state_dir, project_id, thread_id, subject)
                 result["groups"] = await run_in_threadpool(groups, ctx.state_dir, project_id, thread_id)
         except (ValueError, RuntimeError, TimeoutError) as exc:

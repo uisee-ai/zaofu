@@ -34,6 +34,8 @@
 .zt-avatar {display:grid; place-items:center; width:33px; height:33px; border-radius:50%; background:#dff4ea; color:#126451; font-weight:650}
 .zt-avatar[data-role=test] {background:#e3edff; color:#3b56b2}
 .zt-avatar[data-role=review] {background:#f4e7ff; color:#8a45af}
+.zt-team .zt-outcome {display:block; flex-basis:100%; white-space:normal; overflow-wrap:anywhere; color:var(--text-primary)}
+.zt-walk .zt-drift {border-inline-start:3px solid var(--brand); padding-inline-start:10px; overflow-wrap:anywhere}
 .zt-status {display:inline-block; background:var(--surface-2); color:var(--text-secondary); padding:3px 8px; border-radius:18px; font-size:.86em}
 .zt-status[data-tone=wait] {background:#fff1d6; color:#875010}
 .zt-status[data-tone=done] {background:#dcf8e9; color:#066349}

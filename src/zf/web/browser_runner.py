@@ -17,7 +17,27 @@ from zf.core.config.browser import BrowserConfig
 
 DRIVER = Path(__file__).with_name("browser_board.cjs")
 IMAGE = "docker.io/mcp/playwright:latest"
+RESET = "issue-board.reset.v1"
+PERSIST = "issue-board.persist.v1"
 STEPS = ("seed", "filter", "clear", "reload")
+SCENARIOS = {RESET: STEPS, PERSIST: ("create", "refresh", "edit", "reload")}
+
+
+def valid_proof(scenario: str, steps: list[dict]) -> bool:
+    """Check native receipts again at the delivery boundary, including expected storage transitions."""
+    if tuple(s.get("op") for s in steps) != SCENARIOS.get(scenario):
+        return False
+    if not all(s.get("ok") and s.get("png") and s.get("dataHash") for s in steps):
+        return False
+    hashes = [s["dataHash"] for s in steps]
+    counts = [s.get("items") for s in steps]
+    if scenario == PERSIST:
+        return (counts == [1, 1, 1, 1] and hashes[0] == hashes[1] != hashes[2] == hashes[3]
+                and [s.get("ticket_status") for s in steps] == ["待处理", "待处理", "已完成", "已完成"]
+                and len({s.get("ticket_id_hash") for s in steps}) == 1 and bool(steps[0].get("ticket_id_hash")))
+    return counts == [2, 1, 2, 2] and len(set(hashes)) == 1
+
+
 FILES = ("index.html", "board.mjs", "model.mjs")
 
 
@@ -199,6 +219,8 @@ def session(policy: BrowserConfig, engine: str, files: dict, deadline: float, ca
 
 def run_check(policy, engine, files, deadline, cancelled, attempt, provider=None, progress=None):
     """The same frozen oracle applies to model-issued steps and independent replay."""
+    scenario = attempt.get("scenario", RESET)
+    sequence = SCENARIOS[scenario]
     with session(policy, engine, files, deadline, cancelled) as (hello, exchange):
         attempt.update(hello)
         steps = attempt["steps"] = []
@@ -206,7 +228,7 @@ def run_check(policy, engine, files, deadline, cancelled, attempt, provider=None
         def step(action):
             if cancelled() or time.monotonic() >= deadline:
                 raise Blocked("Cancelled or expired")
-            if len(steps) >= len(STEPS) or action != STEPS[len(steps)]:
+            if len(steps) >= len(sequence) or action != sequence[len(steps)]:
                 raise Blocked("Action outside confirmed scenario")
             start = time.monotonic()
             result = exchange(action)
@@ -221,12 +243,12 @@ def run_check(policy, engine, files, deadline, cancelled, attempt, provider=None
             return {k: result[k] for k in ("op", "items", "owner", "status", "ok")}
 
         if provider:
-            provider(step, len(STEPS), deadline, cancelled)
+            provider(step, len(sequence), deadline, cancelled)
         else:
-            for op in STEPS:
+            for op in sequence:
                 step(op)
-        if len(steps) != len(STEPS):
+        if len(steps) != len(sequence):
             raise Blocked("Incomplete board run")
-        if len({s["dataHash"] for s in steps}) != 1 or any(not s["png"] for s in steps):
+        if not valid_proof(scenario, steps):
             raise Blocked("Incomplete board proof")
     attempt["status"] = "passed"

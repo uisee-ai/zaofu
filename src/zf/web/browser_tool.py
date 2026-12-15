@@ -50,6 +50,13 @@ def process(method, params, address):
 
 
 if __name__ == "__main__":
+    if sys.argv[2:]:
+        TOOL["inputSchema"]["properties"]["op"]["enum"] = sys.argv[2:]
+        if sys.argv[2] == "create":
+            TOOL["description"] = (
+                "Use create to add one ticket, refresh to check persistence, edit to mark it done, "
+                "then reload to check the change. Call once each in order with op only."
+            )
     for line in sys.stdin:
         request = json.loads(line)
         if "id" not in request:

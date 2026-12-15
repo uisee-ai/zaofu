@@ -17,6 +17,30 @@ function Status({turn}: {turn: TeamTurn}) {
   return <span className="zt-status" data-tone={pending(turn) ? "wait" : turn.acceptance ? "done" : turn.active ? "live" : ""}>{label}</span>;
 }
 
+function Outcome({turn}: {turn: TeamTurn}) {
+  const l = useTeamText();
+  const approvals = turn.interactions.filter(i => i.kind === "tool_approval");
+  if (!approvals.length && turn.active) return null;
+  const results = new Map<string,number>();
+  for (const item of approvals) {
+    const decision = item.response?.decision;
+    const label = item.status === "pending" ? l("待批","Pending")
+      : item.status === "cancelled" ? l("已取消","Cancelled")
+      : item.status === "expired" ? l("已过期","Expired")
+      : item.status === "answered" && decision === "decline" ? l("已拒绝","Declined")
+      : item.status === "answered" && (decision === "allow_once" || decision === "allow_session")
+        ? l("已批准","Approved") : l("未确认","Unconfirmed");
+    results.set(label, (results.get(label) ?? 0) + 1);
+  }
+  const changed = turn.changed_files;
+  return <small className="zt-outcome" data-testid="team-outcome">
+    {Array.from(results, ([label, count]) => label + (count > 1 ? " ×" + count : "")).join(" · ")}
+    {results.size > 0 && " · "}
+    {turn.active ? l("等待核验","Awaiting check") : changed == null ? l("文件未核验","Files unverified")
+      : l(`本轮净变更 ${changed} 个文件`, `Net file changes: ${changed}`)}
+  </small>;
+}
+
 function linkKey(member: Member) {
   const t = latest(member);
   return [t.turn_id, t.active ? t.current_attempt_id : t.acceptance?.id].join("/");
@@ -85,18 +109,20 @@ function Dispatch({team, trees, checkout, onDone, providers}: {
   </form>;
 }
 
-function HelperList({turn}: {turn: TeamTurn}) {
+function HelperList({turn, members}: {turn: TeamTurn; members: Member[]}) {
   const l = useTeamText();
+  const related = new Map(members.flatMap(m => m.turns.map(t => [t.turn_id,t] as const)));
   return turn.helpers?.length ? <div data-testid="team-helpers">
     <strong>{l("协助回执","Helper receipts")} · {turn.helpers.length}</strong>
     {turn.helpers.map(h => <div key={h.id+h.parent_attempt} title={h.id} className="zt-row">
       <span>{h.name} · {h.source}</span><code>{h.state === "unknown" ? l("未确认","Unconfirmed") : h.state}</code>
       <small>{h.parent_attempt.slice(-8)} → {h.attempt?.slice(-8) || "—"}</small>
+      {h.source === "team" && related.has(h.id) && <Outcome turn={related.get(h.id)!}/>}
     </div>)}
   </div> : null;
 }
 
-function History({member, open}: {member: Member; open: (turn: TeamTurn) => void}) {
+function History({member, members, open}: {member: Member; members: Member[]; open: (turn: TeamTurn) => void}) {
   const l = useTeamText();
   return <div className="zt-history">{[...member.turns].reverse().map(t =>
     <article key={t.turn_id}>
@@ -104,7 +130,7 @@ function History({member, open}: {member: Member; open: (turn: TeamTurn) => void
         : t.action === "message" ? "@" + member.name : l("派工", "Assignment")}</strong>
         <time>{new Date(t.created).toLocaleTimeString()}</time></div>
       <p>{t.message}</p>
-      <HelperList turn={t}/>
+      <Outcome turn={t}/><HelperList turn={t} members={members}/>
       {t.interactions.map(i => <details key={i.interaction_id + i.revision}>
         <summary>{String(i.request.tool || i.kind)} · {String(i.response?.decision || i.status)}</summary>
         <pre>{JSON.stringify(i.request.input ?? i.request, null, 2)}</pre>
@@ -128,7 +154,7 @@ export function TeamSummary({team, open}: {team: AgentTeam; open: () => void}) {
       const t = latest(m);
       return <article key={m.id}>
         <div className="zt-row"><b>{m.name} · {providerName(m)}</b><Status turn={t}/></div>
-        <small><GitBranch size={12}/> {m.branch}</small>
+        <small><GitBranch size={12}/> {m.branch}</small><Outcome turn={t}/>
         <p>{t.action === "revise" && l("要求修改 · ","Revision · ")}{t.message.split("\n")[0]}</p>
         {t.answer && <p className="zt-answer">{t.answer}</p>}
         {t.state === "completed" && <button className="zt-link" onClick={() => setDelivery(t.turn_id)}>
@@ -202,15 +228,15 @@ export function TeamPanel({team, trees, checkout, shell, returnToChat, browserEn
         {members.map(row => <button key={row.id} data-testid="team-member"
           aria-pressed={m.id === row.id} onClick={() => pick(row.id)}>
           <span className="zt-avatar" data-role={row.role}>{row.name.slice(0,1).toUpperCase()}</span>
-          <span className="zt-grow"><b>{row.name} · {role(row)}</b><small>{providerName(row)} · {row.branch}</small>{view === "tree" && relation(row)}</span>
+          <span className="zt-grow"><b>{row.name} · {role(row)}</b><small>{providerName(row)} · {row.branch}</small><Outcome turn={latest(row)}/>{view === "tree" && relation(row)}</span>
           <Status turn={latest(row)}/></button>)}
       </div>
-      {view === "activity" ? <History member={m} open={t => setDelivery(t.turn_id)}/> :
+      {view === "activity" ? <History member={m} members={members} open={t => setDelivery(t.turn_id)}/> :
         <section className="zt-block">
           <div className="zt-row"><b>{m.name}</b><Status turn={last}/></div>
           <div className="zt-root"><GitBranch size={14}/><code>{m.branch}</code></div>
           <p>{last.message}</p>
-          <HelperList turn={last}/>
+          <Outcome turn={last}/><HelperList turn={last} members={members}/>
           {last.answer && <p className="zt-answer">{last.answer}</p>}
           {last.interactions.map(i => <details key={i.interaction_id + i.revision}>
             <summary>{l("审批记录","Approval")} · {String(i.response?.decision || i.status)}</summary>

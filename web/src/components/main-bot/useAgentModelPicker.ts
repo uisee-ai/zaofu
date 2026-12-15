@@ -58,7 +58,14 @@ export function useAgentModelPicker(
   const model = catalog?.models.find((item) => item.model === (manual?.model || catalog.session_defaults?.model))
     ?? catalog?.models.find((item) => item.default) ?? catalog?.models[0];
   const defaults = catalog?.session_defaults;
-  const preferredEffort = manual?.effort ?? (defaults?.model === model?.model ? defaults?.effort : null);
+  const effortKey = (agent: string, name: string) =>
+    "zf.chat.effort.v1:" + JSON.stringify([project, thread, agent, name]);
+  function storedEffort(agent: MainBotProviderId, name: string) {
+    if (manual?.provider === agent && manual.model === name) return manual.effort;
+    try { return localStorage.getItem(effortKey(agent, name)); } catch { return null; }
+  }
+  const preferredEffort = model && (storedEffort(provider, model.model)
+    ?? (defaults?.model === model.model ? defaults.effort : null));
   const effort = model ? modelEffort(model, preferredEffort) : "";
   const wanted = (open ? agents.map((a) => a.id) : agents.filter((a) => a.id === provider).map((a) => a.id)).join(",");
 
@@ -84,7 +91,16 @@ export function useAgentModelPicker(
   return {
     detected, agents, catalogs, provider, model, effort, open, setOpen, project,
     unavailable: detected ? MAIN_BOT_PROVIDERS.filter(({ id }) => !agents.some(a => a.id === id)) : [],
-    select: (next: Choice) => { remember(key, JSON.stringify(next)); setChoice({ ...next, scope }); },
+    storedEffort,
+    effortUnavailable: !!preferredEffort && preferredEffort !== effort,
+    select: (next: Choice) => {
+      // Preserve a previous v1 selection when the user switches away for the first time.
+      for (const entry of [manual, next]) {
+        if (entry?.model && entry.effort) remember(effortKey(entry.provider, entry.model), entry.effort);
+      }
+      remember(key, JSON.stringify(next));
+      setChoice({ ...next, scope });
+    },
   };
 }
 

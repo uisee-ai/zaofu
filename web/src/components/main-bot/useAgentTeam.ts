@@ -11,7 +11,7 @@ export type RepairGoal = {
 };
 type Group = {id: string; winner: string; created: string};
 export type TeamTurn = {
-  turn_id: string; current_attempt_id: string; created: string; updated_at: string; state: string;
+  changed_files?: number | null; turn_id: string; current_attempt_id: string; created: string; updated_at: string; state: string;
   action_id: string; action: string; message: string; answer: string; area: string; previous: string;
   helpers?: {id:string; name:string; state:string; parent_attempt:string; source:string; attempt?:string}[];
   active: boolean; interactions: WebChatInteraction[]; acceptance?: {id: string; at: string; version: string};

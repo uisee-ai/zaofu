@@ -11,7 +11,7 @@ test("browser check needs a reviewed checkout and restores the receipt after rel
   ]}}));
   const id = (name: string) => page.getByTestId(name);
   const tree = { id: "linked", name: "test", path: "/board", head: "abcdef012", branch: "test" };
-  const binding = { node: "test-node", head: tree.head, tree: "tree-123", checkout_id: tree.id,
+  const binding = { backend:"codex-headless", scenario:"issue-board.reset.v1", node: "test-node", head: tree.head, tree: "tree-123", checkout_id: tree.id,
     policy: { runtime: "native", container_engine: "podman", recording: "off", timeout_seconds: 300 } };
   const run = { id: "r1", backend: "codex-headless", status: "passed", binding, created: "2026-12-14T01:00:00Z" };
   let starts = 0;
@@ -26,7 +26,7 @@ test("browser check needs a reviewed checkout and restores the receipt after rel
   await page.route("**/main-bot/threads/parent/browser", async route => {
     const body = route.request().postDataJSON();
     switch(body.action) {
-      case "preview": return route.fulfill({json: binding});
+      case "preview": return route.fulfill({json: {...binding, scenario:body.scenario}});
       case "start":
         expect(body).toMatchObject({ binding, backend: run.backend, confirmed: true, checkout_id: tree.id });
         expect(body.request_id).toBeTruthy();
@@ -40,6 +40,11 @@ test("browser check needs a reviewed checkout and restores the receipt after rel
   await page.locator(".agent-attach-btn").click();
   await id("browser-open").click();
   await expect(id("browser-backend").locator('option[value="antigravity-headless"]')).toHaveJSProperty("disabled", true);
+  await id("browser-scenario").selectOption("issue-board.persist.v1");
+  await id("browser-preview").click();
+  await expect(id("browser-checks")).toContainText("Verify identity, content and status");
+  await id("browser-checks").getByRole("button", {name:"Cancel",exact:true}).click();
+  await id("browser-scenario").selectOption("issue-board.reset.v1");
   await id("browser-preview").click();
   await expect(id("browser-checks")).toContainText("test-node");
   expect(starts).toBe(0);

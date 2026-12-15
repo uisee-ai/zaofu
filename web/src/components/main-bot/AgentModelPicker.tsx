@@ -92,7 +92,8 @@ export function AgentModelPicker({ picker, onModelEntry, permissionTier, onPermi
   const focusModel = section === "favorites" || section === provider ? model : undefined;
   const loading = agents.some((a) => (section === "favorites" || section === a.id) && catalogs[a.id] === undefined);
   const choose = (agent: MainBotProviderId, item: MainBotModelOption) => {
-    const nextEffort = modelEffort(item, provider === agent ? effort : undefined);
+    const saved = picker.storedEffort(agent, item.model);
+    const nextEffort = saved || modelEffort(item, agent === provider && model?.model === item.model ? effort : undefined);
     select({ provider: agent, model: item.model, effort: nextEffort });
     if (item.efforts.length === 0) close();
   };
@@ -172,6 +173,9 @@ export function AgentModelPicker({ picker, onModelEntry, permissionTier, onPermi
       </div>
       <div className="agent-picker-reasoning" role="group" aria-label={t("Reasoning")}>
         <div className="agent-picker-heading">{t("Reasoning")}</div>
+        {focusModel && picker.effortUnavailable && <p role="status" data-testid="effort-fallback">
+          {language === "zh-CN" ? "上次的推理强度不可用，已采用当前默认值。" : "Saved effort unavailable. Using the current default."}
+        </p>}
         {focusModel?.efforts.length ? focusModel.efforts.map((level) =>
           <button type="button" key={level} aria-pressed={level === effort} onClick={() => {
             select({ provider, model: focusModel.model, effort: level }); close();

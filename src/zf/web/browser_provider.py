@@ -15,7 +15,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from zf.web.acp_headless import AcpJsonRpcClient
-from zf.web.browser_runner import STEPS, Blocked
+from zf.web.browser_runner import PERSIST, RESET, SCENARIOS, Blocked
 
 PROMPT = (
     "The user already confirmed this exact browser check. Execute it now, no plan artifact or proposal. "
@@ -39,7 +39,14 @@ def _permission(params: dict, expected: str) -> dict:
 
 
 @contextmanager
-def _model(backend, directory, args, expected, deadline):
+def _model(backend, directory, args, expected, deadline, scenario):
+    instructions = PROMPT
+    if scenario == PERSIST:
+        instructions = (
+            "The user confirmed this exact check. Use only the zfboard MCP board_step tool. "
+            "No files, shell or other tools. Call create, refresh, edit, reload in order, "
+            "one call per step with op. Expect one ticket throughout. Stop on failure. Do not retry."
+        )
     # CLI credentials remain with the provider, outside the browser. Never pass
     # Dashboard mutation tokens, Git helpers, or the project environment to it.
     env = {
@@ -78,7 +85,7 @@ def _model(backend, directory, args, expected, deadline):
             "mcp_servers.zfboard.args=" + json.dumps(args),
             "-c",
             'mcp_servers.zfboard.enabled_tools=["board_step"]',
-            PROMPT,
+            instructions,
         ]
         proc = subprocess.Popen(
             command,
@@ -128,9 +135,9 @@ def _model(backend, directory, args, expected, deadline):
                     "prompt": [
                         {
                             "type": "text",
-                            "text": PROMPT
+                            "text": instructions
                             + ' Use call_mcp_tool ServerName="zfboard", ToolName="board_step", '
-                            'Arguments={"op":"seed"} for the first step. If unavailable say unavailable and stop.',
+                            f'Arguments={{"op":"{expected()}"}} for the first step. If unavailable say unavailable and stop.',
                         }
                     ],
                 },
@@ -150,10 +157,12 @@ def _model(backend, directory, args, expected, deadline):
         client.close()
 
 
-def browser_provider(backend, calls, budget):
+def browser_provider(backend, calls, budget, scenario=RESET):
+    sequence = SCENARIOS[scenario]
+
     def drive(step, count, deadline, cancelled):
         def expected():
-            return STEPS[len(calls)] if len(calls) < count else ""
+            return sequence[len(calls)] if len(calls) < count else ""
 
         with TemporaryDirectory(prefix="zf-mcp-") as base, socket.socket(socket.AF_UNIX) as listener:
             folder = Path(base)
@@ -161,8 +170,8 @@ def browser_provider(backend, calls, budget):
             listener.bind(address)
             listener.listen(1)
             listener.settimeout(0.25)
-            args = ["-I", str(Path(__file__).with_name("browser_tool.py")), address]
-            with _model(backend, folder, args, expected, deadline) as ended:
+            args = ["-I", str(Path(__file__).with_name("browser_tool.py")), address, *sequence]
+            with _model(backend, folder, args, expected, deadline, scenario) as ended:
                 while expected():
                     if cancelled() or time.monotonic() >= deadline:
                         raise Blocked("Browser provider stopped or expired")

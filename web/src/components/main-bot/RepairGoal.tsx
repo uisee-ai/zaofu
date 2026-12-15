@@ -3,14 +3,15 @@ import { Download, Pause, Play } from "lucide-react";
 import { mbFetch, type ChatWorktree } from "../../api/mainBotClient";
 import { latest, useTeamText, type AgentTeam, type RepairGoal } from "./useAgentTeam";
 
-export function RepairBrief({team, tree, source, digest, provider, close}: {
+export function RepairBrief({team, tree, source, digest, provider, close, persistence}: {
+  persistence:boolean;
   team: AgentTeam; tree?: ChatWorktree; source: string; digest: string; provider: string; close: () => void;
 }) {
   const l = useTeamText();
   const [brief, set] = useState("");
   const [audience, choose] = useState("");
   if (!tree?.linked) return <p>{l("请先在独立工作树中复现。","Reproduce in a linked worktree first.")}</p>;
-  const criteria = l("清除后两个筛选条件均为空，工单数量依次为 2、1、2、2，刷新后数据不变。",
+  const criteria = persistence ? l("创建后刷新，改为已完成并再次刷新，保留原编号、标题和负责人。","Reload after creation, mark done and reload again. Preserve ID, title and owner.") : l("清除后两个筛选条件均为空，工单数量依次为 2、1、2、2，刷新后数据不变。",
     "Clear both filters. Expect 2, 1, 2, 2 issues with unchanged data after reload.");
   return <details className="zt-block">
     <summary data-testid="repair-open">{l("设为修复目标","Set repair goal")} · {tree.branch || tree.name}</summary>

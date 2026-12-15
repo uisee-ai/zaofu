@@ -197,3 +197,38 @@ def test_provider_and_config_fail_closed():
     assert _permission(request, "reload") == {"behavior": "deny"}
     with pytest.raises(ValueError):
         process("tools/call", {"name": "board_step", "arguments": {"op": "seed", "url": "x"}}, "")
+
+def test_persistence_binds_confirmation_and_both_attempts(lab, monkeypatch):
+    from zf.web.browser_runner import PERSIST, SCENARIOS
+    from zf.web.main_bot_delivery import _passed
+
+    client, _, body = lab
+    request = {**body, "action": "preview", "scenario": PERSIST}
+    assert client.post(BOARD, json={**request, "scenario": "arbitrary"}).status_code == 409
+    binding = client.post(BOARD, json=request).json()
+    assert binding["scenario"] == PERSIST
+    assert client.post(BOARD, json={**body, "scenario": PERSIST}).status_code == 409
+    assert client.post(BOARD, json={**body, "binding": binding}).status_code == 409
+
+    def run(policy, engine, files, deadline, cancelled, attempt, provider, progress):
+        assert attempt["scenario"] == PERSIST
+        attempt.update(status="passed", steps=[
+            dict(op=op, items=1, owner="", status="", ok=True, dataHash=("old" if i < 2 else "new"),
+                 png="image", ticket_status="待处理" if i < 2 else "已完成", ticket_id_hash="same")
+            for i, op in enumerate(SCENARIOS[PERSIST])
+        ])
+
+    monkeypatch.setattr(board, "run_check", run)
+    started = client.post(BOARD, json={**body, "scenario": PERSIST, "binding": binding}).json()
+    ident = started["id"]
+    assert wait_for_finish(client, ident)["status"] == "passed"
+    receipt = client.post(BOARD, json={"action": "read", "id": ident}).json()
+    assert _passed(receipt, binding) and not _passed(receipt, body["binding"])
+    html = client.post(BOARD, json={"action": "report", "id": ident}).json()["html"]
+    assert "工单创建、编辑与持久化" in html and "已完成" in html and "筛选与清除" not in html
+    for attempt in receipt["attempts"]:
+        last = attempt["steps"][-1]
+        for field in ("ticket_id_hash", "ticket_status", "dataHash", "op"):
+            with monkeypatch.context() as patch:
+                patch.setitem(last, field, "changed")
+                assert not _passed(receipt, binding)

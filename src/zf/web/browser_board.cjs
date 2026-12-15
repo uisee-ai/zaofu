@@ -126,7 +126,11 @@ async function act(op) {
   const click = selector=> isPW ? page.locator(selector).click() : ab('click',selector);
   const fill = (selector,v)=>isPW ? page.locator(selector).fill(v) : ab('fill',selector,v);
   const select = (selector,v)=>isPW ? page.locator(selector).selectOption({label:v}) : ab('select',selector,v);
-  if(op==='seed'){
+  if(op==='create'){
+    await fill('#title','验证持久化');await fill('#owner','林');await click('#create button');
+  } else if(op==='edit'){
+    await select('#list li:first-child select','已完成');
+  } else if(op==='seed'){
     for(const [title,owner] of inputs){
       await fill('#title',title);await fill('#owner',owner);await click('#create button');
     }
@@ -135,7 +139,7 @@ async function act(op) {
     await select('#by-owner','林');await select('#by-status','待处理');
   } else if(op==='clear'){
     await click('#clear');
-  } else if(op==='reload'){
+  } else if(op==='reload'||op==='refresh'){
     if(isPW)await page.reload({waitUntil:'domcontentloaded'});else await ab('reload');
   } else throw Error('Unsupported board operation');
   const row=await observe();
@@ -146,13 +150,26 @@ async function act(op) {
   if(op==='seed')base=row.stored;
   const displayed = row.visible.every(([title,owner,status],i)=>
     title===rows[i]?.title && owner===rows[i]?.owner && status===rows[i]?.status);
-  const ok=expected && displayed && base===row.stored && row.items===(filtered?1:2) &&
+  let ok=expected && displayed && base===row.stored && row.items===(filtered?1:2) &&
     row.owner===(filtered?'林':'') && row.status===(filtered?'待处理':'');
+  const ticket={};
+  if(op==='create')base=rows[0];
+  if(typeof base==='object' && base){
+    const edited=op==='edit'||op==='reload';
+    const current=rows[0]||{};
+    const status=edited?'已完成':'待处理';
+    ok=typeof base.id==='string' && !!base.id && current.id===base.id &&
+      current.title==='验证持久化' && current.owner==='林' && current.status===status &&
+      rows.length===1 && row.items===1 && displayed && !row.owner && !row.status &&
+      JSON.stringify({...current,status:'待处理'})===JSON.stringify(base);
+    ticket.ticket_id_hash=createHash('sha256').update(String(current.id||'')).digest('hex');
+    ticket.ticket_status=['待处理','处理中','已完成'].includes(current.status)?current.status:'other';
+  }
   const path=join(temp,'frame.png');
   if(isPW)await page.screenshot({path});else await ab('screenshot',path);
   const png=fs.readFileSync(path);
   if(png.length>1200000 || png.length<500)throw Error('Invalid frame');
-  return {op,ok,items:row.items,owner:row.owner==='林'?'林':row.owner?'other':'',
+  return {op,ok,...ticket,items:row.items,owner:row.owner==='林'?'林':row.owner?'other':'',
     status:row.status==='待处理'?'待处理':row.status?'other':'',
     dataHash:createHash('sha256').update(row.stored||'').digest('hex'),
     png:png.toString('base64')};

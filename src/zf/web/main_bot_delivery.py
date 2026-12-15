@@ -14,7 +14,7 @@ from zf.web.agent_artifact_store import AgentArtifactStore
 from zf.web.agent_runtime_db import connect, digest_json, dumps, loads, transaction, utc_now
 from zf.web.agent_turn_store import AgentTurnStore
 from zf.web.browser_report import render_report
-from zf.web.browser_runner import FILES, STEPS
+from zf.web.browser_runner import FILES, PERSIST, SCENARIOS, valid_proof
 from zf.web.chat_checkout import resolve_checkout
 from zf.web.main_bot_browser import operate, snapshot
 from zf.web.main_bot_helpers import stop_bound_turn, stop_helpers
@@ -47,7 +47,7 @@ def _failure(run):
     if run.get("status") == "failed" and run.get("digest"):
         for attempt in run.get("attempts", []):
             for step in attempt.get("steps", []):
-                if step.get("ok") is False and step.get("op") in STEPS and step.get("png"):
+                if step.get("ok") is False and step.get("op") in SCENARIOS[run["binding"]["scenario"]] and step.get("png"):
                     return step["op"]
     raise ValueError("A verified failed board assertion is required.")
 
@@ -55,14 +55,11 @@ def _failure(run):
 def _passed(run, binding):
     attempts = run.get("attempts", [])
     last = attempts[-1] if attempts else {}
-    steps = last.get("steps", [])
     return (run.get("digest") and not run.get("stale") and run["binding"] == binding
             and run["status"] in ("passed", "fallback") and len(attempts) >= 2
             and attempts[-2]["status"] == "passed" and last.get("status") == "passed"
             and last.get("mode") == "independent" and last.get("engine") == "playwright"
-            and tuple(s["op"] for s in steps) == STEPS and [s["items"] for s in steps] == [2, 1, 2, 2]
-            and all(s.get("ok") and s.get("png") and s.get("dataHash") for s in steps)
-            and len({s["dataHash"] for s in steps}) == 1)
+            and all(valid_proof(binding["scenario"], a.get("steps", [])) for a in attempts[-2:]))
 
 
 def _report(ctx, project, goal):
@@ -117,10 +114,12 @@ def _start(ctx, project, parent, subject, body, dispatch, ident, scope):
     if note != redact_text(note):
         raise ValueError("Remove sensitive information before dispatch.")
     binding = source["binding"]
+    criteria = ("Preserve the same ticket across refresh. Mark it done and persist the edit after reload."
+                if binding["scenario"] == PERSIST else "Expected counts 2, 1, 2, 2. Clear must reset both filters.")
     work = dict(action="dispatch", role="develop", name="Fix · " + ident[:8], head=binding["head"],
                 checkout_id=binding["checkout_id"], backend=binding["backend"], request_id="repair-" + ident,
-                message=f"{note}\nIssue board reset failed at {failure}. Expected counts 2, 1, 2, 2. "
-                        "Clear must reset both filters. Only patch the board source files. "
+                message=f"{note}\nIssue board check failed at {failure}. {criteria} "
+                        "Only patch the board source files. "
                         "Use the native editor with human approval. Do not run tests, network or Git. "
                         "A separate runner will verify this delivery. Stop if declined.")
     result = team_action(ctx, project, parent, work, dispatch, base_tree=binding["tree"], goal_id=ident)
@@ -188,12 +187,12 @@ def _advance(ctx, project, parent, subject, goal):
     if not approvals:
         raise ValueError("Missing approved edits for one or more changed files.")
     if goal["phase"] == "repair":
-        binding = snapshot(ctx, goal["checkout_id"], goal["backend"])[0]
+        binding = snapshot(ctx, goal["checkout_id"], goal["backend"], goal["binding"]["scenario"])[0]
         if (binding != {**goal["binding"], "tree": view["target_tree"], "source": binding["source"]}
                 or binding["source"] == goal["binding"]["source"] or binding["head"] != view["target_head"]):
             raise ValueError("Repair must keep the reviewed checkout, HEAD and policy.")
         replay = operate(ctx, project, parent, subject, dict(
-            action="start", confirmed=True, binding=binding, checkout_id=goal["checkout_id"],
+            action="start", confirmed=True, binding=binding, scenario=binding["scenario"], checkout_id=goal["checkout_id"],
             backend=goal["backend"], request_id="replay-" + goal["id"],
         ))
         goal.update(phase="regression", replay=replay["id"], target=binding, version=view["version"],
@@ -205,7 +204,7 @@ def _advance(ctx, project, parent, subject, goal):
         "编辑审批": "\n".join(f"{i['interaction_id']} · {i['response']['decision']} · {i['request_digest']}"
                            for i in approvals),
         "开发回执": turn["answer"], "改动": redact_text("\n".join(row["text"] for row in view["rows"])),
-        "验证边界": "仅验证合成数据的筛选、清除与刷新。未合并或发布。回退前需核对工作树占用和变更。",
+        "验证边界": "仅验证所选工单场景的合成数据。未合并或发布。回退前需核对工作树占用和变更。",
     })
     item, _ = AgentArtifactStore(ctx.state_dir).capture_bytes(
         project_id=project, logical_name=f"delivery/{goal['id']}.html", producer={"agent_id": "delivery"},

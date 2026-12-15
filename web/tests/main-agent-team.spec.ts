@@ -15,7 +15,8 @@ test("team approvals survive refresh and only the current delivery can be accept
   const first = {turn_id:"one", state:"waiting_input", message:"Update reset", answer:"", active:true,
     created:"2026-12-14T01:00:00Z", interactions:[pending]};
   const second = {turn_id:"two", state:"completed", message:"Finish", answer:"Reviewed", active:false,
-    created:"2026-12-14T01:02:00Z", interactions:[], acceptance:undefined as undefined | {id:string; at:string}};
+    created:"2026-12-14T01:02:00Z", changed_files:1, interactions:[{...pending,interaction_id:"allowed",status:"answered",response:{decision:"allow_once"}}], acceptance:undefined as undefined | {id:string; at:string}};
+  let drift = true;
   let submitted = false;
   const team = () => ({members:[{id:"worker", name:"Lin", backend:"codex-headless", branch:"feat/board",
     role:"develop", checkout_id:"feature", turns:submitted ? [first,second] : [first]}]});
@@ -33,6 +34,8 @@ test("team approvals survive refresh and only the current delivery can be accept
     const id = new URL(request.url()).searchParams.get("turn_id");
     if(!id)return route.fulfill({json:team()});
     return route.fulfill({json:{version:"tree-"+id, target_tree:"target", target_head:"head", files:[], tests:[], checks:[],
+      ...(id==="two" ? {stale:drift,drift:drift ? {total:1,paths:["outside.txt"],head_changed:false}:undefined,
+        delivery:{phase:"ready",verified:!drift}} : {}),
       latest:id==="two", can_review:id==="two", can_accept:id==="two",
       rows:[{kind:"add",text:"+Version "+id,file:"board.js"}]}});
   });
@@ -62,9 +65,16 @@ test("team approvals survive refresh and only the current delivery can be accept
   await expect(dialog).toContainText("Version one");
   await expect(page.getByTestId("walk-accept")).toHaveCount(0);
   await dialog.getByText("View latest").click();
+  await expect(dialog.getByTestId("walk-replay")).not.toContainText("ready");
+  await expect(dialog.getByTestId("walk-drift")).toContainText("outside.txt");
+  await expect(dialog.getByTestId("walk-accept")).toHaveCount(0);
+  drift=false;
+  await dialog.getByTestId("walk-recheck").click();
+  await expect(dialog.getByTestId("walk-replay")).toContainText("Independent replay passed");
   await page.getByTestId("walk-accept").click();
   await expect(dialog).toContainText("decision-2");
   await page.reload();
   await expect(page.getByTestId("team-summary")).toContainText("Accepted");
+  await expect(page.getByTestId("team-summary")).toContainText("Approved · Net file changes: 1");
   expect(errors).toEqual([]);
 });
