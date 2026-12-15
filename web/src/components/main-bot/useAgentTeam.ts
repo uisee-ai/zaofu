@@ -5,13 +5,19 @@ import type { WebChatInteraction } from "../../api/types";
 import { useUiPreferences } from "../../app/UiPreferences";
 
 export type Comparison = {group: string} | {message_id: string; checkout_id: string; excerpt: string};
+export type Schedule = {
+  id:string; phase:string; armed:boolean; related?:string; message:string; branch:string; checkout_id:string;
+  count:number; delay:number; due:number; expires:number; reason?:string; kind:"after"|"timer"; backend:string;
+  runs:{turn:string;member:string;at:number}[];
+};
 export type RepairGoal = {
+  armed?:boolean; background?:boolean; rounds?:number; history?:{turn:string;member:string;source:string}[];
   id:string; source:string; checkout_id:string; brief:string; member:string; turn:string; phase:string;
   reason?:string; paused:boolean; expires:number; replay?:string; report_digest?:string;
 };
 type Group = {id: string; winner: string; created: string};
 export type TeamTurn = {
-  changed_files?: number | null; turn_id: string; current_attempt_id: string; created: string; updated_at: string; state: string;
+  purpose?:string; changed_files?: number | null; turn_id: string; current_attempt_id: string; created: string; updated_at: string; state: string;
   action_id: string; action: string; message: string; answer: string; area: string; previous: string;
   helpers?: {id:string; name:string; state:string; parent_attempt:string; source:string; attempt?:string}[];
   active: boolean; interactions: WebChatInteraction[]; acceptance?: {id: string; at: string; version: string};
@@ -33,7 +39,7 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
   const scope = JSON.stringify([project, parent]);
   const current = useRef(scope);
   current.current = scope;
-  const [feed, setFeed] = useState<{scope: string; members: Member[]; groups: Group[]; goals: RepairGoal[]}>();
+  const [feed, setFeed] = useState<{scope: string; members: Member[]; groups: Group[]; goals: RepairGoal[]; agenda:Schedule[]}>();
   const [modal, show] = useState<{scope: string; value: Comparison}>();
   const [focus, pin] = useState({scope, member: ""});
   const compare = (value?: Comparison) => {
@@ -49,18 +55,19 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
   const approvals = useMemo(() => members.flatMap(m => latest(m).interactions.filter(i => i.status === "pending")
     .map(i => ({ ...i, request: { ...i.request, team_member: m.name, team_branch: m.branch } }))), [members]);
   const goals = useMemo(() => feed?.scope === scope ? feed.goals : [], [feed, scope]);
+  const agenda = feed?.scope === scope ? feed.agenda : [];
   const active = goals.filter(g => ["repair","regression"].includes(g.phase) && (!g.paused || Date.now() >= g.expires * 1000));
-  const running = members.some(m => latest(m).active) || active.length > 0;
-  const ticks = JSON.stringify(active.filter(g =>
+  const running = members.some(m => latest(m).active) || active.length > 0 || agenda.some(j => j.phase === "pending" && j.armed);
+  const ticks = JSON.stringify(active.filter(g => !g.background && (
     !members.some(m => m.id === g.member && latest(m).active) || Date.now() >= g.expires * 1000
-  ).map(({id, checkout_id}) => ({id, checkout_id})));
+  )).map(({id, checkout_id}) => ({id, checkout_id})));
   const refresh = useCallback(async () => {
     if (current.current !== scope) return;
     const id = ++seq.current;
     try {
-      const data = await mbFetch<{members: Member[]; groups?: Group[]; goals?: RepairGoal[]}>(project, path);
+      const data = await mbFetch<{members: Member[]; groups?: Group[]; goals?: RepairGoal[]; agenda?:Schedule[]}>(project, path);
       if (id === seq.current && Array.isArray(data.members)) {
-        setFeed({ scope, members: data.members, groups: data.groups || [], goals:data.goals || [] });
+        setFeed({ scope, members: data.members, groups: data.groups || [], goals:data.goals || [], agenda:data.agenda || [] });
         setFetchError({ scope, message: "" });
       }
     } catch (e) {
@@ -127,16 +134,17 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
     // A network failure after dispatch must not launch a second turn on retry.
     const key = JSON.stringify([scope, body]);
     if (request.current?.key !== key) request.current = { key, id: teamRequestId() };
-    const reply = await mbFetch<{ok: boolean; reason?: string}>(project, path, {
+    const reply = await mbFetch<{ok: boolean; reason?: string; member?:string}>(project, path, {
       method: "POST", body: { ...body, request_id: request.current.id },
     });
     request.current = undefined;
     if (!reply.ok) throw new Error(reply.reason || "Team action failed.");
+    if (body.action==="interview" && reply.member && current.current===scope) pin({scope,member:reply.member});
   });
   const stop = (turn: TeamTurn) => perform(() => controlWebChatTurn(project, turn.turn_id, {
     operation: "cancel", idempotency_key: "team-stop-" + turn.turn_id, expected_attempt_id: turn.current_attempt_id,
   }));
-  return { members, goals, approvals, act, refresh, stop, running, path, project, parent,
+  return { members, goals, agenda, approvals, act, refresh, stop, running, path, project, parent,
     compare, comparison: modal?.scope === scope ? modal.value : undefined,
     groups: feed?.scope === scope ? feed.groups : [], focused: focus.scope === scope ? focus.member : "",
     focus: (member: string) => pin({scope, member}),

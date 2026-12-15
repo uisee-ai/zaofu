@@ -1,4 +1,4 @@
-"""One explicitly authorized repair and one replay, driven by authenticated parent ticks."""
+"""Bounded attempts driven by authenticated ticks, each requiring its own patch approval."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from zf.web.agent_artifact_store import AgentArtifactStore
 from zf.web.agent_runtime_db import connect, digest_json, dumps, loads, transaction, utc_now
 from zf.web.agent_turn_store import AgentTurnStore
 from zf.web.browser_report import render_report
-from zf.web.browser_runner import FILES, PERSIST, SCENARIOS, valid_proof
+from zf.web.browser_runner import FILES, JOURNEY, PERSIST, SCENARIOS, valid_proof
 from zf.web.chat_checkout import resolve_checkout
 from zf.web.main_bot_browser import operate, snapshot
 from zf.web.main_bot_helpers import stop_bound_turn, stop_helpers
@@ -44,6 +44,8 @@ def _save(state, goal):
 
 
 def _failure(run):
+    if run.get("binding", {}).get("scenario") == JOURNEY:
+        raise ValueError("Custom journeys are verification-only.")
     if run.get("status") == "failed" and run.get("digest"):
         for attempt in run.get("attempts", []):
             for step in attempt.get("steps", []):
@@ -102,10 +104,13 @@ def gate(ctx, project, parent, subject, member, turn, view):
     view["can_accept"] &= valid
 
 
-def _start(ctx, project, parent, subject, body, dispatch, ident, scope):
+def _start(ctx, project, parent, subject, body, dispatch, ident, scope, previous=None):
     from zf.web.main_bot_team import _field, team_action
 
     source = operate(ctx, project, parent, subject, {"action": "read", "id": _field(body, "source")})
+    rounds = body.get("rounds", 1)
+    if type(rounds) is not int or not 1 <= rounds <= 3 or type(body.get("background", False)) is not bool:
+        raise ValueError("Choose one to three repair attempts.")
     failure = _failure(source)
     if (body.get("confirmed") is not True or source["stale"] or source["digest"] != body.get("digest")
             or source["checkout_id"] != body.get("checkout_id")):
@@ -116,8 +121,13 @@ def _start(ctx, project, parent, subject, body, dispatch, ident, scope):
     binding = source["binding"]
     criteria = ("Preserve the same ticket across refresh. Mark it done and persist the edit after reload."
                 if binding["scenario"] == PERSIST else "Expected counts 2, 1, 2, 2. Clear must reset both filters.")
-    work = dict(action="dispatch", role="develop", name="Fix · " + ident[:8], head=binding["head"],
-                checkout_id=binding["checkout_id"], backend=binding["backend"], request_id="repair-" + ident,
+    history = []
+    if previous:
+        history = previous.get("history", []) + [{k: previous[k] for k in (
+            "turn", "member", "source", "source_digest", "replay", "attempt", "version")}]
+    suffix = f"-{len(history) + 1}" if history else ""
+    work = dict(action="dispatch", role="develop", name="Fix · " + ident[:8] + suffix, head=binding["head"],
+                checkout_id=binding["checkout_id"], backend=binding["backend"], request_id="repair-" + ident + suffix,
                 message=f"{note}\nIssue board check failed at {failure}. {criteria} "
                         "Only patch the board source files. "
                         "Use the native editor with human approval. Do not run tests, network or Git. "
@@ -128,7 +138,8 @@ def _start(ctx, project, parent, subject, body, dispatch, ident, scope):
     turn = AgentTurnStore(ctx.state_dir).get(result["turn_id"])
     return dict(id=ident, scope=scope, attempt=turn["current_attempt_id"], source=source["id"], source_digest=source["digest"], brief=note,
                 checkout_id=binding["checkout_id"], backend=binding["backend"], created=utc_now(),
-                expires=time.time() + 1800, phase="repair", paused=False, member=result["member"],
+                expires=previous["expires"] if previous else time.time() + 1800, rounds=rounds, history=history,
+                background=body.get("background", False), phase="repair", paused=False, member=result["member"],
                 turn=result["turn_id"], binding=binding)
 
 
@@ -161,7 +172,7 @@ def _approvals(turn, cwd, files):
     return [] if required else approvals
 
 
-def _advance(ctx, project, parent, subject, goal):
+def _advance(ctx, project, parent, subject, goal, dispatch):
     from zf.web.main_bot_team import team_view, walkthrough
 
     member = next((m for m in team_view(ctx.state_dir, project, parent)["members"] if m["id"] == goal["member"]), None)
@@ -198,9 +209,24 @@ def _advance(ctx, project, parent, subject, goal):
         goal.update(phase="regression", replay=replay["id"], target=binding, version=view["version"],
                     attempt=turn["current_attempt_id"])
         return
+    if replay["status"] == "failed" and len(goal.get("history", [])) + 1 < goal.get("rounds", 1):
+        _failure(replay)
+        if (replay["binding"] != goal["target"] or view["version"] != goal["version"]
+                or time.time() >= goal["expires"] or any(
+                    (i.get("response") or {}).get("decision") in ("deny", "reject", "decline")
+                    for i in turn["interactions"])):
+            raise ValueError("Repair scope changed, declined or expired.")
+        next_goal = _start(ctx, project, parent, subject, dict(
+            confirmed=True, source=replay["id"], digest=replay["digest"], brief=goal["brief"],
+            checkout_id=goal["checkout_id"], rounds=goal["rounds"], background=goal["background"],
+        ), dispatch, goal["id"], goal["scope"], previous=goal)
+        goal.clear()
+        goal.update(next_goal)
+        return
     before, after = _validate(ctx, project, parent, subject, goal, view)
     html = render_report(after, before=before, summary={
-        "验收范围": goal["brief"], "工作树": member["branch"], "开发回合": goal["turn"], "版本": view["version"],
+        "验收范围": goal["brief"], "此前未通过的回合": "\n".join(
+            f"{h['turn']} · {h['replay']}" for h in goal.get("history", [])) or "无", "工作树": member["branch"], "开发回合": goal["turn"], "版本": view["version"],
         "编辑审批": "\n".join(f"{i['interaction_id']} · {i['response']['decision']} · {i['request_digest']}"
                            for i in approvals),
         "开发回执": turn["answer"], "改动": redact_text("\n".join(row["text"] for row in view["rows"])),
@@ -227,6 +253,11 @@ def operate_goal(ctx, project, parent, subject, body, dispatch):
         if not found:
             if not start:
                 raise ValueError("Unknown delivery.")
+            for prior in goals(state, project, parent, subject):
+                if prior["source"] == body["source"] or any(h["source"] == body["source"] for h in prior.get("history", [])):
+                    raise ValueError("Already included in a repair.")
+                if prior.get("replay") == body["source"] and prior["phase"] in ACTIVE:
+                    raise ValueError("Finish the current goal first.")
             goal = _start(ctx, project, parent, subject, body, dispatch, ident, scope)
             _save(state, goal)
         else:
@@ -234,7 +265,10 @@ def operate_goal(ctx, project, parent, subject, body, dispatch):
             if body.get("checkout_id") != goal["checkout_id"]:
                 raise ValueError("Delivery checkout mismatch.")
             if start:
-                if (_field(body, "brief", 1500) != goal["brief"] or body.get("digest") != goal["source_digest"]
+                original = (goal.get("history") or [goal])[0]
+                if (_field(body, "brief", 1500) != goal["brief"] or body.get("digest") != original["source_digest"]
+                        or body.get("rounds", 1) != goal.get("rounds", 1)
+                        or body.get("background", False) != goal.get("background", False)
                         or body.get("confirmed") is not True):
                     raise ValueError("This failure already has a repair.")
             elif action == "delivery_report" and goal["phase"] == "ready":
@@ -254,10 +288,15 @@ def operate_goal(ctx, project, parent, subject, body, dispatch):
                 elif action in {"delivery_pause", "delivery_resume"}:
                     goal["paused"] = action == "delivery_pause"
                 elif not goal["paused"]:
+                    prior = dict(goal)
                     try:
-                        _advance(ctx, project, parent, subject, goal)
+                        _advance(ctx, project, parent, subject, goal, dispatch)
                     except (ValueError, HTTPException, RuntimeError, OSError) as exc:
                         goal.update(phase="blocked", reason=redact_text(str(exc))[:240])
+                    if goal == prior:
+                        return {"ok": True, "goal": goal}
+                elif action == "delivery_tick":
+                    return {"ok": True, "goal": goal}
                 _save(state, goal)
     return {"ok": True, "goal": goal}
 

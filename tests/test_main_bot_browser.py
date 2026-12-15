@@ -232,3 +232,48 @@ def test_persistence_binds_confirmation_and_both_attempts(lab, monkeypatch):
             with monkeypatch.context() as patch:
                 patch.setitem(last, field, "changed")
                 assert not _passed(receipt, binding)
+
+
+def test_static_journey_is_declarative_and_binds_source_and_proof(lab):
+    from types import SimpleNamespace
+
+    from zf.web.browser_runner import JOURNEY, SCENARIOS, valid_proof
+    from zf.web.main_bot_browser import snapshot
+    from zf.web.main_bot_delivery import _failure
+
+    _, root, body = lab
+    steps = [{"action": "fill", "selector": "#count", "value": "4"},
+             {"action": "click", "selector": "#calculate"},
+             {"action": "reload"},
+             {"action": "expect", "selector": "#result", "value": "32 人时"}]
+    spec = {"entry": "estimate.html", "assets": ["calculate.js", "base.css"], "steps": steps}
+    config = parse_browser({"journey": spec})
+    ctx = SimpleNamespace(project_root=root, state_dir=root.parent / "data", config=SimpleNamespace(browser=config))
+    for name in [spec["entry"], *spec["assets"]]:
+        (root / name).write_text("example\n")
+    request = (ctx, body["checkout_id"], body["backend"], JOURNEY)
+    binding, files = snapshot(*request)
+    assert set(files) == {"estimate.html", "calculate.js", "base.css"}
+    assert binding["policy"]["journey"] == spec
+    (root / "calculate.js").write_text("updated\n")
+    assert snapshot(*request)[0]["source"] != binding["source"]
+    (root / "calculate.js").unlink()
+    (root / "calculate.js").symlink_to(root / "board.mjs")
+    with pytest.raises(ValueError, match="unsafe"):
+        snapshot(*request)
+    with pytest.raises(ValueError, match="verification-only"):
+        _failure({"status": "failed", "binding": binding})
+    proof = [dict(op=op, action=step["action"], matched=step["action"] == "expect", dataHash="data",
+                  ok=True, png="image") for op, step in zip(SCENARIOS[JOURNEY], steps)]
+    assert valid_proof(JOURNEY, proof)
+    proof[-1]["matched"] = False
+    assert not valid_proof(JOURNEY, proof)
+    for invalid in ({"entry": "../outside.html"}, {"assets": ["secrets.json"]},
+                    {"steps": steps[:3]}, {"steps": steps[:3] + [steps[1]]},
+                    {"steps": [dict(steps[0], selector="input, iframe")] + steps[1:]},
+                    {"steps": [dict(steps[0], action="execute")] + steps[1:]},
+                    {"steps": [dict(steps[0], url="https://example.invalid")] + steps[1:]}):
+        with pytest.raises(ValueError):
+            parse_browser({"journey": {**spec, **invalid}})
+    with pytest.raises(ValueError):
+        parse_browser({"journey": spec, "runtime": "native"})

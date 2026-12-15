@@ -26,7 +26,7 @@ from zf.web.agent_runtime_db import (
 )
 from zf.web.browser_provider import browser_provider
 from zf.web.browser_report import render_report
-from zf.web.browser_runner import FILES, RESET, SCENARIOS, Blocked, StartupFailure, run_check
+from zf.web.browser_runner import FILES, JOURNEY, RESET, SCENARIOS, Blocked, StartupFailure, run_check
 from zf.web.chat_checkout import resolve_checkout
 from zf.web.main_bot_checkpoint_git import git_output, preview_workspace_tree
 from zf.web.main_bot_handoff import browser_scope
@@ -37,13 +37,26 @@ from zf.web.projections.request_util import _request_json
 def snapshot(ctx, checkout, backend, scenario=RESET):
     if not isinstance(scenario, str) or scenario not in SCENARIOS:
         raise ValueError("Unknown browser scenario")
+    names = FILES
+    policy = asdict(ctx.config.browser)
+    if scenario == JOURNEY:
+        from zf.core.config.browser import validate_journey
+
+        if policy["runtime"] != "container":
+            raise ValueError("Static journeys require a container.")
+        spec = policy.get("journey")
+        validate_journey(spec)
+        names = (spec["entry"], *spec["assets"])
+    else:
+        policy.pop("journey", None)
     root = resolve_checkout(ctx.project_root, checkout)
     with preview_workspace_tree(ctx.state_dir, root) as (tree, env):
         files = {}
-        for name in FILES:
+        for name in names:
             entry = git_output(root, "ls-tree", "-l", tree, "--", name, env=env).split()
             if len(entry) < 5 or entry[0] not in ("100644", "100755") or int(entry[3]) > 128_000:
                 raise ValueError(
+                    f"Missing, unsafe or oversized local file: {name}" if scenario == JOURNEY else
                     "Select a static issue-board checkout with index.html, board.mjs and model.mjs."
                 )
             content = git_output(root, "cat-file", "blob", entry[2], env=env)
@@ -61,7 +74,7 @@ def snapshot(ctx, checkout, backend, scenario=RESET):
             "source": digest_json(files),
             "scenario": scenario,
             "node": socket.gethostname(),
-            "policy": asdict(ctx.config.browser),
+            "policy": policy,
         }
         return binding, files
 

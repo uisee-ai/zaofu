@@ -52,6 +52,8 @@ def process(method, params, address):
 if __name__ == "__main__":
     if sys.argv[2:]:
         TOOL["inputSchema"]["properties"]["op"]["enum"] = sys.argv[2:]
+        if sys.argv[2] == "step1":
+            TOOL["description"] = "Confirmed static check. Call step1, step2, step3, step4 once each, in order."
         if sys.argv[2] == "create":
             TOOL["description"] = (
                 "Use create to add one ticket, refresh to check persistence, edit to mark it done, "

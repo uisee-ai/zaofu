@@ -78,3 +78,53 @@ test("team approvals survive refresh and only the current delivery can be accept
   await expect(page.getByTestId("team-summary")).toContainText("Approved · Net file changes: 1");
   expect(errors).toEqual([]);
 });
+
+test("schedule binds checkout and the message board only inserts an editable quote", async ({page})=>{
+  const {errors} = await installUiFixture(page);
+  const id=(key:string)=>page.getByTestId(key);
+  const tree={id:"linked",name:"Orders",branch:"qa/orders",head:"abc123",linked:true};
+  await page.route("**/main-bot/overview*",route=>route.fulfill({json:{
+    default_thread_id:"parent",project_id:"ui-review",conversation_id:"kanban-agent:ui-review",
+    threads:[{thread_id:"parent",title:"Orders",has_team:true,bucket:"active"}],counts:{},child_activities:[],
+  }}));
+  await page.route("**/main-bot/providers",route=>route.fulfill({json:{providers:[
+    {id:"codex-headless",available:true,reasons:{chat:"",team:"",browser:""}},
+  ]}}));
+  await page.route("**/main-bot/checkouts*",route=>route.fulfill({json:{
+    default_id:tree.id,host:"test-node",worktrees:[tree],branches:[tree.branch],
+  }}));
+  const members=["A","B"].map(name=>({id:name,name,role:"review",backend:"codex-headless",checkout_id:tree.id,
+    branch:tree.branch,turns:[{turn_id:"turn-"+name,active:false,current_attempt_id:"attempt-"+name,
+      created:"2026-12-15T01:00:00Z",interactions:[],state:"completed",answer:"Reply from "+name,message:"Check"}]}));
+  const actions:Record<string,unknown>[]=[];
+  let phase="";
+  await page.route("**/main-bot/threads/parent/team",route=>{
+    if(route.request().method()==="POST"){
+      const body=route.request().postDataJSON();
+      actions.push(body);
+      phase=body.action==="agenda_create"?"pending":"cancelled";
+      return route.fulfill({json:{ok:true}});
+    }
+    return route.fulfill({json:{members,agenda:phase?[{id:"planned",phase,kind:"timer",count:2,
+      armed:true,runs:[],delay:15,message:"Check orders",checkout_id:tree.id,branch:tree.branch}]:[]}});
+  });
+  await page.goto("/?project=ui-review&page=chat");
+  await id("team-open").click();
+  await id("agenda-open").click();
+  await id("agenda-delay").fill("15");
+  await id("agenda-count").fill("2");
+  await id("agenda-message").fill("Check orders");
+  await id("agenda-submit").click();
+  await expect(id("agenda-job")).toHaveAttribute("data-phase","pending");
+  expect(actions[0]).toMatchObject({action:"agenda_create",kind:"timer",delay:15,count:2,confirmed:true,
+    checkout_id:"linked",head:"abc123",backend:"codex-headless"});
+  await id("agenda-cancel").click();
+  await expect(id("agenda-job")).toHaveAttribute("data-phase","cancelled");
+  expect(actions[1]).toMatchObject({id:"planned",checkout_id:"linked",action:"agenda_cancel"});
+  await id("team-panel").getByRole("button",{name:"Board",exact:true}).click();
+  await id("feed-recipient").selectOption("B");
+  await id("feed-forward").click();
+  await expect(id("team-panel").locator(".zt-message textarea")).toHaveValue(/turn-A.*\nReply from A/);
+  expect(actions).toHaveLength(2);
+  expect(errors).toEqual([]);
+});

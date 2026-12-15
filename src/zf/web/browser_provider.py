@@ -15,7 +15,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from zf.web.acp_headless import AcpJsonRpcClient
-from zf.web.browser_runner import PERSIST, RESET, SCENARIOS, Blocked
+from zf.web.browser_runner import JOURNEY, PERSIST, RESET, SCENARIOS, Blocked
 
 PROMPT = (
     "The user already confirmed this exact browser check. Execute it now, no plan artifact or proposal. "
@@ -41,6 +41,11 @@ def _permission(params: dict, expected: str) -> dict:
 @contextmanager
 def _model(backend, directory, args, expected, deadline, scenario):
     instructions = PROMPT
+    if scenario == JOURNEY:
+        instructions = (
+            "Execute the confirmed local browser journey with the zfboard MCP board_step tool only. "
+            "Call op step1, step2, step3, step4 in order, one each. Stop on failure. No other tools."
+        )
     if scenario == PERSIST:
         instructions = (
             "The user confirmed this exact check. Use only the zfboard MCP board_step tool. "

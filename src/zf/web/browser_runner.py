@@ -19,8 +19,9 @@ DRIVER = Path(__file__).with_name("browser_board.cjs")
 IMAGE = "docker.io/mcp/playwright:latest"
 RESET = "issue-board.reset.v1"
 PERSIST = "issue-board.persist.v1"
+JOURNEY = "static.journey.v1"
 STEPS = ("seed", "filter", "clear", "reload")
-SCENARIOS = {RESET: STEPS, PERSIST: ("create", "refresh", "edit", "reload")}
+SCENARIOS = {RESET: STEPS, JOURNEY: ("step1", "step2", "step3", "step4"), PERSIST: ("create", "refresh", "edit", "reload")}
 
 
 def valid_proof(scenario: str, steps: list[dict]) -> bool:
@@ -31,6 +32,8 @@ def valid_proof(scenario: str, steps: list[dict]) -> bool:
         return False
     hashes = [s["dataHash"] for s in steps]
     counts = [s.get("items") for s in steps]
+    if scenario == JOURNEY:
+        return steps[-1].get("action") == "expect" and steps[-1].get("matched") is True
     if scenario == PERSIST:
         return (counts == [1, 1, 1, 1] and hashes[0] == hashes[1] != hashes[2] == hashes[3]
                 and [s.get("ticket_status") for s in steps] == ["待处理", "待处理", "已完成", "已完成"]
@@ -184,7 +187,8 @@ def session(policy: BrowserConfig, engine: str, files: dict, deadline: float, ca
         raise Blocked("Cancelled or expired")
 
     try:
-        hello = exchange(json.dumps({"engine": engine, "recording": policy.recording, "files": files}))
+        hello = exchange(json.dumps({"engine": engine, "recording": policy.recording, "files": files,
+                                     "journey": policy.journey}))
         if hello.get("reason") == "dependency":
             raise StartupFailure("Missing browser dependency")
         if hello.get("status") != "ready" or not hello.get("sandbox"):
@@ -221,6 +225,10 @@ def run_check(policy, engine, files, deadline, cancelled, attempt, provider=None
     """The same frozen oracle applies to model-issued steps and independent replay."""
     scenario = attempt.get("scenario", RESET)
     sequence = SCENARIOS[scenario]
+    if scenario != JOURNEY and policy.journey:
+        from dataclasses import replace
+
+        policy = replace(policy, journey=None)
     with session(policy, engine, files, deadline, cancelled) as (hello, exchange):
         attempt.update(hello)
         steps = attempt["steps"] = []
@@ -237,7 +245,7 @@ def run_check(policy, engine, files, deadline, cancelled, attempt, provider=None
                 raise Blocked("Action result unconfirmed")
             steps.append(result)
             if not result.get("ok"):
-                raise Blocked("Board assertion failed")
+                raise Blocked("Static assertion failed" if scenario == JOURNEY else "Board assertion failed")
             if progress:
                 progress(attempt["mode"], len(steps))
             return {k: result[k] for k in ("op", "items", "owner", "status", "ok")}
@@ -249,6 +257,12 @@ def run_check(policy, engine, files, deadline, cancelled, attempt, provider=None
                 step(op)
         if len(steps) != len(sequence):
             raise Blocked("Incomplete board run")
+        if scenario == JOURNEY and any(
+            step.get("action") != expected["action"] or
+            (expected["action"] == "expect" and step.get("matched") is not True)
+            for step, expected in zip(steps, policy.journey["steps"])
+        ):
+            raise Blocked("Incomplete static proof")
         if not valid_proof(scenario, steps):
             raise Blocked("Incomplete board proof")
     attempt["status"] = "passed"

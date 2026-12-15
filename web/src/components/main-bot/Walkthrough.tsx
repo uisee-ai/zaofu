@@ -55,6 +55,7 @@ export function Walkthrough({ team, member, initial, close }: {
   const versions = member.turns.filter(t => t.state === "completed");
   const turn = versions.find(t => t.turn_id === id);
   const last = latest(member);
+  const suggestion = [...team.members].reverse().find(m=>m.turns[0].purpose==="lesson" && m.turns[0].previous===id)?.turns[0];
   const number = versions.findIndex(t => t.turn_id === id) + 1;
   const view = loaded?.id === id ? loaded.view : undefined;
   const canReview = turn && !turn.acceptance && last.turn_id === id && view?.can_review && !testing && !team.busy;
@@ -168,6 +169,15 @@ export function Walkthrough({ team, member, initial, close }: {
           <small>{turn.acceptance.at}<br/>{turn.acceptance.id}</small></>}
         {turn?.acceptance && view.latest && <details>
           <summary data-testid="learn-open">{l("提炼为项目记忆","Remember a project lesson")}</summary>
+          <div className="zt-row">
+            <button data-testid="learn-extract" disabled={team.busy || view.stale || suggestion?.active} onClick={()=>void team.act({
+              action:"lesson",member:member.id,previous:id,acceptance:turn.acceptance?.id,head:view.target_head,
+            })}>{suggestion?.active ? l("提炼中…","Extracting…") : l("让 Agent 提炼","Suggest a lesson")}</button>
+            {suggestion && !suggestion.active && <small>{suggestion.state}</small>}
+          </div>
+          {suggestion?.state==="completed" && <blockquote>{suggestion.answer}
+            <button data-testid="learn-adopt" onClick={()=>write(suggestion.answer.replace(/\s+/g," ").trim().slice(0,400))}>
+              {l("采用并编辑","Use and edit")}</button></blockquote>}
           <label>{l("只保存你确认的经验，可在记忆中撤销。","Save only a reviewed lesson. Undo in Memory.")}
             <input data-testid="learn-note" value={lesson} maxLength={400} onChange={e=>write(e.target.value)}/></label>
           <button data-testid="learn-save" disabled={!lesson.trim() || team.busy} onClick={async()=>{

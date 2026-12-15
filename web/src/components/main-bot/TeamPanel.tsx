@@ -5,6 +5,7 @@ import { latest, providerName, useTeamText, type AgentTeam, type Member, type Te
 import { Walkthrough } from "./Walkthrough";
 import { BoardChecks } from "./BoardChecks";
 import { optionsFor, ProviderOptions, useProviders, type Backend } from "./ProviderOptions";
+import { TeamAgenda, InterviewActions, TeamFeed } from "./TeamAgenda";
 import "./TeamPanel.css";
 
 const pending = (turn: TeamTurn) => turn.interactions.some(i => i.status === "pending");
@@ -173,7 +174,8 @@ function GroupLinks({team}: {team: AgentTeam}) {
     <ArrowUpRight size={14}/></button>)}</>;
 }
 
-export function TeamPanel({team, trees, checkout, shell, returnToChat, browserEnabled}: {
+export function TeamPanel({team, trees, checkout, shell, toDraft, returnToChat, browserEnabled}: {
+  toDraft: (text:string)=>void;
   team: AgentTeam; trees: ChatWorktree[]; checkout?: string; shell: React.RefObject<HTMLElement>; browserEnabled?: boolean; returnToChat: () => void;
 }) {
   function reveal(id: string) {
@@ -202,10 +204,10 @@ export function TeamPanel({team, trees, checkout, shell, returnToChat, browserEn
     const origin = row.turns[0];
     const source = members.find(member => member.turns.some(t => t.turn_id === origin.previous));
     if (!source) return null;
-    if (origin.area.startsWith("helper:")) return <small>↳ {l("协助","Assisting")} {source.name}</small>;
-    if (origin.area.startsWith("after:")) return <small>↳ {l("接续验收","After")} {source.name}</small>;
+    if (origin.area?.startsWith("helper:")) return <small>↳ {l("协助","Assisting")} {source.name}</small>;
+    if (origin.area?.startsWith("after:")) return <small>↳ {l("接续验收","After")} {source.name}</small>;
   };
-  const pick = (id: string) => { select(id); setAssign(false); };
+  const pick = (id: string) => { select(id); setAssign(false); setDelivery(""); if (view==="feed") setView("members"); };
   const done = () => { setAssign(false); select(""); setView("members"); };
   const ready = m && [...m.turns].reverse().find(t => t.state === "completed");
   const target = last?.interactions.find(i => i.status === "pending");
@@ -217,13 +219,22 @@ export function TeamPanel({team, trees, checkout, shell, returnToChat, browserEn
       {m && <button onClick={() => setAssign(!assign)} data-testid="team-add"><Plus size={14}/>{assign ? l("收起","Close") : l("派工","Assign")}</button>}
     </div>
     <GroupLinks team={team}/>
+    <TeamAgenda providers={providers} team={team} trees={trees} checkout={checkout} pick={pick} onInterview={()=>{
+      setAssign(false); setView("members");
+      requestAnimationFrame(()=>input.current?.scrollIntoView({block:"nearest"}));
+    }}/>
     {browserEnabled && <BoardChecks providers={providers} key={JSON.stringify([team.project,team.parent,checkout])} team={team} trees={trees} checkout={checkout}/>}
     {team.error && <div role="alert">{team.error}</div>}
     {(assign || !m) && <Dispatch providers={providers} team={team} trees={trees} checkout={checkout} onDone={done}/>}
     {m && !assign && <>
-      <div className="zt-tabs">{[["members",l("成员","Members")],["tree",l("关系","Relations")],["activity",l("活动","Activity")]].map(([id,title]) =>
+      <div className="zt-tabs">{[["members",l("成员","Members")],["tree",l("关系","Relations")],["activity",l("活动","Activity")],["feed",l("消息板","Board")]].map(([id,title]) =>
         <button key={id} aria-pressed={view === id} onClick={() => setView(id)}>{title}</button>)}</div>
       {view === "tree" && <strong className="zt-root"><GitFork size={15}/> Agent · {l("协调者","Coordinator")}</strong>}
+      {view==="feed" ? <TeamFeed team={team} pick={pick} forward={(id,note)=>{
+        pick(id);
+        setDrafts(old=>({...old,[id]:[old[id],note].filter(Boolean).join("\n\n")}));
+        requestAnimationFrame(()=>input.current?.focus());
+      }}/> : <>
       <div className={"zt-members " + (view === "tree" ? "zt-tree" : "")}>
         {members.map(row => <button key={row.id} data-testid="team-member"
           aria-pressed={m.id === row.id} onClick={() => pick(row.id)}>
@@ -231,7 +242,7 @@ export function TeamPanel({team, trees, checkout, shell, returnToChat, browserEn
           <span className="zt-grow"><b>{row.name} · {role(row)}</b><small>{providerName(row)} · {row.branch}</small><Outcome turn={latest(row)}/>{view === "tree" && relation(row)}</span>
           <Status turn={latest(row)}/></button>)}
       </div>
-      {view === "activity" ? <History member={m} members={members} open={t => setDelivery(t.turn_id)}/> :
+      {view === "activity" ? <History member={m} members={members} open={t => {select(m.id);setDelivery(t.turn_id);}}/> :
         <section className="zt-block">
           <div className="zt-row"><b>{m.name}</b><Status turn={last}/></div>
           <div className="zt-root"><GitBranch size={14}/><code>{m.branch}</code></div>
@@ -242,7 +253,7 @@ export function TeamPanel({team, trees, checkout, shell, returnToChat, browserEn
             <summary>{l("审批记录","Approval")} · {String(i.response?.decision || i.status)}</summary>
             <pre>{JSON.stringify(i.request.input || i.request, null, 2)}</pre></details>)}
           {target && <button onClick={() => reveal(target.interaction_id)}>{l("定位父聊天原卡","Show in parent chat")} <ChevronRight size={14}/></button>}
-          {ready && <button className="zt-link" data-testid="open-walkthrough" onClick={() => setDelivery(ready.turn_id)}>
+          {ready && <button className="zt-link" data-testid="open-walkthrough" onClick={() => {select(m.id);setDelivery(ready.turn_id);}}>
             <Check size={15}/>Walkthrough · v{m.turns.filter(t=>t.state==="completed").length}<ArrowUpRight size={14}/></button>}
           <div className="zt-row">
             {!/^(helper|goal):/.test(m.turns[0].area) && <button onClick={() => input.current?.focus()}><AtSign size={13}/>{l("发消息","Message")}</button>}
@@ -250,9 +261,10 @@ export function TeamPanel({team, trees, checkout, shell, returnToChat, browserEn
               <Square size={12}/>{l("停止成员","Stop member")}</button>}
           </div>
         </section>}
+      <InterviewActions team={team} member={m} apply={text=>{toDraft(text);returnToChat();}}/>
       {!/^(helper|goal):/.test(m.turns[0].area) && <form className="zt-message" onSubmit={async e => {
         e.preventDefault();
-        if (!draft.trim() || last.active) return;
+        if (!draft.trim() || draft.length>4000 || last.active) return;
         if (await team.act({ action: "message", member: m.id, previous: last.turn_id, message: draft })) {
           setDrafts(prev => ({...prev, [m.id]: ""}));
         }
@@ -260,8 +272,10 @@ export function TeamPanel({team, trees, checkout, shell, returnToChat, browserEn
         <textarea ref={input} rows={2} aria-label={l("发送给成员","Message member")} maxLength={4000}
           placeholder={"@" + m.name} value={draft} onChange={e => setDrafts({...drafts, [m.id]: e.target.value})}/>
         <div className="zt-row"><small>{last.active ? l("当前回合结束后可发送","Send after this turn") : "@" + m.name}</small>
-          <button className="zt-primary" disabled={!draft.trim() || team.busy || last.active}><Send size={13}/>{l("发送","Send")}</button></div>
+          {draft.length>4000 && <small role="alert">{draft.length} / 4000</small>}
+          <button className="zt-primary" disabled={!draft.trim() || draft.length>4000 || team.busy || last.active}><Send size={13}/>{l("发送","Send")}</button></div>
       </form>}
+      </>}
       {delivery && <Walkthrough team={team} member={m} initial={delivery} close={() => setDelivery("")}/>}
     </>}
   </div>;

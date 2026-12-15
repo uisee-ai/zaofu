@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import closing
+from contextvars import Context
 from html import escape
 from html.parser import HTMLParser
 from pathlib import Path
@@ -19,6 +20,7 @@ from starlette.concurrency import run_in_threadpool
 from zf.core.security.redaction import redact_text
 from zf.core.state.locks import FileLock
 from zf.web.agent_conversation_store import AgentConversationStore
+from zf.web.main_bot_agenda import AgendaRunner, agenda, assist, schedule
 from zf.web.main_bot_providers import require_provider
 from zf.web.main_bot_delivery import gate, goals, learn, operate_goal
 from zf.web.main_bot_handoff import browser_scope
@@ -115,7 +117,7 @@ def team_view(state: Path, project: str, parent: str, root: Path | None = None) 
             payload = loads(row["request_json"], {}).get("payload", {})
             turn = {k: row[k] for k in ("turn_id", "state", "action", "previous", "area", "created",
                                         "current_attempt_id", "updated_at", "action_id")}
-            turn.update(message=redact_text(str(payload.get("team_message", "")))[:4000],
+            turn.update(purpose=payload.get("team_purpose", ""), message=redact_text(str(payload.get("team_message", "")))[:4000],
                         answer=redact_text(row["answer"] or row["terminal_reason"] or "")[:2500],
                         active=row["state"] not in TURN_TERMINAL_STATES, interactions=[])
             by_turn[row["turn_id"]] = turn
@@ -221,7 +223,8 @@ def _field(body: dict, field: str, size: int = 160) -> str:
 
 
 def team_action(ctx: Any, project: str, parent: str, body: dict, dispatch: Callable,
-                *, fork_message: str = "", base_tree: str = "", goal_id: str = "", subject: str = "") -> dict:
+                *, fork_message: str = "", base_tree: str = "", goal_id: str = "", subject: str = "",
+                purpose: str = "", internal: bool = False) -> dict:
     if not durable_webchat_enabled():
         raise HTTPException(409, "Team requires durable WebChat.")
     state = ctx.state_dir
@@ -231,6 +234,10 @@ def team_action(ctx: Any, project: str, parent: str, body: dict, dispatch: Calla
                for m in meta.list_threads(project_id=project, conversation_id=conversation, include_archived=False)):
         raise HTTPException(409, "Open the parent conversation before dispatching.")
     action = _field(body, "action")
+    if action.startswith("agenda_"):
+        return schedule(ctx, project, parent, subject, body, dispatch, internal=internal)
+    if action in ("interview", "lesson"):
+        return assist(ctx, project, parent, subject, body, dispatch)
     if action.startswith("delivery_"):
         return operate_goal(ctx, project, parent, subject, body, dispatch)
     if action == "learn":
@@ -243,7 +250,7 @@ def team_action(ctx: Any, project: str, parent: str, body: dict, dispatch: Calla
     if action not in {"dispatch", "message", "revise", "accept"} or not re.fullmatch(r"[\w-]{1,128}", rid):
         raise HTTPException(400, "Invalid team action or request ID.")
     key = digest_json([project, parent, rid, "candidate"] if fork_message else [project, parent, rid])
-    digest = digest_json([goal_id, body] if goal_id else body)
+    digest = digest_json([goal_id or purpose, body] if goal_id or purpose else body)
     # Serialize only handoff to the asynchronous runner, never the worker lifetime.
     with FileLock(state / "locks" / "team-dispatch.lock", timeout_seconds=8):
         with transaction(state) as conn:
@@ -353,7 +360,9 @@ def team_action(ctx: Any, project: str, parent: str, body: dict, dispatch: Calla
             "source": "main-bot-team", "project_id": project, "thread_key": member, "turn_id": turn_id,
             "conversation_id": conversation, "checkout_id": checkout, "checkout_head": tree["head"],
             "backend": backend, "permission_profile": "read_only" if role == "review" else "isolated_writer",
-            "allow_profile_override": True, "team_message": message,
+            "allow_profile_override": True,
+            "team_message": message.partition("\n")[2] if purpose == "interview" else message,
+            "team_purpose": purpose,
             "message": f"Team assignment ({role}). {instruction}\n{context}{prefix}{message}",
         })
         if result.get("ok") and result.get("turn_id") != turn_id:
@@ -363,7 +372,8 @@ def team_action(ctx: Any, project: str, parent: str, body: dict, dispatch: Calla
 
 def build_team_router(*, resolve_ctx: Callable, mutation_auth_error: Callable,
                       session_cookie: Callable, web_action: Callable | None) -> APIRouter:
-    router = APIRouter()
+    runner = AgendaRunner()
+    router = APIRouter(lifespan=runner.lifespan)
     path = "/api/projects/{project_id}/main-bot/threads/{thread_id}/team"
 
     @router.get(path)
@@ -380,6 +390,11 @@ def build_team_router(*, resolve_ctx: Callable, mutation_auth_error: Callable,
         ctx = resolve_ctx(project_id)
         subject = browser_scope(ctx, request)
 
+        scope = [str(ctx.state_dir), project_id, thread_id, subject]
+
+        def authorized():
+            return mutation_auth_error("chat-orchestrator", **credentials) is None
+
         def dispatch(*args, **kwargs):
             if web_action is None:
                 raise HTTPException(503, "Web actions unavailable.")
@@ -387,8 +402,31 @@ def build_team_router(*, resolve_ctx: Callable, mutation_auth_error: Callable,
 
         try:
             if request.method == "POST":
-                result = await run_in_threadpool(team_action, ctx, project_id, thread_id,
-                                                 await _request_json(request), dispatch, subject=subject)
+                body = await _request_json(request)
+                action = body.get("action")
+                background = action in ("agenda_create", "agenda_resume") or (
+                    action in ("delivery_start", "delivery_resume") and body.get("background") is True)
+                if background and (request.scope.get("zf.access") is not None or not Context().run(authorized)):
+                    raise HTTPException(403, "Background work requires a renewable local session.")
+                result = await run_in_threadpool(team_action, ctx, project_id, thread_id, body, dispatch, subject=subject)
+                if background and not result.get("replayed") and result.get("ok"):
+                    kind = "agenda" if "job" in result else "delivery"
+                    row = result.get("job") or result["goal"]
+                    tick_body = dict(action=kind + "_tick", id=row["id"], checkout_id=row["checkout_id"])
+
+                    def tick():
+                        if not authorized():
+                            return False
+                        current = resolve_ctx(project_id)
+                        if current.state_dir != ctx.state_dir or current.project_root != ctx.project_root:
+                            return False
+                        data = team_action(current, project_id, thread_id, tick_body, dispatch,
+                                           subject=subject, internal=True)
+                        return (data.get("job") or data["goal"])["phase"] in ("pending", "repair", "regression")
+
+                    runner.bind(scope, result, tick)
+                elif action in ("agenda_cancel", "delivery_stop") and result.get("ok"):
+                    runner.release(scope, result)
             elif group_id:
                 result = await run_in_threadpool(compare_view, ctx, project_id, thread_id, group_id)
             elif turn_id:
@@ -396,6 +434,8 @@ def build_team_router(*, resolve_ctx: Callable, mutation_auth_error: Callable,
             else:
                 result = await run_in_threadpool(team_view, ctx.state_dir, project_id, thread_id, ctx.project_root)
                 result["goals"] = await run_in_threadpool(goals, ctx.state_dir, project_id, thread_id, subject)
+                result["agenda"] = await run_in_threadpool(agenda, ctx.state_dir, project_id, thread_id, subject)
+                runner.observe(scope, result)
                 result["groups"] = await run_in_threadpool(groups, ctx.state_dir, project_id, thread_id)
         except (ValueError, RuntimeError, TimeoutError) as exc:
             raise HTTPException(409, str(exc)) from exc

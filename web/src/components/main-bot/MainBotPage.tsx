@@ -870,6 +870,7 @@ export function MainBotPage({
       {rightOpen && (
         <MainBotRightSurface
           teamPanel={<TeamPanel browserEnabled={overview?.browser_enabled} key={workflowScope} team={team} trees={checkout.catalog?.worktrees || []} checkout={checkoutId}
+            toDraft={text => setDraft(prev => [prev, text].filter(Boolean).join("\n\n"))}
             shell={shell} returnToChat={() => { if (compact) setRightOpen(false); }} />}
           key={checkoutId || projectId}
           operations={{
