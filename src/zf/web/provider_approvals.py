@@ -62,6 +62,7 @@ class ProviderApprovals:
                          checkout_id, str(cwd.resolve()), profile]
         self.workspace = cwd.name
         self.profile = profile
+        self.project_tools = None
 
     def __call__(self, params: dict[str, Any]) -> dict[str, Any]:
         from zf.web.main_bot_runtime import TOOL_APPROVAL_BROKER
@@ -81,7 +82,7 @@ class ProviderApprovals:
             return {"behavior": "deny", "message": "Provider session changed."}
         # Never cache a generic title in isolation.
         scope = ""
-        if session and exact_input and title and self.profile != "read_only":
+        if self.project_tools is None and session and exact_input and title and self.profile != "read_only":
             scope = digest_json([*self.boundary, session])
         response = TOOL_APPROVAL_BROKER.request_and_wait(
             state_dir=self.state_dir, turn_id=self.turn_id, attempt_id=self.attempt_id,

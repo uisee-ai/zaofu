@@ -57,13 +57,13 @@ def probe_configured_codex_sandbox(config: ZfConfig, root: Path) -> dict | None:
 
 def probe_codex_sandbox(
     root: Path, *, codex: str = "codex", bound_input: Path | None = None,
-    permission_profile: str = ":workspace",
+    permission_profile: str = ":workspace", timeout_s: float = 20,
 ) -> dict:
     """Probe the installed interface; never infer capability from unshare or bypass."""
     def run(command: list[str], phase: str) -> dict:
         try:
             result = subprocess.run(command, cwd=root, capture_output=True, text=True,
-                                    timeout=20, check=False)
+                                    timeout=timeout_s, check=False)
             return {"phase": phase, "command": command, "returncode": result.returncode,
                     "stdout": result.stdout, "stderr": result.stderr}
         except subprocess.TimeoutExpired as exc:

@@ -501,8 +501,8 @@ name = "httpcore2"
 version = "2.16.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "h11", marker = "python_full_version < '3.12' or sys_platform != 'emscripten'" },
-    { name = "truststore", marker = "python_full_version < '3.12' or sys_platform != 'emscripten'" },
+    { name = "h11" },
+    { name = "truststore" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/c0/61/afa9d6b7452f9eca73f73d45324eb0bb52f098fd5e6049bf6b8263be9b4e/httpcore2-2.16.0.tar.gz", hash = "sha256:c72cd0413563b17e1cd8354677dff887466f8ec2551679759e93126534428643", size = 69886, upload-time = "2026-10-21T07:09:45.31Z" }
 wheels = [
@@ -1570,6 +1570,9 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+cloud-checks = [
+    { name = "pytest" },
+]
 controller = [
     { name = "authlib" },
     { name = "cryptography" },
@@ -1618,6 +1621,7 @@ requires-dist = [
     { name = "jsonschema", marker = "extra == 'controller'", specifier = ">=4.23,<5" },
     { name = "jsonschema", marker = "extra == 'dev'", specifier = ">=4.23,<5" },
     { name = "lark-oapi", marker = "extra == 'feishu'", specifier = ">=1.4" },
+    { name = "pytest", marker = "extra == 'cloud-checks'", specifier = ">=9.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=9.0" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.24" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=6.0" },
@@ -1627,4 +1631,4 @@ requires-dist = [
     { name = "uvicorn", extras = ["standard"], marker = "extra == 'web'", specifier = ">=0.32" },
     { name = "websockets", marker = "extra == 'web'", specifier = ">=13" },
 ]
-provides-extras = ["native-inputs", "dev", "stream-json", "kanban-sdk", "controller", "web", "feishu"]
+provides-extras = ["cloud-checks", "native-inputs", "dev", "stream-json", "kanban-sdk", "controller", "web", "feishu"]

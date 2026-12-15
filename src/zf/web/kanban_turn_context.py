@@ -22,6 +22,9 @@ def kanban_turn_context(
         "fanout_id": str(payload.get("fanout_id") or ""),
         "requested_action": requested_action,
         "thread_key": thread_key,
+        "main_agent": (payload.get("source") == "main-bot" and payload.get("actor", "web") == "web"
+                       and not payload.get("channel_id") and not payload.get("text_only")
+                       and requested_action == "chat-orchestrator"),
         "team_member": payload.get("source") == "main-bot-team",
         "checkout_id": str(payload.get("checkout_id") or ""),
         "checkout_head": str(payload.get("checkout_head") or ""),

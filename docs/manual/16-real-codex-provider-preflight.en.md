@@ -206,3 +206,19 @@ On tmux launches the selected variable is refreshed for the new Codex pane.
 The credential value travels through tmux stdin and is excluded from launch
 arguments and command logs. Changing the service environment affects subsequent
 worker launches.
+
+### Cloud Ask on restricted containers
+
+A cloud operator can explicitly select `reviewed-files-v1` in the Controller runtime profile.
+The image receives `ZF_MANAGED_MAIN_AGENT_TOOLS` through the Pod template. This mode applies
+to direct, interactive Main Agent Ask turns in the current project's primary checkout.
+Codex uses dynamic file tools without a command environment. Claude requires the Agent SDK
+and an in-process file server. Changes require a separate approval for each file. Declining
+or changing the target while an approval is pending cancels that write. Use existing folders
+and UTF-8 text files up to 32 KiB. Hidden paths, links, nested projects and runtime state
+are excluded. Use Diff to review changes and confirm individual test runs.
+
+The cloud welcome screen checks the native Codex read-only shell and runs an isolated
+pytest smoke test. A failed native probe remains visible even when reviewed files work.
+Plan, worker and other native sandbox checks are unchanged. An unavailable shell never
+automatically selects reviewed files. Install the cloud-checks extra in the runtime image.

@@ -1099,6 +1099,7 @@ def create_app(
 
     @app.get("/api/workspace/onboarding")
     def workspace_onboarding() -> JSONResponse:
+        from zf.web.cloud_preflight import cloud_preflight
         from zf.integrations.controller.binding import managed_config
         from zf.core.workspace.onboarding import (
             detect_backends,
@@ -1127,6 +1128,7 @@ def create_app(
             "backends": backends,
             "preflight": [
                 {"name": tmux.name, "ok": tmux.ok, "detail": tmux.detail},
+                *cloud_preflight(managed),
             ],
         })
 
