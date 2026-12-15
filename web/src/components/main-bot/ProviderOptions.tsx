@@ -9,7 +9,14 @@ export type Backend = {
 };
 
 export function providerReason(reason: string | undefined, zh: boolean) {
+  if (reason?.startsWith("missing_env:")) {
+    const key = reason.slice("missing_env:".length);
+    return zh ? `缺少环境变量 ${key}` : `Missing environment variable ${key}`;
+  }
   switch (reason) {
+    case "workspace_credential_unavailable": return zh ? "工作区推理凭据不可用" : "Workspace credential unavailable";
+    case "credential_command_unavailable": return zh ? "凭据命令不可用" : "Credential command unavailable";
+    case "invalid_provider_env_key": return zh ? "凭据变量名无效" : "Invalid credential variable";
     case "login_required": return zh ? "需要登录" : "Sign in required";
     case "missing_cli": return zh ? "未找到 CLI" : "CLI missing";
     case "unsupported_permissions": return zh ? "不支持此权限" : "Unsupported permissions";

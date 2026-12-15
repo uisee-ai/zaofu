@@ -270,7 +270,15 @@ class TmuxTransport(TmuxReadinessMixin, TransportAdapter):
         # WindowPerRoleLayout issues new-window (legacy behavior),
         # PaneGridLayout issues new-window for the first role and
         # split-window for every subsequent role.
-        self.tmux.layout.create_slot(self.tmux, role)
+        from zf.runtime.provider_credentials import tmux_codex_key
+        from zf.runtime.tmux_launch_environment import pane_credential_key
+
+        key = tmux_codex_key(argv) if role.backend == "codex" and not self.tmux.dry_run else ""
+        token = pane_credential_key.set(key)
+        try:
+            self.tmux.layout.create_slot(self.tmux, role)
+        finally:
+            pane_credential_key.reset(token)
         if cwd is not None:
             expected = Path(cwd).resolve()
             self._expected_cwds[role.instance_id] = expected

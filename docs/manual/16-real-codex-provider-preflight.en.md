@@ -136,3 +136,21 @@ Never print real tokens. Show only keys or redacted values:
 ```bash
 env | grep -E 'CODEX|OPENAI|ZF_' | sed -E 's/(=.).+$/=***REDACTED***/' | sort
 ```
+
+### Custom provider credentials
+
+Main Bot, Channel auto-dispatch and Workflow check the selected Codex provider.
+An explicit `env_key` must contain a nonblank value, including when an OAuth
+account or another API key is present. Use the operator's Codex Home to select
+the provider and API endpoint. If a service uses a separate Home, set
+`ZF_SERVICE_CODEX_HOME` in the service environment. Web lists an installed
+credential command as configured without executing it. The execution preflight
+can run that command and checks for nonempty standard output. Managed CPA
+clients check their mounted workspace credential before considering personal
+credentials. A configured credential still requires a successful inference
+request to establish upstream access.
+
+On tmux launches the selected variable is refreshed for the new Codex pane.
+The credential value travels through tmux stdin and is excluded from launch
+arguments and command logs. Changing the service environment affects subsequent
+worker launches.

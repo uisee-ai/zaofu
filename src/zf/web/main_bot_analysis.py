@@ -69,7 +69,11 @@ def _provider_failure(selection: dict[str, str], detail: str) -> ValueError:
         message = "The provider rejected this model. Choose another model in chat."
     elif "effort" in detail:
         message = "The provider rejected this reasoning effort. Choose another level in chat."
-    elif any(token in detail for token in ("unauthorized", "authentication", "401", "403", "not logged in")):
+    elif "403" in detail or "forbidden" in detail:
+        message = "Provider access denied (403). Check the key's model and endpoint permissions."
+    elif "401" in detail:
+        message = "Provider authentication failed (401). Check the selected credential."
+    elif any(token in detail for token in ("unauthorized", "authentication", "not logged in")):
         message = "Check provider access and sign in again."
     elif any(token in detail for token in ("429", "rate_limit", "rate limit", "quota")):
         message = "Provider rate limit reached. Wait before trying again."

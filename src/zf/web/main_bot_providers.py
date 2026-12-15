@@ -15,10 +15,25 @@ _BOARD = {"codex-headless": "codex", "antigravity-headless": "agy"}
 
 
 def _login(backend: str) -> str:
-    # Never read credentials or run an administrator's command override as a probe.
-    if backend != "codex-headless" or any(os.getenv(name) for name in (
-        "ZF_KANBAN_AGENT_CODEX_HEADLESS_CMD", "ZF_KANBAN_AGENT_CODEX_CMD", "CODEX_API_KEY", "OPENAI_API_KEY",
-    )):
+    # Inventory must never execute a credential helper or a provider command override.
+    from zf.runtime.provider_credentials import codex_credential, workspace_credential
+
+    client = {"codex-headless": "codex", "claude-headless": "claude"}.get(backend)
+    if not client:
+        return "unknown"
+    override = os.getenv(f"ZF_KANBAN_AGENT_{client.upper()}_HEADLESS_CMD") or os.getenv(
+        f"ZF_KANBAN_AGENT_{client.upper()}_CMD")
+    if override and override != client and override != shutil.which(client):
+        return "unknown"
+    managed = workspace_credential(client)
+    if managed is not None:
+        return "configured" if managed[0] else "workspace_credential_unavailable"
+    if client != "codex":
+        return "unknown"
+    credential = codex_credential(execute_command=False)
+    if credential is not None:
+        return "configured" if credential[0] else credential[1]
+    if any(os.getenv(key, "").strip() for key in ("CODEX_API_KEY", "OPENAI_API_KEY")):
         return "unknown"
     try:
         check = subprocess.run(["codex", "login", "status"], stdin=subprocess.DEVNULL,
@@ -36,7 +51,7 @@ def _capabilities(backend: str) -> dict[str, Any]:
     available, _ = _operator_backend_command_status(backend)
     native = backend in _BOARD and bool(shutil.which(_BOARD[backend]))
     login = _login(backend) if available or native else "unknown"
-    reason = "login_required" if login == "login_required" else ""
+    reason = "" if login in {"authenticated", "configured", "unknown"} else login
     chat = reason if available else "missing_cli"
     unsupported = "unsupported_permissions"
     return {"available": not chat, "login": login, "reasons": {
