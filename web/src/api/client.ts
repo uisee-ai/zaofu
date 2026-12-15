@@ -844,7 +844,7 @@ export function getAgentSessionRawOutput(
 }
 
 export class WebChatMutationError extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(message: string, readonly status: number, readonly kind?: string) {
     super(message);
   }
 }
@@ -1475,8 +1475,11 @@ export async function postAction(
     },
     body: JSON.stringify(body),
   }, receiptThread && projectId && kind ? { project: projectId, thread: receiptThread, kind } : undefined);
-  const data = (await response.json()) as ActionResponse & { detail?: string };
+  const data = (await response.json()) as ActionResponse & { detail?: string; error_kind?: string };
   if (receiptThread && kind && (!response.ok || data.status === "duplicate_pending" || data.status === "interrupted_by_server_restart")) {
+    if (kind === "send" && data.error_kind) {
+      throw new WebChatMutationError(data.detail || data.reason, response.status, data.error_kind);
+    }
     throw new Error(data.detail || data.reason || "Check the request in this chat before retrying.");
   }
   if (!response.ok && response.status >= 500 && action !== "chat-orchestrator") {

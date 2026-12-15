@@ -696,6 +696,11 @@
 }
 
 .mb-control-left { flex: none; }
+.mb-full-access {
+  color: var(--warn-strong);
+  font-size: var(--text-12);
+  font-weight: var(--font-weight-medium);
+}
 .mb-control-right { justify-content: flex-end; }
 .mb-ring-track { stroke: var(--border); }
 .mb-control-right .mb-context-ring { flex: none; }

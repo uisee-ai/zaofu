@@ -69,6 +69,16 @@ class MainBotThreadMetaStore:
     def __init__(self, state_dir: Path) -> None:
         self.state_dir = Path(state_dir)
 
+    def conversation_for_thread(self, project_id: str, thread_id: str) -> str:
+        """Resolve the legacy chat identity only for a thread bound to this project."""
+        legacy = f"kanban:{project_id}"
+        with closing(connect(self.state_dir)) as conn:
+            row = conn.execute(
+                "SELECT 1 FROM webchat_thread WHERE project_id=? AND thread_id=? AND conversation_id=?",
+                (project_id, thread_id, legacy),
+            ).fetchone()
+        return legacy if row is not None else f"kanban-agent:{project_id}"
+
     def ensure_thread(
         self,
         *,
