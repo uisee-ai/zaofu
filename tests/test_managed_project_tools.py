@@ -156,3 +156,24 @@ def test_onboarding_distinguishes_shell_from_isolated_pytest(tmp_path, monkeypat
     assert len(calls) == 1 and calls[0]["permission_profile"] == ":read-only"
     assert not any(c["ok"] for c in checks)
     assert "private detail" not in str(checks) and "reviewed project files" in checks[0]["detail"]
+
+
+@pytest.mark.parametrize("payload, main", [
+    ({"source": "main-bot", "actor": "web"}, True),
+    ({"actor": "web"}, False),
+    ({"source": "main-bot-team"}, False),
+    ({"source": "main-bot", "channel_id": "team"}, False),
+    ({"source": "main-bot", "text_only": True}, False),
+    ({"source": "main-bot", "actor": "worker"}, False),
+])
+def test_direct_web_main_agent_source(payload, main):
+    from zf.web.kanban_turn_context import kanban_turn_context
+
+    writer = SimpleNamespace(event_log=SimpleNamespace(read_all=lambda: []))
+    message = SimpleNamespace(id="msg", correlation_id="trace")
+    context = kanban_turn_context(
+        writer, message, payload, requested_action="chat-orchestrator", thread_key="main",
+        turn_id="turn", run_thread_id="main", project_id="project", conversation_id="chat",
+        runtime_snapshot_ref="snapshot",
+    )
+    assert context["main_agent"] is main

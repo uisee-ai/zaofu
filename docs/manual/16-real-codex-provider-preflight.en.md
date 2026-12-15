@@ -222,3 +222,8 @@ The cloud welcome screen checks the native Codex read-only shell and runs an iso
 pytest smoke test. A failed native probe remains visible even when reviewed files work.
 Plan, worker and other native sandbox checks are unchanged. An unavailable shell never
 automatically selects reviewed files. Install the cloud-checks extra in the runtime image.
+
+Check the browser bundle served by the Gateway as part of deployment. It must send
+`source=main-bot` on direct chat requests. Legacy clients without this field keep
+their existing restricted policy. Validate one denial and one approved write under
+Ask after reloading the workbench.
