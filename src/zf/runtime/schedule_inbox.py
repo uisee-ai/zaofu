@@ -1,4 +1,4 @@
-"""Project only human review requests into Inbox. Workflow authority stays in schedule-control."""
+"""Keep informational deliveries separate from human review requests in Inbox."""
 
 from __future__ import annotations
 
@@ -11,6 +11,18 @@ from zf.runtime.operator_inbox_read import put_inbox_item
 from zf.runtime.schedule_ledger import ACTOR, read_body
 
 PREFIX = "schedule-review-"
+
+
+def notifications(history):
+    """Ordinary in-app deliveries only. Review messages have their own action queue."""
+    rows = [
+        row for row in history.runs.values()
+        if row.get("channel") == "inbox" and row.get("delivery") == "delivered"
+        and row.get("delivery_event_id") and not row.get("delivery_event_ids")
+    ]
+    rows.sort(key=lambda r: r["finished_at"], reverse=True)
+    fields = ("name", "occurrence", "finished_at", "status", "delivery_event_id")
+    return {"notices": [{k: row[k] for k in fields} for row in rows[:50]], "total": len(rows)}
 
 
 def _key(row, identity):

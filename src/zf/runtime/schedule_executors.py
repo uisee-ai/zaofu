@@ -340,18 +340,12 @@ def evidence(service, history, row):
                 "stalls": build_no_progress_projection(events),
                 "repairs": build_repair_ledger(events),
             }
-    from zf.runtime.schedule_recovery import approval_request, project_outcomes
+    from zf.runtime.schedule_recovery import project_outcomes
 
-    project_outcomes(history, [row])
+    project_outcomes(history, [row], service.state, candidates=result.get("candidates"))
     if row.get("review_ref"):
         result["owner_review"] = read_body(service.state, row["review_ref"])
     for item in result.get("candidates", []):
-        if item.get("proposal_digest") and item.get("reason") == "approval_required":
-            key = digest([row["id"], row["revision"], "approval", approval_request(item)])
-            decision = history.runs.get(key)
-            if decision and decision.get("approval_ref"):
-                item["decision"] = decision["status"]
-                item["decision_occurrence"] = decision["occurrence"]
         if item.get("request_id"):
             request = load_workflow_request(service.state, item["request_id"])
             item["downstream"] = request.get("status", "unknown")

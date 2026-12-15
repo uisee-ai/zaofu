@@ -2,6 +2,13 @@ import { webActionAuthHeaders } from "../../api/dashboardLaunch.js";
 
 export type Kind = "report" | "prompt" | "workflow";
 export type Rule = "interval" | "manual" | "cron";
+export type TaskAgent = {
+  provider: string;
+  model: string;
+  effort: string;
+  max_runs: number;
+  expires_at: string;
+};
 export type Job = {
   id?: string;
   name: string;
@@ -24,6 +31,8 @@ export type Job = {
   report?: string;
   prompt?: string;
   profile?: string;
+  agent?: TaskAgent;
+  remaining_runs?: number;
   permission?: string;
   session?: string;
   assets?: string[];
@@ -63,6 +72,8 @@ export interface Occurrence {
   downstream_refs?: string[];
   run_ids?: string[];
   proposed?: number;
+  historical_status?: string;
+  historical_proposed?: number;
   submitting_task?: string;
   accepted?: boolean;
   retry_at?: string;
@@ -109,9 +120,11 @@ export interface Follow {
   follow_mode: "notify" | "resume";
   evidence_event_id?: string;
 }
-export type Preview = { job: Job; next: string[]; candidates?: Candidate[] };
+export type Preview = { agent_digest?: string; job: Job; next: string[]; candidates?: Candidate[] };
 export interface Overview {
   jobs: Job[];
+  task_grants?: boolean;
+  attention_ids?: string[];
   follows?: Follow[];
   runs: Occurrence[];
   run_count: number;
@@ -169,7 +182,7 @@ export async function scheduleApi<T>(
   );
   const data = await response.json();
   if (!response.ok) throw Error(data.reason || (typeof data.detail === "string" && data.detail) || response.statusText);
-  if (!body && !occurrence && !filters?.has("follow_task") && !Array.isArray(data.jobs)) throw Error("Schedules unavailable");
+  if (!body && !occurrence && !filters?.has("follow_task") && !filters?.has("notices") && !Array.isArray(data.jobs)) throw Error("Schedules unavailable");
   return data;
 }
 
@@ -193,6 +206,8 @@ export function draft(kind: Kind, timezone: string, template?: Template): Job {
     report: template?.report || "daily-brief",
     prompt: template?.prompt || "",
     session: "fresh",
+    profile: undefined,
+    agent: undefined,
     permission: kind === "workflow" ? "propose" : "read",
     assets: [],
     timeout: 300,
@@ -205,7 +220,7 @@ export function draft(kind: Kind, timezone: string, template?: Template): Job {
 }
 
 export const statusOf = (j: Job) =>
-  j.error ? "invalid" : j.mode === "manual" ? "manual" : j.enabled ? "enabled" : "paused";
+  j.error ? "invalid" : j.remaining_runs === 0 ? "exhausted" : j.mode === "manual" ? "manual" : j.enabled ? "enabled" : "paused";
 export const matches = (q: string, ...parts: (string | undefined)[]) =>
   parts.join(" ").toLowerCase().includes(q.trim().toLowerCase());
 export function when(iso?: string, timezone?: string) {
@@ -276,6 +291,12 @@ const labels: Record<string, [string, string]> = {
   matched: ["Matched", "匹配"],
   skipped: ["Skipped", "跳过"],
   dispatched: ["Dispatched", "已派发"],
+  approved: ["Approved", "已批准"],
+  check_dispatch: ["Check dispatch", "核对派发"],
+  superseded: ["Superseded", "已失效"],
+  proposal_evidence_unavailable: ["Proposal evidence unavailable", "提案依据不可用"],
+  exhausted: ["Run limit reached", "次数已用完"],
+  "task run budget exhausted": ["Run budget exhausted", "执行次数已用完"],
   dependencies: ["Dependencies", "依赖未满足"],
   active_or_bound: ["Already bound", "已有绑定"],
   approval_required: ["Approval needed", "等待批准"],

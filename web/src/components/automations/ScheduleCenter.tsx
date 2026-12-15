@@ -17,7 +17,6 @@ import {
   Search,
   Sparkles,
   Trash2,
-  X,
 } from "lucide-react";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { ScheduleEditor } from "./ScheduleEditor";
@@ -37,7 +36,7 @@ import {
   type Overview,
   type Template,
 } from "./scheduleModel";
-import "./schedules.css";
+import { Drawer } from "./ScheduleDrawer";
 
 type Dialog =
   | { kind: "edit"; job: Job }
@@ -47,34 +46,6 @@ type Dialog =
 const tabs = ["all", "prompt", "workflow", "report", "templates", "history", "reports"];
 const icons = { prompt: Sparkles, report: FileText, workflow: Network };
 const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-
-function Drawer({ name, close, children }: { name: string; close: () => void; children: ReactNode }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const d = ref.current!;
-    d.showModal();
-    return () => d.close();
-  }, []);
-  return (
-    <dialog
-      ref={ref}
-      className="sc sc-drawer"
-      onCancel={(e) => {
-        e.preventDefault();
-        close();
-      }}
-      aria-label={name}
-    >
-      <header>
-        <h2>{name}</h2>
-        <button aria-label="Close" onClick={close}>
-          <X size={18} />
-        </button>
-      </header>
-      {children}
-    </dialog>
-  );
-}
 
 export default function ScheduleCenter({
   project,
@@ -173,11 +144,11 @@ export default function ScheduleCenter({
   }
   const send = <T,>(operation: string, fields: object) =>
     scheduleApi<T>(project, { operation, ...fields, policy: policy.current });
-  async function apply(op: string, j: Job, run = false) {
+  async function apply(op: string, j: Job, run = false, authorization?: string) {
     await perform(async () => {
       const ref = { id: j.id, revision: j.revision };
       if (op === "save") {
-        const saved = await send<{ job: Job }>(op, { ...ref, job: j });
+        const saved = await send<{ job: Job }>(op, { ...ref, job: j, authorize_agent: authorization });
         j = saved.job;
         go("all");
         if (run) open({ kind: "run", job: j });
@@ -238,7 +209,8 @@ export default function ScheduleCenter({
   const warming = active.some((j) => j.effective_at && Date.parse(data.as_of) - Date.parse(j.effective_at) < 15000);
   const health = data.scheduler;
   const attention = data.jobs.filter(
-    (j) => j.error || ["failed", "waiting", "needs_owner"].includes(data.runs.find((r) => r.id === j.id)?.status || ""),
+    (j) => j.error || (data.attention_ids?.includes(j.id || "") ??
+      ["failed", "waiting", "needs_owner"].includes(data.runs.find((r) => r.id === j.id)?.status || "")),
   );
   const visible = data.jobs.filter(
     (j) =>
@@ -479,8 +451,9 @@ export default function ScheduleCenter({
               <select aria-label={tr("状态", "Status")} value={filter} onChange={(e) => select(e.target.value)}>
                 <option value="">{tr("全部状态", "All states")}</option>
                 {(history
-                  ? ["claimed", "running", "retry", "completed", "failed", "waiting", "needs_owner", "cancelled"]
-                  : ["enabled", "paused", "manual", "invalid"]
+                  ? ["claimed", "approved", "dispatched", "running", "retry", "completed", "failed", "waiting",
+                      "needs_owner", "check_dispatch", "blocked", "rejected", "cancelled", "superseded", "mixed"]
+                  : ["enabled", "paused", "manual", "exhausted", "invalid"]
                 ).map((s) => (
                   <option key={s} value={s}>
                     {l(s)}
@@ -572,7 +545,7 @@ export default function ScheduleCenter({
                             <div>
                               {next ? when(next, j.timezone) : "—"}
                               <small className={j.error ? "" : "sc-mobile-label"}>
-                                {j.error || tr("下次触发", "Next trigger")}
+                                {j.error ? l(j.error) : tr("下次触发", "Next trigger")}
                               </small>
                             </div>
                             <div>
@@ -591,7 +564,7 @@ export default function ScheduleCenter({
                                   aria-checked={j.enabled}
                                   aria-label={j.enabled ? buttons.pause : buttons.resume}
                                   className="sc-switch"
-                                  disabled={!write || (!j.enabled && !!j.error)}
+                                  disabled={!write || j.remaining_runs === 0 || (!j.enabled && !!j.error)}
                                   onClick={() => void ask(j, j.enabled ? "pause" : "resume")}
                                 >
                                   <i />
@@ -599,7 +572,7 @@ export default function ScheduleCenter({
                               )}
                               <button
                                 title={buttons.run}
-                                disabled={!write || !!j.error || statusOf(j) === "paused"}
+                                disabled={!write || !!j.error || j.remaining_runs === 0 || statusOf(j) === "paused"}
                                 onClick={() => void ask(j, "run")}
                               >
                                 <Play size={15} />
@@ -653,7 +626,7 @@ export default function ScheduleCenter({
               project={project}
               zh={zh}
               busy={!write}
-              save={(j, run) => void apply("save", j, run)}
+              save={(j, run, authorization) => void apply("save", j, run, authorization)}
             />
           ) : dialog.kind === "evidence" ? (
             <EvidenceView

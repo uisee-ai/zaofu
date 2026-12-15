@@ -5,17 +5,72 @@ from __future__ import annotations
 from zf.core.state.locks import FileLock
 from zf.core.task.store import TaskStore
 from zf.runtime.call_result_envelope import canonical_json_sha256 as digest
+from zf.runtime.provider_usage import normalize_provider_usage
 from zf.runtime.schedule_calendar import text
 from zf.runtime.schedule_ledger import ACTOR, read_body, record, write_body
 
 
-def project_outcomes(history, rows):
+def _aggregate(states):
+    return next(iter(states)) if len(states) == 1 else "mixed"
+
+
+def _review_status(history, row, items, runs):
+    """Resolve approved candidates before filtering, without changing prior ledger facts."""
+    definition = history.definitions.get(row["id"])
+    current = definition and not definition.get("deleted") and definition["revision"] == row["revision"]
+    pending = 0
+    states = set()
+    for item in items:
+        if item.get("reason") != "approval_required":
+            if item.get("status") == "waiting":
+                states.add("waiting")
+            continue
+        key = digest([row["id"], row["revision"], "approval", approval_request(item)])
+        decision = history.runs.get(key)
+        if not decision or not decision.get("approval_ref"):
+            if current:
+                pending += 1
+            else:
+                item["decision"] = "superseded"
+                states.add("superseded")
+            continue
+        item.update(decision=decision["status"], decision_occurrence=key)
+        ids = decision.get("run_ids", [])
+        if ids:
+            runs.extend(ids)
+            if len(ids) == 1:
+                item["run_id"] = ids[0]
+        elif not decision.get("finished_at"):
+            states.add("approved")
+        else:
+            states.add(decision["status"] if decision["status"] != "completed" else "cancelled")
+    row.update(historical_status=row["status"], historical_proposed=row["proposed"], proposed=pending)
+    if pending or "waiting" in states:
+        return "waiting"
+    for run in runs:
+        outcome, _ = history.outcomes.get(run, ("submitted", ""))
+        states.add("dispatched" if outcome == "submitted" else outcome)
+    # Recovery controls belong only to the underlying occurrence that owns its trace.
+    if "needs_owner" in states:
+        return "check_dispatch"
+    return _aggregate(states) if states else "waiting"
+
+
+def project_outcomes(history, rows, state, *, candidates=None):
     for row in rows:
-        runs = row.get("run_ids", [])
+        if row.get("kind") == "prompt" and row.get("usage"):
+            # Old receipts may hold the raw provider session and cumulative counters.
+            row["usage"] = normalize_provider_usage(row["usage"])["turn"]
+        runs = list(row.get("run_ids", []))
+        if row.get("proposed") and row.get("result_ref") and row["status"] == "waiting":
+            try:
+                items = candidates if candidates is not None else read_body(state, row["result_ref"])["candidates"]
+                row["status"] = _review_status(history, row, items, runs)
+            except (ValueError, TypeError, OSError, KeyError):
+                row["reason"] = "proposal_evidence_unavailable"
         if runs:
             evidence = [history.outcomes.get(run, ("submitted", "")) for run in runs]
-            states = {state for state, _ in evidence}
-            row["downstream"] = next(iter(states)) if len(states) == 1 else "mixed"
+            row["downstream"] = _aggregate({status for status, _ in evidence})
             row["downstream_refs"] = [ref for _, ref in evidence if ref]
 
 

@@ -10,6 +10,7 @@ from zf.core.events import EventWriter
 from zf.core.events.factory import event_log_from_project
 from zf.core.state.locks import FileLock
 from zf.runtime.call_result_envelope import canonical_json_sha256 as digest
+from zf.runtime import schedule_task_grants as grants
 from zf.runtime.schedule_calendar import future, scheduled, text, validate, window
 from zf.runtime.schedule_ledger import ScheduleLog, read_body, record, write_body
 from zf.runtime.workflow_schedule import instant
@@ -59,7 +60,7 @@ class ProjectSchedules:
     def preview(self, data, now):
         j = validate(data)
         dates = future(j, now)
-        result = {"job": j, "next": [t.isoformat() for t in dates]}
+        result = {"job": j}
         if j["kind"] == "workflow":
             from zf.runtime.schedule_executors import candidates
             from zf.runtime.workflow_route_catalog import workflow_route_catalog
@@ -68,10 +69,16 @@ class ProjectSchedules:
             if not any(r["route_id"] == j["route"] and r.get("available") for r in routes):
                 raise ValueError("workflow route unavailable")
             result["candidates"] = candidates(self, j)
+        if "agent" in data:
+            grants.prepare(self.policy, j, data["agent"])
+            result["agent_digest"] = grants.approval_digest(
+                self, j, text(data, "id"), data.get("revision", 0)
+            )
         if j["kind"] == "prompt":
             from zf.runtime.schedule_executors import check_profile
 
             check_profile(self.policy, j)
+        result["next"] = [t.isoformat() for t in grants.permitted_slots(j, dates)]
         return result
 
     def change(self, operation: str, payload: dict, *, now=None):
@@ -124,12 +131,28 @@ class ProjectSchedules:
                 job = self.preview(payload.get("job"), now)["job"]
                 if old and old["kind"] != job["kind"]:
                     raise ScheduleConflict("create a separate schedule for a different executor")
+                if job.get("agent"):
+                    proof = grants.approval_digest(self, job, key, old["revision"] if old else 0)
+                    if text(payload, "authorize_agent") != proof:
+                        raise ScheduleConflict("review and authorize this exact Agent schedule")
+                    grants.check_identity(self, job)
+                    job["agent_digest"] = proof
+                    if not key:
+                        key = digest(["agent-schedule", proof])[:32]
+                        prior = history.definitions.get(key)
+                        if prior:
+                            if prior["revision"] == 1 and prior.get("agent_digest") == proof:
+                                return {"job": prior}
+                            raise ScheduleConflict("authorization was already consumed")
             elif not old:
                 raise ScheduleConflict("schedule does not exist")
             else:
                 job = dict(old, enabled=operation == "resume", deleted=operation == "delete")
                 if operation == "resume":
                     self.authorized(old)
+                    if old.get("agent"):
+                        grants.check_budget(old, history)
+                        grants.check_identity(self, old)
                     if old["mode"] == "manual":
                         raise ValueError("choose a period first")
             job.update(
@@ -179,16 +202,23 @@ class ProjectSchedules:
             if j.get("deleted"):
                 continue
             error = ""
+            remaining = None
             try:
                 self.authorized(j)
-                dates = future(j, now) if j["enabled"] else []
+                if j.get("agent"):
+                    remaining = grants.remaining_runs(j, history)
+                dates = grants.permitted_slots(j, future(j, now), remaining) if j["enabled"] else []
                 if dates:
-                    for slot in window(j, now, now + timedelta(hours=24), 1440):
+                    slots = window(j, now, now + timedelta(hours=24), 1440)
+                    for slot in grants.permitted_slots(j, slots, remaining):
                         hours[min(23, int(((slot - now).total_seconds() - 0.000001) // 3600))] += 1
             except (ValueError, KeyError, TypeError) as exc:
                 error = str(exc)
                 dates = []
-            jobs.append({**j, "next": [t.isoformat() for t in dates], "error": error})
+            item = {**j, "next": [t.isoformat() for t in dates], "error": error}
+            if remaining is not None:
+                item["remaining_runs"] = remaining
+            jobs.append(item)
 
         def matches(row):
             if status and status != row["status"]:
@@ -202,19 +232,28 @@ class ProjectSchedules:
                 for k in ("name", "id", "trace_id", "occurrence", "receipt_id")
             )
 
-        runs = sorted(
-            (r for r in history.runs.values() if matches(r)), key=lambda r: r["claimed_at"], reverse=True
-        )
         from zf.runtime.schedule_recovery import project_outcomes
-
         from zf.runtime.schedule_follow import projection
 
-        project_outcomes(history, runs[:500])
+        all_runs = list(history.runs.values())
+        project_outcomes(history, all_runs, self.state)
+        latest = {r["id"]: r for r in sorted(all_runs, key=lambda r: r["claimed_at"])}
+        attention = {r["id"] for r in all_runs if r.get("proposed")}
+        for key, row in latest.items():
+            if row["status"] in {"failed", "waiting", "needs_owner", "check_dispatch"} or row.get(
+                "downstream"
+            ) in {"failed", "blocked", "rejected", "mixed"}:
+                attention.add(key)
+        runs = sorted(
+            (r for r in all_runs if matches(r)), key=lambda r: r["claimed_at"], reverse=True
+        )
         return {
             "jobs": jobs,
+            "task_grants": grants.enabled(self.policy),
             "follows": projection(self) if history.has_follows else [],
             "runs": runs[:500],
             "run_count": len(runs),
+            "attention_ids": sorted(attention),
             "hours": hours,
             "as_of": now.isoformat(),
             "errors": history.errors,
@@ -240,6 +279,9 @@ class ProjectSchedules:
                 if not any(not r.get("finished_at") for r in rows) and (
                     j.get("deleted")
                     or not j["enabled"]
+                    or (j.get("agent") and (
+                        instant(j["agent"]["expires_at"]) <= now or not grants.remaining_runs(j, history)
+                    ))
                     or scheduled(j, timers[-1] if timers else None, now) is None
                 ):
                     continue
@@ -307,6 +349,10 @@ class ProjectSchedules:
                 raise ScheduleConflict("unverified external outcome; reconcile before proceeding")
             try:
                 self.authorized(j)
+                if j.get("agent"):
+                    grants.check_budget(j, history)
+                    if not enqueue:
+                        grants.check_identity(self, j)
             except ValueError:
                 if pending:
                     return self._finish(pending, now, {"status": "cancelled", "reason": "authorization_changed"})
@@ -339,6 +385,7 @@ class ProjectSchedules:
                         **due,
                         "occurrence": occurrence,
                         "trigger": "manual" if manual else "timer",
+                        **({"agent_digest": j["agent_digest"]} if j.get("agent") else {}),
                         **({"approval_ref": write_body(self.state, approval, "schedule_approval")}
                            if approval else {}),
                         "status": "claimed",

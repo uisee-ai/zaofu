@@ -43,6 +43,7 @@ def register_schedules(app, resolve, auth_error, cookie, *, default_id, default_
         request: Request,
         occurrence: str = "",
         follow_task: str = "",
+        notices: bool = False,
         q: str = "",
         status: str = "",
         since: str = "",
@@ -51,6 +52,12 @@ def register_schedules(app, resolve, auth_error, cookie, *, default_id, default_
         writable = allowed(request)
         s = open_project(project_id)
         try:
+            if notices:
+                if not writable:
+                    raise HTTPException(403, "operator access required for schedule notifications")
+                from zf.runtime.schedule_inbox import notifications
+
+                return JSONResponse(notifications(s.ledger.read()), headers={"Cache-Control": "no-store"})
             if follow_task:
                 if not writable:
                     raise HTTPException(403, "operator access required for task follow-up")
@@ -103,9 +110,10 @@ def register_schedules(app, resolve, auth_error, cookie, *, default_id, default_
             view["errors"].update(errors)
             if not writable:
                 for j in view["jobs"]:
-                    for key in ("prompt", "assets", "target", "profile", "policy"):
+                    for key in ("prompt", "assets", "target", "profile", "policy", "agent", "agent_digest", "remaining_runs"):
                         j.pop(key, None)
                 view.update(
+                    task_grants=False,
                     follows=[],
                     profiles=[],
                     draft_profile="",
@@ -114,7 +122,7 @@ def register_schedules(app, resolve, auth_error, cookie, *, default_id, default_
                 )
                 for row in view["runs"]:
                     for key in ("definition_ref", "result_ref", "approval_ref", "submission_ref", "receipt_ref",
-                                "review_ref", "submitting_task", "downstream_refs", "run_ids"):
+                                "review_ref", "submitting_task", "downstream_refs", "run_ids", "agent_digest"):
                         row.pop(key, None)
             return JSONResponse(view, headers={"Cache-Control": "no-store"})
         except (ValueError, KeyError, TypeError) as exc:

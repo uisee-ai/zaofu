@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import json
 
 from zf.runtime.artifact_access import require_artifact_access
+from zf.runtime.provider_usage import normalize_provider_usage
 from zf.runtime.schedule_ledger import ACTOR, read_body, write_body
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 from zf.runtime.workflow_schedule import instant
@@ -17,8 +18,15 @@ def _permission_changed(result):
 
 
 def resolve_profile(policy, job):
+    from zf.runtime.schedule_task_grants import enabled
+
     catalog = policy.get("profiles", {})
     p = catalog.get(job["profile"]) if isinstance(catalog, dict) else None
+    if "agent" in job:
+        if not enabled(policy) or job.get("profile") != "@task":
+            raise ValueError("project policy changed")
+        p = {**job["agent"], "timeout": job["timeout"], "max_tokens": job["max_tokens"],
+             "propose": job["permission"] == "propose"}
     if (
         not isinstance(p, dict)
         or p.get("provider") not in ("codex", "claude")
@@ -145,7 +153,8 @@ def analyze(service, job, row, history):
         return {"status": "needs_owner", "reason": "permission_drift"}
     if not result.ok or result.incomplete:
         return {"status": "needs_owner", "reason": result.status or "provider_failed"}
-    if (result.usage.get("output_tokens") or 0) > job["max_tokens"] or len(
+    usage = normalize_provider_usage(result.usage, backend=p["provider"])["turn"]
+    if usage.get("output_tokens", 0) > job["max_tokens"] or len(
         result.reply.encode()
     ) > 196608:
         return {"status": "needs_owner", "reason": "output_budget_exceeded"}
@@ -160,7 +169,7 @@ def analyze(service, job, row, history):
     }
     return {
         "status": "completed",
-        "usage": result.usage,
+        "usage": usage,
         "result_ref": write_body(service.state, body, "schedule_analysis"),
     }
 

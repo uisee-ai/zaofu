@@ -36,6 +36,8 @@ export function EvidenceView({
           {r.kind === "workflow" && <span>{zh ? "下游" : "Downstream"} · {r.downstream ? l(r.downstream) : "—"}</span>}
           <span>{zh ? "通知" : "Delivery"} · {l(r.delivery || "none")}</span>
         </div>
+        {r.historical_status && <small>{zh ? "初始提案" : "Original proposal"} · {l(r.historical_status)} · {r.historical_proposed}</small>}
+        {j.agent && <small>{j.agent.provider} · {j.agent.model} · {j.agent.effort}</small>}
         {r.receipt_id && <small>{r.receipt_id}</small>}
         {r.status === "needs_owner" && <>
           <p>{zh ? "下游可能已经受理。先核对原回执，切勿重新派发。" : "The request may already be accepted. Check the original receipt before any retry."}</p>
@@ -81,7 +83,14 @@ export function EvidenceView({
         )}
         <p>
           {zh ? "用量" : "Usage"} ·{" "}
-          {r.usage && Object.keys(r.usage).length ? JSON.stringify(r.usage) : zh ? "未知" : "Unknown"}
+          {r.usage && Object.keys(r.usage).length
+            ? [
+                [zh ? "输入" : "Input", r.usage.input_tokens],
+                [zh ? "缓存读取" : "Cached", r.usage.cached_input_tokens],
+                [zh ? "输出" : "Output", r.usage.output_tokens],
+                [zh ? "合计" : "Total", r.usage.total_tokens],
+              ].filter(([, n]) => typeof n === "number").map(([k, n]) => k + " " + n).join(" · ") || "—"
+            : zh ? "未知" : "Unknown"}
         </p>
         {r.delivery_error && <p>{r.delivery_error}</p>}
         {result.owner_review && <p>{zh ? "负责人核对" : "Owner review"} · {result.owner_review.decision} {result.owner_review.reason}</p>}
@@ -110,7 +119,9 @@ export function EvidenceView({
       {result.candidates && (
         <>
           <h3>
-            {zh ? "已派发" : "Dispatched"} · {r.dispatched}
+            {r.historical_status ? (
+              <>{zh ? "关联派发" : "Linked dispatches"} · {new Set(result.candidates.map(c => c.run_id).filter(Boolean)).size}</>
+            ) : <>{zh ? "已派发" : "Dispatched"} · {r.dispatched}</>}
           </h3>
           {result.candidates.some(c => !c.proposal_digest && !c.invoke_id) && (
             <Candidates rows={result.candidates.filter(c => !c.proposal_digest && !c.invoke_id)} zh={zh} />
@@ -119,7 +130,7 @@ export function EvidenceView({
             <div key={c.task_id} className="sc-handoff">
               <div className="sc-links">
                 <a href={"?" + new URLSearchParams({ project, page: "task", task: c.task_id })}>{c.task_id} · {c.title}</a>
-                <small>{c.route} · {l(c.decision || c.downstream || c.reason || c.status)}</small>
+                <small>{c.route} · {l(c.downstream || c.decision || c.reason || c.status)}</small>
                 {c.blockers?.map((b, i) => <p key={i} role="alert">{b.title} · {b.kind}<small>{b.fix_it}</small></p>)}
                 {c.request_id && <small>{zh ? "请求" : "Request"} · {c.request_id}</small>}
                 {c.run_id && <small>Run · {c.run_id}</small>}

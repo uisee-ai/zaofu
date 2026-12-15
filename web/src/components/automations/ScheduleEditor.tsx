@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { GrantConfirmation, ScheduleGrant } from "./ScheduleGrant";
 import { AlertCircle, CalendarClock, Check, ChevronRight, Play, ShieldCheck } from "lucide-react";
 import {
   draft,
@@ -53,17 +54,20 @@ export function ScheduleEditor({
   project: string;
   zh: boolean;
   busy: boolean;
-  save: (job: Job, run: boolean) => void;
+  save: (job: Job, run: boolean, authorization?: string) => void;
 }) {
   const [job, set] = useState(original);
   const [preview, show] = useState<Preview>();
   const [error, fail] = useState("");
   const [review, confirm] = useState(false);
+  const [authorized, authorize] = useState(false);
+  const requiresGrant = job.kind === "prompt" && data.task_grants && (!job.agent || !authorized || !preview?.agent_digest);
   const tr = (cn: string, en: string) => (zh ? cn : en);
   const change = (part: Partial<Job>) => {
     show(undefined);
     fail("");
     confirm(false);
+    authorize(false);
     set({ ...job, ...part });
   };
   const profile = data.profiles.find((p) => p.id === job.profile);
@@ -157,6 +161,9 @@ export function ScheduleEditor({
             select("report", tr("内置报告", "Built-in report"), [["daily-brief"], ["weekly-review"], ["project-monitor"]])}
           {job.kind === "prompt" && (
             <>
+              {data.task_grants ? (
+                <ScheduleGrant job={job} project={project} zh={zh} change={change} />
+              ) : (
               <Field name={tr("执行身份 · 项目只读", "Identity · project read only")}>
                 <select
                   name="profile"
@@ -166,6 +173,7 @@ export function ScheduleEditor({
                     const p = data.profiles.find((v) => v.id === e.target.value);
                     change({
                       profile: p?.id,
+                      agent: undefined,
                       assets: [],
                       timeout: p?.timeout,
                       max_tokens: p?.max_tokens,
@@ -181,7 +189,8 @@ export function ScheduleEditor({
                   ))}
                 </select>
               </Field>
-              {!data.profiles.length && (
+              )}
+              {!data.task_grants && !data.profiles.length && (
                 <div className="sc-alert">
                   {tr(
                     "项目尚未授权执行器。请由项目负责人配置 zf.yaml 的 workflow.schedule_policy.profiles。",
@@ -357,7 +366,7 @@ export function ScheduleEditor({
                 {tr("保存后启用定时触发", "Enable after saving")}
               </label>
               <div className="sc-preview">
-                <strong>{scheduleRule(job, zh)}</strong> · {tr("启用后预计三次", "Next three if enabled")}
+                <strong>{scheduleRule(job, zh)}</strong> · {tr("启用后预计触发时间", "Upcoming triggers if enabled")}
                 {preview?.next.map((d) => (
                   <div key={d}>
                     {when(d, job.timezone)} · {job.timezone}
@@ -437,8 +446,9 @@ export function ScheduleEditor({
               {label(job.kind, zh)} · {scheduleRule(job, zh)} ·{" "}
               {label(job.mode === "manual" ? "manual" : job.enabled ? "enabled" : "paused", zh)}
             </p>
+            <GrantConfirmation job={job} zh={zh} checked={authorized} check={authorize} />
             {original.id &&
-              changes.map((k) => (
+              changes.filter(k => k !== "agent").map((k) => (
                 <small key={k}>
                   {k} · {String(baseline[k as keyof Job] ?? "—")} → {String(preview.job[k as keyof Job] ?? "—")}
                 </small>
@@ -465,13 +475,13 @@ export function ScheduleEditor({
             </button>
             <button
               type="button"
-              disabled={busy || !preview || (!job.enabled && job.mode !== "manual")}
-              onClick={() => save(job, true)}
+              disabled={busy || !preview || requiresGrant || (!job.enabled && job.mode !== "manual")}
+              onClick={() => save(job, true, preview?.agent_digest)}
             >
               <Play size={14} />
               {tr("保存并执行", "Save & run")}
             </button>
-            <button type="button" className="sc-main" disabled={busy || !preview} onClick={() => save(job, false)}>
+            <button type="button" className="sc-main" disabled={busy || !preview || requiresGrant} onClick={() => save(job, false, preview?.agent_digest)}>
               {tr("确认保存", "Save")}
             </button>
           </>
