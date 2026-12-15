@@ -32,7 +32,7 @@ interface AgentModelPickerProps {
 
 export function AgentModelPicker({ picker, onModelEntry, permissionTier, onPermissionTierChange }: AgentModelPickerProps) {
   const { t, text, language } = useUiPreferences();
-  const { agents, catalogs, provider, model, effort, open, setOpen, select } = picker;
+  const { agents, catalogs, provider, model, effort, open, entry, setEntry, select } = picker;
   const [rail, setRail] = useState<MainBotProviderId | "favorites">(provider);
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState(false);
@@ -41,11 +41,12 @@ export function AgentModelPicker({ picker, onModelEntry, permissionTier, onPermi
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
+  const permissions = useRef<HTMLSelectElement>(null);
   const activeTier = PERMISSION_TIERS.find((tier) => tier.id === permissionTier)!;
   const ShieldIcon = permissionTier === "full" ? ShieldOff : Shield;
   const dialogId = useId();
   const Icon = icons[provider];
-  const close = () => { setOpen(false); trigger.current?.focus(); };
+  const close = () => { setEntry(null); trigger.current?.focus(); };
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -62,23 +63,25 @@ export function AgentModelPicker({ picker, onModelEntry, permissionTier, onPermi
       });
     }
     place();
-    if (!window.matchMedia("(pointer: coarse)").matches) search.current?.focus();
+    setRail(provider); setQuery(""); setExpanded(false);
+    if (entry === "permissions") permissions.current?.focus();
+    else if (!window.matchMedia("(pointer: coarse)").matches) search.current?.focus();
     else panel.current?.focus();
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
     return () => { window.removeEventListener("resize", place); window.removeEventListener("scroll", place, true); };
-  }, [open]);
+  }, [entry]);
 
   useEffect(() => {
     if (!open) return;
     const dismiss = (event: Event) => {
       const node = event.target;
-      if (node instanceof Node && !panel.current?.contains(node) && !trigger.current?.contains(node)) setOpen(false);
+      if (node instanceof Node && !panel.current?.contains(node) && !trigger.current?.contains(node)) setEntry(null);
     };
     document.addEventListener("pointerdown", dismiss);
     document.addEventListener("focusin", dismiss);
     return () => { document.removeEventListener("pointerdown", dismiss); document.removeEventListener("focusin", dismiss); };
-  }, [open, setOpen]);
+  }, [open, setEntry]);
 
   const section = rail === "favorites" || agents.some((agent) => agent.id === rail) ? rail : provider;
   const rows = agents.flatMap((agent) => {
@@ -126,7 +129,7 @@ export function AgentModelPicker({ picker, onModelEntry, permissionTier, onPermi
       title={t("Choose agent and model")} onClick={() => {
         if (open) return close();
         onModelEntry();
-        setRail(provider); setQuery(""); setExpanded(false); setOpen(true);
+        setEntry("model");
       }}>
       <Icon size={15} aria-hidden="true" /><span>{agents.length ? (model?.label || model?.model || providerLabel(provider)) : t("No agents available")}</span>
       {effort && <small>{t(effortNames[effort] || effort)}</small>}<ChevronDown size={13} aria-hidden="true" />
@@ -179,15 +182,17 @@ export function AgentModelPicker({ picker, onModelEntry, permissionTier, onPermi
         ) : <p>{t(focusModel ? "Agent default" : "Select a model")}</p>}
       </div>
       <div className="agent-picker-permissions">
-        <div><small>{t(activeTier.description)}</small>
+        <div><small>{permissionTier === "text" && !picker.supportsText
+          ? t("Text only is unavailable for this agent.") : t(activeTier.description)}</small>
           <a className="provider-link" target="_blank" rel="noopener noreferrer"
             href={`?project=${encodeURIComponent(picker.project)}&page=settings&settings=providers`}>
             {text("chat.manage")}{picker.unavailable.length ? ` · ${picker.unavailable.length} ${text("chat.unavailable")}` : ""} ↗
           </a>
         </div>
-        <label><ShieldIcon size={14} /><select data-testid="mb-permission-select"
+        <label><ShieldIcon size={14} /><select ref={permissions} data-testid="mb-permission-select"
           aria-label={t("Permissions")} value={permissionTier} onChange={(event) => onPermissionTierChange(event.target.value as PermissionTier)}>
-          {PERMISSION_TIERS.map((tier) => <option key={tier.id} value={tier.id}>{t(tier.label)}</option>)}
+          {PERMISSION_TIERS.map((tier) => <option key={tier.id} value={tier.id}
+            disabled={tier.id === "text" && !picker.supportsText}>{t(tier.label)}</option>)}
         </select></label>
       </div>
     </div>, document.body)}

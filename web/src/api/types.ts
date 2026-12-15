@@ -2914,7 +2914,7 @@ export interface AgentSessionRawOutput {
 export interface WebChatTurn {
   started_at?: string;
   ended_at?: string;
-  request?: { checkout_id?: string; payload?: { model?: string; checkout_id?: string } };
+  request?: { checkout_id?: string; payload?: { model?: string; checkout_id?: string; text_only?: boolean } };
   schema_version: "webchat-turn.v1" | string;
   turn_id: string;
   project_id: string;

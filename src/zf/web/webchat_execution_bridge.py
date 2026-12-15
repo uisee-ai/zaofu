@@ -388,9 +388,16 @@ def handle_headless_kanban_agent_chat(
         from zf.web.main_bot_providers import require_provider
 
         try:
-            require_provider(backend, "chat")
+            require_provider(backend, "text_only" if payload.get("text_only") is True else "chat")
         except ValueError as exc:
-            return {"_status_code": 409, "ok": False, "status": "provider_unavailable", "reason": str(exc)}
+            reason = str(exc)
+            kind = "provider_credentials"
+            if "missing_cli" in reason or reason == "Unknown provider":
+                kind = "provider_setup"
+            elif "unsupported_text_only" in reason:
+                kind = "unsupported_text_only"
+            return {"_status_code": 409, "ok": False, "status": "provider_unavailable",
+                    "reason": reason, "error_kind": kind, "inference": "not_started"}
 
     from zf.web.chat_checkout import CheckoutError, resolve_checkout
 

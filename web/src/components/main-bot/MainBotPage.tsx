@@ -110,8 +110,13 @@ export function MainBotPage({
   const [previewSourceHtml, setPreviewSourceHtml] = useState("");
   const [statusBanner, setStatusBanner] = useState<string>("");
 
-  const conversationId = overview?.conversation_id || `kanban-agent:${projectId}`;
   const effectiveThreadId = activeThreadId || overview?.default_thread_id || `kanban:${projectId}`;
+  const activeThread: MainBotThreadSummary | null = useMemo(
+    () => overview?.threads.find((t) => t.thread_id === effectiveThreadId) ?? null,
+    [overview, effectiveThreadId],
+  );
+  const conversationId = (activeThread?.project_id === projectId && activeThread.conversation_id)
+    || overview?.conversation_id || `kanban-agent:${projectId}`;
   const [permissionTier, setPermissionTier] = useThreadPermission(projectId, effectiveThreadId);
   const [draft, setDraft] = useThreadDraft(projectId, effectiveThreadId);
   const workflowScope = JSON.stringify([projectId, conversationId, effectiveThreadId]);
@@ -144,12 +149,9 @@ export function MainBotPage({
   const runInput = useRunInput(projectId, conversationId, effectiveThreadId, checkoutId);
   const receipts = useDeliveryReceipts(projectId, effectiveThreadId);
   const uncertain = receipts.items.find((item) => item.kind === runInput.pending?.mode);
-  const activeThread: MainBotThreadSummary | null = useMemo(
-    () => overview?.threads.find((t) => t.thread_id === effectiveThreadId) ?? null,
-    [overview, effectiveThreadId],
-  );
 
-  const picker = useAgentModelPicker(projectId, effectiveThreadId, activeThread?.latest_backend, snapshot?.runtime.agent_surface?.backends);
+  const textOnly = permissionTier === "text";
+  const picker = useAgentModelPicker(projectId, effectiveThreadId, activeThread?.latest_backend, snapshot?.runtime.agent_surface?.backends, textOnly);
   const { provider, effort: selectedEffort } = picker;
   const selectedModel = picker.model?.model;
 
@@ -481,6 +483,8 @@ export function MainBotPage({
     if (sending || !runtime) return;
     const rawText = draft.trim();
     if (!rawText && chips.length === 0) return;
+    const blocked = runInput.textRestriction(textOnly, picker.supportsText, mode, activeTurn, rawText, chips.length);
+    if (blocked) return flashStatus(blocked);
 
     // Built-in slash commands
     if (rawText === "/compact" || rawText.startsWith("/compact ")) {
@@ -612,6 +616,7 @@ export function MainBotPage({
           thread_key: effectiveThreadId,
           checkout_id: checkoutId,
           source: "main-bot", backend: provider,
+          text_only: textOnly || undefined,
           model: selectedModel || undefined,
           thinking_level: selectedEffort || undefined,
           reasoning_effort: selectedEffort || undefined,
@@ -628,7 +633,7 @@ export function MainBotPage({
       if (result.ok === false) throw new Error(result.reason);
       await Promise.all([loadOverview(), loadRuntime(), loadPendingProposals(), loadCheckpoints(), loadDiff()]);
     } catch (err) {
-      flashStatus(err instanceof Error ? err.message : "Failed to send message");
+      flashStatus(runInput.sendError(err));
       setOptimisticTurns([]);
       setDraft((value) => value || rawText);
       setChips((items) => [...items, ...chips]);
@@ -753,6 +758,8 @@ export function MainBotPage({
         {hasTimeline && <MainBotTimeline
           projectId={projectId}
           turns={renderedTurns}
+          onReviewPermissions={provider === "codex-headless" && permissionTier === "ask" && !sending && !activeTurn
+            ? () => picker.setEntry("permissions") : undefined}
           reviewCards={reviews.cards}
           teamSummary={hasTeamSummary ? <TeamSummary key={workflowScope} team={team}
             open={() => openRightTabByUser("team")} /> : undefined}
