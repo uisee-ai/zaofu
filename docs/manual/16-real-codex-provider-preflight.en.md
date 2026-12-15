@@ -188,6 +188,9 @@ clients require the mounted workspace credential. Guarded CPA clients receive
 an execution grant at admission. Configuring both paths blocks the check.
 The Main Agent model picker uses the managed catalog when a workspace model
 policy applies. Denial never selects a local fallback model.
+For managed Claude turns, the Agent SDK launches the workspace CLI wrapper
+under the same admission and accounting policy as native CLI calls. Standalone
+SDK sessions keep their default executable and credential selection.
 A configured credential still requires a successful inference
 request to establish upstream access.
 

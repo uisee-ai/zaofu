@@ -260,6 +260,53 @@ def test_direct_turns_and_terminal_use_profile_model_without_reserving(managed, 
 
 
 
+@pytest.mark.parametrize("direct", [True, False])
+def test_managed_claude_sdk_admits_once_and_uses_workspace_cli(managed, monkeypatch, direct):
+    import claude_agent_sdk as sdk
+    from zf.web.claude_sdk_headless import ClaudeSdkHeadlessBackend
+
+    config, peer, context, credentials = managed
+    config = replace(config, cpa_model_policy=replace(POLICY, direct=direct),
+                     provider_modes=dict.fromkeys(CLIENTS, "managed_cpa"))
+    binding = config, credentials, context
+    monkeypatch.setattr(execution, "project_binding", lambda _: binding)
+    monkeypatch.setattr(model_catalog, "project_binding", lambda _: binding)
+    monkeypatch.setattr(model_catalog, "options", lambda *_: (list(MODELS), "checked"))
+    monkeypatch.setenv("ZF_CPA_CLAUDE_URL", "https://workspace.invalid")
+    monkeypatch.setenv("ZF_CPA_ACCESS_PATH", "direct" if direct else "guard")
+    monkeypatch.setenv("ZF_CPA_MODEL_GUARD", "0" if direct else "1")
+    monkeypatch.setenv("ZF_KANBAN_AGENT_CLAUDE_DRIVER", "sdk")
+    monkeypatch.delenv("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD", raising=False)
+    key = context.project_root / "fixture-key"
+    if direct:
+        key.write_text("mock-direct-credential")
+    monkeypatch.setattr(cpa_client, "KEY_FILE", key)
+    monkeypatch.setattr("shutil.which", lambda name: str(cpa_client.WRAPPER_BIN / name))
+    seen = []
+
+    async def capture(*, prompt, options):
+        seen.append(options)
+        yield {"content": [{"type": "text", "text": "ok"}], "usage": {"input_tokens": 4, "output_tokens": 1}}
+
+    monkeypatch.setattr(sdk, "query", capture)
+    agent = ClaudeSdkHeadlessBackend(sdk_module=sdk)
+    args = dict(prompt="hello", cwd=context.project_root, system_prompt="test", thread_id="chat",
+                provider_session_id="", on_session_id=lambda _: None, on_message=None, timeout_s=10,
+                permission_profile="project_writer")
+    with pytest.raises(ProviderCallNotStarted):
+        agent.run_turn(**args, model="hidden")
+    assert not seen
+    result = agent.run_turn(**args)
+    assert result.ok and result.usage["_controller_accounted"]
+    options, = seen
+    assert options.cli_path == str(cpa_client.WRAPPER_BIN / "claude")
+    assert options.model == POLICY.defaults["claude-code"]
+    assert options.permission_mode == "default" and callable(options.can_use_tool)
+    assert len(peer.budgets) == (0 if direct else 1)
+    assert options.env == ({} if direct else {cpa_client.GRANT_ENV: peer.budgets[0]["id"]})
+    assert cpa_client.ACTIVE_GRANT.get() is None
+
+
 def test_managed_turn_and_terminal_use_same_selected_model(managed, monkeypatch):
     from tests.test_web_terminal_runtime import FakeBackend, _config
     from zf.web.terminal_service import TerminalService

@@ -14,9 +14,11 @@ import asyncio
 from dataclasses import replace
 import importlib
 import os
+import time
 from pathlib import Path
 from typing import Any, Callable
 
+from zf.integrations.controller.execution import managed_turn
 from zf.web.agent_session_runtime import (
     agent_session_run_cancelled as is_agent_session_run_cancelled,
     run_key,
@@ -138,33 +140,41 @@ class ClaudeSdkHeadlessBackend:
 
         sdk = self._sdk_module or _load_claude_agent_sdk()
         assert sdk is not None
-        return asyncio.run(
-            self._run_sdk_turn(
-                sdk=sdk,
-                prompt=prompt,
-                cwd=cwd,
-                system_prompt=system_prompt,
-                thread_id=thread_id,
-                provider_session_id=provider_session_id,
-                on_session_id=on_session_id,
-                on_message=on_message,
-                timeout_s=timeout_s,
-                model=model,
-                thinking_level=thinking_level,
-                run_id=run_id,
-                run_thread_id=run_thread_id,
-                project_id=project_id,
-                conversation_id=conversation_id,
-                permission_profile=permission_profile,
-                on_permission_request=on_permission_request or self._on_permission_request,
-                strict_read_only=strict_read_only,
-            )
+        return self._admitted_sdk_turn(
+            sdk=sdk, prompt=prompt, cwd=cwd, system_prompt=system_prompt,
+            thread_id=thread_id, provider_session_id=provider_session_id,
+            on_session_id=on_session_id, on_message=on_message, timeout_s=timeout_s,
+            model=model, thinking_level=thinking_level, run_id=run_id, run_thread_id=run_thread_id,
+            project_id=project_id, conversation_id=conversation_id, permission_profile=permission_profile,
+            on_permission_request=on_permission_request or self._on_permission_request,
+            strict_read_only=strict_read_only, execution_deadline=execution_deadline,
         )
+
+    @managed_turn
+    def _admitted_sdk_turn(self, *, execution_deadline: float | None, **kwargs: Any) -> HeadlessTurnResult:
+        """Admit only the SDK branch. The CLI fallback has its own managed turn."""
+        from zf.integrations.controller.model_catalog import configured_client
+        from zf.runtime.provider_credentials import workspace_credential
+        from zf.runtime.provider_usage import ProviderCallNotStarted
+
+        workspace_cli = configured_client(kwargs["cwd"], "claude-code")
+        if workspace_cli:
+            credential = workspace_credential("claude")
+            if not credential or not credential[0]:
+                raise ProviderCallNotStarted("workspace_credential_unavailable")
+
+        async def run() -> HeadlessTurnResult:
+            timeout = None if execution_deadline is None else max(0, execution_deadline - time.monotonic())
+            async with asyncio.timeout(timeout):
+                return await self._run_sdk_turn(workspace_cli=workspace_cli, **kwargs)
+
+        return asyncio.run(run())
 
     async def _run_sdk_turn(
         self,
         *,
         sdk: Any,
+        workspace_cli: bool,
         prompt: str,
         cwd: Path,
         system_prompt: str,
@@ -234,6 +244,13 @@ class ClaudeSdkHeadlessBackend:
             "permission_mode": "bypassPermissions" if permission_profile in _FULL_ACCESS_PROFILES else "default",
             "can_use_tool": can_use_tool,
         }
+        if workspace_cli:
+            from zf.integrations.controller.cpa_client import ACTIVE_GRANT, GRANT_ENV, WRAPPER_BIN
+
+            # The SDK otherwise prefers its bundled executable over the workspace wrapper.
+            option_kwargs["cli_path"] = str(WRAPPER_BIN / "claude")
+            if grant := ACTIVE_GRANT.get():
+                option_kwargs["env"] = {GRANT_ENV: grant}
         if strict_read_only:
             option_kwargs.update(permission_mode="plan", tools=["Read", "Glob", "Grep"])
         if system_prompt.strip():
