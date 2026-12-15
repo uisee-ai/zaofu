@@ -108,7 +108,7 @@ for raw in sys.stdin:
         if mode == "dsh_submit_error":
             send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "transport glitch after submit"}})
             continue
-        if mode == "permission_and_write":
+        if mode in {"permission_and_write", "denied_empty"}:
             perm = call_client("session/request_permission", {
                 "sessionId": sid,
                 "toolCall": {"toolCallId": "tc-1", "title": "edit file", "rawInput": {"path": "inside.txt"}},
@@ -120,6 +120,10 @@ for raw in sys.stdin:
                 ],
             })
             outcome = ((perm or {}).get("result") or {}).get("outcome") or {}
+            if mode == "denied_empty":
+                assert outcome["optionId"] == "opt-deny"
+                send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+                continue
             # Try writing inside workspace AND test traversal rejection.
             traversal = call_client("fs/write_text_file", {"path": "../escaped.txt", "content": "nope"})
             write_res = call_client("fs/write_text_file", {"path": "inside.txt", "content": "ok"})
@@ -158,6 +162,18 @@ def _write_fake_acp(tmp_path: Path) -> str:
     script = tmp_path / "fake_acp.py"
     script.write_text(_FAKE_ACP_SCRIPT, encoding="utf-8")
     return f"{sys.executable} {script}"
+
+
+def test_empty_acp_turn_after_permission_denial_is_not_success(tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_ACP_MODE", "denied_empty")
+    result = AcpHeadlessBackend("dsh", command=_write_fake_acp(tmp_path)).run_turn(
+        prompt="edit", cwd=tmp_path, system_prompt="", thread_id="t1",
+        provider_session_id="", on_session_id=lambda _: None, on_message=None,
+        timeout_s=10, permission_profile="read_only",
+    )
+    assert not result.ok and result.status == "failed"
+    assert "permission" in result.error.lower()
+    assert not (tmp_path / "inside.txt").exists()
 
 
 def test_acp_headless_workspace_writer_auto_approves_and_jails_paths(

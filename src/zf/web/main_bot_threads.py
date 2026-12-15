@@ -11,7 +11,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any, Mapping
 
-from zf.web.agent_conversation_store import AgentConversationStore
+from zf.web.agent_conversation_store import AgentConversationStore, ConversationConflict
 from zf.web.agent_runtime_db import connect, digest_json, dumps, loads, transaction, utc_now
 
 
@@ -327,6 +327,7 @@ class MainBotThreadMetaStore:
         conversation_id: str = "",
         thread_id: str = "",
         limit: int = 30,
+        message_ids: set[str] | None = None,
     ) -> list[dict[str, Any]]:
         cleaned = re.sub(r"[^\w\u4e00-\u9fff]+", " ", str(query or "")).strip()
         if not cleaned:
@@ -336,31 +337,89 @@ class MainBotThreadMetaStore:
         conn = connect(self.state_dir)
         try:
             _ensure_main_bot_tables(conn)
-            where = ["project_id = ?", "main_bot_message_fts MATCH ?"]
-            params: list[Any] = [project_id, fts_query]
+            where = ["project_id = ?", """EXISTS (
+                SELECT 1 FROM webchat_message m
+                WHERE m.message_id = main_bot_message_fts.message_id AND m.hidden = 0
+                  AND m.project_id = main_bot_message_fts.project_id
+                  AND m.thread_id = main_bot_message_fts.thread_id
+            )"""]
+            params: list[Any] = [project_id]
             if conversation_id:
                 where.append("conversation_id = ?")
                 params.append(conversation_id)
             if thread_id:
                 where.append("thread_id = ?")
                 params.append(thread_id)
-            params.append(max(1, min(int(limit), 100)))
+            if message_ids is not None:
+                where.append("message_id IN (SELECT value FROM json_each(?))")
+                params.append(dumps(sorted(message_ids)))
+            cap = max(1, min(int(limit), 100))
+            filters = " AND ".join(where)
             rows = conn.execute(
-                f"""
-                SELECT message_id, project_id, conversation_id, thread_id, role,
+                f"""SELECT message_id, project_id, conversation_id, thread_id, role,
                        snippet(main_bot_message_fts, 5, '<mark>', '</mark>', '…', 20) AS snippet
-                FROM main_bot_message_fts
-                WHERE {' AND '.join(where)}
-                ORDER BY bm25(main_bot_message_fts)
-                LIMIT ?
-                """,
-                params,
+                FROM main_bot_message_fts WHERE {filters} AND main_bot_message_fts MATCH ?
+                ORDER BY bm25(main_bot_message_fts) LIMIT ?""", (*params, fts_query, cap),
             ).fetchall()
-            return [dict(r) for r in rows]
+            hits = {row["message_id"]: dict(row) for row in rows}
+            # FTS5 treats an adjacent CJK phrase and an ASCII code as one
+            # token. Supplement ranked hits with bounded literal excerpts.
+            if len(hits) < cap and " " not in cleaned:
+                extras = conn.execute(
+                    f"""SELECT message_id, project_id, conversation_id, thread_id, role,
+                        substr(content, max(1, instr(lower(content), lower(?)) - 60), 180) AS snippet
+                    FROM main_bot_message_fts WHERE {filters}
+                        AND instr(lower(content), lower(?)) > 0 ORDER BY rowid DESC LIMIT ?""",
+                    (cleaned, *params, cleaned, cap),
+                )
+                for row in extras:
+                    hits.setdefault(row["message_id"], dict(row))
+            return list(hits.values())[:cap]
         except sqlite3.OperationalError:
             return []
         finally:
             conn.close()
+
+    def search_threads(self, *, project_id: str, query: str, thread_id: str, limit: int) -> list[dict]:
+        """Resolve shared messages against each fork's visible prefix without copying content."""
+        threads = self.list_threads(project_id=project_id)
+        available = {t["thread_id"]: t for t in threads}
+        cap = max(1, min(limit, 100))
+        store = AgentConversationStore(self.state_dir)
+
+        def message_ids(thread: dict) -> set[str]:
+            try:
+                return store.thread_message_ids(
+                    project_id=project_id, conversation_id=thread["conversation_id"], thread_id=thread["thread_id"],
+                )
+            except ConversationConflict:
+                return set()
+
+        if thread_id:
+            if thread_id not in available:
+                return []
+            thread = available[thread_id]
+            matches = self.search_fts(project_id=project_id, query=query, limit=cap,
+                                      conversation_id=thread["conversation_id"], message_ids=message_ids(thread))
+            return [{**hit, "thread_id": thread_id, "thread_title": thread["title"]} for hit in matches]
+
+        hits = self.search_fts(project_id=project_id, query=query, limit=cap)
+        results = [{**hit, "thread_title": available[hit["thread_id"]]["title"]}
+                   for hit in hits if hit["thread_id"] in available]
+        # A full page of direct hits takes precedence over inherited duplicates.
+        if not results or len(results) >= cap:
+            return results
+        for fork in threads:
+            if not fork["parent_thread_id"]:
+                continue
+            visible = message_ids(fork)
+            for hit in hits:
+                if (hit["thread_id"] in available and hit["thread_id"] != fork["thread_id"]
+                        and hit["message_id"] in visible):
+                    results.append({**hit, "thread_id": fork["thread_id"], "thread_title": fork["title"]})
+                    if len(results) >= cap:
+                        return results
+        return results
 
     def _backfill_fts_if_needed(self, project_id: str) -> None:
         conn = connect(self.state_dir)

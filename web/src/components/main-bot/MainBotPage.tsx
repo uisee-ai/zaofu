@@ -37,7 +37,7 @@ import {
 import type { RecentEvent, Snapshot, WebChatInteraction } from "../../api/types";
 import { allBoardTasks } from "../../app/shared";
 import type { TerminalHandoffRequest } from "../terminal/TerminalDrawer";
-import { useAgentModelPicker, useThreadPermission } from "./useAgentModelPicker";
+import { rememberForkSettings, useAgentModelPicker, useThreadPermission } from "./useAgentModelPicker";
 import { MainBotComposer } from "./MainBotComposer";
 import { CompareCandidates } from "./CompareCandidates";
 import { TeamPanel, TeamSummary } from "./TeamPanel";
@@ -684,6 +684,7 @@ export function MainBotPage({
       const res = await forkWebChatMessage(projectId, turn.messageId, `Fork · ${(activeThread?.title || "Chat").slice(0, 28)}`);
       const id = String((res.thread as Record<string, unknown> | undefined)?.thread_id || "");
       if (!id) throw new Error(t("Fork did not return a thread."));
+      rememberForkSettings(projectId, id, { provider, model: selectedModel || "", effort: selectedEffort }, permissionTier);
       await loadOverview();
       setActiveThreadId(id);
     } catch (err) {

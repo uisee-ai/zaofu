@@ -63,6 +63,28 @@ def approval_artifact_refs(
     return refs
 
 
+def verify_review_task_map(
+    payload: Mapping[str, Any], package: Mapping[str, Any], port: Mapping[str, Any], *,
+    state_dir: Path, project_root: Path | None,
+) -> None:
+    """Accept a fanout copy only when it matches the immutable port in the same run."""
+    from zf.runtime.call_result_envelope import canonical_json_sha256
+
+    declared = str(payload.get("task_map_ref") or "")
+    run = payload.get("workflow_run_id") or payload.get("trace_id")
+    if run and run != package["workflow_run_id"]:
+        raise ValueError("plan package workflow mismatch")
+    if declared == port["ref"]:
+        return
+    bound = json.loads(read_preview_artifact(
+        port["ref"], digest=port["sha256"], state_dir=state_dir, project_root=project_root))
+    incoming = json.loads(read_preview_artifact(
+        declared, state_dir=state_dir, project_root=project_root))
+    if (not run or not isinstance(bound, dict) or not isinstance(bound.get("tasks"), list)
+            or canonical_json_sha256(incoming) != canonical_json_sha256(bound)):
+        raise ValueError("plan package task map mismatch")
+
+
 def preview_package_artifacts(
     payload: Mapping[str, Any], *, state_dir: Path, project_root: Path | None,
 ) -> tuple[list[dict[str, str]], str]:
@@ -121,10 +143,7 @@ def preview_package_artifacts(
         ports = [*package["produced"], *package["inherited"]]
         task_map = next((p for p in ports if p["logical_name"] == "task_map"), None)
         if task_map and payload.get("task_map_ref"):
-            expected = preview_artifact_path(str(payload["task_map_ref"]), state_dir=state_dir, project_root=project_root)
-            actual = preview_artifact_path(task_map["ref"], state_dir=state_dir, project_root=project_root)
-            if expected != actual:
-                raise ValueError("plan package task map mismatch")
+            verify_review_task_map(payload, package, task_map, state_dir=state_dir, project_root=project_root)
         return [{"name": p["logical_name"], "ref": p["ref"], "sha256": p["sha256"]} for p in ports], ""
     except (OSError, ValueError, KeyError, TypeError) as exc:
         return [], str(exc)

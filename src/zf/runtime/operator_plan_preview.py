@@ -167,7 +167,10 @@ def build_plan_preview(
         })
     content_kind = ("full_plan" if plan_ref else "digest_only") if markdown else "unavailable"
     digest_markdown, _, _ = _plan_markdown(state_dir, project_root=project_root, refs=[digest_ref])
-    task_map_digest = next((p["sha256"] for p in artifacts if p["name"] == "task_map"), "")
+    map_port = next((p for p in artifacts if p["name"] == "task_map"), None)
+    task_map_digest = map_port["sha256"] if map_port else ""
+    if map_port:
+        task_map_ref = map_port["ref"]
     task_map_summary = _task_map_summary(
         state_dir,
         project_root=project_root,
@@ -385,7 +388,14 @@ def _task_map_summary(
         validation = validation if isinstance(validation, dict) else {}
         commands = validation.get("commands")
         commands = commands if isinstance(commands, list) else []
-        verification = str(task.get("verification") or "")
+        raw_verification = task.get("verification")
+        if isinstance(raw_verification, list):
+            verification = "\n".join(
+                str(item.get("command") or "") if isinstance(item, dict) else str(item)
+                for item in raw_verification
+            )
+        else:
+            verification = str(raw_verification or "")
         if not verification:
             verification = "\n".join(
                 str(command.get("command") or "")
@@ -396,7 +406,7 @@ def _task_map_summary(
             "task_id": str(task.get("task_id") or task.get("id") or ""),
             "title": str(task.get("title") or task.get("summary") or ""),
             "root_owner_class": str(task.get("root_owner_class") or ""),
-            "owner_role": str(task.get("owner_role") or ""),
+            "owner_role": str(task.get("owner_role") or task.get("role") or ""),
             "wave": str(task.get("wave") or ""),
             "blocked_by": ", ".join(
                 str(item)

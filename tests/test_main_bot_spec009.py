@@ -462,6 +462,7 @@ def test_approved_prd_fast_path_skips_scan_in_preview_and_workflow_request(
         assert s_body["preflight"] == "ready", s_body["preflight_errors"]
         assert s_body["scope"] == (["docs/prd/"] if inline else ["docs/prd/fast-path.md"])
         assert "AC-001" in " ".join(s_body["acceptance"])
+        assert [line.split(":")[0] for line in s_body["acceptance"]] == ["AC-001", "AC-002"]
         assert s_body["task_contract_digest"]
         assert not any(e.type == "workflow.invoke.requested" for e in EventLog(state / "events.jsonl").read_all())
         for stale in ({"route_id": "unknown-route"}, {"request_id": "missing-request"}):
@@ -577,9 +578,15 @@ def test_approved_prd_fast_path_skips_scan_in_preview_and_workflow_request(
             "markdown": "# Fast path v2", "revises_revision": 1, "revises_digest": v1["artifact_digest"],
         }).json()
         assert client.get(f"/api/projects/default/workflow-requests/{req_id}").json()["prd_blocker"]
+        def proposal_status():
+            inbox = client.get("/api/projects/default/operator/inbox").json()
+            return next(x["status"] for x in inbox["items"] if x.get("request_id") == req_id)
+
+        assert proposal_status() == "superseded"
         reject_stale_tab("prd_revision_stale")
         assert client.post(path + "/withdraw", json=revision).status_code == 403
         assert client.post(path + "/withdraw", json=revision, headers=headers).status_code == 200
+        assert proposal_status() == "pending"
         reject_stale_tab("prd_review_required")
         detail = client.get(f"/api/projects/default/workflow-requests/{req_id}").json()
         assert not detail["prd_blocker"]

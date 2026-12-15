@@ -717,6 +717,11 @@ export function MainBotComposer({
           </div>
         )}
 
+        {permissionTier !== "full" && /\bprd\b|需求文档/i.test(draft) && (
+          <small className="mb-muted" role="status">
+            {t("This mode can draft a PRD. Review and publish it manually.")}
+          </small>
+        )}
         <textarea
           ref={textareaRef}
           className="mb-composer-input"

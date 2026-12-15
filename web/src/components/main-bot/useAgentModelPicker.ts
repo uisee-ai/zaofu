@@ -19,6 +19,13 @@ function remember(key: string, value: string) {
   try { localStorage.setItem(key, value); } catch { /* Private mode can reject storage. */ }
 }
 
+export function rememberForkSettings(project: string, thread: string, choice: Choice, tier: PermissionTier) {
+  const scope = JSON.stringify([project, thread]);
+  remember("zf.chat.model.v1:" + scope, JSON.stringify(choice));
+  // Never propagate Full Access to a newly created thread.
+  remember("zf.chat.mode.v1:" + scope, tier === "plan" || tier === "text" ? tier : "ask");
+}
+
 export function useThreadPermission(project: string, thread: string) {
   const key = "zf.chat.mode.v1:" + JSON.stringify([project, thread]);
   const [mode, set] = useState<{key:string; tier:PermissionTier}>();

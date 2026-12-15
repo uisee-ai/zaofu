@@ -245,7 +245,7 @@ def build_main_bot_router(
         threads = meta_store.list_threads(
             project_id=project_id,
             conversation_id=conversation_id,
-            include_archived=include_archived,
+            include_archived=True,
         )
         turns_store = AgentTurnStore(ctx.state_dir)
         heads: dict[str, dict[str, Any]] = {}
@@ -270,7 +270,7 @@ def build_main_bot_router(
             for peer_thread in meta_store.list_threads(
                 project_id=other_pid,
                 conversation_id=other_conv,
-                include_archived=include_archived,
+                include_archived=True,
             ):
                 ptid = str(peer_thread.get("thread_id") or "")
                 if ptid and ptid != peer_placeholder and ptid not in seen_tids:
@@ -329,6 +329,9 @@ def build_main_bot_router(
         counts = {"needs_you": 0, "working": 0, "pinned": 0, "active": 0, "settled": 0, "archived": 0}
         for meta in threads:
             if meta.get("scope_kind") in {"subagent", "side_chat"}:
+                continue
+            if not include_archived and meta.get("archived"):
+                counts["archived"] += 1
                 continue
             tid = meta["thread_id"]
             t_turns = turns_by_thread.get(tid, [])
@@ -489,7 +492,7 @@ def build_main_bot_router(
     ) -> JSONResponse:
         ctx = resolve_ctx(project_id)
         meta = MainBotThreadMetaStore(ctx.state_dir)
-        items = meta.search_fts(
+        items = meta.search_threads(
             project_id=project_id,
             query=q,
             thread_id=thread_id,
@@ -498,7 +501,7 @@ def build_main_bot_router(
         peer_pid = alias_project_id(project_id)
         if peer_pid and len(items) < limit:
             seen = {(i.get("message_id"), i.get("thread_id")) for i in items}
-            for item in meta.search_fts(
+            for item in meta.search_threads(
                 project_id=peer_pid,
                 query=q,
                 thread_id=thread_id,

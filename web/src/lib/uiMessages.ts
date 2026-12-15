@@ -454,7 +454,7 @@ export const CHINESE_MESSAGES: Record<string, string> = {
   "No output yet": "尚无输出", "Service changed. Check the address and open it again.": "服务已变更，请核对地址后重新打开。",
   "Command exited. Check the logs.": "命令已退出，请查看日志。",
   "This host cannot verify that the environment is idle. Setup requires Linux procfs. You can keep editing.": "本机无法核实环境是否空闲，准备操作需要 Linux procfs。可继续编辑。",
-  "Add scripts.dev or scripts.start to package.json to run a service. You can keep editing.": "可先直接编辑。在 package.json 中声明 scripts.dev 或 scripts.start 后即可启动服务。",
+  "No launch command detected for this worktree. Auto-detection checks package.json for dev or start. For other projects, run the project command in a terminal. The Dashboard stays available.": "当前工作树未检测到服务启动命令。这里会识别 package.json 的 dev 或 start 脚本。其他项目可按项目说明在终端启动，Dashboard 仍可正常使用。",
   "Runs Bash here with your user permissions. It can download dependencies and modify files.": "将在此目录以当前用户权限运行 Bash，可能下载依赖或修改文件。",
   "Runs this shell command with your user permissions. It can modify files and open network ports. Use HOST=127.0.0.1 and PORT for the local service.": "将以当前用户权限运行 Shell 命令，可能修改文件或开放网络端口。请让服务使用 HOST=127.0.0.1 和分配的 PORT。",
   "Remember for this worktree and version until I switch away": "切换前记住此工作树当前版本的许可",

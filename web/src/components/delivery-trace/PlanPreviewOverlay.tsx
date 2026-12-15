@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Check, X, MessageSquare } from "lucide-react";
 import "./planOwnerResponse.css";
 import type { PlanPreview } from "../../api/types";
+import { planEvidenceIncomplete } from "./planReviewModel";
 import { usePlanReviewBody } from "./usePlanReviewBody";
 import { MarkdownText } from "../agent-session/MarkdownText";
 const PlanReviewReader = lazy(() => import("./PlanReviewReader"));
@@ -27,7 +28,9 @@ export function PlanPreviewOverlay({
   ownerDecision,
   decisionReady,
   actionKey,
+  readOnly = false,
 }: {
+  readOnly?: boolean;
   projectId?: string;
   preview: PlanPreview | null;
   loading: boolean;
@@ -66,17 +69,18 @@ export function PlanPreviewOverlay({
   };
   useEffect(() => { const element = modal.current; element?.showModal(); return () => element?.close(); }, []);
   const planId = preview?.plan_id || "";
-  const disabled = Boolean((actionKey && busy.endsWith(`:${actionKey}`)) || (planId && busy.endsWith(`:${planId}`)));
+  const disabled = readOnly || Boolean((actionKey && busy.endsWith(`:${actionKey}`)) || (planId && busy.endsWith(`:${planId}`)));
   const isPrdPlan = preview?.stage_id === "prd-plan"
     || preview?.pdd_id?.startsWith("TASK-")
     || preview?.trace_id?.includes("-prd-");
+  const incomplete = Boolean(bodyError || (preview && planEvidenceIncomplete(preview)));
   return (
     <dialog ref={modal} className={`plan-preview-overlay${focused ? " is-focused" : ""}`} aria-label={uiText("Plan preview")} onCancel={(event) => { event.preventDefault(); if (!reviewBusy) onClose(); }}>
       <div className="plan-preview-toolbar">
         <div>
-          <strong>{preview?.content_profile === "derived_plan_full" ? "完整 PRD Preview" : isPrdPlan ? "PRD Plan Preview" : "Plan Preview"}</strong>
+          <strong>{preview?.content_profile === "derived_plan_full" ? uiText("Full PRD preview") : isPrdPlan ? uiText("PRD execution plan") : uiText("Plan preview")}</strong>
           <span className="mono">{planId || "loading"}</span>
-          <span>{preview?.status === "pending" ? uiText("Pending approval") : preview?.status || "加载中"}</span>
+          <span>{readOnly && <>{uiText("Read only")} · </>}{preview?.status === "pending" ? uiText("Pending approval") : preview?.status || "加载中"}</span>
           {preview?.content_profile === "derived_plan_full" && preview.markdown ? (
             <span className="muted">{uiText("Document")} {preview.markdown.length.toLocaleString()} 字符 · Task Map 为辅助拆分</span>
           ) : null}
@@ -86,11 +90,11 @@ export function PlanPreviewOverlay({
             {focused ? uiText("Return to review") : uiText("Focus reading")}
           </button>
           <button type="button" className="delivery-action-button" aria-expanded={showContext} onClick={() => setShowContext(!showContext)}>{uiText("Engineering context")}</button>
-          {!ownerDecision && <button type="button" className="delivery-action-button" onClick={onApprove} disabled={!preview || preview.status !== "pending" || !decisionReady || disabled || reviewBusy || loading || preview.content_kind === "unavailable"}>
+          {!readOnly && !ownerDecision && <button type="button" className="delivery-action-button plan-confirm" onClick={onApprove} disabled={!preview || preview.status !== "pending" || !decisionReady || disabled || reviewBusy || loading || incomplete}>
             <Check size={14} /> {uiText("Approve")}
           </button>
           }
-          {!ownerDecision && <>
+          {!readOnly && !ownerDecision && <>
           <input
             value={rejectReason}
             placeholder={uiText("reject reason")}
@@ -101,10 +105,10 @@ export function PlanPreviewOverlay({
             <X size={14} /> {uiText("Reject")}
           </button>
           </>}
-          <button type="button" className="delivery-action-button" onClick={editing ? onRead : onRepair} disabled={!preview || disabled || reviewBusy}>
+          {!readOnly && <button type="button" className="delivery-action-button" onClick={editing ? onRead : onRepair} disabled={!preview || disabled || reviewBusy}>
             <MessageSquare size={14} /> {editing ? uiText("Return to review") : uiText("Quote to edit")}
-          </button>
-          <button type="button" className="icon-button" title={uiText("Close preview")} onClick={onClose} disabled={reviewBusy}>
+          </button>}
+          <button type="button" className="icon-button" data-close-preview title={uiText("Close preview")} onClick={onClose} disabled={reviewBusy}>
             <X size={16} />
           </button>
         </div>
@@ -125,7 +129,13 @@ export function PlanPreviewOverlay({
               提交答复并重新规划
             </button>
           </section>}
-          {!loading && preview?.content_kind === "digest_only" && <p role="status">仅有计划摘要，尚未绑定完整 Plan 正文。</p>}
+          {!loading && preview?.artifacts_error && <p className="plan-review-notice" role="alert">
+            暂不能批准。当前计划的材料未通过校验，请检查工程上下文并重新打开预览。{preview.artifacts_error}
+          </p>}
+          {!loading && !preview?.artifacts_error && preview?.content_kind === "digest_only" && <p className="plan-review-notice" role="status">
+            {incomplete ? "仅有计划摘要，尚未绑定完整 Plan 正文。任务图未通过完整性检查，暂不能批准。"
+              : "当前为任务图规划，未附独立计划正文。请核对任务、验收条件和材料后再决定。"}
+          </p>}
           {!loading && preview?.content_kind === "unavailable" && <p role="alert">完整计划不可用：{preview.content_error || "未找到可读正文"}</p>}
           {bodyError && <p role="alert">审阅正文读取失败：{bodyError}</p>}
           {bodyLoading && <p role="status">正在读取审阅正文，其他视图仍可使用…</p>}
@@ -136,7 +146,7 @@ export function PlanPreviewOverlay({
           </Suspense>}
         </main>
         <aside className="plan-preview-context" hidden={!showContext}>
-          <p className="muted">{editing ? "选中文字，点击「引用到 Agent」说明修改要求，检查 Diff 后 Apply。" : "点击上方「引用编辑」，可选段并通过 Agent 修改。"}</p>
+          {!readOnly && <p className="muted">{editing ? "选中文字，点击「引用到 Agent」说明修改要求，检查 Diff 后 Apply。" : "点击上方「引用编辑」，可选段并通过 Agent 修改。"}</p>}
           <dl className="plan-approval-meta">
             <div><dt>{uiText("Document")}</dt><dd>{planContentKindLabel(preview)}</dd></div>
             <div><dt>内容契约</dt><dd>{planContentProfileLabel(preview?.content_profile)}</dd></div>
@@ -202,7 +212,6 @@ export function PlanPreviewOverlay({
             <summary>完整 Task Map 详情</summary>
             <MarkdownText content={preview.task_map_markdown} />
           </details>}
-          {preview?.artifacts_error && <p role="alert">计划附件不可用：{preview.artifacts_error}</p>}
           {(preview?.artifacts?.length ?? 0) > 0 && <nav aria-label={uiText("Plan artifacts")}>
             <h3>工程附件（同版）</h3>
             {preview?.artifacts?.map((artifact) => <p key={artifact.name}>

@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { PlanPreview } from "../../api/types";
+import { PlanTaskOutline } from "./PlanTaskOutline";
 import { BookOpen, Code, Download } from "lucide-react";
 import { DocumentMarkdown } from "../agent-session/DocumentMarkdown";
 import { parsePlanMarkdown, planMarkdownPages } from "./planMarkdownPages";
@@ -6,7 +8,7 @@ import { useDocumentSearch } from "./useDocumentSearch";
 import { documentReferences } from "../agent-session/documentReferences";
 import { planDocumentSections } from "./planDocumentSections";
 
-export default function PlanMarkdownDocument({ content, reviewContent = "", initialAnchor = "", onAnchorChange, statusLine }: { statusLine?: string; content: string; reviewContent?: string; initialAnchor?: string; onAnchorChange?: (anchor: string) => void }) {
+export default function PlanMarkdownDocument({ content, reviewContent = "", initialAnchor = "", onAnchorChange, statusLine, outline }: { outline?: PlanPreview["task_map_summary"]; statusLine?: string; content: string; reviewContent?: string; initialAnchor?: string; onAnchorChange?: (anchor: string) => void }) {
   const tree = useMemo(() => parsePlanMarkdown(content), [content]);
   const pages = useMemo(() => planMarkdownPages(content, tree), [content, tree]);
   const definitions = useMemo(() => documentReferences(pages.filter(page => !page.plain).map(page => page.markdown)), [pages]);
@@ -92,7 +94,7 @@ export default function PlanMarkdownDocument({ content, reviewContent = "", init
             {showSource ? <BookOpen size={14} aria-hidden="true" /> : <Code size={14} aria-hidden="true" />}
             <span>{showSource ? "格式化阅读" : "查看源码"}</span>
           </button>
-          <button type="button" className="delivery-action-button" aria-label="下载 Markdown" title="下载原始 Plan Markdown" onClick={() => download()}>
+          <button type="button" className="delivery-action-button" aria-label="下载 Markdown" title={outline ? "下载已绑定的计划摘要" : "下载原始 Plan Markdown"} onClick={() => download()}>
             <Download size={14} aria-hidden="true" /><span>下载 Markdown</span>
           </button>
           {reviewContent && <button type="button" className="delivery-action-button" aria-label="下载审核包" title="下载审核包" onClick={() => download(true)}>
@@ -105,8 +107,12 @@ export default function PlanMarkdownDocument({ content, reviewContent = "", init
           ? showSource
             ? <pre className="plan-preview-markdown plan-document-source">{content}</pre>
             : <>
+              {outline && <PlanTaskOutline tasks={outline.tasks} />}
               {reviewContent ? <details className="plan-review-card"><summary>人工审批摘要与工程审计</summary><DocumentMarkdown className="plan-preview-markdown plan-review-dossier" content={reviewContent} /></details> : null}
-              <ContinuousPlanBody sections={sections} documentPages={pages} anchor={anchor} scrollPane={scrollPane} definitions={definitions} searching={Boolean(search.trim())} />
+              {outline && !search && !anchor ? <details className="plan-review-card">
+                <summary>原始摘要与机械预检</summary>
+                <pre className="plan-document-source">{content}</pre>
+              </details> : <ContinuousPlanBody sections={sections} documentPages={pages} anchor={anchor} scrollPane={scrollPane} definitions={definitions} searching={Boolean(search.trim())} />}
             </>
           : <>
             {current.plain && !showSource && <p className="muted" role="status">当前段以原文显示；全文可下载。</p>}
