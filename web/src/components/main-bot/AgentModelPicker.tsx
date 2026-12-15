@@ -3,9 +3,8 @@ import { createPortal } from "react-dom";
 import { Asterisk, Check, ChevronDown, CircleDashed, Orbit, Search, Shield, ShieldOff, SquareTerminal, Star, Waves } from "lucide-react";
 import type { MainBotModelOption } from "../../api/mainBotClient";
 import { useUiPreferences } from "../../app/UiPreferences";
-import { PERMISSION_TIERS, type PermissionTier, providerLabel, type MainBotProviderId } from "./types";
+import { MAIN_BOT_PROVIDERS, PERMISSION_TIERS, type PermissionTier, providerLabel, type MainBotProviderId } from "./types";
 import { modelEffort, type AgentModelPickerState } from "./useAgentModelPicker";
-import { providerReason } from "./ProviderOptions";
 import "./agent-model-picker.css";
 
 const icons = {
@@ -31,9 +30,9 @@ interface AgentModelPickerProps {
 }
 
 export function AgentModelPicker({ picker, onModelEntry, permissionTier, onPermissionTierChange }: AgentModelPickerProps) {
-  const { t, text, language } = useUiPreferences();
+  const { t, text } = useUiPreferences();
   const { agents, catalogs, provider, model, effort, open, setOpen, select } = picker;
-  const [rail, setRail] = useState<MainBotProviderId | "favorites">(provider);
+  const [rail, setRail] = useState<MainBotProviderId | "favorites" | null>(null);
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState(false);
   const [favorites, setFavorites] = useState(readFavorites);
@@ -54,7 +53,7 @@ export function AgentModelPicker({ picker, onModelEntry, permissionTier, onPermi
       if (!anchor) return;
       const r = anchor.getBoundingClientRect();
       const inset = 8;
-      const width = Math.min(510, window.innerWidth - inset * 2);
+      const width = panel.current?.offsetWidth ?? 0;
       setPosition({
         left: Math.max(inset, Math.min(r.right - width, window.innerWidth - width - inset)),
         bottom: window.innerHeight - r.top + 6,
@@ -62,7 +61,7 @@ export function AgentModelPicker({ picker, onModelEntry, permissionTier, onPermi
       });
     }
     place();
-    if (!window.matchMedia("(pointer: coarse)").matches) search.current?.focus();
+    if (search.current && !window.matchMedia("(pointer: coarse)").matches) search.current.focus();
     else panel.current?.focus();
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
@@ -80,7 +79,10 @@ export function AgentModelPicker({ picker, onModelEntry, permissionTier, onPermi
     return () => { document.removeEventListener("pointerdown", dismiss); document.removeEventListener("focusin", dismiss); };
   }, [open, setOpen]);
 
-  const section = rail === "favorites" || agents.some((agent) => agent.id === rail) ? rail : provider;
+  const section = rail && (rail === "favorites" || agents.some((agent) => agent.id === rail)) ? rail : provider;
+  const blocked = section === provider && picker.blocked;
+  const selected = picker.detected?.find(row => row.id === provider);
+  const signIn = (selected?.reasons?.chat || selected?.login) === "login_required";
   const rows = agents.flatMap((agent) => {
     if (section !== "favorites" && section !== agent.id) return [];
     return (catalogs[agent.id]?.models ?? []).filter((item) =>
@@ -122,30 +124,37 @@ export function AgentModelPicker({ picker, onModelEntry, permissionTier, onPermi
   return <>
     <button ref={trigger} type="button" className="agent-picker-trigger" aria-haspopup="dialog" aria-expanded={open}
       aria-controls={open ? dialogId : undefined} data-testid="agent-model-picker"
-      aria-label={[t("Choose agent and model"), providerLabel(provider), model?.label, effort].filter(Boolean).join(" · ")}
-      title={t("Choose agent and model")} onClick={() => {
+      aria-label={[t("Choose agent and model"), picker.blocked || picker.label, model?.label, effort].filter(Boolean).join(" · ")}
+      title={picker.blocked || t("Choose agent and model")} onClick={() => {
         if (open) return close();
         onModelEntry();
-        setRail(provider); setQuery(""); setExpanded(false); setOpen(true);
+        setRail(null); setQuery(""); setExpanded(false); setOpen(true);
       }}>
-      <Icon size={15} aria-hidden="true" /><span>{agents.length ? (model?.label || model?.model || providerLabel(provider)) : t("No agents available")}</span>
+      <Icon size={15} aria-hidden="true" /><span>{picker.blocked || model?.label || model?.model || picker.label}</span>
       {effort && <small>{t(effortNames[effort] || effort)}</small>}<ChevronDown size={13} aria-hidden="true" />
     </button>
     {open && createPortal(<div ref={panel} role="dialog" tabIndex={-1} aria-label={t("Choose agent and model")} id={dialogId}
       className="agent-picker-panel" style={position} onKeyDown={handleKey}>
       <div className="agent-picker-rail" role="group" aria-label={t("Agent")}>
-        {[{ id: "favorites" as const, label: t("Favorites") }, ...agents].map(({ id, label }) => {
+        {[{ id: "favorites" as const, label: t("Favorites") }, ...MAIN_BOT_PROVIDERS].map(({ id, label }) => {
           const Glyph = id === "favorites" ? Star : icons[id];
-          return <button key={id} type="button" title={label} aria-label={label} aria-pressed={section === id} onClick={() => {
-            setRail(id); setQuery(""); setExpanded(false);
-          }}><Glyph size={18} aria-hidden="true" /></button>;
-        })}
-        {picker.unavailable.map(({ id, label }) => {
-          const Glyph = icons[id];
-          const hint = label + " · " + providerReason(picker.detected?.find(p => p.id === id)?.reasons?.chat, language === "zh-CN");
-          return <button key={id} type="button" disabled aria-label={hint} title={hint}><Glyph size={17} aria-hidden="true" /></button>;
+          const reason = id === "favorites" ? "" : picker.reasonFor(id);
+          const hint = reason ? label + " · " + reason : label;
+          return <button key={id} type="button" disabled={!!reason} title={hint} aria-label={hint}
+            aria-pressed={section === id} onClick={() => { setRail(id); setQuery(""); setExpanded(false); }}>
+            <Glyph size={16} aria-hidden="true" />
+            <span>{label}{reason && picker.detected && <small>{reason}</small>}</span>
+          </button>;
         })}
       </div>
+      {blocked ? <div className="agent-picker-blocked">
+        <Icon size={24} aria-hidden="true" />
+        <strong role="status">{blocked}</strong>
+        {picker.detected && <p>{text(signIn ? "chat.signIn" : "chat.otherProvider")}</p>}
+        <button type="button" disabled={picker.checking} onClick={() => { panel.current?.focus(); picker.recheck(); }}>
+          {text(picker.checking ? "settings.checking" : "settings.recheck")}
+        </button>
+      </div> : <>
       <div className="agent-picker-center">
         <label className="agent-picker-search"><Search size={15} aria-hidden="true" />
           <input ref={search} value={query} onChange={(e) => setQuery(e.target.value)} aria-label={t("Search models")} placeholder={t("Search models")} />
@@ -178,11 +187,12 @@ export function AgentModelPicker({ picker, onModelEntry, permissionTier, onPermi
           }}>{t(effortNames[level] || level)}{level === effort && <Check size={14} />}</button>,
         ) : <p>{t(focusModel ? "Agent default" : "Select a model")}</p>}
       </div>
+      </>}
       <div className="agent-picker-permissions">
         <div><small>{t(activeTier.description)}</small>
           <a className="provider-link" target="_blank" rel="noopener noreferrer"
             href={`?project=${encodeURIComponent(picker.project)}&page=settings&settings=providers`}>
-            {text("chat.manage")}{picker.unavailable.length ? ` · ${picker.unavailable.length} ${text("chat.unavailable")}` : ""} ↗
+            {text("chat.manage")}{picker.unavailableCount ? ` · ${picker.unavailableCount} ${text("chat.unavailable")}` : ""} ↗
           </a>
         </div>
         <label><ShieldIcon size={14} /><select data-testid="mb-permission-select"

@@ -5,8 +5,11 @@ async function entry(page: Page, mode: "controller_session" | "remote_passcode" 
     show_welcome: true, step: 1, primary_backend: "claude-code", mixed_available: true,
     mixed_enabled: false, private_project_root: "/srv/private",
     backends: [
-      { id: "claude-code", detected: false, note: "推荐 · 默认", path: "" },
+      { id: "claude-code", detected: true, note: "推荐 · 默认", path: "/usr/bin/claude" },
       { id: "codex", detected: true, path: "/srv/a-long-directory-for-testing-path-wrapping/bin/codex" },
+      { id: "dsh", detected: false, label: "DeepSeek Harness", commands: ["dsh"], path: "" },
+      { id: "qoder", detected: true, label: "Qoder", path: "/usr/local/bin/qodercli" },
+      { id: "antigravity", detected: true, label: "Antigravity CLI", path: "/usr/local/bin/agy" },
     ],
     preflight: [{ name: "tmux", ok: false, detail: "tmux is not available on PATH; it is required to start this workflow" }],
   };
@@ -39,6 +42,50 @@ for (const locale of ["zh-CN", "en-US"]) {
   test.describe(locale, () => {
     test.use({ locale, viewport: { width: 390, height: 844 } });
 
+    test("review defaults, refresh CLI visibility and preserve an explicit verifier", async ({ page }, info) => {
+      const { state, writes } = await entry(page, "controller_session");
+      state.show_welcome = false;
+      const url = "/?page=settings&settings=providers&setup=providers";
+      await page.goto(url);
+      const wizard = page.getByTestId("welcome-wizard");
+      const primary = wizard.getByTestId("welcome-assistant");
+      const verify = wizard.getByTestId("welcome-verify");
+      const team = wizard.getByTestId("welcome-mixed-enabled");
+      const save = wizard.getByTestId("welcome-finish");
+      await expect(primary.locator("option")).toHaveCount(5);
+      await primary.selectOption("dsh");
+      await expect(team).toBeDisabled();
+      await expect(wizard).toContainText("PATH");
+      await primary.selectOption("qoder");
+      await expect(wizard).toContainText("/usr/local/bin/qodercli");
+      await team.check();
+      await expect(verify.locator("option[value=qoder]")).toHaveCount(0);
+      await verify.selectOption("antigravity");
+      const agent = state.backends.find(row => row.id === "antigravity")!;
+      agent.detected = false;
+      const refresh = wizard.getByRole("button", { name: zh ? "重新检测" : "Check again" });
+      await refresh.click();
+      await expect(wizard.getByRole("alert")).toBeVisible();
+      await expect(save).toBeDisabled();
+      agent.detected = true;
+      await refresh.click();
+      await expect(save).toBeEnabled();
+      await expect(verify).toHaveValue("antigravity");
+      await expect(wizard.getByRole("alert")).toHaveCount(0);
+      expect(writes).toEqual([]);
+      await page.screenshot({ path: info.outputPath("review.png") });
+      await save.click();
+      await expect(wizard).toHaveCount(0);
+      expect(state).toMatchObject({ primary_backend: "qoder", mixed_enabled: true, verify_backend: "antigravity" });
+      await page.goto(url);
+      await expect(primary).toHaveValue("qoder");
+      await expect(verify).toHaveValue("antigravity");
+      await primary.selectOption("codex");
+      await wizard.getByRole("button", { name: zh ? "取消" : "Cancel", exact: true }).click();
+      await expect(wizard).toHaveCount(0);
+      expect(writes).toEqual(["/api/workspace/onboarding"]);
+    });
+
     test("three-step account setup retries, resumes, and opens an empty workspace", async ({ page }, info) => {
       const { state, writes } = await entry(page, "controller_session");
       const wizard = page.getByTestId("welcome-wizard");
@@ -54,7 +101,7 @@ for (const locale of ["zh-CN", "en-US"]) {
       await expect(wizard).toContainText(zh ? "设置 ZaoFu · 第 1 步，共 3 步" : "Set up ZaoFu · Step 1 of 3");
       await expect(wizard.getByRole("heading")).toHaveText(zh ? "选择编程助手" : "Choose a coding assistant");
       await expect(page.getByTestId("welcome-rail-access")).toHaveCount(0);
-      await page.getByTestId("welcome-backend-codex").press("Enter");
+      await page.getByTestId("welcome-assistant").selectOption("codex");
       await page.getByTestId("welcome-mixed-enabled").check();
       await shot("choose");
       await next.press("Enter");

@@ -46,7 +46,7 @@ test("completes host onboarding without creating a project", async ({ page }) =>
   await expect(page.getByTestId("welcome-rail-project")).toHaveCount(0);
   await expect(page.getByTestId("welcome-backend-mixed")).toHaveCount(0);
 
-  await page.getByTestId("welcome-backend-codex").click();
+  await page.getByTestId("welcome-assistant").selectOption("codex");
   const mixedToggle = page.getByTestId("welcome-mixed-enabled");
   if (await mixedToggle.isEnabled()) await mixedToggle.check();
   await page.getByTestId("welcome-continue").click();

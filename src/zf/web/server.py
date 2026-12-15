@@ -1119,6 +1119,7 @@ def create_app(
             "step": state.step,
             "backend": state.backend,
             "primary_backend": state.backend,
+            "verify_backend": state.verify_backend,
             "private_project_root": str(managed.project_root) if managed and managed.hosting == "cloud" else None,
             "mixed_enabled": state.mixed_enabled,
             "mixed_available": mixed_backends_available(backends),
@@ -1194,6 +1195,7 @@ def create_app(
                     if "mixed_enabled" in (payload or {}) else None
                 ),
                 notifications=str((payload or {}).get("notifications") or ""),
+                verify_backend=str((payload or {}).get("verify_backend") or ""),
                 now=datetime.now(timezone.utc).isoformat(),
             )
         except ValueError as exc:
@@ -1205,6 +1207,7 @@ def create_app(
             "skipped": state.skipped,
             "step": state.step,
             "primary_backend": state.backend,
+            "verify_backend": state.verify_backend,
             "mixed_enabled": state.mixed_enabled,
         })
 

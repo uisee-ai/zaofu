@@ -33,7 +33,7 @@ test("local login, first use, and password change across two browsers", async ({
     await page.getByRole("button", { name: "重试" }).click();
     const wizard = page.getByTestId("welcome-wizard");
     await expect(wizard).toBeVisible();
-    await page.getByTestId("welcome-backend-codex").click();
+    await page.getByTestId("welcome-assistant").selectOption("codex");
     await page.getByTestId("welcome-continue").click();
     await expect(page.getByRole("heading", { name: "环境检查" })).toBeVisible();
     await page.reload();

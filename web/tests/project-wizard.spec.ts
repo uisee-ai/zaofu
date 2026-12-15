@@ -173,7 +173,7 @@ test("initializes an existing bare code repository with the internal default", a
     "Browser-verified durable project context",
   );
   await dialog.getByTestId("project-stack-select").selectOption("python");
-  await dialog.getByTestId("project-provider-codex").click();
+  await dialog.getByTestId("project-assistant").selectOption("codex");
   const mixedToggle = dialog.getByTestId("project-mixed-enabled");
   const mixedEnabled = await mixedToggle.isEnabled();
   if (mixedEnabled) await mixedToggle.check();

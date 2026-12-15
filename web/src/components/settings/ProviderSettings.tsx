@@ -7,6 +7,7 @@ import { MAIN_BOT_PROVIDERS, type MainBotProviderId } from "../main-bot/types";
 interface Detection {
   id: MainBotProviderId;
   available: boolean;
+  login?: string;
   commands: string[];
   protocol: string;
   resume: boolean;
@@ -43,13 +44,14 @@ export function ProviderSettings({ projectId }: { projectId: string }) {
       {MAIN_BOT_PROVIDERS.map(provider => {
         const row = rows.find(item => item.id === provider.id);
         if (!row) return null;
+        const needsLogin = row.login === "login_required";
         const Icon = row.available ? CheckCircle2 : CircleDashed;
         return <li key={row.id}>
           <div className="studio-provider-title"><strong>{provider.label}</strong>
-            <span data-available={row.available}><Icon aria-hidden size={14} />{text(row.available ? "settings.available" : "settings.missing")}</span>
+            <span data-available={row.available}><Icon aria-hidden size={14} />{text(needsLogin ? "settings.signIn" : row.available ? "settings.available" : "settings.missing")}</span>
           </div>
           <code>{row.commands.join(" / ")}</code> · {row.protocol}
-          {!row.available && <p>{text("settings.checkPath")}</p>}
+          {!row.available && !needsLogin && <p>{text("settings.checkPath")}</p>}
           <dl>{(["resume", "models", "usage"] as const).map(key => <div key={key}>
             <dt>{text(`settings.${key}`)}</dt><dd>{t(row[key] ? "Supported" : "Unsupported")}</dd>
           </div>)}</dl>

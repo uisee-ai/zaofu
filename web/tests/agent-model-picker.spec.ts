@@ -28,6 +28,96 @@ async function openAgent(page: Page, running = false) {
   return fixture;
 }
 
+test("Harness retains the configured Codex while signed out, then rechecks without losing the draft", async ({ page }, info) => {
+  const { writes, errors } = await installUiFixture(page);
+  await page.route("**/workspace/onboarding", route => route.fulfill({ json: {
+    completed: true, show_welcome: false, primary_backend: "codex",
+  } }));
+  await page.route("**/main-bot/overview*", route => route.fulfill({ json: {
+    project_id: "ui-review", default_thread_id: "test-thread", threads: [], counts: {}, child_activities: [],
+  } }));
+  let signedIn = false;
+  await page.route("**/main-bot/providers", route => route.fulfill({ json: { providers: [
+    { id: "claude-headless", available: true },
+    { id: "codex-headless", available: signedIn, reasons: { chat: signedIn ? "" : "login_required" } },
+  ] } }));
+  await page.route("**/main-bot/model-catalog?**", route => {
+    const backend = new URL(route.request().url()).searchParams.get("backend");
+    return route.fulfill({ json: { backend, models: [{ model: "test", label: backend === "codex-headless" ? "Codex test" : "Claude test", efforts: [] }] } });
+  });
+  await page.goto("/?project=ui-review&page=chat");
+  const trigger = page.getByTestId("agent-model-picker");
+  await expect(trigger).toContainText("Codex · Sign in required");
+  const draft = page.getByTestId("mb-composer-textarea");
+  await draft.fill("Keep this draft");
+  await expect(page.getByTestId("mb-send-btn")).toBeDisabled();
+  await draft.press("Enter");
+  await trigger.click();
+  const panel = page.getByRole("dialog", { name: "Choose agent and model" });
+  const codex = panel.getByRole("button", { name: "Codex · Sign in required" });
+  await expect(codex).toBeDisabled();
+  await expect(codex).toContainText("Codex");
+  await expect(codex).toHaveAttribute("aria-pressed", "true");
+  await expect(panel.getByText("Use agent default")).toHaveCount(0);
+  await expect(panel.getByRole("button", { name: "Claude", exact: true })).toBeEnabled();
+  await panel.screenshot({ path: info.outputPath("codex-signed-out.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await panel.screenshot({ path: info.outputPath("codex-signed-out-mobile.png") });
+  signedIn = true;
+  await panel.getByRole("button", { name: "Check again" }).click();
+  await expect(trigger).toContainText("Codex test");
+  await page.keyboard.press("Escape");
+  await expect(draft).toHaveValue("Keep this draft");
+  await expect(page.getByTestId("mb-send-btn")).toBeEnabled();
+  expect({ writes, errors }).toEqual({ writes: [], errors: [] });
+});
+
+test("new chats inherit the saved primary, existing threads keep their last assistant and manual choice", async ({ page }) => {
+  const { writes, errors } = await installUiFixture(page);
+  let primary = "codex";
+  let latest = "";
+  let failed = false;
+  await page.route("**/api/web-session", route => route.fulfill({ json: { mode: "controller_session", actions_enabled: true } }));
+  await page.route("**/workspace/onboarding", route => {
+    if (route.request().method() === "POST") primary = route.request().postDataJSON().primary_backend;
+    return route.fulfill({ json: {
+      completed: true, show_welcome: false, primary_backend: primary,
+      backends: ["codex", "qoder"].map(id => ({ id, detected: true })), preflight: [],
+    } });
+  });
+  await page.route("**/main-bot/overview*", route => route.fulfill({ json: {
+    project_id: "ui-review", default_thread_id: "orders", counts: {}, child_activities: [],
+    threads: [{ thread_id: "orders", bucket: "active", title: "Orders", latest_backend: latest }],
+  } }));
+  await page.route("**/main-bot/providers", route => failed ? route.fulfill({ status: 503, json: {} }) :
+    route.fulfill({ json: { providers: ["codex", "qoder", "claude"].map(id => ({ id: id + "-headless", available: true })) } }));
+  await page.route("**/main-bot/model-catalog?**", route => {
+    const backend = new URL(route.request().url()).searchParams.get("backend");
+    return route.fulfill({ json: { backend, models: [{ model: "test", label: "Test", efforts: [] }] } });
+  });
+  await page.goto("/?project=ui-review&page=chat&setup=providers");
+  await page.getByTestId("welcome-assistant").selectOption("qoder");
+  await page.getByTestId("welcome-finish").click();
+  const trigger = page.getByTestId("agent-model-picker");
+  await expect(trigger).toHaveAccessibleName(/Qoder · Test/);
+  expect(primary).toBe("qoder");
+  latest = "claude-headless";
+  await page.goto("/?project=ui-review&page=chat");
+  await expect(trigger).toHaveAccessibleName(/Claude · Test/);
+  await trigger.click();
+  await page.getByRole("button", { name: "Codex", exact: true }).click();
+  await page.getByRole("button", { name: "Codex · Test", exact: true }).click();
+  failed = true;
+  await page.reload();
+  await expect(trigger).toHaveAccessibleName(/Codex · Could not check providers/);
+  await page.getByTestId("mb-composer-textarea").fill("Draft");
+  await expect(page.getByTestId("mb-send-btn")).toBeDisabled();
+  failed = false;
+  await trigger.click();
+  await expect(trigger).toHaveAccessibleName(/Codex · Test/);
+  expect({ writes, errors }).toEqual({ writes: [], errors: [] });
+});
+
 test("one picker browses agents, favorites a model and dispatches the selected model and effort", async ({ page }, info) => {
   const { writes, errors } = await openAgent(page);
   const trigger = page.getByTestId("agent-model-picker");

@@ -209,6 +209,7 @@ import {
 import { WorkspaceRail } from "../components/workspace/WorkspaceRail";
 import { AccountControls } from "../components/workspace/AccountControls";
 
+import { initialAssistants } from "../components/workspace/assistantSelection";
 import { WelcomeWizard } from "../components/workspace/WelcomeWizard";
 import { AddAgentModal } from "../components/modals/AddAgentModal";
 import type { OverviewControls } from "../components/overview/OverviewDashboard";
@@ -418,10 +419,7 @@ function emptyProjectWizardDraft(
     name: "",
     description: "",
     stack: "",
-    backend: onboarding?.primary_backend || onboarding?.backend || "codex",
-    mixedEnabled: Boolean(
-      onboarding?.mixed_available && onboarding?.mixed_enabled,
-    ),
+    ...initialAssistants(onboarding),
   };
 }
 
@@ -640,6 +638,8 @@ export function App() {
   const [projectWizardBusy, setProjectWizardBusy] = useState(false);
   const [projectWizardError, setProjectWizardError] = useState("");
   const [projectSetupNotice, setProjectSetupNotice] = useState<{ projectId: string; result: Record<string, unknown> } | null>(null);
+  const [reviewProviders, setReviewProviders] = useState(() =>
+    new URLSearchParams(window.location.search).get("setup") === "providers");
   const [showWelcome, setShowWelcome] = useState<boolean | null>(null);
   const [welcomeAttempt, retryWelcome] = useState(0);
   const [welcomeError, setWelcomeError] = useState(false);
@@ -1603,6 +1603,7 @@ export function App() {
             stack: projectWizardDraft.stack || undefined,
             backend: projectWizardDraft.backend,
             mixed_enabled: projectWizardDraft.mixedEnabled,
+            verify_backend: projectWizardDraft.verifyBackend || undefined,
           } : {}),
         });
       if (actionFailed(result)) {
@@ -2136,10 +2137,11 @@ export function App() {
   if (!localSettings && showWelcome === null && (sessionMode === "local_account" || sessionMode === "controller_session")) {
     return <main role="status">{t("Loading workspace settings…")}</main>;
   }
-  if (!localSettings && showWelcome && onboardingStatus && sessionMode && sessionMode !== "read_only") {
+  if ((reviewProviders || (!localSettings && showWelcome)) && onboardingStatus && sessionMode && sessionMode !== "read_only") {
     return (
       <WelcomeWizard
         initialStatus={onboardingStatus}
+        review={reviewProviders && !onboardingStatus.show_welcome}
         accessReady={actionGate.actionReady}
         sessionAuthorized={sessionMode === "controller_session" || sessionMode === "local_account"}
         accountControls={accountControls}
@@ -2148,6 +2150,7 @@ export function App() {
         tokenPresent={webActionTokenPresent}
         onSaveToken={saveWebActionToken}
         onDone={() => {
+          setReviewProviders(false);
           setShowWelcome(false);
           void getOnboarding().then(setOnboardingStatus).catch(() => undefined);
           void loadWorkspaceProjects();
@@ -2276,6 +2279,7 @@ export function App() {
             <MainBotRoute
               projectId={activeProjectId}
               projectName={topbarProjectName}
+              defaultBackend={onboardingStatus?.primary_backend || onboardingStatus?.backend}
               snapshot={snapshot}
               events={events}
               consumeTerminalQuote={consumeTerminalQuote}
@@ -2543,7 +2547,7 @@ export function App() {
           draft={projectWizardDraft}
           error={projectWizardError}
           inspection={projectWizardInspection}
-          mixedAvailable={Boolean(onboardingStatus?.mixed_available)}
+          onRefresh={setOnboardingStatus}
           onClose={() => setProjectWizardOpen(false)}
           onAuthorize={async (credential) => {
             if (actionGate.passcodeRequired) {

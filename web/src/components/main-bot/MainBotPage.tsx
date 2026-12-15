@@ -63,6 +63,7 @@ import {
 export interface MainBotPageProps {
   projectId: string;
   projectName: string;
+  defaultBackend?: string;
   snapshot: Snapshot | null;
   events: RecentEvent[];
   onOpenTerminal: (handoff?: TerminalHandoffRequest) => void;
@@ -79,6 +80,7 @@ export interface MainBotPageProps {
 export function MainBotPage({
   projectId,
   projectName,
+  defaultBackend,
   snapshot,
   events,
   onOpenTerminal,
@@ -97,7 +99,6 @@ export function MainBotPage({
     useThreadOverview(projectId, onNeedsYouCountChange);
   const [memory, setMemory] = useState<MainBotMemoryResponse | null>(null);
 
-  // Composer state — default provider is Codex per owner preference
   const [pendingChips, setChips] = useState<ComposerChip[]>([]);
   const [sending, setSending] = useState(false);
 
@@ -149,7 +150,7 @@ export function MainBotPage({
     [overview, effectiveThreadId],
   );
 
-  const picker = useAgentModelPicker(projectId, effectiveThreadId, activeThread?.latest_backend, snapshot?.runtime.agent_surface?.backends);
+  const picker = useAgentModelPicker(projectId, effectiveThreadId, activeThread?.latest_backend || defaultBackend);
   const { provider, effort: selectedEffort } = picker;
   const selectedModel = picker.model?.model;
 
@@ -371,7 +372,7 @@ export function MainBotPage({
 
   // Side Chat (/btw) isolated execution
   const handleSendSideChat = async (question: string) => {
-    if (!picker.agents.length) { flashStatus(t("No agents available")); return; }
+    if (picker.blocked) { flashStatus(picker.blocked); return; }
     if (!checkout.ready) { flashStatus(t("Select a Git workspace first.")); return; }
     const userMsg: SideChatMessage = {
       id: `side-u-${Date.now()}`,
@@ -500,6 +501,7 @@ export function MainBotPage({
       return;
     }
     if (rawText.startsWith("/btw ")) {
+      if (picker.blocked) { flashStatus(picker.blocked); return; }
       const q = rawText.slice(5).trim();
       setDraft("");
       openRightTabByUser("side_chat");
@@ -524,7 +526,7 @@ export function MainBotPage({
     }
 
     if (mode !== "steer" && !checkout.ready) { flashStatus(t("Select a Git workspace first.")); return; }
-    if (mode !== "steer" && !picker.agents.length) { flashStatus(t("No agents available")); return; }
+    if (mode !== "steer" && picker.blocked) { flashStatus(picker.blocked); return; }
     if (chips.some(chip => chip.reviewBinding)) {
       setSending(true);
       try {
@@ -909,7 +911,7 @@ export function MainBotPage({
             flashStatus(`Attached @${path}`);
           }}
           sideMessages={sideMessages}
-          sideBusy={sideBusy}
+          sideBusy={sideBusy || Boolean(picker.blocked)}
           onSendSideChat={handleSendSideChat}
           onAddSideReplyToMain={(content) => {
             setChips((prev) => [...prev, { id: `btw:${Date.now()}`, kind: "quote", attachmentScope: workflowScope, label: "From /btw Side Chat", detail: content.slice(0, 100), value: `Context from /btw side chat:\n${content}` }]);

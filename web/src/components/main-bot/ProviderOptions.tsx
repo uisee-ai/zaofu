@@ -18,20 +18,24 @@ export function providerReason(reason: string | undefined, zh: boolean) {
 }
 
 export function useProviders(project: string, scope: string, enabled = true) {
-  const [snapshot, set] = useState<{scope: string; providers: Backend[]}>();
+  return useProviderCheck(project, scope, enabled)?.providers;
+}
+
+export function useProviderCheck(project: string, scope: string, enabled: boolean, revision = 0) {
+  const [snapshot, set] = useState<{scope: string; revision: number; providers?: Backend[]}>();
   useEffect(() => {
     if (!enabled || !project) return;
     const controller = new AbortController();
     void mbFetch<{providers: Backend[]}>(project, "/providers", {signal: controller.signal})
       .then(({providers}) => {
-        if (!controller.signal.aborted && Array.isArray(providers) && providers.length
-            && providers.every(p => p && typeof p.id === "string" && typeof p.available === "boolean")) {
-          set({scope, providers});
-        }
-      }).catch(() => { if (!controller.signal.aborted) set(undefined); });
+        if (controller.signal.aborted) return;
+        const valid = Array.isArray(providers) && providers.every(p =>
+          p && typeof p.id === "string" && typeof p.available === "boolean");
+        set({scope, revision, providers: valid ? providers : undefined});
+      }).catch(() => { if (!controller.signal.aborted) set({scope, revision}); });
     return () => controller.abort();
-  }, [project, scope, enabled]);
-  return snapshot?.scope === scope ? snapshot.providers : undefined;
+  }, [project, scope, enabled, revision]);
+  return snapshot?.scope === scope ? snapshot : undefined;
 }
 
 export function optionsFor(rows: Backend[] | undefined, surface: "team" | "browser") {
