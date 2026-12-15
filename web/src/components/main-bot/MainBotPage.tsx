@@ -110,8 +110,13 @@ export function MainBotPage({
   const [previewSourceHtml, setPreviewSourceHtml] = useState("");
   const [statusBanner, setStatusBanner] = useState<string>("");
 
-  const conversationId = overview?.conversation_id || `kanban-agent:${projectId}`;
   const effectiveThreadId = activeThreadId || overview?.default_thread_id || `kanban:${projectId}`;
+  const activeThread: MainBotThreadSummary | null = useMemo(
+    () => overview?.threads.find((t) => t.thread_id === effectiveThreadId) ?? null,
+    [overview, effectiveThreadId],
+  );
+  const conversationId = (activeThread?.project_id === projectId && activeThread.conversation_id)
+    || overview?.conversation_id || `kanban-agent:${projectId}`;
   const [permissionTier, setPermissionTier] = useThreadPermission(projectId, effectiveThreadId);
   const [draft, setDraft] = useThreadDraft(projectId, effectiveThreadId);
   const workflowScope = JSON.stringify([projectId, conversationId, effectiveThreadId]);
@@ -144,10 +149,6 @@ export function MainBotPage({
   const runInput = useRunInput(projectId, conversationId, effectiveThreadId, checkoutId);
   const receipts = useDeliveryReceipts(projectId, effectiveThreadId);
   const uncertain = receipts.items.find((item) => item.kind === runInput.pending?.mode);
-  const activeThread: MainBotThreadSummary | null = useMemo(
-    () => overview?.threads.find((t) => t.thread_id === effectiveThreadId) ?? null,
-    [overview, effectiveThreadId],
-  );
 
   const picker = useAgentModelPicker(projectId, effectiveThreadId, activeThread?.latest_backend, snapshot?.runtime.agent_surface?.backends);
   const { provider, effort: selectedEffort } = picker;

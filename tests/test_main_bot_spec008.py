@@ -663,3 +663,22 @@ def test_turn_diagnostics_reports_only_bound_provider_usage(tmp_path):
         assert counters() == (None, None)
         writer.emit("agent.session.run.completed", actor="web", payload={**scope, "usage": usage})
         assert counters() == (14, 0)
+
+
+def test_overview_keeps_legacy_default_and_modern_threads_in_their_conversations(tmp_path, monkeypatch):
+    root, state = _setup_state(tmp_path)
+    monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "test-legacy-chat")
+    headers = {"x-zf-web-token": "test-legacy-chat"}
+    store = AgentConversationStore(state)
+    store.ensure_thread(project_id="default", conversation_id="kanban:default", thread_id="kanban:default")
+    store.ensure_thread(project_id="default", conversation_id="kanban-agent:default", thread_id="modern")
+    store.ensure_thread(project_id="unrelated", conversation_id="kanban:default", thread_id="foreign")
+    with TestClient(create_app(state, project_root=root)) as client:
+        prefix = "/api/projects/default/main-bot"
+        data = client.get(prefix + "/overview").json()
+        assert data["conversation_id"] == "kanban:default"
+        by_id = {t["thread_id"]: t["conversation_id"] for t in data["threads"]}
+        assert by_id == {"kanban:default": "kanban:default", "modern": "kanban-agent:default"}
+        res = client.patch(prefix + "/threads/kanban:default", headers=headers, json={"title": "Renamed"})
+        assert res.status_code == 200
+        assert res.json()["thread"]["conversation_id"] == "kanban:default"

@@ -232,9 +232,9 @@ def build_main_bot_router(
     @router.get("/api/projects/{project_id}/main-bot/overview")
     def overview(project_id: str, include_archived: bool = False) -> JSONResponse:
         ctx = resolve_ctx(project_id)
-        conversation_id = f"kanban-agent:{project_id}"
         meta_store = MainBotThreadMetaStore(ctx.state_dir)
         default_tid = f"kanban:{project_id}"
+        conversation_id = meta_store.conversation_for_thread(project_id, default_tid)
         meta_store.ensure_thread(
             project_id=project_id,
             conversation_id=conversation_id,
@@ -259,13 +259,17 @@ def build_main_bot_router(
         all_turns = recent_turns(project_id, conversation_id)
         all_interactions = turns_store.list_interactions(project_id=project_id, conversation_id=conversation_id, limit=200)
         peer_pid = alias_project_id(project_id)
+        additional_scopes = []
+        if conversation_id != f"kanban-agent:{project_id}":
+            additional_scopes.append((project_id, f"kanban-agent:{project_id}"))
         if peer_pid:
-            peer_conv = f"kanban-agent:{peer_pid}"
-            peer_placeholder = f"kanban:{peer_pid}"
+            additional_scopes.append((peer_pid, f"kanban-agent:{peer_pid}"))
+        for other_pid, other_conv in additional_scopes:
+            peer_placeholder = f"kanban:{other_pid}"
             seen_tids = {str(t.get("thread_id") or "") for t in threads}
             for peer_thread in meta_store.list_threads(
-                project_id=peer_pid,
-                conversation_id=peer_conv,
+                project_id=other_pid,
+                conversation_id=other_conv,
                 include_archived=include_archived,
             ):
                 ptid = str(peer_thread.get("thread_id") or "")
@@ -273,11 +277,11 @@ def build_main_bot_router(
                     threads.append(peer_thread)
                     seen_tids.add(ptid)
             seen_turn_ids = {str(t.get("turn_id") or "") for t in all_turns}
-            for pt in recent_turns(peer_pid, peer_conv):
+            for pt in recent_turns(other_pid, other_conv):
                 if str(pt.get("turn_id") or "") not in seen_turn_ids:
                     all_turns.append(pt)
             seen_inter_ids = {str(i.get("interaction_id") or "") for i in all_interactions}
-            for pi in turns_store.list_interactions(project_id=peer_pid, conversation_id=peer_conv, limit=200):
+            for pi in turns_store.list_interactions(project_id=other_pid, conversation_id=other_conv, limit=200):
                 if str(pi.get("interaction_id") or "") not in seen_inter_ids:
                     all_interactions.append(pi)
 
@@ -458,7 +462,8 @@ def build_main_bot_router(
             return denied
         ctx = resolve_ctx(project_id)
         payload = await _request_json(request)
-        conversation_id = str(payload.get("conversation_id") or f"kanban-agent:{project_id}")
+        conversation_id = str(payload.get("conversation_id") or
+                              MainBotThreadMetaStore(ctx.state_dir).conversation_for_thread(project_id, thread_id))
         # Support scratch promotion (`promote: true`) -> scope_kind='project'.
         patch = dict(payload)
         if patch.pop("promote", False):
@@ -547,7 +552,8 @@ def build_main_bot_router(
             return denied
         ctx = resolve_ctx(project_id)
         payload = await _request_json(request)
-        conversation_id = str(payload.get("conversation_id") or f"kanban-agent:{project_id}")
+        conversation_id = str(payload.get("conversation_id") or
+                              MainBotThreadMetaStore(ctx.state_dir).conversation_for_thread(project_id, thread_id))
         res = execute_thread_compact(
             ctx.state_dir,
             ctx.project_root,
