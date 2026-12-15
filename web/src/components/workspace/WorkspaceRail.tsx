@@ -1,7 +1,7 @@
 import { useUiPreferences } from "../../app/UiPreferences";
 // WorkspaceRail + exclusive closure, extracted verbatim from App.tsx (P1 split).
 import type { ActionResponse, ChannelSummary, Snapshot, WorkspaceProject } from "../../api/types";
-import { CalendarClock, Gauge, GitFork, Inbox, LayoutDashboard, ListTodo, Menu, MessageSquare, PanelLeft, Plus, Radio, Route, Settings, BotMessageSquare, Trash2, X } from "lucide-react";
+import { Zap, Gauge, GitFork, Inbox, LayoutDashboard, ListTodo, Menu, MessageSquare, PanelLeft, Plus, Radio, Route, Settings, BotMessageSquare, Trash2, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { LiveState, PageId } from "../../app/sharedTypes";
@@ -156,7 +156,7 @@ export function WorkspaceRail({
     { id: "inbox", icon: Inbox, label: "Inbox", badge: inboxPendingCount === null ? "?" : inboxPendingCount },
     { id: "board", icon: ListTodo, label: "Tasks" },
     { id: "workflows", icon: GitFork, label: "Workflows" },
-    { id: "automations", icon: CalendarClock, label: "Automations" },
+    { id: "automations", icon: Zap, label: "Automations" },
   ];
   const monitoringNav: RailNavItem[] = [
     { id: "delivery", icon: Route, label: "Delivery" },

@@ -719,6 +719,9 @@ def create_app(
         default_config=config, default_project_root=project_root,
     )
     install_handoff_guard(app, resolve_chat_project, _web_mutation_auth_error, _web_session_cookie)
+    from zf.web.schedules import register_schedules
+    register_schedules(app, resolve_chat_project, _web_mutation_auth_error, _web_session_cookie,
+                       default_id=default_project_id, default_state=state_dir, read_only=read_only)
 
     app.include_router(workflow_request_routes.build_workflow_request_router(
         default_project_id=default_project_id,
@@ -1116,6 +1119,7 @@ def create_app(
             "step": state.step,
             "backend": state.backend,
             "primary_backend": state.backend,
+            "verify_backend": state.verify_backend,
             "private_project_root": str(managed.project_root) if managed and managed.hosting == "cloud" else None,
             "mixed_enabled": state.mixed_enabled,
             "mixed_available": mixed_backends_available(backends),
@@ -1191,6 +1195,7 @@ def create_app(
                     if "mixed_enabled" in (payload or {}) else None
                 ),
                 notifications=str((payload or {}).get("notifications") or ""),
+                verify_backend=str((payload or {}).get("verify_backend") or ""),
                 now=datetime.now(timezone.utc).isoformat(),
             )
         except ValueError as exc:
@@ -1202,6 +1207,7 @@ def create_app(
             "skipped": state.skipped,
             "step": state.step,
             "primary_backend": state.backend,
+            "verify_backend": state.verify_backend,
             "mixed_enabled": state.mixed_enabled,
         })
 

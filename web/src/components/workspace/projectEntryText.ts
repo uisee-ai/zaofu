@@ -1,6 +1,7 @@
 // Map protocol values at the display boundary. Never translate paths or user input.
-export function assistantName(id: string) {
-  return id === "codex" ? "Codex" : id === "claude-code" ? "Claude Code" : id;
+export function assistantName(id: string, providers: {id: string; label?: string}[] = []) {
+  return providers.find(item => item.id === id)?.label
+    || (id === "codex" ? "Codex" : id === "claude-code" ? "Claude Code" : id);
 }
 
 export function projectEntryText(value: string, t: (message: string) => string) {

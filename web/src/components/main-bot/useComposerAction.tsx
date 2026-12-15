@@ -7,7 +7,7 @@ interface ComposerAction {
   hasDraft: boolean;
   hasAttachments: boolean;
   canSteer: boolean;
-  checkoutReady: boolean;
+  canStartTurn: boolean;
   blocked: boolean;
   onSubmit: (mode: "send" | "steer" | "queue") => Promise<void>;
   onStopRun: () => Promise<boolean>;
@@ -18,7 +18,7 @@ interface ComposerAction {
 type StopRequest = { id: string; stage: "stopping" | "ready" | "forcing" };
 
 export function useComposerAction({
-  activeRunId, hasDraft, hasAttachments, canSteer, checkoutReady, blocked,
+  activeRunId, hasDraft, hasAttachments, canSteer, canStartTurn, blocked,
   onSubmit, onStopRun, onForceStopRun, flashToast,
 }: ComposerAction) {
   const { preferences: { followUpMode }, t } = useUiPreferences();
@@ -70,7 +70,7 @@ export function useComposerAction({
   }
 
   function canSend(mode: string) {
-    return hasDraft && !blocked && !stopping && (mode === "steer" || checkoutReady);
+    return hasDraft && !blocked && !stopping && (mode === "steer" || canStartTurn);
   }
 
   function send(alternate: boolean) {

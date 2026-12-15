@@ -56,6 +56,7 @@ from zf.web.agent_session_runtime import (
     run_key,
 )
 
+from zf.web.codex_models import codex_default_effort
 from zf.web.codex_public_text import CodexPublicText
 
 logger = logging.getLogger(__name__)
@@ -951,6 +952,8 @@ class CodexHeadlessBackend:
                 if one_turn_override and on_model_baseline and not model_restore:
                     baseline_model = str(result.get("model") or "").strip()
                     baseline_effort = str(result.get("reasoningEffort") or "").strip()
+                    if baseline_model and not baseline_effort:
+                        baseline_effort = codex_default_effort(client.request, baseline_model)
                     if not baseline_model or not baseline_effort:
                         raise RuntimeError("provider did not expose restorable model and effort")
                     on_model_baseline({"model": baseline_model, "thinking_level": baseline_effort})

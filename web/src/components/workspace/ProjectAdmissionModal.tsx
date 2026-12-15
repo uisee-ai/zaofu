@@ -1,18 +1,18 @@
 import { useState } from "react";
-import { Code2, FolderOpen, KeyRound, LoaderCircle, Search, X } from "lucide-react";
+import { FolderOpen, KeyRound, LoaderCircle, Search, X } from "lucide-react";
 
 import type { WorkspaceProjectPathInspection } from "../../api/client";
-import type { OnboardingBackend } from "../../api/types";
-import { assistantName, projectEntryText } from "./projectEntryText";
+import type { OnboardingBackend, OnboardingStatus } from "../../api/types";
+import { AssistantPicker } from "./AssistantPicker";
+import { validAssistants, type AssistantSelection } from "./assistantSelection";
+import { projectEntryText } from "./projectEntryText";
 import { useUiPreferences } from "../../app/UiPreferences";
 
-export interface ProjectAdmissionDraft {
+export interface ProjectAdmissionDraft extends AssistantSelection {
   root: string;
   name: string;
   description: string;
   stack: string;
-  backend: string;
-  mixedEnabled: boolean;
 }
 
 export type ProjectAdmissionAccessMode = "passcode" | "token" | "unavailable";
@@ -25,7 +25,7 @@ interface Props {
   draft: ProjectAdmissionDraft;
   error: string;
   inspection: WorkspaceProjectPathInspection | null;
-  mixedAvailable: boolean;
+  onRefresh: (status: OnboardingStatus) => void;
   privateProjectRoot?: string | null;
   onClose: () => void;
   onAuthorize: (credential: string) => Promise<{ ok: boolean; reason?: string }>;
@@ -42,7 +42,7 @@ export function ProjectAdmissionModal({
   draft,
   error,
   inspection,
-  mixedAvailable,
+  onRefresh,
   privateProjectRoot,
   onClose,
   onAuthorize,
@@ -67,18 +67,9 @@ export function ProjectAdmissionModal({
       && admission
       && admission.action !== "blocked"
       && root
-      && (!initializesProject || (draft.name.trim() && draft.backend))
+      && (!initializesProject || (draft.name.trim() && validAssistants(draft, availableBackends)))
       && !busy,
   );
-  const primaryProviders = availableBackends.filter(
-    (provider) => provider.id === "codex" || provider.id === "claude-code",
-  );
-  const providerOptions = primaryProviders.length
-    ? primaryProviders
-    : [
-      { id: "codex", detected: false, path: "", note: "", always_available: false },
-      { id: "claude-code", detected: false, path: "", note: "", always_available: false },
-    ];
   const detectedLanguages = inspection?.project_profile.languages ?? [];
   const autoStackLabel = detectedLanguages.length
     ? t("Auto detect ({languages})").replace("{languages}", detectedLanguages.join(" + "))
@@ -325,46 +316,8 @@ export function ProjectAdmissionModal({
                       />
                     </label>
                   </div>
-                  <fieldset className="project-provider-policy">
-                    <legend>{t("Primary provider")}</legend>
-                    <div className="project-provider-options">
-                      {providerOptions.map((provider) => (
-                        <button
-                          aria-pressed={draft.backend === provider.id}
-                          className={`project-provider-option ${
-                            draft.backend === provider.id ? "is-selected" : ""
-                          }`}
-                          data-testid={`project-provider-${provider.id}`}
-                          key={provider.id}
-                          type="button"
-                          onClick={() => update({ backend: provider.id })}
-                        >
-                          <Code2 aria-hidden="true" size={15} strokeWidth={1.8} />
-                          <span>{assistantName(provider.id)}</span>
-                          <span className={provider.detected ? "provider-ready" : "muted"}>
-                            {t(provider.detected ? "Detected" : "Not detected")}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  </fieldset>
-                  <label className="project-mixed-policy">
-                    <input
-                      checked={draft.mixedEnabled}
-                      data-testid="project-mixed-enabled"
-                      disabled={!mixedAvailable}
-                      type="checkbox"
-                      onChange={(event) => update({ mixedEnabled: event.target.checked })}
-                    />
-                    <span>
-                      <strong>{t("Mixed team")}</strong>
-                      <span className="muted">
-                        {mixedAvailable
-                          ? t("Use a different coding assistant to verify results independently.")
-                          : t("Requires both Codex and Claude Code.")}
-                      </span>
-                    </span>
-                  </label>
+                  <AssistantPicker context="project" rows={availableBackends} value={draft} disabled={busy}
+                    onChange={update} onRefresh={onRefresh} />
                 </div>
               ) : null}
             </div>

@@ -270,7 +270,6 @@ export function MainBotComposer({
 
   const checkoutId = checkout.selected?.id;
   const provider = picker.provider;
-  const providerLabel = picker.agents.find((agent) => agent.id === provider)?.label ?? provider;
   const scope = JSON.stringify([projectId, checkoutId, checkout.selected?.head, provider]);
   const [catalog, setCatalog] = useState<{ scope: string; data: MainBotSkillsCommands }>();
   const skillsCommands = checkout.ready && catalog?.scope === scope ? catalog.data : null;
@@ -511,7 +510,8 @@ export function MainBotComposer({
   const { button, handleActionKey, sendQueueHeadRef } = useComposerAction({
     activeRunId, hasDraft: Boolean(draft.trim() || chips.length), canSteer,
     hasAttachments: chips.length > 0,
-    checkoutReady: checkout.ready, blocked: sending || uploading || Boolean(deliveryCheck),
+    canStartTurn: checkout.ready && (!picker.blocked || draft.trimStart().startsWith("/")),
+    blocked: sending || uploading || Boolean(deliveryCheck),
     onSubmit, onStopRun, onForceStopRun, flashToast,
   });
 
@@ -608,7 +608,7 @@ export function MainBotComposer({
         workerContext={{
           backend: picker.provider, model: picker.model?.model,
           checkoutId: checkout.selected?.id,
-          busy: Boolean(activeRunId || sending || checkout.busy || !picker.agents.length),
+          busy: Boolean(activeRunId || sending || checkout.busy || picker.blocked),
         }}
         goalText={goalText}
         onClearGoal={onClearGoal}
@@ -665,7 +665,7 @@ export function MainBotComposer({
                       cand.skill.publication === "explicit_only" && t("Explicit invocation only"),
                       cand.skill.publication === "role_or_on_demand" && t("Role or on demand"),
                       MIRROR_LABELS[cand.skill.mirror_status] && t(MIRROR_LABELS[cand.skill.mirror_status]),
-                      providerLabel,
+                      picker.label,
                       cand.skill.provider_source ? t("Project entry found")
                         : cand.skill.mirror_source?.startsWith(".codex/skills/") ? ".codex/skills"
                         : t("No project entry"),

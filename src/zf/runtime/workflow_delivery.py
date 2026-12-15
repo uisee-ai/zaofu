@@ -514,6 +514,7 @@ def apply_flow_submit(
     output: Path | None = None,
     allow_missing_env: bool = False,
     runtime_timeout_seconds: float | None = None,
+    causation_id: str | None = None,
     project_root: Path | None = None,
 ) -> dict[str, Any]:
     config_path, intake_path, bound_root = bind_project_paths(config_path, intake_path, project_root)
@@ -614,6 +615,7 @@ def apply_flow_submit(
             )
     submit_requested = writer.append(ZfEvent(
         type="workflow.submit.requested",
+        causation_id=causation_id,
         actor=str(payload.get("requested_by") or "zf-cli"),
         task_id=task,
         correlation_id=correlation_id,

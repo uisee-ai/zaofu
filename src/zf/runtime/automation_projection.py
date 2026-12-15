@@ -32,6 +32,7 @@ from zf.runtime.automation_metrics import (
 
 
 AUTOMATIONS = ("daily-brief", "weekly-review", "project-monitor")
+REPORT_HISTORY_DAYS = 14
 
 
 def project_automations(
@@ -131,6 +132,38 @@ def _automation_runs(events: list[ZfEvent], *, project_id: str) -> list[dict[str
             row["status"] = "skipped"
             row["failure_reason"] = str(payload.get("reason") or "")
     return sorted(by_run.values(), key=lambda row: row.get("run_id", ""))
+
+
+def report_history(events: list[ZfEvent], *, project_id: str) -> list[dict[str, Any]]:
+    """Read recorded report summaries without regenerating metrics or duplicating timer receipts."""
+    recorded = _events_in_window(
+        [
+            event for event in events
+            if event.type.startswith("automation.run.")
+            and isinstance(event.payload, dict)
+            and event.payload.get("source") != "schedule"
+        ],
+        days=REPORT_HISTORY_DAYS,
+    )
+    times = {e.id: e.ts for e in recorded}
+    rows = []
+    for run in _automation_runs(recorded, project_id=project_id):
+        if run["automation_id"] not in AUTOMATIONS:
+            continue
+        event_id = run["source_events"][-1]
+        rows.append({
+            "run_id": run["run_id"],
+            "automation_id": run["automation_id"],
+            "at": times[event_id],
+            "event_id": event_id,
+            "status": run["status"],
+            "failure_reason": run["failure_reason"],
+            "outputs": [
+                {k: output[k] for k in ("summary", "window") if k in output}
+                for output in run.get("outputs", [])
+            ],
+        })
+    return redact_obj(sorted(rows, key=lambda row: row["at"], reverse=True))
 
 
 def _automation_window(automation_id: str) -> str:

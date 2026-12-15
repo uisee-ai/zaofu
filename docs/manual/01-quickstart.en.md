@@ -40,7 +40,7 @@ Keep three boundaries clear:
 Prerequisites:
 
 - Python 3.11+, `uv`, Git, and `tmux`;
-- at least one installed and authenticated provider CLI: Codex or Claude Code;
+- at least one installed and authenticated provider CLI listed in the setup wizard
 - the `stream-json` extra when using the Claude Code stream-json transport.
 
 Install from a source checkout and verify the CLI:
@@ -99,8 +99,8 @@ runtime:
 ```
 
 Do not configure a terminal-only provider list. New Session reads the selected
-Project's effective orchestrator and role backends: a single-provider Project
-shows one provider, while a Mixed team shows Claude Code and Codex. See
+Project's effective orchestrator and role backends and lists the assistants
+that support the terminal. See
 [Web Terminal](24-web-terminal.en.md) for installation, authentication,
 attachment modes, and production checks, or start with the
 [cross-client and offline-recovery showcase](showcases/web-terminal.en.md).
@@ -109,14 +109,28 @@ attachment modes, and production checks, or start with the
 
 The first-run flow has four installation-level steps:
 
-1. **Provider**: choose Codex or Claude Code as the primary provider. Enable
-   Mixed team when both are available so the other provider can run an
-   independent verification lane.
+1. **Provider**. PRD v5 supports Claude Code, Codex, DeepSeek Harness, Qoder and
+   Antigravity CLI. The menu groups providers by command detection. When at
+   least two are detected, enable Mixed team to choose a different verifier.
 2. **Environment**: verify host dependencies and provider availability.
 3. **Access**: establish a controlled action session for the current browser.
 4. **Ready**: enter the empty Workspace.
 
 ![Four-step Bootstrap animation](assets/quickstart-bootstrap.webp)
+
+Use **Settings → Providers → Configure coding assistants** to change defaults
+for new chats and projects. Each new project can override this choice. Existing projects
+keep their own `zf.yaml`. Detection checks the Dashboard process's `PATH`.
+Review the service account and container mounts if a command is missing.
+Restart the service after changing its environment, then use **Check again**.
+Login and model access are checked when a provider runs.
+
+Chat first uses the explicit model choice saved on this device for the thread,
+then the last turn's assistant, then the primary assistant from setup.
+Opening Chat or the model picker checks availability. If you see **Codex · Sign
+in required**, sign in to Codex in the Dashboard service environment and click
+**Check again**. Your draft stays in place. To switch assistants, explicitly
+select a model from another assistant.
 
 Bootstrap writes Workspace/onboarding settings only; it does not call Project
 init. A Workspace with zero Projects is the expected result.
