@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, Check, FileCode2, Play, RotateCcw, X } from "lucide-react";
+import { messagePreview, Outcome } from "./TeamIdentity";
 import { mbFetch } from "../../api/mainBotClient";
 import type { ReviewView, TestChoice } from "./reviewModel";
 import { latest, teamRequestId, useTeamText, type AgentTeam, type Member } from "./useAgentTeam";
 
 type Version = ReviewView & {
   version: string; target_head: string; latest: boolean; can_review: boolean; can_accept: boolean;
+  drift?: {paths:string[]; total:number; head_changed:boolean};
   delivery?: {phase:string; verified:boolean; digest?:string};
   preview?: {before: string; after: string}; truncated?: boolean;
 };
@@ -47,13 +49,16 @@ export function Walkthrough({ team, member, initial, close }: {
   const [loaded, setLoaded] = useState<{id: string; view: Version}>();
   const [error, setError] = useState("");
   const [seq, update] = useState(0);
-  const [lesson, write] = useState("");
+  const [notes, setNotes] = useState<Record<string,string>>({});
+  const lesson=notes[id] || "";
+  const write=(value:string)=>setNotes(prev=>({...prev,[id]:value}));
   const [saved, mark] = useState("");
   const phase = team.goals.find(g => g.turn === id)?.phase;
   const [testing, setTesting] = useState(false);
   const versions = member.turns.filter(t => t.state === "completed");
   const turn = versions.find(t => t.turn_id === id);
   const last = latest(member);
+  const suggestion = [...team.members].reverse().find(m=>m.turns[0].purpose==="lesson" && m.turns[0].previous===id)?.turns[0];
   const number = versions.findIndex(t => t.turn_id === id) + 1;
   const view = loaded?.id === id ? loaded.view : undefined;
   const canReview = turn && !turn.acceptance && last.turn_id === id && view?.can_review && !testing && !team.busy;
@@ -96,7 +101,7 @@ export function Walkthrough({ team, member, initial, close }: {
     if (action === "revise") close();
     else update(v => v + 1);
   };
-  return createPortal(<dialog className="zt-walk" ref={dialog} onCancel={close} aria-label="Walkthrough" data-testid="walkthrough">
+  return createPortal(<dialog className="zt-walk zt-delivery" ref={dialog} onCancel={close} aria-label="Walkthrough" data-testid="walkthrough">
     <div className="zt-row">
       <button onClick={close}><ArrowLeft size={14}/>{l("父聊天","Parent chat")}</button>
       <strong>Walkthrough</strong>
@@ -111,7 +116,10 @@ export function Walkthrough({ team, member, initial, close }: {
           view?.stale ? l("工作树已变化","Worktree changed") : view?.can_accept ? l("等待验收","Awaiting review") : l("查看记录","View record")}
       </span>
     </div>
-    <p>{turn?.answer || turn?.message}</p>
+    {turn?.interactions.some(i=>i.kind==="tool_approval") && <div className="zt-decision">
+      <strong>{l("执行回执","Execution receipt")}</strong><Outcome turn={turn}/>
+    </div>}
+    <p className="zt-reply">{messagePreview(turn?.answer || turn?.message || "")}</p>
     {(error || team.error) && <div role="alert">{error || team.error}</div>}
     {view && <div className="zt-doc">
       <section>
@@ -142,31 +150,55 @@ export function Walkthrough({ team, member, initial, close }: {
         <code>{team.project} · {member.branch}</code>
         <small>{l("提交 / 文件树","HEAD / tree")}</small>
         <code title={view.version}>{view.target_head.slice(0,9)} · {view.target_tree.slice(0,9)}</code>
-        <small>{l("任务","Assignment")}</small><p>{turn?.message}</p>
-        {view.delivery && <div data-testid="walk-replay" title={view.delivery.digest}>
-          <strong>{view.delivery.verified ? l("独立回归已通过","Independent replay passed") :
-            l("尚无当前版本的有效回归证据","No valid replay for this version")}</strong>
-          <small>Playwright · {view.delivery.digest?.slice(0,19) || view.delivery.phase}</small>
+        <details><summary>{l("任务原文","Assignment")}</summary><p>{turn?.message}</p></details>
+        {view.delivery && <div className="zt-replay" data-verified={!!view.delivery.verified && !view.stale} data-testid="walk-replay" title={view.delivery.digest}>
+          {view.delivery.verified && !view.stale ? <>
+            <strong>{l("独立回归已通过","Independent replay passed")}</strong>
+            <small>Playwright · {view.delivery.digest?.slice(0,19)}</small>
+          </> : <strong>{view.stale ? l("当前工作树不能沿用历史回归","Replay does not cover the current worktree")
+            : l("尚无当前版本的有效回归证据","No valid replay for this version")}</strong>}
+        </div>}
+        {(view.stale || (view.delivery && !view.delivery.verified)) && <div className="zt-drift" data-testid="walk-drift">
+          {view.drift?.head_changed && <small>{l("HEAD 已变化","HEAD changed")}</small>}
+          {!!view.drift?.total && <details open>
+            <summary>{l("偏离交付版本的文件","Files changed since delivery")} · {view.drift.total}</summary>
+            {view.drift.paths.map((path,i) => <div key={i}><code>{path}</code></div>)}
+            {view.drift.total > view.drift.paths.length && <small>{l("仅显示前 12 项","First 12 shown")}</small>}
+          </details>}
+          {view.stale && <small>{l("恢复原版本后重新核对。若保留新改动，请为新版本单独验证。","Restore the reviewed version and recheck, or verify new changes separately.")}</small>}
+          <button data-testid="walk-recheck" onClick={() => update(v => v + 1)}>
+            <RotateCcw size={14}/>{l("重新核对当前版本","Recheck current version")}
+          </button>
         </div>}
         {feedback && <p className="zt-answer">{feedback.area} · {feedback.message}</p>}
-        {turn?.acceptance && <><strong><Check size={15}/>{l("已验收","Accepted")}</strong>
-          <small>{turn.acceptance.at}<br/>{turn.acceptance.id}</small></>}
-        {turn?.acceptance && view.latest && <details>
+        {turn?.acceptance && <details><summary>{l("验收回执","Acceptance")} · {new Date(turn.acceptance.at).toLocaleDateString()}</summary>
+          <small>{turn.acceptance.at}<br/>{turn.acceptance.id}</small></details>}
+        {turn?.acceptance && view.latest && <details className="zt-learn">
           <summary data-testid="learn-open">{l("提炼为项目记忆","Remember a project lesson")}</summary>
+          <div className="zt-row">
+            <button data-testid="learn-extract" disabled={team.busy || view.stale || suggestion?.active} onClick={()=>void team.act({
+              action:"lesson",member:member.id,previous:id,acceptance:turn.acceptance?.id,head:view.target_head,
+            })}>{suggestion?.active ? l("提炼中…","Extracting…") : l("让 Agent 提炼","Suggest a lesson")}</button>
+            {suggestion && !suggestion.active && <small>{suggestion.state==="completed" ? l("待确认","For review") : l("未生成","Unavailable")}</small>}
+          </div>
+          {suggestion?.state==="completed" && <blockquote>{suggestion.answer}
+            <button data-testid="learn-adopt" onClick={()=>write(suggestion.answer.replace(/\s+/g," ").trim().slice(0,400))}>
+              {l("采用并编辑","Use and edit")}</button></blockquote>}
           <label>{l("只保存你确认的经验，可在记忆中撤销。","Save only a reviewed lesson. Undo in Memory.")}
-            <input data-testid="learn-note" value={lesson} maxLength={400} onChange={e=>write(e.target.value)}/></label>
-          <button data-testid="learn-save" disabled={!lesson.trim() || team.busy} onClick={async()=>{
+            <textarea data-testid="learn-note" rows={4} value={lesson} maxLength={400} onChange={e=>{mark("");write(e.target.value);}}/>
+            <small>{lesson.length} / 400</small></label>
+          <button className="zt-primary" data-testid="learn-save" disabled={!lesson.trim() || team.busy} onClick={async()=>{
             if (await team.act({action:"learn", member:member.id, acceptance:turn.acceptance?.id,
               version:view.version, confirmed:true, note:lesson})) {write(""); mark(id);}
           }}>{l("确认保存","Save memory")}</button>
-          {saved===id && <small role="status">{l("已保存","Saved")}</small>}
+          {saved===id && <small className="zt-saved" role="status">{l("已保存","Saved")}</small>}
         </details>}
         {canReview && <>
           {!view.delivery && <><label>{l("反馈给","Feedback for")} @{member.name} · {areas[area as keyof typeof areas]}
             <textarea rows={3} maxLength={4000} value={message} onChange={e=>setDrafts({...drafts,[key]:e.target.value})}/>
           </label>
           <button disabled={!message.trim()} onClick={() => void decide("revise")}><RotateCcw size={14}/>{l("要求修改","Request changes")}</button></>}
-          {view.can_accept && <button className="zt-primary" data-testid="walk-accept" onClick={() => void decide("accept")}>
+          {view.can_accept && !view.stale && (!view.delivery || view.delivery.verified) && <button className="zt-primary" data-testid="walk-accept" onClick={() => void decide("accept")}>
             <Check size={14}/>{l("验收","Accept")} v{number}</button>}
           <small>{l("验收仅记录当前版本，不合并或发布。","Records this version only. No merge or release.")}</small>
         </>}

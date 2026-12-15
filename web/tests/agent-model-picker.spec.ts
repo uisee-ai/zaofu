@@ -98,6 +98,52 @@ test("reload restores this chat's model, effort and Plan but never Full Access",
   await expect(tier).toHaveValue("ask");
 });
 
+test("switching providers and models restores this chat's selected effort", async ({ page }) => {
+  await openAgent(page);
+  const picker = page.getByTestId("agent-model-picker");
+  const panel = page.locator(".agent-picker-panel");
+  const pick = async (agent: string, name: string, effort?: string) => {
+    await picker.click();
+    await panel.getByRole("button", {name:agent, exact:true}).click();
+    await panel.getByRole("button", {name:agent + " · " + name, exact:true}).click();
+    if (effort) await panel.getByRole("button", {name:effort, exact:true}).click();
+    else await page.keyboard.press("Escape");
+  };
+  await pick("Codex","GPT-6.2-Astra","High");
+  await pick("Codex","GPT-6.2-Sol","Low");
+  await pick("Antigravity","Gemini Carbon","Low");
+  await page.reload();
+  await expect(picker).toHaveAccessibleName(/Gemini Carbon · low/);
+  await pick("Codex","GPT-6.2-Astra");
+  await expect(picker).toHaveAccessibleName(/GPT-6.2-Astra · high/);
+  await page.reload();
+  await expect(picker).toHaveAccessibleName(/GPT-6.2-Astra · high/);
+  await pick("Codex","GPT-6.2-Sol");
+  await expect(picker).toHaveAccessibleName(/GPT-6.2-Sol · low/);
+});
+
+test("a retired reasoning tier falls back visibly without changing Plan", async ({ page }) => {
+  await openAgent(page);
+  const picker = page.getByTestId("agent-model-picker");
+  await picker.click();
+  await page.getByTestId("mb-permission-select").selectOption("plan");
+  await page.getByRole("button", {name:"Codex · GPT-6.2-Astra", exact:true}).click();
+  await page.getByRole("button", {name:"High", exact:true}).click();
+  await page.route("**/main-bot/model-catalog?**", route =>
+    new URL(route.request().url()).searchParams.get("backend") !== "codex-headless" ? route.fallback() :
+      route.fulfill({json:{backend:"codex-headless", models:[{
+        label:"GPT-6.2-Astra", model:"gpt-6.2-astra", default:true, efforts:["low"], default_effort:"low",
+      }]}}));
+  await page.reload();
+  await expect(picker).toHaveAccessibleName(/GPT-6.2-Astra · low/);
+  await picker.click();
+  await expect(page.getByTestId("effort-fallback")).toBeVisible();
+  await expect(page.getByTestId("mb-permission-select")).toHaveValue("plan");
+  await page.getByRole("button", {name:"Low", exact:true}).click();
+  await picker.click();
+  await expect(page.getByTestId("effort-fallback")).toHaveCount(0);
+});
+
 test("requirements append to the current draft without starting a turn", async ({page}) => {
   const {writes} = await openAgent(page);
   const box = page.getByTestId("mb-composer-textarea");

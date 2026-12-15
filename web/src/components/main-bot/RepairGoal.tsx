@@ -3,20 +3,23 @@ import { Download, Pause, Play } from "lucide-react";
 import { mbFetch, type ChatWorktree } from "../../api/mainBotClient";
 import { latest, useTeamText, type AgentTeam, type RepairGoal } from "./useAgentTeam";
 
-export function RepairBrief({team, tree, source, digest, provider, close}: {
+export function RepairBrief({team, tree, source, digest, provider, close, persistence}: {
+  persistence:boolean;
   team: AgentTeam; tree?: ChatWorktree; source: string; digest: string; provider: string; close: () => void;
 }) {
   const l = useTeamText();
   const [brief, set] = useState("");
+  const [rounds, limit] = useState(1);
+  const [background, run] = useState(true);
   const [audience, choose] = useState("");
   if (!tree?.linked) return <p>{l("请先在独立工作树中复现。","Reproduce in a linked worktree first.")}</p>;
-  const criteria = l("清除后两个筛选条件均为空，工单数量依次为 2、1、2、2，刷新后数据不变。",
+  const criteria = persistence ? l("创建后刷新，改为已完成并再次刷新，保留原编号、标题和负责人。","Reload after creation, mark done and reload again. Preserve ID, title and owner.") : l("清除后两个筛选条件均为空，工单数量依次为 2、1、2、2，刷新后数据不变。",
     "Clear both filters. Expect 2, 1, 2, 2 issues with unchanged data after reload.");
   return <details className="zt-block">
     <summary data-testid="repair-open">{l("设为修复目标","Set repair goal")} · {tree.branch || tree.name}</summary>
     <form className="zt-form" onSubmit={async e => {
       e.preventDefault();
-      if (await team.act({action:"delivery_start", source, digest, checkout_id:tree.id, confirmed:true,
+      if (await team.act({action:"delivery_start", rounds, background, source, digest, checkout_id:tree.id, confirmed:true,
         brief:[audience.trim(),brief.trim(),criteria].filter(Boolean).join("\n")})) close();
     }}>
       <div className="zt-pair">
@@ -26,8 +29,15 @@ export function RepairBrief({team, tree, source, digest, provider, close}: {
           <input required data-testid="repair-brief" maxLength={1000} value={brief} onChange={e=>set(e.target.value)}/></label>
       </div>
       <p>{l("验收条件","Acceptance criteria")} · {criteria}</p>
-      <small>{provider} · {l("限 30 分钟内推进一轮修复和一次浏览器回归。编辑需审批，父聊天可见时推进，关闭后重开可继续。不会自动验收。",
-        "One repair and one replay within 30 minutes. Edits require approval. Reopen this chat to continue. Acceptance is manual.")}</small>
+      <div className="zt-pair">
+        <label>{l("修复上限","Attempt limit")}<select data-testid="repair-limit" value={rounds} onChange={e=>limit(Number(e.target.value))}>
+          {[1,2,3].map(n=><option key={n} value={n}>{n} {l("轮","rounds")}</option>)}</select></label>
+        <label>{l("执行方式","Execution")}<select value={String(background)} onChange={e=>run(e.target.value==="true")}>
+          <option value="true">{l("关页后继续","Run in background")}</option>
+          <option value="false">{l("仅当前聊天","When visible")}</option></select></label>
+      </div>
+      <small>{provider} · {l("共 30 分钟，仅断言失败可重试。每轮编辑需审批，交付需人工验收。后台仅限本地授权，重启后请恢复。",
+        "30 minutes total. Retry failed assertions only. Approve edits and accept manually. Local background access needs renewal after restart.")}</small>
       {team.error && <p role="alert">{team.error}</p>}
       <button className="zt-primary" disabled={!brief.trim() || team.busy} data-testid="repair-start">
         {l("确认派工并在修复后回归","Dispatch and replay after repair")}</button>
@@ -46,7 +56,7 @@ function Goal({team, goal}: {team:AgentTeam; goal:RepairGoal}) {
   const turn = member && latest(member);
   const running = ["repair","regression"].includes(goal.phase);
   const params = {id:goal.id,checkout_id:goal.checkout_id};
-  const act = (action:string) => team.act({...params,action:"delivery_"+action});
+  const act = (action:string) => team.act({...params,background:goal.background,action:"delivery_"+action});
   async function download() {
     warn("");
     try {
@@ -66,6 +76,11 @@ function Goal({team, goal}: {team:AgentTeam; goal:RepairGoal}) {
         {turn?.acceptance ? l("已验收","Accepted") : goal.paused ? l("已暂停","Paused") : l(labels[goal.phase],goal.phase)}
       </span></div>
     <p>{goal.brief.split("\n").slice(0,-1).join(" · ")}</p>
+    <small>{(goal.history?.length || 0)+1} / {goal.rounds || 1} · {goal.background
+      ? l("后台执行","Background") : l("聊天内执行","In chat")}</small>
+    {goal.history?.map((h,i)=><button key={h.turn} onClick={()=>team.focus(h.member)}>{l("回归未通过","Failed replay")} · {i+1}</button>)}
+    {running && goal.background && !goal.armed && <button disabled={team.busy} onClick={()=>void act("resume")}>
+      {l("重新授权并恢复后台执行","Renew and resume")}</button>}
     {running && <small>{l("推进截止","Deadline")} {new Date(goal.expires*1000).toLocaleTimeString()} ·
       {l("暂停保留当前步骤，结束目标会停止修复或回归。","Pause holds the next step. Ending cancels repair or replay.")}</small>}
     {goal.reason && <small>{goal.reason}</small>}

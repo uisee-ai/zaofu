@@ -103,6 +103,7 @@ def complete(client, body):
 def test_team_round_trip(lab):
     client, body, prompts, root = lab
     member, first, view = complete(client, body)
+    assert first["changed_files"] == 1
     assert first["answer"] == "Recorded" and view["can_accept"] and view["files"][0]["path"] == "note.txt"
     assert client.post(TEAM, json=body).json()["replayed"] and len(prompts) == 1
     assert client.post(TEAM, json={**body, "message": "reuse"}).status_code == 409
@@ -156,7 +157,7 @@ def test_team_static_preview_and_primary_checkout(lab):
 def test_team_no_change_does_not_create_a_delivery(lab):
     client, body, _, _ = lab
     member, turn, view = complete(client, {**body, "message": "diagnose"})
-    assert not view["can_accept"]
+    assert not view["can_accept"] and turn["changed_files"] == 0
     assert client.post(TEAM, json={
         "action": "accept", "member": member["id"], "previous": turn["turn_id"],
         "request_id": "noop", "version": view["version"],
@@ -444,7 +445,7 @@ def test_antigravity_cli_tab_catalogue(monkeypatch):
 
 
 @pytest.mark.parametrize("lab", ["board"], indirect=True)
-@pytest.mark.parametrize("ending", ["accept", "stop", "expire"])
+@pytest.mark.parametrize("ending", ["accept", "stop", "expire", "retry"])
 def test_board_repair_requires_current_authorized_replay_and_report(lab, monkeypatch, ending):
     from zf.web import main_bot_browser as board
     from zf.web.agent_artifact_store import AgentArtifactStore
@@ -462,7 +463,7 @@ def test_board_repair_requires_current_authorized_replay_and_report(lab, monkeyp
         modes.append(attempt["mode"])
         attempt["steps"] = []
         for op in STEPS:
-            ok = len(modes) != 1 or op != "clear"
+            ok = len(modes) > (2 if ending == "retry" else 1) or op != "clear"
             attempt["steps"].append(dict(op=op, ok=ok, items=1 if op == "filter" else 2,
                                          owner="", status="", dataHash="data", png="image"))
             if not ok:
@@ -496,8 +497,8 @@ def test_board_repair_requires_current_authorized_replay_and_report(lab, monkeyp
         time.sleep(.05)
     assert failure["status"] == "failed", failure
     start = dict(action="delivery_start", checkout_id=body["checkout_id"], source=ident, digest=failure["digest"],
-                 brief="Reset both fields", confirmed=True)
-    for bad in (dict(confirmed=False), dict(digest="invalid"), dict(checkout_id="other")):
+                 brief="Reset both fields", confirmed=True, rounds=2 if ending == "retry" else 1)
+    for bad in (dict(rounds=4), dict(rounds=True), dict(confirmed=False), dict(digest="invalid"), dict(checkout_id="other")):
         assert client.post(TEAM, json={**start, **bad}).status_code == 409
     response = client.post(TEAM, json=start)
     assert response.is_success, response.text
@@ -521,7 +522,7 @@ def test_board_repair_requires_current_authorized_replay_and_report(lab, monkeyp
     if ending == "expire":
         from types import SimpleNamespace
         monkeypatch.setattr("zf.web.main_bot_delivery.time", SimpleNamespace(time=lambda: goal["expires"]+1))
-    if ending != "accept":
+    if ending not in ("accept", "retry"):
         stopped = post("stop" if ending == "stop" else "tick")["goal"]
         assert stopped["phase"] == ("stopped" if ending == "stop" else "expired")
         assert stopped["stop_receipt"]["state"] == "cancelled"
@@ -550,6 +551,19 @@ def test_board_repair_requires_current_authorized_replay_and_report(lab, monkeyp
         if result["phase"] != "regression":
             break
         time.sleep(.05)
+    if ending == "retry":
+        assert result["phase"] == "repair" and result["expires"] == goal["expires"]
+        assert result["turn"] != tid and result["history"][0]["turn"] == tid
+        assert client.post(TEAM, json=start).json()["goal"] == result
+        assert not client.get(TEAM, params={"turn_id":tid}).json()["can_accept"]
+        for _ in range(120):
+            if store.list_interactions(turn_id=result["turn"], status="pending"):
+                break
+            time.sleep(.05)
+        assert store.list_interactions(turn_id=result["turn"], status="pending")
+        assert post("stop")["goal"]["phase"] == "stopped"
+        assert modes == ["model", "model"] and len(prompts) == 2
+        return
     assert result["phase"] == "ready", result
     assert post("tick")["goal"] == result and prompts == [tid] and modes == ["model","model","independent"]
     report = post("report")["html"]
@@ -560,6 +574,10 @@ def test_board_repair_requires_current_authorized_replay_and_report(lab, monkeyp
         assert not client.get(TEAM).json()["goals"]
         assert client.post(TEAM, json=accept).status_code == 409
     (linked / "change.txt").write_text("drift")
+    changed = client.get(TEAM, params={"turn_id": tid}).json()
+    assert changed["drift"] == {"paths": ["change.txt"], "total": 1, "head_changed": False}
+    assert changed["stale"] and not changed["delivery"]["verified"] and not changed["can_accept"]
+    assert client.get(TEAM).json()["members"][0]["turns"][-1]["changed_files"] == 1
     assert client.post(TEAM, json=accept).status_code == 409
     (linked / "change.txt").unlink()
     artifact = AgentArtifactStore(state).get(result["report"], project_id="default")
@@ -583,3 +601,90 @@ def test_delivery_approval_cannot_cover_other_files_or_attempts(tmp_path):
     assert not _approvals({**turn,"current_attempt_id":"b"}, tmp_path, files)
     approved["request"]["input"]["kind"] = "execute"
     assert not _approvals(turn, tmp_path, files)
+
+
+def test_team_schedule_is_scoped_idempotent_and_read_only(lab, monkeypatch):
+    from types import SimpleNamespace
+    from zf.web import main_bot_agenda
+
+    client, body, prompts, root = lab
+    now = [time.time()]
+    monkeypatch.setattr(main_bot_agenda, "time", SimpleNamespace(time=lambda: now[0]))
+    message = dict(body, action="agenda_create", confirmed=True, kind="timer", delay=5,
+                   message="diagnose", count=2, role="develop")
+    with client:
+        for invalid in ({"confirmed": False}, {"delay": 0}, {"count": 9}, {"count": True}, {"head": "bad"}):
+            assert client.post(TEAM, json={**message, **invalid}).status_code == 409
+        job = client.post(TEAM, json=message).json()["job"]
+        assert client.post(TEAM, json=message).json()["replayed"]
+        assert client.post(TEAM, json=dict(message, count=1)).status_code == 409
+        ref = dict(id=job["id"], checkout_id=body["checkout_id"])
+        assert client.post(TEAM, json=dict(ref, action="agenda_tick")).status_code == 409
+        with monkeypatch.context() as patch:
+            patch.setattr("zf.web.main_bot_team.browser_scope", lambda *_: "other")
+            assert client.get(TEAM).json()["agenda"] == []
+            assert client.post(TEAM, json=dict(ref, action="agenda_cancel")).status_code == 409
+        assert client.get(TEAM).json()["agenda"][0]["armed"] and not prompts
+        now[0] += 6
+        for _ in range(100):
+            feed = client.get(TEAM).json()
+            if feed["members"] and not feed["members"][0]["turns"][0]["active"]:
+                break
+            time.sleep(.05)
+        member, = feed["members"]
+        assert member["role"] == "review" and "Read only" in prompts[0]
+        assert feed["agenda"][0]["runs"][0]["turn"] == member["turns"][0]["turn_id"]
+        cancelled = client.post(TEAM, json=dict(ref, action="agenda_cancel")).json()["job"]
+        assert cancelled["phase"] == "cancelled" and len(cancelled["runs"]) == 1
+        now[0] += 60
+        assert client.post(TEAM, json=message).json()["job"] == cancelled
+        assert len(prompts) == 1 and not (root / "note.txt").exists()
+
+
+def test_team_agenda_restart_and_revoked_authority(lab, monkeypatch):
+    client, body, prompts, _ = lab
+    message = dict(body, action="agenda_create", confirmed=True, kind="timer", delay=60, message="diagnose")
+    with client:
+        job = client.post(TEAM, json=message).json()["job"]
+        assert "team-test" not in str(job)
+    with client:
+        assert not client.get(TEAM).json()["agenda"][0]["armed"]
+        resume = dict(action="agenda_resume", confirmed=True, id=job["id"], checkout_id=job["checkout_id"])
+        assert client.post(TEAM, json=resume).is_success
+        assert client.get(TEAM).json()["agenda"][0]["armed"]
+        monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "replacement")
+        assert client.get(TEAM).status_code in (401, 403)
+        client.headers["x-zf-web-token"] = "replacement"
+        for _ in range(80):
+            if not client.get(TEAM).json()["agenda"][0]["armed"]:
+                break
+            time.sleep(.05)
+        assert not client.get(TEAM).json()["agenda"][0]["armed"] and not prompts
+
+
+def test_interview_and_automated_handoff_require_bound_acceptance(lab):
+    client, body, prompts, root = lab
+    with client:
+        member, turn, view = complete(client, dict(body, action="interview", message="diagnose"))
+        assert turn["purpose"] == "interview" and "recommended answer" in prompts[0] and member["role"] == "review"
+        after = dict(body, action="agenda_create", kind="after", message="diagnose", confirmed=True,
+                     related=member["id"], related_turn=turn["turn_id"], related_attempt=turn["current_attempt_id"])
+        assert client.post(TEAM, json=dict(after, related_attempt="old")).status_code == 409
+        assert client.post(TEAM, json=after).is_success
+        target = dict(member=member["id"], previous=turn["turn_id"], version=view["version"])
+        assert client.post(TEAM, json=dict(target, action="lesson", request_id="no")).status_code == 409
+        assert not client.get(TEAM).json()["agenda"][0]["runs"]
+        accepted = client.post(TEAM, json=dict(target, action="accept", request_id="accept")).json()
+        for _ in range(140):
+            feed = client.get(TEAM).json()
+            if len(feed["members"]) == 2 and not feed["members"][-1]["turns"][0]["active"]:
+                break
+            time.sleep(.05)
+        job, = feed["agenda"]
+        assert job["phase"] == "dispatched" and len(job["runs"]) == 1
+        reviewer = feed["members"][1]
+        assert reviewer["role"] == "review"
+        assert reviewer["turns"][0]["area"] == "after:" + accepted["action_id"]
+        replayed = client.post(TEAM, json=after).json()
+        assert replayed["replayed"] and replayed["job"]["runs"] == job["runs"] and len(prompts) == 2
+        assert not (root / "note.txt").exists()

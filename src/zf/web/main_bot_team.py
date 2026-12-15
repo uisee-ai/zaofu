@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import closing
+from contextvars import Context
 from html import escape
 from html.parser import HTMLParser
 from pathlib import Path
@@ -19,6 +20,7 @@ from starlette.concurrency import run_in_threadpool
 from zf.core.security.redaction import redact_text
 from zf.core.state.locks import FileLock
 from zf.web.agent_conversation_store import AgentConversationStore
+from zf.web.main_bot_agenda import AgendaRunner, agenda, assist, schedule
 from zf.web.main_bot_providers import require_provider
 from zf.web.main_bot_delivery import gate, goals, learn, operate_goal
 from zf.web.main_bot_handoff import browser_scope
@@ -27,7 +29,7 @@ from zf.web.agent_runtime_db import connect, digest_json, dumps, loads, transact
 from zf.web.agent_turn_contract import TURN_TERMINAL_STATES, decode_runtime_row
 from zf.web.chat_checkout import checkout_catalog, resolve_checkout
 from zf.web.main_bot_checkpoint_git import git_output
-from zf.web.main_bot_review import _turns, review_view
+from zf.web.main_bot_review import _turn_change_counts, _turns, review_view
 from zf.web.main_bot_threads import MainBotThreadMetaStore
 from zf.web.projections.request_util import _request_json
 from zf.web.webchat_runtime import durable_webchat_enabled
@@ -60,7 +62,31 @@ def team_parents(state: Path, project: str) -> dict[str, str]:
         """, (project,)))
 
 
-def team_view(state: Path, project: str, parent: str) -> dict[str, Any]:
+def _file_counts(conn, state: Path, root: Path, project: str, parent: str, turns: dict) -> None:
+    """Count net changes across frozen attempts, never infer edits from approval or prose."""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='main_bot_turn_result'").fetchone():
+        return
+    pairs = {}
+    for row in conn.execute("""
+        SELECT c.turn_id, c.tree_sha, r.target_tree FROM main_bot_team a
+        JOIN main_bot_checkpoint c ON c.turn_id=a.turn_id AND c.project_id=a.project_id AND c.thread_id=a.member
+        JOIN main_bot_checkpoint_checkout b ON b.checkpoint_id=c.checkpoint_id AND b.checkout_id=a.checkout_id
+        LEFT JOIN main_bot_turn_result r ON r.checkpoint_id=c.checkpoint_id
+        WHERE a.parent=? AND a.project_id=? ORDER BY c.created_at, c.rowid
+    """, (parent, project)):
+        tid = row["turn_id"]
+        if tid in turns and not turns[tid]["active"]:
+            pair = pairs.setdefault(tid, {"base_tree": row["tree_sha"]})
+            pair["target_tree"] = row["target_tree"]
+    frozen = [p for p in pairs.values() if p["base_tree"] and p["target_tree"]]
+    counts = _turn_change_counts(state, root, frozen)
+    for tid, pair in pairs.items():
+        start, end = pair["base_tree"], pair["target_tree"]
+        if start and end:
+            turns[tid]["changed_files"] = 0 if start == end else counts.get(f"{start} {end}", {}).get("files")
+
+
+def team_view(state: Path, project: str, parent: str, root: Path | None = None) -> dict[str, Any]:
     members: dict[str, Any] = {}
     with closing(connect(state)) as conn:
         if not _installed(conn):
@@ -91,7 +117,7 @@ def team_view(state: Path, project: str, parent: str) -> dict[str, Any]:
             payload = loads(row["request_json"], {}).get("payload", {})
             turn = {k: row[k] for k in ("turn_id", "state", "action", "previous", "area", "created",
                                         "current_attempt_id", "updated_at", "action_id")}
-            turn.update(message=redact_text(str(payload.get("team_message", "")))[:4000],
+            turn.update(purpose=payload.get("team_purpose", ""), message=redact_text(str(payload.get("team_message", "")))[:4000],
                         answer=redact_text(row["answer"] or row["terminal_reason"] or "")[:2500],
                         active=row["state"] not in TURN_TERMINAL_STATES, interactions=[])
             by_turn[row["turn_id"]] = turn
@@ -102,6 +128,8 @@ def team_view(state: Path, project: str, parent: str) -> dict[str, Any]:
         """, (parent, project)):
             if item["turn_id"] in by_turn:
                 by_turn[item["turn_id"]]["interactions"].append(decode_runtime_row(item))
+        if root is not None:
+            _file_counts(conn, state, root, project, parent, by_turn)
         attach_helpers(conn, project, parent, by_turn)
     return {"members": list(members.values())}
 
@@ -162,7 +190,7 @@ def walkthrough(ctx: Any, project: str, parent: str, turn_id: str, *, subject: s
         frozen = next((t for t in _turns(ctx.state_dir, cwd, **scope) if t["turn_id"] == turn_id), None)
         if not frozen:
             raise HTTPException(409, "No frozen result for this turn. Review unavailable.")
-        diff = review_view(ctx.state_dir, cwd, checkpoint_id=frozen["checkpoint_id"], **scope)
+        diff = review_view(ctx.state_dir, cwd, checkpoint_id=frozen["checkpoint_id"], include_drift=True, **scope)
         diff["checks"] = [c for c in diff["checks"] if c["tree"] == frozen["target_tree"]
                           and c["head"] == frozen["target_head"]]
         if any(f["path"] == "index.html" and not f["binary"] for f in diff["files"]):
@@ -195,7 +223,8 @@ def _field(body: dict, field: str, size: int = 160) -> str:
 
 
 def team_action(ctx: Any, project: str, parent: str, body: dict, dispatch: Callable,
-                *, fork_message: str = "", base_tree: str = "", goal_id: str = "", subject: str = "") -> dict:
+                *, fork_message: str = "", base_tree: str = "", goal_id: str = "", subject: str = "",
+                purpose: str = "", internal: bool = False) -> dict:
     if not durable_webchat_enabled():
         raise HTTPException(409, "Team requires durable WebChat.")
     state = ctx.state_dir
@@ -205,6 +234,10 @@ def team_action(ctx: Any, project: str, parent: str, body: dict, dispatch: Calla
                for m in meta.list_threads(project_id=project, conversation_id=conversation, include_archived=False)):
         raise HTTPException(409, "Open the parent conversation before dispatching.")
     action = _field(body, "action")
+    if action.startswith("agenda_"):
+        return schedule(ctx, project, parent, subject, body, dispatch, internal=internal)
+    if action in ("interview", "lesson"):
+        return assist(ctx, project, parent, subject, body, dispatch)
     if action.startswith("delivery_"):
         return operate_goal(ctx, project, parent, subject, body, dispatch)
     if action == "learn":
@@ -217,7 +250,7 @@ def team_action(ctx: Any, project: str, parent: str, body: dict, dispatch: Calla
     if action not in {"dispatch", "message", "revise", "accept"} or not re.fullmatch(r"[\w-]{1,128}", rid):
         raise HTTPException(400, "Invalid team action or request ID.")
     key = digest_json([project, parent, rid, "candidate"] if fork_message else [project, parent, rid])
-    digest = digest_json([goal_id, body] if goal_id else body)
+    digest = digest_json([goal_id or purpose, body] if goal_id or purpose else body)
     # Serialize only handoff to the asynchronous runner, never the worker lifetime.
     with FileLock(state / "locks" / "team-dispatch.lock", timeout_seconds=8):
         with transaction(state) as conn:
@@ -327,7 +360,9 @@ def team_action(ctx: Any, project: str, parent: str, body: dict, dispatch: Calla
             "source": "main-bot-team", "project_id": project, "thread_key": member, "turn_id": turn_id,
             "conversation_id": conversation, "checkout_id": checkout, "checkout_head": tree["head"],
             "backend": backend, "permission_profile": "read_only" if role == "review" else "isolated_writer",
-            "allow_profile_override": True, "team_message": message,
+            "allow_profile_override": True,
+            "team_message": message.partition("\n")[2] if purpose == "interview" else message,
+            "team_purpose": purpose,
             "message": f"Team assignment ({role}). {instruction}\n{context}{prefix}{message}",
         })
         if result.get("ok") and result.get("turn_id") != turn_id:
@@ -337,7 +372,8 @@ def team_action(ctx: Any, project: str, parent: str, body: dict, dispatch: Calla
 
 def build_team_router(*, resolve_ctx: Callable, mutation_auth_error: Callable,
                       session_cookie: Callable, web_action: Callable | None) -> APIRouter:
-    router = APIRouter()
+    runner = AgendaRunner()
+    router = APIRouter(lifespan=runner.lifespan)
     path = "/api/projects/{project_id}/main-bot/threads/{thread_id}/team"
 
     @router.get(path)
@@ -354,6 +390,11 @@ def build_team_router(*, resolve_ctx: Callable, mutation_auth_error: Callable,
         ctx = resolve_ctx(project_id)
         subject = browser_scope(ctx, request)
 
+        scope = [str(ctx.state_dir), project_id, thread_id, subject]
+
+        def authorized():
+            return mutation_auth_error("chat-orchestrator", **credentials) is None
+
         def dispatch(*args, **kwargs):
             if web_action is None:
                 raise HTTPException(503, "Web actions unavailable.")
@@ -361,15 +402,40 @@ def build_team_router(*, resolve_ctx: Callable, mutation_auth_error: Callable,
 
         try:
             if request.method == "POST":
-                result = await run_in_threadpool(team_action, ctx, project_id, thread_id,
-                                                 await _request_json(request), dispatch, subject=subject)
+                body = await _request_json(request)
+                action = body.get("action")
+                background = action in ("agenda_create", "agenda_resume") or (
+                    action in ("delivery_start", "delivery_resume") and body.get("background") is True)
+                if background and (request.scope.get("zf.access") is not None or not Context().run(authorized)):
+                    raise HTTPException(403, "Background work requires a renewable local session.")
+                result = await run_in_threadpool(team_action, ctx, project_id, thread_id, body, dispatch, subject=subject)
+                if background and not result.get("replayed") and result.get("ok"):
+                    kind = "agenda" if "job" in result else "delivery"
+                    row = result.get("job") or result["goal"]
+                    tick_body = dict(action=kind + "_tick", id=row["id"], checkout_id=row["checkout_id"])
+
+                    def tick():
+                        if not authorized():
+                            return False
+                        current = resolve_ctx(project_id)
+                        if current.state_dir != ctx.state_dir or current.project_root != ctx.project_root:
+                            return False
+                        data = team_action(current, project_id, thread_id, tick_body, dispatch,
+                                           subject=subject, internal=True)
+                        return (data.get("job") or data["goal"])["phase"] in ("pending", "repair", "regression")
+
+                    runner.bind(scope, result, tick)
+                elif action in ("agenda_cancel", "delivery_stop") and result.get("ok"):
+                    runner.release(scope, result)
             elif group_id:
                 result = await run_in_threadpool(compare_view, ctx, project_id, thread_id, group_id)
             elif turn_id:
                 result = await run_in_threadpool(walkthrough, ctx, project_id, thread_id, turn_id, subject=subject)
             else:
-                result = await run_in_threadpool(team_view, ctx.state_dir, project_id, thread_id)
+                result = await run_in_threadpool(team_view, ctx.state_dir, project_id, thread_id, ctx.project_root)
                 result["goals"] = await run_in_threadpool(goals, ctx.state_dir, project_id, thread_id, subject)
+                result["agenda"] = await run_in_threadpool(agenda, ctx.state_dir, project_id, thread_id, subject)
+                runner.observe(scope, result)
                 result["groups"] = await run_in_threadpool(groups, ctx.state_dir, project_id, thread_id)
         except (ValueError, RuntimeError, TimeoutError) as exc:
             raise HTTPException(409, str(exc)) from exc
