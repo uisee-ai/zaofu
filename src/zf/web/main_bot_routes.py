@@ -521,12 +521,8 @@ def build_main_bot_router(
 
     @router.get("/api/projects/{project_id}/main-bot/model-catalog")
     def cached_model_catalog(
-        project_id: str,
-        request: Request,
-        backend: str = "codex-headless",
-        thread_key: str = "",
-        task_id: str = "",
-        refresh: bool = False,
+        project_id: str, request: Request, backend: str = "codex-headless",
+        thread_key: str = "", task_id: str = "", refresh: bool = False,
         authorization: str | None = Header(default=None),
         x_zf_web_token: str | None = Header(default=None),
     ) -> JSONResponse:
@@ -539,12 +535,8 @@ def build_main_bot_router(
         ctx = resolve_ctx(project_id)
         try:
             catalog = provider_model_catalog(
-                ctx.project_root,
-                backend=backend,
-                state_dir=ctx.state_dir,
-                thread_key=thread_key,
-                task_id=task_id,
-                refresh=refresh,
+                ctx.project_root, backend=backend, state_dir=ctx.state_dir,
+                thread_key=thread_key, task_id=task_id, refresh=refresh,
             )
         except ModelAccessError as exc:
             return JSONResponse({"error": exc.code, "last_success": exc.last_success}, status_code=exc.status)

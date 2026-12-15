@@ -627,14 +627,15 @@ def build_turn_diagnostics(
     """Build LoopForge-inspired staged failure/execution diagnostics for any turn."""
     state = str(turn.get("state") or "")
     reason = str(turn.get("terminal_reason") or "")
-    lower = reason.lower()
+    # The store also records normal transitions such as provider_completed.
+    lower = "" if state in {"completed", "waiting_input"} else reason.lower()
     request = turn.get("request") or {}
     inputs = request.get("payload") or {}
     text_only = inputs.get("text_only") is True
-    stage, kind = "execution", "runtime" if reason else ""
+    stage, kind = "execution", "runtime" if lower else ""
     inference = "unknown"
     tools = "disabled" if text_only else "untested"
-    remediation = "Inspect the latest output before retrying." if reason else ""
+    remediation = "Inspect the latest output before retrying." if lower else ""
     if "sandbox" in lower or "bwrap" in lower:
         stage, kind, tools = "orchestration", "tool_sandbox", "blocked"
         if "before model inference" in lower:

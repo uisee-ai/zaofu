@@ -418,7 +418,8 @@ def test_zf_prd_run_preview_propose_and_token_gated_apply(tmp_path: Path, monkey
     # Keep this authorization test independent of the developer's provider login.
     probes = []
 
-    def provider_probe(backend):
+    def provider_probe(backend, *, codex_home: Path | None = None):
+        assert codex_home is None or isinstance(codex_home, Path)
         probes.append(backend)
         return backend == "codex", "isolated CLI fixture"
 
