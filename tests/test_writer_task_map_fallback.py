@@ -13,9 +13,13 @@ import json
 import subprocess
 from types import SimpleNamespace
 
+import pytest
+
 from zf.core.events.model import ZfEvent
+from zf.core.task.schema import Task
+from zf.core.task.store import TaskStore
 from zf.core.workflow.lane_pipeline import parse_lane_pipeline
-from zf.runtime.writer_fanout_admission import load_writer_task_map
+from zf.runtime.writer_fanout_admission import WriterTaskMapPolicyError, load_writer_task_map
 
 
 def _write_task_map(state_dir, pdd):
@@ -449,3 +453,29 @@ def test_gap_only_resume_skips_global_lane_pipeline_root_owner_gate(tmp_path):
     )
 
     assert [item["task_id"] for item in loaded.task_items] == ["PRD-GAP-001"]
+
+
+@pytest.mark.parametrize("scope,selected,reason", [
+    ("gap_tasks_only", ["G1"], "parallel write_scope overlap"),
+    ("gap_tasks_only", ["G1", "G2"], "parallel write_scope overlap"),
+    ("gap_tasks_only", [], "parallel write_scope overlap"),
+    ("failed_children_only", ["G1"], "parallel write_scope overlap"),
+    ("gap_tasks_only", ["G1"], "dependency cycle"),
+])
+def test_writer_resume_retains_conflict_and_cycle_checks(tmp_path, scope, selected, reason):
+    state = tmp_path / "state"
+    state.mkdir()
+    tasks = [{"task_id": tid, "allowed_paths": ["app/**"]} for tid in ("BASE", "G1", "G2")]
+    if reason == "dependency cycle":
+        tasks[0]["blocked_by"] = ["G2"]
+        tasks[2]["blocked_by"] = ["BASE"]
+    (tmp_path / "map.json").write_text(json.dumps({"feature_id": "PRD", "tasks": tasks}))
+    event = ZfEvent(type="task_map.ready", payload={
+        "pdd_id": "PRD", "task_map_ref": "map.json", "resume_scope": scope, "task_ids": selected,
+    })
+    if reason == "parallel write_scope overlap" and scope == "gap_tasks_only" and selected == ["G1"]:
+        TaskStore(state / "kanban.json").add(Task(id="BASE", title="Running writer", status="in_progress"))
+    error = ValueError if reason == "dependency cycle" else WriterTaskMapPolicyError
+    with pytest.raises(error, match=reason):
+        load_writer_task_map(stage=SimpleNamespace(task_map="map.json"), event=event,
+                             pdd_id="PRD", state_dir=state, project_root=tmp_path)

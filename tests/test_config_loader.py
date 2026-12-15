@@ -1554,22 +1554,22 @@ def test_validate_passes_for_dev_codex_backends_example():
     assert cfg.skill_sources[1].path == "skills"
     assert cfg.skill_sources[2].path == "./skills/critic"
     by_instance = {role.instance_id: role for role in cfg.roles}
-    assert "using-agent-skills" in by_instance["orchestrator"].skills
-    assert "document-review" in by_instance["critic"].skills
-    assert "plan-option-scoring" in by_instance["critic"].skills
+    assert "zf-yoke-orchestrator-role-context" in by_instance["orchestrator"].skills
+    assert "zf-yoke-critic-role-context" in by_instance["critic"].skills
+    assert "zf-harness-gate-evaluator" in by_instance["critic"].skills
     assert by_instance["critic"].triggers == ["arch.proposal.done"]
     assert by_instance["critic"].publishes == ["design.critique.done", "gate.failed"]
-    assert "incremental-implementation" in by_instance["dev-1"].skills
+    assert "zf-yoke-dev-worker-role-context" in by_instance["dev-1"].skills
     assert by_instance["dev-1"].skills == by_instance["dev-2"].skills
     assert by_instance["dev-1"].skills == by_instance["dev-4"].skills
     assert by_instance["dev-1"].triggers == ["task.assigned"]
-    assert "code-review-and-quality" in by_instance["review"].skills
+    assert "zf-yoke-test-evaluator-role-context" in by_instance["review"].skills
     assert by_instance["review"].stages == ["code_review"]
     assert by_instance["review"].triggers == ["static_gate.passed"]
-    assert "browser-testing-with-devtools" in by_instance["test-1"].skills
+    assert "zf-harness-verification-checklist" in by_instance["test-1"].skills
     assert by_instance["test-1"].skills == by_instance["test-2"].skills
-    assert "shipping-and-launch" in by_instance["judge"].skills
-    assert "final-meta-review" in by_instance["judge"].skills
+    assert "zf-goal-closure-judge-contract" in by_instance["judge"].skills
+    assert "zf-harness-archive-contract" in by_instance["judge"].skills
     assert cfg.autopilot.enabled is True
     assert cfg.autopilot.schedules[0].action == "triage"
     assert cfg.verification.contract.required is True

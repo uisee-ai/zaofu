@@ -112,6 +112,27 @@ def test_ensure_minimal_runtime_state_bootstraps_and_is_idempotent(tmp_path: Pat
     assert TaskStore(state / "kanban.json").get("KEEP-1") is not None
 
 
+@pytest.mark.parametrize("propose", [False, True])
+def test_auto_issue_never_falls_through_to_prd(tmp_path: Path, monkeypatch, capsys, propose):
+    _write_multi_kind_config(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("zf.cli.workflow_run.workflow_route_catalog", lambda config: {"routes": [
+        {"route_id": "delivery:issue:standard", "kind": "issue", "available": False},
+        {"route_id": "delivery:prd:standard", "kind": "prd"},
+    ]})
+    (tmp_path / "bug.md").write_text(
+        "---\nschema: issue-candidate.v1\nbug_id: BUG-42\ntitle: Filter regression\n"
+        "dedupe_key: filter-42\nrepro_command: pytest\nallowed_paths: [app.py]\n---\nReproduce."
+    )
+    args = ["workflow", "run", "--from", "bug.md", "--format", "json"]
+    assert main(args + (["--propose"] if propose else [])) != 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "workflow_route_unavailable"
+    assert result["route_id"] == "delivery:issue:standard"
+    assert "prd_ref" not in result
+    assert not (tmp_path / ".zf" / "kanban.json").exists()
+
+
 def test_workflow_run_preview_selects_routes_across_all_demand_kinds(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ):

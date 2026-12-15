@@ -315,9 +315,12 @@ def select_route_for_demand(
         return fallback_id, None, kind, f"no configured route for --kind={kind}"
 
     # Auto selection based strictly on mechanical input shape + configured catalog.
-    inferred_order: list[tuple[str, str]] = []
     if is_issue_candidate:
-        inferred_order.append(("issue", "auto: issue-candidate.v1 frontmatter"))
+        # A typed bug report must not become a PRD when its route is disabled.
+        matched = _pick_by_kind("issue")
+        route_id = str(matched["route_id"]) if matched else "delivery:issue:standard"
+        return route_id, matched, "issue", "auto: issue-candidate.v1 frontmatter"
+    inferred_order: list[tuple[str, str]] = []
     if has_source_root:
         inferred_order.append(("refactor", "auto: --source-root provided"))
     if has_source_file and "prd" in Path(source_rel_path).name.lower():
@@ -662,6 +665,18 @@ def _run_workflow_demand(args: argparse.Namespace) -> int:
         project_root=context.project_root,
     )
 
+    if matched_route is None:
+        unavailable = {
+            "ok": False,
+            "status": "workflow_route_unavailable",
+            "task_id": task_id,
+            "route_id": route_id,
+            "reason": f"workflow route {route_id!r} is not configured in zf.yaml",
+            **meta_fields,
+        }
+        _print_start_result(unavailable, output_format=args.format)
+        return _start_exit_code(unavailable)
+
     if not args.propose and not args.apply:
         kanban_path = context.state_dir / "kanban.json"
         existing_task = TaskStore(kanban_path).get(task_id) if kanban_path.exists() else None
@@ -669,14 +684,6 @@ def _run_workflow_demand(args: argparse.Namespace) -> int:
             preview = service.preview(payload, require_bindings=False, origin="cli")
             if preview.get("ok"):
                 preview["status"] = "preview"
-        elif matched_route is None:
-            preview = {
-                "ok": False,
-                "status": "workflow_route_unavailable",
-                "task_id": task_id,
-                "route_id": route_id,
-                "reason": f"workflow route {route_id!r} is not configured in zf.yaml",
-            }
         else:
             preview = {
                 "ok": True,

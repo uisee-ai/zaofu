@@ -415,6 +415,13 @@ def test_zf_prd_run_preview_propose_and_token_gated_apply(tmp_path: Path, monkey
     assert rc_bad == 3
     assert out_bad["status"] == "authorization_invalid"
 
+    # This fixture exercises the kernel transaction with a simulated launcher.
+    # Its provider probe must not depend on an operator's logged-in home.
+    monkeypatch.setattr(
+        "zf.runtime.preflight._probe_provider_auth",
+        lambda backend, **kwargs: (backend == "codex", f"fixture {backend}"),
+    )
+
     # 3. --apply WITH valid token executes full canonical propose + apply transaction
     args_ok = parser.parse_args([
         "prd", "run", "docs/prd/mini-calc.md",

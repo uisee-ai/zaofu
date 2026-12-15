@@ -79,6 +79,32 @@ _ALLOWLIST: dict[tuple[str, str], str] = {
 }
 
 
+# These dataclass attributes intentionally differ from the nested YAML keys.
+# Verify the actual binding with a non-default input instead of skipping it.
+_NESTED_GIT = {
+    "landing_queue_max_drift_retests": ("landing_queue.max_drift_retests", 6),
+    "landing_queue_batch_merge_enabled": ("landing_queue.batch_merge.enabled", True),
+    "landing_queue_batch_max_size": ("landing_queue.batch_merge.max_size", 7),
+    "conflict_preflight_merge_tree_check": ("conflict_policy.preflight_merge_tree_check", False),
+    "conflict_auto_resolve_low_risk": ("conflict_policy.auto_resolve_low_risk", True),
+    "conflict_high_risk_path_globs": ("conflict_policy.high_risk_path_globs", ["audit/**"]),
+    "cleanup_after_ship_enabled": ("cleanup_after_ship.enabled", True),
+    "cleanup_auto_archive_iteration": ("cleanup_after_ship.auto_archive_iteration", True),
+    "cleanup_prove_squash_rebase_equivalence": ("cleanup_after_ship.prove_squash_rebase_equivalence", False),
+    "cleanup_keep_when": ("cleanup_after_ship.keep_when", "always"),
+    "worktree_bootstrap_shared_directories": ("worktree_bootstrap.shared_directories", ["support"]),
+    "worktree_bootstrap_copy_gitignored_files": ("worktree_bootstrap.copy_gitignored_files", ["settings.local"]),
+    "remote_pr_match_head_commit": ("remote_pr.match_head_commit", False),
+    "remote_pr_auto_detect_merge_queue": ("remote_pr.auto_detect_merge_queue", False),
+    "post_ship_unreviewed_reminder_hours": ("post_ship_guards.unreviewed_reminder_hours", 12),
+    "post_ship_security_check_on_merge": ("post_ship_guards.security_check_on_merge", True),
+    "receipt_require_tested_sha_match": ("receipt_policy.require_tested_sha_match", False),
+    "receipt_require_five_dim_merge_risk": ("receipt_policy.require_five_dim_merge_risk", False),
+    "receipt_block_credentialed_verify_on_fork_pr": ("receipt_policy.block_credentialed_verify_on_fork_pr", False),
+    "takeover_lease_ttl_seconds": ("takeover.lease_ttl_seconds", 720),
+}
+
+
 def _config_dataclasses() -> list[tuple[str, list[str]]]:
     """Return [(ClassName, [field_name, ...]), ...] for every
     @dataclass *Config in schema.py."""
@@ -136,6 +162,16 @@ def test_loader_reads_config_field(
           file with a justification citing the loader line that wires
           it.
     """
+    if cls_name == "GitIsolationConfig" and field_name in _NESTED_GIT:
+        from zf.core.config.loader import _build_runtime
+
+        key, value = _NESTED_GIT[field_name]
+        nested = value
+        for component in reversed(key.split(".")):
+            nested = {component: nested}
+        assert getattr(_build_runtime({}).git, field_name) != value
+        assert getattr(_build_runtime({"git": nested}).git, field_name) == value
+        return
     if (cls_name, field_name) in _ALLOWLIST:
         pytest.skip(
             f"allowlisted: {_ALLOWLIST[(cls_name, field_name)]}"

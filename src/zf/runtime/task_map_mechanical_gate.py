@@ -306,6 +306,7 @@ def evaluate_task_map_mechanical_gate(
     prd_text: str = "",
     strict_ac_coverage: bool = False,
     strict_write_scope: bool = True,
+    gap_dispatch_ids: frozenset[str] | None = None,
     require_verification: bool = False,
     risk_task_threshold: int = 4,
 ) -> TaskMapMechanicalGateResult:
@@ -318,6 +319,13 @@ def evaluate_task_map_mechanical_gate(
         errors.append("dependency cycle detected: " + " -> ".join(cyc))
 
     conflicts = detect_parallel_write_scope_conflicts(task_items)
+    if gap_dispatch_ids:
+        # A gap-only dispatch retains prior tasks for lineage and AC coverage.
+        # Preserve transitive ordering through those tasks in the full graph.
+        conflicts = [
+            pair for pair in conflicts
+            if pair["task_a"] in gap_dispatch_ids and pair["task_b"] in gap_dispatch_ids
+        ]
     for conflict in conflicts:
         desc = ", ".join(
             f"{ov['path_a']} vs {ov['path_b']}" for ov in conflict["overlaps"][:3]
