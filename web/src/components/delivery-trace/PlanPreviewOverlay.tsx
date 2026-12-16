@@ -12,6 +12,7 @@ const PlanArtifactChat = lazy(() => import("../workflow/PlanArtifactChat"));
 export function PlanPreviewOverlay({
   projectId,
   preview: envelope,
+  actionError,
   loading,
   busy,
   rejectReason,
@@ -33,6 +34,7 @@ export function PlanPreviewOverlay({
   readOnly?: boolean;
   projectId?: string;
   preview: PlanPreview | null;
+  actionError?: string;
   loading: boolean;
   busy: string;
   rejectReason: string;
@@ -73,6 +75,10 @@ export function PlanPreviewOverlay({
   const isPrdPlan = preview?.stage_id === "prd-plan"
     || preview?.pdd_id?.startsWith("TASK-")
     || preview?.trace_id?.includes("-prd-");
+  const status = preview?.status;
+  const statusText = status === "pending" ? uiText("Pending approval")
+    : status === "approved" ? uiText("Approved")
+    : status === "rejected" ? uiText("Rejected") : status || "加载中";
   const incomplete = Boolean(bodyError || (preview && planEvidenceIncomplete(preview)));
   return (
     <dialog ref={modal} className={`plan-preview-overlay${focused ? " is-focused" : ""}`} aria-label={uiText("Plan preview")} onCancel={(event) => { event.preventDefault(); if (!reviewBusy) onClose(); }}>
@@ -80,7 +86,9 @@ export function PlanPreviewOverlay({
         <div>
           <strong>{preview?.content_profile === "derived_plan_full" ? uiText("Full PRD preview") : isPrdPlan ? uiText("PRD execution plan") : uiText("Plan preview")}</strong>
           <span className="mono">{planId || "loading"}</span>
-          <span>{readOnly && <>{uiText("Read only")} · </>}{preview?.status === "pending" ? uiText("Pending approval") : preview?.status || "加载中"}</span>
+          <span className="plan-decision-state" data-status={status} aria-live="polite">
+            {readOnly && <>{uiText("Read only")} · </>}{statusText}
+          </span>
           {preview?.content_profile === "derived_plan_full" && preview.markdown ? (
             <span className="muted">{uiText("Document")} {preview.markdown.length.toLocaleString()} 字符 · Task Map 为辅助拆分</span>
           ) : null}
@@ -99,7 +107,7 @@ export function PlanPreviewOverlay({
             value={rejectReason}
             placeholder={uiText("reject reason")}
             onChange={(event) => onRejectReason(event.target.value)}
-            disabled={!preview}
+            disabled={status !== "pending" || disabled || reviewBusy}
           />
           <button type="button" className="delivery-action-button" onClick={onReject} disabled={!preview || preview.status !== "pending" || !decisionReady || disabled || reviewBusy || !rejectReason.trim()}>
             <X size={14} /> {uiText("Reject")}
@@ -112,6 +120,7 @@ export function PlanPreviewOverlay({
             <X size={16} />
           </button>
         </div>
+        {actionError && <p className="plan-review-notice" role="alert">{actionError}</p>}
       </div>
       <div className={`plan-preview-body${showContext ? "" : " plan-context-collapsed"}`}>
         <main className={`plan-preview-reader${editing ? " plan-preview-editing" : ""}`}>

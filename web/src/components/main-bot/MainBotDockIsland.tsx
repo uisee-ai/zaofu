@@ -81,11 +81,7 @@ export function MainBotDockIsland({
                   projectId={projectId} threadId={threadId} refresh={onRefreshRuntime}
                 />
               ) : (
-                <div key={String(item.activity_id || item.id || idx)} className="mb-child-activity-row">
-                  <span className="mono">{String(item.role || item.kind || "worker")}</span>
-                  <span>{String(item.title || item.summary || item.task_id || "Running")}</span>
-                  <span className="mb-muted">{String(item.status || "active")}</span>
-                </div>
+                <ChildActivity key={String(item.activity_id || item.id || idx)} item={item} />
               ))}
             </div>
           )}
@@ -98,5 +94,31 @@ export function MainBotDockIsland({
         <MainBotQueue key={JSON.stringify([projectId, threadId])} {...queueProps} queue={queue} />
       )}
     </div>
+  );
+}
+
+function ChildActivity({ item }: { item: Record<string, unknown> }) {
+  const { t } = useUiPreferences();
+  const evidence = Array.isArray(item.terminal_evidence) ? item.terminal_evidence : [];
+  const parent = String(item.parent_turn_id || "");
+  const reason = String(item.why_not_done || "");
+  return (
+    <section className="mb-worker-report">
+      <div className="mb-child-activity-row">
+        <strong>{String(item.role || item.kind || "worker")}</strong>
+        <span>{String(item.title || item.summary || item.task_id || "")}</span>
+        <span className="mb-muted">{String(item.status || "active")}</span>
+      </div>
+      {parent && <span className="mb-muted">{t("Parent turn")} · <code>{parent}</code></span>}
+      {reason && <span>{reason}</span>}
+      {evidence.length > 0 && <details>
+        <summary>{t("Terminal evidence")}</summary>
+        {evidence.map((entry, index) => (
+          <div key={String(entry?.event_id || index)}>
+            {String(entry?.event_type || "Event")} · <code>{String(entry?.ref || entry?.event_id || "")}</code>
+          </div>
+        ))}
+      </details>}
+    </section>
   );
 }

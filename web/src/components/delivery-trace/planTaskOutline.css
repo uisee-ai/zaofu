@@ -68,3 +68,29 @@
   .plan-slice summary { padding: 12px; gap: 8px; }
   .plan-review-notice { padding: 7px 12px; }
 }
+
+.plan-preview-toolbar .plan-decision-state {
+  --state-color: var(--muted-foreground);
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  background: color-mix(in srgb, var(--state-color) 10%, var(--panel));
+  color: color-mix(in srgb, var(--state-color) 68%, var(--text));
+  font-size: var(--text-12);
+  font-weight: 600;
+  border-radius: 999px;
+}
+.plan-decision-state[data-status="approved"] { --state-color: var(--success); }
+.plan-decision-state[data-status="pending"] { --state-color: var(--warning); }
+.plan-decision-state[data-status="rejected"] { --state-color: var(--destructive); }
+.plan-decision-state::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--state-color);
+}
+.plan-preview-toolbar:has(> .plan-review-notice) { flex-wrap: wrap; }
+.plan-preview-toolbar > .plan-review-notice { width: 100%; padding: 8px 12px; border-radius: 5px; }

@@ -804,6 +804,7 @@ function TerminalWorkspace({
                   session={session}
                   themeMode={themeMode}
                   takeoverNonce={takeovers[session.session_id] ?? 0}
+                  onObserve={() => setAttachmentMode(session.session_id, "observe")}
                   onTakeOver={page?.allow_takeover ? () => takeOver(session.session_id) : undefined}
                   visible={selected}
                   onRejected={onRejected}

@@ -28,8 +28,6 @@ import { LatestRequestGate } from "../../app/latestRequestGate";
 import { planEvidenceIncomplete, resolvePlanPreviewItem } from "./planReviewModel";
 import { INBOX_VIEWS as VIEW_OPTIONS, inboxItemsForView, inboxStatusLabel, type InboxView } from "./inboxViewModel";
 
-
-
 type InboxKindFilter = "all" | "plan_approval" | "approval";
 
 const KIND_OPTIONS: Array<{ value: InboxKindFilter; label: string }> = [
@@ -262,7 +260,9 @@ function OperatorInboxPanel(
       if (action === "plan-reject") payload.reason = rejectReason[planId] || "";
       const result = await postAction(action, payload, projectId || undefined);
       if (!sameProject()) return;
-      if (result.ok === false) setActionError(result.reason || `${action} failed`);
+      if (result.ok === false) setActionError(result.status === "stale_decision"
+        ? t("This request is no longer pending. Your decision was not applied.")
+        : result.reason || `${action} failed`);
       await refresh();
       await refreshPreview();
     } catch (error) {
@@ -442,7 +442,7 @@ function OperatorInboxPanel(
         </div>}
       </div>
 
-      {actionError ? <p className="error plan-approval-error">{actionError}</p> : null}
+      {!preview && actionError ? <p className="error plan-approval-error">{actionError}</p> : null}
       {actionNotice ? <p className="muted plan-approval-notice">{actionNotice}</p> : null}
       {loadError ? <p className="error plan-approval-error">{t("Inbox refresh failed:")} {loadError}</p> : null}
 
@@ -469,6 +469,7 @@ function OperatorInboxPanel(
           projectId={projectId}
           readOnly={readOnly}
           preview={preview}
+          actionError={actionError}
           loading={previewLoading}
           busy={busy}
           rejectReason={preview ? rejectReason[preview.plan_id] || "" : ""}
