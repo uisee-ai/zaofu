@@ -2532,7 +2532,7 @@ export function App() {
         />
       ) : null}
       {projectWizardOpen ? (
-        <ProjectAdmissionModal
+        <ProjectAdmissionModal projectId={activeProjectId}
           accessMode={
             actionGate.passcodeRequired
               ? "passcode"

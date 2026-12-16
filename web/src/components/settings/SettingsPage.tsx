@@ -1,5 +1,6 @@
+import { IntegrationSettings } from "../integrations/IntegrationSettings";
 import { ProviderSettings } from "./ProviderSettings";
-import { Bot, Building2, MessageSquare, LockKeyhole, KeyRound, Check, Globe2, Palette, Clock3, Sun, Moon, Monitor } from "lucide-react";
+import { Plug, Bot, Building2, MessageSquare, LockKeyhole, KeyRound, Check, Globe2, Palette, Clock3, Sun, Moon, Monitor } from "lucide-react";
 import { useState } from "react";
 import type { ReactNode, CSSProperties } from "react";
 import type { Snapshot } from "../../api/types";
@@ -11,6 +12,7 @@ import type { UiPreferences } from "../../lib/uiPreferences";
 
 const SECTIONS = [
   { id: "workspace", label: "Workspace", icon: Building2 },
+  { id: "integrations", label: "Integrations", icon: Plug },
   { id: "chat", label: "Chat input", icon: MessageSquare },
   { id: "appearance", label: "Appearance", icon: Palette },
   { id: "language", label: "Language", icon: Globe2 },
@@ -80,6 +82,7 @@ export function SettingsPage({ snapshot, localAccount, canChangePassword, projec
       </nav>
       <section key={section} className="general-settings-content" aria-label={t(title)}>
         <h3>{t(title)}</h3>
+        {section === "integrations" && <IntegrationSettings key={projectId} project={projectId} writable={writable} />}
         {section === "credentials" && <CredentialSettings key={projectId} projectId={projectId} writable={writable} />}
         {section === "password" && <PasswordSettings writable={canChangePassword} />}
         {section === "workspace" && <>

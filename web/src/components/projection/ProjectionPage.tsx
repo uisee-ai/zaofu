@@ -6,6 +6,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import type { LiveState, PageId, ProjectionKind } from "../../app/sharedTypes";
 import { KeyValuePanel, ProjectionEmptyState, eventKey, isObservabilityPage } from "../../app/shared";
 import { ObservabilityPage } from "../observability/ObservabilityPage";
+const ExternalWork = lazy(() => import("../integrations/ExternalWork"));
 const ScheduleCenter = lazy(() => import("../automations/ScheduleCenter"));
 import { WorkflowProposalPage } from "../workflow/WorkflowProposalPage";
 
@@ -147,6 +148,13 @@ export function ProjectionPage({
         snapshot={snapshot}
       />
     );
+  }
+
+  if (page === "issues" || page === "features") {
+    return <Suspense fallback={<progress />}>
+      <ExternalWork key={activeProjectId + page} project={activeProjectId} features={page === "features"}
+        snapshot={snapshot} writable={actionReady} onSelectTask={onSelectTask} />
+    </Suspense>;
   }
 
   if (page === "automations") {

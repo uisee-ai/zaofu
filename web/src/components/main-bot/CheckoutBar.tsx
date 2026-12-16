@@ -3,6 +3,7 @@ import { Folder, GitBranch, HardDrive } from "lucide-react";
 import { getChatCheckouts, selectChatBranch, type ChatCheckoutCatalog } from "../../api/mainBotClient";
 import { useUiPreferences } from "../../app/UiPreferences";
 import type { ServiceBinding } from "../../api/mainBotServiceClient";
+import { GitControl } from "../integrations/Repositories";
 import { CheckoutService } from "./CheckoutService";
 
 function savedCheckout(key: string) {
@@ -132,6 +133,8 @@ export function CheckoutBar({ state, disabled }: { state: ChatCheckoutState; dis
             <option key={name} value={name}>{name}</option>)}
           <option value=":new">{t("New branch and worktree…")}</option>
         </>} />
+      {selected && <GitControl key={state.project + selected.id} project={state.project}
+        checkout={selected.id} disabled={locked} updated={() => void state.refresh()} />}
       {selected && <CheckoutService key={selected.id} project={state.project} thread={state.thread} checkout={selected.id}
         branch={selected.branch || detached} disabled={locked} onOpen={state.setOpenedService} />}
     </>}

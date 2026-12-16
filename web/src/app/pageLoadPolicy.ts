@@ -99,7 +99,7 @@ export function isObservabilitySnapshotPage(page: PageId): boolean {
 }
 
 export function snapshotLoadKindForPage(page: PageId): SnapshotLoadKind {
-  if (page === "board" || page === "project") return "board";
+  if (page === "board" || page === "project" || page === "issues" || page === "features") return "board";
   if (OBSERVABILITY_SNAPSHOT_PAGES.has(page)) return "observability";
   if (LIGHT_SNAPSHOT_PAGES.has(page)) return "light";
   return "none";

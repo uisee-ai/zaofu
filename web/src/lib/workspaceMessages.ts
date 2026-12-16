@@ -765,6 +765,8 @@ export const WORKSPACE_MESSAGES: Record<string, string> = {
   "Dependencies detected. Consider adding project.scripts.setup to zf.yaml.": "检测到依赖清单，建议在 zf.yaml 中添加 project.scripts.setup。",
   "This command runs automatically when a worktree is created.": "创建工作树时会自动执行此命令。",
   "Features": "功能",
+  "Issues": "工单",
+  "Integrations": "集成",
   "Attention": "需关注",
   "Verify / Review": "验证 / 评审",
   "Blocked / Needs You": "阻塞 / 需要处理",

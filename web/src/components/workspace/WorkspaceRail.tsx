@@ -1,7 +1,7 @@
 import { useUiPreferences } from "../../app/UiPreferences";
 // WorkspaceRail + exclusive closure, extracted verbatim from App.tsx (P1 split).
 import type { ActionResponse, ChannelSummary, Snapshot, WorkspaceProject } from "../../api/types";
-import { Zap, Gauge, GitFork, Inbox, LayoutDashboard, ListTodo, Menu, MessageSquare, PanelLeft, Plus, Radio, Route, Settings, BotMessageSquare, Trash2, X } from "lucide-react";
+import { CircleDot, Layers, Zap, Gauge, GitFork, Inbox, LayoutDashboard, ListTodo, Menu, MessageSquare, PanelLeft, Plus, Radio, Route, Settings, BotMessageSquare, Trash2, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { LiveState, PageId } from "../../app/sharedTypes";
@@ -155,6 +155,8 @@ export function WorkspaceRail({
     { id: "project", icon: LayoutDashboard, label: "Overview" },
     { id: "inbox", icon: Inbox, label: "Inbox", badge: inboxPendingCount === null ? "?" : inboxPendingCount },
     { id: "board", icon: ListTodo, label: "Tasks" },
+    { id: "issues", icon: CircleDot, label: "Issues" },
+    { id: "features", icon: Layers, label: "Features" },
     { id: "workflows", icon: GitFork, label: "Workflows" },
     { id: "automations", icon: Zap, label: "Automations" },
   ];

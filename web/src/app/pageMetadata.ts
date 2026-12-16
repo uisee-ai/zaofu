@@ -6,6 +6,8 @@ const PAGE_TITLES: Record<PageId, string> = {
   inbox: "Inbox",
   channels: "Channels",
   board: "Tasks",
+  issues: "Issues",
+  features: "Features",
   workflows: "Workflows",
   triage: "Triage",
   observability: "Observability",

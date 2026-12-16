@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from hashlib import sha256
 import json
 import subprocess
 from pathlib import Path
@@ -516,12 +517,20 @@ def apply_flow_submit(
     runtime_timeout_seconds: float | None = None,
     causation_id: str | None = None,
     project_root: Path | None = None,
+    integration_manifest_sha256: str = "",
 ) -> dict[str, Any]:
     config_path, intake_path, bound_root = bind_project_paths(config_path, intake_path, project_root)
     config = load_config(config_path)
     state_dir = _state_dir_for_config(config_path, config)
     state_dir.mkdir(parents=True, exist_ok=True)
     manifest_path, _manifest = _load_manifest_for_intake(intake_path)
+    # Only the integration action can recheck the actor, source version and route before admission.
+    refs = _manifest.get("source_refs")
+    if manifest_path and isinstance(refs, dict) and refs.get("integration_review"):
+        if integration_manifest_sha256 != sha256(manifest_path.read_bytes()).hexdigest():
+            message = "Review this external request from Issues or Features before submitting"
+            return {"status": "STOP", "reason": message, "blockers": [
+                {"severity": "STOP", "kind": "integration_review_required", "message": message}]}
     if manifest_path is not None:
         from zf.runtime.workflow_requests import (
             register_workflow_intake,
