@@ -1722,7 +1722,8 @@ export function App() {
   const channelActions = createChannelActionAdapter({
     activeProjectId,
     channelDetail: channelDetail ? { ...channelDiagnosticsDetail, ...channelDetail } : null,
-    prepareTaskAgent: (taskId) => {
+    prepareTaskAgent: (taskId, threadId) => {
+      if (threadId) setMainBotTargetThread(cur => ({ threadId, nonce: cur.nonce + 1 }));
       if (taskId) setSelectedTaskId(taskId);
       openTaskAgent();
     },
