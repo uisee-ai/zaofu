@@ -391,3 +391,30 @@ def test_candidate_continuation_action_auto_launches_runtime(
     assert out["runtime_start"]["status"] == "running"
     workflow_runtime_launcher.assert_called_once()
 
+
+
+@pytest.mark.parametrize("action", [[], ["--propose"], ["--apply"]])
+@pytest.mark.parametrize("missing", ["repro_command", "allowed_paths"])
+def test_typed_issue_requires_reproduction_and_scope_before_writes(
+    tmp_path: Path, monkeypatch, capsys, action, missing,
+):
+    config = _write_multi_kind_config(tmp_path, state_dir="intake-state")
+    state = tmp_path / load_config(config).project.state_dir
+    monkeypatch.chdir(tmp_path)
+    fields = {"repro_command": "pytest tests/test_filter.py", "allowed_paths": "[src/filter.py]"}
+    del fields[missing]
+    (tmp_path / "bug.md").write_text(
+        "---\nschema: issue-candidate.v1\nbug_id: BUG-7\ntitle: Wrong owner\ndedupe_key: owner-7\n"
+        + "".join(f"{key}: {value}\n" for key, value in fields.items()) + "---\nReproduce."
+    )
+    args = ["workflow", "run", "--from", "bug.md", "--format", "json"]
+    assert main(args + action) == 2
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "invalid_payload"
+    assert missing in result["reason"]
+    assert result["route_id"] == "delivery:issue:standard"
+    assert not (state / "kanban.json").exists()
+    assert not (state / "events.jsonl").exists()
+    override = ["--verification", "pytest tests/test_filter.py"] if missing == "repro_command" else ["--scope", "src/filter.py"]
+    assert main(args + override) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "preview"

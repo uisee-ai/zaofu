@@ -385,11 +385,11 @@ class FanoutCoordinationMixin(
     WriterPreparationRecoveryMixin,
     WriterFanoutResultBindingMixin,
 ):
-    def _recover_unrecorded_writer_fanout_results(self) -> None:
+    def _recover_unrecorded_writer_fanout_results(self, *, events: list[ZfEvent] | None = None) -> None:
         try:
             from zf.runtime.event_window import read_runtime_events
-
-            events = read_runtime_events(self.event_log, self.state_dir)
+            if events is None:
+                events = read_runtime_events(self.event_log, self.state_dir)
         except Exception:
             return
         self._recover_durable_fanout_aggregate_results(events)
@@ -432,8 +432,8 @@ class FanoutCoordinationMixin(
             return None
     def _task_has_active_writer_fanout_dispatch(self, task_id: str) -> bool:
         return task_has_active_writer_fanout_dispatch(self, task_id)
-    def _recover_unrecorded_reader_fanout_results(self) -> None:
-        recover_unrecorded_reader_fanout_results(self)
+    def _recover_unrecorded_reader_fanout_results(self, *, events: list[ZfEvent] | None = None) -> None:
+        recover_unrecorded_reader_fanout_results(self, events=events)
 
     def _has_nonterminal_reader_fanouts(self) -> bool:
         return has_nonterminal_reader_fanouts(self)

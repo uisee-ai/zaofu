@@ -300,6 +300,8 @@ class TestRunOnceIntegration:
     def test_pushed_event_defers_periodic_reconciliation(
         self, orchestrator, monkeypatch
     ):
+        # Make both manifest recovery and event-triggered replay eligible.
+        (orchestrator.state_dir / "fanouts").mkdir(exist_ok=True)
         calls: list[str] = []
         periodic_steps = {
             "_recover_writer_fanout_task_bindings": "writer_bindings",
@@ -319,7 +321,7 @@ class TestRunOnceIntegration:
             monkeypatch.setattr(
                 orchestrator,
                 method,
-                lambda label=label: calls.append(label),
+                lambda label=label, **kwargs: calls.append(label),
             )
 
         orchestrator.run_once(events=[

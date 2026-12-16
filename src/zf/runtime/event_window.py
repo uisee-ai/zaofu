@@ -58,6 +58,13 @@ def read_runtime_events(
 ) -> list[ZfEvent]:
     """Read the bounded current-session event window for recovery logic."""
 
+    return select_runtime_events(event_log.read_all(), state_dir, min_days=min_days, max_days=max_days)
+
+
+def select_runtime_events(
+    events: list[ZfEvent], state_dir: Path, *, min_days: int = 2, max_days: int = 14,
+) -> list[ZfEvent]:
+    """Apply the session boundary to an already acquired ledger snapshot."""
     now = datetime.now(timezone.utc)
     days = runtime_event_window_days(
         Path(state_dir),
@@ -66,7 +73,6 @@ def read_runtime_events(
         now=now,
     )
     cutoff = now.date() - timedelta(days=days - 1)
-    events = event_log.read_all()
     selected: list[ZfEvent] = []
     for event in events:
         try:

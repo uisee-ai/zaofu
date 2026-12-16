@@ -12,79 +12,11 @@ def run_replay_sweep(
     *,
     events: Iterable[ZfEvent] | None,
 ) -> None:
-    event_batch = list(events or [])
-    from zf.runtime.pause_lifecycle import RESUME_EVENT_TYPES
+    from zf.runtime.event_replay import ReplayBatch
 
-    resumed = any(event.type in RESUME_EVENT_TYPES or event.type == "run.resumed" for event in event_batch)
-    if not event_batch or resumed or any(event.type == "run.goal.updated" for event in event_batch):
-        from zf.runtime.fanout_aggregate_recovery import reconcile_pending_aggregate_rebuilds
-
-        runtime._safe_housekeeping(
-            "aggregate_rebuild_replay", lambda: reconcile_pending_aggregate_rebuilds(runtime),
-        )
-    if not event_batch:
-        from zf.runtime.candidate_continuation_runtime import recover_pending_continuations
-
-        runtime._safe_housekeeping(
-            "candidate_continuation_replay", lambda: recover_pending_continuations(runtime),
-        )
-        from zf.runtime.channel_prd_evaluation_reactor import reconcile_channel_prd_evaluations
-
-        runtime._safe_housekeeping(
-            "channel_prd_evaluations", lambda: reconcile_channel_prd_evaluations(runtime),
-        )
-    if not event_batch or any(
-        event.type in {
-            "task_map.ready",
-            "product.delivery.wave.ready",
-            "candidate.ready",
-        }
-        for event in event_batch
-    ):
-        runtime._safe_housekeeping(
-            "writer_fanout_task_bindings",
-            runtime._recover_writer_fanout_task_bindings,
-        )
-    provider_turn_closed = any(
-        event.type == "provider.turn.closed" for event in event_batch
-    )
-    repair_wake = any(event.type in {
-        "workflow.call.result.repair.requested", "codex.hook.stop",
-        "claude.hook.stop", "claude.hook.stop_failure",
-    } for event in event_batch)
-    if event_batch and not (provider_turn_closed or repair_wake or resumed):
-        return
-    if not event_batch:
-        runtime._safe_housekeeping(
-            "writer_fanout_result_replay",
-            runtime._recover_unrecorded_writer_fanout_results,
-        )
-        runtime._safe_housekeeping(
-            "reader_fanout_trigger_replay",
-            runtime._reconcile_reader_fanout_triggers,
-        )
-    runtime._safe_housekeeping(
-        "reader_fanout_result_replay",
-        lambda: _recover_reader_results_and_goal(
-            runtime, replay_readers=not event_batch or provider_turn_closed or resumed,
-        ),
-    )
-
-    from zf.runtime.completed_turn_continuation import reconcile_completed_turns
-
-    runtime._safe_housekeeping("completed_turn_continuation", lambda: reconcile_completed_turns(runtime))
-
-
-def _recover_reader_results_and_goal(runtime: Any, *, replay_readers: bool = True) -> None:
-    from zf.runtime.call_result_repair_reconciliation import reconcile_call_result_repairs
-
-    try:
-        # The submitting turn must stop before its bound correction can be sent.
-        reconcile_call_result_repairs(runtime)
-    finally:
-        if replay_readers:
-            runtime._recover_unrecorded_reader_fanout_results()
-            runtime._reconcile_run_goal_completion()
+    batch = ReplayBatch(runtime, events or ())
+    if batch.required:
+        runtime._safe_housekeeping("event_replay", batch.drain)
 
 
 def run_context_sweep(runtime: Any) -> None:

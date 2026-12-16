@@ -51,16 +51,20 @@ def _extract_frontmatter(path: Path) -> dict:
 
 
 def _validate(fm: dict) -> list[str]:
-    """fail-closed 校验(doc 92 §4):返回错误行,空=通过。"""
+    """Return all contract errors before writing an issue task."""
     errors: list[str] = []
     if str(fm.get("schema") or "") != "issue-candidate.v1":
         errors.append("schema must be issue-candidate.v1")
     for key in ("bug_id", "dedupe_key", "title"):
         if not str(fm.get(key) or "").strip():
             errors.append(f"{key} is required")
-    if not str(fm.get("repro_command") or "").strip():
+    if not isinstance(fm.get("repro_command"), str) or not fm["repro_command"].strip():
         errors.append("repro_command is required; prose reproduction steps are not acceptance evidence")
-    allowed = [str(p) for p in fm.get("allowed_paths") or [] if str(p).strip()]
+    paths = fm.get("allowed_paths")
+    if not isinstance(paths, list) or not all(isinstance(path, str) for path in paths):
+        errors.append("allowed_paths must be a list of paths")
+        return errors
+    allowed = [path.strip() for path in paths if path.strip()]
     if not allowed:
         errors.append("allowed_paths is required for admission write-scope checks")
     owner_class = str(fm.get("root_owner_class") or "none")

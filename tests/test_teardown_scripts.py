@@ -20,7 +20,7 @@ def test_zf_run_teardown_uses_stop_fast_without_direct_event_append():
 
 
 def test_scoped_fast_teardown_runbook_bans_process_name_kill():
-    runbook = ROOT / "docs" / "runbooks" / "scoped-fast-teardown.md"
+    runbook = ROOT / "docs" / "manual" / "operations" / "scoped-fast-teardown.md"
     text = runbook.read_text(encoding="utf-8")
 
     assert "zf stop --fast" in text
