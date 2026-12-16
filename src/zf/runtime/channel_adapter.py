@@ -690,6 +690,10 @@ def _run_headless_reply(
     )
 
     from zf.runtime.channel_provider_config import channel_codex_backend
+    from zf.integrations.controller.model_catalog import configured_client
+    client = "codex" if backend == "codex-headless" else "claude-code"
+    if configured_client(project_root, client):
+        request = {**request, "codex_model": member.get("model") or ""}
     adapters = backends or {
         "claude-headless": ClaudeHeadlessBackend(),
         "codex-headless": channel_codex_backend(int(request.get("codex_context_window_tokens") or 0),
@@ -845,9 +849,10 @@ def _run_headless_reply(
                     provider_session_id=session_id, reply="", messages=[], usage={},
                     resumed=bool(session_id), error="channel provider execution budget exhausted",
                 )
+            model = request.get("codex_model") if backend == "codex-headless" else member.get("model")
             return adapter.run_turn(
                 **({"image_inputs": image_inputs} if image_inputs else {}),
-                **({"model": request["codex_model"]} if backend == "codex-headless" and request.get("codex_model") else {}),
+                **({"model": model} if model else {}),
                 prompt=turn_prompt,
                 cwd=project_root,
                 system_prompt=system_prompt,

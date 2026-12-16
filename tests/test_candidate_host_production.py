@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 from subprocess import CompletedProcess
+from types import SimpleNamespace
 
 import pytest
 
@@ -99,6 +100,9 @@ def test_first_candidate_output_returns_to_only_its_reader(tmp_path, monkeypatch
         return reader
 
     reader = prepare_workdir('reader-a')
+    # Model the transport running in the actual detached reader worktree.
+    transport.lifecycle_snapshot = lambda role: SimpleNamespace(
+        current_path=str(state / 'workdirs' / role / 'project'))
     if fault == 'changed_target':
         git(reader / 'project', 'commit', '--allow-empty', '-m', 'test: stale reader workspace')
     if fault == 'damaged_signed_input':

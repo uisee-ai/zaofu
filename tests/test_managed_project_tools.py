@@ -90,7 +90,7 @@ def test_claude_uses_in_process_reviewed_tools(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("provider", ["claude-headless", "codex-headless"])
 def test_only_cloud_main_agent_ask_uses_reviewed_files(tmp_path, provider, monkeypatch):
-    from zf.integrations.controller import binding
+    from zf.integrations.controller import binding, model_catalog
     from zf.web.main_bot_runtime import TOOL_APPROVAL_BROKER
 
     root = tmp_path / "project"
@@ -109,7 +109,9 @@ def test_only_cloud_main_agent_ask_uses_reviewed_files(tmp_path, provider, monke
         return {"decision": "allow"}
 
     monkeypatch.setattr(TOOL_APPROVAL_BROKER, "request_and_wait", decide)
-    cloud = SimpleNamespace(hosting="cloud", project_root=tmp_path)
+    cloud = SimpleNamespace(hosting="cloud", project_root=tmp_path,
+                            cpa_model_policy=SimpleNamespace(defaults={"codex", "claude-code"}))
+    monkeypatch.setattr(model_catalog, "project_binding", lambda path: (cloud, None, None))
     monkeypatch.setattr(binding, "managed_config", lambda: cloud)
     agent = KanbanHeadlessAgent(state_dir=root / "state", project_root=root,
                                 backends={provider: SimpleNamespace(available=lambda: True, run_turn=run)})

@@ -6,6 +6,8 @@
 !src/**
 !skills/
 !skills/**
+!channel_roles/
+!channel_roles/*.md
 !yoke/
 !yoke/**
 !examples/

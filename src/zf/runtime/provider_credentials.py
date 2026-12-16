@@ -20,6 +20,11 @@ def workspace_credential(client: str) -> tuple[bool, str] | None:
     if (not os.getenv(cpa_client.URL_VARIABLE[client])
             or shutil.which(client) != str(cpa_client.WRAPPER_BIN / client)):
         return None
+    if os.getenv("ZF_CPA_MODEL_GUARD") == "1":
+        if os.getenv("ZF_CPA_ACCESS_PATH") == "direct":
+            return False, "Conflicting Workspace CPA access paths"
+        # Guarded inference receives a per-execution grant at admission.
+        return True, "Workspace CPA model guard configured"
     try:
         cpa_client.read_key(cpa_client.KEY_FILE)
     except (OSError, ValueError):

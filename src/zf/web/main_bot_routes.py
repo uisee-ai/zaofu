@@ -521,23 +521,28 @@ def build_main_bot_router(
 
     @router.get("/api/projects/{project_id}/main-bot/model-catalog")
     def cached_model_catalog(
-        project_id: str,
-        backend: str = "codex-headless",
-        thread_key: str = "",
-        task_id: str = "",
-        refresh: bool = False,
+        project_id: str, request: Request, backend: str = "codex-headless",
+        thread_key: str = "", task_id: str = "", refresh: bool = False,
+        authorization: str | None = Header(default=None),
+        x_zf_web_token: str | None = Header(default=None),
     ) -> JSONResponse:
+        from zf.integrations.controller.binding import ManagedDenied
+        from zf.integrations.controller.model_catalog import ModelAccessError
+
+        denied = auth("chat-orchestrator", request, authorization, x_zf_web_token)
+        if denied is not None:
+            return denied
         ctx = resolve_ctx(project_id)
-        return JSONResponse(
-            provider_model_catalog(
-                ctx.project_root,
-                backend=backend,
-                state_dir=ctx.state_dir,
-                thread_key=thread_key,
-                task_id=task_id,
-                refresh=refresh,
+        try:
+            catalog = provider_model_catalog(
+                ctx.project_root, backend=backend, state_dir=ctx.state_dir,
+                thread_key=thread_key, task_id=task_id, refresh=refresh,
             )
-        )
+        except ModelAccessError as exc:
+            return JSONResponse({"error": exc.code, "last_success": exc.last_success}, status_code=exc.status)
+        except ManagedDenied:
+            raise HTTPException(403, "workspace_model_access_denied") from None
+        return JSONResponse(catalog, headers={"Cache-Control": "no-store"})
 
     @router.post("/api/projects/{project_id}/main-bot/threads/{thread_id}/compact")
     async def compact_thread(

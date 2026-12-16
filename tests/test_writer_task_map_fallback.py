@@ -449,3 +449,16 @@ def test_gap_only_resume_skips_global_lane_pipeline_root_owner_gate(tmp_path):
     )
 
     assert [item["task_id"] for item in loaded.task_items] == ["PRD-GAP-001"]
+
+
+def test_gap_replay_checks_active_writers_and_preserves_global_cycle_detection():
+    from zf.runtime.task_map_mechanical_gate import evaluate_task_map_mechanical_gate
+
+    tasks = [{"task_id": key, "allowed_paths": ["web/src"]} for key in ("base", "gap1", "gap2")]
+    check = evaluate_task_map_mechanical_gate({}, tasks, parallel_task_ids={"gap1", "gap2"})
+    assert not check.passed and len(check.write_scope_conflicts) == 1
+    assert {check.write_scope_conflicts[0][k] for k in ("task_a", "task_b")} == {"gap1", "gap2"}
+    tasks[0]["blocked_by"] = ["gap1"]
+    tasks[1]["blocked_by"] = ["base"]
+    check = evaluate_task_map_mechanical_gate({}, tasks, parallel_task_ids={"gap1"})
+    assert not check.passed and any("cycle" in e for e in check.errors)

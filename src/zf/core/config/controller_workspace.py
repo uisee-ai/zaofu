@@ -7,6 +7,8 @@ from urllib.parse import urlsplit
 
 import yaml
 
+from zf.core.config.cpa_models import CPAModelPolicy
+
 
 @dataclass(frozen=True)
 class ControllerWorkspaceConfig:
@@ -38,6 +40,7 @@ class ControllerWorkspaceConfig:
     mode_epoch: float = 0
     provider_modes: dict[str, str] = field(default_factory=dict)
     cpa_request_namespace: str = ''
+    cpa_model_policy: CPAModelPolicy | None = None
 
     def mode_for(self, backend):
         return provider_mode(self.provider_modes, backend, self.effective_mode)
@@ -87,7 +90,7 @@ def load_controller_workspace(path: Path) -> ControllerWorkspaceConfig:
         "receipt_retention_seconds",
         "request_seconds",
         "hosting", "project_root",
-        "allowed_modes", "provider_modes", "cpa_request_namespace",
+        "allowed_modes", "provider_modes", "cpa_request_namespace", "cpa_model_policy",
     })
     management = cloud.get('management')
     if management not in {'observed', 'managed'}:
@@ -128,6 +131,12 @@ def load_controller_workspace(path: Path) -> ControllerWorkspaceConfig:
     namespace = cloud.get('cpa_request_namespace', '')
     if namespace != '' and (not identifier(namespace) or 'managed_cpa' not in allowed_modes):
         raise ValueError('invalid CPA request namespace or access mode')
+    model_policy = None
+    if 'cpa_model_policy' in cloud:
+        clients = {k for k in ('codex', 'claude-code') if provider_modes.get(k, mode) == 'managed_cpa'}
+        if cloud.get('hosting') != 'cloud':
+            raise ValueError('CPA model policy requires cloud hosting')
+        model_policy = CPAModelPolicy.parse(cloud['cpa_model_policy'], clients)
     hosting = cloud.get('hosting', 'external')
     if hosting not in {'external', 'cloud'} or (hosting == 'cloud' and management != 'managed'):
         raise ValueError('invalid hosting or management combination')
@@ -165,5 +174,5 @@ def load_controller_workspace(path: Path) -> ControllerWorkspaceConfig:
                                      cloud["workspace_id"], tuple(projects), mode, development,
                                      management=management, gateway_origin=cloud.get('gateway_origin', ''),
                                      request_money=money, price_version=price, hosting=hosting,
-                                     allowed_modes=tuple(allowed_modes), provider_modes=provider_modes, cpa_request_namespace=namespace,
+                                     allowed_modes=tuple(allowed_modes), provider_modes=provider_modes, cpa_request_namespace=namespace, cpa_model_policy=model_policy,
                                      project_root=Path(project_root) if project_root else None, **limits)

@@ -2909,10 +2909,19 @@ def _first_nonempty(*values: Any) -> str:
     return ""
 
 
-from zf.runtime.workflow_resume_apply import (  # noqa: E402
-    WorkflowResumeApplyResult,
-    apply_workflow_resume,
-)
+if False:  # TYPE_CHECKING guard for PEP 562 lazy re-exports in __all__
+    from zf.runtime.workflow_resume_apply import (
+        WorkflowResumeApplyResult,
+        apply_workflow_resume,
+    )
+
+
+def __getattr__(name: str) -> Any:
+    if name in {"WorkflowResumeApplyResult", "apply_workflow_resume"}:
+        from zf.runtime import workflow_resume_apply
+
+        return getattr(workflow_resume_apply, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 __all__ = [

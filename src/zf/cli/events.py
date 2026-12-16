@@ -92,6 +92,7 @@ def run_emit(args: argparse.Namespace) -> int:
     try:
         context = resolve_project_context(
             explicit_state_dir=getattr(args, "state_dir", None),
+            load_config_with_explicit=True,
         )
     except ConfigError as e:
         print(f"Error: {e}", file=sys.stderr)
@@ -424,6 +425,7 @@ def run_events(args: argparse.Namespace) -> int:
     try:
         context = resolve_project_context(
             explicit_state_dir=getattr(args, "state_dir", None),
+            load_config_with_explicit=True,
         )
     except ConfigError as e:
         print(f"Error: {e}", file=sys.stderr)
@@ -503,6 +505,7 @@ def run_trace(args: argparse.Namespace) -> int:
     try:
         context = resolve_project_context(
             explicit_state_dir=getattr(args, "state_dir", None),
+            load_config_with_explicit=True,
         )
     except ConfigError as e:
         print(f"Error: {e}", file=sys.stderr)

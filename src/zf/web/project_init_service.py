@@ -85,6 +85,20 @@ def apply_project_profile_overlay(
     return result
 
 
+def managed_greenfield(root: Path, payload: Mapping[str, Any], kind: str) -> bool:
+    """Use the shared Git bootstrap only for a new ordinary cloud project."""
+    from zf.integrations.controller.binding import managed_config
+
+    if kind not in {"issue", "prd", "multi"} or any(
+        payload.get(k) for k in ("preset", "source_ref", "source_root", "target_root",
+                                 "apply_profile", "scaffold", "force")
+    ):
+        return False
+    binding = managed_config()
+    return bool(binding and binding.hosting == "cloud"
+                and (not root.exists() or _directory_is_empty(root)))
+
+
 def initialize_admitted_project(
     *,
     payload: Mapping[str, Any],
@@ -92,7 +106,7 @@ def initialize_admitted_project(
     generated_config: ProjectInitConfigDraft,
     admission_inspection: Mapping[str, Any],
 ) -> tuple[dict[str, Any], int]:
-    """Initialize an implicit Project through the canonical Python entrypoint."""
+    """Initialize a new Project through the canonical Python entrypoint."""
 
     workspace = str(payload.get("workspace") or "default")
     root_exists = bool(admission_inspection.get("root_exists"))

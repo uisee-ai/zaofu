@@ -28,6 +28,24 @@ async function renderedLineCount(code: Locator) {
   });
 }
 
+test("Kanban and Channel render rich text under the managed workbench script policy", async ({ page }) => {
+  await page.route("**/?fixture=agent-session", async route => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      headers: { ...response.headers(), "content-security-policy": "script-src 'self'" },
+    });
+  });
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.name));
+  await page.goto("/?fixture=agent-session");
+  for (const id of ["fx-kanban-compact", "fx-channel-compact"]) {
+    const block = page.getByTestId(id).locator(".agent-code-block").filter({ hasText: '"surface": "shared"' });
+    await expect(block.locator("pre > code")).toBeVisible();
+  }
+  expect(errors).toEqual([]);
+});
+
 test("standalone JSON renders on Kanban Agent and Channel Group timelines", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/?fixture=agent-session");

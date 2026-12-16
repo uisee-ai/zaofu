@@ -176,6 +176,11 @@ def resolve_project_context(
             config = load_config(config_path)
         elif require_config:
             raise ConfigError(f"Config file not found: {config_path}")
+    elif config_path.exists():
+        try:
+            config = load_config(config_path)
+        except ConfigError:
+            config = None
 
     if explicit_state_dir is not None:
         state_dir = _resolve_state_path(project_root, explicit_state_dir)

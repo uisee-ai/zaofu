@@ -575,6 +575,7 @@ export const CHINESE_MESSAGES: Record<string, string> = {
   "Referenced": "已引用", "Loading unconfirmed": "未确认加载", "Skill list unavailable for this checkout.": "当前工作区的技能列表不可用。",
   "Context usage": "上下文用量", "Estimated": "估算", "Last reported": "最近上报", "No usage reported yet": "暂无用量数据",
   "Context window size unknown": "上下文窗口大小未知", "Compact context": "压缩上下文",
+  "Team agents": "团队 Agent",
   "Security": "安全",
   "Password": "密码",
   "Local account": "本地账号",

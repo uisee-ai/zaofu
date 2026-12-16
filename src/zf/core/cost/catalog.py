@@ -8,12 +8,13 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any, Mapping
+from typing import TYPE_CHECKING, Any, Mapping
 from urllib.parse import urlparse
 
-import httpx
-
 from zf.core.state.atomic_io import atomic_write_text
+
+if TYPE_CHECKING:
+    import httpx
 
 
 CATALOG_SCHEMA = "pricing-catalog.v1"
@@ -460,7 +461,23 @@ class PricingCatalogSyncService:
         if not force and not self._due(metadata):
             return {"status": "fresh", **metadata}
         owns_client = self.client is None
-        client = self.client or httpx.Client(timeout=self.timeout_seconds)
+        client = self.client
+        if client is None:
+            try:
+                import httpx as _httpx
+            except ModuleNotFoundError as exc:
+                raise PricingCatalogError(
+                    "pricing catalog refresh requires httpx"
+                ) from exc
+            http_error: tuple[type[BaseException], ...] = (_httpx.HTTPError,)
+            client = _httpx.Client(timeout=self.timeout_seconds)
+        else:
+            try:
+                import httpx as _httpx
+
+                http_error = (_httpx.HTTPError,)
+            except ModuleNotFoundError:
+                http_error = ()
         try:
             response = client.get(
                 self.url,
@@ -468,7 +485,7 @@ class PricingCatalogSyncService:
             )
             response.raise_for_status()
             raw = response.json()
-        except (httpx.HTTPError, json.JSONDecodeError, ValueError) as exc:
+        except (*http_error, OSError, json.JSONDecodeError, ValueError) as exc:
             raise PricingCatalogError(
                 f"pricing catalog refresh failed: {type(exc).__name__}"
             ) from exc

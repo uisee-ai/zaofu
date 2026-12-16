@@ -88,12 +88,12 @@ export function invalidateProjectReadCache(projectId: string): void {
 export interface KanbanModelCatalog {
   backend: string;
   models: Array<{ model: string; label: string; default: boolean; default_effort: string; efforts: string[] }>;
-  session_defaults?: { model: string | null; effort: string | null; source: "provider_config" | "provider_session" | "session_baseline" | "unknown" };
+  session_defaults?: { model: string | null; effort: string | null; source: "provider_config" | "provider_session" | "session_baseline" | "runtime_profile" | "unknown" };
 }
 
 export class KanbanModelCatalogError extends Error {
-  constructor(readonly status: number) {
-    super(`Model catalog unavailable (${status})`);
+  constructor(readonly status: number, readonly reason?: string, readonly lastSuccess?: string) {
+    super(reason || `Model catalog unavailable (${status})`);
   }
 }
 
@@ -103,12 +103,18 @@ export async function getKanbanModelCatalog(
   taskId: string,
   signal?: AbortSignal,
   backend = "codex-headless",
+  surface = "kanban",
+  client?: string,
 ): Promise<KanbanModelCatalog> {
-  const query = new URLSearchParams({ thread_key: threadId, task_id: taskId, backend });
+  const query = new URLSearchParams({ thread_key: threadId, task_id: taskId, backend, surface });
+  if (client) query.set("client", client);
   const response = await fetch(`${projectPrefix(projectId)}/webchat/model-catalog?${query}`, {
     headers: webActionAuthHeaders(), signal, cache: "no-store",
   });
-  if (!response.ok) throw new KanbanModelCatalogError(response.status);
+  if (!response.ok) {
+    const detail = await response.json().catch(() => ({}));
+    throw new KanbanModelCatalogError(response.status, detail.error || detail.status, detail.last_success);
+  }
   return response.json() as Promise<KanbanModelCatalog>;
 }
 

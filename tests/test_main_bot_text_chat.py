@@ -57,6 +57,31 @@ print(json.dumps(dict(type='result', result=answer, usage=dict(input_tokens=19, 
         yield client, state, calls
 
 
+@pytest.mark.parametrize("backend,native", [("codex-headless", "codex"), ("claude-headless", "claude-code")])
+def test_picker_obeys_managed_model_policy_even_after_cached_selection(chat, monkeypatch, backend, native):
+    from zf.integrations.controller import model_catalog
+
+    client, state, _ = chat
+    url = f"{API}/model-catalog?backend={backend}&thread_key=orders"
+    calls = []
+
+    def catalog(root, provider, **kwargs):
+        assert provider == native and kwargs["thread_key"] == "orders" and kwargs["state_dir"] == state
+        calls.append(provider)
+        if len(calls) > 1:
+            raise model_catalog.ModelAccessError("model_not_allowed")
+        return {"backend": backend, "models": [{"model": "approved"}], "session_defaults": {"model": "approved"}}
+
+    monkeypatch.setattr(model_catalog, "web_catalog", catalog)
+    assert client.get(url).status_code in {401, 403}
+    assert not calls
+    result = client.get(url, headers=AUTH)
+    assert result.json()["models"] == [{"model": "approved"}]
+    assert result.headers["cache-control"] == "no-store"
+    denied = client.get(url, headers=AUTH)
+    assert denied.status_code == 403 and denied.json()["error"] == "model_not_allowed"
+
+
 def send(client, **overrides):
     return client.post(ACTION, headers=AUTH, json={
         "project_id": "default", "actor": "web", "payload": {**BODY, **overrides},

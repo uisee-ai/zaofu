@@ -361,7 +361,7 @@ def test_valid_candidate_delivers_execution_facts_to_actual_critic_caller(tmp_pa
         "task_map": _task_map(), "source_index": _source_index(),
         "source_index_ref": "inline:source-index", "plan_md": "# Plan",
     }}])
-    harness._checkout_fanout_reader = lambda *args: None
+    harness._checkout_fanout_reader = lambda role, target_ref, **kwargs: None
     from zf.core.cost.tracker import CostTracker
     CostTracker(harness.state_dir / "cost.jsonl").record_usage(
         "planner", 100, 20, model="unknown-model",

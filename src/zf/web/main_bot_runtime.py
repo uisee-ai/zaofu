@@ -130,6 +130,15 @@ def provider_model_catalog(
 ) -> dict[str, Any]:
     """Return cached model & reasoning-effort catalog for any of the 5 target providers."""
     canonical = canonical_headless_backend_id(backend) or str(backend or "codex-headless").strip()
+    client = {"codex-headless": "codex", "claude-headless": "claude-code"}.get(canonical)
+    if client:
+        from zf.integrations.controller.model_catalog import web_catalog
+
+        # Model admission and session defaults can change independently of the local cache.
+        managed = web_catalog(project_root, client, state_dir=state_dir, thread_key=thread_key, task_id=task_id)
+        if managed is not None:
+            return {**managed, "schema_version": "kanban-model-catalog.v1", "supported": True,
+                    "source": "runtime_profile", "cached": False}
     cache_key = (str(project_root.resolve()), canonical)
     now = time.monotonic()
     if not refresh:

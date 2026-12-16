@@ -94,3 +94,19 @@ def test_timeout_correction_requires_the_original_kernel_binding(tmp_path, inval
         failed = replace(failed, payload={**failed.payload, key: 'other'})
     assert _settle_pending_action_effects([pending, reply(), failed], writer) == 0
     assert not log.read_all()
+
+
+def test_stale_diagnosis_timeout_after_candidate_ready_and_test_passed_is_superseded():
+    pending = ZfEvent(type='run.manager.action.effect.pending', origin='kernel', correlation_id='run-1', payload=effect())
+    candidate = ZfEvent(type='candidate.ready', origin='kernel', correlation_id='run-1', payload={'workflow_run_id': 'run-1'})
+    passed = ZfEvent(type='test.passed', origin='kernel', correlation_id='run-1', payload={'workflow_run_id': 'run-1'})
+    timed_out = ZfEvent(type='run.manager.action.effect.failed', origin='kernel', correlation_id='run-1', payload={
+        **effect(), 'status': 'failed', 'reason': 'recovery effect timed out', 'effect_pending_event_id': pending.id})
+    # Timeout firing AFTER candidate.ready + test.passed must not block goal completion.
+    assert _unresolved_action_effects([pending, candidate, passed, timed_out]) == ([], [])
+    # Without test.passed, the failed effect remains blocking.
+    assert _unresolved_action_effects([pending, candidate, timed_out]) == ([], ['effect-1'])
+    # Explicit failure (observed_event_id set) is never waived.
+    explicit = replace(timed_out, payload={**timed_out.payload, 'observed_event_id': 'evt-err'})
+    assert _unresolved_action_effects([pending, candidate, passed, explicit]) == ([], ['effect-1'])
+

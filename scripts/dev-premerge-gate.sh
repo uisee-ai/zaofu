@@ -21,6 +21,7 @@ if [ -z "$PY" ] && [ -x "$COMMON_ROOT/.venv/bin/python" ]; then
 fi
 PY="${PY:-$(command -v python3)}"
 env PYTHONPATH=src "$PY" scripts/manual-docs.py check
+"$PY" -m ruff check src/ tests/
 exec env PYTHONPATH=src "$PY" -m pytest \
   tests/test_event_contracts.py \
   tests/test_manual_docs.py \
