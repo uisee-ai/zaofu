@@ -350,29 +350,38 @@ export function TaskSessionControlPanel({
     </div>}
 
     <div className="session-lease-box" data-testid="session-targeted-resume-box">
-      <div className="session-lease-head">
+      <div className="session-resume-fields">
         <strong>重启后定向恢复</strong>
-        <select
-          aria-label="定向恢复阶段"
-          value={resumeStage}
-          onChange={(event) => {
-            setResumeStage(event.target.value);
-            setResumeResult(null);
-          }}
-        >
-          <option value="">自动（优先 impl）</option>
-          <option value="impl">impl（实现）</option>
-          <option value="verify">verify（验证）</option>
-        </select>
-        <select
-          aria-label="定向恢复模式"
-          value={resumeMode}
-          onChange={(event) => setResumeMode(event.target.value as "auto" | "native" | "handoff")}
-        >
-          <option value="auto">自动（优先原生，缺失降级交接单）</option>
-          <option value="native">仅原生续接</option>
-          <option value="handoff">强制交接单新开</option>
-        </select>
+        <label>
+          阶段
+          <select
+            aria-label="定向恢复阶段"
+            value={resumeStage}
+            onChange={(event) => {
+              setResumeStage(event.target.value);
+              setResumeResult(null);
+            }}
+          >
+            <option value="">自动（优先实现）</option>
+            <option value="impl">实现（impl）</option>
+            <option value="verify">验证（verify）</option>
+          </select>
+        </label>
+        <label>
+          模式
+          <select
+            aria-label="定向恢复模式"
+            value={resumeMode}
+            onChange={(event) => setResumeMode(event.target.value as "auto" | "native" | "handoff")}
+          >
+            <option value="auto">自动（优先原生）</option>
+            <option value="native">仅原生续接</option>
+            <option value="handoff">用交接单新开</option>
+          </select>
+        </label>
+        {resumeMode === "auto" && (
+          <p className="session-meta-line muted">原生会话不可用时，用交接单新开。</p>
+        )}
       </div>
       <div className="button-row">
         <button

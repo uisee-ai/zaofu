@@ -375,7 +375,6 @@ export const WORKSPACE_MESSAGES: Record<string, string> = {
   "Quote to edit": "引用编辑",
   "PRD execution plan": "PRD 执行计划",
   "Plan preview": "计划预览",
-  "Read only": "只读",
   "Full PRD preview": "完整 PRD 预览",
   "Pending approval": "待审批",
   "Document": "正文",
