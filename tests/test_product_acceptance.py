@@ -126,6 +126,7 @@ def _report(
 
 def _package(
     state_dir: Path, *, provider_required: bool = False, spec: dict | None = None,
+    task_map: dict | None = None,
 ) -> tuple[dict, dict]:
     if spec is None:
         spec = _spec(provider_required=provider_required)
@@ -141,7 +142,8 @@ def _package(
     for name in ("requirement_spec", "goal_claim_set", "task_map", "planning_result"):
         descriptor = write_immutable_json_sidecar(
             state_dir,
-            {"schema_version": f"{name}.v1", "value": name},
+            {"schema_version": f"{name}.v1", "value": name,
+             **(task_map if name == "task_map" and task_map else {})},
             root=f"fixtures/{name}",
             kind=name,
             schema_version=f"{name}.v1",

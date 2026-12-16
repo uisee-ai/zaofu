@@ -12,6 +12,7 @@ from typing import Any, Mapping
 from zf.core.events.model import ZfEvent
 from zf.core.task.schema import Task
 from zf.core.task.store import TaskStore
+from zf.runtime.task_contract_snapshot import criterion_text
 from zf.runtime.task_map import task_verification_commands
 from zf.runtime.task_map_successor import (
     task_map_successor_base_commit,
@@ -1151,15 +1152,7 @@ def _acceptance_criteria_list(value: Any) -> list[Any]:
     out: list[Any] = []
     for item in value:
         if isinstance(item, dict):
-            text = str(
-                item.get("text")
-                or item.get("statement")
-                or item.get("criterion")
-                or item.get("description")
-                or item.get("acceptance")
-                or ""
-            ).strip()
-            if text:
+            if criterion_text(item):
                 out.append(dict(item))
         elif str(item).strip():
             out.append(str(item).strip())
