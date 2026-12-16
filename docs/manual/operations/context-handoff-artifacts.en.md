@@ -114,6 +114,25 @@ Task truth. After session rotation, provider change, or agent handoff, the new
 briefing/context envelope is rebuilt from canonical facts, not from the old chat
 as if it were the current contract.
 
+### Controlled worktree handoff and follow-up
+
+For the authenticated project action `task-escalate-from-l1`, use a registered
+checkout. The optional `include_untracked` array names individual new files
+relative to its root. Omit it to leave new files in place. Ignored files,
+symlinks, and runtime state cannot be selected. Check `unpatched_files`
+before relying on the patch alone. Match `base_commit`, `handoff_snapshot_ref`
+and `patch_sha256` before applying `patch_ref` in another checkout.
+
+Use the same explicit `source_key` when retrying `task-spawn-followup` for the
+same parent. A duplicate returns the original child and Run. Reusing that key
+for a different parent returns a conflict.
+
+With SHA matching enabled, the tested and reviewed revisions must agree with
+the current candidate. A submitted receipt requires at least one criterion
+and every criterion must pass. Cleanup checks the branch and preserves local
+edits and environment files, including ignored ones. Set
+`cleanup_after_ship.keep_when` to `any_local_files` to protect all ignored files.
+
 ## Freshness And Currentness
 
 Before adopting a result, verify:

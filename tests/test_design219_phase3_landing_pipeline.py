@@ -223,7 +223,7 @@ def test_preflight_conflict_classifier_receipt_guards_and_error_taxonomy(tmp_pat
 
     # Bare risk labels rejected
     ok_bare, reasons = validate_receipt_for_landing(
-        {"tested_sha": "a" * 40, "merge_risk": {"alignment": "low", "impact": "low", "verification": "low", "rollback_cost": "low", "error_detection": "low"}, "criteria": []},
+        {"tested_sha": "a" * 40, "merge_risk": {"alignment": "low", "impact": "low", "verification": "low", "rollback_cost": "low", "error_detection": "low"}, "criteria": [{"status": "passed"}]},
         current_head_sha="a" * 40,
     )
     assert ok_bare is False and len(reasons) == 5
@@ -314,3 +314,16 @@ def test_exclusive_takeover_lease_409_and_worktree_bootstrap(tmp_path: Path) -> 
     assert hb["status"] == "handed_back"
     assert hb["lease"]["active"] is False
     _git(repo, "worktree", "remove", "--force", str(wt))
+
+
+def test_receipt_never_admits_mismatched_review_or_unknown_candidate():
+    current = "c" * 40
+    receipt = {"tested_sha": current, "reviewed_sha": current, "merge_risk": _good_merge_risk(),
+               "criteria": [{"id": "AC-1", "status": "passed"}]}
+    for field, value in [("reviewed_sha", "d" * 40), ("reviewed_sha", "invalid"),
+                         ("criteria", [{"id": "AC-1", "status": "unverified"}]),
+                         ("criteria", []), ("criteria", "not a list")]:
+        ok, reasons = validate_receipt_for_landing({**receipt, field: value}, current_head_sha=current)
+        assert not ok and any(field in reason for reason in reasons)
+    assert not validate_receipt_for_landing(receipt, current_head_sha="")[0]
+    assert validate_receipt_for_landing(receipt, current_head_sha=current) == (True, [])

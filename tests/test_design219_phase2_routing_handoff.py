@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -270,3 +271,95 @@ def test_five_subtask_prd_parent_rollup_followup_version_pin_and_batch_notes(tmp
     refreshed = cache.query_deliveries(scope="active", view="list", detail="delivery")
     prd_row = next(r for r in refreshed["items"] if r["id"] == "PRD-AUTH-V2")
     assert prd_row["review_notes"]["open"] == 2
+
+
+@pytest.fixture
+def handoff(tmp_path):
+    repo = tmp_path / "checkout"
+    repo.mkdir()
+    _init_git_repo(repo)
+    state = repo / "private-data"
+    state.mkdir()
+    writer = EventWriter(EventLog(state / "events.jsonl"))
+    service = ControlledActionService(state, writer, config=ZfConfig(), project_root=repo, actor="operator")
+
+    def submit(action="task-escalate-from-l1", **payload):
+        requested = ZfEvent(type="web.action.requested", origin="web", actor="operator", payload={})
+        return service.execute(
+            action=action, requested_action=action, requested=requested,
+            payload={"thread_id": "test", "title": "Scope change", **payload},
+        )
+
+    return repo, state, submit
+
+
+def test_handoff_rebuilds_only_approved_drafts_and_preserves_the_index(handoff, tmp_path):
+    repo, state, submit = handoff
+
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(repo), *args])
+
+    (repo / "app.py").write_bytes(b"version = 2\r\n")
+    git("add", "--", "app.py")
+    (repo / "app.py").write_bytes(b"version = 3\r\n")
+    (repo / "草稿 1.bin").write_bytes(b"v1\x00\xff")
+    (repo / "unrelated.txt").write_text("do not copy me")
+    before = git("diff", "--cached")
+    result = submit(include_untracked=["草稿 1.bin"])
+    lock = get_l1_thread_lock(state, "test")
+    assert result["ok"] and lock["patch_ref"] == result["patch_ref"]
+    assert result["unpatched_files"] == ["unrelated.txt"]
+    assert set(result["dirty_files"]) == {"app.py", "草稿 1.bin", "unrelated.txt"}
+    assert before == git("diff", "--cached")
+    patch = state / result["patch_ref"]
+    assert b"do not copy me" not in patch.read_bytes()
+    target = tmp_path / "receiver"
+    git("worktree", "add", "--detach", str(target), result["handoff_snapshot_ref"])
+    git("-C", str(target), "apply", str(patch))
+    for name in ("app.py", "草稿 1.bin"):
+        assert (target / name).read_bytes() == (repo / name).read_bytes()
+    assert not (target / "unrelated.txt").exists()
+
+
+@pytest.mark.parametrize("draft", ["private-data/local", "../other", "missing", "app.py", "link", "ignored", "*"])
+def test_invalid_handoff_selection_never_locks_or_creates_a_task(handoff, draft):
+    repo, state, submit = handoff
+    (state / "local").write_text("private")
+    (repo / "link").symlink_to(state / "local")
+    (repo / ".gitignore").write_text("ignored\n")
+    (repo / "ignored").write_text("ignored")
+    result = submit(include_untracked=[draft])
+    assert not result["ok"] and result["status"] == "invalid_handoff"
+    assert not get_l1_thread_lock(state, "test")
+    assert not TaskStore(state / "kanban.json").list_all()
+
+
+def test_handoff_rejects_unrelated_checkout(handoff, tmp_path):
+    _, state, submit = handoff
+    other = tmp_path / "other"
+    other.mkdir()
+    _init_git_repo(other)
+    result = submit(worktree_path=str(other))
+    assert not result["ok"] and not get_l1_thread_lock(state, "test")
+
+
+def test_followup_duplicate_source_serializes_and_cannot_switch_parent(handoff):
+    _, state, submit = handoff
+    store = TaskStore(state / "kanban.json")
+    for parent in ("P1", "P2"):
+        store.add(Task(id=parent, title=parent, status="done"))
+
+    def reopen(parent):
+        return submit("task-spawn-followup", origin_task_id=parent, source_key=" ticket:123 ")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(reopen, ["P1", "P1"]))
+    assert {result["status"] for result in results} == {"created", "deduplicated"}
+    assert len({result["task_id"] for result in results}) == 1
+    assert len({result["workflow_run_id"] for result in results}) == 1
+    assert reopen("P2")["status"] == "source_conflict"
+    assert store.get("P1").status == store.get("P2").status == "done"
+    assert len([e for e in EventLog(state / "events.jsonl").read_all() if e.type == "task.created"]) == 1
+    child = store.get(results[0]["task_id"])
+    store.update(child.id, status="done")
+    assert reopen("P1")["task_id"] == child.id

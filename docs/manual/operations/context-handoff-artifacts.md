@@ -106,6 +106,20 @@ Provider session resume 保留对话连续性，但不拥有 Task truth。Sessio
 或换 Agent 后，新的 briefing/context envelope 仍必须从 canonical facts 重建，而不是把
 旧对话当作 current contract。
 
+### 工作树交接与复开
+
+通过已鉴权的项目操作 `task-escalate-from-l1` 交接已登记的工作树。可选字段
+`include_untracked` 逐个列出相对于工作树根目录的新增文件。省略时，新增文件留在原处。
+忽略文件、符号链接及运行状态文件不能选入。交接时检查 `unpatched_files`，再核对
+`base_commit`、`handoff_snapshot_ref` 和 `patch_sha256`，确认后在接收树应用 `patch_ref`。
+
+重试 `task-spawn-followup` 时传入相同的显式 `source_key`。同一父任务会返回已有的子任务和
+Run。其他父任务复用该键时返回冲突。
+
+启用 SHA 校验时，测试和评审版本须与当前候选一致。交付收据至少要有一条验收条件，且全部通过。
+清理时核对工作树分支，保留本地修改及被忽略的环境文件。将
+`cleanup_after_ship.keep_when` 设为 `any_local_files` 可保护所有忽略文件。
+
 ## Freshness 与 Currentness
 
 检查一个结果能否接力时，至少核对：

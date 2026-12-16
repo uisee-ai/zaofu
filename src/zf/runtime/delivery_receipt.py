@@ -146,7 +146,9 @@ def validate_receipt_for_landing(
 
     if not _SHA40_RE.match(tested_sha):
         reasons.append("tested_sha must be a full 40-char commit SHA")
-    elif require_tested_sha_match and head_sha and tested_sha != head_sha:
+    elif require_tested_sha_match and not _SHA40_RE.fullmatch(head_sha):
+        reasons.append("current_head must be a full 40-char commit SHA")
+    elif require_tested_sha_match and tested_sha != head_sha:
         reasons.append(f"receipt stale: tested_sha {tested_sha[:12]} != current_head {head_sha[:12]}")
         if event_writer is not None:
             event_writer.append(
@@ -164,6 +166,10 @@ def validate_receipt_for_landing(
                 )
             )
 
+    reviewed = str(receipt.get("reviewed_sha", tested_sha)).strip().lower()
+    if require_tested_sha_match and reviewed != head_sha:
+        reasons.append("reviewed_sha does not match the current candidate")
+
     if require_five_dim_merge_risk:
         risk = receipt.get("merge_risk") if isinstance(receipt.get("merge_risk"), dict) else {}
         for dim in REQUIRED_MERGE_RISK_DIMS:
@@ -172,7 +178,9 @@ def validate_receipt_for_landing(
                 reasons.append(f"merge_risk.{dim} requires substantive evidence (bare labels rejected)")
 
     criteria = receipt.get("criteria")
-    if isinstance(criteria, list):
+    if not isinstance(criteria, list) or not criteria:
+        reasons.append("criteria must be a non-empty list")
+    else:
         for idx, item in enumerate(criteria):
             if not isinstance(item, dict):
                 reasons.append(f"criteria[{idx}] must be an object")
@@ -180,8 +188,8 @@ def validate_receipt_for_landing(
             st = str(item.get("status") or "").strip().lower()
             if st not in _VALID_CRITERION_STATES:
                 reasons.append(f"criteria[{idx}].status must be passed|failed|unverified, got {st!r}")
-            elif st == "failed":
-                reasons.append(f"criteria[{idx}] failed: {item.get('id') or item.get('description') or idx}")
+            elif st != "passed":
+                reasons.append(f"criteria[{idx}] {st}: {item.get('id') or item.get('description') or idx}")
 
     return len(reasons) == 0, reasons
 
