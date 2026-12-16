@@ -7,7 +7,7 @@ import { ProjectInitOnboarding } from "../components/workspace/ProjectInitOnboar
 import { projectEntryText } from "../components/workspace/projectEntryText";
 import { useUiPreferences } from "./UiPreferences";
 import type { CSSProperties, PointerEvent, ReactNode, UIEvent as ReactUIEvent } from "react";
-import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
   Archive,
@@ -125,7 +125,7 @@ import {
 } from "./channelConversationState";
 import { useProjectRequestScope } from "./useProjectRequestScope";
 import { resolveWorkspaceProjectId, resolveWorkspaceProjectPath } from "./workspaceProjectSelection";
-import { ChannelRoute, MainBotRoute, ProjectionRoute, TaskReaderRoute, TracesRoute } from "./lazyRoutes";
+import { lazyRoute, ChannelRoute, MainBotRoute, ProjectionRoute, TaskReaderRoute, TracesRoute } from "./lazyRoutes";
 import { CommandPaletteMainBotSection } from "../components/main-bot/CommandPaletteMainBotSection";
 import type { TerminalHandoffRequest } from "../components/terminal/TerminalDrawer";
 import {
@@ -275,9 +275,13 @@ interface NewChannelDraft {
   channelId: string;
 }
 
-const OverviewDashboard = lazy(() => import("../components/overview/OverviewDashboard").then(m => ({ default: m.OverviewDashboard })));
-const SettingsRoute = lazy(() => import("../components/settings/SettingsPage").then(m => ({ default: m.SettingsPage })));
-const TerminalDrawer = lazy(() => import("../components/terminal/TerminalDrawer"));
+const OverviewDashboard = lazyRoute(async () => ({
+  default: (await import("../components/overview/OverviewDashboard")).OverviewDashboard,
+}));
+const SettingsRoute = lazyRoute(async () => ({
+  default: (await import("../components/settings/SettingsPage")).SettingsPage,
+}));
+const TerminalDrawer = lazyRoute(() => import("../components/terminal/TerminalDrawer"));
 
 interface HeadlessActionProposal {
   action: string;

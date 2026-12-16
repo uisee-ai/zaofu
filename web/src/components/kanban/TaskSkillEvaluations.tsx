@@ -22,6 +22,10 @@ interface Card {
   skills: { name: string; digest: string | null; auto_inject: boolean | null; load_on_demand: boolean | null; read_status: string; invocation: string; read_event_ids: string[]; invocation_event_ids: string[] }[];
 }
 
+function coverageLabel(score: Card["score"]) {
+  return score.coverage == null ? "未知" : `${Math.round(100 * score.coverage)}%`;
+}
+
 export function TaskSkillEvaluations({ taskId, projectId }: { taskId: string; projectId?: string }) {
   const prefix = projectId ? `/api/projects/${encodeURIComponent(projectId)}` : "/api";
   const [history, setHistory] = useState(false);
@@ -41,7 +45,7 @@ export function TaskSkillEvaluations({ taskId, projectId }: { taskId: string; pr
   }, [prefix, taskId, history, reload]);
   return <section className="subsection" data-testid="task-skill-evaluations">
     <div className="inline-heading"><h3>Task Verify 技能评估</h3>
-      <button type="button" onClick={() => setReload(value => value + 1)}>刷新评估</button>
+      <button className="task-skill-refresh" type="button" onClick={() => setReload(value => value + 1)}>刷新评估</button>
     </div>
     <label><input type="checkbox" checked={history} onChange={e => setHistory(e.target.checked)} /> 显示历史修订</label>
     <details onToggle={event => setShowComparison(event.currentTarget.open)}>
@@ -54,9 +58,13 @@ export function TaskSkillEvaluations({ taskId, projectId }: { taskId: string; pr
     {!error && !cards && <p role="status">正在读取评分卡…</p>}
     {cards?.length === 0 && <p className="empty-text" role="status">该任务尚无已发布的评分卡。评分来自 Task Verify 执行时的 Skill 使用记录。</p>}
     {cards?.map(card => <details key={JSON.stringify([card.workflow_run_id, card.operation_id, card.attempt_id, card.dispatch_id, card.revision])}>
-      <summary>{card.attempt_id} · 修订 {card.revision} · {card.task_outcome} · {card.score.percent == null ? "待评分" : `${card.score.percent}%`}
-        {" · "}{card.score.passed}/{card.score.denominator} · {card.critical_status === "failed" ? "关键项失败" : card.critical_status === "pending" ? "关键项待证" : "关键项通过"}</summary>
-      <p>未知 {card.score.unknown} · 不适用 {card.score.not_applicable} · 可判定覆盖率 {card.score.coverage == null ? "未知" : `${Math.round(100 * card.score.coverage)}%`}</p>
+      <summary className="task-skill-summary" data-outcome={card.task_outcome}>
+        <strong>执行结果 {card.task_outcome}</strong>
+        {" · "}{card.attempt_id} · 修订 {card.revision} · 已判定项通过率 {card.score.percent == null ? "待评分" : `${card.score.percent}%`}
+        {" · "}{card.score.passed}/{card.score.denominator} · 覆盖率 {coverageLabel(card.score)} · 未知 {card.score.unknown}
+        {" · "}{card.critical_status === "failed" ? "关键项失败" : card.critical_status === "passed" ? "关键项通过" : "关键项待证"}
+      </summary>
+      <p>未知 {card.score.unknown} · 不适用 {card.score.not_applicable} · 可判定覆盖率 {coverageLabel(card.score)}</p>
       <p className="mono">{card.workflow_run_id} / {card.operation_id} / {card.dispatch_id}</p>
       <ul>{card.criteria.map(item => <li key={item.id}>{item.id} · {item.result}{item.critical && " · 关键"}
         <div>{item.reason}</div><div className="mono">{item.evidence_refs.join(" · ")}</div></li>)}</ul>

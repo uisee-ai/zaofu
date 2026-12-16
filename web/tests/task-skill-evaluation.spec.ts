@@ -180,3 +180,19 @@ test("project decision evidence is scoped and offers replayable round results", 
   await expect(panel).toContainText("该项目尚无已评分的 Skill 派发");
   await expect(panel).not.toContainText("project-one");
 });
+
+test("a rejected attempt exposes coverage beside its perfect known-item rate before expansion", async ({ page }) => {
+  await installUiFixture(page);
+  await page.route("**/tasks/*/skill-evaluations?*", route => route.fulfill({ json: { cards: [{
+    ...firstRevision, task_outcome: "rejected",
+    score: { percent: 100, passed: 3, denominator: 3, unknown: 2, not_applicable: 0, coverage: 0.6 },
+  }] } }));
+  await page.goto("/?page=task&project=ui-review&task=SKILL-SUMMARY");
+  await page.getByText("任务 Skill 评估", { exact: true }).click();
+  const summary = page.getByTestId("task-skill-evaluations").locator("summary").filter({ hasText: "a-1" });
+  await expect(summary).toBeVisible();
+  await expect(summary).toContainText("执行结果 rejected");
+  await expect(summary).toContainText("已判定项通过率 100% · 3/3");
+  await expect(summary).toContainText("覆盖率 60% · 未知 2");
+  await expect(summary).toContainText("关键项待证");
+});

@@ -38,7 +38,7 @@ import type { RecentEvent, Snapshot, WebChatInteraction } from "../../api/types"
 import { allBoardTasks } from "../../app/shared";
 import type { TerminalHandoffRequest } from "../terminal/TerminalDrawer";
 import { rememberForkSettings, useAgentModelPicker, useThreadPermission } from "./useAgentModelPicker";
-import { MainBotComposer } from "./MainBotComposer";
+import { HandoffNotice, MainBotComposer } from "./MainBotComposer";
 import { CompareCandidates } from "./CompareCandidates";
 import { TeamPanel, TeamSummary } from "./TeamPanel";
 import { useAgentTeam } from "./useAgentTeam";
@@ -113,9 +113,9 @@ export function MainBotPage({
 
   const effectiveThreadId = activeThreadId || overview?.default_thread_id || `kanban:${projectId}`;
   const activeThread: MainBotThreadSummary | null = useMemo(
-    () => overview?.threads.find((t) => t.thread_id === effectiveThreadId) ?? null,
-    [overview, effectiveThreadId],
+    () => overview?.threads.find(t => t.thread_id === effectiveThreadId) ?? null, [overview, effectiveThreadId],
   );
+  const handoffTask = activeThread?.l1_read_only_lock?.read_only ? activeThread.l1_read_only_lock.task_id : null;
   const conversationId = (activeThread?.project_id === projectId && activeThread.conversation_id)
     || overview?.conversation_id || `kanban-agent:${projectId}`;
   const [permissionTier, setPermissionTier] = useThreadPermission(projectId, effectiveThreadId);
@@ -485,7 +485,7 @@ export function MainBotPage({
 
   // Main Composer submit (handles slash commands + normal send/steer/queue + image/chip serialization)
   const handleSubmit = async (mode: "send" | "steer" | "queue") => {
-    if (sending || !runtime) return;
+    if (handoffTask || sending || !runtime) return;
     const rawText = draft.trim();
     if (!rawText && chips.length === 0) return;
     const blocked = runInput.textRestriction(textOnly, picker.supportsText, mode, activeTurn, rawText, chips.length);
@@ -793,7 +793,7 @@ export function MainBotPage({
           }}
         />}
 
-        <MainBotComposer
+        {handoffTask ? <HandoffNotice projectId={projectId} taskId={handoffTask} /> : <MainBotComposer
           onBrowserCheck={overview?.browser_enabled ? () => { team.visit("browser"); openRightTabByUser("team"); } : undefined}
           key={workflowScope}
           startProject={showStart ? projectName || t("Workspace") : undefined}
@@ -869,7 +869,7 @@ export function MainBotPage({
           onStopRun={handleStopRun}
           onForceStopRun={() => handleStopRun(true)}
           onQuickCompact={() => handleCompact()}
-        />
+        />}
       </section>
 
       {/* RIGHT SURFACE: Diff, Files, Checkpoints, Memory, Side /btw, HTML Preview */}

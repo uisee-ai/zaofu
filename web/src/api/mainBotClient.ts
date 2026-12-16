@@ -56,6 +56,7 @@ export type ThreadAttentionBucket =
   | "archived";
 
 export interface MainBotThreadSummary {
+  l1_read_only_lock?: { read_only: boolean; task_id: string } | null;
   has_team?: boolean;
   thread_id: string;
   project_id: string;

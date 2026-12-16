@@ -882,3 +882,38 @@
 .handoff-warn-text {
   color: var(--warn, #b45309);
 }
+
+.task-skill-summary {
+  padding-block: 6px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.task-skill-summary strong {
+  display: inline-block;
+  padding-inline: 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.task-skill-summary:is([data-outcome="failed"], [data-outcome="rejected"]) strong {
+  background: var(--err-subtle);
+  color: var(--err-strong);
+  border-color: transparent;
+}
+
+.task-skill-refresh {
+  padding: 4px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-1);
+  color: var(--text-secondary);
+  font-size: var(--text-12);
+  cursor: pointer;
+}
+
+.task-skill-refresh:hover {
+  color: var(--brand-strong);
+  background: var(--brand-subtle);
+}

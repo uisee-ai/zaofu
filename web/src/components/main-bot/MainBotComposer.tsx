@@ -10,7 +10,9 @@ import {
   type KeyboardEvent,
 } from "react";
 import {
+  ArrowRight,
   Check,
+  LockKeyhole,
   Paperclip,
   MonitorCheck,
   FileCode2,
@@ -145,6 +147,19 @@ const MIRROR_LABELS: Record<MainBotSkill["mirror_status"], string> = {
   unverified: "Unverified",
   not_applicable: "",
 };
+
+export function HandoffNotice({ projectId, taskId }: { projectId: string; taskId: string }) {
+  const { t } = useUiPreferences();
+  return (
+    <div className="mb-handoff-notice" role="status">
+      <LockKeyhole size={16} aria-hidden="true" />
+      <span>{t("This chat is read-only. Continue in the assigned task.")}</span>
+      <a href={`?page=task&project=${encodeURIComponent(projectId)}&task=${encodeURIComponent(taskId)}`}>
+        {taskId} <ArrowRight size={15} aria-hidden="true" />
+      </a>
+    </div>
+  );
+}
 
 export function MainBotComposer({
   startProject,
@@ -379,6 +394,8 @@ export function MainBotComposer({
     return [...fileItems, ...taskItems];
   }, [activeTrigger, skillsCommands, tasks, fileSuggestions, onBrowserCheck, browserLabel]);
 
+  const skillError = activeTrigger?.symbol === "$" && skillsCommands?.skill_error;
+  const showSkillHint = activeTrigger?.symbol === "$" && skillsCommands && !skillError && !candidates.length;
   useEffect(() => {
     setAcIndex(0);
   }, [activeTrigger?.symbol, activeTrigger?.query, scope]);
@@ -533,7 +550,7 @@ export function MainBotComposer({
       e.preventDefault();
       return;
     }
-    if ((catalogPending || candidates.length > 0) && e.key === "Escape") {
+    if ((catalogPending || candidates.length > 0 || showSkillHint || skillError) && e.key === "Escape") {
       e.preventDefault();
       setAcDismissed(true);
       return;
@@ -680,7 +697,15 @@ export function MainBotComposer({
         {catalogPending && (
           <div className="mb-skill-references" role="status">{t("Loading suggestions… Esc to dismiss")}</div>
         )}
-        {activeTrigger?.symbol === "$" && skillsCommands?.skill_error && (
+        {showSkillHint && (
+          <div className="mb-skill-references mb-skill-hint" role="status" data-testid="mb-skill-hint">
+            <span>{!skillsCommands.skills.length
+              ? t("No skills available for this checkout and provider.")
+              : activeTrigger.query ? t("No matching skills.") : t("Type a skill name to search.")}</span>
+            <kbd>Esc</kbd>
+          </div>
+        )}
+        {skillError && (
           <div className="mb-skill-references" role="status">{t("Skill list unavailable for this checkout.")}</div>
         )}
         {references.length > 0 && (

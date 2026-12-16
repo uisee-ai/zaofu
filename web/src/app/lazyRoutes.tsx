@@ -1,25 +1,50 @@
-import { lazy, Suspense, useEffect, useState, type ComponentProps } from "react";
+import { lazy, Suspense, useEffect, useState, type FunctionComponent, type ComponentProps } from "react";
 import { getTaskReadingRecord } from "../api/client";
 import type { Task } from "../api/types";
+import { useUiPreferences } from "./UiPreferences";
 
-const LazyMainBotPage = lazy(() => import("../components/main-bot/MainBotPage").then((module) => ({
-  default: module.MainBotPage,
-})));
-const LazyChannelPage = lazy(() => import("../components/channel/ChannelPage").then((module) => ({
-  default: module.ChannelPage,
-})));
-const LazyTaskReader = lazy(() => import("../components/kanban/TaskReader").then((module) => ({
-  default: module.TaskReader,
-})));
-const LazyOrchestratorPanel = lazy(() => import("../components/orchestrator/OrchestratorPanel").then((module) => ({
-  default: module.OrchestratorPanel,
-})));
-const LazyProjectionPage = lazy(() => import("../components/projection/ProjectionPage").then((module) => ({
-  default: module.ProjectionPage,
-})));
-const LazyTracesPage = lazy(() => import("../components/traces/TracesPage").then((module) => ({
-  default: module.TracesPage,
-})));
+function RouteLoadFailure() {
+  const { t } = useUiPreferences();
+  return (
+    <section className="subsection route-loading" role="alert">
+      <h2>{t("Could not load this view")}</h2>
+      <p className="muted">{t("Check your connection and reload to get the latest version. Unsaved changes may be lost.")}</p>
+      <button type="button" className="primary-action" onClick={() => window.location.reload()}>
+        {t("Reload page")}
+      </button>
+    </section>
+  );
+}
+
+// An open tab can reference a hashed module removed by a newer build.
+// Keep the shell usable and let the operator decide when it is safe to reload.
+export function lazyRoute<P extends object>(load: () => Promise<{ default: FunctionComponent<P> }>) {
+  return lazy(() => load().catch((error: unknown) => {
+    if (!(error instanceof Error) || !/dynamically imported module|importing a module script|preload CSS/i.test(error.message)) {
+      throw error;
+    }
+    return { default: RouteLoadFailure };
+  }));
+}
+
+const LazyMainBotPage = lazyRoute(async () => ({
+  default: (await import("../components/main-bot/MainBotPage")).MainBotPage,
+}));
+const LazyChannelPage = lazyRoute(async () => ({
+  default: (await import("../components/channel/ChannelPage")).ChannelPage,
+}));
+const LazyTaskReader = lazyRoute(async () => ({
+  default: (await import("../components/kanban/TaskReader")).TaskReader,
+}));
+const LazyOrchestratorPanel = lazyRoute(async () => ({
+  default: (await import("../components/orchestrator/OrchestratorPanel")).OrchestratorPanel,
+}));
+const LazyProjectionPage = lazyRoute(async () => ({
+  default: (await import("../components/projection/ProjectionPage")).ProjectionPage,
+}));
+const LazyTracesPage = lazyRoute(async () => ({
+  default: (await import("../components/traces/TracesPage")).TracesPage,
+}));
 
 function RouteLoading({ label }: { label: string }) {
   return (

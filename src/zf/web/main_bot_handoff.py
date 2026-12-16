@@ -4,7 +4,7 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import secrets
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
 
 from fastapi import HTTPException, Request
@@ -13,6 +13,7 @@ from starlette.requests import HTTPConnection
 
 from zf.core.state.locks import FileLock
 from zf.runtime.checkout_service import service_output
+from zf.runtime.control_actions_workbench import get_l1_thread_lock, has_l1_handoffs
 from zf.runtime.environment_usage import environment_lock_path
 from zf.web.agent_runtime_db import connect, digest_json, dumps, loads, transaction, utc_now
 from zf.web.agent_turn_contract import TURN_ACTIVE_STATES, TURN_CLAIMABLE_STATES
@@ -200,12 +201,23 @@ def change_handoff(ctx, project, thread, body, who):
         return handoff(ctx, project, thread, body, who)
 
 
-def _check(ctx, params: dict, payload: dict, browser: str, route: str):
+def _allows_observation(route: str, payload: dict) -> bool:
+    """Keep inspection and cancellation available after ownership changes."""
+    if route.endswith(("/rewind/preview", "/webchat/queue/{queue_id}")):
+        return True
+    if route.endswith("/turns/{turn_id}/control"):
+        return str(payload.get("operation") or payload.get("action")).strip().lower() in {"cancel", "force_stop"}
+    return route.endswith("/browser") and payload.get("action") in ("list", "read", "report", "stop")
+
+
+def _check(ctx, params: dict, payload: dict, browser: str | None, route: str):
     with closing(connect(ctx.state_dir)) as db:
-        locks = db.execute("SELECT * FROM main_agent_handoff").fetchall()
-        if not locks:
-            return
-        thread = (params.get("thread_id") or payload.get("thread_key") or payload.get("thread_id") or "")
+        locks = db.execute("SELECT * FROM main_agent_handoff").fetchall() if browser is not None else []
+        thread = params.get("thread_id") or payload.get("thread_key") or payload.get("thread_id")
+        if route.endswith("/webchat/queue"):
+            thread = payload.get("thread_id") or payload.get("thread_key")
+        if not thread and params.get("action_name") in ("chat", "chat-orchestrator"):
+            thread = "main"
         checkout = params.get("checkout_id") or payload.get("checkout_id")
         for field, table in (("turn_id", "webchat_turn"), ("queue_id", "webchat_queue"),
                              ("message_id", "webchat_message")):
@@ -221,7 +233,13 @@ def _check(ctx, params: dict, payload: dict, browser: str, route: str):
                 thread = row[0]
         if route.endswith("/checkouts"):
             checkout = payload.get("source")
-        thread = str(thread).strip()
+        thread = str(thread or "").strip()
+        if thread and not _allows_observation(route, payload):
+            lock = get_l1_thread_lock(ctx.state_dir, thread)
+            if lock:
+                raise HTTPException(409, f"This chat is read-only. Continue in task {lock['task_id']}.")
+        if not locks:
+            return
         catalog = checkout_catalog(ctx.project_root)
         if not checkout and ("/actions/" in route or route.endswith(("/queue", "/terminal-sessions"))):
             checkout = catalog["default_id"]
@@ -261,12 +279,14 @@ def install_handoff_guard(app, resolve_ctx, authorize, session_cookie):
             return
         ctx = resolve_ctx(params.get("project_id") or "default", require_initialized=False)
         path = _lock(ctx.state_dir)
-        if not path.exists():
+        registered = path.exists()
+        if not registered and not has_l1_handoffs(ctx.state_dir):
             yield
             return
-        with path.open("rb") as fence:
+        with path.open("rb") if registered else nullcontext() as fence:
             try:
-                fcntl.flock(fence, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                if fence is not None:
+                    fcntl.flock(fence, fcntl.LOCK_SH | fcntl.LOCK_NB)
             except BlockingIOError as exc:
                 raise HTTPException(409, "A handoff is in progress. Retry shortly.") from exc
             try:
@@ -278,7 +298,7 @@ def install_handoff_guard(app, resolve_ctx, authorize, session_cookie):
             if chat and "project_id" in params and isinstance(data.get("payload"), dict):
                 data = data["payload"]
             scope = browser_scope(ctx, request)
-            browser = browser_id(scope, request.cookies.get(cookie_name(scope), ""))
+            browser = browser_id(scope, request.cookies.get(cookie_name(scope), "")) if registered else None
             await run_in_threadpool(_check, ctx, params, data, browser, route)
             yield
 

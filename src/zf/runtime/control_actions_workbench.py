@@ -50,6 +50,11 @@ def _l1_lock_path(state_dir: Path, thread_id: str) -> Path:
     return Path(state_dir) / "handoffs" / "l1-locks" / f"{safe}.json"
 
 
+def has_l1_handoffs(state_dir: Path) -> bool:
+    """Allow callers to skip thread resolution until the first local escalation."""
+    return _l1_lock_path(state_dir, "").parent.is_dir()
+
+
 def get_l1_thread_lock(state_dir: Path, thread_id: str) -> dict[str, Any] | None:
     """Return read-only observer lock info if L1 thread was escalated to L3."""
     path = _l1_lock_path(state_dir, thread_id)
@@ -910,4 +915,4 @@ def execute_action(
     )
 
 
-__all__ = ["WORKBENCH_ACTIONS", "execute_action", "get_l1_thread_lock"]
+__all__ = ["WORKBENCH_ACTIONS", "execute_action", "get_l1_thread_lock", "has_l1_handoffs"]
