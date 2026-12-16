@@ -1,6 +1,7 @@
 # ZF-SPEC-006 r2 · 工单、需求与 Git 仓库集成
 
-> 状态: active
+> 状态: done
+> 实现 commit: e8479e5f feat: connect project trackers and manage Git remotes in Settings
 
 用户批准在独立工作树按 [r2 规格](../../docs/spec/approved/zaofu-issue-feature-integrations.md) 实施。基线为 `dev_nightly_1213` 的 `84e5940f`。按评审推荐值实施，私有数据限制在获准身份，解绑清理远端缓存并保留最少审计记录，主动读取以外的操作分别授权。未授权连接真实客户系统或推送当前仓库。
 
