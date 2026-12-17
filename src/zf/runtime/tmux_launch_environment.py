@@ -1,5 +1,6 @@
 """Carry the configured runtime and native input libraries into tmux workers."""
 
+from contextvars import ContextVar
 import os
 from pathlib import Path
 import shlex
@@ -42,3 +43,13 @@ def agent_env_prefix(cwd: Path | None = None) -> str:
         parts.extend(["-u", key])
     parts.extend(assignments)
     return " ".join(parts)
+
+# A pane creation can run concurrently with another launch on the same server.
+pane_credential_key: ContextVar[str] = ContextVar("pane_credential_key", default="")
+
+
+def credential_pane_command(args: list[str], key: str, value: str) -> str:
+    """Pass a pane-local binding through source-file stdin, never tmux argv or history."""
+    # tmux parses double-quoted octal bytes literally, including quotes and newlines.
+    setting = '"' + "".join(f"\\{b:03o}" for b in os.fsencode(f"{key}={value}")) + '"'
+    return f"{args[1]} -e {setting} {shlex.join(args[2:])}\n"

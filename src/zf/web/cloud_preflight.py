@@ -1,0 +1,58 @@
+"""Model-free cloud onboarding probes. Never return CLI output to the client."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+from threading import Lock
+import time
+
+from zf.runtime.provider_sandbox import probe_codex_sandbox
+from zf.web.managed_project_tools import reviewed_mode
+
+_lock = Lock()
+_cache: tuple[float, bool, list[dict]] | None = None
+
+
+def pytest_ready(root: Path) -> bool:
+    """Use the Diff runner's interpreter, isolation, and collection flags."""
+    from zf.web.main_bot_review_checks import _argv
+
+    try:
+        (root / "test_runtime.py").write_text("def test_runtime(): assert True\n", encoding="utf-8")
+        return subprocess.run(
+            _argv("test_runtime.py"), cwd=root, timeout=6, check=False,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            env={"HOME": str(root), "PATH": os.defpath, "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"},
+        ).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def cloud_preflight(managed) -> list[dict]:
+    global _cache
+    if not managed or managed.hosting != "cloud":
+        return []
+    reviewed = reviewed_mode()
+    with _lock:
+        if _cache and _cache[0] > time.monotonic() and _cache[1] == reviewed:
+            return _cache[2]
+        sandbox = tests = False
+        try:
+            with TemporaryDirectory(prefix="zf-cloud-preflight-") as tmp:
+                root = Path(tmp)
+                sandbox = not probe_codex_sandbox(root, permission_profile=":read-only", timeout_s=4)["returncode"]
+                tests = pytest_ready(root)
+        except (OSError, UnicodeError):
+            pass
+        checks = [
+            {"name": "Codex sandbox", "ok": sandbox, "detail": "Read-only shell ready." if sandbox else
+             ("Native shell unavailable. Main Agent Ask uses reviewed project files only."
+              if reviewed else "Native shell unavailable. Codex Ask requires a compatible sandbox.")},
+            {"name": "pytest", "ok": tests, "detail": "Diff test passed." if tests else
+             "Diff cannot run Python tests. Check the runtime image."},
+        ]
+        _cache = (time.monotonic() + 60, reviewed, checks)
+        return checks

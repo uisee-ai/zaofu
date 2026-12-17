@@ -41,7 +41,7 @@ import { useAgentModelPicker, useThreadPermission } from "./useAgentModelPicker"
 import { MainBotComposer } from "./MainBotComposer";
 import { CompareCandidates } from "./CompareCandidates";
 import { TeamPanel, TeamSummary } from "./TeamPanel";
-import { useAgentTeam } from "./useAgentTeam";
+import { useAgentTeam, useSwarmReturn, type SwarmTarget } from "./useAgentTeam";
 import { MainBotHeader } from "./MainBotHeader";
 import { MainBotRewindModal } from "./MainBotRewindModal";
 import { MainBotRightSurface } from "./MainBotRightSurface";
@@ -71,6 +71,7 @@ export interface MainBotPageProps {
   consumeTerminalQuote?: (project: string, target: string) => string;
   onNeedsYouCountChange?: (count: number) => void;
   onOpenPage?: (page: string) => void;
+  swarmTarget?: SwarmTarget & { consumed: () => void };
   externalThreadId?: string;
   externalThreadNonce?: number;
   externalNewChatNonce?: number;
@@ -89,6 +90,7 @@ export function MainBotPage({
   consumeTerminalQuote,
   onNeedsYouCountChange,
   onOpenPage,
+  swarmTarget,
   externalThreadId,
   externalThreadNonce,
   externalNewChatNonce,
@@ -113,8 +115,13 @@ export function MainBotPage({
   const [previewSourceHtml, setPreviewSourceHtml] = useState("");
   const [statusBanner, setStatusBanner] = useState<string>("");
 
-  const conversationId = overview?.conversation_id || `kanban-agent:${projectId}`;
   const effectiveThreadId = activeThreadId || overview?.default_thread_id || `kanban:${projectId}`;
+  const activeThread: MainBotThreadSummary | null = useMemo(
+    () => overview?.threads.find((t) => t.thread_id === effectiveThreadId) ?? null,
+    [overview, effectiveThreadId],
+  );
+  const conversationId = (activeThread?.project_id === projectId && activeThread.conversation_id)
+    || overview?.conversation_id || `kanban-agent:${projectId}`;
   const [permissionTier, setPermissionTier] = useThreadPermission(projectId, effectiveThreadId);
   const [draft, setDraft] = useThreadDraft(projectId, effectiveThreadId);
   const workflowScope = JSON.stringify([projectId, conversationId, effectiveThreadId]);
@@ -147,11 +154,8 @@ export function MainBotPage({
   const runInput = useRunInput(projectId, conversationId, effectiveThreadId, checkoutId);
   const receipts = useDeliveryReceipts(projectId, effectiveThreadId);
   const uncertain = receipts.items.find((item) => item.kind === runInput.pending?.mode);
-  const activeThread: MainBotThreadSummary | null = useMemo(
-    () => overview?.threads.find((t) => t.thread_id === effectiveThreadId) ?? null,
-    [overview, effectiveThreadId],
-  );
 
+  const textOnly = permissionTier === "text";
   const picker = useAgentModelPicker(projectId, effectiveThreadId, activeThread?.latest_backend || defaultBackend);
   const { provider, effort: selectedEffort } = picker;
   const selectedModel = picker.model?.model;
@@ -212,11 +216,8 @@ export function MainBotPage({
     setStatusBanner("");
   }, [workflowScope]);
 
-  // Honor external thread switches triggered from global Cmd+K palette
   useEffect(() => {
-    if (externalThreadNonce && externalThreadId) {
-      setActiveThreadId(externalThreadId);
-    }
+    if (externalThreadNonce && externalThreadId) setActiveThreadId(externalThreadId);
   }, [externalThreadId, externalThreadNonce]);
 
   const activeTurn = useMemo(
@@ -232,7 +233,9 @@ export function MainBotPage({
   const canSteer = !!activeTurn?.current_attempt_id && activeTurn.state === "running"
     && runtime?.capabilities?.native_steer === true;
   const team = useAgentTeam(projectId, effectiveThreadId,
-    !!activeThread?.has_team || (rightOpen && rightTab === "team"), loadOverview);
+    !!activeThread?.has_team || !!swarmTarget || (rightOpen && rightTab === "team"), loadOverview);
+  useSwarmReturn(team, activeThread ? swarmTarget : undefined, shell,
+    () => setRightOpen(false), () => openRightTabByUser("team"));
   const pendingInteractions = useMemo<WebChatInteraction[]>(
     () => [...(runtime?.interactions ?? []).filter(i => i.status === "pending"), ...team.approvals],
     [runtime, team.approvals],
@@ -374,6 +377,18 @@ export function MainBotPage({
     flashStatus(t("Review notes attached to the composer"));
   };
 
+  const chatRequestDefaults = {
+    project_id: projectId,
+    conversation_id: conversationId,
+    checkout_id: checkoutId,
+    source: "main-bot", backend: provider,
+    model: selectedModel || undefined,
+    thinking_level: selectedEffort || undefined,
+    reasoning_effort: selectedEffort || undefined,
+    allow_profile_override: true,
+    switch_provider: true,
+  };
+
   // Side Chat (/btw) isolated execution
   const handleSendSideChat = async (question: string) => {
     if (picker.blocked) { flashStatus(picker.blocked); return; }
@@ -396,18 +411,10 @@ export function MainBotPage({
       const res = await postAction(
         "chat-orchestrator",
         {
-          project_id: projectId,
-          conversation_id: conversationId,
+          ...chatRequestDefaults,
           message: question,
           thread_key: sideTid,
-          checkout_id: checkoutId,
-          source: "main-bot", backend: provider,
-          model: selectedModel || undefined,
-          thinking_level: selectedEffort || undefined,
-          reasoning_effort: selectedEffort || undefined,
           permission_profile: "read_only",
-          allow_profile_override: true,
-          switch_provider: true,
           sync: true,
         },
         projectId,
@@ -486,6 +493,8 @@ export function MainBotPage({
     if (sending || !runtime) return;
     const rawText = draft.trim();
     if (!rawText && chips.length === 0) return;
+    const blocked = runInput.textRestriction(textOnly, picker.supportsText, mode, activeTurn, rawText, chips.length);
+    if (blocked) return flashStatus(blocked);
 
     // Built-in slash commands
     if (rawText === "/compact" || rawText.startsWith("/compact ")) {
@@ -610,21 +619,14 @@ export function MainBotPage({
       const result = await postAction(
         "chat-orchestrator",
         {
-          project_id: projectId,
-          conversation_id: conversationId,
+          ...chatRequestDefaults,
           message: composedMessage,
           review_notes: attachedNotes.length ? attachedNotes : undefined,
           page_annotation: pageNote ? { key: pageNote.key, service_id: pageNote.service_id } : undefined,
           thread_key: effectiveThreadId,
-          checkout_id: checkoutId,
-          source: "main-bot", backend: provider,
-          model: selectedModel || undefined,
-          thinking_level: selectedEffort || undefined,
-          reasoning_effort: selectedEffort || undefined,
+          text_only: textOnly || undefined,
           permission_profile: tierMeta.profile,
           dangerous_ack: tierMeta.profile === "dangerous_full" ? true : undefined,
-          allow_profile_override: true,
-          switch_provider: true,
           image_inputs: imageInputs.length ? imageInputs : undefined,
           attachments: attachmentsPayload.length ? attachmentsPayload : undefined,
           attachment_refs: attachmentsPayload.length ? attachmentsPayload : undefined,
@@ -634,7 +636,7 @@ export function MainBotPage({
       if (result.ok === false) throw new Error(result.reason);
       await Promise.all([loadOverview(), loadRuntime(), loadPendingProposals(), loadCheckpoints(), loadDiff()]);
     } catch (err) {
-      flashStatus(err instanceof Error ? err.message : "Failed to send message");
+      flashStatus(runInput.sendError(err));
       setOptimisticTurns([]);
       setDraft((value) => value || rawText);
       setChips((items) => [...items, ...chips]);
@@ -695,7 +697,7 @@ export function MainBotPage({
   };
 
   const newChat = <NewChatActions key={effectiveThreadId} onCreate={scope => { closeMobileList(); void handleCreateThread(scope); }} />;
-  const hasTeamSummary = team.members.length > 0 || team.groups.length > 0;
+  const hasTeamSummary = team.members.length > 0 || team.groups.length > 0 || team.agenda.some(j => j.phase === "pending");
   const hasTimeline = renderedTurns.length > 0 || delivery.items.length > 0 || !!reviews.cards || hasTeamSummary;
   const showStart = runtime && !hasTimeline && !activeTurn && !reviews.hasDock && !receipts.items.length
     && !runtime.queue?.some(item => item.conversation_id === conversationId);
@@ -759,6 +761,8 @@ export function MainBotPage({
         {hasTimeline && <MainBotTimeline
           projectId={projectId}
           turns={renderedTurns}
+          onReviewPermissions={provider === "codex-headless" && permissionTier === "ask" && !sending && !activeTurn
+            ? () => picker.setEntry("permissions") : undefined}
           reviewCards={reviews.cards}
           teamSummary={hasTeamSummary ? <TeamSummary key={workflowScope} team={team}
             open={() => openRightTabByUser("team")} /> : undefined}
@@ -794,7 +798,7 @@ export function MainBotPage({
         />}
 
         <MainBotComposer
-          onBrowserCheck={overview?.browser_enabled ? () => openRightTabByUser("team") : undefined}
+          onBrowserCheck={overview?.browser_enabled ? () => { team.visit("browser"); openRightTabByUser("team"); } : undefined}
           key={workflowScope}
           startProject={showStart ? projectName || t("Workspace") : undefined}
           projectId={projectId}
@@ -876,6 +880,7 @@ export function MainBotPage({
       {rightOpen && (
         <MainBotRightSurface
           teamPanel={<TeamPanel browserEnabled={overview?.browser_enabled} key={workflowScope} team={team} trees={checkout.catalog?.worktrees || []} checkout={checkoutId}
+            toDraft={text => setDraft(prev => [prev, text].filter(Boolean).join("\n\n"))}
             shell={shell} returnToChat={() => { if (compact) setRightOpen(false); }} />}
           key={checkoutId || projectId}
           operations={{

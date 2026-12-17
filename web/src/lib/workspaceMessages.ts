@@ -267,6 +267,8 @@ export const WORKSPACE_MESSAGES: Record<string, string> = {
   "Error kind": "错误类型",
   "Model": "模型",
   "Latency": "延迟",
+  "Last request tokens": "末次请求用量",
+  "Turn tokens": "本回合用量",
   "in /": "输入 /",
   "out": "输出",
   "Describe a task or ask a question…": "描述任务，或直接提问…",

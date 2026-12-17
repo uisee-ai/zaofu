@@ -1,5 +1,7 @@
 import { useUiPreferences } from "../../app/UiPreferences";
 import { useChannelComposerDraft, useChannelThreadSelection, channelDraftStorageKey, type ComposerAttachment, type ChannelComposerDraft } from "./useChannelConversationState";
+import { ChannelSwarm, SwarmActivity, useSwarmTopic } from "./ChannelSwarm";
+import type { SwarmTarget } from "../main-bot/useAgentTeam";
 import { useChannelDrawer } from "./useChannelDrawer";
 import { ChannelContextFailures } from "./ChannelContextFailures";
 // ChannelPage + exclusive closure, extracted verbatim from App.tsx (P1 split).
@@ -49,7 +51,7 @@ const ChannelEmojiPicker = lazy(() => import("./ChannelEmojiPicker").then((modul
   default: module.ChannelEmojiPicker,
 })));
 
-type ChannelDrawerKey = "members" | "attention" | "diagnostics" | "reports" | "settings" | "file" | ChannelFlowNode;
+type ChannelDrawerKey = "swarm" | "members" | "attention" | "diagnostics" | "reports" | "settings" | "file" | ChannelFlowNode;
 
 type ComposerFormatAction = "bold" | "italic" | "underline" | "strike" | "link" | "ordered-list" | "unordered-list" | "quote" | "inline-code" | "code-block";
 
@@ -420,6 +422,7 @@ export function ChannelPage({
   onPinMessage,
   onNewChannel,
   onOpenChannel,
+  onOpenTeam,
   onPostMessage,
   onRemoveMember,
   onResearchAdopt,
@@ -466,6 +469,7 @@ export function ChannelPage({
   ) => Promise<void>;
   onNewChannel: () => void;
   onOpenChannel: (channelId: string) => void;
+  onOpenTeam: (target: SwarmTarget) => void;
   onPostMessage: (
     text: string,
     refs?: Record<string, unknown>,
@@ -510,6 +514,8 @@ export function ChannelPage({
   const [controlError, setControlError] = useState("");
   const [researchActionBusyId, setResearchActionBusyId] = useState("");
   const [drawer, setDrawer] = useChannelDrawer<ChannelDrawerKey>(projectId || "", selectedChannelId, activeChannelThreadId);
+  const swarmFeed = useSwarmTopic(projectId, selectedChannelId, activeChannelThreadId,
+    drawer === "swarm" && actionReady && detail?.channel_id === selectedChannelId);
   const [channelSwitcherOpen, setChannelSwitcherOpen] = useState(false);
   const [channelSearch, setChannelSearch] = useState("");
   const [historyQuery, setHistoryQuery] = useState("");
@@ -1057,6 +1063,7 @@ export function ChannelPage({
   ), [channelConversation, ownerQuestionAttachments, decisionReceipts]);
   const [previewFile, setPreviewFile] = useState<PreviewItem | null>(null);
   const drawerTitles: Record<ChannelDrawerKey, string> = {
+    swarm: "Swarm",
     file: "File preview",
     members: "Members",
     attention: "Activity",
@@ -2270,6 +2277,9 @@ export function ChannelPage({
     );
   }
   function renderDrawerContent(activeDrawer: ChannelDrawerKey) {
+    if (activeDrawer === "swarm") return <ChannelSwarm
+      key={JSON.stringify([projectId, selectedChannelId, activeChannelThreadId])}
+      feed={swarmFeed} open={onOpenTeam} enabled={actionReady} />;
     if (activeDrawer === "file" && previewFile) return <ChannelFilePreview
       key={`${projectId}:${selectedChannelId}:${controlThreadId}:${previewFile.id}:${previewFile.name}`}
       item={previewFile} projectId={projectId || "default"} channelId={selectedChannelId} threadId={controlThreadId}
@@ -2639,6 +2649,10 @@ export function ChannelPage({
             }}>
             <FileText size={16} /><span>PRD 预览</span>
           </button>
+          <button className={`channel-tool-button ${drawer==="swarm" ? "active" : ""}`}
+            aria-pressed={drawer==="swarm"} data-testid="channel-swarm-open" type="button" onClick={()=>toggleDrawer("swarm")}>
+            <Users size={15}/> Swarm
+          </button>
           <button
             aria-pressed={historySearchOpen}
             className={`channel-tool-button ${historySearchOpen ? "active" : ""}`}
@@ -2746,7 +2760,9 @@ export function ChannelPage({
                   proposals={detail?.member_invitation_proposals || []}
                   threadId={controlThreadId} enabled={actionReady} onDecide={onDecideMemberInvitation}
                 />
-                <AgentSessionTimeline
+                {swarmFeed.swarm && !channelHasMultipleThreads && !chatConversation.threads.some(t=>t.turns.length)
+                  ? <SwarmActivity swarm={swarmFeed.swarm} project={projectId} open={onOpenTeam} />
+                  : <AgentSessionTimeline
                   onPreviewReference={(item) => { setPreviewFile(item); setDrawer("file"); }}
                   actionBusyId={researchActionBusyId}
                   onCancelRun={actionReady && !controlsBusy
@@ -2807,7 +2823,7 @@ export function ChannelPage({
                   showRunProvider={false}
                   showThreadChips={channelHasMultipleThreads}
                   splitThreadId={channelSplitThreadId}
-                />
+                />}
                 <ChannelDecisionHistory key={`${selectedChannelId}:${activeChannelThreadId}`}
                   groups={decisionReceipts.groups} recordCount={decisionReceipts.recordCount} />
                 <ChannelPrdHandoff flow={flow} onDetails={() => setDrawer("prd")} />
@@ -3019,7 +3035,7 @@ export function ChannelPage({
             {drawer !== "prd" && drawer !== "file" ? <div className="channel-drawer-header">
               <div>
                 <h3>{drawerTitles[drawer]}</h3>
-                <span className="muted mono">{selectedChannelId}</span>
+                <span className="muted mono">{drawer==="swarm" ? activeChannelThreadId : selectedChannelId}</span>
               </div>
               <button className="channel-tool-button" title={uiText("Close drawer")} type="button" onClick={() => setDrawer(null)}>
                 <X size={16} />

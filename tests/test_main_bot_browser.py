@@ -197,3 +197,83 @@ def test_provider_and_config_fail_closed():
     assert _permission(request, "reload") == {"behavior": "deny"}
     with pytest.raises(ValueError):
         process("tools/call", {"name": "board_step", "arguments": {"op": "seed", "url": "x"}}, "")
+
+def test_persistence_binds_confirmation_and_both_attempts(lab, monkeypatch):
+    from zf.web.browser_runner import PERSIST, SCENARIOS
+    from zf.web.main_bot_delivery import _passed
+
+    client, _, body = lab
+    request = {**body, "action": "preview", "scenario": PERSIST}
+    assert client.post(BOARD, json={**request, "scenario": "arbitrary"}).status_code == 409
+    binding = client.post(BOARD, json=request).json()
+    assert binding["scenario"] == PERSIST
+    assert client.post(BOARD, json={**body, "scenario": PERSIST}).status_code == 409
+    assert client.post(BOARD, json={**body, "binding": binding}).status_code == 409
+
+    def run(policy, engine, files, deadline, cancelled, attempt, provider, progress):
+        assert attempt["scenario"] == PERSIST
+        attempt.update(status="passed", steps=[
+            dict(op=op, items=1, owner="", status="", ok=True, dataHash=("old" if i < 2 else "new"),
+                 png="image", ticket_status="待处理" if i < 2 else "已完成", ticket_id_hash="same")
+            for i, op in enumerate(SCENARIOS[PERSIST])
+        ])
+
+    monkeypatch.setattr(board, "run_check", run)
+    started = client.post(BOARD, json={**body, "scenario": PERSIST, "binding": binding}).json()
+    ident = started["id"]
+    assert wait_for_finish(client, ident)["status"] == "passed"
+    receipt = client.post(BOARD, json={"action": "read", "id": ident}).json()
+    assert _passed(receipt, binding) and not _passed(receipt, body["binding"])
+    html = client.post(BOARD, json={"action": "report", "id": ident}).json()["html"]
+    assert "工单创建、编辑与持久化" in html and "已完成" in html and "筛选与清除" not in html
+    for attempt in receipt["attempts"]:
+        last = attempt["steps"][-1]
+        for field in ("ticket_id_hash", "ticket_status", "dataHash", "op"):
+            with monkeypatch.context() as patch:
+                patch.setitem(last, field, "changed")
+                assert not _passed(receipt, binding)
+
+
+def test_static_journey_is_declarative_and_binds_source_and_proof(lab):
+    from types import SimpleNamespace
+
+    from zf.web.browser_runner import JOURNEY, SCENARIOS, valid_proof
+    from zf.web.main_bot_browser import snapshot
+    from zf.web.main_bot_delivery import _failure
+
+    _, root, body = lab
+    steps = [{"action": "fill", "selector": "#count", "value": "4"},
+             {"action": "click", "selector": "#calculate"},
+             {"action": "reload"},
+             {"action": "expect", "selector": "#result", "value": "32 人时"}]
+    spec = {"entry": "estimate.html", "assets": ["calculate.js", "base.css"], "steps": steps}
+    config = parse_browser({"journey": spec})
+    ctx = SimpleNamespace(project_root=root, state_dir=root.parent / "data", config=SimpleNamespace(browser=config))
+    for name in [spec["entry"], *spec["assets"]]:
+        (root / name).write_text("example\n")
+    request = (ctx, body["checkout_id"], body["backend"], JOURNEY)
+    binding, files = snapshot(*request)
+    assert set(files) == {"estimate.html", "calculate.js", "base.css"}
+    assert binding["policy"]["journey"] == spec
+    (root / "calculate.js").write_text("updated\n")
+    assert snapshot(*request)[0]["source"] != binding["source"]
+    (root / "calculate.js").unlink()
+    (root / "calculate.js").symlink_to(root / "board.mjs")
+    with pytest.raises(ValueError, match="unsafe"):
+        snapshot(*request)
+    with pytest.raises(ValueError, match="verification-only"):
+        _failure({"status": "failed", "binding": binding})
+    proof = [dict(op=op, action=step["action"], matched=step["action"] == "expect", dataHash="data",
+                  ok=True, png="image") for op, step in zip(SCENARIOS[JOURNEY], steps)]
+    assert valid_proof(JOURNEY, proof)
+    proof[-1]["matched"] = False
+    assert not valid_proof(JOURNEY, proof)
+    for invalid in ({"entry": "../outside.html"}, {"assets": ["secrets.json"]},
+                    {"steps": steps[:3]}, {"steps": steps[:3] + [steps[1]]},
+                    {"steps": [dict(steps[0], selector="input, iframe")] + steps[1:]},
+                    {"steps": [dict(steps[0], action="execute")] + steps[1:]},
+                    {"steps": [dict(steps[0], url="https://example.invalid")] + steps[1:]}):
+        with pytest.raises(ValueError):
+            parse_browser({"journey": {**spec, **invalid}})
+    with pytest.raises(ValueError):
+        parse_browser({"journey": spec, "runtime": "native"})

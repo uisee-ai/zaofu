@@ -23,11 +23,14 @@ export function useThreadPermission(project: string, thread: string) {
   const key = "zf.chat.mode.v1:" + JSON.stringify([project, thread]);
   const [mode, set] = useState<{key:string; tier:PermissionTier}>();
   let tier: PermissionTier = "ask";
-  try { if (localStorage.getItem(key) === "plan") tier = "plan"; } catch { /* Use Ask. */ }
+  try {
+    const stored = localStorage.getItem(key);
+    if (stored === "plan" || stored === "text") tier = stored;
+  } catch { /* Use Ask. */ }
   // A privileged selection is ephemeral and must never follow a switch or reload.
   useEffect(() => { set(prev => prev?.key === key ? prev : undefined); }, [key]);
   return [mode?.key === key ? mode.tier : tier, (next: PermissionTier) => {
-    remember(key, next === "plan" ? "plan" : "ask");
+    remember(key, next === "plan" || next === "text" ? next : "ask");
     set({key, tier:next});
   }] as const;
 }
@@ -39,10 +42,11 @@ export function modelEffort(model: MainBotModelOption, preferred?: string | null
 export function useAgentModelPicker(project: string, thread: string, defaultBackend?: string) {
   const { text, language } = useUiPreferences();
   const scope = JSON.stringify([project, thread]);
-  const [open, show] = useState(false);
+  const [entry, show] = useState<"model" | "permissions" | null>(null);
+  const open = entry !== null;
   const [revision, refresh] = useState(0);
   const recheck = useCallback(() => refresh(value => value + 1), []);
-  const setOpen = useCallback((next: boolean) => {
+  const setEntry = useCallback((next: typeof entry) => {
     if (next) recheck();
     show(next);
   }, [recheck]);
@@ -69,11 +73,18 @@ export function useAgentModelPicker(project: string, thread: string, defaultBack
   const model = catalog?.models.find((item) => item.model === (manual?.model || catalog.session_defaults?.model))
     ?? catalog?.models.find((item) => item.default) ?? catalog?.models[0];
   const defaults = catalog?.session_defaults;
-  const preferredEffort = manual?.effort ?? (defaults?.model === model?.model ? defaults?.effort : null);
+  const effortKey = (agent: string, name: string) =>
+    "zf.chat.effort.v1:" + JSON.stringify([project, thread, agent, name]);
+  function storedEffort(agent: MainBotProviderId, name: string) {
+    if (manual?.provider === agent && manual.model === name) return manual.effort;
+    try { return localStorage.getItem(effortKey(agent, name)); } catch { return null; }
+  }
+  const preferredEffort = model && (storedEffort(provider, model.model)
+    ?? (defaults?.model === model.model ? defaults.effort : null));
   const effort = model ? modelEffort(model, preferredEffort) : "";
   const wanted = (open ? agents.map((a) => a.id) : agents.filter((a) => a.id === provider).map((a) => a.id)).join(",");
 
-  useEffect(() => { show(false); }, [scope]);
+  useEffect(() => { show(null); }, [scope]);
   useEffect(() => {
     if (!project || !wanted) return;
     const controller = new AbortController();
@@ -93,11 +104,18 @@ export function useAgentModelPicker(project: string, thread: string, defaultBack
   }, [project, thread, scope, wanted, open]);
 
   return {
-    agents, catalogs, provider, label, model, effort, open, setOpen, project, blocked, reasonFor, recheck,
+    agents, catalogs, provider, label, model, effort, open, entry, setEntry, project, blocked, reasonFor, recheck,
     checking: check?.revision !== revision, detected,
+    supportsText: detected?.some(row => row.id === provider && row.available && row.text_only === true) === true,
     unavailableCount: detected ? MAIN_BOT_PROVIDERS.length - agents.length : 0,
+    storedEffort,
+    effortUnavailable: !!preferredEffort && preferredEffort !== effort,
     select: (next: Choice) => {
       if (reasonFor(next.provider)) return;
+      // Preserve a previous v1 selection when the user switches away for the first time.
+      for (const entry of [manual, next]) {
+        if (entry?.model && entry.effort) remember(effortKey(entry.provider, entry.model), entry.effort);
+      }
       remember(key, JSON.stringify(next));
       setChoice({ ...next, scope });
     },

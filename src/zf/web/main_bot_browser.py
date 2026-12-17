@@ -26,7 +26,7 @@ from zf.web.agent_runtime_db import (
 )
 from zf.web.browser_provider import browser_provider
 from zf.web.browser_report import render_report
-from zf.web.browser_runner import FILES, Blocked, StartupFailure, run_check
+from zf.web.browser_runner import FILES, JOURNEY, RESET, SCENARIOS, Blocked, StartupFailure, run_check
 from zf.web.chat_checkout import resolve_checkout
 from zf.web.main_bot_checkpoint_git import git_output, preview_workspace_tree
 from zf.web.main_bot_handoff import browser_scope
@@ -34,17 +34,29 @@ from zf.web.main_bot_page_capture import safe_text
 from zf.web.main_bot_threads import MainBotThreadMetaStore
 from zf.web.projections.request_util import _request_json
 
-SCENARIO = "issue-board.reset.v1"
+def snapshot(ctx, checkout, backend, scenario=RESET):
+    if not isinstance(scenario, str) or scenario not in SCENARIOS:
+        raise ValueError("Unknown browser scenario")
+    names = FILES
+    policy = asdict(ctx.config.browser)
+    if scenario == JOURNEY:
+        from zf.core.config.browser import validate_journey
 
-
-def snapshot(ctx, checkout, backend):
+        if policy["runtime"] != "container":
+            raise ValueError("Static journeys require a container.")
+        spec = policy.get("journey")
+        validate_journey(spec)
+        names = (spec["entry"], *spec["assets"])
+    else:
+        policy.pop("journey", None)
     root = resolve_checkout(ctx.project_root, checkout)
     with preview_workspace_tree(ctx.state_dir, root) as (tree, env):
         files = {}
-        for name in FILES:
+        for name in names:
             entry = git_output(root, "ls-tree", "-l", tree, "--", name, env=env).split()
             if len(entry) < 5 or entry[0] not in ("100644", "100755") or int(entry[3]) > 128_000:
                 raise ValueError(
+                    f"Missing, unsafe or oversized local file: {name}" if scenario == JOURNEY else
                     "Select a static issue-board checkout with index.html, board.mjs and model.mjs."
                 )
             content = git_output(root, "cat-file", "blob", entry[2], env=env)
@@ -60,9 +72,9 @@ def snapshot(ctx, checkout, backend):
             "head": git_output(root, "rev-parse", "HEAD"),
             "tree": tree,
             "source": digest_json(files),
-            "scenario": SCENARIO,
+            "scenario": scenario,
             "node": socket.gethostname(),
-            "policy": asdict(ctx.config.browser),
+            "policy": policy,
         }
         return binding, files
 
@@ -80,8 +92,10 @@ def _summary(row):
 
 
 def _check(policy, files, backend, deadline, cancelled, result, progress=None):
+    scenario = result.get("binding", {}).get("scenario", RESET)
+
     def attempt(engine, mode, provider=None):
-        row = {"engine": engine, "mode": mode, "status": "blocked"}
+        row = {"scenario": scenario, "engine": engine, "mode": mode, "status": "blocked"}
         result["attempts"].append(row)
         start = time.monotonic()
         try:
@@ -98,7 +112,7 @@ def _check(policy, files, backend, deadline, cancelled, result, progress=None):
             row["duration_ms"] = round(1000 * (time.monotonic() - start))
 
     try:
-        attempt(policy.engine, "model", browser_provider(backend, result["calls"], policy.max_steps))
+        attempt(policy.engine, "model", browser_provider(backend, result["calls"], policy.max_steps, scenario))
     except StartupFailure:
         if result["calls"] or result["attempts"][0].get("steps") or cancelled():
             raise
@@ -130,7 +144,7 @@ def _execute(ctx, project, ident, detail, files):
     try:
         _check(config, files, detail["backend"], deadline, cancelled, receipt, progress)
         status = "fallback" if len(receipt["attempts"]) == 3 else "passed"
-        if snapshot(ctx, detail["checkout_id"], detail["backend"])[0] != detail["binding"]:
+        if snapshot(ctx, detail["checkout_id"], detail["backend"], detail["binding"]["scenario"])[0] != detail["binding"]:
             status = "stale"
     except Blocked as exc:
         receipt["reason"] = str(exc)
@@ -178,7 +192,7 @@ def _load(ctx, project, row):
     try:
         stale = (
             not getattr(ctx.config, "browser", None)
-            or snapshot(ctx, meta["checkout_id"], meta["backend"])[0] != meta["binding"]
+            or snapshot(ctx, meta["checkout_id"], meta["backend"], meta["binding"]["scenario"])[0] != meta["binding"]
         )
     except (OSError, ValueError, RuntimeError):
         stale = True
@@ -258,7 +272,7 @@ def operate(ctx, project, parent, subject, body):
     from zf.web.main_bot_providers import require_provider
 
     require_provider(backend, "browser")
-    binding, files = snapshot(ctx, checkout, backend)
+    binding, files = snapshot(ctx, checkout, backend, body.get("scenario", RESET))
     if action == "preview":
         return binding
     if action != "start" or body.get("binding") != binding:

@@ -10,6 +10,7 @@ from zf.cli.project import init_flow_project
 from zf.cli.project_controller import DEFAULT_PROJECT_CONTROLLER
 from zf.core.config.loader import load_config
 from zf.core.skills import validate_skill_sources
+from zf.web.cloud_preflight import pytest_ready
 from zf.web.terminal_backend_herdr import HerdrTerminalBackend
 
 
@@ -19,6 +20,7 @@ def main():
         root = Path(temporary)
         os.environ['HOME'] = str(root / 'home')
         os.environ['ZF_WORKSPACE_HOME'] = str(root / 'registry')
+        assert pytest_ready(root), "isolated pytest execution failed"
         capability = HerdrTerminalBackend().probe()
         assert capability.available and capability.tab_rename, capability.reason
         codex = subprocess.check_output(['codex', '--version'], text=True, timeout=15).strip()

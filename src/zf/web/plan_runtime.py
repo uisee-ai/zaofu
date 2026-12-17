@@ -6,8 +6,10 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from zf.core.config.schema import ZfConfig
 from zf.core.events import EventWriter, ZfEvent
 from zf.core.security.redaction import redact_obj
+from zf.core.task.store import TaskStore
 from zf.runtime.kanban_plan_requests import (
     PLAN_ANSWERED_EVENT,
     PLAN_REQUESTED_EVENT,
@@ -27,6 +29,53 @@ from zf.web.projections.common import _action_failed
 class HeadlessPlanDraft:
     request: dict[str, Any]
     event: ZfEvent
+
+
+def prepare_headless_artifacts(
+    result: Any, *, state_dir: Path, project_root: Path, writer: EventWriter, turn_started: ZfEvent,
+    user_message: ZfEvent, message: str, payload: dict[str, Any], config: ZfConfig | None,
+    project_id: str, conversation_id: str, thread_key: str, turn_id: str, backend: str,
+    task_id: str | None, workflow_context: dict[str, Any], channel_prd_context: dict[str, Any],
+    validate_payload: Callable[[str, dict[str, Any]], str],
+) -> tuple[Any, HeadlessPlanDraft | None, dict[str, Any] | None]:
+    """Interpret agent output only on turns authorized to propose actions."""
+    from zf.web.main_bot_prd_actions import register_headless_prd
+
+    origin_message_event_id = str(payload.get("plan_origin_message_event_id") or "")
+    result = register_headless_prd(
+        result, state_dir=state_dir, project_root=project_root, writer=writer,
+        turn_started=turn_started, message=message, payload=payload,
+    )
+    prior_events = writer.event_log.read_all()
+    result, action_proposal = prepare_headless_action_reply(
+        result, events=prior_events, payload=payload, message=message,
+        project_id=project_id, conversation_id=conversation_id,
+        thread_key=thread_key, turn_id=turn_id, message_event_id=user_message.id,
+        validate_payload=validate_payload,
+    )
+    task_candidates = TaskStore(state_dir / "kanban.json").list_all()
+    task_binding_digests, task_contract_errors, workflow_route_eligibility = (
+        task_contract_context_for_plan(
+            task_candidates, config=config, project_root=project_root,
+        )
+    )
+    plan_draft, action_proposal = prepare_headless_plan_draft(
+        prior_events, answer=result.reply, action_proposal=action_proposal,
+        project_id=project_id, conversation_id=conversation_id,
+        thread_key=thread_key, fallback_thread_id=result.thread_id,
+        turn_id=turn_id, backend=backend, provider_session_id=result.provider_session_id,
+        originating_message_event_id=origin_message_event_id or user_message.id,
+        requirement_source_cutoff_event_id=user_message.id,
+        task_id=task_id,
+        task_binding_digests=task_binding_digests,
+        workflow_route_eligibility=workflow_route_eligibility,
+        task_contract_errors=task_contract_errors,
+        workflow_context=workflow_context,
+        canonical_channel_prds=channel_prd_context,
+        correlation_id=user_message.correlation_id,
+        config=config,
+    )
+    return result, plan_draft, action_proposal
 
 
 def prepare_headless_action_reply(

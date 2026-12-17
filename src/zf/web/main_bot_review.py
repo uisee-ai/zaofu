@@ -197,7 +197,7 @@ def _turn_change_counts(state_dir: Path, cwd: Path, turns: list[dict[str, str]])
 
 def review_view(
     state_dir: Path, cwd: Path, *, project_id: str, thread_id: str, checkout_id: str,
-    checkpoint_id: str = "", check_id: str = "",
+    checkpoint_id: str = "", check_id: str = "", include_drift: bool = False,
 ) -> dict[str, Any]:
     turns = _turns(state_dir, cwd, project_id=project_id, thread_id=thread_id, checkout_id=checkout_id)
     counts = _turn_change_counts(state_dir, cwd, turns)
@@ -223,6 +223,13 @@ def review_view(
         diff = review_diff(state_dir, cwd, base_tree=base, target_tree=target, env=env)
         if head != diff["head"]:
             raise RuntimeError(_STALE)
+        if include_drift and (tree != target or head != target_head):
+            names = git_output(
+                cwd, "diff", "--relative", "--no-renames", "--no-ext-diff", "--no-textconv",
+                "--name-only", "-z", target, tree, *_scope(state_dir, cwd), env=env,
+            ).split("\0")[:-1]
+            diff["drift"] = {"paths": [service_output(p) for p in names[:12]],
+                             "total": len(names), "head_changed": head != target_head}
         diff["rows"] = review_rows(diff)
         del diff["diff"]
         return {

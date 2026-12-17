@@ -86,12 +86,13 @@ async function start() {
   if (!/Seccomp-BPF sandbox\s+Yes/i.test(sandbox) || !/PID namespaces\s+Yes/i.test(sandbox))
     throw Error('Browser sandbox is unavailable');
   server = http.createServer((req,res)=>{
-    const key = req.url === '/' ? 'index.html' : req.url.slice(1);
-    if(req.method !== 'GET' || !['index.html','model.mjs','board.mjs'].includes(key)){
+    const entry = input.journey?.entry || 'index.html';
+    const key = req.url === '/' ? entry : req.url.slice(1);
+    if(req.method !== 'GET' || !Object.hasOwn(input.files,key)){
       res.writeHead(404);res.end();return;
     }
-    res.writeHead(200,{'content-type':(key === 'index.html'?'text/html':'text/javascript')+'; charset=utf-8',
-      'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
+    res.writeHead(200,{'content-type':(key === entry?'text/html':key.endsWith('.css')?'text/css':'text/javascript')+'; charset=utf-8',
+      'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
       'cache-control':'no-store'});
     res.end(Buffer.from(input.files[key],'base64'));
   });
@@ -112,6 +113,7 @@ async function start() {
       recording=true;
     }
   }
+  if(input.journey)return {status:'ready',version,chrome,sandbox:true};
   const first=await observe();
   if(first.items || first.stored)throw Error('A clean session is required');
   return {status:'ready',version,chrome,sandbox:true};
@@ -122,11 +124,56 @@ async function observe(){
   if(!record || record.origin!==url) throw Error('Board modules unavailable');
   return record;
 }
+async function capture(){
+  const path=join(temp,'frame.png');
+  if(isPW)await page.screenshot({path});else await ab('screenshot',path);
+  const png=fs.readFileSync(path);
+  if(png.length>1200000 || png.length<500)throw Error('Invalid frame');
+  return png.toString('base64');
+}
+
+async function staticStep(op, click, fill){
+  const {action,selector,value}=input.journey.steps[Number(op.slice(-1))-1];
+  const inspect=async()=>{
+    const probe=`(() => {
+      const el=document.querySelector(${JSON.stringify(selector||'body')});
+      return {origin:location.origin, visible:!!el?.checkVisibility({opacityProperty:true,visibilityProperty:true}),
+        text:(el?.innerText||'').trim().slice(0,100), sensitive:el?.type==='password'||el?.type==='file'};
+    })()`;
+    const row=isPW ? await page.evaluate(probe) : (await ab('eval',probe)).result;
+    if(row.origin!==url || row.sensitive)throw Error('Unexpected document or input');
+    return row;
+  };
+  const before=await inspect();
+  if(action==='click' && before.visible)await click(selector);
+  if(action==='fill' && before.visible)await fill(selector,value);
+  if(action==='reload'){
+    if(isPW)await page.reload({waitUntil:'domcontentloaded'});else await ab('reload');
+  }
+  let row=await inspect();
+  if(action==='expect'){
+    for(let n=0;n<8 && (!row.visible || row.text!==value);n++){
+      await new Promise(resolve=>setTimeout(resolve,150));
+      row=await inspect();
+    }
+  }
+  const matched=action==='expect' && row.visible && row.text===value;
+  const ok=action==='expect'?matched:action==='reload'||before.visible;
+  const png=await capture();
+  return {op,action,ok,matched,items:row.visible?1:0,owner:'',status:'',
+    dataHash:createHash('sha256').update(Buffer.from(png,'base64')).digest('hex'),png};
+}
+
 async function act(op) {
   const click = selector=> isPW ? page.locator(selector).click() : ab('click',selector);
   const fill = (selector,v)=>isPW ? page.locator(selector).fill(v) : ab('fill',selector,v);
   const select = (selector,v)=>isPW ? page.locator(selector).selectOption({label:v}) : ab('select',selector,v);
-  if(op==='seed'){
+  if(input.journey)return staticStep(op,click,fill);
+  if(op==='create'){
+    await fill('#title','验证持久化');await fill('#owner','林');await click('#create button');
+  } else if(op==='edit'){
+    await select('#list li:first-child select','已完成');
+  } else if(op==='seed'){
     for(const [title,owner] of inputs){
       await fill('#title',title);await fill('#owner',owner);await click('#create button');
     }
@@ -135,7 +182,7 @@ async function act(op) {
     await select('#by-owner','林');await select('#by-status','待处理');
   } else if(op==='clear'){
     await click('#clear');
-  } else if(op==='reload'){
+  } else if(op==='reload'||op==='refresh'){
     if(isPW)await page.reload({waitUntil:'domcontentloaded'});else await ab('reload');
   } else throw Error('Unsupported board operation');
   const row=await observe();
@@ -146,16 +193,25 @@ async function act(op) {
   if(op==='seed')base=row.stored;
   const displayed = row.visible.every(([title,owner,status],i)=>
     title===rows[i]?.title && owner===rows[i]?.owner && status===rows[i]?.status);
-  const ok=expected && displayed && base===row.stored && row.items===(filtered?1:2) &&
+  let ok=expected && displayed && base===row.stored && row.items===(filtered?1:2) &&
     row.owner===(filtered?'林':'') && row.status===(filtered?'待处理':'');
-  const path=join(temp,'frame.png');
-  if(isPW)await page.screenshot({path});else await ab('screenshot',path);
-  const png=fs.readFileSync(path);
-  if(png.length>1200000 || png.length<500)throw Error('Invalid frame');
-  return {op,ok,items:row.items,owner:row.owner==='林'?'林':row.owner?'other':'',
+  const ticket={};
+  if(op==='create')base=rows[0];
+  if(typeof base==='object' && base){
+    const edited=op==='edit'||op==='reload';
+    const current=rows[0]||{};
+    const status=edited?'已完成':'待处理';
+    ok=typeof base.id==='string' && !!base.id && current.id===base.id &&
+      current.title==='验证持久化' && current.owner==='林' && current.status===status &&
+      rows.length===1 && row.items===1 && displayed && !row.owner && !row.status &&
+      JSON.stringify({...current,status:'待处理'})===JSON.stringify(base);
+    ticket.ticket_id_hash=createHash('sha256').update(String(current.id||'')).digest('hex');
+    ticket.ticket_status=['待处理','处理中','已完成'].includes(current.status)?current.status:'other';
+  }
+  return {op,ok,...ticket,items:row.items,owner:row.owner==='林'?'林':row.owner?'other':'',
     status:row.status==='待处理'?'待处理':row.status?'other':'',
     dataHash:createHash('sha256').update(row.stored||'').digest('hex'),
-    png:png.toString('base64')};
+    png:await capture()};
 }
 async function finish(failed) {
   let path=video;
@@ -194,7 +250,7 @@ async function main(){
       }
       action=true;
       const step=await act(line);
-      if(!step.ok || line==='reload'){
+      if(!step.ok || line==='reload' || line==='step4'){
         try{step.video=await finish(!step.ok);}catch(e){step.mediaError=true;}
         await shutdown();
         step.cgroupSampleMax=peak;

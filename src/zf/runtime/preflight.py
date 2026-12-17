@@ -24,7 +24,6 @@ import json
 import os
 import shutil
 import subprocess
-import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -56,6 +55,7 @@ def run_preflight_checks(
     *,
     check_provider_auth: bool = False,
     check_environment_readiness: bool = False,
+    state_dir: Path | None = None,
 ) -> list[CheckResult]:
     """Run dispatch checks and, when requested, local provider/host readiness."""
 
@@ -66,7 +66,7 @@ def run_preflight_checks(
         _check_provider_session_configs(config),
     ]
     if check_provider_auth:
-        results.append(_check_provider_auth_readiness(config))
+        results.append(_check_provider_auth_readiness(config, state_dir=state_dir))
     if check_environment_readiness:
         results.extend(run_environment_advisory_checks(config))
     return results
@@ -183,7 +183,7 @@ def _check_provider_session_configs(config) -> CheckResult:
     )
 
 
-def _check_provider_auth_readiness(config) -> CheckResult:
+def _check_provider_auth_readiness(config, *, state_dir: Path | None = None) -> CheckResult:
     """Probe local CLI authentication without starting a model turn."""
 
     name = "provider_auth_readiness"
@@ -195,14 +195,20 @@ def _check_provider_auth_readiness(config) -> CheckResult:
     if not real_backends:
         return CheckResult(name, True, "no real provider backend configured")
 
+    from zf.runtime.provider_credentials import workflow_codex_homes
+
     failures: list[str] = []
     ready: list[str] = []
     for backend in real_backends:
-        ok, detail = _probe_provider_auth(backend)
-        if ok:
-            ready.append(backend)
+        homes = workflow_codex_homes(config, state_dir, backend)
+        for home in homes:
+            ok, detail = (_probe_provider_auth(backend, codex_home=home) if home is not None
+                          else _probe_provider_auth(backend))
+            if not ok:
+                failures.append(f"{backend}: {detail}")
+                break
         else:
-            failures.append(f"{backend}: {detail}")
+            ready.append(backend)
     if failures:
         return CheckResult(name, False, "; ".join(failures))
     return CheckResult(name, True, "ready: " + ", ".join(ready))
@@ -242,7 +248,7 @@ def _configured_provider_backends(config) -> set[str]:
     return backends
 
 
-def _probe_provider_auth(backend: str) -> tuple[bool, str]:
+def _probe_provider_auth(backend: str, *, codex_home: Path | None = None) -> tuple[bool, str]:
     from zf.core.config.provider_registry import get_provider_descriptor, resolve_cli_binary
 
     backend = canonical_backend_id(backend)
@@ -279,16 +285,15 @@ def _probe_provider_auth(backend: str) -> tuple[bool, str]:
     command, login_hint = command_and_hint
     if shutil.which(command[0]) is None:
         return False, f"command missing: {command[0]!r}"
-    from zf.integrations.controller.cpa_client import KEY_FILE, URL_VARIABLE, WRAPPER_BIN, read_key
+    from zf.runtime.provider_credentials import codex_credential, workspace_credential
 
-    url_var = URL_VARIABLE.get(command[0], "")
-    if (url_var and os.environ.get(url_var)
-            and shutil.which(command[0]) == str(WRAPPER_BIN / command[0])):
-        try:
-            read_key(KEY_FILE)
-        except (OSError, ValueError):
-            return False, "Workspace CPA inference credential unavailable"
-        return True, "Workspace CPA inference credential configured"
+    managed = workspace_credential(command[0])
+    if managed is not None:
+        return managed
+    if probe_backend == "codex":
+        credential = codex_credential(execute_command=True, home=codex_home)
+        if credential is not None:
+            return credential
     if probe_backend == "claude-code" and any(
         str(os.environ.get(name) or "").strip()
         for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
@@ -301,6 +306,7 @@ def _probe_provider_auth(backend: str) -> tuple[bool, str]:
             text=True,
             timeout=5,
             check=False,
+            **({"env": {**os.environ, "CODEX_HOME": str(codex_home)}} if codex_home else {}),
         )
     except subprocess.TimeoutExpired:
         return False, f"auth status timed out; authenticate with {login_hint}"
@@ -333,60 +339,8 @@ def _probe_provider_auth(backend: str) -> tuple[bool, str]:
     elif result.returncode == 0 and "logged in" in output.lower():
         return True, "authenticated"
 
-    # Codex app-server can use a configured model-provider credential command
-    # (for example a local CPA client key) without an OAuth login session. The
-    # channel adapter dispatches through that same app-server path, so treating
-    # `codex login status` as the only readiness signal blocks a provider that
-    # is demonstrably usable by the configured runtime. Keep the OAuth probe
-    # first, then validate the configured credential command without exposing
-    # its output.
-    if probe_backend == "codex":
-        configured_ok, configured_detail = _probe_codex_model_provider_auth()
-        if configured_ok:
-            return True, configured_detail
     detail = output.splitlines()[0] if output else "not authenticated"
     return False, f"{detail}; authenticate with {login_hint}"
-
-
-def _probe_codex_model_provider_auth() -> tuple[bool, str]:
-    """Validate a Codex model-provider auth command, if one is configured."""
-
-    config_home = Path(os.environ.get("CODEX_HOME") or (Path.home() / ".codex"))
-    config_path = config_home / "config.toml"
-    try:
-        raw = tomllib.loads(config_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, tomllib.TOMLDecodeError):
-        return False, ""
-    provider_name = str(raw.get("model_provider") or "").strip()
-    providers = raw.get("model_providers")
-    provider = providers.get(provider_name) if isinstance(providers, dict) else None
-    auth = provider.get("auth") if isinstance(provider, dict) else None
-    if not isinstance(auth, dict):
-        return False, ""
-    command = str(auth.get("command") or "").strip()
-    args = auth.get("args")
-    if not command or not isinstance(args, list):
-        return False, ""
-    argv = [command, *(str(item) for item in args)]
-    if shutil.which(command) is None:
-        return False, ""
-    try:
-        credential = subprocess.run(
-            argv,
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return False, ""
-    if credential.returncode != 0 or not (
-        str(credential.stdout or "").strip()
-        or str(credential.stderr or "").strip()
-    ):
-        return False, ""
-    label = provider_name or "configured"
-    return True, f"configured model-provider credentials ({label})"
 
 
 def probe_provider_auth(backend: str) -> tuple[bool, str]:
