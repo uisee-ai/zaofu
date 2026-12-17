@@ -188,7 +188,7 @@ test(`UI ${journey}: discussion → PRD → v5 workflow → generated Plan previ
     await prdDialog.getByRole("button", { name: "Download PRD", exact: true }).click();
     const prdDownload = await prdDownloadReady;
     await prdDownload.saveAs(`${evidence}/source-prd.md`);
-    const confirm = page.locator(".channel-consensus-control").getByRole("button", { name: "Confirm", exact: true });
+    const confirm = page.locator(".channel-consensus-control").getByRole("button", { name: "批准 PRD", exact: true });
     await expect(confirm).toBeEnabled({ timeout: turnTimeout });
     await confirm.click();
     const confirmed = await waitEvent(request, project, "channel.consensus.reached");

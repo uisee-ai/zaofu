@@ -1422,7 +1422,7 @@ export function getOperatorOutput(cursor = 0, limit = 200, projectId?: string): 
 }
 
 export function getOperatorInbox(projectId?: string, signal?: AbortSignal): Promise<OperatorInboxProjection> {
-  return requestJson<OperatorInboxProjection>(`${projectPrefix(projectId)}/operator/inbox`, { signal });
+  return requestJson<OperatorInboxProjection>(`${projectPrefix(projectId)}/operator/inbox`, { signal, bypassCache: true });
 }
 
 export function getPlanPreview(planId: string, projectId?: string, summary = false, signal?: AbortSignal): Promise<PlanPreview> {

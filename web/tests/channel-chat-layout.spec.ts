@@ -77,7 +77,7 @@ for (const sameResponder of [false, true]) {
     await expect(page.getByTestId("channel-prd-handoff")).toHaveCount(0);
     await page.getByTestId("channel-flow-prd").click();
     await expect(page.getByTestId("channel-create-task-from-prd")).toBeDisabled();
-    await page.getByRole("button", { name: "Close drawer" }).click();
+    await page.getByRole("button", { name: "收起预览" }).click();
     await page.getByTestId("channel-flow-next").click();
     await expect(page.locator(".channel-drawer")).toHaveCount(0);
     await expect(question).toBeInViewport();

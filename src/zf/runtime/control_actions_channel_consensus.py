@@ -8,6 +8,7 @@ from zf.core.state.locks import locked_path
 from zf.core.events import ZfEvent
 from zf.runtime.channel_contracts import normalize_product_discussion_mode
 from zf.runtime.channel_consensus_identity import consensus_reached_payload
+from zf.runtime.channel_synthesis_currentness import current_synthesis_consensus
 from zf.runtime.channel_owner_authority import (
     channel_owner_authority_error,
 )
@@ -237,6 +238,7 @@ class ChannelConsensusActionsMixin:
             )
             or expected_revision != current_revision
             or bool(consensus.get("revision_pending"))
+            or not current_synthesis_consensus(channel, thread_id)
         ):
             return self._failed(
                 requested=requested,

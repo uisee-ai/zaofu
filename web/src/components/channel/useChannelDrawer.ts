@@ -24,6 +24,8 @@ export function useChannelDrawer<T extends string>(projectId: string, channelId:
     const url = new URL(window.location.href);
     if (url.searchParams.get("page") !== "channels" || url.searchParams.get("project") !== projectId
       || url.searchParams.get("channel") !== channelId) return;
+    url.searchParams.delete("review");
+    if (value !== "prd") url.searchParams.delete("reader");
     if (value !== "swarm") url.searchParams.delete("swarm");
     if (value === "prd" || value === "swarm") {
       url.searchParams.set("preview", value);

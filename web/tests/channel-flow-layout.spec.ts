@@ -212,7 +212,7 @@ test("message file Preview loads full Markdown, source and download without Proc
   await expect(preview.getByRole("table")).toContainText("Full body");
   await expect(preview).toContainText("Last paragraph preserved.");
   await page.screenshot({ path: "/tmp/zf-channel-file-preview-desktop-20260923.png" });
-  await expect(preview.getByRole("button", { name: "Process", exact: true })).toHaveCount(0);
+  await expect(preview.getByRole("button", { name: "规划任务", exact: true })).toHaveCount(0);
   await preview.getByRole("button", { name: "Source", exact: true }).click();
   await expect(preview.getByTestId("channel-file-source")).toHaveText(state.markdown);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -288,13 +288,16 @@ test("flow nodes are read-only; cold Diagnostics loads, retries and distinguishe
   await page.getByRole("button", { name: "Close drawer" }).click();
   for (const node of ["requirement", "discussion", "prd", "task", "workflow"]) {
     await page.getByTestId(`channel-flow-${node}`).click();
-    await expect(page.locator(".channel-drawer")).toBeVisible();
+    if (node === "prd") {
+      await expect(page.locator(".channel-drawer")).toHaveCount(0);
+      await expect(page.locator(".agent-turn-list").getByTestId("channel-prd-preview")).toBeVisible();
+    } else await expect(page.locator(".channel-drawer")).toBeVisible();
     if (node === "requirement") {
       await expect(page.locator(".channel-drawer")).toContainText("prd.md");
       await expect(page.locator(".channel-flow-preview")).toContainText("Brief · Captured");
     }
     if (node === "prd") await expect(page.getByTestId("channel-create-task-from-prd")).toBeDisabled();
-    await page.getByRole("button", { name: "Close drawer" }).click();
+    await page.getByRole("button", { name: node === "prd" ? "收起预览" : "Close drawer" }).click();
   }
   expect(state.writes).toEqual([]);
   state.mode = "empty";
@@ -476,7 +479,7 @@ test("PRD shows actual version and bound Tasks; a new draft cannot inherit earli
   await expect(page.getByTestId("channel-flow-task")).toHaveAttribute("aria-label", "Tasks · Not created");
   await page.getByTestId("channel-flow-prd").click();
   await expect(page.getByTestId("channel-create-task-from-prd")).toBeDisabled();
-  await expect(page.getByRole("button", { name: "Confirm", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "批准 PRD", exact: true })).toHaveCount(0);
   expect(state.writes).toEqual([]);
   expect(state.errors).toEqual([]);
 });
@@ -537,7 +540,7 @@ test("question badge and PRD node open their own content without a duplicate Pre
 
 for (const node of ["task", "workflow"] as const) {
   for (const status of ["awaiting_approval", "needs_revision"]) {
-  test(`${node} ${status} badge opens Kanban Agent without executing`, async ({ page, request }) => {
+  test(`${node} ${status} badge opens Agent without executing`, async ({ page, request }) => {
     const detail = readyFixture();
     if (node === "workflow") detail.result_receipts = [{ ...detail.syntheses[0], receipt_kind: "task_created", revision: 2, task_id: "T-CURRENT" }];
     const state = await setup(page, request, detail);
@@ -558,9 +561,10 @@ for (const node of ["task", "workflow"] as const) {
       expect((await page.getByRole("region", { name: "Delivery progress" }).boundingBox())!.height).toBeLessThanOrEqual(240);
       await expectCenteredConnectors(page);
     }
-    await badge.click();
-    await expect(page.locator(".agent-page-shell")).toBeVisible();
     await expect(page.getByTestId(`channel-flow-${node}`)).toHaveAttribute("aria-current", "step");
+    await badge.click();
+    await expect(page.getByTestId("main-bot-page")).toBeVisible();
+    await expect(page).toHaveURL(/page=chat/);
     expect(state.writes).toEqual([]);
     expect(state.errors).toEqual([]);
   });
@@ -624,12 +628,10 @@ test("verified Markdown preview supports Source and Process uses only the existi
   await expect(page.getByTestId("channel-create-task-from-prd")).toBeEnabled();
   for (const width of [1440, 390, 360]) {
     await page.setViewportSize({ width, height: 900 });
+    await page.getByTestId("channel-create-task-from-prd").scrollIntoViewIfNeeded();
     await expect(page.getByTestId("channel-create-task-from-prd")).toBeInViewport();
-    expect(await page.evaluate(() => {
-      const drawer = document.querySelector(".channel-document-drawer")!.getBoundingClientRect();
-      const shell = document.querySelector(".channel-shell")!.getBoundingClientRect();
-      return Math.abs(drawer.bottom - shell.bottom);
-    })).toBeLessThan(2);
+    await expect(page.locator(".channel-drawer")).toHaveCount(0);
+    await expect(page.locator(".channel-timeline").getByTestId("channel-prd-preview")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     expect(await page.evaluate(() => {
       const process = document.querySelector('[data-testid="channel-create-task-from-prd"]')!.getBoundingClientRect();
@@ -647,7 +649,7 @@ test("verified Markdown preview supports Source and Process uses only the existi
   expect((await downloadPromise).suggestedFilename()).toBe("PRD-v2.md");
   expect(state.writes).toEqual([]);
   await page.getByTestId("channel-create-task-from-prd").click();
-  await expect(page.getByTestId("channel-create-task-from-prd")).toBeDisabled();
+  await expect(page.getByTestId("main-bot-page")).toBeVisible();
   expect(state.writes).toHaveLength(1);
   expect(state.writes[0]).toMatch(/\/actions\/chat-orchestrator$/);
   expect(state.planningPayload.source).toBe("web-channel-workflow-plan");
@@ -754,7 +756,7 @@ test("large PRDs expose every source page without silently truncating the body",
   expect(state.writes).toEqual([]);
 });
 
-test("long PRD Markdown stays readable in split view and fullscreen with intact pages and download", async ({ page, request }) => {
+test("long PRD Markdown stays readable in the timeline and fullscreen with intact pages and download", async ({ page, request }) => {
   const state = await setup(page, request, readyFixture());
   state.markdown = "# Long readable PRD\n\n" + Array.from({ length: 8 }, (_, index) =>
     `## Chapter ${index}\n\n${"Readable requirements. ".repeat(400)}\n\n| Rule | Result |\n|---|---|\n| Rule ${index} | Required |\n\n\`\`\`text\n# Heading inside code\n\`\`\`\n\n`).join("");
@@ -768,7 +770,9 @@ test("long PRD Markdown stays readable in split view and fullscreen with intact 
   await expect(preview.getByTestId("channel-prd-source")).toHaveCount(0);
   const split = (await preview.boundingBox())!;
   const discussion = (await page.locator(".channel-timeline").boundingBox())!;
-  expect(split.x).toBeGreaterThanOrEqual(discussion.x + discussion.width - 2);
+  expect(split.x).toBeGreaterThanOrEqual(discussion.x);
+  expect(split.x + split.width).toBeLessThanOrEqual(discussion.x + discussion.width + 1);
+  await expect(page.locator(".channel-drawer")).toHaveCount(0);
   await preview.getByRole("button", { name: "Fullscreen PRD", exact: true }).click();
   await expect(preview).toHaveAttribute("aria-modal", "true");
   await expect.poll(async () => Math.round((await preview.boundingBox())!.width)).toBe(1440);
@@ -815,7 +819,7 @@ test("long PRD Markdown stays readable in split view and fullscreen with intact 
   for await (const chunk of stream!) downloadedBody += chunk.toString();
   expect(downloadedBody).toBe(state.markdown);
   await preview.getByRole("button", { name: "Fullscreen PRD", exact: true }).click();
-  await preview.getByRole("button", { name: "Close drawer" }).click();
+  await preview.getByRole("button", { name: "收起预览" }).click();
   await expect(preview).toHaveCount(0);
   await page.getByTestId("channel-flow-prd").click();
   await expect(preview).toHaveAttribute("aria-modal", "false");
@@ -835,7 +839,7 @@ test("rejected Process keeps the verified document and never claims planning suc
   await expect(preview.getByRole("alert")).toContainText("PRD changed");
   await expect(preview).not.toContainText("Preview unavailable");
   await expect(preview.getByRole("heading", { name: "Canonical PRD" })).toBeVisible();
-  await expect(page.getByTestId("channel-create-task-from-prd")).toHaveText("Process");
+  await expect(page.getByTestId("channel-create-task-from-prd")).toHaveText("规划任务");
   expect(state.writes).toHaveLength(1);
 });
 
@@ -1050,7 +1054,7 @@ for (const mode of ["explicit", "missing", "ready"] as const) {
     await page.getByTestId("channel-flow-prd").click();
     const panel = page.getByTestId("channel-consensus-control");
     if (mode === "ready") {
-      await panel.getByRole("button", { name: "Confirm", exact: true }).click();
+      await panel.getByRole("button", { name: "批准 PRD", exact: true }).click();
       await expect.poll(() => state.payloads.length).toBe(1);
       expect(state.payloads[0].accept_readiness_risk).toBeUndefined();
     } else if (mode === "missing") {
@@ -1094,10 +1098,10 @@ for (const choice of ["planning", "execution", "missing", "mismatched"] as const
     } else {
       await expect(panel).toContainText("a cancelled label alone does not prove process exit");
       await expect(panel.getByRole("checkbox")).not.toBeChecked();
-      await expect(panel.getByRole("button", { name: "Confirm", exact: true })).toBeEnabled();
+      await expect(panel.getByRole("button", { name: "批准 PRD", exact: true })).toBeEnabled();
       if (choice === "execution") await panel.getByRole("checkbox").check();
     }
-    await panel.getByRole("button", { name: choice === "execution" ? "接受风险并确认" : "Confirm", exact: true }).click();
+    await panel.getByRole("button", { name: choice === "execution" ? "接受风险并确认" : "批准 PRD", exact: true }).click();
     await expect.poll(() => state.payloads.length).toBe(1);
     if (choice === "execution") expect(state.payloads[0].accept_readiness_risk).toBe(true);
     else expect(state.payloads[0].accept_readiness_risk).toBeUndefined();
@@ -1148,7 +1152,8 @@ test("local Markdown delivery previews and explicitly publishes a draft without 
   const prd = page.getByTestId("channel-prd-preview");
   await expect(prd).toContainText("In review");
   await expect(prd.getByRole("heading", { name: "Canonical PRD" })).toBeVisible();
-  await expect(prd.getByRole("button", { name: "Process", exact: true })).toBeDisabled();
+  await expect(prd.getByTestId("channel-create-task-from-prd")).toBeDisabled();
+  await expect(prd.getByTestId("channel-approve-prd")).toBeVisible();
   expect(state.writes).toHaveLength(1);
   expect(state.errors).toEqual([]);
   expect(state.unexpected).toEqual([]);
@@ -1186,7 +1191,8 @@ test("rejected file publication retains preview and retries after the cause is r
   state.synthesisError = "";
   await file.getByRole("button", { name: "生成正式 PRD 草案" }).click();
   await expect(page.getByTestId("channel-prd-preview")).toContainText("In review");
-  await expect(page.getByRole("button", { name: "Process", exact: true })).toBeDisabled();
+  await expect(page.getByTestId("channel-create-task-from-prd")).toBeDisabled();
+  await expect(page.getByTestId("channel-approve-prd")).toBeVisible();
   expect(state.payloads).toHaveLength(2);
   expect(state.payloads[0].source_file).toEqual(state.payloads[1].source_file);
 });
@@ -1207,7 +1213,7 @@ test("pipeline summary follows inspected stages while execution and approvals ke
   await expect(page.getByTestId("channel-flow-prd")).toHaveAttribute("aria-pressed", "true");
   await expect(workflow).toHaveAttribute("aria-current", "step");
   await expect(page.locator('.channel-flow-connector[data-complete="true"]')).toHaveCount(3);
-  await page.getByRole("button", { name: "Close drawer" }).click();
+  await page.getByRole("button", { name: "收起预览" }).click();
   await expect(summary).toContainText("Running");
   await page.screenshot({ path: testInfo.outputPath("channel-desktop.png") });
   await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
@@ -1260,6 +1266,8 @@ for (const width of [1440, 375]) {
     await entry.click();
     const preview = page.getByTestId("channel-prd-preview");
     await expect(preview.getByRole("heading", { name: "Canonical PRD" })).toBeVisible();
+    await expect(preview).toHaveAttribute("aria-modal", "false");
+    await preview.getByRole("button", {name: "Fullscreen PRD", exact: true}).click();
     await expect(preview).toHaveAttribute("aria-modal", "true");
     expect((await preview.locator(".channel-document-body").boundingBox())!.height).toBeGreaterThan(650);
     await expect(page.getByTestId("channel-create-task-from-prd")).toBeDisabled();
@@ -1275,14 +1283,18 @@ test("PRD header entry creates a direct link, survives refresh and closes withou
   await expect(page).toHaveURL(/preview=prd/);
   const linked = page.url();
   const preview = page.getByRole("dialog", { name: "PRD preview" });
+  await expect(preview).toHaveAttribute("aria-modal", "false");
+  await preview.getByRole("button", {name: "Fullscreen PRD", exact: true}).click();
   await expect(preview).toHaveAttribute("aria-modal", "true");
   await page.keyboard.press("Escape");
   await expect(preview).toHaveAttribute("aria-modal", "false");
   await entry.click();
+  await expect(preview).toHaveAttribute("aria-modal", "false");
+  await preview.getByRole("button", {name: "Fullscreen PRD", exact: true}).click();
   await expect(preview).toHaveAttribute("aria-modal", "true");
   await page.reload();
   await expect(preview.getByRole("heading", { name: "Canonical PRD" })).toBeVisible();
-  await preview.getByRole("button", { name: "Close drawer", exact: true }).click();
+  await preview.getByRole("button", { name: "收起预览", exact: true }).click();
   await expect(page).not.toHaveURL(/preview=prd/);
   await page.reload();
   await expect(preview).toHaveCount(0);

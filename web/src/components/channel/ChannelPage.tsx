@@ -33,7 +33,7 @@ import { channelReplyHealth, replyFailurePresentation } from "./replyHealth";
 import { channelDecisionReceipts, questionTargetRun } from "./channelDecisions";
 import { ChannelDecisionHistory } from "./ChannelDecisionHistory";
 import { channelChatConversation } from "./chatPresentation";
-import { ChannelPrdHandoff } from "./ChannelPrdHandoff";
+import { ChannelDocumentIndex, ChannelPrdHandoff } from "./ChannelPrdHandoff";
 import { ChannelPrdPreview } from "./ChannelPrdPreview";
 import { ChannelConsensusControl } from "./ChannelConsensusControl";
 import { useChannelDelivery } from "./useChannelDelivery";
@@ -850,7 +850,8 @@ export function ChannelPage({
     insertComposerText(`Re “${text}”: `);
   }
   function renderChannelConsensusControl() {
-    if (recordString(threadConsensus, "artifact_ref") !== flow.artifactRef
+    if (flow.superseded || flow.statuses.prd === "Generating" || !flow.hasArtifact || !flow.revision || !flow.artifactDigest
+      || recordString(threadConsensus, "artifact_ref") !== flow.artifactRef
       || recordString(threadConsensus, "artifact_digest").replace(/^sha256:/, "") !== flow.artifactDigest.replace(/^sha256:/, "")
       || Number(threadConsensus.prd_revision || 0) !== flow.revision) return null;
     if (!recordString(threadConsensus, "artifact_ref") || recordString(threadConsensus, "reached_event_id")) {
@@ -858,13 +859,13 @@ export function ChannelPage({
     }
     return <ChannelConsensusControl
       key={JSON.stringify([projectId, selectedChannelId, controlThreadId, flow.artifactRef, flow.artifactDigest,
-        flow.revision, threadConsensus.readiness_ref, threadConsensus.readiness_digest])}
+        flow.revision, threadConsensus.proposed_event_id, threadConsensus.readiness_ref, threadConsensus.readiness_digest])}
       selection={{ projectId, channelId: selectedChannelId, threadId: controlThreadId,
         revision: flow.revision, digest: flow.artifactDigest }}
       artifactRef={flow.artifactRef} consensus={threadConsensus} actionReady={actionReady} busy={controlsBusy}
-      onDecision={(decision, blocker, acceptRisk) => runControl(() => onConsensusDecision(
+      onDecision={(decision, blocker, acceptRisk) => onConsensusDecision(
         decision, controlThreadId, flow.artifactRef, flow.artifactDigest, blocker, acceptRisk,
-      ))}
+      )}
     />;
   }
   const channelScrollSignature = agentConversationScrollSignature(
@@ -980,6 +981,15 @@ export function ChannelPage({
   const flow = channelFlow(workspaceDetail, controlThreadId, delivery.data);
   const canonicalPrd = { ...flow.canonical, ready: flow.ready };
   const threadConsensus = workspaceDetail?.consensus?.[controlThreadId] ?? {};
+  const prdExpanded = drawer === "prd";
+  const sidePanel = prdExpanded ? null : drawer;
+  const reviewId = prdExpanded ? new URLSearchParams(window.location.search).get("review") : "";
+  const staleReview = Boolean(reviewId && reviewId !== threadConsensus.proposed_event_id);
+  const showPrd = detail?.channel_id === selectedChannelId && (flow.hasArtifact || prdExpanded);
+  function openPrd() {
+    setDrawer("prd");
+    if (prdExpanded) window.dispatchEvent(new Event("zf:prd-reader-focus"));
+  }
   const workflowRequests = workspaceDetail?.workflow_requests ?? [];
   const replyRequests = diagnosticsDetail?.reply_requests ?? detail?.reply_requests ?? [];
   const conversationReplyRequests = detail?.reply_requests ?? [];
@@ -1065,7 +1075,7 @@ export function ChannelPage({
   const drawerTitles: Record<ChannelDrawerKey, string> = {
     swarm: "Swarm",
     file: "File preview",
-    members: "Members",
+    members: "群组详情",
     attention: "Activity",
     diagnostics: "诊断",
     ...FLOW_LABELS,
@@ -2227,7 +2237,6 @@ export function ChannelPage({
             {presentation.actionLabel}
           </button>
         ) : null}
-        {renderChannelConsensusControl()}
         <div className="channel-discussion-activity-actions">
           {attention.can_review_questions ? (
             <button
@@ -2276,6 +2285,20 @@ export function ChannelPage({
       </section>
     );
   }
+  function renderPrdResponse() {
+    return <ChannelPrdHandoff flow={flow} expanded={prdExpanded} stale={staleReview} onDetails={openPrd}>
+      <ChannelPrdPreview key={channelDocumentKey(prdSelection)}
+        decision={renderChannelConsensusControl()}
+        selection={prdSelection} flow={flow} actionReady={actionReady} busy={controlsBusy}
+        onClose={() => setDrawer(null)}
+        onDiscuss={() => { setDrawer(null); setChannelSplitThreadId(""); setActiveChannelThreadId(controlThreadId); requestAnimationFrame(() => composerRef.current?.focus()); }}
+        onProcess={() => onWorkflowRequest("", workflowDraft.reason.trim() || "Create a Task bound to the canonical Channel PRD.", controlThreadId)}
+        onEvaluate={(role, retry) => onEvaluatePrd(controlThreadId, flow.revision, flow.artifactRef, flow.artifactDigest, role, retry)}>
+        {flow.ready ? <details><summary>Planning options</summary>{renderWorkflowRequestForm()}</details> : null}
+      </ChannelPrdPreview>
+    </ChannelPrdHandoff>;
+  }
+
   function renderDrawerContent(activeDrawer: ChannelDrawerKey) {
     if (activeDrawer === "swarm") return <ChannelSwarm
       key={JSON.stringify([projectId, selectedChannelId, activeChannelThreadId])}
@@ -2290,8 +2313,11 @@ export function ChannelPage({
       }}
       onClose={() => setDrawer(null)} />;
     if (activeDrawer === "members") {
+      const pins = chatConversation.threads.find(t => t.id === activeChannelThreadId)?.turns
+        .flatMap(turn => turn.user?.refs?.pinned ? [turn.user.content] : []) ?? [];
       return (
         <>
+          <ChannelDocumentIndex flow={flow} onDetails={openPrd} pins={pins} />
           <div className="channel-control-panel">
             <div className="channel-control-row read-only channel-member-role-summary">
               <span className="channel-control-copy">
@@ -2313,17 +2339,19 @@ export function ChannelPage({
               <h3>Members</h3>
               <span className="muted">{members.length}</span>
             </div>
-            <input
+            {(members.length > 6 || memberSearch) && <input
               className="filter-input"
               placeholder={`Search ${members.length} members`}
               value={memberSearch}
               onChange={(event) => setMemberSearch(event.target.value)}
-            />
+            />}
             <button className="channel-member-add-row" disabled={!actionReady} type="button" onClick={onAddAgent}>
               <Plus size={16} />
               Add role / member
             </button>
-            {onRequestProjectProfile ? <div className="channel-control-panel">
+            {renderMemberList(members, { actions: true, filter: memberSearch })}
+            {onRequestProjectProfile ? <details className="prd-group-settings"><summary>生成项目角色</summary>
+              <div className="channel-control-panel">
               <label htmlFor="channel-profile-objective">缺少合适角色？交给 zaofu agent 生成项目级配置</label>
               <textarea id="channel-profile-objective" className="filter-input" value={profileObjective}
                 placeholder="说明需要的角色、职责和交付物，例如页面布局、交互与可视化设计"
@@ -2333,17 +2361,12 @@ export function ChannelPage({
                 生成项目角色
               </button>
               <small>优先复用项目配置；新增配置需审核。批准后返回当前讨论参评。</small>
-            </div> : null}
-            {renderMemberList(members, { actions: true, filter: memberSearch })}
-          </div>
-          <div className="channel-control-panel">
-            <div className="inline-heading">
-              <h3>Bound Runtime Sessions</h3>
-              <span className="muted">{boundMembers.length}</span>
-            </div>
-            {boundMembers.length ? renderMemberList(boundMembers) : (
-              <p className="muted">No runtime binding. Channel discussion stays separate from workflow execution.</p>
-            )}
+              </div>
+            </details> : null}
+            {boundMembers.length > 0 && <details className="prd-group-settings">
+              <summary>Bound Runtime Sessions · {boundMembers.length}</summary>
+              {renderMemberList(boundMembers)}
+            </details>}
           </div>
         </>
       );
@@ -2373,15 +2396,7 @@ export function ChannelPage({
         </>
       );
     }
-    if (activeDrawer === "prd") return <ChannelPrdPreview key={channelDocumentKey(prdSelection)}
-      selection={prdSelection} flow={flow} actionReady={actionReady} busy={controlsBusy}
-      onClose={() => setDrawer(null)}
-      onDiscuss={() => { setDrawer(null); setChannelSplitThreadId(""); setActiveChannelThreadId(controlThreadId); requestAnimationFrame(() => composerRef.current?.focus()); }}
-      onProcess={() => onWorkflowRequest("", workflowDraft.reason.trim() || "Create a Task bound to the canonical Channel PRD.", controlThreadId)}
-      onEvaluate={(role, retry) => onEvaluatePrd(controlThreadId, flow.revision, flow.artifactRef, flow.artifactDigest, role, retry)}>
-      {renderChannelConsensusControl()}
-      {flow.ready ? <details><summary>Planning options</summary>{renderWorkflowRequestForm()}</details> : null}
-    </ChannelPrdPreview>;
+
     if (activeDrawer === "requirement" || activeDrawer === "task" || activeDrawer === "workflow") {
       return <>
         <ChannelFlowPreview flow={flow} node={activeDrawer} />
@@ -2578,7 +2593,7 @@ export function ChannelPage({
     );
   }
   return (
-    <section className={`channel-page channel-page-chat ${decisionQueueItems.length ? "has-decision-queue" : ""} ${drawer ? "has-drawer" : ""}`.trim()}>
+    <section className={`channel-page channel-page-chat ${decisionQueueItems.length ? "has-decision-queue" : ""} ${sidePanel ? "has-drawer" : ""}`.trim()}>
       <div className="channel-shell-header">
         <div className="channel-heading-stack">
             <div className="channel-title-row">
@@ -2640,13 +2655,7 @@ export function ChannelPage({
         </div>
         <div className="channel-header-actions">
           <button type="button" className="channel-tool-button channel-prd-open" data-testid="channel-prd-preview-entry"
-            aria-pressed={drawer === "prd"} onClick={() => {
-              const url = new URL(window.location.href);
-              url.searchParams.set("reader", "focus");
-              window.history.replaceState(window.history.state, "", url);
-              setDrawer("prd");
-              window.dispatchEvent(new Event("zf:prd-reader-focus"));
-            }}>
+            aria-pressed={prdExpanded} onClick={openPrd}>
             <FileText size={16} /><span>PRD 预览</span>
           </button>
           <button className={`channel-tool-button ${drawer==="swarm" ? "active" : ""}`}
@@ -2711,7 +2720,7 @@ export function ChannelPage({
       </div>
       <ChannelFlowNavigation flow={flow}
         selectedNode={drawer && ["requirement", "discussion", "prd", "task", "workflow"].includes(drawer) ? drawer as ChannelFlowNode : undefined}
-        onSelect={(node) => toggleDrawer(node)} onOpen={(node) => setDrawer(node)}
+        onSelect={(node) => node === "prd" ? openPrd() : toggleDrawer(node)} onOpen={(node) => node === "prd" ? openPrd() : setDrawer(node)}
         onReviewQuestions={focusOwnerQuestions} onReviewPlans={onReviewPlans} deliveryError={delivery.error} />
       {loadError ? <div className="notice">{loadError}</div> : null}
       {actionResult && (
@@ -2723,8 +2732,6 @@ export function ChannelPage({
         || actionResult?.action === "channel-clear-history"
         || actionResult?.action === "channel-post-message"
         || actionResult?.action === "channel-question-resolve"
-        || actionResult?.action === "channel-consensus-confirm"
-        || actionResult?.action === "channel-consensus-block"
         || actionResult?.action === "chat-orchestrator"
         || actionResult?.action === "channel.add_member"
         || actionResult?.action === "channel-owner-report"
@@ -2733,7 +2740,7 @@ export function ChannelPage({
           <span className="mono">{actionResult.status}</span> {channelActionNoticeText(actionResult)}
         </div>
       ) : null}
-      <div className={`channel-shell ${drawer ? "has-drawer" : ""} ${decisionQueueItems.length ? "has-decision-queue" : ""}`.trim()}>
+      <div className={`channel-shell ${sidePanel ? "has-drawer" : ""} ${decisionQueueItems.length ? "has-decision-queue" : ""}`.trim()}>
         <main className="channel-main">
           <>
               {renderHistorySearchPanel()}
@@ -2760,7 +2767,7 @@ export function ChannelPage({
                   proposals={detail?.member_invitation_proposals || []}
                   threadId={controlThreadId} enabled={actionReady} onDecide={onDecideMemberInvitation}
                 />
-                {swarmFeed.swarm && !channelHasMultipleThreads && !chatConversation.threads.some(t=>t.turns.length)
+                {swarmFeed.swarm && !showPrd && !channelHasMultipleThreads && !chatConversation.threads.some(t=>t.turns.length)
                   ? <SwarmActivity swarm={swarmFeed.swarm} project={projectId} open={onOpenTeam} />
                   : <AgentSessionTimeline
                   onPreviewReference={(item) => { setPreviewFile(item); setDrawer("file"); }}
@@ -2773,6 +2780,7 @@ export function ChannelPage({
                   allowPreviewSplit
                   compact={!channelHasMultipleThreads}
                   conversation={chatConversation}
+                  inlineResponse={showPrd ? { ts: recordString(flow.latest ?? {}, "ts"), content: renderPrdResponse() } : undefined}
                   collapseCompletedRunDetails
                   emptyBody="Post a message or @mention an agent to start a channel run."
                   emptyTitle="No channel messages"
@@ -2826,7 +2834,6 @@ export function ChannelPage({
                 />}
                 <ChannelDecisionHistory key={`${selectedChannelId}:${activeChannelThreadId}`}
                   groups={decisionReceipts.groups} recordCount={decisionReceipts.recordCount} />
-                <ChannelPrdHandoff flow={flow} onDetails={() => setDrawer("prd")} />
               </div>
               {channelHasNewBelow ? (
                 <button className="channel-scroll-latest" type="button" onClick={showLatestChannelMessages}>
@@ -3030,11 +3037,11 @@ export function ChannelPage({
           onToggleMobile={() => setDecisionQueueOpen((open) => !open)}
         />
 
-        {drawer ? (
-          <aside className={`channel-drawer ${drawer === "prd" || drawer === "file" ? "channel-document-drawer" : ""}`}>
-            {drawer !== "prd" && drawer !== "file" ? <div className="channel-drawer-header">
+        {sidePanel ? (
+          <aside className={`channel-drawer ${sidePanel === "file" ? "channel-document-drawer" : ""}`}>
+            {sidePanel !== "file" ? <div className="channel-drawer-header">
               <div>
-                <h3>{drawerTitles[drawer]}</h3>
+                <h3>{drawerTitles[sidePanel]}</h3>
                 <span className="muted mono">{drawer==="swarm" ? activeChannelThreadId : selectedChannelId}</span>
               </div>
               <button className="channel-tool-button" title={uiText("Close drawer")} type="button" onClick={() => setDrawer(null)}>
@@ -3042,7 +3049,7 @@ export function ChannelPage({
               </button>
             </div> : null}
             <div className="channel-drawer-content">
-              {renderDrawerContent(drawer)}
+              {renderDrawerContent(sidePanel)}
             </div>
           </aside>
         ) : null}

@@ -72,6 +72,7 @@ interface AgentSessionTimelineProps {
   onAdoptResearchResult?: (card: AgentSessionCard, cardId: string) => void;
   onReplyMessage?: (message: AgentSessionMessage, threadId: string) => void;
   onPinMessage?: (message: AgentSessionMessage, threadId: string) => void;
+  inlineResponse?: { ts?: string; content: ReactNode };
   renderRunSupplement?: (run: AgentSessionRun, turn: AgentSessionTurn) => ReactNode;
   renderRunIdentity?: (run: AgentSessionRun) => ReactNode;
   providerCapabilities?: AgentProviderCapability[];
@@ -108,6 +109,7 @@ export function AgentSessionTimeline({
   onAdoptResearchResult,
   onReplyMessage,
   onPinMessage,
+  inlineResponse,
   renderRunSupplement,
   renderRunIdentity,
   providerCapabilities = [],
@@ -175,6 +177,7 @@ export function AgentSessionTimeline({
                   onAdoptResearchResult={onAdoptResearchResult}
                   onReplyMessage={onReplyMessage}
                   onPinMessage={onPinMessage}
+                  inlineResponse={thread.id === activeThread?.id ? inlineResponse : undefined}
                   renderRunSupplement={renderRunSupplement}
                   renderRunIdentity={renderRunIdentity}
                   providerCapabilities={providerCapabilities}
@@ -226,6 +229,7 @@ function ThreadPane({
   onAdoptResearchResult,
   onReplyMessage,
   onPinMessage,
+  inlineResponse,
   renderRunSupplement,
   renderRunIdentity,
   providerCapabilities,
@@ -253,6 +257,7 @@ function ThreadPane({
   onAdoptResearchResult?: (card: AgentSessionCard, cardId: string) => void;
   onReplyMessage?: (message: AgentSessionMessage, threadId: string) => void;
   onPinMessage?: (message: AgentSessionMessage, threadId: string) => void;
+  inlineResponse?: { ts?: string; content: ReactNode };
   renderRunSupplement?: (run: AgentSessionRun, turn: AgentSessionTurn) => ReactNode;
   renderRunIdentity?: (run: AgentSessionRun) => ReactNode;
   providerCapabilities: AgentProviderCapability[];
@@ -272,6 +277,13 @@ function ThreadPane({
     () => windowAgentTurns(thread.turns, settledTurnLimit),
     [settledTurnLimit, thread.turns],
   );
+  // Keep independent artifact responses in order without inventing a provider run.
+  const visible: Array<AgentSessionTurn | null> = [...turnWindow.turns];
+  if (inlineResponse) {
+    const timestamp = Date.parse(inlineResponse.ts || "");
+    const next = visible.findIndex(turn => Date.parse(turn?.ts || "") > timestamp);
+    visible.splice(next < 0 ? visible.length : next, 0, null);
+  }
   return (
     <section className="agent-session-pane" aria-label={thread.title}>
       {!compact ? (
@@ -291,7 +303,8 @@ function ThreadPane({
             Show earlier completed turns · {turnWindow.hiddenSettledCount}
           </button>
         ) : null}
-        {turnWindow.turns.length ? turnWindow.turns.map((turn) => {
+        {visible.length ? visible.map((turn) => {
+          if (!turn) return <article key="inline-response" className="agent-turn-group is-settled">{inlineResponse?.content}</article>;
           const attachedContributionIds = new Set(
             turn.cards
               .filter((card) => card.kind === "contribution" && turn.runs.some((run) => run.id === card.runId))

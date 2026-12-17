@@ -374,3 +374,47 @@ def test_preview_exposes_complete_bound_readiness_or_rejects_invalid_risk_eviden
         assert result["risks"][-1] == "Risk 24"
         assert response.json()["markdown"] == markdown
     assert (state / "events.jsonl").read_bytes() == before
+
+
+def test_prd_inbox_link_tracks_one_live_review_per_topic(fixture):
+    from urllib.parse import parse_qs, urlsplit
+    from zf.runtime.operator_inbox import build_operator_inbox
+
+    client, state, writer, prd, _, _ = fixture
+
+    def pending():
+        result = client.get("/api/projects/default/operator/inbox")
+        assert result.status_code == 200, result.text
+        data = result.json()
+        assert data["pending"] == build_operator_inbox(state, EventLog(state / "events.jsonl").read_all())["pending"]
+        return data["pending"]
+
+    assert not pending()
+    proposal = writer.emit("channel.consensus.proposed", actor="leader", payload=prd)
+    item, = pending()
+    assert item["actions"] == [] and item["unread"] and item["reviewable"]
+    assert parse_qs(urlsplit(item["deep_link"]).query) == {
+        "channel": ["ch-preview"], "thread": ["kanban:project"], "preview": ["prd"],
+        "page": ["channels"], "review": [proposal.id],
+    }
+    writer.emit("inbox.item.read", actor="web", payload={
+        "item_id": item["id"], "read_version": item["read_version"],
+    })
+    assert not pending()[0]["unread"]
+    newer = {**prd, "prd_revision": 3, "artifact_digest": "new"}
+    writer.emit("channel.synthesis.proposed", actor="leader", payload=newer)
+    assert not pending()
+    writer.emit("channel.consensus.proposed", actor="leader", payload=newer)
+    second = {**prd, "thread_id": "topic&2"}
+    writer.emit("channel.synthesis.proposed", actor="leader", payload=second)
+    writer.emit("channel.consensus.proposed", actor="leader", payload=second)
+    assert {row["thread_id"] for row in pending() if row["unread"]} == {"kanban:project", "topic&2"}
+    writer.emit("channel.consensus.signed", actor="owner:operator", payload={**newer, "member_id": "owner:operator"})
+    remaining, = pending()
+    assert "topic%262" in remaining["deep_link"]
+    writer.emit("channel.consensus.blocked", actor="owner:operator", payload={**second, "blocker_question": "Missing scope"})
+    assert not pending()
+    writer.emit("channel.consensus.proposed", actor="leader", payload=second)
+    assert len(pending()) == 1
+    writer.emit("channel.archived", actor="web", payload={"channel_id": "ch-preview"})
+    assert not pending()

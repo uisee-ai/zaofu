@@ -62,9 +62,9 @@ test("review blockers hide owner confirmation until the revised PRD clears revie
   const state = await setup(page, request, detail);
   await page.getByTestId("channel-flow-prd").click();
   const panel = page.getByTestId("channel-consensus-control");
-  await expect(panel).toContainText("Review blockers require another PRD revision");
+  await expect(panel).toContainText("已要求修改 · 等待新版本");
   await expect(panel.getByRole("checkbox")).toHaveCount(0);
-  await expect(panel.getByRole("button", { name: /Confirm|确认|^Block$/ })).toHaveCount(0);
+  await expect(panel.getByRole("button", { name: /批准|确认|要求修改/ })).toHaveCount(0);
   expect(state.writes).toEqual([]);
   detail.consensus.main.blocked = [];
   await page.reload();
@@ -115,4 +115,76 @@ test("restart uses the latest explicitly marked Owner requirement", async ({ pag
   expect(state.writes[0].payload).toMatchObject({ restart: true,
     requirement_message_id: "amended", message: detail.messages.at(-1)?.text });
   expect(state.errors).toEqual([]);
+});
+
+test("PRD review stays at publication time, links to one proposal and keeps rejected feedback", async ({ page, request }) => {
+  const detail = fixture(false);
+  Object.assign(detail.syntheses[0], { ts: "2026-10-08T00:01:00Z" });
+  Object.assign(detail.consensus.main, { proposed_event_id: "proposal-2" });
+  detail.messages.push({ ...detail.messages[0], message_id: "later", ts: "2026-10-08T00:02:00Z", text: "Follow-up after publication" });
+  const state = await setup(page, request, detail);
+  const url = new URL(page.url());
+  url.searchParams.set("thread", "main");
+  url.searchParams.set("preview", "prd");
+  url.searchParams.set("review", "proposal-1");
+  await page.goto(url.href);
+  const card = page.getByTestId("channel-prd-handoff");
+  await expect(card).toContainText("评审链接已失效");
+  await expect(page.getByTestId("channel-consensus-control")).toHaveCount(0);
+  await card.getByRole("button", {name: "查看当前 PRD"}).click();
+  await expect(page).not.toHaveURL(/review=proposal-1/);
+  await expect(card.getByRole("heading", { name: "Full PRD" })).toBeVisible();
+  await expect(page.locator(".channel-drawer")).toHaveCount(0);
+  const transcript = await page.locator(".agent-turn-list").innerText();
+  expect(transcript.indexOf("Full PRD")).toBeLessThan(transcript.indexOf("Follow-up after publication"));
+  await page.getByTestId("channel-header-members").click();
+  await expect(page.locator(".channel-drawer").getByTestId("channel-consensus-control")).toHaveCount(0);
+  await page.getByTestId("channel-prd-index").click();
+  await expect(page.getByTestId("channel-consensus-control")).toHaveCount(1);
+  const requests: Record<string, unknown>[] = [];
+  await page.route("**/actions/channel-consensus-block", async route => {
+    requests.push(route.request().postDataJSON().payload);
+    if (requests.length === 1) {
+      await route.fulfill({ status: 409, json: { ok: false, reason: "Review interrupted" } });
+      return;
+    }
+    detail.consensus.main.blocked = [{reason: "Add error handling"}];
+    detail.seq++;
+    await route.fulfill({status: 202, json: { ok: true, status: "blocked", action: "channel-consensus-block" }});
+  });
+  await card.getByRole("button", { name: "要求修改" }).click();
+  const comment = card.getByRole("textbox", { name: "修改意见" });
+  const submit = card.getByRole("button", { name: "提交修改意见" });
+  await expect(submit).toBeDisabled();
+  await comment.fill("Add error handling");
+  await submit.click();
+  await expect(card.getByText(/Review interrupted/)).toBeVisible();
+  await expect(comment).toHaveValue("Add error handling");
+  await submit.click();
+  await expect(card).toContainText("已要求修改");
+  await page.reload();
+  await expect(card).toContainText("Add error handling");
+  await expect(card.getByTestId("channel-approve-prd")).toHaveCount(0);
+  expect(requests).toHaveLength(2);
+  expect(requests[1]).toMatchObject({ channel_id: channelId, thread_id: "main", prd_revision: 2,
+    artifact_ref: "artifacts/prd.json", artifact_digest: "fixture-digest", blocker_question: "Add error handling" });
+  expect(requests[1].accept_readiness_risk).toBeUndefined();
+  expect(state.writes).toEqual([]);
+  expect(state.errors).toEqual([]);
+});
+
+test("a newer synthesis or failed document verification never exposes approval", async ({ page, request }) => {
+  const detail = fixture(false);
+  Object.assign(detail, {synthesis_requests: [{thread_id: "main", status: "requested", request_id: "next"}]});
+  const state = await setup(page, request, detail);
+  await page.getByTestId("channel-flow-prd").click();
+  await expect(page.getByRole("heading", {name: "Full PRD"})).toBeVisible();
+  await expect(page.getByTestId("channel-consensus-control")).toHaveCount(0);
+  Object.assign(detail, {synthesis_requests: []});
+  await page.route("**/prd-preview?*", route => route.fulfill({json: {channel_id: channelId, thread_id: "other", revision: 2,
+    artifact_ref: "artifacts/prd.json", artifact_digest: "fixture-digest", markdown: "# Wrong thread"}}));
+  await page.reload();
+  await expect(page.getByTestId("channel-prd-preview")).toContainText("version mismatch");
+  await expect(page.getByTestId("channel-consensus-control")).toHaveCount(0);
+  expect(state.writes).toEqual([]);
 });

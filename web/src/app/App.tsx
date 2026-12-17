@@ -227,7 +227,7 @@ const LOCAL_AGENT_STREAM_EVENTS = new Set([
 const BEHAVIOR_LOOP_QUERY_KEYS = new Set(["layout", "lens", "loop_id", "stage", "node_id", "v", "request", "expected_run", "workflow_node"]);
 const PAGE_QUERY_KEYS: Partial<Record<PageId, ReadonlySet<string>>> = {
   project: new Set(["agent", "agent_thread", "agent_request"]),
-  channels: new Set(["thread", "question", "preview", "reader", "swarm"]),
+  channels: new Set(["thread", "question", "preview", "reader", "review", "swarm"]),
   workflows: new Set(["request", "graph", "node", "expected_run"]),
   inbox: new Set(["plan"]),
   automations: new Set(["occurrence"]),
@@ -1045,6 +1045,8 @@ export function App() {
     };
   }, [activeProjectId]);
 
+  // Refresh immediately when a document leaves the review queue.
+  const prdReceipt = actionResult?.action?.startsWith("channel-consensus-") && actionResult.ok ? actionResult : null;
   // The navigation badge follows unread decisions on every project page.
   useEffect(() => {
     inboxCountEpoch.current += 1;
@@ -1069,7 +1071,7 @@ export function App() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [activeProjectId]);
+  }, [activeProjectId, prdReceipt]);
 
   useEffect(() => {
     const current = new URLSearchParams(window.location.search);

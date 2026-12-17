@@ -284,38 +284,6 @@
   white-space: nowrap;
 }
 
-.channel-prd-handoff {
-  flex: none;
-  display: grid;
-  gap: 8px;
-  width: min(820px, calc(100% - 56px));
-  margin: 0 auto;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface);
-  padding: 10px 12px;
-}
-
-.channel-prd-handoff-head,
-.channel-prd-handoff-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.channel-prd-handoff-head > div {
-  min-width: 0;
-  display: grid;
-  gap: 2px;
-}
-
-.channel-prd-handoff-head strong { font-size: var(--text-13); }
-.channel-prd-handoff-head span:not(.metric-chip) {
-  color: var(--muted-foreground);
-  font-size: var(--text-11);
-}
-
 .channel-live-activity {
   flex: none;
   display: flex;
@@ -619,16 +587,7 @@
   .channel-live-activity-item { min-width: 112px; }
   .channel-member-stack-button { padding-right: 5px; }
 
-  .channel-provider-incident,
-  .channel-prd-handoff {
-    width: 100%;
-  }
-
-  .channel-prd-handoff-head,
-  .channel-prd-handoff-actions {
-    align-items: flex-start;
-    flex-direction: column;
-  }
+  .channel-provider-incident { width: 100%; }
 }
 
 @media (max-width: 680px) {
@@ -643,19 +602,6 @@
   }
 
   .channel-provider-incident span { white-space: nowrap; }
-
-  .channel-prd-handoff {
-    gap: 5px;
-    padding: 7px 9px;
-  }
-
-  .channel-prd-handoff-head,
-  .channel-prd-handoff-actions {
-    align-items: center;
-    flex-direction: row;
-  }
-
-  .channel-prd-handoff-actions .icon-button { min-height: 30px; padding: 4px 7px; }
 
   .channel-composer-toolbar {
     align-items: center;

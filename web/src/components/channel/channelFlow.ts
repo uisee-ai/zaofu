@@ -36,7 +36,9 @@ export function channelFlow(detail: ChannelDetail | null, threadId: string, deli
     inThread(row, threadId) && row.status === "open");
   const questionCount = Math.max(openQuestions.length, Number(detail?.discussion_attention?.[threadId]?.owner_question_count) || 0);
   // A newly synthesized draft must not inherit the previous approved PRD's CTA.
-  const ready = canonical.ready && artifactRef === canonical.artifactRef
+  const synthesisRequest = (detail?.synthesis_requests ?? []).filter((row) => inThread(row, threadId)).at(-1);
+  const superseded = Boolean(synthesisRequest && latest && synthesisRequest.synthesis_event_id !== latest.event_id);
+  const ready = !superseded && canonical.ready && artifactRef === canonical.artifactRef
     && digest(artifactDigest) === digest(canonical.artifactDigest)
     && revision === canonical.revision && questionCount === 0;
   const receipts = (detail?.result_receipts ?? []).filter((row) => inThread(row, threadId));
@@ -76,7 +78,6 @@ export function channelFlow(detail: ChannelDetail | null, threadId: string, deli
     : ["blocked", "failed", "cancelled"].includes(discussionState) ? "Needs attention"
     : activeDiscussion ? "Discussing" : ["ready", "completed", "awaiting_consensus"].includes(discussionState) ? "Converged"
     : hasDiscussion ? "Unknown" : "Not started";
-  const synthesisRequest = (detail?.synthesis_requests ?? []).filter((row) => inThread(row, threadId)).at(-1);
   const generationError = ["blocked", "failed"].includes(flowText(synthesisRequest?.status))
     ? flowText(synthesisRequest?.reason) || flowText(synthesisRequest?.contract_error) || "PRD generation failed"
     : "";
@@ -84,7 +85,8 @@ export function channelFlow(detail: ChannelDetail | null, threadId: string, deli
     && attention?.execution_state === "running"
     && !["proposed", "blocked", "failed", "cancelled"].includes(flowText(synthesisRequest?.status));
   const prdStatus = generating ? "Generating" : !artifactRef ? "Not generated" : ready ? "Ready"
-    : questionCount || (currentConsensus && consensus?.status === "blocked") ? "Needs revision"
+    : questionCount || (currentConsensus && (consensus?.status === "blocked"
+      || (Array.isArray(consensus?.blocked) && consensus.blocked.length > 0))) ? "Needs revision"
     : currentConsensus ? "In review" : latest?.readiness_verdict === "needs_multi_lens" ? "Needs revision"
     : latest?.readiness_verdict === "ready" || currentConsensus ? "In review" : "Draft";
   const workflowStatus = workflowEvidenceStatus(workflows.length ? [...taskIds].map((taskId) =>
@@ -113,7 +115,7 @@ export function channelFlow(detail: ChannelDetail | null, threadId: string, deli
     requirement: requirements.length > 0, discussion: discussionStatus === "Converged" || ready,
     prd: ready, task: tasks.length > 0, workflow: statuses.workflow === "Completed",
   };
-  return { canonical, artifactRef, artifactDigest, revision, ready, latest, requirements,
+  return { canonical, superseded, artifactRef, artifactDigest, revision, ready, latest, requirements,
     openQuestions, questionCount, tasks, workflows, current, statuses, complete, plans: [...taskPlans, ...workflowPlans],
     hasArtifact: Boolean(artifactRef), generationError, loading: !detail };
 }
