@@ -58,6 +58,8 @@ New report templates suggest 09:00 daily for Daily brief, Fridays at 17:00 for W
 
 Saved report tasks remain in **All tasks**. Pausing preserves work in flight. Resume starts from now. Run now keeps the original cadence. Deletion retains history. Expand **Executions → Earlier reports** to read saved summaries from other sources over the last 14 days. Reports run through Schedules appear once in the execution list. Older links using `page=automations` still work.
 
+Execution details show the UTC offset at each scheduled time. During the fall clock change, use the offset to tell the two occurrences of a local time apart. The next 24 hours exclude slots before the schedule takes effect.
+
 The writable Dashboard runs the project timer even with the page closed. Use `zf workflow schedule --serve` in the project for a standalone timer or `zf workflow schedule --tick` for one reconciliation. Both share claims. With both stopped, missed times are reconciled on restart. Check receipts, skipped windows and revisions under **Executions**. Reconcile unknown outcomes before trying again. Retry failed delivery independently.
 
 Project owners authorize profiles, templates, the bot and expiring workflow permissions in `workflow.schedule_policy` in `zf.yaml`. Workflow proposals retain existing approvals. Output acceptance limits do not cap provider billing. The workflow runtime continues to own bound waits.
@@ -341,6 +343,8 @@ POST JSON to that URL. Match the first five fields exactly and replace the place
 ```
 
 Use `passed`, `failed` or `needs_input`. Missing summaries or source references return 422. Supply the missing evidence and retry. Identical callbacks count once. Conflicting results return 409. Refresh CI to investigate failures. The callback updates the original check only. Repair, approval and release require separate actions.
+
+The CI panel shows registration and result times. For **Evidence needed**, resend the same check with both `summary` and `source_ref`, then refresh the panel.
 
 #### Report a check from GitHub Actions
 

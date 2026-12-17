@@ -126,6 +126,7 @@ function Handoff({ scope }: { scope: Scope }) {
 type Check = {
   id: string; repository: string; run_id: string; step: string; check: string; head: string; checkout_id: string;
   status: string; summary?: string; failed_tests?: string[]; source_ref?: string; evidence_ref?: string;
+  created_at?: string; received_at?: string;
 };
 const modeLabels = { direct: "Direct", worker: "One worker", workflow: "Multi-role workflow" };
 const labels = { tasks: "Tasks", files: "Files", tests: "Tests", risks: "Risks", questions: "Questions", steps: "Suggested steps" };
@@ -234,9 +235,19 @@ function Checks({ scope }: { scope: Scope }) {
     {!error && !busy && !items.length && <small>{t("No CI checks for this conversation.")}</small>}
     {items.map(c => {
       const stale = c.head !== scope.head || c.checkout_id !== scope.checkoutId;
-      return <section key={c.id}>
-        <strong>{c.repository} · {c.check} · {t(c.status)}</strong>
+      const incomplete = c.status === "needs_evidence";
+      const status = incomplete ? t("Evidence needed") : c.status === "waiting" ? t("Waiting for CI") : t(c.status);
+      return <section key={c.id} className="mb-ci-check">
+        <div className="mb-ci-heading">
+          <strong>{c.repository} · {c.check}</strong>
+          <span data-state={c.status}>{status}</span>
+        </div>
         <code>{c.run_id} / {c.step} · {c.head.slice(0, 9)} {stale && t("Out of date")}</code>
+        {c.created_at && <small>{t("Check registered")} · <time dateTime={c.created_at}>{formatDateTime(c.created_at)}</time></small>}
+        {c.received_at && <small>{t("Result received")} · <time dateTime={c.received_at}>{formatDateTime(c.received_at)}</time></small>}
+        {incomplete && !stale && <p className="mb-ci-help" role="status">
+          {t("Resend the same check with both summary and source_ref, then refresh.")}
+        </p>}
         {c.summary && <p>{c.summary}</p>}
         {c.failed_tests?.map((name, i) => <code key={i}>{name}</code>)}
         <small>{c.source_ref || c.evidence_ref}</small>

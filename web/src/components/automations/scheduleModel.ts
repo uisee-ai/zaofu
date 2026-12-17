@@ -264,6 +264,7 @@ export function when(iso?: string, timezone?: string) {
     second: "2-digit",
     hour12: false,
     timeZone: timezone,
+    timeZoneName: timezone ? "longOffset" : undefined,
   });
 }
 export function scheduleRule(job: Job, zh: boolean) {
