@@ -72,6 +72,7 @@ interface AgentSessionTimelineProps {
   onAdoptResearchResult?: (card: AgentSessionCard, cardId: string) => void;
   onReplyMessage?: (message: AgentSessionMessage, threadId: string) => void;
   onPinMessage?: (message: AgentSessionMessage, threadId: string) => void;
+  inlineResponse?: { ts?: string; content: ReactNode };
   renderRunSupplement?: (run: AgentSessionRun, turn: AgentSessionTurn) => ReactNode;
   renderRunIdentity?: (run: AgentSessionRun) => ReactNode;
   providerCapabilities?: AgentProviderCapability[];
@@ -108,6 +109,7 @@ export function AgentSessionTimeline({
   onAdoptResearchResult,
   onReplyMessage,
   onPinMessage,
+  inlineResponse,
   renderRunSupplement,
   renderRunIdentity,
   providerCapabilities = [],
@@ -175,6 +177,7 @@ export function AgentSessionTimeline({
                   onAdoptResearchResult={onAdoptResearchResult}
                   onReplyMessage={onReplyMessage}
                   onPinMessage={onPinMessage}
+                  inlineResponse={thread.id === activeThread?.id ? inlineResponse : undefined}
                   renderRunSupplement={renderRunSupplement}
                   renderRunIdentity={renderRunIdentity}
                   providerCapabilities={providerCapabilities}
@@ -226,6 +229,7 @@ function ThreadPane({
   onAdoptResearchResult,
   onReplyMessage,
   onPinMessage,
+  inlineResponse,
   renderRunSupplement,
   renderRunIdentity,
   providerCapabilities,
@@ -253,6 +257,7 @@ function ThreadPane({
   onAdoptResearchResult?: (card: AgentSessionCard, cardId: string) => void;
   onReplyMessage?: (message: AgentSessionMessage, threadId: string) => void;
   onPinMessage?: (message: AgentSessionMessage, threadId: string) => void;
+  inlineResponse?: { ts?: string; content: ReactNode };
   renderRunSupplement?: (run: AgentSessionRun, turn: AgentSessionTurn) => ReactNode;
   renderRunIdentity?: (run: AgentSessionRun) => ReactNode;
   providerCapabilities: AgentProviderCapability[];
@@ -264,7 +269,7 @@ function ThreadPane({
   showRunProvider: boolean;
   thread: AgentSessionThread;
 }) {
-  const { t: uiText } = useUiPreferences();
+  const { t: uiText, language } = useUiPreferences();
   const taskConversation = !channelChatMode && thread.id.startsWith("task:");
   const [settledTurnLimit, setSettledTurnLimit] = useState(120);
   useEffect(() => setSettledTurnLimit(120), [thread.id]);
@@ -272,6 +277,13 @@ function ThreadPane({
     () => windowAgentTurns(thread.turns, settledTurnLimit),
     [settledTurnLimit, thread.turns],
   );
+  // Keep independent artifact responses in order without inventing a provider run.
+  const visible: Array<AgentSessionTurn | null> = [...turnWindow.turns];
+  if (inlineResponse) {
+    const timestamp = Date.parse(inlineResponse.ts || "");
+    const next = visible.findIndex(turn => Date.parse(turn?.ts || "") > timestamp);
+    visible.splice(next < 0 ? visible.length : next, 0, null);
+  }
   return (
     <section className="agent-session-pane" aria-label={thread.title}>
       {!compact ? (
@@ -291,7 +303,8 @@ function ThreadPane({
             Show earlier completed turns · {turnWindow.hiddenSettledCount}
           </button>
         ) : null}
-        {turnWindow.turns.length ? turnWindow.turns.map((turn) => {
+        {visible.length ? visible.map((turn) => {
+          if (!turn) return <article key="inline-response" className="agent-turn-group is-settled">{inlineResponse?.content}</article>;
           const attachedContributionIds = new Set(
             turn.cards
               .filter((card) => card.kind === "contribution" && turn.runs.some((run) => run.id === card.runId))
@@ -303,10 +316,16 @@ function ThreadPane({
             className={`agent-turn-group ${isSettledTurn(turn) ? "is-settled" : "is-active"}`}
             key={turn.id}
           >
-            {turn.user ? (
+            {channelChatMode && turn.user && (turn.user.refs?.synthesis_request_id || turn.user.refs?.consensus_review_id) ? (
+              <details className="channel-mechanics">
+                <summary>{turn.user.refs.consensus_review_id ? (language==="zh-CN" ? "独立评审请求" : "Independent review request") : (language==="zh-CN" ? "文档综合请求" : "Synthesis request")} · {timeLabel(turn.user.ts)}</summary>
+                <MarkdownText content={turn.user.content || "-"} />
+                <AttachmentChips refs={turn.user.refs} />
+              </details>
+            ) : turn.user ? (
               <div className={`agent-user-message ${turn.user.role}`}>
                 <div className="agent-message-meta">
-                  <span>{taskConversation && turn.user.label === "You" ? uiText("You") : turn.user.label}</span>
+                  <span>{channelChatMode && turn.user.label==="operator" ? (language==="zh-CN" ? "你" : "You") : taskConversation && turn.user.label === "You" ? uiText("You") : turn.user.label}</span>
                   {turn.user.origin?.channel ? (
                     <span
                       className="agent-origin-chip"
@@ -349,7 +368,11 @@ function ThreadPane({
                 ) : null}
               </div>
             ) : null}
-            {turn.runs.map((run) => (
+            {turn.runs.map((run) => channelChatMode && run.id === "route-blocked-"+turn.id
+              && run.parts.some(part=>part.refs?.routing_block==="no_target") ? (
+                <small key={run.id} className="channel-route-note">{language==="zh-CN"
+                  ? "已记录 · 未唤醒成员" : "Recorded · No member was notified"}</small>
+              ) : (
               <RunBlock
                 compact={compact}
                 contributionCards={turn.cards.filter((card) => card.kind === "contribution" && card.runId === run.id)}

@@ -102,3 +102,32 @@ test("review, cancel, submit and reopen the exact workflow from the originating 
   expect(new URL(page.url()).searchParams.get("expected_run")).toBe("run-21");
   expect(errors).toEqual([]);
 });
+
+test("Channel selects one event and revision and returns to the same PRD", async ({ page }, info) => {
+  const { errors, writes } = await installUiFixture(page);
+  await page.route("**/main-bot/overview*", route => route.fulfill({ json: {
+    project_id: "ui-review", conversation_id: "kanban-agent:ui-review", default_thread_id: "other",
+    counts: {}, threads: ["other", "orders"].map(thread_id => ({ thread_id, title: thread_id, bucket: "active" })),
+    child_activities: [], git_hooks: {},
+    pending_plan_requests: ["other-event", "orders-event"].map((event, i) => ({
+      request_id: "plan-" + i, request_event_id: event, revision: 2, thread_key: "orders",
+      subject_type: "task_create", question: i ? "Create order validation task?" : "Create delivery task?",
+      options: [{ id: "yes", label: "Create task" }, { id: "no", label: "Skip" }],
+    })),
+  } }));
+  const address = "/?project=ui-review&page=chat&focusThread=orders&requestEvent=orders-event&fromChannel=ch-orders&fromTopic=items&fromReview=prd-evt&rev=";
+  await page.goto(address + "2");
+  const card = page.locator('[data-request-event="orders-event"]');
+  await expect(card).toHaveAttribute("data-recovery-focus", "true");
+  await expect(page.locator('[data-recovery-focus="true"]')).toHaveCount(1);
+  await expect(page.locator('[data-request-event="other-event"]')).toBeVisible();
+  const back = page.getByTestId("decision-focus").getByRole("link");
+  await expect(back).toHaveAttribute("href", /channel=ch-orders&thread=items&preview=prd&review=prd-evt/);
+  await page.screenshot({ path: info.outputPath("plan-v2.png") });
+  await page.goto(address + "1");
+  await expect(card).toBeVisible();
+  await expect(page.getByTestId("decision-focus")).toContainText("unavailable", { timeout: 11000 });
+  await expect(page.locator('[data-recovery-focus="true"]')).toHaveCount(0);
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});

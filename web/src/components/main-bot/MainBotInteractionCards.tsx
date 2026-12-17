@@ -1,3 +1,4 @@
+import { ToolApprovalCard } from "./ToolApprovalCard";
 import { useEffect, useMemo, useState } from "react";
 import { useUiPreferences } from "../../app/UiPreferences";
 import {
@@ -12,7 +13,6 @@ import {
   GitBranch,
   HelpCircle,
   Play,
-  ShieldAlert,
   Sparkles,
   Square,
   SquareCheckBig,
@@ -42,20 +42,6 @@ function asRecord(val: unknown): Record<string, unknown> {
 
 function text(val: unknown): string {
   return typeof val === "string" ? val.trim() : "";
-}
-
-function teamPatch(input: unknown): string {
-  const { changes, kind, rawInput } = asRecord(input);
-  if (Array.isArray(changes)) {
-    return changes.map(change => {
-      const { path, diff, kind } = asRecord(change);
-      const dest = text(asRecord(kind).move_path) || text(asRecord(kind).movePath);
-      return [text(path) + (dest ? " → " + dest : ""), text(asRecord(kind).type), text(diff)].join("\n");
-    }).join("\n\n");
-  }
-  const raw = asRecord(rawInput);
-  if (kind === "edit" && text(raw.Path) && typeof raw.Content === "string") return text(raw.Path) + "\n" + raw.Content;
-  return "";
 }
 
 function optionRouteMeta(
@@ -190,6 +176,8 @@ function AskUserPlanCard({
       aria-label={heading}
       data-testid={isWorkflowPlan ? "mb-workflow-plan-card" : "mb-ask-user-card"}
       data-interaction-id={interaction.interaction_id}
+      data-request-event={text(req.request_event_id) || undefined}
+      data-request-revision={Number(req.revision || interaction.revision || 1)}
       data-recovery-id={interaction.interaction_id}
       data-recovery-revision={interaction.revision}
       data-recovery-digest={interaction.request_digest || ""}
@@ -383,7 +371,6 @@ export function MainBotInteractionCards({
   controller: MainBotInteractionController;
 }) {
   const { t } = useUiPreferences();
-  const [declineWordsMap, setDeclineWordsMap] = useState<Record<string, string>>({});
   const {
     askUserItems,
     proposalItems,
@@ -462,6 +449,8 @@ export function MainBotInteractionCards({
             aria-label={isWf ? t("Start Workflow Proposal") : t("Action Proposal")}
             data-testid={isWf ? "mb-workflow-start-proposal" : "mb-action-proposal-card"}
             data-action={prop.action}
+            data-request-event={prop.proposalEventId || undefined}
+            data-request-revision={prop.revision || 1}
             data-proposal-event-id={prop.proposalEventId || undefined}
             data-recovery-id={prop.linkedInteraction?.interaction_id || prop.proposalEventId}
             data-recovery-revision={prop.linkedInteraction?.revision || prop.revision || 1}
@@ -555,98 +544,9 @@ export function MainBotInteractionCards({
       })}
 
       {toolApprovalItems.map((inter) => {
-        const req = asRecord(inter.request);
-        const toolName = text(req.tool) || inter.kind || "tool_approval";
-        const provider = req.origin === "provider_tool";
-        const patch = provider && text(req.team_member) ? teamPatch(req.input) : "";
-        const command = provider ? JSON.stringify(req.input, null, 2)
-          : text(req.command) || text(req.summary) || text(req.question);
-        const declineWords = declineWordsMap[inter.interaction_id] ?? "";
         const key = `tool:${inter.interaction_id}:${inter.revision}`;
-        const busy = busyKey === key;
-        const err = errorsByKey[key] || "";
-        return (
-          <div
-            key={key}
-            className="mb-approval-card"
-            role="region"
-            aria-label={t("Approval required")}
-            data-recovery-id={inter.interaction_id}
-            data-recovery-revision={inter.revision}
-            data-recovery-digest={inter.request_digest || ""}
-            data-testid={`mb-approval-card-${inter.interaction_id}`}
-          >
-            <div className="mb-approval-head">
-              <span className="mb-approval-badge">
-                <ShieldAlert size={14} /> {t("Approval required")}
-              </span>
-              <span className="mono mb-approval-tool">
-                {[text(req.team_member), text(req.team_branch), text(req.backend), text(req.workspace), toolName].filter(Boolean).join(" · ")}
-              </span>
-            </div>
-            {patch ? <>
-              <pre className="mb-approval-cmd mono">{patch}</pre>
-              <details><summary>{t("Details")}</summary><pre className="mb-approval-cmd mono">{command}</pre></details>
-            </> : command && <pre className="mb-approval-cmd mono">{command}</pre>}
-            {err && (
-              <div className="mb-interaction-error" role="alert">
-                <AlertTriangle size={13} /> {err}
-              </div>
-            )}
-            <div className="mb-approval-actions">
-              <button
-                type="button"
-                className="mb-btn-primary mb-btn-sm"
-                data-testid="mb-approve-once-btn"
-                disabled={busy}
-                onClick={() => void onAnswerToolApproval(inter, "allow_once")}
-              >
-                <Check size={12} /> {t("Allow once")}
-              </button>
-              {(!provider || req.session_allowed === true) && (
-                <button
-                  type="button"
-                  className="mb-btn-ghost mb-btn-sm"
-                  data-testid="mb-approve-session-btn"
-                  disabled={busy}
-                  onClick={() => void onAnswerToolApproval(inter, "allow_session")}
-                >
-                  <Sparkles size={12} /> {provider ? t("Same inputs this session") : t("Allow session")}
-                </button>
-              )}
-              <div className="mb-decline-inline">
-                <input
-                  type="text"
-                  className="mb-inline-input"
-                  data-testid="mb-decline-words-input"
-                  placeholder={t("Decline with instructions (optional)…")}
-                  value={declineWords}
-                  onChange={(e) =>
-                    setDeclineWordsMap((prev) => ({
-                      ...prev,
-                      [inter.interaction_id]: e.target.value,
-                    }))
-                  }
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      void onAnswerToolApproval(inter, "decline", declineWords);
-                    }
-                  }}
-                />
-                <button
-                  type="button"
-                  className="mb-btn-danger-ghost mb-btn-sm"
-                  data-testid="mb-decline-btn"
-                  disabled={busy}
-                  onClick={() => void onAnswerToolApproval(inter, "decline", declineWords)}
-                >
-                  {t("Decline")}
-                </button>
-              </div>
-            </div>
-          </div>
-        );
+        return <ToolApprovalCard key={key + ":" + inter.request_digest} interaction={inter}
+          busy={busyKey === key} error={errorsByKey[key]} answer={onAnswerToolApproval} />;
       })}
     </>
   );

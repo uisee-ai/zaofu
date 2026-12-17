@@ -14,6 +14,7 @@ const last = (p:Person) => p.history[p.history.length-1];
 
 export function useSwarmTopic(project:string,channel:string,topic:string,enabled:boolean) {
   const scope=JSON.stringify([project,channel,topic]);
+  const drafts = useRef(new Map<string,string>());
   const [feed,setFeed]=useState<{scope:string; rows?:Swarm[]; error?:string}>();
   const [choice,choose]=useState<{scope:string; id:string}>();
   const params=new URLSearchParams(window.location.search);
@@ -42,31 +43,7 @@ export function useSwarmTopic(project:string,channel:string,topic:string,enabled
     return ()=>{++seq.current;window.clearInterval(timer);window.removeEventListener("focus",refresh);};
   },[running,refresh,enabled]);
   const swarm=rows?.find(s=>s.id===selected) || (selected ? undefined : rows?.find(s=>!s.archived) || rows?.[0]);
-  return {project,rows,swarm,refresh,error,select:(id:string)=>choose({scope,id})};
-}
-
-export function SwarmActivity({swarm,open,project}:{swarm:Swarm;open:Open;project:string}) {
-  const l=useTeamText();
-  const turns=swarm.members.flatMap(m=>m.history.filter(t=>t.message).map(t=>({m,t})))
-    .sort((a,b)=>a.t.created.localeCompare(b.t.created)).slice(-5);
-  return <section className="zs-activity" data-testid="swarm-activity">
-    <div className="zs-line"><strong>{l("团队动态","Team activity")}</strong><small>{swarm.label} · {swarm.topic}</small></div>
-    <small>{l("仅当前操作员可见。下方输入框用于频道讨论，定向任务请在 Swarm 中发送。",
-      "Private operator view. Discuss below or send a directed task in Swarm.")}</small>
-    {!turns.length && <p>{l("已关联","Linked")} {swarm.members.map(m=>"@"+m.name).join(" · ")}
-      {l("。选择成员即可接着聊。",". Select a member to continue.")}</p>}
-    {turns.map(({m,t})=><article key={t.turn_id}>
-      <div className="zs-line">
-        <button onClick={()=>open({project,parent:swarm.parent,member:m.id,turn:t.turn_id})}>
-          @{m.name} · {t.mode==="ask" ? l("只读追问","Ask") : l("执行任务","Execute")} <ArrowUpRight size={13}/>
-        </button>
-        <small>{t.accepted && l("已验收 · ","Accepted · ")}{new Date(t.created).toLocaleTimeString()}</small>
-      </div>
-      <p>{t.message}</p>
-      {t.answer ? <p>{t.answer}</p> : <small>{m.pending && last(m)===t ? l("待审批","Pending") :
-        t.active ? l("执行中","Running") : l("请在父聊天查看回执","Check the parent chat")}</small>}
-    </article>)}
-  </section>;
+  return {project,drafts:drafts.current,rows,swarm,refresh,error,select:(id:string)=>choose({scope,id})};
 }
 
 export function ChannelSwarm({feed,open,enabled}:{
@@ -85,22 +62,26 @@ export function ChannelSwarm({feed,open,enabled}:{
     {(rows.length>1 || !swarm) && <select aria-label={l("选择团队","Select team")} value={swarm?.id || ""} onChange={e=>{
       select(e.target.value);
       const url=new URL(window.location.href);
+      url.searchParams.delete("member");
       url.searchParams.set("swarm",e.target.value);
       window.history.replaceState(window.history.state,"",url);
     }}>
       {!swarm && <option disabled value="">{l("请选择团队","Select a team")}</option>}
       {rows.map(s=><option key={s.id} value={s.id}>{s.label} · {s.id.slice(-6)}{s.archived && l(" · 已归档"," · Archived")}</option>)}
     </select>}
-    {swarm && <Roster key={swarm.id} {...{project,swarm,open,enabled,refresh}}/>}
+    {swarm && <Roster key={swarm.id} drafts={feed.drafts} {...{project,swarm,open,enabled,refresh}}/>}
   </section>;
 }
 
-function Roster({project, swarm, open, enabled, refresh}:{
-  project:string; swarm:Swarm; open:Open; enabled:boolean; refresh:()=>Promise<void>;
+function Roster({project, swarm, open, enabled, refresh, drafts}:{
+  project:string; swarm:Swarm; open:Open; enabled:boolean; refresh:()=>Promise<void>;drafts:Map<string,string>;
 }) {
   const l=useTeamText();
   const active=swarm.members.filter(m=>last(m).active);
-  const [selected,pick]=useState(()=>active[0]?.id || swarm.members[0]?.id);
+  const [selected,pick]=useState(()=>{
+    const member=new URLSearchParams(window.location.search).get("member");
+    return swarm.members.find(m=>m.id===member)?.id || active[0]?.id || swarm.members[0]?.id;
+  });
   const person=swarm.members.find(m=>m.id===selected);
   const status=(m:Person)=>m.pending ? l("待审批","Pending") : last(m).active ? l("执行中","Running") :
     last(m).state==="completed" ? l("休眠","Idle") : l("已中断","Interrupted");
@@ -109,24 +90,37 @@ function Roster({project, swarm, open, enabled, refresh}:{
       <span>{swarm.archived ? l("已归档","Archived") : active.length ? l("运行中","Active") : <><Moon size={13}/>{l("休眠","Idle")}</>}</span>
     </div>
     <div className="zs-people">{swarm.members.map(m=><button key={m.id} data-testid="swarm-member" aria-pressed={m===person}
-      onClick={()=>pick(m.id)}>
+      onClick={()=>{
+        pick(m.id);
+        const url=new URL(window.location.href);
+        url.searchParams.set("member",m.id);
+        url.searchParams.set("swarm",swarm.id);
+        window.history.replaceState(window.history.state,"",url);
+      }}>
       <b>@{m.name}</b><small>{status(m)} · {m.history.length} {l("轮","turns")}</small>
     </button>)}</div>
-    {person && <MemberView key={person.id} {...{person,swarm,project,open,refresh,enabled}}/>}
+    {person && <MemberView key={person.id} {...{person,swarm,project,open,refresh,enabled,drafts}}/>}
   </>;
 }
 
-function MemberView({person, swarm, project, open, refresh, enabled}:{
-  person:Person; swarm:Swarm; project:string; open:Open; refresh:()=>Promise<void>; enabled:boolean;
+function MemberView({person, swarm, project, open, refresh, enabled,drafts}:{
+  person:Person; swarm:Swarm; project:string; open:Open; refresh:()=>Promise<void>;drafts:Map<string,string>; enabled:boolean;
 }) {
   const l=useTeamText();
-  const [text, write]=useState("");
   const [mode, choose]=useState("ask");
+  const draftKey=JSON.stringify([project,swarm.channel,swarm.topic,swarm.id,person.id,person.checkout_id,mode]);
+  const [local, update]=useState(() => ({key:draftKey, text:drafts.get(draftKey) || ""}));
+  const text=local.key===draftKey ? local.text : drafts.get(draftKey) || "";
+  function write(next:string) {
+    if(next) drafts.set(draftKey,next);
+    else drafts.delete(draftKey);
+    update({key:draftKey, text:next});
+  }
   const [busy, sending]=useState(false);
   const [error, fail]=useState("");
   const retry=useRef<{key:string;id:string}>();
   const turn=last(person);
-  const permitted=enabled && !busy && !swarm.archived && turn.state==="completed";
+  const permitted=enabled && !busy && !person.pending && !swarm.archived && turn.state==="completed";
   const visit=(row:Turn,approval?:string)=>open({project,parent:swarm.parent,member:person.id,turn:row.turn_id,approval});
   const submit=async()=>{
     if (!text.trim() || !permitted) return;
@@ -139,7 +133,8 @@ function MemberView({person, swarm, project, open, refresh, enabled}:{
       const result=await mbFetch<{ok:boolean;reason?:string}>(project,"/threads/"+encodeURIComponent(swarm.parent)+"/team",
         {method:"POST",body:{...body,request_id:retry.current.id}});
       if(!result.ok) throw new Error(result.reason);
-      write(""); choose("ask"); retry.current=undefined;
+      if (drafts.get(draftKey)===text) write("");
+      choose("ask"); retry.current=undefined;
     } catch(e) { fail(String(e)); }
     finally { await refresh(); sending(false); }
   };
@@ -157,14 +152,17 @@ function MemberView({person, swarm, project, open, refresh, enabled}:{
     </button>
   </article>;
   return <>
+    <div className="zs-scroll">
     <div className="zs-meta"><GitBranch size={14}/> {person.branch} · {person.backend==="codex-headless" ? "Codex" : "Antigravity CLI"}</div>
     {person.pending && <button className="zs-pending" data-testid="swarm-approval" onClick={()=>visit(turn,person.pending)}>
       <CircleAlert size={15}/>{l("回父聊天审批","Review in parent chat")}<ArrowUpRight size={14}/></button>}
     {person.history.length>1 && <details><summary><History size={14}/> {l("历史回合","Earlier turns")} · {person.history.length-1}</summary>
       {person.history.slice(0,-1).reverse().map(history)}</details>}
     {history(turn)}
+    </div>
     {!swarm.archived && <form onSubmit={e=>{e.preventDefault();void submit();}}>
       <div className="zs-chips">
+        <strong>@{person.name}</strong>
         <button type="button" disabled={busy} aria-pressed={mode==="ask"} onClick={()=>choose("ask")}>{l("只读追问","Ask · Read only")}</button>
         {person.role!=="review" && <button type="button" data-testid="swarm-execute" disabled={busy} aria-pressed={mode==="execute"}
           onClick={()=>choose("execute")}>{l("执行任务","Execute")}</button>}
@@ -174,7 +172,7 @@ function MemberView({person, swarm, project, open, refresh, enabled}:{
           turn.state!=="completed" ? l("请在父聊天检查中断的回合","Review the interrupted turn in the parent") : l("接着上次聊…","Continue the conversation…"))}
         onChange={e=>write(e.target.value)}/>
       <div className="zs-line">
-        <small>{mode==="ask" ? l("仅唤醒","Only") : l("修改需审批","Approval required")} @{person.name}</small>
+        <small>{mode==="ask" ? l("仅你可见 · 只唤醒","Private · Only") : l("修改需回父聊天审批","Review changes in parent chat")} @{person.name}</small>
         <button className="zs-send" data-testid="swarm-send" disabled={!permitted || !text.trim()}>
           <Send size={13}/>{mode==="ask" ? l("发送","Send") : l("确认执行","Run task")}</button>
       </div>

@@ -24,6 +24,7 @@ test("Channel decisions and Inbox links close through their source surfaces", as
     `/?project=${encodeURIComponent(projectId)}&page=channels`
       + "&channel=ch-running-decisions",
   );
+  await page.getByTestId("channel-progress-toggle").click();
   const running = page.getByTestId("channel-flow-next");
   await expect(page.getByTestId("channel-discussion-attention")).toHaveCount(0);
   await expect(page.getByTestId("channel-header-members")).toBeVisible();

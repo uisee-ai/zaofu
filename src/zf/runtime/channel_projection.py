@@ -2521,6 +2521,7 @@ def _apply_synthesis(channel: dict[str, Any], event: ZfEvent, payload: dict[str,
             break
     item = {
         "event_id": event.id,
+        "ts": event.ts,
         "thread_id": _payload_str(payload, "thread_id") or "main",
         "decision": _payload_str(payload, "decision"),
         "summary": _payload_str(payload, "summary"),
