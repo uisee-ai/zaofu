@@ -99,7 +99,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible, input:focus-visibl
 .tasks-heading h2 { font-size: var(--text-19); letter-spacing: -.02em; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-page-icon { display: grid; place-items: center; flex-shrink: 0; width: 36px; height: 36px; border-radius: 10px; color: var(--brand); background: var(--brand-subtle); }
 .project-task-count { font-size: var(--text-12); color: var(--text-tertiary); border: 1px solid var(--line); border-radius: 5px; padding: 2px 8px; white-space: nowrap; }
-.workbench-primary { display: inline-flex; gap: 6px; align-items: center; height: 26px; flex-shrink: 0; border: 1px solid var(--brand); background: var(--brand); color: var(--brand-foreground); padding: 0 8px; border-radius: 6px; font-size: var(--text-12); cursor: pointer; }
+.workbench-primary { display: inline-flex; gap: 6px; align-items: center; height: 26px; flex-shrink: 0; border: 1px solid var(--brand); background: var(--brand); color: var(--card); font-weight: 600; padding: 0 8px; border-radius: 6px; font-size: var(--text-12); cursor: pointer; }
 .workbench-toolbar { display: flex; align-items: center; gap: 4px; min-height: 44px; padding: 8px 24px; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
 .toolbar-spacer { flex: 1; }
 .workbench-search { display: flex; align-items: center; gap: 7px; padding: 0 8px; height: 26px; color: var(--text-tertiary); width: 200px; border: 1px solid var(--input); border-radius: 6px; margin-right: 2px; }

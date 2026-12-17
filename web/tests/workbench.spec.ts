@@ -461,3 +461,39 @@ test("moves a board card by drag and drop through the controlled action path", a
     page.locator('.board-column[data-column-id="in_progress"] .task-card').filter({ hasText: title }),
   ).toBeVisible({ timeout: 60_000 });
 });
+
+test("New task label has readable contrast in every workbench theme", async ({ page }) => {
+  await page.goto("/?page=board&view=board");
+  const button = page.getByRole("button", { name: "New task", exact: true });
+  await expect(button).toBeVisible();
+  const results = await button.evaluate((element) => {
+    const canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+    const luminance = (css: string) => {
+      canvas.fillStyle = css;
+      canvas.fillRect(0, 0, 1, 1);
+      const [r, g, b] = Array.from(canvas.getImageData(0, 0, 1, 1).data).map((byte) => {
+        const value = byte / 255;
+        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const root = document.documentElement;
+    root.dataset.motion = "reduce";
+    const samples = [];
+    for (const theme of ["light", "dark"]) {
+      for (const accent of ["indigo", "blue", "violet", "teal", "rose", "graphite"]) {
+        root.dataset.theme = theme;
+        root.dataset.accent = accent;
+        element.getAnimations().forEach((animation) => animation.finish());
+        const style = getComputedStyle(element);
+        const a = luminance(style.color);
+        const b = luminance(style.backgroundColor);
+        samples.push({ theme, accent, ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) });
+      }
+    }
+    return samples;
+  });
+  for (const { theme, accent, ratio } of results) {
+    expect(ratio, theme + "/" + accent).toBeGreaterThanOrEqual(4.5);
+  }
+});
