@@ -205,6 +205,35 @@ def test_web_session_control_routes_discovery_adoption_and_takeover(tmp_path: Pa
         assert client.post(release, headers=headers, json={"expected_generation": 2}).status_code == 409
         # Now automatic dispatch succeeds cleanly again
         transport.send_task("dev-lane-1", briefing, "allowed after release")
+        takeover = "/api/projects/default/roles/dev-lane-1/takeover"
+        assert client.post(takeover, headers=headers, json={}).status_code == 409
+        with pytest.raises(TakeoverLeaseError):
+            transport.send_task("dev-lane-1", briefing, "overlapping turn")
+
+        def complete(turn_id):
+            transport._ingest_notifications(
+                "dev-lane-1",
+                [{"method": "turn/completed", "params": {"threadId": "thr-web-1", "turnId": turn_id}}],
+                context=None,
+            )
+
+        complete("earlier-turn")
+        assert client.post(takeover, headers=headers, json={}).status_code == 409
+
+        def interrupt_failed(*args, **kwargs):
+            raise TimeoutError("interrupt not acknowledged")
+
+        with monkeypatch.context() as m:
+            m.setattr(transport._client, "request", interrupt_failed)
+            with pytest.raises(TakeoverLeaseError):
+                transport.request_human_takeover("dev-lane-1")
+            transport.terminate("dev-lane-1")
+            assert client.post(takeover, headers=headers, json={}).status_code == 409
+        complete("turn-1")
+        local = transport.request_human_takeover("dev-lane-1")
+        assert client.post(takeover, headers=headers, json={}).status_code == 409
+        transport.release_human_takeover("dev-lane-1", expected_generation=local["lease_generation"])
+        assert client.post(takeover, headers=headers, json={}).status_code == 200
     finally:
         transport.shutdown()
 

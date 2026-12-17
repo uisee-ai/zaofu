@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -289,7 +290,15 @@ def build_session_control_router(
 
         ctx = resolve_ctx(project_id)
         registry = RoleSessionRegistry(Path(ctx.state_dir) / "role_sessions.yaml", Path(ctx.project_root))
-        with registry._locked():
+        with ExitStack() as guard:
+            try:
+                guard.enter_context(registry.writer_lock(role_instance))
+            except TimeoutError:
+                return JSONResponse(
+                    {"ok": False, "error": "Role has an active writer. Wait for the turn or takeover to end."},
+                    status_code=409,
+                )
+            guard.enter_context(registry._locked())
             if registry.path.exists():
                 registry._load()
             meta = registry._meta.setdefault(role_instance, {})
