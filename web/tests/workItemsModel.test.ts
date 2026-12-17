@@ -226,3 +226,37 @@ check(taskOrigins(visible, task("archive", "done"))[0]?.key === "prior", "Histor
 check(taskOrigins(visible, task("done", "done")).length === 2, "Reverse lookup uses only direct membership");
 check(!taskOrigins([], task("done", "done")).length, "Revoked sources are invisible");
 console.log("Work item model checks passed");
+
+const afterDelivery = workModel(
+  [issue("week", { link: { feature_id: goal.id } })],
+  [
+    { ...goal, status: "done" },
+    { ...goal, id: "run", source: "fallback:task-contract" },
+    { ...goal, id: "PRD-REQUEST", source: "fallback:event-feature-ref" },
+    { ...goal, id: "candidate", source: "fallback:candidate-ref" },
+    { ...goal, id: "fanout", source: "fallback:fanout-ref" },
+    { ...goal, id: "trace", source: "fallback:trace-ref" },
+  ],
+  [],
+);
+check(
+  afterDelivery.features.length === 1 &&
+    afterDelivery.features[0].goal?.id === goal.id &&
+    afterDelivery.features[0].children[0]?.key === "week" &&
+    afterDelivery.features[0].delivery.signal === "done",
+  "Keep the adopted feature and its issue without turning runtime traces into product features",
+);
+
+const closedByRule = workModel(
+  [
+    issue("resolved", {
+      state: "closed",
+      link: { accepted: "v1", run_id: "resolved-run", task_ids: ["fixed"], closure_confirmed: true },
+    }),
+    issue("changed-after-close", { state: "closed", link: { accepted: "v1", task_ids: ["fixed"] } }),
+  ],
+  [],
+  [task("fixed", "done")],
+);
+check(closedByRule.issues[0].delivery.signal === "done", "A confirmed closure is not a new requirement");
+check(closedByRule.issues[1].delivery.signal === "changed", "Keep unrelated remote changes visible");

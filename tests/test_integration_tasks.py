@@ -187,6 +187,19 @@ def test_one_shot_rule_checks_every_landing_and_scope(context, monkeypatch, stat
     s.sync(binding["id"], force=True)
     assert calls == ([ref["key"]] if state == "landed" else [])
     assert s.view()["rules"][0]["status"] == ("completed" if state == "landed" else "review")
+    if state == "landed":
+        def current():
+            return next(i for i in s.view()["items"] if i["key"] == ref["key"])
+
+        assert not current()["link"].get("closure_confirmed")
+        s.client.rows[0].update(state="closed", updated_at="2026-12-17T00:31:00Z")
+        s.sync(binding["id"], force=True)
+        assert current()["link"]["closure_confirmed"]
+        assert current()["link"]["accepted"] != current()["digest"]
+        s.client.rows[0].update(title="Changed", updated_at="2026-12-17T00:32:00Z")
+        s.sync(binding["id"], force=True)
+        assert not current()["link"].get("closure_confirmed")
+        assert calls == [ref["key"]]
 
 
 def test_responsible_agent_bound_to_review_and_approval(context):

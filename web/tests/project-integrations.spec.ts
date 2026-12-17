@@ -486,7 +486,8 @@ test("Open a linked goal from an issue and inspect the selected task's design an
   await page.route("**/ui-review/tasks/UI-104", (route) =>
     route.fulfill({
       json: {
-        task: { id: "UI-104", verify_state: "pending" },
+        task: { id: "UI-104", status: "done", verify_state: "passed" },
+        evidence: { commit: "d".repeat(40), verified_at: "2026-12-17T04:00:00Z" },
         contract: { spec_ref: "docs/calendar.md", acceptance_criteria: ["Select any weekday"] },
         deliverables: [{ name: "calendar.spec.ts", sha256: "f00" }],
       },
@@ -503,8 +504,12 @@ test("Open a linked goal from an issue and inspect the selected task's design an
   await expect(work.getByText("docs/calendar.md")).toBeVisible();
   await expect(work.getByText("Select any weekday")).toBeVisible();
   await expect(work.getByText(/calendar.spec.ts/)).toBeVisible();
+  await expect(work.getByText("已验证提交")).toBeVisible();
+  await expect(work.getByText("d".repeat(40))).toBeVisible();
+  await expect(work.getByText("落地提交")).toHaveCount(0);
   await work.getByRole("combobox", { name: "任务证据" }).selectOption("UI-105");
   await expect(work.getByText("docs/calendar.md")).toHaveCount(0);
+  await expect(work.getByText("d".repeat(40))).toHaveCount(0);
   expect(actions.every((op) => op === "detail")).toBe(true);
   expect(errors).toEqual([]);
 });

@@ -791,7 +791,7 @@ def apply_flow_submit(
         entry_payload = {
             **payload,
             "pdd_id": correlation_id,
-            "feature_id": correlation_id,
+            "feature_id": invoke_payload.get("feature_id") or correlation_id,
             "workflow_run_id": correlation_id,
             "trace_id": correlation_id,
             "flow_kind": kind,
@@ -923,6 +923,8 @@ def _submit_payload_to_workflow_invoke(payload: dict[str, Any]) -> dict[str, Any
         "requested_by": str(payload.get("requested_by") or "zf-cli"),
         "reason": str(payload.get("reason") or "workflow submit accepted"),
         "source": "workflow-submit",
+        **({"feature_id": source_refs["feature_id"], "pdd_id": source_refs["integration_review"]}
+           if source_refs.get("integration_review") and source_refs.get("feature_id") else {}),
         **({"software_program_ref": dict(payload["software_program_ref"])} if payload.get("software_program_ref") else {}),
         "source_refs": dict(source_refs),
         "workflow_input_manifest_ref": str(payload.get("workflow_input_manifest_ref") or ""),

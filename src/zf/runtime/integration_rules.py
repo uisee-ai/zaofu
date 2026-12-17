@@ -14,6 +14,22 @@ def content(item, label):
     )
 
 
+def confirmed_closure(rule, binding, item, link):
+    """Recognize a completed close on readback without changing the reviewed write grant."""
+    return (
+        item["state"] == "closed"
+        and rule.get("action") == "close"
+        and rule.get("status") == "completed"
+        and rule.get("binding") == binding["id"]
+        and rule.get("source_revision") == binding["revision"]
+        and rule.get("account_revision") == binding["account_revision"]
+        and rule.get("kind") == item["kind"]
+        and rule.get("task") == link.get("task_id", "")
+        and all(rule.get(k, "") == link.get(k, "") for k in ("run_id", "request_id", "feature_id", "agent_id"))
+        and content({**item, "state": "open"}, rule["label"]) == rule["content"]
+    )
+
+
 def configure(s, account, binding, item, link, state, body):
     key = item["key"]
     previous = state["rules"].get(key)

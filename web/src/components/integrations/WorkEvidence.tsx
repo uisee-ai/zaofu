@@ -126,6 +126,11 @@ function TaskArtifacts({ task, project }: { task: Task; project: string }) {
   const criteria = Array.isArray(contract?.acceptance_criteria)
     ? contract.acceptance_criteria.filter((c) => typeof c === "string").join("\n")
     : "";
+  const commit = data?.evidence?.commit;
+  const verifiedCommit =
+    data?.task.status === "done" && data.evidence?.verified_at && typeof commit === "string" && /^[a-f0-9]{40}([a-f0-9]{24})?$/.test(commit)
+      ? commit
+      : "";
   const refs = [
     ["PRD", contract?.prd_ref || contract?.product_contract_ref],
     ["Spec", contract?.spec_ref],
@@ -135,6 +140,7 @@ function TaskArtifacts({ task, project }: { task: Task; project: string }) {
     [t("验证方式", "Verification method"), contract?.verification],
     [t("验证状态", "Verification"), data?.task.verify_state || task.verify_state],
     [t("评审状态", "Judgment"), data?.task.judge_state || task.judge_state],
+    [t("已验证提交", "Verified commit"), verifiedCommit],
     [t("落地提交", "Landed commit"), task.landing?.final_commit],
     ["Run", data?.execution?.workflow_run_id || task.task_card?.execution?.workflow_run_id],
     [t("工作流请求", "Workflow request"), data?.execution?.request_id || task.task_card?.execution?.request_id],

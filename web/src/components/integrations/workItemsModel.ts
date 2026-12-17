@@ -88,7 +88,7 @@ function tasksDelivery(tasks: Task[]): Delivery | undefined {
 }
 function issueDelivery(item: RemoteItem, tasks: Task[]): Delivery {
   const current = tasksDelivery(tasks);
-  if (item.link.accepted && item.link.accepted !== item.digest) {
+  if (item.link.accepted && item.link.accepted !== item.digest && !item.link.closure_confirmed) {
     return { stage: "triage", signal: "changed", attention: true };
   }
   if (item.link.scope_conflict) return { stage: "review", signal: "blocked", attention: true };
@@ -217,7 +217,9 @@ export function workModel(items: RemoteItem[], goals: Feature[], tasks: Task[], 
     };
   });
   const byFeature = indexBy(issues, (row) => row.item?.link.feature_id);
-  const features: WorkRow[] = goals.map((goal) => {
+  // Runtime references are navigable on the delivery page, but do not create product features.
+  const visibleGoals = goals.filter((goal) => !goal.source?.startsWith("fallback:") || byFeature.has(goal.id));
+  const features: WorkRow[] = visibleGoals.map((goal) => {
     const members = byFeature.get(goal.id) ?? [];
     const related = uniqueTasks([...members.flatMap((row) => row.tasks), ...(byGoal.get(goal.id) ?? [])]);
     for (const task of related) linked.add(task.id);

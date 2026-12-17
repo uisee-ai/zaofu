@@ -199,7 +199,9 @@ def _features(state_dir: Path, delivery_features: list[dict] | None = None, *, c
     path = state_dir / "feature_list.json"
     if path.exists():
         fs = FeatureStore(path)
-        for f in fs.list_all():
+        for f in fs.list_all_with_archive():
+            if f.id in seen:
+                continue
             rows.append({
                 "id": f.id,
                 "title": f.title,

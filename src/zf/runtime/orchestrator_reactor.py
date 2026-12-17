@@ -39,6 +39,7 @@ from zf.runtime.cli_command import zf_cli_cmd
 from zf.runtime.durable_call_workflow import DurableCallWorkflowMixin
 from zf.runtime.feature_completion import close_feature_if_all_tasks_done
 from zf.runtime.goal_terminal_settlement import (
+    record_verified_candidate,
     select_candidate_terminal_tasks,
     successful_task_ids_before_terminal,
 )
@@ -4503,6 +4504,7 @@ class EventReactorMixin(
                     fallback_assignee=task.assigned_to or "",
                     reason=f"task {task.id} done after candidate {event.type}",
                 )
+        record_verified_candidate(self.task_store, events, event)
         if not moved:
             return None
         return WorkflowRuntimeDecision(

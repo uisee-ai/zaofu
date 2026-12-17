@@ -505,6 +505,11 @@ class ProjectIntegrations:
                         }
                     },
                 }
+                if rule := state["rules"].get(key):
+                    from zf.runtime.integration_rules import confirmed_closure
+
+                    if confirmed_closure(rule, binding, row, link):
+                        row["link"]["closure_confirmed"] = True
                 prior = found.get(key)
                 if prior and (prior["revision"], prior["freshness"] == "current") >= (
                     row["revision"],

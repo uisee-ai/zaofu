@@ -417,6 +417,7 @@
   min-width: 0;
 }
 .wi-related button > :last-child {
+  flex-shrink: 0;
   text-align: right;
   max-width: 45%;
 }

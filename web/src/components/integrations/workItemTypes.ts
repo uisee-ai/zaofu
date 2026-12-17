@@ -38,6 +38,7 @@ export type RemoteItem = {
     request_id?: string;
     run_id?: string;
     accepted?: string;
+    closure_confirmed?: boolean;
     route?: string;
     history?: {
       request_id: string;

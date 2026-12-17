@@ -106,7 +106,7 @@ def prepare(s, item, link, body):
             feature_id=reviewed["feature_id"],
         )
         snapshot = {**reviewed, "contract": {k: v for k, v in asdict(contract).items() if v}}
-        write_sidecar_json(
+        review_source = write_sidecar_json(
             s.state,
             ref,
             snapshot,
@@ -132,10 +132,12 @@ def prepare(s, item, link, body):
             state_dir=s.state,
             source_refs={
                 "integration_review": request_id,
+                "source_digest": review_source["sha256"],
+                "integration_item_digest": item["digest"],
                 **({"responsible_agent": agent} if agent else {}),
                 **{
                     k: reviewed[k]
-                    for k in ("source_key", "source_revision", "source_digest", "work_type", "feature_id")
+                    for k in ("source_key", "source_revision", "work_type", "feature_id")
                 },
             },
         )

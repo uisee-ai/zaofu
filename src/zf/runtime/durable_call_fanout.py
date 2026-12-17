@@ -1255,7 +1255,9 @@ class DurableCallFanoutMixin(WriterFanoutRetryMixin):
                 causation_id=causation_id,
                 prompt_kind="fanout_child",
             ):
-                prepared[child.child_id] = {"skip": True, "run_id": run_id}
+                # A respawn can pass the next liveness check without a registered
+                # operation. Park this task until a new fanout attempt owns it.
+                prepared[child.child_id] = {"skip": True, "dispatch_deferred": True, "run_id": run_id}
                 continue
             try:
                 prepared[child.child_id] = self._prepare_writer_fanout_child_operation(

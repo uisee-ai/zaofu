@@ -144,7 +144,7 @@ export function WorkDetail({
         <>
           {tab === "summary" && (
             <>
-              {detail.dirty && (
+              {detail.dirty && !item.link.closure_confirmed && (
                 <details open>
                   <summary>{t("需求已变化，请复核", "Changed since acceptance")}</summary>
                   <pre>{JSON.stringify(detail.previous, null, 2)}</pre>

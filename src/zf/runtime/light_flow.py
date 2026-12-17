@@ -266,14 +266,20 @@ def maybe_synthesize_light_task_map(
         flow_kind=flow_kind,
         ready_plan_ports=ready_plan_ports,
     )
-    from zf.runtime.light_flow_contract import inherit_light_task_contract
+    from zf.runtime.light_flow_contract import inherit_integration_requirement, inherit_light_task_contract
 
     try:
-        inherit_light_task_contract(
-            task_map, task_store=task_store,
-            task_id=str(event.task_id or payload.get("task_id") or ""),
-            source_refs=workflow_refs.get("source_refs") or {},
-        )
+        source_refs = workflow_refs.get("source_refs") or {}
+        if source_refs.get("integration_review") and not source_refs.get("task_contract_digest"):
+            inherit_integration_requirement(task_map, state_dir=state_dir, payload=payload)
+            if task_map.get("feature_id"):
+                workflow_refs["feature_id"] = task_map["feature_id"]
+        else:
+            inherit_light_task_contract(
+                task_map, task_store=task_store,
+                task_id=str(event.task_id or payload.get("task_id") or ""),
+                source_refs=source_refs,
+            )
     except ValueError as exc:
         prior = next((item for item in events if item.type == "run.goal.blocked"
                       and item.causation_id == event.id

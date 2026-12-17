@@ -16,6 +16,8 @@ _WORKFLOW_IDENTITY_KEYS = tuple(dict.fromkeys((
     "request_id",
     "run_id",
     "workflow_run_id",
+    "pdd_id",
+    "feature_id",
     "flow_kind",
     "request_kind",
     "workflow_request_ref",
