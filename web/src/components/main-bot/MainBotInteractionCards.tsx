@@ -32,6 +32,7 @@ import type {
   MainBotInteractionController,
 } from "./useMainBotInteractions";
 import type { MainBotWorkflowPreviewTarget } from "./types";
+import { ProjectWriteApproval, projectWriteInput } from "./ProjectWriteApproval";
 import { openChatWorkflow } from "./mainBotWorkflowModel";
 
 function asRecord(val: unknown): Record<string, unknown> {
@@ -377,8 +378,9 @@ function AskUserPlanCard({
 }
 
 export function MainBotInteractionCards({
-  controller, prdTitle,
+  controller, prdTitle, projectId,
 }: {
+  projectId?: string;
   prdTitle?: string;
   controller: MainBotInteractionController;
 }) {
@@ -558,24 +560,36 @@ export function MainBotInteractionCards({
         const req = asRecord(inter.request);
         const toolName = text(req.tool) || inter.kind || "tool_approval";
         const provider = req.origin === "provider_tool";
+        const key = `tool:${inter.interaction_id}:${inter.revision}`;
+        const busy = busyKey === key;
+        const err = errorsByKey[key] || "";
+        const card = {
+          className: "mb-approval-card",
+          role: "region",
+          "aria-label": t("Approval required"),
+          "data-recovery-id": inter.interaction_id,
+          "data-recovery-revision": inter.revision,
+          "data-recovery-digest": inter.request_digest || "",
+          "data-testid": `mb-approval-card-${inter.interaction_id}`,
+        };
+        const file = projectWriteInput(req);
+        if (file && projectId) {
+          return (
+            <div key={JSON.stringify([projectId, key, inter.request_digest])} {...card}>
+              <ProjectWriteApproval
+                input={file} projectId={projectId} workspace={text(req.workspace) || projectId}
+                backend={text(req.backend)} busy={busy} error={err}
+                onDecision={(decision, words) => onAnswerToolApproval(inter, decision, words)}
+              />
+            </div>
+          );
+        }
         const patch = provider && text(req.team_member) ? teamPatch(req.input) : "";
         const command = provider ? JSON.stringify(req.input, null, 2)
           : text(req.command) || text(req.summary) || text(req.question);
         const declineWords = declineWordsMap[inter.interaction_id] ?? "";
-        const key = `tool:${inter.interaction_id}:${inter.revision}`;
-        const busy = busyKey === key;
-        const err = errorsByKey[key] || "";
         return (
-          <div
-            key={key}
-            className="mb-approval-card"
-            role="region"
-            aria-label={t("Approval required")}
-            data-recovery-id={inter.interaction_id}
-            data-recovery-revision={inter.revision}
-            data-recovery-digest={inter.request_digest || ""}
-            data-testid={`mb-approval-card-${inter.interaction_id}`}
-          >
+          <div key={key} {...card}>
             <div className="mb-approval-head">
               <span className="mb-approval-badge">
                 <ShieldAlert size={14} /> {t("Approval required")}
