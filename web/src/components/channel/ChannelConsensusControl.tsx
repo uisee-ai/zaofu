@@ -96,11 +96,11 @@ export function ChannelConsensusControl({ selection, artifactRef, consensus, act
           <button className="icon-button primary" type="submit" disabled={disabled || !blocker.trim()}>提交修改意见</button>
         </div>
       </form> : <div className="prd-decision-bar">
-        <span>{!actionReady ? "当前为只读会话" : unassessed ? "尚未评估就绪度，暂不能批准" : "仅确认此版本，任务与执行另行审批"}</span>
+        <span>{!actionReady ? "当前为只读会话" : unassessed ? "尚未评估就绪度，暂不能批准" : `仅确认 v${selection.revision} 的需求范围，不会创建任务或开始执行`}</span>
         <button className="icon-button" type="button" disabled={disabled} onClick={() => { setEditing(true); setErrorMessage(""); }}>要求修改</button>
         <button className="icon-button primary" type="button" data-testid="channel-approve-prd"
           disabled={disabled || unassessed || (needsRisk && (!readiness || !accepted || Boolean(error))) || (planningOnly && accepted && (!readiness || Boolean(error)))}
-          onClick={() => void submit("confirm")}>{needsRisk || (planningOnly && accepted) ? "接受风险并确认" : "批准 PRD"}</button>
+          onClick={() => void submit("confirm")}>{needsRisk || (planningOnly && accepted) ? "接受风险并确认" : `批准 PRD v${selection.revision}`}</button>
       </div>}
   </div>;
 }

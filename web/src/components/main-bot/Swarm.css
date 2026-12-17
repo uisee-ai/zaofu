@@ -39,8 +39,5 @@
 .channel-page-chat .channel-drawer:has(.zs-drawer) {max-height:none}
 .zs-drawer form {position:sticky;bottom:0;background:var(--surface-1);box-shadow:0 -10px 12px var(--surface-1)}
 @media (max-width:680px) {
-  .channel-page-chat:has(.zs-drawer) .channel-flow {display:none}
-  .channel-page-chat:has(.zs-drawer) .channel-main {visibility:hidden}
-  .channel-page-chat .channel-drawer:has(.zs-drawer) {width:100%;box-shadow:none}
   .zs-drawer {padding:0 4px}
 }

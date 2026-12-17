@@ -67,9 +67,8 @@ def _project_operator_requests(
         event_id = _event_id(event)
         ts = _event_ts(event)
 
-        if etype == "channel.consensus.proposed":
-            if review := prd_reviews.get(event_id):
-                put_inbox_item(items, review["id"], review)
+        if review := prd_reviews.get(event_id):
+            put_inbox_item(items, review["id"], review)
             continue
 
         if etype in {INBOX_ITEM_READ, INBOX_ALL_READ}:

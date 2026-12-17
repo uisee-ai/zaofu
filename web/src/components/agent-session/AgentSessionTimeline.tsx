@@ -269,7 +269,7 @@ function ThreadPane({
   showRunProvider: boolean;
   thread: AgentSessionThread;
 }) {
-  const { t: uiText } = useUiPreferences();
+  const { t: uiText, language } = useUiPreferences();
   const taskConversation = !channelChatMode && thread.id.startsWith("task:");
   const [settledTurnLimit, setSettledTurnLimit] = useState(120);
   useEffect(() => setSettledTurnLimit(120), [thread.id]);
@@ -316,10 +316,16 @@ function ThreadPane({
             className={`agent-turn-group ${isSettledTurn(turn) ? "is-settled" : "is-active"}`}
             key={turn.id}
           >
-            {turn.user ? (
+            {channelChatMode && turn.user && (turn.user.refs?.synthesis_request_id || turn.user.refs?.consensus_review_id) ? (
+              <details className="channel-mechanics">
+                <summary>{turn.user.refs.consensus_review_id ? (language==="zh-CN" ? "独立评审请求" : "Independent review request") : (language==="zh-CN" ? "文档综合请求" : "Synthesis request")} · {timeLabel(turn.user.ts)}</summary>
+                <MarkdownText content={turn.user.content || "-"} />
+                <AttachmentChips refs={turn.user.refs} />
+              </details>
+            ) : turn.user ? (
               <div className={`agent-user-message ${turn.user.role}`}>
                 <div className="agent-message-meta">
-                  <span>{taskConversation && turn.user.label === "You" ? uiText("You") : turn.user.label}</span>
+                  <span>{channelChatMode && turn.user.label==="operator" ? (language==="zh-CN" ? "你" : "You") : taskConversation && turn.user.label === "You" ? uiText("You") : turn.user.label}</span>
                   {turn.user.origin?.channel ? (
                     <span
                       className="agent-origin-chip"
@@ -362,7 +368,11 @@ function ThreadPane({
                 ) : null}
               </div>
             ) : null}
-            {turn.runs.map((run) => (
+            {turn.runs.map((run) => channelChatMode && run.id === "route-blocked-"+turn.id
+              && run.parts.some(part=>part.refs?.routing_block==="no_target") ? (
+                <small key={run.id} className="channel-route-note">{language==="zh-CN"
+                  ? "已记录 · 未唤醒成员" : "Recorded · No member was notified"}</small>
+              ) : (
               <RunBlock
                 compact={compact}
                 contributionCards={turn.cards.filter((card) => card.kind === "contribution" && card.runId === run.id)}

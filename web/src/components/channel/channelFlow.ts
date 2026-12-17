@@ -58,13 +58,20 @@ export function channelFlow(detail: ChannelDetail | null, threadId: string, deli
   const evidence = delivery?.revision === revision && digest(delivery.artifact_digest) === digest(artifactDigest) ? delivery : undefined;
   const runs = (evidence?.runs ?? []).filter((row) => taskIds.has(row.task_id));
   const workflows: Row[] = [...requests, ...results, ...runs];
-  const requirements = (detail?.messages ?? detail?.recent_messages ?? [])
+  const inputs = (detail?.messages ?? detail?.recent_messages ?? [])
     .map((row) => row as Row)
     .filter((row) => inThread(row, threadId) && (row.role === "user" || row.member_id === "operator"));
   const discussion = detail?.discussions?.[threadId];
   const attention = detail?.discussion_attention?.[threadId];
   const discussionState = flowText(attention?.state) || flowText(discussion?.state);
   const hasDiscussion = Boolean(discussionState && discussionState !== "idle");
+  const origin = flowText(discussion?.requirement_message_id);
+  const requirements = inputs.filter(row => {
+    const refs = row.refs as Row | undefined;
+    if (refs?.synthesis_request_id || refs?.consensus_review_id) return false;
+    if (origin) return flowText(row.message_id) === origin || Boolean(refs?.explicit_discussion_start);
+    return Boolean(refs?.explicit_discussion_start || hasDiscussion || artifactRef);
+  });
   const taskPlans = (evidence?.plans ?? []).filter((row) => row.subject_type === "task_create");
   const workflowPlans = (evidence?.plans ?? []).filter((row) => row.subject_type === "task_workflow" && taskIds.has(row.task_id));
   const planning = evidence?.planning;
@@ -76,7 +83,7 @@ export function channelFlow(detail: ChannelDetail | null, threadId: string, deli
     && Number(consensus?.prd_revision || 0) === revision;
   const discussionStatus = questionCount || discussionState === "needs_input" ? "Awaiting input"
     : ["blocked", "failed", "cancelled"].includes(discussionState) ? "Needs attention"
-    : activeDiscussion ? "Discussing" : ["ready", "completed", "awaiting_consensus"].includes(discussionState) ? "Converged"
+    : ready ? "Converged" : activeDiscussion ? "Discussing" : ["ready", "completed", "awaiting_consensus"].includes(discussionState) ? "Converged"
     : hasDiscussion ? "Unknown" : "Not started";
   const generationError = ["blocked", "failed"].includes(flowText(synthesisRequest?.status))
     ? flowText(synthesisRequest?.reason) || flowText(synthesisRequest?.contract_error) || "PRD generation failed"
@@ -109,13 +116,13 @@ export function channelFlow(detail: ChannelDetail | null, threadId: string, deli
     task: tasks.length ? "Created" : taskPlans.length ? taskPlans.some((row) => row.status === "needs_revision") ? "Needs revision" : "Awaiting approval"
       : planning?.status && planningTask === "task" ? planningStatus : ready ? "Ready to plan" : "Not created",
     workflow: workflows.length ? workflowStatus : workflowPlans.length ? workflowPlans.some((row) => row.status === "needs_revision") ? "Needs revision" : "Awaiting approval"
-      : planning?.status && planningTask === "workflow" ? planningStatus : "Unknown",
+      : planning?.status && planningTask === "workflow" ? planningStatus : tasks.length || !detail ? "Unknown" : "Not started",
   };
   const complete: Record<ChannelFlowNode, boolean> = {
-    requirement: requirements.length > 0, discussion: discussionStatus === "Converged" || ready,
+    requirement: requirements.length > 0, discussion: discussionStatus === "Converged",
     prd: ready, task: tasks.length > 0, workflow: statuses.workflow === "Completed",
   };
-  return { canonical, superseded, artifactRef, artifactDigest, revision, ready, latest, requirements,
+  return { canonical, superseded, artifactRef, artifactDigest, revision, ready, latest, requirements, inputs,
     openQuestions, questionCount, tasks, workflows, current, statuses, complete, plans: [...taskPlans, ...workflowPlans],
     hasArtifact: Boolean(artifactRef), generationError, loading: !detail };
 }

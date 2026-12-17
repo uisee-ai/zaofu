@@ -308,6 +308,7 @@ def test_delivery_joins_current_prd_tasks_plans_and_run_states():
     ]
     view = delivery_evidence(events, channel, "main", prd)
     assert len(view["plans"]) == 1
+    assert view["plans"][0]["event_id"] == events[0].id
     assert [row["status"] for row in view["runs"]] == ["queued"]
     for kind, status in [("run.admission.admitted", "running"), ("run.paused", "paused"), ("run.resumed", "running"), ("run.cancelled", "cancelled")]:
         events.append(event(kind, {"run_id": "run2"}, task_id="T2"))
@@ -334,7 +335,8 @@ def test_proposal_stays_awaiting_approval_after_plan_answer():
     event = ZfEvent(type="kanban.agent.action.proposed", actor="web", payload={"proposal": {
         "proposal_id": "proposal", "valid": True, "action": "create-task", "payload": {"channel_authority": authority}}})
     view = delivery_evidence([event], {"channel_id": "ch-a"}, "main", prd)
-    assert view["plans"] == [{"request_id": "proposal", "task_id": "", "subject_type": "task_create", "status": "awaiting_approval"}]
+    assert view["plans"] == [{"event_id": event.id, "revision": 1, "agent_thread": "",
+                              "request_id": "proposal", "task_id": "", "subject_type": "task_create", "status": "awaiting_approval"}]
 
 
 @pytest.mark.parametrize("fault", ["none", "content", "channel", "thread", "revision", "binding"])

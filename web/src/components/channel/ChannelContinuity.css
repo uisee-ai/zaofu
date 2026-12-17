@@ -1,0 +1,95 @@
+.channel-public { display: contents; }
+.channel-public[hidden] { display: none; }
+.channel-private {
+  width: min(100%, 860px);
+  margin: 0 auto;
+  padding: 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+}
+.channel-private > .zs-line, .channel-audience {
+  color: var(--muted-foreground);
+  font-size: var(--text-12);
+}
+.channel-private .zs-drawer {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0;
+}
+.channel-private .zs-people { margin: 8px 0; }
+.channel-private .zs-people button { flex-basis: 120px; display: flex; align-items: center; justify-content: space-between; }
+.channel-private .zs-scroll { flex: 1; min-height: 100px; overflow: auto; padding: 4px; }
+.channel-private .zs-drawer form { position: static; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); padding: 10px; box-shadow: none; }
+.channel-private .zs-drawer textarea { background: transparent; border-color: transparent; }
+.channel-private .zs-drawer form:focus-within { border-color: var(--brand); }
+.channel-private .zs-drawer .zs-question { width: fit-content; margin-left: auto; max-width: 88%; background: var(--surface); }
+.channel-audience { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 5px; }
+.channel-audience button, .channel-current button {
+  display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; background: transparent;
+  border: 0; border-radius: 6px; color: var(--brand); font: inherit; cursor: pointer;
+}
+.channel-audience button:hover, .channel-current button:hover { background: var(--surface); }
+.board-panel[data-page="channels"] .channel-shell-header { padding: 10px 20px; gap: 8px; align-items: center; }
+.channel-current { display: flex; align-items: center; gap: 6px; font-size: var(--text-12); flex-wrap: wrap; color: var(--muted-foreground); }
+.channel-current button { color: var(--muted-foreground); }
+.channel-current button.is-next { color: var(--brand); font-weight: 550; background: color-mix(in oklab, var(--brand) 7%, var(--panel)); }
+.channel-current button[aria-expanded=true] { color: var(--text); background: var(--surface); }
+.channel-current .channel-flow-error { margin: 0; }
+.channel-page-chat .channel-flow { max-height: 36vh; overflow: auto; }
+.channel-page-chat .channel-flow[hidden] { display: none; }
+.channel-page-chat .channel-flow .channel-flow-summary { padding-block: 6px; }
+.channel-page-chat .agent-turn-group .channel-mechanics {
+  font-size: var(--text-12); color: var(--muted-foreground); padding: 6px 0; overflow-wrap: anywhere;
+}
+.channel-mechanics summary { cursor: pointer; }
+.channel-page-chat .channel-shell-header { border-bottom: 1px solid var(--line-soft); }
+.channel-page-chat .channel-header-actions .channel-prd-open { background: none; border-color: transparent; }
+.channel-page-chat .channel-header-actions .channel-prd-open[aria-pressed=true] { background: var(--surface); }
+.channel-page-chat .channel-title-row { flex-wrap: wrap; }
+.channel-page-chat .channel-header-actions .channel-member-stack-button { font-size: var(--text-12); }
+.channel-page-chat .channel-drawer-header h3 { font-size: var(--text-14); }
+.channel-mobile-users { display: none; }
+@media (max-width: 900px) {
+  .board-panel[data-page="channels"] .channel-shell-header { flex-direction: row; flex-wrap: wrap; padding: 6px 10px; gap: 4px; }
+  .channel-page-chat .channel-header-actions { width: auto; max-width: 100%; gap: 0; margin-left: auto; }
+  .channel-page-chat .channel-header-actions .channel-member-stack-avatars,
+  .channel-page-chat .channel-header-actions .channel-tool-button > span:not(:last-child),
+  .channel-page-chat .channel-header-actions .channel-tool-button[aria-label="Swarm"] span,
+  .channel-page-chat .channel-header-actions .channel-prd-open span { display: none; }
+  .channel-page-chat .channel-mobile-users { display: block; }
+  .channel-page-chat .channel-header-actions .channel-tool-button { padding: 6px; }
+  .channel-page-chat .channel-heading-stack { min-width: 0; flex: 1 1 auto; }
+  .channel-page-chat .channel-main:has(.prd-response dialog[open]) .channel-composer,
+  .channel-page-chat .channel-main:has(.prd-response dialog[open]) .channel-scroll-latest { display:none; }
+  .channel-page-chat .prd-response dialog:not(:modal) .channel-document-body { max-height: 54dvh; }
+  .channel-private .zs-drawer form { padding: 8px; }
+  .channel-private .zs-drawer textarea { margin-block: 2px; }
+  .channel-private .zs-chips strong { font-size: var(--text-13); }
+  .channel-private { padding: 8px 12px; }
+  .channel-private .zs-drawer textarea { font-size: 16px; }
+  .channel-private .zs-people { max-height: 105px; overflow: auto; }
+}
+
+.channel-audience { padding: 6px 12px 0; }
+.channel-route-note { color: var(--muted-foreground); align-self: flex-end; text-align: right; font-size: var(--text-12); }
+.channel-page-chat .channel-private .zs-people button:not([aria-pressed="true"]) { border-color: var(--line); }
+.channel-page-chat .channel-private .zs-people button[aria-pressed="true"] { background: color-mix(in oklab,var(--brand) 7%,var(--panel)); }
+@media (max-width: 680px) {
+  .board-panel[data-page="channels"] .channel-composer-input { min-height: 40px; }
+  .board-panel[data-page="channels"] .channel-composer { margin-block: 4px 8px; }
+  .channel-audience { padding-top: 3px; margin-bottom: 0; }
+  .channel-page-chat .channel-header-actions { flex-shrink: 0; }
+  .channel-page-chat .channel-title-button h2 { font-size: var(--text-15); }
+  .board-panel[data-page="channels"] .channel-title-row { flex-wrap: nowrap; gap: 6px; }
+  .channel-page-chat .channel-switcher-wrap { flex: 1 1 auto; }
+  .channel-page-chat .channel-title-button { min-width: 0; }
+  .channel-current { gap: 3px; flex-shrink: 0; max-width: 62%; justify-content: flex-end; }
+  .channel-current button { padding: 3px 6px; }
+  .channel-audience { gap: 4px; }
+}

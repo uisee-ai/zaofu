@@ -76,6 +76,7 @@ test("Channel product contract stays durable across Web actions and reload", asy
   page.on("pageerror", (error) => consoleErrors.push(error.message));
 
   await openChannel(page, id);
+  await page.getByTestId("channel-progress-toggle").click();
   const discussionAttention = page.getByTestId("channel-flow-discussion");
   await expect(page.getByTestId("channel-discussion-attention")).toHaveCount(0);
   await expect(page.getByTestId("channel-header-members")).toBeVisible();
@@ -193,7 +194,7 @@ test("Channel product contract stays durable across Web actions and reload", asy
 
   await page.getByTestId("channel-flow-prd").click();
   await expect(page.locator(".channel-page")).toContainText(
-    "仅确认此版本",
+    "不会创建任务或开始执行",
   );
   await page.getByRole("button", { name: "批准 PRD" }).click();
   await expect.poll(async () => {

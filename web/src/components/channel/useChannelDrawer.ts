@@ -8,7 +8,7 @@ export function useChannelDrawer<T extends string>(projectId: string, channelId:
     const preview = params.get("preview");
     return params.get("page") === "channels" && params.get("project") === projectId
       && params.get("channel") === channelId && (!params.get("thread") || params.get("thread") === threadId)
-      && (preview === "prd" || preview === "swarm") ? preview as T : null;
+      && (preview === "prd" || preview === "swarm" || preview === "attention") ? preview as T : null;
   };
   const [selection, setSelection] = useState(() => ({ scope, drawer: fromLocation() }));
   if (selection.scope !== scope) setSelection({ scope, drawer: fromLocation() });
@@ -26,7 +26,7 @@ export function useChannelDrawer<T extends string>(projectId: string, channelId:
       || url.searchParams.get("channel") !== channelId) return;
     url.searchParams.delete("review");
     if (value !== "prd") url.searchParams.delete("reader");
-    if (value !== "swarm") url.searchParams.delete("swarm");
+    if (value !== "swarm") { url.searchParams.delete("swarm"); url.searchParams.delete("member"); }
     if (value === "prd" || value === "swarm") {
       url.searchParams.set("preview", value);
       url.searchParams.set("thread", threadId);

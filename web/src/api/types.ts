@@ -3509,6 +3509,7 @@ export interface OperatorInboxProjection {
     noise_pending?: number;
     notification_pending?: number;
     plan_approvals: number;
+    approvals?: number;
     attention: number;
     human_decisions?: number;
     decisions?: number;

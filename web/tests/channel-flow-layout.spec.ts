@@ -147,6 +147,7 @@ async function setup(page: Page, request: APIRequestContext, detail: ReturnType<
   });
   const url = `/?project=${encodeURIComponent(String(projects.active_project_id))}&page=channels&channel=${channelId}`;
   await page.goto(url);
+  await page.getByTestId("channel-progress-toggle").click();
   await expect(page.getByTestId("channel-flow-nav")).toBeVisible();
   return state;
 }
@@ -479,7 +480,7 @@ test("PRD shows actual version and bound Tasks; a new draft cannot inherit earli
   await expect(page.getByTestId("channel-flow-task")).toHaveAttribute("aria-label", "Tasks · Not created");
   await page.getByTestId("channel-flow-prd").click();
   await expect(page.getByTestId("channel-create-task-from-prd")).toBeDisabled();
-  await expect(page.getByRole("button", { name: "批准 PRD", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^批准 PRD v\d+$/, exact: true })).toHaveCount(0);
   expect(state.writes).toEqual([]);
   expect(state.errors).toEqual([]);
 });
@@ -544,7 +545,7 @@ for (const node of ["task", "workflow"] as const) {
     const detail = readyFixture();
     if (node === "workflow") detail.result_receipts = [{ ...detail.syntheses[0], receipt_kind: "task_created", revision: 2, task_id: "T-CURRENT" }];
     const state = await setup(page, request, detail);
-    state.plans = [{ subject_type: node === "task" ? "task_create" : "task_workflow", task_id: "T-CURRENT", status }];
+    state.plans = [{ event_id:"evt-review", agent_thread:"agent-2", revision:3, request_id:"plan-2", subject_type: node === "task" ? "task_create" : "task_workflow", task_id: "T-CURRENT", status }];
     await page.reload();
     const label = status === "needs_revision" ? "Needs revision" : "Awaiting approval";
     const stage = page.locator(`.channel-flow-node[data-node="${node}"]`);
@@ -565,6 +566,9 @@ for (const node of ["task", "workflow"] as const) {
     await badge.click();
     await expect(page.getByTestId("main-bot-page")).toBeVisible();
     await expect(page).toHaveURL(/page=chat/);
+    expect(Object.fromEntries(new URL(page.url()).searchParams)).toMatchObject({
+      focusThread:"agent-2",requestEvent:"evt-review",rev:"3",fromTopic:"main",
+    });
     expect(state.writes).toEqual([]);
     expect(state.errors).toEqual([]);
   });
@@ -1054,7 +1058,7 @@ for (const mode of ["explicit", "missing", "ready"] as const) {
     await page.getByTestId("channel-flow-prd").click();
     const panel = page.getByTestId("channel-consensus-control");
     if (mode === "ready") {
-      await panel.getByRole("button", { name: "批准 PRD", exact: true }).click();
+      await panel.getByRole("button", { name: /^批准 PRD v\d+$/, exact: true }).click();
       await expect.poll(() => state.payloads.length).toBe(1);
       expect(state.payloads[0].accept_readiness_risk).toBeUndefined();
     } else if (mode === "missing") {
@@ -1098,10 +1102,10 @@ for (const choice of ["planning", "execution", "missing", "mismatched"] as const
     } else {
       await expect(panel).toContainText("a cancelled label alone does not prove process exit");
       await expect(panel.getByRole("checkbox")).not.toBeChecked();
-      await expect(panel.getByRole("button", { name: "批准 PRD", exact: true })).toBeEnabled();
+      await expect(panel.getByRole("button", { name: /^批准 PRD v\d+$/, exact: true })).toBeEnabled();
       if (choice === "execution") await panel.getByRole("checkbox").check();
     }
-    await panel.getByRole("button", { name: choice === "execution" ? "接受风险并确认" : "批准 PRD", exact: true }).click();
+    await panel.getByRole("button", { name: choice === "execution" ? "接受风险并确认" : /^批准 PRD v\d+$/, exact: true }).click();
     await expect.poll(() => state.payloads.length).toBe(1);
     if (choice === "execution") expect(state.payloads[0].accept_readiness_risk).toBe(true);
     else expect(state.payloads[0].accept_readiness_risk).toBeUndefined();
@@ -1277,7 +1281,7 @@ for (const width of [1440, 375]) {
 
 test("PRD header entry creates a direct link, survives refresh and closes without reopening", async ({ page, request }) => {
   const state = await setup(page, request, readyFixture());
-  const entry = page.locator(".channel-shell-header").getByRole("button", { name: "PRD 预览", exact: true });
+  const entry = page.locator(".channel-shell-header").getByRole("button", { name: "Preview PRD", exact: true });
   await expect(entry).toBeInViewport();
   await entry.click();
   await expect(page).toHaveURL(/preview=prd/);

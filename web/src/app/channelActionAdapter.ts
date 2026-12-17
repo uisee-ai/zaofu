@@ -25,7 +25,7 @@ type SubmitAction = (
 interface ChannelActionAdapterArgs {
   activeProjectId: string;
   channelDetail: ChannelDetail | null;
-  prepareTaskAgent: (taskId?: string) => void;
+  prepareTaskAgent: (taskId?: string, agentThread?: string, topic?: string) => void;
   readStoredBackend: () => string;
   refreshChannelDetail: () => Promise<void>;
   selectedChannelId: string;
@@ -296,7 +296,7 @@ export function createChannelActionAdapter(args: ChannelActionAdapterArgs) {
       source: "web-channel-workflow-plan",
     });
     if (!result.ok) throw new Error(String(result.reason || "Planning request failed. Please retry."));
-    args.prepareTaskAgent(taskId || undefined);
+    args.prepareTaskAgent(taskId || undefined, threadKey, threadId);
     try {
       await args.refreshChannelDetail();
     } catch {

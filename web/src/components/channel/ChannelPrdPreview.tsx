@@ -1,3 +1,5 @@
+import { channelLabel } from "./ChannelCurrent";
+import { useUiPreferences } from "../../app/UiPreferences";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Check, Copy, Download, Maximize2, Minimize2, Play, RotateCcw, X } from "lucide-react";
 import { getChannelPrdDocument, getChannelPrdEvaluation, type ChannelPrdDocument, type ChannelPrdEvaluationView, type ChannelPrdSelection } from "../../api/channelDelivery";
@@ -15,6 +17,8 @@ export function ChannelPrdPreview({ selection, flow, actionReady, busy, onProces
   onProcess: () => Promise<void>; onEvaluate: (role: "full" | "focused", retry: boolean) => Promise<void>;
   onDiscuss: () => void; onClose: () => void; decision?: ReactNode; children?: ReactNode;
 }) {
+  const { language } = useUiPreferences();
+  const zh = language === "zh-CN";
   const [document, setDocument] = useState<ChannelPrdDocument>();
   const [error, setError] = useState("");
   const [actionError, setActionError] = useState("");
@@ -121,18 +125,19 @@ export function ChannelPrdPreview({ selection, flow, actionReady, busy, onProces
   const disabledReason = generating ? "完整 PRD 生成并通过当前版本复审后，才能规划 Task。" : !document ? "Load and verify the full PRD first."
     : !flow.ready ? "Confirm the current PRD and resolve open questions first."
     : !actionReady ? "This session is read-only. Unlock actions to continue."
-    : submitted ? "Planning requested. Review the plan in zaofu."
+    : flow.plans.length ? "已有计划待审批，请从频道进度查看原计划。"
+    : submitted ? "Planning requested. Review the plan in ZaoFu."
     : flow.tasks.length ? "This version already has linked Tasks. Review them before requesting another plan. Execution still requires separate approval."
     : "需求已确认。规划后，创建任务和启动工作流仍需分别批准。";
   return <dialog ref={dialogRef} className={`channel-document channel-prd-document${fullscreen ? " is-fullscreen" : ""}`}
     aria-label="PRD preview" aria-modal={fullscreen} data-testid="channel-prd-preview"
     onCancel={(event) => { event.preventDefault(); setFullscreen(false); }}>
     <div className="channel-document-toolbar">
-      <span className="channel-prd-file-title"><strong>PRD{flow.revision ? `-v${flow.revision}` : ""}.md</strong> <small>{flow.statuses.prd}</small></span>
+      <span className="channel-prd-file-title"><strong>PRD{flow.revision ? `-v${flow.revision}` : ""}.md</strong> <small>{channelLabel(flow.statuses.prd, zh)}</small></span>
       <div>{document ? <>
         <div className="channel-prd-view-switch" role="group" aria-label="Document view">
-          <button type="button" className="icon-button" aria-pressed={!source} onClick={() => setSource(false)}>Preview</button>
-          <button type="button" className="icon-button" aria-pressed={source} onClick={() => setSource(true)}>Source</button>
+          <button type="button" className="icon-button" aria-pressed={!source} onClick={() => setSource(false)}>{zh ? "预览" : "Preview"}</button>
+          <button type="button" className="icon-button" aria-pressed={source} onClick={() => setSource(true)}>{zh ? "源码" : "Source"}</button>
         </div>
         {!source ? <div className="channel-prd-view-switch" role="group" aria-label="PRD audience view" data-testid="channel-prd-audience-views">
           {(["product", "architecture", "developer"] as const).map((view) => <button key={view} type="button" className="icon-button"
@@ -228,13 +233,13 @@ export function ChannelPrdPreview({ selection, flow, actionReady, busy, onProces
       {actionError ? <p role="alert">{actionError}</p> : null}
       <div><button type="button" className="icon-button" onClick={onDiscuss}>返回讨论</button>
         <button type="button" className="icon-button primary" data-testid="channel-create-task-from-prd"
-          disabled={!document || !flow.ready || !actionReady || busy || submitting || submitted}
+          disabled={!document || !flow.ready || !actionReady || busy || submitting || submitted || flow.plans.length > 0}
           onClick={() => {
             if (submitting) return;
             setActionError("");
             setSubmitting(true);
             void onProcess().then(() => { setSubmitted(true); setFullscreen(false); }).catch((reason) => setActionError(String(reason))).finally(() => setSubmitting(false));
-          }}><Play size={14} />{submitting ? "Processing…" : submitted ? "Plan requested" : "规划任务"}</button>
+          }}><Play size={14} />{submitting ? "Processing…" : flow.plans.length ? "计划待审批" : submitted ? "Plan requested" : "规划任务"}</button>
       </div>
     </footer>
   </dialog>;

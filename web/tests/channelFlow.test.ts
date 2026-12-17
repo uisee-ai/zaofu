@@ -46,7 +46,12 @@ for (const [state, label] of Object.entries({ running: "Running", queued: "Queue
   assert(workflowEvidenceStatus([{ status: state }]) === label, `truthful workflow state: ${state}`);
 }
 assert(workflowEvidenceStatus([{ status: "completed" }, { status: "requested" }]) === "Unknown", "partial results cannot complete all workflows");
-assert(channelFlow(empty, "main").statuses.workflow === "Unknown", "no execution evidence is not Not started");
+const informal = channelFlow({ ...empty, messages: [{ thread_id: "main", role: "user", text: "Hi" }] } as ChannelDetail, "main");
+assert(informal.statuses.requirement === "Empty" && informal.inputs.length === 1, "ordinary posts stay outside the formal brief");
+assert(informal.statuses.workflow === "Not started", "an empty topic without a task has no workflow to start");
+assert(channelFlow(null, "main").statuses.workflow === "Unknown", "an unloaded topic cannot prove workflow state");
+const unverified = { ...detail, workflow_requests: [], result_receipts: detail.result_receipts?.slice(0, 1) };
+assert(channelFlow(unverified, "main").statuses.workflow === "Unknown", "a task without run evidence has unverified execution");
 const delivery = { revision: 2, artifact_digest: "current", runs: [{ task_id: "T2", workflow_run_id: "run2", status: "paused", event_id: "pause", reason: "" }], plans: [], planning: {} };
 assert(channelFlow(detail, "main", delivery).statuses.workflow === "Paused", "live run state is used");
 assert(channelFlow(detail, "main", { ...delivery, runs: [{ ...delivery.runs[0], status: "completed" }] }).statuses.workflow === "Unknown", "one live completed run cannot hide another Task's unverified execution");

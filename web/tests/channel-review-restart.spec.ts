@@ -53,6 +53,7 @@ async function setup(page: Page, request: APIRequestContext, detail: ReturnType<
     } else await route.continue();
   });
   await page.goto(`/?project=${encodeURIComponent(String(projects.active_project_id))}&page=channels&channel=${channelId}`);
+  await page.getByTestId("channel-progress-toggle").click();
   await expect(page.getByTestId("channel-flow-nav")).toBeVisible();
   return { writes, errors };
 }

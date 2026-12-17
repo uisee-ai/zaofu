@@ -60,6 +60,7 @@ for (const sameResponder of [false, true]) {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(`/?project=${encodeURIComponent(projectId)}&page=channels&channel=${channelId}`);
+    await page.getByTestId("channel-progress-toggle").click();
     await expect(page.getByTestId("channel-flow-nav")).toBeVisible();
     await expect(page.getByTestId("channel-flow-discussion")).toHaveAttribute("aria-current", "step");
     await expect(page.getByTestId("channel-details-tab")).toHaveCount(0);
@@ -106,7 +107,7 @@ for (const sameResponder of [false, true]) {
       await expect(page.getByTestId("channel-flow-next")).toHaveText("1");
       await expect(page.getByTestId("channel-flow-next")).toHaveAccessibleName("1 decision");
       await expect(page.locator(".channel-flow-node-meta")).toHaveCount(0);
-      await expect(page.getByTestId("channel-flow-nav").getByText(/Captured|Unknown|Not generated|Not created/)).toHaveCount(4);
+      await expect(page.getByTestId("channel-flow-nav").getByText(/Captured|Empty|Not started|Not generated|Not created/)).toHaveCount(4);
       await expect(page.getByTestId("channel-flow-discussion")).toHaveAttribute("aria-label", "Discussion · Awaiting input");
       await expect(page.getByTestId("channel-flow-prd")).toHaveAttribute("aria-label", "PRD · Not generated");
       const layout = await page.evaluate(() => {
