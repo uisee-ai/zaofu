@@ -2,6 +2,15 @@ import type { MainBotCheckpoint } from "../../api/mainBotClient";
 import type { RecentEvent, WebChatRuntime } from "../../api/types";
 import type { ComposerChip, MainBotRenderedTurn, MainBotTurnPart } from "./types";
 
+export function quoteChip(
+  source: "work-item" | "term-quote", attachmentScope: string, label: string, value: string,
+): ComposerChip {
+  return {
+    id: `${source}:${Date.now()}`, kind: "quote", attachmentScope,
+    label, detail: value.slice(0, 120), value,
+  };
+}
+
 export interface SerializedComposerPayload {
   composedMessage: string;
   imageInputs: Array<{ artifact_ref?: string; data_url?: string; mime_type?: string; name?: string }>;

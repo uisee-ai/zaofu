@@ -48,7 +48,7 @@ import { MainBotRightSurface } from "./MainBotRightSurface";
 import { MainBotTimeline } from "./MainBotTimeline";
 import { NewChatActions } from "./ChatToolsMenu";
 import { ThreadAttentionSidebar } from "./ThreadAttentionSidebar";
-import { buildRenderedTurns, serializeComposerChips } from "./turnProjection";
+import { buildRenderedTurns, quoteChip, serializeComposerChips } from "./turnProjection";
 import { useChatRuntime, useMainBotEventStream } from "./useMainBotEventStream";
 import { useMainBotInteractions } from "./useMainBotInteractions";
 import {
@@ -172,16 +172,7 @@ export function MainBotPage({
     if (!consumeTerminalQuote || !projectId) return;
     const quoted = consumeTerminalQuote(projectId, "main_bot:default");
     if (quoted) {
-      setChips((prev) => [
-        ...prev,
-        {
-          id: `term-quote:${Date.now()}`,
-          kind: "quote", attachmentScope: workflowScope,
-          label: "Terminal quote",
-          detail: quoted.slice(0, 120),
-          value: quoted,
-        },
-      ]);
+      setChips((prev) => [...prev, quoteChip("term-quote", workflowScope, "Terminal quote", quoted)]);
       flashStatus("Terminal selection attached to Composer");
     }
   }, [consumeTerminalQuote, flashStatus]);
