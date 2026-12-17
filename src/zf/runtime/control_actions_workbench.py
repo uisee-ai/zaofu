@@ -413,6 +413,8 @@ def _task_escalate_from_l1(
             source_key=source_key,
             source_ref=source_ref,
             source_mode=work_kind,
+            behavior=title,
+            acceptance_criteria=[title],
             campaign=str(payload.get("campaign") or ""),
             feature_id=str(payload.get("feature_id") or ""),
             affected_files=affected,
@@ -591,6 +593,9 @@ def _task_spawn_followup(
         priority=int(payload.get("priority", 1)),
         contract=TaskContract(
             fix_of=origin.id,
+            behavior=title or f"Follow-up fix for {origin.title or origin.id}",
+            acceptance_criteria=[title or f"Follow-up fix for {origin.title or origin.id}"],
+            evidence_contract={"fix_of_run_id": prev_run_id, "fix_of_commit": origin.evidence.commit if origin.evidence else ""},
             source_key=source_key or f"fix_of:{origin.id}:{new_id}",
             source_ref=f"task:{origin.id}",
             source_task_id=origin.id,

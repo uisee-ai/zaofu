@@ -359,6 +359,17 @@ def plan_preview_available(
     return _first_existing_ref(state_dir, project_root=project_root, refs=refs) is not None
 
 
+def _preview_criteria(task: dict[str, Any]) -> list[dict[str, Any]]:
+    from zf.runtime.task_contract_snapshot import criterion_text
+
+    raw = task.get("acceptance_criteria") or task.get("acceptance") or []
+    rows = raw if isinstance(raw, list) else [raw]
+    return [
+        {**(item if isinstance(item, dict) else {}), "statement": criterion_text(item)}
+        for item in rows if isinstance(item, dict) or (isinstance(item, str) and item.strip())
+    ]
+
+
 def _task_map_summary(
     state_dir: Path,
     *,
@@ -418,10 +429,7 @@ def _task_map_summary(
             "source_key": str(task.get("source_key") or ""),
             "source_ref": str(task.get("source_ref") or ""),
             "source_excerpt": str(task.get("source_excerpt") or ""),
-            "acceptance_criteria": [
-                item for item in task.get("acceptance_criteria", [])
-                if isinstance(item, dict)
-            ],
+            "acceptance_criteria": _preview_criteria(task),
             "owner_decision_ids": [
                 str(item) for item in task.get("owner_decision_ids", [])
             ],

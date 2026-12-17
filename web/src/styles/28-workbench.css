@@ -425,3 +425,9 @@ dialog.reader-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min
 .reader-followup button[type=submit] { background: var(--brand); color: var(--brand-foreground); }
 .reader-followup button:disabled { cursor: default; opacity: .55; }
 .reader-followup [role=alert] { color: var(--danger); }
+
+.reader-issue-review { border-top: 1px solid var(--border); padding-top: 12px; }
+.reader-issue-review :is(strong, a) { display: inline-flex; align-items: center; gap: 6px; }
+.reader-issue-review a { color: var(--brand); font-weight: 500; }
+.reader-issue-review [role=alert] { margin-top: 10px; overflow-wrap: anywhere; }
+.reader-issue-review .reader-followup-row > button { background: var(--brand); color: var(--brand-foreground); }

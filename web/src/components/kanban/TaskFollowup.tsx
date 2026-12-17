@@ -3,6 +3,7 @@ import { ArrowRight, GitPullRequestArrow } from "lucide-react";
 import { postAction } from "../../api/client";
 import type { Task } from "../../api/types";
 import { textValue } from "../../app/shared";
+import { IssueFlowReview } from "./IssueFlowReview";
 
 interface Props {
   task: Task;
@@ -58,6 +59,8 @@ export function TaskFollowup({ task, projectId, contract, actionReady, onOpenTas
       基线引用 <code>{snapshot}</code><br />上下文摘要 <code>{digest}</code>
       </details>
     </div>}
+    {(parent || snapshot) && task.status === "ready" && projectId && <IssueFlowReview key={projectId + "/" + task.id}
+      taskId={task.id} projectId={projectId} enabled={actionReady} />}
     {done && (child ? <div role="status">{child.existing ? "已找到原追单" : "已创建追单"} {link(child.id)}</div> : <>
       <div className="reader-followup-row">
         <div><strong>交付后跟进</strong><p>新建独立任务，保留本次交付和验证记录。</p></div>

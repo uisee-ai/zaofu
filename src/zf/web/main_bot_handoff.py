@@ -262,7 +262,14 @@ def _check(ctx, params: dict, payload: dict, browser: str | None, route: str):
         cwd = next((w["path"] for w in catalog["worktrees"] if w["id"] == checkout), None)
         if inspect_checkout and not escalating and cwd:
             owner = l1_checkout_owner(ctx.state_dir, Path(cwd))
-            if owner:
+            receiver = (params.get("action_name") == "workflow-request"
+                        and payload.get("prepare_issue_flow") is True and not thread
+                        and payload.get("task_id") == owner)
+            if owner and not thread and params.get("action_name") == "workflow-submit":
+                from zf.runtime.issue_handoff import matches_issue_receiver
+
+                receiver = matches_issue_receiver(ctx.state_dir, owner, payload)
+            if owner and not receiver:
                 raise HTTPException(409, f"This worktree is read-only. Continue in task {owner}.")
         for row in locks:
             if row["thread"] == thread or row["checkout"] == checkout or row["cwd"] == cwd:

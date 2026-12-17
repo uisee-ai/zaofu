@@ -132,6 +132,16 @@ base. Verify it against `handoff_context_digest`. Other chats cannot reserve
 writes on this checkout until the task terminates. The source chat stays
 read-only. These controls apply to Dashboard requests, not external editors.
 
+Open the receiving task and select **准备工作流方案**. The authenticated
+`workflow-request` action with `task_id` and `prepare_issue_flow: true`
+uses the task's approved inputs and the configured orchestration provider.
+Review the linked proposal before starting it. If Plan approval is enabled,
+approve the matching task map in Inbox. A ready task or submitted request
+alone does not prove a worker received the assignment. A light IssueFlow
+needs a compatible dispatch owner and a clean delivery baseline. Keep
+uncommitted drafts in a separate registered worktree. The writer checks the
+bound input and applies the captured patch only at the pinned base.
+
 Continue work in progress on its original task. To follow up on a done task,
 enter the issue number and title in the task reader. The new task links to
 the original through `fix_of`. The original run supplies any pinned recipe.

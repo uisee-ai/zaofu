@@ -1126,6 +1126,10 @@ class DurableCallFanoutMixin(WriterFanoutRetryMixin):
             role,
             source_ref_override=source_ref or None,
         )
+        if not continuation:
+            from zf.runtime.issue_handoff import restore_writer_handoff
+
+            restore_writer_handoff(self.state_dir, plan.project_path, task_item)
         dependency_task_ids = list(dict.fromkeys([
             str(task_id).strip()
             for task_id in (

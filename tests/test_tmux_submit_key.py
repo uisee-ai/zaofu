@@ -124,7 +124,12 @@ class _FakeTmux:
     def pane_current_path(self, role_name: str) -> str:
         return self.current_path
 
-    def send_keys(self, role_name: str, prompt: str) -> None:
+    def capture_pane(self, role_name: str, *, lines: int = 120) -> str:
+        return "› Ask Codex"
+
+    def send_keys(self, role_name: str, prompt: str, *, before_submit=None) -> None:
+        if before_submit:
+            before_submit()
         self.sent.append(prompt)
 
 

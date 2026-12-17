@@ -546,3 +546,29 @@ test("a historical regression uses an explicit source and returns the existing f
   await page.getByRole("button", { name: "FIX-102" }).click();
   await expect(page).toHaveURL(/task=FIX-102/);
 });
+
+test("a handoff prepares one task-bound workflow and never submits it on its own", async ({ page }) => {
+  await installUiFixture(page);
+  const contract = { handoff_snapshot_ref: "refs/zf/l1-handoff/draft", affected_files: ["ui.ts"] };
+  await page.route("**/tasks/UI-101", route => route.fulfill({ json: { task: uiTasks[0], contract, events: [] } }));
+  const actions: unknown[] = [];
+  await page.route("**/workflow-requests", route => route.fulfill({ json: { items: actions.length > 1
+    ? [{ task_id: "UI-101", kind: "issue", request_id: "review-1", status: "proposed" }] : [] } }));
+  await page.route("**/actions/workflow-*", route => {
+    actions.push(route.request().postDataJSON().payload);
+    return actions.length === 1
+      ? route.fulfill({ status: 409, json: { ok: false, reason: "issue_light_route_required" } })
+      : route.fulfill({ status: 202, json: { ok: true, request_id: "review-1", status: "synthesis_queued" } });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/?project=ui-review&page=task&task=UI-101");
+  const prepare = page.getByRole("button", { name: "准备工作流方案" });
+  await prepare.click();
+  await expect(page.locator(".reader-issue-review [role=alert]")).toContainText("zf.yaml");
+  await prepare.click();
+  await expect(page.locator(".reader-issue-review [role=status]")).toHaveText("方案待审阅");
+  await expect(page.getByRole("link", { name: "查看方案" })).toHaveAttribute("href", /request=review-1/);
+  await expect(prepare).toHaveCount(0);
+  expect(actions).toEqual(Array(2).fill({ task_id: "UI-101", prepare_issue_flow: true }));
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});

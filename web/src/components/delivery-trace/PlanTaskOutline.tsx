@@ -38,7 +38,7 @@ function TaskDetails({ task }: { task: Task }) {
     <div className="plan-slice-body">
       {checks.length > 0 && <><h4>验收条件</h4>{checks.map((item, i) => {
         const id = String(item.acceptance_id || item.id || "");
-        const body = String(item.criteria || item.text || item.description || "");
+        const body = String(item.statement || item.criteria || item.text || item.description || "");
         return <p key={i}>{id && !body.startsWith(id) && <b>{id} </b>}{body}</p>;
       })}</>}
       {task.allowed_paths?.length ? <><h4>允许修改的路径</h4>{task.allowed_paths.map(path =>
@@ -54,7 +54,7 @@ export function PlanTaskOutline({ tasks }: { tasks: Task[] }) {
   return <section className="plan-outline" aria-label="任务分解">
     <div className="plan-outline-kicker"><Layers3 size={16} /> 执行计划 · 任务图</div>
     <h2>任务与验收</h2>
-    <p>{tasks.length} 个任务　·　{waves.length} 个波次　·　{ids.size} 个验收编号</p>
+    <p>{tasks.length} 个任务　·　{waves.length} 个波次　·　{tasks.reduce((n, t) => n + (t.acceptance_criteria?.length ?? 0), 0)} 项验收{ids.size > 0 && '　·　' + ids.size + ' 个验收编号'}</p>
     {waves.map(wave => <section key={wave ?? "none"} className="plan-wave">
       <h3>{wave ? `第 ${wave} 波` : "未分配波次"}</h3>
       <div>{tasks.filter(t => t.wave === wave).map(t => <TaskDetails key={t.task_id} task={t} />)}</div>

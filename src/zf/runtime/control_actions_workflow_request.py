@@ -298,18 +298,15 @@ class WorkflowRequestActionsMixin:
                 status="project_initialization_required",
             )
 
-        from zf.runtime.workflow_prepare import task_preparation_payload, prepare_request_revision
-        if (payload.get("task_id") and not payload.get("task_input_binding")
-                and (payload.get("prepare_workflow") or payload.get("kind", "auto") == "auto")):
-            try:
-                goal = payload.get("objective") if payload.get("author_program") is True else None
-                payload = task_preparation_payload(self.state_dir, payload)
-                if goal and goal != payload["objective"]:
-                    payload["objective"] += "\n\n" + str(goal)
-            except ValueError as exc:
-                return self._failed(requested=requested, action=action,
-                    requested_action=requested_action, task_id=str(payload["task_id"]),
-                    reason=str(exc), status_code=409, status="workflow_task_stale")
+        from zf.runtime.workflow_prepare import prepare_control_inputs, prepare_request_revision
+        try:
+            payload = prepare_control_inputs(self, payload)
+        except (ValueError, OSError) as exc:
+            return self._failed(
+                requested=requested, action=action, requested_action=requested_action,
+                task_id=str(payload.get("task_id") or ""), reason=str(exc), status_code=409,
+                status="issue_handoff_stale" if payload.get("prepare_issue_flow") is True else "workflow_task_stale",
+            )
 
         objective = (
             _required_text(payload, "objective")

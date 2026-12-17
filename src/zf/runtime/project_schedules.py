@@ -409,6 +409,12 @@ class ProjectSchedules:
                 occurrence = manual_key if manual else digest([key, j["revision"], due["scheduled_at"]])
                 if occurrence in history.runs:
                     return history.runs[occurrence]
+                if manual and j["kind"] == "prompt":
+                    from zf.runtime.schedule_prompts import manual_admission_error
+
+                    if reason := manual_admission_error(self, j):
+                        raise ScheduleConflict(reason)
+                    self.authorized(j)  # The grant may expire during the probe.
                 claim = record(
                     self,
                     "execution.claimed",
