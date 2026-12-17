@@ -23,6 +23,8 @@ def handoff(tmp_path):
     _init_git_repo(tmp_path)
     service, log = _service(tmp_path)
     service.config.runtime.run_manager.backend = "mock"
+    service.config.runtime.workdirs.enabled = True
+    service.config.runtime.workdirs.mode = "worktree"
     (tmp_path / "app.py").write_text("x = 2\n")
     (tmp_path / "approved").write_bytes(b"binary\x00\xff")
     (tmp_path / "private").write_text("skip")
@@ -38,6 +40,20 @@ def prepare(service, task_id, **extra):
     return _execute(service, "workflow-request", {
         "task_id": task_id, "prepare_issue_flow": True, "actor": "web", **extra,
     })
+
+
+@pytest.mark.parametrize(("enabled", "mode"), [(False, "worktree"), (True, "dry-run")])
+def test_patch_needs_an_isolated_writer_before_synthesis(handoff, enabled, mode):
+    service, log, result = handoff
+    service.config.runtime.workdirs.enabled = enabled
+    service.config.runtime.workdirs.mode = mode
+    rejected = prepare(service, result["task_id"])
+    assert rejected["ok"] is False
+    assert rejected["reason"] == "issue_patch_worktree_required"
+    assert not any(e.type in {"workflow.synthesis.requested", "workflow.invoke.requested"} for e in log.read_all())
+    service.config.runtime.workdirs.enabled = True
+    service.config.runtime.workdirs.mode = "worktree"
+    assert prepare(service, result["task_id"])["status"] == "synthesis_queued"
 
 
 def test_preparation_preserves_one_revision_and_rechecks_all_inputs(handoff):
@@ -74,6 +90,7 @@ def test_handoff_rejects_stale_bytes_and_unusable_frontier(handoff):
 
 def test_followup_uses_separate_request_and_preserves_delivery(handoff):
     service, _, _ = handoff
+    service.config.runtime.workdirs.enabled = False
     store = TaskStore(service.state_dir / "kanban.json")
     store.add(Task(id="ORIG", title="Delivered", status="done", evidence=TaskEvidence(commit="a" * 40)))
     followup = _execute(service, "task-spawn-followup", {

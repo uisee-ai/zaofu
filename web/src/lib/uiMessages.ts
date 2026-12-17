@@ -563,7 +563,7 @@ export const CHINESE_MESSAGES: Record<string, string> = {
   "Write to designated project paths, subject to project gates.": "可写入指定项目目录，受项目审批规则约束。",
   "Use only in a trusted workspace. The agent can run commands and change files without asking.": "仅在可信工作区使用。代理可以直接运行命令、修改文件，无需逐次确认。",
   "Codex could not start the Ask sandbox. No model request was sent.": "Codex 无法启动询问模式的沙箱，尚未向模型发送请求。",
-  "Repair the sandbox to keep Ask approvals. In a trusted workspace you can choose Full Access and send again.": "要保留逐次审批，请修复沙箱。在可信工作区中，也可以选择完全访问后重新发送。",
+  "Check the sandbox on the host before sending again.": "请在宿主机检查沙箱，修复后再发送。",
   "Review permissions": "查看权限",
   "Add to message": "添加到消息", "Attach file": "附加文件", "Send message": "发送消息", "Steer current run": "即时追加到当前轮",
   "Could not stop the turn.": "停止失败，请重试。",

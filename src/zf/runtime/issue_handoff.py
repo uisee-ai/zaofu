@@ -75,7 +75,7 @@ def issue_preparation(service: Any, payload: dict) -> dict:
     if not pin or pin.get("workflow_name") != "IssueFlow":
         raise ValueError("Missing IssueFlow recipe")
     try:
-        context, _ = verify_issue_input(service.state_dir, task)
+        context, patch = verify_issue_input(service.state_dir, task)
     except OSError as exc:
         raise ValueError("Unable to read the approved handoff") from exc
     if context:
@@ -92,6 +92,11 @@ def issue_preparation(service: Any, payload: dict) -> dict:
 
     if normal_frontier_owner(service.config) == "wrc" and not task_pipeline_any_blocking(service.config):
         raise ValueError("wrc_requires_blocking_task_pipeline")
+    # A patch cannot be restored into the main checkout. Reject it before
+    # spending a synthesis call or starting an unfulfillable writer dispatch.
+    workdirs = service.config.runtime.workdirs
+    if patch and (not workdirs.enabled or workdirs.mode != "worktree"):
+        raise ValueError("issue_patch_worktree_required")
     profile = service.config.workflow.orchestration.oa_profile
     oa = next((role for role in service.config.roles if (role.instance_id or role.name) == profile), None)
     backend = oa.backend if oa else service.config.runtime.run_manager.backend
