@@ -510,17 +510,7 @@ class CodexAppServerTransport(TransportAdapter):
                     raise RuntimeError(f"role {role_name!r} is not registered on CodexAppServerTransport")
                 self.spawn(role, [], cwd=self.project_root)
                 slot = self._slots[role_name]
-            if slot.write_owner != "kernel":
-                raise TakeoverLeaseError(
-                    f"role {role_name!r} is locked by {slot.write_owner!r} "
-                    f"(lease_generation={slot.lease_generation}); automatic dispatch refused"
-                )
-            persisted_owner, persisted_gen = self._persisted_takeover_owner(role_name)
-            if persisted_owner != "kernel":
-                raise TakeoverLeaseError(
-                    f"role {role_name!r} is locked in registry by {persisted_owner!r} "
-                    f"(lease_generation={persisted_gen}); automatic dispatch refused"
-                )
+            self._require_kernel_writer(role_name, slot)
             client = self._ensure_client()
             params: dict[str, Any] = {
                 "threadId": slot.thread_id,
@@ -584,8 +574,7 @@ class CodexAppServerTransport(TransportAdapter):
             slot = self._slots.get(role_name)
             if slot is None or not slot.thread_id:
                 raise RuntimeError(f"role {role_name!r} has no active thread")
-            if slot.write_owner != "kernel":
-                raise TakeoverLeaseError(f"role {role_name!r} write lease is held by {slot.write_owner!r}")
+            self._require_kernel_writer(role_name, slot)
             client = self._ensure_client()
             return client.request("turn/steer", {
                 "threadId": slot.thread_id,
@@ -606,8 +595,9 @@ class CodexAppServerTransport(TransportAdapter):
             slot = self._slots.get(role_name)
             if slot is None or not slot.thread_id:
                 raise RuntimeError(f"role {role_name!r} has no active thread to take over")
-            if slot.write_owner != "kernel":
-                raise TakeoverLeaseError(f"role {role_name!r} already taken over by {slot.write_owner!r}")
+            if not owner.strip() or owner.strip() == "kernel":
+                raise TakeoverLeaseError("takeover requires a non-kernel owner")
+            self._require_kernel_writer(role_name, slot)
             interrupted = False
             if slot.active_turn_id and self.is_session_running():
                 try:
@@ -662,7 +652,9 @@ class CodexAppServerTransport(TransportAdapter):
             slot = self._slots.get(role_name)
             if slot is None:
                 raise RuntimeError(f"role {role_name!r} is not registered")
-            if expected_generation is not None and slot.lease_generation != expected_generation:
+            if slot.write_owner == "kernel":
+                raise TakeoverLeaseError(f"role {role_name!r} has no active takeover")
+            if type(expected_generation) is not int or slot.lease_generation != expected_generation:
                 raise TakeoverLeaseError(
                     f"lease generation mismatch for {role_name!r}: "
                     f"expected {expected_generation}, current {slot.lease_generation}"
@@ -754,18 +746,25 @@ class CodexAppServerTransport(TransportAdapter):
                     self._client.close()
                     self._client = None
 
-    def _persisted_takeover_owner(self, instance_id: str) -> tuple[str, int]:
+    def _require_kernel_writer(self, instance_id: str, slot: _RoleSlot) -> None:
+        """Check both process-local and Web-issued leases before dispatch or steering."""
+        if slot.write_owner != "kernel":
+            raise TakeoverLeaseError(
+                f"role {instance_id!r} is locked by {slot.write_owner!r} "
+                f"(lease_generation={slot.lease_generation}); automatic dispatch refused"
+            )
         try:
-            if self.registry.path.exists():
+            with self.registry._locked():
                 self.registry._load()
-        except Exception:
-            pass
-        meta = self.registry._meta.get(instance_id)
-        if isinstance(meta, dict):
-            lease = meta.get("takeover_lease")
-            if isinstance(lease, dict):
-                return str(lease.get("write_owner") or "kernel"), int(lease.get("lease_generation") or 0)
-        return "kernel", 0
+                lease = self.registry._meta.get(instance_id, {}).get("takeover_lease") or {}
+                owner = lease.get("write_owner", "kernel")
+        except Exception as exc:
+            raise TakeoverLeaseError(f"cannot verify takeover for role {instance_id!r}") from exc
+        if owner != "kernel":
+            raise TakeoverLeaseError(
+                f"role {instance_id!r} is locked in registry by {owner!r} "
+                f"(lease_generation={lease.get('lease_generation')}); automatic dispatch refused"
+            )
 
     def _stored_thread_id(self, instance_id: str) -> str:
         meta = self.registry._meta.get(instance_id)

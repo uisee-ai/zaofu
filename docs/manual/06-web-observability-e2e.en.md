@@ -269,6 +269,8 @@ The global terminal and the terminal in chat share your Dashboard sign-in. Read-
 
 If the terminal rejects your session, check that the Dashboard and terminal requests reach the same service, then select **Reconnect**. Reconnecting requests a fresh ticket for an existing terminal. If creation or takeover failed, check the terminal list before trying that action again. When your sign-in expires, the Dashboard returns to the login page.
 
+When releasing a role takeover through the API, send the positive integer `lease_generation` from the grant as `expected_generation`. An invalid or missing value returns HTTP 400. If the lease changed or was released, HTTP 409 leaves the current owner unchanged. Check the active session before requesting another takeover.
+
 ### Send follow-ups during a reply
 
 The composer has one primary button. Click ↑ to send. During a reply the empty composer shows ■ to stop. Typing or attaching a file brings back ↑. Esc stops the turn and keeps the draft. Open menus and input methods handle keys first.

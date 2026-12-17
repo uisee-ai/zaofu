@@ -335,6 +335,19 @@ def _task_escalate_from_l1(
             status_code=400,
             status="invalid_payload",
         )
+    workflow_name = str(payload.get("workflow_name") or "IssueFlow").strip()
+    work_kind = str(payload.get("work_type") or "feat").strip().lower()
+    # The receiver can prepare only an IssueFlow feature or bug fix.
+    if (
+        workflow_name != "IssueFlow"
+        or work_kind not in {"feat", "bugfix"}
+        or str(payload.get("kind") or "").strip().lower() == "prd"
+    ):
+        return service._failed(
+            requested=requested, action=action, requested_action=requested_action, task_id=None,
+            reason="Handoff requires an IssueFlow feat or bugfix. Use PrdFlow for a PRD.",
+            status_code=400, status="invalid_handoff_route",
+        )
     existing_lock = get_l1_thread_lock(service.state_dir, thread_id)
     if existing_lock is not None:
         return service._failed(
@@ -362,8 +375,6 @@ def _task_escalate_from_l1(
             "read_only_locked": bool(get_l1_thread_lock(service.state_dir, thread_id)),
         }
 
-    workflow_name = str(payload.get("workflow_name") or "IssueFlow").strip()
-    work_kind = str(payload.get("work_type") or ("bugfix" if "bug" in workflow_name.lower() else "feat")).strip().lower()
     raw_wt = str(payload.get("worktree_path") or "").strip()
     wt_path = Path(raw_wt) if raw_wt else service.project_root
     try:

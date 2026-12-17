@@ -282,6 +282,8 @@ def build_session_control_router(
 
         payload = data if isinstance(data, dict) else {}
         owner = str(payload.get("owner") or "human_terminal").strip() or "human_terminal"
+        if owner == "kernel":
+            return JSONResponse({"ok": False, "error": "kernel is a reserved owner"}, status_code=400)
         reason = str(payload.get("reason") or "").strip()
         task_id = str(payload.get("task_id") or "").strip()
 
@@ -352,6 +354,11 @@ def build_session_control_router(
 
         payload = data if isinstance(data, dict) else {}
         expected_gen = payload.get("expected_generation")
+        if type(expected_gen) is not int or expected_gen <= 0:
+            return JSONResponse(
+                {"ok": False, "error": "expected_generation must be a positive integer"},
+                status_code=400,
+            )
         task_id = str(payload.get("task_id") or "").strip()
 
         ctx = resolve_ctx(project_id)
@@ -362,7 +369,12 @@ def build_session_control_router(
             meta = registry._meta.setdefault(role_instance, {})
             existing = meta.get("takeover_lease") if isinstance(meta.get("takeover_lease"), dict) else {}
             current_gen = int(existing.get("lease_generation") or 0)
-            if expected_gen is not None and int(expected_gen) != current_gen:
+            if existing.get("write_owner", "kernel") == "kernel":
+                return JSONResponse(
+                    {"ok": False, "error": "no active takeover", "lease": _lease_projection(role_instance, meta)},
+                    status_code=409,
+                )
+            if expected_gen != current_gen:
                 return JSONResponse(
                     {
                         "ok": False,
