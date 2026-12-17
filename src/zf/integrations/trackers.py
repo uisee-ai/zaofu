@@ -298,7 +298,7 @@ class Tracker:
             params = {
                 "state": "all" if since or history else "opened",
                 "scope": "all",
-                "order_by": "updated",
+                "order_by": "updated_at",
                 "sort": "asc",
             }
             if since:

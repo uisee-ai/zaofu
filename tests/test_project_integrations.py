@@ -417,6 +417,9 @@ def test_provider_inventory_paging_and_normalization(context, provider):
                     }
                 ]
             else:
+                assert path == "/api/v4/projects/1/issues"
+                assert req.url.params["order_by"] == "updated_at"
+                assert req.url.params["sort"] == "asc"
                 result = [
                     {
                         "id": 303,
