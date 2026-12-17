@@ -5,6 +5,21 @@
 .workflow-goal-context strong { font-size:var(--text-13); overflow-wrap:anywhere; }
 .workflow-goal-toggle { align-self:flex-start; border:0; padding:2px 0; color:var(--brand); background:none; cursor:pointer; font-size:var(--text-11); }
 .workflow-goal-meta { display:flex; flex-wrap:wrap; align-items:center; gap:12px; color:var(--text-secondary); font-size:var(--text-11); }
+.workflow-proposal-notice.wf-start-failure {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 2px 8px;
+  margin: 0 16px 8px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in oklab, var(--err) 28%, var(--line));
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--err-subtle) 44%, var(--panel));
+  line-height: 1.5;
+}
+.wf-start-failure svg { margin-top: 2px; }
+.wf-start-failure strong { font-size: var(--text-13); }
+.wf-start-failure span { grid-column: 2; color: var(--text-secondary); }
 .workflow-goal-meta a,.loop-context a { color:var(--brand); }
 .sdlc-summary-note { margin:4px 0 8px; color:var(--text-secondary); font-size:var(--text-12); }
 .sdlc-summary-note button { margin-left:8px; }

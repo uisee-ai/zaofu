@@ -11,6 +11,7 @@ import { RecoveryPanel } from "./RecoveryPanel";
 import "./OperationsPanel.css";
 
 export type OperationsContext = AnalysisModel & {
+  onWorkflowHandoff: (threadId: string, taskId: string) => void;
   onThread: (id: string) => void; onDraft: (text: string) => void;
   draft: string; screenshot?: string; screenshotDataUrl?: string; pageAnnotation?: string;
 };
@@ -299,8 +300,10 @@ function WorkflowHandoff({ scope, view, onHandoff }: {
         title: title.trim(), workflow_name: "IssueFlow", work_type: fix ? "bugfix" : "feat",
         handoff_version: view.version, include_untracked: files,
       }, scope.projectId);
-      if (result.ok && result.task_id) onHandoff(result.task_id);
-      else setError(result.reason || t("Refresh the preview and check for active work before retrying."));
+      if (result.ok && result.task_id) {
+        scope.onWorkflowHandoff(scope.threadId, result.task_id);
+        onHandoff(result.task_id);
+      } else setError(result.reason || t("Refresh the preview and check for active work before retrying."));
     } catch {
       setError(t("Refresh the preview and check for active work before retrying."));
     } finally {

@@ -1652,7 +1652,7 @@ export async function requestRoleTakeover(
 export async function releaseRoleTakeover(
   projectId: string,
   roleInstance: string,
-  payload: { expected_generation?: number; task_id?: string } = {},
+  payload: { expected_generation: number; task_id?: string },
 ): Promise<SessionMutationResponse> {
   const response = await fetch(
     `${projectPrefix(projectId)}/roles/${encodeURIComponent(roleInstance)}/takeover/release`,

@@ -116,6 +116,8 @@ as if it were the current contract.
 
 ### Controlled worktree handoff and follow-up
 
+Use this handoff for an IssueFlow feature (`work_type=feat`) or fix (`work_type=bugfix`). Send an explicit PRD through PrdFlow. An incompatible handoff returns HTTP 400 before creating a snapshot or locking the source conversation.
+
 For the authenticated project action `task-escalate-from-l1`, use a registered
 checkout. The optional `include_untracked` array names individual new files
 relative to its root. Omit it to leave new files in place. Ignored files,

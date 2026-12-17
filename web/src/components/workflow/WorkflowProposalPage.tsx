@@ -1,5 +1,5 @@
 import { useUiPreferences } from "../../app/UiPreferences";
-import { RefreshCw, X } from "lucide-react";
+import { CircleAlert, RefreshCw, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { getWorkflowRequestDetail, clarifyWorkflowRequest, prepareWorkflowProposal } from "../../api/client";
 import type { ActionResponse, RecentEvent } from "../../api/types";
@@ -274,6 +274,12 @@ function WorkflowProposalWorkbench({
         {runId && <a href={`/?${loopUrl}`}>{t("查看循环时间线", "View loop timeline")}</a>}</div>
     </section>}
     {error && <div className="workflow-proposal-notice tone-error" role="alert">{error}</div>}
+    {phase === "blocked" && detail?.lifecycle.runtime_start_failed === true &&
+      <div className="workflow-proposal-notice tone-error wf-start-failure" role="alert" data-testid="workflow-runtime-start-failure">
+        <CircleAlert size={16} aria-hidden="true" />
+        <strong>{t("运行环境启动失败", "Runtime failed to start")}</strong>
+        <span>{t("审批已保留。请先检查项目的启动日志，修复环境后再恢复运行。", "Approval saved. Check the project startup log and resolve the failure before resuming.")}</span>
+      </div>}
     {preparationFailed && <div className="workflow-proposal-notice tone-error" role="alert" data-testid="workflow-preparation-failure">
       <strong>{current?.status === "preparation_blocked" ? uiText("Workflow preparation blocked") : uiText("Workflow preparation failed")}</strong>
       <span>{uiText("Review the failure and retry preparation before starting this workflow.")}</span>

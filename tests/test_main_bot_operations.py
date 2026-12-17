@@ -346,6 +346,32 @@ def test_claude_read_only_adapters_keep_model_and_effort(tmp_path, monkeypatch):
     assert "host-default" in cli.build_args(thread_id="other")
 
 
+@pytest.mark.parametrize("conflict", [
+    {"work_type": "prd"},
+    {"work_type": " PRD ", "workflow_name": "IssueFlow"},
+    {"workflow_name": "PrdFlow"},
+    {"kind": "prd", "work_type": "feat"},
+])
+def test_l1_handoff_rejects_prd_before_locking_checkout(order_project, conflict):
+    ctx, client = order_project
+    (ctx.project_root / "order").write_text("42")
+    url = "/api/projects/default/actions/task-escalate-from-l1"
+    payload = {"thread_id": "orders", "title": "Reconcile outstanding orders"}
+
+    def handoff(key, fields):
+        return client.post(url, headers=_AUTH, json={
+            "project_id": "default", "idempotency_key": key, "payload": {**payload, **fields},
+        })
+
+    rejected = handoff("invalid-route", conflict)
+    assert rejected.status_code == 400, rejected.text
+    assert "PrdFlow" in rejected.text
+    assert not _git(ctx.project_root, "for-each-ref", "refs/zf/l1-handoff")
+    accepted = handoff("valid-route", {"work_type": "bugfix"})
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["workflow_name"] == "IssueFlow"
+
+
 @pytest.mark.parametrize("registered", [False, True])
 def test_escalated_thread_is_read_only_even_without_browser_handoff(order_project, registered):
     ctx, client = order_project

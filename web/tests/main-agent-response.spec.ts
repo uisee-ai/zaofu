@@ -3,13 +3,15 @@ import { installUiFixture } from "./ui-alignment.fixture";
 
 test.use({ locale: "en-US" });
 
-async function conversation(page: Page, state: string) {
+async function conversation(page: Page, state: string, handedOff = false) {
   const fixture = await installUiFixture(page);
   const thread = { project_id: "ui-review", conversation_id: "kanban-agent:ui-review", thread_id: "orders" };
   const started = Date.now() - 12_000;
   const iso = (offset: number) => new Date(started + offset).toISOString();
   await page.route("**/main-bot/overview*", route => route.fulfill({ json: {
-    ...thread, default_thread_id: thread.thread_id, counts: {}, threads: [], child_activities: [], git_hooks: {},
+    ...thread, default_thread_id: thread.thread_id, counts: {},
+    threads: handedOff ? [{ ...thread, l1_read_only_lock: { read_only: true, task_id: "FEAT-1" } }] : [],
+    child_activities: [], git_hooks: {},
   } }));
   await page.route("**/main-bot/threads/orders/checkpoints", route => route.fulfill({ json: {
     checkpoints: [{ ...thread, message_id: "question", turn_id: "current", checkpoint_id: "before" }],
@@ -88,7 +90,7 @@ for (const [state, label] of [["waiting_input", "Waiting for your input"], ["can
     if (state === "failed") {
       const diagnostics = page.getByTestId("mb-diagnostics-current");
       await expect(diagnostics).toContainText("Check failed");
-      await diagnostics.getByRole("button", { name: "Retry" }).click();
+      await diagnostics.getByRole("button", { name: "Add to draft" }).click();
       await expect(page.getByTestId("mb-composer-textarea")).toHaveValue("Check order discounts");
     }
     expect(await response.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBeTruthy();
@@ -96,3 +98,26 @@ for (const [state, label] of [["waiting_input", "Waiting for your input"], ["can
     expect(errors).toEqual([]);
   });
 }
+
+test("adding a failed question preserves unsent text and never submits a duplicate", async ({ page }) => {
+  const { writes, errors } = await conversation(page, "failed");
+  const box = page.getByTestId("mb-composer-textarea");
+  const restore = page.getByTestId("mb-diagnostics-current").getByRole("button", { name: "Add to draft" });
+  await box.fill("Members must get HTTP 403.");
+  await restore.click();
+  await expect(box).toHaveValue("Check order discounts\n\nMembers must get HTTP 403.");
+  await restore.click();
+  await expect(box).toHaveValue("Check order discounts\n\nMembers must get HTTP 403.");
+  expect(writes.filter(w => w.path.endsWith("/chat-orchestrator"))).toHaveLength(0);
+  expect(errors).toEqual([]);
+});
+
+test("a transferred failure offers inspection without actions that need the original composer", async ({ page }) => {
+  await conversation(page, "failed", true);
+  await expect(page.locator(".mb-handoff-notice a")).toHaveText("FEAT-1");
+  await expect(page.getByTestId("mb-diagnostics-current")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add to draft" })).toHaveCount(0);
+  await expect(page.getByTitle("Reply quoting this turn")).toHaveCount(0);
+  await expect(page.getByTitle("Edit from here")).toHaveCount(0);
+  await expect(page.getByTitle("Fork thread from here")).toHaveCount(1);
+});

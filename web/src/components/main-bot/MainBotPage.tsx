@@ -97,7 +97,7 @@ export function MainBotPage({
 }: MainBotPageProps) {
   const { t } = useUiPreferences();
   const { shell, compact, sidebarOpen, rightOpen, setRightOpen, closeMobileList, focused, headerPanels } = useChatPanels();
-  const { overview, activeThreadId, setActiveThreadId, includeArchived, setIncludeArchived, loadOverview } =
+  const { overview, activeThreadId, setActiveThreadId, includeArchived, setIncludeArchived, loadOverview, recordHandoff } =
     useThreadOverview(projectId);
   const [memory, setMemory] = useState<MainBotMemoryResponse | null>(null);
 
@@ -750,6 +750,7 @@ export function MainBotPage({
         />
 
         {hasTimeline && <MainBotTimeline
+          readOnly={Boolean(handoffTask)}
           projectId={projectId}
           turns={renderedTurns}
           onReviewPermissions={provider === "codex-headless" && permissionTier === "ask" && !sending && !activeTurn
@@ -782,9 +783,9 @@ export function MainBotPage({
             setPreviewSourceHtml(html);
             openRightTabByUser("preview");
           }}
-          onRetryPrompt={(prompt) => {
-            setDraft(prompt);
-            flashStatus("Loaded prompt into Composer for retry");
+          onAddPromptToDraft={(prompt) => {
+            setDraft(current => current.includes(prompt) ? current : [prompt, current].filter(Boolean).join("\n\n"));
+            flashStatus(t("Added to your draft. Review before sending."));
           }}
         />}
 
@@ -876,6 +877,7 @@ export function MainBotPage({
             shell={shell} returnToChat={() => { if (compact) setRightOpen(false); }} />}
           key={checkoutId || projectId}
           operations={{
+            onWorkflowHandoff: recordHandoff,
             onThread: (id) => { setActiveThreadId(id); if (compact) setRightOpen(false); },
             backend: provider, model: selectedModel, effort: selectedEffort, draft,
             screenshot: screenshot?.label, screenshotDataUrl: screenshot?.dataUrl,

@@ -496,6 +496,7 @@ test("Codex sandbox failure offers permission review without granting or resendi
   const box = page.getByTestId("mb-composer-textarea");
   const sent = () => writes.filter(w => w.path.endsWith("/chat-orchestrator"));
   await expect(review).toBeVisible();
+  await expect(page.getByTestId("mb-diagnostics-blocked").locator("code")).toHaveText("zf doctor provider --backend codex");
   await expect(trigger).toHaveAccessibleName("Permissions · Ask");
   await box.fill("My next question");
   await review.click();
@@ -538,6 +539,7 @@ for (const other of [
     await page.getByTestId("mb-diagnostics-toggle-blocked").click();
     await expect(page.locator(".mb-diag-grid")).toBeVisible();
     await expect(page.getByRole("button", { name: "Review permissions" })).toHaveCount(0);
+    await expect(page.locator(".mb-sandbox-help")).toHaveCount(0);
     expect(writes.filter(w => w.path.endsWith("/chat-orchestrator"))).toHaveLength(0);
   });
 }

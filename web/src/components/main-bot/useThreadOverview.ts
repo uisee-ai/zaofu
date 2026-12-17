@@ -17,7 +17,7 @@ export function useThreadOverview(projectId: string) {
   const [activeThreadId, setActiveThreadId] = useState("");
   const overview = loaded?.project_id === projectId ? loaded : null;
   const activeThread = overview?.threads.find(item => item.thread_id === activeThreadId);
-  const request = useRef(0);
+  const request = useRef<{ projectId: string }>();
   const threadStorageKey = `zf.chat.thread.v1:${projectId}`;
   useEffect(() => {
     if (overview?.project_id !== projectId || !activeThreadId || !activeThread) return;
@@ -27,7 +27,8 @@ export function useThreadOverview(projectId: string) {
   const loadOverview = useCallback(async () => {
     if (!projectId) return;
     try {
-      const revision = ++request.current;
+      const revision = { projectId };
+      request.current = revision;
       const data = await getMainBotOverview(projectId, includeArchived);
       if (request.current !== revision || data.project_id !== projectId) return;
       setOverview(data);
@@ -58,5 +59,16 @@ export function useThreadOverview(projectId: string) {
     };
   }, [loadOverview, backgroundWork]);
 
-  return { overview, activeThreadId, setActiveThreadId, includeArchived, setIncludeArchived, loadOverview };
+  function recordHandoff(threadId: string, taskId: string) {
+    // A pre-handoff overview must not reopen the composer after the kernel accepted the transfer.
+    if (request.current?.projectId === projectId) request.current = undefined;
+    setOverview(current => current?.project_id === projectId ? {
+      ...current,
+      threads: current.threads.map(thread => thread.thread_id === threadId
+        ? { ...thread, l1_read_only_lock: { read_only: true, task_id: taskId } }
+        : thread),
+    } : current);
+  }
+
+  return { overview, activeThreadId, setActiveThreadId, includeArchived, setIncludeArchived, loadOverview, recordHandoff };
 }
