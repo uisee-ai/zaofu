@@ -117,6 +117,13 @@ def initialize_admitted_project(
         workspace = project_directory(root, workspace, generated_config.state_dir)
         from zf.cli.project import init_flow_project
 
+        if payload.get("create_only") is True:
+            if root_exists or root.is_symlink():
+                return {"ok": False, "status": "path_taken", "reason": "Project directory already exists."}, 409
+            try:
+                root.mkdir(parents=True, exist_ok=False)
+            except FileExistsError:
+                return {"ok": False, "status": "path_taken", "reason": "Project directory already exists."}, 409
         initialized = init_flow_project(
             kind=generated_config.flow_kind,
             controller_id=generated_config.controller_id,

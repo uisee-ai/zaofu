@@ -3852,6 +3852,7 @@ export interface OnboardingBackend {
 }
 
 export interface OnboardingStatus {
+  cloud_start?: { assistant: string; ready: boolean; reviewed_files: boolean };
   schema_version: string;
   private_project_root?: string | null;
   show_welcome: boolean;

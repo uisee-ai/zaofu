@@ -353,3 +353,67 @@ def test_implicit_init_rejects_invalid_project_metadata_before_writing(
     assert response.json()["status"] == "invalid_payload"
     assert reason in response.json()["reason"]
     assert not target.exists()
+
+
+def test_cloud_start_requires_bound_workspace_detected_backend_and_checks(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from zf.core.workspace import onboarding
+    from zf.integrations.controller import binding
+    from zf.runtime import env_preflight
+    from zf.web import cloud_preflight
+
+    monkeypatch.setenv("ZF_MANAGED_DEFAULT_ASSISTANT", "codex")
+    monkeypatch.setenv("ZF_MANAGED_MAIN_AGENT_TOOLS", "reviewed-files-v1")
+    monkeypatch.setattr(onboarding, "detect_backends", lambda: [
+        {"id": "codex", "detected": True}, {"id": "claude-code", "detected": True},
+    ])
+    monkeypatch.setattr(env_preflight, "check_tmux", lambda: SimpleNamespace(name="tmux", ok=True, detail=""))
+    checks = [{"name": "Codex sandbox", "ok": False, "optional": True}, {"name": "pytest", "ok": True}]
+    monkeypatch.setattr(cloud_preflight, "cloud_preflight", lambda _: checks)
+    with _client(tmp_path, monkeypatch) as client:
+        def status():
+            response = client.get("/api/workspace/onboarding")
+            assert response.status_code == 200
+            return response.json()
+
+        assert "cloud_start" not in status()
+        managed = SimpleNamespace(hosting="external", project_root=tmp_path)
+        monkeypatch.setattr(binding, "managed_config", lambda: managed)
+        assert "cloud_start" not in status()
+        managed.hosting = "cloud"
+        start = status()
+        assert start["cloud_start"] == {"ready": True, "assistant": "codex", "reviewed_files": True}
+        assert start["show_welcome"] and not onboarding.read_onboarding().backend
+        checks[-1]["ok"] = False
+        assert not status()["cloud_start"]["ready"]
+        checks[-1]["ok"] = True
+        monkeypatch.delenv("ZF_MANAGED_DEFAULT_ASSISTANT")
+        monkeypatch.setenv("ZF_CPA_CODEX_URL", "https://codex.invalid")
+        monkeypatch.delenv("ZF_CPA_CLAUDE_URL", raising=False)
+        assert status()["cloud_start"]["assistant"] == "codex"
+        monkeypatch.setenv("ZF_CPA_CLAUDE_URL", "https://claude.invalid")
+        assert not status()["cloud_start"]["ready"]
+        monkeypatch.setenv("ZF_MANAGED_DEFAULT_ASSISTANT", "codex")
+        monkeypatch.setattr(onboarding, "read_onboarding", lambda: onboarding.OnboardingState(backend="claude-code"))
+        assert status()["cloud_start"]["assistant"] == "claude-code"
+        monkeypatch.setattr(onboarding, "detect_backends", lambda: [{"id": "codex", "detected": True}])
+        assert not status()["cloud_start"]["ready"]
+
+
+def test_first_project_refuses_existing_directory_after_inspection(tmp_path, monkeypatch):
+    root = tmp_path / "duck"
+    headers = {"x-zf-web-token": "test-token"}
+    payload = {"root": str(root), "backend": "codex", "name": "duck", "create_only": True}
+    with _client(tmp_path, monkeypatch) as client:
+        check = client.post("/api/workspace/projects/validate-path", headers=headers, json={"root": str(root)})
+        assert check.status_code == 200 and not check.json()["root_exists"]
+        assert check.json()["root_resolved"] == str(root)
+        root.mkdir()
+        conflict = client.post("/api/workspace/projects/init", headers=headers, json=payload)
+        assert conflict.status_code == 409
+        assert not list(root.iterdir())
+        root.rmdir()
+        result = client.post("/api/workspace/projects/init", headers=headers, json=payload)
+        assert result.status_code == 201 and result.json()["project"]["project_id"]
+        assert (root / "zf.yaml").exists() and (root / ".git").exists()

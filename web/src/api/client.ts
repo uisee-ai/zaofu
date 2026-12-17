@@ -323,6 +323,7 @@ export async function recommendProfile(
 }
 
 export async function initWorkspaceProject(payload: {
+  create_only?: boolean;
   root: string;
   workspace?: string;
   preset?: string;

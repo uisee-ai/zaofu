@@ -1103,7 +1103,7 @@ def create_app(
 
     @app.get("/api/workspace/onboarding")
     def workspace_onboarding() -> JSONResponse:
-        from zf.web.cloud_preflight import cloud_preflight
+        from zf.web.cloud_preflight import cloud_preflight, cloud_start
         from zf.integrations.controller.binding import managed_config
         from zf.core.workspace.onboarding import (
             detect_backends,
@@ -1116,6 +1116,8 @@ def create_app(
         state = read_onboarding()
         backends = detect_backends()
         tmux = check_tmux()
+        checks = [{"name": tmux.name, "ok": tmux.ok, "detail": tmux.detail}, *cloud_preflight(managed)]
+        start = cloud_start(managed, state, backends, checks)
         return JSONResponse({
             "schema_version": state.schema_version,
             "show_welcome": state.show_welcome,
@@ -1123,17 +1125,15 @@ def create_app(
             "skipped": state.skipped,
             "step": state.step,
             "backend": state.backend,
-            "primary_backend": state.backend,
+            "primary_backend": state.backend or (start["assistant"] if start else ""),
+            **({"cloud_start": start} if start else {}),
             "verify_backend": state.verify_backend,
             "private_project_root": str(managed.project_root) if managed and managed.hosting == "cloud" else None,
             "mixed_enabled": state.mixed_enabled,
             "mixed_available": mixed_backends_available(backends),
             "notifications": state.notifications,
             "backends": backends,
-            "preflight": [
-                {"name": tmux.name, "ok": tmux.ok, "detail": tmux.detail},
-                *cloud_preflight(managed),
-            ],
+            "preflight": checks,
         })
 
     @app.get("/api/workspace/bootstrap/inspect")
