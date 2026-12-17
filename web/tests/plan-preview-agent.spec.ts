@@ -8,7 +8,7 @@ for (const planId of ["evt-preview-digest", "evt-preview-missing"]) {
     await page.route("**/plan-artifact-review", route => { contexts++; return route.continue(); });
     await page.goto(`/?project=${project}&page=inbox&plan=${planId}`);
     const panel = page.getByRole("dialog", { name: "Plan preview", exact: true });
-    await panel.getByRole("button", { name: "引用编辑", exact: true }).click();
+    await panel.getByRole("button", { name: "Quote to edit", exact: true }).click();
     await expect(panel.getByLabel("Plan review artifact")).toHaveValue("");
     const document = panel.getByTestId("plan-review-document");
     await expect(document.getByRole("heading").first()).toBeVisible();
@@ -27,12 +27,12 @@ for (const size of [{ width: 1440, height: 1000 }, { width: 1440, height: 1400 }
     const project = (await (await request.get("/api/snapshot")).json()).project.project_id;
     await page.goto(`/?project=${project}&page=inbox&plan=evt-preview-complete`);
     const panel = page.getByRole("dialog", { name: "Plan preview", exact: true });
-    await panel.getByRole("button", { name: "工程上下文", exact: true }).click();
+    await panel.getByRole("button", { name: "Engineering context", exact: true }).click();
     await panel.getByRole("button", { name: "完整原文", exact: true }).click();
     const reader = panel.locator(".plan-preview-reader");
     const original = (await reader.boundingBox())!;
     const originalDocument = (await panel.locator(".plan-preview-markdown-pane").boundingBox())!;
-    await panel.getByRole("button", { name: "引用编辑", exact: true }).click();
+    await panel.getByRole("button", { name: "Quote to edit", exact: true }).click();
     const document = panel.getByTestId("plan-review-document");
     await expect(document).toBeVisible();
     const editing = (await reader.boundingBox())!;
@@ -63,7 +63,7 @@ for (const size of [{ width: 1440, height: 1000 }, { width: 1440, height: 1400 }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     await panel.screenshot({ path: test.info().outputPath("full-reader.png") });
     await panel.getByRole("button", { name: "Close agent chat", exact: true }).click();
-    await panel.getByRole("button", { name: "返回审阅", exact: true }).click();
+    await panel.getByRole("button", { name: "Return to review", exact: true }).click();
     await expect(panel.locator(".plan-preview-context")).toBeVisible();
     expect(await reader.boundingBox()).toEqual(original);
   });
@@ -90,7 +90,7 @@ test("quoted Preview preserves reading typography and formats a long table with 
   await expect(heading).toBeVisible();
   const readingFont = await heading.evaluate(element => getComputedStyle(element).fontSize);
   const readingWeight = await panel.locator('[data-streamdown="strong"]').filter({ hasText: /^原子提交$/ }).evaluate(element => getComputedStyle(element).fontWeight);
-  await panel.getByRole("button", { name: "引用编辑", exact: true }).click();
+  await panel.getByRole("button", { name: "Quote to edit", exact: true }).click();
   const document = panel.getByTestId("plan-review-document");
   await expect(document.getByRole("heading", { name: "格式化长计划", exact: true })).toHaveCSS("font-size", readingFont);
   await expect(document.locator("tbody tr")).toHaveCount(2400);
@@ -154,7 +154,7 @@ test("Inbox Plan editing uses quoted headless chat and keeps approval locked thr
   });
   await page.goto(`/?project=${project}&page=inbox&plan=${planId}`);
   const dialog = page.getByRole("dialog", { name: "Plan preview", exact: true });
-  await dialog.getByRole("button", { name: "引用编辑", exact: true }).click();
+  await dialog.getByRole("button", { name: "Quote to edit", exact: true }).click();
   await expect(dialog.getByRole("button", { name: "发送修改请求", exact: true })).toHaveCount(0);
   const toolbar = dialog.getByRole("navigation", { name: "Plan document view" });
   await expect(toolbar.locator(":scope > button")).toHaveText(["Preview", "Raw", "Agent"]);
@@ -182,7 +182,7 @@ test("Inbox Plan editing uses quoted headless chat and keeps approval locked thr
   await agent.getByRole("button", { name: "Send", exact: true }).click();
   await expect(agent.getByTestId("plan-review-diff")).toContainText("验收责任");
   await expect(dialog.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
-  await expect(dialog.getByRole("button", { name: "返回审阅", exact: true })).toBeDisabled();
+  await expect(dialog.getByRole("button", { name: "Return to review", exact: true })).toBeDisabled();
   await expect(dialog.getByRole("button", { name: "Close preview", exact: true })).toBeDisabled();
   await block.locator("p").evaluate(element => {
     const range = document.createRange(); range.selectNodeContents(element);
@@ -201,6 +201,6 @@ test("Inbox Plan editing uses quoted headless chat and keeps approval locked thr
   await agent.getByRole("button", { name: "Apply", exact: true }).click();
   await expect(dialog.getByText("此版本已退回，等待新版 Plan Preview。", { exact: true }).first()).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
-  await expect(dialog.getByRole("button", { name: "返回审阅", exact: true })).toBeEnabled();
+  await expect(dialog.getByRole("button", { name: "Return to review", exact: true })).toBeEnabled();
   expect(applied).toBe(1); expect(legacyChats).toBe(0); expect(approvals).toBe(0);
 });
