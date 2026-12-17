@@ -8,10 +8,10 @@ from __future__ import annotations
 import base64
 import mimetypes
 import re
-import shutil
 import subprocess
 import threading
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
@@ -21,6 +21,8 @@ from zf.core.config.provider_registry import (
     get_provider_descriptor,
     resolve_cli_binary,
 )
+from zf.core.events import ZfEvent
+from zf.runtime.provider_usage import normalize_provider_usage
 from zf.core.security.redaction import redact_obj, redact_text
 from zf.web.agent_artifact_store import AgentArtifactStore
 from zf.web.agent_runtime_db import connect, digest_json, transaction, utc_now
@@ -610,33 +612,87 @@ def hydrate_recent_turn_parts(
     return hydrated
 
 
-def build_turn_diagnostics(turn: Mapping[str, Any], parts: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+def build_turn_diagnostics(
+    turn: Mapping[str, Any], parts: list[dict[str, Any]] | None = None, *, events: Sequence[ZfEvent] = (),
+) -> dict[str, Any]:
     """Build LoopForge-inspired staged failure/execution diagnostics for any turn."""
     state = str(turn.get("state") or "")
     reason = str(turn.get("terminal_reason") or "")
-    lower = reason.lower()
-    stage = "execution"
-    remediation = "Retry this turn or inspect the latest tool output."
-    if any(tok in lower for tok in ("unavailable", "not found", "binary", "cli")):
-        stage = "setup"
-        remediation = "Verify the selected coding CLI is installed on PATH or switch to an available provider."
-    elif any(tok in lower for tok in ("auth", "login", "401", "403", "token", "oauth")):
-        stage = "provider"
-        remediation = "Re-authenticate the provider CLI or switch to another configured provider."
+    # The store also records normal transitions such as provider_completed.
+    lower = "" if state in {"completed", "waiting_input"} else reason.lower()
+    request = turn.get("request") or {}
+    inputs = request.get("payload") or {}
+    text_only = inputs.get("text_only") is True
+    stage, kind = "execution", "runtime" if lower else ""
+    inference = "unknown"
+    tools = "disabled" if text_only else "untested"
+    remediation = "Inspect the latest output before retrying." if lower else ""
+    if "sandbox" in lower or "bwrap" in lower:
+        stage, kind, tools = "orchestration", "tool_sandbox", "blocked"
+        if "before model inference" in lower:
+            inference = "not_started"
+        remediation = "Check the host sandbox prerequisites for the selected provider."
     elif any(tok in lower for tok in ("rate limit", "429", "quota", "usage limit")):
-        stage = "provider"
+        stage, kind, inference = "provider", "provider_quota", "rejected"
         remediation = "Wait for provider quota reset or hand off this thread to another provider."
+    elif re.search(r"\b(401|403|unauthorized|forbidden|oauth|login|auth|authentication)\b|"
+                   r"credential|api[ _-]?key|not logged in|invalid token|/login", lower):
+        stage, kind, inference = "provider", "provider_credentials", "rejected"
+        remediation = "Check the selected provider's native login or configured credentials."
     elif any(tok in lower for tok in ("timeout", "timed out", "connection", "eof", "broken pipe")):
-        stage = "connection"
-        remediation = "Check local provider process health; avoid blind resend if input delivery was unknown."
-    elif any(tok in lower for tok in ("sandbox", "permission", "drift")):
-        stage = "orchestration"
-        remediation = "Review permission profile or retry with full access (`workspace_writer`)."
+        stage, kind = "connection", "provider_connection"
+        remediation = "Check provider connectivity and confirm delivery before retrying."
+    elif any(tok in lower for tok in ("command is unavailable", "not found", "binary", "missing_cli", "no such file")):
+        stage, kind = "setup", "provider_setup"
+        remediation = "Verify the selected coding CLI is installed on PATH or switch to an available provider."
+    elif any(tok in lower for tok in ("permission", "drift")):
+        stage, kind, tools = "orchestration", "tool_permissions", "blocked"
+        remediation = "Review the selected permission profile and pending approvals."
     elif any(tok in lower for tok in ("json", "protocol", "rpc", "acp")):
-        stage = "protocol"
+        stage, kind = "protocol", "provider_protocol"
         remediation = "Inspect provider stderr or upgrade the CLI to a verified protocol version."
+
+    counters = {}
+    token_scope = "unavailable"
+    for event in reversed(events):
+        if event.type not in {"agent.session.run.completed", "agent.session.run.failed", "agent.session.run.started"}:
+            continue
+        payload = event.payload
+        if payload.get("run_id") != turn.get("turn_id") or any(
+            payload.get(key) != turn.get(key) for key in ("project_id", "thread_id", "conversation_id", "backend")
+        ):
+            continue
+        if event.type != "agent.session.run.started":
+            usage = payload.get("usage") or {}
+            accounting = normalize_provider_usage(usage, backend=turn["backend"])
+            counters = accounting["turn"]
+            if "input_tokens" in counters or "output_tokens" in counters:
+                last_only = (turn["backend"] == "codex-headless" and accounting["mode"] != "per_turn"
+                             and not usage.get("codex_turn_usage"))
+                token_scope = "last_request" if last_only else "turn"
+        break
+    if state == "completed" and token_scope != "unavailable":
+        inference = "completed"
+    elif any(counters.get(key, 0) for key in ("input_tokens", "output_tokens")):
+        inference = "observed"
+    if tools == "untested" and any(p.get("kind") == "tool_result" for p in parts or []):
+        tools = "observed"
+    credentials = "unknown"
+    if kind == "provider_credentials":
+        credentials = "rejected"
+    elif inference in {"observed", "completed"}:
+        credentials = "accepted"
     return {
         "schema_version": "main-bot-diagnostics.v1",
+        "error_kind": kind,
+        "web_authorization": "accepted" if inputs.get("source") == "main-bot" else "unknown",
+        "provider_credentials": credentials,
+        "inference": inference,
+        "tool_execution": tools,
+        "model": str(inputs.get("model") or ""),
+        "tokens_in": counters.get("input_tokens"),
+        "tokens_out": counters.get("output_tokens"),
+        "token_scope": token_scope,
         "turn_id": str(turn.get("turn_id") or ""),
         "backend": str(turn.get("backend") or ""),
         "state": state,
@@ -648,7 +704,7 @@ def build_turn_diagnostics(turn: Mapping[str, Any], parts: list[dict[str, Any]] 
         "part_count": len(parts or []),
         "created_at": str(turn.get("created_at") or ""),
         "updated_at": str(turn.get("updated_at") or ""),
-        "cli_available": bool(resolve_cli_binary(str(turn.get("backend") or "")) or shutil.which("claude")),
+        "cli_available": bool(resolve_cli_binary(str(turn.get("backend") or ""))),
     }
 
 

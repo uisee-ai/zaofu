@@ -485,6 +485,7 @@ def _run_cold_start(config_path: Path) -> int:
 
     provider_results = run_preflight_checks(
         config,
+        state_dir=config_path.parent / config.project.state_dir,
         check_provider_auth=True,
         check_environment_readiness=True,
     )

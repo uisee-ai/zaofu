@@ -27,6 +27,7 @@ from zf.integrations.controller.execution import managed_turn
 from zf.core.state.atomic_io import atomic_write_text
 from zf.core.state.locks import FileLock
 from zf.runtime.operations_metrics import OperationsMetricsRegistry
+from zf.runtime.provider_usage import codex_turn_snapshot
 from zf.runtime.provider_telemetry import (
     ProviderTelemetryRuntime,
     TelemetryOperationContextV1,
@@ -58,6 +59,7 @@ from zf.web.agent_session_runtime import (
 
 from zf.web.codex_models import codex_default_effort
 from zf.web.codex_public_text import CodexPublicText
+from zf.web.codex_rpc_mux import _extract_thread_id as _rpc_thread_id, _extract_turn_id
 
 logger = logging.getLogger(__name__)
 
@@ -225,7 +227,10 @@ _PERMISSION_GUIDANCE = {
 }
 
 
-def _permission_guidance(profile: str) -> str:
+def _permission_guidance(profile: str, reviewed: bool = False) -> str:
+    if reviewed:
+        from zf.web.managed_project_tools import GUIDANCE
+        return GUIDANCE
     guidance = _PERMISSION_GUIDANCE[profile]
     if profile in {"artifact_writer", "project_writer"}:
         paths = permission_profile_write_policy(profile)["allowed_write_paths"]
@@ -413,6 +418,7 @@ class HeadlessThreadStore:
 
 class ClaudeHeadlessBackend:
     backend_id = "claude-headless"
+    process_cwd: Path | None = None
 
     def __init__(self, *, command: str | None = None, max_turns: int | None = None) -> None:
         self.command = command or os.environ.get(
@@ -532,7 +538,7 @@ class ClaudeHeadlessBackend:
         try:
             process = subprocess.Popen(
                 args,
-                cwd=str(cwd),
+                cwd=str(self.process_cwd or cwd),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -643,7 +649,7 @@ def _headless_failure_class(status: str) -> str:
     return "provider_turn_failed"
 
 
-def _codex_sandbox_preflight_error(args: list[str], security: dict[str, str]) -> str:
+def _codex_sandbox_preflight_error(args: list[str], security: dict[str, str], cwd: Path) -> str:
     sandbox = str(security.get("sandbox") or "")
     if sandbox == "danger-full-access":
         return ""
@@ -651,26 +657,18 @@ def _codex_sandbox_preflight_error(args: list[str], security: dict[str, str]) ->
         return ""
     if not args or Path(args[0]).name != "codex":
         return ""
-    unshare = shutil.which("unshare")
-    if not unshare:
+    from zf.runtime.provider_sandbox import probe_codex_sandbox
+
+    profiles = {"read-only": ":read-only", "workspace-write": ":workspace"}
+    if sandbox not in profiles:
+        return f"Unsupported Codex sandbox configuration: {sandbox}"
+    probe = probe_codex_sandbox(cwd, codex=args[0], permission_profile=profiles[sandbox])
+    if probe["returncode"] == 0:
         return ""
-    try:
-        probe = subprocess.run(
-            [unshare, "-n", "true"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            timeout=5,
-            check=False,
-        )
-    except Exception:
-        return ""
-    text = f"{probe.stdout}\n{probe.stderr}"
-    if probe.returncode == 0 or "operation not permitted" not in text.lower():
-        return ""
-    detail = _tail(text, limit=600)
+    detail = _tail(probe["stderr"] or probe["stdout"], limit=600)
     return _codex_sandbox_error_with_hint(
-        f"Codex sandbox unsupported for sandbox={sandbox}: {detail}"
+        f"Codex sandbox unsupported for sandbox={sandbox}. "
+        f"The command probe failed before model inference. {detail}"
     )
 
 
@@ -678,6 +676,7 @@ def _is_codex_sandbox_unsupported_error(error: str) -> bool:
     text = error.lower()
     return (
         "bwrap: loopback" in text
+        or "bwrap: no permissions to create a new namespace" in text
         or "failed rtm_newaddr" in text
         or ("unshare" in text and "operation not permitted" in text)
     )
@@ -699,10 +698,7 @@ def _codex_failure_status(error: str) -> str:
 
 
 def _codex_sandbox_error_with_hint(error: str) -> str:
-    hint = (
-        "Fix host namespace/bubblewrap support, or for an explicitly trusted local "
-        "smoke set ZF_KANBAN_AGENT_CODEX_HEADLESS_SANDBOX=danger-full-access and restart webkanban."
-    )
+    hint = "Run zf doctor provider --backend codex and check the host sandbox prerequisites."
     if hint in error:
         return error
     return f"{error}\n{hint}"
@@ -825,19 +821,18 @@ class CodexHeadlessBackend:
         security_config = codex_security_config_for_profile(
             permission_profile, env=_INVESTIGATION_ENV if strict_read_only else _REVIEW_ENV if review else None,
         )
-        preflight_error = _codex_sandbox_preflight_error(args, security_config)
-        if preflight_error and (review or strict_read_only):
-            # Some Codex builds can enforce read-only even when bare unshare is unavailable.
-            try:
-                probe = subprocess.run(
-                    [args[0], "sandbox", "-c", 'sandbox_mode="read-only"', "--", "true"],
-                    cwd=cwd, capture_output=True, timeout=10,
-                )
-            except (OSError, subprocess.TimeoutExpired):
-                pass
-            else:
-                if probe.returncode == 0:
-                    preflight_error = ""
+        tools = getattr(on_permission_request, "project_tools", None) if review else None
+        if tools is not None:
+            # This transport has no command execution. The native sandbox is still read-only
+            # and escalation is denied. All writes go through the host approval broker.
+            security_config = {"sandbox": "read-only", "approvalPolicy": "never"}
+            for setting in ("features.shell_tool=false", "features.unified_exec=false",
+                            "features.plugins=false", "features.multi_agent=false",
+                            "features.hooks=false", "mcp_servers={}"):
+                args.extend(["-c", setting])
+            preflight_error = ""
+        else:
+            preflight_error = _codex_sandbox_preflight_error(args, security_config, cwd)
         if preflight_error:
             return HeadlessTurnResult(
                 ok=False,
@@ -873,7 +868,9 @@ class CodexHeadlessBackend:
             pool_key=(server_key if use_pool else None),
             strict_read_only=strict_read_only,
         )
-        if review:
+        if tools is not None:
+            client.project_tools = tools
+        elif review:
             from zf.web.provider_approvals import CodexPatchReview
 
             system_prompt = (
@@ -941,6 +938,7 @@ class CodexHeadlessBackend:
                         "cwd": str(cwd),
                         "developerInstructions": system_prompt or None,
                         "experimentalRawEvents": False,
+                        **({"dynamicTools": tools.specs(), "environments": []} if tools is not None else {}),
                         "persistExtendedHistory": True,
                         **security_config,
                         **_codex_reasoning_config("" if one_turn_override or model_restore else thinking_level),
@@ -972,8 +970,12 @@ class CodexHeadlessBackend:
                     turn_params["effort"] = turn_effort
                 if turn_model:
                     turn_params["model"] = turn_model
+                if tools is not None:
+                    turn_params["environments"] = []
                 client.turn_submitted = True
-                client.request("turn/start", turn_params)
+                started = client.request("turn/start", turn_params)
+                if tools is not None:
+                    client.project_turn = started["turn"]["id"]
                 (
                     reply,
                     usage,
@@ -1170,6 +1172,12 @@ class KanbanHeadlessAgent:
                 return _backend_failure(backend, "", str(exc))
             resolved_cwd = TaskHandoffCwd(selected, "chat_checkout", selected != self.project_root.resolve())
         effective_cwd = resolved_cwd.path
+        from zf.web.managed_project_tools import MODE, ProjectTools, eligible
+
+        reviewed = (interactive and not team and scope == "project" and not task_id
+                    and permission_profile == "project_writer"
+                    and backend in {"codex-headless", "claude-headless"}
+                    and eligible(context, effective_cwd, self.project_root))
         active_workdir_hint = str(effective_cwd) if resolved_cwd.is_worktree else ""
         if (
             permission_profile == "isolated_writer"
@@ -1219,8 +1227,14 @@ class KanbanHeadlessAgent:
                 role="kanban-agent",
                 member_id="kanban-agent",
                 source="kanban-agent.headless",
-                env=_INVESTIGATION_ENV if strict_read_only else _REVIEW_ENV if codex_review else None,
+                env=({"ZF_KANBAN_AGENT_CLAUDE_HEADLESS_PERMISSION_MODE": "default",
+                      "ZF_KANBAN_AGENT_CODEX_HEADLESS_SANDBOX": "read-only",
+                      "ZF_KANBAN_AGENT_CODEX_HEADLESS_APPROVAL_POLICY": "never"} if reviewed else
+                     _INVESTIGATION_ENV if strict_read_only else _REVIEW_ENV if codex_review else None),
             )
+            if reviewed:
+                base_snapshot["main_agent_tools"] = MODE
+                base_snapshot["write_policy"] = {"mode": MODE, "approval": "once", "root": str(effective_cwd)}
             if checkout_id:
                 base_snapshot["chat_checkout_id"] = checkout_id
             drift = provider_permission_drift(
@@ -1228,6 +1242,10 @@ class KanbanHeadlessAgent:
                 base_snapshot,
             )
             rotation_reason = ""
+            if provider_session_id and (prev_snapshot or {}).get("main_agent_tools") != base_snapshot.get("main_agent_tools"):
+                provider_session_id = ""
+                rotation_reason = "project_tools_changed"
+                base_snapshot = snapshot_with_provider_session(base_snapshot, "")
             # A native session is pinned to its cwd. Carry conversation text into a fresh
             # provider session when only the verified checkout changed.
             if checkout_id and provider_session_id:
@@ -1317,7 +1335,7 @@ class KanbanHeadlessAgent:
                 message=message,
                 task_id=task_id,
                 context=context,
-                context_prelude=bridge_prelude,
+                context_prelude=bridge_prelude, reviewed=reviewed,
                 active_workdir=active_workdir_hint,
                 permission_profile=permission_profile,
             )
@@ -1387,6 +1405,8 @@ class KanbanHeadlessAgent:
                     timeout_s=self.timeout_s,
                 )
                 approvals.session_id = provider_session_id
+                if reviewed:
+                    approvals.project_tools = ProjectTools(effective_cwd, self.state_dir, approvals)
                 extra_turn_kwargs["on_permission_request"] = approvals
 
             try:
@@ -1401,7 +1421,7 @@ class KanbanHeadlessAgent:
                     result = adapter.run_turn(
                         prompt=prompt,
                         cwd=effective_cwd,
-                        system_prompt=self._system_prompt(permission_profile),
+                        system_prompt=self._system_prompt(permission_profile, reviewed),
                         thread_id=str(uuid.uuid4()) if rotation_reason and backend == "claude-headless" else thread_id,
                         provider_session_id=provider_session_id,
                         on_session_id=pin,
@@ -1462,7 +1482,7 @@ class KanbanHeadlessAgent:
                         message=message,
                         task_id=task_id,
                         context=context,
-                        context_prelude=retry_prelude,
+                        context_prelude=retry_prelude, reviewed=reviewed,
                         permission_profile=permission_profile,
                         active_workdir=active_workdir_hint,
                     )
@@ -1474,7 +1494,7 @@ class KanbanHeadlessAgent:
                 retry = adapter.run_turn(
                     prompt=retry_prompt,
                     cwd=effective_cwd,
-                    system_prompt=self._system_prompt(permission_profile),
+                    system_prompt=self._system_prompt(permission_profile, reviewed),
                     thread_id=retry_thread_id,
                     provider_session_id="",
                     on_session_id=pin,
@@ -1635,7 +1655,7 @@ class KanbanHeadlessAgent:
             labels=labels,
         )
 
-    def _system_prompt(self, permission_profile: str = KANBAN_AGENT_DEFAULT_PERMISSION_PROFILE) -> str:
+    def _system_prompt(self, permission_profile: str = KANBAN_AGENT_DEFAULT_PERMISSION_PROFILE, reviewed: bool = False) -> str:
         profile = normalize_kanban_permission_profile(permission_profile)
         cli_command = _headless_zf_cli_cmd()
         return (
@@ -1643,7 +1663,7 @@ class KanbanHeadlessAgent:
             "You explain runtime projections and "
             "can perform normal project development when the active permission "
             f"profile allows it. Active permission profile: {profile}. "
-            f"{_permission_guidance(profile)} "
+            f"{_permission_guidance(profile, reviewed)} "
             "Never mutate .zf truth, events.jsonl, kanban.json, feature_list.json, "
             "session state, or other Kernel-owned canonical state directly; request "
             "a sanctioned CLI or controlled action for those effects. "
@@ -1720,6 +1740,7 @@ class KanbanHeadlessAgent:
         task_id: str,
         context: dict[str, Any],
         context_prelude: str = "",
+        reviewed: bool = False,
         active_workdir: str = "",
         permission_profile: str = KANBAN_AGENT_DEFAULT_PERMISSION_PROFILE,
     ) -> str:
@@ -1757,7 +1778,7 @@ class KanbanHeadlessAgent:
             *prd_turn_guidance(context, profile),
             f"project_root: {self.project_root}",
             *workdir_lines,
-            f"active_permission_profile: {profile} — {_permission_guidance(profile)}",
+            f"active_permission_profile: {profile} — {_permission_guidance(profile, reviewed)}",
             f"state_dir: {self.state_dir}",
             f"task_id: {task_id or ''}",
             f"thread_key: {thread_key}",
@@ -2261,11 +2282,14 @@ class _CodexRpcClient:
         self.turn_submitted = False
         self.turn_outcome_known = False
         self._usage: dict[str, Any] = {}
+        self._usage_turn_id: str | None = None
         self._stderr_parts: list[str] = []
         self.thread_id = ""
         self._in_flight_tools = 0
         self.native_interaction_requested = False
         self.patch_review = None
+        self.project_tools = None
+        self.project_turn = ""
 
     @property
     def process_handle(self) -> Any:
@@ -2343,6 +2367,18 @@ class _CodexRpcClient:
                 process.kill()
 
     def request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        if method != "turn/start":
+            return self._request(method, params)
+        self._usage = {}
+        self._usage_turn_id = ""
+        result = self._request(method, params)
+        turn_id = _extract_turn_id(result)
+        if turn_id and self._usage_turn_id and self._usage_turn_id != turn_id:
+            self._usage = {}
+        self._usage_turn_id = turn_id or self._usage_turn_id
+        return result
+
+    def _request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         if self.pool_key is not None:
             from zf.web.codex_app_server_pool import CODEX_APP_SERVER_POOL
 
@@ -2372,8 +2408,7 @@ class _CodexRpcClient:
                 if tid:
                     self._register_pooled_route(tid)
             elif method == "turn/start":
-                turn_obj = result.get("turn") if isinstance(result.get("turn"), dict) else {}
-                turn_id = str(turn_obj.get("id") or result.get("turnId") or "").strip()
+                turn_id = _extract_turn_id(result)
                 if self._pooled_registered_tid and turn_id:
                     self._pooled_server.router.bind_turn(self._pooled_registered_tid, turn_id)
                     self._pooled_turn_id = turn_id
@@ -2425,9 +2460,7 @@ class _CodexRpcClient:
                 continue
             method = str(item.get("method") or "")
             params = item.get("params") if isinstance(item.get("params"), dict) else {}
-            from zf.web.codex_rpc_mux import _extract_thread_id
-
-            item_thread_id = _extract_thread_id(params)
+            item_thread_id = _rpc_thread_id(params)
             if self.thread_id and item_thread_id and item_thread_id != self.thread_id:
                 continue
             if "id" in item and method:
@@ -2530,9 +2563,21 @@ class _CodexRpcClient:
         if self.patch_review is not None:
             self.patch_review.observe(method, params)
         if method.endswith("tokenUsage/updated"):
+            if self._usage_turn_id is None:
+                return None  # Resume can publish prior usage before turn/start.
+            thread_id = _rpc_thread_id(params)
+            turn_id = _extract_turn_id(params)
+            if self.thread_id and thread_id and thread_id != self.thread_id:
+                return None
+            if self._usage_turn_id and turn_id and turn_id != self._usage_turn_id:
+                return None
             usage = params.get("usage") or params
             if isinstance(usage, dict):
-                self._usage.update(usage)
+                if turn_id:
+                    self._usage_turn_id = turn_id
+                    self._usage = codex_turn_snapshot(self._usage, usage)
+                else:
+                    self._usage = dict(usage)
             return None
         if method.endswith("turn/started"):
             return HeadlessMessage(
@@ -2602,6 +2647,10 @@ class _CodexRpcClient:
         if request_id is None:
             return
         method = str(item.get("method") or "")
+        if method == "item/tool/call" and self.project_tools is not None:
+            result = self.project_tools.codex_call(item.get("params"), self.thread_id, self.project_turn)
+            self._write({"jsonrpc": "2.0", "id": request_id, "result": result})
+            return
         if method.endswith("item/tool/requestUserInput"):
             rollout = str(
                 os.environ.get("ZF_KANBAN_WEBCHAT_RUNTIME") or "durable"
@@ -2664,7 +2713,7 @@ class _CodexRpcClient:
         })
 
     def _approval_decision(self, method: str, params: object) -> str:
-        if self.strict_read_only:
+        if self.strict_read_only or self.project_tools is not None:
             return _codex_decision_for_method(method, allow=False)
         if self.patch_review is not None:
             allowed = self.patch_review.approve(self.thread_id, method, params)

@@ -91,8 +91,9 @@ def prepare_durable_webchat_run(
         if requested_profile_digest and requested_profile_digest != current_profile_digest:
             raise AgentTurnConflict("requested profile digest is stale")
     selected_tools = profile_body.get("tools") if isinstance(profile_body.get("tools"), list) else None
+    text_only = payload.get("text_only") is True
     tool_catalog = AgentToolCatalog().projection(
-        surface="kanban_agent", selected_tools=selected_tools,
+        surface="kanban_agent", selected_tools=[] if text_only else selected_tools,
     )
     conversations = AgentConversationStore(state_dir)
     retry_message_id = str(payload.get("retry_message_id") or "").strip()
@@ -176,7 +177,8 @@ def prepare_durable_webchat_run(
         conversation_id=conversation_id,
         thread_id=thread_id,
     )
-    permission_digest = digest_json({"permission_profile": permission_profile})
+    permission_digest = digest_json({"permission_profile": permission_profile,
+                                     **({"text_only": True} if text_only else {})})
     profile_digest = str(
         (current_profile or {}).get("profile_digest")
         or payload.get("profile_digest")

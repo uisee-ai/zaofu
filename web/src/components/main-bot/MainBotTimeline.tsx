@@ -50,6 +50,7 @@ interface MainBotTimelineProps {
   onEditRewindTurn: (turn: MainBotRenderedTurn) => void;
   onPreviewHtml: (html: string) => void;
   onRetryPrompt: (prompt: string) => void;
+  onReviewPermissions?: () => void;
 }
 
 type SemanticPartCategory =
@@ -223,12 +224,15 @@ function GenerationDiagnosticsCard({
   projectId,
   turnId,
   fallbackError,
-  onRetry,
+  usageOnly = false,
+  onRetry, onReviewPermissions,
 }: {
   projectId: string;
   turnId: string;
   fallbackError?: string;
+  usageOnly?: boolean;
   onRetry?: () => void;
+  onReviewPermissions?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -236,17 +240,29 @@ function GenerationDiagnosticsCard({
   const [diag, setDiag] = useState<MainBotTurnDiagnostics | null>(null);
   const [loadErr, setLoadErr] = useState("");
 
-  const toggle = () => {
-    const next = !open;
-    setOpen(next);
-    if (next && !diag && !loading && turnId) {
-      setLoading(true);
-      void getMainBotTurnDiagnostics(projectId, turnId)
-        .then((res) => setDiag(res))
-        .catch((err) => setLoadErr(err instanceof Error ? err.message : "Unable to load diagnostics"))
-        .finally(() => setLoading(false));
-    }
-  };
+  const visible = open || usageOnly || Boolean(onReviewPermissions);
+  useEffect(() => {
+    if (!visible || !turnId || diag) return;
+    let current = true;
+    setLoading(true);
+    setLoadErr("");
+    getMainBotTurnDiagnostics(projectId, turnId)
+      .then((res) => { if (current) setDiag(res); })
+      .catch(() => { if (current) setLoadErr("Unable to load diagnostics"); })
+      .finally(() => { if (current) setLoading(false); });
+    return () => { current = false; };
+  }, [projectId, turnId, visible, open, diag]);
+
+  const blockedAsk = diag?.turn_id === turnId && diag.state === "failed"
+    && diag.backend === "codex-headless" && diag.permission_profile === "project_writer"
+    && diag.web_authorization === "accepted" && diag.error_kind === "tool_sandbox"
+    && diag.inference === "not_started" && diag.tool_execution === "blocked";
+  const tokenLabel = diag?.token_scope === "last_request" ? t("Last request tokens")
+    : diag?.token_scope === "turn" ? t("Turn tokens") : t("Tokens");
+  const usage = diag && <>{diag.tokens_in ?? "—"} {t("in /")} {diag.tokens_out ?? "—"} {t("out")}</>;
+  if (usageOnly) return <div className="mb-response-provider" data-testid="mb-turn-usage">
+    {diag ? <>{tokenLabel} · {usage}</> : loadErr ? t(loadErr) : t("Loading turn diagnostics…")}
+  </div>;
 
   return (
     <div className="mb-diag-card" data-testid={`mb-diagnostics-${turnId}`}>
@@ -256,10 +272,11 @@ function GenerationDiagnosticsCard({
           className="mb-diag-toggle"
           aria-expanded={open}
           data-testid={`mb-diagnostics-toggle-${turnId}`}
-          onClick={toggle}
+          onClick={() => setOpen(!open)}
         >
           <AlertCircle size={14} />
-          <span>{fallbackError || t("Inspect diagnostics")}</span>
+          <span>{blockedAsk && !open ? t("Codex could not start the Ask sandbox. No model request was sent.")
+            : fallbackError || t("Inspect diagnostics")}</span>
           {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
         </button>
         {onRetry && (
@@ -268,6 +285,14 @@ function GenerationDiagnosticsCard({
           </button>
         )}
       </div>
+      {blockedAsk && onReviewPermissions && (
+        <div className="mb-sandbox-help">
+          <span>{t("Repair the sandbox to keep Ask approvals. In a trusted workspace you can choose Full Access and send again.")}</span>
+          <button type="button" className="mb-btn-ghost mb-btn-xs" onClick={onReviewPermissions}>
+            {t("Review permissions")}
+          </button>
+        </div>
+      )}
       {open && (
         <div className="mb-diag-body" data-testid={`mb-diagnostics-body-${turnId}`}>
           {loading ? (
@@ -277,13 +302,18 @@ function GenerationDiagnosticsCard({
           ) : diag ? (
             <>
               <div className="mb-diag-grid">
+                <div><span className="mb-diag-k">{t("Web authorization")}</span><span>{diag.web_authorization || "—"}</span></div>
+                <div><span className="mb-diag-k">{t("Provider credentials")}</span><span>{diag.provider_credentials || "—"}</span></div>
+                <div><span className="mb-diag-k">{t("Model inference")}</span><span>{diag.inference || "—"}</span></div>
+                <div><span className="mb-diag-k">{t("Tool execution")}</span><span>{diag.tool_execution || "—"}</span></div>
                 <div><span className="mb-diag-k">{t("Error kind")}</span><span className="mono">{diag.error_kind || "runtime"}</span></div>
                 <div><span className="mb-diag-k">{t("Backend")}</span><span className="mono">{diag.backend}</span></div>
                 <div><span className="mb-diag-k">{t("Model")}</span><span className="mono">{diag.model || "default"}</span></div>
                 <div><span className="mb-diag-k">{t("Exit code")}</span><span className="mono">{diag.exit_code ?? "—"}</span></div>
                 <div><span className="mb-diag-k">{t("Latency")}</span><span className="mono">{diag.latency_ms != null ? `${diag.latency_ms}ms` : "—"}</span></div>
-                <div><span className="mb-diag-k">{t("Tokens")}</span><span className="mono">{diag.tokens_in} {t("in /")} {diag.tokens_out} {t("out")}</span></div>
+                <div><span className="mb-diag-k">{tokenLabel}</span><span className="mono">{usage}</span></div>
               </div>
+              {diag.remediation && <p>{t(diag.remediation)}</p>}
               {diag.stderr_tail && (
                 <pre className="mb-diag-stderr mono">{diag.stderr_tail}</pre>
               )}
@@ -306,7 +336,7 @@ export function MainBotTimeline({
   onForkTurn, onCompare,
   onEditRewindTurn,
   onPreviewHtml,
-  onRetryPrompt,
+  onRetryPrompt, onReviewPermissions,
 }: MainBotTimelineProps) {
   const { t, language } = useUiPreferences();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -505,6 +535,9 @@ export function MainBotTimeline({
                 ) : (
                   <div className="mb-assistant-block">
                     <ResponseActivity key={isStreaming ? "live" : turn.state} turn={turn}>
+                      {turn.state === "completed" && turn.turnId && (
+                        <GenerationDiagnosticsCard key={turn.turnId} projectId={projectId} turnId={turn.turnId} usageOnly />
+                      )}
                       {turn.parts.length > 0 && (
                         <div
                           className="mb-parts-stack"
@@ -535,7 +568,10 @@ export function MainBotTimeline({
                       <GenerationDiagnosticsCard
                         projectId={projectId}
                         turnId={turn.turnId}
+                        key={JSON.stringify([projectId, turn.turnId])}
                         fallbackError={turn.errorMessage}
+                        onReviewPermissions={idx === turns.length - 1 && turn.backend === "codex-headless"
+                          && turn.state === "failed" ? onReviewPermissions : undefined}
                         onRetry={
                           prevUserTurn
                             ? () => onRetryPrompt(prevUserTurn.content)

@@ -30,7 +30,7 @@ COPY deploy/cloud/providers/ ./providers/
 COPY --chmod=755 deploy/cloud/provider-entry ./cloud-bin/codex
 RUN ln -s codex /opt/zaofu/cloud-bin/claude
 COPY --from=web /build/web/dist ./web/dist/
-RUN uv sync --frozen --no-dev --extra web --extra controller --extra stream-json \
+RUN uv sync --frozen --no-dev --extra web --extra controller --extra stream-json --extra cloud-checks \
     && uv cache clean
 RUN npm ci --omit=dev --prefix /opt/zaofu/providers \
     && HOME=/tmp/zf-herdr-build .venv/bin/python tools/install_herdr.py \

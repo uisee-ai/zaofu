@@ -88,6 +88,7 @@ def build_flow_preflight_report(
     } for problem in validate_skill_sources(config=config, project_root=project_root))
     static_results = run_preflight_checks(
         config,
+        state_dir=state_dir,
         check_provider_auth=not allow_missing_env,
     )
     for result in static_results:

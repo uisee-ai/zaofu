@@ -115,5 +115,24 @@ export function useRunInput(projectId: string, conversationId: string, threadId:
     setUncertain(request);
     return { notice: t("Delivery unconfirmed. Your draft is saved here."), clearDraft: false };
   }
-  return { pending, submit, promote, dismiss: () => setUncertain(null) };
+
+  function textRestriction(enabled: boolean, supported: boolean, mode: "send" | "steer" | "queue",
+                           active: WebChatTurn | null, message: string, attachments: number) {
+    if (enabled && !supported) return t("Text only is unavailable for this agent.");
+    if ((enabled && (mode !== "send" || active || attachments || message.startsWith("/")))
+      || (active?.request?.payload?.text_only && mode !== "send")) {
+      return t("Send plain text after the current turn, without attachments or commands.");
+    }
+    return "";
+  }
+
+  function sendError(error: unknown) {
+    if (error instanceof WebChatMutationError) {
+      if (error.kind === "web_authorization") return t("Dashboard authorization failed. Check your web session or action token.");
+      if (error.kind === "provider_credentials") return t("Check the selected agent’s login or provider credentials.") + " " + error.message;
+      if (error.kind === "unsupported_text_only") return t("Text only is unavailable for this agent.");
+    }
+    return error instanceof Error ? error.message : "Failed to send message";
+  }
+  return { pending, submit, promote, textRestriction, sendError, dismiss: () => setUncertain(null) };
 }

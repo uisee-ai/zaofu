@@ -758,11 +758,14 @@ export function MainBotComposer({
               aria-label={`${t("Permissions")} · ${t(activeTierMeta.label)}`} title={`${t("Permissions")} · ${t(activeTierMeta.label)}`}
               aria-haspopup="dialog" aria-expanded={morePanel === "permissions"}
               onClick={() => {
-                picker.setOpen(false);
+                picker.setEntry(null);
                 setMorePanel(morePanel === "permissions" ? null : "permissions");
               }}>
               <ShieldIcon size={16} />
             </button>
+            {permissionTier === "full" && <small className="mb-full-access" data-testid="mb-full-access"
+              title={t(activeTierMeta.description)}>{t(activeTierMeta.label)}</small>}
+            {permissionTier === "text" && <small title={t(activeTierMeta.description)}>{t(activeTierMeta.label)}</small>}
             {startProject && canSuggest && (
               <div className="mb-start-hints">
                 <button type="button" onClick={() => insertStarter("@")}>@ {t("Files")}</button>
@@ -772,6 +775,8 @@ export function MainBotComposer({
             {morePanel === "permissions" && (
               <div className="mb-mini-popover mb-more-actions" role="dialog" aria-label={t("Permissions")}>
                 {PERMISSION_TIERS.map((tier) => <button key={tier.id} type="button" autoFocus={tier.id === permissionTier} aria-pressed={tier.id === permissionTier}
+                  disabled={tier.id === "text" && !picker.supportsText}
+                  title={tier.id === "text" && !picker.supportsText ? t("Text only is unavailable for this agent.") : t(tier.description)}
                   onClick={() => { onPermissionTierChange(tier.id); setMorePanel(null); shieldButton.current?.focus(); }}>
                   <span>{t(tier.label)}</span>{tier.id === permissionTier && <Check size={14} />}
                 </button>)}

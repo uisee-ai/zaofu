@@ -1264,21 +1264,15 @@ def test_codex_headless_fails_fast_when_explicit_sandbox_is_unsupported(
     monkeypatch: pytest.MonkeyPatch,
 ):
     monkeypatch.setenv("ZF_KANBAN_AGENT_CODEX_HEADLESS_SANDBOX", "workspace-write")
-    def fake_which(name: str) -> str | None:
-        return {
-            "unshare": "/usr/bin/unshare",
-        }.get(name)
+    monkeypatch.setattr(headless_agent._CodexRpcClient, "start", lambda _: pytest.fail("unexpected provider launch"))
 
     def fake_run(argv, **kwargs):
-        assert argv == ["/usr/bin/unshare", "-n", "true"]
-        return subprocess.CompletedProcess(
-            argv,
-            1,
-            stdout="",
-            stderr="unshare: unshare failed: Operation not permitted\n",
-        )
+        if argv == ["codex", "sandbox", "--help"]:
+            return subprocess.CompletedProcess(argv, 0, "--permission-profile --include-managed-config", "")
+        assert argv == ["codex", "sandbox", "--permission-profile", ":workspace",
+                        "--include-managed-config", "-C", str(tmp_path), "--", "/usr/bin/true"]
+        return subprocess.CompletedProcess(argv, 1, "", "bwrap: loopback: Failed RTM_NEWADDR")
 
-    monkeypatch.setattr(headless_agent.shutil, "which", fake_which)
     monkeypatch.setattr(headless_agent.subprocess, "run", fake_run)
     codex = CodexHeadlessBackend(command="codex")
 
@@ -1297,7 +1291,36 @@ def test_codex_headless_fails_fast_when_explicit_sandbox_is_unsupported(
     assert result.ok is False
     assert result.status == "sandbox_unsupported"
     assert "Codex sandbox unsupported" in result.error
-    assert "ZF_KANBAN_AGENT_CODEX_HEADLESS_SANDBOX=danger-full-access" in result.error
+    assert "before model inference" in result.error
+    assert result.usage == {}
+    assert "Failed RTM_NEWADDR" in result.error
+
+
+def test_codex_headless_starts_when_native_read_only_probe_succeeds(tmp_path, monkeypatch):
+    script = _fake_codex_script(tmp_path)
+    executable = tmp_path / "codex"
+    executable.write_text(f"#!{sys.executable}\n" + script.read_text())
+    executable.chmod(0o700)
+    monkeypatch.setenv("FAKE_CODEX_SANDBOX", "read-only")
+
+    calls = []
+
+    def run(argv, **kwargs):
+        calls.append(argv)
+        if argv == [str(executable), "sandbox", "--help"]:
+            return subprocess.CompletedProcess(argv, 0, "--permission-profile --include-managed-config", "")
+        assert argv == [str(executable), "sandbox", "--permission-profile", ":read-only",
+                        "--include-managed-config", "-C", str(tmp_path), "--", "/usr/bin/true"]
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(headless_agent.subprocess, "run", run)
+    result = CodexHeadlessBackend(command=str(executable)).run_turn(
+        prompt="hello", cwd=tmp_path, system_prompt="", thread_id="t", provider_session_id="",
+        on_session_id=lambda _: None, on_message=None, timeout_s=5, permission_profile="read_only",
+        strict_read_only=True,
+    )
+    assert len(calls) == 2
+    assert result.ok and result.reply == "headless reply"
 
 
 def test_codex_headless_project_writer_approves_allowed_patch(

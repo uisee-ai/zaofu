@@ -202,13 +202,28 @@ class TmuxSession:
         if self.dry_run:
             return subprocess.CompletedProcess(exec_args, 0, stdout="", stderr="")
 
+        from zf.runtime.tmux_launch_environment import credential_pane_command, pane_credential_key
+
         env = tmux_env()
+        script = None
+        if args[1] in {"new-window", "split-window"} and (key := pane_credential_key.get()):
+            script = credential_pane_command(args, key, env.get(key, ""))
+            exec_args = [*self.tmux_prefix(), "source-file", "-"]
+        if "new-session" in args:
+            from zf.runtime.provider_credentials import credential_variable, operator_homes, selected_provider
+
+            # A server's first session would otherwise retain the initial custom secret.
+            for home in operator_homes():
+                key = credential_variable(selected_provider(home)[1])
+                if key and key not in _PROVIDER_UPDATE_ENV_KEYS:
+                    env.pop(key, None)
         attempts = len(_TRANSIENT_RETRY_DELAYS) + 1
         for attempt in range(attempts):
             try:
                 return subprocess.run(
                     exec_args,
-                    capture_output=capture,
+                    capture_output=capture or script is not None,
+                    **({"input": script} if script is not None else {}),
                     text=True,
                     timeout=10,
                     check=check,
@@ -216,6 +231,9 @@ class TmuxSession:
                 )
             except subprocess.CalledProcessError as e:
                 detail = e.stderr or ""
+                if script is not None:
+                    error = TmuxTargetGoneError if is_tmux_target_gone(detail) else TmuxError
+                    raise error(f"tmux credential-bound pane creation failed: {cmd_str}") from None
                 if is_tmux_target_gone(detail):
                     raise TmuxTargetGoneError(
                         f"tmux command failed: {cmd_str}\n{detail}"

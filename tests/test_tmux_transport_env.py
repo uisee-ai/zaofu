@@ -40,3 +40,45 @@ def test_agent_env_prefix_keeps_matching_virtualenv(monkeypatch, tmp_path):
 
     assert "-u VIRTUAL_ENV" not in prefix
     assert f"VIRTUAL_ENV={matching_venv}" in prefix
+
+
+def test_private_tmux_refreshes_only_target_codex_panes(tmp_path, monkeypatch):
+    import hashlib
+    import shutil
+    import sys
+    import time
+    import pytest
+    from zf.core.config.schema import RoleConfig
+    from zf.runtime.tmux import TmuxSession
+
+    if not shutil.which("tmux"):
+        pytest.skip("tmux is required for the real pane environment check")
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    monkeypatch.delenv("ZF_CPA_CODEX_URL", raising=False)
+    (home / "config.toml").write_text('model_provider="test"\n[model_providers.test]\nenv_key="CUSTOM_KEY"')
+    sock = tmp_path / "tmux" / "s"
+    session = TmuxSession("test", socket_path=sock)
+    transport = TmuxTransport(session)
+    monkeypatch.setenv("CUSTOM_KEY", "before")
+    try:
+        session.create_session()
+        for number, backend in enumerate(("codex", "codex", "claude-code")):
+            value = f"synthetic-{number} '$a \\ #{{session_name}}"
+            monkeypatch.setenv("CUSTOM_KEY", value)
+            output = tmp_path / f"observed-{number}"
+            role = RoleConfig(name=f"worker{number}", instance_id=f"worker{number}", backend=backend)
+            # Observe the value inside the launched process without adding it to argv.
+            script = "import os,sys,hashlib,pathlib; pathlib.Path(sys.argv[1]).write_text(hashlib.sha256(os.getenv('CUSTOM_KEY','').encode()).hexdigest())"
+            transport.spawn(role, [sys.executable, "-c", script, str(output)])
+            for _ in range(100):
+                if output.is_file() and output.stat().st_size:
+                    break
+                time.sleep(.05)
+            expected = value if backend == "codex" else ""
+            assert output.read_text() == hashlib.sha256(expected.encode()).hexdigest()
+            assert value not in str(session.command_log)
+    finally:
+        session.kill_server()
