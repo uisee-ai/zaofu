@@ -271,8 +271,34 @@
 
 }
 
+.command-layer {
+  width: min(920px, calc(100% - 32px));
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  margin: auto;
+  color: inherit;
+  background: transparent;
+  overflow: visible;
+}
+
+.command-layer::backdrop {
+  background: rgba(0, 0, 0, 0.58);
+}
+
 .command-palette {
-  width: min(920px, 100%);
+  width: 100%;
+  max-height: calc(100dvh - 32px);
+}
+
+.command-palette .modal-body {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.command-palette .command-section {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .command-input {

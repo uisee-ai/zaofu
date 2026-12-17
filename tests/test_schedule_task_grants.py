@@ -30,9 +30,10 @@ def adapter(monkeypatch):
             fallback_reason="",
         )
 
-    monkeypatch.setattr(
-        main_bot_providers, "require_provider", lambda backend, surface: None
-    )
+    # Keep the provider guard intact. Routers imported during the first Web
+    # request can retain a reference to it beyond the lifetime of this fixture.
+    monkeypatch.setattr(main_bot_providers, "_operator_backend_command_status", lambda _: (True, ""))
+    monkeypatch.setattr(main_bot_providers, "_login", lambda _: "configured")
     monkeypatch.setattr(
         main_bot_runtime,
         "provider_model_catalog",

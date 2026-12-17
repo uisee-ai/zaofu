@@ -36,6 +36,10 @@ Channel/Kanban Agent provider operations.
 Select the Project at the top. Project scopes every Task, Run, Channel, and projection. Before acting,
 confirm that the Project name, Live state, and URL query changed together.
 
+Press `Ctrl+K` or `Cmd+K` to search from the Command Palette. Press `Esc` to
+dismiss it and return keyboard focus to the previous control. If a Task was
+open, its details stay open.
+
 ## 2. Workspace: Daily Operations
 
 Workspace answers “what do I need to do?”:

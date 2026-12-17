@@ -37,6 +37,9 @@ Provider 操作时优先使用 launcher。
 页面顶部先选择 Project。Project 是所有 Task、Run、Channel 和 projection 的作用域；切换后
 确认 Project 名称、Live 状态和 URL query 同时变化，再开始操作。
 
+按 `Ctrl+K` 或 `Cmd+K` 打开命令面板并搜索。按 `Esc` 关闭面板，焦点回到之前的控件。
+从任务详情打开命令面板时，退出面板后仍显示该任务。
+
 ## 2. Workspace：完成日常操作
 
 左侧 Workspace 是“我要处理什么”：

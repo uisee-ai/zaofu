@@ -3341,6 +3341,14 @@ function CommandPalette({
 }) {
   const { t } = useUiPreferences();
   const [query, setQuery] = useState("");
+  const dialog = useRef<HTMLDialogElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    const panel = dialog.current!;
+    panel.showModal();
+    search.current?.focus();
+    return () => panel.close();
+  }, []);
   const needle = query.trim().toLowerCase();
   const tasks = (snapshot ? allBoardTasks(snapshot, { includeArchived: true }) : [])
     .filter((task) => {
@@ -3360,8 +3368,8 @@ function CommandPalette({
     .slice(0, 5);
 
   return (
-    <div className="modal-backdrop" role="presentation">
-      <section className="modal-panel command-palette" role="dialog" aria-modal="true" aria-label="Command Palette">
+    <dialog className="command-layer" ref={dialog} onCancel={onClose} aria-label="Command Palette">
+      <section className="modal-panel command-palette">
         <div className="section-heading">
           <div>
             <h2>Command Palette</h2>
@@ -3371,7 +3379,8 @@ function CommandPalette({
         </div>
         <div className="modal-body">
           <input
-            autoFocus
+            ref={search}
+            aria-label={t("Search workspace")}
             className="filter-input command-input"
             data-testid="cmd-palette-input"
             placeholder="chat message, thread, task, event, run"
@@ -3456,7 +3465,7 @@ function CommandPalette({
           </div>
         </div>
       </section>
-    </div>
+    </dialog>
   );
 }
 

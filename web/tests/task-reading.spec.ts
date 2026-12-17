@@ -137,6 +137,13 @@ test("narrow task reading shows the blocker once and keeps metadata off the page
   await expect(attrs).toBeFocused();
   await expect(page.locator(".headless-input")).toHaveCount(1);
   await page.keyboard.press("Control+k");
+  const palette = page.getByRole("dialog", { name: "Command Palette" });
+  await expect(palette.getByRole("textbox").first()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(palette).toHaveCount(0);
+  await expect(attrs).toBeFocused();
+  await expect(reader).toBeVisible();
+  await page.keyboard.press("Control+k");
   await page.getByRole("dialog", { name: "Command Palette" }).getByRole("button", { name: "Task conversation", exact: true }).click();
   await expect(reader.locator(".headless-input")).toBeFocused();
   await expect(page.getByRole("dialog", { name: "zaofu" })).toHaveCount(0);

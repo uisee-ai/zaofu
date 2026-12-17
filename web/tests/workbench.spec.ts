@@ -65,89 +65,59 @@ test("loads the ZaoFu workbench from FastAPI projections", async ({ page }) => {
   expect(snapshot.ok()).toBeTruthy();
   const data = await snapshot.json();
 
-  await expect(page.getByRole("heading", { name: "Tasks" })).toBeVisible();
-  const workspaceRail = page.getByRole("region", { name: "Navigation rail" });
-  await expect(workspaceRail).toBeVisible();
-  await expect(workspaceRail.getByRole("heading", { name: "Control" })).toBeVisible();
-  await expect(workspaceRail.getByText("Workspace", { exact: true })).toBeVisible();
-  await expect(workspaceRail.getByLabel("Project")).toBeVisible();
-  await expect(workspaceRail.getByText("Channels", { exact: true })).toBeVisible();
-  await expect(workspaceRail.getByText("Actions", { exact: true })).toHaveCount(0);
-  await expect(workspaceRail.getByRole("button", { name: "Search" })).toHaveCount(0);
-  await expect(workspaceRail.getByRole("button", { name: /New Task/ })).toHaveCount(0);
-  await expect(workspaceRail.getByRole("button", { name: "Open zaofu", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: /New Task/ })).toBeVisible();
-  await expect(workspaceRail.getByText("Primary", { exact: true })).toHaveCount(0);
-  await expect(workspaceRail.getByRole("button", { name: "Command Palette" })).toHaveCount(0);
-  await expect(workspaceRail.getByRole("button", { name: "Triage" })).toHaveCount(0);
-  await expect(workspaceRail.getByRole("button", { name: "Tasks" })).toBeVisible();
-  await expect(workspaceRail.getByRole("button", { name: "Process" })).toHaveCount(0);
-  await expect(workspaceRail.locator("summary").filter({ hasText: "Operations" })).toBeVisible();
-  await expect(workspaceRail.getByRole("button", { name: "Runtime" })).toBeVisible();
-  await expect(workspaceRail.locator("summary").filter({ hasText: "System" })).toBeVisible();
-  await expect(workspaceRail.locator("summary").filter({ hasText: "Pinned" })).toHaveCount(0);
-  await expect(workspaceRail.getByRole("button", { name: "Settings" })).toBeVisible();
-  await expect(workspaceRail.getByText("state_dir")).toHaveCount(0);
-  await expect(workspaceRail.getByText("preset")).toHaveCount(0);
-  await expect(workspaceRail.locator(".workspace-title")).toHaveCount(0);
-  await expect(workspaceRail.getByText("ZaoFu Project", { exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Chat", exact: true })).toHaveCount(0);
-  await expect(page.getByPlaceholder("Ask Kanban Agent to create, move, inspect, or run tasks")).toHaveCount(0);
-  await expect(page.getByRole("region", { name: "Kanban Agent collapsed" })).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "zaofu" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Open zaofu" })).toBeVisible();
-  await workspaceRail.getByRole("button", { name: "Overview", exact: true }).click();
+  const rail = page.getByRole("region", { name: "Navigation rail" });
+  await expect(rail.getByRole("heading", { name: "ZaoFu" })).toBeVisible();
+  await expect(rail.getByText("Workspace", { exact: true })).toBeVisible();
+  await expect(rail.getByRole("combobox", { name: "Project", exact: true })).toHaveValue(data.project.project_id);
+  await expect(rail.getByRole("button", { name: "Open Channels" })).toBeVisible();
+  for (const label of ["Chat", "Overview", "Tasks", "Workflows", "Automations", "Settings"]) {
+    await expect(rail.getByRole("button", { name: label, exact: true })).toBeVisible();
+  }
+  for (const label of ["Search", "New task", "Command Palette", "Triage", "Open zaofu", "Process"]) {
+    await expect(rail.getByRole("button", { name: label, exact: true })).toHaveCount(0);
+  }
+  await expect(rail).not.toContainText(/state_dir|preset|ZaoFu Project/);
+  await expect(page.getByRole("heading", { name: "Chat", exact: true })).toBeVisible();
+  const chat = page.getByRole("region", { name: "Chat", exact: true });
+  await expect(chat.getByRole("textbox", { name: "Message ZaoFu" })).toBeVisible();
+  await expect(chat).not.toContainText(/headless|seq \d+|Workdir|PTY/);
+  await expect(page.locator(".terminal-fallback")).toHaveCount(0);
+  await expect(page.getByLabel("Operator xterm")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Request Fanout" })).toHaveCount(0);
+  const picker = chat.getByTestId("agent-model-picker");
+  await picker.click();
+  const models = page.getByRole("dialog", { name: "Choose agent and model" });
+  await expect(models).toBeVisible();
+  await expect(models).not.toContainText("headless");
+  await expect(models.getByRole("button", { name: /Codex/ }).first()).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(models).toHaveCount(0);
+  await rail.getByRole("button", { name: "Overview", exact: true }).click();
   await page.locator(".ov-nav").getByText("Agent Monitor").click();
-  await expect(page.getByRole("region", { name: "Agent Monitor", exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Attention Queue" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Role Fleet" })).toBeVisible();
-  await workspaceRail.getByRole("button", { name: "Tasks" }).click();
-  await expect(page.getByRole("heading", { name: "Tasks" })).toBeVisible();
+  const monitor = page.getByRole("region", { name: "Agent Monitor", exact: true });
+  await expect(monitor.getByRole("heading", { name: "Runtime signals" })).toBeVisible();
+  await expect(monitor.getByRole("region", { name: "Agent fleet" })).toBeVisible();
+  await rail.getByRole("button", { name: "Tasks", exact: true }).click();
+  await expect(page.getByRole("group", { name: "Task view" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New task", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Filter", exact: true }).click();
   await expect(page.getByLabel("Signal", { exact: true })).toHaveValue("all");
-  await page.getByRole("button", { name: "List" }).click();
+  await page.getByRole("button", { name: "List", exact: true }).click();
   await expect(page.locator(".workbench-task-list")).toBeVisible();
   await expect(page.getByLabel("Task inspector")).toHaveCount(0);
-  await page.getByRole("button", { name: "Board" }).click();
-  const hiddenAgentColumns = await page.locator(".workspace").evaluate((el) =>
-    getComputedStyle(el).gridTemplateColumns.split(" "),
-  );
-  expect(hiddenAgentColumns.length).toBe(2);
+  await page.getByRole("button", { name: "Board", exact: true }).click();
+  await expect(page.locator(".board-column").first()).toBeVisible();
   const firstColumnWidth = await page.locator(".board-column").first().evaluate((el) =>
     Math.round(el.getBoundingClientRect().width),
   );
   expect(firstColumnWidth).toBeGreaterThanOrEqual(240);
-  await page.getByRole("button", { name: "Open zaofu" }).click();
-  await expect(page.getByRole("dialog", { name: "zaofu" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Open zaofu" })).toHaveCount(0);
-  const agentPanel = page.locator(".orchestrator-panel");
-  await expect(agentPanel.getByText("Scope", { exact: true })).toHaveCount(0);
-  await expect(agentPanel.getByText("Delivery", { exact: true })).toHaveCount(0);
-  await expect(agentPanel.getByText("PTY", { exact: true })).toHaveCount(0);
-  await expect(agentPanel.getByText("Workdir", { exact: true })).toHaveCount(0);
-  await expect(agentPanel.getByText(/seq \d+/)).toHaveCount(0);
-  await expect(agentPanel.getByText(/headless/i)).toHaveCount(0);
-  const backendTrigger = page.getByRole("button", { name: /Agent backend/ });
-  await expect(backendTrigger).toBeVisible();
-  await expect(backendTrigger).toContainText(/Claude|Codex/);
-  await backendTrigger.click();
-  const backendMenu = page.getByRole("listbox", { name: "zaofu backend options" });
-  await expect(backendMenu.getByRole("option", { name: /Claude/ })).toBeVisible();
-  await expect(backendMenu.getByRole("option", { name: /Codex/ })).toBeVisible();
-  await expect(backendMenu).not.toContainText("headless");
-  await backendMenu.getByRole("option", { name: /Codex/ }).click();
-  await expect(backendTrigger).toContainText("Codex");
-  await expect(agentPanel.locator(".chat-surface-head")).toHaveCount(0);
-  await expect(page.locator(".headless-input")).toBeVisible();
-  await expect(page.locator(".terminal-fallback")).toHaveCount(0);
-  await expect(page.getByLabel("Operator xterm")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Request Fanout" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Refresh" })).toBeVisible();
   await expect(page.locator(".side-panel")).toHaveCount(0);
-  const columns = await page.locator(".workspace").evaluate((el) =>
-    getComputedStyle(el).gridTemplateColumns.split(" ").length,
-  );
-  expect(columns).toBe(2);
+  await page.keyboard.press("Control+k");
+  const commands = page.getByRole("dialog", { name: "Command Palette" });
+  await expect(commands.getByRole("textbox").first()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(commands).toHaveCount(0);
 
   expect(data).toHaveProperty("seq");
   expect(data).toHaveProperty("tasks");
@@ -169,14 +139,22 @@ test("opens project home projection", async ({ page }) => {
   await page.goto("/?page=project");
 
   const projectHome = page.locator(".project-home");
-  await expect(projectHome.getByRole("heading", { name: "Project" })).toBeVisible();
-  const boundaryDetails = projectHome.locator("details.project-boundary-details").first();
-  await expect(boundaryDetails.locator("summary")).toContainText("Control Plane / Runtime State / Project Boundary");
-  await boundaryDetails.locator("summary").click();
-  await expect(boundaryDetails.getByRole("heading", { name: "Control Plane" })).toBeVisible();
-  await expect(boundaryDetails.getByRole("heading", { name: "Runtime State" })).toBeVisible();
-  await expect(boundaryDetails.getByRole("heading", { name: "Project Boundary" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Open zaofu" })).toBeVisible();
+  await expect(projectHome.getByRole("button", { name: "Project overview" })).toBeVisible();
+  const snapshot = await (await page.request.get("/api/snapshot")).json();
+  await expect(projectHome.getByRole("heading", { name: snapshot.project.name, exact: true })).toBeVisible();
+  const details = projectHome.locator("details.ov-project-details");
+  await details.locator(":scope > summary").click();
+  await expect(details.getByRole("heading", { name: "Runtime health" })).toBeVisible();
+  const runtime = details.locator("details.overview-runtime-details");
+  await runtime.locator("summary").click();
+  await expect(runtime.getByText("Snapshot", { exact: true })).toBeVisible();
+  await expect(runtime.getByText("Actions", { exact: true })).toBeVisible();
+  const shared = snapshot.runtime.agent_surface.shared_context;
+  expect(shared.project_root).toBe(snapshot.project.root);
+  expect(shared.state_dir).toBe(snapshot.project.state_dir);
+  await details.getByRole("button", { name: "Open Tasks" }).click();
+  await expect(page.getByLabel("Project", { exact: true })).toHaveValue(snapshot.project.project_id);
+  await expect(page.getByLabel("Search tasks")).toBeVisible();
 });
 
 test("Loop V2 remains canonical and fills the dashboard workspace", async ({ page }, testInfo) => {
@@ -222,7 +200,7 @@ test("settings exposes appearance theme controls", async ({ page }) => {
 
   const themeGroup = page.getByRole("group", { name: "Theme" });
   await expect(themeGroup.getByRole("button", { name: /System/ })).toBeVisible();
-  await expect(themeGroup.locator(".appearance-preview")).toHaveCount(3);
+  await expect(themeGroup.locator("button > .appearance-preview")).toHaveCount(3);
   await themeGroup.getByRole("button", { name: /Light/ }).click();
   await expect(themeGroup.getByRole("button", { name: /Light/ })).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
@@ -345,12 +323,15 @@ test("shows board action lock when dragging without an action token", async ({ p
   await page.addInitScript(() => {
     window.localStorage.removeItem("zf.webActionToken");
   });
-  await page.goto("/");
+  await page.goto("/?page=board");
   await expectWorkbenchLoaded(page);
-  await expect(page.getByRole("heading", { name: "Tasks" })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Task view" })).toBeVisible();
   await page.getByRole("button", { name: "Filter", exact: true }).click();
   await page.getByLabel("Signal", { exact: true }).selectOption("all");
-  await expect(page.getByText("board actions: token needed")).toBeVisible();
+  const access = page.locator(".board-access");
+  await access.locator("summary").click();
+  await expect(access.getByText("board actions: token needed")).toBeVisible();
+  await access.locator("summary").click();
 
   const source = page.locator(".task-card").filter({ hasText: title }).first();
   const target = page.locator('.board-column[data-column-id="in_progress"]');
@@ -384,7 +365,8 @@ test("shows board action lock when dragging without an action token", async ({ p
   const task = data.tasks.find((item: { id?: string }) => item.id === taskId);
   expect(task?.status).toBe("backlog");
 
-  const lockNotice = page.locator(".board-action-notice");
+  await access.locator("summary").click();
+  const lockNotice = access.locator(".board-access-popover");
   await lockNotice.getByPlaceholder("action token").fill(token);
   await lockNotice.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("board actions: token needed")).toHaveCount(0);
@@ -432,9 +414,9 @@ test("moves a board card by drag and drop through the controlled action path", a
   await page.addInitScript((value) => {
     window.localStorage.setItem("zf.webActionToken", value);
   }, token);
-  await page.goto("/");
+  await page.goto("/?page=board");
   await expectWorkbenchLoaded(page);
-  await expect(page.getByRole("heading", { name: "Tasks" })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Task view" })).toBeVisible();
   await page.getByRole("button", { name: "Filter", exact: true }).click();
   await page.getByLabel("Signal", { exact: true }).selectOption("all");
 
@@ -470,7 +452,7 @@ test("moves a board card by drag and drop through the controlled action path", a
     const data = await detail.json();
     return data.task?.status ?? "";
   }, { timeout: 45_000 }).toBe("in_progress");
-  await page.goto("/");
+  await page.goto("/?page=board");
   await expectWorkbenchLoaded(page);
   await page.getByRole("button", { name: "Filter", exact: true }).click();
   await page.getByLabel("Signal", { exact: true }).selectOption("all");
