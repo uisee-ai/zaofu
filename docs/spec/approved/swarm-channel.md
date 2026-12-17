@@ -1,6 +1,6 @@
 # Continue a Main Agent team in a Channel
 
-[Source and authorization](codex://threads/01a25966-efd3-7473-bc24-f5c6cc446367) · [Active task](../../../tasks/active/2026-12-17-0358-approved-swarm-channel.md)
+[Source and authorization](codex://threads/01a25966-efd3-7473-bc24-f5c6cc446367) · [Verified task](../../../tasks/done/2026-12-17-0358-approved-swarm-channel.md)
 
 ## Problem
 A member can already continue in Team. A Channel has no durable pointer to that member across iterations. Reposting a task risks duplicate dispatch and exposes unrelated history.
@@ -21,3 +21,6 @@ Include opt-in creation or linking, topic navigation, dormant and active states,
 
 ## Open questions and owner
 None blocking. The operator selects members, topic and execution mode, and approves edits. The project maintainer owns future cross-project reuse.
+
+## Verification
+Completed for local Codex. The archived task records direct UI and provider evidence, tests with simulated backends, and six pre-existing Channel regression failures reproduced on the original build. No cross-account or cross-provider claim is made.
