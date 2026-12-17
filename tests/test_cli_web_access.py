@@ -47,7 +47,7 @@ def login(client, password="zaofu"):
                        headers=ORIGIN)
 
 
-def test_login_page_can_load_only_the_public_favicon(launch):
+def test_login_page_serves_public_art_but_keeps_other_resources_private(launch):
     with TestClient(launch(), follow_redirects=False) as client:
         page = client.get("/", headers={"accept": "text/html"})
         assert 'href="/favicon.ico"' in page.text
@@ -58,6 +58,14 @@ def test_login_page_can_load_only_the_public_favicon(launch):
         assert icon.content.startswith(b"\x00\x00\x01\x00")
         assert client.head("/favicon.ico").status_code == 200
         assert client.post("/favicon.ico", headers=ORIGIN).status_code == 401
+        art = "/auth/steed-dusk.webp"
+        assert art in page.text
+        image = client.get(art)
+        assert image.status_code == 200 and image.headers["content-type"] == "image/webp"
+        assert image.content[8:12] == b"WEBP"
+        assert client.head(art).status_code == 200
+        assert client.post(art, headers=ORIGIN).status_code == 401
+        assert client.get("/auth/private.webp").status_code == 401
         assert client.get("/static/index.html").status_code == 401
         assert client.get("/assets/private.png").status_code == 401
         assert client.get("/api/state").status_code == 401

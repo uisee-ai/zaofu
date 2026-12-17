@@ -41,7 +41,7 @@ zf = "zf.cli:main"
 package-dir = {"" = "src"}
 
 [tool.setuptools.package-data]
-"zf.web" = ["headless_actions.md", "page_renderer.cjs", "browser_board.cjs", "static/*.html", "static/*.css", "static/favicon.ico", "static/geist-latin.woff2", "static/geist-LICENSE.txt"]
+"zf.web" = ["headless_actions.md", "page_renderer.cjs", "browser_board.cjs", "static/*.html", "static/*.css", "static/favicon.ico", "static/steed-dusk.webp", "static/geist-latin.woff2", "static/geist-LICENSE.txt"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
