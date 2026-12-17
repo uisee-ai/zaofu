@@ -1,6 +1,6 @@
 # Issue 和 Feature 分阶段生命周期验证
 
-> 状态: active
+> 状态: done
 
 按已批准的五个业务场景建立可重跑的验收套件。在隔离项目中验证正常交付、多任务聚合、评审返工和故障恢复，在指定私有 GitLab 测试项目内验证外部交付边界。分别记录模拟执行、真实 Agent 和真实 GitLab 结果。
 
@@ -10,7 +10,7 @@
 - 对指定 GitLab 测试仓库做受控交付 -> verify: 远端提交、MR、回写、关单、重开与终态回读可核实，记录权限和未执行环节。
 - 修复发现的问题后连续运行三轮 -> verify: 逐轮留存证据和缺口，复核工作树状态。
 
-> 实现 commit: edf176dc fix: keep issue and feature stages in sync with workflow execution
+> 首轮实现 commit: edf176dc fix: keep issue and feature stages in sync with workflow execution
 
 ## 首轮验收
 
@@ -24,7 +24,7 @@
 - 实际 Dashboard 已重启并验证匿名访问边界。使用同一项目的隔离登录会话，工单六个筛选的计数依次为 2、2、0、0、2、0，功能为 1、0、0、0、0、1。
 - 本机证据、测试命令和截图见 `docs/records/2026-12-17-0532-workflow-matrix/review.md`。该目录与本地实施说明按仓库规则忽略，代码与测试已提交。
 
-## 首轮未执行的远端环节
+## 首轮未执行的远端环节（下轮已完成）
 
 真实 GitLab 连接仍只授权读取工单、读取仓库和查看变更，未配置推送目标。远端仅有原始 master，两个测试工单仍打开，评论及 MR 数量为零。待确认允许操作的分支、提交、合并目标和工单写回范围后，执行受管 Push、MR、合并、交付评论、关单、重开和权限恢复，独立核对远端状态后再归档。未合并或推送 ZaoFu 开发仓库。
 
@@ -33,3 +33,14 @@
 - 仅在用户指定的私有测试项目完成一次交付 -> verify: 核对分支、提交、MR 合并、两张工单的评论与状态历史，确认写权限已回收。
 - 对 MR 产生的 GitLab 系统记录单独复核 -> verify: 禁止复用原派发确认，需求或交付范围变化时阻止写回。重开后原规则失效，再次复核后仅关单一次。
 - 服务重启并同步后检查两个视图 -> verify: 工单、功能的已结束筛选分别保留两条和一条，重复同步不产生额外评论。
+
+> 实现 commit: 135931e2 fix: review GitLab delivery revisions without changing workflow acceptance
+
+## 真实交付结果
+
+- 以 `e21a69fe` 为本次变更起点。仅向用户指定的私有测试项目受管推送日历项目三笔提交到 `zf-sdlc-1217`，合并 [MR !1](https://gitlab.uisee.ai/lgm/zaofu-integration-test/-/merge_requests/1)。Pull 后本地、跟踪分支与远端 master 均为 `01d6fffd`，差异为零。合并后 5 个日历单测通过，该 MR 未运行 GitLab CI。
+- 真实 MR 提及更新了工单时间戳。首次关单预览返回 409。补充交付版本复核，保留原工作流请求和验收版本。避免使用不同评论或旧复核覆盖需求变化。未让复核操作触发重新派发。
+- [工单 #1](https://gitlab.uisee.ai/lgm/zaofu-integration-test/-/issues/1) 和 [工单 #2](https://gitlab.uisee.ai/lgm/zaofu-integration-test/-/issues/2) 都关联到该 MR，交付评论各一条。GitLab 事件分别为 20380、20382、20384 与 20381、20383、20385。两张工单均完成关闭、重开、再次关闭。重开后旧规则没有重放，未复核的请求返回 409，分别重新授权一次性规则后才再次关闭。
+- MR 创建与合并、添加触发标签和重开使用 GitLab API。推送、拉取、MR 关联、交付评论、版本复核和规则关单经过 ZaoFu。临时连接、推送绑定与两张工单上的触发标签已移除，原只读连接恢复，Push 预览再次返回 409。保留远端测试分支。
+- 重启并再次同步后，中文页面“已结束”显示 2 条工单、1 个功能，待我处理为 0。浏览器用独立登录会话读取同一项目。后端 53 项、Docker Chromium 29 项、Web 构建、类型、单元、翻译与样式检查通过。合并前哨兵 55 项通过，公开检出缺少设计目录而跳过 1 项。未执行全仓全量测试。
+- 本机报告与截图存放在 `docs/records/2026-12-17-0629-gitlab-delivery/review.md`，按项目约定未跟踪。ZaoFu 开发仓库只在工作分支提交，无远端推送或合并。
