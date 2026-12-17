@@ -29,10 +29,23 @@ export type RemoteItem = {
   link: {
     feature_id?: string;
     task_id?: string;
+    task_ids?: string[];
+    verified_count?: number;
+    scope_conflict?: boolean;
+    scope_version?: string;
+    source_revision?: string;
+    agent_id?: string;
     request_id?: string;
     run_id?: string;
     accepted?: string;
     route?: string;
-    history?: { request_id: string; run_id: string; source_revision: string; task_id: string }[];
+    history?: {
+      request_id: string;
+      run_id: string;
+      source_revision: string;
+      task_id: string;
+      task_ids?: string[];
+      feature_id?: string;
+    }[];
   };
 };

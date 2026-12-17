@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from dataclasses import asdict
 from hashlib import sha256
 from pathlib import Path
@@ -13,6 +12,7 @@ from zf.core.feature.store import FeatureStore
 from zf.core.task.schema import TaskContract
 from zf.core.task.store import TaskStore
 from zf.integrations.trackers import IntegrationError, require
+from zf.runtime.integration_tasks import delivery_evidence, scope_version
 from zf.runtime.project_integrations import KINDS, digest, resource
 from zf.runtime.sidecar_refs import write_sidecar_json
 from zf.runtime.workflow_intake import build_flow_intake
@@ -37,6 +37,26 @@ def target(service, accounts, state, body):
     return account, binding, source, item
 
 
+def agents(config):
+    return sorted({role.instance_id or role.name for role in config.roles if role.name})
+
+
+def assign(s, link, body):
+    agent = body["agent_id"]
+    require(
+        isinstance(agent, str) and (not agent or agent in agents(s.config)),
+        "Unknown project agent",
+    )
+    require(
+        link.get("agent_id", "") == body.get("previous", ""),
+        "Assignment changed. Refresh first.",
+        409,
+    )
+    require(not link.get("run_id"), "The workflow already owns execution", 409)
+    link["agent_id"] = agent
+    return {"agent_id": agent}
+
+
 def prepare(s, item, link, body):
     kind = item["kind"]
     require(kind in {"bugfix", "feat", "group"}, "Review the item type first", 409)
@@ -57,7 +77,10 @@ def prepare(s, item, link, body):
         "Use project-relative scope",
     )
     require(kind != "bugfix" or repro, "Add reviewed reproduction steps for the defect")
+    agent = link.get("agent_id", "")
+    require(not agent or agent in agents(s.config), "Review the assigned agent first", 409)
     reviewed = {
+        **({"agent_id": agent} if agent else {}),
         "objective": objective,
         "acceptance": criteria,
         "scope": scope,
@@ -109,6 +132,7 @@ def prepare(s, item, link, body):
             state_dir=s.state,
             source_refs={
                 "integration_review": request_id,
+                **({"responsible_agent": agent} if agent else {}),
                 **{
                     k: reviewed[k]
                     for k in ("source_key", "source_revision", "source_digest", "work_type", "feature_id")
@@ -130,8 +154,12 @@ def prepare(s, item, link, body):
     else:
         if link.get("request_id"):
             history = link.setdefault("history", [])
-            history.append({k: link.get(k, "") for k in ("request_id", "run_id", "source_revision", "task_id")})
+            history.append({
+                k: link.get(k, "")
+                for k in ("request_id", "run_id", "source_revision", "task_id", "feature_id")
+            })
             link["history"] = history[-20:]
+            link.pop("task_id", None)
         link.pop("run_id", None)
     link.update(
         request_id=request_id,
@@ -184,6 +212,8 @@ def review(s, item, link, body, *, trigger=None):
         and sha256(Path(projection["source_workflow_input_manifest_ref"]).read_bytes()).hexdigest()
         == link["source_manifest_digest"]
         and link["reviewed"]["feature_id"] == link.get("feature_id", "")
+        and link["reviewed"].get("agent_id", "") == link.get("agent_id", "")
+        and (not link.get("agent_id") or link["agent_id"] in agents(s.config))
         and link["reviewed"]["work_type"] == ("feat" if item["kind"] == "group" else item["kind"]),
         "The reviewed input or links changed",
         409,
@@ -199,7 +229,29 @@ def review(s, item, link, body, *, trigger=None):
         "Check the workflow request before retrying",
         409,
     )
-    link.update(run_id=result.get("run_id") or link["request_id"])
+    # Confirmation may advance the request revision and regenerate the effective manifest.
+    # Only the admitted revision can supply delivery evidence.
+    admitted = load_workflow_request(s.state, link["request_id"])
+    run_id = result.get("run_id") or link["request_id"]
+    require(
+        admitted
+        and admitted.get("source_workflow_input_manifest_digest") == link["source_manifest_digest"]
+        and (not admitted.get("run_id") or admitted["run_id"] == run_id)
+        and (admitted["revision"] == projection["revision"] or (
+            not projection.get("confirmed")
+            and admitted.get("confirmed")
+            and admitted["revision"] == projection["revision"] + 1
+        )),
+        "The submitted workflow changed. Check its request before retrying.",
+        409,
+    )
+    # A manual link may describe older work. It cannot narrow the submitted run.
+    link.pop("task_id", None)
+    link.update(
+        run_id=run_id,
+        request_revision=admitted["revision"],
+        manifest_digest=sha256(Path(admitted["workflow_input_manifest_ref"]).read_bytes()).hexdigest(),
+    )
     return {"run_id": link["run_id"], "status": "submitted"}
 
 
@@ -241,6 +293,7 @@ def local_target(s, link, body):
 def detail(s, accounts, item, link, api, source):
     prior = link.get("snapshot", {})
     return {
+        "agents": agents(s.config),
         "comments": api.comments(source, item),
         "changes": changes(s, accounts, link),
         "routes": [{"id": r["route_id"], "kind": r["kind"]} for r in available(s.config)],
@@ -251,53 +304,9 @@ def detail(s, accounts, item, link, api, source):
     }
 
 
-def evidence(s, link, *, close=False):
-    store = TaskStore(s.state / "kanban.json")
-    task = store.get(link["task_id"]) if link.get("task_id") else None
-    require(
-        task
-        and task.status == "done"
-        and task.evidence
-        and task.evidence.verified_at
-        and re.fullmatch(r"[0-9a-f]{40,64}", task.evidence.commit),
-        "A linked, completed Task with verified commit evidence is required",
-        409,
-    )
-    if close:
-        from zf.runtime.managed_git import run
-
-        target_branch = s.config.runtime.git.ship_target_branch
-        require(
-            target_branch and task.contract and task.contract.acceptance_criteria,
-            "Explicit accepted scope and landing branch required",
-            409,
-        )
-        if link.get("feature_id"):
-            children = [
-                t
-                for t in store.list_all_with_archive()
-                if t.contract and t.contract.feature_id == link["feature_id"]
-            ]
-            require(
-                children
-                and task in children
-                and all(t.status == "done" and t.evidence and t.evidence.verified_at for t in children),
-                "Incomplete or cancelled feature work",
-                409,
-            )
-        else:
-            children = [task]
-        for child in children:
-            commit = child.evidence.commit
-            require(
-                re.fullmatch(r"[0-9a-f]{40,64}", commit)
-                and not run(
-                    s.root, "merge-base", "--is-ancestor", commit, "refs/heads/" + target_branch, check=False
-                ).returncode,
-                "Target branch landing evidence required",
-                409,
-            )
-    return task.evidence.commit
+def evidence(s, link, *, key="", close=False):
+    commits = delivery_evidence(s, link, key=key, close=close)
+    return "\n".join(sorted(set(commits.values())))
 
 
 def validate_comment_grant(body, state, item, link):
@@ -309,7 +318,11 @@ def validate_comment_grant(body, state, item, link):
             and rule["revision"] == body["rule_revision"]
             and rule["status"] == "review"
             and rule["trigger"] == item["digest"]
-            and rule["params"]["message"] == body.get("message"),
+            and rule["params"]["message"] == body.get("message")
+            and rule["request_id"] == link.get("request_id", "")
+            and rule["task"] == link.get("task_id", "")
+            and rule.get("run_id", "") == link.get("run_id", "")
+            and rule.get("feature_id", "") == link.get("feature_id", ""),
             "Comment rule changed",
             409,
         )
@@ -329,10 +342,18 @@ def comment(s, body):
         )
         require(binding["enabled"], "Source paused", 409)
         validate_comment_grant(body, state, item, link)
-        commit = evidence(s, link)
+        commits = delivery_evidence(s, link, key=item["key"])
+        if not body.get("rule_revision") and (link.get("run_id") or "scope_version" in body):
+            require(
+                body.get("scope_version") == scope_version(link, commits),
+                "Delivery evidence changed. Refresh and review again.",
+                409,
+            )
+        commit = "\n".join(sorted(set(commits.values())))
         message = str(body.get("message") or "").strip()
         require(0 < len(message) <= 2000, "Review the delivery summary first")
-        key = digest([item["key"], commit, "comment"])
+        revision = [link["request_id"], link.get("run_id"), commits] if link.get("request_id") else commit
+        key = digest([item["key"], revision, "comment"])
         prior = state["outbox"].get(key)
         if prior and prior["status"] == "sent":
             return prior
@@ -342,7 +363,15 @@ def comment(s, body):
         account, binding, source, item = target(s, accounts, state, body)
         require("comment" in account["capabilities"] and binding["enabled"], "Comment access lost", 403)
         validate_comment_grant(body, state, item, state["links"][item["key"]])
-        require(evidence(s, state["links"][item["key"]]) == commit, "Delivery evidence changed", 409)
+        current = state["links"][item["key"]]
+        require(
+            delivery_evidence(s, current, key=item["key"]) == commits
+            and current.get("request_id") == link.get("request_id")
+            and current.get("run_id") == link.get("run_id")
+            and current.get("feature_id") == link.get("feature_id"),
+            "Delivery evidence changed",
+            409,
+        )
         with s.client(account) as api:
             # The provider may have changed updated_at when accepting our own comment.
             api.check_item(source, item, allow_newer=bool(prior))
@@ -379,6 +408,8 @@ def delivery(s, body):
                 require(body["kind"] in KINDS, "Unknown type")
                 link["override"] = body["kind"]
                 result = {"kind": body["kind"]}
+            elif op == "assign":
+                result = assign(s, link, body)
             elif op == "link":
                 result = local_target(s, link, body)
             elif op == "prepare":
@@ -402,7 +433,13 @@ def delivery(s, body):
                 from zf.runtime.integration_rules import configure
 
                 result = configure(s, account, binding, item, link, state, body)
-            s.audit(state, op, key=item["key"], source_digest=item["digest"])
+            s.audit(
+                state,
+                op,
+                key=item["key"],
+                source_digest=item["digest"],
+                **(result if op == "assign" else {}),
+            )
     if error:
         raise error
     return result

@@ -6,6 +6,7 @@ import {
   successful,
   taskDelivery,
   workModel,
+  taskOrigins,
 } from "../src/components/integrations/workItemsModel.js";
 
 function check(value: unknown, reason: string): asserts value {
@@ -185,4 +186,43 @@ check(
   grouped.candidates.filter((r) => r.type === "project").length === 2 && grouped.features.length === 0,
   "External projects stay distinct from local goals",
 );
+
+const tree = workModel(
+  [
+    issue("root", { children: ["sub", "sub"], link: { feature_id: goal.id } }),
+    issue("sub", { parent: "root", children: ["leaf"], link: { task_ids: ["done"], verified_count: 1 } }),
+    issue("leaf", { parent: "sub", children: ["root"], state: "closed", link: { task_ids: ["done", "active"] } }),
+    issue("elsewhere", { binding: "other", parent: "root" }),
+    issue("owner", { link: { agent_id: "dev-1" } }),
+    issue("prior", {
+      link: {
+        run_id: "prior",
+        task_ids: [],
+        history: [{ source_revision: "old", run_id: "r", request_id: "r", task_id: "", task_ids: ["archive"] }],
+      },
+    }),
+  ],
+  [goal],
+  [task("active", "in_progress"), bound("anchor", "prior", "")],
+  [task("done", "done")],
+);
+const root = tree.issues[0];
+check(root.children.length === 2 && root.partial && root.tasks.length === 2, "Walk descendants once and stop cycles");
+check(
+  !root.directTasks?.length && root.tasks.filter(successful).length === 1,
+  "Do not turn child progress into parent evidence",
+);
+check(
+  tree.features[0].children.length === 3 && tree.features[0].tasks.length === 2,
+  "Carry descendants into goal totals",
+);
+check(
+  tree.issues[4].delivery.signal === "assigned" && matchesWork(tree.issues[4], { ...initialFilters, owner: "dev-1" }),
+  "Filter planned agents separately from workers",
+);
+check(!tree.issues[5].tasks.length, "An authoritative empty scope excludes stale or anchor tasks");
+const visible = tree.issues.map((r) => r.item!);
+check(taskOrigins(visible, task("archive", "done"))[0]?.key === "prior", "Historical tasks can navigate to the issue");
+check(taskOrigins(visible, task("done", "done")).length === 2, "Reverse lookup uses only direct membership");
+check(!taskOrigins([], task("done", "done")).length, "Revoked sources are invisible");
 console.log("Work item model checks passed");

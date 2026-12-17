@@ -216,7 +216,7 @@ export function GoalDetail(props: DetailProps) {
           {t("本地功能状态", "Local feature state")} · {row.goal.status}
         </small>
       )}
-      {row.type === "project" && (
+      {(row.type === "project" || row.partial) && (
         <small>
           {t("仅统计当前可见的外部工单，覆盖范围可能不完整。", "Visible issues only. Coverage may be partial.")}
         </small>

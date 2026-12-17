@@ -31,6 +31,8 @@ export type WorkRow = {
   item?: RemoteItem;
   goal?: Feature;
   children: RemoteItem[];
+  directTasks?: Task[];
+  partial?: boolean;
   tasks: Task[];
   delivery: Delivery;
 };
@@ -89,12 +91,18 @@ function issueDelivery(item: RemoteItem, tasks: Task[]): Delivery {
   if (item.link.accepted && item.link.accepted !== item.digest) {
     return { stage: "triage", signal: "changed", attention: true };
   }
+  if (item.link.scope_conflict) return { stage: "review", signal: "blocked", attention: true };
+  if (item.link.run_id && current?.stage === "closed" && item.state !== "closed") {
+    return { stage: "review", signal: current.signal === "cancelled" ? "blocked" : "review", attention: true };
+  }
   if (current) return current;
   if (item.link.run_id) return { stage: "ready", signal: "submitted" };
   if (item.link.task_id) return { stage: "ready", signal: "unknown" };
   if (item.state === "closed") return { stage: "closed", signal: "remoteClosed" };
-  if (item.kind === "triage") return { stage: "triage", signal: "classify", attention: true };
+  if (item.kind === "triage")
+    return { stage: "triage", signal: "classify", attention: true, actor: item.link.agent_id };
   if (item.link.request_id) return { stage: "ready", signal: "approve", attention: true };
+  if (item.link.agent_id) return { stage: "ready", signal: "assigned", actor: item.link.agent_id };
   return { stage: "ready", signal: "unplanned", actor: item.assignee };
 }
 function goalDelivery(goal: Feature, tasks: Task[], children: WorkRow[]): Delivery {
@@ -133,44 +141,79 @@ export function workModel(items: RemoteItem[], goals: Feature[], tasks: Task[], 
   const byGoal = indexBy(allTasks, (t) => (typeof t.contract?.feature_id === "string" ? t.contract.feature_id : ""));
   const bySource = indexBy(allTasks, (t) => (typeof t.contract?.source_key === "string" ? t.contract.source_key : ""));
   const byParent = indexBy(items, (i) => (i.parent ? scoped(i, i.parent) : ""));
+  const remote = new Map(items.map((item) => [scoped(item, item.remote_id), item]));
   const linked = new Set<string>();
-  const issues: WorkRow[] = items.map((item) => {
+  const direct = new Map<string, Task[]>();
+  for (const item of items) {
     const link = item.link;
     const explicit = link.task_id && byId.get(link.task_id);
     const run = link.run_id ? (byRun.get(link.run_id) ?? []) : [];
     const request = link.request_id ? (byRequest.get(link.request_id) ?? []) : [];
-    const related = uniqueTasks([
-      ...(explicit ? [explicit] : []),
-      ...(bySource.get(item.key) ?? []).filter((t) => {
-        const execution = t.task_card?.execution;
-        return (
-          (!link.run_id || !execution?.workflow_run_id || link.run_id === execution.workflow_run_id) &&
-          (!link.request_id || !execution?.request_id || link.request_id === execution.request_id)
-        );
-      }),
-      ...run.filter(
-        (t) =>
-          !t.task_card?.execution?.request_id ||
-          !link.request_id ||
-          t.task_card.execution.request_id === link.request_id,
-      ),
-      ...request.filter(
-        (t) =>
-          !t.task_card?.execution?.workflow_run_id ||
-          !link.run_id ||
-          t.task_card.execution.workflow_run_id === link.run_id,
-      ),
-    ]);
+    const related = link.task_ids
+      ? link.task_ids.flatMap((id) => byId.get(id) ?? [])
+      : uniqueTasks([
+          ...(explicit ? [explicit] : []),
+          ...(bySource.get(item.key) ?? []).filter((t) => {
+            const execution = t.task_card?.execution;
+            return (
+              (!link.run_id || !execution?.workflow_run_id || link.run_id === execution.workflow_run_id) &&
+              (!link.request_id || !execution?.request_id || link.request_id === execution.request_id)
+            );
+          }),
+          ...run.filter(
+            (t) =>
+              !t.task_card?.execution?.request_id ||
+              !link.request_id ||
+              t.task_card.execution.request_id === link.request_id,
+          ),
+          ...request.filter(
+            (t) =>
+              !t.task_card?.execution?.workflow_run_id ||
+              !link.run_id ||
+              t.task_card.execution.workflow_run_id === link.run_id,
+          ),
+        ]);
     for (const task of related) linked.add(task.id);
+    direct.set(item.key, related);
+  }
+  const issues: WorkRow[] = items.map((item) => {
+    // The subtree is a progress view. Never use it to authorize a write on the parent.
+    const seen = new Set([item.key]);
+    const children: RemoteItem[] = [];
+    let partial = !!item.partial;
+    const missingTasks = (i: RemoteItem) => (i.link.task_ids?.length ?? 0) > (direct.get(i.key)?.length ?? 0);
+    partial ||= missingTasks(item);
+    const queue = [item];
+    for (const parent of queue) {
+      const next = new Map((byParent.get(scoped(parent, parent.remote_id)) ?? []).map((c) => [c.key, c]));
+      for (const id of parent.children ?? []) {
+        const child = remote.get(scoped(parent, id));
+        if (child && (!child.parent || child.parent === parent.remote_id)) next.set(child.key, child);
+        else partial = true;
+      }
+      for (const child of next.values()) {
+        if (seen.has(child.key)) {
+          partial = true;
+          continue;
+        }
+        partial ||= !!child.partial || missingTasks(child);
+        seen.add(child.key);
+        children.push(child);
+        queue.push(child);
+      }
+    }
+    const tasks = uniqueTasks(queue.flatMap((member) => direct.get(member.key) ?? []));
     return {
       key: "issue:" + item.key,
       id: item.qualified,
       title: item.title,
       type: "issue",
       item,
-      children: byParent.get(scoped(item, item.remote_id)) ?? [],
-      tasks: related,
-      delivery: issueDelivery(item, related),
+      children,
+      partial,
+      directTasks: direct.get(item.key),
+      tasks,
+      delivery: issueDelivery(item, direct.get(item.key) ?? []),
     };
   });
   const byFeature = indexBy(issues, (row) => row.item?.link.feature_id);
@@ -185,7 +228,8 @@ export function workModel(items: RemoteItem[], goals: Feature[], tasks: Task[], 
       type: "goal",
       goal,
       tasks: related,
-      children: members.map((row) => row.item!),
+      children: [...new Map(members.flatMap((row) => [row.item!, ...row.children]).map((i) => [i.key, i])).values()],
+      partial: members.some((row) => row.partial),
       delivery: goalDelivery(goal, related, members),
     };
   });
@@ -265,11 +309,38 @@ export function matchesWork(row: WorkRow, f: Filters) {
       (!f.kind || i.kind === f.kind) &&
       (!f.tag || i.labels.includes(f.tag)) &&
       (!f.status || f.status === i.state) &&
-      (!f.owner || i.assignee === f.owner) &&
+      (!f.owner || i.assignee === f.owner || i.link.agent_id === f.owner) &&
       (localHit ||
-        [i.qualified, i.number, i.title, i.url, i.source, i.project?.name, i.link.task_id, i.link.feature_id]
+        [
+          i.qualified,
+          i.number,
+          i.title,
+          i.url,
+          i.source,
+          i.project?.name,
+          i.link.agent_id,
+          i.link.task_id,
+          i.link.feature_id,
+        ]
           .join(" ")
           .toLowerCase()
           .includes(query)),
   );
+}
+
+// Resolve links only against the current operator's visible integration records.
+export function taskOrigins(items: RemoteItem[], task: Task) {
+  const execution = task.task_card?.execution;
+  return items.filter(({ key, link }) => {
+    if (link.history?.some((h) => h.task_ids?.includes(task.id) || h.task_id === task.id)) return true;
+    if (link.task_ids) return link.task_ids.includes(task.id);
+    if (link.task_id === task.id) return true;
+    if (link.run_id && execution?.workflow_run_id && execution.workflow_run_id !== link.run_id) return false;
+    if (link.request_id && execution?.request_id && execution.request_id !== link.request_id) return false;
+    return (
+      task.contract?.source_key === key ||
+      (link.run_id && link.run_id === execution?.workflow_run_id) ||
+      (link.request_id && link.request_id === execution?.request_id)
+    );
+  });
 }

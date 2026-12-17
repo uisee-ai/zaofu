@@ -31,9 +31,15 @@ def configure(s, account, binding, item, link, state, body):
             link.get("request_id") and link.get("accepted") == item["digest"], "Prepare this version first", 409
         )
     if action in {"comment", "close"}:
-        require(action in account["capabilities"], "Enable this capability separately in Settings", 403)
         require(
-            link.get("task_id") and link.get("accepted") == item["digest"], "Link the reviewed work first", 409
+            action in account["capabilities"],
+            "Enable this capability separately in Settings",
+            403,
+        )
+        require(
+            (link.get("run_id") or link.get("task_id")) and link.get("accepted") == item["digest"],
+            "Link the reviewed work first",
+            409,
         )
     if action == "comment":
         require(str(body.get("message") or "").strip(), "Review the comment")
@@ -53,6 +59,9 @@ def configure(s, account, binding, item, link, state, body):
         "project": s.project,
         "request_id": link.get("request_id", ""),
         "task": link.get("task_id", ""),
+        "agent_id": link.get("agent_id", ""),
+        "feature_id": link.get("feature_id", ""),
+        "run_id": link.get("run_id", ""),
         "kind": item["kind"],
         "content": content(item, label),
         "params": params,
@@ -119,6 +128,9 @@ def run_pending(s):
                     and rule["project"] == s.project
                     and content(item, rule["label"]) == rule["content"]
                     and link.get("task_id", "") == rule["task"]
+                    and link.get("agent_id", "") == rule.get("agent_id", "")
+                    and link.get("feature_id", "") == rule.get("feature_id", "")
+                    and link.get("run_id", "") == rule.get("run_id", "")
                     and link.get("request_id", "") == rule["request_id"],
                     "Rule requires review",
                     409,
@@ -130,8 +142,12 @@ def run_pending(s):
                     elif action == "start":
                         review(s, item, link, body, trigger=rule["trigger"])
                     elif action == "close":
-                        require("close" in account["capabilities"], "Closure permission required", 403)
-                        commit = evidence(s, link, close=True)
+                        require(
+                            "close" in account["capabilities"],
+                            "Closure permission required",
+                            403,
+                        )
+                        commit = evidence(s, link, key=key, close=True)
                         api.close(source, item, rule["params"].get("transition", ""))
                         rule["commit"] = commit
                 if action != "comment":

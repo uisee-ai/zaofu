@@ -1,6 +1,6 @@
 # ZaoFu Issue, Feature and Git repository integrations
 
-**ZF-SPEC-006 · r3 · 2026-12-17 · Approved for implementation · [r2 execution record](../../../tasks/done/2026-12-16-1316-approved-issue-feature-integrations.md)**
+**ZF-SPEC-006 · r4 · 2026-12-17 · Approved for implementation · [r2 execution record](../../../tasks/done/2026-12-16-1316-approved-issue-feature-integrations.md) · [r3 work items](../../../tasks/done/2026-12-16-2354-approved-unified-work-items.md) · [r4 delivery](../../../tasks/active/2026-12-17-0150-approved-work-item-delivery.md)**
 
 Product owner — ZaoFu project owner. This specification covers the product experience and the cross-module design. The approved work covers implementation in a separate worktree. Live accounts and production changes require separate authorization.
 
@@ -145,11 +145,17 @@ On revocation, disable dependent reads, pending writes and cached display immedi
 
 **Reading.** Sync changes the external projection only. It creates no local Feature, Task, Workflow Request, Run or external comment. A source link may be attached to a Main Bot conversation without committing to delivery.
 
+**Planning.** An operator may assign a configured local agent without starting a workflow or changing the remote assignee. Carry the owner into the reviewed request. Reassignment before execution requires a new review. The workflow retains control over dispatch and the workers for each step.
+
 **Preparing.** A user chooses an existing local target or explicitly requests a new one. Show the source snapshot, proposed type, selected scope, acceptance criteria and missing inputs. Treat tracker text and comments as untrusted evidence. They cannot set executable commands, writable paths, approval, credentials or the delivery repository. Generate trusted verification steps from project policy and reviewed input. A defect needs a reviewed reproducer and scope before admission. A feature needs explicit acceptance criteria.
 
 **Admitting.** Recheck access, the expected source digest, request revision, project policy and route availability before writing any executable task. Reuse [Workflow Request](../../../src/zf/runtime/workflow_requests.py), [controlled workflow actions](../../../src/zf/runtime/control_actions_workflow_request.py) and the current [route catalog](../../../src/zf/runtime/workflow_route_catalog.py). A repeated click returns the same handoff for the same item, revision and intent. An intentional new attempt remains separately attributable. An unavailable route or stale approval leaves no orphan Task.
 
 **Executing.** The kernel owns dispatch. Carry stable provenance through [TaskContract](../../../src/zf/core/task/schema.py) using `source_key`, a local snapshot `source_ref`, `source_revision` and optional `feature_id`. Keep TaskStore and FeatureStore authoritative for local state. If a requirement changes after acceptance, show a diff and request review. A remote close or reopen updates the source badge and creates a review opportunity. It cannot cancel, approve or restart a Run.
+
+**Tracing.** Resolve direct delivery tasks for the current request and run, including archived work. Exclude workflow control tasks. Show previous requests separately. A parent can include visible descendants from the same source in its progress and execution history. Keep its own stage and delivery scope independent. A task links back to its visible issues and local goals. Each task has an event timeline with attempts, retries and access to earlier events.
+
+**Verifying.** A single manually selected task can hide unfinished work. Resolve the full set again at the write boundary. Require consistent scope and verified commits for all delivery tasks. Send each distinct commit once and reject stale confirmations. Preserve manual links for existing work. Require landing on the configured target branch for every required commit before closing.
 
 **Reporting.** Read-only PR/MR links require access to the code host. Prefer an explicit repository and PR/MR identity. Suggest ambiguous matches for confirmation. Show branch, change state and linked verification when available. Keep local delivery evidence separate from remote status. An authorized outbound comment may include a reviewed summary, evidence accessible to that audience and a PR/MR link.
 
@@ -190,6 +196,10 @@ See the linked execution record for test coverage and the live-provider qualific
 | AC-25 · P0 | Open both saved URLs and switch views, list and board -> verify one active navigation entry, independent filters and restored detail. Switch projects -> verify the previous selection disappears. | Browser navigation and screenshots |
 | AC-26 · P0 | Link two issues to one goal, filter by source and close one tracker item -> verify one goal, stable progress denominators and independent local acceptance. | Projection unit tests and browser drilldown |
 | AC-27 · P0 | Inspect a blocker, review evidence, prepare a request and cancel confirmation -> verify visible next actions and no implicit execution or message. | Browser request log and detail views |
+| AC-28 · P0 | Prepare and start reviewed work, archive one of two tasks and retry delivery -> verify both commits appear once, the control task is excluded and old attempts stay separate. | [Delivery tests](../../../tests/test_integration_tasks.py) |
+| AC-29 · P0 | Change a requirement, add a task after review, cancel a sibling or omit a landing -> verify no unauthorized write. Trigger the approved rule twice -> verify one closure. | Service tests with local Git and HTTP fixtures |
+| AC-30 · P1 | Assign an agent, change ownership and try the previous approval -> verify no dispatch, no change to the tracker assignee and a required new review. | Authenticated API and browser tests |
+| AC-31 · P1 | Inspect a three-level issue tree, switch task timelines and open the originating issue from a task -> verify distinct counts, independent parent status and scoped navigation. | [Model](../../../web/tests/workItemsModel.test.ts) and [browser](../../../web/tests/project-integrations.spec.ts) |
 
 ## 9. Existing behavior and design references
 

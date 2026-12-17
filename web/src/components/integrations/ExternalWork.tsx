@@ -1,17 +1,26 @@
 import { useEffect, useState } from "react";
-import { kindName } from "./WorkProgress";
+import { ExecutionHistory } from "./ExecutionHistory";
+import { Counts, kindName } from "./WorkProgress";
 import { DetailHeader, IssueLinks, TaskLinks, WorkEvidence, type DetailProps } from "./WorkEvidence";
 import type { Feature, Task } from "../../api/types";
 import { api, identity, useTr, when, type IntegrationState, type RemoteItem } from "./api";
 
 type Detail = {
+  agents?: string[];
   description: string;
   dirty: boolean;
   previous: Record<string, unknown>;
   comments: { id: string; text: string; author: string }[];
   changes: { url: string; repository: string; title: string; branch: string; status: string; number: string }[];
   routes: { id: string; kind: string }[];
-  reviewed?: { objective: string; scope: string[]; acceptance: string[]; route: string; reproducer: string };
+  reviewed?: {
+    agent_id?: string;
+    objective: string;
+    scope: string[];
+    acceptance: string[];
+    route: string;
+    reproducer: string;
+  };
 };
 const kinds = ["bugfix", "feat", "group", "triage"];
 const itemRef = (item: RemoteItem) => ({ key: item.key, digest: item.digest });
@@ -71,10 +80,16 @@ export function WorkDetail({
     }
   }
   const linked = tasks.find((task) => task.id === item.link.task_id);
-  const children = row.children;
-  const complete = Boolean(
-    !item.partial && item.children?.length && item.children.every((id) => children.some((c) => c.remote_id === id)),
+  const { task_ids: ids, verified_count: verified = 0, scope_conflict: conflict, agent_id: agent = "" } = item.link;
+  const binding = state.data?.bindings.find((b) => b.id === item.binding);
+  const canComment = state.data?.connections.some(
+    (a) => a.id === binding?.connection && a.capabilities.includes("comment"),
   );
+  const ready = ids ? !conflict && ids.length > 0 && verified === ids.length : !!linked;
+  const [includeChildren, include] = useState(false);
+  const executionTasks = includeChildren ? row.tasks : (row.directTasks ?? row.tasks);
+  const children = row.children;
+  const complete = Boolean(!row.partial && item.children?.length);
   return (
     <aside className="ix-box ix-stack ix-detail" aria-label={row.title}>
       <DetailHeader {...props} />
@@ -95,8 +110,8 @@ export function WorkDetail({
             {item.identity} · {item.source} · {item.status} · {item.assignee || "—"}
           </small>
           <small>
-            {t("来源版本", "Source revision")} {new Date(item.revision).toLocaleString()} · {t("上次同步", "Last sync")}{" "}
-            {when(item.observed)}
+            {t("来源版本", "Source revision")} {new Date(item.revision).toLocaleString(t("zh-CN", "en-US"))} ·{" "}
+            {t("上次同步", "Last sync")} {when(item.observed)}
           </small>
           {item.labels.length > 0 && (
             <div className="ix-row">
@@ -108,6 +123,19 @@ export function WorkDetail({
             </div>
           )}
         </>
+      )}
+      {ids && ids.length > 0 && (
+        <div className="ix-row wi-counts">
+          <span>
+            {t("本工单已验证", "Verified for this issue")} {verified}/{ids.length}
+          </span>
+          <progress max={ids.length} value={verified} />
+        </div>
+      )}
+      {conflict && (
+        <p role="alert">
+          {t("任务归属或版本冲突，请复核后再回写。", "Resolve task identity or revision conflicts before reporting.")}
+        </p>
       )}
       {error && <p role="alert">{error}</p>}
       {message && <p role="status">{message}</p>}
@@ -137,12 +165,57 @@ export function WorkDetail({
                   ))}
                 </select>
               </label>
+              {item.link.run_id
+                ? agent && (
+                    <small>
+                      {t("本地负责人", "Local owner")} · {agent}
+                    </small>
+                  )
+                : (!!detail.agents?.length || agent) && (
+                    <form
+                      className="ix-stack"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void send("assign", {
+                          agent_id: new FormData(e.currentTarget).get("agent_id"),
+                          previous: agent,
+                        });
+                      }}
+                    >
+                      <strong>{t("本地负责人", "Local owner")}</strong>
+                      <div className="ix-row wi-assign">
+                        <select
+                          key={agent}
+                          name="agent_id"
+                          defaultValue={agent}
+                          aria-label={t("负责 Agent", "Responsible agent")}
+                        >
+                          <option value="">{t("未分配", "Unassigned")}</option>
+                          {agent && !detail.agents?.includes(agent) && (
+                            <option disabled value={agent}>
+                              {agent}
+                            </option>
+                          )}
+                          {detail.agents?.map((id) => (
+                            <option key={id} value={id}>
+                              {id}
+                            </option>
+                          ))}
+                        </select>
+                        <button disabled={state.busy}>{t("保存分配", "Save assignment")}</button>
+                      </div>
+                      <small>
+                        {t(
+                          "只保存负责人。执行需另行批准，具体任务由工作流调度。",
+                          "Saves ownership only. Execution requires approval. The workflow assigns tasks.",
+                        )}
+                      </small>
+                    </form>
+                  )}
               {(children.length > 0 || item.kind === "group") && (
                 <div className="ix-box ix-stack">
-                  <strong>
-                    {t("外部完成度", "Remote completion")} · {children.filter((c) => c.state === "closed").length} /{" "}
-                    {children.length}
-                  </strong>
+                  <strong>{t("子工单进度（含下级）", "Sub-issue progress, including descendants")}</strong>
+                  <Counts row={row} />
                   {!complete && (
                     <small>
                       {t("仅统计当前可见子项，覆盖范围可能不完整。", "Visible children only. Coverage may be partial.")}
@@ -166,7 +239,21 @@ export function WorkDetail({
           )}
           {tab === "execution" && (
             <div className="ix-stack">
-              <TaskLinks tasks={row.tasks} onTask={onTask} />
+              {children.length > 0 && (
+                <label className="ix-inline">
+                  <input type="checkbox" checked={includeChildren} onChange={(e) => include(e.target.checked)} />
+                  {t("包含所有子工单", "Include all sub-issues")}
+                </label>
+              )}
+              <TaskLinks tasks={executionTasks} onTask={onTask} />
+              {ids
+                ?.filter((id) => !executionTasks.some((task) => task.id === id))
+                .map((id) => (
+                  <button key={id} onClick={() => onTask(id)}>
+                    {t("查看任务", "View task")} · {id}
+                  </button>
+                ))}
+              <ExecutionHistory project={state.project} tasks={executionTasks} />
               {item.link.feature_id && (
                 <small>
                   {item.link.feature_id} · {local.find((f) => f.id === item.link.feature_id)?.status || "—"}
@@ -197,13 +284,18 @@ export function WorkDetail({
                         {entry.request_id}
                       </a>
                       <small>
-                        {entry.source_revision} · {entry.task_id} {entry.run_id}
+                        {entry.source_revision} · {entry.run_id}
                       </small>
+                      {(entry.task_ids ?? [entry.task_id]).filter(Boolean).map((id) => (
+                        <button key={id} onClick={() => onTask(id)}>
+                          {id}
+                        </button>
+                      ))}
                     </p>
                   ))}
                 </details>
               ) : null}
-              {!item.link.request_id && !item.link.run_id && !row.tasks.length && (
+              {!item.link.request_id && !item.link.run_id && !executionTasks.length && (
                 <small>
                   {t("暂无执行记录。可在概述中准备工作流。", "No execution yet. Prepare a workflow in Overview.")}
                 </small>
@@ -231,7 +323,7 @@ export function WorkDetail({
                   </ul>
                 </div>
               )}
-              <WorkEvidence tasks={row.tasks} project={state.project} />
+              <WorkEvidence tasks={row.directTasks ?? row.tasks} project={state.project} />
             </>
           )}
           <div className="ix-stack" hidden={tab !== "summary"}>
@@ -259,18 +351,20 @@ export function WorkDetail({
                     ))}
                   </select>
                 </label>
-                <label>
-                  Task
-                  <select name="task_id" defaultValue={item.link.task_id}>
-                    {item.link.task_id && !linked && <option value={item.link.task_id}>{item.link.task_id}</option>}
-                    <option value="">—</option>
-                    {tasks.map((task) => (
-                      <option value={task.id} key={task.id}>
-                        {task.id} · {task.title}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                {(!item.link.run_id || item.link.task_id) && (
+                  <label>
+                    {t("手动关联已有任务", "Link existing task manually")}
+                    <select name="task_id" defaultValue={item.link.task_id}>
+                      {item.link.task_id && !linked && <option value={item.link.task_id}>{item.link.task_id}</option>}
+                      <option value="">—</option>
+                      {tasks.map((task) => (
+                        <option value={task.id} key={task.id}>
+                          {task.id} · {task.title}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 <button disabled={state.busy}>{t("保存关联", "Save links")}</button>
               </form>
               {["feat", "group"].includes(item.kind) && !item.link.feature_id && (
@@ -334,16 +428,25 @@ export function WorkDetail({
                   if (
                     confirm(
                       t(
-                        "向原工单发送此评论及已验证的提交编号？",
-                        "Post this comment and the verified commit to the original issue?",
+                        "向原工单发送此评论及全部已验证的提交编号？",
+                        "Post this comment and all verified commits to the original issue?",
                       ),
                     )
                   )
-                    void send("comment", { message: new FormData(e.currentTarget).get("message"), confirmed: true });
+                    void send("comment", {
+                      scope_version: item.link.scope_version,
+                      message: new FormData(e.currentTarget).get("message"),
+                      confirmed: true,
+                    });
                 }}
               >
                 <textarea name="message" required aria-label={t("交付摘要", "Delivery summary")} />
-                <button disabled={state.busy || !linked}>{t("确认并发布", "Review and publish")}</button>
+                {!canComment && (
+                  <small>{t("需在集成设置中授权评论。", "Enable comments in integration settings.")}</small>
+                )}
+                <button disabled={state.busy || !canComment || !ready || detail.dirty}>
+                  {t("确认并发布", "Review and publish")}
+                </button>
               </form>
             </details>
             <details>
@@ -511,19 +614,26 @@ function Handoff({
           </ul>
         </div>
       )}
-      {item.link.request_id && detail.reviewed && !item.link.run_id && !detail.dirty && (
-        <button
-          type="button"
-          className="ix-primary"
-          disabled={busy || blocked}
-          onClick={() => {
-            if (confirm(t("核对已保存的请求并提交工作流执行？", "Submit the saved request for execution?")))
-              void send("review", { request_id: item.link.request_id, confirmed: true });
-          }}
-        >
-          {t("批准执行已准备的请求", "Approve saved request")}
-        </button>
+      {detail.reviewed && (detail.reviewed.agent_id || "") !== (item.link.agent_id || "") && (
+        <small>{t("负责人已更改，请重新准备请求。", "Owner changed. Prepare the request again.")}</small>
       )}
+      {item.link.request_id &&
+        detail.reviewed &&
+        !item.link.run_id &&
+        !detail.dirty &&
+        (detail.reviewed.agent_id || "") === (item.link.agent_id || "") && (
+          <button
+            type="button"
+            className="ix-primary"
+            disabled={busy || blocked}
+            onClick={() => {
+              if (confirm(t("核对已保存的请求并提交工作流执行？", "Submit the saved request for execution?")))
+                void send("review", { request_id: item.link.request_id, confirmed: true });
+            }}
+          >
+            {t("批准执行已准备的请求", "Approve saved request")}
+          </button>
+        )}
     </form>
   );
 }

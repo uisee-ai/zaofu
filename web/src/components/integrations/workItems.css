@@ -530,3 +530,38 @@
     overflow: hidden;
   }
 }
+
+.wi-history ol {
+  margin: 0 0 0 6px;
+  padding: 0;
+  list-style: none;
+}
+.wi-history li {
+  position: relative;
+  border-left: 1px solid var(--line);
+  padding: 0 0 12px 15px;
+  overflow-wrap: anywhere;
+}
+.wi-history li:last-child {
+  padding-bottom: 0;
+  border-color: transparent;
+}
+.wi-history li::before {
+  content: "";
+  position: absolute;
+  left: -4px;
+  top: 6px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted-foreground);
+}
+.wi-history li:first-child::before {
+  background: var(--brand);
+}
+.wi-history b {
+  font-weight: 550;
+}
+.wi-assign select {
+  flex: 1;
+}

@@ -490,7 +490,19 @@ class ProjectIntegrations:
                     "link": {
                         k: v
                         for k, v in link.items()
-                        if k in {"feature_id", "task_id", "request_id", "run_id", "route", "accepted", "history"}
+                        if k
+                        in {
+                            "feature_id",
+                            "task_id",
+                            "request_id",
+                            "run_id",
+                            "route",
+                            "accepted",
+                            "history",
+                            "agent_id",
+                            "source_revision",
+                            "request_revision",
+                        }
                     },
                 }
                 prior = found.get(key)
@@ -511,6 +523,12 @@ class ProjectIntegrations:
     def _view(self, accounts, state):
         self.purge(accounts, state)
         visible = list(self.rows(accounts, state).values())
+        if any(row["link"].get("request_id") or row["link"].get("task_id") for row in visible):
+            from zf.runtime.integration_tasks import DeliveryTasks
+
+            index = DeliveryTasks(self.state)
+            for row in visible:
+                row["link"] = index.project(row["key"], row["link"])
         identifiers = {(row["binding"], row["remote_id"]) for row in visible}
         items = []
         for row in visible:
@@ -684,6 +702,7 @@ class ProjectIntegrations:
             "git-status",
             "git-existing",
             "detail",
+            "assign",
             "prepare",
             "associate",
             "comment",
@@ -707,7 +726,17 @@ class ProjectIntegrations:
             from zf.runtime.managed_git import ManagedGit
 
             return ManagedGit(self).execute(body)
-        if op in {"override", "link", "detail", "prepare", "associate", "comment", "rule", "review"}:
+        if op in {
+            "override",
+            "assign",
+            "link",
+            "detail",
+            "prepare",
+            "associate",
+            "comment",
+            "rule",
+            "review",
+        }:
             from zf.runtime.integration_delivery import delivery
 
             return delivery(self, body)

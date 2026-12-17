@@ -508,3 +508,173 @@ test("Open a linked goal from an issue and inspect the selected task's design an
   expect(actions.every((op) => op === "detail")).toBe(true);
   expect(errors).toEqual([]);
 });
+
+test("Plan an agent separately, inspect recursive progress and navigate from a task to its issue and goal", async ({
+  page,
+}) => {
+  const { errors } = await installUiFixture(page, {
+    snapshot: {
+      features: [release],
+      tasks: uiTasks.map((task) => {
+        if (task.id === "UI-102") return { ...task, title: "Build the weekly calendar", retry_count: 1 };
+        if (task.id === "UI-105") return { ...task, title: "Document touch gestures" };
+        return task;
+      }),
+    },
+  });
+  await page.route("**/ui-review/deliveries?**", (route) =>
+    route.fulfill({ json: { project_id: "ui-review", items: [], has_more: false } }),
+  );
+  const writes: string[] = [];
+  let owner = "";
+  await page.route("**/ui-review/integrations", async (route) => {
+    const req = route.request();
+    if (req.method() === "GET")
+      return route.fulfill({
+        json: {
+          ...base,
+          connections: [{ ...account, capabilities: [...account.capabilities, "comment"] }],
+          bindings: [binding],
+          items: [
+            {
+              ...bug,
+              key: "parent",
+              remote_id: "p",
+              title: "Calendar release",
+              kind: "group",
+              children: ["c"],
+              link: { agent_id: owner },
+            },
+            {
+              ...feature,
+              key: "child",
+              remote_id: "c",
+              parent: "p",
+              children: ["g"],
+              link: {
+                feature_id: "F-7",
+                request_id: "calendar-week-17",
+                run_id: "calendar-week-17",
+                task_ids: ["UI-102", "UI-105"],
+                verified_count: 1,
+              },
+            },
+            {
+              ...bug,
+              key: "leaf",
+              remote_id: "g",
+              parent: "c",
+              state: "closed",
+              title: "Mobile support",
+              qualified: "org/app#44",
+              status: "Closed",
+              link: { task_ids: ["UI-105"], verified_count: 1 },
+            },
+          ],
+        },
+      });
+    const body = req.postDataJSON();
+    if (body.operation === "detail")
+      return route.fulfill({
+        json: { description: "Calendar scope", agents: ["dev-1", "verify-1"], changes: [], comments: [], routes: [] },
+      });
+    writes.push(body.operation);
+    if (body.operation === "assign") {
+      expect(body.previous).toBe(owner);
+      owner = body.agent_id;
+      return route.fulfill({ json: { agent_id: owner } });
+    }
+    return route.abort();
+  });
+  await page.route("**/ui-review/tasks/*/timeline?**", (route) => {
+    const id = route.request().url().split("/tasks/")[1].split("/")[0];
+    return route.fulfill({
+      json: {
+        task_id: id,
+        event_count: id === "UI-105" ? 203 : 2,
+        timeline: [
+          {
+            type: "task.dispatched",
+            actor: "dev-1",
+            seq: 1,
+            ts: "2026-12-16T12:00:00Z",
+            payload: { attempt_id: id + "-1" },
+          },
+          {
+            type: "task.retry_requested",
+            actor: "dev-1",
+            seq: 2,
+            ts: "2026-12-16T12:10:00Z",
+            payload: { attempt_id: id + "-2" },
+          },
+        ],
+      },
+    });
+  });
+  await page.route("**/ui-review/events?*task_id=UI-105*", (route) => {
+    const cursor = new URL(route.request().url()).searchParams.get("cursor");
+    return route.fulfill({
+      json: {
+        items: [{ task_id: "UI-105", type: cursor === "0" ? "task.created" : "task.assigned" }],
+        next_cursor: cursor === "0" ? 1 : 2,
+        limit: 1,
+      },
+    });
+  });
+  await page.goto(path + "issues&work=issue%3Aparent");
+  const aside = page.locator(".ix-work aside");
+  await expect(aside).toContainText("Closed 1/2");
+  await expect(aside).toContainText("Succeeded 1/2");
+  await aside.getByLabel("Responsible agent").selectOption("dev-1");
+  await aside.getByRole("button", { name: "Save assignment" }).click();
+  await expect(aside).toContainText("Assigned · dev-1");
+  expect(writes).toEqual(["assign"]);
+  await capture(page, "subtree");
+  await aside.getByRole("button", { name: "Execution", exact: true }).click();
+  await expect(aside).toContainText("Linked tasks · 0");
+  await aside.getByLabel("Include all sub-issues").check();
+  await expect(aside).toContainText("Linked tasks · 2");
+  await expect(aside.locator(".wi-history li").first()).toContainText("UI-102-2");
+  await aside.getByLabel("Timeline task").selectOption("UI-105");
+  await expect(aside.locator(".wi-history li").first()).toContainText("UI-105-2");
+  await aside.locator(".wi-history li").last().scrollIntoViewIfNeeded();
+  await capture(page, "timeline");
+  await aside.getByRole("button", { name: /Browse full history/ }).click();
+  await expect(aside.locator(".wi-history")).toContainText("task.created");
+  await aside.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(aside.locator(".wi-history")).toContainText("task.assigned");
+  await aside.getByRole("button", { name: "Back to latest" }).click();
+  await aside.getByRole("button", { name: "Overview", exact: true }).click();
+  await aside.getByRole("button", { name: /Add the week view/ }).click();
+  await expect(aside).toContainText("Verified for this issue 1/2");
+  await aside.getByText("Delivery comment", { exact: true }).click();
+  await expect(aside.getByRole("button", { name: "Review and publish" })).toBeDisabled();
+  await aside.getByRole("button", { name: "Execution", exact: true }).click();
+  await aside.getByRole("button", { name: /UI-102/ }).click();
+  const origins = page.getByRole("navigation", { name: "Source work items" });
+  await expect(origins.getByRole("link", { name: "Feature · F-7" })).toHaveAttribute("href", /work=goal%3AF-7/);
+  await origins.getByRole("link", { name: "org/app#43" }).click();
+  await expect(aside).toContainText("Add the week view");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await aside.getByRole("button", { name: "Execution", exact: true }).click();
+  await expect(aside.locator(".wi-history li").first()).toContainText("UI-102-2");
+  expect(await aside.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await aside.locator(".wi-history li").last().scrollIntoViewIfNeeded();
+  await capture(page, "timeline-phone");
+  await page.addInitScript(() => localStorage.setItem("zf.uiPreferences.v1", JSON.stringify({ language: "zh-CN" })));
+  await page.setViewportSize({ width: 1390, height: 930 });
+  await page.goto(path + "issues&work=issue%3Aparent");
+  await expect(aside.getByText(/子工单进度/)).toBeVisible();
+  await aside.getByText(/子工单进度/).scrollIntoViewIfNeeded();
+  await capture(page, "subtree-zh");
+  await page.goto(path + "issues&work=issue%3Achild");
+  await aside.getByRole("button", { name: "执行记录", exact: true }).click();
+  await expect(aside.locator(".wi-history li").first()).toContainText("UI-102-2");
+  await aside.locator(".wi-history li").last().scrollIntoViewIfNeeded();
+  await capture(page, "timeline-zh");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await aside.locator(".wi-history li").last().scrollIntoViewIfNeeded();
+  await capture(page, "timeline-phone-zh");
+  expect(writes).toEqual(["assign"]);
+  expect(errors).toEqual([]);
+});

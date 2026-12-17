@@ -53,7 +53,15 @@ export default function WorkItems({ project, view, snapshot, writable, onOpenPag
     () => workModel(state.data?.items ?? [], local?.features ?? [], delivery.tasks ?? [], local?.archive_tasks),
     [state.data, local, delivery.tasks],
   );
-  const [views, setViews] = useState({ issues: initialView, features: initialView });
+  const [views, setViews] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    const key = params.get("work");
+    const initial = { issues: initialView, features: initialView };
+    if (key && params.get("project") === project && params.get("page") === view) {
+      initial[view] = { ...initialView, selected: [key], extra: false };
+    }
+    return initial;
+  });
   const current = views[view];
   function update(patch: Partial<ViewState>) {
     setViews((prev) => ({ ...prev, [view]: { ...prev[view], ...(patch.selected && { tab: "summary" }), ...patch } }));
@@ -436,7 +444,11 @@ function FilterFields({
       {field(
         "owner",
         t("负责人", "Assignee"),
-        values(local ? pool.flatMap((r) => r.tasks.map((task) => task.assigned_to)) : items.map((i) => i.assignee)),
+        values(
+          local
+            ? pool.flatMap((r) => r.tasks.map((task) => task.assigned_to))
+            : items.flatMap((i) => [i.assignee, i.link.agent_id || ""]),
+        ),
       )}
       {!local && field("tag", t("标签", "Label"), values(items.flatMap((i) => i.labels)))}
       {field(
@@ -473,6 +485,7 @@ function Rows({
           <small>
             {row.id}
             {item?.assignee && " · " + item.assignee}
+            {item?.link.agent_id && " · " + item.link.agent_id}
             {item?.link.feature_id && " · " + item.link.feature_id}
           </small>
         </span>
@@ -496,7 +509,7 @@ function Rows({
         {!board && <StageLabel stage={delivery.stage} />}
         <span className="wi-status">
           <NextStep delivery={delivery} />
-          {group ? (
+          {group || row.children.length > 0 ? (
             <Counts row={row} />
           ) : delivery.reason ? (
             <small>{delivery.reason}</small>
