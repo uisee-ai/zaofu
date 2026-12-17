@@ -281,9 +281,15 @@ The composer has one primary button. Click ↑ to send. During a reply the empty
 - Expand **Workflow steps** on the delivery card to see up to 24 recent steps. Only role instances with evidence of execution count as active. The workflow may still be running when the reply ends.
 - In the same browser tab, new replies and deliveries in other conversations get an unread marker. Opening a conversation clears its marker. Refreshing restores the last conversation.
 
+### Choose a worktree and sync a branch
+
+The folder below the composer shows the current working directory. When several worktrees exist, select a folder to switch. Each chat remembers its selection in this browser. If a worktree disappears, select a valid folder again.
+
+Open the branch menu to search local branches, create a branch with its own worktree, or view changes. Switching to a checked-out branch reuses its worktree. **Manage worktrees** shows the host and paths. Choose **Pull** or **Push** to inspect the configured source or destination. Review the remote branch, commits and direction before confirming. Manage repository bindings in **Settings → Integrations**.
+
 ### Fix a page in a Git worktree
 
-1. Choose the worktree and branch below the composer. Open **Worktree service** and review the directory, source and command. Only approve trusted scripts. They run as your local user. A remembered approval expires when you switch worktrees or the version changes.
+1. Choose the worktree and branch below the composer. Select **Preview** or the running port. If the project has no launch script, use the branch menu → **Manage worktrees → Worktree service**. Review the directory, source and command. Only approve trusted scripts. They run as your local user. A remembered approval expires when you switch worktrees or the version changes.
 2. Optional setup uses `project.scripts.setup` in `zf.yaml`. Setup requiring an environment occupancy check needs Linux procfs. The foreground server must read the assigned `HOST=127.0.0.1` and `PORT`. It uses `scripts.dev` or `scripts.start` in the selected worktree's `package.json`. Check the log if the address remains unconfirmed. You can edit without a launch command.
 3. Choose **Open**, select incorrect text on the service home page and describe the expected behavior. For client-side rendering, use a local `mcp/playwright:latest` Docker image. Review the offline, redacted layout. Choose whether to share the URL, element location and cropped image before attaching the note to the original chat. Keep credentials out of notes.
 4. **Diff** shows changes since HEAD or a turn with both snapshots. Select deleted lines by their original line numbers. Confirm a Node or pytest test file to run local project code, which can change files. Run the same test before and after the fix. Older results are marked stale.
@@ -294,7 +300,7 @@ The composer has one primary button. Click ↑ to send. During a reply the empty
 
 Check the delivery message in the original conversation. Use **Thread workflows** to resume a pending review. Acceptance, execution, correction requests and delivery readiness are separate states. Reloading the page restores progress from the ledger.
 
-- **Try verified version** opens a supported static project at its verified commit. Compare the short hash with the checkout. Use the worktree service below the composer to inspect local changes. Isolated previews do not persist scores across sessions.
+- **Try verified version** opens a supported static project at its verified commit. Compare the short hash with the checkout. Select **Preview** or the running port below the composer to inspect local changes. Isolated previews do not persist scores across sessions.
 - **Give feedback** adds the version and preview size to your draft. **Plan next change** captures the new behavior, what to preserve and what to retest. Review the baseline before sending. Stash drafts you want to keep before reloading.
 - **Recovery** shows eligible retries for an active run. After termination, an operator can review a frozen candidate before confirming a linked successor. Without an eligible candidate, review the existing work before making a new request.
 

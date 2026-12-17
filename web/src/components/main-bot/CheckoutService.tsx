@@ -1,21 +1,28 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { CheckCircle2, Circle, Play, RefreshCw, X } from "lucide-react";
-import { changeService, readService, type ServiceAction, type ServiceBinding, type ServiceStatus } from "../../api/mainBotServiceClient";
+import { changeService, readService, readServiceSummary, type ServiceSummary, type ServiceAction, type ServiceBinding, type ServiceStatus } from "../../api/mainBotServiceClient";
+import type { ChatWorktree } from "../../api/mainBotClient";
 import { useUiPreferences } from "../../app/UiPreferences";
+import { CheckoutPopover } from "./CheckoutPopover";
 import "./CheckoutService.css";
 
 type Props = {
   project: string;
   thread: string;
-  checkout: string;
+  checkout: ChatWorktree;
   branch: string;
   disabled: boolean;
+  expanded: boolean;
+  setExpanded: (open: boolean) => void;
+  fallback: RefObject<HTMLButtonElement>;
   onOpen: (service: ServiceBinding | null) => void;
 };
 
-export function CheckoutService({ project, thread, checkout, branch, onOpen, disabled }: Props) {
+export function CheckoutService({ project, thread, checkout: selected, branch, onOpen, disabled,
+  expanded, setExpanded, fallback }: Props) {
+  const checkout = selected.id;
   const { t } = useUiPreferences();
-  const [expanded, setExpanded] = useState(false);
+  const [summary, setSummary] = useState<ServiceSummary>();
   const [data, setData] = useState<ServiceStatus>();
   const [error, setError] = useState("");
   const [pending, setPending] = useState<"prepare" | "start">();
@@ -25,27 +32,49 @@ export function CheckoutService({ project, thread, checkout, branch, onOpen, dis
   const revision = useRef(0);
   const approved = useRef(new Set<string>());
   const trigger = useRef<HTMLButtonElement>(null);
-  const panel = useRef<HTMLDivElement>(null);
+  const visible = summary?.has_start || summary?.running;
+  const anchor = visible ? trigger : fallback;
 
-  function close() {
+  function close(restoreFocus = true) {
     setExpanded(false);
     setPending(undefined);
-    trigger.current?.focus();
+    if (restoreFocus) anchor.current?.focus({ preventScroll: true });
   }
 
   useEffect(() => {
-    if (!expanded) return;
-    function dismiss(event: PointerEvent) {
-      if (!panel.current?.contains(event.target as Node) && !trigger.current?.contains(event.target as Node)) {
-        setExpanded(false);
-        setPending(undefined);
-      }
-    }
-    document.addEventListener("pointerdown", dismiss);
-    return () => document.removeEventListener("pointerdown", dismiss);
+    setLogs(false);
+    setData(undefined);
+    setPending(undefined);
+    setError("");
+    if (expanded && !busy) void refresh();
   }, [expanded]);
 
+  // The checkout catalog refreshes on focus, after a turn and after Git operations.
+  useEffect(() => {
+    if (expanded) return;
+    const controller = new AbortController();
+    let timer: number | undefined;
+    function update() {
+      const { signal } = controller;
+      readServiceSummary(project, checkout, signal).then(next => {
+        if (signal.aborted || next.checkout_id !== checkout) return;
+        setSummary(next);
+        if (next.running) timer = window.setTimeout(update, 15000);
+      }).catch(() => { if (!signal.aborted) setSummary(undefined); });
+    }
+    update();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [project, selected, expanded]);
+
   useEffect(() => () => { revision.current++; }, []);
+
+  function display(next: ServiceStatus) {
+    setData(next);
+    setSummary({ checkout_id: next.checkout_id, has_start: !!next.start.command, running: next.running, port: next.port });
+  }
 
   async function refresh(open = false) {
     const ticket = ++revision.current;
@@ -53,7 +82,7 @@ export function CheckoutService({ project, thread, checkout, branch, onOpen, dis
       const next = await readService(project, checkout);
       if (ticket !== revision.current) return;
       if (next.checkout_id !== checkout) throw new Error(t("Select a Git workspace first."));
-      setData(next);
+      display(next);
       setError("");
       if (open) {
         if (!next.url || !next.pid || !next.running || next.service_id !== data?.service_id) {
@@ -90,8 +119,9 @@ export function CheckoutService({ project, thread, checkout, branch, onOpen, dis
     try {
       const next = await changeService(project, data, action, thread);
       if (ticket !== revision.current) return;
+      if (next.checkout_id !== checkout) throw new Error(t("Select a Git workspace first."));
       if (pending && remember) approved.current.add(data[pending].digest);
-      setData(next);
+      display(next);
       if (action === "stop") onOpen(null);
       if (action === "start" && !next.running) setLogs(true);
     } catch (err) {
@@ -99,7 +129,8 @@ export function CheckoutService({ project, thread, checkout, branch, onOpen, dis
       // A stale confirmation or an uncertain response can only refresh, never rerun.
       const current = await readService(project, checkout).catch(() => undefined);
       if (ticket !== revision.current) return;
-      setData(current);
+      if (current?.checkout_id === checkout) display(current);
+      else setData(undefined);
       setError(err instanceof Error ? err.message : t("Action failed"));
     } finally {
       if (ticket === revision.current) {
@@ -113,20 +144,18 @@ export function CheckoutService({ project, thread, checkout, branch, onOpen, dis
     return <span data-done={done}>{done ? <CheckCircle2 size={14} /> : <Circle size={14} />}{t(label)}</span>;
   }
 
+  const port = summary?.running && summary.port ? `:${summary.port}` : "";
   return <>
-    <button type="button" className="mb-service-trigger" ref={trigger} aria-expanded={expanded}
-      aria-label={t("Worktree service")} disabled={disabled} onClick={() => {
-        if (expanded) close();
-        else { setExpanded(true); setLogs(false); setData(undefined); if (!busy) void refresh(); }
-      }}>
-      <Play size={13} />{t("Worktree service")}
-    </button>
-    {expanded && <div className="mb-service-panel" ref={panel} role="dialog" aria-label={t("Worktree service")}
-      onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); close(); } }}>
+    {visible && <button type="button" className="mb-service-trigger" ref={trigger} aria-expanded={expanded}
+      aria-haspopup="dialog" title={t("Preview")} aria-label={[t("Preview"), port].filter(Boolean).join(" ")}
+      disabled={disabled} onClick={() => expanded ? close() : setExpanded(true)}>
+      {summary?.running ? <i aria-hidden="true" /> : <Play size={13} />}{port || t("Preview")}
+    </button>}
+    {expanded && <CheckoutPopover anchor={anchor} className="mb-service-panel" label={t("Worktree service")} dismiss={close}>
       <header>
         <strong>{branch}</strong>
         <button type="button" aria-label={t("Refresh")} disabled={busy || !!pending} onClick={() => { setData(undefined); void refresh(); }}><RefreshCw size={13} /></button>
-        <button type="button" aria-label={t("Close service panel")} onClick={close}><X size={15} /></button>
+        <button type="button" aria-label={t("Close service panel")} onClick={() => close()}><X size={15} /></button>
       </header>
       {data && <>
         <code>{data.cwd}</code>
@@ -168,6 +197,6 @@ export function CheckoutService({ project, thread, checkout, branch, onOpen, dis
       {error && <span role="alert">{error.includes("environment holder inspection requires Linux procfs")
         ? t("This host cannot verify that the environment is idle. Setup requires Linux procfs. You can keep editing.")
         : error}</span>}
-    </div>}
+    </CheckoutPopover>}
   </>;
 }

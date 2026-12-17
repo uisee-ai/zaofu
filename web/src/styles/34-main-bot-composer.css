@@ -958,23 +958,3 @@
   word-break: break-word;
   line-height: 1.45;
 }
-
-
-.mb-checkout-bar {
-  position: relative; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px;
-  min-height: 22px; padding: 0 6px; color: var(--text-secondary); font-size: var(--text-12);
-}
-.mb-checkout-host, .mb-checkout-select { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
-.mb-checkout-select { position: relative; max-width: 46%; padding: 2px; border-radius: 4px; }
-.mb-checkout-select svg { flex: none; }
-.mb-checkout-select span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mb-checkout-select select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
-.mb-checkout-select:hover { color: var(--text-primary); background: var(--surface-2); }
-.mb-checkout-select:focus-within { outline: 2px solid var(--brand); }
-.mb-branch-form {
-  position: absolute; left: 0; bottom: calc(100% + 4px); z-index: 4; padding: 12px;
-  background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 16px var(--shadow);
-}
-.mb-branch-form label { display: grid; gap: 6px; margin-bottom: 8px; }
-.mb-branch-form input, .mb-branch-form button { font: inherit; color: var(--text-primary); background: var(--surface-1); border: 1px solid var(--border); border-radius: 5px; padding: 4px 6px; }
-.mb-branch-form button + button { margin-left: 6px; }

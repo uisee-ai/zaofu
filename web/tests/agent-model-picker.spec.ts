@@ -352,13 +352,13 @@ test("selecting a worktree binds the branch label, persists across reload, and r
   const { writes } = await openAgent(page);
   const bar = page.getByRole("group", { name: "Git workspace" });
   const worktree = bar.getByRole("combobox", { name: "Worktree" });
-  const branch = bar.getByRole("combobox", { name: "Branch" });
-  await expect(branch).toHaveValue("main");
+  const branch = bar.getByRole("button", { name: /^Branch ·/ });
+  await expect(branch).toHaveText("main");
   await worktree.selectOption("linked");
-  await expect(branch).toHaveValue("feature");
+  await expect(branch).toHaveText("feature");
   await page.reload();
   await expect(worktree).toHaveValue("linked");
-  await expect(branch).toHaveValue("feature");
+  await expect(branch).toHaveText("feature");
   await page.getByTestId("mb-composer-textarea").fill("Check selected workspace");
   await page.getByTestId("mb-send-btn").click();
   await expect.poll(() => writes.find((write) => write.path.endsWith("/chat-orchestrator"))?.body.payload)
@@ -367,6 +367,9 @@ test("selecting a worktree binds the branch label, persists across reload, and r
 
 test("a refused steer keeps the draft and explicitly queues the next turn once", async ({ page }) => {
   const { errors } = await openAgent(page, true);
+  const bar = page.getByRole("group", { name: "Git workspace" });
+  await expect(bar.getByRole("button", { name: "Branch · main" })).toBeDisabled();
+  await expect(bar.getByRole("combobox", { name: "Worktree" })).toBeDisabled();
   const input = page.getByTestId("mb-composer-textarea");
   const queues: Record<string, unknown>[] = [];
   await page.route("**/webchat/turns/running-turn/control", (route) =>

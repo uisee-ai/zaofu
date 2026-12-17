@@ -106,6 +106,27 @@ def _read(state):
         return response.read().decode()
 
 
+def test_service_summary_only_reads_availability_for_the_selected_checkout(order_project, monkeypatch):
+    ctx, client = order_project
+    endpoint = _branch(client, "preview")
+    url = endpoint + "?summary=1"
+    checkout = endpoint.split("/")[-2]
+    manifest = Path(_state(client, endpoint)["cwd"]) / "package.json"
+    monkeypatch.setattr("zf.web.main_bot_service_routes.preview_workspace_tree",
+                        lambda *_: pytest.fail("The composer must not snapshot the checkout"))
+    assert client.get(url).status_code in (401, 403)
+    assert _state(client, url) == {
+        "checkout_id": checkout, "has_start": True, "running": False, "port": None,
+    }
+    manifest.write_text('{"scripts":{"test":"test"}}')
+    assert not _state(client, url)["has_start"]
+    manifest.write_text('{"scripts":{"start":"node server.js"}}')
+    assert _state(client, url)["has_start"]
+    manifest.unlink()
+    assert not _state(client, url)["has_start"]
+    assert (ctx.project_root / "package.json").exists()
+
+
 def test_two_real_services_retries_log_ownership_and_stale_stop(order_project):
     ctx, client = order_project
     a, b = _branch(client, "amount"), _branch(client, "copy")
@@ -117,6 +138,10 @@ def test_two_real_services_retries_log_ownership_and_stale_stop(order_project):
     request = _body(first, "start")
     _act(client, a, request)
     running_a = _reachable(client, a)
+    assert _state(client, a + "?summary=1") == {
+        "checkout_id": running_a["checkout_id"], "has_start": True,
+        "running": True, "port": running_a["port"],
+    }
     assert _act(client, a, request)["service_id"] == running_a["service_id"]
     assert client.post(b, headers=_AUTH, json=request).status_code == 409
     target = _state(client, b)

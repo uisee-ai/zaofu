@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDown, ArrowUp, ExternalLink, GitBranch, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ExternalLink, X } from "lucide-react";
 import {
   api,
   identity,
@@ -170,8 +170,8 @@ export function Repositories({ state }: { state: IntegrationState }) {
     <div className="ix-stack">
       <small>
         {t(
-          "打开项目会恢复绑定。Pull 与 Push 需在工作树栏单独确认。",
-          "Bindings are restored on open. Confirm each Pull and Push in the worktree bar.",
+          "打开项目会恢复绑定。在主助手输入框下的分支菜单里选择 Pull 或 Push，预览后确认。",
+          "Bindings are restored on open. Choose Pull or Push from the branch menu below the composer and confirm the preview.",
         )}
       </small>
       {catalog.remotes
@@ -391,12 +391,14 @@ export function ClonePanel({ project, opened }: { project: string; opened: (path
   );
 }
 
-function GitDialog({
+export function GitDialog({
+  direction,
   project,
   checkout,
   close,
   updated,
 }: {
+  direction: Direction;
   project: string;
   checkout: string;
   close: () => void;
@@ -408,21 +410,36 @@ function GitDialog({
   const [plan, setPlan] = useState<Preview>();
   const [receipt, setReceipt] = useState<Receipt>();
   const [status, setStatus] = useState<Preview>();
-  const { catalog } = useCatalog(project);
+  const { catalog, error } = useCatalog(project);
+  const action = direction === "pull" ? "Pull" : "Push";
+  const saved = state.data?.repositories[direction];
+  const account = state.data?.connections.find((a) => a.id === saved?.connection);
+  const url = account?.resources.find((r) => r.id === saved?.resource)?.url;
+  const matched = catalog?.remotes.some(
+    (r) =>
+      r.alias === saved?.alias &&
+      r.direction === direction &&
+      r.matches.some((m) => m.connection === saved?.connection && m.resource === saved?.resource),
+  );
+  const permitted =
+    account?.status === "connected" &&
+    account.capabilities.includes(direction === "push" ? "git_write" : "git_read") &&
+    matched &&
+    !(direction === "push" && catalog?.policy === "local_only");
   useEffect(() => {
     ref.current?.showModal();
   }, []);
   return createPortal(
-    <dialog ref={ref} className="ix ix-dialog" onCancel={close}>
+    <dialog ref={ref} className="ix ix-dialog" aria-label={action} onCancel={close}>
       <div className="ix-stack">
         <div className="ix-row">
-          <strong>{t("Git 仓库", "Git repositories")}</strong>
+          <strong>{action}</strong>
           <a href={settingsUrl(project)}>{t("管理连接", "Manage connections")}</a>
           <button type="button" className="ix-end" onClick={close} aria-label={t("关闭", "Close")}>
             <X size={16} />
           </button>
         </div>
-        {state.error && <p role="alert">{state.error}</p>}
+        {(state.error || error) && <p role="alert">{state.error || error}</p>}
         {state.busy && <progress />}
         {receipt && (
           <p role="status">
@@ -453,87 +470,69 @@ function GitDialog({
             )}
           </small>
         )}
-        {state.data &&
-          !plan &&
-          (["pull", "push"] as const).map((direction) => {
-            const saved = state.data?.repositories[direction];
-            const account = state.data?.connections.find((a) => a.id === saved?.connection);
-            const url = account?.resources.find((r) => r.id === saved?.resource)?.url;
-            const matched = catalog?.remotes.some(
-              (r) =>
-                r.alias === saved?.alias &&
-                r.direction === direction &&
-                r.matches.some((m) => m.connection === saved?.connection && m.resource === saved?.resource),
-            );
-            const permitted =
-              account?.status === "connected" &&
-              account.capabilities.includes(direction === "push" ? "git_write" : "git_read") &&
-              matched &&
-              !(direction === "push" && catalog?.policy === "local_only");
-            return (
-              <form
-                className="ix-box ix-stack"
-                key={direction}
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  setReceipt(undefined);
-                  const branch = new FormData(e.currentTarget).get("branch");
-                  setStatus(undefined);
-                  if ((e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "status") {
-                    setStatus(await state.act<Preview>({ operation: "git-status", direction, branch, checkout }));
-                  } else {
-                    setPlan(await state.act<Preview>({ operation: "git-preview", direction, branch, checkout }));
-                  }
-                }}
-              >
-                <strong>
-                  {direction === "pull" ? t("Pull 来源", "Pull source") : t("Push 目标", "Push destination")}
-                </strong>
-                {saved && account ? (
-                  <>
-                    <div className="ix-row">
-                      {identity(account)} · {saved.alias}
-                      {url && (
-                        <a href={url} target="_blank" rel="noreferrer">
-                          {saved.name} <ExternalLink size={12} />
-                        </a>
-                      )}
-                    </div>
-                    <label>
-                      {t("远端分支", "Remote branch")}
-                      <input name="branch" defaultValue={saved.branch} placeholder={t("当前分支", "Current branch")} />
-                    </label>
-                    <small>
-                      {saved.transport} · {catalog?.policy} · {account.status}
-                    </small>
-                    {catalog && !permitted && (
-                      <small>
-                        {t(
-                          "核对远端地址、权限与项目策略后再试。",
-                          "Check the remote, grant and project policy in Settings.",
-                        )}
-                      </small>
+        {state.data && !plan && (
+          <form
+            className="ix-box ix-stack"
+            key={direction}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setReceipt(undefined);
+              const branch = new FormData(e.currentTarget).get("branch");
+              setStatus(undefined);
+              if ((e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "status") {
+                setStatus(await state.act<Preview>({ operation: "git-status", direction, branch, checkout }));
+              } else {
+                setPlan(await state.act<Preview>({ operation: "git-preview", direction, branch, checkout }));
+              }
+            }}
+          >
+            <strong>
+              {direction === "pull" ? t("Pull 来源", "Pull source") : t("Push 目标", "Push destination")}
+            </strong>
+            {saved && account ? (
+              <>
+                <div className="ix-row">
+                  {identity(account)} · {saved.alias}
+                  {url && (
+                    <a href={url} target="_blank" rel="noreferrer">
+                      {saved.name} <ExternalLink size={12} />
+                    </a>
+                  )}
+                </div>
+                <label>
+                  {t("远端分支", "Remote branch")}
+                  <input name="branch" defaultValue={saved.branch} placeholder={t("当前分支", "Current branch")} />
+                </label>
+                <small>
+                  {saved.transport} · {catalog?.policy} · {account.status}
+                </small>
+                {catalog && !permitted && (
+                  <small>
+                    {t(
+                      "核对远端地址、权限与项目策略后再试。",
+                      "Check the remote, grant and project policy in Settings.",
                     )}
-                    {status?.direction === direction && (
-                      <code>
-                        {status.branch} → {status.target} · ↑ {status.ahead} ↓ {status.behind}
-                      </code>
-                    )}
-                    <div className="ix-row">
-                      <button disabled={state.busy || !permitted} value="status">
-                        {t("刷新状态", "Refresh status")}
-                      </button>
-                      <button disabled={state.busy || !permitted}>
-                        {t("预览", "Preview")} {direction === "pull" ? "Pull" : "Push"}
-                      </button>
-                    </div>
-                  </>
-                ) : (
-                  <small>{t("尚未绑定，请在设置中选择仓库。", "Choose a repository in Settings.")}</small>
+                  </small>
                 )}
-              </form>
-            );
-          })}
+                {status?.direction === direction && (
+                  <code>
+                    {status.branch} → {status.target} · ↑ {status.ahead} ↓ {status.behind}
+                  </code>
+                )}
+                <div className="ix-row">
+                  <button disabled={state.busy || !permitted} value="status">
+                    {t("刷新状态", "Refresh status")}
+                  </button>
+                  <button disabled={state.busy || !permitted}>
+                    {t("预览", "Preview")} {direction === "pull" ? "Pull" : "Push"}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <small>{t("尚未绑定，请在设置中选择仓库。", "Choose a repository in Settings.")}</small>
+            )}
+          </form>
+        )}
         {plan && (
           <Approval
             state={state}
@@ -549,26 +548,5 @@ function GitDialog({
       </div>
     </dialog>,
     document.body,
-  );
-}
-export function GitControl({
-  project,
-  checkout,
-  disabled,
-  updated,
-}: {
-  project: string;
-  checkout: string;
-  disabled: boolean;
-  updated: () => void;
-}) {
-  const [open, set] = useState(false);
-  return (
-    <>
-      <button type="button" disabled={disabled} onClick={() => set(true)}>
-        <GitBranch size={14} /> Pull / Push
-      </button>
-      {open && <GitDialog project={project} checkout={checkout} close={() => set(false)} updated={updated} />}
-    </>
   );
 }

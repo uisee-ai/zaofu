@@ -59,6 +59,7 @@ interface MainBotComposerProps {
   onRemoveChip: (id: string) => void;
   picker: AgentModelPickerState;
   checkout: ChatCheckoutState;
+  onOpenDiff: () => void;
   permissionTier: PermissionTier;
   onBrowserCheck?: () => void;
   onPermissionTierChange: (tier: PermissionTier) => void;
@@ -157,6 +158,7 @@ export function MainBotComposer({
   onRemoveChip,
   picker,
   checkout,
+  onOpenDiff,
   permissionTier,
   onPermissionTierChange,
   onBrowserCheck,
@@ -903,7 +905,7 @@ export function MainBotComposer({
           </div>
         </div>
       </div>
-      <CheckoutBar key={JSON.stringify([projectId, threadId])} state={checkout} disabled={Boolean(activeRunId) || sending} />
+      <CheckoutBar key={JSON.stringify([projectId, threadId])} state={checkout} onOpenDiff={onOpenDiff} disabled={Boolean(activeRunId) || sending} />
       {startProject && (
         <div className="mb-start-actions" role="group" aria-label={t("Conversation starters")}
           data-testid="mb-start-actions" aria-hidden={!canSuggest}>

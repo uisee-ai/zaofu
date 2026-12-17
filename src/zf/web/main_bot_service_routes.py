@@ -130,6 +130,8 @@ def build_main_bot_service_router(
         try:
             service = _checkout(ctx, checkout_id)
             managed.add(service)
+            if request.method == "GET" and request.query_params.get("summary") == "1":
+                return service.summary()
             if body and body.get("action") == "start":
                 bind_receipt(request, ctx.state_dir, project_id, "service-start",
                              str(body.get("idempotency_key") or ""), {**body, "checkout_id": checkout_id})

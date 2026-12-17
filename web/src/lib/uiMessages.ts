@@ -446,6 +446,8 @@ export const CHINESE_MESSAGES: Record<string, string> = {
   "An active writer shares this workspace or its worktree changed.": "当前工作树有写入者，或写入者的工作树已变更。",
   "Wait for the active turn in this thread to finish.": "请等待当前对话中的回合结束。",
   "The worktree is in use. Stop its service or wait for checks to finish.": "工作树正被占用。请停止服务或等待验证结束。",
+  "Switch branch": "切换分支", "Search branches": "搜索分支", "No matching branches": "没有匹配的分支",
+  "Manage worktrees": "管理工作树",
   "Git workspace": "Git 工作区", "Worktree": "工作树", "Branch": "分支", "Select worktree": "选择工作树",
   "Worktree service": "工作树服务", "Close service panel": "关闭服务面板", "Worktree created": "工作树已创建",
   "Environment ready": "环境已就绪", "Environment pending": "环境待准备", "Service reachable": "服务可访问",

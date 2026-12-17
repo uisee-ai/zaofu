@@ -13,6 +13,9 @@ test("select an order total, submit only chosen evidence to the original thread 
     project_id: "ui-review", conversation_id: "kanban-agent:ui-review", default_thread_id: "orders",
     counts: {}, threads: [], child_activities: [], git_hooks: {},
   } }));
+  await page.route("**/main-bot/checkouts/primary/service?summary=1", route => route.fulfill({ json: {
+    checkout_id: "primary", has_start: false, running: true, port: 9001,
+  } }));
   await page.route("**/main-bot/checkouts/primary/service", (route) => route.fulfill({ json: {
     ...binding, url, head: "1234567", cwd: "/workspace/studio", source_digest: "version-one", port: 9001, pid: 121,
     ready: true, running: true, log: "", required: [], prepare: { command: "" }, start: { command: "node server.js" },
@@ -38,7 +41,7 @@ test("select an order total, submit only chosen evidence to the original thread 
   await page.goto("/?project=ui-review&page=chat");
   const dialog = page.getByRole("dialog", { name: "Annotate page" });
   async function open() {
-    await page.getByRole("button", { name: "Worktree service" }).click();
+    await page.getByRole("button", { name: "Preview :9001" }).click();
     await page.getByRole("dialog", { name: "Worktree service" }).getByRole("button", { name: "Open", exact: true }).click();
     await expect(dialog.getByRole("button", { name: "Total 10" })).toBeVisible();
   }

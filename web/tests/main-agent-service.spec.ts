@@ -17,9 +17,18 @@ test("worktree commands require review, failed setup retries in place and only o
     start: { origin: "package.json scripts.dev", command: "node server.js", digest: "start-v1" },
   };
   const actions: Record<string, string>[] = [];
-  await page.route("**/main-bot/checkouts/*/service", async (route) => {
+  const fullReads: string[] = [];
+  await page.route("**/main-bot/checkouts/*/service*", async (route) => {
     const request = route.request();
-    if (request.url().includes("/primary/")) {
+    const primary = request.url().includes("/primary/");
+    if (new URL(request.url()).searchParams.get("summary") === "1") {
+      return route.fulfill({ json: {
+        checkout_id: primary ? "primary" : "linked", has_start: !primary,
+        running: !primary && state.running, port: !primary && state.running ? state.port : null,
+      } });
+    }
+    if (request.method() === "GET") fullReads.push(request.url());
+    if (primary) {
       return route.fulfill({ json: { ...state, checkout_id: "primary", cwd: "/workspace/studio",
         start: { origin: "", command: "", digest: "absent" } } });
     }
@@ -39,10 +48,16 @@ test("worktree commands require review, failed setup retries in place and only o
     return route.fulfill({ json: state });
   });
   await page.goto("/?project=ui-review&page=chat");
-  const trigger = page.getByRole("button", { name: "Worktree service" });
+  const bar = page.getByRole("group", { name: "Git workspace" });
+  const trigger = bar.getByRole("button", { name: /^Preview/ });
   const panel = page.getByRole("dialog", { name: "Worktree service" });
   const button = (name: string) => panel.getByRole("button", { name, exact: true });
-  await trigger.click();
+  await expect(bar.getByRole("button", { name: "Branch · main" })).toBeVisible();
+  await expect(trigger).toHaveCount(0);
+  expect(fullReads).toHaveLength(0);
+  await bar.getByRole("button", { name: "Branch · main" }).click();
+  await page.getByRole("menuitem", { name: "Manage worktrees" }).click();
+  await page.getByRole("button", { name: "Worktree service" }).click();
   await expect(panel).toContainText("You can keep editing");
   await expect(button("Start")).toBeDisabled();
   await button("Close service panel").click();
@@ -71,6 +86,7 @@ test("worktree commands require review, failed setup retries in place and only o
   await page.screenshot({ path: info.outputPath("worktree-command.png") });
   await button("Run command").click();
   await expect(panel).toContainText("Address unconfirmed");
+  await expect(trigger).toHaveText(":9001");
   await expect(button("Open")).toBeDisabled();
   await expect(button("Start")).toBeDisabled();
   state.url = "http://127.0.0.1:9001/";
@@ -82,6 +98,7 @@ test("worktree commands require review, failed setup retries in place and only o
   await page.screenshot({ path: info.outputPath("worktree-service.png") });
   await button("Stop").click();
   await expect(panel).toContainText("Service stopped");
+  await expect(trigger).toHaveText("Preview");
   state.start = { ...state.start, command: "node new-server.js", digest: "start-v2" };
   await button("Refresh").click();
   await button("Start").click();

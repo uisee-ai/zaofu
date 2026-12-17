@@ -278,6 +278,17 @@ class CheckoutService:
             "_prepared": prepared, "_start": start, "_identity": identity,
         }
 
+    def summary(self) -> dict[str, Any]:
+        """Discover the preview control without snapshotting files or probing the listener."""
+        with self.lock:
+            _, start, _ = _package_script(self.cwd)
+            service = self.service
+            running = bool(service and service.running())
+            return {
+                "checkout_id": self.checkout_id, "has_start": bool(start),
+                "running": running, "port": service.port if service and running else None,
+            }
+
     def status(self, ctx: ProjectContext) -> dict[str, Any]:
         with self.lock:
             plan = self._plan(ctx)

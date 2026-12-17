@@ -804,6 +804,7 @@ export function MainBotPage({
           onRemoveChip={(id) => setChips((prev) => prev.filter((c) => c.id !== id || !chips.includes(c)))}
           picker={picker}
           checkout={checkout}
+          onOpenDiff={() => openRightTabByUser("diff")}
           permissionTier={permissionTier}
           onPermissionTierChange={setPermissionTier}
           activeTurn={activeTurn}

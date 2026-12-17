@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Folder, GitBranch, HardDrive } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ChevronDown, Folder } from "lucide-react";
 import { getChatCheckouts, selectChatBranch, type ChatCheckoutCatalog } from "../../api/mainBotClient";
 import { useUiPreferences } from "../../app/UiPreferences";
 import type { ServiceBinding } from "../../api/mainBotServiceClient";
-import { GitControl } from "../integrations/Repositories";
-import { CheckoutService } from "./CheckoutService";
+import { CheckoutMenu } from "./CheckoutMenu";
 
 function savedCheckout(key: string) {
   try { return localStorage.getItem(key) || ""; } catch { return ""; }
@@ -99,56 +98,30 @@ export function useChatCheckout(project: string, thread: string) {
 
 export type ChatCheckoutState = ReturnType<typeof useChatCheckout>;
 
-function Selector({ icon, label, text, title, disabled, value, options, onChange }: {
-  icon: ReactNode; label: string; text: string; title?: string; disabled: boolean;
-  value: string; options: ReactNode; onChange: (value: string) => void;
+export function CheckoutBar({ state, disabled, onOpenDiff }: {
+  state: ChatCheckoutState; disabled: boolean; onOpenDiff: () => void;
 }) {
-  return <label className="mb-checkout-select" title={title || label}>
-    {icon}<span>{text}</span>
-    <select aria-label={label} disabled={disabled} value={value} onChange={(e) => onChange(e.target.value)}>{options}</select>
-  </label>;
-}
-
-export function CheckoutBar({ state, disabled }: { state: ChatCheckoutState; disabled: boolean }) {
   const { t } = useUiPreferences();
   const { catalog, selected, busy, error } = state;
-  const [newBranch, setNewBranch] = useState<string | null>(null);
   const locked = disabled || busy;
-  const detached = selected?.head ? `HEAD · ${selected.head.slice(0, 8)}` : "HEAD";
+  const location = [catalog?.host, selected?.path].filter(Boolean).join(" · ");
   return <div className="mb-checkout-bar" aria-label={t("Git workspace")} role="group">
-    {catalog?.host && <span className="mb-checkout-host"><HardDrive size={13} />{catalog.host}</span>}
     {!!catalog?.worktrees.length && <>
-      <Selector icon={<Folder size={14} />} label={t("Worktree")} title={selected?.path}
-        text={selected ? `${selected.name} · ${t("Worktree")}` : t("Select worktree")} disabled={locked}
-        value={selected?.id || ""} onChange={(id) => { setNewBranch(null); state.choose(id); }}
-        options={<>{!selected && <option value="">{t("Select worktree")}</option>}
-          {catalog.worktrees.map((wt) => <option key={wt.id} value={wt.id}>{wt.path} · {wt.branch || wt.head.slice(0, 8)}</option>)}</>} />
-      <Selector icon={<GitBranch size={14} />} label={t("Branch")} text={selected?.branch || (selected ? detached : "—")}
-        disabled={locked || !selected} value={selected?.branch || ""} onChange={(name) => {
-          if (name === ":new") setNewBranch("");
-          else { setNewBranch(null); void state.branch(name); }
-        }} options={<>
-          {!selected?.branch && <option value="">{detached}</option>}
-          {[...new Set([...catalog.branches, ...(selected?.branch ? [selected.branch] : [])])].map((name) =>
-            <option key={name} value={name}>{name}</option>)}
-          <option value=":new">{t("New branch and worktree…")}</option>
-        </>} />
-      {selected && <GitControl key={state.project + selected.id} project={state.project}
-        checkout={selected.id} disabled={locked} updated={() => void state.refresh()} />}
-      {selected && <CheckoutService key={selected.id} project={state.project} thread={state.thread} checkout={selected.id}
-        branch={selected.branch || detached} disabled={locked} onOpen={state.setOpenedService} />}
+      {catalog.worktrees.length === 1 && selected
+        ? <span className="mb-checkout-folder" title={location}><Folder size={14} /><span>{selected.name}</span></span>
+        : <label className="mb-checkout-select" title={location}>
+            <Folder size={14} /><span>{selected?.name || t("Select worktree")}</span><ChevronDown size={12} />
+            <select aria-label={t("Worktree")} disabled={locked} value={selected?.id || ""}
+              onChange={e => void state.choose(e.target.value)}>
+              {!selected && <option value="">{t("Select worktree")}</option>}
+              {catalog.worktrees.map(wt => <option key={wt.id} value={wt.id}>
+                {wt.path} · {wt.branch || wt.head.slice(0, 8)}
+              </option>)}
+            </select>
+          </label>}
+      {selected && <CheckoutMenu key={selected.id} state={state} disabled={locked} onOpenDiff={onOpenDiff} />}
     </>}
     {catalog && !catalog.worktrees.length && <span>{t("No Git worktrees")}</span>}
-    {newBranch !== null && selected && <form className="mb-branch-form" onSubmit={async (e) => {
-      e.preventDefault();
-      if (newBranch && await state.branch(newBranch, true)) setNewBranch(null);
-    }}>
-      <label>{t("New branch from")} {selected.branch || detached}
-        <input autoFocus required aria-label={t("New branch name")} value={newBranch} disabled={locked}
-          onChange={(e) => setNewBranch(e.target.value)} /></label>
-      <button type="submit" disabled={locked || !newBranch.trim()}>{t("Create and select")}</button>
-      <button type="button" disabled={busy} onClick={() => setNewBranch(null)}>{t("Cancel")}</button>
-    </form>}
     {(!catalog || busy) && !error && <small role="status">{t(busy ? "Preparing worktree…" : "Reading Git…")}</small>}
     {error && <small role="alert">{error} <button type="button" onClick={() => void state.refresh()}>{t("Refresh")}</button></small>}
   </div>;

@@ -30,6 +30,12 @@ function path(checkout: string) {
   return `/checkouts/${encodeURIComponent(checkout)}/service`;
 }
 
+export type ServiceSummary = Pick<ServiceStatus, "checkout_id" | "running" | "port"> & { has_start: boolean };
+
+export function readServiceSummary(project: string, checkout: string, signal: AbortSignal) {
+  return mbFetch<ServiceSummary>(project, path(checkout) + "?summary=1", { signal });
+}
+
 export function readService(project: string, checkout: string) {
   return mbFetch<ServiceStatus>(project, path(checkout));
 }

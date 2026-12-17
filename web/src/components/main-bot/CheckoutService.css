@@ -2,13 +2,11 @@
   display: inline-flex; align-items: center; gap: 5px; font: inherit; color: inherit;
   border: 1px solid transparent; background: transparent; border-radius: 5px; padding: 2px;
 }
-.mb-service-panel {
-  position: absolute; z-index: 5; inset-inline-end: 0; bottom: calc(100% + 7px);
-  display: grid; gap: 10px; width: min(430px, 100%); max-height: min(62vh, 510px);
-  overflow-y: auto; overflow-wrap: anywhere; box-sizing: border-box; padding: 14px;
-  color: var(--text-primary); line-height: 1.5; background: var(--surface-1);
-  border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 6px 22px var(--shadow);
+.mb-service-trigger {
+  margin-inline-start: auto; padding: 4px 7px; flex: none; min-height: 28px; white-space: nowrap;
 }
+.mb-service-trigger i { width: 7px; height: 7px; border-radius: 50%; background: var(--success); }
+.mb-service-panel { gap: 10px; width: min(430px, 100vw - 16px); padding: 14px; }
 .mb-service-panel :is(header, footer, label), .mb-service-steps, .mb-service-steps span {
   display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
 }
