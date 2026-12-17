@@ -1,6 +1,6 @@
 # ZaoFu Issue, Feature and Git repository integrations
 
-**ZF-SPEC-006 · r4 · 2026-12-17 · Approved for implementation · [r2 execution record](../../../tasks/done/2026-12-16-1316-approved-issue-feature-integrations.md) · [r3 work items](../../../tasks/done/2026-12-16-2354-approved-unified-work-items.md) · [r4 delivery](../../../tasks/active/2026-12-17-0150-approved-work-item-delivery.md)**
+**ZF-SPEC-006 · r4 · 2026-12-17 · Approved for implementation · [r2 execution record](../../../tasks/done/2026-12-16-1316-approved-issue-feature-integrations.md) · [r3 work items](../../../tasks/done/2026-12-16-2354-approved-unified-work-items.md) · [r4 delivery](../../../tasks/done/2026-12-17-0150-approved-work-item-delivery.md)**
 
 Product owner — ZaoFu project owner. This specification covers the product experience and the cross-module design. The approved work covers implementation in a separate worktree. Live accounts and production changes require separate authorization.
 
