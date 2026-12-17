@@ -529,11 +529,22 @@ class ProjectIntegrations:
         self.purge(accounts, state)
         visible = list(self.rows(accounts, state).values())
         if any(row["link"].get("request_id") or row["link"].get("task_id") for row in visible):
-            from zf.runtime.integration_tasks import DeliveryTasks
+            from zf.runtime.integration_tasks import DeliveryTasks, delivery_review_key
 
             index = DeliveryTasks(self.state)
             for row in visible:
-                row["link"] = index.project(row["key"], row["link"])
+                link = index.project(row["key"], row["link"])
+                row["link"] = link
+                review = state["links"].get(row["key"], {}).get("delivery_review")
+                if (
+                    review
+                    and not link.get("scope_conflict")
+                    and link.get("task_ids")
+                    and len(link["task_ids"]) == link["verified_count"]
+                    and review
+                    == delivery_review_key(state["bindings"][row["binding"]], row, link, link["scope_version"])
+                ):
+                    link["delivery_reviewed"] = True
         identifiers = {(row["binding"], row["remote_id"]) for row in visible}
         items = []
         for row in visible:
@@ -713,6 +724,7 @@ class ProjectIntegrations:
             "comment",
             "rule",
             "review",
+            "review-delivery",
         }:
             self.refresh_grants()
         if op == "preview":
@@ -741,6 +753,7 @@ class ProjectIntegrations:
             "comment",
             "rule",
             "review",
+            "review-delivery",
         }:
             from zf.runtime.integration_delivery import delivery
 

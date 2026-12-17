@@ -27,6 +27,7 @@ class CalendarTracker:
     def __init__(self):
         self.online = True
         self.writes = []
+        self.notes = {}
         self.clock = datetime(2026, 10, 21, tzinfo=timezone.utc)
         self.rows = {
             str(n): {
@@ -91,11 +92,12 @@ class CalendarTracker:
         row = self.rows[n]
         if path.endswith("/notes"):
             if request.method == "GET":
-                return httpx.Response(200, json=[])
+                return httpx.Response(200, json=self.notes.get(n, []))
             assert request.method == "POST"
             body = json.loads(request.content)["body"]
             assert "[ZF-" in body
             self.writes.append(("comment", n))
+            self.notes[n] = [{"id": 70 + int(n), "body": body}]
             self.change(n, user_notes_count=row["user_notes_count"] + 1)
             return httpx.Response(201, json={"id": 70 + int(n)})
         assert path == f"{base}/{n}"
@@ -343,3 +345,111 @@ def test_retry_after_outage_then_deliver_once_and_reopen(calendar):
     assert reopened["state"] == "open" and not reopened["link"].get("closure_confirmed")
     assert reopened["digest"] != reopened["link"]["accepted"]
     assert s.client.writes == [("comment", n), ("close", n)]
+
+
+def test_delivery_review_after_gitlab_mr_note_preserves_admission(calendar):
+    s, bid, _ = calendar
+    n = "2"
+    run = submit(s, n)
+    command(
+        s.root,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=dev@example.test",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "initial",
+    )
+    store = TaskStore(s.state / "kanban.json")
+    sha = command(s.root, "rev-parse", "HEAD")
+    store.add(work("app", run=run, sha=sha))
+    old = item(s, n)["link"]
+
+    def change(**fields):
+        s.client.change(n, **fields)
+        s.sync(bid, force=True)
+
+    def review():
+        return action(
+            s,
+            n,
+            "review-delivery",
+            confirmed=True,
+            accepted=old["accepted"],
+            scope_version=old["scope_version"],
+        )
+
+    change()  # GitLab system notes move updated_at without changing the requirement.
+    rule = action(s, n, "rule", action="close", label="landed")
+    post = action(
+        s,
+        n,
+        "comment",
+        confirmed=True,
+        message="Verified",
+        scope_version=old["scope_version"],
+    )
+    for invalid in [
+        post,
+        rule,
+        {**review(), "confirmed": False},
+        {**review(), "scope_version": "stale"},
+        {**review(), "accepted": "old"},
+    ]:
+        with pytest.raises(IntegrationError):
+            s.execute(invalid)
+    assert not s.client.writes
+    assert s.execute(review())["status"] == "reviewed"
+    current = item(s, n)["link"]
+    assert current["accepted"] == old["accepted"] and current["delivery_reviewed"]
+    assert current["run_id"] == run and current["request_id"] == old["request_id"]
+    with pytest.raises(IntegrationError, match="changed requirement"):
+        s.execute(action(s, n, "review", request_id=old["request_id"], confirmed=True))
+    preview = s.execute(rule)
+    s.execute({**rule, "preview": preview["preview"], "confirmed": True})
+    assert s.execute(post)["status"] == "sent"
+    change(labels=["bug", "landed"])
+    s.sync(bid, force=True)
+    assert item(s, n)["link"]["closure_confirmed"]
+    change(state="opened", labels=["bug"])
+    assert not item(s, n)["link"].get("delivery_reviewed")
+    with pytest.raises(IntegrationError):
+        s.execute(
+            {
+                **rule,
+                "digest": item(s, n)["digest"],
+                "revision": s.view()["rules"][0]["revision"],
+            }
+        )
+    s.execute(review())
+    assert item(s, n)["link"]["delivery_reviewed"]
+    change(state="closed")
+    assert not item(s, n)["link"].get("delivery_reviewed")
+    s.execute(review())
+    assert item(s, n)["link"]["delivery_reviewed"]
+    assert s.client.writes == [("comment", n), ("close", n)]
+    change(state="opened", title="New scope")
+    with pytest.raises(IntegrationError):
+        s.execute(review())
+    change(title="Calendar 2", labels=["bug", "another"])
+    with pytest.raises(IntegrationError):
+        s.execute(review())
+    change(labels=["bug"], user_notes_count=2)
+    with pytest.raises(IntegrationError):
+        s.execute(review())
+    change(user_notes_count=1)
+    saved_note = s.client.notes[n][0]
+    s.client.notes[n] = [dict(saved_note, body="Different comment")]
+    with pytest.raises(IntegrationError):
+        s.execute(review())
+    s.client.notes[n] = [dict(saved_note, id=99)]
+    with pytest.raises(IntegrationError):
+        s.execute(review())
+    s.client.notes[n] = [saved_note]
+    s.execute(review())
+    store.add(work("late", run=run, status="in_progress"))
+    assert not item(s, n)["link"].get("delivery_reviewed")
+    with pytest.raises(IntegrationError):
+        s.execute(review())

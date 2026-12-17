@@ -145,9 +145,40 @@ export function WorkDetail({
           {tab === "summary" && (
             <>
               {detail.dirty && !item.link.closure_confirmed && (
-                <details open>
-                  <summary>{t("需求已变化，请复核", "Changed since acceptance")}</summary>
+                <details open={!item.link.delivery_reviewed}>
+                  <summary>
+                    {item.link.delivery_reviewed
+                      ? t("当前版本已复核，仅用于交付", "Reviewed for delivery only")
+                      : t("来源已变化，请复核", "Changed since acceptance")}
+                  </summary>
                   <pre>{JSON.stringify(detail.previous, null, 2)}</pre>
+                  {item.provider === "gitlab" &&
+                    item.link.run_id &&
+                    item.link.accepted &&
+                    ready &&
+                    !item.link.delivery_reviewed && (
+                      <button
+                        disabled={state.busy || item.freshness !== "current"}
+                        onClick={() => {
+                          if (
+                            confirm(
+                              t(
+                                "已核对原需求和当前工单，仅确认此次交付？此操作保留原验收版本，不会重新派发任务或写入 GitLab。",
+                                "Confirm this delivery after comparing the original and current issue? The original acceptance stays intact. No task starts or GitLab writes will occur.",
+                              ),
+                            )
+                          ) {
+                            void send("review-delivery", {
+                              accepted: item.link.accepted,
+                              scope_version: item.link.scope_version,
+                              confirmed: true,
+                            });
+                          }
+                        }}
+                      >
+                        {t("复核交付版本", "Review delivery revision")}
+                      </button>
+                    )}
                 </details>
               )}
               <pre>{detail.description || t("暂无描述", "No description")}</pre>
@@ -444,7 +475,9 @@ export function WorkDetail({
                 {!canComment && (
                   <small>{t("需在集成设置中授权评论。", "Enable comments in integration settings.")}</small>
                 )}
-                <button disabled={state.busy || !canComment || !ready || detail.dirty}>
+                <button
+                  disabled={state.busy || !canComment || !ready || (detail.dirty && !item.link.delivery_reviewed)}
+                >
                   {t("确认并发布", "Review and publish")}
                 </button>
               </form>

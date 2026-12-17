@@ -28,6 +28,24 @@ def scope_version(link: dict, commits: dict[str, str]) -> str:
     return digest([link.get("request_id"), link.get("run_id"), link.get("feature_id"), commits])
 
 
+def delivery_review_key(binding, item, link, version):
+    """A delivery review is valid for exactly one source observation and verified scope."""
+    return digest(
+        [
+            binding["id"],
+            binding["revision"],
+            binding["account_revision"],
+            item["key"],
+            item["digest"],
+            item["kind"],
+            link.get("accepted"),
+            link.get("task_id"),
+            link.get("agent_id"),
+            version,
+        ]
+    )
+
+
 @dataclass
 class DeliveryScope:
     tasks: list[Task]

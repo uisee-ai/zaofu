@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from zf.integrations.trackers import IntegrationError, require
-from zf.runtime.integration_delivery import comment, evidence, prepare, review, target
+from zf.runtime.integration_delivery import comment, prepare, review, target
+from zf.runtime.integration_tasks import delivery_evidence, delivery_review_key, scope_version
 from zf.runtime.project_integrations import digest, now, uid
 
 
@@ -46,14 +47,20 @@ def configure(s, account, binding, item, link, state, body):
         require(
             link.get("request_id") and link.get("accepted") == item["digest"], "Prepare this version first", 409
         )
+    reviewed_scope = ""
     if action in {"comment", "close"}:
         require(
             action in account["capabilities"],
             "Enable this capability separately in Settings",
             403,
         )
+        if action == "close" and link.get("delivery_review") and link.get("accepted") != item["digest"]:
+            commits = delivery_evidence(s, link, key=key, close=True)
+            version = scope_version(link, commits)
+            if link["delivery_review"] == delivery_review_key(binding, item, link, version):
+                reviewed_scope = version
         require(
-            (link.get("run_id") or link.get("task_id")) and link.get("accepted") == item["digest"],
+            (link.get("run_id") or link.get("task_id")) and (link.get("accepted") == item["digest"] or reviewed_scope),
             "Link the reviewed work first",
             409,
         )
@@ -82,6 +89,8 @@ def configure(s, account, binding, item, link, state, body):
         "content": content(item, label),
         "params": params,
     }
+    if reviewed_scope:
+        rule.update(reviewed_scope=reviewed_scope, reviewed_revision=item["digest"])
     fingerprint = digest(rule)
     if body.get("confirmed") is not True:
         return {"preview": fingerprint, "item": item["qualified"], "label": label, "action": action}
@@ -163,7 +172,12 @@ def run_pending(s):
                             "Closure permission required",
                             403,
                         )
-                        commit = evidence(s, link, key=key, close=True)
+                        commits = delivery_evidence(s, link, key=key, close=True)
+                        if rule.get("reviewed_scope"):
+                            require(
+                                rule["reviewed_scope"] == scope_version(link, commits), "Delivery evidence changed", 409
+                            )
+                        commit = "\n".join(sorted(set(commits.values())))
                         api.close(source, item, rule["params"].get("transition", ""))
                         rule["commit"] = commit
                 if action != "comment":

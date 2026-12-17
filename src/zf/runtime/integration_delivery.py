@@ -12,7 +12,7 @@ from zf.core.feature.store import FeatureStore
 from zf.core.task.schema import TaskContract
 from zf.core.task.store import TaskStore
 from zf.integrations.trackers import IntegrationError, require
-from zf.runtime.integration_tasks import delivery_evidence, scope_version
+from zf.runtime.integration_tasks import delivery_evidence, delivery_review_key, scope_version
 from zf.runtime.project_integrations import KINDS, digest, resource
 from zf.runtime.sidecar_refs import write_sidecar_json
 from zf.runtime.workflow_intake import build_flow_intake
@@ -311,7 +311,61 @@ def evidence(s, link, *, key="", close=False):
     return "\n".join(sorted(set(commits.values())))
 
 
-def validate_comment_grant(body, state, item, link):
+def comment_key(item, link, commits):
+    revision = (
+        [link["request_id"], link.get("run_id"), commits]
+        if link.get("request_id")
+        else "\n".join(sorted(set(commits.values())))
+    )
+    return digest([item["key"], revision, "comment"])
+
+
+def review_delivery(s, state, account, binding, item, link, body):
+    """Acknowledge GitLab bookkeeping for a landed delivery without changing its admission."""
+    accepted = link.get("accepted")
+    require(
+        item["provider"] == "gitlab"
+        and binding["status"] == "current"
+        and body.get("confirmed") is True
+        and link.get("run_id")
+        and link.get("request_id")
+        and accepted
+        and accepted == body.get("accepted")
+        and accepted != item["digest"]
+        and item["kind"] == link.get("reviewed", {}).get("work_type"),
+        "Confirm the original and current GitLab revisions first",
+        409,
+    )
+    commits = delivery_evidence(s, link, key=item["key"], close=True)
+    version = scope_version(link, commits)
+    require(version == body.get("scope_version"), "Delivery evidence changed", 409)
+    raw = binding["items"][item["key"]]
+    # Reconstruct the original normalized record. Only the timestamp, an observed
+    # open/closed transition and our own acknowledged delivery note may differ.
+    original = {
+        k: v for k, v in raw.items() if k not in {"key", "provider", "qualified", "digest", "binding", "source"}
+    }
+    original["revision"] = link["source_revision"]
+    if item["state"] == "closed":
+        original.update(state="open", status="opened")
+    if digest(original) != accepted:
+        key = comment_key(item, link, commits)
+        sent = state["outbox"].get(key, {})
+        require(sent.get("status") == "sent" and original.get("comments", 0) > 0, "Requirement changed", 409)
+        original["comments"] -= 1
+        require(digest(original) == accepted, "Requirement changed", 409)
+        with s.client(account) as api:
+            notes = api.comments(resource(account, binding["resource"]), item)
+        require(
+            any(note["id"] == sent.get("comment_id") and f"[ZF-{key[:20]}]" in note["text"] for note in notes),
+            "The delivery comment could not be confirmed",
+            409,
+        )
+    link["delivery_review"] = delivery_review_key(binding, item, link, version)
+    return {"status": "reviewed"}
+
+
+def validate_comment_grant(body, state, item, link, binding):
     if body.get("rule_revision"):
         rule = state["rules"].get(item["key"])
         require(
@@ -329,7 +383,15 @@ def validate_comment_grant(body, state, item, link):
             409,
         )
     else:
-        require(link.get("accepted") in (None, item["digest"]), "Review changed work first", 409)
+        require(
+            link.get("accepted") in (None, item["digest"])
+            or (
+                body.get("scope_version")
+                and link.get("delivery_review") == delivery_review_key(binding, item, link, body["scope_version"])
+            ),
+            "Review changed work first",
+            409,
+        )
 
 
 def comment(s, body):
@@ -343,7 +405,7 @@ def comment(s, body):
             403,
         )
         require(binding["enabled"], "Source paused", 409)
-        validate_comment_grant(body, state, item, link)
+        validate_comment_grant(body, state, item, link, binding)
         commits = delivery_evidence(s, link, key=item["key"])
         if not body.get("rule_revision") and (link.get("run_id") or "scope_version" in body):
             require(
@@ -354,8 +416,7 @@ def comment(s, body):
         commit = "\n".join(sorted(set(commits.values())))
         message = str(body.get("message") or "").strip()
         require(0 < len(message) <= 2000, "Review the delivery summary first")
-        revision = [link["request_id"], link.get("run_id"), commits] if link.get("request_id") else commit
-        key = digest([item["key"], revision, "comment"])
+        key = comment_key(item, link, commits)
         prior = state["outbox"].get(key)
         if prior and prior["status"] == "sent":
             return prior
@@ -364,7 +425,7 @@ def comment(s, body):
     with s.records(write=True) as (accounts, state):
         account, binding, source, item = target(s, accounts, state, body)
         require("comment" in account["capabilities"] and binding["enabled"], "Comment access lost", 403)
-        validate_comment_grant(body, state, item, state["links"][item["key"]])
+        validate_comment_grant(body, state, item, state["links"][item["key"]], binding)
         current = state["links"][item["key"]]
         require(
             delivery_evidence(s, current, key=item["key"]) == commits
@@ -418,6 +479,8 @@ def delivery(s, body):
                 result = prepare(s, item, link, body)
             elif op == "review":
                 result = review(s, item, link, body)
+            elif op == "review-delivery":
+                result = review_delivery(s, state, account, binding, item, link, body)
             elif op == "associate":
                 host = accounts.get(body.get("connection"))
                 require(

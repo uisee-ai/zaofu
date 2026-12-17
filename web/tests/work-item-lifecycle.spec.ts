@@ -198,6 +198,65 @@ for (const view of ["issues", "features"]) {
   });
 }
 
+test("reviewing a GitLab delivery updates Closed without dispatching or writing to GitLab", async ({ page }) => {
+  const linked = {
+    ...issue(1, {
+      accepted: "accepted",
+      run_id: "run",
+      task_ids: ["A"],
+      verified_count: 1,
+      scope_version: "scope",
+    }),
+    state: "closed",
+    status: "Closed",
+    freshness: "current",
+  };
+  const errors = await install(page, { items: [linked], tasks: [task("A", "done")], features: [] });
+  const writes: unknown[] = [];
+  await page.route(/\/projects\/ui-review\/integrations$/, async (route) => {
+    if (route.request().method() === "GET") return route.fallback();
+    const body = route.request().postDataJSON();
+    if (body.operation === "detail")
+      return route.fulfill({
+        json: {
+          dirty: true,
+          previous: { title: linked.title, state: "open" },
+          description: "Calendar",
+          comments: [],
+          changes: [],
+          routes: [],
+        },
+      });
+    writes.push(body);
+    if (body.operation === "review-delivery") linked.link.delivery_reviewed = true;
+    return route.fulfill({ json: { status: "reviewed" } });
+  });
+  await page.goto(path + "issues");
+  const row = page.locator(".ix-work-row");
+  await expect(row.locator(".wi-stage")).toHaveAttribute("data-stage", "triage");
+  await row.click();
+  const review = page.getByRole("button", { name: "Review delivery revision" });
+  page.once("dialog", (d) => d.dismiss());
+  await review.click();
+  expect(writes).toHaveLength(0);
+  page.once("dialog", (d) => d.accept());
+  await review.click();
+  await expect(page.getByText("Reviewed for delivery only")).toBeVisible();
+  expect(writes).toEqual([
+    {
+      operation: "review-delivery",
+      key: linked.key,
+      digest: "v1",
+      accepted: "accepted",
+      scope_version: "scope",
+      confirmed: true,
+    },
+  ]);
+  await page.keyboard.press("Escape");
+  await checkStep(page, linked.title, "closed", [1, 0, 0, 0, 0, 1]);
+  expect(errors).toEqual([]);
+});
+
 // Optional operator evidence from paused workflows. The default suite is self-contained.
 const replay = process.env.ZF_WORK_REPLAY;
 if (replay) {

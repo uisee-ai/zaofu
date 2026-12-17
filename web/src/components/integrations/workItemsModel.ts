@@ -96,7 +96,12 @@ function tasksDelivery(tasks: Task[]): Delivery | undefined {
 }
 function issueDelivery(item: RemoteItem, tasks: Task[], run: Task[]): Delivery {
   const current = tasksDelivery(tasks);
-  if (item.link.accepted && item.link.accepted !== item.digest && !item.link.closure_confirmed) {
+  if (
+    item.link.accepted &&
+    item.link.accepted !== item.digest &&
+    !item.link.closure_confirmed &&
+    !item.link.delivery_reviewed
+  ) {
     return { stage: "triage", signal: "changed", attention: true };
   }
   if (item.link.scope_conflict) return { stage: "review", signal: "blocked", attention: true };
