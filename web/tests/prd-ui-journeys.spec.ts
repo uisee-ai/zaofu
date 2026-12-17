@@ -247,7 +247,11 @@ test(`UI ${journey}: discussion → PRD → v5 workflow → generated Plan previ
     await capture(page, "02-prd-download");
     const prdDownload = await prdDownloadReady;
     await prdDownload.saveAs(`${evidence}/source-prd.md`);
-    const confirm = page.locator(".channel-consensus-control").getByRole("button", { name: "批准 PRD", exact: true });
+    // Approve only the revision that was just reviewed and downloaded.
+    const revision = /^PRD-v(\d+)\.md$/.exec(prdDownload.suggestedFilename())?.[1];
+    if (!revision) throw new Error("Downloaded PRD has no revision");
+    const confirm = page.getByTestId("channel-consensus-control")
+      .getByRole("button", { name: `批准 PRD v${revision}`, exact: true });
     await expect(confirm).toBeEnabled({ timeout: turnTimeout });
     await confirm.dblclick();
     const confirmed = await waitEvent(request, project, "channel.consensus.reached");
