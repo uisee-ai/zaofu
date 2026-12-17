@@ -44,8 +44,9 @@ type Props = {
 
 export default function WorkItems({ project, view, snapshot, writable, onOpenPage, onSelectTask, onDiscuss }: Props) {
   const t = useTr();
-  const state = useIntegrations(project, writable);
   const local = snapshot?.project.project_id && snapshot.project.project_id !== project ? null : snapshot;
+  // The authenticated membership projection can change when a board event creates a task.
+  const state = useIntegrations(project, writable, local?.seq);
   const items = state.data?.items ?? [];
   const bindings = state.data?.bindings ?? [];
   const delivery = useDeliveryLinks(project, local?.tasks);

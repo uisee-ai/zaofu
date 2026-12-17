@@ -92,7 +92,7 @@ export async function api<T>(project: string, payload?: object): Promise<T> {
   return result;
 }
 
-export function useIntegrations(project: string, allowed = true) {
+export function useIntegrations(project: string, allowed = true, boardSeq?: number) {
   const [data, setData] = useState<Integrations>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -133,7 +133,7 @@ export function useIntegrations(project: string, allowed = true) {
       window.clearInterval(timer);
       window.removeEventListener("focus", reload);
     };
-  }, [reload, loading]);
+  }, [reload, loading, boardSeq]);
   async function act<T = unknown>(body: object): Promise<T | undefined> {
     setBusy(true);
     setError("");

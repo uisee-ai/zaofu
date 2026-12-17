@@ -225,7 +225,6 @@ const visible = tree.issues.map((r) => r.item!);
 check(taskOrigins(visible, task("archive", "done"))[0]?.key === "prior", "Historical tasks can navigate to the issue");
 check(taskOrigins(visible, task("done", "done")).length === 2, "Reverse lookup uses only direct membership");
 check(!taskOrigins([], task("done", "done")).length, "Revoked sources are invisible");
-console.log("Work item model checks passed");
 
 const afterDelivery = workModel(
   [issue("week", { link: { feature_id: goal.id } })],
@@ -260,3 +259,67 @@ const closedByRule = workModel(
 );
 check(closedByRule.issues[0].delivery.signal === "done", "A confirmed closure is not a new requirement");
 check(closedByRule.issues[1].delivery.signal === "changed", "Keep unrelated remote changes visible");
+
+function executing(id: string, stage: string, request = "req") {
+  const t = bound(id, "run", request);
+  t.task_card!.execution!.stage = stage;
+  return t;
+}
+
+for (const stage of ["issue-lanes-verify", "prd-lanes-verify", "prd-lanes-final", "prd-post-verify-discovery"]) {
+  check(taskDelivery(executing("writer", stage)).stage === "review", stage + " is a verification stage");
+}
+for (const stage of ["issue-lanes-impl", "prd-lanes-impl", "prd-lanes-fix"]) {
+  check(taskDelivery(executing("writer", stage)).stage === "building", stage + " is implementation work");
+}
+
+const planning = issue("planning", { link: { run_id: "run", request_id: "req", task_ids: [], feature_id: "F" } });
+for (const stage of ["prd-scan", "prd-plan"]) {
+  const scanning = workModel([planning], [goal], [executing("anchor", stage)]);
+  for (const result of [...scanning.issues, ...scanning.features]) {
+    check(result.delivery.stage === "design" && !result.tasks.length, "Show active planning without counting anchors");
+  }
+}
+for (const unrelated of [executing("anchor", "prd-plan", "other"), executing("unscoped", "prd-lanes-impl")]) {
+  const ignored = workModel([planning], [goal], [unrelated]);
+  check(
+    ignored.issues[0].delivery.signal === "submitted",
+    "Respect scope and request when projecting a planning stage",
+  );
+}
+
+const members = ["a", "b", "c"].map((id) =>
+  issue(id, { link: { run_id: "run-" + id, feature_id: goal.id, task_ids: [id + "1", id + "2"] } }),
+);
+const parallel = workModel(
+  members,
+  [goal],
+  [
+    task("a1", "done"),
+    task("a2", "done"),
+    task("b1", "testing"),
+    task("b2", "done"),
+    task("c1", "done"),
+    task("c2", "in_progress"),
+  ],
+);
+const aggregate = parallel.features[0];
+check(aggregate.tasks.length === 6 && aggregate.children.length === 3, "Count every task and issue once");
+check(
+  aggregate.delivery.stage === "building" && aggregate.delivery.attention,
+  "A child awaiting closure needs attention while another child is still building",
+);
+
+const pendingClosure = [0, 1, 2].map((verified_count) =>
+  issue("pending-" + verified_count, { link: { run_id: "complete", task_ids: ["app", "test"], verified_count } }),
+);
+const finished = workModel(pendingClosure, [], [task("app", "done"), task("test", "done")]);
+check(
+  finished.issues[0].delivery.signal === "review" && finished.issues[1].delivery.signal === "review",
+  "Partial evidence still needs review",
+);
+check(
+  finished.issues[2].delivery.signal === "verifiedOpen" && finished.issues[2].delivery.attention,
+  "Explain why verified tasks stay in Review until the source is closed",
+);
+console.log("Work item model checks passed");

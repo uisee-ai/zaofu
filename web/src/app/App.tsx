@@ -247,6 +247,7 @@ const REFRESH_EVENT_PREFIXES = [
   "feature.",
   "dev.",
   "review.",
+  "verify.",
   "test.",
   "judge.",
   "worker.",
@@ -988,6 +989,7 @@ export function App() {
         || eventType.startsWith("feature.")
         || eventType.startsWith("dev.")
         || eventType.startsWith("review.")
+        || eventType.startsWith("verify.")
         || eventType.startsWith("test.")
         || eventType.startsWith("judge.")
       ) {
@@ -1003,7 +1005,9 @@ export function App() {
         || eventType.startsWith("ship.")
       ) {
         if (MEASURE_REFRESH_PAGES.has(page)) scheduleSlice("delivery", () => void loadDeliveryFeatures());
-        if (isObservabilityPage(page)) scheduleSlice("snapshot", () => void loadSnapshot());
+        if (isObservabilityPage(page) || page === "issues" || page === "features") {
+          scheduleSlice("snapshot", () => void loadSnapshot());
+        }
         return;
       }
       if (

@@ -19,6 +19,7 @@ type Signal =
   | "done"
   | "cancelled"
   | "remoteClosed"
+  | "verifiedOpen"
   | "accept"
   | "planning"
   | "unknown";
@@ -52,8 +53,14 @@ export function taskDelivery(task: Task): Delivery {
   const actor = worker?.instance_id || task.task_card?.owner.actor_id || task.assigned_to;
   const phase = exec?.stage || task.workflow_phase || task.task_card?.current_stage || task.phase || "";
   const waiting = exec?.waiting_for;
-  const review = column === "testing" || /^(review|verify|judge|test|qa|validation)(_|$)/i.test(phase);
-  const design = /^(spec|design|plan|planning|prd|requirements|architect)(_|$)/i.test(phase);
+  const review =
+    column === "testing" ||
+    /^(review|verify|judge|test|qa|validation)(_|$)/i.test(phase) ||
+    /-(lanes-(verify|final)|post-verify-discovery|judge-advisory)$/.test(phase);
+  const design =
+    /^(spec|design|plan|planning|prd|requirements|architect)(_|$)/i.test(phase) ||
+    phase === "prd-scan" ||
+    phase === "prd-plan";
   const stage = review ? "review" : design ? "design" : column === "ready" ? "ready" : "building";
   if (
     attention?.required ||
@@ -80,23 +87,37 @@ function tasksDelivery(tasks: Task[]): Delivery | undefined {
   const unfinished = states.filter((s) => s.stage !== "closed");
   return (
     unfinished.find((s) => s.attention) ??
+    unfinished.find((s) => s.signal === "active" && s.stage !== "review") ??
     unfinished.find((s) => s.signal === "active") ??
     unfinished[0] ??
     states.find((s) => s.signal === "cancelled") ??
     states[0]
   );
 }
-function issueDelivery(item: RemoteItem, tasks: Task[]): Delivery {
+function issueDelivery(item: RemoteItem, tasks: Task[], run: Task[]): Delivery {
   const current = tasksDelivery(tasks);
   if (item.link.accepted && item.link.accepted !== item.digest && !item.link.closure_confirmed) {
     return { stage: "triage", signal: "changed", attention: true };
   }
   if (item.link.scope_conflict) return { stage: "review", signal: "blocked", attention: true };
   if (item.link.run_id && current?.stage === "closed" && item.state !== "closed") {
-    return { stage: "review", signal: current.signal === "cancelled" ? "blocked" : "review", attention: true };
+    if (current.signal === "cancelled") return { stage: "review", signal: "blocked", attention: true };
+    const verified = item.link.task_ids?.length === tasks.length && item.link.verified_count === tasks.length;
+    return { stage: "review", signal: verified ? "verifiedOpen" : "review", attention: true };
   }
   if (current) return current;
-  if (item.link.run_id) return { stage: "ready", signal: "submitted" };
+  if (item.link.run_id) {
+    // A PRD anchor can report active planning before any deliverable task exists.
+    if (item.link.task_ids?.length === 0) {
+      for (const task of run) {
+        const exec = task.task_card?.execution;
+        if (exec?.state !== "running" || (exec.request_id && exec.request_id !== item.link.request_id)) continue;
+        const phase = taskDelivery(task);
+        if (phase.stage === "design") return phase;
+      }
+    }
+    return { stage: "ready", signal: "submitted" };
+  }
   if (item.link.task_id) return { stage: "ready", signal: "unknown" };
   if (item.state === "closed") return { stage: "closed", signal: "remoteClosed" };
   if (item.kind === "triage")
@@ -111,10 +132,18 @@ function goalDelivery(goal: Feature, tasks: Task[], children: WorkRow[]): Delive
   }
   const attention = children.find((c) => c.delivery.attention);
   const current = tasksDelivery(tasks);
-  if (attention) return attention.delivery;
+  if (attention) {
+    // Pending external closure on a sibling should not hide work still being implemented.
+    if (["review", "verifiedOpen"].includes(attention.delivery.signal) && current && current.stage !== "closed") {
+      return { ...current, attention: true };
+    }
+    return attention.delivery;
+  }
   if (current?.stage === "closed")
     return { stage: "review", signal: current.signal === "cancelled" ? "blocked" : "accept", attention: true };
   if (current) return current;
+  const planning = children.find((c) => c.delivery.stage === "design");
+  if (planning) return planning.delivery;
   if (children.some((c) => c.delivery.signal === "submitted")) return { stage: "ready", signal: "submitted" };
   return goal.status === "planning" ? { stage: "design", signal: "planning" } : { stage: "ready", signal: "unknown" };
 }
@@ -213,7 +242,7 @@ export function workModel(items: RemoteItem[], goals: Feature[], tasks: Task[], 
       partial,
       directTasks: direct.get(item.key),
       tasks,
-      delivery: issueDelivery(item, direct.get(item.key) ?? []),
+      delivery: issueDelivery(item, direct.get(item.key) ?? [], byRun.get(item.link.run_id ?? "") ?? []),
     };
   });
   const byFeature = indexBy(issues, (row) => row.item?.link.feature_id);

@@ -62,6 +62,7 @@ export function NextStep({ delivery }: { delivery: Delivery }) {
     active: t("执行中", "Running"),
     assigned: t("已分配", "Assigned"),
     review: t("待核验", "Awaiting review"),
+    verifiedOpen: t("本地已验证 · 外部未关闭", "Verified locally · Issue open"),
     done: t("已完成", "Completed"),
     cancelled: t("已终止", "Stopped"),
     remoteClosed: t("外部已关闭", "Closed externally"),
