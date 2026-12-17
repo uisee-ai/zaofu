@@ -157,6 +157,10 @@ def test_onboarding_distinguishes_shell_from_isolated_pytest(tmp_path, monkeypat
     assert checks == cloud_preflight.cloud_preflight(managed)
     assert len(calls) == 1 and calls[0]["permission_profile"] == ":read-only"
     assert not any(c["ok"] for c in checks)
+    assert checks[0]["optional"] and not checks[1].get("optional")
+    monkeypatch.delenv("ZF_MANAGED_MAIN_AGENT_TOOLS")
+    native = cloud_preflight.cloud_preflight(managed)
+    assert not any(c.get("optional") or c["ok"] for c in native)
     assert "private detail" not in str(checks) and "reviewed project files" in checks[0]["detail"]
 
 

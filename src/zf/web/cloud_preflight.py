@@ -48,7 +48,7 @@ def cloud_preflight(managed) -> list[dict]:
         except (OSError, UnicodeError):
             pass
         checks = [
-            {"name": "Codex sandbox", "ok": sandbox, "detail": "Read-only shell ready." if sandbox else
+            {"name": "Codex sandbox", "ok": sandbox, "optional": reviewed, "detail": "Read-only shell ready." if sandbox else
              ("Native shell unavailable. Main Agent Ask uses reviewed project files only."
               if reviewed else "Native shell unavailable. Codex Ask requires a compatible sandbox.")},
             {"name": "pytest", "ok": tests, "detail": "Diff test passed." if tests else

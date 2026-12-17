@@ -1,3 +1,4 @@
+import { HtmlPreviewFrame } from "./HtmlPreviewFrame";
 import { ChatToolsMenu } from "./ChatToolsMenu";
 import type { PrdQuote } from "../prd/prdReadingModel";
 import type { ReviewBinding } from "./types";
@@ -689,13 +690,7 @@ export function MainBotRightSurface({
           {previewBusy ? (
             <p className="mb-empty-note">{t("Applying Prologue CSP…")}</p>
           ) : sanitizedHtml ? (
-            <iframe
-              className="mb-preview-iframe"
-              title={t("Sanitized HTML Preview")}
-              data-testid="mb-html-preview-iframe"
-              sandbox="allow-scripts"
-              srcDoc={sanitizedHtml}
-            />
+            <HtmlPreviewFrame html={sanitizedHtml} title={t("Sanitized HTML Preview")} />
           ) : (
             <div className="mb-surface-empty">
               <Eye size={20} strokeWidth={1.6} />

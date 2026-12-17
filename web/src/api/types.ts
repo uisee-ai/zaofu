@@ -3865,5 +3865,5 @@ export interface OnboardingStatus {
   mixed_available: boolean;
   notifications: string;
   backends: OnboardingBackend[];
-  preflight: Array<{ name: string; ok: boolean; detail: string }>;
+  preflight: Array<{ name: string; ok: boolean; optional?: boolean; detail: string }>;
 }
