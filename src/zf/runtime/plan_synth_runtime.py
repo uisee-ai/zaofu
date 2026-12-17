@@ -688,7 +688,13 @@ class PlanSynthRuntimeMixin:
                 prompt_kind="fanout_synth",
             ):
                 return
-            self._checkout_fanout_reader(role, str(manifest.get("target_ref") or ""))
+            self._checkout_fanout_reader(
+                role,
+                str(manifest.get("target_ref") or ""),
+                fanout_id=fanout_id,
+                run_id=trace_id,
+                operation_id=run_id,
+            )
             call_payload: dict[str, Any] = {}
             prepared_call = None
             if is_plan_synth:

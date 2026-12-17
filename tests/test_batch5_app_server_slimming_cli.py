@@ -415,6 +415,15 @@ def test_zf_prd_run_preview_propose_and_token_gated_apply(tmp_path: Path, monkey
     assert rc_bad == 3
     assert out_bad["status"] == "authorization_invalid"
 
+    # Keep this authorization test independent of the developer's provider login.
+    probes = []
+
+    def provider_probe(backend, *, codex_home: Path | None = None):
+        assert codex_home is None or isinstance(codex_home, Path)
+        probes.append(backend)
+        return backend == "codex", "isolated CLI fixture"
+
+    monkeypatch.setattr("zf.runtime.preflight._probe_provider_auth", provider_probe)
     # 3. --apply WITH valid token executes full canonical propose + apply transaction
     args_ok = parser.parse_args([
         "prd", "run", "docs/prd/mini-calc.md",
@@ -424,6 +433,7 @@ def test_zf_prd_run_preview_propose_and_token_gated_apply(tmp_path: Path, monkey
     ])
     rc_ok = args_ok.func(args_ok)
     out_ok = json.loads(capsys.readouterr().out)
+    assert probes and set(probes) == {"codex"}
     assert rc_ok == 0
     assert out_ok["ok"] is True
     assert TaskStore(tmp_path / ".zf" / "kanban.json").get("PRD-MINI-CALC") is not None

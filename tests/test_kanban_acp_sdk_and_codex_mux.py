@@ -539,6 +539,7 @@ def test_claude_sdk_preserves_real_options(tmp_path, monkeypatch, strict):
     )
     assert result.ok, result.error
     options, = seen
+    assert options.cli_path is None and "ZF_CPA_RESERVATION_ID" not in options.env
     assert (options.model, options.effort, options.resume) == ("model-a", "medium", "prev")
     assert options.system_prompt == {"type": "preset", "preset": "claude_code", "append": "policy"}
     if strict:

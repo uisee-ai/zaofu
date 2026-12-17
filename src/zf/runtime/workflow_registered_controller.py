@@ -302,10 +302,13 @@ def assemble_controller(
     _git(root, "rev-parse", "--verify", "HEAD^{commit}")
     git = spec.setdefault("runtime", {}).setdefault("git", {})
     git.update(candidate_base_ref=branch, ship_target_branch=branch)
-    provision = base.get("runtime", {}).get("workdirs", {}).get("provision_paths", [])
-    spec["runtime"].setdefault("workdirs", {})["provision_paths"] = copy.deepcopy(provision)
-    spec['runtime']['workdirs']['required_paths'] = copy.deepcopy(
-        base.get('runtime', {}).get('workdirs', {}).get('required_paths', []))
+    base_workdirs = base.get("runtime", {}).get("workdirs", {}) or {}
+    target_workdirs = spec["runtime"].setdefault("workdirs", {})
+    target_workdirs["provision_paths"] = copy.deepcopy(base_workdirs.get("provision_paths", []))
+    target_workdirs["required_paths"] = copy.deepcopy(base_workdirs.get("required_paths", []))
+    for wkey in ("copy_paths", "copy_max_bytes", "reader_strategy", "snapshot_max_retained"):
+        if wkey in base_workdirs:
+            target_workdirs[wkey] = copy.deepcopy(base_workdirs[wkey])
     static = spec.setdefault("quality_gates", {}).setdefault("static", {})
     static.update(enabled=True, required_checks=list(parameters["verification_commands"]))
     return documents

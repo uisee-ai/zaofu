@@ -19,6 +19,12 @@ _PRIVATE_KEY_RE = re.compile(
 )
 _JWT_RE = re.compile(r"\b[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")
 _API_KEY_RE = re.compile(r"\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}\b")
+_BEARER_TOKEN_RE = re.compile(r"(?i)(\bBearer\s+)(?!\[REDACTED)([A-Za-z0-9._~+/=-]{8,})")
+_QUOTED_SECRET_RE = re.compile(
+    r"(?i)([\"']?\b[A-Z0-9_]*(?:API_KEY|TOKEN|SECRET|PASSWORD|PRIVATE_KEY|ACCESS_KEY)[A-Z0-9_]*\b[\"']?)"
+    r"(\s*[:=]\s*)"
+    r"([\"'])([^\"'\r\n]+)(\3)"
+)
 _ENV_SECRET_RE = re.compile(
     r"(?i)\b([A-Z0-9_]*(?:API_KEY|TOKEN|SECRET|PASSWORD|PRIVATE_KEY|ACCESS_KEY)[A-Z0-9_]*)"
     r"(\s*[:=]\s*)"
@@ -94,12 +100,58 @@ def _redact_jwt(match: re.Match[str]) -> str:
     return match.group(0)
 
 
+def _redact_quoted_secret(match: re.Match[str]) -> str:
+    key, separator, quote, value, _ = match.groups()
+    raw_key = key.strip("\"'").lower()
+    if raw_key in _NUMERIC_TOKEN_FIELDS and value.isdigit():
+        return match.group(0)
+    return f"{key}{separator}{quote}[REDACTED_SECRET]{quote}"
+
+
 def redact_text(text: str) -> str:
     redacted = _PRIVATE_KEY_RE.sub("[REDACTED_PRIVATE_KEY]", text)
     redacted = _JWT_RE.sub(_redact_jwt, redacted)
     redacted = _API_KEY_RE.sub("[REDACTED_API_KEY]", redacted)
+    redacted = _BEARER_TOKEN_RE.sub(r"\1[REDACTED_SECRET]", redacted)
+    redacted = _QUOTED_SECRET_RE.sub(_redact_quoted_secret, redacted)
     redacted = _ENV_SECRET_RE.sub(_redact_secret_assignment, redacted)
     return redacted
+
+
+_EXACT_HOST_SECRET_ENV_KEYS = frozenset({
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "OPENAI_API_KEY",
+    "CURSOR_API_KEY",
+    "GITHUB_TOKEN",
+    "GH_TOKEN",
+    "GITLAB_TOKEN",
+    "ZF_WEB_ACTION_TOKEN",
+    "ZF_WEB_PASSCODE",
+    "LARKSUITE_CLI_TENANT_ACCESS_TOKEN",
+})
+
+
+def scrub_host_secrets_from_env(env: dict[str, str]) -> dict[str, str]:
+    """Strip host/provider/signing/channel credentials from subprocess envs."""
+    for key in list(env.keys()):
+        upper = key.upper()
+        if (
+            upper in _EXACT_HOST_SECRET_ENV_KEYS
+            or upper.startswith("ZF_EVENT_SIGNING_")
+            or upper.endswith((
+                "_API_KEY",
+                "_SECRET",
+                "_PASSWORD",
+                "_PRIVATE_KEY",
+                "_ACCESS_KEY",
+                "_TOKEN",
+            ))
+            or "_SECRET_" in upper
+        ):
+            env.pop(key, None)
+    return env
 
 
 def redact_obj(value: Any, *, memoize: bool = False) -> Any:

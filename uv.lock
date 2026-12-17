@@ -1602,7 +1602,9 @@ stream-json = [
 ]
 web = [
     { name = "claude-agent-sdk" },
+    { name = "cryptography" },
     { name = "fastapi" },
+    { name = "httpx" },
     { name = "uvicorn", extra = ["standard"] },
     { name = "websockets" },
 ]
@@ -1614,9 +1616,11 @@ requires-dist = [
     { name = "claude-agent-sdk", marker = "extra == 'web'", specifier = ">=0.1.0" },
     { name = "claude-code-sdk", marker = "extra == 'stream-json'", specifier = ">=0.0.25" },
     { name = "cryptography", marker = "extra == 'controller'", specifier = ">=43" },
+    { name = "cryptography", marker = "extra == 'web'", specifier = ">=43" },
     { name = "fastapi", marker = "extra == 'web'", specifier = ">=0.115" },
     { name = "fusepy", marker = "sys_platform == 'linux' and extra == 'native-inputs'", specifier = "==3.0.1" },
     { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.25" },
+    { name = "httpx", marker = "extra == 'web'", specifier = ">=0.25" },
     { name = "httpx2", marker = "extra == 'controller'", specifier = ">=2,<3" },
     { name = "jsonschema", marker = "extra == 'controller'", specifier = ">=4.23,<5" },
     { name = "jsonschema", marker = "extra == 'dev'", specifier = ">=4.23,<5" },

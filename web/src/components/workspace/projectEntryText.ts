@@ -6,6 +6,8 @@ export function assistantName(id: string, providers: {id: string; label?: string
 
 export function projectEntryText(value: string, t: (message: string) => string) {
   switch (value) {
+    case "Native shell unavailable. Main Agent Ask uses reviewed project files only.": return t("Native shell unavailable. Main Agent Ask uses reviewed project files only.");
+    case "Diff test passed.": return t("Diff test passed.");
     case "registered_project_ready": return t("This project is already in your workspace.");
     case "project_ready_not_registered": return t("This project is ready to add.");
     case "config_ready_state_missing": return t("Configuration found. Initialize the project state to continue.");

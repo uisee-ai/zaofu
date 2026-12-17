@@ -197,9 +197,15 @@ account or another API key is present. Use the operator's Codex Home to select
 the provider and API endpoint. If a service uses a separate Home, set
 `ZF_SERVICE_CODEX_HOME` in the service environment. Web lists an installed
 credential command as configured without executing it. The execution preflight
-can run that command and checks for nonempty standard output. Managed CPA
-clients check their mounted workspace credential before considering personal
-credentials. A configured credential still requires a successful inference
+can run that command and checks for nonempty standard output. Direct CPA
+clients require the mounted workspace credential. Guarded CPA clients receive
+an execution grant at admission. Configuring both paths blocks the check.
+The Main Agent model picker uses the managed catalog when a workspace model
+policy applies. Denial never selects a local fallback model.
+For managed Claude turns, the Agent SDK launches the workspace CLI wrapper
+under the same admission and accounting policy as native CLI calls. Standalone
+SDK sessions keep their default executable and credential selection.
+A configured credential still requires a successful inference
 request to establish upstream access.
 
 On tmux launches the selected variable is refreshed for the new Codex pane.

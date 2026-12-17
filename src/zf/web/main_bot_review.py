@@ -102,6 +102,16 @@ def review_diff(
         added, deleted, path = record.split("\t", 2)
         files.append({"path": path, "additions": int(added) if added.isdigit() else 0,
                       "deletions": int(deleted) if deleted.isdigit() else 0, "binary": added == "-"})
+    # Bind preview buttons to regular HTML blobs in this exact review, including temporary trees.
+    pages = {f["path"]: f for f in files[:200] if not f["binary"] and f["path"].lower().endswith((".html", ".htm"))}
+    if pages:
+        listing = git_output(cwd, "ls-tree", "-z", target_tree, "--",
+                             *[":(literal)" + name for name in pages], env=env)
+        for entry in filter(None, listing.split("\0")):
+            info, name = entry.split("\t", 1)
+            mode, kind, blob = info.split()
+            if mode in ("100644", "100755") and kind == "blob" and name in pages:
+                pages[name]["preview_blob"] = blob
     raw = git_output(cwd, *flags, "--unified=3", *refs, env=env)
     # Preserve hunk positions even when a multiline secret is masked.
     raw = re.sub(

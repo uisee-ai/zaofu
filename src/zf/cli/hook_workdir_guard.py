@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shlex
 import sys
@@ -25,6 +26,24 @@ _NON_MUTATING_REDIRECTION_RE = re.compile(
 )
 
 
+def explicit_actor_from_hook(
+    payload: dict,
+    *,
+    env: dict[str, str] | None = None,
+) -> str:
+    """Resolve explicit actor identity for shared workspaces (RW-03-A)."""
+    for key in ("role_instance", "zf_role_instance", "actor"):
+        raw = str(payload.get(key) or "").strip()
+        if raw and raw not in {"unknown", "claude", "codex", "zf-cli"}:
+            return raw
+    source_env = os.environ if env is None else env
+    for key in ("ZF_ROLE_INSTANCE", "ZF_ACTOR"):
+        raw = str(source_env.get(key) or "").strip()
+        if raw and raw not in {"unknown", "claude", "codex", "zf-cli"}:
+            return raw
+    return ""
+
+
 def actor_from_workdir_cwd(state_dir: Path, payload: dict) -> str:
     raw_cwd = str(payload.get("cwd") or "").strip()
     if not raw_cwd:
@@ -42,7 +61,10 @@ def actor_from_workdir_cwd(state_dir: Path, payload: dict) -> str:
     parts = relative.parts
     if len(parts) < 2 or parts[1] != "project":
         return ""
-    return parts[0] if parts[0] not in {"", ".", ".."} else ""
+    # Shared snapshot/task containers never name a role actor by directory segment.
+    if parts[0] in {"", ".", "..", "snapshots", "tasks"}:
+        return ""
+    return parts[0]
 
 
 def bash_command_looks_mutating(command: str) -> bool:
@@ -444,6 +466,87 @@ def is_authorized_result_scratch_target(
     )
 
 
+def _active_snapshot_project_root(
+    state_dir: Path,
+    actor: str,
+    events: list[ZfEvent] | None = None,
+) -> Path | None:
+    """Resolve kernel-issued reader snapshot project root from active leases or fanout manifest."""
+    if not actor:
+        return None
+    snap_root = state_dir / "workdirs" / "snapshots"
+    if snap_root.is_dir():
+        matches: list[tuple[str, Path]] = []
+        for bucket in ("exclusive", "runnable", "shared"):
+            bucket_dir = snap_root / bucket
+            if not bucket_dir.is_dir():
+                continue
+            for snap_dir in bucket_dir.iterdir():
+                refs_dir = snap_dir / "refs"
+                project_dir = snap_dir / "project"
+                if not refs_dir.is_dir() or not project_dir.is_dir():
+                    continue
+                for entry in refs_dir.glob("*.json"):
+                    try:
+                        data = json.loads(entry.read_text(encoding="utf-8"))
+                    except (OSError, json.JSONDecodeError):
+                        continue
+                    if isinstance(data, dict) and str(data.get("role_instance") or "") == actor:
+                        matches.append((str(data.get("acquired_at") or ""), project_dir))
+        if matches:
+            matches.sort(key=lambda item: item[0], reverse=True)
+            return matches[0][1]
+    # Fallback: resolve from the latest active fanout.child.dispatched manifest (survives dispatch_lost retry).
+    for event in reversed(events or []):
+        if event.type != "fanout.child.dispatched":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if str(payload.get("role_instance") or "") != actor:
+            continue
+        fanout_id = str(payload.get("fanout_id") or "").strip()
+        child_id = str(payload.get("child_id") or "").strip()
+        if not fanout_id:
+            break
+        manifest_path = state_dir / "fanouts" / fanout_id / "manifest.json"
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            break
+        for child in manifest.get("children") or []:
+            if not isinstance(child, dict):
+                continue
+            if (child_id and child.get("child_id") == child_id) or child.get("role_instance") == actor:
+                cp = child.get("payload") if isinstance(child.get("payload"), dict) else {}
+                wd = str(cp.get("workdir") or "").strip()
+                if wd and Path(wd).is_dir():
+                    return Path(wd)
+        break
+    fanouts_dir = state_dir / "fanouts"
+    if fanouts_dir.is_dir():
+        manifests = sorted(
+            fanouts_dir.glob("*/manifest.json"),
+            key=lambda p: p.stat().st_mtime if p.exists() else 0.0,
+            reverse=True,
+        )
+        for manifest_path in manifests[:16]:
+            try:
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            for child in manifest.get("children") or []:
+                if not isinstance(child, dict):
+                    continue
+                if str(child.get("role_instance") or "") != actor:
+                    continue
+                cp = child.get("payload") if isinstance(child.get("payload"), dict) else {}
+                wd = str(cp.get("workdir") or "").strip()
+                if wd and Path(wd).is_dir():
+                    resolved = Path(wd).resolve(strict=False)
+                    if snap_root.is_dir() and resolved.is_relative_to(snap_root.resolve(strict=False)):
+                        return Path(wd)
+    return None
+
+
 def _writer_workdir_binding(
     state_dir: Path, events: list[ZfEvent], actor: str,
 ) -> tuple[Path, bool, bool]:
@@ -460,6 +563,10 @@ def _writer_workdir_binding(
         workdir = str(pipeline.payload.get("workdir") or "")
         if workdir and Path(workdir).is_absolute():
             root = Path(workdir)
+    else:
+        snapshot_root = _active_snapshot_project_root(state_dir, actor, events)
+        if snapshot_root is not None:
+            root = snapshot_root
     unresolved = False
     if pipeline is None and has_pipeline:
         from zf.runtime.workflow_operation import reduce_workflow_operations

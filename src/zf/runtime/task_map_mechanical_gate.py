@@ -308,6 +308,7 @@ def evaluate_task_map_mechanical_gate(
     strict_write_scope: bool = True,
     require_verification: bool = False,
     risk_task_threshold: int = 4,
+    parallel_task_ids: set[str] | None = None,
 ) -> TaskMapMechanicalGateResult:
     """Run all deterministic 0-LLM-cost task-map mechanical checks."""
     errors: list[str] = []
@@ -318,6 +319,11 @@ def evaluate_task_map_mechanical_gate(
         errors.append("dependency cycle detected: " + " -> ".join(cyc))
 
     conflicts = detect_parallel_write_scope_conflicts(task_items)
+    if parallel_task_ids is not None:
+        # Historical tasks still participate in cycle and transitive dependency
+        # checks. Only simultaneous writers can conflict in a gap-only replay.
+        conflicts = [pair for pair in conflicts
+                     if {pair["task_a"], pair["task_b"]} <= parallel_task_ids]
     for conflict in conflicts:
         desc = ", ".join(
             f"{ov['path_a']} vs {ov['path_b']}" for ov in conflict["overlaps"][:3]

@@ -4209,7 +4209,7 @@ class FanoutCoordinationMixin(
                     release_slot=True,
                 )
                 return False
-            if not self._ensure_fanout_role_dispatchable(
+            if (prepared_dispatch or {}).get("dispatch_deferred") or not self._ensure_fanout_role_dispatchable(
                 role=role,
                 fanout_id=context.fanout_id,
                 stage_id=context.stage_id,
@@ -4797,9 +4797,14 @@ class FanoutCoordinationMixin(
                 "signal",
             ) or "signal") == "fail_closed"
         )
-        if failed_result or not report_result.valid or evidence_fail_closed:
+        from zf.runtime.reader_snapshot_runtime import fanout_snapshot_rejection
+
+        taint_reason = fanout_snapshot_rejection(self, payload, base_payload, child_payload)
+        if failed_result or not report_result.valid or evidence_fail_closed or taint_reason:
             reason = (
-                "malformed_report"
+                taint_reason
+                if taint_reason
+                else "malformed_report"
                 if not report_result.valid
                 else "report_evidence_missing"
                 if evidence_fail_closed and not failed_result
@@ -7758,18 +7763,12 @@ class FanoutCoordinationMixin(
 
         return pin_reader_target_or_defer(self, **kwargs)
 
-    def _checkout_fanout_reader(self, role: RoleConfig, target_ref: str) -> None:
-        if not target_ref:
+    def _checkout_fanout_reader(self, role: RoleConfig, target_ref: str, **kwargs) -> None:
+        if not target_ref or self._fanout_target_ref_is_project_path(target_ref):
             return
-        if self._fanout_target_ref_is_project_path(target_ref):
-            return
-        from zf.runtime.workdirs import WorkdirManager
+        from zf.runtime.reader_snapshot_runtime import checkout_fanout_reader_target
 
-        WorkdirManager(
-            state_dir=self.state_dir,
-            project_root=self.project_root,
-            config=self.config,
-        ).checkout_reader_ref(role, target_ref)
+        checkout_fanout_reader_target(self, role, target_ref, **kwargs)
 
     def _fanout_target_ref_is_project_path(self, target_ref: str) -> bool:
         """Return true when target_ref is a project-local file/dir input.

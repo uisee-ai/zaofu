@@ -53,9 +53,8 @@
 .kanban-model-trigger .kanban-effort-label { flex: none; }
 .kanban-model-trigger svg { flex: none; }
 .kanban-model-popover {
-  position: absolute;
-  right: 0;
-  bottom: calc(100% + 9px);
+  position: fixed;
+  overflow-y: auto;
   z-index: 30;
   width: min(320px, calc(100vw - 32px));
   padding: 14px;

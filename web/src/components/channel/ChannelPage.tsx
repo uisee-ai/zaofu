@@ -20,6 +20,7 @@ import { Archive, ArrowUp, AtSign, Bell, TriangleAlert, Bold, ChevronDown, Code,
 import type { LucideIcon } from "lucide-react";
 import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { UIEvent as ReactUIEvent } from "react";
+import { WorkspaceModelAction } from "../WorkspaceModelAction";
 import type { ChannelPermissionProfile } from "../../app/sharedTypes";
 import { TablePage, agentConversationScrollSignature, asRecordArray, asStringArray, channelIdOf, channelNameOf, recordString, recordValue, scrollElementToBottom, textValue } from "../../app/shared";
 import { previewItemsFromRefs, type PreviewItem } from "../agent-session/previewRegistry";
@@ -359,6 +360,7 @@ export function ChannelPage({
   onRequestSynthesis,
   onResolveQuestion,
   onSetMemberPermission,
+  onSetMemberModel,
   onSearchHistory,
   onSetDiscussionMode,
   onStartDiscussion,
@@ -409,6 +411,7 @@ export function ChannelPage({
   onCancelProviderRun: (runId: string) => Promise<void>;
   onRequestSynthesis: (threadId: string, targetMemberId?: string, sourceFile?: { ref: string; sha256: string }) => Promise<void>;
   onResolveQuestion: (questionId: string, threadId: string, resolution: string, answer: string) => Promise<void>;
+  onSetMemberModel?: (memberId: string, model: string) => Promise<void>;
   onSetMemberPermission: (memberId: string, permissionProfile: ChannelPermissionProfile) => Promise<void>;
   onSearchHistory: (query: string, threadId?: string) => Promise<ChannelHistorySearchResult>;
   onSetDiscussionMode: (threadId: string, mode: string, defaultResponderId?: string) => Promise<void>;
@@ -1636,7 +1639,7 @@ export function ChannelPage({
                   </div>
                 </div>
                 <details className="channel-member-runtime"><summary>运行信息</summary>
-                  <span>{memberProvider(member)} · {permissionProfile}</span>
+                  <span>{[memberProvider(member), recordString(member, "model"), permissionProfile].filter(Boolean).join(" · ")}</span>
                   <span>最近回复：{memberPresence(member)}</span>
                 </details>
                 {options.actions ? (
@@ -1666,6 +1669,10 @@ export function ChannelPage({
                           <Users size={16} />
                           View profile
                         </button>
+                        {onSetMemberModel && actionReady && <WorkspaceModelAction key={projectId + memberId} projectId={projectId}
+                          provider={memberProvider(member)} surface="channel" current={recordString(member, "model")}
+                          label="Set member model" disabled={controlsBusy}
+                          onApply={model => void runControl(() => onSetMemberModel(memberId, model))} />}
                         <button
                           disabled={!actionReady || controlsBusy || permissionProfile === "project_writer"}
                           type="button"

@@ -106,7 +106,7 @@ def test_handoff_failure_reaches_reactor_and_resident_without_restarting_planner
     harness.config.runtime.run_manager.resident_agent.enabled = True
     harness.project_root, harness.state_dir = runtime.project_root, runtime.state_dir
     harness.event_log, harness.event_writer = runtime.event_log, runtime.event_writer
-    harness._checkout_fanout_reader = lambda *args: None
+    harness._checkout_fanout_reader = lambda role, target_ref, **kwargs: None
 
     def unavailable(**kwargs):
         raise ValueError("fixture exercises any mechanical input failure")

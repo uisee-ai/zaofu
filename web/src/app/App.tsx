@@ -1,4 +1,6 @@
+import { CloudCheckFailed, CloudStart, canStartCloudProject } from "../components/workspace/CloudStart";
 import { configureDashboardSession, localWebActionToken, normalizeWebActionToken, watchDashboardLogin } from "../api/dashboardLaunch.js";
+import { useInboxPendingCount } from "./useInboxPendingCount";
 import { useOverviewPulse } from "./useOverviewPulse";
 import { useDashboardProjectionRefresh } from "./useDashboardProjectionRefresh";
 import { useBoardBootstrap } from "./useBoardBootstrap";
@@ -73,7 +75,6 @@ import {
   getAgentCockpit,
   getAgentLive,
   getAgents,
-  getOperatorInbox,
   getRecentEvents,
   getRecentEventsPage,
   getProjectHealth,
@@ -201,7 +202,6 @@ import {
 } from "./pageLoadPolicy";
 import { loadPageSnapshot } from "./pageSnapshot";
 // P1 frontend split: pages/shared extracted from this file.
-import { PlanApprovalPanel } from "../components/delivery-trace/PlanApprovalPanel";
 import { BoardWorkbench } from "../components/kanban/BoardWorkbench";
 import { TaskConversation } from "../components/kanban/TaskConversation";
 import {
@@ -212,7 +212,6 @@ import { WorkspaceRail } from "../components/workspace/WorkspaceRail";
 import { AccountControls } from "../components/workspace/AccountControls";
 
 import { initialAssistants } from "../components/workspace/assistantSelection";
-import { WelcomeWizard } from "../components/workspace/WelcomeWizard";
 import { AddAgentModal } from "../components/modals/AddAgentModal";
 import type { OverviewControls } from "../components/overview/OverviewDashboard";
 import type { AddAgentDraft, ChannelPermissionProfile, LiveState, OrchestratorContext, OverviewTab, PageId, ProjectionKind, UiTone, ViewMode, OperatorBackend } from "./sharedTypes";
@@ -234,6 +233,8 @@ const PAGE_QUERY_KEYS: Partial<Record<PageId, ReadonlySet<string>>> = {
   inbox: new Set(["plan"]),
   automations: new Set(["occurrence"]),
   settings: new Set(["settings"]),
+  issues: new Set(["work"]),
+  features: new Set(["work"]),
   delivery: new Set(["feature"]),
   "delivery-trace": new Set(["feature"]),
   "delivery-graph": new Set(["feature"]),
@@ -248,6 +249,7 @@ const REFRESH_EVENT_PREFIXES = [
   "feature.",
   "dev.",
   "review.",
+  "verify.",
   "test.",
   "judge.",
   "worker.",
@@ -278,8 +280,10 @@ interface NewChannelDraft {
   channelId: string;
 }
 
+const WelcomeWizard = lazy(() => import("../components/workspace/WelcomeWizard").then(m => ({ default: m.WelcomeWizard })));
 const OverviewDashboard = lazy(() => import("../components/overview/OverviewDashboard").then(m => ({ default: m.OverviewDashboard })));
 const SettingsRoute = lazy(() => import("../components/settings/SettingsPage").then(m => ({ default: m.SettingsPage })));
+const PlanApprovalPanel = lazy(() => import("../components/delivery-trace/PlanApprovalPanel").then(m => ({ default: m.PlanApprovalPanel })));
 const TerminalDrawer = lazy(() => import("../components/terminal/TerminalDrawer"));
 
 interface HeadlessActionProposal {
@@ -578,8 +582,6 @@ export function App() {
   // still-pending proposals once they aged past the event window, silently
   // removing the operator's Accept entry point. Fetch the durable projection.
   const [kanbanPendingProposals, setKanbanPendingProposals] = useState<PendingKanbanProposal[]>([]);
-  const [inboxPendingCount, setInboxPendingCount] = useState<number | null>(null);
-  const inboxCountEpoch = useRef(0);
   const [selectedChannelId, setSelectedChannelId] = useState(initial.channel);
   const [channelDetail, setChannelDetail] = useState<ChannelDetail | null>(null);
   const [channelLoadError, setChannelLoadError] = useState<string | null>(null);
@@ -617,6 +619,8 @@ export function App() {
   const { preferences, t } = useUiPreferences();
   const themeMode = preferences.theme;
   const [commandOpen, setCommandOpen] = useState(false);
+  const pendingWorkItem = useRef<{ project: string; text: string } | null>(null);
+  useEffect(() => { if (page !== "chat") pendingWorkItem.current = null; }, [page]);
   const pendingTerminalQuote = useRef<{ project: string; target: string; text: string } | null>(null);
   const consumeTerminalQuote = useCallback((project: string, target: string) => {
     const pending = pendingTerminalQuote.current;
@@ -669,7 +673,7 @@ export function App() {
       .then((o) => {
         if (!cancelled) {
           setOnboardingStatus(o);
-          setShowWelcome(o.show_welcome);
+          setShowWelcome(o.show_welcome && !canStartCloudProject(sessionMode, o));
         }
       })
       .catch(() => { if (!cancelled) setWelcomeError(true); });
@@ -832,7 +836,7 @@ export function App() {
     if (terminalOpen && projectToolsAvailable && !snapshot) void loadSnapshot("light").catch(() => undefined);
   }, [terminalOpen, projectToolsAvailable, snapshot, loadSnapshot]);
 
-  useEffect(() => { pendingTerminalQuote.current = null; }, [activeProjectId]);
+  useEffect(() => { pendingTerminalQuote.current = null; pendingWorkItem.current = null; }, [activeProjectId]);
   useEffect(() => {
     if (!terminalOpen || terminalHandoff?.projectId !== activeProjectId) setTerminalHandoff(null);
   }, [activeProjectId, terminalHandoff, terminalOpen]);
@@ -988,6 +992,7 @@ export function App() {
         || eventType.startsWith("feature.")
         || eventType.startsWith("dev.")
         || eventType.startsWith("review.")
+        || eventType.startsWith("verify.")
         || eventType.startsWith("test.")
         || eventType.startsWith("judge.")
       ) {
@@ -1003,7 +1008,9 @@ export function App() {
         || eventType.startsWith("ship.")
       ) {
         if (MEASURE_REFRESH_PAGES.has(page)) scheduleSlice("delivery", () => void loadDeliveryFeatures());
-        if (isObservabilityPage(page)) scheduleSlice("snapshot", () => void loadSnapshot());
+        if (isObservabilityPage(page) || page === "issues" || page === "features") {
+          scheduleSlice("snapshot", () => void loadSnapshot());
+        }
         return;
       }
       if (
@@ -1047,33 +1054,8 @@ export function App() {
     };
   }, [activeProjectId]);
 
-  // Refresh immediately when a document leaves the review queue.
-  const prdReceipt = actionResult?.action?.startsWith("channel-") && actionResult.ok ? actionResult : null;
-  // Reading an outstanding request does not resolve it.
-  useEffect(() => {
-    inboxCountEpoch.current += 1;
-    if (!sessionMode || !activeProjectId) {
-      setInboxPendingCount(null);
-      return undefined;
-    }
-    setInboxPendingCount(null);
-    let cancelled = false;
-    const pull = async () => {
-      const ticket = ++inboxCountEpoch.current;
-      try {
-        const inbox = await getOperatorInbox(activeProjectId || undefined);
-        if (!cancelled && ticket === inboxCountEpoch.current) setInboxPendingCount(inbox.summary.action_required_pending ?? inbox.summary.pending);
-      } catch {
-        if (!cancelled && ticket === inboxCountEpoch.current) setInboxPendingCount(null);
-      }
-    };
-    void pull();
-    const timer = window.setInterval(() => void pull(), 15000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [activeProjectId, prdReceipt, sessionMode, page]);
+  const { inboxPendingCount, onInboxUpdate } = useInboxPendingCount(activeProjectId, sessionMode, page, actionResult);
+
 
   useEffect(() => {
     const current = new URLSearchParams(window.location.search);
@@ -2148,25 +2130,35 @@ export function App() {
   if (!localSettings && showWelcome === null && (sessionMode === "local_account" || sessionMode === "controller_session")) {
     return <main role="status">{t("Loading workspace settings…")}</main>;
   }
+  if (sessionMode === "controller_session" && showWelcome && !reviewProviders &&
+      onboardingStatus?.cloud_start?.assistant && onboardingStatus.private_project_root &&
+      onboardingStatus.preflight.some(check => !check.ok && !check.optional)) {
+    return <main>{accountControls}<CloudCheckFailed status={onboardingStatus} retry={result => {
+      setOnboardingStatus(result);
+      setShowWelcome(result.show_welcome && !canStartCloudProject(sessionMode, result));
+    }} /></main>;
+  }
   if ((reviewProviders || (!localSettings && showWelcome)) && onboardingStatus && sessionMode && sessionMode !== "read_only") {
     return (
-      <WelcomeWizard
-        initialStatus={onboardingStatus}
-        review={reviewProviders && !onboardingStatus.show_welcome}
-        accessReady={actionGate.actionReady}
-        sessionAuthorized={sessionMode === "controller_session" || sessionMode === "local_account"}
-        accountControls={accountControls}
-        passcodeMode={sessionMode === "remote_passcode"}
-        onUnlock={unlockSession}
-        tokenPresent={webActionTokenPresent}
-        onSaveToken={saveWebActionToken}
-        onDone={() => {
-          setReviewProviders(false);
-          setShowWelcome(false);
-          void getOnboarding().then(setOnboardingStatus).catch(() => undefined);
-          void loadWorkspaceProjects();
-        }}
-      />
+      <Suspense fallback={<main role="status">{t("Loading workspace settings…")}</main>}>
+        <WelcomeWizard
+          initialStatus={onboardingStatus}
+          review={reviewProviders && !showWelcome}
+          accessReady={actionGate.actionReady}
+          sessionAuthorized={sessionMode === "controller_session" || sessionMode === "local_account"}
+          accountControls={accountControls}
+          passcodeMode={sessionMode === "remote_passcode"}
+          onUnlock={unlockSession}
+          tokenPresent={webActionTokenPresent}
+          onSaveToken={saveWebActionToken}
+          onDone={() => {
+            setReviewProviders(false);
+            setShowWelcome(false);
+            void getOnboarding().then(setOnboardingStatus).catch(() => undefined);
+            void loadWorkspaceProjects();
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -2277,7 +2269,17 @@ export function App() {
                 canChangePassword={Boolean(webSessionStatus?.actions_enabled)} />
             </Suspense>
           ) : !activeProjectId ? (
-            <WorkspaceEmptyPanel empty={loadedProjects?.length === 0} onAddProject={() => openProjectWizard()} />
+            loadedProjects?.length === 0 && onboardingStatus && actionGate.actionReady
+              && canStartCloudProject(sessionMode, onboardingStatus) ? (
+              <CloudStart status={onboardingStatus} onAdvanced={openProjectWizard}
+                onSettings={() => setReviewProviders(true)}
+                onCreated={(id, result) => {
+                  switchProject(id);
+                  setPage("chat");
+                  showInitResult(id, result);
+                  void loadWorkspaceProjects();
+                }} />
+            ) : <WorkspaceEmptyPanel empty={loadedProjects?.length === 0} onAddProject={openProjectWizard} />
           ) : activeProject && !activeProjectReady ? (
             <ProjectInitPanel
               actionReady={actionGate.actionReady}
@@ -2293,6 +2295,11 @@ export function App() {
               snapshot={snapshot}
               events={events}
               consumeTerminalQuote={consumeTerminalQuote}
+              consumeWorkItem={() => {
+                const pending = pendingWorkItem.current;
+                pendingWorkItem.current = null;
+                return pending?.project === activeProjectId ? pending.text : "";
+              }}
               swarmTarget={swarmTarget?.project===activeProjectId
                 ? {...swarmTarget, consumed:()=>setSwarmTarget(undefined)} : undefined}
               externalThreadId={mainBotTargetThread.threadId}
@@ -2338,10 +2345,12 @@ export function App() {
               liveState={liveState}
             />
           ) : page === "inbox" ? (
-            sessionMode ? <PlanApprovalPanel readOnly={sessionMode === "read_only"} projectId={activeProjectId} liveState={liveState} autoOpenPlanId={initial.plan} onInboxUpdate={(inbox) => {
-              inboxCountEpoch.current += 1;
-              setInboxPendingCount(inbox?.summary.action_required_pending ?? inbox?.summary.pending ?? null);
-            }} /> : null
+            sessionMode ? (
+              <Suspense fallback={<div role="status">{t("Inbox")}</div>}>
+                <PlanApprovalPanel readOnly={sessionMode === "read_only"} projectId={activeProjectId}
+                  liveState={liveState} autoOpenPlanId={initial.plan} onInboxUpdate={onInboxUpdate} />
+              </Suspense>
+            ) : null
           ) : page === "channels" ? (
               <ChannelRoute
                 consumeTerminalQuote={consumeTerminalQuote}
@@ -2389,6 +2398,7 @@ export function App() {
                 onRemoveMember={(memberId) => removeChannelMember(memberId)}
                 onResearchAdopt={channelActions.adoptResearchResult}
                 onCancelProviderRun={channelActions.cancelProviderRun}
+                onSetMemberModel={channelActions.setMemberModel}
                 onSetMemberPermission={(memberId, permissionProfile) => setChannelMemberPermission(memberId, permissionProfile)}
                 onWorkflowRequest={channelActions.submitWorkflowRequest}
                 onRequestProjectProfile={channelActions.requestProjectProfile}
@@ -2495,6 +2505,10 @@ export function App() {
                   actionState={actionGate.actionState}
                   onOpenChannel={openChannel}
                   onOpenPage={(nextPage) => setPage(nextPage)}
+                  onDiscussWork={(text) => {
+                    pendingWorkItem.current = { project: activeProjectId, text };
+                    openTaskAgent();
+                  }}
                   onOpenProjection={(kind, id) => void openProjection(kind, id)}
                   onAction={submitAction}
                   onClearTaskScope={() => {
@@ -2558,7 +2572,7 @@ export function App() {
         />
       ) : null}
       {projectWizardOpen ? (
-        <ProjectAdmissionModal
+        <ProjectAdmissionModal projectId={activeProjectId}
           accessMode={
             actionGate.passcodeRequired
               ? "passcode"

@@ -1,3 +1,4 @@
+import { useUiPreferences } from "../../app/UiPreferences";
 import { matchesDelivery, type Delivery } from "./useThreadDelivery";
 import { decisionChange } from "./mainBotRecovery";
 import { useCallback, useMemo, useState } from "react";
@@ -133,6 +134,7 @@ export function useMainBotInteractions({
   onOpenPage,
   onPreviewWorkflow,
 }: UseMainBotInteractionsParams) {
+  const { t } = useUiPreferences();
   const [pendingProposals, setPendingProposals] = useState<PendingKanbanProposal[]>([]);
   const [busyKey, setBusyKey] = useState("");
   const [errorsByKey, setErrorsByKey] = useState<Record<string, string>>({});
@@ -312,27 +314,27 @@ export function useMainBotInteractions({
           currentness: interaction.currentness || {},
         });
         onFlashStatus(
-          result.consumed === false ? "Already answered"
-            : asRecord(result.resume).status === "resolved_recorded" ? "Decision recorded. Provider delivery unconfirmed."
+          result.consumed === false ? t("Already answered")
+            : asRecord(result.resume).status === "resolved_recorded" ? t("Decision recorded. Provider delivery unconfirmed.")
             : decision === "decline"
             ? declineWords
-              ? "Declined with instructions"
-              : "Declined action"
+              ? t("Declined with instructions")
+              : t("Declined action")
             : decision === "allow_session"
-              ? "Approved for session"
-              : "Approved once",
+              ? t("Approved for session")
+              : t("Approved once"),
         );
         window.dispatchEvent(new Event(decisionChange));
         await Promise.all([onRefreshAll(), loadPendingProposals()]);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : "Failed to answer approval";
+        const msg = err instanceof Error ? err.message : t("Failed to answer approval");
         setKeyError(key, msg);
         onFlashStatus(msg);
       } finally {
         setBusyKey("");
       }
     },
-    [projectId, onFlashStatus, onRefreshAll, loadPendingProposals],
+    [projectId, onFlashStatus, onRefreshAll, loadPendingProposals, t],
   );
 
   const onAnswerAskUser = useCallback(

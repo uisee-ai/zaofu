@@ -166,6 +166,7 @@ export interface MainBotDiffResponse {
     status: string;
     additions?: number;
     insertions?: number;
+    preview_blob?: string;
     deletions: number;
   }>;
   diff?: string;

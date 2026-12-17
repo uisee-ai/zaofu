@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterable
 
 from zf.core.events.model import ZfEvent
 from zf.core.task.schema import Task
+from zf.core.task.store import TaskStore
 
 
 _ACTIVE_SETTLEMENT_STATUSES = frozenset({
@@ -24,6 +25,48 @@ _TASK_SUCCESS_EVENTS = frozenset({
     "test.passed",
     "verify.passed",
 })
+
+
+def record_verified_candidate(store: TaskStore, events: list[ZfEvent], terminal: ZfEvent) -> None:
+    """Persist admitted candidate evidence for exact members, including restart replay."""
+    from zf.runtime.goal_completion_receipt import GoalCompletionReceiptError, build_goal_completion_receipt
+    from zf.runtime.task_contract_authority import task_execution_binding
+
+    if terminal.type != "run.goal.completed" or terminal.origin != "kernel":
+        return
+    payload = terminal.payload
+    run = payload.get("workflow_run_id")
+    target = payload.get("verified_target_commit")
+    ids = payload.get("completed_task_ids")
+    if not run or not isinstance(ids, list) or not target or target != payload.get("candidate_head_commit"):
+        return
+    pending = [
+        task for key in ids
+        if isinstance(key, str) and (task := store.get(key)) is not None
+        and task.status == "done" and _shares_task_map_generation(task, payload)
+        and task_execution_binding(task).workflow_run_id == run
+        and (not task.evidence or (not task.evidence.verified_at and task.evidence.commit in ("", target)))
+    ]
+    if not pending:
+        return
+    try:
+        receipt = build_goal_completion_receipt(events, run_id=run, generated_at=terminal.ts)
+    except GoalCompletionReceiptError:
+        return
+    if receipt["degraded"] or receipt["terminal"]["event_id"] != terminal.id:
+        return
+    candidate = next((e for e in events if e.id == receipt["candidate"]["event_id"]), None)
+    if (
+        not candidate or candidate.origin != "kernel" or candidate.type != "candidate.ready"
+        or candidate.payload.get("workflow_run_id") != run
+        or candidate.payload.get("candidate_head_commit") != target
+        or candidate.payload.get("task_map_generation") != payload.get("task_map_generation")
+    ):
+        return
+    members = candidate.payload.get("completed_task_ids")
+    for task in pending:
+        if isinstance(members, list) and task.id in members:
+            store.record_terminal_verification(task, commit=target, verified_at=terminal.ts)
 
 
 def select_candidate_terminal_tasks(
@@ -63,7 +106,15 @@ def select_candidate_terminal_tasks(
             getattr(getattr(task, "contract", None), "feature_id", "") or ""
         ).strip()
         is_container = task.id in {pdd_id, feature_id}
-        bootstrap_container = is_container and is_bootstrap_task(task)
+        # An adopted feature, the run and its bootstrap task have distinct IDs.
+        # The anchor is never a writer and cannot appear in completed_task_ids.
+        bootstrap_container = is_bootstrap_task(task) and (
+            is_container or (
+                exact_goal_settlement and event.origin == "kernel"
+                and task_feature in ("", feature_id) and bool(payload.get("workflow_run_id"))
+                and task.contract.evidence_contract.get("workflow_run_id") == payload["workflow_run_id"]
+            )
+        )
         managed_workflow_parent = _is_current_workflow_managed_task(
             task,
             payload,
@@ -116,6 +167,7 @@ def select_candidate_terminal_tasks(
         if (
             task_feature == feature_id
             or is_container
+            or bootstrap_container
             or managed_workflow_parent
         ):
             selected.append(task)

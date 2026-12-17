@@ -2,7 +2,7 @@ import { useChatSnapshots } from "./useChatSnapshots";
 import { TurnDiffContext } from "./TurnDiffSummary";
 import { useThreadUnread } from "./useThreadUnread";
 import { EMPTY_COUNTS, useThreadOverview } from "./useThreadOverview";
-import { DeliveryContext, useThreadDelivery, useThreadDraft } from "./useThreadDelivery";
+import { DeliveryContext, useThreadDelivery, useThreadDraft, useWorkItemQuote } from "./useThreadDelivery";
 import { buildTerminalHandoff, terminalSessionId } from "./terminalHandoff";
 import { currentReviewQuotes, reviewComposer } from "./chatReviewActions";
 import { useChatReviews } from "./useChatReviews";
@@ -48,7 +48,7 @@ import { MainBotRightSurface } from "./MainBotRightSurface";
 import { MainBotTimeline } from "./MainBotTimeline";
 import { NewChatActions } from "./ChatToolsMenu";
 import { ThreadAttentionSidebar } from "./ThreadAttentionSidebar";
-import { buildRenderedTurns, serializeComposerChips } from "./turnProjection";
+import { buildRenderedTurns, quoteChip, serializeComposerChips } from "./turnProjection";
 import { useChatRuntime, useMainBotEventStream } from "./useMainBotEventStream";
 import { useMainBotInteractions } from "./useMainBotInteractions";
 import {
@@ -67,6 +67,7 @@ export interface MainBotPageProps {
   snapshot: Snapshot | null;
   events: RecentEvent[];
   onOpenTerminal: (handoff?: TerminalHandoffRequest) => void;
+  consumeWorkItem?: () => string;
   consumeTerminalQuote?: (project: string, target: string) => string;
   onOpenPage?: (page: string) => void;
   swarmTarget?: SwarmTarget & { consumed: () => void };
@@ -84,6 +85,7 @@ export function MainBotPage({
   snapshot,
   events,
   onOpenTerminal,
+  consumeWorkItem,
   consumeTerminalQuote,
   onOpenPage,
   swarmTarget,
@@ -161,21 +163,14 @@ export function MainBotPage({
     window.setTimeout(() => setStatusBanner((cur) => (cur === msg ? "" : cur)), 3200);
   }, []);
 
+  useWorkItemQuote(overview && activeThreadId ? workflowScope : "", consumeWorkItem, t("Work item"), setChips);
+
   // Consume TerminalDrawer quote if user quoted terminal text to Main Bot
   useEffect(() => {
     if (!consumeTerminalQuote || !projectId) return;
     const quoted = consumeTerminalQuote(projectId, "main_bot:default");
     if (quoted) {
-      setChips((prev) => [
-        ...prev,
-        {
-          id: `term-quote:${Date.now()}`,
-          kind: "quote", attachmentScope: workflowScope,
-          label: "Terminal quote",
-          detail: quoted.slice(0, 120),
-          value: quoted,
-        },
-      ]);
+      setChips((prev) => [...prev, quoteChip("term-quote", workflowScope, "Terminal quote", quoted)]);
       flashStatus("Terminal selection attached to Composer");
     }
   }, [consumeTerminalQuote, flashStatus]);

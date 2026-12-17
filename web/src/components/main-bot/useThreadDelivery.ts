@@ -1,6 +1,9 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { takeFirstDraft } from "./firstDraft";
 import { mbFetch, type ChatWorktree } from "../../api/mainBotClient";
 import type { RecentEvent } from "../../api/types";
+import type { ComposerChip } from "./types";
+import { quoteChip } from "./turnProjection";
 import type { Retry } from "./mainBotRecovery";
 
 export interface Delivery {
@@ -129,5 +132,19 @@ export function useThreadDraft(project: string, thread: string) {
       else sessionStorage.removeItem("zf.agent.draft.v1:" + id);
     } catch { /* Storage may be disabled. In-memory drafts still work. */ }
   }, [key, project]);
+  useEffect(() => {
+    const first = takeFirstDraft(project, thread);
+    if (first && !current.current[key] && !readDraft(key)) set(first);
+  }, [key, project, thread, set]);
   return [drafts[key] ?? readDraft(key), set] as const;
+}
+
+// Wait for thread restoration so a quote cannot land in the temporary default composer.
+export function useWorkItemQuote(scope: string, consume: (() => string) | undefined, label: string,
+  setChips: Dispatch<SetStateAction<ComposerChip[]>>) {
+  useEffect(() => {
+    if (!scope) return;
+    const value = consume?.();
+    if (value) setChips(prev => [...prev, quoteChip("work-item", scope, label, value)]);
+  }, [scope, consume, label, setChips]);
 }

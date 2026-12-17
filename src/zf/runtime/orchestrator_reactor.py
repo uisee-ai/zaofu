@@ -39,6 +39,7 @@ from zf.runtime.cli_command import zf_cli_cmd
 from zf.runtime.durable_call_workflow import DurableCallWorkflowMixin
 from zf.runtime.feature_completion import close_feature_if_all_tasks_done
 from zf.runtime.goal_terminal_settlement import (
+    record_verified_candidate,
     select_candidate_terminal_tasks,
     successful_task_ids_before_terminal,
 )
@@ -4488,7 +4489,7 @@ class EventReactorMixin(
             event,
             pdd_id=pdd_id,
             feature_id=feature_id,
-            is_bootstrap_task=self._is_workflow_bootstrap_task,
+            is_bootstrap_task=self._is_bootstrap_container_task,
             successful_task_ids=successful_task_ids_before_terminal(events, event),
             retained_task_ids=retained_goal_terminal_task_ids(
                 self.state_dir, current_tasks, events, event,
@@ -4503,6 +4504,7 @@ class EventReactorMixin(
                     fallback_assignee=task.assigned_to or "",
                     reason=f"task {task.id} done after candidate {event.type}",
                 )
+        record_verified_candidate(self.task_store, events, event)
         if not moved:
             return None
         return WorkflowRuntimeDecision(
@@ -4515,7 +4517,7 @@ class EventReactorMixin(
         )
 
     @staticmethod
-    def _is_workflow_bootstrap_task(task: Task) -> bool:
+    def _is_bootstrap_container_task(task: Task) -> bool:
         contract = getattr(task, "contract", None)
         evidence_contract = getattr(contract, "evidence_contract", None)
         if not isinstance(evidence_contract, dict):

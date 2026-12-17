@@ -42,7 +42,7 @@ const CHANNEL_CONVERSATION_ONLY_PREFIXES = [
   "channel.finding.",
 ] as const;
 
-export const BOARD_REFRESH_PAGES = new Set<PageId>(["board", "project", "task", "triage"]);
+export const BOARD_REFRESH_PAGES = new Set<PageId>(["board", "project", "task", "triage", "issues", "features"]);
 export const MEASURE_REFRESH_PAGES = new Set<PageId>([
   "delivery",
   "delivery-trace",
@@ -99,7 +99,7 @@ export function isObservabilitySnapshotPage(page: PageId): boolean {
 }
 
 export function snapshotLoadKindForPage(page: PageId): SnapshotLoadKind {
-  if (page === "board" || page === "project") return "board";
+  if (page === "board" || page === "project" || page === "issues" || page === "features") return "board";
   if (OBSERVABILITY_SNAPSHOT_PAGES.has(page)) return "observability";
   if (LIGHT_SNAPSHOT_PAGES.has(page)) return "light";
   return "none";

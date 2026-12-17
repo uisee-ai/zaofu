@@ -110,7 +110,8 @@ def relocate_fanout_artifact_refs(
     """
 
     rewritten = _canonicalize_legacy_scalar_refs(dict(payload))
-    ref_sources = _build_ref_sources(payload_sources)
+    enriched_sources = _enrich_sources_from_manifest(payload_sources, manifest)
+    ref_sources = _build_ref_sources(enriched_sources)
     replacements: dict[str, str] = {}
     fanout_id = str(manifest.get("fanout_id") or "fanout")
     for ref in _payload_refs(rewritten):
@@ -392,6 +393,47 @@ def _find_workdir_source(
     return None
 
 
+def _enrich_sources_from_manifest(
+    payload_sources: list[dict[str, Any]],
+    manifest: Mapping[str, Any],
+) -> list[dict[str, Any]]:
+    """Attach manifest child workdir/snapshot_id so commit_snapshot refs relocate cleanly."""
+    children = manifest.get("children")
+    if not isinstance(children, list):
+        return payload_sources
+    by_child: dict[str, Mapping[str, Any]] = {}
+    by_role: dict[str, Mapping[str, Any]] = {}
+    for entry in children:
+        if not isinstance(entry, Mapping):
+            continue
+        cp = entry.get("payload") if isinstance(entry.get("payload"), Mapping) else {}
+        if not (cp.get("workdir") or cp.get("snapshot_id")):
+            continue
+        cid = str(entry.get("child_id") or "").strip()
+        role = str(entry.get("role_instance") or "").strip()
+        if cid:
+            by_child[cid] = cp
+        if role:
+            by_role[role] = cp
+    if not by_child and not by_role:
+        return payload_sources
+    enriched: list[dict[str, Any]] = []
+    for source in payload_sources:
+        if not isinstance(source, dict):
+            continue
+        item = dict(source)
+        cid = str(item.get("child_id") or "").strip()
+        role = str(item.get("role_instance") or item.get("actor") or "").strip()
+        cp = by_child.get(cid) or by_role.get(role)
+        if cp:
+            if not item.get("workdir") and cp.get("workdir"):
+                item["workdir"] = cp["workdir"]
+            if not item.get("snapshot_id") and cp.get("snapshot_id"):
+                item["snapshot_id"] = cp["snapshot_id"]
+        enriched.append(item)
+    return enriched
+
+
 def _candidate_roots(
     payload: dict[str, Any],
     *,
@@ -406,6 +448,10 @@ def _candidate_roots(
     if workdir:
         root = Path(workdir)
         roots.append((root if root.name == "project" else root / "project", label))
+    snapshot_id = str(payload.get("snapshot_id") or "").strip()
+    if snapshot_id:
+        snap_project = state_dir / "workdirs" / "snapshots" / snapshot_id / "project"
+        roots.append((snap_project, label))
     role_instance = str(
         payload.get("role_instance")
         or payload.get("actor")

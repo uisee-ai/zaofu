@@ -336,6 +336,11 @@ export function createChannelActionAdapter(args: ChannelActionAdapterArgs) {
     clearHistory,
     decideConsensus,
     decideMemberInvitation,
+    async setMemberModel(memberId: string, model: string) {
+      const result = await args.submitAction("channel.member.permission", { channel_id: channelId(), member_id: memberId, model });
+      if (!result.ok) throw new Error(result.reason || "Member model change failed");
+      await args.refreshChannelDetail();
+    },
     generateOwnerReport,
     evaluatePrd,
     requestSynthesis,

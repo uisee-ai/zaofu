@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ClonePanel } from "../integrations/Repositories";
 import { FolderOpen, KeyRound, LoaderCircle, Search, X } from "lucide-react";
 
 import type { WorkspaceProjectPathInspection } from "../../api/client";
@@ -18,6 +19,7 @@ export interface ProjectAdmissionDraft extends AssistantSelection {
 export type ProjectAdmissionAccessMode = "passcode" | "token" | "unavailable";
 
 interface Props {
+  projectId?: string;
   accessMode: ProjectAdmissionAccessMode;
   actionReady: boolean;
   availableBackends: OnboardingBackend[];
@@ -35,6 +37,7 @@ interface Props {
 }
 
 export function ProjectAdmissionModal({
+  projectId,
   accessMode,
   actionReady,
   availableBackends,
@@ -121,6 +124,7 @@ export function ProjectAdmissionModal({
         </div>
 
         <div className="modal-body project-admission-body">
+          {projectId && actionReady && !privateProjectRoot && <ClonePanel project={projectId} key={projectId} opened={root=>update({root})} />}
           <label className="project-admission-path">
             <span>{privateProjectRoot
               ? <>{t("Project folder under")} <code>{privateProjectRoot}</code></>

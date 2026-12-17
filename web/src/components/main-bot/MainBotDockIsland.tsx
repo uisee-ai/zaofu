@@ -92,7 +92,7 @@ export function MainBotDockIsland({
         </div>
       )}
 
-      <MainBotInteractionCards controller={interactionController} />
+      <MainBotInteractionCards projectId={projectId} controller={interactionController} />
 
       {queue.length > 0 && (
         <MainBotQueue key={JSON.stringify([projectId, threadId])} {...queueProps} queue={queue} />
