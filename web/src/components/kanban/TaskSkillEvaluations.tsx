@@ -22,6 +22,11 @@ interface Card {
   skills: { name: string; digest: string | null; auto_inject: boolean | null; load_on_demand: boolean | null; read_status: string; invocation: string; read_event_ids: string[]; invocation_event_ids: string[] }[];
 }
 
+interface EvaluationResponse {
+  cards: Card[];
+  observed_dispatch?: "fanout" | "task-verify";
+}
+
 function coverageLabel(score: Card["score"]) {
   return score.coverage == null ? "未知" : `${Math.round(100 * score.coverage)}%`;
 }
@@ -31,15 +36,16 @@ export function TaskSkillEvaluations({ taskId, projectId }: { taskId: string; pr
   const [history, setHistory] = useState(false);
   const [showComparison, setShowComparison] = useState(false);
   const [reload, setReload] = useState(0);
-  const [cards, setCards] = useState<Card[] | null>(null);
+  const [result, setResult] = useState<EvaluationResponse | null>(null);
+  const cards = result?.cards;
   const [error, setError] = useState("");
   useEffect(() => {
     const controller = new AbortController();
-    setCards(null);
+    setResult(null);
     setError("");
-    void cachedGetJson<{ cards: Card[] }>(`${prefix}/tasks/${encodeURIComponent(taskId)}/skill-evaluations?history=${history}`,
+    void cachedGetJson<EvaluationResponse>(`${prefix}/tasks/${encodeURIComponent(taskId)}/skill-evaluations?history=${history}`,
       { signal: controller.signal, bypassCache: true })
-      .then(data => { if (!controller.signal.aborted) setCards(data.cards); })
+      .then(data => { if (!controller.signal.aborted) setResult(data); })
       .catch(reason => { if (!controller.signal.aborted) setError(String(reason)); });
     return () => controller.abort();
   }, [prefix, taskId, history, reload]);
@@ -56,7 +62,13 @@ export function TaskSkillEvaluations({ taskId, projectId }: { taskId: string; pr
     </details>
     {error && <p role="alert">任务评分卡读取失败。{error}</p>}
     {!error && !cards && <p role="status">正在读取评分卡…</p>}
-    {cards?.length === 0 && <p className="empty-text" role="status">该任务尚无已发布的评分卡。评分来自 Task Verify 执行时的 Skill 使用记录。</p>}
+    {cards?.length === 0 && <p className="empty-text" role="status">
+      {result?.observed_dispatch === "fanout"
+        ? "已记录并行派工，尚未观测到 Task Verify。并行派工本身不生成评分卡。"
+        : result?.observed_dispatch === "task-verify"
+          ? "已派发 Task Verify，尚无已发布的评分卡。验证结束后可刷新查看。"
+          : "该任务尚无已发布的评分卡。评分来自 Task Verify 执行时的 Skill 使用记录。"}
+    </p>}
     {cards?.map(card => <details key={JSON.stringify([card.workflow_run_id, card.operation_id, card.attempt_id, card.dispatch_id, card.revision])}>
       <summary className="task-skill-summary" data-outcome={card.task_outcome}>
         <strong>执行结果 {card.task_outcome}</strong>

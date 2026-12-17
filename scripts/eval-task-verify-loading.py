@@ -104,7 +104,7 @@ def prepare(args, suite):
             name="verify",
             backend="codex",
             skills=enabled,
-            skill_loading={target: "on_demand"} if arm == "candidate" else {},
+            skill_loading={target: MODES[arm]} if arm != "raw" else {},
         )
         material = materialize_role_skills(
             config=ZfConfig(roles=[role]),

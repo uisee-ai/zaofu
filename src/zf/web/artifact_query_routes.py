@@ -128,14 +128,14 @@ def build_artifact_query_router(
     @router.get("/api/tasks/{task_id}/skill-evaluations")
     @router.get("/api/projects/{project_id}/tasks/{task_id}/skill-evaluations")
     def task_skill_evaluations(task_id: str, project_id: str = "", history: bool = False) -> JSONResponse:
-        from zf.runtime.skill_evaluation_projection import query_cards
+        from zf.runtime.skill_evaluation_projection import task_evaluations
 
         selected = state_dir
         if project_id:
             if resolve_ctx is None:
                 raise HTTPException(404, "unknown project")
             selected = resolve_ctx(project_id).state_dir
-        return JSONResponse({"cards": query_cards(selected, task_id=task_id, history=history)})
+        return JSONResponse(task_evaluations(selected, task_id, history=history))
 
     @router.get("/api/projects/{project_id}/tasks/{task_id}/deliverables/{sha256}")
     def task_deliverable(project_id: str, task_id: str, sha256: str) -> PlainTextResponse:

@@ -110,11 +110,16 @@ test("reference comparison uses paired trial data and distinguishes project disp
   const panel = page.getByTestId("task-skill-evaluations");
   await panel.getByText("Skill 加载策略对照（参考试验）").click();
   const comparison = panel.getByRole("region", {name: "Skill 加载策略参考试验"});
+  await expect(comparison.getByRole("heading", {name: "按需加载可进入小范围试验"})).toBeVisible();
+  await expect(comparison).toContainText("zf-browser-e2e-contract");
+  await expect(comparison).toContainText("项目策略未变更");
+  await expect(comparison.getByRole("row", {name: /^按需加载/})).toContainText("9/10");
+  await comparison.getByRole("combobox", {name: "参考试验"}).selectOption("previous");
   await expect(comparison.getByRole("heading", {name: "保留默认必读"})).toBeVisible();
   await expect(comparison).toContainText(report.model);
   await expect(comparison).toContainText("project-assigned-model · 默认必读 · Skill 摘要一致");
   for (const split of ["test","selection"]) {
-    await comparison.getByRole("combobox").selectOption(split);
+    await comparison.getByRole("combobox", { name: "案例集" }).selectOption(split);
     const score = report.splits[split];
     await expect(comparison).toContainText(`完整三组配对 ${score.matched_pairs}/${score.expected_pairs}`);
     const row = comparison.getByRole("row", {name: /^按需加载/});
@@ -195,4 +200,24 @@ test("a rejected attempt exposes coverage beside its perfect known-item rate bef
   await expect(summary).toContainText("已判定项通过率 100% · 3/3");
   await expect(summary).toContainText("覆盖率 60% · 未知 2");
   await expect(summary).toContainText("关键项待证");
+});
+
+test("empty evaluations distinguish dispatch evidence without implying a score", async ({ page }, testInfo) => {
+  let observed = "fanout";
+  await page.route("**/api/projects/*/tasks/same-task/skill-evaluations?*", route =>
+    route.fulfill({ json: { cards: [], observed_dispatch: observed } }));
+  await page.goto("/tests/task-inputs.html?evaluations");
+  const panel = page.getByTestId("task-skill-evaluations");
+  await expect(panel.getByRole("status")).toContainText("并行派工");
+  await expect(panel).not.toContainText("0%");
+  await panel.screenshot({ path: testInfo.outputPath("fanout.png") });
+  observed = "task-verify";
+  await panel.getByRole("button", { name: "刷新评估" }).click();
+  await expect(panel.getByRole("status")).toContainText("已派发 Task Verify");
+  await expect(panel).not.toContainText("并行派工");
+  await panel.screenshot({ path: testInfo.outputPath("dispatched.png") });
+  observed = "";
+  await page.getByRole("button", { name: "切换项目" }).click();
+  await expect(panel.getByRole("status")).toContainText("尚无已发布的评分卡");
+  await expect(panel).not.toContainText("已派发 Task Verify");
 });
