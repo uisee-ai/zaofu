@@ -30,6 +30,7 @@ from zf.web.agent_turn_contract import TURN_TERMINAL_STATES, decode_runtime_row
 from zf.web.chat_checkout import checkout_catalog, resolve_checkout
 from zf.web.main_bot_checkpoint_git import git_output
 from zf.web.main_bot_review import _turn_change_counts, _turns, review_view
+from zf.web.main_bot_swarm import bind, channel_teams, continuation, links
 from zf.web.main_bot_threads import MainBotThreadMetaStore
 from zf.web.projections.request_util import _request_json
 from zf.web.webchat_runtime import durable_webchat_enabled
@@ -117,7 +118,8 @@ def team_view(state: Path, project: str, parent: str, root: Path | None = None) 
             payload = loads(row["request_json"], {}).get("payload", {})
             turn = {k: row[k] for k in ("turn_id", "state", "action", "previous", "area", "created",
                                         "current_attempt_id", "updated_at", "action_id")}
-            turn.update(purpose=payload.get("team_purpose", ""), message=redact_text(str(payload.get("team_message", "")))[:4000],
+            turn.update(head=payload.get("checkout_head", ""), purpose=payload.get("team_purpose", ""),
+                        message=redact_text(str(payload.get("team_message", "")))[:4000],
                         answer=redact_text(row["answer"] or row["terminal_reason"] or "")[:2500],
                         active=row["state"] not in TURN_TERMINAL_STATES, interactions=[])
             by_turn[row["turn_id"]] = turn
@@ -247,9 +249,15 @@ def team_action(ctx: Any, project: str, parent: str, body: dict, dispatch: Calla
 
         return compare_action(ctx, project, parent, body, dispatch)
     rid = _field(body, "request_id")
-    if action not in {"dispatch", "message", "revise", "accept"} or not re.fullmatch(r"[\w-]{1,128}", rid):
+    if action not in {"dispatch", "message", "revise", "accept", "swarm_bind", "swarm_archive", "swarm_message"} or (
+        not re.fullmatch(r"[\w-]{1,128}", rid)
+    ):
         raise HTTPException(400, "Invalid team action or request ID.")
-    key = digest_json([project, parent, rid, "candidate"] if fork_message else [project, parent, rid])
+    if action == "swarm_message":
+        purpose = str(body.get("mode", ""))
+        key = digest_json([project, parent, subject, rid, "swarm"])
+    else:
+        key = digest_json([project, parent, rid, "candidate"] if fork_message else [project, parent, rid])
     digest = digest_json([goal_id or purpose, body] if goal_id or purpose else body)
     # Serialize only handoff to the asynchronous runner, never the worker lifetime.
     with FileLock(state / "locks" / "team-dispatch.lock", timeout_seconds=8):
@@ -267,6 +275,8 @@ def team_action(ctx: Any, project: str, parent: str, body: dict, dispatch: Calla
                         "turn_id": old["previous"] if action == "accept" else old["turn_id"]}
         context = area = previous = ""
         members = team_view(state, project, parent)["members"]
+        if action in ("swarm_bind", "swarm_archive"):
+            return bind(ctx, project, parent, subject, body, dispatch, members)
         if action == "dispatch":
             name, role = _field(body, "name", 48), _field(body, "role")
             checkout, backend = _field(body, "checkout_id"), _field(body, "backend")
@@ -312,6 +322,8 @@ def team_action(ctx: Any, project: str, parent: str, body: dict, dispatch: Calla
         tree = next((r for r in checkout_catalog(ctx.project_root)["worktrees"] if r["id"] == checkout), None)
         if not tree or (action == "dispatch" and tree["head"] != body.get("head")):
             raise HTTPException(409, "Checkout changed. Refresh before dispatching.")
+        if action == "swarm_message":
+            area, context = continuation(state, project, parent, subject, body, selected, tree["head"])
         cwd = resolve_checkout(ctx.project_root, checkout, expected_head=tree["head"])
         if role != "review" and not (cwd / ".git").is_file():
             raise HTTPException(409, "Choose an isolated linked worktree for a writing member.")
@@ -352,14 +364,15 @@ def team_action(ctx: Any, project: str, parent: str, body: dict, dispatch: Calla
         if action == "accept":
             return {"ok": True, "turn_id": previous, "member": member, "action_id": key, "version": area}
         prefix = f"Revision requested on {previous} ({area}). " if action == "revise" else ""
-        instruction = ("Read only. Do not modify files." if role == "review" else
+        read_only = role == "review" or (action == "swarm_message" and purpose == "ask")
+        instruction = ("Read only. Do not modify files." if read_only else
                        "Use the native patch or file editor. Each edit needs operator approval. "
                        "Do not commit, push, merge or edit other checkouts.")
         result = dispatch(state, "chat-orchestrator", config=ctx.config, project_id=project,
                           project_root=ctx.project_root, x_idempotency_key="team:" + key, payload={
             "source": "main-bot-team", "project_id": project, "thread_key": member, "turn_id": turn_id,
             "conversation_id": conversation, "checkout_id": checkout, "checkout_head": tree["head"],
-            "backend": backend, "permission_profile": "read_only" if role == "review" else "isolated_writer",
+            "backend": backend, "permission_profile": "read_only" if read_only else "isolated_writer",
             "allow_profile_override": True,
             "team_message": message.partition("\n")[2] if purpose == "interview" else message,
             "team_purpose": purpose,
@@ -375,6 +388,18 @@ def build_team_router(*, resolve_ctx: Callable, mutation_auth_error: Callable,
     runner = AgendaRunner()
     router = APIRouter(lifespan=runner.lifespan)
     path = "/api/projects/{project_id}/main-bot/threads/{thread_id}/team"
+
+    @router.get("/api/projects/{project_id}/main-bot/channel-teams")
+    def swarm(project_id: str, request: Request, channel: str, topic: str):
+        denied = mutation_auth_error("chat-orchestrator", authorization=request.headers.get("authorization"),
+                                     x_zf_web_token=request.headers.get("x-zf-web-token"),
+                                     web_session_token=session_cookie(request))
+        if denied is not None:
+            error = dict(denied)
+            return JSONResponse(error, status_code=error.pop("_status_code", 403))
+        ctx = resolve_ctx(project_id)
+        data = channel_teams(ctx.state_dir, project_id, browser_scope(ctx, request), channel, topic)
+        return JSONResponse(data, headers={"Cache-Control": "no-store"})
 
     @router.get(path)
     @router.post(path)
@@ -433,6 +458,7 @@ def build_team_router(*, resolve_ctx: Callable, mutation_auth_error: Callable,
                 result = await run_in_threadpool(walkthrough, ctx, project_id, thread_id, turn_id, subject=subject)
             else:
                 result = await run_in_threadpool(team_view, ctx.state_dir, project_id, thread_id, ctx.project_root)
+                result["swarms"] = await run_in_threadpool(links, ctx.state_dir, project_id, subject, parent=thread_id)
                 result["goals"] = await run_in_threadpool(goals, ctx.state_dir, project_id, thread_id, subject)
                 result["agenda"] = await run_in_threadpool(agenda, ctx.state_dir, project_id, thread_id, subject)
                 runner.observe(scope, result)

@@ -41,7 +41,7 @@ import { useAgentModelPicker, useThreadPermission } from "./useAgentModelPicker"
 import { MainBotComposer } from "./MainBotComposer";
 import { CompareCandidates } from "./CompareCandidates";
 import { TeamPanel, TeamSummary } from "./TeamPanel";
-import { useAgentTeam } from "./useAgentTeam";
+import { useAgentTeam, useSwarmReturn, type SwarmTarget } from "./useAgentTeam";
 import { MainBotHeader } from "./MainBotHeader";
 import { MainBotRewindModal } from "./MainBotRewindModal";
 import { MainBotRightSurface } from "./MainBotRightSurface";
@@ -70,6 +70,7 @@ export interface MainBotPageProps {
   consumeTerminalQuote?: (project: string, target: string) => string;
   onNeedsYouCountChange?: (count: number) => void;
   onOpenPage?: (page: string) => void;
+  swarmTarget?: SwarmTarget & { consumed: () => void };
   externalThreadId?: string;
   externalThreadNonce?: number;
   externalNewChatNonce?: number;
@@ -87,6 +88,7 @@ export function MainBotPage({
   consumeTerminalQuote,
   onNeedsYouCountChange,
   onOpenPage,
+  swarmTarget,
   externalThreadId,
   externalThreadNonce,
   externalNewChatNonce,
@@ -228,7 +230,9 @@ export function MainBotPage({
   const canSteer = !!activeTurn?.current_attempt_id && activeTurn.state === "running"
     && runtime?.capabilities?.native_steer === true;
   const team = useAgentTeam(projectId, effectiveThreadId,
-    !!activeThread?.has_team || (rightOpen && rightTab === "team"), loadOverview);
+    !!activeThread?.has_team || !!swarmTarget || (rightOpen && rightTab === "team"), loadOverview);
+  useSwarmReturn(team, activeThread ? swarmTarget : undefined, shell,
+    () => setRightOpen(false), () => openRightTabByUser("team"));
   const pendingInteractions = useMemo<WebChatInteraction[]>(
     () => [...(runtime?.interactions ?? []).filter(i => i.status === "pending"), ...team.approvals],
     [runtime, team.approvals],

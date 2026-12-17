@@ -8,6 +8,7 @@ import { BoardChecks } from "./BoardChecks";
 import { optionsFor, ProviderOptions, useProviders, type Backend } from "./ProviderOptions";
 import { TeamAgenda, InterviewActions, TeamFeed } from "./TeamAgenda";
 import { MemberIcon, MemberLabel, memberTitle, messagePreview, memberOrder, Outcome, pending, readyForReview, Status } from "./TeamIdentity";
+import { SwarmLinks } from "./SwarmLinks";
 import "./TeamPanel.css";
 import "./TeamWorkspace.css";
 
@@ -97,6 +98,7 @@ function History({member, members, open, focus}: {focus:string; member: Member; 
   return <div className="zt-history">{[...member.turns].reverse().map(t =>
     <article key={t.turn_id} data-turn={t.turn_id} aria-current={t.turn_id===focus?"true":undefined}>
       <div className="zt-row"><strong>{t.action === "revise" ? l("要求修改", "Revision") + " · " + t.area
+        : t.action === "swarm_message" ? "Swarm · @" + member.name
         : t.action === "message" ? "@" + member.name : l("派工", "Assignment")}</strong>
         <time>{new Date(t.created).toLocaleTimeString()}</time></div>
       <p>{t.message}</p>
@@ -265,6 +267,7 @@ export function TeamPanel({team, trees, checkout, shell, toDraft, returnToChat, 
       {assign && <Dispatch providers={providers} team={team} trees={trees} checkout={checkout}
         onDone={()=>{search("");setAssign(false);}}/>}
       {!assign && <>
+        <SwarmLinks team={team}/>
         <GroupLinks team={team}/>
         {!!approvals.length && <button className="zt-pending" onClick={()=>reveal(approvals[0].interaction_id)}>
           <CircleAlert size={15}/>{approvals.length+l(" 项待处理"," pending")}

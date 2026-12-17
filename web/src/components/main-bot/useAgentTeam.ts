@@ -4,6 +4,10 @@ import { mbFetch } from "../../api/mainBotClient";
 import type { WebChatInteraction } from "../../api/types";
 import { useUiPreferences } from "../../app/UiPreferences";
 
+export type SwarmLink = {
+  id:string; label:string; topic:string; channel:string; parent:string; roster:string[]; archived:string;
+};
+export type SwarmTarget = {project:string; parent:string; member:string; turn:string; approval?:string};
 export type TeamSection = "members" | "agenda" | "browser" | "feed";
 export type Comparison = {group: string} | {message_id: string; checkout_id: string; excerpt: string};
 export type Schedule = {
@@ -40,7 +44,7 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
   const scope = JSON.stringify([project, parent]);
   const current = useRef(scope);
   current.current = scope;
-  const [feed, setFeed] = useState<{scope: string; members: Member[]; groups: Group[]; goals: RepairGoal[]; agenda:Schedule[]}>();
+  const [feed, setFeed] = useState<{scope: string; members: Member[]; swarms:SwarmLink[]; groups: Group[]; goals: RepairGoal[]; agenda:Schedule[]}>();
   const [modal, show] = useState<{scope: string; value: Comparison}>();
   const [page, navigate] = useState<{scope:string; section:TeamSection}>({scope,section:"members"});
   const visit = (section:TeamSection) => {
@@ -70,9 +74,9 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
     if (current.current !== scope) return;
     const id = ++seq.current;
     try {
-      const data = await mbFetch<{members: Member[]; groups?: Group[]; goals?: RepairGoal[]; agenda?:Schedule[]}>(project, path);
+      const data = await mbFetch<{members: Member[]; swarms?:SwarmLink[]; groups?: Group[]; goals?: RepairGoal[]; agenda?:Schedule[]}>(project, path);
       if (id === seq.current && Array.isArray(data.members)) {
-        setFeed({ scope, members: data.members, groups: data.groups || [], goals:data.goals || [], agenda:data.agenda || [] });
+        setFeed({ scope, members: data.members, swarms:data.swarms || [], groups: data.groups || [], goals:data.goals || [], agenda:data.agenda || [] });
         setFetchError({ scope, message: "" });
       }
     } catch (e) {
@@ -152,7 +156,7 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
   const stop = (turn: TeamTurn) => perform(() => controlWebChatTurn(project, turn.turn_id, {
     operation: "cancel", idempotency_key: "team-stop-" + turn.turn_id, expected_attempt_id: turn.current_attempt_id,
   }));
-  return { members, goals, agenda, approvals, act, refresh, stop, running, path, project, parent,
+  return { members, swarms:feed?.scope===scope ? feed.swarms : [], goals, agenda, approvals, act, refresh, stop, running, path, project, parent,
     compare, comparison: modal?.scope === scope ? modal.value : undefined,
     groups: feed?.scope === scope ? feed.groups : [], selection: focus.scope === scope ? focus : undefined,
     section: page.scope === scope ? page.section : "members" as TeamSection, visit,
@@ -162,3 +166,26 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
 }
 
 export type AgentTeam = ReturnType<typeof useAgentTeam>;
+
+// Focus the original card without triggering a decision. If it has expired,
+// show the recorded turn instead of navigating to a different pending action.
+export function useSwarmReturn(team: AgentTeam, target: (SwarmTarget & {consumed: () => void}) | undefined,
+  shell: React.RefObject<HTMLElement>, showChat: () => void, showTeam: () => void) {
+  useEffect(() => {
+    if (!target || target.project !== team.project || target.parent !== team.parent) return;
+    const member = team.members.find(m => m.id === target.member);
+    if (!member?.turns.some(t => t.turn_id === target.turn)) return;
+    const card = target.approval && shell.current?.querySelector<HTMLElement>(
+      `[data-recovery-id="${CSS.escape(target.approval)}"]`);
+    if (card) {
+      showChat();
+      card.tabIndex = -1;
+      card.focus({preventScroll: true});
+      card.scrollIntoView({block: "center"});
+    } else {
+      team.focus(member.id, target.turn);
+      showTeam();
+    }
+    target.consumed();
+  }, [target, team.project, team.parent, team.members]);
+}
