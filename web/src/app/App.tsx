@@ -231,6 +231,8 @@ const PAGE_QUERY_KEYS: Partial<Record<PageId, ReadonlySet<string>>> = {
   inbox: new Set(["plan"]),
   automations: new Set(["occurrence"]),
   settings: new Set(["settings"]),
+  issues: new Set(["work"]),
+  features: new Set(["work"]),
   delivery: new Set(["feature"]),
   "delivery-trace": new Set(["feature"]),
   "delivery-graph": new Set(["feature"]),
@@ -245,6 +247,7 @@ const REFRESH_EVENT_PREFIXES = [
   "feature.",
   "dev.",
   "review.",
+  "verify.",
   "test.",
   "judge.",
   "worker.",
@@ -614,6 +617,8 @@ export function App() {
   const { preferences, t } = useUiPreferences();
   const themeMode = preferences.theme;
   const [commandOpen, setCommandOpen] = useState(false);
+  const pendingWorkItem = useRef<{ project: string; text: string } | null>(null);
+  useEffect(() => { if (page !== "chat") pendingWorkItem.current = null; }, [page]);
   const pendingTerminalQuote = useRef<{ project: string; target: string; text: string } | null>(null);
   const consumeTerminalQuote = useCallback((project: string, target: string) => {
     const pending = pendingTerminalQuote.current;
@@ -828,7 +833,7 @@ export function App() {
     if (terminalOpen && projectToolsAvailable && !snapshot) void loadSnapshot("light").catch(() => undefined);
   }, [terminalOpen, projectToolsAvailable, snapshot, loadSnapshot]);
 
-  useEffect(() => { pendingTerminalQuote.current = null; }, [activeProjectId]);
+  useEffect(() => { pendingTerminalQuote.current = null; pendingWorkItem.current = null; }, [activeProjectId]);
   useEffect(() => {
     if (!terminalOpen || terminalHandoff?.projectId !== activeProjectId) setTerminalHandoff(null);
   }, [activeProjectId, terminalHandoff, terminalOpen]);
@@ -984,6 +989,7 @@ export function App() {
         || eventType.startsWith("feature.")
         || eventType.startsWith("dev.")
         || eventType.startsWith("review.")
+        || eventType.startsWith("verify.")
         || eventType.startsWith("test.")
         || eventType.startsWith("judge.")
       ) {
@@ -999,7 +1005,9 @@ export function App() {
         || eventType.startsWith("ship.")
       ) {
         if (MEASURE_REFRESH_PAGES.has(page)) scheduleSlice("delivery", () => void loadDeliveryFeatures());
-        if (isObservabilityPage(page)) scheduleSlice("snapshot", () => void loadSnapshot());
+        if (isObservabilityPage(page) || page === "issues" || page === "features") {
+          scheduleSlice("snapshot", () => void loadSnapshot());
+        }
         return;
       }
       if (
@@ -2283,6 +2291,11 @@ export function App() {
               snapshot={snapshot}
               events={events}
               consumeTerminalQuote={consumeTerminalQuote}
+              consumeWorkItem={() => {
+                const pending = pendingWorkItem.current;
+                pendingWorkItem.current = null;
+                return pending?.project === activeProjectId ? pending.text : "";
+              }}
               onNeedsYouCountChange={setMainBotNeedsYouCount}
               externalThreadId={mainBotTargetThread.threadId}
               externalThreadNonce={mainBotTargetThread.nonce}
@@ -2469,6 +2482,10 @@ export function App() {
                   actionState={actionGate.actionState}
                   onOpenChannel={openChannel}
                   onOpenPage={(nextPage) => setPage(nextPage)}
+                  onDiscussWork={(text) => {
+                    pendingWorkItem.current = { project: activeProjectId, text };
+                    openTaskAgent();
+                  }}
                   onOpenProjection={(kind, id) => void openProjection(kind, id)}
                   onAction={submitAction}
                   onClearTaskScope={() => {
@@ -2532,7 +2549,7 @@ export function App() {
         />
       ) : null}
       {projectWizardOpen ? (
-        <ProjectAdmissionModal
+        <ProjectAdmissionModal projectId={activeProjectId}
           accessMode={
             actionGate.passcodeRequired
               ? "passcode"

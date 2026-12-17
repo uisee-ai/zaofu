@@ -4209,7 +4209,7 @@ class FanoutCoordinationMixin(
                     release_slot=True,
                 )
                 return False
-            if not self._ensure_fanout_role_dispatchable(
+            if (prepared_dispatch or {}).get("dispatch_deferred") or not self._ensure_fanout_role_dispatchable(
                 role=role,
                 fanout_id=context.fanout_id,
                 stage_id=context.stage_id,

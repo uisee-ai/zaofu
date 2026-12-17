@@ -2,7 +2,7 @@ import { useChatSnapshots } from "./useChatSnapshots";
 import { TurnDiffContext } from "./TurnDiffSummary";
 import { useThreadUnread } from "./useThreadUnread";
 import { EMPTY_COUNTS, useThreadOverview } from "./useThreadOverview";
-import { DeliveryContext, useThreadDelivery, useThreadDraft } from "./useThreadDelivery";
+import { DeliveryContext, useThreadDelivery, useThreadDraft, useWorkItemQuote } from "./useThreadDelivery";
 import { buildTerminalHandoff, terminalSessionId } from "./terminalHandoff";
 import { currentReviewQuotes, reviewComposer } from "./chatReviewActions";
 import { useChatReviews } from "./useChatReviews";
@@ -67,6 +67,7 @@ export interface MainBotPageProps {
   snapshot: Snapshot | null;
   events: RecentEvent[];
   onOpenTerminal: (handoff?: TerminalHandoffRequest) => void;
+  consumeWorkItem?: () => string;
   consumeTerminalQuote?: (project: string, target: string) => string;
   onNeedsYouCountChange?: (count: number) => void;
   onOpenPage?: (page: string) => void;
@@ -84,6 +85,7 @@ export function MainBotPage({
   snapshot,
   events,
   onOpenTerminal,
+  consumeWorkItem,
   consumeTerminalQuote,
   onNeedsYouCountChange,
   onOpenPage,
@@ -158,6 +160,8 @@ export function MainBotPage({
     setStatusBanner(msg);
     window.setTimeout(() => setStatusBanner((cur) => (cur === msg ? "" : cur)), 3200);
   }, []);
+
+  useWorkItemQuote(overview && activeThreadId ? workflowScope : "", consumeWorkItem, t("Work item"), setChips);
 
   // Consume TerminalDrawer quote if user quoted terminal text to Main Bot
   useEffect(() => {

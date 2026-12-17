@@ -9,6 +9,8 @@ import { TaskEditPanel } from "./TaskEditPanel";
 import { HandoffBindingDetails } from "./HandoffBindingDetails";
 import { latestInvalidContract, taskExecution } from "./taskExecution";
 
+const TaskOrigins = lazy(() => import("../integrations/TaskOrigins"));
+
 interface Props {
   projectId?: string;
   task: Task | null;
@@ -78,6 +80,9 @@ export function TaskReader(props: Props) {
           <TaskStatus execution={execution} task={task} detail={detail} projectId={projectId} onOpenTask={onOpenTask} />
         </header>}
         {task ? <>
+          {projectId && <Suspense fallback={null}>
+            <TaskOrigins project={projectId} task={task} detail={detail} allowed={props.actionReady} />
+          </Suspense>}
           <TaskReadingBody contract={contract} title={task.title} objective={detail?.handoff_summary?.objective} />
           <TaskResults detail={detail} projectId={projectId} />
           {detail?.handoff_summary && <HandoffBindingDetails summary={detail.handoff_summary} />}

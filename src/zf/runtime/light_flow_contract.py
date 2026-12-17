@@ -2,10 +2,41 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from pathlib import Path
 from typing import Any, Mapping
 
 from zf.runtime.task_workflow_plans import task_workflow_binding_digest
 from zf.runtime.verification_commands import task_contract_verification_commands
+
+
+def inherit_integration_requirement(
+    task_map: dict[str, Any], *, state_dir: Path, payload: dict[str, Any],
+) -> None:
+    """Use the approved requirement for tracker entries without a root Task."""
+    from zf.runtime.workflow_requests import hydrate_workflow_requirement
+
+    refs = task_map["source_refs"]
+    request_id = refs["integration_review"]
+    requirement = hydrate_workflow_requirement(state_dir, {
+        "request_id": request_id,
+        "revision": payload.get("request_revision"),
+        "requirement_spec_ref": payload.get("requirement_spec_ref"),
+        "requirement_spec_digest": payload.get("requirement_spec_digest"),
+    })
+    source = requirement.get("source_refs") or {}
+    if (
+        requirement.get("confirmed") is not True or source.get("integration_review") != request_id
+        or not requirement.get("scope") or not requirement.get("acceptance")
+        or source.get("feature_id") != refs.get("feature_id")
+    ):
+        raise ValueError("Missing or mismatched confirmed integration requirement")
+    task = task_map["tasks"][0]
+    task["allowed_paths"] = list(requirement["scope"])
+    task["allowed_paths_reason"] = "Confirmed integration requirement scope"
+    task["acceptance_criteria"] = list(requirement["acceptance"])
+    task_map.get("shared_conventions", {}).pop("test_path_prefix", None)
+    if source.get("feature_id"):
+        task["feature_id"] = task_map["feature_id"] = source["feature_id"]
 
 
 def inherit_light_task_contract(

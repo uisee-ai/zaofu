@@ -6,6 +6,8 @@ export const NAV_PAGES = [
   "inbox",
   "channels",
   "board",
+  "issues",
+  "features",
   "workflows",
   "triage",
   "observability",

@@ -713,16 +713,16 @@ def create_app(
 
     from functools import partial
     from zf.web.main_bot_handoff import install_handoff_guard
-
     resolve_chat_project = partial(
         _resolve_api_project, default_project_id=default_project_id, default_state_dir=state_dir,
         default_config=config, default_project_root=project_root,
     )
     install_handoff_guard(app, resolve_chat_project, _web_mutation_auth_error, _web_session_cookie)
     from zf.web.schedules import register_schedules
-    register_schedules(app, resolve_chat_project, _web_mutation_auth_error, _web_session_cookie,
-                       default_id=default_project_id, default_state=state_dir, read_only=read_only)
-
+    from zf.web.integration_routes import register_integrations
+    for register in (register_schedules, register_integrations):
+        register(app, resolve_chat_project, _web_mutation_auth_error, _web_session_cookie,
+                 default_id=default_project_id, default_state=state_dir, read_only=read_only)
     app.include_router(workflow_request_routes.build_workflow_request_router(
         default_project_id=default_project_id,
         default_state_dir=state_dir,

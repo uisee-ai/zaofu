@@ -6,6 +6,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import type { LiveState, PageId, ProjectionKind } from "../../app/sharedTypes";
 import { KeyValuePanel, ProjectionEmptyState, eventKey, isObservabilityPage } from "../../app/shared";
 import { ObservabilityPage } from "../observability/ObservabilityPage";
+const WorkItems = lazy(() => import("../integrations/WorkItems"));
 const ScheduleCenter = lazy(() => import("../automations/ScheduleCenter"));
 import { WorkflowProposalPage } from "../workflow/WorkflowProposalPage";
 
@@ -30,6 +31,7 @@ export function ProjectionPage({
   snapshot,
   onAction,
   onClearTaskScope,
+  onDiscussWork,
   onOpenChannel,
   onOpenPage,
   onOpenProjection,
@@ -51,6 +53,7 @@ export function ProjectionPage({
   snapshot: Snapshot | null;
   onAction: (action: string, payload: Record<string, unknown>) => Promise<ActionResponse>;
   onClearTaskScope: () => void;
+  onDiscussWork: (context: string) => void;
   onOpenChannel: (channelId: string) => void;
   onOpenPage: (page: PageId) => void;
   onOpenProjection: (kind: ProjectionKind, id: string) => void;
@@ -147,6 +150,14 @@ export function ProjectionPage({
         snapshot={snapshot}
       />
     );
+  }
+
+  if (page === "issues" || page === "features") {
+    return <Suspense fallback={<progress />}>
+      <WorkItems key={activeProjectId} project={activeProjectId} view={page}
+        onOpenPage={onOpenPage} onDiscuss={onDiscussWork}
+        snapshot={snapshot} writable={actionReady} onSelectTask={onSelectTask} />
+    </Suspense>;
   }
 
   if (page === "automations") {

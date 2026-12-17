@@ -617,6 +617,28 @@ class TaskStore:
                 return self._to_task(dict(record)), True
         return None, False
 
+    def record_terminal_verification(self, expected: Task, *, commit: str, verified_at: str) -> bool:
+        """Add candidate proof to the exact archived task without reopening or replacing its contract."""
+        if expected.status != "done" or not commit or not verified_at:
+            return False
+        evidence = expected.evidence or TaskEvidence()
+        if evidence.verified_at or evidence.commit not in ("", commit):
+            return False
+        with self._locked():
+            if any(row.get("id") == expected.id for row in self._load_raw()):
+                return False
+            date = self._load_terminal_index().get(expected.id)
+            if not date:
+                return False
+            path = self._archive_file(date)
+            rows = self._load_archive_file(path)
+            current = next((row for row in reversed(rows) if row.get("id") == expected.id), None)
+            if not current or self._to_task(current) != expected:
+                return False
+            current["evidence"] = {**asdict(evidence), "commit": commit, "verified_at": verified_at}
+            atomic_write_text(path, json.dumps(rows, ensure_ascii=False, indent=2) + "\n")
+            return True
+
     def compare_and_restore_terminal_batch(
         self, *, expected: list[Task], replacements: list[Task],
     ) -> bool:

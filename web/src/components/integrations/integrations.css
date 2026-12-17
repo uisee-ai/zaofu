@@ -1,0 +1,157 @@
+.ix {
+  color: var(--text);
+  font-size: var(--text-13);
+  line-height: 1.55;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ix :is(h2, h3, p, pre) {
+  margin: 0;
+}
+.ix h2 {
+  font-size: var(--text-22);
+  letter-spacing: var(--tracking-tight);
+  font-weight: 650;
+}
+.ix h3 {
+  font-size: var(--text-16);
+  line-height: 1.4;
+}
+.ix small,
+.ix-muted {
+  color: var(--muted-foreground);
+  font-size: var(--text-12);
+  display: block;
+}
+.ix :is(a, summary) {
+  color: var(--brand-strong);
+  cursor: pointer;
+  font-weight: 550;
+}
+.ix summary {
+  padding: 8px 0;
+}
+.ix summary + * {
+  margin-top: 8px;
+}
+.ix :is(button, input:not([type="checkbox"]), textarea, select) {
+  min-width: 0;
+  height: auto;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  line-height: 1.45;
+  border-radius: 8px;
+  padding: 7px 10px;
+}
+.ix button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  cursor: pointer;
+}
+.ix :is(button:hover, button[aria-pressed="true"]) {
+  background: var(--surface);
+  border-color: var(--input);
+}
+.ix button[aria-pressed="true"] {
+  color: var(--brand-strong);
+  border-color: var(--brand);
+}
+.ix button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.ix :is(.ix-primary, .ix-primary:hover) {
+  background: var(--brand);
+  color: var(--brand-foreground);
+  border-color: transparent;
+}
+.ix label:not(.ix-inline, .ix-search) {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.ix :is(label input:not([type="checkbox"]), label select, textarea) {
+  width: 100%;
+}
+.ix textarea {
+  min-height: 78px;
+  resize: vertical;
+}
+.ix :is(pre, code) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--text-12);
+}
+.ix pre {
+  padding: 12px;
+  max-height: 240px;
+  overflow: auto;
+  background: var(--surface);
+  border-radius: 8px;
+}
+.ix [role="alert"] {
+  color: var(--warn-strong);
+  background: var(--surface);
+  padding: 9px;
+  border-radius: 8px;
+}
+.ix .ix-row,
+.ix .ix-inline,
+.ix .ix-search {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.ix .ix-inline {
+  font-weight: 400;
+  gap: 4px;
+}
+.ix .ix-end {
+  margin-inline-start: auto;
+}
+.ix-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  min-width: 0;
+}
+.ix-box {
+  background: var(--panel);
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  min-width: 0;
+}
+.ix-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: 10px;
+}
+.ix-tag {
+  color: var(--brand-strong);
+  font-size: var(--text-12);
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  padding: 3px 8px;
+}
+.ix-dialog {
+  width: min(500px, 92vw);
+  max-height: 88vh;
+  margin: auto;
+  background: var(--panel);
+  color: var(--text);
+  padding: 20px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+}
+.ix-dialog::backdrop {
+  background: rgb(15 23 42 / 0.4);
+}

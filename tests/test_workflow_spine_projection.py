@@ -306,3 +306,25 @@ def test_old_spine_version_replays_previously_consumed_resume(tmp_path: Path) ->
 
     assert refresh_spine_projections(state_dir, log)["events_folded"] == 2
     assert _read(tmp_path, "workflow_spine.json")["runs"]["r1"]["status"] == "running"
+
+
+def test_cancelled_workflow_is_not_reported_as_running_after_retry(tmp_path: Path) -> None:
+    log = _log(tmp_path)
+    state_dir = tmp_path / ".zf"
+    log.append(ZfEvent(type="human.escalate", payload={"workflow_run_id": "first"}))
+    refresh_spine_projections(state_dir, log)
+    cancelled = ZfEvent(
+        type="run.cancelled", origin="kernel", actor="zf-cli",
+        payload={"workflow_run_id": "first", "run_id": "first"},
+    )
+    log.append(cancelled)
+    log.append(ZfEvent(type="run.goal.completed", payload={"workflow_run_id": "retry"}))
+    log.append(ZfEvent(type="run.cancelled", origin="worker", payload={"workflow_run_id": "retry"}))
+    log.append(ZfEvent(type="run.cancelled", origin="kernel", payload={"run_id": "unrelated-archive"}))
+    refresh_spine_projections(state_dir, log)
+    runs = _read(tmp_path, "workflow_spine.json")["runs"]
+    assert runs["first"]["status"] == "cancelled"
+    assert runs["first"]["terminal_event_id"] == cancelled.id
+    assert runs["first"]["attention"] is False
+    assert runs["retry"]["status"] == "completed"
+    assert "unrelated-archive" not in runs
