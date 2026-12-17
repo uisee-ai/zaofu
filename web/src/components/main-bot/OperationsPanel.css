@@ -19,3 +19,7 @@
 .mb-ops-form button:disabled { opacity: .5; cursor: default; }
 .mb-ops-form button:enabled:hover { border-color: var(--brand); }
 .mb-ops-form [role=alert] { color: var(--danger); }
+.mb-workflow-handoff [role=group] { display: flex; gap: 4px; margin: 10px 0; }
+.mb-workflow-handoff button[aria-pressed=true] { background: var(--brand-subtle); color: var(--brand); border-color: currentColor; }
+.mb-workflow-handoff input[type=checkbox] { display: inline-block; margin: 0 8px 0 0; width: auto; accent-color: var(--brand); }
+.mb-workflow-handoff .mb-ops-primary { width: 100%; margin-top: 10px; }

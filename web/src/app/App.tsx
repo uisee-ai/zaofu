@@ -2574,6 +2574,7 @@ export function App() {
       ) : null}
       {commandOpen ? (
         <CommandPalette
+          onTaskChat={readingTask ? () => { setCommandOpen(false); openTaskAgent(); } : undefined}
           actionReady={actionGate.actionReady}
           events={events}
           projectId={activeProjectId}
@@ -3308,6 +3309,7 @@ function TriageList({
 }
 
 function CommandPalette({
+  onTaskChat,
   actionReady,
   events,
   projectId,
@@ -3328,6 +3330,7 @@ function CommandPalette({
   onAction: (action: string, payload: Record<string, unknown>) => void;
   onClose: () => void;
   onOpenAgent: () => void;
+  onTaskChat?: () => void;
   onOpenStash: () => void;
   onSelectMainBotThread: (threadId: string) => void;
   onNewMainBotChat: () => void;
@@ -3376,6 +3379,7 @@ function CommandPalette({
             onChange={(event) => setQuery(event.target.value)}
           />
           <div className="command-actions">
+            {onTaskChat && <button className="icon-button" type="button" onClick={onTaskChat}>{t("Task conversation")}</button>}
             <button className="icon-button" type="button" onClick={onOpenAgent}>{t("Chat")}</button>
             {projectId && <button className="icon-button" type="button" onClick={onOpenStash}>{t("Prompt stash")}</button>}
             <button className="icon-button" type="button" onClick={onNewMainBotChat}>+ {t("New chat")}</button>

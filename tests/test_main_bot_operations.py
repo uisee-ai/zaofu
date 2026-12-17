@@ -377,5 +377,34 @@ def test_escalated_thread_is_read_only_even_without_browser_handoff(order_projec
     }).status_code == 409
     assert client.post("/api/actions/chat-orchestrator", headers=_AUTH, json=request).status_code == 409
     assert client.get(original + "/checkpoints", headers=_AUTH).json() == before.json()
-    assert client.post(_BASE + "/threads/other/checkpoints", headers=_AUTH, json=checkpoint).status_code == 201
+    assert client.post(_BASE + "/threads/other/checkpoints", headers=_AUTH, json=checkpoint).status_code == 409
+    queue["thread_id"] = "other"
+    assert client.post(api + "/webchat/queue", headers=_AUTH, json=queue).status_code == 409
     assert (ctx.project_root / "order").read_text() == "42"
+
+
+
+def test_escalation_respects_browser_ownership_and_requires_a_fresh_preview(order_project):
+    ctx, alice = order_project
+    checkout = alice.get(_API).json()["default_id"]
+    start(alice)
+    view = transfer(alice, checkout)
+    transfer(alice, checkout, "claim", view)
+    other = TestClient(alice.app)
+
+    def submit(client, previous, key):
+        return client.post("/api/projects/default/actions/task-escalate-from-l1", headers=_AUTH, json={
+            "project_id": "default", "idempotency_key": key,
+            "payload": {"title": "Move to IssueFlow", "thread_id": "orders", "checkout_id": checkout,
+                        "handoff_version": previous["version"]},
+        })
+
+    assert submit(other, view, "other-browser").status_code == 403
+    (ctx.project_root / "new.txt").write_text("pending")
+    assert submit(alice, view, "stale-browser").status_code == 409
+    fresh = transfer(alice, checkout)
+    assert not fresh["workflow_task"]
+    assert any(row["path"] == "new.txt" and row["untracked"] for row in fresh["files"])
+    issued = submit(alice, fresh, "owner-browser")
+    assert issued.status_code == 200, issued.text
+    assert transfer(alice, checkout)["workflow_task"] == issued.json()["task_id"]

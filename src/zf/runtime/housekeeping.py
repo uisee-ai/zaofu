@@ -881,6 +881,8 @@ def apply_task_contract_event(store: TaskStore, event: ZfEvent) -> None:
         exclusive_files=_coerce_contract_list(
             contract_data.get("exclusive_files", existing.exclusive_files),
         ),
+        handoff_snapshot_ref=existing.handoff_snapshot_ref,
+        handoff_context_digest=existing.handoff_context_digest,
         handoff_artifacts=_coerce_contract_list(
             contract_data.get("handoff_artifacts", existing.handoff_artifacts),
         ),

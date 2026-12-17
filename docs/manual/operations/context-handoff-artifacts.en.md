@@ -123,13 +123,28 @@ symlinks, and runtime state cannot be selected. Check `unpatched_files`
 before relying on the patch alone. Match `base_commit`, `handoff_snapshot_ref`
 and `patch_sha256` before applying `patch_ref` in another checkout.
 
+In Main Agent, open **Operations → Handoff → Identify this browser**.
+Verify the checkout, describe the task and select the new files to include.
+A changed preview or active writer requires a fresh check. Confirmation creates a
+ready IssueFlow task. Check its status separately. The manifest in
+`handoff_artifacts` binds the approved paths and patch to the task, run and
+base. Verify it against `handoff_context_digest`. Other chats cannot reserve
+writes on this checkout until the task terminates. The source chat stays
+read-only. These controls apply to Dashboard requests, not external editors.
+
+Continue work in progress on its original task. To follow up on a done task,
+enter the issue number and title in the task reader. The new task links to
+the original through `fix_of`. The original run supplies any pinned recipe.
 Use the same explicit `source_key` when retrying `task-spawn-followup` for the
 same parent. A duplicate returns the original child and Run. Reusing that key
 for a different parent returns a conflict.
 
 With SHA matching enabled, the tested and reviewed revisions must agree with
 the current candidate. A submitted receipt requires at least one criterion
-and every criterion must pass. Cleanup checks the branch and preserves local
+and every criterion must pass. Supply an explicit `reviewed_sha`. New receipts
+keep immutable versions alongside the current receipt. Damaged, mismatched
+or missing versioned receipts block shipping. Legacy projects that never
+issued receipts keep their existing behavior. Cleanup checks the branch and preserves local
 edits and environment files, including ignored ones. Set
 `cleanup_after_ship.keep_when` to `any_local_files` to protect all ignored files.
 

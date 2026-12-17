@@ -4,7 +4,7 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import secrets
-from contextlib import closing, contextmanager, nullcontext
+from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 
 from fastapi import HTTPException, Request
@@ -13,14 +13,17 @@ from starlette.requests import HTTPConnection
 
 from zf.core.state.locks import FileLock
 from zf.runtime.checkout_service import service_output
-from zf.runtime.control_actions_workbench import get_l1_thread_lock, has_l1_handoffs
+from zf.runtime.control_actions_workbench import get_l1_thread_lock, has_l1_handoffs, l1_checkout_owner
 from zf.runtime.environment_usage import environment_lock_path
 from zf.web.agent_runtime_db import connect, digest_json, dumps, loads, transaction, utc_now
 from zf.web.agent_turn_contract import TURN_ACTIVE_STATES, TURN_CLAIMABLE_STATES
 from zf.web.chat_checkout import checkout_catalog, resolve_checkout
+from zf.web.main_bot_checkpoint_git import _scope as workspace_paths
+from zf.web.main_bot_checkpoint_git import git_output
 from zf.web.main_bot_review import review_view
 from zf.web.main_bot_review_checks import latest_verified_checks
 from zf.web.main_bot_threads import MainBotThreadMetaStore
+from zf.web.operator_contract import canonical_action
 from zf.web.terminal_registry import TerminalRegistry
 
 COOKIE = "zf_operator_browser"
@@ -110,10 +113,14 @@ def snapshot(ctx, project, thread, checkout):
         ) if chat else {}
     checks = latest_verified_checks(ctx.state_dir, cwd, view, project_id=project, thread_id=thread)
     tested = {c["path"] for c in checks if not c["stale"] and c["status"] in ("passed", "failed")}
+    drafts = set(git_output(
+        cwd, "ls-files", "--others", "--exclude-standard", "-z", *workspace_paths(ctx.state_dir, cwd),
+    ).split("\0"))
+    files = [dict(row, untracked=row["path"] in drafts) for row in view["files"][:100]]
     summary = {
         "branch": view["branch"], "head": view["head"], "tree": view["workspace_tree"],
         "goal": service_output(goal.get("text", ""))[:1500], "goal_revision": goal.get("revision", 0),
-        "files": view["files"][:100], "total_files": view["file_count"],
+        "files": files, "total_files": view["file_count"],
         "checks": checks,
         "untested": [t["path"] for t in view["tests"] if t["path"] not in tested][:100],
     }
@@ -179,7 +186,9 @@ def handoff(ctx, project, thread, body, who):
                 "SELECT entry FROM main_agent_transfer WHERE cwd=? AND thread=? ORDER BY rowid DESC LIMIT 20",
                 (str(cwd), thread),
             )]
-    return {**view, "browser": who, "handoff": row, "history": history}
+    locked = get_l1_thread_lock(ctx.state_dir, thread)
+    workflow_task = locked["task_id"] if locked else l1_checkout_owner(ctx.state_dir, cwd)
+    return {**view, "browser": who, "handoff": row, "history": history, "workflow_task": workflow_task}
 
 
 @contextmanager
@@ -234,20 +243,41 @@ def _check(ctx, params: dict, payload: dict, browser: str | None, route: str):
         if route.endswith("/checkouts"):
             checkout = payload.get("source")
         thread = str(thread or "").strip()
-        if thread and not _allows_observation(route, payload):
+        if thread and params.get("action_name") != "task-escalate-from-l1" and not _allows_observation(route, payload):
             lock = get_l1_thread_lock(ctx.state_dir, thread)
             if lock:
                 raise HTTPException(409, f"This chat is read-only. Continue in task {lock['task_id']}.")
-        if not locks:
+        escalating = params.get("action_name") == "task-escalate-from-l1"
+        inspect_checkout = not _allows_observation(route, payload) and has_l1_handoffs(ctx.state_dir)
+        if not (locks or escalating or inspect_checkout):
             return
         catalog = checkout_catalog(ctx.project_root)
+        if escalating:
+            target = Path(str(payload.get("worktree_path") or ctx.project_root)).resolve()
+            checkout = next((w["id"] for w in catalog["worktrees"] if w["path"] == str(target)), None)
+            if not checkout or payload.get("checkout_id") not in (None, "", checkout):
+                raise HTTPException(400, "Select the project checkout to hand off.")
         if not checkout and ("/actions/" in route or route.endswith(("/queue", "/terminal-sessions"))):
             checkout = catalog["default_id"]
         cwd = next((w["path"] for w in catalog["worktrees"] if w["id"] == checkout), None)
+        if inspect_checkout and not escalating and cwd:
+            owner = l1_checkout_owner(ctx.state_dir, Path(cwd))
+            if owner:
+                raise HTTPException(409, f"This worktree is read-only. Continue in task {owner}.")
         for row in locks:
             if row["thread"] == thread or row["checkout"] == checkout or row["cwd"] == cwd:
                 if row["owner"] != browser:
                     raise HTTPException(403, _DENIED)
+        if escalating:
+            try:
+                _idle(db, ctx, params.get("project_id", "default"), target, thread, checkout)
+            except ValueError as exc:
+                raise HTTPException(409, _BUSY) from exc
+            if "handoff_version" in payload:
+                view = snapshot(ctx, params.get("project_id", "default"), thread, checkout)
+                if view["version"] != payload["handoff_version"]:
+                    raise HTTPException(409, "The checkout changed. Refresh the handoff preview.")
+            return target
 
 
 def install_handoff_guard(app, resolve_ctx, authorize, session_cookie):
@@ -259,9 +289,12 @@ def install_handoff_guard(app, resolve_ctx, authorize, session_cookie):
             yield
             return
         route = request.scope["route"].path
-        params = request.path_params
+        params = dict(request.path_params)
+        if "action_name" in params:
+            params["action_name"] = canonical_action(params["action_name"])
+        escalating = params.get("action_name") == "task-escalate-from-l1"
         chat = "/actions/" in route and params.get("action_name") in {
-            "chat-orchestrator", "chat", "workflow-request", "workflow-start", "workflow-submit", "create-task",
+            "task-escalate-from-l1", "chat-orchestrator", "chat", "workflow-request", "workflow-start", "workflow-submit", "create-task",
             "task-workflow-start", "workflow-config-apply",
         }
         protected = ("/main-bot/" in route and "/operations/" not in route and "/ci/" not in route
@@ -279,16 +312,23 @@ def install_handoff_guard(app, resolve_ctx, authorize, session_cookie):
             return
         ctx = resolve_ctx(params.get("project_id") or "default", require_initialized=False)
         path = _lock(ctx.state_dir)
-        registered = path.exists()
-        if not registered and not has_l1_handoffs(ctx.state_dir):
-            yield
-            return
-        with path.open("rb") if registered else nullcontext() as fence:
+        # Even the first escalation must exclude an in-flight writer reservation.
+        # Browser registration has its own lock and remains optional.
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with ExitStack() as stack:
+            admission = stack.enter_context(path.with_name("l1-admission.lock").open("ab"))
             try:
-                if fence is not None:
+                mode = fcntl.LOCK_EX if escalating else fcntl.LOCK_SH
+                fcntl.flock(admission, mode | fcntl.LOCK_NB)
+                registered = path.exists()
+                if registered:
+                    fence = stack.enter_context(path.open("rb"))
                     fcntl.flock(fence, fcntl.LOCK_SH | fcntl.LOCK_NB)
             except BlockingIOError as exc:
                 raise HTTPException(409, "A handoff is in progress. Retry shortly.") from exc
+            if not (registered or escalating or has_l1_handoffs(ctx.state_dir)):
+                yield
+                return
             try:
                 data = await request.json()
             except ValueError:
@@ -299,7 +339,12 @@ def install_handoff_guard(app, resolve_ctx, authorize, session_cookie):
                 data = data["payload"]
             scope = browser_scope(ctx, request)
             browser = browser_id(scope, request.cookies.get(cookie_name(scope), "")) if registered else None
-            await run_in_threadpool(_check, ctx, params, data, browser, route)
+            target = await run_in_threadpool(_check, ctx, params, data, browser, route)
+            if target is not None:
+                try:
+                    stack.enter_context(_exclusive_environment(target))
+                except ValueError as exc:
+                    raise HTTPException(409, _BUSY) from exc
             yield
 
     app.router.dependencies.append(Depends(guard))

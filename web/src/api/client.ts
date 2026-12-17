@@ -109,7 +109,13 @@ export async function getKanbanModelCatalog(
     headers: webActionAuthHeaders(), signal, cache: "no-store",
   });
   if (!response.ok) throw new KanbanModelCatalogError(response.status);
-  return response.json() as Promise<KanbanModelCatalog>;
+  const data = await response.json() as KanbanModelCatalog;
+  if (!Array.isArray(data?.models) || data.models.some(item =>
+    !item || typeof item.model !== "string" || !Array.isArray(item.efforts)
+    || item.efforts.some(effort => typeof effort !== "string"))) {
+    throw new KanbanModelCatalogError(502);
+  }
+  return data;
 }
 
 export async function uploadChannelAttachment(projectId: string, channelId: string, threadId: string, file: File): Promise<Record<string, unknown>> {

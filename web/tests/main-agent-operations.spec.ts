@@ -71,6 +71,16 @@ test("handoff requires evidence, CI registration is scoped and analysis goes to 
   await button("Accept write access").click();
   await expect(panel).toContainText("This browser");
   expect(sent.at(-1)).toMatchObject({ action: "accept", revision: "r1", version: "version2", checkout_id: "primary" });
+  await page.route("**/actions/task-escalate-from-l1", route => {
+    sent.push(route.request().postDataJSON().payload);
+    return route.fulfill({ json: { ok: true, task_id: "BUG-102", status: "escalated" } });
+  });
+  await panel.getByLabel("Task title").fill("Restore totals");
+  await panel.getByRole("group", { name: "Task type" }).getByText("Bug").click();
+  await panel.getByRole("button", { name: /Confirm handoff/ }).click();
+  await expect(panel.getByRole("link", { name: /BUG-102/ })).toHaveAttribute("href", /task=BUG-102/);
+  expect(sent.at(-1)).toMatchObject({ thread_id: "orders", worktree_path: "/workspace/studio", work_type: "bugfix",
+    handoff_version: "version2", include_untracked: [], workflow_name: "IssueFlow" });
   await button("CI").click();
   await expect(panel).toContainText("run/5/log");
   await panel.locator("summary").click();

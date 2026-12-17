@@ -2229,6 +2229,14 @@ export function OrchestratorPanel({
     && !permissionEscalation,
   );
 
+  const modelMenu = <KanbanModelMenu
+    provider={taskThread ? { current: operatorBackend, select: selectOperatorBackend,
+      options: headlessBackendOptions.filter(item => item.available || item.id === operatorBackend) } : undefined}
+    selection={modelSelection} disabled={headlessSubmitting}
+    catalogSupported={operatorBackend === "codex-headless"} unlocked={canUseAction("chat-orchestrator")}
+    onReauthorize={hasToken ? () => { onSaveToken(""); if (taskThread) setTaskUnlockOpen(true); } : undefined}
+    onSwitchToCodex={headlessBackendOptions.some((item) => item.id === "codex-headless" && item.available !== false)
+      ? () => selectOperatorBackend("codex-headless") : undefined} />;
   return (
     <section
       className={`panel orchestrator-panel ${panelMode}`}
@@ -2237,6 +2245,7 @@ export function OrchestratorPanel({
       aria-label={taskThread ? "Task conversation" : "zaofu"}
     >
       {taskThread ? <TaskChatHeader
+        modelMenu={canUseAction("chat-orchestrator") && modelMenu}
         thread={activeHeadlessThread} hasMore={headlessHistoryHasMore} open={taskHistoryOpen}
         onToggle={() => setTaskHistoryOpen(open => !open)}
         accessControl={passcodeRequired || showTokenRow ? <button type="button" aria-expanded={taskUnlockOpen}
@@ -2816,11 +2825,7 @@ export function OrchestratorPanel({
                       }))}
                     />
                   </div>}
-                  {(!taskThread || modelSelection.selectionUnavailable) && <KanbanModelMenu selection={modelSelection} disabled={headlessSubmitting}
-                    catalogSupported={operatorBackend === "codex-headless"} unlocked={canUseAction("chat-orchestrator")}
-                    onReauthorize={hasToken ? () => onSaveToken("") : undefined}
-                    onSwitchToCodex={headlessBackendOptions.some((item) => item.id === "codex-headless" && item.available !== false)
-                      ? () => selectOperatorBackend("codex-headless") : undefined} />}
+                  {!taskThread && modelMenu}
                   {activeDurableTurn ? (
                     <DuringRunComposerActions
                       waitingForInput={activeDurableTurn.state === "waiting_input"}

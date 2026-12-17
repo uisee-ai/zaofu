@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
@@ -363,3 +364,59 @@ def test_followup_duplicate_source_serializes_and_cannot_switch_parent(handoff):
     child = store.get(results[0]["task_id"])
     store.update(child.id, status="done")
     assert reopen("P1")["task_id"] == child.id
+
+
+
+def test_handoff_binds_the_approved_context_to_the_receiving_task(handoff):
+    repo, state, submit = handoff
+    (repo / "app.py").write_text("updated")
+    (repo / "personal").write_text("private")
+    result = submit()
+    contract = TaskStore(state / "kanban.json").get(result["task_id"]).contract
+    assert contract.affected_files == ["app.py"]
+    assert contract.handoff_snapshot_ref == result["handoff_snapshot_ref"]
+    body = (state / contract.handoff_artifacts[0]).read_bytes()
+    assert hashlib.sha256(body).hexdigest() == contract.handoff_context_digest
+    context = json.loads(body)
+    assert context["workflow_run_id"] == result["workflow_run_id"]
+    assert context["patch_sha256"] == result["patch_sha256"]
+    assert b"personal" not in body
+
+
+def test_one_writer_per_checkout_with_release_and_distinct_checkout(handoff, tmp_path):
+    repo, state, submit = handoff
+    other = tmp_path / "other"
+    subprocess.run(["git", "-C", str(repo), "worktree", "add", "--detach", str(other)], check=True)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda t: submit(thread_id=t), ["first", "second"]))
+    assert {item["status"] for item in results} == {"escalated", "checkout_busy"}
+    winner = next(item for item in results if item["ok"])
+    assert submit(thread_id="distinct", worktree_path=str(other))["ok"]
+    TaskStore(state / "kanban.json").update(winner["task_id"], status="cancelled")
+    assert submit(thread_id="fresh")["ok"]
+
+
+@pytest.mark.parametrize("status", ["ready", "in_progress", "blocked", "cancelled"])
+def test_unfinished_work_cannot_spawn_historical_followup(handoff, status):
+    _, state, submit = handoff
+    store = TaskStore(state / "kanban.json")
+    store.add(Task(id="P", title="Original", status=status))
+    assert submit("task-spawn-followup", origin_task_id="P")["status"] == "origin_not_done"
+    assert [item.id for item in store.list_all_with_archive()] == ["P"]
+
+
+@pytest.mark.parametrize("override", [
+    {"context_from_run_id": "unrelated"}, {"workflow_run_id": "previous"},
+    {"workflow_run_id": "used"}, {"workflow_run_id": ".."}, {"task_id": "P"},
+])
+def test_followup_cannot_rebind_or_reuse_history(handoff, override):
+    _, state, submit = handoff
+    store = TaskStore(state / "kanban.json")
+    store.add(Task(id="P", title="Original", status="done",
+                   execution_binding=TaskExecutionBinding(workflow_run_id="previous")))
+    pin_workflow_run_recipe(state, workflow_run_id="used", workflow_name="Other",
+                            recipe_version="1", recipe_payload={"name": "Other"})
+    result = submit("task-spawn-followup", origin_task_id="P", **override)
+    assert not result["ok"]
+    assert len(store.list_all_with_archive()) == 1
+    assert not load_pinned_recipe(state, "previous")

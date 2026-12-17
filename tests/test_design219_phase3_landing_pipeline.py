@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
+
+import pytest
 
 from zf.core.config.schema import ZfConfig
 from zf.core.events import EventLog, EventWriter, ZfEvent
 from zf.runtime.control_actions import ControlledActionService
 from zf.runtime.delivery_receipt import (
     classify_terminal_error,
+    load_delivery_receipt,
+    receipt_path,
     guard_fork_pr_credentialed_verify,
     guard_hook_fix_only_command,
     validate_receipt_for_landing,
@@ -78,6 +83,7 @@ def test_isolated_ship_worktree_with_dirty_project_root_and_custom_state_dir(tmp
         state_dir,
         task_id="F-219",
         tested_sha=cand_sha,
+        reviewed_sha=cand_sha,
         merge_risk=_good_merge_risk(),
         criteria=[{"id": "AC-1", "status": "passed", "evidence": "unit test"}],
     )
@@ -223,7 +229,7 @@ def test_preflight_conflict_classifier_receipt_guards_and_error_taxonomy(tmp_pat
 
     # Bare risk labels rejected
     ok_bare, reasons = validate_receipt_for_landing(
-        {"tested_sha": "a" * 40, "merge_risk": {"alignment": "low", "impact": "low", "verification": "low", "rollback_cost": "low", "error_detection": "low"}, "criteria": [{"status": "passed"}]},
+        {"tested_sha": "a" * 40, "reviewed_sha": "a" * 40, "merge_risk": {"alignment": "low", "impact": "low", "verification": "low", "rollback_cost": "low", "error_detection": "low"}, "criteria": [{"status": "passed"}]},
         current_head_sha="a" * 40,
     )
     assert ok_bare is False and len(reasons) == 5
@@ -327,3 +333,55 @@ def test_receipt_never_admits_mismatched_review_or_unknown_candidate():
         assert not ok and any(field in reason for reason in reasons)
     assert not validate_receipt_for_landing(receipt, current_head_sha="")[0]
     assert validate_receipt_for_landing(receipt, current_head_sha=current) == (True, [])
+
+
+
+def test_receipt_keeps_versions_and_never_infers_review(tmp_path):
+    data = dict(task_id="ORDER", tested_sha="a" * 40, merge_risk=_good_merge_risk(),
+                criteria=[{"id": "AC1", "status": "passed"}])
+    first = write_delivery_receipt(tmp_path, **data)
+    assert not validate_receipt_for_landing(first, current_head_sha=data["tested_sha"])[0]
+    second = write_delivery_receipt(tmp_path, **data, reviewed_sha=data["tested_sha"])
+    assert validate_receipt_for_landing(second, current_head_sha=data["tested_sha"])[0]
+    assert load_delivery_receipt(tmp_path, "ORDER") == second
+    assert first["artifact_uid"] != second["artifact_uid"]
+    assert len(list(receipt_path(tmp_path, "ORDER").parent.glob("rcpt-*.json"))) == 2
+
+
+@pytest.mark.parametrize("damage", ["malformed", "tampered", "other", "deleted", "missing_review"])
+def test_unverifiable_receipt_blocks_actual_ship(tmp_path, damage):
+    repo = tmp_path / "project"
+    repo.mkdir()
+    _init_repo(repo)
+    initial = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-b", "candidate/F-CHECK")
+    (repo / "feature").write_text("1")
+    _git(repo, "add", "--", "feature")
+    _git(repo, "commit", "-m", "feat: candidate")
+    head = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "main")
+    state = tmp_path / "state"
+    state.mkdir()
+    log = EventLog(state / "events.jsonl")
+    writer = EventWriter(log)
+    writer.append(ZfEvent(type="candidate.integration.completed", origin="kernel", actor="integrator",
+                          payload={"branch": "candidate/F-CHECK", "pdd_id": "F-CHECK"}))
+    record = write_delivery_receipt(
+        state, task_id="F-CHECK", tested_sha=head, reviewed_sha="" if damage == "missing_review" else head,
+        merge_risk=_good_merge_risk(), criteria=[{"id": "AC1", "status": "passed"}],
+    )
+    current = receipt_path(state, "F-CHECK")
+    if damage == "malformed":
+        current.write_text("{")
+    elif damage == "deleted":
+        current.unlink()
+    elif damage in ("tampered", "other"):
+        field = "task_id" if damage == "other" else "created_at"
+        current.write_text(json.dumps({**record, field: "other"}))
+    cfg = ZfConfig()
+    cfg.runtime.git.ship_target_branch = "main"
+    cfg.runtime.git.landing_use_isolated_worktree = True
+    svc = ShipService(state_dir=state, project_root=repo, config=cfg, event_log=log)
+    result = svc.ship(pdd_id="F-CHECK", event_writer=writer)
+    assert result.status == "blocked" and "receipt" in str(result.payload["blockers"]).lower()
+    assert _git(repo, "rev-parse", "main") == initial

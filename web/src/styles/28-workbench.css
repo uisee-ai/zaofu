@@ -413,3 +413,15 @@ dialog.reader-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min
   .reader-article { padding: 20px 18px 36px; }
   .reader-conversation { padding: 8px 18px max(10px, env(safe-area-inset-bottom)); }
 }
+
+.reader-followup { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
+.reader-followup-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.reader-followup p, .reader-followup small { margin: 2px 0 0; color: var(--text-secondary); font-size: var(--text-13); }
+.reader-followup form { display: grid; gap: 12px; min-width: 0; border-top: 1px solid var(--border); padding-top: 12px; }
+.reader-followup label { display: grid; gap: 4px; min-width: 0; }
+.reader-followup :is(input,button) { background: var(--surface-1); color: inherit; font: inherit; border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; min-width: 0; }
+.reader-followup button { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; color: var(--brand); }
+.reader-followup button:hover { border-color: var(--brand); }
+.reader-followup button[type=submit] { background: var(--brand); color: var(--brand-foreground); }
+.reader-followup button:disabled { cursor: default; opacity: .55; }
+.reader-followup [role=alert] { color: var(--danger); }
