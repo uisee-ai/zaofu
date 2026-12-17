@@ -421,6 +421,14 @@ def test_team_helper_stop_is_scoped_to_the_bound_attempt(lab, monkeypatch):
         top, child, other = [m["turns"][0] for m in client.get(TEAM).json()["members"]]
         assert top["helpers"][0]["id"] == child["turn_id"] and top["helpers"][0]["state"] == "cancelled"
         assert other["active"] and not child["active"]
+        members = client.get(TEAM).json()["members"]
+        binding = dict(action="swarm_bind", label="Stopped", topic="main", create=True, request_id="after-stop")
+        assert client.post(TEAM, json={**binding, "roster": [members[1]["id"]]}).status_code == 400
+        saved = client.post(TEAM, json={**binding, "roster": [first["id"]]}).json()
+        refused = client.post(TEAM, json=dict(action="swarm_message", member=first["id"], swarm=saved["swarm"],
+                                               mode="ask", previous=top["turn_id"], message="resume", topic="main",
+                                               channel=saved["channel"], checkout_id=first["checkout_id"], request_id="wake"))
+        assert refused.status_code == 409 and "previous turn" in refused.json()["detail"]
     finally:
         release.set()
     from zf.web.headless_agent import _codex_item_message
@@ -511,6 +519,10 @@ def test_board_repair_requires_current_authorized_replay_and_report(lab, monkeyp
             break
         time.sleep(.05)
     interaction, = pending
+    assert client.post(TEAM, json=dict(
+        action="swarm_bind", request_id="goal-link", label="Repair", topic="main",
+        create=True, roster=[goal["member"]],
+    )).status_code == 400
 
     def post(command):
         reply = client.post(TEAM, json=dict(action="delivery_" + command, id=goal["id"], checkout_id=goal["checkout_id"]))
@@ -688,3 +700,69 @@ def test_interview_and_automated_handoff_require_bound_acceptance(lab):
         replayed = client.post(TEAM, json=after).json()
         assert replayed["replayed"] and replayed["job"]["runs"] == job["runs"] and len(prompts) == 2
         assert not (root / "note.txt").exists()
+
+
+def test_swarm_topic_continuity_and_archive(lab):
+    from zf.web.main_bot_swarm import channel_teams
+    from zf.web.agent_turn_store import AgentTurnStore
+
+    client, body, prompts, linked = lab
+    member, first, _ = complete(client, {**body, "role": "review", "message": "diagnose private brief"})
+    bind = dict(action="swarm_bind", request_id="link", label="Quality", create=True, topic="main",
+                roster=[member["id"]])
+    result = client.post(TEAM, json=bind)
+    assert result.is_success, result.text
+    link = result.json()
+    assert client.post(TEAM, json=bind).json()["replayed"]
+    assert client.post(TEAM, json={**bind, "label": "Other"}).status_code == 409
+    assert client.post(TEAM, json={**bind, "request_id": "dupe"}).status_code == 409
+    endpoint = API + "/channel-teams"
+    params = {"channel": link["channel"], "topic": "main"}
+    assert client.get(endpoint, params={**params, "topic": "other"}).json()["swarms"] == []
+    assert client.get(endpoint, params=params, headers={"x-zf-web-token": "wrong"}).status_code in (401, 403)
+    assert not channel_teams(linked.parent / "state", "default", "other", **params)["swarms"]
+    assert len(prompts) == 1
+    view = client.get(endpoint, params=params)
+    assert "private brief" not in view.text and "Recorded" not in view.text
+    follow = dict(action="swarm_message", swarm=link["swarm"], member=member["id"], checkout_id=body["checkout_id"], previous=first["turn_id"],
+                  request_id="again", mode="ask", message="diagnose again", **params)
+    for bad in ({"topic": "other"}, {"member": "bad"}, {"channel": "ch-bad"}, {"checkout_id": "other"}, {"mode": "execute"}):
+        assert client.post(TEAM, json={**follow, **bad}).status_code in (400, 404, 409)
+    _, second, _ = complete(client, follow)
+    assert client.post(TEAM, json=follow).json()["replayed"] and len(prompts) == 2
+    assert "Recorded" in prompts[-1]
+    assert client.post(TEAM, json={**follow, "request_id": "stale"}).status_code == 409
+    assert client.post(TEAM, json={**follow, "message": "changed"}).status_code == 409
+    store = AgentTurnStore(linked.parent / "state")
+    assert store.get(second["turn_id"])["request"]["payload"]["permission_profile"] == "read_only"
+    assert client.post(TEAM, json=dict(action="swarm_archive", swarm=link["swarm"], request_id="end")).is_success
+    assert client.post(TEAM, json={**follow, "request_id": "after", "previous": second["turn_id"]}).status_code == 409
+    archived = client.get(endpoint, params=params).json()["swarms"][0]
+    assert archived["archived"] and archived["members"][0]["history"][-1]["message"] == "diagnose again"
+    assert len(prompts) == 2
+
+
+def test_swarm_existing_channel_and_writer_role(lab):
+    from zf.web.agent_turn_store import AgentTurnStore
+
+    client, body, prompts, linked = lab
+    member, first, _ = complete(client, body)
+    result = client.post("/api/actions/channel.create", json={"name": "Delivery"})
+    assert result.is_success
+    bind = dict(action="swarm_bind", channel=result.json()["channel_id"], request_id="join",
+                label="Search", topic="main", roster=[member["id"]])
+    for bad in ({"topic": "invalid"}, {"roster": ["foreign"]}, {"channel": "ch-bad"}):
+        assert client.post(TEAM, json={**bind, **bad}).status_code in (400, 409)
+    link = client.post(TEAM, json=bind).json()
+    message = dict(action="swarm_message", swarm=link["swarm"], member=member["id"], checkout_id=body["checkout_id"], channel=link["channel"],
+                   topic="main", previous=first["turn_id"], request_id="ask", mode="ask", message="diagnose")
+    _, second, _ = complete(client, message)
+    store = AgentTurnStore(linked.parent / "state")
+    assert store.get(second["turn_id"])["request"]["payload"]["permission_profile"] == "read_only"
+    run = {**message, "mode": "execute", "previous": second["turn_id"], "request_id": "run", "message": "write"}
+    _, third, _ = complete(client, run)
+    assert store.get(third["turn_id"])["request"]["payload"]["permission_profile"] == "isolated_writer"
+    subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=tests@example.invalid",
+                    "commit", "--allow-empty", "-qm", "advance"], cwd=linked, check=True)
+    assert client.post(TEAM, json={**run, "request_id": "drift", "previous": third["turn_id"]}).status_code == 409
+    assert len(prompts) == 3

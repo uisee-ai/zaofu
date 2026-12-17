@@ -125,6 +125,7 @@ import {
 } from "./channelConversationState";
 import { useProjectRequestScope } from "./useProjectRequestScope";
 import { resolveWorkspaceProjectId, resolveWorkspaceProjectPath } from "./workspaceProjectSelection";
+import type { SwarmTarget } from "../components/main-bot/useAgentTeam";
 import { ChannelRoute, MainBotRoute, ProjectionRoute, TaskReaderRoute, TracesRoute } from "./lazyRoutes";
 import { CommandPaletteMainBotSection } from "../components/main-bot/CommandPaletteMainBotSection";
 import type { TerminalHandoffRequest } from "../components/terminal/TerminalDrawer";
@@ -226,7 +227,7 @@ const LOCAL_AGENT_STREAM_EVENTS = new Set([
 const BEHAVIOR_LOOP_QUERY_KEYS = new Set(["layout", "lens", "loop_id", "stage", "node_id", "v", "request", "expected_run", "workflow_node"]);
 const PAGE_QUERY_KEYS: Partial<Record<PageId, ReadonlySet<string>>> = {
   project: new Set(["agent", "agent_thread", "agent_request"]),
-  channels: new Set(["thread", "question", "preview", "reader"]),
+  channels: new Set(["thread", "question", "preview", "reader", "swarm"]),
   workflows: new Set(["request", "graph", "node", "expected_run"]),
   inbox: new Set(["plan"]),
   automations: new Set(["occurrence"]),
@@ -625,6 +626,7 @@ export function App() {
   const [terminalHandoff, setTerminalHandoff] = useState<TerminalHandoffRequest | null>(null);
   const [mainBotTargetThread, setMainBotTargetThread] = useState<{ threadId: string; nonce: number }>({ threadId: "", nonce: 0 });
   const [stashProject, setStashProject] = useState("");
+  const [swarmTarget, setSwarmTarget] = useState<SwarmTarget>();
   const [mainBotNewChatNonce, setMainBotNewChatNonce] = useState(0);
   const [newChannelOpen, setNewChannelOpen] = useState(false);
   const [newChannelDraft, setNewChannelDraft] = useState<NewChannelDraft>(() => emptyNewChannelDraft());
@@ -2284,6 +2286,8 @@ export function App() {
               events={events}
               consumeTerminalQuote={consumeTerminalQuote}
               onNeedsYouCountChange={setMainBotNeedsYouCount}
+              swarmTarget={swarmTarget?.project===activeProjectId
+                ? {...swarmTarget, consumed:()=>setSwarmTarget(undefined)} : undefined}
               externalThreadId={mainBotTargetThread.threadId}
               externalThreadNonce={mainBotTargetThread.nonce}
               externalNewChatNonce={mainBotNewChatNonce}
@@ -2346,6 +2350,11 @@ export function App() {
                 onAddAgent={openAddAgentModal}
                 onNewChannel={() => setNewChannelOpen(true)}
                 onOpenChannel={openChannel}
+                onOpenTeam={target=>{
+                  setSwarmTarget(target);
+                  setMainBotTargetThread(cur=>({threadId:target.parent,nonce:cur.nonce+1}));
+                  setPage("chat");
+                }}
                 onPostMessage={(text, refs, ingress) => submitChannelMessage(text, refs, ingress)}
                 onDrainReplies={() => drainChannelReplies()}
                 onGenerateOwnerReport={(threadId) => channelActions.generateOwnerReport(threadId)}
