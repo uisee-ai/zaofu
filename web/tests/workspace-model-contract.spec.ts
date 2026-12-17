@@ -17,16 +17,25 @@ test.beforeEach(async ({ page }) => {
   } }));
 });
 
-test("Claude Kanban shows the Profile default and retains a selected model", async ({ page }) => {
-  await page.goto("/?project=ui-review&page=board");
-  await page.getByRole("button", { name: "Open zaofu" }).click();
-  const trigger = page.getByRole("button", { name: "Model and thinking effort" });
-  await expect(trigger).toContainText(kimi);
-  await trigger.click();
-  await page.getByRole("button", { name: "Choose model" }).click();
-  await page.getByRole("button", { name: gpt }).click();
-  await expect(trigger).toContainText(gpt);
-});
+for (const width of [1280, 390]) {
+  test(`Claude Kanban shows the Profile default and retains a selected model at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 720 });
+    await page.goto("/?project=ui-review&page=board&task=UI-101");
+    const chat = page.getByRole("region", { name: "Task conversation" });
+    const trigger = chat.getByRole("button", { name: "Model and thinking effort" });
+    await expect(trigger).toContainText(kimi);
+    await trigger.click();
+    const menu = chat.getByRole("dialog", { name: "Model and thinking effort" });
+    await menu.getByRole("button", { name: "Choose model" }).click();
+    await menu.getByRole("button", { name: gpt }).click();
+    await expect(trigger).toContainText(gpt);
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await expect(trigger).toBeFocused();
+    await page.reload();
+    await expect(trigger).toContainText(gpt);
+  });
+}
 
 test("Web Terminal sends the selected model and shows a budget refusal", async ({ page }) => {
   let requested = "";
