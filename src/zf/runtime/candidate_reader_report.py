@@ -172,3 +172,53 @@ def validate_integration_readers(
     if set(by_role) != {row["role_instance"] for row in spec["candidate_reader_assignments"]}:
         raise ValueError("Candidate integration has incomplete assigned Reader coverage")
     return [by_role[role] for role in sorted(by_role)]
+
+
+def refactor_reader_report(
+    state: Path, refs: Sequence[Mapping[str, Any]], *, spec: Mapping[str, Any], expected: Mapping[str, str],
+    package_digest: str, freeze_id: str, fanout_id: str,
+) -> dict:
+    """Join a local Refactor's admitted journey partitions without replacing any Reader judgment."""
+    from zf.runtime.product_acceptance import PRODUCT_ACCEPTANCE_REPORT_SCHEMA, validate_product_acceptance_report
+
+    provider = spec.get("provider_qualification") or {}
+    if (spec.get("flow_kind") != "refactor" or provider.get("required_for_goal") or provider.get("providers")
+            or not freeze_id or not fanout_id or not package_digest or not refs):
+        raise ValueError("local Refactor parity requires a frozen Reader batch without provider qualification")
+    owners = {}
+    journeys = []
+    verdicts = set()
+    if any(not isinstance(ref, Mapping) or not ref.get("ref") or not ref.get("sha256") for ref in refs):
+        raise ValueError("Refactor parity requires digest-pinned Reader controls")
+    for ref in sorted(refs, key=lambda item: str(item["ref"])):
+        body = hydrate_sidecar_ref(state, ref).payload
+        role = body.get("role_instance")
+        scope = body.get("candidate_reader_scope") or {}
+        if (not role or role in owners or body.get("fanout_id") != fanout_id
+                or body.get("schema_version") != "verification-result.v1" or body.get("flow_kind") != "refactor"
+                or body.get("output_profile_id") != "candidate-verify" or body.get("execution_status") != "completed"
+                or body.get("verdict") != "passed" or scope.get("candidate_event_id") != freeze_id
+                or body.get("plan_artifact_package_digest") != package_digest
+                or any(not v or body.get(k) != v for k, v in expected.items())):
+            raise ValueError("Refactor Reader result is duplicate, stale or nonpassing")
+        _verify_assignment(spec, scope, role, expected["target_commit"], package_digest)
+        owners[role] = {"role_instance": role, "ref": ref["ref"], "sha256": ref["sha256"]}
+        part = body.get("candidate_reader_journeys") or {}
+        if not part and not scope["journey_ids"]:
+            continue
+        validate_product_acceptance_report(part, spec=scoped_journey_spec(spec, scope), expected=expected)
+        if part["verdict"] != body["verdict"] or part.get("provider_qualification_receipts"):
+            raise ValueError("Refactor Reader journey verdict or provider scope differs")
+        verdicts.add(part["verdict"])
+        journeys.extend(part["journey_results"])
+    assigned = spec.get("candidate_reader_assignments") or []
+    if (len(assigned) != len(owners) or set(owners) != {row["role_instance"] for row in assigned}
+            or len(verdicts) != 1 or not journeys):
+        raise ValueError("Refactor parity has incomplete Reader coverage")
+    report = {
+        **expected, "schema_version": PRODUCT_ACCEPTANCE_REPORT_SCHEMA, "verdict": verdicts.pop(),
+        "journey_results": journeys, "provider_qualification_receipt_refs": [],
+        "candidate_reader_result_refs": [owners[role] for role in sorted(owners)],
+    }
+    validate_product_acceptance_report(report, spec=spec, expected=expected)
+    return report

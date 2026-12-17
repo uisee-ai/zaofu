@@ -1,4 +1,6 @@
 """Follow a Goal's successful Candidate and Discovery publications to their admitted inputs."""
+from typing import Mapping, Sequence
+
 from zf.core.events import ZfEvent
 from zf.core.events.module_parity import is_module_parity_scan_completed_event
 from zf.runtime.candidate_reader_report import reader_fanout_trigger
@@ -67,7 +69,46 @@ def current_judge_admissions(events: list[ZfEvent], source: ZfEvent, *, run: str
             **({"advisory": advisory} if advisory else {})}
 
 
-def _discovery_admissions(events: list[ZfEvent], by_id: dict[str, ZfEvent], source: ZfEvent,
+def admitted_parity_bridge(
+    events: Sequence[ZfEvent], by_id: Mapping[str, ZfEvent], request: ZfEvent, publication: str,
+) -> bool:
+    """Prove the single admitted Refactor Verify bridge between the batch and the parity request."""
+    batch = by_id.get(publication)
+    bridge = by_id.get(request.causation_id)
+    if (not batch or batch.type != "test.passed" or batch.origin != "kernel"
+            or not bridge or bridge.type != "verify.passed" or bridge.origin != "kernel"
+            or request.payload.get("source_event_id") != bridge.id
+            or bridge.payload.get("stage_id") != "flow-verify-bridge"
+            or bridge.payload.get("child_count") != 1 or bridge.payload.get("status") != "completed"):
+        return False
+    identity = ("candidate_ref", "candidate_head_commit", "target_commit",
+                "task_map_generation", "plan_artifact_package_digest")
+    run = batch.payload.get("workflow_run_id") or batch.correlation_id
+    for edge in (bridge, request):
+        if (not run or (edge.payload.get("workflow_run_id") or edge.correlation_id) != run
+                or any(not batch.payload.get(k) or batch.payload[k] != edge.payload.get(k) for k in identity)):
+            return False
+    fanout = bridge.payload.get("fanout_id")
+    starts = [e for e in events if e.type == "fanout.started" and e.origin == "kernel"
+              and e.payload.get("fanout_id") == fanout]
+    if not fanout or len(starts) != 1:
+        return False
+    start = starts[0]
+    config = start.payload.get("aggregate") or {}
+    if (not events.index(batch) < events.index(start) < events.index(bridge) < events.index(request)
+            or start.causation_id != batch.id or start.payload.get("trigger_event_id") != batch.id
+            or start.payload.get("stage_id") != "flow-verify-bridge"
+            or start.payload.get("topology") != "fanout_reader" or config.get("mode") != "wait_for_all"
+            or config.get("success_event") != bridge.type
+            or config.get("child_success_event") != "verify.bridge.child.completed"):
+        return False
+    try:
+        return len(_discovery_admissions(events, by_id, bridge, batch, fanout, ())) == 1
+    except JudgeAdmissionError:
+        return False
+
+
+def _discovery_admissions(events: Sequence[ZfEvent], by_id: Mapping[str, ZfEvent], source: ZfEvent,
                           request: ZfEvent, fanout: str, required_specialists: tuple[dict, ...]) -> list[str]:
     aggregate = by_id.get(source.causation_id)
     if (not aggregate or aggregate.origin != "kernel" or aggregate.type != "fanout.aggregate.completed"

@@ -205,3 +205,52 @@ def test_frozen_cross_task_check_requires_reader_assignment_and_own_receipt(tmp_
     assert bool(bound.issues) == (fault != "success")
     if fault == "success":
         assert bound.payload["candidate_reader_scope"] == scope
+
+
+@pytest.mark.parametrize("fault", ["", "wrong-freeze", "stale-target", "duplicate", "missing",
+                                    "nonpassing", "missing-journey", "wrong-plan", "other-flow", "providers"])
+def test_refactor_parity_unions_only_complete_frozen_reader_evidence(tmp_path, plan, fault):
+    from zf.runtime.candidate_reader_report import refactor_reader_report
+
+    spec, package, descriptor = plan
+    spec["flow_kind"] = "refactor"
+    expected = {k: v for k, v in product._report(descriptor).items() if k in (
+        "workflow_run_id", "task_map_generation", "target_commit", "candidate_ref",
+        "product_acceptance_spec_ref", "product_acceptance_spec_digest")}
+    refs = []
+    for role in ("behavior", "boundary"):
+        result, op = _reader(plan, role, "freeze")
+        result.payload["flow_kind"] = "refactor"
+        result.payload["output_profile_id"] = "candidate-verify"
+        if fault == "nonpassing" and role == "boundary":
+            result.payload["verdict"] = "rejected"
+        out = bind_product_acceptance_report(result, state_dir=tmp_path, operation=op, source_event_id=role)
+        assert not out.issues
+        refs.append(out.descriptor)
+    if fault == "duplicate":
+        refs.append(refs[0])
+    if fault == "missing":
+        refs.pop()
+    if fault == "missing-journey":
+        spec["user_journeys"].append(dict(spec["user_journeys"][0], journey_id="unseen"))
+    if fault == "stale-target":
+        expected["target_commit"] = "b" * 40
+    if fault == "other-flow":
+        spec["flow_kind"] = "prd"
+    if fault == "providers":
+        spec["provider_qualification"]["required_for_goal"] = True
+    def assemble():
+        return refactor_reader_report(
+            tmp_path, refs, spec=spec, expected=expected, freeze_id="other" if fault == "wrong-freeze" else "freeze",
+            package_digest="x" if fault == "wrong-plan" else package["sha256"], fanout_id="readers",
+        )
+    if fault:
+        with pytest.raises(ValueError):
+            assemble()
+    else:
+        report = assemble()
+        assert report["verdict"] == "passed"
+        assert [r["journey_id"] for r in report["journey_results"]] == ["journey-create"]
+        assert {r["sha256"] for r in report["candidate_reader_result_refs"]} == {r["sha256"] for r in refs}
+        refs.reverse()
+        assert assemble() == report

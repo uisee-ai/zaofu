@@ -8148,12 +8148,16 @@ def _settle_pending_action_effects(
             and previous.payload.get("request_id") == payload.get("request_id")
         )
         late_goal = None
-        if bound_timeout and payload.get("action") == "fanout-aggregate-rebuild":
-            from zf.runtime.goal_closure_rebuild_effect import late_goal_rebuild_closure
-            late_goal = late_goal_rebuild_closure(events, index, previous)
-        correctable_timeout = bound_timeout and (
-            late_goal is not None
-            or (payload.get("action") == "resident-agent-reprompt"
+        if payload.get("action") == "fanout-aggregate-rebuild" and (
+            not previous or previous.type == RUN_MANAGER_ACTION_EFFECT_FAILED
+        ):
+            from zf.runtime.goal_closure_rebuild_effect import late_goal_rebuild_closure, parity_rebuild_closure
+
+            late_goal = parity_rebuild_closure(events, index, previous)
+            if bound_timeout and not late_goal:
+                late_goal = late_goal_rebuild_closure(events, index, previous)
+        correctable_timeout = late_goal is not None or bound_timeout and (
+            (payload.get("action") == "resident-agent-reprompt"
                 and payload.get("request_kind") == "recovery_diagnosis")
             or ((payload.get("action") == "child-rebuild" or
                  (payload.get("action") == "orchestrator-rework-triage" and payload.get("request_id")))
@@ -8186,8 +8190,10 @@ def _settle_pending_action_effects(
                 terminal_by_id.add(effect_id)
                 settled += 1
                 continue
+        parity_effect = (payload.get("action") == "fanout-aggregate-rebuild"
+                         and "module.parity.closed" in (payload.get("expected_event_types") or ()))
         recovery_event_type = {
-            "goal_closure_identity_invalid": "flow.goal.closed",
+            "goal_closure_identity_invalid": "module.parity.closed" if parity_effect else "flow.goal.closed",
             "goal_closure_aggregate_schema_failed": "goal.closure.synthesized",
         }.get(str(payload.get("failure_class") or ""))
         if (
@@ -8198,7 +8204,7 @@ def _settle_pending_action_effects(
                 (
                     candidate
                     for candidate in events[index + 1:]
-                    if candidate.type == recovery_event_type
+                    if not parity_effect and candidate.type == recovery_event_type
                     and _effect_event_matches_scope(candidate, payload)
                 ),
                 None,
@@ -8224,6 +8230,8 @@ def _settle_pending_action_effects(
                 settled += 1
                 continue
         expected = set(_string_list(payload.get("expected_event_types")))
+        if parity_effect:
+            expected.discard("module.parity.closed")  # Only the exact rebuild ancestry can settle this effect.
         failures = set(_string_list(payload.get("failure_event_types")))
         required_sequence = payload.get("required_sequence")
         required_sequence = (
@@ -10538,7 +10546,10 @@ def _semantic_event_diagnostic_action(
             "aggregate_source_event_id": str(
                 payload.get("source_event_id") or ""
             ),
-            "effect_expected_events": ["flow.goal.closed"],
+            "effect_expected_events": [
+                "module.parity.closed" if payload.get("source_event_type") == "module.parity.scan.completed"
+                else "flow.goal.closed"
+            ],
             "effect_failure_events": ["goal.closure.identity.invalid"],
         })
     return action
