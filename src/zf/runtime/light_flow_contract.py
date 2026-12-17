@@ -41,7 +41,7 @@ def inherit_integration_requirement(
 
 def inherit_light_task_contract(
     task_map: dict[str, Any], *, task_store: Any, task_id: str,
-    source_refs: Mapping[str, Any],
+    source_refs: Mapping[str, Any], request_id: str = "",
 ) -> None:
     expected = str(source_refs.get('task_contract_digest') or '')
     task = task_store.get(task_id) if task_store is not None and task_id else None
@@ -51,6 +51,11 @@ def inherit_light_task_contract(
         return  # Legacy entry without a tracked Task keeps its existing contract.
     source = task.contract
     target = task_map['tasks'][0]
+    if source.handoff_snapshot_ref:
+        if not expected or not request_id:
+            raise ValueError("IssueFlow requires a bound root task and run")
+        target["source_refs"] = {**source_refs, "issue_handoff_task": task.id,
+                                 "issue_handoff_request": request_id}
     if source.scope:
         target['allowed_paths'] = list(source.scope)
         target['allowed_paths_reason'] = 'single slice inherits the canonical root Task write scope'

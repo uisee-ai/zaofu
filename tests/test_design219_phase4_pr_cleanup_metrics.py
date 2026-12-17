@@ -240,3 +240,36 @@ def test_post_ship_unreviewed_guard_and_anti_vanity_metrics(tmp_path: Path) -> N
     resp = client.get("/api/projects/default/deliveries/metrics")
     assert resp.status_code == 200
     assert resp.json()["background_spend_usd"] == 12.5
+
+
+@pytest.mark.parametrize("policy,local", [
+    ("uncommitted", ".env.local"),
+    ("uncommitted", "notes/.env"),
+    ("any_local_files", "cache.bin"),
+    ("uncommitted", None),
+])
+def test_cleanup_protects_ignored_local_files_and_unrelated_checkout(tmp_path, policy, local):
+    repo, checkout, state = tmp_path / "project", tmp_path / "linked", tmp_path / "state"
+    repo.mkdir()
+    _init_repo(repo)
+    _git(repo, "branch", "delivered")
+    branch = "delivered" if local else "unrelated"
+    if not local:
+        _git(repo, "branch", branch)
+    _git(repo, "worktree", "add", str(checkout), branch)
+    if local:
+        with (repo / ".git/info/exclude").open("a") as exclusions:
+            exclusions.write(f"\n{local}\n")
+        (checkout / local).parent.mkdir(exist_ok=True)
+        (checkout / local).write_text("preserve")
+    cfg = ZfConfig()
+    cfg.runtime.git.cleanup_keep_when = policy
+    service = ShipService(state_dir=state, project_root=repo, config=cfg, event_log=EventLog(state / "events.jsonl"))
+    result = service.cleanup_after_ship(branch="delivered", target_branch="main", worktree_path=checkout)
+    assert not result.ok and result.status == "merged_not_closed"
+    assert _git(checkout, "branch", "--show-current") == branch
+    assert _git(repo, "rev-parse", "delivered") == _git(repo, "rev-parse", "main")
+    if local:
+        assert (checkout / local).read_text() == "preserve"
+        (checkout / local).unlink()
+        assert service.cleanup_after_ship(branch="delivered", target_branch="main", worktree_path=checkout).ok

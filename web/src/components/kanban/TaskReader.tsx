@@ -3,6 +3,7 @@ import { ArrowLeft, PanelRightOpen, Pencil } from "lucide-react";
 import type { ActionResponse, Task, TaskDetail } from "../../api/types";
 import { asRecord, asStringArray, textValue } from "../../app/shared";
 import { taskIsEffectivelyTerminal } from "../../lib/task-display";
+import { TaskFollowup } from "./TaskFollowup";
 import { TaskReadingBody } from "./TaskReadingBody";
 import { TaskProperties } from "./TaskProperties";
 import { TaskEditPanel } from "./TaskEditPanel";
@@ -85,6 +86,7 @@ export function TaskReader(props: Props) {
           </Suspense>}
           <TaskReadingBody contract={contract} title={task.title} objective={detail?.handoff_summary?.objective} />
           <TaskResults detail={detail} projectId={projectId} />
+          {detail && <TaskFollowup task={task} projectId={projectId} contract={contract} actionReady={props.actionReady} onOpenTask={onOpenTask} />}
           {detail?.handoff_summary && <HandoffBindingDetails summary={detail.handoff_summary} />}
         </> : !loadError && <p role="status">正在读取任务…</p>}
         <TaskSkillEvaluationDisclosure key={JSON.stringify([projectId, selectedTaskId])} taskId={selectedTaskId} projectId={projectId} />

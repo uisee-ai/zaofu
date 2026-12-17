@@ -58,7 +58,7 @@
 .plan-preview-overlay.is-focused .plan-product-nav,
 .plan-preview-overlay.is-focused .plan-preview-context,
 .plan-preview-overlay.is-focused .plan-preview-toolbar > div:first-child > span,
-.plan-preview-overlay.is-focused .plan-preview-toolbar-actions > :not([data-reading-mode]):not([title="Close preview"]) { display: none; }
+.plan-preview-overlay.is-focused .plan-preview-toolbar-actions > :not([data-reading-mode]):not([data-close-preview]) { display: none; }
 .plan-preview-overlay.is-focused .plan-preview-body { grid-template-columns: minmax(0, 1fr); }
 .plan-preview-overlay.is-focused .plan-preview-toolbar { min-height: 48px; padding: 10px 24px; flex-direction: row; align-items: center; }
 .plan-preview-overlay.is-focused .plan-preview-toolbar-actions { width: auto; flex-wrap: nowrap; }

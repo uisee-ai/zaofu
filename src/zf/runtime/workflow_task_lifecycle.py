@@ -110,7 +110,7 @@ def activate_workflow_managed_task(
         )
         if rotation_event is None:
             return None
-    elif task.status != "backlog":
+    elif task.status not in {"backlog", "ready"}:
         return None
 
     existing = _lifecycle_event(

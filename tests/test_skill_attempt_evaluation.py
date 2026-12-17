@@ -406,3 +406,72 @@ def test_blocked_contract_records_missing_ac_and_independent_unknown(tmp_path):
         "business_verdict_independently_confirmed": "unknown",
     }
     assert card["score"]["denominator"] == 3
+
+
+def test_empty_cards_explain_scoped_dispatches_without_credit(tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from zf.core.events.log import EventLog
+    from zf.runtime.skill_evaluation_projection import SkillEvaluationObserver
+    from zf.web.artifact_query_routes import build_artifact_query_router
+
+    state = tmp_path / "state"
+    state.mkdir()
+    observer = SkillEvaluationObserver(state, tmp_path, None)
+    log = EventLog(state / "events.jsonl")
+    app = FastAPI()
+    app.include_router(build_artifact_query_router(state_dir=state, project_root=tmp_path, config=None))
+    client = TestClient(app)
+    url = "/api/tasks/go-package/skill-evaluations"
+    assert client.get(url).json() == {"cards": []}
+    assert not (state / "projections").exists()
+    i = identity()
+    fake = event("fanout.child.dispatched", i)
+    fake.origin = "worker"
+    log.append(fake)
+    log.append(event("fanout.child.dispatched", {"task_id": "other"}))
+    log.append(event("task.pipeline.stage.dispatched", i, output_profile_id="implementation"))
+    observer.poll()
+    assert client.get(url).json() == {"cards": []}
+    log.append(event("fanout.child.dispatched", i, role_instance="fix-lane-0"))
+    observer.poll()
+    assert client.get(url).json() == {"cards": [], "observed_dispatch": "fanout"}
+    log.append(dispatch(i))
+    observer.poll()
+    log.append(event("fanout.child.dispatched", i))
+    observer = SkillEvaluationObserver(state, tmp_path, None)
+    observer.poll()
+    assert client.get(url + "?history=true").json() == {"cards": [], "observed_dispatch": "task-verify"}
+    log.append(event("workflow.operation.cancelled", i))
+    observer.poll()
+    data = client.get(url).json()
+    assert "observed_dispatch" not in data
+    assert data["cards"][0]["task_outcome"] == "cancelled"
+    assert data["cards"][0]["score"]["percent"] is None
+
+
+def test_probe_evidence_distinguishes_unknown_from_conflicting_and_confirmed():
+    from types import SimpleNamespace
+    from zf.runtime.skill_attempt_evidence import probe_agreement
+
+    path = "artifacts/task-handoffs/tool-output/" + "a" * 64 + ".json"
+    run = {**identity(), "target_commit": "abc"}
+    proof = {"binding": identity(), "source_ref": {}, "command": "check",
+             "claims_status": "provider_observation_unverified"}
+    reader = SimpleNamespace(object=lambda _: proof, hydrate=lambda _: "ok")
+    probe = dict(command="check", exit_code=0, target_commit="abc", evidence_refs=[path])
+
+    def check():
+        return probe_agreement(reader, run, {"probe_receipts": [probe]})
+
+    assert check() == [(path, None)]
+    proof.update(exit_code=0, target_commit="abc")
+    assert check() == [(path, None)]
+    proof.update(claims_status="host_execution_fact_not_product_verdict")
+    assert check() == [(path, True)]
+    proof["exit_code"] = False
+    assert check() == [(path, None)]
+    proof["target_commit"] = "stale"
+    assert check() == [(path, False)]
+    proof.update(target_commit="abc", exit_code=1)
+    assert check() == [(path, False)]

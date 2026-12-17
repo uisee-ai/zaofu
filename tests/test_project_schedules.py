@@ -96,6 +96,17 @@ def test_schedule_preview_uses_civil_time_and_has_no_side_effects():
         future(dict(d, cron="* * *"), NOW)
 
 
+def test_hourly_view_ignores_cron_slots_before_activation(tmp_path):
+    service = project(tmp_path)
+    try:
+        save(service, mode="cron", cron="0 12 * * *", timezone="UTC")
+        assert sum(service.view(NOW - timedelta(days=1))["hours"]) == 0
+        assert sum(service.view(NOW - timedelta(hours=12))["hours"]) == 1
+        assert service.view(NOW)["hours"][11] == 1
+    finally:
+        service.close()
+
+
 def test_duplicate_manual_restart_and_concurrent_timer(tmp_path):
     service = project(tmp_path)
     j = save(service)

@@ -233,6 +233,10 @@ def discovery_follows_publication(
         explicit = request.payload.get("verification_event_id")
         if explicit or request.causation_id == publication:
             return (explicit or request.causation_id) == publication
+        if request_type == "verify.parity_scan.requested":
+            from zf.runtime.goal_judge_admissions import admitted_parity_bridge
+
+            return admitted_parity_bridge(events, by_id, request, publication)
         if request_type != "flow.discovery.requested" or request.payload.get("source_event_id") != publication:
             return False
         failure = by_id.get(request.causation_id)

@@ -57,6 +57,16 @@ def _adapter(provider):
     return CodexHeadlessBackend() if provider == "codex" else ClaudeHeadlessBackend()
 
 
+def manual_admission_error(service, job):
+    """Probe only on explicit admission, never during a dashboard read."""
+    profile = resolve_profile(service.policy, job)
+    backend = _adapter(profile["provider"])
+    probe = getattr(backend, "read_only_preflight_error", None)
+    if probe and probe(service.root):
+        return "sandbox_preflight_failed"
+    return ""
+
+
 def _inputs(service, job, profile, previous):
     materials = []
     for key in job["assets"]:
@@ -145,6 +155,8 @@ def analyze(service, job, row, history):
         run_id=row["occurrence"],
         project_id=service.project_id,
     )
+    if getattr(result, "sandbox_preflight_failed", False):
+        return {"status": "waiting", "reason": "sandbox_preflight_failed"}
     if result.fallback_reason or (
         session and (not result.resumed or session != result.provider_session_id)
     ):

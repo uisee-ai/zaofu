@@ -51,7 +51,7 @@ export function allBoardTasks(
 
 
 export function formatUsd(value: number | undefined): string {
-  return `$${(value ?? 0).toFixed(4)}`;
+  return value == null ? "—" : `$${value.toFixed(4)}`;
 }
 
 

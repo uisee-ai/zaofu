@@ -167,7 +167,10 @@ def build_plan_preview(
         })
     content_kind = ("full_plan" if plan_ref else "digest_only") if markdown else "unavailable"
     digest_markdown, _, _ = _plan_markdown(state_dir, project_root=project_root, refs=[digest_ref])
-    task_map_digest = next((p["sha256"] for p in artifacts if p["name"] == "task_map"), "")
+    map_port = next((p for p in artifacts if p["name"] == "task_map"), None)
+    task_map_digest = map_port["sha256"] if map_port else ""
+    if map_port:
+        task_map_ref = map_port["ref"]
     task_map_summary = _task_map_summary(
         state_dir,
         project_root=project_root,
@@ -356,6 +359,17 @@ def plan_preview_available(
     return _first_existing_ref(state_dir, project_root=project_root, refs=refs) is not None
 
 
+def _preview_criteria(task: dict[str, Any]) -> list[dict[str, Any]]:
+    from zf.runtime.task_contract_snapshot import criterion_text
+
+    raw = task.get("acceptance_criteria") or task.get("acceptance") or []
+    rows = raw if isinstance(raw, list) else [raw]
+    return [
+        {**(item if isinstance(item, dict) else {}), "statement": criterion_text(item)}
+        for item in rows if isinstance(item, dict) or (isinstance(item, str) and item.strip())
+    ]
+
+
 def _task_map_summary(
     state_dir: Path,
     *,
@@ -385,7 +399,14 @@ def _task_map_summary(
         validation = validation if isinstance(validation, dict) else {}
         commands = validation.get("commands")
         commands = commands if isinstance(commands, list) else []
-        verification = str(task.get("verification") or "")
+        raw_verification = task.get("verification")
+        if isinstance(raw_verification, list):
+            verification = "\n".join(
+                str(item.get("command") or "") if isinstance(item, dict) else str(item)
+                for item in raw_verification
+            )
+        else:
+            verification = str(raw_verification or "")
         if not verification:
             verification = "\n".join(
                 str(command.get("command") or "")
@@ -396,7 +417,7 @@ def _task_map_summary(
             "task_id": str(task.get("task_id") or task.get("id") or ""),
             "title": str(task.get("title") or task.get("summary") or ""),
             "root_owner_class": str(task.get("root_owner_class") or ""),
-            "owner_role": str(task.get("owner_role") or ""),
+            "owner_role": str(task.get("owner_role") or task.get("role") or ""),
             "wave": str(task.get("wave") or ""),
             "blocked_by": ", ".join(
                 str(item)
@@ -408,10 +429,7 @@ def _task_map_summary(
             "source_key": str(task.get("source_key") or ""),
             "source_ref": str(task.get("source_ref") or ""),
             "source_excerpt": str(task.get("source_excerpt") or ""),
-            "acceptance_criteria": [
-                item for item in task.get("acceptance_criteria", [])
-                if isinstance(item, dict)
-            ],
+            "acceptance_criteria": _preview_criteria(task),
             "owner_decision_ids": [
                 str(item) for item in task.get("owner_decision_ids", [])
             ],

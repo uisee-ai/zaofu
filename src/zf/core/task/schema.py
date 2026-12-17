@@ -153,13 +153,17 @@ class TaskContract:
     #    "test":   {"enabled": False}}
     # Empty dict = inherit yaml default verbatim (current behavior).
     quality_gates_override: dict = field(default_factory=dict)
+    # Kernel-issued snapshot and digest of the approved L1 handoff manifest.
+    handoff_snapshot_ref: str = ""
+    handoff_context_digest: str = ""
 
 
 def task_contract_identity_payload(contract: TaskContract) -> dict[str, Any]:
     """Preserve legacy identities when additive source conditions are absent."""
     payload = asdict(contract)
-    if not payload["constraints"]:
-        payload.pop("constraints")
+    for key in ("constraints", "handoff_snapshot_ref", "handoff_context_digest"):
+        if not payload[key]:
+            payload.pop(key)
     return payload
 
 

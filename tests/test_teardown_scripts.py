@@ -20,12 +20,15 @@ def test_zf_run_teardown_uses_stop_fast_without_direct_event_append():
 
 
 def test_scoped_fast_teardown_runbook_bans_process_name_kill():
-    runbook = ROOT / "docs" / "manual" / "scoped-fast-teardown.md"
-    text = runbook.read_text(encoding="utf-8")
+    for runbook in (
+        ROOT / "docs" / "manual" / "scoped-fast-teardown.md",
+        ROOT / "docs" / "manual" / "operations" / "scoped-fast-teardown.md",
+    ):
+        text = runbook.read_text(encoding="utf-8")
 
-    assert "zf stop --fast" in text
-    assert "Do not use `pkill`" in text
-    assert "No script should append directly to `events.jsonl`" in text
+        assert "zf stop --fast" in text
+        assert "Do not use `pkill`" in text
+        assert "No script should append directly to `events.jsonl`" in text
 
 
 def test_three_workflow_e2e_defaults_to_controller_v3_with_explicit_legacy_mode():

@@ -180,7 +180,7 @@ export function CheckoutService({ project, thread, checkout: selected, branch, o
             <button type="button" disabled={busy} onClick={() => setPending(undefined)}>{t("Cancel")}</button>
           </footer>
         </> : <>
-          {!data.start.command && <p>{t("Add scripts.dev or scripts.start to package.json to run a service. You can keep editing.")}</p>}
+          {!data.start.command && <p>{t("No launch command detected for this worktree. Auto-detection checks package.json for dev or start. For other projects, run the project command in a terminal. The Dashboard stays available.")}</p>}
           {!data.ready && data.required.length > 0 && <code>{data.required.join(", ")}</code>}
           <footer>
             <button type="button" disabled={busy || disabled || data.running || !!data.setup_issue} onClick={() => void act("prepare")}>{t("Prepare environment")}</button>

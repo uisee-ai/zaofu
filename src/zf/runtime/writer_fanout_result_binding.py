@@ -10,6 +10,32 @@ from zf.runtime.writer_contract_handoff import (
 
 
 class WriterFanoutResultBindingMixin(WriterContractHandoffMixin):
+    def _adopted_writer_lane(self, source: dict, target: dict, stage_id: str) -> str:
+        """Bind a queued replacement to the original writer's verified lane."""
+        if target.get("lane_id"):
+            return str(target["lane_id"])
+        lane_id = str(source.get("lane_id") or "")
+        if not lane_id or target.get("assignment_strategy") != "affinity_stage_slots":
+            return ""
+        for key in ("task_id", "assignment_strategy", "lane_profile", "stage_slot"):
+            if not target.get(key) or target[key] != source.get(key):
+                return ""
+        if source.get("affinity_tag") != target.get("affinity_tag"):
+            return ""
+        stage = self._fanout_stage_by_id(stage_id)
+        assignment = getattr(stage, "assignment", None)
+        if (
+            getattr(assignment, "lane_profile", "") != target["lane_profile"]
+            or getattr(assignment, "stage_slot", "") != target["stage_slot"]
+        ):
+            return ""
+        role = self._fanout_affinity_lane_role(stage, lane_id=lane_id)
+        if role is None or role.instance_id != source.get("role_instance"):
+            return ""
+        if target.get("role_instance") and target["role_instance"] != role.instance_id:
+            return ""
+        return lane_id
+
     def _writer_source_event_already_terminal(self, source_event_id: str) -> bool:
         """Return whether one writer result was already terminally consumed.
 

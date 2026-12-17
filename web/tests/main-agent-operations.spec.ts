@@ -44,7 +44,11 @@ test("handoff requires evidence, CI registration is scoped and analysis goes to 
           tree: "version2", checks: [], history: [],
           handoff: { owner, recipient: owner === "alice" ? browser : "", next_step: "Verify cart", revision: "r1", version: "version2" },
         } });
-      case "ci-list": return r.fulfill({ json: { items: [check] } });
+      case "ci-list": return r.fulfill({ json: { items: [
+        { ...check, id: "unconfirmed", status: "needs_evidence", created_at: "2026-12-17T04:11:00Z",
+          failed_tests: [], source_ref: "", evidence_ref: "", run_id: "run-4" },
+        { ...check, received_at: "2026-12-17T04:12:00Z" },
+      ] } });
       case "ci-wait": return r.fulfill({ json: { ...check, id: "check-2", callback_token: "fixture-only" } });
       case "analyze":
         if (body.model === "gpt-6.2-astra") return r.fulfill({ status: 409, json: {
@@ -71,8 +75,25 @@ test("handoff requires evidence, CI registration is scoped and analysis goes to 
   await button("Accept write access").click();
   await expect(panel).toContainText("This browser");
   expect(sent.at(-1)).toMatchObject({ action: "accept", revision: "r1", version: "version2", checkout_id: "primary" });
+  await page.route("**/actions/task-escalate-from-l1", route => {
+    sent.push(route.request().postDataJSON().payload);
+    return route.fulfill({ json: { ok: true, task_id: "BUG-102", status: "escalated" } });
+  });
+  await panel.getByLabel("Task title").fill("Restore totals");
+  await panel.getByRole("group", { name: "Task type" }).getByText("Bug").click();
+  await panel.getByRole("button", { name: /Confirm handoff/ }).click();
+  await expect(panel.getByRole("link", { name: /BUG-102/ })).toHaveAttribute("href", /task=BUG-102/);
+  expect(sent.at(-1)).toMatchObject({ thread_id: "orders", worktree_path: "/workspace/studio", work_type: "bugfix",
+    handoff_version: "version2", include_untracked: [], workflow_name: "IssueFlow" });
   await button("CI").click();
   await expect(panel).toContainText("run/5/log");
+  await expect(panel.locator('time[datetime="2026-12-17T04:11:00Z"]')).toBeVisible();
+  await expect(panel.locator('time[datetime="2026-12-17T04:12:00Z"]')).toBeVisible();
+  const pending = panel.locator("section").filter({ hasText: "run-4" }).last();
+  await expect(pending).toContainText("Evidence needed");
+  await expect(pending).toContainText("summary");
+  await expect(pending).toContainText("source_ref");
+  await expect(pending).not.toContainText("needs_evidence");
   await panel.locator("summary").click();
   for (const [name, value] of [["Repository (org/repo)", "shop/orders"], ["CI run ID", "run-6"],
     ["Waiting step", "verify"], ["Check name", "integration"]]) {

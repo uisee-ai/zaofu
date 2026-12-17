@@ -344,3 +344,67 @@ def test_claude_read_only_adapters_keep_model_and_effort(tmp_path, monkeypatch):
     assert captured[captured.index("--model") + 1] == kwargs["model"] and "host-default" not in captured
     assert captured[captured.index("--effort") + 1] == "medium"
     assert "host-default" in cli.build_args(thread_id="other")
+
+
+@pytest.mark.parametrize("registered", [False, True])
+def test_escalated_thread_is_read_only_even_without_browser_handoff(order_project, registered):
+    ctx, client = order_project
+    if registered:
+        start(client)
+    checkout = client.get(_API).json()["default_id"]
+    api = "/api/projects/default"
+    thread = "orders"
+    original = _BASE + "/threads/" + thread
+    assert client.post(_BASE + "/threads", headers=_AUTH, json={"thread_id": thread}).status_code == 201
+    (ctx.project_root / "order").write_text("42")
+    result = client.post(api + "/actions/task-escalate-from-l1", headers=_AUTH, json={
+        "project_id": "default", "idempotency_key": "upgrade-orders",
+        "payload": {"thread_id": thread, "title": "Reconcile outstanding orders", "work_type": "feat"},
+    })
+    assert result.status_code == 200, result.text
+    assert result.json()["l1_read_only"]
+    checkpoint = {"checkout_id": checkout, "prompt_preview": "new draft"}
+    queue = {"thread_id": thread, "conversation_id": "kanban-agent:default",
+             "message": "keep editing", "idempotency_key": "queued-after-escalation"}
+    before = client.get(original + "/checkpoints", headers=_AUTH)
+    assert before.status_code == 200
+    denied = client.post(original + "/checkpoints", headers=_AUTH, json=checkpoint)
+    assert denied.status_code == 409 and result.json()["task_id"] in denied.text
+    assert client.post(api + "/webchat/queue", headers=_AUTH, json=queue).status_code == 409
+    request = {"project_id": "default", "thread_key": thread, "message": "keep editing"}
+    assert client.post(api + "/actions/chat-orchestrator", headers=_AUTH, json={
+        "project_id": "default", "payload": request,
+    }).status_code == 409
+    assert client.post("/api/actions/chat-orchestrator", headers=_AUTH, json=request).status_code == 409
+    assert client.get(original + "/checkpoints", headers=_AUTH).json() == before.json()
+    assert client.post(_BASE + "/threads/other/checkpoints", headers=_AUTH, json=checkpoint).status_code == 409
+    queue["thread_id"] = "other"
+    assert client.post(api + "/webchat/queue", headers=_AUTH, json=queue).status_code == 409
+    assert (ctx.project_root / "order").read_text() == "42"
+
+
+
+def test_escalation_respects_browser_ownership_and_requires_a_fresh_preview(order_project):
+    ctx, alice = order_project
+    checkout = alice.get(_API).json()["default_id"]
+    start(alice)
+    view = transfer(alice, checkout)
+    transfer(alice, checkout, "claim", view)
+    other = TestClient(alice.app)
+
+    def submit(client, previous, key):
+        return client.post("/api/projects/default/actions/task-escalate-from-l1", headers=_AUTH, json={
+            "project_id": "default", "idempotency_key": key,
+            "payload": {"title": "Move to IssueFlow", "thread_id": "orders", "checkout_id": checkout,
+                        "handoff_version": previous["version"]},
+        })
+
+    assert submit(other, view, "other-browser").status_code == 403
+    (ctx.project_root / "new.txt").write_text("pending")
+    assert submit(alice, view, "stale-browser").status_code == 409
+    fresh = transfer(alice, checkout)
+    assert not fresh["workflow_task"]
+    assert any(row["path"] == "new.txt" and row["untracked"] for row in fresh["files"])
+    issued = submit(alice, fresh, "owner-browser")
+    assert issued.status_code == 200, issued.text
+    assert transfer(alice, checkout)["workflow_task"] == issued.json()["task_id"]

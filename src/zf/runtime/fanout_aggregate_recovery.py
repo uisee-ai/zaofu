@@ -1,4 +1,5 @@
 """Resume admitted aggregate rebuilds left pending by reversible Run blocking."""
+from zf.core.events.model import ZfEvent
 from zf.runtime.pause_lifecycle import is_dispatch_paused
 from zf.runtime.run_admission import build_run_admission_projection
 from zf.runtime.run_scope import resolve_run_for_event
@@ -63,8 +64,9 @@ def candidate_binding_current(runtime, events, source, run):
     return _git_commit(runtime.project_root, current.payload.get('candidate_ref', '')) == payload['candidate_head_commit']
 
 
-def reconcile_pending_aggregate_rebuilds(runtime) -> None:
-    events = runtime.event_log.read_all()
+def reconcile_pending_aggregate_rebuilds(runtime, *, events: list[ZfEvent] | None = None) -> None:
+    if events is None:
+        events = runtime.event_log.read_all()
     if is_dispatch_paused(runtime.state_dir, events=events):
         return
     cancelled = {event.payload.get('fanout_id') for event in events

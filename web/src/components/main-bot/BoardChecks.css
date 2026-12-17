@@ -12,6 +12,10 @@
 .zb-top {display:flex;align-items:center;gap:10px;margin-bottom:6px}
 .zb-top>div {flex:1}
 .zb-top h2 {display:flex;align-items:center;gap:8px;margin-top:5px;font-size:22px;flex-wrap:wrap}
+.zb-proof .zb-fallback {display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px;margin-top:14px;padding:11px 14px;background:var(--zt-tint);border-radius:10px;font-size:13px;line-height:1.5}
+.zb-fallback strong {color:var(--zt-accent)}
+.zb-fallback span {color:var(--text-secondary)}
+.zb-frame .zb-empty {padding:16px;margin:0;overflow-wrap:anywhere}
 .zb-tabs {display:flex;gap:6px;flex-wrap:wrap;margin:15px 0}
 .zb-proof .zb-tabs [aria-pressed=true] {border-color:color-mix(in srgb,var(--brand) 46%,var(--border));color:var(--zt-accent);background:var(--zt-tint)}
 .zb-layout {display:grid;grid-template-columns:minmax(0,1fr) minmax(230px,26%);gap:24px;align-items:start;border-top:1px solid var(--border);padding-top:20px}

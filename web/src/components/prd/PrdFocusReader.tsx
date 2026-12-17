@@ -8,9 +8,11 @@ import { documentReferences } from "../agent-session/documentReferences";
 import { prdMarkdownPages } from "../channel/prdMarkdownPages";
 import { prdMarkdownView, prdReadingSections, type PrdAudienceView, type PrdViewIndex } from "../channel/prdMarkdownViews";
 import { prdAudienceSections, prdChanges, prdSections, type PrdQuote, type PrdSection } from "./prdReadingModel";
+import { buildPrdBrief, cleanHeading } from "./prdBrief";
+import { PrdBrief } from "./PrdBrief";
 import "./PrdFocusReader.css";
 
-type View = PrdAudienceView | "source" | "full" | "diff";
+type View = "brief" | PrdAudienceView | "source" | "full" | "diff";
 
 export function PrdReadingDialog({ onBack, children }: { onBack: () => void; children: ReactNode }) {
   const { t, preferences } = useUiPreferences();
@@ -63,10 +65,12 @@ export function PrdFocusReader({ doc, conversationId, initialView, changeSummary
   const zh = resolvedLanguage(preferences) === "zh-CN";
   const key = "zf.prd:" + JSON.stringify([doc.project_id, conversationId, doc.thread_id, doc.revision, doc.artifact_digest]);
   const full = useMemo(() => prdSections(doc.markdown, doc.title), [doc]);
+  const brief = useMemo(() => buildPrdBrief(full), [full]);
   const changes = useMemo(() => prdChanges(
     doc.diff_status === "unavailable" ? "" : doc.diff_from_previous || "", full,
   ), [doc, full]);
-  const [view, setView] = useState<View>(() => changes.size && initialView !== "full" ? "diff" : "full");
+  const [view, setView] = useState<View>(() => !initialView && brief ? "brief" :
+    changes.size && initialView !== "full" ? "diff" : "full");
   const [large, setLarge] = useState(() => !!recall("zf.prd.large"));
   const [copied, setCopied] = useState(false);
   const [selection, setSelection] = useState<PrdQuote>();
@@ -77,13 +81,13 @@ export function PrdFocusReader({ doc, conversationId, initialView, changeSummary
   ), [doc.markdown]);
   const sections = useMemo(() => {
     if (view === "diff") return full.filter(s => changes.has(s.id));
-    if (view === "source" || view === "full") return full;
+    if (view === "brief" || view === "source" || view === "full") return full;
     const index = doc.read_views as Partial<Record<PrdAudienceView, PrdViewIndex>> | undefined;
     return prdAudienceSections(full, prdMarkdownView(doc.markdown, view, index), doc.title);
   }, [full, changes, view, doc]);
   const changed = (s: PrdSection) => changes.has(s.id) && s.content === full[s.id - full[0].id]?.content;
   const contents = sections.filter(s => s.id || view === "diff" || changed(s));
-  const pageCount = view === "diff" ? 1 : sections[sections.length - 1].page + 1;
+  const pageCount = view === "brief" || view === "diff" ? 1 : sections[sections.length - 1].page + 1;
   const [location, setLocation] = useState<{ page: number; target?: number }>(() => ({
     page: recall(key + view),
   }));
@@ -145,16 +149,17 @@ export function PrdFocusReader({ doc, conversationId, initialView, changeSummary
   }, [doc, view]);
 
   const labels: Record<View, string> = {
+    brief: zh ? "审阅概览" : "Review brief",
     full: zh ? "全文" : "Full text", diff: zh ? "只看变更" : "Changes",
     product: t("Product"), architecture: t("Architecture"), developer: t("Developer"), source: t("Source"),
   };
-  const jump = (id: number) => navigate(view, contents.find(s => s.id === id));
-  const tocLabel = zh ? "章节目录" : "Contents";
+  const jump = (id: number) => navigate(view === "brief" ? "full" : view, contents.find(s => s.id === id));
+  const tocLabel = view === "brief" ? (zh ? "原文章节" : "Source chapters") : zh ? "章节目录" : "Contents";
 
   return <div className="prd-focus-reader" data-testid="prd-document-reader" data-large={large} data-view={view}>
     <div className="prd-focus-tools">
       <div className="prd-focus-views" role="group" aria-label={t("PRD reading view")}>
-        {(Object.keys(labels) as View[]).map(id => id === "diff" && !changes.size ? null :
+        {(Object.keys(labels) as View[]).map(id => (id === "brief" && !brief) || (id === "diff" && !changes.size) ? null :
           <button key={id} type="button" aria-pressed={view === id} data-testid={id === "diff" ? "mb-prd-diff-tab" : undefined}
             onClick={() => navigate(id)}>{labels[id]}</button>)}
       </div>
@@ -172,14 +177,15 @@ export function PrdFocusReader({ doc, conversationId, initialView, changeSummary
     <div className="prd-focus-grid">
       <nav aria-label={tocLabel} className="prd-focus-index">
         <strong>{tocLabel}</strong>
-        {contents.map(s => <button key={s.id} type="button" aria-current={s.id === active ? "location" : undefined}
+        {contents.map(s => <button key={s.id} type="button" aria-current={view !== "brief" && s.id === active ? "location" : undefined}
           onClick={() => jump(s.id)} data-testid={`prd-nav-${s.id}`}>
-          <span>{sectionNumber(s.id)}</span>{s.title}
+          <span>{sectionNumber(s.id)}</span>{cleanHeading(s.title)}
           {changed(s) && <i aria-label={zh ? "已修改" : "Changed"} />}
         </button>)}
       </nav>
-      <select className="prd-focus-select" aria-label={tocLabel} value={active} onChange={e => jump(Number(e.target.value))}>
-        {contents.map(s => <option key={s.id} value={s.id}>{sectionNumber(s.id)}　{s.title}</option>)}
+      <select className="prd-focus-select" aria-label={tocLabel} value={view === "brief" ? "" : active} onChange={e => jump(Number(e.target.value))}>
+        {view === "brief" && <option disabled value="">{zh ? "跳转至原文章节" : "Jump to source section"}</option>}
+        {contents.map(s => <option key={s.id} value={s.id}>{sectionNumber(s.id)}　{cleanHeading(s.title)}</option>)}
       </select>
       <div ref={paper} tabIndex={0} className="prd-focus-paper" onScroll={e => { remember(positionKey, e.currentTarget.scrollTop); activeSection(); }}
         data-testid={view === "diff" ? "mb-prd-diff-view" : "mb-prd-rendered-body"}>
@@ -192,14 +198,20 @@ export function PrdFocusReader({ doc, conversationId, initialView, changeSummary
             <small>v{previous} → v{doc.revision}</small><h1>{doc.title}</h1>
             <p>{zh ? `共修改 ${changes.size} 节` : `Changed sections · ${changes.size}`}{changeSummary && " · " + changeSummary}</p>
           </div>}
-          {visible.map(s => {
+          {view === "brief" && brief && <PrdBrief model={brief} doc={doc} zh={zh} changes={changes.size}
+            definitions={definitions} onSource={s => navigate("full", s)} onDiff={() => navigate("diff")} />}
+          {view !== "brief" && visible.map(s => {
             const title = [s.id ? sectionNumber(s.id) : "", s.title].filter(Boolean).join(" ");
             return <section key={s.id} data-prd-section={s.id}>
               {view === "diff" ? <>
-                <h2>{title}</h2>
+                <h2>{sectionNumber(s.id)}　{cleanHeading(s.title)}</h2>
                 {changes.get(s.id)?.map((change, i) => <div key={i} className="prd-delta">
-                  {change.removed.length > 0 && <del>{change.removed.join("\n")}</del>}
-                  {change.added.length > 0 && <ins>{change.added.join("\n")}</ins>}
+                  {change.removed.length > 0 && <del data-label={zh ? "修改前" : "Before"}>
+                    {s.plain ? change.removed.join("\n") : <DocumentMarkdown content={change.removed.join("\n")} definitions={definitions} />}
+                  </del>}
+                  {change.added.length > 0 && <ins data-label={zh ? "修改后" : "After"}>
+                    {s.plain ? change.added.join("\n") : <DocumentMarkdown content={change.added.join("\n")} definitions={definitions} />}
+                  </ins>}
                 </div>)}
                 <button type="button" className="prd-context" onClick={() => navigate("full", s)}>
                   {zh ? "查看上下文" : "View context"}

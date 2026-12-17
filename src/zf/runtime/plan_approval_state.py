@@ -46,6 +46,32 @@ def decide_pending_plan(
         if expected_request_id and pending.id != expected_request_id:
             return None, "plan approval request has changed"
         request = pending.payload if isinstance(pending.payload, dict) else {}
+        if event_type == "plan.approved" and request.get("plan_artifact_package_ref"):
+            from zf.runtime.plan_artifact_package import hydrate_plan_artifact_package
+            from zf.runtime.plan_preview_artifacts import read_preview_artifact, verify_review_task_map
+
+            try:
+                if not request.get("plan_artifact_package_digest"):
+                    raise ValueError("plan package digest missing")
+                package = hydrate_plan_artifact_package(state_dir, {
+                    "ref": request["plan_artifact_package_ref"],
+                    "sha256": request["plan_artifact_package_digest"],
+                })
+                plan_ref = request.get("plan_artifact_ref") or request.get("plan_ref")
+                if plan_ref and not read_preview_artifact(
+                    plan_ref, digest=request.get("plan_artifact_digest") or "",
+                    state_dir=state_dir, project_root=project_root,
+                ).strip():
+                    raise ValueError("empty plan document")
+                maps = [port for port in [*package["produced"], *package["inherited"]]
+                        if port["logical_name"] == "task_map"]
+                if request.get("task_map_ref"):
+                    if len(maps) != 1:
+                        raise ValueError("plan package task map missing")
+                    verify_review_task_map(request, package, maps[0],
+                                           state_dir=state_dir, project_root=project_root)
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                return None, f"Plan approval evidence unavailable: {exc}"
         if "dispatch_task_ids" in payload:
             if event_type != "plan.rejected":
                 return None, "dispatch scope changes require Plan rejection and a new review"

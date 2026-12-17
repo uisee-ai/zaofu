@@ -1,3 +1,4 @@
+import { useUiPreferences } from "../../app/UiPreferences";
 import { TaskInspect } from "./TaskInspect";
 // ObservabilityPage + exclusive closure, extracted verbatim from App.tsx (P1 split).
 import { useObservabilityPanelData } from "./useObservabilityPanelData";
@@ -198,6 +199,7 @@ export function ObservabilityPage({
   const fanouts = snapshot?.fanouts ?? [];
   const candidates = snapshot?.candidates ?? [];
   const effectiveCost = useProjectCost(activeProjectId, snapshot?.cost);
+  const { t } = useUiPreferences();
   const projectCost = buildProjectCostPresentation(effectiveCost);
   const maxContext = (snapshot?.agents ?? []).reduce<number | null>((max, agent) => {
     if (typeof agent.context_usage_ratio !== "number") return max;
@@ -329,7 +331,7 @@ export function ObservabilityPage({
     { icon: PlayCircle, label: "Runs", value: scopedTraceMode ? "-" : snapshotReady ? runs.length : "-", meta: scopedTraceMode ? "load on open" : `${snapshot?.active_runs.length ?? 0} active`, tone: !scopedTraceMode && snapshot?.active_runs.length ? "warn" : !scopedTraceMode && runs.length ? "info" : "muted" },
     { icon: GitFork, label: "Fanouts", value: scopedTraceMode ? "-" : snapshotReady ? fanouts.length : "-", meta: scopedTraceMode ? "load on open" : "fan-out / fan-in", tone: !scopedTraceMode && fanouts.length ? "info" : "muted" },
     { icon: Gauge, label: "Context", value: scopedTraceMode ? "-" : maxContext == null ? "unknown" : `${Math.round(maxContext * 100)}%`, meta: scopedTraceMode ? "load on open" : `${snapshot?.agents?.length ?? 0} agents`, tone: !scopedTraceMode && maxContext != null ? maxContext >= 0.9 ? "err" : maxContext >= 0.75 ? "warn" : "ok" : "muted" },
-    { icon: Boxes, label: "Tokens", value: scopedTraceMode ? "-" : formatTokens(projectCost.totalTokens), meta: scopedTraceMode ? "load on open" : `${formatUsd(projectCost.totalUsd)}${projectCost.precisionLabel ? ` · ${projectCost.precisionLabel}` : ""}`, tone: !scopedTraceMode && projectCost.hasUsage ? projectCost.precisionTone : "muted" },
+    { icon: Boxes, label: "Tokens", value: scopedTraceMode || !projectCost.hasUsage ? "—" : formatTokens(projectCost.totalTokens), meta: scopedTraceMode ? "load on open" : !projectCost.hasUsage ? t("No usage recorded") : `${formatUsd(projectCost.totalUsd)}${projectCost.precisionLabel ? ` · ${projectCost.precisionLabel}` : ""}`, tone: !scopedTraceMode && projectCost.hasUsage ? projectCost.precisionTone : "muted" },
   ];
   const tabs: Array<{ id: ObservabilityTab; label: string; count?: number }> = [
     { id: "traces", label: "Traces", count: traces.length },

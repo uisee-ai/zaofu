@@ -553,6 +553,8 @@ def test_native_and_legacy_question_dedupe_and_large_tool_output_uses_artifact(
         type="question", content="Choose scope",
         raw={"native_interaction": native},
     ))
+    recorder(HeadlessMessage(type="text", content="OLD-ANSWER", raw={"origin_kind": "replay"}))
+    recorder(HeadlessMessage(type="text", content="NEW-ANSWER"))
     recorder(HeadlessMessage(type="tool_result", content="x" * 20_000))
     settlement = settle_durable_reply(
         state_dir=state, run=run, reply="Waiting for scope.",
@@ -564,6 +566,8 @@ def test_native_and_legacy_question_dedupe_and_large_tool_output_uses_artifact(
     interactions = AgentTurnStore(state).list_interactions(turn_id=run.turn_id)
     assert len(interactions) == 1
     parts = AgentTurnStore(state).replay_parts(run.turn_id, limit=20)["items"]
+    assert "OLD-ANSWER" not in str(parts)
+    assert "NEW-ANSWER" in str(parts)
     tool = next(item for item in parts if item["kind"] == "tool_result")
     assert tool["content_ref"].startswith("artifact://")
     artifact_id = tool["refs"]["artifact_version_id"]

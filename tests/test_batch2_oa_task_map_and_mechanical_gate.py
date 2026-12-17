@@ -59,7 +59,8 @@ def test_prd_flow_approved_mode_uses_oa_direct_task_map_and_skips_scan_critic_di
     # 2. Only orchestrator + judge-prd generated (no product-scan, tech-scan, plan-critic, flow-discovery)
     assert role_names == ["orchestrator", "judge-prd"]
     oa_role = next(r for r in expansion["roles"] if r["name"] == "orchestrator")
-    assert oa_role["model_reasoning_effort"] == "medium"
+    # An explicit role default takes precedence over the fast-path fallback.
+    assert oa_role["model_reasoning_effort"] == "high"
 
     # 3. Metadata records approved fast-path and surface skip cleanly
     meta = expansion["metadata"]

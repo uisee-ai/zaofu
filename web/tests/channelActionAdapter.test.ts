@@ -250,6 +250,11 @@ assert(
   "Channel handoff must use the controlled Agent route",
 );
 assert(
+  submitted.every(({payload}) => payload.permission_profile === "read_only"
+    && !payload.dangerous_ack && !payload.conversation_id && payload.thread_key === "kanban:project-handoff"),
+  "planning must let the server resolve the bound chat without acknowledging elevated access",
+);
+assert(
   submitted[0]?.payload.idempotency_key === submitted[1]?.payload.idempotency_key,
   "repeated canonical handoff clicks must reach the server with one stable identity",
 );

@@ -121,7 +121,9 @@ def _command(policy: BrowserConfig, engine: str, name: str):
     if Path("/usr/share/fonts").is_dir():
         args.extend(["-v", "/usr/share/fonts:/usr/local/share/fonts/host:ro"])
     if executable:
-        args.extend(["-v", f"{executable}:/usr/local/bin/agent-browser:ro"])
+        launcher = DRIVER.with_name("browser_chrome.sh")
+        args.extend(["-v", f"{executable}:/usr/local/bin/agent-browser:ro",
+                     "-v", f"{launcher}:/app/browser_chrome.sh:ro"])
     if ffmpeg:
         args.extend(["-v", f"{ffmpeg}:/usr/local/bin/ffmpeg:ro"])
     return [*args, image, "zf-board.cjs"], env, image

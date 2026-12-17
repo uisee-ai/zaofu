@@ -38,6 +38,14 @@ def candidate(project: Path, request: dict, operation: str, *, replan: bool = Fa
     task["source_key"] = "requirement:claim-1"
     index = _source_index()
     index["tasks"][0].update(source_ref=source_ref, source_excerpt=task_map["goal_claims"][0]["text"])
+    task_map["required_plan_ports"] = [
+        "acceptance_matrix", "execution_spec", "real_e2e_matrix", "test_matrix", "task_execution_input",
+    ]
+    task["evidence_contract"] = {"plan_input_selection": {
+        "schema_version": "task-plan-input-selection.v1",
+        "implementation": ["task_execution_input"],
+        "task-verify": ["task_execution_input"],
+    }}
     ports = _plan_ports()
     ports[2]["body"]["commands"][0]["command"] = command
     ports[2]["body"]["commands"].append(dict(task["validation"]["commands"][-1]))
@@ -46,6 +54,24 @@ def candidate(project: Path, request: dict, operation: str, *, replan: bool = Fa
     acceptance["user_journeys"][0].update(title="Read README and receive an explicit error when absent")
     acceptance["user_journeys"][0]["assertions"][0]["statement"] = task_map["goal_claims"][0]["text"]
     ports.append({"logical_name": "product_acceptance_spec", "body": acceptance})
+    ready = {"status": "ready", "metadata": {"enrichment_contract": {"status": "fulfilled"}}}
+    ports.extend([
+        {"logical_name": "execution_spec", "body": {
+            **ready, "tasks": [{"task_id": task["task_id"], "title": task["title"],
+                               "allowed_paths": task["allowed_paths"], "validation": task["validation"]}],
+        }},
+        {"logical_name": "task_execution_input", "body": {
+            "schema_version": "task-scoped-plan-input.v1", "shared": {"source_ref": source_ref},
+            "tasks": [{"task_id": task["task_id"], "body": {
+                "requirement": task_map["goal_claims"][0]["text"],
+                "entrypoint": "cat README.md", "commands": task["validation"]["commands"],
+            }}],
+        }},
+        {"logical_name": "real_e2e_matrix", "body": {
+            **ready, "schema_version": "real-e2e-matrix.v1", "rows": [],
+            "scope": "Local CLI runtime assertions only. No external integration is in scope.",
+        }},
+    ])
     plan = f"""# README 合同完整实施计划
 
 ## PRD

@@ -99,7 +99,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible, input:focus-visibl
 .tasks-heading h2 { font-size: var(--text-19); letter-spacing: -.02em; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-page-icon { display: grid; place-items: center; flex-shrink: 0; width: 36px; height: 36px; border-radius: 10px; color: var(--brand); background: var(--brand-subtle); }
 .project-task-count { font-size: var(--text-12); color: var(--text-tertiary); border: 1px solid var(--line); border-radius: 5px; padding: 2px 8px; white-space: nowrap; }
-.workbench-primary { display: inline-flex; gap: 6px; align-items: center; height: 26px; flex-shrink: 0; border: 1px solid var(--brand); background: var(--brand); color: var(--brand-foreground); padding: 0 8px; border-radius: 6px; font-size: var(--text-12); cursor: pointer; }
+.workbench-primary { display: inline-flex; gap: 6px; align-items: center; height: 26px; flex-shrink: 0; border: 1px solid var(--brand); background: var(--brand); color: var(--card); font-weight: 600; padding: 0 8px; border-radius: 6px; font-size: var(--text-12); cursor: pointer; }
 .workbench-toolbar { display: flex; align-items: center; gap: 4px; min-height: 44px; padding: 8px 24px; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
 .toolbar-spacer { flex: 1; }
 .workbench-search { display: flex; align-items: center; gap: 7px; padding: 0 8px; height: 26px; color: var(--text-tertiary); width: 200px; border: 1px solid var(--input); border-radius: 6px; margin-right: 2px; }
@@ -413,3 +413,21 @@ dialog.reader-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min
   .reader-article { padding: 20px 18px 36px; }
   .reader-conversation { padding: 8px 18px max(10px, env(safe-area-inset-bottom)); }
 }
+
+.reader-followup { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
+.reader-followup-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.reader-followup p, .reader-followup small { margin: 2px 0 0; color: var(--text-secondary); font-size: var(--text-13); }
+.reader-followup form { display: grid; gap: 12px; min-width: 0; border-top: 1px solid var(--border); padding-top: 12px; }
+.reader-followup label { display: grid; gap: 4px; min-width: 0; }
+.reader-followup :is(input,button) { background: var(--surface-1); color: inherit; font: inherit; border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; min-width: 0; }
+.reader-followup button { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; color: var(--brand); }
+.reader-followup button:hover { border-color: var(--brand); }
+.reader-followup button[type=submit] { background: var(--brand); color: var(--brand-foreground); }
+.reader-followup button:disabled { cursor: default; opacity: .55; }
+.reader-followup [role=alert] { color: var(--danger); }
+
+.reader-issue-review { border-top: 1px solid var(--border); padding-top: 12px; }
+.reader-issue-review :is(strong, a) { display: inline-flex; align-items: center; gap: 6px; }
+.reader-issue-review a { color: var(--brand); font-weight: 500; }
+.reader-issue-review [role=alert] { margin-top: 10px; overflow-wrap: anywhere; }
+.reader-issue-review .reader-followup-row > button { background: var(--brand); color: var(--brand-foreground); }

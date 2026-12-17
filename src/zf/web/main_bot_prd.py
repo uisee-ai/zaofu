@@ -80,24 +80,48 @@ def _extract_title(markdown: str, fallback: str = "PRD") -> str:
 
 
 def _extract_acceptance_criteria(markdown: str) -> list[str]:
-    criteria: list[str] = []
-    in_section = False
+    """Keep whole AC blocks in order. Goals are a fallback for older drafts."""
+    items: list[str] = []
+    goals: list[str] = []
+    section = ""
+    block: list[str] = []
+    numbered = False
+
+    def flush() -> None:
+        if block:
+            (goals if section == "goals" else items).append("\n".join(block).strip())
+            block.clear()
+
     for line in markdown.splitlines():
-        s = line.strip()
-        if re.match(r"^#{1,4}\s+.*(验收|acceptance|success|目标|goals|criteria)", s, re.IGNORECASE):
-            in_section = True
+        text = line.strip()
+        heading = re.match(r"^#{1,6}\s+(.+)", text)
+        content = heading[1] if heading else re.sub(
+            r"^(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s*)?", "", text)
+        is_ac = bool(re.match(r"^(?:\*\*|__|\x60)?AC[-_ ]?\d+(?!\d)", content, re.I))
+        if heading and not is_ac:
+            flush()
+            section = ""
+            if re.search(r"验收|acceptance|success criteria|criteria", content, re.I):
+                section = "acceptance"
+            elif (re.search(r"目标|goals?|success", content, re.I)
+                  and not re.search(r"非目标|non[- ]?goals?", content, re.I)):
+                section = "goals"
             continue
-        if in_section and s.startswith("#"):
-            in_section = False
-        if in_section and re.match(r"^[-*+]\s+\S+|^\d+\.\s+\S+", s):
-            item = re.sub(r"^([-*+]|\d+\.)\s+(\[[ xX]\]\s*)?", "", s).strip()
-            if item:
-                criteria.append(item[:220])
-        if len(criteria) >= 6:
-            break
-    if not criteria:
-        criteria.append("Verify implementation and automated checks satisfy the approved PRD requirements.")
-    return criteria
+        if is_ac:
+            flush()
+            section = "acceptance"
+            numbered = True
+            block.append(content)
+        elif section and content != text and (not block or (not numbered and line == line.lstrip())):
+            flush()
+            numbered = False
+            block.append(content)
+        elif block:
+            block.append(line.rstrip())
+    flush()
+    return items or goals or [
+        "Verify implementation and automated checks satisfy the approved PRD requirements."
+    ]
 
 
 _PRD_ROUTING_FIELD = re.compile(
@@ -590,6 +614,7 @@ def approve_main_bot_prd(
                     verification="Verify implementation, tests, and browser/runtime checks satisfy the approved PRD.",
                     scope=scope,
                     acceptance="; ".join(criteria),
+                    acceptance_criteria=criteria,
                     verification_tiers=["static"],
                     owner_role=_select_owner_role(config),
                     product_contract_ref=source_path or canonical_ref,

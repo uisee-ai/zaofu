@@ -92,15 +92,7 @@ class WriterFanoutDataMixin:
         out: list = []
         for item in value:
             if isinstance(item, dict):
-                text = str(
-                    item.get("text")
-                    or item.get("statement")
-                    or item.get("criterion")
-                    or item.get("description")
-                    or item.get("acceptance")
-                    or ""
-                ).strip()
-                if text:
+                if criterion_text(item):
                     out.append(dict(item))
             elif str(item).strip():
                 out.append(str(item).strip())

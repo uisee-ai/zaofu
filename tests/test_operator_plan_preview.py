@@ -749,3 +749,21 @@ def test_review_packet_surfaces_cross_artifact_gaps_and_lineage(tmp_path):
     assert sections["source_coverage"]["counts"] == {"source": 1, "covered": 1, "missing": 0}
     assert "## 1.1 审核包状态" in result["review_dossier_markdown"]
     assert "artifact_lineage_mismatch" in result["review_dossier_markdown"]
+
+
+def test_light_approval_preserves_unnumbered_and_structured_checks(tmp_path):
+    state, _, payload = _artifacts(tmp_path)
+    (state / "artifacts/tasks.json").write_text(json.dumps({"tasks": [
+        {"task_id": "A", "acceptance_criteria": [
+            "Keep four tickets", {"id": "AC-1", "text": "Keep tenant isolated"}, " ",
+        ]},
+        {"task_id": "B", "acceptance": "Reload the original list"},
+    ]}))
+    preview = _preview(state, payload)
+    first, second = preview["task_map_summary"]["tasks"]
+    assert first["acceptance_criteria"] == [
+        {"statement": "Keep four tickets"},
+        {"id": "AC-1", "text": "Keep tenant isolated", "statement": "Keep tenant isolated"},
+    ]
+    assert second["acceptance_criteria"] == [{"statement": "Reload the original list"}]
+    assert "Keep four tickets" in preview["task_map_markdown"]

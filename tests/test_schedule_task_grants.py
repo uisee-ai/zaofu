@@ -30,9 +30,10 @@ def adapter(monkeypatch):
             fallback_reason="",
         )
 
-    monkeypatch.setattr(
-        main_bot_providers, "require_provider", lambda backend, surface: None
-    )
+    # Keep the provider guard intact. Routers imported during the first Web
+    # request can retain a reference to it beyond the lifetime of this fixture.
+    monkeypatch.setattr(main_bot_providers, "_operator_backend_command_status", lambda _: (True, ""))
+    monkeypatch.setattr(main_bot_providers, "_login", lambda _: "configured")
     monkeypatch.setattr(
         main_bot_runtime,
         "provider_model_catalog",
@@ -382,3 +383,37 @@ def test_codex_output_limit_uses_the_last_turn_not_the_thread_total(
     else:
         assert row["reason"] == "output_budget_exceeded"
     assert len(adapter) == 1
+
+
+def test_codex_admission_preserves_grant_and_rechecks_worker(tmp_path, adapter, monkeypatch):
+    from zf.web import headless_agent
+
+    service = project(tmp_path)
+    job = register(service, prompt())
+    payload = dict(job, request_id="once")
+    now = datetime.now(timezone.utc)
+    mock_adapter = schedule_prompts._adapter
+    backend = headless_agent.CodexHeadlessBackend()
+    monkeypatch.setattr(schedule_prompts, "_adapter", lambda _: backend)
+    monkeypatch.setattr(backend, "available", lambda: True)
+    blocked = True
+
+    def probe(args, security, root):
+        assert security["sandbox"] == "read-only" and root == service.root
+        return "probe failed" if blocked else ""
+
+    monkeypatch.setattr(headless_agent, "_codex_sandbox_preflight_error", probe)
+    with pytest.raises(ValueError, match="sandbox_preflight_failed"):
+        service.enqueue(payload, now)
+    assert not service.ledger.read().runs
+    blocked = False
+    service.enqueue(payload, now)
+    blocked = True
+    row = service._run(job["id"], now)
+    assert (row["status"], row["reason"]) == ("waiting", "sandbox_preflight_failed")
+    assert service.view()["jobs"][0]["remaining_runs"] == 1
+    assert not adapter
+    monkeypatch.setattr(schedule_prompts, "_adapter", mock_adapter)
+    run = service.change("run", dict(job, request_id="available"))["run"]
+    assert run["status"] == "completed" and len(adapter) == 1
+    assert service.view()["jobs"][0]["remaining_runs"] == 0

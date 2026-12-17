@@ -957,13 +957,14 @@ class WorkflowRuntimeCoordinator(
         )
         return decisions
 
-    def _reconcile_reader_fanout_triggers(self) -> None:
+    def _reconcile_reader_fanout_triggers(self, *, events: list[ZfEvent] | None = None) -> None:
         from zf.runtime.event_window import read_runtime_events
         from zf.runtime.workflow_dependency_barrier import (
             reconcile_dependency_barriers,
         )
 
-        events = read_runtime_events(self.event_log, self.state_dir)
+        if events is None:
+            events = read_runtime_events(self.event_log, self.state_dir)
         for decision in reconcile_dependency_barriers(self.config, events):
             self.event_writer.append(decision.to_event())
         self._recover_unstarted_reader_fanouts()
