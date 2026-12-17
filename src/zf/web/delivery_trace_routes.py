@@ -36,8 +36,9 @@ from zf.runtime.workflow_run import build_workflow_run
 from zf.web.projections.delivery_views import DeliveryView, build_delivery_view
 from zf.web.projections.delivery_view_wire import MAX_WIRE_ID_CHARS
 
-_DELIVERY_TRACE_CACHE_VERSION = "v4"
-_DELIVERY_VIEW_CACHE_VERSION = "v4"
+# Workflow-level delivery receipts can change the verdict at an unchanged sequence.
+_DELIVERY_TRACE_CACHE_VERSION = "v5"
+_DELIVERY_VIEW_CACHE_VERSION = "v5"
 _DELIVERY_VIEW_TASK_FRESHNESS_FIELD = "_delivery_view_task_freshness"
 _DELIVERY_VIEWS = {"overview", "runs", "graph", "work"}
 

@@ -134,7 +134,7 @@ export default function ScheduleCenter({ project, actionReady }: { project: stri
     try {
       await fn();
     } catch (e) {
-      fail(String(e));
+      fail(e instanceof Error ? l(e.message) : String(e));
     } finally {
       wait(false);
     }

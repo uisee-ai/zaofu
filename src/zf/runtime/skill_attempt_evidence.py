@@ -195,14 +195,20 @@ def probe_agreement(reader, dispatch, result):
             source = proof.get("source_ref") or {}
             if reader.hydrate(source) is None:
                 continue
-            matches = (
-                bool(dispatch.get("target_commit"))
-                and dispatch["target_commit"] == proof.get("target_commit") == probe.get("target_commit")
-                and bool(proof.get("command"))
-                and proof["command"] == probe.get("command")
-                and type(proof.get("exit_code")) is int
-                and type(probe.get("exit_code")) is int
-                and proof["exit_code"] == probe["exit_code"]
-            )
+            # Provider observations carry command text but lack host execution authority.
+            # Missing fields cannot prove either agreement or a contradiction.
+            targets = [row.get("target_commit") for row in (dispatch, proof, probe)]
+            commits = [value for value in targets if isinstance(value, str) and value]
+            commands = [row.get("command") for row in (proof, probe)]
+            codes = [row.get("exit_code") for row in (proof, probe)]
+            known_commands = all(isinstance(value, str) and value for value in commands)
+            known_codes = all(type(value) is int for value in codes)
+            matches = None
+            if (len(set(commits)) > 1 or (known_commands and commands[0] != commands[1])
+                    or (known_codes and codes[0] != codes[1])):
+                matches = False
+            elif (len(commits) == 3 and known_commands and known_codes
+                    and proof.get("claims_status") == "host_execution_fact_not_product_verdict"):
+                matches = True
             evidence.append((path, matches))
     return evidence

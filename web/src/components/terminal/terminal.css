@@ -188,9 +188,10 @@
   position: relative;
   height: 30px;
   min-width: 116px;
-  max-width: 230px;
+  max-width: 310px;
   display: flex;
-  flex: 0 1 190px;
+  flex: 0 1 280px;
+  container-type: inline-size;
   align-items: stretch;
   color: var(--wt-text-soft);
   border: 1px solid transparent;
@@ -256,6 +257,13 @@
   font-weight: var(--font-weight-medium);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+@container (max-width: 264px) {
+  .web-terminal-tab small[data-provider-label] { display: none; }
+}
+@container (max-width: 160px) {
+  .web-terminal-tab small[data-agent-status] { display: none; }
 }
 
 .web-terminal-tab-label span {
@@ -420,8 +428,13 @@
 }
 
 .web-terminal-observer-bar {
-  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
   font-family: inherit;
+}
+
+.web-terminal-observer-bar span {
+  flex: 1 1 200px;
 }
 
 .web-terminal-observer-bar button {

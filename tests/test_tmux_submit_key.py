@@ -99,12 +99,12 @@ def test_send_task_clears_unsubmitted_draft_before_prompt(tmp_path: Path):
     transport.send_task(role.instance_id, tmp_path / "brief.md", "new briefing")
 
     commands = tmux.command_log
-    clear_index = next(i for i, cmd in enumerate(commands) if cmd.endswith(" C-u"))
-    buffer_index = next(i for i, cmd in enumerate(commands)
-                        if "set-buffer" in cmd and "new briefing" in cmd)
-    paste_index = next(i for i, cmd in enumerate(commands) if "paste-buffer" in cmd)
-    submit_index = next(i for i, cmd in enumerate(commands) if cmd.endswith(" Enter"))
-    assert clear_index < buffer_index < paste_index < submit_index
+    clear = next(i for i, c in enumerate(commands) if "send-keys" in c and c.endswith(" C-u"))
+    staged = next(i for i, c in enumerate(commands) if "set-buffer" in c and c.endswith(" -- new briefing"))
+    buffer = commands[staged].split(" -b ")[1].split()[0]
+    pasted = next(i for i, c in enumerate(commands) if "paste-buffer" in c and f"-b {buffer} " in c)
+    enter = next(i for i, c in enumerate(commands) if "send-keys" in c and c.endswith(" Enter"))
+    assert clear < staged < pasted < enter
 
 
 class _FakeTmux:
@@ -124,7 +124,12 @@ class _FakeTmux:
     def pane_current_path(self, role_name: str) -> str:
         return self.current_path
 
-    def send_keys(self, role_name: str, prompt: str) -> None:
+    def capture_pane(self, role_name: str, *, lines: int = 120) -> str:
+        return "› Ask Codex"
+
+    def send_keys(self, role_name: str, prompt: str, *, before_submit=None) -> None:
+        if before_submit:
+            before_submit()
         self.sent.append(prompt)
 
 

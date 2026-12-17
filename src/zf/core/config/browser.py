@@ -31,7 +31,7 @@ def validate_journey(spec):
         if action in ("fill", "expect"):
             fields.add("value")
             value = step.get("value")
-            if (not isinstance(value, str) or not re.fullmatch(r"[\w\u4e00-\u9fff][\w .,!，。！+-]{0,79}", value)
+            if (not isinstance(value, str) or not re.fullmatch(r"[\w\u4e00-\u9fff][\w .,!\uff0c\u3002\uff01+-]{0,79}", value)
                     or value.strip() != value or value != redact_text(value)):
                 raise ValueError("Use short synthetic browser data only.")
         if set(step) != fields:

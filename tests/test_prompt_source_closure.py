@@ -38,7 +38,7 @@ def test_tracked_prompt_required_refs_are_in_git_source_closure() -> None:
 
 
 def test_five_workflow_prompt_is_standalone_in_fresh_worktree() -> None:
-    relative = "prompt/2026-08-05-1559-kanban-agent-five-workflow-real-e2e.md"
+    relative = "docs/manual/operations/five-workflow-real-e2e.md"
     text = (ROOT / relative).read_text(encoding="utf-8")
 
     assert _required_prompt_refs(text) == []

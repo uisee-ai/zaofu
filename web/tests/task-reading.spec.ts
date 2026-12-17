@@ -106,7 +106,7 @@ test("task conversations send with the current binding and restore only that tas
   await expand.click();
   await expect(chat.getByText("补充背景，断点文件来自旧版。", { exact: true })).toBeVisible();
   await expect(chat.getByText("View child activity")).toHaveCount(0);
-  await expect(chat.getByText("你", { exact: true }).first()).toBeVisible();
+  await expect(chat.getByText("You", { exact: true }).first()).toBeVisible();
   await expect(chat.locator(".agent-run-block").filter({ hasText: "第二轮答复" }).getByText("zaofu agent", { exact: true })).toBeVisible();
   await expect(chat.getByText("答复 UI-101", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "收起对话" })).toHaveAttribute("aria-expanded", "true");
@@ -122,7 +122,7 @@ test("task conversations send with the current binding and restore only that tas
 test("narrow task reading shows the blocker once and keeps metadata off the page", async ({ page }, info) => {
   const { writes, errors } = await installUiFixture(page, { locked: true });
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/?project=ui-review&page=task&task=UI-104&agent=open");
+  await page.goto("/?project=ui-review&page=task&task=UI-104");
   const reader = page.getByRole("region", { name: "任务详情" });
   await expect(reader.getByRole("heading", { level: 1 })).toHaveText(uiTasks[3]!.title);
   await expect(reader.locator(".reader-status")).toContainText("Waiting for the owner's acceptance criteria.");
@@ -137,7 +137,14 @@ test("narrow task reading shows the blocker once and keeps metadata off the page
   await expect(attrs).toBeFocused();
   await expect(page.locator(".headless-input")).toHaveCount(1);
   await page.keyboard.press("Control+k");
-  await page.getByRole("dialog", { name: "Command Palette" }).getByRole("button", { name: "zaofu" }).click();
+  const palette = page.getByRole("dialog", { name: "Command Palette" });
+  await expect(palette.getByRole("textbox").first()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(palette).toHaveCount(0);
+  await expect(attrs).toBeFocused();
+  await expect(reader).toBeVisible();
+  await page.keyboard.press("Control+k");
+  await page.getByRole("dialog", { name: "Command Palette" }).getByRole("button", { name: "Task conversation", exact: true }).click();
   await expect(reader.locator(".headless-input")).toBeFocused();
   await expect(page.getByRole("dialog", { name: "zaofu" })).toHaveCount(0);
   await reader.getByRole("button", { name: "返回看板" }).focus();
@@ -519,4 +526,56 @@ test("task properties remember the desktop choice and open related work within t
   await expect(page.getByRole("region", { name: "任务详情" }).getByRole("heading", { level: 1 })).toHaveText(related.title);
   await expect(page).toHaveURL(/task=UI-102/);
   expect(writes).toEqual([]);
+});
+
+test("a historical regression uses an explicit source and returns the existing follow-up on retry", async ({ page }) => {
+  const task = { ...uiTasks[0], status: "done" };
+  await installUiFixture(page, { snapshot: { tasks: [task] } });
+  await page.route("**/tasks/UI-101", route => route.fulfill({ json: { task, contract: {}, events: [] } }));
+  const submissions: unknown[] = [];
+  await page.route("**/actions/task-spawn-followup", route => {
+    submissions.push(route.request().postDataJSON().payload);
+    if (submissions.length === 1) return route.abort();
+    return route.fulfill({ json: { ok: true, status: "deduplicated", task_id: "FIX-102" } });
+  });
+  await page.goto("/?project=ui-review&page=task&task=UI-101");
+  await page.getByRole("button", { name: "追单修复" }).click();
+  const submit = page.getByRole("button", { name: "确认追单" });
+  await expect(submit).toBeDisabled();
+  await page.getByLabel("问题编号").fill(" BUG-102 ");
+  await page.getByLabel("需要修复的问题").fill("恢复全部工单");
+  await submit.click();
+  await expect(page.locator(".reader-followup [role=alert]")).toContainText("同一问题编号");
+  await submit.click();
+  await expect(page.locator(".reader-followup [role=status]")).toContainText("已找到原追单");
+  const expected = { title: "恢复全部工单", origin_task_id: "UI-101", source_key: "issue:BUG-102" };
+  expect(submissions).toEqual([expected, expected]);
+  await page.getByRole("button", { name: "FIX-102" }).click();
+  await expect(page).toHaveURL(/task=FIX-102/);
+});
+
+test("a handoff prepares one task-bound workflow and never submits it on its own", async ({ page }) => {
+  await installUiFixture(page);
+  const contract = { handoff_snapshot_ref: "refs/zf/l1-handoff/draft", affected_files: ["ui.ts"] };
+  await page.route("**/tasks/UI-101", route => route.fulfill({ json: { task: uiTasks[0], contract, events: [] } }));
+  const actions: unknown[] = [];
+  await page.route("**/workflow-requests", route => route.fulfill({ json: { items: actions.length > 1
+    ? [{ task_id: "UI-101", kind: "issue", request_id: "review-1", status: "proposed" }] : [] } }));
+  await page.route("**/actions/workflow-*", route => {
+    actions.push(route.request().postDataJSON().payload);
+    return actions.length === 1
+      ? route.fulfill({ status: 409, json: { ok: false, reason: "issue_light_route_required" } })
+      : route.fulfill({ status: 202, json: { ok: true, request_id: "review-1", status: "synthesis_queued" } });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/?project=ui-review&page=task&task=UI-101");
+  const prepare = page.getByRole("button", { name: "准备工作流方案" });
+  await prepare.click();
+  await expect(page.locator(".reader-issue-review [role=alert]")).toContainText("zf.yaml");
+  await prepare.click();
+  await expect(page.locator(".reader-issue-review [role=status]")).toHaveText("方案待审阅");
+  await expect(page.getByRole("link", { name: "查看方案" })).toHaveAttribute("href", /request=review-1/);
+  await expect(prepare).toHaveCount(0);
+  expect(actions).toEqual(Array(2).fill({ task_id: "UI-101", prepare_issue_flow: true }));
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });

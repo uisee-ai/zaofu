@@ -25,10 +25,8 @@ import type { LucideIcon } from "lucide-react";
 import { getOperatorInbox, getPlanPreview, postAction } from "../../api/client";
 import type { OperatorInboxItem, OperatorInboxProjection, PlanPreview } from "../../api/types";
 import { LatestRequestGate } from "../../app/latestRequestGate";
-import { resolvePlanPreviewItem } from "./planReviewModel";
+import { planEvidenceIncomplete, resolvePlanPreviewItem } from "./planReviewModel";
 import { INBOX_VIEWS as VIEW_OPTIONS, inboxItemsForView, inboxStatusLabel, type InboxView } from "./inboxViewModel";
-
-
 
 type InboxKindFilter = "all" | "plan_approval" | "approval";
 
@@ -235,6 +233,7 @@ function OperatorInboxPanel(
   };
 
   const act = async (action: "plan-approve" | "plan-reject", planId: string, requestEventId?: string) => {
+    if (readOnly) return;
     if (!requestEventId) {
       setActionError("The request is unavailable. Refresh Inbox before deciding.");
       return;
@@ -245,11 +244,25 @@ function OperatorInboxPanel(
     setActionError("");
     setActionNotice("");
     try {
+      if (action === "plan-approve" && !preview) {
+        const current = await getPlanPreview(planId, projectId || undefined);
+        if (!sameProject()) return;
+        if (current.plan_id !== planId || current.requested_event_id !== requestEventId || current.status !== "pending") {
+          setActionError("The request has changed. Refresh Inbox before deciding.");
+          return;
+        }
+        if (planEvidenceIncomplete(current)) {
+          await openPreview(planId);
+          return;
+        }
+      }
       const payload: Record<string, unknown> = { plan_id: planId, request_event_id: requestEventId };
       if (action === "plan-reject") payload.reason = rejectReason[planId] || "";
       const result = await postAction(action, payload, projectId || undefined);
       if (!sameProject()) return;
-      if (result.ok === false) setActionError(result.reason || `${action} failed`);
+      if (result.ok === false) setActionError(result.status === "stale_decision"
+        ? t("This request is no longer pending. Your decision was not applied.")
+        : result.reason || `${action} failed`);
       await refresh();
       await refreshPreview();
     } catch (error) {
@@ -355,14 +368,17 @@ function OperatorInboxPanel(
       detail={detail}
       projectId={projectId}
       selected={item.id === selectedItem?.id}
-      busy={busy}
+      busy={readOnly ? "read-only" : busy}
       rejectReason={rejectReason[inboxItemReasonKey(item)] || ""}
       onRejectReason={(value) => {
         const reasonKey = inboxItemReasonKey(item);
         setRejectReason((current) => ({ ...current, [reasonKey]: value }));
       }}
       onSelect={() => { if (selectedItem?.id !== item.id) setRetainedReadId(""); queueFocus.current = document.activeElement as HTMLElement; setSelectedId(item.id); setMobileDetail(true); if (item.unread) void markRead(item, true); if (window.matchMedia("(max-width: 760px)").matches) requestAnimationFrame(() => detailPane.current?.focus()); }}
-      onRead={() => void markRead(item)}
+      onRead={() => {
+        setSelectedId(item.id);
+        void markRead(item, true);
+      }}
       onPreview={() => item.plan_id && void openPreview(String(item.plan_id), item)}
       onApprove={() => item.plan_id && void act("plan-approve", String(item.plan_id), item.created_event_id)}
       onReject={() => item.plan_id && void act("plan-reject", String(item.plan_id), item.created_event_id)}
@@ -426,7 +442,7 @@ function OperatorInboxPanel(
         </div>}
       </div>
 
-      {actionError ? <p className="error plan-approval-error">{actionError}</p> : null}
+      {!preview && actionError ? <p className="error plan-approval-error">{actionError}</p> : null}
       {actionNotice ? <p className="muted plan-approval-notice">{actionNotice}</p> : null}
       {loadError ? <p className="error plan-approval-error">{t("Inbox refresh failed:")} {loadError}</p> : null}
 
@@ -451,7 +467,9 @@ function OperatorInboxPanel(
       {preview || previewLoading ? (
         <PlanPreviewOverlay
           projectId={projectId}
+          readOnly={readOnly}
           preview={preview}
+          actionError={actionError}
           loading={previewLoading}
           busy={busy}
           rejectReason={preview ? rejectReason[preview.plan_id] || "" : ""}
@@ -648,6 +666,7 @@ function InboxRowActions({
         </button>
         <input
           className="operator-inbox-reject-input"
+          disabled={disabled}
           value={rejectReason}
           aria-label={t("Reject reason")}
           placeholder={t("Reject reason")}

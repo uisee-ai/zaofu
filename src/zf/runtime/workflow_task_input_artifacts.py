@@ -49,6 +49,17 @@ def materialize_prd_reader_source(
     from zf.runtime.task_workflow_plans import task_workflow_binding_digest
 
     ref = str(input_contract.get("source_ref") or "")
+    if ref.startswith(("webchat:", "task:")):
+        from zf.runtime.issue_handoff import issue_reader
+
+        task = TaskStore(state_dir / "kanban.json").get(str(input_contract.get("task_id") or ""))
+        if task and (task.contract.handoff_snapshot_ref or task.contract.fix_of):
+            if (source_ref != ref or task.contract.source_ref != ref
+                    or task_workflow_binding_digest(task) != input_contract.get("task_contract_digest")):
+                raise TaskWorkflowInputCoverageError("IssueFlow source changed")
+            path = workflow_dir / "issue-handoff.md"
+            atomic_write_text(path, issue_reader(state_dir, task))
+            return str(path)
     if not ref.startswith("artifacts/main-bot-prd/"):
         return materialize_channel_prd_reader_source(
             state_dir=state_dir, workflow_dir=workflow_dir, input_contract=input_contract,

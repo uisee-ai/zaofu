@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator
 
@@ -93,15 +93,39 @@ def read_runtime_events(
                 st.st_ino,
                 st.st_mtime_ns,
                 st.st_size,
-                days,
+                now.date(), days,
             )
         except OSError:
-            cache_key = (str(event_log.path), None, days)
+            cache_key = (str(event_log.path), None, now.date(), days)
         cached = scope_cache.get(cache_key)
         if cached is not None:
             return list(cached)
     cutoff = now.date() - timedelta(days=days - 1)
-    events = event_log.read_all()
+    selected = _select_since(event_log.read_all(), cutoff)
+    if scope_cache is not None and cache_key is not None:
+        scope_cache[cache_key] = list(selected)
+    return selected
+
+
+def select_runtime_events(
+    events: list[ZfEvent],
+    state_dir: Path,
+    *,
+    min_days: int = 2,
+    max_days: int = 14,
+) -> list[ZfEvent]:
+    """Apply the session boundary to an already acquired ledger snapshot."""
+    now = datetime.now(timezone.utc)
+    days = runtime_event_window_days(
+        Path(state_dir),
+        min_days=min_days,
+        max_days=max_days,
+        now=now,
+    )
+    return _select_since(events, now.date() - timedelta(days=days - 1))
+
+
+def _select_since(events: list[ZfEvent], cutoff: date) -> list[ZfEvent]:
     selected: list[ZfEvent] = []
     for event in events:
         try:
@@ -119,6 +143,4 @@ def read_runtime_events(
             continue
         if event_ts.date() >= cutoff:
             selected.append(event)
-    if scope_cache is not None and cache_key is not None:
-        scope_cache[cache_key] = list(selected)
     return selected

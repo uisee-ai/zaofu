@@ -609,6 +609,22 @@ def _write_continuation_briefing(
     briefings_dir = Path(state_dir) / "briefings"
     briefings_dir.mkdir(parents=True, exist_ok=True)
     path = briefings_dir / f"{lane}-continuation-{task_id}-{event.id}.md"
+    from zf.runtime.run_scope import events_for_run, run_aliases
+
+    payload = event.payload if isinstance(event.payload, dict) else {}
+    aliases = run_aliases(events)
+    workflow_id = str(
+        (rework_identity or {}).get("workflow_run_id")
+        or payload.get("workflow_run_id")
+        or payload.get("run_id")
+        or aliases.get(event.correlation_id)
+        or ""
+    ).strip()
+    # Both the objective anchor and the recent work summary must use the same scope.
+    if workflow_id:
+        events = events_for_run(events, run_id=workflow_id, _aliases=aliases)
+    elif len(set(aliases.values())) > 1:
+        events = []
     goal_lines: list[str] = []
     try:
         from zf.runtime.goal_briefing import goal_briefing_section
@@ -616,6 +632,7 @@ def _write_continuation_briefing(
         goal_lines = goal_briefing_section(
             events,
             config=config,
+            run_id=workflow_id,
             role=lane,
             stage="rework",
             output_profile="implementation-result",

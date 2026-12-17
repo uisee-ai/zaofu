@@ -6,6 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from zf.core.events.model import ZfEvent
 from zf.runtime.call_result_admission import CallResultAdmissionOutcome
 from zf.runtime.call_result_correction import dispatch_call_result_correction, record_repair_dispatch
 from zf.runtime.event_window import read_runtime_events
@@ -17,7 +18,7 @@ from zf.runtime.terminal_events import latest_quiescent_run_terminal
 from zf.runtime.workflow_operation import reduce_workflow_operations
 
 
-def reconcile_call_result_repairs(runtime: Any) -> int:
+def reconcile_call_result_repairs(runtime: Any, *, events: list[ZfEvent] | None = None) -> int:
     """Replay pending corrections, without reopening or settling any operation.
 
     Run under the existing Orchestrator loop lock. The repair request and
@@ -26,7 +27,8 @@ def reconcile_call_result_repairs(runtime: Any) -> int:
     """
     if (Path(runtime.state_dir) / "shutdown-requested").exists():
         return 0
-    events = read_runtime_events(runtime.event_log, runtime.state_dir)
+    if events is None:
+        events = read_runtime_events(runtime.event_log, runtime.state_dir)
     if is_dispatch_paused(runtime.state_dir, events=events):
         return 0
     operations = reduce_workflow_operations(events)

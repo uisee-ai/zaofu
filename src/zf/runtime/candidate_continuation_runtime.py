@@ -43,9 +43,10 @@ def ensure_candidate_entry(runtime, candidate) -> bool:
     return _entry_complete(scoped())
 
 
-def recover_pending_continuations(runtime) -> None:
+def recover_pending_continuations(runtime, *, events: list[ZfEvent] | None = None) -> None:
     """The idle replay caller repairs a crash after acceptance but before entry."""
-    events = runtime.event_log.read_all()
+    if events is None:
+        events = runtime.event_log.read_all()
     scopes = {}
     for event in events:
         if event.type in _ENTRY_EVENTS:

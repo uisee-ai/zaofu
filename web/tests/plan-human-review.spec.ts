@@ -25,6 +25,11 @@ test("legacy overview renders bound goals and PAS without inventing a synopsis",
 });
 
 test("direct decision view loads the bound decision register without opening context first", async ({ page, request }) => {
+  // Exercise an unlocked view without forwarding any action to the read-only fixture.
+  await page.route("**/api/web-session", route => route.fulfill({ json: {
+    mode: "local_trusted", unlocked: true, actions_enabled: true,
+  } }));
+  await page.route("**/actions/*", route => route.abort());
   const dialog = await openReview(page, request);
   await dialog.getByRole("button", { name: "待决事项", exact: true }).click();
   await expect(dialog.getByText("待决定 1 · 已授权待落实 1 · 明确阻塞 0", { exact: true })).toBeVisible();
@@ -38,10 +43,10 @@ test("bound review layers expose decisions, module rules and concrete acceptance
   // Inbox read receipts are separate; the product reader must not mutate business state.
   page.on("request", req => { if (req.method() !== "GET" && req.url().includes("/api/") && !req.url().endsWith("/actions/inbox-item-read")) mutations.push(req.url()); });
   const dialog = await openReview(page, request);
-  await dialog.getByRole("button", { name: "工程上下文", exact: true }).click();
+  await dialog.getByRole("button", { name: "Engineering context", exact: true }).click();
   await expect(dialog.getByText("未覆盖: REQ-MISSING", { exact: true })).toBeVisible();
   await expect(dialog.getByText("来源条款 3，覆盖账本包含 2；映射存在不代表验收通过。", { exact: true })).toBeVisible();
-  await dialog.getByRole("button", { name: "工程上下文", exact: true }).click();
+  await dialog.getByRole("button", { name: "Engineering context", exact: true }).click();
   await expect(dialog.getByText("2 个任务 · 2 个验收项 · 2 个页面 · 1 类表单")).toBeVisible();
   await expect(dialog.getByRole("heading", { name: "产品目标" })).toBeVisible();
   await expect(dialog.getByText("待决定 1 · 已授权待落实 1 · 明确阻塞 0", { exact: true })).toBeVisible();

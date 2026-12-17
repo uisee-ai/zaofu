@@ -22,7 +22,6 @@ from zf.core.security.redaction import redact_obj
 from zf.web.chat_checkout import CheckoutError, checkout_catalog, resolve_checkout, select_branch
 from zf.web.main_bot_skills import skill_catalog
 from zf.web.main_bot_workers import dispatch_worker_followup, main_bot_activities
-from zf.web.agent_turn_contract import TURN_ACTIVE_STATES
 from zf.web.agent_turn_store import AgentTurnNotFound, AgentTurnStore
 from zf.web.main_bot_checkpoints import (
     capture_turn_checkpoint,
@@ -47,6 +46,7 @@ from zf.web.main_bot_runtime import (
 )
 from zf.web.main_bot_threads import (
     MainBotThreadMetaStore,
+    derive_thread_bucket,
     execute_thread_clear,
     execute_thread_compact,
 )
@@ -62,31 +62,6 @@ _BUILTIN_SLASH_COMMANDS: tuple[dict[str, Any], ...] = (
     {"name": "/handoff", "kind": "builtin", "description": "Hand off structured context to another provider or workflow"},
     {"name": "/action", "kind": "builtin", "description": "Invoke a deterministic kernel controlled action"},
 )
-
-
-def _derive_thread_bucket(
-    *,
-    meta: dict[str, Any],
-    latest: dict[str, Any],
-    pending_interactions: list[dict[str, Any]],
-) -> tuple[str, int]:
-    """Derive Paseo/T3-aligned priority bucket: needs_you > failed > working > waiting > pinned/active > settled."""
-    if meta.get("archived"):
-        return ("archived", 99)
-    if pending_interactions:
-        return ("needs_you", 0)
-    latest_state = str(latest.get("state") or "")
-    if latest_state in {"waiting_input", "waiting_user", "waiting_approval"}:
-        return ("needs_you", 0)
-    if latest_state in {"failed", "interrupted"}:
-        return ("needs_you", 1)
-    if latest_state in TURN_ACTIVE_STATES:
-        return ("working", 2)
-    if meta.get("settled"):
-        return ("settled", 5)
-    if meta.get("pinned"):
-        return ("pinned", 3)
-    return ("active", 4)
 
 
 def build_main_bot_router(
@@ -245,7 +220,7 @@ def build_main_bot_router(
         threads = meta_store.list_threads(
             project_id=project_id,
             conversation_id=conversation_id,
-            include_archived=include_archived,
+            include_archived=True,
         )
         turns_store = AgentTurnStore(ctx.state_dir)
         heads: dict[str, dict[str, Any]] = {}
@@ -270,7 +245,7 @@ def build_main_bot_router(
             for peer_thread in meta_store.list_threads(
                 project_id=other_pid,
                 conversation_id=other_conv,
-                include_archived=include_archived,
+                include_archived=True,
             ):
                 ptid = str(peer_thread.get("thread_id") or "")
                 if ptid and ptid != peer_placeholder and ptid not in seen_tids:
@@ -330,6 +305,9 @@ def build_main_bot_router(
         for meta in threads:
             if meta.get("scope_kind") in {"subagent", "side_chat"}:
                 continue
+            if not include_archived and meta.get("archived"):
+                counts["archived"] += 1
+                continue
             tid = meta["thread_id"]
             t_turns = turns_by_thread.get(tid, [])
             t_pending: list[dict[str, Any]] = list(team_pending.get(tid, []))
@@ -357,7 +335,7 @@ def build_main_bot_router(
                 t_pending.append(plan)
             # AgentTurnStore returns the newest turn first.
             latest = heads.get(tid) or (t_turns[0] if t_turns else {})
-            bucket, priority = _derive_thread_bucket(meta=meta, latest=latest, pending_interactions=t_pending)
+            bucket, priority = derive_thread_bucket(meta=meta, latest=latest, pending_interactions=t_pending)
             counts[bucket] = counts.get(bucket, 0) + 1
             from zf.runtime.control_actions_workbench import get_l1_thread_lock
 
@@ -489,7 +467,7 @@ def build_main_bot_router(
     ) -> JSONResponse:
         ctx = resolve_ctx(project_id)
         meta = MainBotThreadMetaStore(ctx.state_dir)
-        items = meta.search_fts(
+        items = meta.search_threads(
             project_id=project_id,
             query=q,
             thread_id=thread_id,
@@ -498,7 +476,7 @@ def build_main_bot_router(
         peer_pid = alias_project_id(project_id)
         if peer_pid and len(items) < limit:
             seen = {(i.get("message_id"), i.get("thread_id")) for i in items}
-            for item in meta.search_fts(
+            for item in meta.search_threads(
                 project_id=peer_pid,
                 query=q,
                 thread_id=thread_id,

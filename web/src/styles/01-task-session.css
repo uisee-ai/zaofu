@@ -1,0 +1,120 @@
+.session-control-panel {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.session-control-panel h2 {
+  font-size: var(--text-13);
+  margin: 0 0 8px;
+}
+
+.session-control-panel h3 {
+  font-size: var(--text-12);
+  margin: 6px 0;
+}
+
+.session-lease-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-bottom: 10px;
+}
+
+.session-lease-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: var(--text-12);
+}
+
+.session-resume-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  font-size: var(--text-12);
+}
+
+.session-resume-fields label {
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  color: var(--text);
+}
+
+.session-resume-fields select {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 6px;
+  color: var(--text);
+  font: inherit;
+}
+
+.session-resume-fields + .button-row .icon-button {
+  width: 100%;
+  min-height: 30px;
+}
+
+.session-meta-line,
+.session-notice {
+  margin: 0;
+  font-size: var(--text-11);
+  overflow-wrap: anywhere;
+}
+
+.session-resume-cmd {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface-2, var(--surface));
+  font-size: var(--text-11);
+  overflow-wrap: anywhere;
+}
+
+.session-adopt-disclosure summary {
+  cursor: pointer;
+  font-size: var(--text-12);
+  font-weight: 500;
+}
+
+.session-adopt-body {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.session-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.session-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: var(--text-11);
+}
+
+.session-cwd {
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}

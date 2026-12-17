@@ -4,10 +4,11 @@ import { installUiFixture } from "./ui-alignment.fixture";
 const desktop = { width: 1440, height: 960 };
 test.use({ viewport: desktop, locale: "zh-CN" });
 
-async function openChat(page: Page) {
+async function openChat(page: Page, handedOff = false) {
   const fixture = await installUiFixture(page);
   const scope = { project_id: "ui-review", conversation_id: "kanban-agent:ui-review" };
-  const cart = { thread_id: "cart", title: "购物车小计", bucket: "active" };
+  const cart = { thread_id: "cart", title: "购物车小计", bucket: "active",
+    l1_read_only_lock: handedOff ? { read_only: true, task_id: "FEAT-101" } : null };
   const orders = { thread_id: "orders", title: "订单同步", bucket: "needs_you", pending_count: 1,
     latest_state: "waiting_input", latest_turn_id: "sync", latest_updated_at: "2026-12-13T02:45:00Z" };
   const threads = [cart, orders];
@@ -202,4 +203,13 @@ test("small desktops can switch between the list and context without clipping ac
   await toggle.click();
   await expect(sidebar).toBeVisible();
   await expect(page.getByTestId("mb-right-surface")).toBeHidden();
+});
+
+test("handoff keeps the chat transcript readable and points to the receiving task", async ({ page }) => {
+  const { writes } = await openChat(page, true);
+  await expect(page.getByTestId("mb-composer-textarea")).toHaveCount(0);
+  const task = page.getByRole("link", { name: "FEAT-101" });
+  await expect(task).toBeVisible();
+  await expect(task).toHaveAttribute("href", "?page=task&project=ui-review&task=FEAT-101");
+  expect(writes.filter(w => w.path.endsWith("/chat-orchestrator"))).toHaveLength(0);
 });

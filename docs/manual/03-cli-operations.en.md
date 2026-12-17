@@ -56,7 +56,7 @@ worktrees have been independently verified clean and disposable.
 |---|---|
 | `zf chat <message>` | Append a natural-language intent; configured consumers may react, but Task creation/ignition is not guaranteed |
 | `zf feature add <title>` | Create a feature |
-| `zf feature list` | List features |
+| `zf feature list [--status STATUS]` | List open features by default. Filter by `done` or `cancelled` to include archived results. |
 | `zf kanban --board` | Display the board |
 | `zf kanban add <title>` | Create a task |
 | `zf kanban assign <task> <role>` | Assign a task |

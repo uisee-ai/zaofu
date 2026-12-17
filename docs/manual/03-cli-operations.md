@@ -71,7 +71,7 @@ uv run zf doctor
 |---|---|
 | `zf chat "..."` | 写入 `user.message` intent；由当前配置决定 consumer，不保证建 Task 或点火 |
 | `zf feature add <title>` | 创建 feature |
-| `zf feature list [--status STATUS]` | 列出 feature |
+| `zf feature list [--status STATUS]` | List open features by default. Filter by `done` or `cancelled` to include archived results. |
 | `zf feature show <feature_id>` | 查看 feature |
 | `zf feature update <feature_id> ...` | 更新 feature |
 | `zf kanban` | 列出 active tasks |

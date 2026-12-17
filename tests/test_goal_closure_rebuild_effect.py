@@ -90,3 +90,78 @@ def test_run_manager_tick_reconciles_once_without_emitting_product_verdict(tmp_p
     assert len(passed) == 1
     assert passed[0].payload['observed_event_id'] == 'closed'
     assert not any(e.type in {'judge.passed', 'run.goal.completed', 'run.delivery.settled'} for e in events)
+
+
+@pytest.mark.parametrize("change", ["current", "legacy", "wrong-source", "wrong-fanout", "foreign",
+                                    "wrong-target", "wrong-goal", "wrong-plan", "no-claim", "untrusted",
+                                    "other-rebuild", "other-effect", "wrong-event"])
+def test_repaired_parity_effect_follows_only_the_exact_rebuilt_scan(tmp_path, change):
+    invalid, pending, _, _, failed, closed = evidence()
+    goal = dict(invalid.payload)
+    def scan(key, parent=""):
+        return ZfEvent(type="module.parity.scan.completed", id=key, origin="kernel", payload={
+            **goal, "fanout_id": "parity", "rebuild_of": parent, "status": "completed",
+        })
+    original = scan("original")
+    invalid.payload.update(source_event_id=original.id, source_event_type=original.type)
+    invalid.causation_id = original.id
+    retry = scan("retry", original.id)
+    blocked = replace(invalid, id="blocked", causation_id=retry.id,
+                      payload={**invalid.payload, "source_event_id": retry.id})
+    failed.causation_id = blocked.id
+    failed.payload.update(reason="recovery failed to make progress", observed_event_id=blocked.id,
+                          observed_event_type=blocked.type)
+    last = scan("last", retry.id)
+    closed = replace(closed, type="module.parity.closed", causation_id=last.id,
+                     payload={**goal, "source_event_id": last.id, "closure_identity": "closed-id"})
+    rows = [original, invalid, pending, retry, blocked, failed, last, closed]
+    if change == "current":
+        pending.payload["expected_event_types"] = ["module.parity.closed"]
+        rows = [original, invalid, pending, retry, closed]
+        closed.causation_id = closed.payload["source_event_id"] = retry.id
+    elif change == "wrong-source":
+        blocked.causation_id = "other"
+    elif change == "wrong-fanout":
+        last.payload["fanout_id"] = "other"
+    elif change == "foreign":
+        last.payload["workflow_run_id"] = "other"
+    elif change == "wrong-target":
+        closed.payload["candidate_head_commit"] = "other"
+    elif change == "wrong-goal":
+        closed.payload["goal_id"] = "other"
+    elif change == "wrong-plan":
+        closed.payload["plan_artifact_package_digest"] = "other"
+    elif change == "no-claim":
+        closed.payload.pop("closure_identity")
+    elif change == "untrusted":
+        last.origin = "worker"
+    elif change == "other-rebuild":
+        last.payload["rebuild_of"] = original.id
+    elif change == "other-effect":
+        failed.payload["effect_pending_event_id"] = "other"
+    elif change == "wrong-event":
+        closed.type = "flow.goal.closed"
+    writer = EventWriter(EventLog(tmp_path/"events.jsonl"), default_origin="kernel")
+    for row in rows:
+        writer.append(row)
+    recovered = change in {"current", "legacy"}
+    assert _settle_pending_action_effects(writer.event_log.read_all(), writer) == int(recovered)
+    assert _settle_pending_action_effects(writer.event_log.read_all(), writer) == 0
+    assert _unresolved_action_effects(writer.event_log.read_all()) == ([], [] if recovered else ["E"])
+
+
+@pytest.mark.parametrize("timed_out", [False, True])
+def test_legacy_parity_rebuild_cannot_settle_from_ordinary_goal(tmp_path, timed_out):
+    invalid, pending, _, _, failed, closed = evidence()
+    scan = ZfEvent(type="module.parity.scan.completed", id="scan", origin="kernel",
+                   payload={**invalid.payload, "fanout_id": "parity", "status": "completed"})
+    invalid.payload.update(source_event_id=scan.id, source_event_type=scan.type)
+    invalid.causation_id = scan.id
+    closed.payload["candidate_head_commit"] = invalid.payload["candidate_head_commit"]
+    writer = EventWriter(EventLog(tmp_path / "events.jsonl"), default_origin="kernel")
+    for row in [scan, invalid, pending, *([failed] if timed_out else []), closed]:
+        writer.append(row)
+    assert _settle_pending_action_effects(writer.event_log.read_all(), writer) == 0
+    assert _unresolved_action_effects(writer.event_log.read_all()) == (
+        ([], ["E"]) if timed_out else (["E"], [])
+    )

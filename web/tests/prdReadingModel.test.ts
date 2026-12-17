@@ -1,3 +1,4 @@
+import { buildPrdBrief } from "../src/components/prd/prdBrief.js";
 import { prdAudienceSections, prdChanges, prdSections } from "../src/components/prd/prdReadingModel.js";
 
 function assert(value: unknown, message: string) {
@@ -25,3 +26,19 @@ const pages = prdSections(long, "test");
 assert(pages.some(s => s.plain) && pages[pages.length - 1].page > 0, "oversized sections use plain fallback pages");
 assert(pages.map(s => s.content).join("") === long, "paging never loses data");
 console.log("prdReadingModel.test.ts OK");
+
+const structured = [
+  "# 工单", "## 1. 目标与交付范围", "仅显示本租户工单。", "## 2. 规则",
+  "- **BR-03 负责人**：空值表示未分配。", "~~~", "BR-33 示例", "~~~",
+  "- **CE-01 越权**：禁止跨租户。", "## 3. 验收", "**AC-11（关联 BR-03、CE-01）清空筛选**：全部恢复。",
+  "仍限本租户。", "## 4. 非目标", "删除工单",
+].join("\n");
+const parsed = prdSections(structured, "工单");
+const brief = buildPrdBrief(parsed);
+assert(brief?.rules.length === 1 && brief.examples.length === 1, "exclude fenced examples");
+assert(brief?.checks[0].links.join(",") === "BR-03,CE-01", "preserve explicit traceability");
+assert(brief?.checks[0].label === "清空筛选" && brief.checks[0].body.includes("仍限"), "preserve multiline checks");
+assert(brief?.constraints.length === 1 && brief.checks[0].source === parsed[3], "point to original sections");
+assert(parsed.map(s => s.content).join("") === structured, "do not mutate the source");
+assert(!buildPrdBrief(sections), "retain unstructured reader");
+assert(!buildPrdBrief(prdSections(structured + "\nBR-03 Duplicate", "工单")), "duplicate codes disable links");

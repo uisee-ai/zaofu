@@ -1,11 +1,4 @@
-"""G4(133)+U21:briefing 的 goal 块与地面真值/自检条款。
-
-codex 的 objective 每轮从 DB 重渲染注入,并带"worktree 权威、不信
-对话记忆"的审计条款(continuation.md:19-20/30-42);U21 追加 dev 完成
-自检条款(防"修了这点、弄坏别处"的回归循环——r6.1 续跑实弹,
-c24f1c6a 自发做对了全套证据再生成,此处升格为合同条款)。
-灰度 goal.enabled,默认关。
-"""
+"""Render the persistent objective and role constraints for a single run."""
 
 from __future__ import annotations
 
@@ -18,6 +11,7 @@ def goal_briefing_section(
     events: Iterable[ZfEvent],
     *,
     config: Any,
+    run_id: str = "",
     role: str = "",
     stage: str = "",
     output_profile: str = "",
@@ -27,7 +21,14 @@ def goal_briefing_section(
         return []
     from zf.runtime.run_manager import build_run_goal_projection
 
-    projection = build_run_goal_projection(list(events))
+    rows = list(events)
+    if not run_id.strip():
+        from zf.runtime.run_scope import run_aliases
+
+        # Only legacy single-run histories can supply an implicit objective.
+        if len(set(run_aliases(rows).values())) > 1:
+            return []
+    projection = build_run_goal_projection(rows, run_id=run_id)
     objective = str(projection.get("objective") or "").strip()
     if not objective:
         return []

@@ -1,5 +1,24 @@
 import { test, expect } from "@playwright/test";
 
+// The real fixture is read-only. Simulate an unlocked browser only for UI interactions.
+// No simulated write is allowed to reach the fixture kernel.
+test.beforeEach(async ({ page }) => {
+  await page.route("**/api/web-session", route => route.fulfill({ json: {
+    mode: "local_trusted", unlocked: true, actions_enabled: true,
+  } }));
+  await page.route("**/actions/*", route => route.fulfill({ json: { ok: true } }));
+});
+
+test("read-only sessions can inspect the plan without mutation controls", async ({ page, request }) => {
+  await page.unroute("**/api/web-session");
+  const project = (await (await request.get("/api/snapshot")).json()).project.project_id;
+  await page.goto(`/?project=${project}&page=inbox&plan=evt-preview-complete`);
+  const dialog = page.getByRole("dialog", { name: "Plan preview" });
+  await expect(dialog.getByText(/Read only/)).toBeVisible();
+  await expect(dialog.getByRole("button", { name: /^(Approve|Reject|Quote to edit)$/ })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Engineering context" })).toBeEnabled();
+});
+
 for (const action of ["replan-reject"]) {
   test(`owner deep link waits for approval identity and sends ${action}`, async ({ page, request }) => {
     const project = (await (await request.get("/api/snapshot")).json()).project.project_id;
@@ -68,7 +87,7 @@ test("complete Plan, bound matrix and summary remain distinct without writes", a
   });
   await page.goto(`/?project=${project}&page=inbox&plan=evt-preview-complete`);
   const dialog = page.getByRole("dialog", { name: "Plan preview" });
-  await dialog.getByRole("button", { name: "工程上下文", exact: true }).click();
+  await dialog.getByRole("button", { name: "Engineering context", exact: true }).click();
   await expect(dialog.getByText("完整 Plan", { exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "完整原文", exact: true }).click();
   const tail = dialog.getByText("END-OF-FULL-PLAN", { exact: true });
@@ -94,6 +113,37 @@ test("missing full Plan is explicit; legacy digest is identified", async ({ page
   dialog = page.getByRole("dialog", { name: "Plan preview" });
   await expect(dialog.getByRole("status")).toContainText("仅有计划摘要");
   await expect(dialog.getByText("机械检查摘要。", { exact: true })).toBeVisible();
+});
+
+test("verified task map preserves literal paths and evidence failures disable approval", async ({ page, request }) => {
+  const project = (await (await request.get("/api/snapshot")).json()).project.project_id;
+  let damaged = false;
+  await page.route("**/plans/evt-preview-digest/preview", async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.digest_source = "bound_task_map";
+    body.artifacts_error = damaged ? "task map mismatch" : "";
+    body.task_map_summary = { ok: true, truncated: false, tasks: [
+      { task_id: "EXPORT", wave: "1", title: "Export filtered tickets", owner_role: "dev",
+        acceptance_criteria: [{ acceptance_id: "AC01", criteria: "Preserve the active filter" }],
+        allowed_paths: ["tickets/__init__.py"], verification: "python -m pytest tests/test_export.py" },
+    ] };
+    await route.fulfill({ response, json: body });
+  });
+  await page.goto(`/?project=${project}&page=inbox&plan=evt-preview-digest`);
+  const dialog = page.getByRole("dialog", { name: "Plan preview" });
+  const approve = dialog.getByRole("button", { name: "Approve", exact: true });
+  await expect(approve).toBeEnabled();
+  await dialog.locator(".plan-slice summary").click();
+  await expect(dialog.getByText("tickets/__init__.py", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("Preserve the active filter")).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await dialog.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+  damaged = true;
+  await page.reload();
+  await expect(dialog.getByRole("alert")).toContainText("task map mismatch");
+  await expect(approve).toBeDisabled();
+  await expect(dialog.locator(".plan-slice")).toHaveCount(0);
 });
 
 test("a late response from a closed preview cannot replace the newly selected Plan", async ({ page, request }) => {
@@ -122,7 +172,7 @@ test("a late response from a closed preview cannot replace the newly selected Pl
   await (await lateResponse).finished();
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   await expect(dialog.getByRole("status")).toContainText("仅有计划摘要");
-  await dialog.getByRole("button", { name: "工程上下文", exact: true }).click();
+  await dialog.getByRole("button", { name: "Engineering context", exact: true }).click();
   await expect(dialog.locator(".plan-preview-context").getByText("evt-preview-digest", { exact: true })).toBeVisible();
   await expect(dialog.getByText("完整规划示例", { exact: true })).toHaveCount(0);
 });

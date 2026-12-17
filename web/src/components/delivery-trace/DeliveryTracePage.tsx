@@ -16,6 +16,7 @@ import type {
 } from "../../api/types";
 import { LatestRequestGate } from "../../app/latestRequestGate";
 import type { LiveState, PageId } from "../../app/sharedTypes";
+import { deliveryShipStatus } from "./DeliveryTraceViewUtils";
 import { DeliveryMapView } from "./DeliveryMapView";
 import { DeliveryOverview } from "./DeliveryOverview";
 import {
@@ -39,10 +40,10 @@ interface DeliveryTracePageProps {
   totalUsd?: number;
 }
 
-// PM 快赢(2026-07-11):hero 需要一眼判决 + 时长 + 成本。
+// Use the same delivery status in the verdict and the metric.
 function heroVerdict(trace: DeliveryTrace): { label: string; tone: "ok" | "err" | "info" | "warn" } {
-  const ship = trace.ship.status;
-  if (["blocked", "failed", "error"].includes(ship)) return { label: "🔴 Blocked", tone: "err" };
+  const ship = deliveryShipStatus(trace.ship);
+  if (["blocked", "failed", "error", "conflict"].includes(ship)) return { label: "🔴 Blocked", tone: "err" };
   if (["done", "shipped"].includes(trace.status) && ["ready", "shipped"].includes(ship)) {
     return { label: ship === "shipped" ? "✅ Shipped" : "✅ Ready to ship", tone: "ok" };
   }
@@ -517,7 +518,8 @@ export function DeliveryTracePage({
         const driftLabel = driftParts.length ? driftParts.join(" · ") : "ok";
         const driftTone = driftErr ? "error" : driftWarn ? "warn" : dtTone(trace.drift_report.status);
         const flow = flowRollup(trace.flow_metrics);
-        const shipEvaluated = !["", "unknown", "summary_only", "not_evaluated"].includes(trace.ship.status);
+        const shipStatus = deliveryShipStatus(trace.ship);
+        const shipEvaluated = !["", "unknown", "summary_only", "not_evaluated"].includes(shipStatus);
         return (
         <div className="delivery-trace-body">
           <section className="delivery-cockpit-hero" data-testid="delivery-cockpit-hero">
@@ -572,7 +574,13 @@ export function DeliveryTracePage({
               {shipEvaluated ? (
                 <div className="delivery-cockpit-metric">
                   <span>{uiText("Ship")}</span>
-                  {metricValue(trace.ship.status, dtTone(trace.ship.status))}
+                  {shipStatus === "shipped" && trace.ship.merge_ref ? (
+                    <strong title={trace.ship.merge_ref}>
+                      {/^[a-f0-9]{40,64}$/i.test(trace.ship.merge_ref)
+                        ? trace.ship.merge_ref.slice(0, 8)
+                        : shipStatus}
+                    </strong>
+                  ) : metricValue(shipStatus, dtTone(shipStatus))}
                 </div>
               ) : null}
               {heroDuration(trace) && (

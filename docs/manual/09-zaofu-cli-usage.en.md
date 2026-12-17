@@ -183,7 +183,7 @@ and `spec ingest` for a validated batch.
 | Command | Purpose |
 |---|---|
 | `uv run zf feature add <title>` | Create a feature |
-| `uv run zf feature list [--status STATUS]` | List features |
+| `uv run zf feature list [--status STATUS]` | List open features by default. Filter by `done` or `cancelled` to include archived results. |
 | `uv run zf feature show <feature_id>` | Show one feature |
 | `uv run zf feature update <feature_id> ...` | Update a feature |
 | `uv run zf kanban --board` | Show the board |

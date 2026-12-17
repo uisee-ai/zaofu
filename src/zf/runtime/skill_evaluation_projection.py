@@ -106,7 +106,21 @@ def project_skill_decisions(state: Path) -> list[dict]:
     return sorted(groups.values(), key=lambda r: (r["name"], str(r["role"]), str(r["model"] or r["configured_model"])))
 
 
-def _publish(path: Path, cards: Iterator[dict]) -> None:
+def task_evaluations(state: Path, task_id: str, *, history: bool = False) -> dict:
+    """Explain an empty result using trusted dispatches already seen by the observer."""
+    result = {"cards": query_cards(state, task_id=task_id, history=history)}
+    path = _database(state)
+    if result["cards"] or not path.exists():
+        return result
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_dispatches'").fetchone():
+            row = db.execute("SELECT kind FROM task_dispatches WHERE task_id=?", (task_id,)).fetchone()
+            if row:
+                return {**result, "observed_dispatch": row[0]}
+    return result
+
+
+def _publish(path: Path, cards: Iterator[dict], dispatches: dict[str, str] | None = None) -> None:
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
         db.execute("""CREATE TABLE IF NOT EXISTS cards (
@@ -114,6 +128,13 @@ def _publish(path: Path, cards: Iterator[dict]) -> None:
             task_id TEXT, revision INTEGER NOT NULL, digest TEXT NOT NULL, predecessor TEXT, change_reason TEXT,
             body TEXT NOT NULL, PRIMARY KEY(card_key, revision))""")
         db.execute("CREATE INDEX IF NOT EXISTS cards_by_task ON cards(task_id)")
+        db.execute("CREATE TABLE IF NOT EXISTS task_dispatches (task_id TEXT PRIMARY KEY, kind TEXT NOT NULL)")
+        # A later fanout must never hide a Task Verify dispatch, including after replay.
+        db.executemany(
+            """INSERT INTO task_dispatches VALUES (?, ?)
+            ON CONFLICT(task_id) DO UPDATE SET kind=excluded.kind WHERE excluded.kind='task-verify'""",
+            (dispatches or {}).items(),
+        )
         for card in cards:
             identity = [card[field] for field in IDENTITY]
             key = json.dumps(identity)
@@ -198,9 +219,10 @@ class SkillEvaluationObserver:
                     self.layout = None
                     return
             keys = self.history.dirty | self.history.ready_sidecars()
-            if keys:
+            if keys or self.history.pending_dispatches:
                 self.history.dirty.update(keys)
-                _publish(path, self.history.cards(keys))
+                _publish(path, self.history.cards(keys), self.history.pending_dispatches)
+                self.history.pending_dispatches.clear()
                 self.history.dirty.difference_update(keys)
 
     def start(self) -> None:

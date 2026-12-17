@@ -277,3 +277,27 @@ def test_static_journey_is_declarative_and_binds_source_and_proof(lab):
             parse_browser({"journey": {**spec, **invalid}})
     with pytest.raises(ValueError):
         parse_browser({"journey": spec, "runtime": "native"})
+
+
+def test_agent_browser_uses_read_only_launcher_with_sandbox_flags_preserved(tmp_path, monkeypatch):
+    from zf.web import browser_runner
+
+    launcher = browser_runner.DRIVER.with_name("browser_chrome.sh")
+    chrome = tmp_path / "capture"
+    chrome.write_text('#!/bin/bash\nprintf "%s\\n" "$@"\n')
+    chrome.chmod(0o700)
+    monkeypatch.setenv("ZF_CHROME", str(chrome))
+    result = subprocess.check_output(
+        [launcher, "--no-sandbox", "--lang=en", "--disable-setuid-sandbox", "two words"], text=True,
+    )
+    assert result.splitlines() == ["--lang=en", "two words"]
+
+    monkeypatch.setattr(browser_runner, "_binary", lambda name: f"/tools/{name}")
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: subprocess.CompletedProcess(
+        args, 0, stdout="sha256:" + "a" * 64,
+    ))
+    args, _, _ = browser_runner._command(BrowserConfig(), "agent-browser", "lab")
+    assert f"{launcher}:/app/browser_chrome.sh:ro" in args
+    assert args[args.index("--network") + 1] == "none"
+    assert "no-new-privileges" in args and "--read-only" in args
+    assert "exec" not in args[args.index("--tmpfs") + 1].split(",")

@@ -153,6 +153,21 @@ def synthesis_prompt(
         **admission_contract(catalog),
         "requirement": dict(requirement),
     }
+    if (requirement.get("kind") == "issue" and requirement.get("task_input_binding")
+            and "issue" in catalog.get("configured_completion_by_family", {}) and not catalog.get("run_program")):
+        return (
+            "This is a closed-input IssueFlow review. Work only from the embedded contract. "
+            "Do not call tools, open files or load skills. References are identifiers. "
+            "Use the existing light IssueFlow, with short_flow_spec.parameters limited to lanes=1. "
+            "Copy the issue completion_profile from configured_completion_by_family.issue. "
+            "Return one raw JSON object with schema_version, request_id, request_revision, "
+            "requirement_ref, requirement_digest from the contract, selected_flow_family, "
+            "short_flow_spec {flow_family, purpose, parameters}, decision_rationale (string), "
+            "assumptions, open_questions, requested_roles, requested_skills, requested_profiles, "
+            "completion_profile, risk_hints. Use string arrays for plural fields. "
+            "Do not emit expanded config, approval or execution. Contract:\n"
+            + json.dumps(contract, ensure_ascii=False, sort_keys=True)
+        )
     if catalog.get("run_program", {}).get("software_request"):
         from zf.runtime.software_program_proposal import software_prompt
         return software_prompt(contract)

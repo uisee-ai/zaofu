@@ -692,14 +692,14 @@ class FanoutBriefingMixin:
         except Exception:
             waiver_section = []
         payload_section.extend(waiver_section)
-        # G4/U21(灰度 goal.enabled):goal 块 + 地面真值/完成自检条款,
-        # 文案在 sibling goal_briefing.py。
+        # The child run_id identifies an attempt, not the parent workflow.
         try:
             from zf.runtime.goal_briefing import goal_briefing_section
 
             payload_section.extend(goal_briefing_section(
                 self.event_log.read_all(),
                 config=self.config,
+                run_id=str(child_payload.get("workflow_run_id") or context.trace_id or ""),
                 role=role.instance_id,
                 stage=str(context.stage_id or ""),
                 output_profile=str(child_payload.get("output_profile_id") or ""),

@@ -3,6 +3,19 @@ import { taskCommandReferences } from "./planCommandView.js";
 /** Read-only views of admitted Plan ports. No inferred business rules or verdicts. */
 import type { OperatorInboxItem, PlanPreview } from "../../api/types";
 
+export function planEvidenceIncomplete(preview: PlanPreview): boolean {
+  if (preview.artifacts_error || preview.content_kind === "unavailable") return true;
+  if (preview.content_state === "deferred") {
+    // Chapter readers need not fetch an entire document. A task map alone
+    // must be loaded and checked before it can stand in for the document.
+    return !preview.refs?.plan_artifact_ref || preview.content_profile === "derived_plan_full";
+  }
+  const map = preview.task_map_summary;
+  return preview.content_kind === "digest_only" && (
+    preview.digest_source !== "bound_task_map" || !map?.ok || Boolean(map.truncated) || !map.tasks?.length
+  );
+}
+
 export function resolvePlanPreviewItem(preview: Pick<PlanPreview, "plan_id"> | null, items: OperatorInboxItem[], selected: OperatorInboxItem | null = null): OperatorInboxItem | null {
   if (!preview) return null;
   return items.find(item => item.plan_id === preview.plan_id)

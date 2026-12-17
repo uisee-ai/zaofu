@@ -73,7 +73,7 @@ def _runtime(tmp_path: Path) -> SimpleNamespace:
 def _seed_frozen_candidate(
     runtime: SimpleNamespace, tier: str = "task_non_smoke", *, package_fields=None, additional_completed=(),
     producer_paths=None, run_id="run-candidate-authority", generation="generation-1", candidate_head="c"*40,
-    additional_checks=(),
+    additional_checks=(), legacy_exit_code=False,
 ) -> dict[str, str]:
     child_task_id = "TASK-1"
     child_commit = "b" * 40
@@ -134,6 +134,14 @@ def _seed_frozen_candidate(
                                                   "command": cmd, "command_digest": hashlib.sha256(cmd.encode()).hexdigest(),
                                                   "acceptance_ids": [ac_id]})
     contract.update({k: v for k, v in (package_fields or {}).items() if k.startswith("plan_artifact_package_")})
+    if legacy_exit_code:
+        from zf.runtime.task_contract_snapshot import normalize_acceptance_criteria
+        contract["acceptance_criteria"] = normalize_acceptance_criteria(
+            ["exit_code=0"], task_id=child_task_id, contract_revision=contract["contract_revision"],
+        )
+        contract["acceptance_criteria"][0]["verification_command_ids"] = [
+            c["command_id"] for c in contract["verification_commands"]
+        ]
     contract_descriptor = write_task_contract_snapshot(runtime.state_dir, contract)
     target_descriptor = write_target_snapshot(
         runtime.state_dir,

@@ -1,17 +1,7 @@
-"""恢复手术动词(RM agent 裁决闭环 Phase 2,2026-07-17)。
+"""Bounded operator recovery actions.
 
-四个确定性动词,对应两轮 PRD E2E 里监工人肉做过 15+ 次的流程手术。
-**裁决归 agent,执行归内核**:每个动词自带前置条件——条件不成立即
-拒绝(agent 裁决错了也不伤真相);全部留痕、幂等、有界。
-
-- task-requeue:  kanban WIP 与 fanout child 脱节时送回可派队列
-  (前置:in_progress + 承接 child 已终局 + worker 非 busy)
-- child-rebuild: 为死 child 走 rework 路由重建承接
-  (前置:child 终局 + 任务未 done;代际由内核 rework 机器铸)
-- stage-retrigger: 原样重发未消费/消费已败的推进事件,自动代际
-  (前置:无同源 redrive;rework_of=源事件 id)
-- rescan-grant:  goal idle 驱动器弹尽后追加一轮预算
-  (前置:确有弹尽升级 + 距上次 grant 过冷却)
+Agents select the remedy. The kernel checks prerequisites, records the request,
+and prevents duplicate transitions. Each action retains its own recovery guard.
 """
 
 from __future__ import annotations
@@ -19,6 +9,7 @@ from __future__ import annotations
 import json
 
 from zf.core.events.model import ZfEvent
+from zf.core.events.module_parity import is_module_parity_scan_completed_event
 
 RECOVERY_ACTIONS = (
     "task-requeue",
@@ -723,6 +714,9 @@ class RecoveryActionsMixin:
             aggregate_event is None
             or (
                 aggregate_event.type not in {"flow.discovery.completed", "flow.discovery.failed"}
+                and not (is_module_parity_scan_completed_event(aggregate_event.type)
+                         and aggregate_event.origin == "kernel" and invalid_event is not None
+                         and invalid_event.origin == "kernel")
                 and schema_failure_event is None
             )
         ):
@@ -731,7 +725,7 @@ class RecoveryActionsMixin:
                 action,
                 requested_action,
                 "aggregate rebuild only accepts flow.discovery.completed/failed, "
-                "its goal.closure.identity.invalid event, or a discriminator "
+                "a goal.closure.identity.invalid event for discovery or module parity, or a discriminator "
                 "that blocked goal.closure.synthesized",
                 409,
             )
@@ -859,7 +853,9 @@ class RecoveryActionsMixin:
             if aggregate_event.type == "flow.discovery.failed"
             else expected_success_event
         )
-        if aggregate_config and expected_source_event != observed_success_event:
+        if (aggregate_config or is_module_parity_scan_completed_event(aggregate_event.type)) and (
+            expected_source_event != observed_success_event
+        ):
             return self._recovery_failed(
                 requested,
                 action,

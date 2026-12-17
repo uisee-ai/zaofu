@@ -6901,8 +6901,9 @@ def test_regular_completion_does_not_adopt_pending_child_without_dispatch_proof(
     assert not bound.get("child_id")
 
 
+@pytest.mark.parametrize("commit_source", ["writer", "late_ref", "current_ref", "stale_ref"])
 def test_adopted_regular_completion_mints_typed_verify_target(
-    tmp_path: Path,
+    tmp_path: Path, commit_source: str,
 ):
     state_dir, log, _transport, orch = _state(
         tmp_path,
@@ -6974,7 +6975,7 @@ def test_adopted_regular_completion_mints_typed_verify_target(
             "dispatch_id": dispatch_id,
             "task_map_ref": ".zf/artifacts/F-11111111/task_map.json",
             "source_branch": "main",
-            "source_commit": source_commit,
+            **({"source_commit": source_commit} if commit_source == "writer" else {}),
             "attempt_id": dispatch_id,
             "impl_self_check": {
                 "schema_version": "impl-self-check.v1",
@@ -7009,7 +7010,23 @@ def test_adopted_regular_completion_mints_typed_verify_target(
         },
     )
     log.append(progress)
-    orch._maybe_update_writer_fanout(progress)  # type: ignore[attr-defined]
+    if commit_source in {"current_ref", "stale_ref"}:
+        projected = {
+            "task_id": "TASK-1",
+            "task_ref": "task/TASK-1",
+            "trigger_event_id": progress.id if commit_source == "current_ref" else "evt-old",
+            "source_commit": source_commit if commit_source == "current_ref" else base_commit,
+            "source_branch": "main",
+        }
+        with patch.object(orch, "_task_ref_entry", return_value=projected):
+            orch._maybe_update_writer_fanout(progress)
+    else:
+        orch._maybe_update_writer_fanout(progress)
+    assert [
+        e.type for e in log.read_all()
+        if e.type in {"fanout.child.failed", "fanout.child.completed"}
+        and e.payload.get("task_id") == "TASK-1"
+    ] == (["fanout.child.completed"] if commit_source == "current_ref" else [])
     ref_updated = ZfEvent(
         type="task.ref.updated",
         actor="zf-cli",
@@ -7028,6 +7045,10 @@ def test_adopted_regular_completion_mints_typed_verify_target(
 
     orch._maybe_update_writer_fanout(ref_updated)  # type: ignore[attr-defined]
 
+    assert sum(
+        e.type == "fanout.child.completed" and e.payload.get("task_id") == "TASK-1"
+        for e in log.read_all()
+    ) == 1
     completed = next(
         event for event in reversed(log.read_all())
         if event.type == "fanout.child.completed"
@@ -7513,6 +7534,66 @@ def test_late_completed_child_repair_refreshes_completed_writer_candidate(
     ]
     assert aggregates[-1].payload["recovered_from_aggregate_status"] == "completed"
     assert _child(_manifest(state_dir, fanout_id), "TASK-1")["source_commit"] == repair_commit
+
+
+@pytest.mark.parametrize("target_profile", ["refactor-2", "different-profile"])
+def test_replanned_writer_hands_its_lane_to_the_queued_child(
+    tmp_path: Path, target_profile: str,
+):
+    state_dir, log, _transport, orch = _state(tmp_path, affinity_stage_slots=True)
+    _seed_tasks(state_dir)
+    _start(orch)
+    started = next(e for e in log.read_all() if e.type == "fanout.started")
+    source_id = started.payload["fanout_id"]
+    source = _child(_manifest(state_dir, source_id), "TASK-1")
+    assert source["lane_id"] == "lane0"
+    new_id = "fanout-dev-replanned"
+    queued = {
+        "child_id": "queued-TASK-1",
+        "role_instance": "",
+        "payload": {
+            "task_id": "TASK-1",
+            "assignment_strategy": "affinity_stage_slots",
+            "lane_profile": target_profile,
+            "stage_slot": "impl",
+            "affinity_tag": source.get("affinity_tag", ""),
+        },
+    }
+    EventWriter(log).append(ZfEvent(
+        type="fanout.started", actor="zf-cli", correlation_id="trace-1",
+        payload={**started.payload, "fanout_id": new_id, "trigger_event_id": "evt-replan",
+                 "expected_children": [queued]},
+    ))
+    commit = _commit(Path(source["workdir"]), "a.txt", "new work\n", "deliver")
+    progress = ZfEvent(
+        type="dev.build.done", actor=source["role_instance"], task_id="TASK-1",
+        correlation_id="trace-1",
+        payload={
+            "fanout_id": source_id, "child_id": source["child_id"],
+            "run_id": source["run_id"], "source_commit": commit,
+            "source_branch": source["source_branch"], "workdir": source["workdir"],
+        },
+    )
+    log.append(progress)
+    ref = ZfEvent(
+        type="task.ref.updated", actor="zf-cli", task_id="TASK-1",
+        causation_id=progress.id, correlation_id="trace-1",
+        payload={"task_id": "TASK-1", "task_ref": "task/TASK-1", "source_commit": commit,
+                 "trigger_event_id": progress.id},
+    )
+    log.append(ref)
+    from zf.runtime.call_result_admission import CallResultAdmissionOutcome
+
+    # Isolate lane projection from the provider operation ledger.
+    with patch(
+        "zf.runtime.call_result_runtime.admit_runtime_call_result",
+        return_value=CallResultAdmissionOutcome(status="admitted", mode="shadow"),
+    ):
+        orch._maybe_update_writer_fanout(ref)
+    adopted = _child(_manifest(state_dir, new_id), "TASK-1")
+    assert adopted["status"] == "completed"
+    assert adopted.get("lane_id", "") == ("lane0" if target_profile == "refactor-2" else "")
+
 
 
 def test_stale_writer_completion_from_superseded_fanout_is_adopted(

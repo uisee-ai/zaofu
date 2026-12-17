@@ -26,6 +26,7 @@ from zf.runtime.runtime_snapshot import (
     write_runtime_snapshot,
 )
 from zf.web.agent_session_runtime import begin_agent_session_run, run_key
+from zf.web.agent_conversation_store import ConversationConflict
 from zf.web.agent_turn_store import AgentTurnConflict, AgentTurnNotFound, AgentTurnStore
 from zf.web.headless_agent import HeadlessThreadStore
 from zf.web.webchat_runtime import (
@@ -404,6 +405,20 @@ def safe_dispatch_next_durable_webchat_queue(
         return {"status": "dispatch_failed", "reason": str(exc)}
 
 
+def bind_channel_conversation(state_dir: Path, payload: dict) -> dict:
+    """Bind both the user event and the durable turn to the same project thread."""
+    if payload.get("source") not in ("web-channel-workflow-plan", "web-channel-project-profile"):
+        return payload
+    if payload.get("conversation_id") or not payload.get("project_id") or not payload.get("thread_key"):
+        return payload
+    from zf.web.main_bot_threads import MainBotThreadMetaStore
+
+    conversation = MainBotThreadMetaStore(state_dir).conversation_for_thread(
+        str(payload["project_id"]), str(payload["thread_key"]),
+    )
+    return {**payload, "conversation_id": conversation}
+
+
 def handle_headless_kanban_agent_chat(
     state_dir: Path,
     writer: EventWriter,
@@ -504,7 +519,7 @@ def handle_headless_kanban_agent_chat(
                 task_id=task_id or "",
                 events=writer.event_log.read_all(),
             )
-        except AgentTurnConflict as exc:
+        except (AgentTurnConflict, ConversationConflict) as exc:
             return {
                 "_status_code": 409,
                 "ok": False,

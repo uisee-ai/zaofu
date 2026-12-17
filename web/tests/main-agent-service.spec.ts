@@ -58,7 +58,8 @@ test("worktree commands require review, failed setup retries in place and only o
   await bar.getByRole("button", { name: "Branch · main" }).click();
   await page.getByRole("menuitem", { name: "Manage worktrees" }).click();
   await page.getByRole("button", { name: "Worktree service" }).click();
-  await expect(panel).toContainText("You can keep editing");
+  await expect(panel).toContainText("No launch command detected for this worktree.");
+  await expect(panel).toContainText("The Dashboard stays available.");
   await expect(button("Start")).toBeDisabled();
   await button("Close service panel").click();
   await page.getByTestId("mb-composer-textarea").fill("Unsaved draft");

@@ -276,7 +276,7 @@ function GenerationDiagnosticsCard({
         >
           <AlertCircle size={14} />
           <span>{blockedAsk && !open ? t("Codex could not start the Ask sandbox. No model request was sent.")
-            : fallbackError || t("Inspect diagnostics")}</span>
+            : fallbackError ? t(fallbackError) : t("Inspect diagnostics")}</span>
           {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
         </button>
         {onRetry && (

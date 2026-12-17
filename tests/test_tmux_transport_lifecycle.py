@@ -48,7 +48,7 @@ class _FakeTmux:
         return self._path
 
     def capture_pane(self, role_name: str, *, lines: int = 120) -> str:
-        return ""
+        return "› Ask Codex"
 
     def wait_for_prompt(self, role_name: str, pattern: str, *, timeout: float) -> bool:
         return True
@@ -63,7 +63,9 @@ class _FakeTmux:
             "processes": [],
         }
 
-    def send_keys(self, role_name: str, command: str) -> None:
+    def send_keys(self, role_name: str, command: str, *, before_submit=None) -> None:
+        if before_submit:
+            before_submit()
         self.sent.append((role_name, command))
 
     def terminate_window(self, role_name: str) -> None:

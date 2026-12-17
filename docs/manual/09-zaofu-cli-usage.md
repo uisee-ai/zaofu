@@ -216,7 +216,7 @@ uv run zf kanban --board
 | 命令 | 用途 |
 |---|---|
 | `uv run zf feature add <title>` | 创建 feature |
-| `uv run zf feature list [--status STATUS]` | 列出 feature |
+| `uv run zf feature list [--status STATUS]` | List open features by default. Filter by `done` or `cancelled` to include archived results. |
 | `uv run zf feature show <feature_id>` | 查看 feature |
 | `uv run zf feature update <feature_id> ...` | 更新 feature |
 | `uv run zf kanban` | 列出 active tasks |
