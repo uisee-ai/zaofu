@@ -120,6 +120,8 @@ class LocalLoginMiddleware:
             response = _json({"error": "managed_workspace"}, 403)
         elif path == "/favicon.ico" and method in {"GET", "HEAD"}:
             return await self.app(scope, receive, send)
+        elif path == "/auth/steed-dusk.webp" and method in {"GET", "HEAD"}:
+            response = FileResponse(_PAGE.with_name("steed-dusk.webp"), media_type="image/webp")
         elif path == _BASE + "/geist-latin.woff2" and method in {"GET", "HEAD"}:
             response = FileResponse(_PAGE.with_name("geist-latin.woff2"), media_type="font/woff2")
         elif not safe and not api and conn.headers.get("origin") != expected_origin:

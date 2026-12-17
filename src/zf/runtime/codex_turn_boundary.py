@@ -14,7 +14,8 @@ def timestamp(value: object) -> float:
 class CodexTurnBoundary:
     """Consume the same records as usage, retaining no prompts or responses."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, collect_closed: bool = False) -> None:
+        self.closed: list[tuple[str, float, float, str]] | None = [] if collect_closed else None
         self.valid = True
         self.session = ""
         self.turn_ids: set[str] = set()
@@ -58,11 +59,15 @@ class CodexTurnBoundary:
             self.state = "completed" if kind == "task_complete" else "aborted"
             self.aborted = self.aborted or kind == "turn_aborted"
             self.completed = when
+            if self.closed is not None:
+                self.closed.append((self.turn, self.started, when,
+                                    "completed" if kind == "task_complete" else "cancelled"))
 
     def project(self) -> dict:
         if not self.valid or not self.session:
             return {}
-        return {"session_id": self.session, "turn_count": len(self.turn_ids), "turn_id": self.turn,
+        return {**({"closed": self.closed} if self.closed is not None else {}),
+                "session_id": self.session, "turn_count": len(self.turn_ids), "turn_id": self.turn,
                 "state": self.state, "started_at": self.started, "completed_at": self.completed,
                 "usage_at": self.usage_at, "prior_usage": self.prior_usage, "aborted": self.aborted}
 

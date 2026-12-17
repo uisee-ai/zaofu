@@ -48,7 +48,7 @@ def cloud_preflight(managed) -> list[dict]:
         except (OSError, UnicodeError):
             pass
         checks = [
-            {"name": "Codex sandbox", "ok": sandbox, "detail": "Read-only shell ready." if sandbox else
+            {"name": "Codex sandbox", "ok": sandbox, "optional": reviewed, "detail": "Read-only shell ready." if sandbox else
              ("Native shell unavailable. Main Agent Ask uses reviewed project files only."
               if reviewed else "Native shell unavailable. Codex Ask requires a compatible sandbox.")},
             {"name": "pytest", "ok": tests, "detail": "Diff test passed." if tests else
@@ -56,3 +56,24 @@ def cloud_preflight(managed) -> list[dict]:
         ]
         _cache = (time.monotonic() + 60, reviewed, checks)
         return checks
+
+
+def cloud_start(managed, state, backends: list[dict], checks: list[dict]) -> dict | None:
+    """Offer a fast path only for bound cloud workspaces with a known assistant."""
+    if not managed or managed.hosting != "cloud" or not managed.project_root:
+        return None
+    default = os.environ.get("ZF_MANAGED_DEFAULT_ASSISTANT", "")
+    if not default:
+        # Compatible with existing single-client templates, without relying on profile names.
+        clients = [key for key, name in (("codex", "ZF_CPA_CODEX_URL"), ("claude-code", "ZF_CPA_CLAUDE_URL"))
+                   if os.environ.get(name)]
+        if len(clients) == 1:
+            default = clients[0]
+    detected = {row["id"] for row in backends if row.get("detected")}
+    selected = state.backend or default
+    ready = bool(selected and selected in detected and (not state.mixed_enabled or state.verify_backend in detected))
+    return {
+        "assistant": selected if ready else "",
+        "ready": ready and bool(checks) and all(check["ok"] or check.get("optional", False) for check in checks),
+        "reviewed_files": reviewed_mode(),
+    }

@@ -98,14 +98,13 @@ def test_send_task_clears_unsubmitted_draft_before_prompt(tmp_path: Path):
 
     transport.send_task(role.instance_id, tmp_path / "brief.md", "new briefing")
 
-    sends = [command for command in tmux.command_log if "send-keys" in command]
-    clear_index = next(
-        index for index, command in enumerate(sends) if command.endswith(" C-u")
-    )
-    prompt_index = next(
-        index for index, command in enumerate(sends) if "new briefing" in command
-    )
-    assert clear_index < prompt_index
+    commands = tmux.command_log
+    clear_index = next(i for i, cmd in enumerate(commands) if cmd.endswith(" C-u"))
+    buffer_index = next(i for i, cmd in enumerate(commands)
+                        if "set-buffer" in cmd and "new briefing" in cmd)
+    paste_index = next(i for i, cmd in enumerate(commands) if "paste-buffer" in cmd)
+    submit_index = next(i for i, cmd in enumerate(commands) if cmd.endswith(" Enter"))
+    assert clear_index < buffer_index < paste_index < submit_index
 
 
 class _FakeTmux:

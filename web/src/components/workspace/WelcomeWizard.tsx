@@ -65,7 +65,8 @@ export function WelcomeWizard({
   const current = visibleSteps.indexOf(cur) + 1;
   const progress = t("Set up ZaoFu · Step {current} of {total}")
     .replace("{current}", String(current)).replace("{total}", String(visibleSteps.length));
-  const preflightOk = status.preflight.every(check => check.ok);
+  const preflightOk = status.preflight.every(check => check.ok || check.optional === true);
+  const limited = status.preflight.some(check => !check.ok && check.optional === true);
 
   function showFailure(err: unknown) {
     const detail = err instanceof Error ? err.message : String(err);
@@ -202,7 +203,7 @@ export function WelcomeWizard({
               {status.preflight.map((c) => (
                 <div key={c.name} data-testid={`welcome-preflight-${c.name}`}
                   style={{ display: "flex", gap: 10, alignItems: "baseline", fontSize: 13 }}>
-                  <span style={{ color: c.ok ? TONE.ok : TONE.err, fontWeight: 700 }}>{c.ok ? "✓" : "✗"}</span>
+                  <span style={{ color: c.ok ? TONE.ok : c.optional ? TONE.warn : TONE.err, fontWeight: 700 }}>{c.ok ? "✓" : c.optional ? "!" : "✗"}</span>
                   <span style={{ fontWeight: 600 }}>{c.name}</span>
                   <span style={{ color: c.ok ? TONE.muted : TONE.warn, fontSize: 12 }}>
                     {c.detail ? projectEntryText(c.detail, t) : t(c.ok ? "Passed" : "Missing")}
@@ -217,7 +218,9 @@ export function WelcomeWizard({
                   </button>
                 </div>
               ) : (
-                <div style={{ marginTop: 8, fontSize: 12, color: TONE.ok }}>{t("Environment ready.")}</div>
+                <div style={{ marginTop: 8, fontSize: 12, color: limited ? TONE.warn : TONE.ok }}>
+                  {limited ? t("Required checks passed. Optional features are unavailable.") : t("Environment ready.")}
+                </div>
               )}
             </div>
           ) : null}
@@ -278,7 +281,7 @@ export function WelcomeWizard({
                 <span>{t("Coding assistant")} · <b>{assistantName(backend, status.backends) || t("Not specified")}</b></span>
                 <span>{t("Team mode")} · <b>{t(mixedEnabled ? "Mixed team" : "Single assistant")}</b></span>
                 {mixedEnabled && <span>{text("assistant.verifier")} · <b>{assistantName(verifyBackend, status.backends)}</b></span>}
-                <span>{t("Environment check")} · {t(preflightOk && !skippedCheck ? "Passed" : "Skipped")}</span>
+                <span>{t("Environment check")} · {!preflightOk || skippedCheck ? t("Skipped") : limited ? t("Required checks passed") : t("Passed")}</span>
                 <span>{t("Access")} · {t(accessReady ? "Authorized" : "Authorization required")}</span>
               </div>
               <div style={{ fontSize: 13, color: TONE.muted, marginBottom: 8 }}>

@@ -488,10 +488,11 @@ def reconcile_reserved_read_only_continuations(
     *,
     event_log: EventLog,
     writer: EventWriter,
+    events: list[ZfEvent] | None = None,
 ) -> int:
     """Recover accepted dispatches whose operation.started receipt was lost."""
 
-    events = event_log.read_all()
+    events = event_log.read_all() if events is None else events
     operations = reduce_workflow_operations(events)
     service = WorkflowOperationService(
         state_dir=state_dir,

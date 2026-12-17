@@ -120,6 +120,7 @@ class TerminalSessionRecord:
     linked_task_id: str = ""
     linked_binding_key: str = ""
     link_mode: str = "standalone"
+    model: str = ""
 
     @classmethod
     def from_mapping(cls, value: dict[str, object]) -> "TerminalSessionRecord":
@@ -149,6 +150,8 @@ class TerminalSessionRecord:
             "link_mode": self.link_mode,
             "cwd": self.project_root,
         }
+        if self.model:
+            value["model"] = self.model
         if usage is not None:
             value["usage"] = usage
         return value

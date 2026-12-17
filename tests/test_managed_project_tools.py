@@ -90,7 +90,7 @@ def test_claude_uses_in_process_reviewed_tools(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("provider", ["claude-headless", "codex-headless"])
 def test_only_cloud_main_agent_ask_uses_reviewed_files(tmp_path, provider, monkeypatch):
-    from zf.integrations.controller import binding
+    from zf.integrations.controller import binding, model_catalog
     from zf.web.main_bot_runtime import TOOL_APPROVAL_BROKER
 
     root = tmp_path / "project"
@@ -109,7 +109,9 @@ def test_only_cloud_main_agent_ask_uses_reviewed_files(tmp_path, provider, monke
         return {"decision": "allow"}
 
     monkeypatch.setattr(TOOL_APPROVAL_BROKER, "request_and_wait", decide)
-    cloud = SimpleNamespace(hosting="cloud", project_root=tmp_path)
+    cloud = SimpleNamespace(hosting="cloud", project_root=tmp_path,
+                            cpa_model_policy=SimpleNamespace(defaults={"codex", "claude-code"}))
+    monkeypatch.setattr(model_catalog, "project_binding", lambda path: (cloud, None, None))
     monkeypatch.setattr(binding, "managed_config", lambda: cloud)
     agent = KanbanHeadlessAgent(state_dir=root / "state", project_root=root,
                                 backends={provider: SimpleNamespace(available=lambda: True, run_turn=run)})
@@ -155,6 +157,10 @@ def test_onboarding_distinguishes_shell_from_isolated_pytest(tmp_path, monkeypat
     assert checks == cloud_preflight.cloud_preflight(managed)
     assert len(calls) == 1 and calls[0]["permission_profile"] == ":read-only"
     assert not any(c["ok"] for c in checks)
+    assert checks[0]["optional"] and not checks[1].get("optional")
+    monkeypatch.delenv("ZF_MANAGED_MAIN_AGENT_TOOLS")
+    native = cloud_preflight.cloud_preflight(managed)
+    assert not any(c.get("optional") or c["ok"] for c in native)
     assert "private detail" not in str(checks) and "reviewed project files" in checks[0]["detail"]
 
 

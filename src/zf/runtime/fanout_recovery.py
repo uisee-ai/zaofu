@@ -124,12 +124,13 @@ def recover_unrecorded_writer_fanout_results(
     project_root: Path | None = None,
     event_log: EventLog | None = None,
     transport: object | None = None,
+    events: list[ZfEvent] | None = None,
 ) -> FanoutRecoveryResult:
     """Run the canonical Orchestrator fanout recovery when gaps exist."""
 
     state_dir = Path(state_dir)
     event_log = event_log or EventLog(state_dir / "events.jsonl")
-    before = event_log.read_all()
+    before = event_log.read_all() if events is None else events
     candidates = find_unrecorded_writer_fanout_results(
         state_dir=state_dir,
         events=before,

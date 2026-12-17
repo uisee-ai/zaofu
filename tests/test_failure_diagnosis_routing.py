@@ -105,7 +105,7 @@ def test_current_unknown_failure_is_delivered_to_resident_with_fixed_evidence(tm
     resident = {"status": "observing", "instance_id": "run-manager", "tmux_session": "isolated-rm",
                 "briefing_path": str(briefing), "session_mode": "dedicated"}
     monkeypatch.setattr("zf.runtime.run_manager.build_resident_agent_projection", lambda *a, **kw: resident)
-    monkeypatch.setattr("zf.runtime.run_manager._resident_pane_display", lambda _: {
+    monkeypatch.setattr("zf.runtime.run_manager._resident_pane_display", lambda target, *, socket_path=None: {
         "ok": True, "current_command": "codex", "current_path": str(tmp_path)})
     monkeypatch.setattr("zf.runtime.run_manager._refresh_resident_briefing", lambda **kw: False)
     if background_diagnosis == 'busy':

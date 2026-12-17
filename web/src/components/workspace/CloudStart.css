@@ -1,0 +1,27 @@
+.cloud-start {
+  margin: auto; width: min(100%, 590px); padding: clamp(16px, 4vw, 38px);
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: 18px;
+  color: var(--text-primary); font-size: var(--text-14); overflow: auto; max-height: 100%;
+}
+.cloud-start-ready, .cloud-start-links, .cloud-start button {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.cloud-start-ready { color: var(--brand); font-weight: 600; }
+.cloud-start h2 { margin: 14px 0 8px; font-size: var(--text-24); line-height: 1.35; }
+.cloud-start p { color: var(--text-secondary); line-height: 1.65; margin: 0; }
+.cloud-start form { display: grid; gap: 16px; margin: 22px 0 14px; }
+.cloud-start label { display: grid; gap: 6px; font-weight: 500; }
+.cloud-start :is(input,textarea) {
+  width: 100%; min-width: 0; box-sizing: border-box; padding: 11px; background: var(--canvas);
+  border: 1px solid var(--border); border-radius: 8px; color: var(--text-primary);
+  font: inherit; font-weight: 400; resize: vertical;
+}
+.cloud-start :is(input,textarea):focus-visible { outline: 2px solid var(--brand); }
+.cloud-start .primary-action { justify-content: center; min-height: 42px; }
+.cloud-start-links { justify-content: space-between; }
+.cloud-start-links button {
+  background: none; border: 0; font-size: var(--text-13); color: var(--text-secondary);
+  cursor: pointer; min-height: 34px; padding: 0;
+}
+.cloud-start-links button:hover { color: var(--brand); }
+.cloud-start [role=alert] { color: var(--err-strong); overflow-wrap: anywhere; }

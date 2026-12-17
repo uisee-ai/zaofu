@@ -107,6 +107,7 @@ from zf.runtime.channel_prd_context import (
     workflow_context_from_payload,
 )
 from zf.runtime.channel_profiles import public_channel_profile_catalog
+from zf.web.projections.workspace import empty_runtime_projection as _empty_runtime_projection
 from zf.web.kanban_channel_context import kanban_channel_group_context
 from zf.web.projections.board_summary import board_snapshot_summary
 from zf.runtime.channel_workflow_authority import (
@@ -164,6 +165,7 @@ from zf.web.project_init_service import (
     apply_project_profile_overlay,
     initialize_admitted_project,
     inspect_workspace_project_path,
+    managed_greenfield,
 )
 from zf.web.headless_agent import (
     KanbanHeadlessAgent,
@@ -273,6 +275,7 @@ from zf.web.projections.common import (  # noqa: F401
     _event_global_seq,
 )
 from zf.web.projections.request_util import (  # noqa: F401
+    StandaloneCsrfMiddleware,
     _request_json,
     _idempotency_path,
     _reserve_idempotency_key,
@@ -372,6 +375,7 @@ from zf.web.projections.agents import (  # noqa: F401
     _worker_signal_index,
     _agent_debug_projection,
     _workdirs,
+    project_reader_snapshots,
     _role_sessions_data,
     _role_session_meta,
     _role_session_ids,
@@ -408,6 +412,7 @@ from zf.web.projections.tasks import (  # noqa: F401
     _task_id_from_payload,
     _task_contract_from_payload,
     _task_updates_from_payload,
+    _task_has_completion_gate_evidence,
     _task_metadata_payload,
     _task_priority,
     _task_evidence_from_payload,
@@ -689,6 +694,7 @@ def create_app(
     """
     app = FastAPI(title="zaofu dashboard", version=__version__)
     from zf.integrations.controller.access import install_access
+    app.add_middleware(StandaloneCsrfMiddleware)
     if local_account is not None:
         app.add_middleware(LocalLoginMiddleware, account=local_account, read_only=read_only)
     install_access(app, read_only=read_only)
@@ -856,8 +862,6 @@ def create_app(
         if slice_name in {"board", "observability-summary"}:
             from zf.web.dashboard_projection import snapshot as dashboard_snapshot
             return _with_session_overlay(dashboard_snapshot(sd, slice_name=slice_name, config=cfg, project_root=root or sd.parent, worker=active_worker(app)), token)
-        from zf.web.projections.events import _event_log_fingerprint
-
         key = f"{sd}::{slice_name}"
         fingerprint = _event_log_fingerprint(sd)
         ttl = max(_snapshot_cache_seconds(), 5.0)
@@ -1099,7 +1103,7 @@ def create_app(
 
     @app.get("/api/workspace/onboarding")
     def workspace_onboarding() -> JSONResponse:
-        from zf.web.cloud_preflight import cloud_preflight
+        from zf.web.cloud_preflight import cloud_preflight, cloud_start
         from zf.integrations.controller.binding import managed_config
         from zf.core.workspace.onboarding import (
             detect_backends,
@@ -1112,6 +1116,8 @@ def create_app(
         state = read_onboarding()
         backends = detect_backends()
         tmux = check_tmux()
+        checks = [{"name": tmux.name, "ok": tmux.ok, "detail": tmux.detail}, *cloud_preflight(managed)]
+        start = cloud_start(managed, state, backends, checks)
         return JSONResponse({
             "schema_version": state.schema_version,
             "show_welcome": state.show_welcome,
@@ -1119,17 +1125,15 @@ def create_app(
             "skipped": state.skipped,
             "step": state.step,
             "backend": state.backend,
-            "primary_backend": state.backend,
+            "primary_backend": state.backend or (start["assistant"] if start else ""),
+            **({"cloud_start": start} if start else {}),
             "verify_backend": state.verify_backend,
             "private_project_root": str(managed.project_root) if managed and managed.hosting == "cloud" else None,
             "mixed_enabled": state.mixed_enabled,
             "mixed_available": mixed_backends_available(backends),
             "notifications": state.notifications,
             "backends": backends,
-            "preflight": [
-                {"name": tmux.name, "ok": tmux.ok, "detail": tmux.detail},
-                *cloud_preflight(managed),
-            ],
+            "preflight": checks,
         })
 
     @app.get("/api/workspace/bootstrap/inspect")
@@ -1367,25 +1371,23 @@ def create_app(
                     "reason": str(exc),
                 }, status_code=422)
             preset_arg = None
-        if (
-            implicit_admission
-            and admission_action == "initialize_project"
-            and generated_config is not None
-            and admission_inspection is not None
-        ):
-            body, status_code = initialize_admitted_project(
-                payload=payload,
-                root=root,
-                generated_config=generated_config,
-                admission_inspection=admission_inspection,
-            )
-            return JSONResponse(body, status_code=status_code)
         try:
             from zf.integrations.controller.binding import project_directory
             project_directory(root, str(payload.get("workspace") or "default"),
                               generated_config.state_dir if generated_config else payload.get("state_dir"))
+            canonical_init = (
+                implicit_admission and admission_action == "initialize_project"
+            ) or managed_greenfield(root, payload, flow_kind)
         except Exception as exc:
             return JSONResponse({"ok": False, "status": "init_failed", "reason": str(exc)}, status_code=422)
+        if generated_config is not None and canonical_init:
+            body, status_code = initialize_admitted_project(
+                payload=payload,
+                root=root,
+                generated_config=generated_config,
+                admission_inspection=admission_inspection or {"root_exists": root.exists()},
+            )
+            return JSONResponse(body, status_code=status_code)
         if generated_config is not None:
             root.mkdir(parents=True, exist_ok=True)
             (root / "zf.yaml").write_text(
@@ -3259,6 +3261,10 @@ def create_app(
             project_root=project_root,
         ))
 
+    @app.get("/api/workdirs/snapshots")
+    def workdirs_snapshots() -> JSONResponse:
+        return JSONResponse(project_reader_snapshots(state_dir, config=config, project_root=project_root))
+
     @app.get("/api/agents")
     def agents() -> JSONResponse:
         return JSONResponse(_agents(state_dir, config=config, project_root=project_root))
@@ -3513,7 +3519,8 @@ def create_app(
                 token,
                 httponly=True,
                 max_age=_web_session_ttl_seconds(),
-                samesite="lax",
+                samesite="strict",
+                secure=request.url.scheme == "https",
             )
         return response
 
@@ -3872,7 +3879,7 @@ def create_app(
     # Project profile detect/recommend (project-profile.v1, doc 102 §6).
     from zf.web.profile_routes import build_profile_router
 
-    app.include_router(build_profile_router())
+    app.include_router(build_profile_router(read_only=read_only, authorize_probe=_web_mutation_auth_error, session_cookie=_web_session_cookie))
 
     @app.get("/{full_path:path}")
     def spa_fallback(full_path: str) -> FileResponse:
@@ -4476,22 +4483,6 @@ def _snapshot_empty_defaults() -> dict:
         "cost": _empty_cost_projection(),
         "workers": [],
         "runtime": _empty_runtime_projection(),
-    }
-
-
-def _empty_runtime_projection() -> dict:
-    return {
-        "live": False,
-        "mode": "snapshot-light",
-        "actions": {
-            "mutation_enabled": False,
-            "requires_token": True,
-            "allowed": [],
-        },
-        "web_session": {},
-        "agent_surface": {},
-        "sessions": {},
-        "workdirs": {},
     }
 
 
@@ -5408,6 +5399,7 @@ def _operator_agent_surface(
     include_details: bool = True,
 ) -> dict:
     project_root = _resolve_project_root_for_state(state_dir, project_root)
+    from zf.integrations.controller.cpa_client import model_clients
     session_path = state_dir / "operator" / "kanban-agent.json"
     session = _read_json_file(session_path)
     if not isinstance(session, dict):
@@ -5474,6 +5466,7 @@ def _operator_agent_surface(
         "context_task_id": context_task_id,
         "backend": backend,
         "configured_backend": configured_backend or "",
+        "model_clients": model_clients(),
         "default_backend": default_backend,
         "backends": backends,
         "permission_profile": KANBAN_AGENT_DEFAULT_PERMISSION_PROFILE,
@@ -5761,7 +5754,7 @@ def _web_action(
                            source_session_id=source_session_id)
     configured_token = os.environ.get("ZF_WEB_ACTION_TOKEN", "")
     supplied = x_zf_web_token or _bearer_token(authorization)
-    token_ok = bool(configured_token and supplied == configured_token)
+    token_ok = bool(configured_token and supplied and secrets.compare_digest(supplied, configured_token))
     if action_name in {"task-host-assist", "candidate-continue"} and not token_ok:
         return {"_status_code": 403, "ok": False, "status": "unauthorized",
                 "reason": f"{action_name} requires the explicit operator action token"}
@@ -6641,7 +6634,7 @@ def _validate_action_payload(
             return "channel_id is required"
         if not str(payload.get("member_id") or "").strip():
             return "member_id is required"
-        if not str(payload.get("permission_profile") or "").strip():
+        if "model" not in payload and not str(payload.get("permission_profile") or "").strip():
             return "permission_profile is required"
         contract_error = validate_channel_member_contract(payload)
         if contract_error:
@@ -8577,6 +8570,11 @@ def _handle_update_task(
             status_code=422,
             status="invalid_payload",
         )
+    is_probe = isinstance(requested.payload, dict) and requested.payload.get("source") == "kanban-agent.lifecycle_probe"
+    if not is_probe and updates.get("status") == "done" and task.status != "done" and not _task_has_completion_gate_evidence(task, writer.event_log):
+        return _action_failed(writer, requested=requested, action=action, requested_action=requested_action,
+                              task_id=task_id, reason="terminal status 'done' requires verification gate evidence",
+                              status_code=409, status="gate_evidence_required")
     updated = store.update(task_id, **updates)
     if updated is None:
         return _action_failed(
@@ -8928,7 +8926,7 @@ def _operator_websocket_authorized(websocket: WebSocket) -> bool:
     return (
         _web_trusted_session_enabled()
         or _web_session_token_valid(websocket.cookies.get(_WEB_SESSION_COOKIE))
-        or bool(configured_token and supplied == configured_token)
+        or bool(configured_token and supplied and secrets.compare_digest(supplied, configured_token))
     )
 
 

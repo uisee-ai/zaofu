@@ -143,3 +143,5 @@ def install_access(app, *, read_only=False):
         app.add_middleware(ManagedAccessMiddleware, config=config, read_only=read_only)
         from zf.integrations.controller.exports import install_export_route
         install_export_route(app, config)
+        from zf.integrations.controller.team_agents import install_report_route
+        install_report_route(app, config)

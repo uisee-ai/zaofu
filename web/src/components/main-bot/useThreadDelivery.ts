@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { takeFirstDraft } from "./firstDraft";
 import { mbFetch, type ChatWorktree } from "../../api/mainBotClient";
 import type { RecentEvent } from "../../api/types";
 import type { ComposerChip } from "./types";
@@ -131,6 +132,10 @@ export function useThreadDraft(project: string, thread: string) {
       else sessionStorage.removeItem("zf.agent.draft.v1:" + id);
     } catch { /* Storage may be disabled. In-memory drafts still work. */ }
   }, [key, project]);
+  useEffect(() => {
+    const first = takeFirstDraft(project, thread);
+    if (first && !current.current[key] && !readDraft(key)) set(first);
+  }, [key, project, thread, set]);
   return [drafts[key] ?? readDraft(key), set] as const;
 }
 

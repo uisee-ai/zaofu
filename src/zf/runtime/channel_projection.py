@@ -68,6 +68,7 @@ CHANNEL_EVENT_TYPES = {
     "channel.member.resumed",
     "channel.member.suspended",
     "channel.member.permissions.updated",
+    "channel.member.model.updated",
     "channel.member.permission_profile.audit",
     "channel.member.visibility.updated",
     "channel.leader.updated",
@@ -517,6 +518,10 @@ def _build(
             "channel.member.visibility.updated",
         }:
             _apply_member(channel, event, payload)
+        elif event.type == "channel.member.model.updated":
+            member = channel["members"].get(_payload_str(payload, "member_id"))
+            if member is not None:
+                member["model"] = _payload_str(payload, "model")
         elif event.type.startswith("channel.member.invitation."):
             apply_member_proposal_event(channel, event, payload)
         elif event.type == "channel.member.add.rejected":

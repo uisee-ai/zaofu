@@ -1,3 +1,4 @@
+import { ProjectHtmlPreview } from "./ProjectHtmlPreview";
 import { formatDateTime } from "../../lib/uiPreferences.js";
 import { useRef, useState } from "react";
 import { Check, FileCode2, GitBranch, RefreshCw, Send, X } from "lucide-react";
@@ -202,12 +203,18 @@ export function MainBotReviewPane({ review, notes, onAdd, onRemove, onAttach, on
         </div>}
         <IndependentTests review={review} view={view} />
         {view.files.length > 0 && <div className="mb-diff-files-strip">
-          {view.files.map((file) => <button key={file.path} type="button" className="mb-diff-file-pill"
+          {view.files.map((file) => <span key={file.path} className="mb-reviewed-file">
+            <button type="button" className="mb-diff-file-pill"
             title={t("Attach file")} onClick={() => onAttachFile(file.path)}>
             <FileCode2 size={12} /><span className="mono">{file.path}</span>
             <span className="mb-stat-add">+{file.additions}</span>
             <span className="mb-stat-del">-{file.deletions}</span>
-          </button>)}
+            </button>
+            {file.preview_blob && !view.stale && (
+              <ProjectHtmlPreview key={JSON.stringify([review.projectId, view.checkout_id, file.preview_blob])} projectId={review.projectId} checkoutId={view.checkout_id}
+                path={file.path} blob={file.preview_blob} />
+            )}
+          </span>)}
         </div>}
         {view.truncated && <div role="status">{t("Only part of this diff is shown.")}</div>}
         {view.rows.length > 0 ? <>

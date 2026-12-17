@@ -1,0 +1,11 @@
+.mb-reviewed-file { display: inline-flex; align-items: center; gap: 6px; }
+.mb-project-preview {
+  margin: auto; width: min(94vw, 1200px); height: 88dvh; padding: 0; box-sizing: border-box;
+  border: 1px solid var(--border); border-radius: 14px; color: var(--text-primary); background: var(--surface-1);
+}
+.mb-project-preview[open] { display: flex; flex-direction: column; }
+.mb-project-preview::backdrop { background: color-mix(in srgb, var(--text-primary) 30%, transparent); }
+.mb-project-preview header { display: flex; align-items: center; gap: 10px; padding: 12px; border-bottom: 1px solid var(--border); }
+.mb-project-preview bdi { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mb-project-preview p { padding: 16px; }
+.mb-project-preview .mb-preview-iframe { flex: 1; width: 100%; border: 0; min-height: 0; }

@@ -271,11 +271,13 @@ def _build_event_signer(config) -> object | None:
 
 
 def _acquire_lock(lock_path: Path) -> object | None:
-    """Acquire advisory file lock. Returns file handle or None."""
+    """Acquire advisory file lock without truncating an active owner's PID."""
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    fh = lock_path.open("w")
+    fh = lock_path.open("a+", encoding="utf-8")
     try:
         fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fh.seek(0)
+        fh.truncate()
         fh.write(str(os.getpid()))
         fh.flush()
         return fh
@@ -784,7 +786,7 @@ def run(args: argparse.Namespace) -> int:
     from zf.core.config.project_context import load_project_env
     load_project_env(project_root)
     from zf.integrations.controller.execution import check_project
-    check_project(project_root)
+    binding = check_project(project_root)
     config_path = project_root / "zf.yaml"
     dry_run = getattr(args, "dry_run", False)
     if not dry_run:
@@ -811,6 +813,9 @@ def run(args: argparse.Namespace) -> int:
     # 2. Load config
     try:
         config = load_config(config_path)
+        if binding is not None:
+            from zf.integrations.controller.project_runtime import apply_startup_policy
+            apply_startup_policy(config, binding[0].cpa_model_policy)
     except ConfigError as e:
         write_validation_report(
             state_dir=infer_state_dir(config_path),

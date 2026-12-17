@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import re
 import threading
 import uuid
@@ -17,6 +18,7 @@ from fastapi.responses import JSONResponse, Response
 from zf.core.events import EventWriter
 from zf.core.events.factory import event_log_from_project
 from zf.core.security.redaction import redact_obj
+from zf.core.state.locks import locked_path
 from zf.core.task.store import TaskStore
 from zf.web.agent_artifact_store import (
     AgentArtifactAccessDenied,
@@ -127,6 +129,31 @@ def build_webchat_router(
         current_profile = AgentProfileBuilder(
             ctx.state_dir, project_root=ctx.project_root,
         ).current("kanban-agent")
+        recent_interactions = turns.list_interactions(
+            project_id=project_id,
+            conversation_id=conversation_id,
+            thread_id=thread_id,
+            limit=160,
+        )
+        pending_interactions = turns.list_interactions(
+            project_id=project_id,
+            conversation_id=conversation_id,
+            thread_id=thread_id,
+            status="pending",
+            limit=500,
+        )
+        seen_keys = {
+            (str(item.get("interaction_id") or ""), int(item.get("revision") or 0))
+            for item in recent_interactions
+        }
+        interactions = [
+            *recent_interactions,
+            *[
+                item for item in pending_interactions
+                if (str(item.get("interaction_id") or ""), int(item.get("revision") or 0))
+                not in seen_keys
+            ],
+        ]
         listed_turns = turns.list_turns(
             project_id=project_id,
             conversation_id=conversation_id,
@@ -158,12 +185,8 @@ def build_webchat_router(
             "provider_sessions": resolve_thread_native_sessions(
                 ctx.state_dir, ctx.project_root, thread_id=thread_id, checkout_id=checkout_id,
             ) if thread_id else {},
-            "interactions": turns.list_interactions(
-                project_id=project_id,
-                conversation_id=conversation_id,
-                thread_id=thread_id,
-                limit=160,
-            ),
+            "interactions": interactions,
+            "pending_interaction_count": len(pending_interactions),
             "queue": turns.list_queue(
                 project_id=project_id,
                 conversation_id=conversation_id,
@@ -217,7 +240,12 @@ def build_webchat_router(
         authorization: str | None = Header(default=None),
         x_zf_web_token: str | None = Header(default=None),
     ) -> JSONResponse:
-        denied = auth("chat-orchestrator", request, authorization, x_zf_web_token)
+        surface = request.query_params.get("surface", "kanban")
+        action = {"kanban": "chat-orchestrator", "terminal": "terminal-session-create",
+                  "channel": "channel-update-member-permission"}.get(surface)
+        if action is None:
+            raise HTTPException(422, "unknown model catalog surface")
+        denied = auth(action, request, authorization, x_zf_web_token)
         if denied is not None:
             return denied
         from zf.core.config.provider_registry import canonical_headless_backend_id
@@ -225,6 +253,23 @@ def build_webchat_router(
 
         ctx = resolve_ctx(project_id)
         canonical = canonical_headless_backend_id(backend) or backend
+        from zf.integrations.controller.model_catalog import ModelAccessError, web_catalog
+        from zf.integrations.controller.binding import ManagedDenied
+        default_client = {"codex-headless": "codex", "claude-headless": "claude-code"}.get(canonical)
+        client = request.query_params.get("client", default_client)
+        if client is not None:
+            if client not in {"codex", "claude-code"}:
+                raise HTTPException(422, "unknown model client")
+            try:
+                managed = web_catalog(ctx.project_root, client, state_dir=ctx.state_dir, thread_key=thread_key if surface == 'kanban' else '', task_id=task_id)
+            except ModelAccessError as exc:
+                return JSONResponse({"error": exc.code, "last_success": exc.last_success}, status_code=exc.status)
+            except ManagedDenied:
+                raise HTTPException(403, "workspace_model_access_denied") from None
+            if managed is not None:
+                return JSONResponse(managed)
+        if surface != "kanban":
+            raise HTTPException(404, "model_catalog_not_supported")
         if canonical != "codex-headless" or cached:
             return JSONResponse(
                 provider_model_catalog(
@@ -300,27 +345,43 @@ def build_webchat_router(
             raise HTTPException(404, "interaction not found") from None
         except (AgentTurnConflict, ValueError) as exc:
             raise HTTPException(409, str(exc)) from exc
-        if not consumed:
-            return JSONResponse({"ok": True, "consumed": False, "interaction": item, "resume": None})
-        emit(ctx, "agent.session.interaction.answered", {
-            "interaction_id": interaction_id,
-            "revision": item["revision"],
-            "turn_id": item["turn_id"],
-            "response_digest": item["response_digest"],
-            "consumed": consumed,
-            "resume_requested": payload.get("resume") is not False,
-        })
+        if consumed:
+            emit(ctx, "agent.session.interaction.answered", {
+                "interaction_id": interaction_id,
+                "revision": item["revision"],
+                "turn_id": item["turn_id"],
+                "response_digest": item["response_digest"],
+                "consumed": consumed,
+                "resume_requested": payload.get("resume") is not False,
+            })
         resumed = None
         if consumed and item.get("kind") == "tool_approval":
             woke = TOOL_APPROVAL_BROKER.resolve(interaction_id, item.get("response") or {})
             resumed = {"status": "delivered_to_provider" if woke else "resolved_recorded"}
         elif (
-            consumed
-            and payload.get("resume") is not False
+            payload.get("resume") is not False
             and resume_turn is not None
             and item.get("kind") == "ask_user"
         ):
-            resumed = resume_turn(ctx, turns.get(str(item["turn_id"])), item)
+            def resume_queued_answer():
+                # Serialize the read and provider claim across web processes.
+                # Bound the number of lock files and never use request paths.
+                turn_id = str(item["turn_id"])
+                slot = hashlib.sha256(turn_id.encode()).hexdigest()[:2]
+                with locked_path(ctx.state_dir / "locks" / ("answer-" + slot)):
+                    current = turns.get(turn_id)
+                    if current.get("state") != "resume_queued":
+                        return None
+                    # Only the original provider attempt can recover a committed
+                    # answer. A replay must not wake a newer question or attempt.
+                    attempt = item.get("attempt_id")
+                    if (not consumed and not attempt) or attempt != current.get("current_attempt_id"):
+                        return None
+                    if current.get("terminal_reason") not in ("", "pending_interaction") or item.get("status") != "answered":
+                        return None
+                    return resume_turn(ctx, current, item)
+
+            resumed = await asyncio.to_thread(resume_queued_answer)
         elif consumed and payload.get("resume") is False:
             resumed = {"status": "resolved_without_resume"}
         elif consumed:

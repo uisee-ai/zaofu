@@ -1,7 +1,7 @@
 import { useUiPreferences } from "../../app/UiPreferences";
 // WorkspaceRail + exclusive closure, extracted verbatim from App.tsx (P1 split).
 import type { ActionResponse, ChannelSummary, Snapshot, WorkspaceProject } from "../../api/types";
-import { Layers, Zap, Gauge, GitFork, Inbox, LayoutDashboard, ListTodo, Menu, MessageSquare, PanelLeft, Plus, Radio, Route, Settings, BotMessageSquare, Trash2, X } from "lucide-react";
+import { Bot, Layers, Zap, Gauge, GitFork, Inbox, LayoutDashboard, ListTodo, Menu, MessageSquare, PanelLeft, Plus, Radio, Route, Settings, BotMessageSquare, Trash2, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { LiveState, PageId } from "../../app/sharedTypes";
@@ -64,6 +64,7 @@ export function WorkspaceRail({
   snapshot: Snapshot | null;
 }) {
   const { t } = useUiPreferences();
+  const agentsPage = document.querySelector<HTMLScriptElement>("script[data-team-agents]")?.dataset.teamAgents;
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(() => {
     try { return localStorage.getItem(COLLAPSED_KEY) === "true"; }
@@ -306,6 +307,8 @@ export function WorkspaceRail({
       </div>
       <footer className="rail-footer">
         <RailNav title="" items={systemNav} activePage={railActivePage} onOpenPage={openPage} />
+        {agentsPage && <a className="rail-nav-button" href={agentsPage + "?project=" + encodeURIComponent(activeProjectId)}>
+          <Bot size={16} /><span>{t("Team agents")}</span></a>}
         {accountControls && <div className="rail-account">{accountControls}</div>}
       </footer>
     </section>

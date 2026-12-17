@@ -219,6 +219,7 @@ class TerminalService:
         value = self.registry.read()
         records = [TerminalSessionRecord.from_mapping(item) for item in self._records(value)]
         records.sort(key=lambda item: (item.created_at, item.session_id))
+        from zf.integrations.controller.cpa_client import model_clients
         live = self._live_agents(records)
         records = self._refresh_pending_usage_bindings(records, live)
         return {
@@ -227,6 +228,7 @@ class TerminalService:
             "backend": self.config.backend,
             "allowed_providers": list(self.allowed_providers),
             "providers": self._provider_availability_list(),
+            "model_clients": model_clients(),
             "allow_takeover": self.config.allow_takeover,
             "capability": self.capability().projection(),
             "sessions": [
@@ -419,6 +421,9 @@ class TerminalService:
         resume_native: bool = False,
         resume_provider_session_id: str = "",
         checkout_id: str = "",
+        model: str = "",
+        model_grant: str = "",
+        direct_cpa: bool = False,
     ) -> TerminalSessionRecord:
         self._require_capability()
         from zf.web.chat_checkout import CheckoutError, resolve_checkout
@@ -569,6 +574,12 @@ class TerminalService:
             runtime = self.backend.ensure_project_runtime(self.herdr_session_name)
             runtime_state = self._runtime(value)
             registered_workspace = str(runtime_state.get("workspace_id") or "")
+            if model and not (model_grant or direct_cpa):
+                raise TerminalRuntimeError("model_policy_not_configured", "Model selection requires a managed Profile", status_code=422)
+            if direct_cpa:
+                effective_args = (*effective_args, "--model", model)
+            elif model_grant:
+                effective_args = (*effective_args, "--zf-cpa-grant", model_grant, "--model", model)
             try:
                 resource = self.backend.create_terminal(
                     runtime=runtime,
@@ -624,6 +635,7 @@ class TerminalService:
                 session_id=session_id,
                 slot=slot,
                 title=_clean_title(title, f"{provider} · {slot}"),
+                model=model,
                 provider=provider,
                 provider_kind=provider_kind,
                 project_id=self.project_id,

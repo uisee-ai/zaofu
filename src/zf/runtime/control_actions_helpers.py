@@ -472,7 +472,7 @@ def validate_shared_action_payload(
             return "channel_id is required"
         if not _required_text(payload, "member_id"):
             return "member_id is required"
-        if not _required_text(payload, "permission_profile"):
+        if "model" not in payload and not _required_text(payload, "permission_profile"):
             return "permission_profile is required"
         contract_error = validate_channel_member_contract(payload)
         if contract_error:
@@ -769,3 +769,32 @@ def validate_shared_action_payload(
         if not (payload.get("proposal_only") or payload.get("dry_run") or _approval_ref(payload)):
             return "owner approval is required unless proposal_only is true"
     return ""
+
+
+_COMPLETION_GATE_EVENT_TYPES = frozenset({
+    "discriminator.passed",
+    "verify.passed",
+    "test.passed",
+    "judge.passed",
+    "review.approved",
+    "static_gate.passed",
+    "candidate.quality.passed",
+    "task.done",
+})
+
+
+def task_has_completion_gate_evidence(task: Task, event_log: Any) -> bool:
+    """Require persisted verification evidence or gate verdict before setting done."""
+    if task.evidence is not None and bool(
+        task.evidence.verified_at or task.evidence.commit or task.evidence.commits
+    ):
+        return True
+    try:
+        events = event_log.read_all()
+    except Exception:
+        return False
+    return any(
+        getattr(ev, "task_id", None) == task.id
+        and str(getattr(ev, "type", "") or "") in _COMPLETION_GATE_EVENT_TYPES
+        for ev in events
+    )

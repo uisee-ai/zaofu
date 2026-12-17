@@ -71,18 +71,18 @@ def execute(service, payload):
 def project_lifecycle(service, payload, config, ledger, transport, policy):
     project_id = payload['project_id']
     key = 'project:' + project_id
+    if payload['action'] == 'project.unload':
+        from zf.core.state.locks import locked_path
+        with locked_path(config.state_dir / ('runtime-admission-' + project_id), timeout_seconds=15):
+            return unload_project(service, config, ledger, transport, policy, key)
     old = ledger.get(key)
-    if payload['action'] == 'project.load' and old and old['status'] != 'unloaded':
+    if old and old['status'] != 'unloaded':
         from zf.integrations.controller.installation import Installation
         from zf.integrations.controller.project_lease import retire_released
         retire_released(ledger, key, transport, policy, Installation(config).credentials(), service.state_dir)
         old = ledger.get(key)
-    if payload['action'] == 'project.load' and old and old['status'] == 'loaded':
-        from zf.integrations.controller.execution import process_identity
-        owner = old['body'].get('owner', {})
-        if owner.get('start') and owner == process_identity(old['body'].get('pid', 0)):
-            transport.request('POST', '/internal/v1/me/execution-leases/' + old['body']['lease']['id'], {
-                'action': 'renew', 'policy_version': policy['version'], 'seconds': config.lease_seconds})
+    if old and old['status'] in {'loaded', 'starting'}:
+        if confirm_project_owner(service, config, ledger, transport, policy, old):
             return {'ok': True, 'status': 'completed', 'effect': 'already_loaded'}
         return {'ok': False, 'status': 'previous_runtime_unresolved'}
     if payload['action'] == 'project.load':
@@ -93,9 +93,17 @@ def project_lifecycle(service, payload, config, ledger, transport, policy):
             'project_id': project_id, 'policy_version': policy['version'], 'seconds': config.lease_seconds})
         if not lease.get('executable'):
             return {'ok': False, 'status': 'lease_denied'}
-        body = {'project_id': project_id, 'lease': lease, 'policy_version': policy['version']}
-        ledger.insert(key, 'project', 'starting', body)
-        ledger.put(key, 'starting', body)
+        body = {'project_id': project_id, 'lease': lease, 'policy_version': policy['version'],
+                'requested_at': command_time(payload['command_id'], ledger)}
+        acquired = (ledger.put_if_current(old, 'starting', body) if old
+                    else ledger.insert(key, 'project', 'starting', body))
+        if not acquired:
+            from zf.integrations.controller.project_lease import release_project
+            release_project(transport, body)
+            return {'ok': False, 'status': 'previous_runtime_unresolved'}
+        starting = ledger.get(key)
+        if starting['status'] != 'starting' or starting['body'] != body:
+            return {'ok': False, 'status': 'previous_runtime_unresolved'}
         env = os.environ.copy()
         env.update(ZF_CONTROLLER_WORKSPACE_CONFIG=str(config.path), ZF_PROJECT_ROOT=str(service.project_root),
                    ZF_STATE_DIR=str(service.state_dir), ZF_CONTROLLER_PROJECT_LEASE=lease['id'])
@@ -107,40 +115,103 @@ def project_lifecycle(service, payload, config, ledger, transport, policy):
         body['pid'] = child.pid
         from zf.integrations.controller.execution import process_identity
         body['owner'] = process_identity(child.pid)
-        ledger.put(key, 'starting', body)
-        guard = service.state_dir / 'processes' / 'watcher.pid.json'
-        for _ in range(150):
+        # The child can publish its own identity before Popen returns.
+        ledger.put_if_current(starting, 'starting', body)
+        expiry = ledger.get(payload['command_id'])['body']['command']['expires_at']
+        deadline = time.monotonic() + min(180, expiry - time.time() - 2)
+        while time.monotonic() < deadline:
             if child.poll() is not None:
                 return {'ok': False, 'status': 'runtime_start_failed'}
-            if guard.exists():
-                try:
-                    record = json.loads(guard.read_text())
-                    if record.get('owner_pid') == child.pid and any(
-                            event.type == 'loop.started' and event.ts >= command_time(payload['command_id'], ledger)
-                            for event in service.writer.event_log.read_all()):
-                        ledger.put(key, 'loaded', body)
-                        return {'ok': True, 'status': 'completed', 'effect': 'watcher_started', 'pid': child.pid}
-                except (ValueError, OSError):
-                    pass
+            current = ledger.get(key)
+            if (current['status'] != 'starting' or current['body'].get('lease', {}).get('id') != lease['id']
+                    or current['body'].get('owner') != body['owner']):
+                return {'ok': False, 'status': 'previous_runtime_unresolved'}
+            if confirm_project_owner(service, config, ledger, transport, policy, current):
+                return {'ok': True, 'status': 'completed', 'effect': 'watcher_started', 'pid': child.pid}
             time.sleep(0.2)
         return {'ok': False, 'status': 'runtime_start_unknown'}
+    raise ValueError('unsupported project action')
+
+
+def confirm_project_owner(service, config, ledger, transport, policy, current):
+    # Recover late readiness only for the same live process and renewable lease.
+    from zf.integrations.controller.execution import process_identity
+    from zf.runtime.workflow_runtime_start import _ready_owner
+
+    body = current['body']
+    pid, owner = body.get('pid'), body.get('owner', {})
+    lease = body.get('lease', {}).get('id')
+    if (not pid or not lease or not owner.get('start') or body.get('policy_version') != policy['version']
+            or owner != process_identity(pid)):
+        return False
+    guard = service.state_dir / 'processes' / 'watcher.pid.json'
+    try:
+        record = json.loads(guard.read_text())
+    except (ValueError, OSError):
+        return False
+    if not isinstance(record, dict) or record.get('owner_pid') != pid:
+        return False
+    if record.get('epoch'):
+        if _ready_owner(service.state_dir) != pid:
+            return False
+    elif not body.get('requested_at'):
+        return False
+    if body.get('requested_at') and not any(
+            event.type == 'loop.started' and event.ts >= body['requested_at']
+            for event in service.writer.event_log.read_all()):
+        return False
+    renewed = transport.request('POST', '/internal/v1/me/execution-leases/' + lease, {
+        'action': 'renew', 'policy_version': policy['version'], 'seconds': config.lease_seconds})
+    if (renewed.get('id') != lease or renewed.get('status') != 'held'
+            or renewed.get('expires_at', 0) <= time.time() or owner != process_identity(pid)):
+        return False
+    return ledger.put_if_current(current, 'loaded', body)
+
+
+def unload_project(service, config, ledger, transport, policy, key):
+    from zf.integrations.controller.project_lease import release_project, retire_released
+    from zf.runtime.workflow_runtime_start import _runtime_owner
+    project_id = key[8:]
+    old = ledger.get(key)
+    def executions_stopped():
+        return await_stopped(ledger, [row for row in ledger.rows('execution') if row['body']['project_id'] == project_id])
+
+    if old and old['status'] == 'unloaded':
+        if _runtime_owner(service.state_dir) or not executions_stopped():
+            return {'ok': False, 'status': 'runtime_stop_unconfirmed'}
+        return {'ok': True, 'status': 'completed', 'effect': 'runtime_stopped'}
     body = old['body'] if old else {'project_id': project_id}
-    ledger.insert(key, 'project', 'draining', body)
-    ledger.put(key, 'draining', body)
+    acquired = ledger.put_if_current(old, 'draining', body) if old else ledger.insert(key, 'project', 'draining', body)
+    if not acquired:
+        return {'ok': False, 'status': 'runtime_stop_unconfirmed'}
     result = subprocess.run(cli('stop'), cwd=service.project_root, stdin=subprocess.DEVNULL,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45, check=False)
-    from zf.runtime.workflow_runtime_start import _runtime_owner
     if result.returncode or _runtime_owner(service.state_dir):
         return {'ok': False, 'status': 'runtime_stop_unconfirmed'}
-    if not await_stopped(ledger, [row for row in ledger.rows('execution') if row['body']['project_id'] == project_id]):
+    if not executions_stopped():
         return {'ok': False, 'status': 'execution_stop_unconfirmed'}
     current = ledger.get(key)
-    if body.get('lease') and current['status'] != 'unloaded':
-        from zf.integrations.controller.commands import digest
-        transport.request('POST', '/internal/v1/me/execution-leases/' + body['lease']['id'], {
-            'action': 'release', 'policy_version': body['policy_version'],
-            'result_ref': 'command:' + payload['command_id'], 'digest': digest(body)})
-    ledger.put(key, 'unloaded', current['body'])
+    if current['body'].get('lease', {}).get('id') != body.get('lease', {}).get('id'):
+        return {'ok': False, 'status': 'runtime_stop_unconfirmed'}
+    if current['status'] == 'unloaded':
+        return {'ok': True, 'status': 'completed', 'effect': 'runtime_stopped'}
+    if body.get('lease'):
+        from zf.integrations.controller.installation import Installation
+        try:
+            release_project(transport, body)
+        except Exception as exc:
+            if getattr(getattr(exc, 'response', None), 'status_code', None) != 409:
+                raise
+            # An older watcher may have released this exact lease with the v1 digest.
+            retire_released(ledger, key, transport, policy, Installation(config).credentials(), service.state_dir)
+            latest = ledger.get(key)
+            if latest['status'] != 'unloaded' or latest['body'].get('lease', {}).get('id') != body['lease']['id']:
+                raise
+            return {'ok': True, 'status': 'completed', 'effect': 'runtime_stopped'}
+    if not ledger.put_if_current(current, 'unloaded', current['body']):
+        latest = ledger.get(key)
+        if latest['status'] != 'unloaded' or latest['body'].get('lease', {}).get('id') != body.get('lease', {}).get('id'):
+            return {'ok': False, 'status': 'runtime_stop_unconfirmed'}
     return {'ok': True, 'status': 'completed', 'effect': 'runtime_stopped'}
 
 

@@ -1586,6 +1586,7 @@ export interface RuntimeSummary {
     context_task_id?: string;
     backend: string;
     configured_backend?: string;
+    model_clients?: string[];
     default_backend?: string;
     backends?: Array<{
       id: string;
@@ -3851,6 +3852,7 @@ export interface OnboardingBackend {
 }
 
 export interface OnboardingStatus {
+  cloud_start?: { assistant: string; ready: boolean; reviewed_files: boolean };
   schema_version: string;
   private_project_root?: string | null;
   show_welcome: boolean;
@@ -3864,5 +3866,5 @@ export interface OnboardingStatus {
   mixed_available: boolean;
   notifications: string;
   backends: OnboardingBackend[];
-  preflight: Array<{ name: string; ok: boolean; detail: string }>;
+  preflight: Array<{ name: string; ok: boolean; optional?: boolean; detail: string }>;
 }

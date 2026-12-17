@@ -1,3 +1,4 @@
+import { CloudCheckFailed, CloudStart, canStartCloudProject } from "../components/workspace/CloudStart";
 import { configureDashboardSession, localWebActionToken, normalizeWebActionToken, watchDashboardLogin } from "../api/dashboardLaunch.js";
 import { useOverviewPulse } from "./useOverviewPulse";
 import { useDashboardProjectionRefresh } from "./useDashboardProjectionRefresh";
@@ -211,7 +212,6 @@ import { WorkspaceRail } from "../components/workspace/WorkspaceRail";
 import { AccountControls } from "../components/workspace/AccountControls";
 
 import { initialAssistants } from "../components/workspace/assistantSelection";
-import { WelcomeWizard } from "../components/workspace/WelcomeWizard";
 import { AddAgentModal } from "../components/modals/AddAgentModal";
 import type { OverviewControls } from "../components/overview/OverviewDashboard";
 import type { AddAgentDraft, ChannelPermissionProfile, LiveState, OrchestratorContext, OverviewTab, PageId, ProjectionKind, UiTone, ViewMode, OperatorBackend } from "./sharedTypes";
@@ -279,6 +279,7 @@ interface NewChannelDraft {
   channelId: string;
 }
 
+const WelcomeWizard = lazy(() => import("../components/workspace/WelcomeWizard").then(m => ({ default: m.WelcomeWizard })));
 const OverviewDashboard = lazy(() => import("../components/overview/OverviewDashboard").then(m => ({ default: m.OverviewDashboard })));
 const SettingsRoute = lazy(() => import("../components/settings/SettingsPage").then(m => ({ default: m.SettingsPage })));
 const TerminalDrawer = lazy(() => import("../components/terminal/TerminalDrawer"));
@@ -672,7 +673,7 @@ export function App() {
       .then((o) => {
         if (!cancelled) {
           setOnboardingStatus(o);
-          setShowWelcome(o.show_welcome);
+          setShowWelcome(o.show_welcome && !canStartCloudProject(sessionMode, o));
         }
       })
       .catch(() => { if (!cancelled) setWelcomeError(true); });
@@ -2147,25 +2148,35 @@ export function App() {
   if (!localSettings && showWelcome === null && (sessionMode === "local_account" || sessionMode === "controller_session")) {
     return <main role="status">{t("Loading workspace settings…")}</main>;
   }
+  if (sessionMode === "controller_session" && showWelcome && !reviewProviders &&
+      onboardingStatus?.cloud_start?.assistant && onboardingStatus.private_project_root &&
+      onboardingStatus.preflight.some(check => !check.ok && !check.optional)) {
+    return <main>{accountControls}<CloudCheckFailed status={onboardingStatus} retry={result => {
+      setOnboardingStatus(result);
+      setShowWelcome(result.show_welcome && !canStartCloudProject(sessionMode, result));
+    }} /></main>;
+  }
   if ((reviewProviders || (!localSettings && showWelcome)) && onboardingStatus && sessionMode && sessionMode !== "read_only") {
     return (
-      <WelcomeWizard
-        initialStatus={onboardingStatus}
-        review={reviewProviders && !onboardingStatus.show_welcome}
-        accessReady={actionGate.actionReady}
-        sessionAuthorized={sessionMode === "controller_session" || sessionMode === "local_account"}
-        accountControls={accountControls}
-        passcodeMode={sessionMode === "remote_passcode"}
-        onUnlock={unlockSession}
-        tokenPresent={webActionTokenPresent}
-        onSaveToken={saveWebActionToken}
-        onDone={() => {
-          setReviewProviders(false);
-          setShowWelcome(false);
-          void getOnboarding().then(setOnboardingStatus).catch(() => undefined);
-          void loadWorkspaceProjects();
-        }}
-      />
+      <Suspense fallback={<main role="status">{t("Loading workspace settings…")}</main>}>
+        <WelcomeWizard
+          initialStatus={onboardingStatus}
+          review={reviewProviders && !showWelcome}
+          accessReady={actionGate.actionReady}
+          sessionAuthorized={sessionMode === "controller_session" || sessionMode === "local_account"}
+          accountControls={accountControls}
+          passcodeMode={sessionMode === "remote_passcode"}
+          onUnlock={unlockSession}
+          tokenPresent={webActionTokenPresent}
+          onSaveToken={saveWebActionToken}
+          onDone={() => {
+            setReviewProviders(false);
+            setShowWelcome(false);
+            void getOnboarding().then(setOnboardingStatus).catch(() => undefined);
+            void loadWorkspaceProjects();
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -2277,7 +2288,17 @@ export function App() {
                 canChangePassword={Boolean(webSessionStatus?.actions_enabled)} />
             </Suspense>
           ) : !activeProjectId ? (
-            <WorkspaceEmptyPanel empty={loadedProjects?.length === 0} onAddProject={() => openProjectWizard()} />
+            loadedProjects?.length === 0 && onboardingStatus && actionGate.actionReady
+              && canStartCloudProject(sessionMode, onboardingStatus) ? (
+              <CloudStart status={onboardingStatus} onAdvanced={openProjectWizard}
+                onSettings={() => setReviewProviders(true)}
+                onCreated={(id, result) => {
+                  switchProject(id);
+                  setPage("chat");
+                  showInitResult(id, result);
+                  void loadWorkspaceProjects();
+                }} />
+            ) : <WorkspaceEmptyPanel empty={loadedProjects?.length === 0} onAddProject={openProjectWizard} />
           ) : activeProject && !activeProjectReady ? (
             <ProjectInitPanel
               actionReady={actionGate.actionReady}
@@ -2390,6 +2411,7 @@ export function App() {
                 onRemoveMember={(memberId) => removeChannelMember(memberId)}
                 onResearchAdopt={channelActions.adoptResearchResult}
                 onCancelProviderRun={channelActions.cancelProviderRun}
+                onSetMemberModel={channelActions.setMemberModel}
                 onSetMemberPermission={(memberId, permissionProfile) => setChannelMemberPermission(memberId, permissionProfile)}
                 onWorkflowRequest={channelActions.submitWorkflowRequest}
                 onRequestProjectProfile={channelActions.requestProjectProfile}

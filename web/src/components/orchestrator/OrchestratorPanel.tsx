@@ -591,8 +591,9 @@ export function OrchestratorPanel({
     : taskThread && showTokenRow ? "解锁发送后可提问。"
     : showTokenRow ? "Save a valid action token to send messages."
     : actionReady ? "当前项目未开放 Agent 对话。" : "当前会话仅可阅读对话。";
+  const catalogSupported = operatorBackend === "codex-headless" || (operatorBackend === "claude-headless" && Boolean(agentSurface?.model_clients?.includes("claude-code")));
   const modelSelection = useKanbanModelSelection(headlessProjectId, headlessThreadKey, operatorBackend,
-    visible && canUseAction("chat-orchestrator"),
+    visible && catalogSupported && canUseAction("chat-orchestrator"),
     context.taskId && !composerDraft.unreferencedTasks.includes(context.taskId) ? context.taskId : "");
   useEffect(() => {
     if (pendingGateMessage === null || awaitingAccess) return;
@@ -2816,8 +2817,8 @@ export function OrchestratorPanel({
                       }))}
                     />
                   </div>}
-                  {(!taskThread || modelSelection.selectionUnavailable) && <KanbanModelMenu selection={modelSelection} disabled={headlessSubmitting}
-                    catalogSupported={operatorBackend === "codex-headless"} unlocked={canUseAction("chat-orchestrator")}
+                  {(!taskThread || modelSelection.defaultSource === "runtime_profile" || modelSelection.selectionUnavailable) && <KanbanModelMenu selection={modelSelection} disabled={headlessSubmitting}
+                    catalogSupported={catalogSupported} unlocked={canUseAction("chat-orchestrator")}
                     onReauthorize={hasToken ? () => onSaveToken("") : undefined}
                     onSwitchToCodex={headlessBackendOptions.some((item) => item.id === "codex-headless" && item.available !== false)
                       ? () => selectOperatorBackend("codex-headless") : undefined} />}

@@ -1,3 +1,5 @@
+import { ProjectHtmlPreview } from "./ProjectHtmlPreview";
+import { HtmlPreviewFrame } from "./HtmlPreviewFrame";
 import { ChatToolsMenu } from "./ChatToolsMenu";
 import type { PrdQuote } from "../prd/prdReadingModel";
 import type { ReviewBinding } from "./types";
@@ -400,6 +402,8 @@ export function MainBotRightSurface({
             <div className="mb-file-preview-box">
               <div className="mb-file-preview-head">
                 <span className="mono">{filePreview.path}</span>
+                {!filePreview.truncated && <ProjectHtmlPreview key={JSON.stringify([projectId, checkoutId, filePreview.path])}
+                  projectId={projectId} checkoutId={checkoutId} path={filePreview.path} expected={filePreview.content} />}
                 <div className="mb-row-actions">
                   <button
                     type="button"
@@ -434,6 +438,8 @@ export function MainBotRightSurface({
                       <FileCode2 size={13} />
                       <span className="mono">{f.path}</span>
                     </button>
+                    <ProjectHtmlPreview key={JSON.stringify([projectId, checkoutId, f.path])}
+                      projectId={projectId} checkoutId={checkoutId} path={f.path} />
                     <button
                       type="button"
                       className="mb-icon-btn"
@@ -689,13 +695,7 @@ export function MainBotRightSurface({
           {previewBusy ? (
             <p className="mb-empty-note">{t("Applying Prologue CSP…")}</p>
           ) : sanitizedHtml ? (
-            <iframe
-              className="mb-preview-iframe"
-              title={t("Sanitized HTML Preview")}
-              data-testid="mb-html-preview-iframe"
-              sandbox="allow-scripts"
-              srcDoc={sanitizedHtml}
-            />
+            <HtmlPreviewFrame html={sanitizedHtml} title={t("Sanitized HTML Preview")} />
           ) : (
             <div className="mb-surface-empty">
               <Eye size={20} strokeWidth={1.6} />

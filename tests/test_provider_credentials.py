@@ -70,6 +70,23 @@ def test_web_managed_key_is_authoritative(home, monkeypatch):
         key.unlink()
 
 
+@pytest.mark.parametrize("client,backend", [("codex", "codex-headless"), ("claude", "claude-headless")])
+def test_workspace_guard_uses_grant_instead_of_static_key(home, monkeypatch, client, backend):
+    from zf.integrations.controller import cpa_client
+
+    monkeypatch.setattr(cpa_client, "KEY_FILE", home / "missing")
+    monkeypatch.setattr("shutil.which", lambda name: str(cpa_client.WRAPPER_BIN / name))
+    monkeypatch.setenv(cpa_client.URL_VARIABLE[client], "https://example.test")
+    monkeypatch.setenv("ZF_CPA_MODEL_GUARD", "1")
+    monkeypatch.delenv("ZF_CPA_ACCESS_PATH", raising=False)
+    assert probe_provider_auth(backend) == (True, "Workspace CPA model guard configured")
+    require_provider(backend, "chat")
+    monkeypatch.setenv("ZF_CPA_ACCESS_PATH", "direct")
+    assert not probe_provider_auth(backend)[0]
+    with pytest.raises(ValueError, match="workspace_credential_unavailable"):
+        require_provider(backend, "chat")
+
+
 def test_only_operator_provider_can_select_worker_credential(home, monkeypatch):
     config(home, 'env_key="CPA_API_KEY"')
     other = home / "project"

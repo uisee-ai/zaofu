@@ -166,13 +166,61 @@ def schedule_durable_webchat_recovery(
 
     if not durable_webchat_enabled():
         return 0
+    from types import SimpleNamespace
+
     store = AgentTurnStore(state_dir)
+    all_resume_queued = store.list_turns(states=("resume_queued",), limit=500)
     candidates = [
-        item for item in store.list_turns(states=("resume_queued",), limit=500)
+        item for item in all_resume_queued
         if str(item.get("terminal_reason") or "") == "lost_owner_lease_expired"
     ]
+    answered_candidates = (
+        [
+            item for item in all_resume_queued
+            if str(item.get("terminal_reason") or "") in {"", "pending_interaction"}
+        ]
+        if callable(getattr(store, "list_interactions", None))
+        else []
+    )
     scheduled = 0
     writer = EventWriter(event_log_from_project(state_dir, config=config))
+    for turn in answered_candidates:
+        turn_id = str(turn["turn_id"])
+        answered_items = [
+            it for it in store.list_interactions(turn_id=turn_id, status="answered", limit=5)
+            if str(it.get("kind") or "") == "ask_user"
+            and it.get("attempt_id") == turn.get("current_attempt_id")
+        ]
+        if not answered_items:
+            continue
+        result = resume_durable_webchat_turn(
+            SimpleNamespace(state_dir=state_dir, project_root=project_root, config=config),
+            turn,
+            answered_items[0],
+            chat_handler=chat_handler,
+        )
+        if result.get("ok"):
+            scheduled += 1
+            continue
+        try:
+            store.fail_recovery(
+                turn_id,
+                reason=(
+                    "recovery_start_rejected:"
+                    + str(result.get("reason") or result.get("status") or "unknown")
+                ),
+            )
+        except (AgentTurnConflict, AgentTurnNotFound):
+            pass
+        writer.emit(
+            "agent.session.turn.recovery_failed",
+            actor="web",
+            task_id=str(turn.get("task_id") or "") or None,
+            payload={
+                "turn_id": turn_id,
+                "reason": str(result.get("reason") or result.get("status") or "unknown"),
+            },
+        )
     for turn in candidates:
         turn_id = str(turn["turn_id"])
         request_snapshot = turn.get("request") if isinstance(turn.get("request"), dict) else {}
@@ -378,10 +426,12 @@ def handle_headless_kanban_agent_chat(
         from zf.core.config.provider_registry import get_provider_descriptor
 
         desc = get_provider_descriptor(backend)
+        from zf.integrations.controller.model_catalog import configured_client
+        managed_client = {"codex-headless": "codex", "claude-headless": "claude-code"}.get(backend)
+        managed = managed_client and configured_client(project_root, managed_client)
         if (
-            desc is None
-            or not desc.supports_model_selection
-            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}", model)
+            (not managed and (desc is None or not desc.supports_model_selection))
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}", model)
         ):
             return {"_status_code": 400, "ok": False, "status": "invalid_model", "reason": "model selection is not supported"}
     if payload.get("source") == "main-bot":

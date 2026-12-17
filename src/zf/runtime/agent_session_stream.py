@@ -63,6 +63,10 @@ class AgentSessionStreamEmitter:
         self._final_text: list[str] = []
         self._last_flush_at = time.monotonic()
         self._content_started = False
+        self._turn_started_ns: int | None = None
+        self._first_output_ms: int | None = None
+        self._tool_counts: dict[str, int] = {}
+        self._tool_ids: set[str] = set()
 
     @property
     def started_event_id(self) -> str | None:
@@ -75,6 +79,7 @@ class AgentSessionStreamEmitter:
         permission_snapshot: dict[str, Any] | None = None,
         permission_drift: dict[str, Any] | None = None,
     ) -> ZfEvent:
+        self._turn_started_ns = time.monotonic_ns()
         self._started_event = self.writer.emit(
             "agent.session.run.started",
             actor=self.identity.actor,
@@ -95,6 +100,8 @@ class AgentSessionStreamEmitter:
         content = str(getattr(message, "content", "") or "")
         if message_type == "text":
             if content:
+                if self._first_output_ms is None and self._turn_started_ns is not None:
+                    self._first_output_ms = (time.monotonic_ns() - self._turn_started_ns) // 1_000_000
                 self._pending_text.append(content)
                 self._final_text.append(content)
             self._flush_first_content_or_due()
@@ -105,6 +112,17 @@ class AgentSessionStreamEmitter:
             self._flush_first_content_or_due()
             return
 
+        if message_type in {"tool_use", "tool"}:
+            name = str(getattr(message, "tool", "") or "").lower()
+            group = {"bash": "shell", "exec_command": "shell", "commandexecution": "shell",
+                     "read": "read", "edit": "edit", "write": "edit", "apply_patch": "edit",
+                     "grep": "search", "glob": "search", "websearch": "search"}.get(name, "other")
+            raw = getattr(message, "raw", None)
+            call_id = (raw.get("call_id") or raw.get("id")) if isinstance(raw, dict) else None
+            if not isinstance(call_id, str) or call_id not in self._tool_ids:
+                self._tool_counts[group] = self._tool_counts.get(group, 0) + 1
+                if isinstance(call_id, str) and call_id:
+                    self._tool_ids.add(call_id)
         self.flush()
         self._emit_part(
             kind=_kind_for_message_type(message_type),
@@ -136,6 +154,7 @@ class AgentSessionStreamEmitter:
     ) -> ZfEvent:
         self.flush()
         payload = {
+            **self._observed_turn(),
             **self._base_payload(provider_session_id=provider_session_id),
             "status": status,
             "reason": reason,
@@ -197,6 +216,7 @@ class AgentSessionStreamEmitter:
             causation_id=self.started_event_id or self.identity.causation_id,
             correlation_id=self.identity.correlation_id,
             payload=redact_obj({
+                **self._observed_turn(),
                 **self._base_payload(provider_session_id=provider_session_id),
                 "status": status,
                 "reason": str(reason),
@@ -226,11 +246,18 @@ class AgentSessionStreamEmitter:
             causation_id=self.started_event_id or self.identity.causation_id,
             correlation_id=self.identity.correlation_id,
             payload=redact_obj({
+                **self._observed_turn(),
                 **self._base_payload(provider_session_id=provider_session_id),
                 "status": "cancelled",
                 "reason": reason,
             }),
         )
+
+    def _observed_turn(self) -> dict:
+        if self._turn_started_ns is None:
+            return {}
+        return {"turn_observation": {"duration_ms": (time.monotonic_ns() - self._turn_started_ns) // 1_000_000,
+                                     "first_output_ms": self._first_output_ms, "tools": self._tool_counts.copy()}}
 
     def _flush_if_due(self) -> None:
         if time.monotonic() - self._last_flush_at >= self.flush_interval_s:
@@ -329,6 +356,7 @@ class AgentSessionStreamEmitter:
             "run_generation": self.identity.run_generation,
             "thread_id": self.identity.thread_id,
             "source": self.identity.source,
+            "observation_source": {"channel.headless": "channel", "kanban-agent.headless": "kanban"}.get(self.identity.source),
             "project_id": self.identity.project_id,
             "conversation_id": self.identity.conversation_id,
             "channel_id": self.identity.channel_id,

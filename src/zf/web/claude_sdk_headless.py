@@ -159,10 +159,20 @@ class ClaudeSdkHeadlessBackend:
     @managed_turn
     def _admitted_sdk_turn(self, *, execution_deadline: float | None, **kwargs: Any) -> HeadlessTurnResult:
         """Admit only the SDK branch. The CLI fallback has its own managed turn."""
+        from zf.integrations.controller.model_catalog import configured_client
+        from zf.runtime.provider_credentials import workspace_credential
+        from zf.runtime.provider_usage import ProviderCallNotStarted
+
+        workspace_cli = configured_client(kwargs["cwd"], "claude-code")
+        if workspace_cli:
+            credential = workspace_credential("claude")
+            if not credential or not credential[0]:
+                raise ProviderCallNotStarted("workspace_credential_unavailable")
+
         async def run() -> HeadlessTurnResult:
             timeout = None if execution_deadline is None else max(0, execution_deadline - time.monotonic())
             async with asyncio.timeout(timeout):
-                return await self._run_sdk_turn(**kwargs)
+                return await self._run_sdk_turn(workspace_cli=workspace_cli, **kwargs)
 
         return asyncio.run(run())
 
@@ -170,6 +180,7 @@ class ClaudeSdkHeadlessBackend:
         self,
         *,
         sdk: Any,
+        workspace_cli: bool,
         prompt: str,
         cwd: Path,
         system_prompt: str,
@@ -244,12 +255,14 @@ class ClaudeSdkHeadlessBackend:
             "can_use_tool": can_use_tool,
         }
         if tools is not None:
-            from zf.integrations.controller.cpa_client import WRAPPER_BIN
-
             option_kwargs.update(tools.claude_options(sdk))
-            # The bundled CLI does not use the Workspace CPA wrapper.
-            if os.environ.get("ZF_CPA_CLAUDE_URL"):
-                option_kwargs["cli_path"] = str(WRAPPER_BIN / "claude")
+        if workspace_cli:
+            from zf.integrations.controller.cpa_client import ACTIVE_GRANT, GRANT_ENV, WRAPPER_BIN
+
+            # The SDK otherwise prefers its bundled executable over the workspace wrapper.
+            option_kwargs["cli_path"] = str(WRAPPER_BIN / "claude")
+            if grant := ACTIVE_GRANT.get():
+                option_kwargs["env"] = {GRANT_ENV: grant}
         if strict_read_only:
             option_kwargs.update(permission_mode="plan", tools=["Read", "Glob", "Grep"])
         if system_prompt.strip():

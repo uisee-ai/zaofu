@@ -34,7 +34,7 @@ def test_reader_wait_exhaustion_after_restart_reaches_rm_with_done_task(tmp_path
     from zf.runtime.run_manager import build_run_manager_projection
     head, state, log, transport, runtime = _state(tmp_path, workdirs=True)
     TaskStore(state / 'kanban.json').add(Task(id='T', title='done', status='done'))
-    monkeypatch.setattr(WorkdirManager, 'pin_reader_target', lambda *_: (_ for _ in ()).throw(EnvironmentInUse('busy')))
+    monkeypatch.setattr(WorkdirManager, 'pin_reader_target', lambda *_, operation_id='', untrusted_source=False: (_ for _ in ()).throw(EnvironmentInUse('busy')))
     _trigger(runtime, log, target_ref=head)
     wait = next(e for e in log.read_all() if e.type == 'fanout.child.dispatch_deferred')
     restarted = Orchestrator(state, runtime.config, transport, project_root=tmp_path)
@@ -60,7 +60,7 @@ def test_reader_wait_exhaustion_after_restart_reaches_rm_with_done_task(tmp_path
     resident = {'status':'observing', 'instance_id':'run-manager', 'tmux_session':'isolated',
                 'briefing_path':str(briefing), 'session_mode':'dedicated'}
     monkeypatch.setattr('zf.runtime.run_manager.build_resident_agent_projection', lambda *a, **k: resident)
-    monkeypatch.setattr('zf.runtime.run_manager._resident_pane_display', lambda _: {'ok':True, 'current_command':'codex', 'current_path':str(tmp_path)})
+    monkeypatch.setattr('zf.runtime.run_manager._resident_pane_display', lambda target, *, socket_path=None: {'ok':True, 'current_command':'codex', 'current_path':str(tmp_path)})
     monkeypatch.setattr('zf.runtime.run_manager._refresh_resident_briefing', lambda **k: False)
     prompts = []
     monkeypatch.setattr('zf.runtime.run_manager._send_tmux_prompt', lambda target, prompt, **k: prompts.append(prompt) or {'ok':True})
