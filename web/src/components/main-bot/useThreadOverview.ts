@@ -11,7 +11,7 @@ export const EMPTY_COUNTS: MainBotOverview["counts"] = {
 };
 
 // A late response from another project must not activate a conversation here.
-export function useThreadOverview(projectId: string, onNeedsYouCountChange?: (count: number) => void) {
+export function useThreadOverview(projectId: string) {
   const [includeArchived, setIncludeArchived] = useState(false);
   const [loaded, setOverview] = useState<MainBotOverview | null>(null);
   const [activeThreadId, setActiveThreadId] = useState("");
@@ -31,7 +31,6 @@ export function useThreadOverview(projectId: string, onNeedsYouCountChange?: (co
       const data = await getMainBotOverview(projectId, includeArchived);
       if (request.current !== revision || data.project_id !== projectId) return;
       setOverview(data);
-      onNeedsYouCountChange?.(data.counts?.needs_you ?? 0);
       let savedThread = "";
       try { savedThread = sessionStorage.getItem(threadStorageKey) || ""; } catch { /* Use default. */ }
       const restored = data.threads.find(item => item.thread_id === savedThread && !item.archived);
@@ -39,7 +38,7 @@ export function useThreadOverview(projectId: string, onNeedsYouCountChange?: (co
     } catch {
       /* handled gracefully on next refresh */
     }
-  }, [projectId, includeArchived, onNeedsYouCountChange, threadStorageKey]);
+  }, [projectId, includeArchived, threadStorageKey]);
 
   useEffect(() => { setActiveThreadId(""); }, [projectId]);
   useEffect(() => { void loadOverview(); }, [loadOverview]);

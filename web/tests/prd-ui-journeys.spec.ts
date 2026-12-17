@@ -188,6 +188,7 @@ test(`UI ${journey}: discussion → PRD → v5 workflow → generated Plan previ
     await expect(input).toBeEmpty();
     await capture(page, "01-channel-discussion");
     await page.getByTitle("More", { exact: true }).click();
+    await page.getByTestId("channel-more-settings").click();
     await capture(page, "01-discussion-options");
     await page.getByRole("combobox", { name: "Discussion mode" }).selectOption("multi_lens");
     await capture(page, "01-multi-lens");
@@ -207,7 +208,7 @@ test(`UI ${journey}: discussion → PRD → v5 workflow → generated Plan previ
     await capture(page, "02-prd-download");
     const prdDownload = await prdDownloadReady;
     await prdDownload.saveAs(`${evidence}/source-prd.md`);
-    const confirm = page.locator(".channel-consensus-control").getByRole("button", { name: "Confirm", exact: true });
+    const confirm = page.locator(".channel-consensus-control").getByRole("button", { name: "批准 PRD", exact: true });
     await expect(confirm).toBeEnabled({ timeout: turnTimeout });
     await confirm.dblclick();
     const confirmed = await waitEvent(request, project, "channel.consensus.reached");

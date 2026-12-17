@@ -3,7 +3,7 @@ import { cachedGetJson } from "./queryClient";
 export interface ChannelDeliveryEvidence {
   revision: number;
   artifact_digest: string;
-  plans: Array<{ request_id: string; subject_type: string; task_id: string; status: string }>;
+  plans: Array<{ event_id?: string; revision?: number; agent_thread?: string; request_id: string; subject_type: string; task_id: string; status: string }>;
   runs: Array<{ task_id: string; workflow_run_id: string; status: string; event_id: string; reason: string }>;
   planning: { status?: string; event_id?: string; task_id?: string };
 }

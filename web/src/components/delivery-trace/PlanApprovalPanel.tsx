@@ -554,7 +554,7 @@ function InboxRow({
   const { t } = useUiPreferences();
   const Icon = kindIcon(item.kind);
   const disabled = Boolean(busy);
-  if (!detail) return <InboxQueueItem item={item} selected={selected} kind={t(kindLabel(item.kind))} primaryRef={inboxItemPrimaryRef(item)} onSelect={onSelect} onRead={onRead} disabled={disabled} />;
+  if (!detail) return <InboxQueueItem item={item} selected={selected} kind={t(kindLabel(item.kind))} primaryRef={item.source_role==="agent" || item.source_role==="channel" ? "" : inboxItemPrimaryRef(item)} onSelect={onSelect} onRead={onRead} disabled={disabled} />;
   return (
     <article
       className={`operator-inbox-row inbox-reading-card ${selected ? "selected" : ""} ${item.status === "pending" ? "pending" : "resolved"}`}

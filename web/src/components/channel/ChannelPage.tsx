@@ -1,20 +1,22 @@
 import { useUiPreferences } from "../../app/UiPreferences";
 import { useChannelComposerDraft, useChannelThreadSelection, channelDraftStorageKey, type ComposerAttachment, type ChannelComposerDraft } from "./useChannelConversationState";
-import { ChannelSwarm, SwarmActivity, useSwarmTopic } from "./ChannelSwarm";
+import "./ChannelContinuity.css";
+import { useTeamText } from "../main-bot/useAgentTeam";
+import { ChannelSwarm, useSwarmTopic } from "./ChannelSwarm";
 import type { SwarmTarget } from "../main-bot/useAgentTeam";
 import { useChannelDrawer } from "./useChannelDrawer";
-import { ChannelContextFailures } from "./ChannelContextFailures";
+import { ChannelActivity } from "./ChannelActivity";
+import { ChannelMore } from "./ChannelMore";
 // ChannelPage + exclusive closure, extracted verbatim from App.tsx (P1 split).
 import { postAction, search, uploadChannelAttachment } from "../../api/client";
 import type { ActionResponse, ChannelDetail, ChannelHistorySearchResult, ChannelSummary, RecentEvent } from "../../api/types";
 import { AgentSessionTimeline } from "../../components/agent-session/AgentSessionTimeline";
 import type { AgentSessionMessage, AgentSessionRun, AgentSessionTurn } from "../../components/agent-session/types";
 import { buildChannelConversation, channelThreadId } from "../../components/agent-session/channelProjection";
-import { elapsedSecondsSince, formatElapsed } from "../../components/agent-session/liveRunIndicator";
 import { channelLiveStreamRows, compactChannelLiveRows, foldChannelLiveStream } from "../agent-session/channelLiveStream";
 import { mergeEventsByIdentity } from "../orchestrator/kanbanSessionEvents";
 import { formatTime } from "../../lib/format";
-import { Archive, ArrowUp, AtSign, Bell, Bold, ChevronDown, Code, FileText, Hash, Italic, Link, List, ListOrdered, Loader2, MessageSquare, MoreHorizontal, PlayCircle, Plus, Quote, Search, Send, Smile, SquareCode, Strikethrough, Trash2, Type, Underline, Users, Wrench, X } from "lucide-react";
+import { Archive, ArrowUp, AtSign, Bell, TriangleAlert, Bold, ChevronDown, Code, FileText, Hash, Italic, Link, List, ListOrdered, Loader2, MessageSquare, MoreHorizontal, PlayCircle, Plus, Quote, Search, Send, Smile, SquareCode, Strikethrough, Trash2, Type, Underline, Users, Wrench, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { UIEvent as ReactUIEvent } from "react";
@@ -24,17 +26,18 @@ import { TablePage, agentConversationScrollSignature, asRecordArray, asStringArr
 import { previewItemsFromRefs, type PreviewItem } from "../agent-session/previewRegistry";
 import { ChannelFilePreview } from "./ChannelFilePreview";
 import { channelFlow, channelMemberLabel, channelSourceThreadId, FLOW_LABELS, type ChannelFlowNode } from "./channelFlow";
+import { ChannelCurrent } from "./ChannelCurrent";
 import { ChannelFlowNavigation, ChannelFlowPreview } from "./ChannelFlowNavigation";
 import { ChannelMemberIdentity, memberColor } from "./ChannelMemberIdentity";
 import { ChannelQuestionCard } from "./ChannelQuestionCard";
 import { ChannelFactScopeControl } from "./ChannelFactScopeControl";
 import { ChannelDecisionQueue, type ChannelDecisionItem } from "./ChannelDecisionQueue";
 import { ChannelMemberInvitations } from "./ChannelMemberInvitations";
-import { channelReplyHealth, replyFailurePresentation } from "./replyHealth";
+import { channelReplyHealth } from "./replyHealth";
 import { channelDecisionReceipts, questionTargetRun } from "./channelDecisions";
 import { ChannelDecisionHistory } from "./ChannelDecisionHistory";
 import { channelChatConversation } from "./chatPresentation";
-import { ChannelPrdHandoff } from "./ChannelPrdHandoff";
+import { ChannelDocumentIndex, ChannelPrdHandoff } from "./ChannelPrdHandoff";
 import { ChannelPrdPreview } from "./ChannelPrdPreview";
 import { ChannelConsensusControl } from "./ChannelConsensusControl";
 import { useChannelDelivery } from "./useChannelDelivery";
@@ -80,18 +83,6 @@ interface ChannelMessageIngress {
   replyToMessageId?: string;
 }
 
-interface ChannelMentionDigest {
-  id: string;
-  messageId: string;
-  threadId: string;
-  actor: string;
-  source: string;
-  ts: string;
-  targets: string[];
-  unresolvedTargets: string[];
-  text: string;
-}
-
 interface ChannelOwnerQuestion {
   id: string;
   header: string;
@@ -113,23 +104,6 @@ interface ChannelOwnerQuestion {
   sourceMessageId: string;
   sourceRunId: string;
 }
-
-function ChannelLiveElapsed({ startedAt }: { startedAt: string }) {
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    if (!startedAt) return undefined;
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [startedAt]);
-  const seconds = elapsedSecondsSince(startedAt, nowMs);
-  if (seconds === undefined) return null;
-  return (
-    <span aria-hidden="true" className="channel-discussion-live-elapsed">
-      {formatElapsed(seconds)}
-    </span>
-  );
-}
-
 
 function channelActionNoticeText(result: ActionResponse): string {
   if (result.action !== "channel-post-message") {
@@ -208,7 +182,7 @@ function shouldShowChannelActionNotice(result: ActionResponse): boolean {
   const replyRequests = asStringArray(route.reply_requests);
   const intentRequests = asStringArray(route.intent_requests);
   const skipped = asRecordArray(route.skipped);
-  if (!targets.length && skipped.some((item) => textValue(item.reason) === "no_target")) return true;
+  if (!targets.length && skipped.some((item) => textValue(item.reason) === "no_target")) return false;
   return Boolean(targets.length && !replyRequests.length && !intentRequests.length && skipped.length);
 }
 
@@ -304,51 +278,6 @@ function channelDetailWithPendingMessage(
     messages: [...(base.messages ?? []), ...pendingMessageRows],
     reply_requests: [...(base.reply_requests ?? []), ...pendingRequests],
   };
-}
-
-
-function buildChannelMentionDigests(
-  rows: Record<string, unknown>[],
-  messages: Record<string, unknown>[],
-  memberIds: Set<string>,
-): ChannelMentionDigest[] {
-  const messageById = new Map<string, Record<string, unknown>>();
-  for (const message of messages) {
-    const messageId = recordString(message, "message_id") || recordString(message, "event_id");
-    if (messageId) messageById.set(messageId, message);
-  }
-  const groups = new Map<string, ChannelMentionDigest>();
-  for (const row of rows) {
-    const messageId = recordString(row, "message_id") || recordString(row, "event_id");
-    const eventId = recordString(row, "event_id");
-    const key = messageId || eventId;
-    if (!key) continue;
-    const message = messageById.get(messageId);
-    const existing = groups.get(key);
-    const digest = existing ?? {
-      id: key,
-      messageId,
-      threadId: recordString(row, "thread_id", "main"),
-      actor: recordString(row, "member_id") || "operator",
-      source: recordString(row, "source") || "web",
-      ts: recordString(row, "ts") || recordString(message ?? {}, "ts"),
-      targets: [],
-      unresolvedTargets: [],
-      text: message ? channelMessageText(message) : "",
-    };
-    const target = recordString(row, "target_member_id");
-    const isKnownTarget = target && (!memberIds.size || memberIds.has(target));
-    const isSyntheticIndex = /^\d+$/.test(target);
-    if (isKnownTarget) {
-      if (!digest.targets.includes(target)) digest.targets.push(target);
-    } else if (target && !isSyntheticIndex && !digest.unresolvedTargets.includes(target)) {
-      digest.unresolvedTargets.push(target);
-    }
-    groups.set(key, digest);
-  }
-  return [...groups.values()]
-    .filter((item) => item.targets.length || item.unresolvedTargets.length)
-    .sort((left, right) => (right.ts || "").localeCompare(left.ts || ""));
 }
 
 
@@ -491,7 +420,7 @@ export function ChannelPage({
   onWorkflowRequest: (taskId: string, reason: string, threadId: string) => Promise<void>;
   selectedChannelId: string;
   projectId?: string;
-  onReviewPlans: () => void;
+  onReviewPlans: (plan: ReturnType<typeof channelFlow>["plans"][number], thread:string) => void;
 }) {
   const { t: uiText } = useUiPreferences();
   const composerRef = useRef<HTMLDivElement | null>(null);
@@ -517,8 +446,18 @@ export function ChannelPage({
   const [controlError, setControlError] = useState("");
   const [researchActionBusyId, setResearchActionBusyId] = useState("");
   const [drawer, setDrawer] = useChannelDrawer<ChannelDrawerKey>(projectId || "", selectedChannelId, activeChannelThreadId);
+  const local = useTeamText();
+  const topicScope = "channel-progress:"+JSON.stringify([projectId, selectedChannelId, activeChannelThreadId]);
+  const [progress, setProgress] = useState<{key:string; open:boolean}>();
+  const expanded = progress?.key===topicScope ? progress.open : sessionStorage.getItem(topicScope)==="open";
+  function toggleProgress() {
+    setProgress({key:topicScope,open:!expanded});
+    if (expanded) sessionStorage.removeItem(topicScope);
+    else sessionStorage.setItem(topicScope,"open");
+  }
+  const privateChat = drawer === "swarm";
   const swarmFeed = useSwarmTopic(projectId, selectedChannelId, activeChannelThreadId,
-    drawer === "swarm" && actionReady && detail?.channel_id === selectedChannelId);
+    actionReady && detail?.channel_id === selectedChannelId);
   const [channelSwitcherOpen, setChannelSwitcherOpen] = useState(false);
   const [channelSearch, setChannelSearch] = useState("");
   const [historyQuery, setHistoryQuery] = useState("");
@@ -853,7 +792,8 @@ export function ChannelPage({
     insertComposerText(`Re “${text}”: `);
   }
   function renderChannelConsensusControl() {
-    if (recordString(threadConsensus, "artifact_ref") !== flow.artifactRef
+    if (flow.superseded || flow.statuses.prd === "Generating" || !flow.hasArtifact || !flow.revision || !flow.artifactDigest
+      || recordString(threadConsensus, "artifact_ref") !== flow.artifactRef
       || recordString(threadConsensus, "artifact_digest").replace(/^sha256:/, "") !== flow.artifactDigest.replace(/^sha256:/, "")
       || Number(threadConsensus.prd_revision || 0) !== flow.revision) return null;
     if (!recordString(threadConsensus, "artifact_ref") || recordString(threadConsensus, "reached_event_id")) {
@@ -861,13 +801,13 @@ export function ChannelPage({
     }
     return <ChannelConsensusControl
       key={JSON.stringify([projectId, selectedChannelId, controlThreadId, flow.artifactRef, flow.artifactDigest,
-        flow.revision, threadConsensus.readiness_ref, threadConsensus.readiness_digest])}
+        flow.revision, threadConsensus.proposed_event_id, threadConsensus.readiness_ref, threadConsensus.readiness_digest])}
       selection={{ projectId, channelId: selectedChannelId, threadId: controlThreadId,
         revision: flow.revision, digest: flow.artifactDigest }}
       artifactRef={flow.artifactRef} consensus={threadConsensus} actionReady={actionReady} busy={controlsBusy}
-      onDecision={(decision, blocker, acceptRisk) => runControl(() => onConsensusDecision(
+      onDecision={(decision, blocker, acceptRisk) => onConsensusDecision(
         decision, controlThreadId, flow.artifactRef, flow.artifactDigest, blocker, acceptRisk,
-      ))}
+      )}
     />;
   }
   const channelScrollSignature = agentConversationScrollSignature(
@@ -983,6 +923,25 @@ export function ChannelPage({
   const flow = channelFlow(workspaceDetail, controlThreadId, delivery.data);
   const canonicalPrd = { ...flow.canonical, ready: flow.ready };
   const threadConsensus = workspaceDetail?.consensus?.[controlThreadId] ?? {};
+  const prdExpanded = drawer === "prd";
+  const sidePanel = prdExpanded || privateChat ? null : drawer;
+  const showQueue = !sidePanel && !privateChat && !prdExpanded && decisionQueueItems.length > 0;
+  const reviewId = prdExpanded ? new URLSearchParams(window.location.search).get("review") : "";
+  const staleReview = Boolean(reviewId && reviewId !== threadConsensus.proposed_event_id);
+  const showPrd = detail?.channel_id === selectedChannelId && (flow.hasArtifact || prdExpanded);
+  function openPrd() {
+    setDrawer("prd");
+    if (prdExpanded) window.dispatchEvent(new Event("zf:prd-reader-focus"));
+  }
+  function reviewPlans(node?:ChannelFlowNode) {
+    const options=flow.plans.filter(row=>!node || row.subject_type===(node==="task" ? "task_create" : "task_workflow"));
+    if (options.length===1 && !options[0].event_id) {
+      setControlError(local("计划标识缺失，请刷新后核对。","Missing request identity. Refresh to verify."));
+      return;
+    }
+    if (options.length===1) onReviewPlans(options[0],controlThreadId);
+    else setDrawer(node || (flow.current==="workflow" ? "workflow" : "task"));
+  }
   const workflowRequests = workspaceDetail?.workflow_requests ?? [];
   const replyRequests = diagnosticsDetail?.reply_requests ?? detail?.reply_requests ?? [];
   const conversationReplyRequests = detail?.reply_requests ?? [];
@@ -1044,22 +1003,18 @@ export function ChannelPage({
     const permissions = stringArray(member["permissions"]);
     return status !== "removed" && status !== "suspended" && memberType !== "observer" && (!permissions.length || permissions.includes("message"));
   });
-  const channelMemberIds = new Set(
-    members.map((member) => recordString(member, "member_id")).filter(Boolean),
-  );
   const replyHealth = channelReplyHealth(conversationReplyRequests, controlThreadId);
-  const pendingReplyRows = replyHealth.active;
-  const failedReplyRows = replyHealth.failed;
-  const currentFailedReplyRows = failedReplyRows.filter((row) => !row.message_id || row.message_id === latestThreadRequirementId);
-  const attentionReplyRows = [...pendingReplyRows, ...failedReplyRows];
-  const pendingReplies = pendingReplyRows.length;
-  const mentionRows = (detail?.mentions_detected ?? []).filter((item): item is Record<string, unknown> => Boolean(recordValue(item)));
-  const mentionDigests = buildChannelMentionDigests(mentionRows, messages as Record<string, unknown>[], channelMemberIds);
+  const pendingReplies = replyHealth.active.length;
+  const currentFailures = replyHealth.failed.filter(row => !row.message_id || row.message_id === latestThreadRequirementId);
   const contextRejections = discussionBand?.attention.context_rejections ?? [];
   const unsettledCrossReviews = (detail?.cross_reviews ?? diagnosticsDetail?.cross_reviews ?? [])
     .filter((row) => recordString(row, "thread_id", "main") === controlThreadId
       && (row.status !== "completed" || row.outcome === "unresolved"));
-  const activityCount = pendingReplies + failedReplyRows.length + mentionDigests.length + contextRejections.length + unsettledCrossReviews.length;
+  const blocked = contextRejections.length > 0
+    || unsettledCrossReviews.some(row => row.status === "rejected" || row.outcome === "unresolved")
+    || currentFailures.some(row => row.status === "escalated" || row.failure_status === "delivery_unknown"
+      || row.terminal_disposition === "needs_human" || row.terminal_disposition === "human_required"
+      || discussionBand?.attention.execution_state === "blocked");
   const chatConversation = useMemo(() => channelChatConversation(
     channelConversation,
     new Set([...ownerQuestionAttachments.byRun.keys(), ...decisionReceipts.byRun.keys()]),
@@ -1068,12 +1023,13 @@ export function ChannelPage({
   const drawerTitles: Record<ChannelDrawerKey, string> = {
     swarm: "Swarm",
     file: "File preview",
-    members: "Members",
-    attention: "Activity",
-    diagnostics: "诊断",
+    members: "群组详情",
+    attention: local("活动", "Activity"),
+    diagnostics: local("高级诊断", "Diagnostics"),
     ...FLOW_LABELS,
-    reports: "Reports",
-    settings: "更多 · 群组设置",
+    workflow: local("工作流", "Workflow"),
+    reports: local("报告", "Reports"),
+    settings: local("频道设置", "Channel settings"),
   };
   const formatButtons: Array<{ action: ComposerFormatAction; label: string; icon: LucideIcon }> = [
     { action: "bold", label: "Bold", icon: Bold },
@@ -1931,117 +1887,6 @@ export function ChannelPage({
       </div>
     );
   }
-  function renderReplyAttentionList(rows = attentionReplyRows, history = false) {
-    const reviews = history ? [] : unsettledCrossReviews;
-    return (
-      <div className="channel-attention-section">
-        <div className="inline-heading">
-          <h3>{history ? "历史失败（不代表仍在运行）" : "回复状态"}</h3>
-          <span className="muted">{history ? `${rows.length} records` : `${replyHealth.running.length} running · ${replyHealth.waiting.length} waiting`}</span>
-        </div>
-        {reviews.length ? <div data-testid="channel-review-attention" className="channel-attention-list">
-          <strong>正式审查尚未通过 · {reviews.length}</strong>
-          <p>成员回复完成不代表正式结果已通过检查。格式错误由运行时有限修正，未解决的事实仍需证据。</p>
-          {reviews.map((row) => <div className="channel-attention-card" key={recordString(row, "request_id")}>
-            <strong>{recordString(row, "target_member_id")}</strong>
-            <span>{row.status === "rejected" ? "输出未通过检查" : row.outcome === "unresolved" ? "事实尚未解决" : "复核待完成"}</span>
-            {row.reason ? <details><summary>查看原因</summary><p>{recordString(row, "reason")}</p></details> : null}
-          </div>)}
-        </div> : null}
-        {rows.length ? (
-          <div className="channel-attention-list">
-            {rows.map((row) => {
-              const status = recordString(row, "status", "pending");
-              const target = recordString(row, "target_member_id") || recordString(row, "member_id") || "agent";
-              const reason = recordString(row, "reason") || recordString(row, "error") || recordString(row, "summary");
-              const failure = failedReplyRows.includes(row) ? replyFailurePresentation(row) : null;
-              const historic = Boolean(failure && row.message_id && row.message_id !== latestThreadRequirementId);
-              const requestId = recordString(row, "request_id") || recordString(row, "event_id") || target;
-              const ts = recordString(row, "updated_at") || recordString(row, "created_at") || recordString(row, "ts");
-              const active = status === "running" || status === "started";
-              const startedAt = recordString(row, "started_at") || (
-                status === "running" || status === "started"
-                  ? recordString(row, "updated_at")
-                  : recordString(row, "created_at")
-              );
-              return (
-                <div className={`channel-attention-card ${failedReplyRows.includes(row) ? "failed" : ""}`} data-member-id={target} key={requestId}>
-                  <div className="channel-attention-card-main">
-                    <span className="channel-avatar tiny">{initials(target)}</span>
-                    <div>
-                      <strong>{channelMemberLabel(members.find((member) => member.member_id === target) ?? { member_id: target })}</strong>
-                      <span className="muted">{failure ? `${historic ? "历史记录 · " : ""}${failure.label}` : active ? "正在回复" : "等待运行时调度"}</span>
-                      {failure ? <small>{failure.advice}</small> : null}
-                      {row.failure_status === "delivery_unknown" && row.event_id ? <button type="button"
-                        className="delivery-action-button" disabled={!actionReady || controlsBusy}
-                        onClick={() => void runControl(async () => {
-                          const result = await postAction("channel-drain-replies", {
-                            channel_id: selectedChannelId, reconcile_request_id: row.request_id,
-                            failure_event_id: row.event_id, run_generation: Number(row.run_generation || 1),
-                          }, projectId || undefined);
-                          if (result.ok === false) throw new Error(result.reason || "未能核验原生终止状态。");
-                        })}>核验终止并重试原回复</button> : null}
-                      {reason ? <details className="channel-reply-error"><summary>错误详情 / 原始原因</summary><p>{reason}</p></details> : null}
-                    </div>
-                  </div>
-                  <div className="channel-attention-card-meta">
-                    <span className={`status-pill status-${status}`}>{status}</span>
-                    {active && startedAt ? (
-                      <ChannelLiveElapsed startedAt={startedAt} />
-                    ) : ts ? <span className="mono muted">{formatTime(ts)}</span> : null}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="channel-attention-empty">
-            <strong>{reviews.length ? "等待正式审查结果" : contextRejections.length ? "评审尚未派发" : "No reply attention"}</strong>
-            <span>{reviews.length ? "查看上方审查状态；尚不能认定讨论完成。" : contextRejections.length ? "来源上下文检查阻止了后续评审，请先处理上方原因。" : "All requested agent replies have settled."}</span>
-          </div>
-        )}
-      </div>
-    );
-  }
-  function renderMentionEventList() {
-    const visibleMentions = mentionDigests.slice(0, 12);
-    return (
-      <div className="channel-attention-section">
-        <div className="inline-heading">
-          <h3>Mention Events</h3>
-          <span className="muted">{mentionDigests.length} grouped</span>
-        </div>
-        {visibleMentions.length ? (
-          <div className="channel-mention-event-list">
-            {visibleMentions.map((item) => {
-              const preview = item.text.trim().replace(/\s+/g, " ");
-              return (
-                <div className="channel-mention-event" key={item.id}>
-                  <div className="channel-mention-event-head">
-                    <span className="channel-avatar tiny">{initials(item.actor)}</span>
-                    <strong>{item.actor}</strong>
-                    <span className="muted">mentioned</span>
-                    <span className="mono muted">{formatTime(item.ts)}</span>
-                  </div>
-                  <div className="channel-mention-targets">
-                    {item.targets.map((target) => <span className="mention-target-chip" key={target}>@{target}</span>)}
-                    {item.unresolvedTargets.map((target) => <span className="mention-target-chip unresolved" key={target}>@{target}</span>)}
-                  </div>
-                  {preview ? <p>{preview.slice(0, 220)}</p> : null}
-                  <span className="channel-mention-event-foot mono">{item.threadId} · {item.messageId || item.id}</span>
-                </div>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="channel-attention-empty">
-            <strong>No mention events</strong>
-            <span>Mentions will appear here once channel messages target members.</span>
-          </div>
-        )}
-      </div>
-    );
-  }
   function workspaceStatusFromRow(row: Record<string, unknown>, fallback = "idle"): string {
     const explicit = recordString(row, "status");
     if (explicit) return explicit;
@@ -2234,7 +2079,6 @@ export function ChannelPage({
             {presentation.actionLabel}
           </button>
         ) : null}
-        {renderChannelConsensusControl()}
         <div className="channel-discussion-activity-actions">
           {attention.can_review_questions ? (
             <button
@@ -2245,14 +2089,6 @@ export function ChannelPage({
               Locate questions
             </button>
           ) : null}
-          <button
-            className="icon-button"
-            disabled={!actionReady || controlsBusy || !discussionControls.canDrainReplies}
-            type="button"
-            onClick={() => void runControl(onDrainReplies)}
-          >
-            Drain replies
-          </button>
           <button
             className="icon-button"
             disabled={!actionReady || controlsBusy || !discussionControls.canSynthesize}
@@ -2283,6 +2119,20 @@ export function ChannelPage({
       </section>
     );
   }
+  function renderPrdResponse() {
+    return <ChannelPrdHandoff flow={flow} expanded={prdExpanded} stale={staleReview} onDetails={openPrd}>
+      <ChannelPrdPreview key={channelDocumentKey(prdSelection)}
+        decision={renderChannelConsensusControl()}
+        selection={prdSelection} flow={flow} actionReady={actionReady} busy={controlsBusy}
+        onClose={() => setDrawer(null)}
+        onDiscuss={() => { setDrawer(null); setChannelSplitThreadId(""); setActiveChannelThreadId(controlThreadId); requestAnimationFrame(() => composerRef.current?.focus()); }}
+        onProcess={() => onWorkflowRequest("", workflowDraft.reason.trim() || "Create a Task bound to the canonical Channel PRD.", controlThreadId)}
+        onEvaluate={(role, retry) => onEvaluatePrd(controlThreadId, flow.revision, flow.artifactRef, flow.artifactDigest, role, retry)}>
+        {flow.ready ? <details><summary>Planning options</summary>{renderWorkflowRequestForm()}</details> : null}
+      </ChannelPrdPreview>
+    </ChannelPrdHandoff>;
+  }
+
   function renderDrawerContent(activeDrawer: ChannelDrawerKey) {
     if (activeDrawer === "swarm") return <ChannelSwarm
       key={JSON.stringify([projectId, selectedChannelId, activeChannelThreadId])}
@@ -2297,19 +2147,25 @@ export function ChannelPage({
       }}
       onClose={() => setDrawer(null)} />;
     if (activeDrawer === "members") {
+      const pins = chatConversation.threads.find(t => t.id === activeChannelThreadId)?.turns
+        .flatMap(turn => turn.user?.refs?.pinned ? [turn.user.content] : []) ?? [];
       return (
         <>
+          <ChannelDocumentIndex flow={flow} onDetails={openPrd} pins={pins} />
+          <button type="button" className="icon-button" data-testid="channel-swarm-open" onClick={() => setDrawer("swarm")}>
+            <Users size={15}/> Swarm{swarmFeed.rows?.length ? " · " + local("私密追问", "Private chat") : ""}
+          </button>
           <div className="channel-control-panel">
             <div className="channel-control-row read-only channel-member-role-summary">
               <span className="channel-control-copy">
-                <strong>Channel Moderator</strong>
+                <strong>{uiText("Channel Moderator")}</strong>
                 <small>{moderatorLabel}</small>
               </span>
               <span className="status-pill status-observed">{sameModeratorAndResponder ? "主持人 · 默认回复（同一成员）" : "主持人"}</span>
             </div>
             {!sameModeratorAndResponder ? <div className="channel-control-row read-only channel-member-role-summary">
               <span className="channel-control-copy">
-                <strong>Default Responder</strong>
+                <strong>{uiText("Default Responder")}</strong>
                 <small>{defaultResponderLabel}</small>
               </span>
               <span className="status-pill status-observed">
@@ -2320,17 +2176,19 @@ export function ChannelPage({
               <h3>Members</h3>
               <span className="muted">{members.length}</span>
             </div>
-            <input
+            {(members.length > 6 || memberSearch) && <input
               className="filter-input"
               placeholder={`Search ${members.length} members`}
               value={memberSearch}
               onChange={(event) => setMemberSearch(event.target.value)}
-            />
+            />}
             <button className="channel-member-add-row" disabled={!actionReady} type="button" onClick={onAddAgent}>
               <Plus size={16} />
               Add role / member
             </button>
-            {onRequestProjectProfile ? <div className="channel-control-panel">
+            {renderMemberList(members, { actions: true, filter: memberSearch })}
+            {onRequestProjectProfile ? <details className="prd-group-settings"><summary>生成项目角色</summary>
+              <div className="channel-control-panel">
               <label htmlFor="channel-profile-objective">缺少合适角色？交给 zaofu agent 生成项目级配置</label>
               <textarea id="channel-profile-objective" className="filter-input" value={profileObjective}
                 placeholder="说明需要的角色、职责和交付物，例如页面布局、交互与可视化设计"
@@ -2340,55 +2198,29 @@ export function ChannelPage({
                 生成项目角色
               </button>
               <small>优先复用项目配置；新增配置需审核。批准后返回当前讨论参评。</small>
-            </div> : null}
-            {renderMemberList(members, { actions: true, filter: memberSearch })}
-          </div>
-          <div className="channel-control-panel">
-            <div className="inline-heading">
-              <h3>Bound Runtime Sessions</h3>
-              <span className="muted">{boundMembers.length}</span>
-            </div>
-            {boundMembers.length ? renderMemberList(boundMembers) : (
-              <p className="muted">No runtime binding. Channel discussion stays separate from workflow execution.</p>
-            )}
+              </div>
+            </details> : null}
+            {boundMembers.length > 0 && <details className="prd-group-settings">
+              <summary>Bound Runtime Sessions · {boundMembers.length}</summary>
+              {renderMemberList(boundMembers)}
+            </details>}
           </div>
         </>
       );
     }
     if (activeDrawer === "attention") {
-      return (
-        <>
-          <ChannelContextFailures rows={contextRejections} />
-          <div className="channel-attention-strip">
-            <span className="metric-chip">{replyHealth.running.length} running</span>
-            <span className="metric-chip">{replyHealth.waiting.length} waiting</span>
-            <span className={`metric-chip ${currentFailedReplyRows.length ? "chip-warn" : ""}`}>{currentFailedReplyRows.length} failed</span>
-            <span className="metric-chip">{mentionDigests.length} mentions</span>
-            <button className="icon-button" disabled={!actionReady || controlsBusy || !discussionControls.canDrainReplies} type="button" onClick={() => void runControl(onDrainReplies)}>
-              Drain Replies
-            </button>
-          </div>
-          {renderReplyAttentionList([...pendingReplyRows, ...currentFailedReplyRows])}
-          {failedReplyRows.length > currentFailedReplyRows.length ? <details className="channel-reply-history"><summary>历史失败 · {failedReplyRows.length - currentFailedReplyRows.length}</summary>
-            {renderReplyAttentionList(failedReplyRows.filter((row) => !currentFailedReplyRows.includes(row)), true)}
-          </details> : null}
-          {replyHealth.settled.length ? <details className="channel-reply-history"><summary>已结束记录 · {replyHealth.settled.length}</summary>
-            {replyHealth.settled.map((row, index) => <p key={String(row.request_id || index)}>{String(row.target_member_id || "成员")} · {String(row.failure_category || row.terminal_disposition || row.status)}</p>)}
-          </details> : null}
-          {failedReplyRows.length ? <button className="icon-button" type="button" onClick={() => setDrawer("discussion")}>查看讨论状态与恢复操作</button> : null}
-          {renderMentionEventList()}
-        </>
-      );
+      return <ChannelActivity detail={detail} topic={controlThreadId} flow={flow} health={replyHealth}
+        rejections={contextRejections} reviews={unsettledCrossReviews} currentFailures={currentFailures}
+        enabled={actionReady && !controlsBusy} onPrd={openPrd} onRecovery={() => setDrawer("discussion")}
+        onRetry={row => void runControl(async () => {
+          const result = await postAction("channel-drain-replies", {
+            channel_id: selectedChannelId, reconcile_request_id: row.request_id,
+            failure_event_id: row.event_id, run_generation: Number(row.run_generation || 1),
+          }, projectId || undefined);
+          if (result.ok === false) throw new Error(result.reason || "未能核验原生终止状态。");
+        })} />;
     }
-    if (activeDrawer === "prd") return <ChannelPrdPreview key={channelDocumentKey(prdSelection)}
-      selection={prdSelection} flow={flow} actionReady={actionReady} busy={controlsBusy}
-      onClose={() => setDrawer(null)}
-      onDiscuss={() => { setDrawer(null); setChannelSplitThreadId(""); setActiveChannelThreadId(controlThreadId); requestAnimationFrame(() => composerRef.current?.focus()); }}
-      onProcess={() => onWorkflowRequest("", workflowDraft.reason.trim() || "Create a Task bound to the canonical Channel PRD.", controlThreadId)}
-      onEvaluate={(role, retry) => onEvaluatePrd(controlThreadId, flow.revision, flow.artifactRef, flow.artifactDigest, role, retry)}>
-      {renderChannelConsensusControl()}
-      {flow.ready ? <details><summary>Planning options</summary>{renderWorkflowRequestForm()}</details> : null}
-    </ChannelPrdPreview>;
+
     if (activeDrawer === "requirement" || activeDrawer === "task" || activeDrawer === "workflow") {
       return <>
         <ChannelFlowPreview flow={flow} node={activeDrawer} />
@@ -2398,7 +2230,14 @@ export function ChannelPage({
         </button> : null}
         {activeDrawer !== "requirement" ? <div className="channel-control-actions">
           <button className="icon-button" type="button" onClick={() => setDrawer("prd")}>Preview PRD</button>
-          <button className="icon-button" type="button" onClick={onReviewPlans}>Open zaofu</button>
+          {flow.plans.map(plan => <button className="icon-button" type="button" key={plan.request_id}
+            disabled={!plan.event_id} onClick={()=>onReviewPlans(plan, controlThreadId)}>
+            {local("查看计划","Review plan")} · {plan.task_id || plan.request_id} · v{plan.revision || 1}
+          </button>)}
+          {flow.workflows.length>0 && <button className="icon-button" type="button" onClick={()=>{
+            setDrawer(null);
+            requestAnimationFrame(()=>composerRef.current?.focus());
+          }}>{local("继续本话题","Continue in topic")}</button>}
         </div> : null}
       </>;
     }
@@ -2419,6 +2258,8 @@ export function ChannelPage({
       return (
         <>
           <div data-testid="channel-diagnostics-loaded">
+            <button className="icon-button" type="button" disabled={!actionReady || controlsBusy || !discussionControls.canDrainReplies}
+              onClick={() => void runControl(onDrainReplies)}>{local("处理排队回复", "Drain replies")}</button>
             {renderWorkspaceReplyFlow(true)}
             {renderWorkspaceContextFlow()}
           </div>
@@ -2477,23 +2318,6 @@ export function ChannelPage({
           <button className="channel-nav-row channel-nav-action" disabled={!actionReady} type="button" onClick={onNewChannel}>
             <Plus size={15} />
             <span>New Channel</span>
-          </button>
-        </div>
-        <div className="channel-control-panel">
-          <div className="inline-heading">
-            <h3>Workflow</h3>
-            <span className="muted">{workflowRequests.length} requests</span>
-          </div>
-          <button className="icon-button" type="button" onClick={() => setDrawer("diagnostics")}>
-            <Wrench size={16} />诊断
-          </button>
-          <button className="icon-button" type="button" onClick={() => setDrawer("workflow")}>
-            <PlayCircle size={16} />
-            Workflow
-          </button>
-          <button className="icon-button" type="button" onClick={() => setDrawer("reports")}>
-            <FileText size={16} />
-            Reports
           </button>
         </div>
         <div className="channel-control-panel">
@@ -2585,7 +2409,7 @@ export function ChannelPage({
     );
   }
   return (
-    <section className={`channel-page channel-page-chat ${decisionQueueItems.length ? "has-decision-queue" : ""} ${drawer ? "has-drawer" : ""}`.trim()}>
+    <section className={`channel-page channel-page-chat ${showQueue ? "has-decision-queue" : ""} ${sidePanel ? "has-drawer" : ""}`.trim()}>
       <div className="channel-shell-header">
         <div className="channel-heading-stack">
             <div className="channel-title-row">
@@ -2644,42 +2468,36 @@ export function ChannelPage({
               ) : null}
             </div>
           </div>
+          {!privateChat && <ChannelCurrent flow={flow} reading={prdExpanded} expanded={expanded} error={delivery.error}
+              toggle={toggleProgress} decide={focusOwnerQuestions}
+              open={node=>node==="prd" ? openPrd() : setDrawer(node)} plan={()=>reviewPlans()}/>}
         </div>
         <div className="channel-header-actions">
-          <button type="button" className="channel-tool-button channel-prd-open" data-testid="channel-prd-preview-entry"
-            aria-pressed={drawer === "prd"} onClick={() => {
-              const url = new URL(window.location.href);
-              url.searchParams.set("reader", "focus");
-              window.history.replaceState(window.history.state, "", url);
-              setDrawer("prd");
-              window.dispatchEvent(new Event("zf:prd-reader-focus"));
-            }}>
-            <FileText size={16} /><span>PRD 预览</span>
-          </button>
-          <button className={`channel-tool-button ${drawer==="swarm" ? "active" : ""}`}
-            aria-pressed={drawer==="swarm"} data-testid="channel-swarm-open" type="button" onClick={()=>toggleDrawer("swarm")}>
-            <Users size={15}/> Swarm
-          </button>
+          {blocked && <button type="button" className="channel-tool-button channel-blocker" data-testid="channel-header-failures"
+            aria-pressed={drawer === "attention"} title={local("查看阻塞原因", "Review blockers")} onClick={() => toggleDrawer("attention")}>
+            <TriangleAlert size={16}/>
+          </button>}
           <button
             aria-pressed={historySearchOpen}
             className={`channel-tool-button ${historySearchOpen ? "active" : ""}`}
             title={uiText("Search messages")}
             type="button"
-            onClick={openHistorySearch}
+            onClick={() => { if (privateChat) setDrawer(null); openHistorySearch(); }}
           >
             <Search size={16} />
           </button>
           <button
-            aria-label={`Members ${members.length}`}
+            aria-label={local(`成员 ${members.length}`, `Members ${members.length}`)}
             aria-pressed={drawer === "members"}
             className={`channel-member-stack-button ${drawer === "members" ? "active" : ""}`}
             data-testid="channel-header-members"
-            title={`Members ${members.length}`}
+            title={local(`成员 ${members.length}`, `Members ${members.length}`)}
             type="button"
             onClick={() => toggleDrawer("members")}
           >
+            <Users className="channel-mobile-users" size={15}/>
             <span className="channel-member-stack-avatars" aria-hidden="true">
-              {members.length ? members.slice(0, 4).map((member) => {
+              {members.length ? members.slice(0, 3).map((member) => {
                 const memberId = recordString(member, "member_id") || memberDisplayName(member);
                 return (
                   <span className="channel-member-stack-avatar" style={{ color: memberColor(memberId) }} key={memberId}>
@@ -2687,41 +2505,17 @@ export function ChannelPage({
                   </span>
                 );
               }) : <Users size={15} />}
-              {members.length > 4 ? <span className="channel-member-stack-more">+{members.length - 4}</span> : null}
             </span>
-            <span>{members.length}</span>
           </button>
-          {activityCount ? (
-            <button
-              aria-label={`Activity ${activityCount}`}
-              aria-pressed={drawer === "attention"}
-              className={`channel-tool-button ${currentFailedReplyRows.length ? "channel-header-failure" : ""} ${drawer === "attention" ? "active" : ""}`}
-              data-testid="channel-header-failures"
-              title={uiText("Activity")}
-              type="button"
-              onClick={() => toggleDrawer("attention")}
-            >
-              <Bell size={16} />
-              <span className="channel-activity-label">{uiText("Activity")}</span><span>{activityCount}</span>
-            </button>
-          ) : null}
-          <button
-            aria-pressed={drawer === "settings"}
-            className={`channel-tool-button ${drawer === "settings" ? "active" : ""}`}
-            title={uiText("More")}
-            type="button"
-            onClick={() => toggleDrawer("settings")}
-          >
-            <MoreHorizontal size={16} />
-          </button>
+          <ChannelMore key={topicScope} open={setDrawer} />
         </div>
       </div>
-      <ChannelFlowNavigation flow={flow}
+      {!privateChat && expanded && <ChannelFlowNavigation key={JSON.stringify([selectedChannelId, controlThreadId])} flow={flow}
         selectedNode={drawer && ["requirement", "discussion", "prd", "task", "workflow"].includes(drawer) ? drawer as ChannelFlowNode : undefined}
-        onSelect={(node) => toggleDrawer(node)} onOpen={(node) => setDrawer(node)}
-        onReviewQuestions={focusOwnerQuestions} onReviewPlans={onReviewPlans} deliveryError={delivery.error} />
+        onSelect={(node) => node === "prd" ? openPrd() : toggleDrawer(node)} onOpen={(node) => node === "prd" ? openPrd() : setDrawer(node)}
+        onReviewQuestions={focusOwnerQuestions} onReviewPlans={reviewPlans} deliveryError={delivery.error} />}
       {loadError ? <div className="notice">{loadError}</div> : null}
-      {actionResult && (
+      {!privateChat && actionResult && (
         actionResult?.action === "channel-create"
         || actionResult?.action === "channel-invite-member"
         || actionResult?.action === "channel-update-member-permission"
@@ -2730,19 +2524,24 @@ export function ChannelPage({
         || actionResult?.action === "channel-clear-history"
         || actionResult?.action === "channel-post-message"
         || actionResult?.action === "channel-question-resolve"
-        || actionResult?.action === "channel-consensus-confirm"
-        || actionResult?.action === "channel-consensus-block"
         || actionResult?.action === "chat-orchestrator"
         || actionResult?.action === "channel.add_member"
         || actionResult?.action === "channel-owner-report"
       ) && shouldShowChannelActionNotice(actionResult) ? (
         <div className={`notice ${actionResult.ok ? "notice-ok" : ""}`}>
-          <span className="mono">{actionResult.status}</span> {channelActionNoticeText(actionResult)}
+          <span className="mono">{actionResult.status}</span> {actionResult.ok && actionResult.action === "channel-post-message" ? local("消息已记录，未唤醒成员。可检查 @ 提及或默认回复者。","Posted without a reply. Check mentions or the default responder.") : channelActionNoticeText(actionResult)}
         </div>
       ) : null}
-      <div className={`channel-shell ${drawer ? "has-drawer" : ""} ${decisionQueueItems.length ? "has-decision-queue" : ""}`.trim()}>
+      <div className={`channel-shell ${sidePanel ? "has-drawer" : ""} ${showQueue ? "has-decision-queue" : ""}`.trim()}>
         <main className="channel-main">
-          <>
+          {privateChat && <div className="channel-private" data-testid="channel-private">
+            <div className="zs-line">
+              <button className="icon-button" type="button" data-testid="channel-return" onClick={()=>setDrawer(null)}>← {local("频道讨论","Channel")}</button>
+              <small>{local("私密 · 仅你可见","Private · Only you")}</small>
+            </div>
+            {renderDrawerContent("swarm")}
+          </div>}
+          <div className="channel-public" hidden={privateChat}>
               {renderHistorySearchPanel()}
               <div
                 ref={channelTimelineRef}
@@ -2767,9 +2566,7 @@ export function ChannelPage({
                   proposals={detail?.member_invitation_proposals || []}
                   threadId={controlThreadId} enabled={actionReady} onDecide={onDecideMemberInvitation}
                 />
-                {swarmFeed.swarm && !channelHasMultipleThreads && !chatConversation.threads.some(t=>t.turns.length)
-                  ? <SwarmActivity swarm={swarmFeed.swarm} project={projectId} open={onOpenTeam} />
-                  : <AgentSessionTimeline
+                <AgentSessionTimeline
                   onPreviewReference={(item) => { setPreviewFile(item); setDrawer("file"); }}
                   actionBusyId={researchActionBusyId}
                   onCancelRun={actionReady && !controlsBusy
@@ -2780,14 +2577,15 @@ export function ChannelPage({
                   allowPreviewSplit
                   compact={!channelHasMultipleThreads}
                   conversation={chatConversation}
+                  inlineResponse={showPrd ? { ts: recordString(flow.latest ?? {}, "ts"), content: renderPrdResponse() } : undefined}
                   collapseCompletedRunDetails
                   emptyBody="Post a message or @mention an agent to start a channel run."
                   emptyTitle="No channel messages"
                   minimalRunActivity
                   renderRunIdentity={(run) => <ChannelMemberIdentity
                     member={members.find((member) => recordString(member, "member_id") === run.memberId) ?? { member_id: run.memberId }}
-                    moderator={run.memberId === moderatorMemberId}
-                    responder={run.memberId === defaultResponderId}
+                    moderator={!!run.memberId && run.memberId === moderatorMemberId}
+                    responder={!!run.memberId && run.memberId === defaultResponderId}
                     onDetails={() => { setMemberProfileId(run.memberId || ""); setMemberSearch(""); setDrawer("members"); }}
                   />}
                   renderRunSupplement={(run: AgentSessionRun, _turn: AgentSessionTurn) => <>
@@ -2830,10 +2628,9 @@ export function ChannelPage({
                   showRunProvider={false}
                   showThreadChips={channelHasMultipleThreads}
                   splitThreadId={channelSplitThreadId}
-                />}
+                />
                 <ChannelDecisionHistory key={`${selectedChannelId}:${activeChannelThreadId}`}
                   groups={decisionReceipts.groups} recordCount={decisionReceipts.recordCount} />
-                <ChannelPrdHandoff flow={flow} onDetails={() => setDrawer("prd")} />
               </div>
               {channelHasNewBelow ? (
                 <button className="channel-scroll-latest" type="button" onClick={showLatestChannelMessages}>
@@ -2848,6 +2645,14 @@ export function ChannelPage({
                   void submitComposer();
                 }}
               >
+                {Boolean(swarmFeed.rows?.length || !defaultResponderMember) &&
+                  <div className="channel-audience">
+                    <span>{local("频道讨论","Channel")} · {composerText.includes("@") ? local("按频道提及派发","Channel mentions")
+                      : defaultResponderMember ? defaultResponderLabel : local("未指定回复者，可 @ 成员","No default reply · @ a member")}</span>
+                    {!!swarmFeed.rows?.length && <button type="button" onClick={()=>setDrawer("swarm")} data-testid="channel-target">
+                      <Users size={14}/> Swarm · {local("私密追问","Private")} ↗
+                    </button>}
+                  </div>}
                 {replyTarget ? (
                   <div className="channel-composer-reply" data-testid="channel-reply-target">
                     <span>
@@ -3026,30 +2831,30 @@ export function ChannelPage({
                   </button>
                 </div>
               </form>
-          </>
+          </div>
         </main>
 
         <ChannelDecisionQueue
-          items={decisionQueueItems}
+          items={showQueue ? decisionQueueItems : []}
           mobileOpen={decisionQueueOpen}
           onCloseMobile={() => setDecisionQueueOpen(false)}
           onSelect={focusOwnerQuestion}
           onToggleMobile={() => setDecisionQueueOpen((open) => !open)}
         />
 
-        {drawer ? (
-          <aside className={`channel-drawer ${drawer === "prd" || drawer === "file" ? "channel-document-drawer" : ""}`}>
-            {drawer !== "prd" && drawer !== "file" ? <div className="channel-drawer-header">
+        {sidePanel ? (
+          <aside className={`channel-drawer ${sidePanel === "file" ? "channel-document-drawer" : ""}`}>
+            {sidePanel !== "file" ? <div className="channel-drawer-header">
               <div>
-                <h3>{drawerTitles[drawer]}</h3>
-                <span className="muted mono">{drawer==="swarm" ? activeChannelThreadId : selectedChannelId}</span>
+                <h3>{drawerTitles[sidePanel]}</h3>
+                {sidePanel !== "attention" && <span className="muted mono">{activeChannelLabel}</span>}
               </div>
               <button className="channel-tool-button" title={uiText("Close drawer")} type="button" onClick={() => setDrawer(null)}>
                 <X size={16} />
               </button>
             </div> : null}
-            <div className="channel-drawer-content">
-              {renderDrawerContent(drawer)}
+            <div className="channel-drawer-content" key={sidePanel}>
+              {renderDrawerContent(sidePanel)}
             </div>
           </aside>
         ) : null}

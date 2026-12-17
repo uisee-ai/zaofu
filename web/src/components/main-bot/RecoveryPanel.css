@@ -30,3 +30,10 @@
 .mb-recovery textarea { display: block; width: 100%; color: inherit; background: var(--canvas); border: 1px solid var(--border); }
 .mb-recovery [role="alert"], .mb-recovery [data-failed="true"] header { color: var(--err-strong); }
 .mb-shell [data-recovery-focus="true"] { outline: 2px solid var(--brand); outline-offset: -2px; }
+.mb-shell .channel-return-link {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 6px; padding: 8px 16px; border-bottom: 1px solid var(--line-soft);
+  color: var(--muted-foreground); font-size: var(--text-12);
+}
+.mb-shell .channel-return-link a { color:var(--brand); text-decoration:none; }
+.mb-shell .channel-return-link a:hover { text-decoration:underline; }

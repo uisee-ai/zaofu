@@ -36,6 +36,9 @@ export const OverviewDashboard = lazyRoute(async () => ({
 export const SettingsRoute = lazyRoute(async () => ({
   default: (await import("../components/settings/SettingsPage")).SettingsPage,
 }));
+export const PlanApprovalPanel = lazyRoute(async () => ({
+  default: (await import("../components/delivery-trace/PlanApprovalPanel")).PlanApprovalPanel,
+}));
 export const TerminalDrawer = lazyRoute(() => import("../components/terminal/TerminalDrawer"));
 
 const LazyMainBotPage = lazyRoute(async () => ({
