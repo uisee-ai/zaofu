@@ -315,6 +315,7 @@ def current_plan_port_sources(
     allow_without_task: bool = False,
     candidate: bool = False,
     profile: str = "",
+    candidate_reads: Mapping[str, list[str]] | None = None,
 ) -> list[dict[str, Any]]:
     from zf.core.task.store import TaskStore
     from zf.runtime.artifact_read_ledger import ArtifactReadError
@@ -373,6 +374,13 @@ def current_plan_port_sources(
         for item in package.get(group, [])
         if isinstance(item, Mapping)
     }
+    # A frozen reader assignment can require selected paths in a produced matrix
+    # even when that matrix is not globally mandatory for every reader.
+    extra_reads = {}
+    if candidate and profile == "candidate-verify" and candidate_reads:
+        extra_reads = {name: paths for name, paths in candidate_reads.items()
+                       if name in ports and name not in required and paths}
+        required.extend(extra_reads)
     missing_declarations = sorted(set(declared) - set(ports))
     if missing_declarations:
         raise ArtifactReadError(
@@ -421,6 +429,11 @@ def current_plan_port_sources(
                     state_dir, ports=ports, name=name, body=body, task_id=task_id,
                     workflow_run_id=workflow_run_id,
                 )
+            if name in extra_reads:
+                allowed = paths[name]
+                if "$" not in allowed and not set(extra_reads[name]).issubset(allowed):
+                    raise ValueError("assigned paths exceed the candidate input policy")
+                paths[name] = list(extra_reads[name])
             kinds[name] = (
                 "task_scoped_plan_input"
                 if isinstance(body, Mapping) and (

@@ -242,7 +242,8 @@ class ProjectSchedules:
                     remaining = grants.remaining_runs(j, history)
                 dates = grants.permitted_slots(j, future(j, now), remaining) if j["enabled"] else []
                 if dates:
-                    slots = window(j, now, now + timedelta(hours=24), 1440)
+                    first = max(now, instant(j["effective_at"]))
+                    slots = window(j, first, now + timedelta(hours=24), 1440)
                     for slot in grants.permitted_slots(j, slots, remaining):
                         hours[min(23, int(((slot - now).total_seconds() - 0.000001) // 3600))] += 1
             except (ValueError, KeyError, TypeError) as exc:
@@ -409,6 +410,12 @@ class ProjectSchedules:
                 occurrence = manual_key if manual else digest([key, j["revision"], due["scheduled_at"]])
                 if occurrence in history.runs:
                     return history.runs[occurrence]
+                if manual and j["kind"] == "prompt":
+                    from zf.runtime.schedule_prompts import manual_admission_error
+
+                    if reason := manual_admission_error(self, j):
+                        raise ScheduleConflict(reason)
+                    self.authorized(j)  # The grant may expire during the probe.
                 claim = record(
                     self,
                     "execution.claimed",

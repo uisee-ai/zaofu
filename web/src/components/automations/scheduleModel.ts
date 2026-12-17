@@ -264,6 +264,7 @@ export function when(iso?: string, timezone?: string) {
     second: "2-digit",
     hour12: false,
     timeZone: timezone,
+    timeZoneName: timezone ? "longOffset" : undefined,
   });
 }
 export function scheduleRule(job: Job, zh: boolean) {
@@ -309,6 +310,12 @@ const labels: Record<string, [string, string]> = {
   sent: ["Wake delivered", "接续已送达"],
   notified: ["Notified", "已提醒"],
   stale: ["Binding changed", "原任务已变更"],
+  sandbox_unsupported: ["Check the Codex sandbox and execution receipt.", "请核查 Codex 沙箱与执行回执。"],
+  sandbox_preflight_failed: [
+    "Codex could not start its read-only sandbox. No run was used. Check the host sandbox before retrying.",
+    "Codex 只读沙箱无法启动，本次未扣减授权次数。请检查宿主机沙箱后重试。",
+  ],
+  "provider authorization expired": ["Agent authorization expired. Review and renew it.", "Agent 授权已过期，请复核并重新授权。"],
   expired: ["Expired", "已到期"],
   mixed: ["Mixed outcomes", "多项结果"],
   blocked: ["Blocked", "已阻塞"],

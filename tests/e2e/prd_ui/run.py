@@ -46,7 +46,10 @@ def prepare(root: Path, mode: str, journey: str, *, review_policy=None,
         shim.write_text(f"#!{sys.executable}\nimport runpy\nrunpy.run_path({str(REPO / 'tests/e2e/prd_ui/provider.py')!r}, run_name='__main__')\n")
         shim.chmod(0o755)
         env["PATH"] = str(binary) + os.pathsep + env["PATH"]
-        env["ZF_KANBAN_AGENT_CODEX_HEADLESS_CMD"] = str(shim)
+        # Identify the scripted transport separately from the installed Codex CLI.
+        scripted = binary / "prd-ui-provider"
+        scripted.hardlink_to(shim)
+        env["ZF_KANBAN_AGENT_CODEX_HEADLESS_CMD"] = str(scripted)
     elif kanban_model:
         env["ZF_KANBAN_AGENT_CODEX_HEADLESS_CMD"] = shlex.join(
             ["codex", "-c", f"model={json.dumps(kanban_model)}"],
@@ -211,14 +214,26 @@ def main() -> int:
     print(f"[run] {root} http://127.0.0.1:{port}", flush=True)
     result = 1
     try:
+        if args.journey != "channel-recovery":
+            runtime_log = (root / "runtime.log").open("w")
+            runtime = subprocess.Popen([str(REPO / ".venv/bin/zf"), "start"], cwd=project, env=env, stdout=runtime_log, stderr=subprocess.STDOUT, start_new_session=True)
+            processes.append(runtime)
+            # Let zf start finish declaring dependency locks before any other
+            # process uses this checkout as its working directory.
+            from zf.core.config.loader import load_config
+            from zf.runtime.environment_resources import read_resource_paths
+            workdirs = load_config(project / "zf.yaml").runtime.workdirs
+            if workdirs.enabled:
+                deadline = time.monotonic() + 45
+                while not set(workdirs.provision_paths).issubset(read_resource_paths(project)):
+                    if runtime.poll() is not None or time.monotonic() >= deadline:
+                        raise RuntimeError("Runtime did not declare its resources; see runtime.log")
+                    time.sleep(0.1)
         if args.provider == "fake":
             worker_log = (root / "worker.log").open("w")
             processes.append(subprocess.Popen([sys.executable, str(REPO / "tests/e2e/prd_ui/worker.py"), str(project)], cwd=project, env=env, stdout=worker_log, stderr=subprocess.STDOUT, start_new_session=True))
-        if args.journey != "channel-recovery":
-            runtime_log = (root / "runtime.log").open("w")
-            processes.append(subprocess.Popen([str(REPO / ".venv/bin/zf"), "start"], cwd=project, env=env, stdout=runtime_log, stderr=subprocess.STDOUT, start_new_session=True))
         log = (root / "web.log").open("w")
-        processes.append(subprocess.Popen([str(REPO / ".venv/bin/zf"), "web", "--host", "0.0.0.0", "--port", str(port)],
+        processes.append(subprocess.Popen([str(REPO / ".venv/bin/zf"), "web", "--host", "127.0.0.1", "--port", str(port)],
                                           cwd=project, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True))
         for _ in range(90):
             if processes[-1].poll() is not None:

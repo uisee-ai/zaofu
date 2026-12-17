@@ -182,18 +182,23 @@ def safe_cleanup_worktree_and_branch(
         blockers.append("required reports/evidence not archived")
 
     if worktree_path is not None and worktree_path.exists():
-        st = _git(worktree_path, "status", "--porcelain")
-        lines = [ln for ln in st.stdout.splitlines() if ln.strip()]
-        if keep_when == "any_local_files":
-            dirty = lines
+        head = _git(worktree_path, "symbolic-ref", "--quiet", "HEAD")
+        if head.returncode or head.stdout.strip() != "refs/heads/" + branch.removeprefix("refs/heads/"):
+            blockers.append("worktree is not checked out on the requested branch")
+        # Git can remove ignored files from an otherwise clean worktree.
+        # Read literal NUL-delimited names, including nested environment files.
+        st = _git(worktree_path, "status", "--porcelain=v1", "-z", "--no-renames", "--ignored", "-uall")
+        if st.returncode:
+            blockers.append("cannot verify worktree status")
         else:
-            # Keep .env / .env.local protected; flag tracked edits or non-env untracked dev files
             dirty = [
-                ln for ln in lines
-                if not (ln.startswith("?? ") and Path(ln[3:].strip()).name.startswith(".env"))
+                row[3:] for row in st.stdout.split("\0") if row and (
+                    not row.startswith("!! ") or keep_when == "any_local_files"
+                    or Path(row[3:]).name.startswith(".env")
+                )
             ]
-        if dirty:
-            blockers.append("worktree has uncommitted/untracked files: " + ", ".join(ln[3:].strip() for ln in dirty[:5]))
+            if dirty:
+                blockers.append("worktree has local files or edits: " + ", ".join(dirty[:5]))
 
     if blockers:
         return WorktreeCleanupResult(

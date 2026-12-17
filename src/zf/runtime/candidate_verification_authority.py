@@ -9,7 +9,8 @@ from typing import Any, Mapping
 
 from zf.core.events.model import ZfEvent
 from zf.runtime.candidate_command_identity import candidate_command_ids
-from zf.runtime.candidate_reader_assignments import candidate_acceptance_id
+from zf.runtime.candidate_criteria_recovery import recover_candidate_criteria
+from zf.runtime.candidate_reader_assignments import assigned_spec, candidate_acceptance_id, scope_reader_contract
 from zf.runtime.candidate_freeze_recovery_identity import frozen_candidate_occurrences, native_freeze_for_recovery
 from zf.runtime.candidate_result_binding import (
     candidate_task_source_commits,
@@ -264,6 +265,8 @@ def prepare_candidate_verification_authority(
             )
         completed_task_ids = sorted(row["task_id"] for row in child_authorities)
 
+    spec = assigned_spec(Path(runtime.state_dir), body)
+    candidate_inputs = recover_candidate_criteria(Path(runtime.state_dir), body, spec, child_snapshots)
     authority_seed = {
         "workflow_run_id": workflow_run_id,
         "anchor_task_id": anchor_task_id,
@@ -275,10 +278,14 @@ def prepare_candidate_verification_authority(
         "freeze_receipt_digest": freeze_digest,
         "child_authorities": child_authorities,
     }
+    if candidate_inputs is not child_snapshots:
+        authority_seed["recovered_criteria_digest"] = _digest(
+            {item["task_id"]: item["acceptance_criteria"] for item in candidate_inputs}
+        )
     authority_digest = _digest(authority_seed)
     contract_revision = f"candidate-contract-r{authority_digest[:20]}"
     aggregate = _aggregate_contract_snapshot(
-        child_snapshots,
+        candidate_inputs,
         workflow_run_id=workflow_run_id,
         task_id=anchor_task_id,
         contract_revision=contract_revision,
@@ -307,9 +314,6 @@ def prepare_candidate_verification_authority(
     )
     if obligations:
         aggregate["candidate_recovery_obligations"] = obligations
-    from zf.runtime.candidate_reader_assignments import assigned_spec, scope_reader_contract
-
-    spec = assigned_spec(Path(runtime.state_dir), body)
     if spec:
         if any("stage_obligation" in row for row in spec["candidate_reader_assignments"]):
             from zf.runtime.candidate_reader_assignments import approved_roster_ref

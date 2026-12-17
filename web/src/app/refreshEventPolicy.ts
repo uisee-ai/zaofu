@@ -14,3 +14,49 @@ export function isTaskBusinessEvent(type: string): boolean {
   return /^(task|feature|dev|test|verify|review|judge|gate|candidate|fanout|workdir|run|ship|workflow|handoff|assignment)\./.test(type)
     && !isRefreshNoiseEventType(type);
 }
+
+const REFRESH_EVENT_TYPES = new Set(["stream.gap"]);
+const LOCAL_AGENT_STREAM_EVENTS = new Set([
+  "agent.session.part.delta",
+  "kanban.agent.turn.delta",
+  "kanban.agent.message.delta",
+  "channel.message.stream.delta",
+]);
+const REFRESH_EVENT_PREFIXES = [
+  "task.",
+  "feature.",
+  "dev.",
+  "review.",
+  "verify.",
+  "test.",
+  "judge.",
+  "worker.",
+  "kanban.",
+  "operator.",
+  "candidate.",
+  "fanout.",
+  "channel.",
+  "workflow.invoke.",
+  "run.",
+  "ship.",
+  "runtime.action.",
+  "web.action.",
+  "skills.",
+  "workdir.",
+  "reader.",
+  "user.",
+  "autopilot.",
+  "automation.",
+  "assignment.",
+  "agent.session.",
+  "spine_review.",
+];
+
+export function shouldRefreshForEvent(eventType: string): boolean {
+  if (isRefreshNoiseEventType(eventType)) return false;
+  if (LOCAL_AGENT_STREAM_EVENTS.has(eventType)) return false;
+  return (
+    REFRESH_EVENT_TYPES.has(eventType)
+    || REFRESH_EVENT_PREFIXES.some((prefix) => eventType.startsWith(prefix))
+  );
+}

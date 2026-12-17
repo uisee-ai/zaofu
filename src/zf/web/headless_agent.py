@@ -139,6 +139,8 @@ class HeadlessTurnResult:
     completion_reason: str = ""
     continuation_count: int = 0
     telemetry: dict[str, Any] = field(default_factory=dict)
+    # Local admission evidence only. Never infer this from provider error text.
+    sandbox_preflight_failed: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -786,6 +788,11 @@ class CodexHeadlessBackend:
         parts = shlex.split(self.command)
         return bool(parts and shutil.which(parts[0]))
 
+    def read_only_preflight_error(self, cwd: Path) -> str:
+        """Check the same restricted profile used by scheduled investigations."""
+        security = codex_security_config_for_profile("read_only", env=_INVESTIGATION_ENV)
+        return _codex_sandbox_preflight_error(self.build_args(), security, cwd)
+
     def build_args(self) -> list[str]:
         args = shlex.split(self.command)
         if "app-server" not in args:
@@ -850,6 +857,7 @@ class CodexHeadlessBackend:
                 usage={},
                 resumed=bool(provider_session_id),
                 error=preflight_error,
+                sandbox_preflight_failed=True,
             )
         from zf.web.codex_app_server_pool import codex_pool_enabled
         from zf.web.codex_rpc_mux import CodexSharedServerKey

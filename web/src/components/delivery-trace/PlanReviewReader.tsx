@@ -18,6 +18,10 @@ type View = "inputs" | "overview" | "modules" | "pages" | "scenarios" | "decisio
 const views: [View, string][] = [["original", "完整原文"], ["overview", "审批概览"], ["changes", "变更审阅"], ["modules", "模块规格"], ["pages", "页面与设计"], ["scenarios", "验收场景"], ["decisions", "待决事项"], ["coverage", "覆盖审查"], ["inputs", "任务输入"], ["sources", "来源原文"], ["materials", "材料目录"]];
 
 export default function PlanReviewReader({ preview, projectId, onBodyRequested }: { preview: PlanPreview; projectId: string; onBodyRequested?: (value: boolean) => void }) {
+  const summary = preview.content_kind === "digest_only";
+  const outline = summary && preview.digest_source === "bound_task_map" && !preview.artifacts_error && preview.task_map_summary?.ok
+    && !preview.task_map_summary.truncated && preview.task_map_summary.tasks.length
+    ? preview.task_map_summary : undefined;
   const readLocation = () => {
     const params = new URLSearchParams(window.location.hash.slice(1));
     const samePlan = params.get("plan") === preview.plan_id;
@@ -65,14 +69,14 @@ export default function PlanReviewReader({ preview, projectId, onBodyRequested }
     <div className="plan-product-layout">
       <nav className="plan-product-nav" aria-label="计划审阅视图">
         <p className="plan-product-eyebrow">产品文档</p>
-        {views.map(([id, label]) => <button key={id} className="delivery-action-button" type="button" aria-pressed={view === id} onClick={() => navigate({ view: id })}>{label}</button>)}
+        {views.map(([id, label]) => <button key={id} className="delivery-action-button" type="button" aria-pressed={view === id} onClick={() => navigate({ view: id })}>{id === "original" && summary ? "任务摘要" : label}</button>)}
         {(view === "modules" || view === "scenarios") && <>
           <label>查找模块<input type="search" value={query} onChange={e => setQuery(e.target.value)} /></label>
           <div className="plan-module-links">{filteredModules.map(module => <button type="button" key={module.id} aria-current={selected?.id === module.id ? "true" : undefined} onClick={() => navigate({ task: module.id })}>{module.title || module.id}<small>{module.id}</small></button>)}</div>
         </>}
       </nav>
       <div className="plan-product-content">
-        {view === "original" ? (preview.content_state === "deferred" ? <p>完整原文尚未加载。</p> : <PlanMarkdownDocument statusLine={`版本 ${preview.plan_id} · ${preview.status} · 规划快照，尚不代表实施或测试通过`} content={preview.markdown || ""} reviewContent={preview.review_dossier_markdown || ""} initialAnchor={location.anchor} onAnchorChange={anchor => navigate({ anchor })} />)
+        {view === "original" ? (preview.content_state === "deferred" ? <p>完整原文尚未加载。</p> : <PlanMarkdownDocument outline={outline} statusLine={`版本 ${preview.plan_id} · ${preview.status} · 规划快照，尚不代表实施或测试通过`} content={preview.markdown || ""} reviewContent={preview.review_dossier_markdown || ""} initialAnchor={location.anchor} onAnchorChange={anchor => navigate({ anchor })} />)
           : view === "sources" ? <PlanSourceReader preview={preview} projectId={projectId} name={location.source} anchor={location.anchor} onSelect={openSource} />
           : view === "materials" ? <div className="plan-review-scroll"><PlanMaterialCatalog preview={preview} projectId={projectId} onRead={openSource} /></div>
           : <div className="plan-review-scroll" role="region" aria-label="计划审阅内容" tabIndex={0}>

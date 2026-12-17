@@ -87,3 +87,15 @@
 .kanban-model-empty { display: grid; gap: 10px; color: var(--muted-foreground); font-size: var(--text-12); }
 .kanban-model-empty button { justify-self: start; border: 0; background: transparent; color: var(--text); cursor: pointer; }
 @media (max-width: 520px) { .kanban-model-trigger { max-width: 120px; } }
+
+.reader-chat-actions .kanban-model-trigger { max-width: min(190px, 37vw); min-width: 0; padding: 2px 6px; }
+.reader-chat-actions .kanban-model-popover { position: fixed; max-height: min(52dvh, 380px); overflow-y: auto; }
+.reader-chat-actions .kanban-model-name { flex: 1; }
+.reader-chat-actions .kanban-model-menu button { line-height: 1.5; }
+@media (max-width: 540px) {
+  .reader-chat-actions .kanban-model-trigger { max-width: 26vw; }
+  .reader-chat-actions .kanban-effort-label { display: none; }
+  .reader-chat-header:has(.kanban-model-menu) strong { white-space: nowrap; }
+}
+.kanban-model-provider { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid var(--border); color: var(--text-secondary); font-size: var(--text-12); }
+.kanban-model-provider select { background: var(--surface-1); color: var(--text); padding: 5px 8px; border: 1px solid var(--border); border-radius: 7px; min-width: 0; }

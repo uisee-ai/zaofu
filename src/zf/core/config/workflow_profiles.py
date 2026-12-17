@@ -1729,7 +1729,7 @@ def expand_prd_flow(params: dict) -> dict[str, Any]:
         if explicit:
             merged["model_reasoning_effort"] = explicit
         elif default_effort and plan_mode == "task_map_only":
-            merged["model_reasoning_effort"] = default_effort
+            merged.setdefault("model_reasoning_effort", default_effort)
         explicit_transport = str(role_transports.get(stage_key) or "").strip()
         if explicit_transport:
             merged["transport"] = explicit_transport

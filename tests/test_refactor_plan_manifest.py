@@ -26,7 +26,7 @@ def test_refactor_plan_skill_does_not_require_unemitted_kernel_ports() -> None:
     ).read_text(encoding="utf-8")
 
     assert "Kernel-derived ports" in skill
-    assert "Do not redeclare Kernel-derived ports" in skill
+    assert "Leave Kernel-derived ports (`goal_claim_set`, `planning_result`) to the Kernel" in skill
     assert (
         "including the requirement/contract ref, Goal Claim Set, Task Map, "
         "planning result"

@@ -624,6 +624,46 @@
 }
 
 /* ── CENTER COLUMN: Thread Header + Timeline + Composer ── */
+.mb-handoff-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  width: min(720px, calc(100% - 32px));
+  margin: 12px auto 20px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-1);
+  color: var(--text-secondary);
+  font-size: var(--text-13);
+}
+
+.mb-thread-header + .mb-handoff-notice {
+  margin-block: auto;
+}
+
+.mb-handoff-notice span {
+  flex: 1 1 220px;
+}
+
+.mb-handoff-notice a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: var(--brand-subtle);
+  color: var(--brand-strong);
+  text-decoration: none;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.mb-handoff-notice a:hover {
+  text-decoration: underline;
+}
+
 .mb-center-column {
   position: relative;
   display: flex;

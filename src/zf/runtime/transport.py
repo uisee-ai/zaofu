@@ -508,7 +508,9 @@ class TmuxTransport(TmuxReadinessMixin, TransportAdapter):
                             *, context: DispatchContext | None = None) -> None:
         backend = context.backend if context else self.pane_current_command(role_name).strip()
         submit_options = {}
-        if context and context.mailbox_notice:
+        # Trust dialogs can appear between paste and Enter. A dry run
+        # records commands only and has no live pane to inspect.
+        if (context and context.mailbox_notice) or (backend == "codex" and not self.tmux.dry_run):
             self._assert_mailbox_notice_screen(role_name, input_started=False)
             submit_options["before_submit"] = lambda: self._assert_mailbox_notice_screen(
                 role_name, input_started=True

@@ -23,6 +23,22 @@ from zf.runtime.workflow_request_acceptance import bind_task_workflow_inputs
 from zf.runtime.workflow_requests import load_workflow_request, workflow_request_path
 
 
+def prepare_control_inputs(service: Any, payload: dict) -> dict:
+    """Resolve task-backed intake under the workflow mutation lock."""
+    if payload.get("prepare_issue_flow") is True:
+        from zf.runtime.issue_handoff import issue_preparation
+
+        return issue_preparation(service, payload)
+    if (not payload.get("task_id") or payload.get("task_input_binding")
+            or not (payload.get("prepare_workflow") or payload.get("kind", "auto") == "auto")):
+        return payload
+    goal = payload.get("objective") if payload.get("author_program") is True else None
+    prepared = task_preparation_payload(service.state_dir, payload)
+    if goal and goal != prepared["objective"]:
+        prepared["objective"] += "\n\n" + str(goal)
+    return prepared
+
+
 def task_preparation_payload(
     state_dir: Path, payload: dict[str, Any]
 ) -> dict[str, Any]:
@@ -92,9 +108,16 @@ def prepared_task_error(state_dir: Path, request: dict, *, actor: str = "") -> s
     from zf.runtime.workflow_task_input_artifacts import verify_main_prd_reader
 
     try:
+        if task.contract.handoff_snapshot_ref or (task.contract.fix_of and task.contract.source_ref.startswith("task:")):
+            from zf.runtime.issue_handoff import issue_reader
+
+            reader = Path(manifest["workflow_dir"]) / "issue-handoff.md"
+            if (str(reader) != manifest.get("source_ref") or reader.is_symlink()
+                    or reader.read_bytes() != issue_reader(state_dir, task).encode()):
+                return "The IssueFlow handoff changed. Prepare it again."
         verify_main_prd_reader(state_dir, request, task)
     except (KeyError, OSError, ValueError) as exc:
-        return f"Prepared Main Agent PRD verification failed: {exc}"
+        return f"Prepared task input verification failed: {exc}"
     authority = channel_authority_context_from_task(task)
     if not authority:
         return ""

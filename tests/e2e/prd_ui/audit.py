@@ -160,7 +160,7 @@ def audit(project: Path, *, journey: str, owner_checkpoint: bool = False, replan
     assert len(approvals) == (2 if replan else 1), "unexpected generated Plan count"
     approval = approvals[-1]
     assert run_id in {approval.correlation_id, approval.payload.get("trace_id"), approval.payload.get("workflow_run_id")}, "Plan has wrong Run"
-    assert config.version == "5.0.1" and config.workflow.plan_approval_enabled
+    assert config.version == "5.1.0" and config.workflow.plan_approval_enabled
     assert not any(e.type == "plan.approved" for e in events), "Plan approved beyond test scope"
     operations = reduce_workflow_operations(events)
     roles = {role.instance_id: role.role_kind for role in config.roles}

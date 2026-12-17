@@ -3024,3 +3024,39 @@ def test_action_methods_follow_bindings_not_catalog_or_keywords(state_dir, tmp_p
     repair = agent._build_prompt(message="revise", task_id="", context={"plan_discussion": {"id": "p"}})
     assert "Before saving the PRD" in repair and "Profile registration" in repair
     assert "Action guide (fully included" in repair and "headless_actions.md" not in repair
+
+
+@pytest.mark.parametrize("prefix", ["kanban", "kanban-agent"])
+def test_channel_handoff_preserves_the_bound_project_conversation(
+    state_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prefix: str,
+) -> None:
+    from zf.web.agent_conversation_store import AgentConversationStore
+
+    monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "test-token")
+    monkeypatch.setenv("ZF_KANBAN_WEBCHAT_RUNTIME", "durable")
+    monkeypatch.setenv("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD", f"{sys.executable} {_fake_claude_script(tmp_path)}")
+    project = "default"
+    conversation = f"{prefix}:{project}"
+    thread = f"kanban:{project}"
+    store = AgentConversationStore(state_dir)
+    store.ensure_thread(project_id=project, conversation_id=conversation, thread_id=thread)
+    client = TestClient(create_app(state_dir, project_root=state_dir.parent))
+    headers = {"x-zf-web-token": "test-token"}
+    body = {
+        "backend": "claude-headless", "sync": True, "permission_profile": "read_only",
+        "project_id": project, "source": "web-channel-project-profile",
+        "thread_key": thread, "message": "Review this project profile.",
+    }
+
+    result = client.post("/api/actions/chat-orchestrator", headers=headers, json=body)
+    assert result.status_code == 200, result.text
+    messages = [row for row in EventLog(state_dir / "events.jsonl").read_all() if row.type == "user.message"]
+    assert len(messages) == 1 and messages[0].payload["conversation_id"] == conversation
+    before = store.thread_message_ids(project_id=project, conversation_id=conversation, thread_id=thread)
+    assert before
+    conflict = client.post("/api/actions/chat-orchestrator", headers=headers, json={
+        **body, "conversation_id": "unrelated", "message": "Do not redirect this input.",
+    })
+    assert conflict.status_code == 409, conflict.text
+    assert conflict.json()["status"] == "turn_conflict"
+    assert store.thread_message_ids(project_id=project, conversation_id=conversation, thread_id=thread) == before

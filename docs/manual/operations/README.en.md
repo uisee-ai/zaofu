@@ -15,3 +15,6 @@
 
 Operators can observe and request controlled actions. Web, integrations, CLI
 agents, and workers may not mutate canonical business state directly.
+
+- [Five isolated real-provider checks](five-workflow-real-e2e.md)
+- [Scoped validation shutdown](scoped-fast-teardown.md)

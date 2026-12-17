@@ -1,4 +1,4 @@
-import { draft, executionWindow, label, matches, scheduleRule, statusOf } from "../src/components/automations/scheduleModel.js";
+import { draft, executionWindow, label, matches, scheduleRule, statusOf, when } from "../src/components/automations/scheduleModel.js";
 
 function assert(value: unknown, message: string) {
   if (!value) throw new Error(message);
@@ -43,3 +43,8 @@ assert(lastWeek.since === new Date(2026, 11, 9).toISOString(), "seven local cale
 assert(lastWeek.until === new Date(2026, 11, 16).toISOString(), "tomorrow is exclusive");
 assert(executionWindow("2026-12-15").since === executionWindow("today", now).since, "day uses local midnight");
 assert(!executionWindow("").since && !executionWindow("custom").until, "no date restriction before selection");
+
+const firstFold = when("2027-11-07T05:30:00Z", "America/New_York");
+const secondFold = when("2027-11-07T06:30:00Z", "America/New_York");
+assert(firstFold.includes("GMT-04:00") && secondFold.includes("GMT-05:00"),
+  "Identify each occurrence of the repeated hour using the offset at that instant");

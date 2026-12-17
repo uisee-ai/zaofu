@@ -12,6 +12,7 @@ from typing import Any, Mapping
 from zf.core.events.model import ZfEvent
 from zf.core.task.schema import Task
 from zf.core.task.store import TaskStore
+from zf.runtime.task_contract_snapshot import criterion_text
 from zf.runtime.task_map import task_verification_commands
 from zf.runtime.task_map_successor import (
     task_map_successor_base_commit,
@@ -380,14 +381,22 @@ def load_writer_task_map(
     items, requested_task_ids, wave, resume_scope = select_writer_task_items(
         data, all_items, payload,
     )
+    gap_ids = (
+        set(requested_task_ids) if resume_scope == "gap_tasks_only" and requested_task_ids else None
+    )
+    if gap_ids:
+        # An earlier writer still running can overlap a resumed gap task.
+        gap_ids = gap_ids.union(
+            task.id for task in TaskStore(state_dir / "kanban.json").list_all()
+            if task.status == "in_progress"
+        )
     mech_gate = evaluate_task_map_mechanical_gate(
         data if isinstance(data, Mapping) else None,
         all_items,
         prd_path=prd_path,
         strict_ac_coverage=strict_ac,
         strict_write_scope=True,
-        parallel_task_ids=(set(requested_task_ids)
-                           if resume_scope == "gap_tasks_only" and requested_task_ids else None),
+        parallel_task_ids=gap_ids,
         require_verification=False,
     )
     if not mech_gate.passed:
@@ -401,9 +410,7 @@ def load_writer_task_map(
         raise WriterTaskMapPolicyError(policy_errors, all_items)
     completed_task_ids = _string_list(payload.get("completed_task_ids"))
     validate_writer_task_items(items)
-    if pipeline_spec is not None and not (
-        resume_scope == "gap_tasks_only" and requested_task_ids
-    ):
+    if pipeline_spec is not None and not gap_ids:
         # doc 90 §3.3.1 / A6:assembly/根 owner 内容校验在 admission 期
         # fail-closed(task_map 解析后才可校验,非编译期)。
         from zf.core.workflow.lane_pipeline import (
@@ -1147,15 +1154,7 @@ def _acceptance_criteria_list(value: Any) -> list[Any]:
     out: list[Any] = []
     for item in value:
         if isinstance(item, dict):
-            text = str(
-                item.get("text")
-                or item.get("statement")
-                or item.get("criterion")
-                or item.get("description")
-                or item.get("acceptance")
-                or ""
-            ).strip()
-            if text:
+            if criterion_text(item):
                 out.append(dict(item))
         elif str(item).strip():
             out.append(str(item).strip())

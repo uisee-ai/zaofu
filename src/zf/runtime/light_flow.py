@@ -279,6 +279,7 @@ def maybe_synthesize_light_task_map(
                 task_map, task_store=task_store,
                 task_id=str(event.task_id or payload.get("task_id") or ""),
                 source_refs=source_refs,
+                request_id=str(payload.get("request_id") or workflow_run_id),
             )
     except ValueError as exc:
         prior = next((item for item in events if item.type == "run.goal.blocked"

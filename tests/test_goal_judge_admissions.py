@@ -229,3 +229,50 @@ def test_formal_judge_has_immutable_oa_objectives_and_disputes_without_specialis
     fact = hydrate_sidecar_ref(tmp_path, desc).payload
     assert fact["judge_mandate"] == {**mandate, "author": "judge", "transferred_obligations": []}
     assert any(r["artifact_sha256"] == desc["sha256"] for r in closed.payload["required_reads"])
+
+
+@pytest.mark.parametrize("fault", ["", "plan", "wrong-run", "wrong-source", "missing-signature",
+                                    "prior-publication", "not-kernel", "missing-bridge", "not-parity"])
+def test_parity_requires_admitted_bridge_from_the_current_publication(fault):
+    from zf.runtime.goal_candidate_batch import discovery_follows_publication
+
+    identity = dict(**IDENTITY, candidate_head_commit=TARGET, plan_artifact_package_digest="a" * 64)
+    publication = event("test.passed", "pub", status="completed", **identity)
+    stage = dict(fanout_id="bridge", stage_id="flow-verify-bridge")
+    child = dict(child_id="one", role_instance="review")
+    envelope = {"ref": "e/1", "sha256": "a" * 64}
+    start = event("fanout.started", "start", trigger_event_id=publication.id, cause=publication.id,
+                  topology="fanout_reader", aggregate={"mode": "wait_for_all", "success_event": "verify.passed",
+                  "child_success_event": "verify.bridge.child.completed"}, expected_children=[child], **stage)
+    vote = event("verify.bridge.child.completed", "vote", semantic_submit_admission_event_id="admit",
+                 operation_id="op", **stage, **child)
+    admission = event("workflow.call.result.admitted", "admit", source_event_id=vote.id, operation_id="op",
+                      envelope_ref=envelope)
+    member = event("fanout.child.completed", "member", cause=vote.id, admitted_call_result_ref=envelope,
+                   operation_id="op", **stage, **child)
+    aggregate = event("fanout.aggregate.completed", "aggregate", success_event="verify.passed",
+                      status="completed", **stage)
+    bridge = event("verify.passed", "bridge", cause=aggregate.id, status="completed", child_count=1,
+                   **stage, **identity)
+    request = event("verify.parity_scan.requested", "request", cause=bridge.id, source_event_id=bridge.id,
+                    **identity)
+    chain = [publication, start, vote, admission, member, aggregate, bridge, request]
+    if fault == "plan":
+        request.payload["plan_artifact_package_digest"] = "b" * 64
+    elif fault == "wrong-run":
+        bridge.payload["workflow_run_id"] = "another"
+    elif fault == "wrong-source":
+        request.payload["source_event_id"] = "wrong"
+    elif fault == "missing-signature":
+        chain.remove(admission)
+    elif fault == "prior-publication":
+        start.payload["trigger_event_id"] = "earlier"
+    elif fault == "not-kernel":
+        bridge.origin = "agent"
+    elif fault == "missing-bridge":
+        chain.remove(bridge)
+    elif fault == "not-parity":
+        request.type = "flow.discovery.requested"
+    assert discovery_follows_publication(
+        chain, {e.id: e for e in chain}, request, request.type, publication.id
+    ) == (fault == "")

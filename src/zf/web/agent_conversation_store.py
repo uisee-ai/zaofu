@@ -250,6 +250,12 @@ class AgentConversationStore:
         conversation_id: str,
         thread_id: str,
     ) -> bool:
+        return message_id in self.thread_message_ids(
+            project_id=project_id, conversation_id=conversation_id, thread_id=thread_id,
+        )
+
+    def thread_message_ids(self, *, project_id: str, conversation_id: str, thread_id: str) -> set[str]:
+        """Resolve the ancestry once for a batch of message lookups, including hidden IDs."""
         with connect(self.state_dir) as conn:
             try:
                 rows = self._thread_rows(
@@ -260,8 +266,8 @@ class AgentConversationStore:
                     seen=set(),
                 )
             except ConversationNotFound:
-                return False
-            return any(str(row["message_id"]) == message_id for row in rows)
+                return set()
+            return {str(row["message_id"]) for row in rows}
 
     def _thread_rows(
         self,

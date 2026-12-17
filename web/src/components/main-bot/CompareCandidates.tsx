@@ -99,7 +99,7 @@ export function CompareCandidates({team, target, continueWith}: {
     const {signal} = controller;
     let reading = false;
     const load = async () => {
-      if (reading) return;
+      if (reading || signal.aborted) return;
       reading = true;
       try {
         if ("group" in target) {
@@ -113,7 +113,8 @@ export function CompareCandidates({team, target, continueWith}: {
         }
       } catch (e) { if (!signal.aborted) warn(String(e)); } finally { reading = false; }
     };
-    void load();
+    // Skip the preview POST if React discards this effect before the first read.
+    queueMicrotask(load);
     const timer = running ? window.setInterval(load, 3000) : undefined;
     return () => { controller.abort(); window.clearInterval(timer); };
   }, [project, path, target, revision, running]);

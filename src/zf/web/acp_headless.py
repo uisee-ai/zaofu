@@ -76,6 +76,7 @@ class AcpJsonRpcClient:
         self.cwd = Path(cwd).resolve()
         self.permission_profile = permission_profile
         self.on_permission_request = on_permission_request
+        self.permission_declined = False
         self.on_notification = on_notification
         self._next_id = 1
         self._id_lock = threading.Lock()
@@ -258,6 +259,8 @@ class AcpJsonRpcClient:
                     selected = allow
                 elif "behavior" not in decision and outcome == {"outcome": "selected", "optionId": allow}:
                     selected = allow
+        if not selected or selected != allow:
+            self.permission_declined = True
         if not selected:
             return {"outcome": {"outcome": "cancelled"}}
         return {"outcome": {"outcome": "selected", "optionId": selected}}
@@ -514,7 +517,7 @@ class AcpHeadlessBackend:
                         raw=raw_payload,
                     )
                 )
-            elif kind == "usage_update":
+            elif kind == "usage_update" and origin == "live":
                 u = update.get("usage") if isinstance(update.get("usage"), dict) else update
                 _merge_acp_usage(usage, u)
 
@@ -695,6 +698,14 @@ class AcpHeadlessBackend:
                     fallback_reason=fallback_reason,
                     completion_reason=stop_reason,
                     telemetry={"protocol": "acp", "input_delivery": "settled", "stop_confirmed": True},
+                )
+            if client.permission_declined and not "".join(reply_chunks).strip():
+                return HeadlessTurnResult(
+                    ok=False, status="failed", backend=self.backend_id, thread_id=thread_id,
+                    provider_session_id=active_session_id, reply="", messages=messages, usage=usage,
+                    resumed=resumed, fallback_reason=fallback_reason, completion_reason=stop_reason,
+                    error="Tool permission declined. The provider returned no reply.",
+                    telemetry={"protocol": "acp", "input_delivery": "settled"},
                 )
             return HeadlessTurnResult(
                 ok=True,

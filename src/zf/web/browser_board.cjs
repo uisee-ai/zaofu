@@ -76,10 +76,8 @@ async function start() {
     chrome = await call(bin,['--version']);
     // Some CLI builds append a sandbox opt-out inside containers. Never pass it to Chrome.
     env.ZF_CHROME = bin;
-    env.AGENT_BROWSER_EXECUTABLE_PATH = join(temp,'launch');
-    fs.writeFileSync(env.AGENT_BROWSER_EXECUTABLE_PATH,
-      '#!/bin/bash\nargs=()\nfor arg; do [[ "$arg" == --no-sandbox || "$arg" == --disable-setuid-sandbox ]] || args+=("$arg"); done\nexec "$ZF_CHROME" "${args[@]}"\n',
-      {mode:0o700});
+    // The container's writable tmpfs is deliberately non-executable.
+    env.AGENT_BROWSER_EXECUTABLE_PATH = join(__dirname, 'browser_chrome.sh');
     await ab('open','chrome://sandbox/');
     sandbox = (await ab('get','text','body')).text;
   }
