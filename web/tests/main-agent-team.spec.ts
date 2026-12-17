@@ -9,7 +9,7 @@ test("team approvals survive refresh and only the current delivery can be accept
   const pending = {
     interaction_id:"edit-file", turn_id:"one", revision:3, request_digest:"sha256:edit",
     kind:"tool_approval", status:"pending", currentness:{attempt_id:"attempt"},
-    request:{origin:"provider_tool", backend:"codex-headless", tool:"apply_patch", session_available:false,
+    request:{origin:"provider_tool", backend:"codex-headless", tool:"apply_patch", session_allowed:true,
       input:{changes:[{kind:{type:"update"},path:"board.js",diff:"-reset\n+resetAll"}]}},
   };
   const first = {turn_id:"one", state:"waiting_input", message:"Update reset", answer:"", active:true,
@@ -53,6 +53,24 @@ test("team approvals survive refresh and only the current delivery can be accept
   await expect(card).toContainText("Lin");
   await page.reload();
   await expect(card).toContainText("resetAll");
+  await expect(card.getByTestId("tool-files").locator('[data-change="-"]')).toContainText("reset");
+  await expect(card.getByTestId("tool-files").locator('[data-change="+"]')).toContainText("resetAll");
+  await expect(card.getByTestId("mb-approve-session-btn")).toHaveCount(0);
+  await card.getByTestId("tool-expand").click();
+  const reader = page.getByRole("dialog", {name:"Edit board.js"});
+  await expect(reader).toContainText("resetAll");
+  await expect(reader.getByRole("button")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(reader).toHaveCount(0);
+  await expect(card.getByTestId("tool-expand")).toBeFocused();
+  await card.getByTestId("mb-session-options").click();
+  await expect(card.getByTestId("mb-approve-session-btn")).toBeVisible();
+  await card.getByRole("button", {name:"Cancel"}).click();
+  await card.getByTestId("mb-decline-open").click();
+  await card.getByTestId("mb-decline-words-input").fill("Please revise");
+  await page.keyboard.press("Enter");
+  await expect(card.getByTestId("mb-decline-btn")).toBeVisible();
+  await card.getByRole("button", {name:"Cancel"}).click();
   await expect(page.getByTestId("team-summary")).toContainText("Lin");
   await expect(page.getByTestId("mb-start-project")).toHaveCount(0);
   await page.getByTestId("team-open").click();

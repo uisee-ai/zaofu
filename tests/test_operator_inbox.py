@@ -473,7 +473,7 @@ def test_operator_inbox_does_not_create_ack_only_items(tmp_path: Path) -> None:
     assert inbox["items"] == []
 
 
-def test_operator_inbox_excludes_all_channel_questions(
+def test_operator_inbox_exposes_only_current_owner_channel_questions(
     tmp_path: Path,
 ) -> None:
     state_dir, log = _state(tmp_path)
@@ -508,8 +508,10 @@ def test_operator_inbox_excludes_all_channel_questions(
 
     pending = build_operator_inbox(state_dir, log.read_all())
 
-    assert pending["items"] == []
-    assert pending["summary"]["unread"] == 0
+    assert [item["created_event_id"] for item in pending["items"]] == ["evt-owner-question"]
+    assert pending["summary"]["unread"] == 1
+    assert pending["items"][0]["actions"] == []
+    assert "question=q-owner" in pending["items"][0]["deep_link"]
     assert len(log.read_all()) == 2
 
     log.append(ZfEvent(
@@ -534,7 +536,7 @@ def test_operator_inbox_excludes_all_channel_questions(
         },
     ))
     merged = build_operator_inbox(state_dir, log.read_all())
-    assert merged["items"] == []
+    assert [item["created_event_id"] for item in merged["items"]] == ["evt-canonical"]
     assert len(log.read_all()) == 4
 
 

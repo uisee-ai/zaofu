@@ -36,6 +36,20 @@ def links(state: Path, project: str, subject: str, *, parent: str = "", channel:
         return [dict(row, roster=loads(row["roster"], [])) for row in rows]
 
 
+def turn_topics(state: Path, project: str, subject: str) -> dict[str, dict[str, str]]:
+    """Resolve only turns sent through this operator's exact Swarm link."""
+    with closing(connect(state)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='main_bot_swarm'").fetchone():
+            return {}
+        rows = db.execute("""
+            SELECT t.turn_id, t.member, s.channel, s.topic, s.id FROM main_bot_team t
+            JOIN main_bot_swarm s ON s.id=t.area AND s.parent=t.parent AND s.project=t.project_id
+            WHERE s.project=? AND s.subject=? AND s.archived=''
+        """, (project, subject))
+        return {row["turn_id"]: {"fromChannel": row["channel"], "fromTopic": row["topic"],
+                                 "fromMember": row["member"], "fromSwarm": row["id"]} for row in rows}
+
+
 def _topic(state: Path, channel: str, topic: str) -> None:
     detail = project_channel(state, channel, include_linked_events=False)
     if not detail or detail["channel_id"] != channel or detail["status"] != "open":

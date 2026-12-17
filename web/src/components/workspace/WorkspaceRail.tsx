@@ -17,7 +17,7 @@ interface RailNavItem {
 const COLLAPSED_KEY = "zf.sidebarCollapsed.v1";
 
 function shouldShowRailActionResult(result: ActionResponse): boolean {
-  if (result.action === "chat-orchestrator" && result.ok) return false;
+  if (["chat-orchestrator", "channel-post-message"].includes(result.action) && result.ok) return false;
   return true;
 }
 
@@ -30,7 +30,6 @@ export function WorkspaceRail({
   channels,
   channelsLoaded,
   inboxPendingCount = 0,
-  mainBotNeedsYouCount = 0,
   liveState,
   onAddProject,
   onNewChannel,
@@ -50,7 +49,6 @@ export function WorkspaceRail({
   channels: ChannelSummary[];
   channelsLoaded: boolean;
   inboxPendingCount?: number | null;
-  mainBotNeedsYouCount?: number;
   liveState: LiveState;
   onAddProject: () => void;
   onNewChannel: () => void;
@@ -152,7 +150,7 @@ export function WorkspaceRail({
   // Act vs watch: Workspace = what I do (decide/assign/intervene);
   // Monitoring = what the system is doing (delivery + deep-dive).
   const workspaceNav: RailNavItem[] = [
-    { id: "chat", icon: BotMessageSquare, label: "Chat", badge: mainBotNeedsYouCount > 0 ? mainBotNeedsYouCount : undefined },
+    { id: "chat", icon: BotMessageSquare, label: "Chat" },
     { id: "project", icon: LayoutDashboard, label: "Overview" },
     { id: "inbox", icon: Inbox, label: "Inbox", badge: inboxPendingCount === null ? "?" : inboxPendingCount },
     { id: "board", icon: ListTodo, label: "Tasks" },

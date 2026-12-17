@@ -1,5 +1,7 @@
 import { Fragment, useEffect, useRef } from "react";
 import { AlertCircle, ArrowUpRight, Check, Pause } from "lucide-react";
+import { useUiPreferences } from "../../app/UiPreferences";
+import { channelLabel } from "./ChannelCurrent";
 import { FLOW_LABELS, flowText, type ChannelFlow, type ChannelFlowNode } from "./channelFlow";
 import { previewItemsFromRefs } from "../agent-session/previewRegistry";
 
@@ -36,8 +38,11 @@ function stageSummary(flow: ChannelFlow, node: ChannelFlowNode): string {
 export function ChannelFlowNavigation({ flow, selectedNode, onSelect, onOpen, onReviewQuestions, onReviewPlans, deliveryError }: {
   flow: ChannelFlow; selectedNode?: ChannelFlowNode; onSelect: (node: ChannelFlowNode) => void;
   onOpen: (node: ChannelFlowNode) => void;
-  onReviewQuestions: () => void; onReviewPlans: () => void; deliveryError?: string;
+  onReviewQuestions: () => void; onReviewPlans: (node:ChannelFlowNode) => void; deliveryError?: string;
 }) {
+  const {language}=useUiPreferences();
+  const cn=language==="zh-CN";
+  const label=(text:string)=>channelLabel(text,cn);
   const nodes = Object.keys(FLOW_LABELS) as ChannelFlowNode[];
   const navigation = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -80,19 +85,19 @@ export function ChannelFlowNavigation({ flow, selectedNode, onSelect, onOpen, on
             {tone === "error" ? <AlertCircle size={16} /> : tone === "waiting" ? <Pause size={14} />
               : tone === "complete" ? <Check size={16} /> : index + 1}
           </span>
-          <strong>{FLOW_LABELS[node]}</strong>
+          <strong>{label(FLOW_LABELS[node])}</strong>
         </button>
         <div className="channel-flow-stage-status">
           {!flow.loading && node === "discussion" && questions > 0 ? <>
             <button type="button" className="channel-flow-badge channel-flow-action needs-attention"
               data-testid="channel-flow-next" aria-label={`${questions} ${questions === 1 ? "decision" : "decisions"}`}
               title="Review pending decisions" onClick={onReviewQuestions}>{questions}</button>
-            <span>to review</span>
+            <span>{cn ? "待确认" : "to review"}</span>
           </> : !flow.loading && hasPlan ? <button type="button"
             className={`channel-flow-badge channel-flow-action ${tone === "waiting" || tone === "error" ? "needs-attention" : ""}`}
-            data-testid={`channel-flow-plan-${node}`} aria-label="Open plan" title={`${status} · Open plan`} onClick={onReviewPlans}>
-            {attentionStatuses.includes(status) ? status : "Open plan"}
-          </button> : <span className={attentionStatuses.includes(status) ? "channel-flow-badge needs-attention" : "channel-flow-status-text"}>{status}</span>}
+            data-testid={`channel-flow-plan-${node}`} aria-label="Open plan" title={`${status} · Open plan`} onClick={()=>onReviewPlans(node)}>
+            {attentionStatuses.includes(status) ? label(status) : cn ? "查看计划" : "Open plan"}
+          </button> : <span className={attentionStatuses.includes(status) ? "channel-flow-badge needs-attention" : "channel-flow-status-text"}>{label(status)}</span>}
         </div>
       </div>
       {index < nodes.length - 1 ? <span className="channel-flow-connector" aria-hidden="true"
@@ -104,15 +109,18 @@ export function ChannelFlowNavigation({ flow, selectedNode, onSelect, onOpen, on
     </nav>
     <div className="channel-flow-summary" data-testid="channel-flow-summary">
       <div className="channel-flow-summary-copy">
-        <div><strong>{FLOW_LABELS[inspected]}</strong>
-          <span className="channel-flow-summary-status" data-tone={stageTone(flow, inspected)}>{flow.statuses[inspected]}</span>
-          {selectedNode && selectedNode !== flow.current ? <span className="channel-flow-current">Current: {FLOW_LABELS[flow.current]}</span> : null}
+        <div><strong>{label(FLOW_LABELS[inspected])}</strong>
+          <span className="channel-flow-summary-status" data-tone={stageTone(flow, inspected)}>{label(flow.statuses[inspected])}</span>
+          {selectedNode && selectedNode !== flow.current ? <span className="channel-flow-current">{cn?"当前 · ":"Current: "}{label(FLOW_LABELS[flow.current])}</span> : null}
         </div>
-        <p>{stageSummary(flow, inspected)}</p>
+        <p>{cn ? (inspected==="prd" && flow.revision ? "PRD v"+flow.revision+" · " : "") +
+          ({requirement:"仅跟踪已进入正式讨论的需求",discussion:questions ? questions+" 项待确认" : "查看讨论与成员意见",
+            prd:flow.generationError || (flow.ready ? "可继续规划任务" : "查看文档和评审意见"), task:"任务创建需独立确认",workflow:"工作流启动需单独审批"})[inspected]
+          : stageSummary(flow, inspected)}</p>
       </div>
       <button type="button" className="channel-flow-summary-action" disabled={flow.loading}
-        onClick={() => reviewQuestions ? onReviewQuestions() : reviewPlan ? onReviewPlans() : onOpen(inspected)}>
-        {action}<ArrowUpRight size={14} aria-hidden="true" />
+        onClick={() => reviewQuestions ? onReviewQuestions() : reviewPlan ? onReviewPlans(inspected) : onOpen(inspected)}>
+        {cn ? reviewQuestions ? "确认问题" : reviewPlan ? "查看计划" : "查看"+label(FLOW_LABELS[inspected]) : action}<ArrowUpRight size={14} aria-hidden="true" />
       </button>
     </div>
     {deliveryError ? <p className="channel-flow-error" role="status">Delivery status unavailable. Reopen the Channel to retry.</p> : null}
@@ -130,7 +138,7 @@ export function ChannelFlowPreview({ flow, node }: { flow: ChannelFlow; node: Ch
   if (node === "requirement") return <section className="channel-flow-preview">
     <h4>Brief · {flow.statuses.requirement}</h4>
     <p className="muted">当前线程已加载的需求与补充；更早的记录可继续加载。</p>
-    {!flow.requirements.length ? <p>尚未记录需求。可在聊天中输入需求或附加文件。</p> : null}
+    {!flow.requirements.length ? <p>普通发言仅作为讨论素材，可在讨论中发起需求澄清。</p> : null}
     {flow.requirements.map((row, index) => {
       const refs = row.refs as Record<string, unknown> | undefined;
       return <article key={flowText(row.message_id) || index}>

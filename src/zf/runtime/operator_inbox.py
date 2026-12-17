@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from zf.core.events import ZfEvent
+from zf.runtime.channel_prd_inbox import pending_prd_reviews
 from zf.runtime.operator_plan_preview import (
     PLAN_APPROVAL_REQUESTED,
     PLAN_APPROVED,
@@ -56,6 +57,7 @@ def _project_operator_requests(
     events_by_id = {
         _event_id(event): event for event in events if _event_id(event)
     }
+    prd_reviews = pending_prd_reviews(state_dir, typed_events)
     items: dict[str, dict[str, Any]] = {}
     attention_aliases: dict[str, str] = {}
     read_versions: dict[str, set[str]] = {}
@@ -64,6 +66,10 @@ def _project_operator_requests(
         payload = _payload(event)
         event_id = _event_id(event)
         ts = _event_ts(event)
+
+        if review := prd_reviews.get(event_id):
+            put_inbox_item(items, review["id"], review)
+            continue
 
         if etype in {INBOX_ITEM_READ, INBOX_ALL_READ}:
             record_inbox_read(etype, payload, items, read_versions)

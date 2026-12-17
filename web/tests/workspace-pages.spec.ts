@@ -130,6 +130,7 @@ test("Channels keeps conversation, composer and flow navigation usable", async (
   const { writes, errors } = await installWorkspacePages(page);
   await page.goto("/?project=ui-review&page=channels&channel=ui-channel");
   await expect(page.locator(".channel-timeline")).toContainText("Keep the existing navigation");
+  await page.getByTestId("channel-progress-toggle").click();
   await expect(page.getByTestId("channel-flow-nav")).toBeVisible();
   await page.locator(".channel-composer-input").fill("Review the updated layout.");
   await page.screenshot({ path: info.outputPath("channels-desktop.png") });

@@ -339,7 +339,7 @@ test("Owner questions remain answerable when candidate body is unavailable", asy
   });
   await page.goto("/tests/inbox-workflow.html?surface=inbox");
   await page.getByTestId("inbox-queue-item").click();
-  const open = page.getByRole("button", { name: "查看问题并答复", exact: true });
+  const open = page.getByRole("button", { name: "Review questions and reply", exact: true });
   await expect(open).toBeEnabled();
   await open.click();
   const dialog = page.getByRole("dialog", { name: "Plan preview" });

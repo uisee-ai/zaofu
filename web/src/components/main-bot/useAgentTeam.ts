@@ -62,7 +62,7 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
   const seq = useRef(0);
   const members = useMemo(() => feed?.scope === scope ? feed.members : [], [feed, scope]);
   const approvals = useMemo(() => members.flatMap(m => latest(m).interactions.filter(i => i.status === "pending")
-    .map(i => ({ ...i, request: { ...i.request, team_member: m.name, team_branch: m.branch } }))), [members]);
+    .map(i => ({ ...i, request: { ...i.request, team_member: m.name, team_branch: m.branch, team_brief: latest(m).message } }))), [members]);
   const goals = useMemo(() => feed?.scope === scope ? feed.goals : [], [feed, scope]);
   const agenda = feed?.scope === scope ? feed.agenda : [];
   const active = goals.filter(g => ["repair","regression"].includes(g.phase) && (!g.paused || Date.now() >= g.expires * 1000));

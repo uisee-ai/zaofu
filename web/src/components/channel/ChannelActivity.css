@@ -1,0 +1,55 @@
+.channel-more { position: relative; }
+.channel-more > button[aria-expanded=true] { background: var(--surface); color: var(--text); }
+.channel-more-options {
+  position: absolute; top: calc(100% + 5px); right: 0; z-index: 45;
+  display: grid; width: 184px; padding: 5px; border: 1px solid var(--line);
+  border-radius: 11px; background: var(--panel);
+  box-shadow: 0 6px 24px color-mix(in oklab, var(--shadow) 26%, transparent);
+}
+.channel-more-options button {
+  display: flex; gap: 10px; align-items: center; min-height: 36px; padding: 8px 10px;
+  border: 0; border-radius: 7px; color: var(--text); background: transparent;
+  font: inherit; font-size: var(--text-13); cursor: pointer;
+}
+.channel-more-options button svg { color: var(--muted-foreground); }
+.channel-more-options button:is(:hover, :focus-visible) { background: var(--surface); }
+.channel-more-options button:nth-last-child(2) { margin-top: 9px; position: relative; }
+.channel-more-options button:nth-last-child(2)::before {
+  content: ""; position: absolute; top: -5px; left: 5px; right: 5px; border-top: 1px solid var(--line-soft);
+}
+.channel-header-actions .channel-blocker { color: var(--warn); }
+.channel-page-chat .channel-drawer:has(.channel-events) { max-height: none; }
+.channel-events {
+  display: grid; gap: 14px; padding: 2px 5px; font-size: var(--text-13); line-height: 1.55;
+  overflow-wrap: anywhere; color: var(--text);
+}
+.channel-events ol { margin: 0; padding: 0; list-style: none; }
+.channel-events h4 { margin: 0 0 4px; font-size: var(--text-12); font-weight: 500; color: var(--muted-foreground); }
+.channel-events li + li h4 { margin-top: 10px; }
+.channel-event {
+  display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: start;
+  gap: 10px; padding: 10px 0; position: relative;
+}
+.channel-events li:has(+ li:not(:has(h4))) .channel-event::before {
+  content: ""; position: absolute; top: 32px; bottom: -7px; left: 7px; border-left: 1px solid var(--line-soft);
+}
+.channel-event > svg { margin-top: 3px; color: var(--muted-foreground); }
+.channel-event[data-tone=success] > svg { color: var(--success); }
+.channel-event[data-tone=warning] > svg { color: var(--warn); }
+.channel-event[data-tone=active] > svg { color: var(--brand); }
+.channel-event time, .channel-event small {
+  display: block; font-size: var(--text-12); color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums; margin-top: 1px;
+}
+.channel-event strong { font-weight: 550; }
+.channel-event-link {
+  display: inline-flex; align-items: center; gap: 5px; justify-self: start; padding: 0;
+  background: transparent; border: none; color: var(--brand); cursor: pointer; font: inherit;
+}
+.channel-event-link:hover { text-decoration: underline; }
+.channel-events summary { cursor: pointer; color: var(--muted-foreground); }
+.channel-events summary:hover { color: var(--text); }
+.channel-events section > div { margin-top: 8px; }
+.channel-events .channel-reply-history { border-top: 1px solid var(--line-soft); padding-top: 12px; }
+.channel-reply-history > summary { font-size: var(--text-12); }
+.channel-reply-history[open] > summary { margin-bottom: 14px; }

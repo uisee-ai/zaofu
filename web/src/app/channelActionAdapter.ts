@@ -25,7 +25,7 @@ type SubmitAction = (
 interface ChannelActionAdapterArgs {
   activeProjectId: string;
   channelDetail: ChannelDetail | null;
-  prepareTaskAgent: (taskId?: string) => void;
+  prepareTaskAgent: (taskId?: string, agentThread?: string, topic?: string) => void;
   readStoredBackend: () => string;
   refreshChannelDetail: () => Promise<void>;
   selectedChannelId: string;
@@ -208,7 +208,7 @@ export function createChannelActionAdapter(args: ChannelActionAdapterArgs) {
   ) {
     const consensus = args.channelDetail?.consensus?.[threadId] ?? {};
     const prdRevision = Number(consensus.prd_revision ?? 0);
-    await args.submitAction(
+    const result = await args.submitAction(
       decision === "confirm"
         ? "channel-consensus-confirm"
         : "channel-consensus-block",
@@ -224,6 +224,9 @@ export function createChannelActionAdapter(args: ChannelActionAdapterArgs) {
         source: "web-channel-consensus",
       },
     );
+    if (!result.ok) throw new Error(result.reason || "PRD 决策未生效，请刷新后重试。");
+    // A failed refresh must never turn an accepted decision into a retry.
+    await args.refreshChannelDetail().catch(() => {});
   }
 
   async function submitWorkflowRequest(
@@ -278,9 +281,6 @@ export function createChannelActionAdapter(args: ChannelActionAdapterArgs) {
       threadKey,
       workflowContext: planning.workflowContext,
     });
-    // The empty-Task primary path creates its Task inside the Agent plan, so
-    // it still needs to reveal and focus the Agent before a Task id exists.
-    args.prepareTaskAgent(taskId || undefined);
     const result = await args.submitAction("chat-orchestrator", {
       backend,
       permission_profile: permissionProfile,
@@ -296,6 +296,7 @@ export function createChannelActionAdapter(args: ChannelActionAdapterArgs) {
       source: "web-channel-workflow-plan",
     });
     if (!result.ok) throw new Error(String(result.reason || "Planning request failed. Please retry."));
+    args.prepareTaskAgent(taskId || undefined, threadKey, threadId);
     try {
       await args.refreshChannelDetail();
     } catch {
