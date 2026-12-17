@@ -3,8 +3,8 @@ import { webActionAuthHeaders } from "../../api/dashboardLaunch";
 import { useUiPreferences } from "../../app/UiPreferences";
 import "./integrations.css";
 
-export const providers = { github: "GitHub", gitlab: "GitLab", linear: "Linear", jira: "Jira Cloud" };
-export type Provider = keyof typeof providers;
+import { providers, type Provider, type RemoteItem } from "./workItemTypes";
+export { providers, type Provider, type RemoteItem };
 export type Resource = { id: string; name: string; url?: string; branch?: string; fork?: boolean };
 export type Connection = {
   id: string;
@@ -37,41 +37,6 @@ export type Binding = {
   last_attempt: number;
   next_sync: number;
   hook_id?: string;
-};
-export type RemoteItem = {
-  key: string;
-  binding: string;
-  digest: string;
-  qualified: string;
-  title: string;
-  state: string;
-  status: string;
-  revision: string;
-  kind: string;
-  reason: string;
-  source: string;
-  url: string;
-  provider: Provider;
-  labels: string[];
-  parent: string;
-  remote_id: string;
-  children?: string[];
-  partial?: boolean;
-  assignee: string;
-  identity: string;
-  observed: number;
-  freshness: string;
-  project?: { id: string; name: string };
-  number: string;
-  link: {
-    feature_id?: string;
-    task_id?: string;
-    request_id?: string;
-    run_id?: string;
-    accepted?: string;
-    route?: string;
-    history?: { request_id: string; run_id: string; source_revision: string; task_id: string }[];
-  };
 };
 export type Direction = "push" | "pull";
 export type Repository = {

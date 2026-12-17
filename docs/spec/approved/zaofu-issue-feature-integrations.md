@@ -1,6 +1,6 @@
 # ZaoFu Issue, Feature and Git repository integrations
 
-**ZF-SPEC-006 · r2 · 2026-12-16 · Approved for implementation · [Execution record](../../../tasks/done/2026-12-16-1316-approved-issue-feature-integrations.md)**
+**ZF-SPEC-006 · r3 · 2026-12-17 · Approved for implementation · [r2 execution record](../../../tasks/done/2026-12-16-1316-approved-issue-feature-integrations.md)**
 
 Product owner — ZaoFu project owner. This specification covers the product experience and the cross-module design. The approved work covers implementation in a separate worktree. Live accounts and production changes require separate authorization.
 
@@ -22,7 +22,7 @@ A team plans work in Linear, tracks customer bugs on GitHub and delivers code th
 | --- | --- | --- |
 | Workspace administrator | Open **Settings → Integrations**, connect a provider and verify its identity | The connection lists accessible resources, granted capabilities, account and health. No project receives data until bound. |
 | Project maintainer | Select the current project and confirm sources, filters and audience in the same setup flow | Saving starts the first read. **Project Settings → Integrations** opens the same binding for later edits. |
-| Developer | Open **Issues** or **Features** | Local and connected items appear together with source badges, freshness, original links and separate ZaoFu progress. |
+| Developer | Open **Work items** and choose **Issues** or **Features** | Local and connected items appear together with source badges, freshness, original links and separate ZaoFu progress. |
 | Developer | Open the project or choose Pull or Push in the checkout bar | Show the saved connection, worktree, repository, branch and effective permissions for each direction before changing anything. |
 | Delivery owner | Select **Prepare workflow** on an item | ZaoFu shows the selected source revision, missing facts, eligible routes and approval requirements before execution. |
 
@@ -50,14 +50,18 @@ Reading issues is automatic. Git changes, workflow execution and tracker writeba
 
 The default proposal is a five-minute issue poll while the project sync service is available. Saving a connection from the project context combines authorization and binding in one wizard. Selecting a code repository for delivery and choosing a source of requirements are independent decisions.
 
-### Issues and Features
+### Work items
+
+One sidebar entry serves both views. Preserve the existing `page=issues` and `page=features` URLs. Keep each view's query, filters, layout and selection when switching between them. Clear both on a project change. **Tasks** remains the execution workspace.
+
+List and board use the same filtered rows. Group cards by triage, ready, design, development, review or closed. A separate indicator describes the next action or active worker. A request awaiting approval, a submission receipt and an observed execution have distinct meanings. The attention filter includes unclassified items, source changes since review, approval requests and local blockers.
 
 | Surface | Expected behavior |
 | --- | --- |
-| Issues | Filter by project source, type, status, label and assignee. Search by qualified key, URL or title. Show an ambiguous short key as a choice of sources. A local item and its explicitly linked remote record share a row with both identities. |
-| Features | Show remote feature candidates and supported parent containers alongside local Features. Expand children, linked Tasks, Runs and PRs/MRs. Display remote completion and verified local progress separately. Mark incomplete coverage when children are inaccessible or filtered out. |
+| Issues | Filter by project source, type, status, label and assignee. Search by qualified key, URL or title. Show an ambiguous short key as a choice of sources. A linked task appears in its issue. Standalone tasks are accessible separately and do not increase issue counts. |
+| Features | Count each local Feature once. Open linked issues, tasks and delivery details. Keep unadopted enhancements and external groups in a candidate view. Show external closures separately from successful local tasks. Filters select matching groups without changing their totals. Indicate partial coverage when membership is incomplete. |
 | Item detail | Show the source account, repository or team, original key and link, description, authorized comments, remote status, revision and freshness. Show linked ZaoFu work, delivery evidence and the last accepted revision separately. |
-| Actions | Offer **Open original**, **Refresh**, **Link existing**, **Clarify** and **Prepare workflow** according to permissions and rollout. Explain disabled actions. Local creation keeps its existing behavior. |
+| Actions | Offer **Open original**, **Refresh**, **Link existing**, **Clarify** and **Prepare workflow** according to permissions and rollout. Explain disabled actions. New work opens Chat. Discussing a work item attaches a removable reference to the current project conversation. Both require the operator to send a message. |
 | Empty and degraded states | Distinguish an unconfigured project, a first sync, an empty result, a paused source, stale data, missing permission and a failed request. Keep healthy sources usable. Switching projects clears previous rows and cancels or ignores late responses. |
 
 **Example.** A Jira Epic covers multilingual support. Two stories link to one local Feature. A related GitHub bug has its own IssueFlow, and its GitLab MR appears on that bug. The Epic shows the relationships and remaining work. Merging the MR cannot finish the whole Epic.
@@ -183,6 +187,9 @@ See the linked execution record for test coverage and the live-provider qualific
 | AC-22 · P0 | Switch worktrees, edit a binding or revoke access between preview and confirmation -> verify the kernel rejects stale actions. Preserve local work and other valid bindings. Reconnecting requires a fresh preview. | Two-session trace, revision checks and access decisions |
 | AC-23 · P0 | Submit a duplicate Push and lose its response. Repeat a Pull after a timeout -> verify the kernel reconciles the actual ref before retry. Return one outcome or request review if ambiguous. No duplicate mutation or automatic issue closure. | Operation IDs, ref checks and redacted receipts |
 | AC-24 · P0 | Exercise the UI and Main Bot against the same binding, then request managed worker publication under each remote policy -> verify every caller uses the same target and approval checks. Block external publication under local_only and report a blocker for required without authority. | Caller traces, policy decisions and publication count |
+| AC-25 · P0 | Open both saved URLs and switch views, list and board -> verify one active navigation entry, independent filters and restored detail. Switch projects -> verify the previous selection disappears. | Browser navigation and screenshots |
+| AC-26 · P0 | Link two issues to one goal, filter by source and close one tracker item -> verify one goal, stable progress denominators and independent local acceptance. | Projection unit tests and browser drilldown |
+| AC-27 · P0 | Inspect a blocker, review evidence, prepare a request and cancel confirmation -> verify visible next actions and no implicit execution or message. | Browser request log and detail views |
 
 ## 9. Existing behavior and design references
 

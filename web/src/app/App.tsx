@@ -614,6 +614,8 @@ export function App() {
   const { preferences, t } = useUiPreferences();
   const themeMode = preferences.theme;
   const [commandOpen, setCommandOpen] = useState(false);
+  const pendingWorkItem = useRef<{ project: string; text: string } | null>(null);
+  useEffect(() => { if (page !== "chat") pendingWorkItem.current = null; }, [page]);
   const pendingTerminalQuote = useRef<{ project: string; target: string; text: string } | null>(null);
   const consumeTerminalQuote = useCallback((project: string, target: string) => {
     const pending = pendingTerminalQuote.current;
@@ -828,7 +830,7 @@ export function App() {
     if (terminalOpen && projectToolsAvailable && !snapshot) void loadSnapshot("light").catch(() => undefined);
   }, [terminalOpen, projectToolsAvailable, snapshot, loadSnapshot]);
 
-  useEffect(() => { pendingTerminalQuote.current = null; }, [activeProjectId]);
+  useEffect(() => { pendingTerminalQuote.current = null; pendingWorkItem.current = null; }, [activeProjectId]);
   useEffect(() => {
     if (!terminalOpen || terminalHandoff?.projectId !== activeProjectId) setTerminalHandoff(null);
   }, [activeProjectId, terminalHandoff, terminalOpen]);
@@ -2283,6 +2285,11 @@ export function App() {
               snapshot={snapshot}
               events={events}
               consumeTerminalQuote={consumeTerminalQuote}
+              consumeWorkItem={() => {
+                const pending = pendingWorkItem.current;
+                pendingWorkItem.current = null;
+                return pending?.project === activeProjectId ? pending.text : "";
+              }}
               onNeedsYouCountChange={setMainBotNeedsYouCount}
               externalThreadId={mainBotTargetThread.threadId}
               externalThreadNonce={mainBotTargetThread.nonce}
@@ -2469,6 +2476,10 @@ export function App() {
                   actionState={actionGate.actionState}
                   onOpenChannel={openChannel}
                   onOpenPage={(nextPage) => setPage(nextPage)}
+                  onDiscussWork={(text) => {
+                    pendingWorkItem.current = { project: activeProjectId, text };
+                    openTaskAgent();
+                  }}
                   onOpenProjection={(kind, id) => void openProjection(kind, id)}
                   onAction={submitAction}
                   onClearTaskScope={() => {
