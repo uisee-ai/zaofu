@@ -35,12 +35,18 @@
   border: 0; border-radius: 6px; color: var(--brand); font: inherit; cursor: pointer;
 }
 .channel-audience button:hover, .channel-current button:hover { background: var(--surface); }
-.board-panel[data-page="channels"] .channel-shell-header { padding: 10px 20px; gap: 8px; align-items: center; }
-.channel-current { display: flex; align-items: center; gap: 6px; font-size: var(--text-12); flex-wrap: wrap; color: var(--muted-foreground); }
-.channel-current button { color: var(--muted-foreground); }
-.channel-current button.is-next { color: var(--brand); font-weight: 550; background: color-mix(in oklab, var(--brand) 7%, var(--panel)); }
-.channel-current button[aria-expanded=true] { color: var(--text); background: var(--surface); }
-.channel-current .channel-flow-error { margin: 0; }
+.board-panel[data-page="channels"] .channel-shell-header {
+  padding: 8px 18px; gap: 8px; flex-wrap: nowrap; align-items: center; border-bottom: 1px solid var(--line-soft);
+}
+.channel-page-chat .channel-heading-stack { flex: 1; gap: 0; }
+.channel-page-chat .channel-title-row { flex-wrap: nowrap; }
+.channel-page-chat .channel-title-button { min-height: 28px; padding-block: 1px; }
+.channel-current { display: flex; align-items: center; padding-left: 4px; font-size: var(--text-12); }
+.channel-current button { color: var(--muted-foreground); padding: 3px 6px; min-height: 24px; }
+.channel-current button.is-next { color: var(--brand); min-width: 0; font-weight: 500; }
+.channel-current button.is-next span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.channel-current button svg { flex: none; }
+.channel-current button[aria-expanded=true] svg { transform: rotate(180deg); }
 .channel-page-chat .channel-flow { max-height: 36vh; overflow: auto; }
 .channel-page-chat .channel-flow[hidden] { display: none; }
 .channel-page-chat .channel-flow .channel-flow-summary { padding-block: 6px; }
@@ -48,20 +54,12 @@
   font-size: var(--text-12); color: var(--muted-foreground); padding: 6px 0; overflow-wrap: anywhere;
 }
 .channel-mechanics summary { cursor: pointer; }
-.channel-page-chat .channel-shell-header { border-bottom: 1px solid var(--line-soft); }
-.channel-page-chat .channel-header-actions .channel-prd-open { background: none; border-color: transparent; }
-.channel-page-chat .channel-header-actions .channel-prd-open[aria-pressed=true] { background: var(--surface); }
-.channel-page-chat .channel-title-row { flex-wrap: wrap; }
-.channel-page-chat .channel-header-actions .channel-member-stack-button { font-size: var(--text-12); }
 .channel-page-chat .channel-drawer-header h3 { font-size: var(--text-14); }
 .channel-mobile-users { display: none; }
 @media (max-width: 900px) {
-  .board-panel[data-page="channels"] .channel-shell-header { flex-direction: row; flex-wrap: wrap; padding: 6px 10px; gap: 4px; }
+  .board-panel[data-page="channels"] .channel-shell-header { flex-direction: row; flex-wrap: nowrap; padding: 6px 10px; gap: 4px; }
   .channel-page-chat .channel-header-actions { width: auto; max-width: 100%; gap: 0; margin-left: auto; }
-  .channel-page-chat .channel-header-actions .channel-member-stack-avatars,
-  .channel-page-chat .channel-header-actions .channel-tool-button > span:not(:last-child),
-  .channel-page-chat .channel-header-actions .channel-tool-button[aria-label="Swarm"] span,
-  .channel-page-chat .channel-header-actions .channel-prd-open span { display: none; }
+  .channel-page-chat .channel-header-actions .channel-member-stack-avatars { display: none; }
   .channel-page-chat .channel-mobile-users { display: block; }
   .channel-page-chat .channel-header-actions .channel-tool-button { padding: 6px; }
   .channel-page-chat .channel-heading-stack { min-width: 0; flex: 1 1 auto; }
@@ -89,7 +87,6 @@
   .board-panel[data-page="channels"] .channel-title-row { flex-wrap: nowrap; gap: 6px; }
   .channel-page-chat .channel-switcher-wrap { flex: 1 1 auto; }
   .channel-page-chat .channel-title-button { min-width: 0; }
-  .channel-current { gap: 3px; flex-shrink: 0; max-width: 62%; justify-content: flex-end; }
-  .channel-current button { padding: 3px 6px; }
+  .channel-current button { min-height: 28px; }
   .channel-audience { gap: 4px; }
 }

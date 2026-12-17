@@ -92,11 +92,11 @@ for (const sameResponder of [false, true]) {
     await expect(page.locator(".channel-drawer")).toContainText(sameResponder ? "同一成员" : "默认回复");
     await page.getByTestId("channel-header-members").click();
     await page.getByTestId("channel-header-failures").click();
-    await expect(page.locator(".channel-drawer")).toContainText("0 running · 0 waiting");
+    await expect(page.locator(".channel-drawer")).not.toContainText("0 running");
     await page.locator(".channel-reply-error summary").first().click();
     await expect(page.locator(".channel-drawer")).toContainText("Provider unavailable");
     await expect(page.getByTestId("channel-provider-incident")).toHaveCount(0);
-    await expect(page.locator('.channel-attention-card[data-member-id="arch"]')).toBeVisible();
+    await expect(page.locator('.channel-event[data-member-id="arch"]')).toBeVisible();
     await page.getByTestId("channel-header-failures").click();
 
     for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }, { width: 360, height: 740 }]) {
@@ -166,13 +166,17 @@ for (const sameResponder of [false, true]) {
       { ...baseReply, request_id: "cancelled", status: "cancelled" },
     ];
     await page.reload();
-    await page.getByTestId("channel-header-failures").click();
+    await expect(page.getByTestId("channel-header-failures")).toHaveCount(0);
+    await page.getByTestId("channel-more").click();
+    await page.getByTestId("channel-more-attention").click();
     const activity = page.locator(".channel-drawer");
-    await expect(activity).toContainText("1 running · 1 waiting");
-    await expect(activity.locator(".channel-attention-card")).toHaveCount(2);
+    await expect(activity.locator(".channel-event:visible")).toHaveCount(2);
+    await expect(activity.locator(".channel-reply-history")).not.toHaveAttribute("open");
+    await activity.locator(".channel-reply-history > summary").click();
+    await expect(activity.locator(".channel-event:visible")).toHaveCount(3);
     await expect(activity.locator(".channel-discussion-live-elapsed")).toHaveCount(1);
-    await expect(activity).toContainText("正在回复");
-    await expect(activity).toContainText("等待运行时调度");
+    await expect(activity).toContainText("Replying");
+    await expect(activity).toContainText("Queued");
     expect(errors).toEqual([]);
   });
 }

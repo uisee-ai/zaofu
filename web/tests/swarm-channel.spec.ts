@@ -34,9 +34,10 @@ test("the directed composer stays on its topic, defaults to read only and closes
   await byId("swarm-member").first().click();
   await byId("swarm-member").last().click();
   await expect(byId("swarm-message")).toHaveValue("Private question");
-  await byId("channel-swarm-open").click();
+  await byId("channel-return").click();
   await expect(byId("channel-target")).toBeVisible();
   await expect(byId("swarm-message")).toHaveCount(0);
+  await byId("channel-header-members").click();
   await byId("channel-swarm-open").click();
   await byId("swarm-member").last().click();
   await expect(byId("swarm-message")).toHaveValue("Private question");

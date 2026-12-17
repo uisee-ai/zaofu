@@ -118,6 +118,7 @@ test("Channel product contract stays durable across Web actions and reload", asy
 
   await page.getByRole("button", { name: "收起预览" }).click();
   await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByTestId("channel-more-settings").click();
   await expect(page.getByRole("combobox", { name: "Discussion mode" })).toHaveValue("conversation");
   await page.getByRole("button", { name: "Close drawer" }).click();
   const userText = "Define a durable Channel product contract.";

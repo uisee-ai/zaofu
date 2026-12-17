@@ -27,7 +27,7 @@ export function useChannelDrawer<T extends string>(projectId: string, channelId:
     url.searchParams.delete("review");
     if (value !== "prd") url.searchParams.delete("reader");
     if (value !== "swarm") { url.searchParams.delete("swarm"); url.searchParams.delete("member"); }
-    if (value === "prd" || value === "swarm") {
+    if (value === "prd" || value === "swarm" || value === "attention") {
       url.searchParams.set("preview", value);
       url.searchParams.set("thread", threadId);
     } else { url.searchParams.delete("preview"); url.searchParams.delete("reader"); }

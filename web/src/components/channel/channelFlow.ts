@@ -122,7 +122,7 @@ export function channelFlow(detail: ChannelDetail | null, threadId: string, deli
     requirement: requirements.length > 0, discussion: discussionStatus === "Converged",
     prd: ready, task: tasks.length > 0, workflow: statuses.workflow === "Completed",
   };
-  return { canonical, superseded, artifactRef, artifactDigest, revision, ready, latest, requirements, inputs,
+  return { canonical, currentConsensus: currentConsensus ? consensus : undefined, superseded, artifactRef, artifactDigest, revision, ready, latest, requirements, inputs,
     openQuestions, questionCount, tasks, workflows, current, statuses, complete, plans: [...taskPlans, ...workflowPlans],
     hasArtifact: Boolean(artifactRef), generationError, loading: !detail };
 }

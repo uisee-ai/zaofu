@@ -1,11 +1,14 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { ArrowUpRight, CheckCircle2, FileText, Pin } from "lucide-react";
 import { flowText, FLOW_LABELS, type ChannelFlow } from "./channelFlow";
+import { useTeamText } from "../main-bot/useAgentTeam";
+import { channelLabel } from "./ChannelCurrent";
 import "./ChannelPrdReview.css";
 
 export function ChannelPrdHandoff({ flow, expanded, stale, onDetails, children }: {
   flow: ChannelFlow; expanded: boolean; stale: boolean; onDetails: () => void; children: ReactNode;
 }) {
+  const l = useTeamText();
   const anchor = useRef<HTMLElement>(null);
   const summary = flowText(flow.latest?.summary);
   const focus = () => {
@@ -33,11 +36,11 @@ export function ChannelPrdHandoff({ flow, expanded, stale, onDetails, children }
     </div> : expanded ? children : <div className="prd-brief">
       <span className="prd-glyph">{flow.ready ? <CheckCircle2 size={20}/> : <FileText size={20}/>}</span>
       <div className="prd-summary">
-        <strong>PRD · v{flow.revision} · {flow.statuses.prd}</strong>
+        <strong>PRD · v{flow.revision} · {l(channelLabel(flow.statuses.prd, true), flow.statuses.prd)}</strong>
         <p>{summary || (flow.ready ? "已确认，可继续规划任务。" : "查看需求文档及评审结论")}</p>
       </div>
       <button className="icon-button" type="button" onClick={onDetails}>
-        Preview <ArrowUpRight size={14} />
+        {l("预览", "Preview")} <ArrowUpRight size={14} />
       </button>
     </div>}
   </section>;

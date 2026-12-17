@@ -80,6 +80,7 @@ test("discussion restart sends the original requirement through the controlled a
   const detail = fixture(true);
   const state = await setup(page, request, detail);
   await page.getByTitle("More", { exact: true }).click();
+  await page.getByTestId("channel-more-settings").click();
   await page.getByRole("button", { name: "Restart discussion", exact: true }).click();
   await expect.poll(() => state.writes.length).toBe(1);
   expect(state.writes[0].path).toMatch(/\/actions\/channel-discussion-start$/);

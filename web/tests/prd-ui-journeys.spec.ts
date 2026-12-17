@@ -173,6 +173,7 @@ test(`UI ${journey}: discussion → PRD → v5 workflow → generated Plan previ
     await expect(input).toBeEmpty();
     await capture(page, "01-channel-discussion");
     await page.getByTitle("More", { exact: true }).click();
+    await page.getByTestId("channel-more-settings").click();
     await page.getByRole("combobox", { name: "Discussion mode" }).selectOption("multi_lens");
     const start = page.getByRole("button", { name: "Start discussion", exact: true });
     await expect(start).toBeEnabled({ timeout: turnTimeout });

@@ -26,8 +26,7 @@
   padding-left: 4px;
 }
 
-.channel-member-stack-avatar,
-.channel-member-stack-more {
+.channel-member-stack-avatar {
   width: 23px;
   height: 23px;
   display: inline-flex;
@@ -40,21 +39,6 @@
   color: var(--brand);
   font-size: var(--text-10);
   font-weight: 750;
-}
-
-.channel-member-stack-more {
-  background: var(--surface-3);
-  color: var(--muted-foreground);
-}
-
-.channel-header-attention.has-attention {
-  border-color: color-mix(in oklab, var(--brand) 48%, var(--line));
-  color: var(--brand);
-}
-
-.channel-header-failure {
-  border-color: color-mix(in oklab, var(--warn) 40%, var(--line));
-  color: var(--warn);
 }
 
 .channel-flow { flex: none; min-width: 0; border-bottom: 1px solid var(--line-soft); background: var(--panel); padding: 0 24px 12px; }
@@ -215,8 +199,6 @@
 .channel-reply-error { margin-top: 6px; font-size: var(--text-12); }
 .channel-reply-error summary, .channel-reply-history summary { cursor: pointer; color: var(--muted-foreground); }
 .channel-reply-error p { white-space: pre-wrap; overflow-wrap: anywhere; }
-.channel-attention-card-main > div { min-width: 0; }
-.channel-attention-card-main small { color: var(--muted-foreground); font-size: var(--text-11); }
 .channel-question-card { max-width: 720px; margin-block: 10px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--panel); }
 .channel-question-card > summary { display: grid; gap: 5px; padding: 12px 14px; cursor: pointer; list-style: none; }
 .channel-question-card > summary::-webkit-details-marker { display: none; }
@@ -617,13 +599,11 @@
   .channel-header-actions > * { flex: 0 0 auto; }
   .channel-page-chat .channel-shell-header { flex-direction: column; align-items: stretch; gap: 5px; padding: 8px 10px 3px; }
   .channel-member-stack-avatars > :nth-child(n+3) { display: none; }
-  .channel-activity-label { display: none; }
 
   .channel-unassigned-question-tray {
     width: calc(100% - 20px);
   }
 }
 
-.channel-header-actions .channel-prd-open { border: 1px solid var(--line); background: var(--surface); color: var(--text); gap: 6px; white-space: nowrap; }
 
 .channel-prd-document.is-fullscreen .channel-document-body { padding: 40px max(24px, calc((100% - 760px) / 2)) 64px; }
