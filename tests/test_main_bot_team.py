@@ -703,7 +703,7 @@ def test_interview_and_automated_handoff_require_bound_acceptance(lab):
 
 
 def test_swarm_topic_continuity_and_archive(lab):
-    from zf.web.main_bot_swarm import channel_teams
+    from zf.web.main_bot_swarm import channel_teams, turn_topics
     from zf.web.agent_turn_store import AgentTurnStore
 
     client, body, prompts, linked = lab
@@ -730,6 +730,12 @@ def test_swarm_topic_continuity_and_archive(lab):
         assert client.post(TEAM, json={**follow, **bad}).status_code in (400, 404, 409)
     _, second, _ = complete(client, follow)
     assert client.post(TEAM, json=follow).json()["replayed"] and len(prompts) == 2
+    state = linked.parent / "state"
+    assert turn_topics(state, "default", str(state))[second["turn_id"]] == {
+        "fromChannel": link["channel"], "fromTopic": "main",
+        "fromSwarm": link["swarm"], "fromMember": member["id"],
+    }
+    assert not turn_topics(state, "default", "other")
     assert "Recorded" in prompts[-1]
     assert client.post(TEAM, json={**follow, "request_id": "stale"}).status_code == 409
     assert client.post(TEAM, json={**follow, "message": "changed"}).status_code == 409
@@ -738,6 +744,7 @@ def test_swarm_topic_continuity_and_archive(lab):
     assert client.post(TEAM, json=dict(action="swarm_archive", swarm=link["swarm"], request_id="end")).is_success
     assert client.post(TEAM, json={**follow, "request_id": "after", "previous": second["turn_id"]}).status_code == 409
     archived = client.get(endpoint, params=params).json()["swarms"][0]
+    assert not turn_topics(state, "default", str(state))
     assert archived["archived"] and archived["members"][0]["history"][-1]["message"] == "diagnose again"
     assert len(prompts) == 2
 

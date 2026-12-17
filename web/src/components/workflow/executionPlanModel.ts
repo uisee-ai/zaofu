@@ -101,6 +101,7 @@ export function executionState(detail: WorkflowRequestDetail) {
   if ([run, status].includes("paused")) return "paused";
   if ([run, status].includes("blocked")) return "blocked";
   if (run === "running" || status === "running" || lifecycle.run_started) return "running";
+  if (lifecycle.runtime_start_failed === true) return "blocked";
   if (lifecycle.submitted || links.run_id || result.run_id || ["requested", "submitted", "approved", "queued"].includes(status)) return "submitted";
   if (["synthesis_queued", "synthesis_running"].includes(status)) return "preparing";
   if (status === "clarifying") return "clarifying";

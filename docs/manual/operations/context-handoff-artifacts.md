@@ -108,6 +108,8 @@ Provider session resume 保留对话连续性，但不拥有 Task truth。Sessio
 
 ### 工作树交接与复开
 
+此交接入口支持 IssueFlow 的小功能（`work_type=feat`）和缺陷修复（`work_type=bugfix`）。明确的 PRD 请走 PrdFlow。类型冲突时返回 HTTP 400，不会创建快照或锁定原会话。
+
 通过已鉴权的项目操作 `task-escalate-from-l1` 交接已登记的工作树。可选字段
 `include_untracked` 逐个列出相对于工作树根目录的新增文件。省略时，新增文件留在原处。
 忽略文件、符号链接及运行状态文件不能选入。交接时检查 `unpatched_files`，再核对

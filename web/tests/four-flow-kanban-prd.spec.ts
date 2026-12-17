@@ -310,13 +310,14 @@ test("creates a two-round PRD Channel and starts four workflows from its PRD", a
   await capture(page, "04-prd-channel-members");
   await page.getByTitle("Close drawer").click();
 
+  await page.getByTestId("channel-flow-prd").click();
   const consensusControl = page.locator(".channel-consensus-control");
   await expect(consensusControl).toContainText(
-    "Canonical PRD awaiting owner decision",
+    "仅确认此版本",
     { timeout: 90_000 },
   );
   const consensusCursor = await eventCursor(request, id);
-  await consensusControl.getByRole("button", { name: "Confirm" }).click();
+  await consensusControl.getByRole("button", { name: "批准 PRD" }).click();
   await waitForEvents(
     request,
     id,

@@ -1,0 +1,74 @@
+.mb-approval-card.tool-review {
+  background: var(--surface-1);
+  border-color: var(--line);
+  box-shadow: 0 3px 14px color-mix(in srgb, var(--text-primary) 5%, transparent);
+  gap: 7px;
+  font-size: var(--text-13);
+  overflow-wrap: anywhere;
+  max-height: 54dvh;
+  overflow: auto;
+  padding-bottom: 0;
+  scroll-padding-bottom: 64px;
+}
+.tool-review header, .tool-target, .tool-path {
+  display: flex; align-items: center; gap: 6px;
+  font-size: var(--text-12); color: var(--text-secondary);
+}
+.tool-review header { justify-content: space-between; }
+.tool-review .tool-title { font-size: var(--text-16); line-height: 1.35; }
+.tool-review .tool-target svg, .tool-review .tool-path b { flex: none; }
+.tool-review p { margin: 6px 0; white-space: pre-wrap; }
+.tool-review summary { color: var(--text-secondary); cursor: pointer; font-size: var(--text-12); }
+.tool-review summary:hover { color: var(--brand); }
+.tool-review [data-testid="tool-files"] { flex: none; }
+.tool-files { border-radius: 8px; border: 1px solid var(--line); max-height: 22dvh; overflow: auto; flex: none; }
+.tool-path { padding: 6px 10px; background: var(--canvas); border-bottom: 1px solid var(--line); }
+.tool-files pre { margin: 0; font-size: var(--text-12); line-height: 1.55; white-space: pre-wrap; }
+.tool-files pre span { display: block; padding: 0 10px; }
+.tool-files pre [data-change="+"] { background: color-mix(in srgb, var(--success) 9%, transparent); }
+.tool-files pre [data-change="-"] { background: color-mix(in srgb, var(--danger) 9%, transparent); }
+.tool-review .mb-approval-actions {
+  justify-content: flex-end; padding: 9px 0; border-top: 1px solid var(--line-soft);
+  position: sticky; bottom: 0; background: var(--surface-1);
+  scroll-margin-block: 8px;
+}
+.tool-review .tool-other {
+  color: var(--text-secondary); background: none; border: none; cursor: pointer;
+  font: inherit; font-size: var(--text-12); padding: 6px 0; margin-right: auto;
+}
+.tool-review .tool-other:hover { color: var(--text-primary); }
+.tool-review textarea.mb-inline-input { display: block; width: 100%; margin-top: 6px; min-height: 58px; resize: vertical; }
+.tool-review .mb-approval-actions button { min-height: 34px; }
+.tool-review:has(textarea) .tool-files { max-height: min(16dvh, 155px); }
+@media (max-width: 600px) {
+  .mb-approval-card.tool-review { padding: 10px 10px 0; max-height: 49dvh; }
+  .tool-review .mb-approval-actions { gap: 5px; }
+  .tool-review .mb-approval-actions button { min-height: 40px; }
+  .tool-files { max-height: 18dvh; }
+  .tool-review:has(textarea) .tool-files { max-height: 10dvh; }
+}
+
+.tool-file-bar, .tool-reader header {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.tool-file-bar { font-size: var(--text-12); color: var(--text-secondary); }
+.tool-file-bar button, .tool-reader header button {
+  display: inline-flex; align-items: center; gap: 6px; flex: none; color: var(--brand);
+  background: transparent; border: none; font: inherit; padding: 4px 6px; border-radius: 5px; cursor: pointer;
+}
+.tool-file-bar button:hover, .tool-reader header button:hover { background: var(--surface-2); }
+.tool-reader {
+  color: var(--text-primary); background: var(--surface-1); padding: 0; margin: auto;
+  border: 1px solid var(--line); border-radius: 14px; width: min(94vw, 980px); max-width: 96vw;
+  max-height: 92dvh; overflow-wrap: anywhere;
+}
+.tool-reader::backdrop { background: color-mix(in srgb, var(--text-primary) 34%, transparent); }
+.tool-reader[open] { display: flex; flex-direction: column; }
+.tool-reader header { border-bottom: 1px solid var(--line-soft); padding: 16px; font-size: var(--text-14); }
+.tool-reader small { display: block; margin-top: 6px; color: var(--text-secondary); font-size: var(--text-12); }
+.tool-read-body { padding: 16px; overflow: auto; }
+.tool-read-body p { margin: 0 0 16px; font-size: var(--text-14); line-height: 1.6; white-space: pre-wrap; }
+.tool-read-body .tool-files { max-height: none; }
+.tool-read-body pre { font-size: var(--text-14); }
+
+.tool-path b { white-space: nowrap; }

@@ -21,13 +21,13 @@ import subprocess
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
 from zf.core.config.schema import RoleConfig, ZfConfig
 from zf.core.events.model import ZfEvent
 from zf.core.state.role_sessions import RoleSessionRegistry
+from zf.runtime.codex_role_slot import CodexRoleSlot, TakeoverLeaseError
 from zf.runtime.ledger_slimming import (
     compact_codex_token_usage,
     extract_role_env_from_argv,
@@ -44,32 +44,6 @@ from zf.runtime.transport import (
     MailboxPointerWrite,
     TransportAdapter,
 )
-
-
-class TakeoverLeaseError(RuntimeError):
-    """Raised when an automatic write collides with an active human takeover lease."""
-
-
-@dataclass
-class _RoleSlot:
-    role: RoleConfig
-    cwd: Path
-    thread_id: str = ""
-    active_turn_id: str = ""
-    active_task_id: str | None = None
-    active_correlation_id: str | None = None
-    active_attempt_id: str = ""
-    active_dispatch_id: str = ""
-    active_operation_id: str = ""
-    active_lease_id: str = ""
-    active_run_id: str = ""
-    role_env: dict[str, str] = field(default_factory=dict)
-    last_usage_total_tokens: int = -1
-    write_owner: str = "kernel"
-    lease_generation: int = 0
-    extra_skill_roots: tuple[Path, ...] = field(default_factory=tuple)
-    alive: bool = False
-    log_lines: deque[str] = field(default_factory=lambda: deque(maxlen=500))
 
 
 class CodexAppServerClient:
@@ -336,7 +310,7 @@ class CodexAppServerTransport(TransportAdapter):
         self._client_factory = client_factory or CodexAppServerClient
         self._client: Any | None = None
         self._roles: dict[str, RoleConfig] = {}
-        self._slots: dict[str, _RoleSlot] = {}
+        self._slots: dict[str, CodexRoleSlot] = {}
         self._events: deque[ZfEvent] = deque(maxlen=4000)
         self._lock = threading.RLock()
         self._extra_skill_roots: list[str] = []
@@ -409,7 +383,7 @@ class CodexAppServerTransport(TransportAdapter):
             slot = self._slots.get(role.instance_id)
             prev_cwd = slot.cwd if slot is not None else None
             if slot is None:
-                slot = _RoleSlot(role=role, cwd=role_cwd)
+                slot = CodexRoleSlot(role=role, cwd=role_cwd)
                 self._slots[role.instance_id] = slot
             else:
                 slot.cwd = role_cwd
@@ -510,18 +484,8 @@ class CodexAppServerTransport(TransportAdapter):
                     raise RuntimeError(f"role {role_name!r} is not registered on CodexAppServerTransport")
                 self.spawn(role, [], cwd=self.project_root)
                 slot = self._slots[role_name]
-            if slot.write_owner != "kernel":
-                raise TakeoverLeaseError(
-                    f"role {role_name!r} is locked by {slot.write_owner!r} "
-                    f"(lease_generation={slot.lease_generation}); automatic dispatch refused"
-                )
-            persisted_owner, persisted_gen = self._persisted_takeover_owner(role_name)
-            if persisted_owner != "kernel":
-                raise TakeoverLeaseError(
-                    f"role {role_name!r} is locked in registry by {persisted_owner!r} "
-                    f"(lease_generation={persisted_gen}); automatic dispatch refused"
-                )
-            client = self._ensure_client()
+            if slot.active_turn_id:
+                raise TakeoverLeaseError(f"role {role_name!r} already has an active turn")
             params: dict[str, Any] = {
                 "threadId": slot.thread_id,
                 "input": [{"type": "text", "text": prompt}],
@@ -530,7 +494,9 @@ class CodexAppServerTransport(TransportAdapter):
                 params["effort"] = slot.role.model_reasoning_effort
             if context is not None and context.task_id:
                 params["metadata"] = context.to_payload()
-            res = client.request("turn/start", params)
+            with slot.claim_writer(self.registry):
+                client = self._ensure_client()
+                res = client.request("turn/start", params)
             turn_id = str((res.get("turn") or {}).get("id") or res.get("turnId") or "")
             slot.active_turn_id = turn_id
             slot.active_task_id = context.task_id if context else None
@@ -584,8 +550,9 @@ class CodexAppServerTransport(TransportAdapter):
             slot = self._slots.get(role_name)
             if slot is None or not slot.thread_id:
                 raise RuntimeError(f"role {role_name!r} has no active thread")
-            if slot.write_owner != "kernel":
-                raise TakeoverLeaseError(f"role {role_name!r} write lease is held by {slot.write_owner!r}")
+            slot.require_kernel_writer(self.registry)
+            if not slot.active_turn_id or slot.writer is None:
+                raise TakeoverLeaseError(f"role {role_name!r} has no active turn to steer")
             client = self._ensure_client()
             return client.request("turn/steer", {
                 "threadId": slot.thread_id,
@@ -606,21 +573,22 @@ class CodexAppServerTransport(TransportAdapter):
             slot = self._slots.get(role_name)
             if slot is None or not slot.thread_id:
                 raise RuntimeError(f"role {role_name!r} has no active thread to take over")
-            if slot.write_owner != "kernel":
-                raise TakeoverLeaseError(f"role {role_name!r} already taken over by {slot.write_owner!r}")
-            interrupted = False
-            if slot.active_turn_id and self.is_session_running():
-                try:
-                    self._client.request("turn/interrupt", {
-                        "threadId": slot.thread_id,
-                        "turnId": slot.active_turn_id,
-                    })
+            if not owner.strip() or owner.strip() == "kernel":
+                raise TakeoverLeaseError("takeover requires a non-kernel owner")
+            with slot.claim_writer(self.registry):
+                interrupted = False
+                if slot.active_turn_id and self.is_session_running():
+                    try:
+                        self._client.request("turn/interrupt", {
+                            "threadId": slot.thread_id,
+                            "turnId": slot.active_turn_id,
+                        })
+                    except Exception as exc:
+                        raise TakeoverLeaseError(f"could not interrupt role {role_name!r}") from exc
                     interrupted = True
-                except Exception:
-                    interrupted = False
-                slot.active_turn_id = ""
-            slot.lease_generation += 1
-            slot.write_owner = owner
+                    slot.active_turn_id = ""
+                slot.lease_generation += 1
+                slot.write_owner = owner
             slot.log_lines.append(
                 f"[takeover.granted] owner={owner} gen={slot.lease_generation} interrupted={interrupted}"
             )
@@ -662,13 +630,16 @@ class CodexAppServerTransport(TransportAdapter):
             slot = self._slots.get(role_name)
             if slot is None:
                 raise RuntimeError(f"role {role_name!r} is not registered")
-            if expected_generation is not None and slot.lease_generation != expected_generation:
+            if slot.write_owner == "kernel":
+                raise TakeoverLeaseError(f"role {role_name!r} has no active takeover")
+            if type(expected_generation) is not int or slot.lease_generation != expected_generation:
                 raise TakeoverLeaseError(
                     f"lease generation mismatch for {role_name!r}: "
                     f"expected {expected_generation}, current {slot.lease_generation}"
                 )
             previous_owner = slot.write_owner
             slot.write_owner = "kernel"
+            slot.release_writer()
             slot.log_lines.append(f"[takeover.released] from={previous_owner} next={next_intent}")
             self._events.append(ZfEvent(
                 type="task.attempt.takeover.released",
@@ -739,8 +710,12 @@ class CodexAppServerTransport(TransportAdapter):
                         "turnId": slot.active_turn_id,
                     })
                 except Exception:
-                    pass
-                slot.active_turn_id = ""
+                    # A shared server may still be serving other lanes.
+                    # Keep the lock until completion or confirmed process exit.
+                    slot.alive = False
+                    return
+            slot.active_turn_id = ""
+            slot.release_writer()
             slot.alive = False
 
     def shutdown(self, *, exclude_roles: set[str] | None = None) -> None:
@@ -753,19 +728,9 @@ class CodexAppServerTransport(TransportAdapter):
                 if self._client is not None:
                     self._client.close()
                     self._client = None
-
-    def _persisted_takeover_owner(self, instance_id: str) -> tuple[str, int]:
-        try:
-            if self.registry.path.exists():
-                self.registry._load()
-        except Exception:
-            pass
-        meta = self.registry._meta.get(instance_id)
-        if isinstance(meta, dict):
-            lease = meta.get("takeover_lease")
-            if isinstance(lease, dict):
-                return str(lease.get("write_owner") or "kernel"), int(lease.get("lease_generation") or 0)
-        return "kernel", 0
+                for slot in self._slots.values():
+                    slot.active_turn_id = ""
+                    slot.release_writer()
 
     def _stored_thread_id(self, instance_id: str) -> str:
         meta = self.registry._meta.get(instance_id)
@@ -788,7 +753,7 @@ class CodexAppServerTransport(TransportAdapter):
                 self.registry._entries[instance_id] = thread_id
             self.registry._save()
 
-    def _slot_for_thread(self, thread_id: str) -> tuple[str, _RoleSlot] | tuple[str, None]:
+    def _slot_for_thread(self, thread_id: str) -> tuple[str, CodexRoleSlot] | tuple[str, None]:
         if thread_id:
             for name, slot in self._slots.items():
                 if slot.thread_id == thread_id:
@@ -799,6 +764,8 @@ class CodexAppServerTransport(TransportAdapter):
         with self._lock:
             for name, slot in self._slots.items():
                 turn_id = slot.active_turn_id
+                if slot.write_owner == "kernel":
+                    slot.release_writer()
                 slot.active_turn_id = ""
                 slot.alive = False
                 if not turn_id:
@@ -876,6 +843,8 @@ class CodexAppServerTransport(TransportAdapter):
                     or (slot.active_turn_id if slot is not None else "")
                     or ""
                 )
+                if slot is not None and slot.active_turn_id and turn_id != slot.active_turn_id:
+                    continue
                 raw_status = str(turn_obj.get("status") or params.get("status") or "completed").strip().lower()
                 turn_error = turn_obj.get("error") or params.get("error")
                 closed_payload: dict[str, Any] = {
@@ -901,6 +870,8 @@ class CodexAppServerTransport(TransportAdapter):
                     if slot.active_run_id:
                         closed_payload["workflow_run_id"] = slot.active_run_id
                     slot.active_turn_id = ""
+                    if slot.write_owner == "kernel":
+                        slot.release_writer()
                     slot.log_lines.append(f"[turn/completed] turn={turn_id} status={raw_status}")
                 if raw_status == "failed" or turn_error:
                     from zf.runtime.provider_stop import classify_provider_stop

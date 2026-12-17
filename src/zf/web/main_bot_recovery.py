@@ -90,6 +90,47 @@ def build_recovery_router(*, resolve_ctx, mutation_auth_error, session_cookie) -
             return JSONResponse(body, status_code=int(body.pop("_status_code", 403)))
         return None
 
+    @router.get("/api/projects/{project_id}/main-bot/decision-links")
+    def decision_links(project_id: str, request: Request):
+        error = denied(request)
+        if error is not None:
+            return error
+        from urllib.parse import urlencode
+        from zf.web.main_bot_team import team_parents
+        from zf.web.main_bot_handoff import browser_scope
+        from zf.web.main_bot_swarm import turn_topics
+
+        ctx = resolve_ctx(project_id)
+        events = event_log_from_project(ctx.state_dir, config=ctx.config).read_all()
+        parents = team_parents(ctx.state_dir, project_id)
+        origins = turn_topics(ctx.state_dir, project_id, browser_scope(ctx, request)) if parents else {}
+        links = []
+        labels = {
+            "plan": "确认计划", "proposal": "审核操作提案", "ask_user": "回答问题",
+            "action_approval": "批准操作", "tool_approval": "检查操作权限",
+        }
+        for row in pending_decisions(ctx, events, project_id):
+            parent = parents.get(row["turn_id"])
+            if not parent and row["kind"] not in {"plan", "proposal", "ask_user", "action_approval", "tool_approval"}:
+                continue
+            thread = parent or row["thread_id"]
+            if not thread:
+                continue
+            origin = origins.get(row["turn_id"], {}) if parent else {}
+            params = urlencode({"page": "chat", "focusThread": thread, "decision": row["id"],
+                                "rev": row["revision"], "proof": row["digest"], **origin})
+            # Keep private questions and tool arguments in the original chat.
+            links.append({
+                "id": f"agent-review:{row['id']}:{row['revision']}", "kind": "approval",
+                "status": "pending", "reviewable": True, "source_role": "agent",
+                "actionability": "human_required", "category": "action_required",
+                "title": ("团队成员 · " if parent else "Agent · ") + labels.get(row["kind"], "待确认"),
+                "summary": f"在原对话核对内容和范围 · v{row['revision']} · {row['id'][-8:]}",
+                "created_ts": row["created_at"], "actions": [], "unread": False,
+                "deep_link": f"/?{params}", "deep_link_label": "回父聊天审批" if parent else "在对话中查看",
+            })
+        return JSONResponse({"pending": links}, headers={"Cache-Control": "no-store"})
+
     @router.get(path)
     def view(project_id: str, thread_id: str, request: Request, checkout_id: str = ""):
         error = denied(request)

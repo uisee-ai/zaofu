@@ -20,7 +20,6 @@ import {
   History,
   Layers,
   Pencil,
-  RefreshCw,
   Scissors,
   Terminal,
   Users,
@@ -37,6 +36,7 @@ import {
 } from "./types";
 
 interface MainBotTimelineProps {
+  readOnly: boolean;
   projectId: string;
   turns: MainBotRenderedTurn[];
   reviewCards?: Map<string, React.ReactNode[]>;
@@ -49,7 +49,7 @@ interface MainBotTimelineProps {
   onForkTurn: (turn: MainBotRenderedTurn) => void;
   onEditRewindTurn: (turn: MainBotRenderedTurn) => void;
   onPreviewHtml: (html: string) => void;
-  onRetryPrompt: (prompt: string) => void;
+  onAddPromptToDraft: (prompt: string) => void;
   onReviewPermissions?: () => void;
 }
 
@@ -225,13 +225,13 @@ function GenerationDiagnosticsCard({
   turnId,
   fallbackError,
   usageOnly = false,
-  onRetry, onReviewPermissions,
+  onAddToDraft, onReviewPermissions,
 }: {
   projectId: string;
   turnId: string;
   fallbackError?: string;
   usageOnly?: boolean;
-  onRetry?: () => void;
+  onAddToDraft?: () => void;
   onReviewPermissions?: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -279,15 +279,18 @@ function GenerationDiagnosticsCard({
             : fallbackError ? t(fallbackError) : t("Inspect diagnostics")}</span>
           {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
         </button>
-        {onRetry && (
-          <button type="button" className="mb-btn-ghost mb-btn-xs" onClick={onRetry}>
-            <RefreshCw size={12} /> {t("Retry")}
+        {onAddToDraft && (
+          <button type="button" className="mb-btn-ghost mb-btn-xs" onClick={onAddToDraft}>
+            <CornerUpLeft size={13} /> {t("Add to draft")}
           </button>
         )}
       </div>
       {blockedAsk && onReviewPermissions && (
         <div className="mb-sandbox-help">
-          <span>{t("Repair the sandbox to keep Ask approvals. In a trusted workspace you can choose Full Access and send again.")}</span>
+          <div>
+            <span>{t("Check the sandbox on the host before sending again.")}</span>
+            <code>zf doctor provider --backend codex</code>
+          </div>
           <button type="button" className="mb-btn-ghost mb-btn-xs" onClick={onReviewPermissions}>
             {t("Review permissions")}
           </button>
@@ -326,6 +329,7 @@ function GenerationDiagnosticsCard({
 }
 
 export function MainBotTimeline({
+  readOnly,
   projectId,
   turns,
   reviewCards, teamSummary,
@@ -336,7 +340,7 @@ export function MainBotTimeline({
   onForkTurn, onCompare,
   onEditRewindTurn,
   onPreviewHtml,
-  onRetryPrompt, onReviewPermissions,
+  onAddPromptToDraft, onReviewPermissions,
 }: MainBotTimelineProps) {
   const { t, language } = useUiPreferences();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -478,7 +482,7 @@ export function MainBotTimeline({
             const isUser = turn.role === "user";
             const isFailed = ["failed", "interrupted", "abandoned"].includes(turn.state);
             const isStreaming = turn.state === "streaming" || turn.state === "running";
-            const prevUserTurn = isFailed && !isUser
+            const prevUserTurn = !readOnly && isFailed && !isUser
               ? [...turns.slice(0, idx)].reverse().find((t) => t.role === "user")
               : null;
 
@@ -505,14 +509,14 @@ export function MainBotTimeline({
                         >
                           {copiedId === turn.id ? <Check size={12} /> : <Copy size={12} />}
                         </button>
-                        <button
+                        {!readOnly && <button
                           type="button"
                           className="mb-icon-btn"
                           title={t("Reply quoting this turn")}
                           onClick={() => onReplyTurn(turn)}
                         >
                           <CornerUpLeft size={12} />
-                        </button>
+                        </button>}
                         <button
                           type="button"
                           className="mb-icon-btn"
@@ -521,14 +525,14 @@ export function MainBotTimeline({
                         >
                           <GitFork size={12} />
                         </button>
-                        <button
+                        {!readOnly && <button
                           type="button"
                           className="mb-icon-btn"
                           title={t("Edit from here")}
                           onClick={() => onEditRewindTurn(turn)}
                         >
                           <Pencil size={12} />
-                        </button>
+                        </button>}
                       </div>
                     </div>
                   </div>
@@ -570,11 +574,11 @@ export function MainBotTimeline({
                         turnId={turn.turnId}
                         key={JSON.stringify([projectId, turn.turnId])}
                         fallbackError={turn.errorMessage}
-                        onReviewPermissions={idx === turns.length - 1 && turn.backend === "codex-headless"
+                        onReviewPermissions={!readOnly && idx === turns.length - 1 && turn.backend === "codex-headless"
                           && turn.state === "failed" ? onReviewPermissions : undefined}
-                        onRetry={
+                        onAddToDraft={
                           prevUserTurn
-                            ? () => onRetryPrompt(prevUserTurn.content)
+                            ? () => onAddPromptToDraft(prevUserTurn.content)
                             : undefined
                         }
                       />
@@ -590,14 +594,14 @@ export function MainBotTimeline({
                         >
                           {copiedId === turn.id ? <Check size={12} /> : <Copy size={12} />}
                         </button>
-                        <button
+                        {!readOnly && <button
                           type="button"
                           className="mb-icon-btn"
                           title={t("Quote reply")}
                           onClick={() => onReplyTurn(turn)}
                         >
                           <CornerUpLeft size={12} />
-                        </button>
+                        </button>}
                         <button
                           type="button"
                           className="mb-icon-btn"

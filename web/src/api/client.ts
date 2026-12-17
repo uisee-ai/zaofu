@@ -1434,8 +1434,20 @@ export function getOperatorOutput(cursor = 0, limit = 200, projectId?: string): 
   );
 }
 
-export function getOperatorInbox(projectId?: string, signal?: AbortSignal): Promise<OperatorInboxProjection> {
-  return requestJson<OperatorInboxProjection>(`${projectPrefix(projectId)}/operator/inbox`, { signal });
+export async function getOperatorInbox(projectId?: string, signal?: AbortSignal): Promise<OperatorInboxProjection> {
+  const prefix = projectPrefix(projectId);
+  const base = requestJson<OperatorInboxProjection>(prefix + "/operator/inbox", { signal, bypassCache: true });
+  if (!projectId) return base;
+  const links = fetch(prefix + "/main-bot/decision-links", { headers: webActionAuthHeaders(), signal, cache: "no-store" })
+    .then(res => res.ok ? res.json() : null).catch(() => null);
+  const [inbox, personal] = await Promise.all([base, links]);
+  if (!Array.isArray(personal?.pending) || !personal.pending.length) return inbox;
+  const existing = new Set(inbox.items.map(item=>item.id));
+  const extra = personal.pending.filter((item: {id:string})=>!existing.has(item.id));
+  const pending = [...inbox.pending, ...extra];
+  const summary = { ...inbox.summary, total: inbox.summary.total + extra.length,
+    approvals: (inbox.summary.approvals || 0) + extra.length, pending: pending.length, action_required_pending: pending.length };
+  return { ...inbox, summary, pending, items: [...inbox.items, ...extra] };
 }
 
 export function getPlanPreview(planId: string, projectId?: string, summary = false, signal?: AbortSignal): Promise<PlanPreview> {
@@ -1640,7 +1652,7 @@ export async function requestRoleTakeover(
 export async function releaseRoleTakeover(
   projectId: string,
   roleInstance: string,
-  payload: { expected_generation?: number; task_id?: string } = {},
+  payload: { expected_generation: number; task_id?: string },
 ): Promise<SessionMutationResponse> {
   const response = await fetch(
     `${projectPrefix(projectId)}/roles/${encodeURIComponent(roleInstance)}/takeover/release`,

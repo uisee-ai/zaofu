@@ -1214,6 +1214,7 @@ def operator_inbox(
     config: ZfConfig | None = None,
     project_root: Path | None = None,
 ) -> dict[str, Any] | None:
+    from zf.runtime.channel_prd_inbox import PRD_EVENT_PREFIXES, PRD_EVENT_TYPES
     from zf.runtime.operator_inbox import (
         GENERIC_APPROVAL_EXPIRED,
         GENERIC_APPROVAL_POLICY_REJECTED,
@@ -1261,6 +1262,7 @@ def operator_inbox(
         "owner.visible_message.superseded",
         "schedule.definition.changed",
         "workflow.operation.settled",
+        *PRD_EVENT_TYPES,
         "channel.question.opened",
         "channel.question.updated",
         "channel.question.resolved",
@@ -1272,7 +1274,7 @@ def operator_inbox(
     events = hydrate_events(
         state_dir,
         types=types,
-        type_prefixes=["runtime.attention.", "channel.member.", "workflow.request.", "main_bot.prd."],
+        type_prefixes=["runtime.attention.", *PRD_EVENT_PREFIXES, "workflow.request.", "main_bot.prd."],
         config=config,
         require_fresh=True,
         slim=False,

@@ -16,7 +16,6 @@ import { MainBotReceipts, useDeliveryReceipts } from "./MainBotReceipts";
 import { useChatCheckout } from "./CheckoutBar";
 import { PageReview } from "./PageReview";
 import { currentContextUsage } from "./contextUsage";
-import { chatTitle } from "./types";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -41,6 +40,7 @@ import { rememberForkSettings, useAgentModelPicker, useThreadPermission } from "
 import { HandoffNotice, MainBotComposer } from "./MainBotComposer";
 import { CompareCandidates } from "./CompareCandidates";
 import { TeamPanel, TeamSummary } from "./TeamPanel";
+import { DecisionFocus } from "./DecisionFocus";
 import { useAgentTeam, useSwarmReturn, type SwarmTarget } from "./useAgentTeam";
 import { MainBotHeader } from "./MainBotHeader";
 import { MainBotRewindModal } from "./MainBotRewindModal";
@@ -52,7 +52,7 @@ import { buildRenderedTurns, quoteChip, serializeComposerChips } from "./turnPro
 import { useChatRuntime, useMainBotEventStream } from "./useMainBotEventStream";
 import { useMainBotInteractions } from "./useMainBotInteractions";
 import {
-  PERMISSION_TIERS,
+  chatTitle, PERMISSION_TIERS,
   type ComposerChip,
   type MainBotRenderedTurn,
   type MainBotWorkflowPreviewTarget,
@@ -69,7 +69,6 @@ export interface MainBotPageProps {
   onOpenTerminal: (handoff?: TerminalHandoffRequest) => void;
   consumeWorkItem?: () => string;
   consumeTerminalQuote?: (project: string, target: string) => string;
-  onNeedsYouCountChange?: (count: number) => void;
   onOpenPage?: (page: string) => void;
   swarmTarget?: SwarmTarget & { consumed: () => void };
   externalThreadId?: string;
@@ -88,7 +87,6 @@ export function MainBotPage({
   onOpenTerminal,
   consumeWorkItem,
   consumeTerminalQuote,
-  onNeedsYouCountChange,
   onOpenPage,
   swarmTarget,
   externalThreadId,
@@ -99,8 +97,8 @@ export function MainBotPage({
 }: MainBotPageProps) {
   const { t } = useUiPreferences();
   const { shell, compact, sidebarOpen, rightOpen, setRightOpen, closeMobileList, focused, headerPanels } = useChatPanels();
-  const { overview, activeThreadId, setActiveThreadId, includeArchived, setIncludeArchived, loadOverview } =
-    useThreadOverview(projectId, onNeedsYouCountChange);
+  const { overview, activeThreadId, setActiveThreadId, includeArchived, setIncludeArchived, loadOverview, recordHandoff } =
+    useThreadOverview(projectId);
   const [memory, setMemory] = useState<MainBotMemoryResponse | null>(null);
 
   const [pendingChips, setChips] = useState<ComposerChip[]>([]);
@@ -728,6 +726,7 @@ export function MainBotPage({
 
       {/* CENTER: Thread Header + Semantic Timeline + Dock/Composer */}
       <section className="mb-center-column" aria-label={t("Chat")}>
+        <DecisionFocus project={projectId} thread={effectiveThreadId}/>
         <MainBotHeader
           hasUnread={unread.size > 0}
           teamCount={team.approvals.length}
@@ -751,6 +750,7 @@ export function MainBotPage({
         />
 
         {hasTimeline && <MainBotTimeline
+          readOnly={Boolean(handoffTask)}
           projectId={projectId}
           turns={renderedTurns}
           onReviewPermissions={provider === "codex-headless" && permissionTier === "ask" && !sending && !activeTurn
@@ -783,9 +783,9 @@ export function MainBotPage({
             setPreviewSourceHtml(html);
             openRightTabByUser("preview");
           }}
-          onRetryPrompt={(prompt) => {
-            setDraft(prompt);
-            flashStatus("Loaded prompt into Composer for retry");
+          onAddPromptToDraft={(prompt) => {
+            setDraft(current => current.includes(prompt) ? current : [prompt, current].filter(Boolean).join("\n\n"));
+            flashStatus(t("Added to your draft. Review before sending."));
           }}
         />}
 
@@ -877,6 +877,7 @@ export function MainBotPage({
             shell={shell} returnToChat={() => { if (compact) setRightOpen(false); }} />}
           key={checkoutId || projectId}
           operations={{
+            onWorkflowHandoff: recordHandoff,
             onThread: (id) => { setActiveThreadId(id); if (compact) setRightOpen(false); },
             backend: provider, model: selectedModel, effort: selectedEffort, draft,
             screenshot: screenshot?.label, screenshotDataUrl: screenshot?.dataUrl,

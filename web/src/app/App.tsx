@@ -1,5 +1,6 @@
 import { CloudCheckFailed, CloudStart, canStartCloudProject } from "../components/workspace/CloudStart";
 import { configureDashboardSession, localWebActionToken, normalizeWebActionToken, watchDashboardLogin } from "../api/dashboardLaunch.js";
+import { useInboxPendingCount } from "./useInboxPendingCount";
 import { useOverviewPulse } from "./useOverviewPulse";
 import { useDashboardProjectionRefresh } from "./useDashboardProjectionRefresh";
 import { useBoardBootstrap } from "./useBoardBootstrap";
@@ -74,7 +75,6 @@ import {
   getAgentCockpit,
   getAgentLive,
   getAgents,
-  getOperatorInbox,
   getRecentEvents,
   getRecentEventsPage,
   getProjectHealth,
@@ -126,9 +126,10 @@ import {
 } from "./channelConversationState";
 import { useProjectRequestScope } from "./useProjectRequestScope";
 import { resolveWorkspaceProjectId, resolveWorkspaceProjectPath } from "./workspaceProjectSelection";
+import { agentReviewLink, focusKeys } from "../components/main-bot/DecisionFocus";
 import type { SwarmTarget } from "../components/main-bot/useAgentTeam";
 import {
-  ChannelRoute, MainBotRoute, OverviewDashboard, ProjectionRoute, SettingsRoute,
+  ChannelRoute, MainBotRoute, OverviewDashboard, PlanApprovalPanel, ProjectionRoute, SettingsRoute,
   TaskReaderRoute, TerminalDrawer, TracesRoute, WelcomeWizard,
 } from "./lazyRoutes";
 import { CommandPaletteMainBotSection } from "../components/main-bot/CommandPaletteMainBotSection";
@@ -204,7 +205,6 @@ import {
 } from "./pageLoadPolicy";
 import { loadPageSnapshot } from "./pageSnapshot";
 // P1 frontend split: pages/shared extracted from this file.
-import { PlanApprovalPanel } from "../components/delivery-trace/PlanApprovalPanel";
 import { BoardWorkbench } from "../components/kanban/BoardWorkbench";
 import { TaskConversation } from "../components/kanban/TaskConversation";
 import {
@@ -223,7 +223,8 @@ import { KeyValuePanel, PreBlock, actionFailed, actionFailureReason, allBoardTas
 const BEHAVIOR_LOOP_QUERY_KEYS = new Set(["layout", "lens", "loop_id", "stage", "node_id", "v", "request", "expected_run", "workflow_node"]);
 const PAGE_QUERY_KEYS: Partial<Record<PageId, ReadonlySet<string>>> = {
   project: new Set(["agent", "agent_thread", "agent_request"]),
-  channels: new Set(["thread", "question", "preview", "reader", "swarm"]),
+  chat: new Set(focusKeys),
+  channels: new Set(["member", "thread", "question", "preview", "reader", "review", "swarm"]),
   workflows: new Set(["request", "graph", "node", "expected_run"]),
   inbox: new Set(["plan"]),
   automations: new Set(["occurrence"]),
@@ -287,6 +288,7 @@ function readInitialQuery() {
     channel: params.get("channel") ?? "",
     project: params.get("project") ?? "",
     plan: params.get("plan"),
+    focus: resolved.page==="chat" ? params.get("focusThread") || "" : "",
   };
 }
 
@@ -527,9 +529,6 @@ export function App() {
   // still-pending proposals once they aged past the event window, silently
   // removing the operator's Accept entry point. Fetch the durable projection.
   const [kanbanPendingProposals, setKanbanPendingProposals] = useState<PendingKanbanProposal[]>([]);
-  const [inboxPendingCount, setInboxPendingCount] = useState<number | null>(null);
-  const [mainBotNeedsYouCount, setMainBotNeedsYouCount] = useState<number>(0);
-  const inboxCountEpoch = useRef(0);
   const [selectedChannelId, setSelectedChannelId] = useState(initial.channel);
   const [channelDetail, setChannelDetail] = useState<ChannelDetail | null>(null);
   const [channelLoadError, setChannelLoadError] = useState<string | null>(null);
@@ -578,7 +577,7 @@ export function App() {
   }, []);
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [terminalHandoff, setTerminalHandoff] = useState<TerminalHandoffRequest | null>(null);
-  const [mainBotTargetThread, setMainBotTargetThread] = useState<{ threadId: string; nonce: number }>({ threadId: "", nonce: 0 });
+  const [mainBotTargetThread, setMainBotTargetThread] = useState<{ threadId: string; nonce: number }>({ threadId: initial.focus, nonce: initial.focus ? 1 : 0 });
   const [stashProject, setStashProject] = useState("");
   const [swarmTarget, setSwarmTarget] = useState<SwarmTarget>();
   const [mainBotNewChatNonce, setMainBotNewChatNonce] = useState(0);
@@ -1002,31 +1001,8 @@ export function App() {
     };
   }, [activeProjectId]);
 
-  // The navigation badge follows unread decisions on every project page.
-  useEffect(() => {
-    inboxCountEpoch.current += 1;
-    if (!activeProjectId) {
-      setInboxPendingCount(null);
-      return undefined;
-    }
-    setInboxPendingCount(null);
-    let cancelled = false;
-    const pull = async () => {
-      const ticket = ++inboxCountEpoch.current;
-      try {
-        const inbox = await getOperatorInbox(activeProjectId || undefined);
-        if (!cancelled && ticket === inboxCountEpoch.current) setInboxPendingCount(inbox.summary.unread ?? 0);
-      } catch {
-        if (!cancelled && ticket === inboxCountEpoch.current) setInboxPendingCount(null);
-      }
-    };
-    void pull();
-    const timer = window.setInterval(() => void pull(), 15000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [activeProjectId]);
+  const { inboxPendingCount, onInboxUpdate } = useInboxPendingCount(activeProjectId, sessionMode, page, actionResult);
+
 
   useEffect(() => {
     const current = new URLSearchParams(window.location.search);
@@ -1677,8 +1653,13 @@ export function App() {
   const channelActions = createChannelActionAdapter({
     activeProjectId,
     channelDetail: channelDetail ? { ...channelDiagnosticsDetail, ...channelDetail } : null,
-    prepareTaskAgent: (taskId, threadId) => {
-      if (threadId) setMainBotTargetThread(cur => ({ threadId, nonce: cur.nonce + 1 }));
+    prepareTaskAgent: (taskId, agentThread, topic) => {
+      if (topic && agentThread) {
+        window.location.assign(agentReviewLink(activeProjectId, agentThread, selectedChannelId, topic,
+          String(channelDetail?.consensus?.[topic]?.proposed_event_id || "")));
+        return;
+      }
+      if (agentThread) setMainBotTargetThread(cur => ({ threadId: agentThread, nonce: cur.nonce + 1 }));
       if (taskId) setSelectedTaskId(taskId);
       openTaskAgent();
     },
@@ -2213,7 +2194,6 @@ export function App() {
           channels={channelsPage?.channels ?? []}
           channelsLoaded={channelsPage !== null}
           inboxPendingCount={projectHealth?.runtime_state === "archived" ? 0 : inboxPendingCount}
-          mainBotNeedsYouCount={mainBotNeedsYouCount}
           liveState={liveState}
           onAddProject={() => openProjectWizard()}
           onOpenChannel={openChannel}
@@ -2268,7 +2248,6 @@ export function App() {
                 pendingWorkItem.current = null;
                 return pending?.project === activeProjectId ? pending.text : "";
               }}
-              onNeedsYouCountChange={setMainBotNeedsYouCount}
               swarmTarget={swarmTarget?.project===activeProjectId
                 ? {...swarmTarget, consumed:()=>setSwarmTarget(undefined)} : undefined}
               externalThreadId={mainBotTargetThread.threadId}
@@ -2314,10 +2293,12 @@ export function App() {
               liveState={liveState}
             />
           ) : page === "inbox" ? (
-            <PlanApprovalPanel readOnly={sessionMode === "read_only"} projectId={activeProjectId} liveState={liveState} autoOpenPlanId={initial.plan} onInboxUpdate={(inbox) => {
-              inboxCountEpoch.current += 1;
-              setInboxPendingCount(inbox?.summary.unread ?? null);
-            }} />
+            sessionMode ? (
+              <Suspense fallback={<div role="status">{t("Inbox")}</div>}>
+                <PlanApprovalPanel readOnly={sessionMode === "read_only"} projectId={activeProjectId}
+                  liveState={liveState} autoOpenPlanId={initial.plan} onInboxUpdate={onInboxUpdate} />
+              </Suspense>
+            ) : null
           ) : page === "channels" ? (
               <ChannelRoute
                 consumeTerminalQuote={consumeTerminalQuote}
@@ -2334,6 +2315,11 @@ export function App() {
                 onNewChannel={() => setNewChannelOpen(true)}
                 onOpenChannel={openChannel}
                 onOpenTeam={target=>{
+                  const back=new URLSearchParams(window.location.search);
+                  const next=new URLSearchParams({project:activeProjectId,page:"chat",focusThread:target.parent,
+                    fromChannel:selectedChannelId,fromTopic:back.get("thread")||"main",fromMember:target.member,
+                    fromSwarm:back.get("swarm")||""});
+                  window.history.replaceState(null,"","?"+next);
                   setSwarmTarget(target);
                   setMainBotTargetThread(cur=>({threadId:target.parent,nonce:cur.nonce+1}));
                   setPage("chat");
@@ -2366,7 +2352,12 @@ export function App() {
                 onRequestProjectProfile={channelActions.requestProjectProfile}
                 selectedChannelId={selectedChannelId}
                 projectId={activeProjectId}
-                onReviewPlans={() => openTaskAgent()}
+                onReviewPlans={(plan,topic) => {
+                  if (!plan.event_id) return;
+                  window.location.assign(agentReviewLink(activeProjectId,plan.agent_thread || "kanban:"+activeProjectId,
+                    selectedChannelId,topic,String(channelDetail?.consensus?.[topic]?.proposed_event_id || ""),
+                    plan.event_id,plan.revision));
+                }}
               />
           ) : page === "triage" ? (
             <TriagePage

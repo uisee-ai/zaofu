@@ -807,7 +807,14 @@ def _workflow_request_lifecycle(
         "completion_receipt_ref",
         "goal_dossier_ref",
     )
+    invocation_id = ""
+    start_failed = False
     for event in events:
+        # Runtime startup events point to their invocation by causation ID.
+        # A failed launch leaves the accepted request available for recovery.
+        if (invocation_id and event.causation_id == invocation_id
+                and event.type in {"runtime.start.requested", "runtime.start.failed"}):
+            start_failed = event.type == "runtime.start.failed"
         payload = event.payload if isinstance(event.payload, dict) else {}
         event_request_id = str(payload.get("request_id") or "")
         event_run_id = str(payload.get("run_id") or payload.get("workflow_run_id") or "")
@@ -827,6 +834,11 @@ def _workflow_request_lifecycle(
         )
         if not belongs:
             continue
+        if event.type == "workflow.invoke.requested" and (
+            not effective_run_id or event_run_id == effective_run_id
+        ):
+            invocation_id = event.id
+            start_failed = False
         matched.append(event)
         for key in ref_keys:
             value = payload.get(key)
@@ -850,16 +862,12 @@ def _workflow_request_lifecycle(
     )
     if admission.get("active"):
         terminal = None
+    started = "workflow.invoke.accepted" in types or "run.admission.admitted" in types
     return {
         "config_applied": "workflow.config.change.applied" in types,
         "submitted": "workflow.submit.accepted" in types,
-        "run_started": any(
-            event_type in {
-                "workflow.invoke.accepted",
-                "run.admission.admitted",
-            }
-            for event_type in types
-        ),
+        "run_started": started,
+        "runtime_start_failed": start_failed and not (started or terminal or admission.get("active")),
         "terminal": terminal.type if terminal is not None else "",
         "terminal_event_id": str(terminal.id if terminal is not None else ""),
         "run_id": effective_run_id,

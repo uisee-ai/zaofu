@@ -76,6 +76,7 @@ test("Channel product contract stays durable across Web actions and reload", asy
   page.on("pageerror", (error) => consoleErrors.push(error.message));
 
   await openChannel(page, id);
+  await page.getByTestId("channel-progress-toggle").click();
   const discussionAttention = page.getByTestId("channel-flow-discussion");
   await expect(page.getByTestId("channel-discussion-attention")).toHaveCount(0);
   await expect(page.getByTestId("channel-header-members")).toBeVisible();
@@ -92,7 +93,7 @@ test("Channel product contract stays durable across Web actions and reload", asy
   await expect(attentionDrawer).not.toContainText("debating");
   await attentionDrawer.getByRole("button", { name: "Review result" }).click();
   await expect(page.locator(".channel-consensus-control")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Confirm" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "批准 PRD" })).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByTestId("channel-prd-preview")).toBeVisible();
@@ -115,8 +116,9 @@ test("Channel product contract stays durable across Web actions and reload", asy
   );
   await page.setViewportSize({ width: 1280, height: 720 });
 
-  await page.getByRole("button", { name: "Close drawer" }).click();
+  await page.getByRole("button", { name: "收起预览" }).click();
   await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByTestId("channel-more-settings").click();
   await expect(page.getByRole("combobox", { name: "Discussion mode" })).toHaveValue("conversation");
   await page.getByRole("button", { name: "Close drawer" }).click();
   const userText = "Define a durable Channel product contract.";
@@ -191,10 +193,11 @@ test("Channel product contract stays durable across Web actions and reload", asy
     return Number(detail.unread_count ?? -1);
   }).toBe(0);
 
+  await page.getByTestId("channel-flow-prd").click();
   await expect(page.locator(".channel-page")).toContainText(
-    "Canonical PRD awaiting owner decision",
+    "不会创建任务或开始执行",
   );
-  await page.getByRole("button", { name: "Confirm" }).click();
+  await page.getByRole("button", { name: "批准 PRD" }).click();
   await expect.poll(async () => {
     const detail = await json<ChannelDetail>(request, detailPath);
     return Boolean(detail.consensus?.main?.human_confirmed);

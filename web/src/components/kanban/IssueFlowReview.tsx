@@ -49,6 +49,8 @@ export function IssueFlowReview({ taskId, projectId, enabled }: {
       if (response.request_id) setRequest({ id: response.request_id, status: response.status });
       if (!response.ok) setError(response.reason === "issue_light_route_required"
         ? "项目尚未启用轻量 IssueFlow。请在 zf.yaml 中配置 IssueFlow 并选择 light 拓扑，再准备方案。"
+        : response.reason === "issue_patch_worktree_required"
+        ? "交接包含未提交的修改。请在 zf.yaml 的 runtime.workdirs 中设置 enabled: true 和 mode: worktree，再准备方案。原工作树不会被覆盖。"
         : response.reason === "wrc_requires_blocking_task_pipeline"
         ? "当前调度配置要求阻塞式任务管道。请先核对项目的工作流配置，再准备轻量方案。"
         : response.reason || "无法准备方案，请核对任务和交接记录。");

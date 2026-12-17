@@ -6,7 +6,7 @@ import { verifyPlanModuleReading } from "./support/prdPlanReading";
 import { verifyPlanReplan } from "./support/prdPlanReplan";
 import { approveExecutionReplan } from "./support/prdExecutionReplan";
 
-import { prdOnlyOption, sameInvocation, terminalPlanningEvent } from "./support/prdJourneyPolicy";
+import { prdOnlyOption, sameInvocation, terminalChatEvent, terminalPlanningEvent } from "./support/prdJourneyPolicy";
 
 const journey = process.env.ZF_UI_JOURNEY;
 const reviewPolicy = process.env.ZF_UI_REVIEW_POLICY ? JSON.parse(process.env.ZF_UI_REVIEW_POLICY) : null;
@@ -60,7 +60,30 @@ async function capture(page: Page, name: string) {
   await page.screenshot({ path: `${evidence}/${name}.png`, fullPage: true });
   writeFileSync(`${evidence}/checkpoint.json`, JSON.stringify({ journey, stage: name, url: page.url() }, null, 2));
 }
-async function send(page: Page, text: string) {
+// Follow the acknowledged turn. A failed provider will never produce a confirmation card.
+async function waitForChatTurn(page: Page, request: APIRequestContext, project: string, step: string, turnId: string, afterSeq = 0) {
+  if (!turnId) {
+    await capture(page, `${step}-unacknowledged`);
+    throw new Error(`${step} did not receive a chat turn ID`);
+  }
+  let terminal: Event | undefined;
+  await expect.poll(async () => {
+    terminal = terminalChatEvent(await events(request, project), turnId, afterSeq);
+    return Boolean(terminal);
+  }, { timeout: turnTimeout, intervals: [300, 1000, 2000] }).toBeTruthy();
+  if (terminal!.type === "kanban.agent.turn.failed") {
+    const status = terminal!.payload?.status || "failed";
+    const failure = { step, turn_id: turnId, event_id: terminal!.id, status, failure_class: terminal!.payload?.failure_class };
+    writeFileSync(`${evidence}/chat-failure.json`, JSON.stringify(failure, null, 2));
+    // Allow the UI a short render window without hiding the original failure.
+    await page.getByTestId(`mb-diagnostics-${turnId}`).waitFor({ timeout: 3000 }).catch(() => {});
+    await capture(page, `${step}-failed`);
+    throw new Error(`${step} chat turn failed (${status}). See chat-failure.json`);
+  }
+  return terminal!;
+}
+
+async function send(page: Page, request: APIRequestContext, project: string, text: string) {
   const input = page.getByTestId("mb-composer-textarea");
   await expect(input).toBeEnabled({ timeout: turnTimeout });
   await input.fill(text);
@@ -68,8 +91,15 @@ async function send(page: Page, text: string) {
   await capture(page, `${step}-draft`);
   const submit = page.getByRole("button", { name: "Send message", exact: true });
   await expect(submit).toBeEnabled({ timeout: turnTimeout });
-  await submit.click();
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === "POST"
+      && new URL(r.url()).pathname === `/api/projects/${project}/actions/chat-orchestrator`
+      && r.request().postDataJSON()?.payload?.message === text, { timeout: turnTimeout }),
+    submit.click(),
+  ]);
   await capture(page, `${step}-sent`);
+  if (!response.ok()) throw new Error(`${step} send rejected (HTTP ${response.status()})`);
+  return waitForChatTurn(page, request, project, step, (await response.json()).turn_id);
 }
 async function answerRequirementQuestions(page: Page, request: APIRequestContext, project: string, waitingForInput: boolean) {
   const question = page.getByTestId("mb-ask-user-card");
@@ -95,7 +125,6 @@ async function answerRequirementQuestions(page: Page, request: APIRequestContext
       if (!next) return;
       continue;
     }
-    const previousSeq = (await events(request, project)).at(-1)?.seq || 0;
     const other = question.getByTestId("mb-plan-option-other");
     if (await other.isVisible()) {
       await other.click();
@@ -103,17 +132,28 @@ async function answerRequirementQuestions(page: Page, request: APIRequestContext
     }
     await question.locator("textarea").fill(productInput ? productRequest("UI_PRD_CONFIRMED，确认以下需求，请依此回答当前所有问题") : "UI_PRD_CONFIRMED：README.md 缺失时报告路径并明确报错、非零退出、停止本次读取；存在时必须可读。使用系统现有 cat README.md 检查，不新增读取程序。当前 Kanban 讨论终点仅为 PRD，完整 Plan 留给后续 UI 启动的 PRD v5 Workflow；不要在聊天内生成 Plan。仅当前临时项目。");
     await capture(page, `01-answer-${index}`);
-    await submit.click();
-    await capture(page, `01-submitted-${index}`);
-    if (!next) {
-      let completed: Event | undefined;
-      await expect.poll(async () => {
-        completed = (await events(request, project)).find(row => row.seq > previousSeq && row.type === "kanban.agent.turn.completed");
-        return Boolean(completed);
-      }, { timeout: turnTimeout, intervals: [300, 1000, 2000] }).toBeTruthy();
-      if (completed!.payload?.status !== "waiting_input") return;
-      await expect(question).toBeVisible({ timeout: turnTimeout });
+    if (next) {
+      await submit.click();
+      await capture(page, `01-submitted-${index}`);
+      continue;
     }
+    // Resuming a durable answer reuses the turn ID of the earlier waiting_input event.
+    const previousSeq = (await events(request, project)).at(-1)?.seq || 0;
+    const [answer] = await Promise.all([
+      page.waitForResponse(r => {
+        const path = new URL(r.url()).pathname;
+        return r.request().method() === "POST" && (path === `/api/projects/${project}/actions/chat-orchestrator`
+          || (path.startsWith(`/api/projects/${project}/webchat/interactions/`) && path.endsWith("/answer")));
+      }, { timeout: turnTimeout }),
+      submit.click(),
+    ]);
+    await capture(page, `01-submitted-${index}`);
+    if (!answer.ok()) throw new Error(`Clarification rejected (HTTP ${answer.status()})`);
+    const body = await answer.json();
+    const completed = await waitForChatTurn(page, request, project, `01-resume-${index}`,
+      body.resume?.turn_id || body.turn_id, previousSeq);
+    if (completed.payload?.status !== "waiting_input") return;
+    await expect(question).toBeVisible({ timeout: turnTimeout });
   }
   throw new Error("Unexpected extra requirement questions");
 }
@@ -144,15 +184,14 @@ test(`UI ${journey}: discussion → PRD → v5 workflow → generated Plan previ
   }
   await capture(page, "00-chat-entry");
   if (journey === "kanban") {
-    await send(page, productInput ? productRequest("UI_PRD_DISCUSS，当前 Kanban 讨论，不创建 Channel，先确认本轮终点，暂不创建 Task") : "UI_PRD_DISCUSS：请在当前 Kanban 会话讨论需求，不创建 Channel。需求：保持 README.md 可读，缺失文件时明确报告错误。验证入口固定为系统已有 cat README.md，不新增读取程序。先问我确认失败行为和本轮终点，暂不创建 Task。仅操作当前临时项目。");
-    const discussionTurn = await waitEvent(request, project, "kanban.agent.turn.completed");
-    const discussionReply = await waitEvent(request, project, "kanban.agent.reply");
+    const discussionTurn = await send(page, request, project, productInput ? productRequest("UI_PRD_DISCUSS，当前 Kanban 讨论，不创建 Channel，先确认本轮终点，暂不创建 Task") : "UI_PRD_DISCUSS：请在当前 Kanban 会话讨论需求，不创建 Channel。需求：保持 README.md 可读，缺失文件时明确报告错误。验证入口固定为系统已有 cat README.md，不新增读取程序。先问我确认失败行为和本轮终点，暂不创建 Task。仅操作当前临时项目。");
+    const discussionReply = (await events(request, project)).find(row =>
+      row.type === "kanban.agent.reply" && row.payload?.turn_id === discussionTurn.payload?.turn_id);
     expect(["completed", "waiting_input"]).toContain(discussionTurn.payload?.status);
-    expect(discussionReply.payload?.turn_id).toBe(discussionTurn.payload?.turn_id);
-    expect(String(discussionReply.payload?.answer || "").trim()).not.toBe("");
+    expect(String(discussionReply?.payload?.answer || "").trim()).not.toBe("");
     await capture(page, "01-kanban-discussion");
     await answerRequirementQuestions(page, request, project, discussionTurn.payload?.status === "waiting_input");
-    await send(page, productInput ? productRequest("UI_PRD_ANSWER，确认，直接写入完整 PRD，完成后回复 UI_PRD_WRITTEN") : "UI_PRD_ANSWER：确认缺失文件必须明确报错，采用现有 cat README.md 验证，不新增读取程序。当前只编写 PRD；后续完整 Plan 必须由 UI 启动 PRD v5 Workflow 生成，实施等待 Owner 审批。请现在直接写入完整 PRD 到 docs/prd/ui-requirement.md，包含场景、验收和失败语义。当前 PRD 编写和 Plan 预览阶段不要修改 zf.yaml、Git 或运行状态；" + (ownerCheckpointRequired ? "请在 PRD 登记阻塞决定 OWNER-GIT-01：未来实施是否授权标准受控 Git 提交，目前尚未批准。要求 Planner/Critic 在候选计划定稿前通过 Owner 决策检查点确认它，不能自行假定或把它移到实施后才问。现在先完整记录此未决项并写 PRD，不在当前聊天追问该项。" : "这个阶段限制不禁止未来在单独 Plan 审批后采用标准受控 Git 交付流程。") + "完成后回复 UI_PRD_WRITTEN。");
+    await send(page, request, project, productInput ? productRequest("UI_PRD_ANSWER，确认，直接写入完整 PRD，完成后回复 UI_PRD_WRITTEN") : "UI_PRD_ANSWER：确认缺失文件必须明确报错，采用现有 cat README.md 验证，不新增读取程序。当前只编写 PRD；后续完整 Plan 必须由 UI 启动 PRD v5 Workflow 生成，实施等待 Owner 审批。请现在直接写入完整 PRD 到 docs/prd/ui-requirement.md，包含场景、验收和失败语义。当前 PRD 编写和 Plan 预览阶段不要修改 zf.yaml、Git 或运行状态；" + (ownerCheckpointRequired ? "请在 PRD 登记阻塞决定 OWNER-GIT-01：未来实施是否授权标准受控 Git 提交，目前尚未批准。要求 Planner/Critic 在候选计划定稿前通过 Owner 决策检查点确认它，不能自行假定或把它移到实施后才问。现在先完整记录此未决项并写 PRD，不在当前聊天追问该项。" : "这个阶段限制不禁止未来在单独 Plan 审批后采用标准受控 Git 交付流程。") + "完成后回复 UI_PRD_WRITTEN。");
     await expect(page.getByTestId("mb-turn-assistant").last()).toContainText("UI_PRD_WRITTEN", { timeout: turnTimeout });
     const prd = readFileSync("/zf-run/project/docs/prd/ui-requirement.md", "utf8");
     if (!productInput) expect(prd).toContain("README.md");
@@ -162,10 +201,10 @@ test(`UI ${journey}: discussion → PRD → v5 workflow → generated Plan previ
     await page.reload();
     await capture(page, "02-kanban-prd-generated");
     expect((await events(request, project)).filter(row => row.type === "channel.created")).toHaveLength(0);
-    await send(page, "UI_PRD_CREATE：确认 docs/prd/ui-requirement.md。请创建一个 Task 并 prepare_workflow，采用当前 PRD v5 配置生成 Workflow YAML Preview。必须将“完整 Plan 需 Owner 人工审批后才允许实施”保留到 Task/Requirement 的 constraints，Workflow 设置 plan_approval: true。只准备提案，不启动实施；保留 source_ref、验收和 target_root 当前项目。" + reviewInstruction);
+    await send(page, request, project, "UI_PRD_CREATE：确认 docs/prd/ui-requirement.md。请创建一个 Task 并 prepare_workflow，采用当前 PRD v5 配置生成 Workflow YAML Preview。必须将“完整 Plan 需 Owner 人工审批后才允许实施”保留到 Task/Requirement 的 constraints，Workflow 设置 plan_approval: true。只准备提案，不启动实施；保留 source_ref、验收和 target_root 当前项目。" + reviewInstruction);
     await approveTask(page);
   } else {
-    await send(page, `UI_CHANNEL_SETUP：请创建 PRD Group，template_id=${channelTemplate}，ID ui-prd-group，名称 UI PRD Group。${channelTemplate === "prd-clarification-on-demand" ? "初始 product_pm、arch、synthesizer 参与，不预置专门 Critic；专业缺口使用受控邀请。" : "产品、架构、critic、synthesizer 参与。"} 可选 security_reviewer 和 dev_reviewer 暂不启用。真实运行使用已登录的 Codex 后端，禁止 fake/mock。先创建 conversation 模式需求讨论群，具体需求随后提交，不自动创建 Task。`);
+    await send(page, request, project, `UI_CHANNEL_SETUP：请创建 PRD Group，template_id=${channelTemplate}，ID ui-prd-group，名称 UI PRD Group。${channelTemplate === "prd-clarification-on-demand" ? "初始 product_pm、arch、synthesizer 参与，不预置专门 Critic；专业缺口使用受控邀请。" : "产品、架构、critic、synthesizer 参与。"} 可选 security_reviewer 和 dev_reviewer 暂不启用。真实运行使用已登录的 Codex 后端，禁止 fake/mock。先创建 conversation 模式需求讨论群，具体需求随后提交，不自动创建 Task。`);
     const setup = page.getByTestId("mb-ask-user-card");
     await expect(setup).toBeVisible({ timeout: turnTimeout });
     await expect(setup.getByRole("radio", { checked: true })).toContainText("PRD Group");
@@ -188,6 +227,7 @@ test(`UI ${journey}: discussion → PRD → v5 workflow → generated Plan previ
     await expect(input).toBeEmpty();
     await capture(page, "01-channel-discussion");
     await page.getByTitle("More", { exact: true }).click();
+    await page.getByTestId("channel-more-settings").click();
     await capture(page, "01-discussion-options");
     await page.getByRole("combobox", { name: "Discussion mode" }).selectOption("multi_lens");
     await capture(page, "01-multi-lens");
@@ -207,7 +247,11 @@ test(`UI ${journey}: discussion → PRD → v5 workflow → generated Plan previ
     await capture(page, "02-prd-download");
     const prdDownload = await prdDownloadReady;
     await prdDownload.saveAs(`${evidence}/source-prd.md`);
-    const confirm = page.locator(".channel-consensus-control").getByRole("button", { name: "Confirm", exact: true });
+    // Approve only the revision that was just reviewed and downloaded.
+    const revision = /^PRD-v(\d+)\.md$/.exec(prdDownload.suggestedFilename())?.[1];
+    if (!revision) throw new Error("Downloaded PRD has no revision");
+    const confirm = page.getByTestId("channel-consensus-control")
+      .getByRole("button", { name: `批准 PRD v${revision}`, exact: true });
     await expect(confirm).toBeEnabled({ timeout: turnTimeout });
     await confirm.dblclick();
     const confirmed = await waitEvent(request, project, "channel.consensus.reached");

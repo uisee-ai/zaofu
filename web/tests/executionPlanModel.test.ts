@@ -47,6 +47,8 @@ check(workflowStartActions(detail).map(step => step.action).join() === "workflow
 check(!workflowStartActions({ ...detail, prd_blocker: "suspended" }).length, "Do not launch a paused PRD");
 check(!workflowStartActions({ ...detail, result: { ...detail.result, run_id: "run" } }).length, "Do not launch an existing run");
 check(executionState({ ...detail, lifecycle: { submitted: true } }) === "submitted", "A submission receipt is not a running process");
+check(executionState({ ...detail, lifecycle: { submitted: true, runtime_start_failed: true } }) === "blocked", "A launch failure needs attention, not another submission");
+check(executionState({ ...detail, lifecycle: { submitted: true, runtime_start_failed: true, run_started: true } }) === "running", "A live run supersedes a launch failure");
 for (const [terminal, state] of Object.entries({
   "run.goal.completed": "completed", "run.completed": "completed", "run.goal.blocked": "blocked",
   "run.failed": "failed", "run.abandoned": "cancelled", "run.cancelled": "cancelled",

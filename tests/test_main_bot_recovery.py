@@ -78,6 +78,15 @@ def test_restart_choose_older_question_reject_stale_and_consume_once(tmp_path, m
     assert "task-orders" in earlier["scope"] and "checkout-orders" in earlier["scope"]
     web = app(state)
     assert view(web)["pending"] == before
+    url = "/api/projects/default/main-bot/decision-links"
+    assert web.get(url).status_code == 403
+    response = web.get(url, headers=AUTH)
+    assert response.status_code == 200 and "Confirm orders" not in response.text
+    links = response.json()["pending"]
+    assert len(links) == 2
+    assert links[0]["title"] == "Agent · 回答问题"
+    assert "decision=orders&rev=2" in links[0]["deep_link"]
+    assert "focusThread=orders" in links[0]["deep_link"]
     assert web.get(URL).status_code == 403
     answer_url = "/api/projects/default/webchat/interactions/orders/answer"
     payload = {"revision": 2, "request_digest": earlier["digest"], "currentness": {"thread_id": "orders"},

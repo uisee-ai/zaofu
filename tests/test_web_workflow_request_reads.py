@@ -53,3 +53,39 @@ def test_workflow_list_reduces_admission_once_for_all_requests(
         detail = client.get(f"/api/projects/default/workflow-requests/{request_id}")
         assert detail.status_code == 200
         assert detail.json()["lifecycle"]["admission"] == items[request_id]["run_admission"]
+
+
+def test_start_failure_is_scoped_to_the_current_invocation_and_retry(tmp_path, monkeypatch):
+    client, state = _client(tmp_path, monkeypatch)
+    requests = state / "workflow-requests"
+    requests.mkdir()
+    identity = {"request_id": "REQ-1", "run_id": "RUN-1"}
+    (requests / "REQ-1.json").write_text(json.dumps({**identity, "status": "submitted"}))
+    writer = EventWriter(EventLog(state / "events.jsonl"))
+
+    def lifecycle():
+        response = client.get("/api/projects/default/workflow-requests/REQ-1")
+        assert response.status_code == 200
+        return response.json()["lifecycle"]
+
+    def emit(kind, cause=None, **payload):
+        event = ZfEvent(type=kind, actor="kernel", causation_id=cause, payload=payload)
+        writer.append(event)
+        return event.id
+
+    emit("workflow.submit.accepted", **identity)
+    first = emit("workflow.invoke.requested", **identity)
+    emit("runtime.start.failed", "different-invocation")
+    assert not lifecycle()["runtime_start_failed"]
+    emit("runtime.start.failed", first)
+    result = lifecycle()
+    assert result["runtime_start_failed"] and result["submitted"] and not result["terminal"]
+    emit("runtime.start.requested", first)
+    assert not lifecycle()["runtime_start_failed"]
+    second = emit("workflow.invoke.requested", **identity)
+    emit("runtime.start.failed", first)
+    assert not lifecycle()["runtime_start_failed"]
+    emit("runtime.start.failed", second)
+    assert lifecycle()["runtime_start_failed"]
+    emit("run.admission.admitted", **identity)
+    assert not lifecycle()["runtime_start_failed"]

@@ -227,6 +227,11 @@ def project_channel_conversation(
         "question_graph_digests": detail.get("question_graph_digests") or {},
         "consensus": detail.get("consensus") or {},
         "syntheses": _compact_rows(detail.get("syntheses"), limit=8),
+        "synthesis_requests": [
+            {key: row[key] for key in ("thread_id", "synthesis_event_id", "status", "reason", "contract_error")
+             if key in row}
+            for row in _compact_rows(detail.get("synthesis_requests"), limit=8)
+        ],
         "workflow_requests": _compact_rows(detail.get("workflow_requests"), limit=12),
         "handoffs": _compact_rows(detail.get("handoffs"), limit=12),
         "state_updates": _compact_rows(detail.get("state_updates"), limit=20),
