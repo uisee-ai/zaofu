@@ -379,6 +379,12 @@ class SurgeryActionsMixin:
                 "ship-retry could not resolve the scoped candidate_ref",
             )
 
+        target_commit = str(claim_payload.get("target_commit") or latest_payload.get("target_commit") or "")
+        if payload.get("target_commit") and payload["target_commit"] != target_commit:
+            return self._surgery_failed(
+                requested, action, requested_action, "ship-retry commit does not match the scoped Goal claim", 409,
+            )
+
         from zf.runtime.ship import ShipService
 
         result = ShipService(
@@ -387,6 +393,7 @@ class SurgeryActionsMixin:
             config=self.config,
             event_log=self.writer.event_log,
         ).ship(
+            expected_source_commit=target_commit,
             target_ref=target_ref,
             pdd_id=str(
                 claim_payload.get("pdd_id")

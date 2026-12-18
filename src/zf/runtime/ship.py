@@ -97,6 +97,7 @@ class ShipService:
         self,
         *,
         target_ref: str = "",
+        expected_source_commit: str = "",
         pdd_id: str = "",
         task_id: str = "",
         event_writer: EventWriter | None = None,
@@ -112,6 +113,18 @@ class ShipService:
         lock_path = self.state_dir / "locks" / "main.lock"
         try:
             with MainLock(lock_path):
+                if expected_source_commit:
+                    try:
+                        current = self._git(self.project_root, "rev-parse", "--verify", target)
+                    except RuntimeError:
+                        current = ""
+                    if current != expected_source_commit:
+                        return self._blocked(
+                            payload_base, ["candidate commit changed since approval"],
+                            event_writer=event_writer, causation_id=causation_id,
+                            correlation_id=correlation_id,
+                        )
+                    payload_base["expected_source_commit"] = expected_source_commit
                 completed = self._completed_delivery(target, payload_base)
                 if completed is not None:
                     # Watchers may replay the same terminal judge event while
@@ -317,7 +330,7 @@ class ShipService:
         )
         payload_base = {**payload_base, "target_resolved_from": target_resolved_from}
         original_head = self._git(self.project_root, "rev-parse", target_branch)
-        source_commit = self._git(self.project_root, "rev-parse", target_ref)
+        source_commit = payload_base.get("expected_source_commit") or self._git(self.project_root, "rev-parse", target_ref)
         receipt_id = str(payload_base.get("task_id") or payload_base.get("pdd_id") or "").strip()
         if receipt_id:
             try:
@@ -445,9 +458,9 @@ class ShipService:
         try:
             self._checkout_target_branch(target_branch)
             if target_ref.startswith(f"{self.config.runtime.git.candidate_branch_prefix}/"):
-                self._merge_candidate(target_ref)
+                self._merge_candidate(source_commit)
             else:
-                self._cherry_pick_task(target_ref)
+                self._cherry_pick_task(source_commit)
             gate_result = self._run_final_gate()
             if gate_result:
                 self._reset_main(target_branch, original_head)

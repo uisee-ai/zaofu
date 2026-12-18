@@ -160,6 +160,9 @@ def classify_recovery_context(action: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+SHIP_RETRY_SCOPE = ("run_id", "claim_id", "delivery_operation_id", "candidate_ref", "target_commit")
+
+
 SURGERY_ACTIONS = frozenset({
     # ZF-E2E-PRDCTL-P2-8:operator 手术动作词表——RM 可提案,恒需 owner
     # 批准(payload 补键 re-emit / 简报重投 / 死决策 dismiss / ship 重试)。
@@ -455,6 +458,13 @@ def preflight_action(
     payload: dict[str, Any],
     mutating_resume_supported: bool = False,
 ) -> dict[str, Any]:
+    if action == "ship-retry":
+        missing = [key for key in SHIP_RETRY_SCOPE if not str(payload.get(key) or "").strip()]
+        return {
+            "status": "blocked" if missing else "passed",
+            "failures": missing, "warnings": [],
+            "expected_downstream_events": sorted(expected_downstream_events(action)),
+        }
     if action in {"candidate-reader-reassess", "candidate-reader-results-review"}:
         required = ["reader_marker_id", "checkpoint_id", "task_map_generation", "workflow_run_id", "task_id"]
         if action == "candidate-reader-reassess":
@@ -855,6 +865,8 @@ def _no_progress_fingerprint(
 
 
 def expected_downstream_events(safe_action: str) -> set[str]:
+    if safe_action == "ship-retry":
+        return set(route_for_safe_action(safe_action).expected_downstream_events)
     triage_events = triage_expected_downstream_events(safe_action)
     if triage_events:
         return triage_events
