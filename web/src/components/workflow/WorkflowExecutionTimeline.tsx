@@ -6,6 +6,12 @@ import { durationLabel, timelineModel } from "../delivery-trace/loopTimelineMode
 type Interval = SdlcGraph["analysis"]["intervals"][number];
 type Entry = { interval: Interval; node?: SdlcNode };
 type Group = { id: string; node?: SdlcNode; entries: Entry[] };
+function checkpointLabel(group: Group) {
+  if (group.node || !group.id.startsWith("oa-") || !group.entries.length ||
+      !group.entries.every(entry => entry.node?.data.operation_type === "orchestrator_agent_semantic")) return "";
+  const labels: Record<string, string> = { "oa-run_start": "运行开始", "oa-pre_impl": "实施前", "oa-candidate_reader_observation": "候选验收观察" };
+  return labels[group.id] || group.id;
+}
 const time = (value: number) => new Date(value).toISOString().replace("T", " ").slice(0, 16) + " UTC";
 const validTime = (value: number | null): value is number => typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= 8640000000000000;
 
@@ -44,7 +50,7 @@ export default function WorkflowExecutionTimeline({ graph, onSelect }: { graph: 
   const visible = groups.map(group => {
     const entries = group.entries.slice(0, remaining);
     remaining -= entries.length;
-    return { ...group, entries };
+    return { ...group, entries, total: group.entries.length, checkpoint: checkpointLabel(group) };
   });
   const position = (value: number) => scale?.at(value) ?? 0;
   return <section className="sdlc-execution-timeline" aria-label="Workflow 执行时间线" data-testid="workflow-execution-timeline">
@@ -53,7 +59,7 @@ export default function WorkflowExecutionTimeline({ graph, onSelect }: { graph: 
     {start !== null && end !== null && <div className="sdlc-execution-axis"><span>{time(start)}</span><span>{time(end)}</span></div>}
     {!groups.length && <p className="sdlc-execution-empty">尚无阶段或执行记录。</p>}
     {visible.map(group => <section className="sdlc-execution-group" key={group.id} data-stage-id={group.id}>
-      <div className="sdlc-execution-stage"><strong>{group.node ? workflowNodeLabel(group.node) : group.id}</strong><span>{group.node ? statusLabels[group.node.status] || group.node.status : "阶段未绑定"} · {groups.find(item => item.id === group.id)?.entries.length || 0} 个操作</span>
+      <div className="sdlc-execution-stage"><strong>{group.node ? workflowNodeLabel(group.node) : group.checkpoint || group.id}</strong><span>{group.node ? statusLabels[group.node.status] || group.node.status : group.checkpoint ? "编排检查点" : "阶段未绑定"} · {group.total} 个操作</span>
         {group.node && <button type="button" onClick={() => onSelect(group.node!.id)}>阶段详情</button>}</div>
       {group.entries.map(({ interval, node }) => {
         const startTime = validTime(interval.start_ms) ? interval.start_ms : null;
@@ -62,7 +68,7 @@ export default function WorkflowExecutionTimeline({ graph, onSelect }: { graph: 
         const width = endTime !== null ? Math.max(0, position(endTime) - left) : 0;
         const step = node?.data.compiled_stage_id && node.data.parent_stage_id !== group.id
           ? String(node.data.parent_stage_id || "") : "";
-        const label = `${interval.task_id || "未关联 Task"} · ${interval.role || node?.label || "执行者未记录"}`;
+        const label = `${interval.task_id || (group.checkpoint ? "工作流" : "未关联 Task")} · ${interval.role || node?.label || "执行者未记录"}`;
         return <div className="sdlc-execution-row" key={interval.operation_id} data-testid="workflow-execution-row">
           <div className="sdlc-execution-label"><strong title={label}>{label}</strong><small>{step && `${step} · `}{statusLabels[interval.status] || interval.status} · {endTime !== null && startTime !== null ? durationLabel(endTime - startTime) : startTime !== null ? "结束时间未观测" : "开始时间未观测"}</small></div>
           <div className="sdlc-execution-track" aria-label={label}>
@@ -72,7 +78,7 @@ export default function WorkflowExecutionTimeline({ graph, onSelect }: { graph: 
           {node && <button type="button" onClick={() => onSelect(node.id)}>详情</button>}
         </div>;
       })}
-      {!group.entries.length && !groups.find(item => item.id === group.id)?.entries.length && <p className="sdlc-execution-empty">尚无已观测操作</p>}
+      {!group.total && <p className="sdlc-execution-empty">尚无已观测操作</p>}
     </section>)}
     {limit < count && <button type="button" onClick={() => setLimit(value => value + 50)}>加载更多操作</button>}
   </section>;

@@ -220,17 +220,17 @@ test("retired view links return to execution while preserving request and select
 test("timeline groups pipeline attempts under their compiled stage and keeps genuine orphans", async ({ page }) => {
   await setup(page);
   await page.route("**/workflow-requests/A/graph/structure?*", route => route.fulfill({ status: 404 }));
-  const steps = ["impl", "impl", "verify", "integration", "unknown"];
-  const roles = ["dev-lane-0", "dev-lane-1", "verify-lane-0", "candidate-integrator", "unexpected"];
+  const steps = ["impl", "impl", "verify", "integration", "unknown", "oa-pre_impl", "oa-unexpected"];
+  const roles = ["dev-lane-0", "dev-lane-1", "verify-lane-0", "candidate-integrator", "unexpected", "orchestrator", "other"];
   const start = Date.parse("2026-12-18T15:32:28Z");
   const graph = { ...full("A"), nodes: [
     { id: "workflow:stage:prd-lanes-impl", kind: "workflow", label: "prd-lanes-impl", status: "running", views: ["workflow"], data: { stage_id: "prd-lanes-impl" } },
     ...steps.map((step, i) => ({ id: `operation:${i}`, kind: "operation", label: roles[i], status: "running", views: ["timeline"],
-      data: { parent_stage_id: step, compiled_stage_id: step === "unknown" ? "" : "prd-lanes-impl" } })),
+      data: { parent_stage_id: step, operation_type: roles[i] === "orchestrator" ? "orchestrator_agent_semantic" : "task-stage", compiled_stage_id: i < 4 ? "prd-lanes-impl" : "" } })),
   ], analysis: { intervals: roles.map((role, i) => ({
     operation_id: String(i), role, status: i < 2 ? "settled" : "running",
     task_id: ["T-AUDIT", "T-HISTORY", "T-AUDIT", "T-AUDIT", ""][i],
-    start_ms: start + [0, 6, 360, 500, 550][i] * 1000, end_ms: i < 2 ? start + 350000 + i * 6000 : null,
+    start_ms: start + [0, 6, 360, 500, 550, -55, 600][i] * 1000, end_ms: i < 2 ? start + 350000 + i * 6000 : null,
   })) } };
   await page.route("**/workflow-requests/A/graph?*", route => route.fulfill({ json: graph }));
   await open(page);
@@ -239,6 +239,11 @@ test("timeline groups pipeline attempts under their compiled stage and keeps gen
   await expect(stage).toContainText("4 个操作");
   for (const role of roles.slice(0, 4)) await expect(stage).toContainText(role);
   await expect(stage).toContainText("integration");
+  const checkpoint = page.locator('[data-stage-id="oa-pre_impl"]');
+  await expect(checkpoint).toContainText("实施前");
+  await expect(checkpoint).toContainText("编排检查点 · 1 个操作");
+  await expect(checkpoint).toContainText("工作流 · orchestrator");
+  await expect(page.locator('[data-stage-id="oa-unexpected"]')).toContainText("阶段未绑定 · 1 个操作");
   await page.screenshot({ path: test.info().outputPath("pipeline-timeline.png") });
   await expect(page.locator('[data-stage-id="unknown"]')).toContainText("阶段未绑定 · 1 个操作");
 });
