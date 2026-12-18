@@ -70,6 +70,7 @@ export interface MainBotPageProps {
   consumeWorkItem?: () => string;
   consumeTerminalQuote?: (project: string, target: string) => string;
   onOpenPage?: (page: string) => void;
+  onOpenTask?: (taskId: string) => void;
   swarmTarget?: SwarmTarget & { consumed: () => void };
   externalThreadId?: string;
   externalThreadNonce?: number;
@@ -88,6 +89,7 @@ export function MainBotPage({
   consumeWorkItem,
   consumeTerminalQuote,
   onOpenPage,
+  onOpenTask,
   swarmTarget,
   externalThreadId,
   externalThreadNonce,
@@ -254,6 +256,7 @@ export function MainBotPage({
     onRefreshAll: refreshCoreAsync,
     onFlashStatus: flashStatus,
     onOpenPage,
+    onOpenTask,
     onPreviewWorkflow: openWorkflow,
   });
 

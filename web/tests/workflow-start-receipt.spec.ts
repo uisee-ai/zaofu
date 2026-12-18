@@ -58,3 +58,42 @@ for (const proposedBackend of [undefined, "claude-headless"]) {
     expect(errors).toEqual([]);
   });
 }
+
+for (const createdId of ["UI-107", ""]) {
+  test(`creation receipt opens ${createdId || "the board"} without trusting the proposed task ID`, async ({ page }) => {
+    const { errors } = await installUiFixture(page, { snapshot: { tasks: [] } });
+    await page.addInitScript(() => localStorage.setItem("zf.webActionToken", "test-token"));
+    await page.route("**/main-bot/overview*", route => route.fulfill({ json: {
+      project_id: "ui-review", conversation_id: "kanban-agent:ui-review", default_thread_id: "orders",
+      threads: [{ thread_id: "orders", title: "Orders", bucket: "active" }],
+      counts: {}, child_activities: [], git_hooks: {},
+    } }));
+    let calls = 0;
+    await page.route("**/kanban-agent/pending-proposals", route => route.fulfill({ json: {
+      schema_version: "kanban-agent.pending-proposals.v1",
+      items: calls ? [] : [{
+        proposal_event_id: "evt-order", proposal_id: "order", thread_key: "orders", action: "create-task",
+        valid: true, title: "Share owner filters", payload: { title: "Share owner filters", task_id: "UI-OLD" },
+      }],
+    } }));
+    await page.route("**/actions/create-task", route => {
+      calls++;
+      return route.fulfill({ json: { ok: true, status: "completed", task_id: createdId } });
+    });
+    await page.route("**/tasks/UI-107", route => route.fulfill({ json: {
+      task: { id: "UI-107", title: "Share owner filters", status: "ready" }, events: [], contract: {},
+    } }));
+    await page.goto("/?project=ui-review&page=chat");
+    await page.getByTestId("mb-approve-proposal-btn").click();
+    const receipt = page.getByTestId("mb-action-receipt-banner");
+    await expect(receipt).toContainText("Task created");
+    await expect(receipt).not.toContainText("UI-OLD");
+    await receipt.getByTestId("mb-receipt-jump-btn").click();
+    await expect(page).toHaveURL(url => url.searchParams.get("project") === "ui-review"
+      && url.searchParams.get("page") === (createdId ? "task" : "board")
+      && url.searchParams.get("task") === (createdId || null));
+    if (createdId) await expect(page.getByText("Share owner filters", { exact: true }).first()).toBeVisible();
+    expect(calls).toBe(1);
+    expect(errors).toEqual([]);
+  });
+}

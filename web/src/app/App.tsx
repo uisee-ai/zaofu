@@ -2256,6 +2256,7 @@ export function App() {
               openStash={stashProject === activeProjectId}
               onStashOpened={() => setStashProject("")}
               onOpenPage={(target) => setPage(target as PageId)}
+              onOpenTask={openTask}
               onOpenTerminal={(handoff) => {
                 if (selectProjectForTool()) {
                   if (handoff) setTerminalHandoff(handoff);

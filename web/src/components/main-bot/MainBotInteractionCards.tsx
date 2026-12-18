@@ -390,8 +390,10 @@ export function MainBotInteractionCards({
     onApproveProposal,
     onRejectProposal,
     onOpenPage,
+    onOpenTask,
     onPreviewWorkflow,
   } = controller;
+  const createdTask = lastReceipt?.targetPage === "board" && onOpenTask ? lastReceipt.taskId : undefined;
 
   return (
     <>
@@ -404,16 +406,19 @@ export function MainBotInteractionCards({
               type="button"
               className="mb-btn-ghost mb-btn-sm"
               data-testid="mb-receipt-jump-btn"
-              onClick={() => lastReceipt.targetPage === "workflows" && lastReceipt.requestId
-                ? openChatWorkflow(onOpenPage, lastReceipt.requestId, lastReceipt.runId)
-                : onOpenPage(lastReceipt.targetPage!)}
+              onClick={() => {
+                if (createdTask) onOpenTask?.(createdTask);
+                else if (lastReceipt.targetPage === "workflows" && lastReceipt.requestId) {
+                  openChatWorkflow(onOpenPage, lastReceipt.requestId, lastReceipt.runId);
+                } else onOpenPage(lastReceipt.targetPage!);
+              }}
             >
               {lastReceipt.targetPage === "workflows"
                 ? t("View Workflows")
                 : lastReceipt.targetPage === "delivery"
                   ? "View Delivery"
                   : lastReceipt.targetPage === "board"
-                    ? "View Tasks"
+                    ? (createdTask ? t("View task") : "View Tasks")
                     : "View Channels"}
               <ArrowUpRight size={12} />
             </button>
