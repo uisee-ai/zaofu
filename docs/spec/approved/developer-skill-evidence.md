@@ -1,6 +1,6 @@
 # 造父自研 Skills 的增益和退步验证
 
-> 状态: active · [任务与验证](../../../tasks/active/2026-12-18-1608-approved-developer-skill-evidence.md)
+> 状态: done · [任务与验证](../../../tasks/done/2026-12-18-1608-approved-developer-skill-evidence.md)
 
 本轮承接[既有评估](skill-marginal-value.md)，由 ZaoFu 维护者验收。执行方法见[评估手册](../../manual/operations/skill-scope-evaluation.md)。
 
@@ -16,3 +16,7 @@
 - 结果边界 -> verify: 隔离快照与评分，禁止在真实项目执行候选补丁。保留原始失败及可复算汇总。试验不会自动修改或发布技能。
 
 无阻塞决策。后续正式启用、停用或跨模型推广由项目负责人根据独立复测决定。
+
+## 结论
+
+首轮 30 题中，三组各通过 23 题。核心组相对现状一题改善、一题退步，未缓存输入未减少。仅显式调用组有一次超时。保持已发布目录，下一轮优先复查所有组都漏掉的证据绑定与兼容性问题。逐题差异和复测限制见任务记录。
