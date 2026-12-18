@@ -121,7 +121,7 @@ def test_controller_multi_lane_examples_use_task_contract_quality_source(
             [_sys.executable, "-c",
              "import sys; sys.argv=['zf','validate','--path',sys.argv[1]]; "
              "from zf.cli import main; sys.exit(main())",
-             str(repo / "examples" / "prod" / "controller" / f"{name}.yaml")],
+             str(repo / "tests/fixtures/legacy" / "prod" / "controller" / f"{name}.yaml")],
             capture_output=True, text=True,
             env={"PYTHONPATH": str(repo / "src"), "PATH": "/usr/bin:/bin"},
         )
@@ -131,7 +131,7 @@ def test_controller_multi_lane_examples_use_task_contract_quality_source(
         [_sys.executable, "-c",
          "import sys; sys.argv=['zf','validate','--path',sys.argv[1]]; "
          "from zf.cli import main; sys.exit(main())",
-         str(repo / "examples" / "prod" / "controller" / "issue-fanout-v3.yaml")],
+         str(repo / "tests/fixtures/legacy" / "prod" / "controller" / "issue-fanout-v3.yaml")],
         capture_output=True, text=True,
         env={"PYTHONPATH": str(repo / "src"), "PATH": "/usr/bin:/bin"},
     )
@@ -141,7 +141,7 @@ def test_controller_multi_lane_examples_use_task_contract_quality_source(
         [_sys.executable, "-c",
          "import sys; sys.argv=['zf','validate','--path',sys.argv[1]]; "
          "from zf.cli import main; sys.exit(main())",
-         str(repo / "examples" / "prod" / "controller" / "prd-light-v3.yaml")],
+         str(repo / "tests/fixtures/legacy" / "prod" / "controller" / "prd-light-v3.yaml")],
         capture_output=True, text=True,
         env={"PYTHONPATH": str(repo / "src"), "PATH": "/usr/bin:/bin"},
     )

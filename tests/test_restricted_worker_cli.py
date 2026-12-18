@@ -172,3 +172,39 @@ def test_restricted_recovery_is_read_scoped_and_cannot_choose_a_host_file(tmp_pa
     assert _validated(args, tmp_path) == [*args, "--state-dir", str(tmp_path)]
     with pytest.raises(ValueError):
         _validated([*args, "--file", "/etc/passwd"], tmp_path)
+
+
+@pytest.mark.parametrize("stale", ["missing", "no_reader"])
+def test_control_plane_reconnect_keeps_existing_grants_only(tmp_path, monkeypatch, stale):
+    from types import SimpleNamespace
+    from zf.runtime.restricted_worker_reconnect import restore_worker_pipe
+    from zf.runtime.restricted_worker_cli import request
+    from zf.runtime.artifact_read_capability import provision_role_artifact_read_credential as issue_read
+    from zf.runtime.result_submit import provision_role_submit_credential as issue_submit
+
+    state = tmp_path / "state"
+    pipe = state / "processes" / "worker-cli-old" / "request"
+    pipe.parent.mkdir(parents=True)
+    if stale == "no_reader":
+        os.mkfifo(pipe)
+    monkeypatch.setenv("ZF_STATE_DIR", str(state))
+    monkeypatch.setenv("ZF_ARTIFACT_READ_TOKEN_FILE", str(issue_read(state, "dev")))
+    monkeypatch.setenv("ZF_RESULT_SUBMIT_TOKEN_FILE", str(issue_submit(state, "dev", rotate=True)))
+    role = SimpleNamespace(name="dev", instance_id="dev", backend="codex",
+                           provider_session=SimpleNamespace(sandbox="workspace-write"))
+    transport = SimpleNamespace(is_alive=lambda _: True)
+    calls = []
+
+    def run(argv, **kw):
+        calls.append(argv)
+        return SimpleNamespace(returncode=0, stdout="ok", stderr="")
+
+    monkeypatch.setattr("zf.runtime.restricted_worker_cli.subprocess.run", run)
+    assert restore_worker_pipe(tmp_path, state, role, transport)
+    assert request(pipe, ["artifact", "read", "--attempt", "a", "--required"], "")[0] == 0
+    assert request(pipe, ["result", "submit", "--operation", "op", "--stdin"], "{}")[0] == 0
+    assert request(pipe, ["result", "submit", "--operation", "op", "--result-file", "/x"], "")[0] == 1
+    issue_read(state, "dev")
+    with pytest.raises(FileNotFoundError):
+        request(pipe, ["result", "submit", "--operation", "op", "--stdin"], "{}")
+    assert len(calls) == 2

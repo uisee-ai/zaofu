@@ -27,7 +27,9 @@ _METHODS = {
            "Ask for missing details. Do not claim to have run a test.",
     "impact": "Compare the existing requirement with the requested change. Identify affected tasks, files, "
               "interfaces and tests, invalidated evidence, and what must be rechecked. Do not invent task IDs.",
-    "mode": "Recommend direct for an isolated edit, worker for a self-contained delegated investigation, "
+    "mode": "Recommend direct Main Agent work for a reversible, independently testable low-risk feature or "
+            "reproduced defect. Investigate an unconfirmed issue first. Ask about unclear scope. Recommend "
+            "workflow for permission, tenant or migration risk regardless of edit size, worker for investigation, "
             "or workflow for multiple dependent changes needing independent gates. Explain the trade-off.",
     "ci": "Diagnose the selected CI result. Distinguish observed failures from suspected causes. "
           "Include reproduction steps, missing facts, and request explicit approval before any repair.",

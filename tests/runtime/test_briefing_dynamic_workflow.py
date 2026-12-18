@@ -25,7 +25,7 @@ from zf.runtime.orchestrator_briefing import (
 )
 
 
-EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
+EXAMPLES = Path(__file__).resolve().parents[2] / "tests/fixtures/legacy"
 
 
 def _load(name: str) -> ZfConfig:

@@ -130,6 +130,14 @@ def plan_port_contract_lines(*, flow_kind: str = "", software_program: bool = Fa
         "Register. Do not claim `derived_plan_full` when these are only implied "
         "by task titles, source excerpts, or command names.",
     ]
+    if str(flow_kind or "").strip().lower() in {"prd", "issue"}:
+        lines.append(
+            "For mandatory browser journeys, identify how the independent Reader can run the application and "
+            "exercise the UI. If host verification is needed, link the acceptance IDs to a runnable "
+            "candidate_verify e2e command and declare individual evidence files in producer_paths under "
+            "ZF_EVIDENCE_DIR/. Flag missing permissions or tooling before approval. Unit tests and health "
+            "checks alone cannot prove browser interactions."
+        )
     if not software_program:
         lines.append("If declaring product_milestones, use only milestone_id, task_ids, journey_ids and "
                      "interfaces (formal port SHA-256 map or {}). Assign independent Readers. Keep final-only "

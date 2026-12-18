@@ -37,7 +37,7 @@ def test_cli_recommend_json(tmp_path, capsys):
     payload = json.loads(capsys.readouterr().out)
     rec = payload["recommendation"]
     # build on real code → validated prod flow (claude default = controller v3)
-    assert rec["archetype"] == "prd-fanout-v3-claude" and rec["catalog"] == "flow"
+    assert rec["archetype"] == "zaofu-prd-v5-production-claude" and rec["catalog"] == "flow"
     assert payload["profile"]["confidence"] == "high"
 
 

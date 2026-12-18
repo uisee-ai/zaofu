@@ -89,7 +89,7 @@ def register(subparsers) -> None:
         dest="config_template",
         type=Path,
         default=Path(
-            "examples/prod/controller/prd-task-pipeline-v4-canary.yaml"
+            "zf-prd-v5.yaml"
         ),
     )
     run.add_argument("--branch", default="")
@@ -379,7 +379,7 @@ def register(subparsers) -> None:
     loop.add_argument(
         "--config", dest="config_template", type=Path, action=ExplicitLoopSetting,
         default=Path(
-            "examples/prod/controller/prd-task-pipeline-v4-canary.yaml"
+            "zf-prd-v5.yaml"
         ),
     )
     loop.add_argument(
@@ -461,7 +461,7 @@ def register(subparsers) -> None:
         dest="config_template",
         type=Path,
         default=Path(
-            "examples/prod/controller/prd-task-pipeline-v4-canary.yaml"
+            "zf-prd-v5.yaml"
         ),
     )
     plan.add_argument(

@@ -110,6 +110,7 @@ def admission_catalog(config: Any, project_root: Path) -> dict[str, Any]:
         "configured_role_skills": {str(role.instance_id or role.name): list(role.skills)
                                   for role in getattr(config, "roles", []) or []},
         "configured_completion_by_family": completion_by_family,
+        "issue_topology": metadata_by_kind.get("issue", {}).get("topology"),
         "registered_controllers": controller_catalog(),
     }
 
@@ -154,6 +155,7 @@ def synthesis_prompt(
         "requirement": dict(requirement),
     }
     if (requirement.get("kind") == "issue" and requirement.get("task_input_binding")
+            and catalog.get("issue_topology") == "light"
             and "issue" in catalog.get("configured_completion_by_family", {}) and not catalog.get("run_program")):
         return (
             "This is a closed-input IssueFlow review. Work only from the embedded contract. "
@@ -191,6 +193,9 @@ def synthesis_prompt(
         "this selection with task_pipeline overrides. Do not ask how to install a controller "
         "that is already registered. Project identity, PRD/target paths and Git baseline are "
         "bound by the compiler, followed by explicit Apply config and Approve & Run. "
+        "Use the registered IssueFlow for complex defects. Keep reproduction, source linkage and regression checks. "
+        "Choose the light PRD tier only for one well-defined approved change with explicit acceptance. "
+        "Use the standard PRD tier for broader scope, unknown dependencies or cross-boundary changes. "
         "For a confirmed Task-bound Requirement without source_ref, the compiler validates "
         "task_input_contract_ref/digest/binding and snapshots the entire Requirement as the "
         "project-local input, including its objective and clarification answers. Do not ask "

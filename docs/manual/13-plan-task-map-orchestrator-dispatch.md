@@ -234,7 +234,7 @@ artifact 或 Completion Gate：
 - partial Candidate 禁止 auto-ship；默认 `verify_admitted` 不增加 Agent turn；
 - profile、operation、attempt、lease、workspace、session 和 generation 必须同时 current。
 
-只有 `examples/prod/controller/*-task-pipeline-v4-canary*.yaml` 这类显式 profile 才能启用。
+只有 `tests/fixtures/legacy/prod/controller/*-task-pipeline-v4-canary*.yaml` 这类显式 profile 才能启用。
 示例 `preferred: false`，默认 `ZF_TASK_PIPELINE_MODE=shadow`；切到 `blocking` 仍属于 canary，
 当前 rollout 结论是 NO-GO，不应覆盖常规 v3 route。
 

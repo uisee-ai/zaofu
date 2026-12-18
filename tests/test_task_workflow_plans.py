@@ -412,8 +412,8 @@ def test_each_executable_task_workflow_option_requires_approve_then_starts(
         (ROOT / "zf.yaml").read_text(encoding="utf-8"),
         encoding="utf-8",
     )
-    (tmp_path / "examples").symlink_to(
-        ROOT / "examples",
+    (tmp_path / "controllers").symlink_to(
+        ROOT / "controllers",
         target_is_directory=True,
     )
     (tmp_path / "skills").symlink_to(
@@ -584,8 +584,8 @@ def test_task_workflow_start_runs_delivery_request_and_submit(
         (ROOT / "zf.yaml").read_text(encoding="utf-8"),
         encoding="utf-8",
     )
-    (tmp_path / "examples").symlink_to(
-        ROOT / "examples",
+    (tmp_path / "controllers").symlink_to(
+        ROOT / "controllers",
         target_is_directory=True,
     )
     (tmp_path / "skills").symlink_to(ROOT / "skills", target_is_directory=True)

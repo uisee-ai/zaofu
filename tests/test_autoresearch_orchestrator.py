@@ -39,7 +39,7 @@ def test_default_config_templates_exist() -> None:
 
     assert (root / AutoresearchRunConfig().config_template).is_file()
     assert (root / LoopConfig().config_template).is_file()
-    assert "examples/prod/controller" in str(
+    assert "zf-prd-v5.yaml" == str(
         AutoresearchRunConfig().config_template
     )
 
@@ -58,7 +58,7 @@ def test_prepare_worktree_renders_v4_controller_in_blocking_mode(
         worktree=worktree,
         config_template=(
             root
-            / "examples/prod/controller/prd-task-pipeline-v4-canary.yaml"
+            / "tests/fixtures/legacy/prod/controller/prd-task-pipeline-v4-canary.yaml"
         ),
         reuse_worktree=True,
         sync_dirty=False,
@@ -455,7 +455,7 @@ def test_write_campaign_plan_outputs_json_markdown_and_script(
         output_dir=tmp_path / "plan",
         worktree_root=tmp_path / "worktrees",
         config_template=Path(
-            "examples/prod/controller/prd-task-pipeline-v4-canary.yaml"
+            "tests/fixtures/legacy/prod/controller/prd-task-pipeline-v4-canary.yaml"
         ),
         use_tmux=False,
     )
@@ -480,7 +480,7 @@ def test_write_campaign_plan_threads_review_gate_mode(tmp_path: Path) -> None:
         output_dir=tmp_path / "plan",
         worktree_root=tmp_path / "worktrees",
         config_template=Path(
-            "examples/prod/controller/prd-task-pipeline-v4-canary.yaml"
+            "tests/fixtures/legacy/prod/controller/prd-task-pipeline-v4-canary.yaml"
         ),
         use_tmux=False,
         review_gate="auto",

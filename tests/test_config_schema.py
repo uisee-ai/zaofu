@@ -194,7 +194,7 @@ def test_zf_config_has_integrations_default():
 def test_full_codex_autoresearch_template_uses_single_state_tree():
     template = (
         Path(__file__).parent.parent
-        / "examples"
+        / "tests/fixtures/legacy"
         / "tmp"
         / "zf-full-codex-autoresearch.yaml"
     )

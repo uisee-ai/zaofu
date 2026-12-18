@@ -101,3 +101,18 @@ def test_invalid_default_controller_fails_before_creating_project(tmp_path, monk
     assert response.status_code == 422, response.text
     assert response.json()["status"] == "invalid_payload"
     assert not target.exists()
+
+
+@pytest.mark.parametrize("kind,tier,writer", [("issue", "standard", "fix-lane-0"), ("prd", "light", "dev-lane-0")])
+def test_dashboard_can_create_delivery_variant(tmp_path, monkeypatch, kind, tier, writer):
+    client = _client(tmp_path, monkeypatch)
+    root = tmp_path / kind
+    response = client.post("/api/workspace/projects/init", headers={"x-zf-web-token": "test-token"},
+                           json={"root": str(root), "name": "tickets", "backend": "codex",
+                                 "kind": kind, "tier": tier, "skip_instruction_docs": True})
+    assert response.status_code == 201, response.text
+    config = load_config(root / "zf.yaml")
+    assert config.version == "5.1.0"
+    assert config.workflow.kind_routes[kind].default_tier == tier
+    assert {writer, "verify-lane-0"} <= {role.instance_id for role in config.roles}
+    assert all(role.instance_id != "planner" for role in config.roles)

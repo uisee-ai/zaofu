@@ -296,3 +296,20 @@ def test_host_probe_python_bytecode_is_outside_reviewed_worktree(case):
     result, output = _verify(root, manifest)
     assert result["exit_code"] == 0 and result["source_stable"], output
     assert not (root / "__pycache__").exists()
+
+
+def test_reader_rebuild_web_requires_operator_and_exact_failure(tmp_path, monkeypatch):
+    from tests.test_web_workflow_proposals import _client, _action_body
+
+    client, _ = _client(tmp_path, monkeypatch)
+    monkeypatch.setenv("ZF_WEB_TRUSTED_SESSION", "1")
+    path = "/api/projects/default/actions/child-rebuild"
+    headers = {"X-ZF-Web-Token": "test-token"}
+    generic = _action_body("generic", {"task_id": "T1"})
+    assert client.post(path, json=generic).status_code == 403
+    assert client.post(path, json=generic, headers=headers).status_code == 422
+    exact = _action_body("retry", dict(workflow_run_id="R", target_operation_id="op", fanout_id="f",
+                        fanout_child_id="c", active_attempt_id="a", source_event_id="never", reason="host probe"))
+    refused = client.post(path, json=exact, headers=headers)
+    assert refused.status_code == 409, refused.text
+    assert "not dispatchable" in refused.json()["reason"]

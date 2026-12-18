@@ -308,7 +308,7 @@ def test_stale_contract_results_cannot_advance_current_generation(tmp_path: Path
 
     config = load_config(
         Path(__file__).resolve().parents[2]
-        / "examples" / "prod" / "controller" / "prd-light-v3.yaml"
+        / "tests/fixtures/legacy" / "prod" / "controller" / "prd-light-v3.yaml"
     )
     state_dir = tmp_path / ".zf-stale-contract"
     config.project.root = str(tmp_path)

@@ -45,7 +45,7 @@ def test_examples_env_reanchors_installed_adapter_assets(
     monkeypatch,
 ) -> None:
     root = tmp_path / "zaofu-assets"
-    policy = root / "examples" / "prod" / "controller" / "common" / "skill-adapter-policy.yaml"
+    policy = root / "controllers" / "common" / "skill-adapter-policy.yaml"
     policy.parent.mkdir(parents=True)
     policy.write_text(
         "apiVersion: zaofu.dev/v1\n"
@@ -55,7 +55,7 @@ def test_examples_env_reanchors_installed_adapter_assets(
         encoding="utf-8",
     )
     skill = _write_skill(root / "skills", "packaged-skill")
-    monkeypatch.setenv("ZF_EXAMPLES_DIR", str(root / "examples"))
+    monkeypatch.setenv("ZF_CONTROLLERS_DIR", str(root / "controllers"))
 
     loaded = _load_adapter_policy(None)
     candidates = _canonical_zaofu_candidates("packaged-skill", seen=[])
@@ -71,9 +71,7 @@ def test_pep610_source_reanchors_noneditable_adapter_assets(
     root = tmp_path / "frozen-source"
     policy = (
         root
-        / "examples"
-        / "prod"
-        / "controller"
+        / "controllers"
         / "common"
         / "skill-adapter-policy.yaml"
     )
@@ -85,7 +83,7 @@ def test_pep610_source_reanchors_noneditable_adapter_assets(
         "spec: {profile_source: profiles.yaml}\n",
         encoding="utf-8",
     )
-    monkeypatch.delenv("ZF_EXAMPLES_DIR", raising=False)
+    monkeypatch.delenv("ZF_CONTROLLERS_DIR", raising=False)
     monkeypatch.setattr(
         adapter_resolver,
         "__file__",

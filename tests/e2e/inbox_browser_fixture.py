@@ -54,7 +54,7 @@ def main() -> None:
         writer = EventWriter(EventLog(state / "events.jsonl"))
         if args.scenario == "kanban":
             config_path.write_text((REPO / "zf.yaml").read_text(encoding="utf-8"), encoding="utf-8")
-            for name in ("examples", "skills"):
+            for name in ("controllers", "skills"):
                 (root / name).symlink_to(REPO / name, target_is_directory=True)
         else:
             config_path.write_text("version: '1.0'\nproject:\n  name: inbox-browser\n  state_dir: .zf\npreset: minimal\n")

@@ -1,6 +1,7 @@
 """Operator-reviewed host effects; never confer a task or product verdict."""
 from __future__ import annotations
 
+import errno
 import fcntl
 import os
 from pathlib import Path
@@ -176,6 +177,9 @@ def execute_action(service, *, requested, action, requested_action, payload):
         result = apply(service, payload["manifest"], approval_ref=payload.get("approval_ref", ""),
                        reviewed_digest=payload.get("reviewed_digest", ""))
     except (OSError, ValueError, KeyError, TypeError) as exc:
+        if isinstance(exc, BlockingIOError) and exc.errno == errno.EAGAIN:
+            exc = BlockingIOError("Environment is in use. Wait for the worker and local probes to release "
+                                  "the checkout, then review a fresh manifest.")
         return service._failed(requested=requested, action=action, requested_action=requested_action,
             task_id=None, reason=str(exc), status_code=409, status="host_assistance_blocked")
     service._completed(requested=requested, event=requested, action=action, requested_action=requested_action,

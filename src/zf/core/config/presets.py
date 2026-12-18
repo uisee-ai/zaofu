@@ -49,7 +49,7 @@ PRESETS: dict[str, dict] = {
         # quality_gates: leave required_checks empty here — it depends on
         # the project. Bare `pytest` / `mypy` / `ruff` would silently fail
         # if the project has no test config, no type stubs, or no linter
-        # rules. Show concrete examples in examples/safe-team.yaml.
+        # rules.
         "quality_gates": {
             "static": {"enabled": True, "required_checks": []},
         },

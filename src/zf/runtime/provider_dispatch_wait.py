@@ -37,12 +37,12 @@ def release_external_gate_delivery(
 
     row = prepared.attempt
     operation = load_workflow_operation(runtime.event_log, row["operation_id"]) or {}
-    reader_wait = (operation.get("operation_type") == "fanout_reader_child"
+    known_wait = (operation.get("operation_type") in {"fanout_reader_child", "task-stage"}
                    and operation.get("workflow_run_id") == row["run_id"]
                    and operation.get("role_instance") == row["instance_id"])
     released = task_attempt_store(runtime).release_unsent_delivery(
         str(prepared.attempt["attempt_id"]), updated_at=_now(),
-        lease_expires_at=_lease_expiry(runtime), gate_reason=reason if reader_wait else "",
+        lease_expires_at=_lease_expiry(runtime), gate_reason=reason if known_wait else "",
     )
     if not released:
         raise TaskAttemptDeliveryClaimedError(

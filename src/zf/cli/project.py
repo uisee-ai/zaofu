@@ -57,6 +57,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
             "clarified before selecting and igniting issue/prd/refactor."
         ),
     )
+    init.add_argument("--tier", choices=["standard", "light"], default="", help="Select a registered delivery controller")
     init.add_argument("--name", required=True)
     init.add_argument(
         "--description",
@@ -291,10 +292,10 @@ def init_flow_project(
     if kind == "prd" and not config_target_root:
         config_target_root = "."
     if controller_id:
-        from zf.cli.project_controller import draft_project_controller
+        from zf.cli.project_controller import PROJECT_CONTROLLERS, draft_project_controller
 
-        if kind != "prd":
-            raise ValueError("registered project controller requires kind=prd")
+        if PROJECT_CONTROLLERS.get(controller_id) != kind:
+            raise ValueError("registered project controller does not match project kind")
         docs = draft_project_controller(
             controller_id=controller_id, project_root=project_root, project_name=name,
             project_description=description, backend=backend, verify_backend=verify_backend,
@@ -333,12 +334,9 @@ def init_flow_project(
         yaml.safe_dump_all(docs, sort_keys=False, allow_unicode=True),
         encoding="utf-8",
     )
-    from zf.core.profile.apply import materialize_config_skills, materialize_flow_assets
+    from zf.core.profile.apply import materialize_project_assets
 
-    materialized_assets = (
-        materialize_flow_assets(controller_id, project_root, config_path=yaml_path)
-        if controller_id else materialize_config_skills(yaml_path, project_root)
-    )
+    materialized_assets = materialize_project_assets(controller_id, project_root)
     result = ProjectInitializer(workspace=workspace).initialize(
         cwd=project_root,
         force=force,
@@ -574,6 +572,8 @@ def _create_initial_project_commit(project_root: Path, *, state_dir: Path) -> No
 
 
 def _run_project_init(args: argparse.Namespace) -> int:
+    from zf.cli.project_controller import delivery_controller
+
     workspace_register = None
     if args.no_workspace_register:
         workspace_register = False
@@ -582,6 +582,7 @@ def _run_project_init(args: argparse.Namespace) -> int:
     try:
         payload = init_flow_project(
             kind=args.kind,
+            controller_id=delivery_controller(args.kind, args.tier),
             name=args.name,
             project_root=args.root,
             description=args.description,

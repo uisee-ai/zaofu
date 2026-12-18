@@ -430,3 +430,31 @@ def test_candidate_verifier_gets_its_assigned_optional_matrix_only(tmp_path, mon
         assert matrix_reads == (["$.commands[0]"] if role == "reader-a" else [])
     with pytest.raises(ValueError, match="unbound"):
         candidate_reader_assignments.scope_plan_reads([], assignments[0], runtime.state_dir)
+
+
+@pytest.mark.parametrize("case", ["issue", "missing", "overlap", "prd", "unknown"])
+def test_issue_candidate_accepts_compiled_regression_reader_only_when_independent(tmp_path, monkeypatch, case):
+    from pathlib import Path
+    from zf.core.config.loader import load_config
+    from zf.runtime import candidate_reader_assignments
+
+    runtime = _scoped_project(tmp_path, monkeypatch)
+    trigger = runtime.event_log.read_all()[-1]
+    kind = "prd" if case == "prd" else "issue"
+    runtime.config = load_config(Path(__file__).resolve().parents[1] / f"zf-{kind}-v5.yaml")
+    meta = runtime.config.workflow.flow_metadata
+    if kind == "issue":
+        assert meta["post_verify_discovery"] == "regression_impact"
+    else:
+        meta["post_verify_discovery"] = "regression_impact"
+    if case == "unknown":
+        meta["post_verify_discovery"] = "custom"
+    discovery = next(s for s in runtime.config.workflow.stages if s.id == f"{kind}-post-verify-discovery")
+    if case == "missing":
+        runtime.config.workflow.stages.remove(discovery)
+    if case == "overlap":
+        discovery.roles = ["verify-lane-0"]
+    spec = {"flow_kind": kind, "candidate_reader_assignments": [{"role_instance": "verify-lane-0"}]}
+    monkeypatch.setattr(candidate_reader_assignments, "assigned_spec", lambda *_: spec)
+    stages = candidate_reader_stages(runtime, trigger)
+    assert [s.roles for s in stages] == ([["verify-lane-0"]] if case == "issue" else [])

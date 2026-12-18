@@ -1,7 +1,6 @@
-"""Project bindings for the Dashboard's versioned PRD controller template."""
+"""Project bindings for versioned delivery controller templates."""
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -9,10 +8,23 @@ import yaml
 
 from zf.cli.flow_draft_support import default_tmux_session
 from zf.core.profile.detector import declared_profile, detect
-from zf.core.profile.flows import read_flow_yaml
+from zf.core.profile.flows import bind_controller_backend, read_flow_yaml
 from zf.core.profile.schema import ProjectProfile
 
 DEFAULT_PROJECT_CONTROLLER = "zaofu-prd-v5-production-codex"
+ISSUE_CONTROLLER = "zaofu-issue-v5-production-codex"
+LIGHT_CONTROLLER = "zaofu-prd-light-v5-production-codex"
+PROJECT_CONTROLLERS = {DEFAULT_PROJECT_CONTROLLER: "prd", LIGHT_CONTROLLER: "prd", ISSUE_CONTROLLER: "issue"}
+
+
+def delivery_controller(kind: str, tier: str, *, default_prd: bool = False) -> str:
+    if tier and (kind, tier) not in {("prd", "light"), ("prd", "standard"), ("issue", "standard")}:
+        raise ValueError("Unsupported delivery tier for this project kind")
+    if kind == "issue":
+        return ISSUE_CONTROLLER
+    if kind == "prd" and (default_prd or tier):
+        return LIGHT_CONTROLLER if tier == "light" else DEFAULT_PROJECT_CONTROLLER
+    return ""
 
 
 def draft_project_controller(
@@ -21,51 +33,30 @@ def draft_project_controller(
     state_dir: str = "", lanes: int = 0, source_ref: str = "", target_root: str = "",
     stack: str = "", surface: str = "",
 ) -> list[dict[str, Any]]:
-    if controller_id != DEFAULT_PROJECT_CONTROLLER:
+    if controller_id not in PROJECT_CONTROLLERS:
         raise ValueError("unsupported project controller")
     content = read_flow_yaml(controller_id)
     if content is None:
-        raise ValueError("registered PRD v5 project controller is unavailable")
+        raise ValueError("registered delivery v5.1 project controller is unavailable")
     docs = list(yaml.safe_load_all(content))
-    flow = next(d["spec"] for d in docs if d["kind"] == "PrdFlow")
+    issue = controller_id == ISSUE_CONTROLLER
+    family = "IssueFlow" if issue else "PrdFlow"
+    flow = next(d["spec"] for d in docs if d["kind"] == family)
     spec = next(d["spec"] for d in docs if d["kind"] == "ZfConfig")
     if lanes and lanes != flow["lanes"]:
-        raise ValueError("PRD v5 initialization preserves its lane pools; revise the Workflow configuration after initialization")
-    flow.update(backend=backend, targetRoot=target_root or ".")
+        raise ValueError("delivery v5.1 initialization preserves its lane pools; revise the Workflow configuration after initialization")
+    flow["targetRoot"] = target_root or "."
     if source_ref:
-        flow["prdRef"] = source_ref
-    if verify_backend:
-        flow["verifyBackend"] = verify_backend
-    if backend != "codex" or verify_backend:
-        # A Codex model must not be sent to a Claude primary or verify lane.
-        # Mixed teams use each provider's default until an explicit revision.
-        flow["roleDefaults"].pop("model", None)
+        flow["issueRef" if issue else "prdRef"] = source_ref
+    bind_controller_backend(flow, spec, backend, verify_backend)
     spec["project"] = {
         "name": project_name, "description": project_description,
         "state_dir": state_dir or f".zf-{project_name}",
     }
     spec["session"] = {"tmux_session": f"${{ZF_TMUX_SESSION:-{default_tmux_session(project_name)}}}"}
-    for role in (spec["orchestrator"], *spec.get("roles", [])):
-        if role.get("backend") != backend:
-            role.pop("model", None)
-        role["backend"] = backend
-    runtime = spec["runtime"]
-    manager = runtime["run_manager"]
-    manager["backend"] = backend
-    if backend != "codex":
-        for auxiliary in (manager.get("resident_agent", {}), manager.get("source_repair", {}), runtime.get("evolution", {})):
-            if (auxiliary.get("backend") or backend) != "codex":
-                auxiliary.pop("model", None)
-    branch = subprocess.run(
-        ["git", "-C", str(project_root), "symbolic-ref", "--short", "HEAD"],
-        capture_output=True, text=True, timeout=10,
-    )
-    branch_name = branch.stdout.strip() if branch.returncode == 0 else "main"
-    runtime["git"].update(candidate_base_ref=branch_name, ship_target_branch=branch_name)
-    runtime["workdirs"]["provision_paths"] = [
-        path for path in runtime["workdirs"].get("provision_paths", [])
-        if (project_root / path).exists()
-    ]
+    from zf.core.profile.flows import bind_project_runtime
+
+    bind_project_runtime(spec, project_root)
     profile = declared_profile(stack, surface) if stack else (
         detect(project_root) if project_root.is_dir() else ProjectProfile()
     )

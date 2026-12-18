@@ -1032,9 +1032,9 @@ spec:
     def test_prod_controller_flows_enable_writer_workdirs(self):
         root = Path(__file__).parent.parent
         for relative in (
-            "examples/prod/controller/prd-fanout-v3.yaml",
-            "examples/prod/controller/issue-fanout-v3.yaml",
-            "examples/prod/controller/refactor-lane-v3.yaml",
+            "tests/fixtures/legacy/prod/controller/prd-fanout-v3.yaml",
+            "tests/fixtures/legacy/prod/controller/issue-fanout-v3.yaml",
+            "tests/fixtures/legacy/prod/controller/refactor-lane-v3.yaml",
         ):
             cfg = load_config(root / relative)
             assert cfg.runtime.workdirs.enabled is True, relative
@@ -1047,7 +1047,7 @@ spec:
             ), relative
             assert any(
                 source.name == "zaofu-skills"
-                and source.path == "../../../skills"
+                and source.path == "../../../../../skills"
                 for source in cfg.skill_sources
             ), relative
             assert not any(
@@ -1058,14 +1058,14 @@ spec:
                 assert not leaked, (
                     f"{relative}:{role.name} 仍引用已退役 agent-skills 名 {sorted(leaked)}"
                 )
-            if relative == "examples/prod/controller/issue-fanout-v3.yaml":
+            if relative == "tests/fixtures/legacy/prod/controller/issue-fanout-v3.yaml":
                 triage = next(role for role in cfg.roles if role.name == "issue-triage")
                 fix = next(role for role in cfg.roles if role.name == "fix-lane-0")
                 verify = next(role for role in cfg.roles if role.name == "verify-lane-0")
                 assert triage.skills == ["zf-yoke-planner-role-context"]
                 assert fix.skills == ["zf-yoke-dev-worker-role-context"]
                 assert verify.skills == ["zf-yoke-test-evaluator-role-context"]
-            if relative == "examples/prod/controller/prd-fanout-v3.yaml":
+            if relative == "tests/fixtures/legacy/prod/controller/prd-fanout-v3.yaml":
                 scan = next(role for role in cfg.roles if role.name == "product-scan")
                 planner = next(role for role in cfg.roles if role.name == "planner")
                 dev = next(role for role in cfg.roles if role.name == "dev-lane-0")
@@ -1074,7 +1074,7 @@ spec:
                 assert planner.skills == ["zf-yoke-planner-role-context"]
                 assert dev.skills == ["zf-yoke-dev-worker-role-context"]
                 assert verify.skills == ["zf-yoke-test-evaluator-role-context"]
-            if relative == "examples/prod/controller/refactor-lane-v3.yaml":
+            if relative == "tests/fixtures/legacy/prod/controller/refactor-lane-v3.yaml":
                 scan = next(role for role in cfg.roles if role.name == "scan-contract")
                 plan = next(role for role in cfg.roles if role.name == "refactor-plan-synth")
                 dev = next(role for role in cfg.roles if role.name == "dev-lane-0")
@@ -1100,7 +1100,7 @@ spec:
             "prd-light-v3.yaml",
             "prd-light-v3-claude.yaml",
         )
-        controller = root / "examples" / "prod" / "controller"
+        controller = root / "tests/fixtures/legacy" / "prod" / "controller"
 
         for filename in standard:
             cfg = load_config(controller / filename)

@@ -105,7 +105,7 @@ def test_batch_resume_checks_frozen_identity_before_dispatch(tmp_path, field, va
     checkpoint, = build_workflow_batch_resume_checkpoints(tmp_path)
     dispatched = []
     result = apply_workflow_resume(
-        tmp_path, load_config(Path("examples/prod/controller/prd-fanout-v3.yaml")),
+        tmp_path, load_config(Path("tests/fixtures/legacy/prod/controller/prd-fanout-v3.yaml")),
         checkpoint_id=checkpoint.checkpoint_id, gate_dispatcher=dispatched.append,
     )
     emitted = [event for event in log.read_all()[len(rows):] if event.type == "candidate.ready"]
@@ -196,7 +196,7 @@ def test_batch_resume_checks_history_when_freeze_id_is_absent(tmp_path, receipt_
     assert not checkpoint.freeze_id and checkpoint.candidate_snapshot_event_id == native.id
     dispatched = []
     result = apply_workflow_resume(
-        tmp_path, load_config(Path("examples/prod/controller/prd-fanout-v3.yaml")),
+        tmp_path, load_config(Path("tests/fixtures/legacy/prod/controller/prd-fanout-v3.yaml")),
         checkpoint_id=checkpoint.checkpoint_id, gate_dispatcher=dispatched.append,
     )
     if receipt_kind == "pre_freeze":
@@ -231,7 +231,7 @@ def test_batch_resume_traces_kernel_retries_to_exact_originless_freeze(tmp_path,
     assert checkpoint.candidate_snapshot_event_id == wrapper.id
     dispatched = []
     result = apply_workflow_resume(
-        tmp_path, load_config(Path("examples/prod/controller/prd-fanout-v3.yaml")),
+        tmp_path, load_config(Path("tests/fixtures/legacy/prod/controller/prd-fanout-v3.yaml")),
         checkpoint_id=checkpoint.checkpoint_id, gate_dispatcher=dispatched.append,
     )
     if route == "kernel":

@@ -139,7 +139,7 @@ def test_recommend_build_maps_to_prd_flow(tmp_path):
     web.mkdir()
     _node_pkg(web, deps={"react": "^18"}, scripts={"test": "vitest"})
     r = recommend(detect(tmp_path), "build")
-    assert r.archetype == "prd-fanout-v3-claude"  # controller v3 flow (claude default)
+    assert r.archetype == "zaofu-prd-v5-production-claude"  # versioned flow (Claude default)
     assert r.catalog == "flow" and r.backend == "claude"
     assert r.harness_profile == "strict"
     assert "ruff check ." in r.required_checks and "npm test" in r.required_checks
@@ -147,7 +147,7 @@ def test_recommend_build_maps_to_prd_flow(tmp_path):
 
 def test_recommend_backend_codex_flow(tmp_path):
     _py_repo(tmp_path)
-    assert recommend(detect(tmp_path), "build", backend="codex").archetype == "prd-fanout-v3-codex"
+    assert recommend(detect(tmp_path), "build", backend="codex").archetype == "zaofu-prd-v5-production-codex"
 
 
 def test_recommend_empty_minimal(tmp_path):
@@ -164,7 +164,7 @@ def test_recommend_hobby_lightweight_minimal(tmp_path):
 
 def test_recommend_intent_review_issue_flow(tmp_path):
     _py_repo(tmp_path)
-    assert recommend(detect(tmp_path), "review").archetype == "issue-fanout-v3-claude"
+    assert recommend(detect(tmp_path), "review").archetype == "zaofu-issue-v5-production-claude"
 
 
 def test_recommend_intent_refactor_flow_strict(tmp_path):

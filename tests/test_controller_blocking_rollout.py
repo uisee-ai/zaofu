@@ -62,7 +62,7 @@ PILOT_CONTROLLER_CONFIGS = {
 @pytest.mark.parametrize("name", CONTROLLER_CONFIGS)
 def test_production_controllers_pin_blocking_artifact_handoff(name: str) -> None:
     root = Path(__file__).resolve().parents[1]
-    config = load_config(root / "examples" / "prod" / "controller" / name)
+    config = load_config(root / "tests/fixtures/legacy" / "prod" / "controller" / name)
 
     assert config.workflow.flow_metadata["result_protocol"]["mode"] == "blocking"
     assert config.workflow.flow_metadata["artifact_package"]["mode"] == "blocking"
@@ -82,7 +82,7 @@ def test_production_controllers_pin_blocking_artifact_handoff(name: str) -> None
 def test_codex_controllers_pin_file_based_semantic_submit(name: str) -> None:
     root = Path(__file__).resolve().parents[1]
     config = load_config(
-        root / "examples" / "prod" / "controller" / name
+        root / "tests/fixtures/legacy" / "prod" / "controller" / name
     )
 
     assert config.workflow.flow_metadata["result_protocol"][
@@ -100,7 +100,7 @@ def test_codex_controllers_pin_file_based_semantic_submit(name: str) -> None:
 @pytest.mark.parametrize("name", GENERAL_CONTROLLER_CONFIGS)
 def test_general_controllers_pin_verified_artifact_delivery(name: str) -> None:
     root = Path(__file__).resolve().parents[1]
-    config = load_config(root / "examples" / "prod" / "controller" / name)
+    config = load_config(root / "tests/fixtures/legacy" / "prod" / "controller" / name)
     metadata = config.workflow.flow_metadata
 
     assert metadata["result_protocol"] == {
@@ -118,7 +118,7 @@ def test_general_controllers_pin_verified_artifact_delivery(name: str) -> None:
 @pytest.mark.parametrize("name", ALL_CONTROLLER_CONFIGS)
 def test_production_controllers_allow_long_horizon_with_cost_and_usage_guards(name: str) -> None:
     root = Path(__file__).resolve().parents[1]
-    config = load_config(root / "examples" / "prod" / "controller" / name)
+    config = load_config(root / "tests/fixtures/legacy" / "prod" / "controller" / name)
 
     assert config.workflow.run_limits.timeout_seconds == 0
     assert config.workflow.run_limits.token_budget == 10_000_000
@@ -140,7 +140,7 @@ def test_production_controllers_allow_long_horizon_with_cost_and_usage_guards(na
 @pytest.mark.parametrize("name", CODEX_CONTROLLER_CONFIGS)
 def test_codex_controllers_pin_bounded_reasoning_effort(name: str) -> None:
     root = Path(__file__).resolve().parents[1]
-    config = load_config(root / "examples" / "prod" / "controller" / name)
+    config = load_config(root / "tests/fixtures/legacy" / "prod" / "controller" / name)
 
     assert all(
         role.model_reasoning_effort == "high"
@@ -159,7 +159,7 @@ def test_blocking_pilot_round_trips_through_rendered_config(
     flow_kind: str,
 ) -> None:
     root = Path(__file__).resolve().parents[1]
-    source = root / "examples" / "prod" / "controller" / name
+    source = root / "tests/fixtures/legacy" / "prod" / "controller" / name
     rendered_path = tmp_path / name
     rendered_path.write_text(
         yaml.safe_dump(
@@ -197,17 +197,17 @@ def test_blocking_pilots_are_not_default_catalog_routes(monkeypatch) -> None:
         "prd-fanout-v3-oa-pilot-codex",
         "refactor-lane-v3-oa-pilot-codex",
     ):
-        assert catalog[flow_id]["preferred"] is False
+        assert flow_id not in catalog
 
-    assert flow_id_for_intent("build", "codex") == "prd-fanout-v3-codex"
-    assert flow_id_for_intent("maintain", "codex") == "issue-fanout-v3-codex"
+    assert flow_id_for_intent("build", "codex") == "zaofu-prd-v5-production-codex"
+    assert flow_id_for_intent("maintain", "codex") == "zaofu-issue-v5-production-codex"
     assert flow_id_for_intent("refactor", "codex") == "refactor-lane-v3-codex"
 
 
 def test_claude_refactor_critic_does_not_require_unwritable_result_file() -> None:
     root = Path(__file__).resolve().parents[1]
     config = load_config(
-        root / "examples" / "prod" / "controller"
+        root / "tests/fixtures/legacy" / "prod" / "controller"
         / "refactor-lane-v3-claude.yaml"
     )
 
@@ -221,7 +221,7 @@ def test_run_contract_records_controller_artifact_package_mode(
     tmp_path: Path,
 ) -> None:
     root = Path(__file__).resolve().parents[1]
-    config_path = root / "examples/prod/controller/prd-light-v3.yaml"
+    config_path = root / "tests/fixtures/legacy/prod/controller/prd-light-v3.yaml"
     config = load_config(config_path)
 
     contract = build_run_contract(

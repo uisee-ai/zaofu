@@ -238,7 +238,7 @@ required reads, result artifacts, or Completion Gate:
 - profile, operation, attempt, lease, workspace, session, and generation must all be current.
 
 Only explicit profiles such as
-`examples/prod/controller/*-task-pipeline-v4-canary*.yaml` may enable this path.
+`tests/fixtures/legacy/prod/controller/*-task-pipeline-v4-canary*.yaml` may enable this path.
 They declare `preferred: false` and default `ZF_TASK_PIPELINE_MODE` to `shadow`.
 Switching to `blocking` is still a canary; the current rollout decision is
 NO-GO and must not replace ordinary v3 routes.

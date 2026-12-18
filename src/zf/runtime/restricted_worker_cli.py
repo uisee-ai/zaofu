@@ -6,6 +6,7 @@ submission commands, worker liveness and assistance requests. Never forward a sh
 """
 from __future__ import annotations
 
+import errno
 import fcntl
 import hmac
 import json
@@ -131,25 +132,41 @@ def _sign(key: bytes, nonce: str, argv: list[str], body: str) -> str:
 
 
 def request(pipe: Path, argv: list[str], body: str) -> list:
+    flags = os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW
     key = Path(os.environ[_key(argv)]).read_bytes()
+    # Reconnect only before opening the FIFO. Never repeat a partial write
+    # or a missing reply. Bind reconnect signatures to this server incarnation.
+    try:
+        fd = os.open(pipe, flags)
+    except OSError as exc:
+        if exc.errno not in (errno.ENXIO, errno.ENOENT):
+            raise
+        from zf.runtime.restricted_worker_reconnect import replacement_pipe
+        pipe = replacement_pipe(pipe)
+        fd = os.open(pipe, flags)
+        key = hmac.digest(key, pipe.parent.name.encode(), "sha256")
+    with os.fdopen(fd, "wb", buffering=0) as out:
+        return _exchange(out, pipe, key, argv, body)
+
+
+def _exchange(out, pipe: Path, key: bytes, argv: list[str], body: str) -> list:
     nonce = secrets.token_hex(16)
     frame = json.dumps([nonce, argv, body, _sign(key, nonce, argv, body)]).encode() + b"\n"
     if len(frame) > _LIMIT:
         raise ValueError("worker request too large")
     deadline = time.monotonic() + 90
     # Serialize clients per launch. The reader never takes this advisory lock.
-    with os.fdopen(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "wb", buffering=0) as out:
-        fcntl.flock(out, fcntl.LOCK_EX)
-        remaining = memoryview(frame)
-        while remaining:
-            if not select.select([], [out], [], max(0, deadline - time.monotonic()))[1]:
-                raise TimeoutError("worker pipe unavailable")
-            remaining = remaining[os.write(out.fileno(), remaining):]
-        reply = pipe.parent / nonce
-        while time.monotonic() < deadline:
-            if reply.is_file():
-                return json.loads(reply.read_text(encoding="utf-8"))
-            time.sleep(.04)
+    fcntl.flock(out, fcntl.LOCK_EX)
+    remaining = memoryview(frame)
+    while remaining:
+        if not select.select([], [out], [], max(0, deadline - time.monotonic()))[1]:
+            raise TimeoutError("worker pipe unavailable")
+        remaining = remaining[os.write(out.fileno(), remaining):]
+    reply = pipe.parent / nonce
+    while time.monotonic() < deadline:
+        if reply.is_file():
+            return json.loads(reply.read_text(encoding="utf-8"))
+        time.sleep(.04)
     raise TimeoutError("worker reply missing; check the operation before retrying")
 
 
@@ -176,7 +193,7 @@ def bind_worker_pipe(role: RoleConfig, assignments: list[str]) -> None:
         assignments.append(f"{PIPE_ENV}={pipe}")
 
 
-def start_worker_pipe(root: Path, state: Path, identity: dict[str, str]) -> Path:
+def start_worker_pipe(root: Path, state: Path, identity: dict[str, str], *, reconnected: bool = False) -> Path:
     keys = {name: Path(identity[name]).read_bytes() for name in _KEYS}
     env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LC_ALL") if k in os.environ}
     env.update({k: identity[k] for k in ("ZF_ROLE_INSTANCE", "ZF_ROLE_NAME", "ZF_ROLE_BACKEND") if k in identity})
@@ -185,6 +202,8 @@ def start_worker_pipe(root: Path, state: Path, identity: dict[str, str]) -> Path
     parent.mkdir(exist_ok=True)
     directory = tempfile.TemporaryDirectory(dir=parent, prefix="worker-cli-")
     pipe = Path(directory.name) / "request"
+    signing = {k: hmac.digest(v, pipe.parent.name.encode(), "sha256") if reconnected else v
+               for k, v in keys.items()}
     os.mkfifo(pipe, 0o600)
     reader = os.open(pipe, os.O_RDWR | os.O_NONBLOCK | os.O_NOFOLLOW)
 
@@ -213,7 +232,7 @@ def start_worker_pipe(root: Path, state: Path, identity: dict[str, str]) -> Path
                     continue
                 try:
                     if not isinstance(body, str) or not hmac.compare_digest(
-                            signature, _sign(keys[_key(argv)], nonce, argv, body)):
+                            signature, _sign(signing[_key(argv)], nonce, argv, body)):
                         raise ValueError("invalid worker signature")
                     action = _validated(argv, state, role=env["ZF_ROLE_INSTANCE"])
                     if not current():

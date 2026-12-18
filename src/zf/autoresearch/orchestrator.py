@@ -65,7 +65,7 @@ FATAL_EVENT_TYPES = frozenset({
 })
 
 DEFAULT_CONTROLLER_TEMPLATE = Path(
-    "examples/prod/controller/prd-task-pipeline-v4-canary.yaml"
+    "zf-prd-v5.yaml"
 )
 DEFAULT_FLOW_SOURCE_REF = "docs/prd/autoresearch.md"
 

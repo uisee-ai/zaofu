@@ -276,7 +276,7 @@ all admitted Task receipts
 
 v4 的 `verify_admitted` 默认是零 Agent turn 的机械准入；高风险 `risk_review` 是独立、默认关闭的
 canary。局部 Task 通过不能替代 frozen exact Candidate 的全局签收，partial Candidate 禁止
-auto-ship。当前可用示例位于 `examples/prod/controller/*-task-pipeline-v4-canary*.yaml`，且
+auto-ship。当前可用示例位于 `tests/fixtures/legacy/prod/controller/*-task-pipeline-v4-canary*.yaml`，且
 `preferred: false`。
 
 ### 受控动态 Workflow

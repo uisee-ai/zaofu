@@ -40,7 +40,7 @@ from zf.web.projections.workflow_graph import (
 
 
 ROOT = Path(__file__).resolve().parents[1]
-LEGACY_EXAMPLES = ROOT / "examples" / "tmp"
+LEGACY_EXAMPLES = ROOT / "tests/fixtures/legacy" / "tmp"
 
 
 def test_controller_profiles_project_thin_judge_and_goal_terminal() -> None:
@@ -49,7 +49,7 @@ def test_controller_profiles_project_thin_judge_and_goal_terminal() -> None:
         "prd-fanout-v3.yaml",
         "refactor-lane-v3.yaml",
     ):
-        config = load_config(ROOT / "examples" / "prod" / "controller" / name)
+        config = load_config(ROOT / "tests/fixtures/legacy" / "prod" / "controller" / name)
 
         assert _workflow_judge_configured(config) is True, name
         assert _workflow_terminal_success_event(config) == "run.goal.completed", name

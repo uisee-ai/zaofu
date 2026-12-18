@@ -53,18 +53,30 @@ def apply_project_notes(claude_md_path: str | Path, text: str, *, write: bool = 
 
 
 def materialize_zf_yaml(
-    archetype: str, project_name: str, recommendation: Recommendation
+    archetype: str, project_name: str, recommendation: Recommendation, *, project_root: Path | None = None,
 ) -> str:
     """Materialize a zf.yaml from the recommended archetype.
 
-    A validated prod *flow* is copied verbatim (env-parameterised, no templating);
-    a lightweight *preset* is generated and gets the stack overlay injected.
+    Bind project-aware controllers to their checkout and inject the selected static checks.
     """
     from zf.core.profile.flows import is_flow_id, read_flow_yaml
 
     if is_flow_id(archetype):
         text = read_flow_yaml(archetype)
         if text is not None:
+            if archetype.startswith("zaofu-") and "-v5-production-" in archetype:
+                flow, config = yaml.safe_load_all(text)
+                spec = config["spec"]
+                spec["project"]["name"] = project_name
+                spec["quality_gates"]["static"]["required_checks"] = list(recommendation.required_checks)
+                if project_root is not None:
+                    from zf.core.profile.flows import bind_project_runtime
+
+                    bind_project_runtime(spec, project_root)
+                else:
+                    spec["runtime"]["git"].update(candidate_base_ref="HEAD", ship_target_branch="")
+                    spec["runtime"]["workdirs"]["provision_paths"] = []
+                return yaml.safe_dump_all([flow, config], sort_keys=False)
             return _flow_yaml_with_required_checks(
                 text, recommendation.required_checks,
             )
@@ -155,6 +167,13 @@ def materialize_flow_assets(
         "skills": copied_skills,
         "rewrote_skill_sources": rewrote or rewrote_profiles,
     }
+
+
+def materialize_project_assets(controller_id: str, root: Path) -> dict:
+    """Vendor a registered package or resolve the embedded draft's skills."""
+    if controller_id:
+        return materialize_flow_assets(controller_id, root)
+    return materialize_config_skills(root / "zf.yaml", root)
 
 
 def materialize_config_skills(
@@ -381,7 +400,7 @@ def _copy_flow_skills(source_path: Path, config_path: Path, target_root: Path) -
 
 
 def _source_skill_roots(source_path: Path) -> list[Path]:
-    roots = [source_path.parent / "skills", source_path.parent / "../../../skills", source_path.parent / "../../skills"]
+    roots = [source_path.parent / "skills", source_path.parent / "../skills", source_path.parent / "../../../skills", source_path.parent / "../../skills"]
     return [root.resolve() for root in roots if root.exists()]
 
 

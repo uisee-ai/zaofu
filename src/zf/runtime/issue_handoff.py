@@ -82,11 +82,16 @@ def issue_preparation(service: Any, payload: dict) -> dict:
         base = git_read(service.project_root, "rev-parse", "--verify", task.contract.handoff_snapshot_ref)
         if base.returncode or base.stdout.strip() != context["base_commit"]:
             raise ValueError("Handoff baseline changed")
-    from zf.runtime.light_flow import light_flow_metadata
+    from zf.core.workflow.flow_metadata import flow_metadata_for
 
-    metadata = light_flow_metadata(service.config, flow_kind="issue")
-    if not metadata or metadata.get("flow_kind") != "issue":
-        raise ValueError("issue_light_route_required")
+    metadata = flow_metadata_for(service.config, "issue")
+    pipeline = metadata.get("task_pipeline") or {}
+    light = metadata.get("topology") == "light"
+    if metadata.get("flow_kind") != "issue" or not (light or pipeline.get("mode") == "blocking"):
+        raise ValueError("issue_delivery_route_required")
+    # Only a synthetic single slice has an unambiguous writer for a dirty patch.
+    if patch and not light:
+        raise ValueError("issue_patch_requires_pinned_light_writer")
     from zf.runtime.task_pipeline_reconciler import task_pipeline_any_blocking
     from zf.runtime.workflow_frontier_owner import normal_frontier_owner
 

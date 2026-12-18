@@ -137,3 +137,32 @@ def test_bound_task_map_decisions_take_precedence_over_display_table(tmp_path):
     decision = next(row for row in packet["sections"] if row["id"] == "decisions")
     assert decision["status"] == "ready"
     assert decision["counts"] == {"pending": 0, "blocking": 0}
+
+
+@pytest.mark.parametrize("kind,required,expected", [
+    ("dom", True, True), ("interaction", True, True), ("visual", True, True),
+    ("api", True, False), ("cli", True, False), ("dom", False, False),
+])
+def test_review_surfaces_only_mandatory_ui_observations(tmp_path, kind, required, expected):
+    _, kwargs = _packet(tmp_path, ["R1"], ["R1"])
+    path = tmp_path / "product_acceptance_spec.json"
+    check = {"observation_kind": kind, "mandatory": required}
+    path.write_text(json.dumps({"user_journeys": [
+        {"assertions": [check]}, {"mandatory": False, "assertions": [{"observation_kind": "visual"}]},
+    ]}))
+    item = next(row for row in kwargs["artifacts"] if row["name"] == "product_acceptance_spec")
+    item["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    packet = build_review_packet(tmp_path, **kwargs, markdown="# Plan", preview_bundle={})
+    dossier = render_human_review_dossier(tmp_path, **kwargs, status="pending", review_packet=packet)
+    assert ("审批前核对界面取证" in dossier) == expected
+    if expected:
+        assert "有 1 项必验界面断言" in dossier
+        assert "同版端到端命令" in dossier
+
+
+@pytest.mark.parametrize("kind", ["prd", "issue", "refactor"])
+def test_plan_guidance_scopes_browser_host_evidence_to_delivery_flows(kind):
+    from zf.runtime.plan_port_briefing import plan_port_contract_lines
+
+    guidance = " ".join(plan_port_contract_lines(flow_kind=kind))
+    assert ("For mandatory browser journeys" in guidance) == (kind in {"prd", "issue"})
