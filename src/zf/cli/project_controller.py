@@ -13,6 +13,7 @@ from zf.core.profile.flows import read_flow_yaml
 from zf.core.profile.schema import ProjectProfile
 
 DEFAULT_PROJECT_CONTROLLER = "zaofu-prd-v5-production-codex"
+PROJECT_CONTROLLERS = (DEFAULT_PROJECT_CONTROLLER, "zaofu-prd-v5-2-production-codex")
 
 
 def draft_project_controller(
@@ -21,7 +22,7 @@ def draft_project_controller(
     state_dir: str = "", lanes: int = 0, source_ref: str = "", target_root: str = "",
     stack: str = "", surface: str = "",
 ) -> list[dict[str, Any]]:
-    if controller_id != DEFAULT_PROJECT_CONTROLLER:
+    if controller_id not in PROJECT_CONTROLLERS:
         raise ValueError("unsupported project controller")
     content = read_flow_yaml(controller_id)
     if content is None:

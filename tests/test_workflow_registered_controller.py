@@ -327,3 +327,65 @@ def test_registered_prd_prepare_freezes_project_run_board_in_proposal(assembly, 
     expected = {"enabled": enabled, "silence_seconds": 83}
     assert snapshot["config"]["workflow"]["_flow_metadata"]["run_board_policy"] == expected
     assert snapshot["compiled_graph"]["run_board_policy"] == expected
+
+
+@pytest.mark.parametrize("approved", [False, True])
+def test_v52_installed_and_registered_controllers_agree(assembly, approved):
+    from zf.cli.project import init_flow_project
+    from zf.runtime.workflow_controller_candidate import materialize_controller_candidate
+
+    base, _, _, result, _ = assembly
+    controller = "zaofu-prd-v5-2-production-codex"
+    entry = controller_catalog()[controller]
+    result["completion_profile"] = entry["completion_profile"]
+    params = result["short_flow_spec"]["parameters"]
+    params.update(controller_id=controller, controller_digest=entry["digest"])
+    routing = {
+        "prd_readiness": "approved", "plan_mode": "task_map_only",
+        "skip_scan": True, "change_surface": "library",
+        "plan_review": {"mode": "none", "reason": "approved PRD with numbered checks"},
+    } if approved else {"prd_readiness": "raw", "skip_scan": False}
+    params.update(routing)
+    _, _, registered = _candidate(assembly)
+    installed = base.parent / "new-project"
+    init_flow_project(
+        kind="prd", controller_id=controller, name="parcel", project_root=installed,
+        state_dir=".parcel", create_root=True, git_init=True, workspace_register=False,
+        with_instruction_docs=False,
+    )
+    initial = load_config(installed / "zf.yaml")
+    assert initial.version == "5.2.0" and initial.project.state_dir == ".parcel"
+    assert initial.workflow.flow_metadata["plan_mode"] == "full"
+    assert all((installed / "skills" / name / "SKILL.md").is_file()
+               for role in initial.roles for name in role.skills)
+    direct = materialize_controller_candidate(
+        base_path=installed / "zf.yaml", request_id="parcel-routing",
+        short_spec={"flow_family": "PrdFlow", "parameters": routing},
+    )
+    for config in [load_config(registered), load_config(direct)]:
+        assert config.version == "5.2.0"
+        meta = config.workflow.flow_metadata
+        assert meta["prd_readiness"] == routing["prd_readiness"]
+        assert meta["skip_scan"] is approved
+        assert meta["plan_mode"] == ("task_map_only" if approved else "full")
+        plan = next(stage for stage in config.workflow.stages if stage.id == "prd-plan")
+        assert plan.roles == (["orchestrator"] if approved else ["planner"])
+        assert ("planner" in {role.name for role in config.roles}) is (not approved)
+        if approved:
+            assert meta["change_surface"] == "library"
+            assert meta["plan_review"]["mode"] == "none"
+            prompt = " ".join(plan.criteria.instructions)
+            for field in ("plan_input_selection", "task-plan-input-selection.v1",
+                          "task-verify", "real_e2e_matrix", "stage_skills_required"):
+                assert field in prompt
+
+
+def test_unapproved_prd_cannot_self_select_task_map_compilation(assembly):
+    from zf.runtime.workflow_controller_candidate import apply_prd_routing
+
+    for routing in ({"plan_mode": "task_map_only"}, {"prd_readiness": "raw", "plan_mode": "task_map_only"}):
+        with pytest.raises(ValueError, match="approved PRD"):
+            apply_prd_routing({}, routing)
+    assembly[3]["short_flow_spec"]["parameters"].update(plan_mode="task_map_only")
+    with pytest.raises((ValueError, WorkflowProposalError, WorkflowSynthesisError), match="approved PRD"):
+        _candidate(assembly)

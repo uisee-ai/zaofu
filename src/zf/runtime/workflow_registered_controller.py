@@ -242,6 +242,9 @@ def assemble_controller(
     if flow["kind"] == "PrdFlow":
         from zf.core.workflow.flow_metadata import flow_metadata_for
 
+        from zf.runtime.workflow_controller_candidate import apply_prd_routing
+
+        apply_prd_routing(flow["spec"], parameters)
         board_policy = flow_metadata_for(base_config, "prd").get("run_board_policy")
         if board_policy is not None:
             flow["spec"]["runBoard"] = {

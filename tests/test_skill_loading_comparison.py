@@ -76,6 +76,9 @@ def test_only_complete_quality_preserving_pairs_can_recommend_a_canary(compariso
         report["decision"] == "retain_required"
         and "test:quality_regression" in report["reasons"]
     )
+    pairs = report["splits"]["test"]["lifts"]["comparisons"]["candidate_vs_current"]
+    assert pairs["regressed_pairs"] == [f"median-red::{row['repeat']}"]
+    assert pairs["net_pass_rate_delta"] == -0.1
     test = report["splits"]["test"]["arms"]["candidate"]
     assert (
         test["verdict_correct"] == 10

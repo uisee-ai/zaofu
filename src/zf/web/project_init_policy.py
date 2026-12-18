@@ -91,7 +91,11 @@ def draft_project_init_config(
         lanes = int(lanes_raw) if lanes_raw else 0
     except (TypeError, ValueError) as exc:
         raise ValueError("lanes must be an integer") from exc
-    controller_id = DEFAULT_PROJECT_CONTROLLER if inherit_onboarding and flow_kind == "prd" else ""
+    controller_id = str(payload.get("controller_id") or "").strip()
+    if controller_id and flow_kind != "prd":
+        raise ValueError("registered project controller requires kind=prd")
+    if not controller_id and inherit_onboarding and flow_kind == "prd":
+        controller_id = DEFAULT_PROJECT_CONTROLLER
     if not lanes and flow_kind != "multi" and not controller_id:
         lanes = default_lanes_for_kind(flow_kind)
 

@@ -1,15 +1,18 @@
 from pathlib import Path
 
+import pytest
+
 from zf.core.config.loader import load_config
 
 
-def test_v5_impl_handoff_loading_and_explicit_git_binding(tmp_path):
+@pytest.mark.parametrize("template", ["zf-prd-v5.yaml", "zf-prd-v5.2.yaml"])
+def test_v5_impl_handoff_loading_and_explicit_git_binding(tmp_path, template):
     from dataclasses import replace
 
     from zf.core.skills import build_skill_lock_entries, materialize_role_skills
 
     root = Path(__file__).parents[1]
-    config = load_config(root / "zf-prd-v5.yaml")
+    config = load_config(root / template)
     roles = config.roles
     entries = [
         build_skill_lock_entries(project_root=root, state_dir=tmp_path, role=role, config=config)

@@ -63,6 +63,7 @@ def test_isolated_kanban_actual_backend_gets_complete_method(tmp_path, message, 
     '讲讲 $zf-document-reading 的含义，不要使用它。',
     'What does $zf-document-reading mean?', 'Explain `$zf-document-reading`.',
     'Explain the word plan', '什么是 $zf-document-reading-extra？',
+    '说明“$zf-document-reading”的作用', 'Describe "$zf-document-reading".',
 ])
 def test_unbound_turns_offer_readable_method_without_eager_body(tmp_path, message):
     backend = CaptureBackend()
@@ -78,6 +79,8 @@ def test_unbound_turns_offer_readable_method_without_eager_body(tmp_path, messag
     prompt = backend.call['prompt']
     assert document_method_context() not in prompt
     assert len(prompt.encode()) < len(document_method_context().encode())
+    guidance = turn_document_guidance(message, context)
+    assert len(guidance.encode()) - len(str(METHOD).encode()) < 140
     locator = prompt.split('read the built-in method at ', 1)[1]
     source = Path(json.JSONDecoder().raw_decode(locator)[0])
     assert source.is_absolute() and source.read_bytes() == METHOD.read_bytes()

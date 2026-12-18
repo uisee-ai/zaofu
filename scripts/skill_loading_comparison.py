@@ -140,7 +140,8 @@ def loading_report(manifest: dict, suite: dict, observations: list[dict]) -> dic
                 {
                     "pairing": {"replicate": r["repeat"]},
                     "case_results": [
-                        {"case_id": r["case"], "score": 100 if r["correct"] else 0}
+                        {"case_id": r["case"], "score": 100 if r["correct"] else 0,
+                         "gate_passed": r["correct"]}
                     ],
                 }
                 for r in trials

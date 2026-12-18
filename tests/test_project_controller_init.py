@@ -11,6 +11,22 @@ from zf.core.config.loader import load_config
 from zf.core.events.log import EventLog
 
 
+def test_dashboard_explicit_v52_is_opt_in_and_invalid_ids_do_not_write(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+    for controller_id, status in [("unknown", 422), ("zaofu-prd-v5-2-production-codex", 201)]:
+        target = tmp_path / controller_id
+        response = client.post(
+            "/api/workspace/projects/init", headers={"x-zf-web-token": "test-token"},
+            json={"root": str(target), "name": "parcel", "backend": "codex",
+                  "controller_id": controller_id, "skip_instruction_docs": True},
+        )
+        assert response.status_code == status, response.text
+        if status == 422:
+            assert not target.exists()
+        else:
+            assert load_config(target / "zf.yaml").version == "5.2.0"
+
+
 def test_dashboard_default_uses_v5_with_local_assets(tmp_path, monkeypatch):
     client = _client(tmp_path, monkeypatch)
     target = tmp_path / "new-project"

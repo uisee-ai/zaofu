@@ -91,6 +91,9 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         choices=["", "backend", "frontend", "fullstack", "library"],
         help="Optional surface override for a declared stack",
     )
+    from zf.cli.project_controller import PROJECT_CONTROLLERS
+    init.add_argument("--controller", choices=PROJECT_CONTROLLERS, default="",
+                      help="Install a registered controller for --kind prd")
     init.add_argument("--lanes", type=int, default=0)
     init.add_argument("--state-dir", default="")
     init.add_argument("--strictness", default="standard")
@@ -212,6 +215,8 @@ def init_flow_project(
     kind = str(kind or "multi").strip().lower()
     if kind not in {"multi", "issue", "prd", "refactor"}:
         raise ValueError("kind must be one of multi, issue, prd, refactor")
+    if controller_id and kind != "prd":
+        raise ValueError("registered project controller requires kind=prd")
     backend = canonical_backend_id(backend)
     verify_backend = canonical_backend_id(verify_backend)
     if verify_backend == backend:
@@ -293,8 +298,6 @@ def init_flow_project(
     if controller_id:
         from zf.cli.project_controller import draft_project_controller
 
-        if kind != "prd":
-            raise ValueError("registered project controller requires kind=prd")
         docs = draft_project_controller(
             controller_id=controller_id, project_root=project_root, project_name=name,
             project_description=description, backend=backend, verify_backend=verify_backend,
@@ -595,6 +598,7 @@ def _run_project_init(args: argparse.Namespace) -> int:
             stack=args.stack,
             surface=args.surface,
             lanes=args.lanes,
+            controller_id=args.controller,
             state_dir=args.state_dir,
             strictness=args.strictness,
             parity_scope=_parse_csv(args.parity_scope),

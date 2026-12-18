@@ -1801,11 +1801,15 @@ def expand_prd_flow(params: dict) -> dict[str, Any]:
         ),
     ]
     plan_trigger = entry if skip_scan else "prd.scan.completed"
-    plan_instructions = (
-        _PRD_TASK_MAP_ONLY_INSTRUCTIONS
-        if plan_mode == "task_map_only"
-        else _PRD_PLAN_INSTRUCTIONS
-    )
+    plan_instructions = _PRD_PLAN_INSTRUCTIONS
+    if plan_mode == "task_map_only":
+        plan_instructions = list(_PRD_TASK_MAP_ONLY_INSTRUCTIONS)
+        if _pick(params, "planInputPolicy", "plan_input_policy", default="full") == "task-scoped-v1":
+            plan_instructions.extend([
+                "Supply execution_spec, task_execution_input (shared + one partition per task_id), acceptance_matrix, test_matrix and real_e2e_matrix. Keep global matrices out of task partitions.",
+                "Each task needs evidence_contract.plan_input_selection with schema_version task-plan-input-selection.v1 and nonempty implementation and task-verify lists. Each must select execution_spec or task_execution_input from this package.",
+                "Use skills_required for shared methods only, stage_skills_required.impl and .verify for stage-specific methods. Optional methods may be empty.",
+            ])
     stages = [
         *(
             [

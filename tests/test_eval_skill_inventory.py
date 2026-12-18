@@ -225,3 +225,31 @@ def test_compatibility_checks_current_materialized_roles(tmp_path, monkeypatch):
         assert seen["verify-lane-0", backend] == ["zf-yoke-test-evaluator-role-context"]
         assert seen["risk_critic", backend] == ["zf-project-suggest"]
         assert seen["changed-0", backend] == ["zf-cr"]
+
+
+def test_shared_source_catalog_is_not_billed_to_each_role(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    checker = runpy.run_path(str(ROOT / "scripts/eval-skill-compatibility.py"))
+    config = checker["load_config"](ROOT / "zf-prd-v5.2.yaml")
+    role = next(r for r in config.roles if r.instance_id == "verify-lane-0")
+    assert config.runtime.skills.materialize == "project_shared"
+
+    def check(command, **kwargs):
+        root = Path(command[2])
+        assert root.is_relative_to(tmp_path)
+        entries = {f.parent.name: str(f.parent) for f in root.glob("*/SKILL.md")}
+        assert set(entries) == {"zf-yoke-test-evaluator-role-context"}
+        Path(command[-1]).write_text(json.dumps({
+            "harness_compatibility": {path: [{"status": "loads"}] for path in entries.values()}
+        }))
+
+    monkeypatch.setitem(checker["audit"].__globals__, "subprocess", SimpleNamespace(
+        run=check, check_output=lambda *a, **kw: "fixture 1.2.3", STDOUT=-2,
+    ))
+    for backend in ("codex", "claude-code"):
+        rows = checker["audit"](SimpleNamespace(output=tmp_path, evaluator="fixture"),
+                                config, role, backend, ROOT)
+        row, = rows
+        assert row["catalog_scope"] == "role_projection" and row["catalog_count"] == 1
+        assert row["static_status"] == "loads" and row["runtime_read"] == "unmeasured"

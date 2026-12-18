@@ -35,9 +35,9 @@ def turn_document_guidance(message: str, context: dict[str, Any]) -> str:
     if source is None or source.stat().st_size > _MAX_BYTES:
         return "The built-in PRD/Plan method is unavailable. Do not claim to have applied it."
     return (
-        "Only for PRD/Plan authoring or review, read the built-in method at "
+        "To write/review PRDs or Plans, read the built-in method at "
         f"{json.dumps(str(source), ensure_ascii=False)}. "
-        f"If inaccessible, request ${_METHOD} inline. It grants no extra permissions."
+        f"If unreadable, request ${_METHOD} inline. No extra permissions."
     )
 
 

@@ -75,3 +75,26 @@ def test_comparable_catalogs_are_scored_on_same_blind_requests():
     assert pair["candidate"]["unavailable"] == 0
     assert all(key[f"en-{i}"] == "none" for i in range(20, 26))
     assert not any("answer" in q for q in pair["candidate"]["questions"].values())
+
+
+def test_codex_prompt_probe_distinguishes_visibility_drift_and_path_length(tmp_path):
+    probe = runpy.run_path(str(ROOT / "scripts/probe-codex-skill-catalog.py"))
+    skills = {"zf-demo": ("Review code.", "Read the bound input first."),
+              "zf-explicit": ("Optional.", "Explicit-only procedure.")}
+
+    def view(root, description="", body=""):
+        prompt = [{"content": [{"text": f"- zf-demo: {description}(file: {root}/zf-demo/SKILL.md)"}]}, body]
+        return probe["inspect_prompt"](prompt, skills, root)
+
+    default = view(tmp_path)
+    assert default["listed"] == ["zf-demo"] and default["unlisted"] == ["zf-explicit"]
+    assert not default["descriptions"] and not default["body_prefixes"]
+    enabled = view(tmp_path, "Review code. ", "Read the bound input first.")
+    assert enabled["descriptions"] == enabled["body_prefixes"] == ["zf-demo"]
+    report = {"cli": "v1", "model_override": "", "installed": 2,
+              "default": default, "descriptions_enabled": enabled}
+    assert probe["changes"](report, dict(report, default=view(tmp_path / "deeper"))) == []
+    diff = probe["changes"](report, dict(report, cli="v2", default=enabled))
+    assert {"cli", "default.descriptions", "default.body_prefixes"}.issubset(diff)
+    with pytest.raises(ValueError, match="No recognizable"):
+        probe["inspect_prompt"]([], skills, tmp_path)

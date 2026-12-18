@@ -4,7 +4,7 @@
 
 ## 先区分使用者
 
-造父自身的评审、验证、Git 和任务生命周期约定从开发镜像发现。12 项可按描述匹配，4 项须显式调用。
+造父自身的评审、验证、Git 和任务生命周期约定从开发镜像发现。12 项可自动发现，4 项须显式调用。模型能否看到描述取决于客户端版本及配置。
 代码简化、跨项目复用审计、明确要求录制的浏览器演示和工作流路线规划进入自动发现范围。
 跨提供方顾问、委员会、动态工作流和研究扇出保留显式入口。显式限制适用于客户端自动发现，
 运行时绑定或其他方法声明的依赖仍能提供对应方法。选择方法不授权启动工作流或发布录像。
@@ -15,6 +15,22 @@ plan-critic 才审查任务图、交付责任与计划裁决。外部项目不�
 主对话中需要明确带入文档方法时，把 `$zf-document-reading` 作为首个独立词或末尾选择器。
 句中提及和引号内的名称只保留按需定位提示。末尾选择器有歧义时，用反引号引用该名称。
 绑定来源、计划上下文或角色声明仍会携带完整方法。没有因此授予新权限。
+
+## 选择 PRD 5.2
+
+在新目录显式安装 5.2，安装命令会生成项目配置和角色使用的方法包。下例不注册工作区，也不启动任务。
+
+```bash
+zf project init --kind prd --name parcel --root ./parcel --create --git-init \
+  --controller zaofu-prd-v5-2-production-codex --no-workspace-register
+```
+
+项目初始化 API 支持同名 `controller_id`。仪表盘默认仍用 `zaofu-prd-v5-production-codex`（5.1）。
+已有项目沿用当前配置。切换已有工作流时，重新生成提案并核对版本、摘要及审批范围。
+
+已批准、带验收编号的 PRD 可以按 `task_map_only` 交给 OA 编译。输入为原始需求时，默认保留扫描和 Planner。
+选择 `task-scoped-v1` 时，每个任务须提供 `evidence_contract.plan_input_selection`。实施与任务验收各自声明输入，
+两者至少选择本包中的 `execution_spec` 或 `task_execution_input` 之一。完整矩阵仍交给独立验收。
 
 ## 规划工作与讨论
 
@@ -51,6 +67,31 @@ Channel 单个成员可以直接声明最多 8 项。依赖扩展后最多 64 �
 未指定策略的项目沿用 `full`，原 `phase-v1` 仍可用。需要回退时为新成员绑定选择 `full`。
 已有绑定与回放按保存的快照处理。
 
+## 重放 Codex 目录
+
+在检出根目录用同一套开发方法对照 CLI 默认值和显式展示描述的配置。脚本调用本地 `codex debug prompt-input`，
+临时隔离 HOME 和项目，不发送推理请求。升级前保存第一份输出，升级后使用第二条命令核对变化。
+
+```bash
+.venv/bin/python scripts/probe-codex-skill-catalog.py > catalog-before.json
+.venv/bin/python scripts/probe-codex-skill-catalog.py --baseline catalog-before.json
+```
+
+`listed`、`descriptions` 和 `body_prefixes` 分别记录目录名称、完整描述和匹配到的正文前缀。
+`row_bytes` 仅统计目录行的 UTF-8 字节，不含换行。`changed_fields` 忽略临时路径长度。
+`--model` 可指定模型配置。结果只说明该 CLI 组装了哪些输入，无法证明模型选择、阅读或遵循了方法。
+
+## 解释进化评估
+
+已有方法比较移除组、当前组和候选组。新增方法只比较移除组与候选组。先看 `skill_verdicts` 中的分组比较，
+再看 `adoption_eligible` 与 `blocking_reasons`。候选需要按同一评估策略胜过移除组和已有版本。
+例如移除组 95、当前组 70、候选组 90，升级有收益，持续采纳仍被阻止。停用建议交给负责人审核。
+
+`paired_lifts.comparisons` 按用例和重复编号配对。`rescued_pairs` 记录从失败转为通过的样本，
+`regressed_pairs` 记录相反变化，后者会阻止持久采纳。净通过率变化为两者数量之差除以匹配样本数。
+缺失配对列在 `unmatched_pairs`，重复记录会使配对失效。每组 `usage` 只汇总全体观测均有记录的指标。
+缺少美元费用时保留未知。采纳资格仍须经过原有授权、灰度和回退流程。
+
 ## 先做离线验证
 
 在含开发依赖的检出根目录运行。用批次起点的提交或独立完整检出作为基线，输出目录必须尚不存在。
@@ -74,6 +115,7 @@ Channel 单个成员可以直接声明最多 8 项。依赖扩展后最多 64 �
 
 安装 `skillevaluator`、Codex 和 Claude Code 后可选跑 `scripts/eval-skill-compatibility.py`。
 默认检查 PRD v5 的规划、验证和使用 `--changed-skill` 指定方法的角色。未绑定的方法按单包检查。
+静态预测按角色单独物化目录，`catalog_count` 统计角色实际解析的方法，避免把整个共享源码目录算到每个角色。
 静态预测单列，不能证明实际读取。
 
 开发题用 `--minimal` 生成只留名称或最小合同的对照，`--answers` 对独立返回的答案判分。

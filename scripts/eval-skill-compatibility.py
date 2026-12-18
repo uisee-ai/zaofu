@@ -21,13 +21,17 @@ def audit(args, config, role, backend, project_root):
         raise ValueError("invalid role instance path component")
     destination = args.output / role.instance_id / backend
     destination.mkdir(parents=True)
+    # project_shared entries point into the entire source catalog. Give the
+    # checker an isolated provider directory containing only this role's set.
+    home = ".codex" if backend == "codex" else ".claude"
     material = materialize_role_skills(
         config=config,
         role=replace(role, backend=backend),
         project_root=project_root,
         state_dir=destination / "state",
+        provider_skill_root=destination / home / "skills",
     )
-    if not material.skills:
+    if not material or not material.skills:
         return []
     client = {"codex": "codex", "claude-code": "claude"}[backend]
     version = subprocess.check_output([client, "--version"], text=True).strip()
@@ -79,6 +83,8 @@ def audit(args, config, role, backend, project_root):
             "client": version,
             "backend": backend,
             "materialization": s.status,
+            "catalog_scope": "role_projection",
+            "catalog_count": len(resolved),
             "static_status": reports.get(s.name, {}).get("status", "unmeasured"),
             "verified_version": reports.get(s.name, {}).get("verified_version"),
             "rules": [
