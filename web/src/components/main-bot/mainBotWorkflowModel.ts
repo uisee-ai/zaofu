@@ -22,7 +22,9 @@ export function prepareWorkflowPayload(
   target: MainBotWorkflowPreviewTarget,
   preview: MainBotWorkflowPreviewResponse,
 ): Record<string, unknown> {
-  if (!preview.can_prepare_request || preview.preflight !== "ready"
+  if (!preview.can_prepare_request || preview.preflight !== "ready" || preview.prd_blocker
+    || preview.request_id || preview.run_id || preview.preflight_errors?.length || preview.ok === false
+    || (target.configDigest && target.configDigest !== preview.route.config_digest)
     || preview.preview_mode !== "static_route" || preview.project_id !== scope.projectId
     || !preview.route.route_id || preview.route.route_id !== target.routeId
     || (target.taskId && (preview.task_id !== target.taskId || !preview.task_contract_digest))) {

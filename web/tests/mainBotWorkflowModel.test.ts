@@ -25,6 +25,18 @@ if (!first.idempotency_key || first.idempotency_key !== prepareWorkflowPayload(c
   || first.idempotency_key === prepareWorkflowPayload(chat, target, { ...preview, task_contract_digest: "C" }).idempotency_key) {
   throw new Error("Preparation must replay only the same task version");
 }
+for (const change of [
+  { ok: false }, { project_id: "other" }, { preflight: "blocked" }, { preflight_errors: ["missing input"] },
+  { prd_blocker: "revision changed" }, { can_prepare_request: false }, { request_id: "R" }, { run_id: "running" },
+  { task_id: "other" }, { task_contract_digest: "" }, { route: { ...preview.route, config_digest: "B" } },
+  { route: { ...preview.route, route_id: "research:fixed" } },
+]) {
+  let rejected = false;
+  try {
+    prepareWorkflowPayload(chat, { ...target, configDigest: "A" }, { ...preview, ...change } as MainBotWorkflowPreviewResponse);
+  } catch { rejected = true; }
+  if (!rejected) throw new Error("Accepted an unsafe plan preview " + JSON.stringify(change));
+}
 const reviewed = { ...preview, request_id: "R", revision: "2", proposal_digest: "current" };
 const result = { request_id: "R", revision: 2, proposal_digest: "current", origin_binding: origin };
 checkWorkflowReview(reviewed, { result } as unknown as WorkflowRequestDetail, chat);

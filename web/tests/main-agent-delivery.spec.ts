@@ -46,6 +46,8 @@ test("delivery in the original conversation opens the verified snapshot, preserv
   await page.getByTestId("mb-play-candidate").click();
   const preview = page.getByTestId("mb-candidate-preview");
   await expect(preview).toHaveAttribute("sandbox","allow-scripts");
+  const closeIcon = page.getByRole("dialog", {name:"Verified preview"}).getByRole("button", {name:"Back to chat"}).locator("svg");
+  await expect.poll(async () => (await closeIcon.boundingBox())?.width || 0).toBeGreaterThanOrEqual(16);
   const start = preview.contentFrame().locator("#start");
   await start.click();
   await expect(start).toHaveText("123");
@@ -230,5 +232,39 @@ test("only live workflow roles accompany the expandable steps in the current cha
   feed.items = [finished];
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect(details).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("a retry stays in chat, binds the current attempt and requires a reason", async ({page}) => {
+  const retry = { status:"preview", operation_id:"verify", run_id:"r1", version:"v1", next_stage:"verify",
+    next_operation_generation:3 };
+  const blocked = { ...finished, status:"blocked", verified:false, stage:"verify", operation_id:"verify",
+    operation_task_id:"T1", reason:"Environment offline", retry };
+  const {card, feed, errors} = await chat(page, blocked);
+  const requests: unknown[] = [];
+  await page.route("**/main-bot/threads/orders/recovery/retry", route => {
+    requests.push(route.request().postDataJSON());
+    return route.fulfill({json: {status:"requested", event_id:"evt-retry"}});
+  });
+  const confirm = card.getByTestId("mb-delivery-retry-confirm");
+  const reason = card.getByTestId("mb-retry-reason");
+  await expect(confirm).toBeDisabled();
+  await reason.fill("   ");
+  await expect(confirm).toBeDisabled();
+  await card.getByRole("button", {name:"Add context"}).click();
+  await expect(page.getByTestId("mb-composer-textarea")).toHaveValue(/Clarification · r1 · verify/);
+  await reason.fill("Old attempt");
+  feed.sequence++;
+  feed.items = [{...blocked, retry:{...retry,version:"v2"}}];
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(reason).toHaveValue("");
+  await expect(confirm).toBeDisabled();
+  expect(requests).toEqual([]);
+  await reason.fill("  Environment restored  ");
+  await confirm.click();
+  await expect(card.getByRole("status")).toContainText("evt-retry");
+  await expect(confirm).toHaveCount(0);
+  expect(requests).toEqual([{operation_id:"verify", run_id:"r1", next_stage:"verify", version:"v2",
+    confirmed:true, reason:"Environment restored"}]);
   expect(errors).toEqual([]);
 });

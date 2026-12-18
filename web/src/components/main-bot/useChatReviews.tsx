@@ -135,7 +135,11 @@ export function useChatReviews({
     const ask = controller.onAnswerAskUser;
     add(doc?.turn_id || (isPlan ? item.interaction.turn_id : item.turnId), item.key,
       <div className="mb-chat-decisions">
-        <MainBotInteractionCards prdTitle={doc?.title} controller={{ ...controller, askUserItems: isPlan ? [item] : [],
+        <MainBotInteractionCards prdTitle={doc?.title}
+          planScope={isPlan && doc?.approval_state === "approved" && !stale && !history.error &&
+            doc.approval?.workflow_plan_event_id && doc.approval.workflow_plan_event_id === item.interaction.request?.request_event_id
+            && !doc.approval.workflow_deferred && !doc.approval.workflow_paused ? scope : undefined}
+          controller={{ ...controller, askUserItems: isPlan ? [item] : [],
           proposalItems: isPlan ? [] : [item], lastReceipt: null, toolApprovalItems: [],
           busyKey: action.busy && doc && action.id === cardKey(doc) ? item.key : controller.busyKey,
           onAnswerAskUser: (question, response) => doc && response.option_id === "defer-route"

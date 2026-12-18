@@ -1,3 +1,4 @@
+import { ArrowRight, FileCode2, ListChecks, Zap } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { getWorkflowRequestDetail, postAction } from "../../api/client";
 import type { WorkflowRequestDetail } from "../../api/types";
@@ -14,10 +15,15 @@ export function QuickDelivery({scope, requestId, taskId, onSubmitted}: {
   const [busy, lock] = useState(false);
   const [error, warn] = useState("");
   const guard = useRef<AbortController>();
+  const submitting = useRef(false);
   const project = scope.projectId;
   useEffect(() => {
     const controller = new AbortController();
     guard.current = controller;
+    submitting.current = false;
+    lock(false);
+    warn("");
+    set(undefined);
     getWorkflowRequestDetail(requestId, project, controller.signal).then(row => {
       if (!controller.signal.aborted) set(row);
     }).catch(() => { /* Full review remains available. */ });
@@ -27,7 +33,8 @@ export function QuickDelivery({scope, requestId, taskId, onSubmitted}: {
   if (!view || !detail) return null;
   const start = async () => {
     const signal = guard.current?.signal;
-    if (!signal || signal.aborted || busy || error) return;
+    if (!signal || signal.aborted || submitting.current || busy || error) return;
+    submitting.current = true;
     lock(true);
     try {
       const fresh = await getWorkflowRequestDetail(requestId, project, signal);
@@ -43,14 +50,25 @@ export function QuickDelivery({scope, requestId, taskId, onSubmitted}: {
       if (!signal.aborted) warn(String(e));
     } finally { if (!signal.aborted) lock(false); }
   };
-  return <div className="mb-brief" data-testid="mb-quick-delivery">
-    <b>{l("轻量交付","Light delivery")} · {taskId || requestId} · v{String(detail.result.revision)}</b>
-    <p>{view.objective}</p>
-    <div>{l("范围","Scope")}　{view.paths.join(" · ")}</div>
-    <div>{l("验收","Acceptance")}　{view.criteria.join(" · ")}</div>
+  return <div className="mb-quick" data-testid="mb-quick-delivery">
+    <div className="mb-outcome">
+      <span className="mb-outcome-icon"><Zap size={20}/></span>
+      <div><div className="mb-outcome-label">
+        <strong>{l("轻量交付","Light delivery")}</strong>
+        <span>{taskId || requestId} · v{String(detail.result.revision)}</span>
+      </div>
+      <h3>{view.objective}</h3></div>
+    </div>
+    <dl className="mb-scope">
+      <dt><FileCode2 size={16}/>{l("范围","Scope")}</dt>
+      <dd>{view.paths.map((path,i) => <code key={i}>{path}</code>)}</dd>
+      <dt><ListChecks size={16}/>{l("验收","Acceptance")}</dt>
+      <dd>{view.criteria.map((criterion,i) => <div key={i}>{criterion}</div>)}</dd>
+    </dl>
     {error && <p role="alert">{error}</p>}
     <button className="mb-btn-primary mb-btn-sm" disabled={busy || !!error} type="button" onClick={() => void start()}>
       {busy ? l("正在提交…","Submitting…") : l("确认范围并启动","Confirm scope and start")}
+      <ArrowRight size={15} aria-hidden/>
     </button>
   </div>;
 }

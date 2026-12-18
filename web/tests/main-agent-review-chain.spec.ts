@@ -84,8 +84,10 @@ test("deferring and restoring the same route never sends chat or starts a workfl
   const plan = reply.getByTestId("mb-workflow-plan-card");
   await expect(plan.getByTestId("mb-preview-workflow-btn")).toBeVisible();
   await expect(plan.getByTestId("mb-plan-submit-btn")).toHaveCount(0);
+  await expect(plan.getByTestId("mb-prepare-inline")).toBeVisible();
   await plan.getByTestId("mb-plan-option-route-2").click();
   await expect(plan.getByTestId("mb-plan-option-route-2")).toHaveAttribute("aria-checked","true");
+  await expect(plan.getByTestId("mb-prepare-inline")).toHaveCount(0);
   await page.screenshot({path:info.outputPath("route-selection.png")});
   await plan.getByTestId("mb-plan-option-defer-route").click();
   await expect(plan.getByTestId("mb-preview-workflow-btn")).toHaveCount(0);
