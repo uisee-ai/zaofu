@@ -150,7 +150,26 @@ def _reference(value: object) -> str:
     return value if isinstance(value, str) and re.fullmatch(r"[\w.:/-]{1,256}", value) else ""
 
 
-def _resolve(db: sqlite3.Connection, state: Path, item: sqlite3.Row) -> dict[str, Any]:
+def _admitted_submission(events, invoke_id: str, request_id: str) -> str:
+    """A delayed startup can be acknowledged only by its exact kernel admission."""
+    if not invoke_id or not request_id:
+        return ""
+    invokes = [e for e in events if e.id == invoke_id and e.type == "workflow.invoke.requested"]
+    if len(invokes) != 1:
+        return ""
+    original = invokes[0]
+    run = _reference(original.payload.get("workflow_run_id"))
+    if not run or original.payload.get("request_id") != request_id or original.actor != "web":
+        return ""
+    admissions = [e for e in events[events.index(original) + 1:]
+                  if e.type == "run.admission.admitted" and e.origin == "kernel"
+                  and e.causation_id == invoke_id and e.payload.get("source_event_id") == invoke_id
+                  and e.payload.get("request_id") == request_id and e.payload.get("workflow_run_id") == run
+                  and e.payload.get("task_id") == original.payload.get("task_id")]
+    return run if len(admissions) == 1 else ""
+
+
+def _resolve(db: sqlite3.Connection, state: Path, item: sqlite3.Row, *, config=None) -> dict[str, Any]:
     action, key = item["operation"], item["request_key"]
     if action in {"steer", "queue"}:
         row = _runtime_row(db, action, key)
@@ -186,12 +205,23 @@ def _resolve(db: sqlite3.Connection, state: Path, item: sqlite3.Row) -> dict[str
             return {"status": "accepted", "state": turn["state"], **refs}
     if response.get("ok") is True:
         return {"status": "accepted", **refs}
+    if (config is not None and action == "workflow-submit" and response.get("ok") is False
+            and response.get("workflow_invoke_status") == "pending_consumer" and refs.get("request_id")):
+        from zf.core.events.factory import event_log_from_project
+
+        try:
+            run = _admitted_submission(event_log_from_project(state, config=config).read_all(),
+                                       _reference(response.get("workflow_invoke_event_id")), refs["request_id"])
+        except (ValueError, OSError):
+            run = ""
+        if run and refs.get("workflow_run_id", run) == refs.get("run_id", run) == run:
+            return {"status": "accepted", "state": "admitted", **refs, "workflow_run_id": run}
     if response.get("ok") is False and not refs:
         return {"status": "rejected"}
     return {"status": "unknown", **refs}
 
 
-def lookup_receipt(state: Path, project: str, thread: str, handle: str, owner: str) -> dict:
+def lookup_receipt(state: Path, project: str, thread: str, handle: str, owner: str, *, config=None) -> dict:
     path = database_path(state)
     if not _IDS.fullmatch(handle) or not path.is_file():
         return {"status": "unknown"}
@@ -206,7 +236,7 @@ def lookup_receipt(state: Path, project: str, thread: str, handle: str, owner: s
         ).fetchone()
         if not item:
             return {"status": "unknown"}
-        return {"kind": _ACTIONS[item["operation"]], **_resolve(db, state, item)}
+        return {"kind": _ACTIONS[item["operation"]], **_resolve(db, state, item, config=config)}
 
 
 def build_receipt_router(*, resolve_ctx, mutation_auth_error, session_cookie) -> APIRouter:
@@ -220,7 +250,8 @@ def build_receipt_router(*, resolve_ctx, mutation_auth_error, session_cookie) ->
         )
         if denied is not None:
             return JSONResponse(denied, status_code=int(denied.pop("_status_code", 403)))
-        result = lookup_receipt(resolve_ctx(project_id).state_dir, project_id, thread_id, handle, _owner(request))
+        context = resolve_ctx(project_id)
+        result = lookup_receipt(context.state_dir, project_id, thread_id, handle, _owner(request), config=context.config)
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     return router

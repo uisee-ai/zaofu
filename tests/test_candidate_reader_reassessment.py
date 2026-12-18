@@ -121,6 +121,7 @@ def test_no_retroactive_authorization_and_revocation(evidence, monkeypatch):
         )
 
 
+@pytest.mark.parametrize("evidence", ["", "reassessment-package"], indirect=True, ids=["legacy", "bound"])
 def test_single_supplemental_reader_admits_exact_results_without_host_execution(
     evidence, monkeypatch
 ):
@@ -173,6 +174,16 @@ def test_single_supplemental_reader_admits_exact_results_without_host_execution(
     dispatch_pending_reassessments(runtime)
     assert [role for _, _, role in dispatched] == ["reader-1"]
     prepared, payload, _ = dispatched[0]
+    op = reduce_workflow_operations(runtime.event_log.read_all())[prepared.operation_id]
+    pinned = hydrate_sidecar_ref(runtime.state_dir, op["request_ref"]).payload["request"]["result_identity"]
+    for field in ("plan_artifact_package_id", "plan_artifact_package_ref", "plan_artifact_package_digest"):
+        assert pinned.get(field) == req["result_identity"].get(field)
+    if pinned.get("plan_artifact_package_digest"):
+        from zf.runtime.call_result_plan_authority import plan_package_currentness_issues
+
+        stale = {**pinned, "plan_artifact_package_digest": "e" * 64}
+        issues = plan_package_currentness_issues(runtime.state_dir, runtime.event_log, {"identity": stale}, op)
+        assert [row["code"] for row in issues] == ["stale_plan_artifact_package"]
     assert (
         prepared.output_profile_id == "workflow-read"
         and prepared.operation_id != old["operation_id"]

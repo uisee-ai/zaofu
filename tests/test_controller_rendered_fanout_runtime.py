@@ -25,7 +25,7 @@ from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CONTROLLER_DIR = ROOT / "examples" / "prod" / "controller"
+CONTROLLER_DIR = ROOT / "tests/fixtures/legacy" / "prod" / "controller"
 
 
 class _RecordingTransport:

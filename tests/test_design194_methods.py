@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.mark.parametrize("suffix", ["", "-claude"])
 def test_document_review_uses_existing_generic_workflow(suffix):
-    config = load_config(ROOT / f"examples/prod/controller/general-workflow-v3{suffix}.yaml")
+    config = load_config(ROOT / f"tests/fixtures/legacy/prod/controller/general-workflow-v3{suffix}.yaml")
     stages = {s.id: s for s in config.workflow.stages}
     assert len(stages) == 5
     assert stages["scope"].trigger == "workflow.invoke.requested"

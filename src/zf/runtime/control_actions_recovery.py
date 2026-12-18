@@ -686,23 +686,12 @@ class RecoveryActionsMixin:
         aggregate_event = source
         if source.type == "goal.closure.identity.invalid":
             invalid_event = source
-            invalid_payload = (
-                source.payload if isinstance(source.payload, dict) else {}
-            )
-            aggregate_event_id = str(
-                invalid_payload.get("source_event_id") or ""
-            ).strip()
-            aggregate_event = next(
-                (event for event in events if event.id == aggregate_event_id),
-                None,
-            )
+            invalid_payload = source.payload if isinstance(source.payload, dict) else {}
+            aggregate_event_id = str(invalid_payload.get("source_event_id") or "").strip()
+            aggregate_event = next((e for e in events if e.id == aggregate_event_id), None)
         elif source.type == "discriminator.failed":
-            source_payload = (
-                source.payload if isinstance(source.payload, dict) else {}
-            )
-            blocked_event_type = str(
-                source_payload.get("blocked_event_type") or ""
-            ).strip()
+            source_payload = source.payload if isinstance(source.payload, dict) else {}
+            blocked_event_type = str(source_payload.get("blocked_event_type") or "").strip()
             blocked_payload = source_payload.get("blocked_event_payload")
             if (
                 blocked_event_type == "goal.closure.synthesized"
@@ -710,10 +699,14 @@ class RecoveryActionsMixin:
             ):
                 schema_failure_event = source
                 aggregate_event = source
+        from zf.runtime.fanout_aggregate_recovery import direct_closure_source
+
+        direct = direct_closure_source(events, invalid_event, aggregate_event)
         if (
             aggregate_event is None
             or (
                 aggregate_event.type not in {"flow.discovery.completed", "flow.discovery.failed"}
+                and not direct
                 and not (is_module_parity_scan_completed_event(aggregate_event.type)
                          and aggregate_event.origin == "kernel" and invalid_event is not None
                          and invalid_event.origin == "kernel")
@@ -725,7 +718,7 @@ class RecoveryActionsMixin:
                 action,
                 requested_action,
                 "aggregate rebuild only accepts flow.discovery.completed/failed, "
-                "a goal.closure.identity.invalid event for discovery or module parity, or a discriminator "
+                "a goal.closure.identity.invalid event for current verification, discovery or module parity, or a discriminator "
                 "that blocked goal.closure.synthesized",
                 409,
             )
@@ -772,13 +765,15 @@ class RecoveryActionsMixin:
             if schema_failure_event is not None
             else "source_aggregate"
         )
+        if direct:
+            rebuild_scope = "verified_flow_closure"
         invalid_payload = (
             invalid_event.payload
             if invalid_event is not None
             and isinstance(invalid_event.payload, dict)
             else {}
         )
-        if str(invalid_payload.get("reason") or "") in _UPSTREAM_LINEAGE_REBUILD_REASONS:
+        if not direct and str(invalid_payload.get("reason") or "") in _UPSTREAM_LINEAGE_REBUILD_REASONS:
             trigger_payload = (
                 manifest.get("trigger_payload")
                 if isinstance(manifest.get("trigger_payload"), dict)

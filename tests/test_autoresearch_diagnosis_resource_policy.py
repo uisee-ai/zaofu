@@ -43,7 +43,7 @@ def bind(tmp_path, monkeypatch, *, sample_cap=0, cost_cap=0):
                 "bounded-direct-v1": {"limits": limits},
             },
         },
-        "roles": [{"name": "planner", "budget_usd": cost_cap or None}],
+        "roles": [{"name": "orchestrator", "budget_usd": cost_cap or None}],
     }
     snap = write_sidecar_json(
         state,
@@ -106,8 +106,10 @@ def test_real_resident_command_replaces_only_template_metering(tmp_path, monkeyp
     args = parser.parse_args(argv)
     template = _load_config_template(Path(__file__).resolve().parents[1] / DEFAULT_CONTROLLER_TEMPLATE)
     limits = template["workflow"]["execution_profiles"]["bounded-direct-v1"]["limits"]
-    assert limits["max_usage_samples"] == 60 and limits["cost_budget_usd"] == 8
-    assert template["roles"][0]["execution"]["profile_allowlist"] == ["bounded-direct-v1"]
+    assert limits["max_usage_samples"] == 0 and limits["cost_budget_usd"] == 8
+    advisor = next(role for role in template["roles"] if role["name"] == "orchestrator")
+    assert advisor["execution"]["profile_allowlist"] == ["bounded-direct-v1"]
+    limits["max_usage_samples"] = 60  # Exercise a stricter deployment override.
 
     def materialize(child):
         _apply_autoresearch_controller_overrides(template, cfg=child, run_id="inner")
@@ -123,7 +125,7 @@ def test_real_resident_command_replaces_only_template_metering(tmp_path, monkeyp
             template["global_budget_usd"] is None
             and template["workflow"]["run_limits"]["cost_budget_usd"] == 0
         )
-        assert template["roles"][0]["execution"]["profile_allowlist"] == ["bounded-direct-v1"]
+        assert advisor["execution"]["profile_allowlist"] == ["bounded-direct-v1"]
         assert not template["runtime"]["autoresearch_resident"]["enabled"]
         raise StopIteration("isolated child config verified before launch")
 
@@ -161,7 +163,7 @@ def test_restricted_parent_and_explicit_canary_intersect_without_changing_permis
     for explicit, samples in ((False, 100), (True, 60)):
         template = _load_config_template(Path(__file__).resolve().parents[1] / DEFAULT_CONTROLLER_TEMPLATE)
         limits = template["workflow"]["execution_profiles"]["bounded-direct-v1"]["limits"]
-        limits["max_children"], limits["max_depth"] = 2, 1
+        limits.update(max_children=2, max_depth=1, max_usage_samples=60)
         apply_diagnostic_resource_policy(template, replace(resources, explicit_template=explicit), 3)
         assert (
             limits["max_usage_samples"],
@@ -170,7 +172,7 @@ def test_restricted_parent_and_explicit_canary_intersect_without_changing_permis
             limits["max_depth"],
         ) == (samples, 4, 2, 1)
         assert template["workflow"]["run_limits"]["cost_budget_usd"] == 3
-        assert next(r for r in template["roles"] if r["name"] == "planner")["budget_usd"] == 4
+        assert next(r for r in template["roles"] if r["name"] == "orchestrator")["budget_usd"] == 4
 
 
 def test_zero_global_or_role_budget_is_a_hard_spending_limit(tmp_path, monkeypatch):
@@ -179,14 +181,14 @@ def test_zero_global_or_role_budget_is_a_hard_spending_limit(tmp_path, monkeypat
     register(parser.add_subparsers())
     args = parser.parse_args(argv)
     resources, _ = loop_resource_settings(args, state, parent)
-    zero_spend = replace(resources, global_usd=0, roles={"planner": {"budget_usd": 0}})
+    zero_spend = replace(resources, global_usd=0, roles={"orchestrator": {"budget_usd": 0}})
     with patch("zf.autoresearch.diagnosis_resource_policy.resident_resource_policy", return_value=zero_spend):
         with pytest.raises(ValueError, match="no monetary spend"):
             loop_resource_settings(args, state, parent)
     template = _load_config_template(Path(__file__).resolve().parents[1] / DEFAULT_CONTROLLER_TEMPLATE)
     apply_diagnostic_resource_policy(template, zero_spend, None)
     assert template["global_budget_usd"] == 0 and template["global_budget_usd"] is not None
-    assert next(role for role in template["roles"] if role["name"] == "planner")["budget_usd"] == 0
+    assert next(role for role in template["roles"] if role["name"] == "orchestrator")["budget_usd"] == 0
 
 
 def test_foreign_or_damaged_authority_cannot_remove_template_ceiling(tmp_path, monkeypatch):

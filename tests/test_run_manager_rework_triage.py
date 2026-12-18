@@ -2499,14 +2499,14 @@ def test_orchestrator_briefing_names_candidate_recovery_scope(tmp_path: Path) ->
 @pytest.mark.parametrize(
     "relative_path",
     [
-        "examples/prod/controller/prd-fanout-v3.yaml",
-        "examples/prod/controller/prd-fanout-v3-claude.yaml",
-        "examples/prod/controller/prd-light-v3.yaml",
-        "examples/prod/controller/prd-light-v3-claude.yaml",
-        "examples/prod/controller/issue-fanout-v3.yaml",
-        "examples/prod/controller/issue-fanout-v3-claude.yaml",
-        "examples/prod/controller/refactor-lane-v3.yaml",
-        "examples/prod/controller/refactor-lane-v3-claude.yaml",
+        "tests/fixtures/legacy/prod/controller/prd-fanout-v3.yaml",
+        "tests/fixtures/legacy/prod/controller/prd-fanout-v3-claude.yaml",
+        "tests/fixtures/legacy/prod/controller/prd-light-v3.yaml",
+        "tests/fixtures/legacy/prod/controller/prd-light-v3-claude.yaml",
+        "tests/fixtures/legacy/prod/controller/issue-fanout-v3.yaml",
+        "tests/fixtures/legacy/prod/controller/issue-fanout-v3-claude.yaml",
+        "tests/fixtures/legacy/prod/controller/refactor-lane-v3.yaml",
+        "tests/fixtures/legacy/prod/controller/refactor-lane-v3-claude.yaml",
     ],
 )
 def test_prod_controller_profiles_triage_after_two_failed_rework_attempts(
@@ -2521,14 +2521,14 @@ def test_prod_controller_profiles_triage_after_two_failed_rework_attempts(
 @pytest.mark.parametrize(
     ("relative_path", "expected_trigger"),
     [
-        ("examples/prod/controller/prd-fanout-v3.yaml", "flow.discovery.requested"),
-        ("examples/prod/controller/prd-fanout-v3-claude.yaml", "flow.discovery.requested"),
-        ("examples/prod/controller/issue-fanout-v3.yaml", "flow.discovery.requested"),
-        ("examples/prod/controller/issue-fanout-v3-claude.yaml", "flow.discovery.requested"),
-        ("examples/prod/controller/refactor-lane-v3.yaml", "verify.parity_scan.requested"),
-        ("examples/prod/controller/refactor-lane-v3-claude.yaml", "verify.parity_scan.requested"),
-        ("examples/prod/controller/prd-light-v3.yaml", ""),
-        ("examples/prod/controller/prd-light-v3-claude.yaml", ""),
+        ("tests/fixtures/legacy/prod/controller/prd-fanout-v3.yaml", "flow.discovery.requested"),
+        ("tests/fixtures/legacy/prod/controller/prd-fanout-v3-claude.yaml", "flow.discovery.requested"),
+        ("tests/fixtures/legacy/prod/controller/issue-fanout-v3.yaml", "flow.discovery.requested"),
+        ("tests/fixtures/legacy/prod/controller/issue-fanout-v3-claude.yaml", "flow.discovery.requested"),
+        ("tests/fixtures/legacy/prod/controller/refactor-lane-v3.yaml", "verify.parity_scan.requested"),
+        ("tests/fixtures/legacy/prod/controller/refactor-lane-v3-claude.yaml", "verify.parity_scan.requested"),
+        ("tests/fixtures/legacy/prod/controller/prd-light-v3.yaml", ""),
+        ("tests/fixtures/legacy/prod/controller/prd-light-v3-claude.yaml", ""),
     ],
 )
 def test_prod_controller_semantic_replan_route_is_declared_or_light_falls_back(
@@ -2547,9 +2547,9 @@ def test_prod_controller_semantic_replan_route_is_declared_or_light_falls_back(
     "relative_path",
     [
         "zf.yaml",
-        "examples/prod/new/prd-fanout-v2.yaml",
-        "examples/prod/new/issue-fanout-v2.yaml",
-        "examples/prod/new/refactor-lane-v2.yaml",
+        "tests/fixtures/legacy/prod/new/prd-fanout-v2.yaml",
+        "tests/fixtures/legacy/prod/new/issue-fanout-v2.yaml",
+        "tests/fixtures/legacy/prod/new/refactor-lane-v2.yaml",
     ],
 )
 def test_configs_with_orchestrator_role_close_triage_event_contract(

@@ -161,8 +161,8 @@ def test_channel_prd_context_enters_task_workflow_plan_before_ignition(
         (ROOT / "zf.yaml").read_text(encoding="utf-8"),
         encoding="utf-8",
     )
-    (tmp_path / "examples").symlink_to(
-        ROOT / "examples",
+    (tmp_path / "controllers").symlink_to(
+        ROOT / "controllers",
         target_is_directory=True,
     )
     (tmp_path / "skills").symlink_to(

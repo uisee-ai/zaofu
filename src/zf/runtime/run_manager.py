@@ -98,6 +98,7 @@ from zf.runtime.workflow_frontier_owner import (
 from zf.runtime.orchestrator_agent_role import is_configured_orchestrator_role
 from zf.runtime.recovery_context import write_task_recovery_context
 from zf.runtime.run_manager_router import (
+    SHIP_RETRY_SCOPE,
     ACTION_POLICIES,
     SAFE_BATCH_ACTIONS,
     SAFE_TASK_ACTIONS,
@@ -4803,6 +4804,8 @@ def emit_human_escalation_package(
     run_id = str(action.get("run_id") or workflow_run_id)
     payload = {
         "schema_version": "human-escalation-package.v1",
+        **{key: action[key] for key in ("claim_id", "delivery_operation_id", "target_commit")
+           if action.get("action") == "ship-retry" and key in action},
         "decision_token": _human_decision_token(action),
         "approval_ref": "human:" + _human_decision_token(action),
         "run_id": run_id,
@@ -6257,7 +6260,10 @@ def _execute_controlled_run_action(
             action=action,
             causation_id=causation_id,
         )
-    if action_name == "fanout-aggregate-rebuild" or action_name in RESIDENT_RECOVERY_ACTIONS:
+    if action_name == "ship-retry":
+        if not approved_decision_token or preflight_action(action=action_name, payload=action)["status"] != "passed":
+            return "blocked"
+    if action_name in {"fanout-aggregate-rebuild", "ship-retry"} or action_name in RESIDENT_RECOVERY_ACTIONS:
         return _execute_operator_controlled_action(
             state_dir=state_dir,
             writer=writer,
@@ -11878,6 +11884,7 @@ def _safe_mapping(value: Any) -> dict[str, Any]:
 
 def _action_payload(action: dict[str, Any]) -> dict[str, Any]:
     return {
+        **{key: action[key] for key in ("claim_id", "delivery_operation_id") if key in action},
         **{key: action[key] for key in ("reader_marker_id", "reader_source_operation_id",
                                        "reader_finding_ids", "reader_receipt_digest") if key in action},
         "fanout_child_id": str(action.get("fanout_child_id") or ""),
@@ -12057,6 +12064,8 @@ def _action_payload(action: dict[str, Any]) -> dict[str, Any]:
 
 
 def _operator_controlled_action_payload(action: dict[str, Any]) -> dict[str, Any]:
+    if action.get("action") == "ship-retry":
+        return {key: action[key] for key in SHIP_RETRY_SCOPE}
     if action.get("action") in RESIDENT_RECOVERY_ACTIONS:
         return {key: action[key] for key in RECOVERY_FIELDS if key in action}
     if str(action.get("action") or "") == "fanout-aggregate-rebuild":
@@ -12134,10 +12143,23 @@ def _human_decision_event_token(event: ZfEvent, payload: dict[str, Any]) -> str:
 def _human_escalations_by_token(events: list[ZfEvent]) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     lease_index: dict[str, str] = {}
+    blocked_deliveries: dict[str, dict[str, Any]] = {}
     for event in events:
+        if event.type == RUN_MANAGER_ACTION_BLOCKED and (event.payload or {}).get("action") == "ship-retry":
+            blocked_deliveries[event.id] = event.payload
         if event.type not in {"human.escalate", HUMAN_ESCALATION_SENT}:
             continue
         payload = event.payload if isinstance(event.payload, dict) else {}
+        # Older escalations omitted the claim. Only their exact causal
+        # blocked action can supply the missing delivery identity.
+        blocked = blocked_deliveries.get(event.causation_id or "")
+        if (
+            blocked and payload.get("action") == "ship-retry"
+            and all(payload.get(k) and payload[k] == blocked.get(k)
+                    for k in ("checkpoint_id", "run_id", "candidate_ref"))
+            and all(not payload.get(k) or payload[k] == blocked.get(k) for k in SHIP_RETRY_SCOPE)
+        ):
+            payload = {**payload, **{k: blocked[k] for k in SHIP_RETRY_SCOPE if k in blocked}}
         if event.task_id and not payload.get("task_id"):
             payload = {**payload, "task_id": event.task_id}
         token = _human_decision_event_token(event, payload)
@@ -12229,6 +12251,12 @@ def _human_decision_action(
             if str(value).strip()
         ],
     }
+    if escalation_payload.get("action") == "ship-retry" or action["action"] == "ship-retry":
+        # An approval confirms the kernel's delivery scope and cannot edit it.
+        action["action"] = str(escalation_payload.get("action") or "")
+        for key in (*SHIP_RETRY_SCOPE, "safe_resume_action", "checkpoint_id"):
+            action[key] = escalation_payload.get(key, "")
+        action["expected_downstream_events"] = _string_list(escalation_payload.get("expected_downstream_events"))
     if action["action"] == "task-requeue":
         # Approval retains the original recovery scope, not a new standalone Task.
         action.update({key: escalation_payload[key] for key in (
@@ -12460,12 +12488,16 @@ def _progress_success_matches_source(
 ) -> bool:
     source_scope = _progress_scope(source_payload)
     success_scope = _progress_scope(success_payload)
-    if source_event.type in {
-        "run.goal.completion.blocked",
-        "run.goal.completion.rejected",
-        "run.delivery.failed",
-        "run.delivery.blocked",
-    }:
+    if source_event.type in {"run.delivery.failed", "run.delivery.blocked"}:
+        # A judge can report success after shipping has already failed.
+        # Only a terminal receipt for the same delivery retires its retry.
+        if success_event.type not in {"run.delivery.settled", "run.goal.completed"}:
+            return False
+        claim = source_payload.get("claim_id")
+        run = source_payload.get("run_id") or source_payload.get("workflow_run_id") or source_event.correlation_id
+        other_run = success_payload.get("run_id") or success_payload.get("workflow_run_id") or success_event.correlation_id
+        return bool(claim and run and claim == success_payload.get("claim_id") and run == other_run)
+    if source_event.type in {"run.goal.completion.blocked", "run.goal.completion.rejected"}:
         source_claim = str(source_payload.get("claim_id") or "")
         success_claim = str(success_payload.get("claim_id") or "")
         if source_claim and success_claim:

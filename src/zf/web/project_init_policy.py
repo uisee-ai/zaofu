@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from zf.cli.flow import draft_flow_spec, draft_multi_kind_project_spec
-from zf.cli.project_controller import DEFAULT_PROJECT_CONTROLLER, draft_project_controller
+from zf.cli.project_controller import delivery_controller, draft_project_controller
 from zf.core.config.backend_identity import canonical_backend_id
 from zf.core.workflow.request_policy import default_lanes_for_kind
 from zf.core.workspace.onboarding import (
@@ -91,7 +91,7 @@ def draft_project_init_config(
         lanes = int(lanes_raw) if lanes_raw else 0
     except (TypeError, ValueError) as exc:
         raise ValueError("lanes must be an integer") from exc
-    controller_id = DEFAULT_PROJECT_CONTROLLER if inherit_onboarding and flow_kind == "prd" else ""
+    controller_id = delivery_controller(flow_kind, str(payload.get("tier") or ""), default_prd=inherit_onboarding)
     if not lanes and flow_kind != "multi" and not controller_id:
         lanes = default_lanes_for_kind(flow_kind)
 
@@ -125,6 +125,8 @@ def draft_project_init_config(
             controller_id=controller_id, project_root=root, project_name=project_name,
             project_description=project_description, backend=backend, verify_backend=verify_backend,
             state_dir=common["state_dir"], lanes=lanes,
+            source_ref=str(payload.get("from") or payload.get("source_ref") or payload.get("objective_ref") or ""),
+            target_root=str(payload.get("target_root") or payload.get("targetRoot") or payload.get("target") or ""),
             stack=str(payload.get("stack") or ""), surface=str(payload.get("surface") or ""),
         )
     elif flow_kind == "multi":

@@ -327,3 +327,40 @@ def test_registered_prd_prepare_freezes_project_run_board_in_proposal(assembly, 
     expected = {"enabled": enabled, "silence_seconds": 83}
     assert snapshot["config"]["workflow"]["_flow_metadata"]["run_board_policy"] == expected
     assert snapshot["compiled_graph"]["run_board_policy"] == expected
+
+
+def test_registered_v5_preserves_frozen_prd_route_and_project_providers(assembly):
+    from zf.core.workflow.flow_metadata import flow_metadata_for
+    from zf.runtime.workflow_controller_candidate import materialize_controller_candidate
+
+    base, _, _, selection, _ = assembly
+    flow, config = yaml.safe_load_all((Path(__file__).parents[1] / "zf-prd-v5.yaml").read_text())
+    root = Path(__file__).parents[1]
+    config["spec"]["profile_sources"] = [str(root / p) for p in config["spec"]["profile_sources"]]
+    config["spec"]["skill_sources"][0]["path"] = str(root / "skills")
+    flow["spec"]["roleDefaults"]["provider_session"] = {"sandbox": "workspace-write"}
+    config["spec"]["project"]["state_dir"] = ".state-demo"
+    oa = next(r for r in config["spec"]["roles"] if r["name"] == "orchestrator")
+    for row in (oa, config["spec"]["orchestrator"]):
+        row.update(backend="antigravity", model="gemini-4-neon-high")
+    base.write_text(yaml.safe_dump_all([flow, config], sort_keys=False))
+    spec = selection["short_flow_spec"]
+    spec["parameters"].update(
+        prd_readiness="approved", plan_mode="task_map_only", skip_scan=True,
+        change_surface="library", plan_review={"mode": "none", "reason": "approved PRD"},
+    )
+    before = base.read_bytes()
+    path = materialize_controller_candidate(
+        base_path=base, request_id="approved-v5", short_spec=spec,
+        requirement={"source_ref": "prd.md", "target_root": "."},
+    )
+    assert base.read_bytes() == before
+    cfg = load_config(path)
+    metadata = flow_metadata_for(cfg, "prd")
+    assert metadata["plan_mode"] == "task_map_only" and metadata["skip_scan"]
+    assert metadata["prd_readiness"] == "approved" and metadata["change_surface"] == "library"
+    assert next(s.roles for s in cfg.workflow.stages if s.id == "prd-plan") == ["orchestrator"]
+    assert "prd-scan" not in {s.id for s in cfg.workflow.stages}
+    for actor in (cfg.orchestrator, next(r for r in cfg.roles if r.instance_id == "orchestrator")):
+        assert (actor.backend, actor.model) == ("antigravity", "gemini-4-neon-high")
+    assert next(r for r in cfg.roles if r.instance_id == "dev-lane-0").provider_session.sandbox == "workspace-write"

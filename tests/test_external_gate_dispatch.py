@@ -163,3 +163,48 @@ def test_pipeline_gate_wait_does_not_trip_dispatch_circuit(tmp_path, monkeypatch
     if requested:
         assert set(current) == set(requested)
     assert all(op["status"] == "running" for op in current.values())
+
+
+@pytest.mark.parametrize("stage", ["impl", "verify"])
+def test_task_pipeline_reclaims_only_original_unsent_attempt(tmp_path, monkeypatch, stage):
+    from tests.e2e.test_verification_eight_slots_mock_e2e import _runtime as pipeline_runtime
+    from zf.runtime.task_pipeline_runtime import reconcile_task_pipeline_runtime
+    from zf.runtime.task_attempt_runtime import task_attempt_store
+    runtime, _, _ = pipeline_runtime(tmp_path, monkeypatch, stage, task_count=1)
+    runtime.config.workflow.task_attempt.mode = "enforce"
+    monkeypatch.setattr(runtime, "_send_transport_task", Orchestrator._send_transport_task.__get__(runtime))
+    received = []
+
+    def wait(*args, **kwargs):
+        raise _blocked("trust_prompt")
+
+    monkeypatch.setattr(runtime.transport, "send_task", wait)
+    for _ in range(2):
+        reconcile_task_pipeline_runtime(runtime)
+    attempts = list(task_attempt_store(runtime).current_rows())
+    assert len(attempts) == 1, [e.payload for e in runtime.event_log.read_all() if "deferred" in e.type]
+    original = attempts[0]
+    assert original["unsent_external_gate"] == "provider_interactive:trust_prompt"
+    monkeypatch.setattr(runtime.transport, "send_task", lambda *a, **kw: received.append(kw["context"]))
+    for _ in range(2):
+        reconcile_task_pipeline_runtime(runtime)
+    assert len(received) == 1, [e.payload for e in runtime.event_log.read_all() if "deferred" in e.type]
+    assert received[0].attempt_id == original["attempt_id"]
+    assert task_attempt_store(runtime).get(original["attempt_id"])["status"] == "sent"
+
+
+@pytest.mark.parametrize("change", [
+    {"sent_at": "now"}, {"delivery_claimed_at": "now"}, {"superseded_by": "other"},
+    {"attempt_id": "other"}, {"run_id": "other"}, {"placement_epoch": 2}, {"unsent_external_gate": ""},
+])
+def test_changed_placement_cannot_escape_to_idle_lane(change):
+    from zf.runtime.task_pipeline_placement import pending_placements, _select_role
+
+    row = dict(task_id="T", operation_id="op", placement_epoch=1, task_stage_session_binding="binding")
+    op = dict(row, operation_type="task-stage", task_pipeline_stage="impl", operation_generation=1,
+              status="requested", active_attempt_id="a", workflow_run_id="r", role_instance="dev")
+    attempt = dict(row, status="prepared", attempt_id="a", run_id="r", instance_id="dev",
+                   unsent_external_gate="provider_interactive:trust_prompt")
+    reservation = pending_placements([op], [{**attempt, **change}])[("T", "impl", 1)]
+    assert not _select_role({"role_instances": ["dev", "idle"]}, reservation=reservation,
+                            required_capabilities=[], used_roles={"dev"})

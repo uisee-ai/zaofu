@@ -77,7 +77,7 @@ class ProjectInitializer:
         if create_root:
             project_root.mkdir(parents=True, exist_ok=True)
         if preset:
-            self._ensure_preset(project_root, preset=preset, force=force)
+            self._ensure_preset(project_root, preset=preset, force=force, state_dir=explicit_state_dir)
 
         context = resolve_project_context(
             cwd=project_root,
@@ -201,7 +201,9 @@ class ProjectInitializer:
             notes_applied=notes_applied,
         )
 
-    def _ensure_preset(self, project_root: Path, *, preset: str, force: bool) -> None:
+    def _ensure_preset(
+        self, project_root: Path, *, preset: str, force: bool, state_dir: str | Path | None,
+    ) -> None:
         from zf.core.config.presets import generate_preset_yaml, list_presets
 
         if preset not in list_presets():
@@ -211,7 +213,7 @@ class ProjectInitializer:
         yaml_path = project_root / "zf.yaml"
         if not yaml_path.exists() or force:
             yaml_path.write_text(
-                generate_preset_yaml(preset, project_root.name),
+                generate_preset_yaml(preset, project_root.name, state_dir=state_dir),
                 encoding="utf-8",
             )
 

@@ -56,7 +56,9 @@ DOMAIN_RULES = (
         (
             "src/zf/core/config/**",
             "src/zf/core/workflow/**",
-            "examples/**",
+            "controllers/**",
+            "zf-*-v5.yaml",
+            "scripts/generate-delivery-controllers.py",
             "zf.yaml",
             "pyproject.toml",
         ),

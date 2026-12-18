@@ -52,6 +52,52 @@ def _candidate_fanout_is_current(
     return superseding_reader_freeze(reversed(events), run_id, freeze, head) is None
 
 
+def _unsigned_retry_source(events, invalid):
+    """Re-verify a native freeze after a legacy Web retry lost its origin.
+
+    The old result never becomes trusted. Only a new operator-authorized
+    dispatch of the original failed batch can produce a new verdict.
+    """
+    by_id = {e.id: e for e in events}
+    run = _event_run_id(invalid)
+    passed = by_id.get(invalid.causation_id)
+    if (not run or invalid.origin != "kernel" or not passed or passed.origin != "kernel"
+            or passed.type not in {"test.passed", "verify.passed"} or _event_run_id(passed) != run
+            or invalid.payload.get("source_event_id") != passed.id
+            or invalid.payload.get("source_event_type") != passed.type
+            or invalid.payload.get("reason") != "current Candidate Reader batch is incomplete or ambiguous"
+            or not passed.payload.get("fanout_id")
+            or invalid.payload.get("fanout_id") != passed.payload["fanout_id"]):
+        raise ValueError("unbound verification closure failure")
+    scoped = [e for e in events if _event_run_id(e) == run]
+    starts = [e for e in scoped if e.type == "fanout.started"
+              and e.payload.get("fanout_id") == passed.payload["fanout_id"]]
+    if len(starts) != 1 or starts[0].origin != "kernel":
+        raise ValueError("ambiguous verification closure fanout")
+    start = starts[0]
+    retry = by_id.get(start.causation_id)
+    if (not retry or retry.type != "candidate.ready" or retry.origin or retry.actor != "zf-cli"
+            or _event_run_id(retry) != run or start.payload.get("trigger_event_id") != retry.id
+            or retry.payload.get("schema_version") or not retry.payload.get("candidate_snapshot_event_id")
+            or retry.payload.get("operator_authorized") is not True
+            or not retry.causation_id or not retry.payload.get("operator_authorization_ref")
+            or any(not retry.payload.get(k) or retry.payload[k] != passed.payload.get(k) for k in (
+                "stage_replan_generation", "candidate_snapshot_event_id", "candidate_head_commit", "candidate_ref",
+                "task_map_generation", "plan_artifact_package_digest"))
+            or retry.payload.get("stage_replan_generation") != "repair-" + str(retry.causation_id)):
+        raise ValueError("not a legacy unsigned Candidate retry")
+    failure = by_id.get(retry.payload.get("repaired_failure_event_id"))
+    if (not failure or failure.origin != "kernel" or _event_run_id(failure) != run
+            or not failure.payload.get("stage_id") or failure.payload["stage_id"] != start.payload.get("stage_id")
+            or not scoped.index(failure) < scoped.index(retry) < scoped.index(start)
+            < scoped.index(passed) < scoped.index(invalid)
+            or any(e.type in {"candidate.ready", "flow.goal.closed", "goal.closure.synthesized",
+                              "flow.discovery.requested", "task_map.ready", "plan.artifact_package.admitted"}
+                   for e in scoped[scoped.index(retry) + 1:])):
+        raise ValueError("stale or unbound Candidate closure failure")
+    return failure, retry
+
+
 def repaired_reader_stage_trigger(
     state_dir: Path,
     config: ZfConfig,
@@ -66,6 +112,9 @@ def repaired_reader_stage_trigger(
     failure = next((e for e in events if e.id == failure_id), None)
     from zf.runtime.reader_failure_repair import repaired_failure_kind
     semantic_recovery = payload.get("orchestrator_decision_event_id")
+    legacy = None
+    if failure and failure.type == "goal.closure.identity.invalid" and not semantic_recovery:
+        failure, legacy = _unsigned_retry_source(events, failure)
     if semantic_recovery:
         from zf.runtime.candidate_verification_recovery import validate_recovery
 
@@ -89,7 +138,10 @@ def repaired_reader_stage_trigger(
     if len(matches) != 1 or events.index(starts[matches[0]]) >= index:
         raise ValueError(SUPERSEDED_FANOUT_REASON)
     newer = starts[matches[0] + 1:]
-    if newer:
+    if legacy:
+        if len(newer) != 1 or newer[0].payload.get("trigger_event_id") != legacy.id:
+            raise ValueError(SUPERSEDED_FANOUT_REASON)
+    elif newer:
         positions = {event.id: i for i, event in enumerate(events)}
         if (stage.trigger != "candidate.ready" or failure.origin != "kernel"
                 or _candidate_fanout_is_current(events, run_id, starts[matches[0]], positions) is not True
@@ -105,7 +157,7 @@ def repaired_reader_stage_trigger(
         raise ValueError("reader failure has a newer dispatch or aggregate outcome")
     trigger, reason = plan_reader_stage_replan(
         config, events, failure, state_dir=state_dir, authorized_generation=f"repair-{requested.id}",
-        generation_source_event_id=failure.id, authorization_event_id=requested.id,
+        generation_source_event_id=failure_id, authorization_event_id=requested.id,
         authorization_ref=approval_ref,
     )
     if trigger is None:
@@ -114,7 +166,7 @@ def repaired_reader_stage_trigger(
     from zf.runtime.reader_replan_feedback import bind_operator_feedback, operator_feedback
     trigger.payload.update(amendment_binding(state_dir, run_id, events=events))
     bind_operator_feedback(trigger, operator_feedback(payload), request_id=requested.id)
-    trigger.payload.update(repaired_failure_event_id=failure.id,
+    trigger.payload.update(repaired_failure_event_id=failure_id,
                            repair_reason=str(payload["reason"]))
     if semantic_recovery:
         trigger.payload['candidate_verification_recovery_key'] = payload['candidate_verification_recovery_key']
@@ -130,11 +182,29 @@ def repaired_reader_stage_trigger(
                 or not discovery_follows_publication(events, by_id, original, trigger.type, publication.id)):
             raise ValueError("Discovery retry lacks the original successful Candidate Verify publication")
         trigger.payload["verification_event_id"] = publication.id
+    if legacy and trigger.type != 'candidate.ready':
+        raise ValueError('Candidate closure recovery cannot change stage')
     if trigger.type == 'candidate.ready':
         from zf.runtime.candidate_verification_authority import frozen_candidate_for_payload
         native = frozen_candidate_for_payload(events, run_id, payload=trigger.payload)
         if native is None:
             raise ValueError('Candidate Reader repair requires its exact frozen source')
+        # Aggregate failures may omit candidate_event_id. Resolve the exact
+        # kernel dispatch instead of relying on a writer's default origin.
+        start = starts[matches[0]]
+        positions = {e.id: i for i, e in enumerate(events)}
+        pins = ('freeze_id', 'candidate_head_commit', 'candidate_ref', 'task_map_generation')
+        bound = (failure.origin == native.origin == 'kernel'
+                and _candidate_fanout_is_current(events, run_id, start, positions) is True
+                and all(native.payload.get(k) and trigger.payload.get(k) == native.payload[k] for k in pins)
+                and failure.payload.get('candidate_event_id', native.id) == native.id
+                and start.payload.get('trigger_event_id') == native.id)
+        if bound:
+            trigger.origin = 'kernel'
+        if legacy and (not bound or native.id != legacy.payload['candidate_snapshot_event_id']
+                       or native.payload.get('plan_artifact_package_digest') != legacy.payload['plan_artifact_package_digest']
+                       or any(legacy.payload.get(k) != native.payload.get(k) for k in pins)):
+            raise ValueError('Candidate repair requires its current kernel freeze')
         trigger.payload['candidate_snapshot_event_id'] = native.id
         trigger.payload.pop('schema_version', None)
     from zf.runtime.candidate_media_review import KEY, validate_owner_review

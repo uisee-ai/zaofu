@@ -22,7 +22,7 @@ from zf.core.skills.provenance import (
 )
 
 _SUPPORTED_KINDS = frozenset({"issue", "prd", "refactor"})
-_DEFAULT_POLICY_REF = Path("examples/prod/controller/common/skill-adapter-policy.yaml")
+_DEFAULT_POLICY_REF = Path("controllers/common/skill-adapter-policy.yaml")
 _BROWSER_UI_TEXT_RE = re.compile(
     r"(?:\b(?:web\s*ui|webui|browser|playwright|frontend|dashboard|"
     r"react|vue|svelte|next\.js)\b|前端|浏览器|网页)",
@@ -430,22 +430,22 @@ def _canonical_zaofu_candidates(
 
 
 def _zaofu_repo_root() -> Path:
-    examples_dir = str(os.environ.get("ZF_EXAMPLES_DIR") or "").strip()
+    examples_dir = str(os.environ.get("ZF_CONTROLLERS_DIR") or os.environ.get("ZF_EXAMPLES_DIR") or "").strip()
     if examples_dir:
         configured_root = Path(examples_dir).expanduser().resolve().parent
-        if (configured_root / "examples" / "prod").is_dir():
+        if (configured_root / "controllers").is_dir():
             return configured_root
     package_root = Path(__file__).resolve().parents[4]
-    if (package_root / "examples" / "prod").is_dir():
+    if (package_root / "controllers").is_dir():
         return package_root
     installed_root = installed_local_source_root()
     if (
         installed_root is not None
-        and (installed_root / "examples" / "prod").is_dir()
+        and (installed_root / "controllers").is_dir()
     ):
         return installed_root
     cwd = Path.cwd().resolve()
-    if (cwd / "examples" / "prod").is_dir():
+    if (cwd / "controllers").is_dir():
         return cwd
     return package_root
 

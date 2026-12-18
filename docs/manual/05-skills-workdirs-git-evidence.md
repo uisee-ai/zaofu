@@ -50,7 +50,7 @@ skill_sources:
 
 ## 3. 典型 Role Skills
 
-`examples/prod/controller/common/profiles.yaml` 中的单角色单 Skill 收口组合作为生产默认参考:
+`controllers/common/profiles.yaml` 中的单角色单 Skill 收口组合作为生产默认参考:
 
 | Role | 典型 skill |
 |---|---|

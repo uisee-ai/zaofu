@@ -85,6 +85,7 @@ KANBAN_AGENT_ALLOWED_ACTIONS = (
 
 PROJECT_OPERATOR_CONTROLLED_ACTIONS = frozenset({
     "task-host-assist",
+    "child-rebuild",
     "candidate-continue",
     "project-git-baseline",
     "channel-profile-register",
@@ -552,3 +553,13 @@ KANBAN_AGENT_CHANNEL_PROPOSAL_CONTRACT = (
     "a compatibility adapter and must not be the normal Kanban product output. "
     "These are proposals, not completed effects, until owner approval succeeds."
 )
+
+
+def require_reader_retry_identity(payload: dict, key: str | None) -> dict | None:
+    """Only expose exact failed Reader retries. Never fall back to task-level repair."""
+    fields = ("workflow_run_id", "target_operation_id", "fanout_id", "fanout_child_id",
+              "active_attempt_id", "source_event_id", "reason")
+    if not key or any(not isinstance(payload.get(k), str) or not payload[k].strip() for k in fields):
+        return {"_status_code": 422, "ok": False, "status": "invalid_payload",
+                "reason": "Reader retry requires an idempotency key, the exact failed dispatch and a reason"}
+    return None

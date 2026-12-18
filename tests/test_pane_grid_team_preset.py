@@ -9,7 +9,7 @@ from zf.core.config.loader import load_config
 
 PANE_GRID_YAML = (
     Path(__file__).resolve().parents[1]
-    / "examples"
+    / "tests/fixtures/legacy"
     / "tmp"
     / "pane-grid-team.yaml"
 )

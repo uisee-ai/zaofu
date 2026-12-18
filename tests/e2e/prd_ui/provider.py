@@ -61,12 +61,12 @@ def reply(prompt: str, cwd: Path) -> str | dict:
     if "UI_PRD_CONFIRMED" in message:
         return "已确认 README.md 缺失时报错并停止；本轮生成完整 PRD 和 Plan，实施等待审批。"
     if "UI_PRD_ANSWER" in message:
-        path = cwd / "docs/prd/ui-requirement.md"
+        path = cwd / "docs/design/ui-requirement.md"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(base_prd()["prd_markdown"], encoding="utf-8")
-        return "UI_PRD_WRITTEN：已生成 docs/prd/ui-requirement.md，请审阅。缺失文件需明确报错；本轮只规划，实施等待审批。"
+        return "UI_PRD_WRITTEN：已生成 docs/design/ui-requirement.md，请审阅。缺失文件需明确报错；本轮只规划，实施等待审批。"
     if "UI_PRD_CREATE" in message:
-        source = "docs/prd/ui-requirement.md"
+        source = "docs/design/ui-requirement.md"
         return {"action_proposal": {"action": "create-task", "intent": {"decision": "propose_action", "source_quote": "请创建一个 Task 并 prepare_workflow"}, "payload": {
             "title": "UI PRD v5 planning", "objective": "Preserve README.md; report missing files; generate the full Plan and wait for owner approval.",
             "execution_mode": "workflow", "prepare_workflow": True, "target_root": str(cwd),

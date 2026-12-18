@@ -222,6 +222,13 @@ def dispatch_task_pipeline_stage(
         operation_ids=stage_operation_ids | {operation_identity.operation_id},
         attempt_rows=attempt_rows,
     )
+    if resume := assignment.get("resume_placement_epoch"):
+        if placement_epoch != resume + 1:
+            raise TaskPipelineWaiting("placement_changed", "Unsent placement is no longer current")
+        from zf.runtime.provider_interactive_prompt import live_provider_interactive_prompt_marker
+        if marker := live_provider_interactive_prompt_marker(runtime.transport, role.instance_id):
+            raise TaskPipelineWaiting(f"provider_interactive:{marker}", "provider input not sent")
+        placement_epoch = resume
     role_config_digest = _role_config_digest(runtime, role, task)
     from zf.runtime.execution_profiles import resolve_execution_profile
 

@@ -31,6 +31,24 @@ def bind_verification_checkpoint(
     target.setdefault("checkpoint_policies", {})["pre_impl"] = "blocking"
 
 
+_PRD_ROUTE_FIELDS = {
+    "prd_readiness": "prdReadiness", "plan_mode": "planMode",
+    "skip_scan": "skipScan", "change_surface": "changeSurface",
+}
+
+
+def bind_prd_route(spec: dict, parameters: Mapping[str, Any]) -> bool:
+    """Bind the approved workflow inputs identically for both assembly paths."""
+    changed = False
+    for field, alias in _PRD_ROUTE_FIELDS.items():
+        value = parameters.get(field)
+        if value not in (None, "") and (spec.get(alias) != value or field in spec):
+            spec[alias] = value
+            spec.pop(field, None)
+            changed = True
+    return changed
+
+
 def materialize_controller_candidate(
     *, base_path: Path, request_id: str, short_spec: Mapping[str, Any],
     requirement: Mapping[str, Any] | None = None,
@@ -50,8 +68,7 @@ def materialize_controller_candidate(
             base_path=base_path, short_spec=short_spec, requirement=requirement or {},
         )
         return _write_candidate(base_path, request_id, documents)
-    _prd_fast_keys = frozenset({"prd_readiness", "plan_mode", "skip_scan", "change_surface"})
-    is_prd_fast_path = family == "PrdFlow" and bool(_prd_fast_keys & parameters.keys())
+    is_prd_fast_path = family == "PrdFlow" and bool(_PRD_ROUTE_FIELDS.keys() & parameters.keys())
     if ("plan_critic_enabled" in parameters or "plan_review" in parameters) and "lanes" not in parameters and not is_prd_fast_path:
         raise ValueError("plan_critic_enabled requires explicit existing lanes")
     if "stage_teams" in parameters and family != "PrdFlow":
@@ -65,18 +82,7 @@ def materialize_controller_candidate(
     spec = matches[0]["spec"]
     fast_path_changed = False
     if is_prd_fast_path:
-        for param_key, spec_key in (
-            ("prd_readiness", "prdReadiness"),
-            ("plan_mode", "planMode"),
-            ("skip_scan", "skipScan"),
-            ("change_surface", "changeSurface"),
-        ):
-            if param_key in parameters and parameters[param_key] not in (None, ""):
-                val = parameters[param_key]
-                if spec.get(spec_key) != val:
-                    spec[spec_key] = val
-                    spec.pop(param_key, None)
-                    fast_path_changed = True
+        fast_path_changed = bind_prd_route(spec, parameters)
         if "plan_review" in parameters and "lanes" not in parameters:
             from zf.core.config.plan_review import resolve_plan_review
 

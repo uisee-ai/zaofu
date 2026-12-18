@@ -328,7 +328,7 @@ def test_ci_uses_current_controller_and_skips_provider_auth() -> None:
     pipeline = manifest.read_text()
 
     assert "examples/safe-team.yaml" not in pipeline
-    assert "examples/prod/controller/prd-light-v3.yaml" in pipeline
+    assert "zf-prd-light-v5.yaml" in pipeline
     assert "--skip-provider-auth" in pipeline
     assert "scripts/dev-verify.py run" in pipeline
     assert "--skip-tier web" in pipeline
@@ -418,12 +418,12 @@ def test_run_cli_isolates_assigned_project_and_host_for_every_automatic_step(tmp
     live = assigned / "live-state" / "events.jsonl"
     live.write_bytes(b"disposable-owner-canary\n")
     before = hashlib.sha256(live.read_bytes()).hexdigest()
-    for sub in ("scripts", "examples", "tests"):
+    for sub in ("scripts", "controllers", "tests"):
         (checkout / sub).mkdir()
     (checkout / "src").symlink_to(ROOT / "src", target_is_directory=True)
     runner = checkout / "scripts/dev-verify.py"
     shutil.copy2(SCRIPT, runner)
-    (checkout / "examples/test.yaml").touch()
+    (checkout / "controllers/test.yaml").touch()
     (assigned / "bin").mkdir()
     env = {**os.environ, "ZF_PROJECT_ROOT": str(assigned), "ZF_STATE_DIR": str(live.parent),
            "ZF_HOST_SUPERVISOR_UNIT": "zf-disposable.service", "ZF_ROLE_INSTANCE": "worker-fixture",
@@ -472,7 +472,7 @@ def test_run_cli_isolates_assigned_project_and_host_for_every_automatic_step(tmp
     )
     gate = checkout / "scripts/dev-premerge-gate.sh"
     gate.write_text(f"'{sys.executable}' -m pytest tests/test_later.py -q --no-cov || exit $?\n" + gate.read_text())
-    args = [sys.executable, str(runner), "run", "--no-parallel", "--json", "--paths", "examples/test.yaml",
+    args = [sys.executable, str(runner), "run", "--no-parallel", "--json", "--paths", "controllers/test.yaml",
             "--tests", "tests/test_probe.py"]
     result = subprocess.run(args, cwd=assigned, env=env, text=True, capture_output=True)
     assert result.returncode == 0, (result.stdout, result.stderr)

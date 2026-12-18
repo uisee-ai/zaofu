@@ -115,6 +115,7 @@ test("a reply opens its frozen diff and never counts reads, another turn or work
     })),
     turn_parts: { read: [{kind:"tool", refs:{tool_name:"Read", file_path:"notes.md"}}] },
   }}));
+  let workspaceFile = "later.ts";
   await page.route("**/main-bot/threads/orders/review?*", r => {
     const query = new URL(r.request().url()).searchParams;
     const checkpoint = query.get("checkpoint_id") || "";
@@ -127,7 +128,7 @@ test("a reply opens its frozen diff and never counts reads, another turn or work
         {checkpoint_id: "before", turn_id: "edit", title: "Update totals", changes:{files:1, additions:2, deletions:1}},
         {checkpoint_id: "read-only", turn_id: "read", title: "Read notes", changes:null},
       ],
-      rows: [{kind:"header", file:"cart.ts", text: checkpoint === "before" ? "cart.ts" : "later.ts"}],
+      rows: [{kind:"header", file:"cart.ts", text: checkpoint === "before" ? "cart.ts" : workspaceFile}],
     }});
   });
   await page.goto("/?project=ui-review&page=chat");
@@ -135,9 +136,17 @@ test("a reply opens its frozen diff and never counts reads, another turn or work
   await expect(summary).toHaveCount(1);
   await expect(summary).toHaveText(/1 file changed\+2−1View changes/);
   await expect(page.getByTestId("mb-turn-assistant").filter({hasText:"Checked the requirements."})).not.toContainText("View changes");
+  workspaceFile = "external.ts";
+  const workspace = page.getByTestId("mb-header-diff-pill");
+  await workspace.click();
+  await expect(page.getByTestId("mb-diff-viewer")).toContainText(workspaceFile);
   await summary.click();
   await expect(page.getByTestId("mb-review-scope")).toHaveValue("before");
   await expect(page.getByTestId("mb-diff-viewer")).toContainText("cart.ts");
   await page.screenshot({path: info.outputPath("turn-diff.png")});
+  workspaceFile = "restored.ts";
+  await workspace.click();
+  await expect(page.getByTestId("mb-review-scope")).toHaveValue("");
+  await expect(page.getByTestId("mb-diff-viewer")).toContainText(workspaceFile);
   expect(errors).toEqual([]);
 });

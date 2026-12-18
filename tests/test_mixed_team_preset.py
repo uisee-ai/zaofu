@@ -13,7 +13,7 @@ from zf.core.config.loader import load_config
 
 MIXED_YAML = (
     Path(__file__).resolve().parents[1]
-    / "examples"
+    / "tests/fixtures/legacy"
     / "tmp"
     / "mixed-team.yaml"
 )

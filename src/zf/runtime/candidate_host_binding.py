@@ -1,4 +1,5 @@
 """Exact frozen-candidate authority for reviewed host probes, never source writes."""
+import json
 from pathlib import Path
 
 from zf.core.safety import assert_owned_workdir
@@ -77,7 +78,7 @@ def binding(service, op, request, events, operations):
     if (descriptor.get('ref') != target.get('freeze_receipt_ref')
             or descriptor.get('sha256') != target.get('freeze_receipt_digest')):
         raise ValueError('candidate freeze receipt differs from dispatched target')
-    hydrate_sidecar_ref(service.state_dir, descriptor)
+    receipt = hydrate_sidecar_ref(service.state_dir, descriptor).payload
     dispatches = [e for e in events if e.type == 'fanout.child.dispatched'
                   and e.payload.get('operation_id') == op['operation_id']]
     _validate_dispatch_lineage(dispatches, op, identity, target)
@@ -106,8 +107,39 @@ def binding(service, op, request, events, operations):
             raise ValueError('candidate reader snapshot is tainted by source mutation')
         assert_owned_workdir(snap_dir, state_dir=service.state_dir)
     else:
-        root = Path(plan.project_path)
         assert_owned_workdir(Path(plan.workdir), state_dir=service.state_dir)
+        root = manager.effective_project_path(role)
+        if root != Path(plan.project_path):
+            # Reader activation can reuse a detached candidate. Never trust a
+            # metadata override or fall back to the operator's checkout.
+            pdd = receipt.get('pdd_id')
+            ref = str(target.get('candidate_ref') or '')
+            # Boot can reset the role slot while a pinned reader retry retains
+            # the detached candidate. Never probe the project checkout.
+            if root == service.project_root and len(dispatches) > 1 and not dispatched_workdir:
+                meta_path = Path(plan.workdir) / 'meta.json'
+                try:
+                    meta = json.loads(meta_path.read_text(encoding='utf-8'))
+                except (OSError, ValueError) as exc:
+                    raise ValueError('candidate reader metadata is unavailable') from exc
+                if (not isinstance(meta, dict) or meta_path.is_symlink()
+                        or meta.get('instance_id') != op['role_instance'] or meta.get('role_kind') != 'reader'
+                        or meta.get('git_worktree_created') is not False or meta.get('reused_workspace_path')
+                        or Path(plan.project_path).exists() or Path(plan.project_path).is_symlink()
+                        or any(d.payload.get('workdir') or (d.payload.get('payload') or {}).get('workdir')
+                               for d in dispatches)):
+                    raise ValueError('candidate reader slot is not an unbound restart slot')
+                root = service.state_dir / 'candidates' / str(pdd) / 'worktree'
+            if (not isinstance(pdd, str) or pdd in ('', '.', '..') or Path(pdd).name != pdd
+                    or freeze.payload.get('pdd_id') != pdd or op['task_id'] != pdd
+                    or ref != f'refs/heads/{service.config.runtime.git.candidate_branch_prefix}/{pdd}'
+                    or receipt.get('candidate_ref') != ref or receipt.get('candidate_head_commit') != target['target_commit']
+                    or dispatches[-1].payload.get('target_ref') != ref
+                    or root != service.state_dir / 'candidates' / pdd / 'worktree'
+                    or git(service.project_root, 'rev-parse', '--verify', ref) != target['target_commit']):
+                raise ValueError('candidate reuse differs from frozen workspace')
+        if dispatched_workdir and Path(dispatched_workdir) != root:
+            raise ValueError('candidate dispatch workspace differs from reader checkout')
     if root.resolve() != root or not root.is_relative_to(service.state_dir.resolve()):
         raise ValueError('candidate worktree path is not owned')
     if (Path(git(root, 'rev-parse', '--show-toplevel')).resolve() != root

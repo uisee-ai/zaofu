@@ -10,10 +10,9 @@
 !channel_roles/*.md
 !yoke/
 !yoke/**
-!examples/
-!examples/prod/
-!examples/prod/**
-!zf-prd-v5.yaml
+!controllers/
+!controllers/**
+!zf-*-v5.yaml
 !deploy/
 !deploy/cloud/
 !deploy/cloud/check_runtime.py

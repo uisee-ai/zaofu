@@ -28,7 +28,7 @@ def inspect_project(project_root: str | Path, *, backend: str = "claude") -> dic
     """Return structured bootstrap candidates for a target project root.
 
     ``recommended_flow`` is the validated prod controller flow the New Project
-    creation should materialize (examples/prod/controller/*.yaml), NOT a generic
+    creation should materialize (the registered controller catalog), NOT a generic
     preset — that is the config the operator actually wants.
     """
     root = Path(project_root).expanduser()
@@ -50,7 +50,7 @@ def inspect_project(project_root: str | Path, *, backend: str = "claude") -> dic
             recommended_flow = rec.archetype
             candidates.append({
                 "kind": "flow", "label": "controller flow", "value": recommended_flow,
-                "note": "examples/prod/controller 下 e2e 验证过的生产 flow,创建时直接复制(非通用 preset)",
+                "note": "从当前生产控制器目录选择，绑定项目配置和验证命令",
             })
     except Exception:
         recommended_flow = ""

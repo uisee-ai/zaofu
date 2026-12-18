@@ -1505,7 +1505,10 @@ export async function postAction(
     if (kind === "send" && data.error_kind) {
       throw new WebChatMutationError(data.detail || data.reason, response.status, data.error_kind);
     }
-    throw new Error(data.detail || data.reason || "Check the request in this chat before retrying.");
+    const blocker = action === "workflow-request" && Array.isArray(data.blockers) ? data.blockers[0] : undefined;
+    const guidance = typeof blocker === "string" ? blocker : [blocker?.message || blocker?.title, blocker?.fix_it]
+      .filter(part => typeof part === "string" && part.trim()).join(" ");
+    throw new Error(data.detail || data.reason || guidance || "Check the request in this chat before retrying.");
   }
   if (!response.ok && response.status >= 500 && action !== "chat-orchestrator") {
     throw new Error(data.reason || `${action} returned ${response.status}`);

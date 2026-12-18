@@ -13,6 +13,8 @@ def result_workspace_guidance(scratch: Path) -> list[str]:
         "`apply_patch <<'PATCH'`, quoted heredoc Update File patch, then `PATCH`; "
         "no command prefix/suffix, substitutions, output redirection, add/delete/move.",
         'Do not use shell/Python redirection to bypass denial; report it via assistance.',
+        'If ZF_RESTRICTED_WORKER_PIPE is set, read the template and use --stdin '
+        'instead of --scratch for complete JSON. No scratch edits.',
         'Never edit events.jsonl, kanban.json, session.yaml, leases or other scratch. '
         'Submission CLI owns canonical transitions.',
     ]

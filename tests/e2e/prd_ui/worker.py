@@ -33,7 +33,7 @@ def candidate(project: Path, request: dict, operation: str, *, replan: bool = Fa
     task["validation"]["commands"].append({"id": "readme-smoke", "command": "test -r README.md", "rolling_smoke": True, "owner": "task_verify", "tier": "runtime", "deterministic": True, "reusable": True, "timeout_seconds": 30})
     task["verification"] = command
     source = (request.get("plan_candidate_validation") or {}).get("manifest", {}).get("trigger_payload", {})
-    source_ref = source.get("prd_ref") or source.get("requirement_spec_ref") or "docs/prd/ui-requirement.md"
+    source_ref = source.get("prd_ref") or source.get("requirement_spec_ref") or "docs/design/ui-requirement.md"
     task["source_ref"] = source_ref
     task["source_key"] = "requirement:claim-1"
     index = _source_index()

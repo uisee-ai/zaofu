@@ -281,6 +281,9 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
         env_prefix.append(
             f"ZF_ARTIFACT_READ_TOKEN_FILE={artifact_read_token_file}"
         )
+        from zf.runtime.restricted_worker_cli import bind_worker_pipe
+
+        bind_worker_pipe(role, env_prefix)
         zf_cli_cmd = os.environ.get("ZF_CLI_CMD", "").strip()
         if zf_cli_cmd:
             env_prefix.append(f"ZF_CLI_CMD={zf_cli_cmd}")

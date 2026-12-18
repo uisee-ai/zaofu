@@ -68,7 +68,7 @@ uv run python -m tests.e2e.robustness_suite \
 ```bash
 uv run python -m tests.e2e.run_mixed \
   --worktree /tmp/zf-codex-smoke \
-  --config examples/dev-codex-backends.yaml \
+  --config zf-prd-v5.yaml \
   --seed-file tests/e2e/seeds/large_dev_split_3_tasks.txt \
   --expected-done 1 \
   --timeout 1800 \

@@ -15,7 +15,7 @@ spec:
   # yoke overlay 解析,无需声明 source)。外部 agent-skills 基线已 1v1
   # 核实由 yoke 族与 kernel 机械化覆盖后退役。
   skill_sources:
-  - {name: zaofu-skills, path: ../../../skills, mode: readonly}
+  - {name: zaofu-skills, path: ../skills, mode: readonly}
   flow_defaults:
     # bundle 只声明角色 wrapper + flow/project delta。机械合同经 wrapper
     # dependencies 物化为 load-on-demand reference；Judge 保持单一 Thin Judge。
@@ -226,7 +226,7 @@ spec:
   # yoke overlay 解析,无需声明 source)。外部 agent-skills 基线已 1v1
   # 核实由 yoke 族与 kernel 机械化覆盖后退役。
   skill_sources:
-  - {name: zaofu-skills, path: ../../../skills, mode: readonly}
+  - {name: zaofu-skills, path: ../skills, mode: readonly}
   flow_defaults:
     # bundle 组成同 prod-runtime/v1(2026-07-08 1v1 切换后):zf-* +
     # 角色 wrapper + flow/project delta；机械合同经 dependency closure 按需加载。

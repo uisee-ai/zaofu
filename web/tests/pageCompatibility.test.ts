@@ -157,3 +157,22 @@ assert(
   canBootstrapScopedPageBeforeWorkspace("runs", "project-a"),
   "scoped observation routes must not wait for workspace discovery",
 );
+
+{
+  const old = resolve("project=A&page=project&agent=open&agent_thread=qa%3A1&agent_request=evt-1");
+  assert(old.page === "chat" && old.changed, "Open the former agent review in Chat");
+  assert(old.params.get("project") === "A" && old.params.get("focusThread") === "qa:1"
+    && old.params.get("requestEvent") === "evt-1" && old.params.get("rev") === "1",
+    "Keep the scoped request without following later revisions");
+  assert(!old.params.has("agent") && !old.params.has("agent_request") && !old.params.has("agent_thread")
+    && !resolve(old.params.toString()).changed, "Canonical chat links are stable");
+  const mixed = resolve("page=project&agent=open&agent_thread=old&agent_request=old-event&focusThread=other");
+  assert(mixed.params.get("focusThread") === "other" && !mixed.params.has("requestEvent"),
+    "Never mix a legacy event into a different thread");
+  const newTarget = resolve("page=project&agent=open&agent_thread=old&agent_request=old-event&focusThread=new&requestEvent=evt-2&rev=3");
+  assert(newTarget.params.get("requestEvent") === "evt-2" && newTarget.params.get("rev") === "3",
+    "Keep an explicit current target and revision together");
+  assert(!resolve("page=project&agent=open&agent_request=evt-1").params.has("requestEvent"),
+    "A legacy request without its thread cannot identify the source");
+  assert(resolve("page=project&agent_thread=abc").page === "project", "No redirect without an open action");
+}

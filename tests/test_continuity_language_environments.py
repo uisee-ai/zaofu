@@ -71,21 +71,31 @@ def test_real_language_reuse_invalidation_and_failed_preparation(tmp_path, monke
         ready = run_project_setup(consumer, command, setup_inputs=["tool-identity.txt"])
         assert ready.ok and ready.ran, ready.detail
     first, second = consumers
+    # A second workspace setup invalidates the first resource epoch.
+    # Readers must not reuse that stale receipt or replace it while in use.
+    with environment_in_use(second):
+        stale = run_project_setup(first, command, setup_inputs=["tool-identity.txt"])
+        assert not stale.ok and not stale.ran and stale.waiting_for_resources
+    shared = dict(setup_inputs=["tool-identity.txt"], required_paths=[resource],
+                  setup_scope="shared_resources")
+    for consumer in consumers:
+        prepared = run_project_setup(consumer, command, **shared)
+        assert prepared.ok and prepared.ran == (consumer == first), prepared.detail
     with environment_in_use(first), environment_in_use(second):
         for consumer in consumers:
             assert (consumer / resource).resolve() == source / resource
-            reused = run_project_setup(consumer, command, setup_inputs=["tool-identity.txt"])
+            reused = run_project_setup(consumer, command, **shared)
             assert reused.ok and not reused.ran, reused.detail
             output = subprocess.run(guarded_provider_argv(consumer, argv), cwd=consumer,
                 env=os.environ.copy(), check=True, text=True, capture_output=True, timeout=45)
             assert output.stdout.strip() == "42"
         (second / "tool-identity.txt").write_text("qualified-v2\n")
-        refused = run_project_setup(second, command, setup_inputs=["tool-identity.txt"])
+        refused = run_project_setup(second, command, **shared)
         assert not refused.ok and not refused.ran
-    failed = run_project_setup(second, "exit 17", setup_inputs=["tool-identity.txt"])
+    failed = run_project_setup(second, "exit 17", **shared)
     assert not failed.ok and failed.exit_code == 17
     assert not (second / SETUP_MARKER).exists()
-    repaired = run_project_setup(second, command, setup_inputs=["tool-identity.txt"])
+    repaired = run_project_setup(second, command, **shared)
     assert repaired.ok and repaired.ran, repaired.detail
     for consumer in consumers:
         assert (consumer / "candidate.txt").read_text() == "preserve unfinished source\n"

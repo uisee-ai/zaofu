@@ -21,7 +21,7 @@ The Autoresearch Orchestrator:
 Implementation is under `src/zf/autoresearch/`; CLI wiring is in
 `src/zf/cli/autoresearch.py`; the default runner is `tests.e2e.run_mixed`; and
 the default template is
-`examples/prod/controller/prd-task-pipeline-v4-canary.yaml`. Controller runs
+`zf-prd-v5.yaml`. Controller runs
 enter through `flow intake -> flow clarify -> flow submit`, not the deprecated
 legacy `user.message` startup path.
 
@@ -53,7 +53,7 @@ WT="/tmp/zaofu-autoresearch-${STAMP}"
 PYTHONPATH="$(pwd)/src" python3 -m zf.cli.main autoresearch run \
   --scenario self-eval-backlog \
   --worktree "$WT" \
-  --config examples/prod/controller/prd-task-pipeline-v4-canary.yaml \
+  --config zf-prd-v5.yaml \
   --expected-done 4 \
   --timeout 10800 \
   --budget-usd 500 \
@@ -107,7 +107,7 @@ events use actor `zf-autoresearch` and source `autoresearch`.
 |---|---|
 | `--scenario` | Built-in scenario name |
 | `--worktree` | Isolated worktree; required |
-| `--config` | v4 controller template by default; select the matching v3 controller explicitly for compatibility coverage |
+| `--config` | The default template is the versioned PRD 5.1 controller. |
 | `--expected-done` | Required completed task count |
 | `--timeout` | Inner runner timeout |
 | `--budget-usd` | Global budget written into test config |

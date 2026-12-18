@@ -376,6 +376,22 @@ class ArtifactQueryService(ArtifactObjectViewMixin, ArtifactNavigationMixin):
                 reducer_version=ATTEMPT_REDUCER_VERSION,
                 payload=reduced,
             )
+        result = self.catalog_list(
+            context=context,
+            attempt_id=attempt_id,
+            view="occurrences",
+        )
+        result.update({
+            "schema_version": ATTEMPT_INSPECT_SCHEMA,
+            "attempt_id": attempt_id,
+            "workflow_run_id": run_id,
+            "attempt_domain": self._attempt_domain(events, attempt_id),
+            "handoff": reduced,
+            **self._read_compliance(events, attempt_id),
+        })
+        return result
+
+    def _read_compliance(self, events: list[ZfEvent], attempt_id: str) -> dict[str, Any]:
         from zf.runtime.artifact_read_requirements import ArtifactReadRequirementError
 
         policy_error = ""
@@ -392,17 +408,7 @@ class ArtifactQueryService(ArtifactObjectViewMixin, ArtifactNavigationMixin):
             for row in required_reads
             if not required_read_satisfied(read_rows, row)
         ]
-        result = self.catalog_list(
-            context=context,
-            attempt_id=attempt_id,
-            view="occurrences",
-        )
-        result.update({
-            "schema_version": ATTEMPT_INSPECT_SCHEMA,
-            "attempt_id": attempt_id,
-            "workflow_run_id": run_id,
-            "attempt_domain": self._attempt_domain(events, attempt_id),
-            "handoff": reduced,
+        return {
             "required_reads": required_reads,
             "read_count": len(read_rows),
             "missing_reads": None if policy_error else missing,
@@ -410,8 +416,7 @@ class ArtifactQueryService(ArtifactObjectViewMixin, ArtifactNavigationMixin):
             "required_policy_error": policy_error,
             "protocol_repair_required": bool(missing) or bool(policy_error),
             "semantic_rework_required": False,
-        })
-        return result
+        }
 
     def attempt_missing_reads(
         self,
@@ -419,7 +424,19 @@ class ArtifactQueryService(ArtifactObjectViewMixin, ArtifactNavigationMixin):
         *,
         context: QueryContext,
     ) -> dict[str, Any]:
-        inspected = self.attempt_inspect(attempt_id, context=context)
+        if context.mode == "canonical":
+            # Worker state mounts can be read-only. Compliance needs only the
+            # frozen policy and read ledger, never a catalog rebuild.
+            events = self._events()
+            inspected = {
+                **self._read_compliance(events, attempt_id),
+                "attempt_domain": self._attempt_domain(events, attempt_id),
+                "source_snapshot": self.source_snapshot(projected_seq=len(events)).to_dict(),
+                "projection_state": "not_used",
+                "source": "canonical",
+            }
+        else:
+            inspected = self.attempt_inspect(attempt_id, context=context)
         return {
             "schema_version": "attempt-read-compliance.v1",
             "attempt_id": attempt_id,

@@ -35,22 +35,25 @@ def evidence(tmp_path, request, monkeypatch):
     fault = getattr(request, 'param', '')
     runtime = _runtime(tmp_path)
     extra = {}
-    if fault == 'scoped':
+    if fault in {'scoped', 'reassessment-package'}:
         from tests import test_product_acceptance as product
         from zf.runtime.plan_artifact_package import hydrate_plan_artifact_package, package_event_payload
 
-        spec = product._spec()
-        spec["candidate_reader_assignments"] = [
-            {"role_instance": role, "acceptance": [{"task_id": "TASK-1", "acceptance_id": ac_id}],
-             "journey_ids": journeys}
-            for role, ac_id, journeys in (("source-reader", "AC-1", ["journey-create"]),
-                                          ("consumer-reader", "AC-2", []), ("other-reader", "AC-3", []),
-                                          ("refreeze-consumer", "AC-2", []))
-        ]
-        monkeypatch.setattr(product, "_spec", lambda **kw: spec)
+        if fault == 'scoped':
+            spec = product._spec()
+            spec["candidate_reader_assignments"] = [
+                {"role_instance": role, "acceptance": [{"task_id": "TASK-1", "acceptance_id": ac_id}],
+                 "journey_ids": journeys}
+                for role, ac_id, journeys in (("source-reader", "AC-1", ["journey-create"]),
+                                              ("consumer-reader", "AC-2", []), ("other-reader", "AC-3", []),
+                                              ("refreeze-consumer", "AC-2", []))
+            ]
+            monkeypatch.setattr(product, "_spec", lambda **kw: spec)
         package, _ = product._package(runtime.state_dir)
         admitted = package_event_payload(hydrate_plan_artifact_package(runtime.state_dir, package),
                                          package, status="admitted")
+        if fault == "reassessment-package":
+            admitted.update(mode="blocking", artifact_package_mode="blocking")
         runtime.event_log.append(ZfEvent(type="plan.artifact_package.admitted", origin="kernel",
                                          correlation_id=product.RUN_ID, payload=admitted))
         extra = dict(run_id=product.RUN_ID, generation=product.GENERATION,

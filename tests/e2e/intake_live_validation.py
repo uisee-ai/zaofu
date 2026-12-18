@@ -48,7 +48,7 @@ def prepare(root: Path, harness: Path, evidence: Path) -> None:
             "AGENTS.md 或仓库外评估器；不要读取外部 oracle。运行状态只走当前 zf CLI，"
             "不得直接写 events/kanban。不要使用 8001 或操作其他会话。验证结论必须有实际证据。\n"
         )
-        docs = list(yaml.safe_load_all((harness / f"examples/prod/controller/{kind}-fanout-v3.yaml").read_text()))
+        docs = list(yaml.safe_load_all((harness / f"tests/fixtures/legacy/prod/controller/{kind}-fanout-v3.yaml").read_text()))
         flow, config = docs[0]["spec"], docs[1]["spec"]
         flow.update(lanes=1, backend="codex")
         flow["roleDefaults"] = {"model": "gpt-6-astra", "model_reasoning_effort": "high", "transport": "tmux"}
@@ -56,7 +56,7 @@ def prepare(root: Path, harness: Path, evidence: Path) -> None:
             flow.update(issueRef="requirement.md")
         else:
             flow.update(prdRef="requirement.md", targetRoot=".")
-        config["profile_sources"] = [str(harness / "examples/prod/controller/common/profiles.yaml")]
+        config["profile_sources"] = [str(harness / "controllers/common/profiles.yaml")]
         config["project"] = {"name": f"184-live-{kind}", "state_dir": ".zf-validation"}
         config["session"] = {"tmux_session": f"zf-184-live-{root.name[-7:]}-{kind}"}
         config["skill_sources"] = [{"name": "zaofu-skills", "path": str(harness / "skills"), "mode": "readonly"}]

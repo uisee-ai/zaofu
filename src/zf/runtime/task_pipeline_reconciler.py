@@ -8,6 +8,7 @@ from dataclasses import asdict, is_dataclass
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
+from zf.runtime.task_pipeline_placement import _select_role, pending_placements
 from zf.core.state.atomic_io import atomic_write_text
 from zf.runtime.task_pipeline_failure_accounting import is_semantic_failure, semantic_failures
 
@@ -125,6 +126,7 @@ class TaskPipelineReconciler:
             for row in normalized_attempts
             if str(row.get("status") or "") in _ACTIVE_ATTEMPT_STATUSES
         ]
+        reservations = pending_placements(normalized_operations, active_attempts)
         pools = {
             name: dict(value)
             for name, value in dict(policy.get("pools") or {}).items()
@@ -250,8 +252,12 @@ class TaskPipelineReconciler:
                 delegation = (oa_delegations or {}).get(
                     view["task_id"], {}
                 ).get(stage_name)
+                reservation = reservations.get((
+                    view["task_id"], stage_name, int(view["next_operation_generation"])
+                ))
                 role = _select_role(
                     pools[stage_name],
+                    reservation=reservation,
                     delegation=delegation,
                     required_capabilities=view["required_capabilities"],
                     used_roles=used_roles,
@@ -272,6 +278,8 @@ class TaskPipelineReconciler:
                         view["next_operation_generation"]
                     ),
                 }
+                if reservation:
+                    assignment["resume_placement_epoch"] = reservation["placement_epoch"]
                 if delegation is not None:
                     preferred = list(delegation.get("preferred_roles") or [])
                     assignment["orchestration_assignment"] = {
@@ -1169,52 +1177,6 @@ def _operation_order(operation: Mapping[str, Any]) -> tuple[int, str]:
         int(operation.get("operation_generation") or 1),
         str(operation.get("operation_id") or ""),
     )
-
-
-def _select_role(
-    pool: Mapping[str, Any],
-    *,
-    required_capabilities: list[str],
-    used_roles: set[str],
-    preferred_role: str = "",
-    delegation: Mapping[str, Any] | None = None,
-) -> str:
-    # Preserve the declaration order from the effective YAML policy.  A flow
-    # may provide explicit, namespaced role instances (for example
-    # ``prd-dev-lane-0``) while the compiler also appends legacy defaults
-    # (``dev-lane-0``).  Sorting the merged set selects the legacy alias first
-    # and leaves the real runtime role absent, producing a misleading
-    # ``waiting_for_capability`` stall.
-    roles = list(dict.fromkeys(
-        str(item) for item in pool.get("role_instances", []) if str(item)
-    ))
-    profiles = {
-        str(item.get("role") or ""): set(
-            str(value) for value in item.get("capabilities", []) if str(value)
-        )
-        for item in pool.get("worker_profiles", [])
-        if isinstance(item, Mapping)
-    }
-    pool_capabilities = set(
-        str(item) for item in pool.get("capabilities", []) if str(item)
-    )
-    required = set(required_capabilities)
-    oa_preferred = list(delegation.get("preferred_roles") or []) if delegation else []
-    if delegation is not None:
-        roles = [role for role in roles if role in delegation.get("eligible_roles", [])]
-    ordered_roles = [
-        role
-        for role in [*oa_preferred, preferred_role, *roles]
-        if role and role in roles
-    ]
-    ordered_roles = list(dict.fromkeys(ordered_roles))
-    for role in ordered_roles:
-        if role in used_roles:
-            continue
-        capabilities = profiles.get(role, pool_capabilities)
-        if not required or required <= capabilities:
-            return role
-    return ""
 
 
 def _pool_role_instances(pool: Mapping[str, Any]) -> set[str]:

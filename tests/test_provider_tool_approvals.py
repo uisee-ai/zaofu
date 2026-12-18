@@ -233,3 +233,25 @@ def test_antigravity_ask_isolated_scopes_and_invalid_policy(tmp_path):
             with pytest.raises(ValueError):
                 antigravity_ask_argv(["agy", "acp"], tmp_path, stack)
             assert not list(cli.glob("zf-ask-*"))
+
+
+@pytest.mark.parametrize("answer", ["allow", "deny", "swap"])
+def test_patch_approval_only_prepares_missing_parents_after_allow(tmp_path, answer):
+    target = tmp_path / "docs/plans/notice.md"
+    params = {"threadId": "t", "turnId": "turn", "itemId": "i"}
+
+    def decide(payload):
+        assert not target.parent.exists()
+        assert payload["input"]["create_directories"] == ["docs", "docs/plans"]
+        if answer == "swap":
+            (tmp_path / "outside").mkdir()
+            (tmp_path / "docs").symlink_to(tmp_path / "outside", target_is_directory=True)
+            return {"behavior": "allow"}
+        return {"behavior": answer}
+
+    review = CodexPatchReview(decide, tmp_path, {"allowed_write_paths": ["docs/plans/"]})
+    change = {"path": "docs/plans/notice.md", "kind": {"type": "add"}, "diff": "threshold"}
+    review.observe("item/started", {**params, "item": {"id": "i", "type": "fileChange", "changes": [change]}})
+    assert review.approve("t", "item/fileChange/requestApproval", params) is (answer == "allow")
+    assert target.parent.is_dir() is (answer == "allow")
+    assert not target.exists()

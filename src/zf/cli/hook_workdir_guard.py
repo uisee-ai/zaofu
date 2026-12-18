@@ -11,6 +11,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
+from zf.core.config.schema import ZfConfig
 from zf.core.events.log import EventLog
 from zf.core.events.model import ZfEvent
 from zf.core.events.writer import EventWriter
@@ -582,19 +583,48 @@ def _writer_workdir_binding(
 
 def workdir_scope_frames(
     state_dir: Path, event_log: EventLog, actor: str, targets: list[str], cwd: str,
+    *, config: ZfConfig | None = None, project_root: Path | None = None,
+    operation_scope: list[str] | None = None,
 ) -> dict[str, str | None]:
     """Resolve one binding for every target; cwd cannot grant another root."""
     from zf.cli.hook_context_events import hook_context_events
 
-    root, _, unresolved = _writer_workdir_binding(
+    root, pipeline, unresolved = _writer_workdir_binding(
         state_dir, hook_context_events(event_log), actor,
     )
+    # A baseline reader has no role checkout. Only its running operation
+    # authorizes plan artifacts there, never the task's broader source scope.
+    baseline = False
+    if (
+        operation_scope and config is not None and project_root is not None
+        and not pipeline and not root.exists()
+        and root == state_dir / "workdirs" / actor / "project"
+    ):
+        from zf.runtime.workdirs import WorkdirManager
+
+        role = next((r for r in config.roles if r.instance_id == actor), None)
+        if role is not None:
+            manager = WorkdirManager(state_dir=state_dir, project_root=project_root, config=config)
+            plan = manager.plan(role)
+            if (
+                plan.checkout_policy == "reuse_baseline_readonly"
+                and manager.effective_project_path(role) == project_root
+            ):
+                root = project_root
+                baseline = True
+
     frames: dict[str, str | None] = dict.fromkeys(targets)
     if not unresolved:
         for target in frames:
             path = Path(cwd or root) / target
             try:
-                frames[target] = path.resolve(strict=False).relative_to(root.resolve(strict=False)).as_posix()
+                relative = path.resolve(strict=False).relative_to(root.resolve(strict=False)).as_posix()
+                if baseline:
+                    from zf.runtime.task_refs import _path_allowed_by_scope
+
+                    if not _path_allowed_by_scope(relative, operation_scope or []):
+                        continue
+                frames[target] = relative
             except (OSError, RuntimeError, ValueError):
                 pass
     return frames

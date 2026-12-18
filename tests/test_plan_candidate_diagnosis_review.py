@@ -294,3 +294,32 @@ def test_completed_diagnosis_reaches_independent_dispatch_gate(active, tmp_path)
     assert harness.critic_dispatch_attempted
     assert harness.finalized is None
     assert not list(harness.event_log.read_all())
+
+
+def test_issue_triage_pins_artifact_semantics_only_for_bound_diagnosis(active):
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from zf.core.config.loader import load_config
+    from zf.runtime.fanout_dispatch_lineage import apply_stage_result_semantics
+
+    runtime, _, _, _, req, sem = active
+    config = load_config(Path(__file__).resolve().parents[1] / "zf-issue-v5.yaml")
+    stage = next(s for s in config.workflow.stages if s.id == "issue-triage")
+    trigger = req["plan_candidate_validation"]["manifest"]["trigger_payload"]
+    for unbound in ({}, {**trigger, "task_ids": ["T"]}, {**trigger, "orchestrator_decision_ref": {}}):
+        child = SimpleNamespace(payload={})
+        apply_stage_result_semantics(stage, [child], trigger_payload=unbound)
+        assert "result_semantics" not in child.payload
+    child = SimpleNamespace(payload={})
+    apply_stage_result_semantics(stage, [child], trigger_payload=trigger)
+    assert child.payload["result_semantics"] == "artifact_production"
+    assert stage.aggregate.synth_role == "plan-critic"
+    req = deepcopy(req)
+    req["result_identity"].update(child.payload, role_instance=stage.roles[0], child_id=stage.roles[0])
+    req.update(role_instance=stage.roles[0], child_id=stage.roles[0])
+    result = validate_plan_candidate_semantic(
+        state_dir=runtime.state_dir, request=req, semantic=sem, profile_id="workflow-read",
+        project_root=runtime.project_root,
+    )
+    assert result["status"] == "passed" and result["execution_ready"] is False
