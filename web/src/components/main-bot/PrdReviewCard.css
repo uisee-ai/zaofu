@@ -39,3 +39,23 @@
 .mb-review-receipt svg { color: var(--brand-strong); flex: none; }
 .mb-review-block { min-width: 0; }
 .mb-review-block:focus-visible { outline: 2px solid var(--brand-strong); border-radius: 10px; }
+
+.mb-assistant-block .mb-prd-from-reply {
+  display: inline-flex;
+  align-self: flex-start;
+  width: fit-content;
+  align-items: center;
+  gap: 7px;
+  margin-block: 10px 4px;
+  color: var(--brand-strong);
+  background: var(--brand-subtle);
+  min-height: 38px;
+  padding-inline: 12px;
+  border-radius: 10px;
+}
+
+@media (max-width: 650px) {
+  .mb-prd-publish-form .mb-approval-actions button, .mb-assistant-block .mb-prd-from-reply {
+    min-height: 44px;
+  }
+}

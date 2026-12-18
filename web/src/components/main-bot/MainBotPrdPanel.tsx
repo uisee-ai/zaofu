@@ -22,6 +22,7 @@ import {
 import { useUiPreferences } from "../../app/UiPreferences";
 import { resolvedLanguage } from "../../lib/uiPreferences";
 import { PrdFocusReader, PrdReadingDialog } from "../prd/PrdFocusReader";
+import type { PrdReply } from "./useChatPanels";
 import type { PrdQuote } from "../prd/prdReadingModel";
 import type { PrdAudienceView, PrdViewIndex } from "../channel/prdMarkdownViews";
 import { PrdDocumentReader } from "../prd/PrdDocumentReader";
@@ -32,6 +33,7 @@ interface MainBotPrdPanelProps {
   threadId: string;
   observedList?: MainBotThreadPrdList;
   initialRevision?: number;
+  initialReply?: PrdReply;
   initialView?: "full" | "diff";
   onClose?: () => void;
   onPrdApproved: (result: MainBotPrdApproveResult) => Promise<void>;
@@ -46,6 +48,7 @@ export function MainBotPrdPanel({
   onPrdApproved,
   observedList,
   initialRevision,
+  initialReply,
   initialView,
   onClose,
   onRequestRevision,
@@ -68,10 +71,11 @@ export function MainBotPrdPanel({
   const [notice, setNotice] = useState("");
 
   // Optional inline draft publish box
-  const [draftOpen, setDraftOpen] = useState(false);
+  const [sourceTurn, setSourceTurn] = useState(initialReply?.turnId);
+  const [draftOpen, setDraftOpen] = useState(!!initialReply);
   const [draftTitle, setDraftTitle] = useState("");
   const [draftPath, setDraftPath] = useState("");
-  const [draftMarkdown, setDraftMarkdown] = useState("");
+  const [draftMarkdown, setDraftMarkdown] = useState(initialReply?.markdown ?? "");
 
   const loadList = useCallback(async () => {
     if (!projectId || !threadId) return;
@@ -151,6 +155,7 @@ export function MainBotPrdPanel({
       source_path: path || draftPath.trim() || undefined,
       markdown: path ? undefined : draftMarkdown.trim() || undefined,
       conversation_id: conversationId,
+      turn_id: path ? undefined : sourceTurn,
       ...(!path && revise && activeRevSummary ? {
         revises_revision: activeRevSummary.revision,
         revises_digest: activeRevSummary.artifact_digest,
@@ -170,6 +175,8 @@ export function MainBotPrdPanel({
       if (!pub.ok || !pub.revision) throw new Error(stale);
       publication.current = undefined;
       if (!path) {
+        if (sourceTurn) setFocused(true);
+        setSourceTurn(undefined);
         setDraftOpen(false);
         setDraftTitle("");
         setDraftPath("");
@@ -335,41 +342,48 @@ export function MainBotPrdPanel({
       <div className="mb-surface-toolbar">
         <span className="mb-surface-title">
           <FileText size={14} /> {t("PRD preview")}
-          {badge}
+          {!sourceTurn && badge}
         </span>
         <div className="mb-surface-toolbar-actions">
-          <button
+          {!sourceTurn && <button
             type="button"
             className="mb-btn-ghost mb-btn-sm"
             data-testid="mb-prd-new-draft-btn"
             disabled={blocked} onClick={() => { setDraftOpen(v => !v); setRevise(false); }}
           >
             <FilePlus2 size={12} /> {t("Publish")}
-          </button>
+          </button>}
           {refresh}
         </div>
       </div>
 
       {draftOpen && (
         <div className="mb-prd-publish-form" data-testid="mb-prd-publish-form">
+          {sourceTurn && <small className="mb-muted">{zh
+            ? "请核对并编辑回复。仅登记本次草稿，会话权限不变。审批与启动需另行确认。"
+            : "Review and edit this reply. Registering the draft keeps chat permissions unchanged. Approval and launch are separate steps."}</small>}
           <input
             type="text"
             className="mb-inline-input"
             placeholder={t("Title (optional — inferred from # heading)")}
             value={draftTitle}
+            disabled={blocked}
             onChange={(e) => setDraftTitle(e.target.value)}
           />
-          <input
+          {!sourceTurn && <input
             type="text"
             className="mb-inline-input mono"
             placeholder={t("Workspace path (optional, e.g. docs/prd/feature.md)")}
             value={draftPath}
             onChange={(e) => setDraftPath(e.target.value)}
-          />
+          />}
           <textarea
             className="mb-inline-textarea"
-            rows={5}
-            placeholder={t("Paste PRD markdown (or leave blank to read from workspace path above)…")}
+            rows={sourceTurn ? 12 : 5}
+            disabled={blocked}
+            aria-label={zh ? "PRD 正文" : "PRD Markdown"}
+            placeholder={sourceTurn ? (zh ? "输入 PRD 正文" : "Enter PRD Markdown")
+              : t("Paste PRD markdown (or leave blank to read from workspace path above)…")}
             value={draftMarkdown}
             onChange={(e) => setDraftMarkdown(e.target.value)}
           />
@@ -385,12 +399,14 @@ export function MainBotPrdPanel({
               disabled={blocked || (revise && (changed || !mayRevise)) || (!draftMarkdown.trim() && !draftPath.trim())}
               onClick={() => void publish()}
             >
-              {busyAction === "publish-inline" ? t("Publishing…") : t("Publish revision")}
+              {busyAction === "publish-inline" ? t("Publishing…") : sourceTurn
+                ? zh ? "登记草稿并审阅" : "Register draft & review" : t("Publish revision")}
             </button>
             <button
               type="button"
               className="mb-btn-ghost mb-btn-sm"
-              onClick={() => setDraftOpen(false)}
+              disabled={!!busyAction}
+              onClick={() => sourceTurn && onClose ? onClose() : setDraftOpen(false)}
             >
               {t("Cancel")}
             </button>
@@ -398,7 +414,7 @@ export function MainBotPrdPanel({
         </div>
       )}
 
-      {list && list.detected_prd_files.length > 0 && (
+      {!sourceTurn && list && list.detected_prd_files.length > 0 && (
         <div className="mb-prd-detected" data-testid="mb-prd-detected-files">
           <small className="mb-muted">Workspace PRD files (`docs/prd/*.md`)</small>
           <div className="mb-prd-detected-list">
@@ -423,10 +439,10 @@ export function MainBotPrdPanel({
         </div>
       )}
 
-      {revisions}
+      {!sourceTurn && revisions}
       {feedback}
 
-      {preview ? (
+      {sourceTurn ? null : preview ? (
         <>
           <div className="mb-prd-meta-strip mono">
             {preview.source_path && <span>{preview.source_path}</span>}

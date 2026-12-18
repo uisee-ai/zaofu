@@ -37,7 +37,13 @@ export default function PlanApprovalOverview({ model, excerpts, decisions, decis
     <h3>交付顺序与完成条件</h3>
     {model.modules.map(module => <article className="plan-review-card" key={module.id}>
       <button type="button" className="delivery-action-button" onClick={() => selectTask(module.id)}>{module.id} · {module.title}</button>
-      <p>前置：{module.dependencies.join("、") || "未声明前置"} · 验收项：{module.criteria.map(ac => ac.id).join("、") || "未提供"}</p>
+      <p>前置：{module.dependencies.join("、") || "未声明前置"}</p>
+      {module.criteria.some(ac => ac.readers) ? <dl className="plan-reader-assignments" data-testid="plan-reader-assignments" aria-label={`${module.id} 独立验收分工`}>
+        <dt>验收项</dt><dd>独立验收人</dd>
+        {module.criteria.map(ac => <div key={ac.id}>
+          <dt>{ac.id}</dt><dd>{ac.readers?.join("、") || <strong>未分配</strong>}</dd>
+        </div>)}
+      </dl> : <p>验收项：{module.criteria.map(ac => ac.id).join("、") || "未提供"}</p>}
       <details><summary>任务描述与范围</summary><p>{module.description || "未提供"}</p></details>
     </article>)}
     {(model.journeys || excerpts.journeys.length > 0) && <><h3>业务旅程</h3>

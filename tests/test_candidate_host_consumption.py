@@ -176,6 +176,8 @@ def test_candidate_draft_keeps_only_uncovered_local_probes(evidence, probe_count
     orch = Orchestrator.__new__(Orchestrator)
     orch.state_dir, orch.project_root, orch.event_log = runtime.state_dir, runtime.project_root, runtime.event_log
     orch.config = ZfConfig(project=ProjectConfig(name="reader-draft"))
+    orch.config.runtime.host_verification = runtime.config.runtime.host_verification
+    orch.config.runtime.execution_preflight.container_commands = [seeded["command"]]
     payload.update(operation_id=prepared.operation_id, semantic_result_submit_mode="blocking",
                    attempt_id="attempt-" + role)
     context = FanoutContext("fanout-candidate", payload["stage_id"], "fanout_reader",
@@ -191,6 +193,7 @@ def test_candidate_draft_keeps_only_uncovered_local_probes(evidence, probe_count
     assert len(draft["probe_receipts"]) == probe_count
     assert draft["host_execution_receipt_ids"] == []
     assert "host_execution_receipt_ids" in briefing.read_text()
+    assert "Container-only checks:" in briefing.read_text()
 
 
 def test_shared_host_fact_validation_is_read_only_and_accepts_generation_zero(evidence):

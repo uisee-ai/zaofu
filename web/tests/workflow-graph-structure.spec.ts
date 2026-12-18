@@ -56,7 +56,7 @@ test("standard stages use readable names and waiting discovery remains available
   await page.getByRole("button", { name: "返回阶段与执行概览" }).click();
   graph.nodes[2].status = "failed"; graph.scope.head_seq = 2; graph.scope.source_seq = 2;
   await page.getByRole("button", { name: "Graph event", exact: true }).click();
-  await expect(discovery).toContainText("失败");
+  await expect(discovery).toContainText("failed");
   await expect(page.getByText("其他阶段：", { exact: false })).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
@@ -90,15 +90,15 @@ test("long goal expands exactly and resets when the workflow changes", async ({ 
   await page.route("**/workflow-requests/*/graph?*", route => route.fulfill({ json: full(new URL(route.request().url()).pathname.split("/").at(-2)!) }));
   await open(page);
   const goal = page.getByLabel("Goal context");
-  await expect(goal.getByRole("button", { name: "展开目标" })).toHaveAttribute("aria-expanded", "false");
+  await expect(goal.getByRole("button", { name: "Expand goal" })).toHaveAttribute("aria-expanded", "false");
   await expect(goal.locator("strong")).not.toHaveText(longGoal);
-  await goal.getByRole("button", { name: "展开目标" }).click();
+  await goal.getByRole("button", { name: "Expand goal" }).click();
   await expect(goal.locator("strong")).toHaveText(longGoal);
   await page.getByLabel("Select workflow").selectOption("B");
   await expect(goal.locator("strong")).toHaveText("短目标");
-  await expect(goal.getByRole("button", { name: /目标/ })).toHaveCount(0);
+  await expect(goal.getByRole("button", { name: /goal/ })).toHaveCount(0);
   await page.getByLabel("Select workflow").selectOption("A");
-  await expect(goal.getByRole("button", { name: "展开目标" })).toBeVisible();
+  await expect(goal.getByRole("button", { name: "Expand goal" })).toBeVisible();
   await expect(goal.locator("strong")).not.toHaveText(longGoal);
 });
 
@@ -215,6 +215,32 @@ test("retired view links return to execution while preserving request and select
   }
   await page.goto('/tests/inbox-workflow.html?surface=graph-refresh&request=A&graph=modules');
   await expect(page.getByRole("button", { name: "任务 Graph" })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("timeline groups pipeline attempts under their compiled stage and keeps genuine orphans", async ({ page }) => {
+  await setup(page);
+  await page.route("**/workflow-requests/A/graph/structure?*", route => route.fulfill({ status: 404 }));
+  const steps = ["impl", "impl", "verify", "integration", "unknown"];
+  const roles = ["dev-lane-0", "dev-lane-1", "verify-lane-0", "candidate-integrator", "unexpected"];
+  const start = Date.parse("2026-12-18T15:32:28Z");
+  const graph = { ...full("A"), nodes: [
+    { id: "workflow:stage:prd-lanes-impl", kind: "workflow", label: "prd-lanes-impl", status: "running", views: ["workflow"], data: { stage_id: "prd-lanes-impl" } },
+    ...steps.map((step, i) => ({ id: `operation:${i}`, kind: "operation", label: roles[i], status: "running", views: ["timeline"],
+      data: { parent_stage_id: step, compiled_stage_id: step === "unknown" ? "" : "prd-lanes-impl" } })),
+  ], analysis: { intervals: roles.map((role, i) => ({
+    operation_id: String(i), role, status: i < 2 ? "settled" : "running",
+    task_id: ["T-AUDIT", "T-HISTORY", "T-AUDIT", "T-AUDIT", ""][i],
+    start_ms: start + [0, 6, 360, 500, 550][i] * 1000, end_ms: i < 2 ? start + 350000 + i * 6000 : null,
+  })) } };
+  await page.route("**/workflow-requests/A/graph?*", route => route.fulfill({ json: graph }));
+  await open(page);
+  await page.getByRole("button", { name: "Timeline", exact: true }).click();
+  const stage = page.locator('[data-stage-id="prd-lanes-impl"]');
+  await expect(stage).toContainText("4 个操作");
+  for (const role of roles.slice(0, 4)) await expect(stage).toContainText(role);
+  await expect(stage).toContainText("integration");
+  await page.screenshot({ path: test.info().outputPath("pipeline-timeline.png") });
+  await expect(page.locator('[data-stage-id="unknown"]')).toContainText("阶段未绑定 · 1 个操作");
 });
 
 test("timeline shows observed stage operations and preserves unknown times", async ({ page }) => {
@@ -439,35 +465,50 @@ test("a changed generation reloads structure and retries once before showing ful
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
-test("repeated generation changes keep partial data until explicit complete replacement", async ({ page }) => {
+for (const conflict of ["409", "advanced-head", "live-events"]) test(`repeated generation changes keep the snapshot until automatic complete replacement (${conflict})`, async ({ page }) => {
   await setup(page);
   let structures = 0;
   let details = 0;
-  let allow = false;
+  let release!: () => void;
+  const replacement = new Promise<void>(resolve => { release = resolve; });
   await page.route("**/workflow-requests/A/graph/structure?*", route => {
     structures++;
     return route.fulfill({ json: structure("A", 9 + structures) });
   });
-  await page.route("**/workflow-requests/A/graph?*", route => {
+  await page.route("**/workflow-requests/A/graph?*", async route => {
     details++;
-    if (!allow) return route.fulfill({ status: 409, json: { status: "structure_changed" } });
+    if (details <= 2) {
+      if (details === 1 && conflict === "live-events") {
+        await page.getByRole("button", { name: "Graph event" }).evaluate(el => {
+          for (let i = 0; i < 12; i++) (el as HTMLButtonElement).click();
+        });
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      }
+      expect(route.request().headers()["x-zf-structure-generation"]).toBe(`generation-A-${9 + details}`);
+      return conflict === "409"
+        ? route.fulfill({ status: 409, json: { status: "structure_changed" } })
+        : route.fulfill({ json: full("A", (conflict === "live-events" ? 9 : 10) + details) });
+    }
     expect(route.request().headers()["x-zf-structure-generation"]).toBeUndefined();
+    await replacement;
     return route.fulfill({ json: full("A", 20) });
   });
   await open(page);
   await page.getByRole("button", { name: "Graph filters" }).click();
-  await expect(page.getByRole("alert")).toContainText("HTTP 409");
-  expect(structures).toBe(2);
-  expect(details).toBe(2);
-  await expect(page.getByText("Structure A", { exact: true })).toBeVisible();
-  await expect(page.locator(".sdlc-plans")).toHaveCount(0);
-  allow = true;
-  await page.getByRole("button", { name: "Retry", exact: true }).click();
-  await expect(page.locator(".sdlc-plans")).toHaveCount(0);
-  await expect.poll(() => details).toBe(3);
+  try {
+    await expect.poll(() => details).toBe(3);
+    await expect(page.getByTestId("workflow-graph-sync")).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath("background-sync.png") });
+    await expect(page.getByText("Structure A", { exact: true })).toBeVisible();
+    await expect(page.locator(".sdlc-footer")).toHaveAttribute("title", /Event 10/);
+    await expect(page.locator(".sdlc-plans")).toHaveCount(0);
+  } finally { release(); }
+  await expect(page.locator(".sdlc-footer")).toHaveAttribute("title", /Event 20/);
+  await expect(page.getByTestId("workflow-graph-sync")).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath("recovered.png") });
+  await expect(page.getByRole("alert")).toHaveCount(0);
   expect(structures).toBe(2);
   expect(details).toBe(3);
-  await expect(page.locator(".sdlc-footer")).toHaveAttribute("title", /Event 20/);
   await expect(page.getByTestId("actions")).toHaveText("[]");
 });
 
@@ -496,26 +537,43 @@ test("late full detail cannot replace the newly selected request", async ({ page
   } finally { release(); }
 });
 
-for (const changed of ["run_id", "revision", "proposal_digest", "head_seq"] as const) {
+for (const changed of ["run_id", "revision", "proposal_digest", "head_seq", "source_seq", "project_id", "historical"] as const) {
   test(`complete replacement rejects a changed ${changed}`, async ({ page }) => {
     await setup(page);
-    let allow = false;
     await page.route("**/workflow-requests/A/graph/structure?*", route => route.fulfill({ json: structure("A") }));
     await page.route("**/workflow-requests/A/graph?*", route => {
-      if (!allow) return route.fulfill({ status: 409, json: { status: "structure_changed" } });
+      if (route.request().headers()["x-zf-structure-generation"]) return route.fulfill({ status: 409, json: { status: "structure_changed" } });
       expect(route.request().headers()["x-zf-structure-generation"]).toBeUndefined();
-      const graph = full("A", 20);
-      Object.assign(graph.scope, { [changed]: changed === "head_seq" ? 9 : changed === "revision" ? 2 : "different" });
+      const graph = full("A", changed === "head_seq" ? 9 : 20);
+      Object.assign(graph.scope, { [changed]: changed.endsWith("_seq") ? 9 : changed === "revision" ? 2 : "different" });
       return route.fulfill({ json: graph });
     });
     await open(page);
     await page.getByRole("button", { name: "Graph filters" }).click();
-    await expect(page.getByRole("alert")).toContainText("HTTP 409");
-    allow = true;
-    await page.getByRole("button", { name: "Retry", exact: true }).click();
     await expect(page.getByRole("alert")).toContainText("Workflow graph replacement scope mismatch");
     await expect(page.getByText("Structure A", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Review", exact: true })).toHaveCount(0);
     await expect(page.getByTestId("actions")).toHaveText("[]");
   });
 }
+
+
+test("a failed atomic graph read stops automatic retries and permits an explicit retry", async ({ page }) => {
+  await setup(page);
+  let reads = 0;
+  await page.route("**/workflow-requests/A/graph/structure?*", route => route.fulfill({ json: structure("A") }));
+  await page.route("**/workflow-requests/A/graph?*", route => {
+    if (++reads <= 3) return route.fulfill({ status: 409 });
+    expect(route.request().headers()["x-zf-structure-generation"]).toBeUndefined();
+    return route.fulfill({ json: full("A", 20) });
+  });
+  await open(page);
+  await page.getByRole("button", { name: "Graph filters" }).click();
+  await expect(page.getByRole("alert")).toContainText("HTTP 409");
+  await expect(page.getByTestId("workflow-graph-sync")).toHaveCount(0);
+  await expect(page.locator(".sdlc-footer")).toHaveAttribute("title", /Event 10/);
+  expect(reads).toBe(3);
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(page.locator(".sdlc-footer")).toHaveAttribute("title", /Event 20/);
+  expect(reads).toBe(4);
+});

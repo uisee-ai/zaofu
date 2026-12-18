@@ -6,7 +6,7 @@ import { useUiPreferences } from "../../app/UiPreferences";
 import { resolvedLanguage } from "../../lib/uiPreferences";
 import { stageLabels } from "./sdlcGraphModel";
 import { expectedOutputLabel } from "./workflowProposalModel";
-import { executionState, planChanges, planStages, stageGroups, stageQuote, type PlanStage, type StageQuote } from "./executionPlanModel";
+import { executionState, planChanges, planningPath, planStages, stageGroups, stageQuote, type PlanStage, type StageQuote } from "./executionPlanModel";
 import { workflowStartActions } from "./workflowStartModel";
 import "./executionPlan.css";
 
@@ -51,6 +51,7 @@ export function WorkflowExecutionPlan({ detail, onQuote, onRaw, onGraph }: {
   const blockers = [...asRecordArray(proposal.blockers), ...asRecordArray(asRecord(detail.preparation).blockers),
     ...asRecordArray(asRecord(proposal.preflight).diagnostics).filter(entry => entry.severity === "STOP")];
   const stages = planStages(detail);
+  const planning = planningPath(stages);
   const names = new Map(stages.map(s => [s.id, stageName(s.id, s.label, t)]));
   const sections = useRef(new Map<string, HTMLDetailsElement>());
   const changes = planChanges(detail);
@@ -106,6 +107,15 @@ export function WorkflowExecutionPlan({ detail, onQuote, onRaw, onGraph }: {
     <section className="wf-plan-steps">
       <div className="wf-plan-head"><h3>{t("执行步骤","Execution steps")}</h3>
         <small>{stages.length} {t("个阶段","stages")} · {textValue(proposal.flow_family || detail.result.kind)}</small></div>
+      {planning && <div className="wf-planning-path" data-testid="workflow-planning-path">
+        <strong>{planning.kind === "task-map" ? t("使用已有任务图","Existing task map")
+          : planning.kind === "triage" ? t("问题分析与任务拆分","Triage and task breakdown")
+          : t("生成实施计划","Plan generation")}</strong>
+        <span>{planning.kind === "task-map"
+          ? t("未配置独立规划阶段，等待 task_map.ready。","No separate planning stage. Requires task_map.ready.")
+          : planning.stage.roles.join(" · ") || unknown}</span>
+        {related([planning.stage.id])}
+      </div>}
       {stageGroups(stages).map(group => group.length === 1 ? stageRow(group[0]) :
         <details key={group[0].id} className="wf-plan-group">
           <summary>{t("同一上游的分支","Branches sharing dependencies")} · {group.length}</summary>

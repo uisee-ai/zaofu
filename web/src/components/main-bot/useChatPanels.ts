@@ -104,10 +104,12 @@ export function useChatPanels() {
   };
 }
 
+export type PrdReply = { turnId: string; markdown: string };
+
 // A preview belongs to the conversation that opened it. Reopening the context
 // panel after dismissing a temporary tool returns to the workbench.
 export function useContextTabs(scope: string, rightOpen: boolean, setRightOpen: (open: boolean) => void) {
-  const [tab, select] = useState<{ scope: string; name: MainBotSurfaceTab; revision: number; prdRevision?: number }>();
+  const [tab, select] = useState<{ scope: string; name: MainBotSurfaceTab; revision: number; prdRevision?: number; prdReply?: PrdReply }>();
   const [selection, setSelection] = useState<{ scope: string; target: MainBotWorkflowPreviewTarget }>();
   const pinned = tab?.name && ["diff", "operations", "files"].includes(tab.name);
   const rightTab = tab && (pinned || tab.scope === scope) ? tab.name : "diff";
@@ -116,8 +118,8 @@ export function useContextTabs(scope: string, rightOpen: boolean, setRightOpen: 
     if (selection && selection.scope !== scope) setSelection(undefined);
   }, [rightOpen, scope, tab, pinned, selection]);
 
-  function openRightTabByUser(name: MainBotSurfaceTab, prdRevision?: number) {
-    select(prev => ({ scope, name, prdRevision, revision: (prev?.revision || 0) + 1 }));
+  function openRightTabByUser(name: MainBotSurfaceTab, prdRevision?: number, prdReply?: PrdReply) {
+    select(prev => ({ scope, name, prdRevision, prdReply, revision: (prev?.revision || 0) + 1 }));
     setRightOpen(true);
   }
   function setWorkflowPreviewTarget(target: MainBotWorkflowPreviewTarget | null) {
@@ -132,6 +134,7 @@ export function useContextTabs(scope: string, rightOpen: boolean, setRightOpen: 
     openRightTabByUser(name);
   }
   return {
+    prdReply: tab?.scope === scope ? tab.prdReply : undefined,
     prdRevision: tab?.scope === scope ? tab.prdRevision : undefined,
     rightTab, userActionRevision: tab?.revision || 0, openRightTabByUser, selectTool, openWorkflow,
     workflowPreviewTarget: selection?.scope === scope ? selection.target : null,

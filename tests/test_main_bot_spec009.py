@@ -735,6 +735,45 @@ def test_main_agent_prd_reply_requires_a_bound_structured_draft(tmp_path, monkey
         assert TaskStore(state / "kanban.json").get(approved["task_id"]).contract.behavior == draft["summary"]
 
 
+def test_ask_prd_requires_explicit_turn_bound_publication_before_approval(tmp_path, monkeypatch):
+    from zf.web.headless_agent import HeadlessTurnResult, KanbanHeadlessAgent
+
+    root, state, cfg = _make_git_project(tmp_path)
+    monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "prd-token")
+    headers = {"X-ZF-Web-Token": "prd-token"}
+    path = "/api/projects/default/main-bot/threads/main/prd"
+    context = {}
+
+    def ask_turn(agent, **kwargs):
+        context.update(kwargs["context"])
+        assert kwargs["permission_profile"] == "project_writer"
+        prompt = agent._build_prompt(
+            message=kwargs["message"], task_id="", context=context, permission_profile="project_writer",
+        )
+        assert '"prd_draft"' not in prompt
+        return HeadlessTurnResult(
+            ok=True, status="completed", backend="codex-headless", thread_id="thread-1",
+            provider_session_id="provider-1", reply="# Cart PRD", messages=[], usage={},
+        )
+
+    monkeypatch.setattr(KanbanHeadlessAgent, "run_turn", ask_turn)
+    with TestClient(create_app(state, project_root=root, config=cfg)) as client:
+        response = client.post("/api/actions/chat-orchestrator", headers=headers, json={
+            "backend": "codex-headless", "project_id": "default", "conversation_id": "kanban-agent:default",
+            "thread_key": "main", "sync": True, "message": "Draft a PRD", "permission_profile": "project_writer",
+        })
+        assert response.status_code == 200, response.text
+        assert not client.get(path).json()["revisions"]
+        body = {"turn_id": context["turn_id"], "markdown": "# Cart PRD\nEdited by owner"}
+        assert client.post(path + "/publish", json=body).status_code in {401, 403}
+        assert client.post(path.replace("/main/", "/other/") + "/publish", headers=headers, json=body).status_code == 409
+        published = client.post(path + "/publish", headers=headers, json=body)
+        assert published.status_code == 201, published.text
+        assert published.json()["approval_state"] == "draft"
+        assert client.post(path + "/publish", headers=headers, json=body).json()["event_id"] == published.json()["event_id"]
+        assert not TaskStore(state / "kanban.json").list_all()
+
+
 def test_prd_durable_defer_and_rematch_do_not_run_or_duplicate_tasks(tmp_path, monkeypatch):
     root, state, cfg = _make_git_project(tmp_path)
     monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "prd-token")

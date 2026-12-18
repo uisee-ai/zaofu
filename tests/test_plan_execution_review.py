@@ -22,6 +22,24 @@ def test_planner_receives_compiled_policy_without_future_approval_claim():
     assert facts["effective_policy_digest"] == execution_policy(config)["effective_policy_digest"]
 
 
+def test_planner_scopes_the_reader_checklist_to_registered_candidate_seats():
+    from zf.runtime.plan_execution_review import planning_execution_context
+
+    config = ZfConfig()
+    config.workflow.flow_metadata_by_kind = {
+        "prd": {"task_pipeline": {"mode": "blocking"}, "candidate_reader_stage_roles": ["verify-lane-0"]},
+        "issue": {"task_pipeline": {"mode": "off"}},
+    }
+    briefing = "\n".join(planning_execution_context(config, flow_kind="prd"))
+    assert "configured seats: verify-lane-0" in briefing
+    assert "before the first preflight" in briefing
+    assert "including task-local task_verify" in briefing
+    assert '{"task_id":"T1","acceptance_id":"A"} and {"task_id":"T2","acceptance_id":"A"}' in briefing
+    assert "Keep the original verification_owner" in briefing
+    assert "every mandatory journey_id" in briefing
+    assert "candidate_reader_assignments" not in "\n".join(planning_execution_context(config, flow_kind="issue"))
+
+
 def test_reports_execution_mismatch_without_semantic_verdict():
     task_map = {
         "shared_conventions": {"setup_commands": ["make setup"]},

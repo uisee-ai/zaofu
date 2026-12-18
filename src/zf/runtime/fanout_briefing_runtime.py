@@ -748,6 +748,9 @@ class FanoutBriefingMixin:
                 has_contract_snapshot=bool(contract_snapshot),
             )
         )
+        if child_payload.get("output_profile_id") == "candidate-verify" and success_payload.get("verification_result"):
+            from zf.runtime.execution_preflight import reader_execution_route
+            result_guidance.extend(reader_execution_route(self.config, contract_snapshot, child_payload, candidate=True))
         if is_artifact_delivery:
             result_guidance.extend(ARTIFACT_DELIVERY_RESULT_GUIDANCE)
         if (

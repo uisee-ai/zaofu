@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { statusLabels, workflowNodeLabel, type SdlcGraph, type SdlcNode } from "./sdlcGraphModel";
+import { operationStage } from "./executionGraphModel";
 import { durationLabel, timelineModel } from "../delivery-trace/loopTimelineModel";
 
 type Interval = SdlcGraph["analysis"]["intervals"][number];
@@ -19,7 +20,7 @@ export default function WorkflowExecutionTimeline({ graph, onSelect }: { graph: 
     const times: number[] = [];
     for (const interval of intervals) {
       const node = operations.get(`operation:${interval.operation_id}`);
-      const id = String(node?.data.parent_stage_id || "未归属阶段");
+      const id = (node && operationStage(node)) || "未归属阶段";
       if (!grouped.has(id)) grouped.set(id, { id, entries: [] });
       grouped.get(id)!.entries.push({ interval, node });
       if (validTime(interval.start_ms)) {
@@ -51,7 +52,7 @@ export default function WorkflowExecutionTimeline({ graph, onSelect }: { graph: 
     <div className="sdlc-execution-controls" role="group" aria-label="时间比例"><button type="button" aria-pressed={!compressed} onClick={() => setCompressed(false)}>真实时间</button><button type="button" aria-pressed={compressed} onClick={() => setCompressed(true)}>压缩空档</button><span>{compressed ? scale?.gaps.length ? "长空档已压缩，横轴不等比例" : "没有超过 30 分钟的空档" : "横轴按真实时间比例"}</span></div>
     {start !== null && end !== null && <div className="sdlc-execution-axis"><span>{time(start)}</span><span>{time(end)}</span></div>}
     {!groups.length && <p className="sdlc-execution-empty">尚无阶段或执行记录。</p>}
-    {visible.map(group => <section className="sdlc-execution-group" key={group.id}>
+    {visible.map(group => <section className="sdlc-execution-group" key={group.id} data-stage-id={group.id}>
       <div className="sdlc-execution-stage"><strong>{group.node ? workflowNodeLabel(group.node) : group.id}</strong><span>{group.node ? statusLabels[group.node.status] || group.node.status : "阶段未绑定"} · {groups.find(item => item.id === group.id)?.entries.length || 0} 个操作</span>
         {group.node && <button type="button" onClick={() => onSelect(group.node!.id)}>阶段详情</button>}</div>
       {group.entries.map(({ interval, node }) => {
@@ -59,9 +60,11 @@ export default function WorkflowExecutionTimeline({ graph, onSelect }: { graph: 
         const endTime = startTime !== null && validTime(interval.end_ms) && interval.end_ms >= startTime ? interval.end_ms : null;
         const left = startTime !== null ? position(startTime) : 0;
         const width = endTime !== null ? Math.max(0, position(endTime) - left) : 0;
+        const step = node?.data.compiled_stage_id && node.data.parent_stage_id !== group.id
+          ? String(node.data.parent_stage_id || "") : "";
         const label = `${interval.task_id || "未关联 Task"} · ${interval.role || node?.label || "执行者未记录"}`;
         return <div className="sdlc-execution-row" key={interval.operation_id} data-testid="workflow-execution-row">
-          <div className="sdlc-execution-label"><strong title={label}>{label}</strong><small>{statusLabels[interval.status] || interval.status} · {endTime !== null && startTime !== null ? durationLabel(endTime - startTime) : startTime !== null ? "结束时间未观测" : "开始时间未观测"}</small></div>
+          <div className="sdlc-execution-label"><strong title={label}>{label}</strong><small>{step && `${step} · `}{statusLabels[interval.status] || interval.status} · {endTime !== null && startTime !== null ? durationLabel(endTime - startTime) : startTime !== null ? "结束时间未观测" : "开始时间未观测"}</small></div>
           <div className="sdlc-execution-track" aria-label={label}>
             {compressed && scale?.gaps.map(gap => <span key={gap.left} className="sdlc-execution-gap" style={{ left: `${gap.left}%`, width: `${gap.width}%` }} title={`压缩空档 ${durationLabel(gap.duration)}`} />)}
             {startTime !== null ? <button type="button" className={`sdlc-execution-bar ${endTime !== null ? "" : "is-point"} status-${interval.status}`} style={{ left: `${left}%`, width: endTime !== null ? `max(8px, ${width}%)` : "12px" }} disabled={!node} onClick={() => node && onSelect(node.id)} title={`${time(startTime)} · ${endTime !== null ? time(endTime) : "结束时间未观测"}`} aria-label={`${label} · ${endTime !== null ? durationLabel(endTime - startTime) : "结束时间未观测"}`} /> : <span className="sdlc-execution-unknown">时间未观测</span>}

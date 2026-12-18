@@ -27,6 +27,12 @@
 .wf-plan-head, .wf-plan-step summary, .wf-plan-nav, .wf-launch, .wf-launch-buttons {
   display: flex; align-items: center; gap: 9px; justify-content: space-between; flex-wrap: wrap;
 }
+.wf-planning-path {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; padding: 8px 18px;
+  font-size: var(--text-12); background: color-mix(in srgb, var(--brand) 5%, var(--panel));
+  border-bottom: 1px solid var(--line);
+}
+.wf-planning-path span { color: var(--text-secondary); flex: 1 1 auto; }
 .wf-plan-head { padding: 14px 18px; border-bottom: 1px solid var(--line); }
 .wf-plan summary { cursor: pointer; font-weight: 500; }
 .wf-plan-group > summary { background: var(--canvas); padding: 10px 16px; }

@@ -78,6 +78,21 @@ export function buildPlanReview(artifacts: ReviewArtifacts) {
       return [text(matches[0].source_ref)];
     });
   };
+  // An absent roster permits an unscoped Verify. An explicitly scoped plan
+  // must map every task-qualified AC, including task-local verification.
+  const roster = object(artifacts.product_acceptance_spec).candidate_reader_assignments;
+  const owners = new Map<string, Set<string>>();
+  for (const reader of rows(roster)) {
+    const role = text(reader.role_instance);
+    if (!role.trim()) continue;
+    for (const ac of rows(reader.acceptance)) {
+      if (!text(ac.task_id) || !text(ac.acceptance_id)) continue;
+      const key = JSON.stringify([ac.task_id, ac.acceptance_id]);
+      const assigned = owners.get(key) ?? new Set<string>();
+      assigned.add(role);
+      owners.set(key, assigned);
+    }
+  }
   const matrix = object(artifacts.test_matrix);
   const formal = rows(matrix.formal_acceptance_scenarios);
   const tests = rows(matrix.tests);
@@ -87,7 +102,7 @@ export function buildPlanReview(artifacts: ReviewArtifacts) {
     if (matches.length > 1) warnings.push(`${id} 存在重复执行规格，未采用其人工补充。`);
     const body = object(matches.length === 1 ? matches[0].body : undefined);
     const review = object(body.human_review);
-    const criteria = rows(task.acceptance_criteria);
+    const criteria = rows(task.acceptance_criteria ?? task.acceptance);
     const acceptanceIds = new Set(criteria.map(ac => text(ac.id)));
     // Prefer the module's explicit human review; otherwise use the admitted
     // test-matrix contract. Task identity wins over reused AC identifiers.
@@ -141,7 +156,20 @@ export function buildPlanReview(artifacts: ReviewArtifacts) {
       allowedPaths: strings(task.allowed_paths),
       commands: rows(object(task.validation).commands),
       commandReferences: taskCommandReferences(tasks, task),
-      criteria: criteria.map(ac => ({ id: text(ac.id), statement: text(ac.statement), sourceRefs: unique([text(ac.source_ref), ...strings(ac.source_refs), ...acceptanceSources(id, ac), ...sources.filter(s => relatedTasks(s).includes(id) && (strings(s.acceptance_ids).includes(text(ac.id)) || s.acceptance_id === ac.id)).map(s => text(s.source_ref))]), commandIds: strings(ac.verification_command_ids), commandReferences: taskCommandReferences(tasks, task, strings(ac.verification_command_ids)), tier: text(ac.verification_tier) })),
+      criteria: criteria.map(ac => {
+        const acId = text(ac.id || ac.acceptance_id);
+        const readers = roster === undefined ? null : Array.from(owners.get(JSON.stringify([id, acId])) ?? []);
+        if (readers && !readers.length) warnings.push(`${id} / ${acId} 尚未分配独立验收人`);
+        return {
+          id: acId, readers, statement: text(ac.statement),
+          sourceRefs: unique([text(ac.source_ref), ...strings(ac.source_refs), ...acceptanceSources(id, ac),
+            ...sources.filter(s => relatedTasks(s).includes(id) && (strings(s.acceptance_ids).includes(acId)
+              || s.acceptance_id === acId)).map(s => text(s.source_ref))]),
+          commandIds: strings(ac.verification_command_ids),
+          commandReferences: taskCommandReferences(tasks, task, strings(ac.verification_command_ids)),
+          tier: text(ac.verification_tier),
+        };
+      }),
       pages: rows(inventory.pages).filter(p => relatedTasks(p).includes(id)),
       forms: rows(inventory.forms).filter(p => relatedTasks(p).includes(id)),
       decisions: decisions.filter(d => d.producer_task_id === id || strings(d.affected_task_ids).includes(id) || unique([...strings(task.prerequisite_decision_ids), ...strings(task.decision_ids)]).includes(text(d.decision_id || d.id))),
