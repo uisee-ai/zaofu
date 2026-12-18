@@ -18,3 +18,5 @@ agents, and workers may not mutate canonical business state directly.
 
 - [Five isolated real-provider checks](five-workflow-real-e2e.md)
 - [Scoped validation shutdown](scoped-fast-teardown.md)
+
+- [GitLab issue webhooks](gitlab-webhooks.md) covers signing tokens, legacy deliveries and source checks.

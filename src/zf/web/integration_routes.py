@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from zf.core.workspace import WorkspaceRegistry
+from zf.integrations import gitlab_webhooks
 from zf.integrations.controller.binding import managed_config
 from zf.integrations.trackers import IntegrationError, require
 from zf.runtime.project_integrations import ProjectIntegrations, configured, digest, now
@@ -130,6 +131,19 @@ class Poller:
                 future.cancel()
 
 
+def _gitlab_authenticated(request: Request, row: dict, raw: bytes) -> bool:
+    def single(name: str) -> str:
+        values = request.headers.getlist(name)
+        return values[0] if len(values) == 1 else ""
+
+    secret = row["hook_secret"]
+    if not row.get("hook_signed"):
+        return hmac.compare_digest(single("x-gitlab-token").encode(), secret.encode())
+    return gitlab_webhooks.valid_signature(
+        secret, raw, single("webhook-id"), single("webhook-timestamp"), single("webhook-signature")
+    )
+
+
 def register_integrations(app, resolve, auth_error, cookie, *, default_id, default_state, read_only):
     base = "/api/projects/{project_id}/integrations"
     cloud = managed_config()
@@ -236,7 +250,7 @@ def register_integrations(app, resolve, auth_error, cookie, *, default_id, defau
                                 headers.get("x-hub-signature-256", ""), "sha256=" + signature
                             )
                         elif provider == "gitlab":
-                            valid = hmac.compare_digest(headers.get("x-gitlab-token", ""), row["hook_secret"])
+                            valid = _gitlab_authenticated(request, row, raw)
                         elif provider == "linear":
                             valid = hmac.compare_digest(headers.get("linear-signature", ""), signature)
                         else:
@@ -253,10 +267,8 @@ def register_integrations(app, resolve, auth_error, cookie, *, default_id, defau
                                 )
                         elif provider == "gitlab":
                             target = payload["project"]["id"]
-                            require(
-                                https_origin_header(headers.get("x-gitlab-instance", "")) == account["site"],
-                                "Wrong server",
-                                403,
+                            gitlab_webhooks.verify_origin(
+                                headers.getlist("x-gitlab-instance"), account["site"], row["name"], payload["project"]
                             )
                         elif provider == "linear":
                             target = payload["data"]["teamId"]
