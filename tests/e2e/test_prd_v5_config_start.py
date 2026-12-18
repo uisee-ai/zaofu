@@ -29,27 +29,38 @@ pytestmark = [pytest.mark.host, pytest.mark.mock_e2e]
 ROOT = Path(__file__).resolve().parents[2]
 
 
-@pytest.mark.parametrize("version", ["5.1.0", "5.2.0"])
-def test_v5_approved_config_starts_from_clean_delivery_baseline(monkeypatch, workflow_runtime_launcher, version):
+@pytest.mark.parametrize("version,template,kind,first_writer", [
+    ("5.1.0", "zf-prd-v5.yaml", "prd", ""),
+    ("5.2.0", "zf-prd-v5.2.yaml", "prd", ""),
+    ("5.2.0", "zf-issue-v5.2.yaml", "issue", "fix-lane-0"),
+    ("5.2.0", "zf-prd-light-v5.2.yaml", "prd", "dev-lane-0"),
+])
+def test_v5_approved_config_starts_from_clean_delivery_baseline(
+    monkeypatch, workflow_runtime_launcher, version, template, kind, first_writer,
+):
     if not shutil.which("tmux"):
         pytest.skip("tmux required for actual runtime startup")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     root = Path(tempfile.mkdtemp(prefix=f"zf-v5-start-{stamp}-"))
     state = root / ".test-state"
     try:
-        approved = version == "5.2.0"
-        source = ROOT / ("zf-prd-v5.2.yaml" if approved else "zf-prd-v5.yaml")
+        approved = version == "5.2.0" and not first_writer
+        source = ROOT / template
         documents = list(yaml.safe_load_all(source.read_text()))
         flow, controller = documents
-        assert flow["metadata"]["name"] == (
-            "zaofu-prd/v5-2-production" if approved else "zaofu-prd/v5-production"
-        )
+        assert flow["kind"] == f"{kind.capitalize()}Flow"
+        if first_writer:
+            assert flow["spec"]["topology"] == "light"
+        else:
+            assert flow["metadata"]["name"] == (
+                "zaofu-prd/v5-2-production" if approved else "zaofu-prd/v5-production"
+            )
         if approved:
             flow["spec"].update(prdReadiness="approved", planMode="task_map_only",
                                 skipScan=True, changeSurface="library",
                                 planReview={"mode": "none", "reason": "Approved README PRD, AC-1"})
         # The Codex executable is a local mock; preserve v5 on-demand and blocking policies.
-        flow["spec"].update(prdRef="requirement.md", targetRoot=str(root))
+        flow["spec"].update({f"{kind}Ref": "requirement.md", "targetRoot": str(root)})
         spec = controller["spec"]
         spec["profile_sources"] = [str(ROOT / path) for path in spec["profile_sources"]]
         spec["skill_sources"][0]["path"] = str(ROOT / "skills")
@@ -62,10 +73,19 @@ def test_v5_approved_config_starts_from_clean_delivery_baseline(monkeypatch, wor
         config_path.write_text(yaml.safe_dump_all(documents, sort_keys=False))
         config = load_config(config_path)
         assert config.version == version
-        assert config.workflow.flow_metadata["task_pipeline"]["mode"] == "blocking"
+        if first_writer:
+            assert not config.workflow.plan_approval_enabled
+            assert [s.id for s in config.workflow.stages] == [
+                f"{kind}-lanes-{stage}" for stage in ("impl", "verify", "final")
+            ]
+        else:
+            assert config.workflow.flow_metadata["task_pipeline"]["mode"] == "blocking"
         assert {role.backend for role in config.roles} <= {"codex", "claude-code"}
         objective = "实现已确认的 CSV 导出"
         requirement = "实现 CSV 导出；验证表头和空列表输出；python -m unittest -q。\n"
+        if first_writer:
+            objective = "修复空列表导出缺少表头的问题" if kind == "issue" else "支持单文件 CSV 导出"
+            requirement = f"# {objective}\nAC-1: 导出空列表也应包含 name 表头。通过 python -m unittest -q 验证。\n"
         if approved:
             objective = "保持 README 可读并验证缺失文件错误"
             requirement = (
@@ -109,7 +129,7 @@ def test_v5_approved_config_starts_from_clean_delivery_baseline(monkeypatch, wor
                 assert response.status_code < 300 and result.get("ok"), result
                 return result
             prepared = action("workflow-request", {
-                "kind": "prd", "objective": objective, "from": "requirement.md",
+                "kind": kind, "objective": objective, "from": "requirement.md",
                 "target_root": str(root), "backend": "codex", "allow_missing_env": True,
             })
             assert prepared["status"] == "proposal_ready", prepared
@@ -129,9 +149,12 @@ def test_v5_approved_config_starts_from_clean_delivery_baseline(monkeypatch, wor
             assert proposal["change_mode"] == "config_change", proposal
             snapshot = hydrate_sidecar_ref(state, proposal["effective_config_ref"]).payload
             assert snapshot["config"]["version"] == version
-            assert snapshot["config"]["workflow"]["_flow_metadata"]["task_pipeline"]["mode"] == "blocking"
-            assert snapshot["config"]["workflow"]["execution_profiles"]["bounded-direct-v1"]["limits"]["timeout_seconds"] == 0
-            assert snapshot["config"]["workflow"]["run_limits"]["timeout_seconds"] == 0
+            if first_writer:
+                assert snapshot["config"]["workflow"]["_flow_metadata"]["topology"] == "light"
+            else:
+                assert snapshot["config"]["workflow"]["_flow_metadata"]["task_pipeline"]["mode"] == "blocking"
+                assert snapshot["config"]["workflow"]["execution_profiles"]["bounded-direct-v1"]["limits"]["timeout_seconds"] == 0
+                assert snapshot["config"]["workflow"]["run_limits"]["timeout_seconds"] == 0
             binding = {key: prepared[key] for key in ("request_id", "proposal_ref", "proposal_digest")}
             applied = action("workflow-config-apply", {
                 **binding, "proposal_id": proposal["proposal_id"], "validation_result_ref": proposal["validation_result_ref"],
@@ -139,7 +162,7 @@ def test_v5_approved_config_starts_from_clean_delivery_baseline(monkeypatch, wor
             })
             assert applied["delivery_baseline_ref"]
             assert git("status", "--porcelain", "--untracked-files=no") == ""
-            submitted = action("workflow-submit", {**binding, "intake_ref": prepared["intake_ref"], "kind": "prd", "allow_missing_env": True})
+            submitted = action("workflow-submit", {**binding, "intake_ref": prepared["intake_ref"], "kind": kind, "allow_missing_env": True})
             assert submitted["runtime_start"]["status"] in {"running", "starting"}
             deadline = time.monotonic() + 30
             while time.monotonic() < deadline:
@@ -151,7 +174,16 @@ def test_v5_approved_config_starts_from_clean_delivery_baseline(monkeypatch, wor
             assert any(e.type == "task.attempt.sent" for e in events), [e.type for e in events[-30:]]
             assert sum(e.type == "workflow.invoke.requested" for e in events) == 1
             assert (root / "mock-provider-called").exists()
-            if approved:
+            if first_writer:
+                from zf.runtime.workflow_operation import reduce_workflow_operations
+
+                assert sum(e.type == "task_map.ready" for e in events) == 1
+                operations = reduce_workflow_operations(events)
+                sent = [operations[e.payload["operation_id"]] for e in events if e.type == "task.attempt.sent"]
+                assert [op["role_instance"] for op in sent] == [first_writer]
+                task = hydrate_sidecar_ref(state, sent[0]["request_ref"]).payload["request"]
+                assert task["stage_id"] == f"{kind}-lanes-impl"
+            elif approved:
                 _submit_and_check_oa_plan(root, state, events)
             assert hashlib.sha256(config_path.read_bytes()).hexdigest() == proposal["target_config"]["sha256"]
     finally:

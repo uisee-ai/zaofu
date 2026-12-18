@@ -652,6 +652,7 @@ export interface MainBotThreadPrdList {
 }
 
 export interface MainBotPrdRoutingRecommendation {
+  flow_topology?: string;
   schema_version?: string;
   recommended_prd_readiness?: "approved" | "raw" | string;
   recommended_plan_mode?: "task_map_only" | "full" | string;

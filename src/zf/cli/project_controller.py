@@ -1,4 +1,4 @@
-"""Project bindings for the Dashboard's versioned PRD controller template."""
+"""Project bindings for versioned PRD and Issue controllers."""
 from __future__ import annotations
 
 import subprocess
@@ -13,7 +13,34 @@ from zf.core.profile.flows import read_flow_yaml
 from zf.core.profile.schema import ProjectProfile
 
 DEFAULT_PROJECT_CONTROLLER = "zaofu-prd-v5-production-codex"
-PROJECT_CONTROLLERS = (DEFAULT_PROJECT_CONTROLLER, "zaofu-prd-v5-2-production-codex")
+ISSUE_LIGHT_CONTROLLER = "zaofu-issue-v5-2-production-codex"
+PROJECT_CONTROLLERS = {
+    DEFAULT_PROJECT_CONTROLLER: "prd",
+    "zaofu-prd-v5-2-production-codex": "prd",
+    "zaofu-prd-light-v5-2-production-codex": "prd",
+    ISSUE_LIGHT_CONTROLLER: "issue",
+}
+
+
+def project_controller_id(kind: str, controller_id: str) -> str:
+    if not controller_id:
+        return ISSUE_LIGHT_CONTROLLER if kind == "issue" else ""
+    expected = PROJECT_CONTROLLERS.get(controller_id)
+    if not expected:
+        raise ValueError("unsupported project controller")
+    if kind != expected:
+        raise ValueError(f"registered project controller requires kind={expected}")
+    return controller_id
+
+
+def materialize_project_assets(controller_id: str, project_root: Path) -> dict:
+    """Copy a registered controller's profiles alongside its local skills."""
+    from zf.core.profile.apply import materialize_config_skills, materialize_flow_assets
+
+    path = project_root / "zf.yaml"
+    if controller_id:
+        return materialize_flow_assets(controller_id, project_root, config_path=path)
+    return materialize_config_skills(path, project_root)
 
 
 def draft_project_controller(
@@ -26,15 +53,16 @@ def draft_project_controller(
         raise ValueError("unsupported project controller")
     content = read_flow_yaml(controller_id)
     if content is None:
-        raise ValueError("registered PRD v5 project controller is unavailable")
+        raise ValueError("registered project controller is unavailable")
     docs = list(yaml.safe_load_all(content))
-    flow = next(d["spec"] for d in docs if d["kind"] == "PrdFlow")
+    kind = PROJECT_CONTROLLERS[controller_id]
+    flow = next(d["spec"] for d in docs if d["kind"] == f"{kind.capitalize()}Flow")
     spec = next(d["spec"] for d in docs if d["kind"] == "ZfConfig")
     if lanes and lanes != flow["lanes"]:
-        raise ValueError("PRD v5 initialization preserves its lane pools; revise the Workflow configuration after initialization")
+        raise ValueError("controller initialization preserves its lane pools; revise the Workflow configuration after initialization")
     flow.update(backend=backend, targetRoot=target_root or ".")
     if source_ref:
-        flow["prdRef"] = source_ref
+        flow[f"{kind}Ref"] = source_ref
     if verify_backend:
         flow["verifyBackend"] = verify_backend
     if backend != "codex" or verify_backend:
@@ -53,6 +81,10 @@ def draft_project_controller(
     runtime = spec["runtime"]
     manager = runtime["run_manager"]
     manager["backend"] = backend
+    if backend == "mock":
+        manager["backend"] = ""
+        manager.setdefault("resident_agent", {})["enabled"] = False
+        runtime.setdefault("autoresearch_resident", {})["enabled"] = False
     if backend != "codex":
         for auxiliary in (manager.get("resident_agent", {}), manager.get("source_repair", {}), runtime.get("evolution", {})):
             if (auxiliary.get("backend") or backend) != "codex":

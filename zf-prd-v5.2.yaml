@@ -105,6 +105,7 @@ spec:
     - examples/prod/controller/common/profiles.yaml
   uses: [prod-runtime/v1, kanban-collaboration/v1]
   version: "5.2.0"
+  browser: {enabled: true}
   project:
     name: zaofu
     state_dir: .zf

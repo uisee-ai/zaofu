@@ -20,6 +20,7 @@ from typing import Any
 from zf.core.config.schema import ZfConfig
 from zf.core.events import EventWriter
 from zf.core.events.model import ZfEvent
+from zf.core.workflow.flow_metadata import flow_metadata_for
 from zf.runtime.workflow_paths import PathGuardError, project_path
 from zf.core.security.redaction import redact_obj
 from zf.core.task.schema import Task, TaskContract
@@ -407,6 +408,17 @@ def _hydrate_prd_doc(
     return doc, markdown, int(hydrated.byte_count)
 
 
+def _prd_routing(markdown: str, config: ZfConfig | None, *, approved: bool) -> dict[str, Any]:
+    policy = recommend_prd_routing(markdown, prd_approved=approved)
+    metadata = flow_metadata_for(config, "prd")
+    if metadata.get("flow_kind") == "prd" and metadata.get("topology") == "light":
+        policy.update(flow_topology="light", recommended_skip_scan=True, recommended_skip_flow_discovery=True,
+                      reason="Light PRD dispatches one task directly to implementation, Verify and Judge.")
+        for key in ("recommended_plan_mode", "recommended_plan_role", "recommended_plan_review"):
+            policy.pop(key, None)
+    return policy
+
+
 def preview_main_bot_prd(
     state_dir: Path,
     events: list[ZfEvent],
@@ -415,6 +427,7 @@ def preview_main_bot_prd(
     thread_id: str,
     revision: int,
     digest: str = "",
+    config: ZfConfig | None = None,
 ) -> dict[str, Any]:
     """Return a digest-verified full PRD preview with Product/Engineering read views & revision diff."""
     listing = list_thread_prds(state_dir, events, project_id=project_id, thread_id=thread_id)
@@ -458,8 +471,8 @@ def preview_main_bot_prd(
 
     body = doc.get("body") if isinstance(doc.get("body"), dict) else {}
     approval_state = str(entry.get("approval_state") or "draft")
-    routing_now = recommend_prd_routing(markdown, prd_approved=(approval_state == "approved"))
-    routing_if_approved = recommend_prd_routing(markdown, prd_approved=True)
+    routing_now = _prd_routing(markdown, config, approved=approval_state == "approved")
+    routing_if_approved = _prd_routing(markdown, config, approved=True)
     return {
         "schema_version": MAIN_BOT_PRD_PREVIEW_SCHEMA_VERSION,
         "project_id": project_id,
@@ -647,7 +660,7 @@ def approve_main_bot_prd(
     workflow_preview: dict[str, Any] = {}
     matched_routes: list[str] = []
     route_blockers: list[str] = []
-    routing_rec = recommend_prd_routing(markdown, prd_approved=True)
+    routing_rec = _prd_routing(markdown, config, approved=True)
     if auto_match_workflow and config is not None:
         catalog = workflow_route_catalog(config)
         routes = list(catalog.get("routes") or [])
@@ -681,6 +694,7 @@ def approve_main_bot_prd(
                 params["source_ref"] = canonical_ref
             is_fast_prd = (
                 str(route.get("kind") or "") == "prd"
+                and route.get("flow_topology") != "light"
                 and str(routing_rec.get("recommended_prd_readiness") or "") == "approved"
             )
             if is_fast_prd:

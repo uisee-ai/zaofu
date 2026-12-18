@@ -1,5 +1,6 @@
 """Exercise the board pilot through its authenticated parent-chat action."""
 
+import json
 import subprocess
 import time
 
@@ -298,6 +299,9 @@ def test_agent_browser_uses_read_only_launcher_with_sandbox_flags_preserved(tmp_
     ))
     args, _, _ = browser_runner._command(BrowserConfig(), "agent-browser", "lab")
     assert f"{launcher}:/app/browser_chrome.sh:ro" in args
+    profile = browser_runner.DRIVER.with_name("browser_seccomp.json")
+    assert f"seccomp={profile}" in args
+    assert json.loads(profile.read_text())["defaultAction"] == "SCMP_ACT_ERRNO"
     assert args[args.index("--network") + 1] == "none"
     assert "no-new-privileges" in args and "--read-only" in args
     assert "exec" not in args[args.index("--tmpfs") + 1].split(",")

@@ -1510,8 +1510,11 @@ def _expand_product_flow_light(
         verify_backend=verify_backend,
         role_defaults=role_defaults,
     )
-    if _role_skills(bundles, "impl"):
-        lane_template["skills_by_stage"]["impl"] = _role_skills(bundles, "impl")
+    impl_skills = _role_skills(bundles, "impl")
+    if flow_kind == "issue" and "impl" not in bundles:
+        impl_skills = _role_skills(bundles, "fix")
+    if impl_skills:
+        lane_template["skills_by_stage"]["impl"] = impl_skills
     if _role_skills(bundles, "verify"):
         lane_template["skills_by_stage"]["verify"] = _role_skills(bundles, "verify")
     pipeline = _flow_kernel_lane_pipeline(

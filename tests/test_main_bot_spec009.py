@@ -345,19 +345,20 @@ def test_main_bot_prd_approve_caps_plan_options_for_three_plus_routes(
         assert opts[-1]["submit_mode"] == "continue"
 
 
-@pytest.mark.parametrize("inline", [False, True])
+@pytest.mark.parametrize("inline,light", [(False, False), (True, False), (False, True)])
 def test_approved_prd_fast_path_skips_scan_in_preview_and_workflow_request(
     tmp_path: Path,
     monkeypatch,
     inline: bool,
+    light: bool,
 ) -> None:
-    """Approved PRD with numbered AC-xxx triggers OA task-map-only fast-path (no prd-scan) in preview & workflow-request."""
+    """Numbered ACs use OA compilation only on a planning-capable route."""
     monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "spec009-tok")
     headers = {"X-ZF-Web-Token": "spec009-tok"}
     root, state, _ = _make_git_project(tmp_path)
     repo_root = Path(__file__).resolve().parents[1]
-    # Copy real repo zf.yaml + symlink examples/ and skills/ so load_config resolves profiles cleanly
-    (root / "zf.yaml").write_text((repo_root / "zf.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    template = "zf-prd-light-v5.2.yaml" if light else "zf.yaml"
+    (root / "zf.yaml").write_text((repo_root / template).read_text(encoding="utf-8"), encoding="utf-8")
     (root / "examples").symlink_to(repo_root / "examples")
     (root / "skills").symlink_to(repo_root / "skills")
     markdown = (
@@ -440,6 +441,20 @@ def test_approved_prd_fast_path_skips_scan_in_preview_and_workflow_request(
         assert body["workflow_preview"] == prd_opt["submit_payload"]
         assert body["workflow_preview"]["objective"] == "Add deterministic retry helper."
         assert TaskStore(state / "kanban.json").get(body["task_id"]).contract.behavior == body["workflow_preview"]["objective"]
+        if light:
+            assert prev.json()["routing_if_approved"]["flow_topology"] == "light"
+            assert "recommended_plan_mode" not in body["routing_recommendation"]
+            assert not {"plan_mode", "plan_review", "skip_scan"} & params.keys()
+            preview = client.post("/api/projects/default/main-bot/workflow-preview",
+                                  json=body["workflow_preview"], headers=headers)
+            assert preview.status_code == 200, preview.text
+            graph = preview.json()
+            assert graph["preflight"] == "ready", graph["preflight_errors"]
+            assert graph["fast_path"] == {"enabled": False}
+            assert [n["id"] for n in graph["static_graph"]["nodes"]] == [
+                "intake", "prd-lanes-impl", "prd-lanes-verify", "prd-lanes-final", "delivery",
+            ]
+            return
         assert params["prd_readiness"] == "approved"
         assert params["plan_mode"] == "task_map_only"
         assert params["skip_scan"] is True
@@ -803,3 +818,22 @@ def test_prd_objective_ignores_routing_fields_in_legacy_summaries_and_front_matt
     )
     assert _extract_summary(markdown, "Cart", "change_surface: library") == "购物车数量为零时移除商品。"
     assert _extract_summary(markdown, "Cart", "修改购物车数量") == "修改购物车数量"
+
+
+def test_light_issue_preview_excludes_full_prd_stages(tmp_path):
+    import yaml
+    from zf.cli.flow import draft_multi_kind_project_spec
+    from zf.runtime.workflow_route_catalog import workflow_route_catalog
+    from zf.web.main_bot_workflow_preview import _build_static_graph_for_route
+
+    path = tmp_path / "zf.yaml"
+    docs = draft_multi_kind_project_spec(project_root=tmp_path, backend="mock")
+    path.write_text(yaml.safe_dump_all(docs))
+    config = load_config(path)
+    routes = workflow_route_catalog(config)["routes"]
+    issue = next(r for r in routes if r["kind"] == "issue")
+    assert any("prd-plan" in r["stages"] for r in routes if r["kind"] == "prd")
+    nodes = _build_static_graph_for_route(config, issue)["nodes"]
+    assert [n["id"] for n in nodes] == [
+        "intake", "issue-lanes-impl", "issue-lanes-verify", "issue-lanes-final", "delivery",
+    ]

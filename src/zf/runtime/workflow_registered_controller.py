@@ -67,6 +67,7 @@ def controller_catalog() -> dict[str, dict[str, Any]]:
             "label": entry.label, "description": entry.description,
             "flow_family": flow["kind"], "version": flow.get("metadata", {}).get("version", ""),
             "lanes": flow["spec"].get("lanes"),
+            "topology": config.workflow.flow_metadata.get("topology", "fanout"),
             "normal_frontier_owner": config.workflow.orchestration.normal_frontier_owner,
             "task_pipeline": flow["spec"].get("taskPipeline", {}),
             "roles": sorted({str(r.instance_id or r.name) for r in config.roles}),
@@ -100,6 +101,12 @@ def selected_controller(
         raise ValueError("registered controller Flow family mismatch")
     if "task_pipeline" in parameters or parameters.get("lanes", entry["lanes"]) != entry["lanes"]:
         raise ValueError("registered controller selection preserves its lanes and pipeline; use a separate config revision")
+    if entry.get("topology") == "light":
+        approval = parameters.get("approval_requirements")
+        if isinstance(approval, Mapping) and approval.get("plan") == "required":
+            raise ValueError("light controller has no Plan stage for required owner approval")
+        if {"plan_mode", "plan_critic_enabled", "plan_review", "stage_teams"} & parameters.keys():
+            raise ValueError("light controller has no Plan or stage teams")
     commands = parameters.get("verification_commands")
     width = parameters.get("candidate_verify_width")
     if width is not None and (type(width) is not int or not 1 <= width <= int(entry["lanes"])
@@ -283,6 +290,9 @@ def assemble_controller(
     spec.pop("profile_sources", None)
     spec["project"] = copy.deepcopy(base["project"])
     spec["session"] = copy.deepcopy(base["session"])
+    # Keep an explicit project opt-out, tighter budgets or a bound browser journey.
+    if any("browser" in (doc.get("spec", doc) or {}) for doc in _documents(base_path)):
+        spec["browser"] = copy.deepcopy(base["browser"])
     # These project policies bind real host effects and accepted handoffs.
     # Keep the complete scope (including disabled policies) in the reviewed proposal.
     for key in ("run_manager", "autoresearch_resident", "durable_mailbox",
@@ -298,7 +308,10 @@ def assemble_controller(
             body["skill_sources"] = copy.deepcopy(sources)
     spec["skill_sources"] = sources
     flow["spec"][_FAMILIES[entry["flow_family"]]] = _requirement_source(root, requirement)
-    flow["spec"]["targetRoot"] = _project_path(root, requirement.get("target_root"), field="target_root")
+    target_root = requirement.get("target_root")
+    if entry["flow_family"] == "IssueFlow" and not target_root:
+        target_root = "."
+    flow["spec"]["targetRoot"] = _project_path(root, target_root, field="target_root")
     if entry["flow_family"] == "RefactorFlow":
         flow["spec"]["sourceRoot"] = _project_path(root, requirement.get("source_root"), field="source_root")
     branch = _git(root, "symbolic-ref", "--short", "HEAD")

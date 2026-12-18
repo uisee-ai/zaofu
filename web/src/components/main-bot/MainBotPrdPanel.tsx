@@ -437,7 +437,8 @@ export function MainBotPrdPanel({
               ? preview.routing_recommendation
               : preview.routing_if_approved;
             if (!rec) return null;
-            const fast = rec.recommended_prd_readiness === "approved";
+            const light = rec.flow_topology === "light";
+            const fast = !light && rec.recommended_prd_readiness === "approved";
             const acCount = rec.extracted_ac_count || 0;
             const surface = rec.detected_change_surface || "auto";
             return (
@@ -447,9 +448,12 @@ export function MainBotPrdPanel({
                 title={rec.reason || ""}
               >
                 <span>
-                  {fast
-                    ? `OA Task-Map Fast-Path · skip_scan · ${acCount} AC(s)`
-                    : `Full Scan Route · ${acCount} numbered AC(s)`}
+                  {light
+                    ? zh ? `轻量流程 · 实施 → 验证 → 终审 · ${acCount} 项验收标准`
+                         : `Light · Implement → Verify → Judge · ${acCount} AC(s)`
+                    : fast
+                      ? `OA Task-Map Fast-Path · skip_scan · ${acCount} AC(s)`
+                      : `Full Scan Route · ${acCount} numbered AC(s)`}
                 </span>
                 <span className="mono">surface: {surface}</span>
               </div>

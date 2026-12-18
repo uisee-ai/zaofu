@@ -117,3 +117,39 @@ def test_invalid_default_controller_fails_before_creating_project(tmp_path, monk
     assert response.status_code == 422, response.text
     assert response.json()["status"] == "invalid_payload"
     assert not target.exists()
+
+
+@pytest.mark.parametrize("kind,controller,writer", [
+    ("issue", "zaofu-issue-v5-2-production-codex", "fix-lane-0"),
+    ("prd", "zaofu-prd-light-v5-2-production-codex", "dev-lane-0"),
+])
+def test_light_v52_dashboard_installation(tmp_path, monkeypatch, kind, controller, writer):
+    client = _client(tmp_path, monkeypatch)
+    target = tmp_path / "light"
+    body = {"root": str(target), "kind": kind, "name": "parcel", "state_dir": ".work",
+            "source_ref": "input.md", "stack": "python", "skip_instruction_docs": True}
+    if kind == "prd":
+        body["controller_id"] = controller
+    headers = {"x-zf-web-token": "test-token"}
+    for invalid in ({"controller_id": controller, "kind": "prd" if kind == "issue" else "issue"},
+                    {"lanes": 2}):
+        response = client.post("/api/workspace/projects/init", headers=headers, json={**body, **invalid})
+        assert response.status_code == 422, response.text
+        assert not target.exists()
+    response = client.post("/api/workspace/projects/init", headers=headers, json=body)
+    assert response.status_code == 201, response.text
+    assert response.json()["controller_id"] == controller
+    config = load_config(target / "zf.yaml")
+    assert config.version == "5.2.0" and config.browser.enabled
+    assert config.project.state_dir == ".work"
+    assert config.workflow.flow_metadata["objective_ref"] == "input.md"
+    assert config.channel.skill_guidance_policy == "phase-v2"
+    assert config.quality_gates["static"].required_checks == ["ruff check .", "pytest"]
+    roles = {r.instance_id: r.skills for r in config.roles}
+    assert roles == {
+        writer: ["zf-yoke-dev-worker-role-context"],
+        "verify-lane-0": ["zf-yoke-test-evaluator-role-context"],
+        f"judge-{kind}": ["zf-goal-closure-judge-contract"],
+        "orchestrator": ["zf-yoke-orchestrator-role-context"],
+    }
+    assert all((target / "skills" / skill / "SKILL.md").is_file() for names in roles.values() for skill in names)

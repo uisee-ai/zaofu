@@ -39,6 +39,7 @@ test("a chat shows only its latest pending PRD and approves the exact reviewed v
     const revision = Number(new URL(route.request().url()).searchParams.get("revision"));
     return route.fulfill({ json: {
       project_id, thread_id: "orders", latest_revision: published, ...summary(revision),
+      routing_if_approved: { flow_topology: "light", recommended_prd_readiness: "approved", extracted_ac_count: 1 },
       ...(stale ? { artifact_digest: "foreign" } : {}), markdown: "# Cart totals\n\nCheck line items.",
     } });
   });
@@ -75,6 +76,7 @@ test("a chat shows only its latest pending PRD and approves the exact reviewed v
     }
     await expect(card).toHaveCount(1);
     await expect(card).toContainText("Cart totals " + revision);
+    await expect(page.getByTestId("mb-prd-routing-pill")).toContainText("Implement → Verify → Judge");
   }
   expect(publications).toHaveLength(3);
   expect(publications[0].idempotency_key).toBeTruthy();

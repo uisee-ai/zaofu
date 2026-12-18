@@ -1430,9 +1430,8 @@ def create_app(
                     pass
         try:
             if generated_config is not None:
-                from zf.core.profile.apply import materialize_config_skills
-
-                materialize_config_skills(root / "zf.yaml", root)
+                from zf.cli.project_controller import materialize_project_assets
+                materialize_project_assets(generated_config.controller_id, root)
             result = ProjectInitializer(
                 workspace=str(payload.get("workspace") or "default"),
             ).initialize(
@@ -1496,7 +1495,8 @@ def create_app(
                 }
                 if generated_config else None
             ),
-            "config_generated": "typed_flow_spec" if generated_config else (
+            "controller_id": generated_config.controller_id if generated_config else "",
+            "config_generated": generated_config.config_generated if generated_config else (
                 "preset" if preset_arg else "existing"
             ),
             "project": (

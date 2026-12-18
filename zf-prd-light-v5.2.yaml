@@ -1,0 +1,111 @@
+# Single-task entry. The Kernel binds the approved input directly to the writer.
+apiVersion: zaofu.dev/v1
+kind: PrdFlow
+metadata:
+  name: zaofu-prd-light/v5-2-production
+  version: "5.2.0"
+spec:
+  topology: light
+  lanes: 1
+  backend: codex
+  roleDefaults:
+    lifecycle: {mode: on_demand, idle_seconds: 600}
+    model: gpt-6.2-sol
+    model_reasoning_effort: high
+  prdRef: ${ZF_PRD_REF:-docs/prd/TODO.md}
+  targetRoot: .
+  qualityFloor: product-demo
+  evidencePolicy: strict_refs
+  deliveryPolicy: ship_candidate
+  artifactPackageMode: blocking
+  semanticSubmitProfiles:
+    implementation: blocking
+    task-verify: blocking
+    candidate-verify: blocking
+    thin-judge-goal-closure: blocking
+---
+apiVersion: zaofu.dev/v1
+kind: ZfConfig
+metadata:
+  name: zaofu-prd-light-v5-2-production
+  zaofu:
+    catalog:
+      id: zaofu-prd-light-v5-2-production-codex
+      label: ZaoFu PRD Light v5.2 (Codex)
+      description: Single-task PRD with direct implementation, independent Verify and Judge. No Plan or Plan Critic.
+      intent: build
+      backend: codex
+      roles: 4
+      assembly: project-bound-v1
+      recommended_for: [build, prd]
+      preferred: false
+      order: 163
+spec:
+  profile_sources: [examples/prod/controller/common/profiles.yaml]
+  uses: [prod-runtime/v1]
+  version: "5.2.0"
+  browser: {enabled: true}
+  project:
+    name: zaofu-prd-light
+  channel:
+    skill_guidance_policy: phase-v2
+    codex_model: gpt-6.2-sol
+    codex_reasoning_effort: high
+  orchestrator:
+    backend: codex
+    wake_min_interval_s: 5
+  roles:
+    - name: orchestrator
+      instance_id: orchestrator
+      role_kind: reader
+      backend: codex
+      model: gpt-6.2-astra
+      model_reasoning_effort: high
+      permission_mode: bypass
+      transport: tmux
+      execution:
+        default_profile: bounded-direct-v1
+        profile_allowlist: [bounded-direct-v1]
+      stuck_threshold_seconds: 900
+      spawn_ready_timeout_seconds: 240
+      triggers: [dispatch.silent_stall, orchestrator.rework.triage.requested]
+      publishes: [orchestrator.rework.triage.recorded]
+      skills: [zf-yoke-orchestrator-role-context]
+      skill_loading: {zf-yoke-orchestrator-role-context: on_demand}
+  goal:
+    enabled: true
+  skill_sources:
+    - name: zaofu-skills
+      path: skills
+      mode: readonly
+  quality_gates:
+    static:
+      enabled: true
+      required_checks:
+        - python3 -m compileall -q src tests
+        - npm --prefix web run typecheck
+  runtime:
+    skills:
+      materialize: project_shared
+    workdirs:
+      provision_paths: [.venv, web/node_modules]
+    run_manager:
+      backend: codex
+    git:
+      candidate_base_ref: dev
+      ship_target_branch: dev
+      auto_ship_on_judge_passed: false
+  workflow:
+    orchestration:
+      mode: exception_advisor
+    plan_approval: false
+    candidate_quality_source: task_contract_required
+    impl_self_check_required: true
+    kind_routes:
+      prd:
+        pattern_id: prd-lanes-impl
+        default_tier: light
+    dag:
+      external_triggers: [prd.requested, task_map.ready]
+    rework_routing:
+      static_gate.failed: dev-lane-0

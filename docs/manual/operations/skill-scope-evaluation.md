@@ -32,6 +32,44 @@ zf project init --kind prd --name parcel --root ./parcel --create --git-init \
 选择 `task-scoped-v1` 时，每个任务须提供 `evidence_contract.plan_input_selection`。实施与任务验收各自声明输入，
 两者至少选择本包中的 `execution_spec` 或 `task_execution_input` 之一。完整矩阵仍交给独立验收。
 
+## 启用 Issue 和轻量 PRD 5.2
+
+`zf project init --kind issue` 默认安装 `zaofu-issue-v5-2-production-codex`。轻量 PRD 需要显式选用。
+Web 初始化接口传入相同的 `kind` 和 `controller_id`。模板版本均为 5.2.0，适用于可由一名实施者完成的单任务。
+
+```bash
+zf project init --kind issue --name cart-fix --root ./cart-fix --create --git-init \
+  --no-workspace-register
+zf project init --kind prd --name cart-export --root ./cart-export --create --git-init \
+  --controller zaofu-prd-light-v5-2-production-codex --no-workspace-register
+```
+
+| 入口 | 首次派发 | 独立验证 | 终审 | 交付策略 |
+| --- | --- | --- | --- | --- |
+| Issue Light | `fix-lane-0` | `verify-lane-0` | `judge-issue` | `report_only` |
+| PRD Light | `dev-lane-0` | `verify-lane-0` | `judge-prd` | `ship_candidate` |
+
+两者保留提案审阅、配置授权和启动确认。内核从确认的输入生成单任务图，跳过 Scan、Plan 和 Plan Critic。
+工作流预览按所选路由展示阶段。要求人工审核 Plan 的需求应使用支持该阶段的模板。
+编排角色仅处理异常，按需读取 `zf-yoke-orchestrator-role-context`。实施、验证和终审分别绑定
+`zf-yoke-dev-worker-role-context`、`zf-yoke-test-evaluator-role-context` 和 `zf-goal-closure-judge-contract`。
+旧版显式 `fanout` 流程和运行中的快照保持原有行为。
+
+## 主对话浏览器检查
+
+本仓库和三个 5.2 模板在 `ZfConfig.spec` 中设置 `browser: {enabled: true}`。已有项目切换控制器时保留显式浏览器策略。
+关闭时设为 `browser: {enabled: false}`，重新加载项目配置。服务进程需要可执行的 `agent-browser`、Docker、
+本地 `mcp/playwright:latest` 镜像以及录制用的 `zf-browser-ffmpeg` 或 `ffmpeg`。无需在宿主机安装 Chromium。
+
+先在主对话中预览并确认工作目录、冻结文件和检查范围。执行器在断网容器内运行，默认失败留录像。
+主执行器为 `agent-browser`，独立重放使用 Playwright。仅依赖缺失等允许降级的启动失败可触发回退。
+当前支持静态看板及 `browser.journey` 声明的四步静态检查。开启执行器不会自动运行浏览器，也不会把
+`zf-browser-e2e-contract` 变成每个任务的必读方法。完整 Web 应用仍按项目端到端测试方案验收。
+
+Docker 沙箱配置来自 [Playwright v1.61.0](https://github.com/microsoft/playwright/blob/v1.61.0/utils/docker/seccomp_profile.json)
+（Copyright Microsoft Corporation，Apache-2.0），随 Python 包提供。按[官方容器说明](https://playwright.dev/docs/docker#recommended-docker-configuration)
+以非 root 用户启动 Chromium。执行器检查 PID 命名空间和 Seccomp-BPF，校验失败时停止。
+
 ## 规划工作与讨论
 
 任务的 `skills_required` 只列所有阶段都需要的方法。单阶段方法写在 `stage_skills_required` 下。

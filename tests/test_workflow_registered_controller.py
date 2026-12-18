@@ -26,7 +26,8 @@ CONTROLLER = "zaofu-prd-v5-production-codex"
 
 
 @pytest.fixture
-def assembly(tmp_path):
+def assembly(tmp_path, request):
+    kind, controller = getattr(request, "param", ("prd", CONTROLLER))
     base = tmp_path / "zf.yaml"
     _config(base)
     base.write_text(base.read_text().replace("state_dir: .zf", "state_dir: .state-demo"))
@@ -35,12 +36,15 @@ def assembly(tmp_path):
         subprocess.run(["git", "-C", str(tmp_path), *args], check=True, capture_output=True)
     (tmp_path / "prd.md").write_text("# Hello\nUse Python standard library and unittest.\n")
     state = tmp_path / ".state-demo"
-    request = _request(state, requirement_fields={"kind": "prd", "source_ref": "prd.md", "target_root": "."})
-    entry = controller_catalog()[CONTROLLER]
+    fields = {"kind": kind, "source_ref": "prd.md"}
+    if kind == "prd":
+        fields["target_root"] = "."
+    request = _request(state, requirement_fields=fields)
+    entry = controller_catalog()[controller]
     result = _synthesis_result(request)
-    result["selected_flow_family"] = result["short_flow_spec"]["flow_family"] = "PrdFlow"
+    result["selected_flow_family"] = result["short_flow_spec"]["flow_family"] = entry["flow_family"]
     result["short_flow_spec"]["parameters"] = {
-        "controller_id": CONTROLLER, "controller_digest": entry["digest"],
+        "controller_id": controller, "controller_digest": entry["digest"],
         "verification_commands": ["python -m unittest discover -s tests -v"],
         "approval_requirements": {"plan": "not_requested", "source_quotes": []},
     }
@@ -64,7 +68,7 @@ def _candidate(assembly):
     outcome, request = _admit(assembly)
     candidate = materialize_synthesized_workflow_candidate(
         state, request=request, base_config_path=base,
-        synthesis_result_ref=outcome.result_ref, flow_kind="prd",
+        synthesis_result_ref=outcome.result_ref, flow_kind=request["kind"],
     )
     return outcome, request, candidate
 
@@ -389,3 +393,42 @@ def test_unapproved_prd_cannot_self_select_task_map_compilation(assembly):
     assembly[3]["short_flow_spec"]["parameters"].update(plan_mode="task_map_only")
     with pytest.raises((ValueError, WorkflowProposalError, WorkflowSynthesisError), match="approved PRD"):
         _candidate(assembly)
+
+
+@pytest.mark.parametrize("assembly", [
+    ("issue", "zaofu-issue-v5-2-production-codex"),
+    ("prd", "zaofu-prd-light-v5-2-production-codex"),
+], indirect=True)
+def test_registered_light_uses_confirmed_input_without_plan(assembly):
+    base, _, request, result, _ = assembly
+    short = result["short_flow_spec"]
+    params = short["parameters"]
+    catalog = controller_catalog()
+    entry = catalog[params["controller_id"]]
+    assert entry["version"] == "5.2.0" and entry["topology"] == "light"
+    for conflict in ({"approval_requirements": {"plan": "required", "source_quotes": ["Repair"]}},
+                     {"plan_mode": "full"}, {"plan_review": {"mode": "none"}}, {"stage_teams": {}}):
+        with pytest.raises(ValueError, match="light controller has no Plan"):
+            selected_controller({**params, **conflict}, family=entry["flow_family"], catalog=catalog)
+    _, _, path = _candidate(assembly)
+    config = load_config(path)
+    kind = request["kind"]
+    assert config.version == "5.2.0" and config.browser.enabled
+    assert config.workflow.flow_metadata["objective_ref"] == "prd.md"
+    assert config.workflow.flow_metadata["target_root"] == "."
+    assert not config.workflow.plan_approval_enabled
+    assert [s.id for s in config.workflow.stages] == [
+        f"{kind}-lanes-{stage}" for stage in ("impl", "verify", "final")
+    ]
+    assert not load_config(base).browser.enabled
+
+
+def test_v52_respects_existing_browser_opt_out(assembly):
+    base, _, _, result, _ = assembly
+    base.write_text(base.read_text().replace(
+        "  project:", "  browser: {enabled: false, recording: 'off', max_steps: 6}\n  project:",
+    ))
+    entry = controller_catalog()["zaofu-prd-v5-2-production-codex"]
+    result["short_flow_spec"]["parameters"].update(controller_id=entry["id"], controller_digest=entry["digest"])
+    _, _, path = _candidate(assembly)
+    assert load_config(path).browser == load_config(base).browser

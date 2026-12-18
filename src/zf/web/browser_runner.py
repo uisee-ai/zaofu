@@ -118,6 +118,10 @@ def _command(policy: BrowserConfig, engine: str, name: str):
         "-v",
         f"{DRIVER}:/app/zf-board.cjs:ro",
     ]
+    if policy.container_engine == "docker":
+        # Playwright v1.61.0 utils/docker/seccomp_profile.json (Microsoft, Apache-2.0).
+        # Chromium needs namespace creation to keep its own sandbox enabled.
+        args.extend(["--security-opt", f"seccomp={DRIVER.with_name('browser_seccomp.json')}"])
     if Path("/usr/share/fonts").is_dir():
         args.extend(["-v", "/usr/share/fonts:/usr/local/share/fonts/host:ro"])
     if executable:

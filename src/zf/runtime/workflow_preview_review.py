@@ -15,6 +15,7 @@ from zf.runtime.workflow_review_fields import apply_config_field, config_review_
 
 from zf.core.config.loader import load_config
 from zf.core.events.writer import EventWriter
+from zf.core.workflow.flow_metadata import flow_metadata_for
 from zf.core.state.atomic_io import atomic_write_text
 from zf.core.state.locks import locked_path
 from zf.runtime.call_result_envelope import write_immutable_json_sidecar
@@ -195,9 +196,13 @@ class WorkflowPreviewReview:
         from zf.runtime.workflow_review_roles import role_review_fields, role_review_inputs
         role_inputs_by_name = role_review_inputs(compiled_config)
         docs = list(yaml.safe_load_all(config_text))
+        family = str(proposal.get("flow_family") or "").lower().removesuffix("flow")
+        light = flow_metadata_for(compiled_config, family).get("topology") == "light"
         for index, doc in enumerate(docs):
             if isinstance(doc, dict) and doc.get("kind") == "ZfConfig":
                 fields.update(role_review_fields(index, role_inputs_by_name))
+                if light:
+                    continue
                 plan_approval = (doc.get("spec", {}).get("workflow") or {}).get("plan_approval")
                 suffix = ".enabled" if isinstance(plan_approval, dict) else ""
                 fields[f"config.{index}.workflow.plan_approval{suffix}"] = {
@@ -210,7 +215,6 @@ class WorkflowPreviewReview:
                 "RefactorFlow",
             }:
                 continue
-            family = str(proposal.get("flow_family") or "").lower().removesuffix("flow")
             if str(doc["kind"]).lower().removesuffix("flow") != family:
                 continue
             spec = doc.get("spec") or {}

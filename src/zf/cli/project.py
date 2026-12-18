@@ -93,7 +93,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     )
     from zf.cli.project_controller import PROJECT_CONTROLLERS
     init.add_argument("--controller", choices=PROJECT_CONTROLLERS, default="",
-                      help="Install a registered controller for --kind prd")
+                      help="Install a registered controller for --kind prd or issue")
     init.add_argument("--lanes", type=int, default=0)
     init.add_argument("--state-dir", default="")
     init.add_argument("--strictness", default="standard")
@@ -215,8 +215,9 @@ def init_flow_project(
     kind = str(kind or "multi").strip().lower()
     if kind not in {"multi", "issue", "prd", "refactor"}:
         raise ValueError("kind must be one of multi, issue, prd, refactor")
-    if controller_id and kind != "prd":
-        raise ValueError("registered project controller requires kind=prd")
+    from zf.cli.project_controller import draft_project_controller, project_controller_id
+
+    controller_id = project_controller_id(kind, controller_id)
     backend = canonical_backend_id(backend)
     verify_backend = canonical_backend_id(verify_backend)
     if verify_backend == backend:
@@ -296,8 +297,6 @@ def init_flow_project(
     if kind == "prd" and not config_target_root:
         config_target_root = "."
     if controller_id:
-        from zf.cli.project_controller import draft_project_controller
-
         docs = draft_project_controller(
             controller_id=controller_id, project_root=project_root, project_name=name,
             project_description=description, backend=backend, verify_backend=verify_backend,
@@ -336,12 +335,9 @@ def init_flow_project(
         yaml.safe_dump_all(docs, sort_keys=False, allow_unicode=True),
         encoding="utf-8",
     )
-    from zf.core.profile.apply import materialize_config_skills, materialize_flow_assets
+    from zf.cli.project_controller import materialize_project_assets
 
-    materialized_assets = (
-        materialize_flow_assets(controller_id, project_root, config_path=yaml_path)
-        if controller_id else materialize_config_skills(yaml_path, project_root)
-    )
+    materialized_assets = materialize_project_assets(controller_id, project_root)
     result = ProjectInitializer(workspace=workspace).initialize(
         cwd=project_root,
         force=force,

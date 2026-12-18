@@ -172,7 +172,7 @@ def initialize_admitted_project(
         "project_metadata": initialized["project_metadata"],
         "provider_policy": initialized["provider_policy"],
         "git_readiness": initialized["git_readiness"],
-        "config_generated": "registered_controller" if generated_config.controller_id else "typed_flow_spec",
+        "config_generated": generated_config.config_generated,
         "controller_id": generated_config.controller_id,
         "project": (
             _workspace_project_payload(registered_project)

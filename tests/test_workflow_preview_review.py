@@ -22,11 +22,12 @@ from tests.test_web_workflow_proposals import _client
 
 
 @pytest.fixture
-def setup(tmp_path, monkeypatch):
+def setup(tmp_path, monkeypatch, request):
+    topology = getattr(request, "param", "light")
     client, state = _client(tmp_path, monkeypatch)
     config_path = tmp_path / "zf.yaml"
     config_path.write_text(
-        config_path.read_text().replace("  lanes:", "  topology: light\n  lanes:")
+        config_path.read_text().replace("  lanes:", f"  topology: {topology}\n  lanes:")
     )
     writer = EventWriter(EventLog(state / "events.jsonl"))
     intake = build_flow_intake(
@@ -253,11 +254,18 @@ def test_http_context_auth_and_apply_are_wired(setup, monkeypatch):
     assert applied.json()["revision"] == binding["revision"] + 1
 
 
-@pytest.mark.parametrize("field,replacement", [
-    ("config.0.roleDefaults.model", "test-model"),
-    ("config.1.workflow.plan_approval", True),
-    ("config.0.roleSkillBundles.impl", ["zf-yoke-dev-worker-role-context", "zf-plan-task-map-contract"]),
-])
+def test_light_preview_omits_inapplicable_plan_approval(setup):
+    _, service, binding = setup
+    fields = service.context(binding)["fields"]
+    assert "config.0.roleDefaults.model" in fields
+    assert not any(".workflow.plan_approval" in key for key in fields)
+
+
+@pytest.mark.parametrize("setup,field,replacement", [
+    ("light", "config.0.roleDefaults.model", "test-model"),
+    ("fanout", "config.1.workflow.plan_approval", True),
+    ("light", "config.0.roleSkillBundles.impl", ["zf-yoke-dev-worker-role-context", "zf-plan-task-map-contract"]),
+], indirect=["setup"])
 def test_nested_model_and_skills_recompile_exact_selected_input(setup, field, replacement):
     import yaml
     from zf.runtime.workflow_config_apply import WorkflowConfigApplyService

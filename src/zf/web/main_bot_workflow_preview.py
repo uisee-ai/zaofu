@@ -54,6 +54,7 @@ def _build_static_graph_for_route(
     verify_roles = set(str(r) for r in (route.get("verify_roles") or []) if str(r))
     is_approved_prd_fast_path = (
         str(route.get("kind") or "") == "prd"
+        and route.get("flow_topology") != "light"
         and (
             str(params.get("prd_readiness") or "").strip().lower() == "approved"
             or bool(params.get("skip_scan"))
@@ -104,9 +105,12 @@ def _build_static_graph_for_route(
 
     # 2. Delivery / General routes -> derive sequential / DAG stages from zf.yaml workflow stages
     if stages:
+        # A mixed project may have a full PRD sequence next to a light Issue.
+        selected = set(route.get("stages") or []) if route.get("family") == "delivery" else set()
         non_research = [
             s for s in stages
             if not str(getattr(s, "id", "")).startswith("research-")
+            and (not selected or getattr(s, "id", "") in selected)
         ]
         if is_approved_prd_fast_path:
             non_research = [
@@ -320,6 +324,7 @@ def build_main_bot_workflow_preview(
     static_graph = _build_static_graph_for_route(config, route, params_in)
     is_fast_prd = (
         str(route.get("kind") or "") == "prd"
+        and route.get("flow_topology") != "light"
         and (
             str(params_in.get("prd_readiness") or "").strip().lower() == "approved"
             or bool(params_in.get("skip_scan"))
@@ -348,7 +353,7 @@ def build_main_bot_workflow_preview(
         "scope": params_in["scope"] if isinstance(params_in.get("scope"), list) else [],
         "kind": str(route.get("kind") or "workflow"),
         "status": preflight_status,
-        "fast_path": {
+        "fast_path": {"enabled": False} if route.get("flow_topology") == "light" else {
             "enabled": is_fast_prd,
             "plan_mode": str(params_in.get("plan_mode") or ("task_map_only" if is_fast_prd else "full")),
             "skip_scan": is_fast_prd,

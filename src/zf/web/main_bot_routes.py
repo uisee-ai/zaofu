@@ -902,6 +902,7 @@ def build_main_bot_router(
                     thread_id=thread_id,
                     revision=revision,
                     digest=digest,
+                    config=ctx.config,
                 )
             )
         except MainBotPrdError as exc:
