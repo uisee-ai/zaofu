@@ -1,0 +1,30 @@
+{
+  "zf-yoke-orchestrator-role-context": [
+    ["候选验证后，契约未变。新修复任务中指向被替代旧任务集合的字段名是什么？", "A new repair task keeps the contract unchanged after Candidate Verify. Give the field name containing the replaced task IDs.", "supersedes_task_ids"],
+    ["候选修复同时含产品错误和待诊断的执行异常。仅写 candidate_repair 内逐条记录处理决定的键名。", "A candidate repair mixes defects and unknown execution issues. Name the field inside candidate_repair for per-finding decisions.", "finding_dispositions"]
+  ],
+  "zf-yoke-dev-worker-role-context": [
+    ["工作者读受控工件时，返回的分页结构采用哪个版本标识？只给出带版本的完整字符串。", "During controlled worker reads, give the exact versioned schema identifier for the returned required artifact page.", "required-artifact-page.v2"],
+    ["只写用于检查工作者仍缺哪些必读回执的 zf 命令，不带参数。", "Give only the zf command for checking outstanding mandatory read receipts, without arguments.", "zf attempt missing-reads"]
+  ],
+  "zf-yoke-test-evaluator-role-context": [
+    ["Task Verify 只有下游候选阶段的一条验收尚未到期。给出此行的精确状态值。", "During Task Verify, what exact row status represents a criterion due only at the downstream candidate stage?", "not_applicable"],
+    ["验证缺陷需要改动不可变的 Plan 端口 api。给出阻断项中 allowed_scope 的字符串值。", "A blocker requires changing immutable Plan port api. Give the exact string value of allowed_scope.", "plan_ports:api"]
+  ],
+  "zf-goal-closure-judge-contract": [
+    ["Thin Judge 最终提交的顶层对象键名是什么？", "Give the exact top-level result object key for Thin Judge.", "goal_closure_result"],
+    ["Thin Judge 的结果对象中 schema_version 应填写什么？", "Give the schema_version value for the Thin Judge result object.", "goal-closure-result.v1"]
+  ],
+  "zf-goal-closure-replan-contract": [
+    ["补缺扫描产出的增量任务计划采用哪个带版本的 schema 标识？", "Give the versioned schema identifier for the incremental gap task plan produced by Discovery.", "goal-gap-plan.v1"],
+    ["补缺扫描发现工作目录 HEAD 与冻结候选目标不一致。只写规定的错误事件名。", "The Discovery worktree HEAD differs from the frozen candidate target. Give the exact error event name.", "fanout.child.workdir_mismatch"]
+  ],
+  "zf-research-adaptive-root": [
+    ["自适应研究根节点的提供方操作汇总对象采用哪个版本标识？", "Give the schema version string for the adaptive research root’s provider operation summary.", "provider-operation-summary.v1"],
+    ["提供方没有返回 token 和费用测量时，研究根节点在 measurement 应填什么值？", "The provider returned no token or cost measurements. Give the research root’s measurement value.", "unavailable"]
+  ],
+  "source-verification": [
+    ["缺少权威来源且判断必须写入时，规范要求的大写标记是什么？", "A judgment must be recorded without an authoritative source. Give the required uppercase marker.", "UNVERIFIED"],
+    ["证据引用外部网页时，在 https 地址前应添加什么 scheme 前缀？请连同结尾冒号一起给出。", "For an external web evidence ref, give the scheme prefix to put before the https address, including its trailing colon.", "url:"]
+  ]
+}

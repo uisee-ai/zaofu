@@ -100,7 +100,7 @@ def regression(case: dict, project: Path, image: str) -> dict:
     return {"exit": result.returncode, "output": result.stdout[-3500:], "oracle_sha256": sha(proof)}
 
 
-def install_catalog(project: Path, arm: str, base: str) -> set[str]:
+def install_catalog(project: Path, arm: str, base: str, *, hide: str | None = None) -> set[str]:
     """Hold the sixteen packages and repository policy fixed. Vary implicit invocation only."""
     import yaml
     if arm not in ARMS:
@@ -113,6 +113,10 @@ def install_catalog(project: Path, arm: str, base: str) -> set[str]:
     if installed != visible | set(manifest["explicit_only"]):
         raise ValueError("Installed developer skills differ from the publication manifest")
     target = {"current": visible, "core": CORE, "explicit": set()}[arm]
+    if hide is not None:
+        if arm != "current" or hide not in visible:
+            raise ValueError("Can only hide a published implicit method from the current catalog")
+        target = visible - {hide}
     if not target <= visible or any(not re.fullmatch(r"zf-[a-z0-9-]+", n) for n in visible):
         raise ValueError("Unexpected catalog layout")
     for name in sorted(visible - target):
@@ -170,12 +174,13 @@ def provider_env(parent: Path) -> tuple[dict[str, str], list[str]]:
     return env, [f'{json.dumps(str(p))}="read"' for p in sorted(mounts)]
 
 
-def observe(project: Path, case: dict, model: str, effort: str, timeout: int) -> dict:
+def observe(project: Path, case: dict, model: str, effort: str, timeout: int, *,
+            request: str | None = None) -> dict:
     import time
     import shutil
     import signal
     env, mounts = provider_env(project.parent)
-    access = "write" if case.get("oracle") else "read"
+    access = "write" if request is None and case.get("oracle") else "read"
     fs = [*mounts, '":minimal"="read"', '":tmpdir"="write"',
           '":workspace_roots"={"."="' + access + '",".git"="read",".codex"="read"}']
     command = [shutil.which("codex"), "exec", "--ephemeral", "--trust", "--json",
@@ -183,24 +188,27 @@ def observe(project: Path, case: dict, model: str, effort: str, timeout: int) ->
                "-c", "permissions.isolated.filesystem={" + ",".join(fs) + "}",
                "-c", 'approval_policy="never"', "-c", 'web_search="disabled"',
                "-c", 'model_reasoning_effort=' + json.dumps(effort), "-m", model, "-"]
+    if request is not None:
+        command[2:2] = ["-c", "features.multi_agent=false"]
     started = time.monotonic()
     proc = subprocess.Popen(command, cwd=project, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, text=True, start_new_session=True)
     timed_out = False
     try:
-        out, err = proc.communicate(prompt(case), timeout=timeout)
+        out, err = proc.communicate(prompt(case) if request is None else request, timeout=timeout)
     except subprocess.TimeoutExpired:
         timed_out = True
         os.killpg(proc.pid, signal.SIGKILL)
         out, err = proc.communicate()
     data = parse_trace(out)
-    return dict(data, seconds=round(time.monotonic() - started, 2), exit=proc.returncode,
+    return dict(data, seconds=round(time.monotonic() - started, 2), exit=proc.returncode, trace_sha=sha(out.encode()),
                 timed_out=timed_out, diagnostic=err[-350:] if proc.returncode else "")
 
 
 def parse_trace(out: str) -> dict:
     usage, commands, answers, errors, reads = {}, [], [], [], set()
     completed = False
+    other_tools = set()
     for line in out.splitlines():
         try:
             event = json.loads(line)
@@ -208,6 +216,11 @@ def parse_trace(out: str) -> dict:
             errors.append("invalid_jsonl")
             continue
         item = event.get("item", {})
+        if event.get("type") in {"item.started", "item.completed"} and item.get("type") not in {
+            "reasoning", "agent_message", "command_execution",
+        }:
+            kind = str(item.get("type"))
+            other_tools.add(f"tool_call:{item.get('tool')}" if kind == "tool_call" else kind)
         if event.get("type") == "turn.completed":
             usage = event.get("usage") or {}
             completed = True
@@ -226,7 +239,7 @@ def parse_trace(out: str) -> dict:
                     if f"name: {name}" in output.splitlines():
                         reads.add(name)
     return dict(completed=completed, usage=usage, steps=commands, answer=answers[-1] if answers else "",
-                errors=errors, witnessed_headers=sorted(reads))
+                errors=errors, witnessed_headers=sorted(reads), other_tools=sorted(other_tools))
 
 
 def assess_patch(case: dict, project: Path, image: str) -> dict:

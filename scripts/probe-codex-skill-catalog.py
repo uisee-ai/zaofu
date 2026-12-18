@@ -51,7 +51,7 @@ def inspect_prompt(prompt, skills, project, *, expect_empty=False):
     }
 
 
-def replay(root, model, *, arm=None, base="HEAD"):
+def replay(root, model, *, arm=None, base="HEAD", hide=None):
     project = root / "repo"
     env = {"PATH": os.environ["PATH"], "LANG": "C.UTF-8", "GIT_CONFIG_NOSYSTEM": "1",
            "CODEX_DISABLE_UPDATE_CHECK": "1"}
@@ -67,7 +67,7 @@ def replay(root, model, *, arm=None, base="HEAD"):
     else:
         from developer_skill_trials import freeze, install_catalog
         base = freeze(base)
-        expected = install_catalog(project, arm, base)
+        expected = install_catalog(project, arm, base, hide=hide)
     if any(path.is_symlink() for path in catalog.rglob("*")):
         raise ValueError("A linked development catalog is not isolated")
     skills = {}
@@ -83,6 +83,8 @@ def replay(root, model, *, arm=None, base="HEAD"):
     report = {"cli": codex("--version"), "model_override": model, "installed": len(skills)}
     if arm is not None:
         report.update(arm=arm, base=base)
+    if hide is not None:
+        report["hidden"] = hide
     config = ["-c", "model=" + json.dumps(model)] if model else []
     for key, flags in (("default", []), ("descriptions_enabled", ["--disable", "omit_skill_descriptions"])):
         prompt = json.loads(codex("debug", "prompt-input", *config, *flags, "Reply with ready."))
@@ -107,12 +109,15 @@ def main():
     parser.add_argument("--arm", choices=("current", "core", "explicit"),
                         help="Replay a historical trial catalog in place of the live checkout")
     parser.add_argument("--base", help="Git revision for --arm (default HEAD)")
+    parser.add_argument("--hide", help="Remove just one auto-discovered entry from --arm current")
     args = parser.parse_args()
     if args.base and not args.arm:
         parser.error("--base requires --arm")
+    if args.hide and args.arm != "current":
+        parser.error("--hide requires --arm current")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     with tempfile.TemporaryDirectory(prefix=f"zf-catalog-{stamp}-", dir="/tmp") as temp:
-        report = replay(Path(temp), args.model, arm=args.arm, base=args.base or "HEAD")
+        report = replay(Path(temp), args.model, arm=args.arm, base=args.base or "HEAD", hide=args.hide)
     if args.baseline:
         report["changed_fields"] = changes(json.loads(args.baseline.read_text()), report)
     print(json.dumps(report, ensure_ascii=False, indent=2))

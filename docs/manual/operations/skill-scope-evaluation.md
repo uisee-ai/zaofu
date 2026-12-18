@@ -340,3 +340,35 @@ python scripts/eval-skill-ablation.py score "$study" --plan-sha "$SHA" --labels 
 `probes` 中组合成本含所选成员和一次综合。成员输入按组合复用，不能把各组合成本相加当作账单。
 `advice` 只用于相近低风险任务的人工选组。三轮内任一轮不能保留全员覆盖和综合结果、证据不足或任务风险高时保留全员。生产成员、权限与回放均不随此报告改变。
 角色简报对同名 Skill 仅展示一次。优先保留角色顺序，随后列出传递依赖，必读和按需规则仍由锁定的绑定决定。
+
+## 分开测量自研、主对话和工作流
+
+[逐项消融规格](../../spec/approved/skill-margins.md)规定了三层边界。先用 `python scripts/skill_margin_context.py` 查看本仓库的建议目录和主对话实际组装情况。用 `python scripts/probe-codex-skill-catalog.py --base HEAD --arm current --hide zf-cr` 在临时项目中核对单项隐藏。两步都不调用模型。
+
+选择下表的一行，在有开发依赖的干净检出中执行。每组使用一个新目录。`prepare` 打印计划摘要与调用数。只有 `run` 会使用当前 Codex 凭据发起模型请求。示例中的上限适用于自研必选题。
+
+```bash
+export PYTHONPATH="$PWD/src"
+folder="reports/skill-margins/$(date -u +%Y%m%dT%H%M%SZ)-developer-best"
+plan=$(python scripts/eval-skill-margins.py prepare "$folder" --scope developer --best-choice --base HEAD)
+printf '%s\n' "$plan"
+read -r sha count unit <<< "$plan"
+python scripts/eval-skill-margins.py run "$folder" --plan-sha "$sha" --max-calls 96 --workers 3
+python scripts/eval-skill-margins.py score "$folder" --plan-sha "$sha" > "$folder/results.json"
+```
+
+| prepare 选项 | 默认调用数 | 固定条件和变化 |
+| --- | ---: | --- |
+| `--scope developer` | 96 | 保留仓库规则，16 个方法分别有无正文。无依据允许回答 unknown |
+| `--scope developer --best-choice` | 96 | 只调整选项题作答要求。强制选择最合适的一项，旧短答仍可弃答 |
+| `--scope discovery` | 72 | 12 个可发现方法逐项隐藏，16 个包仍在磁盘。每项独立跑中文适用、英文边界、中文无关三对单题 |
+| `--scope main --best-choice` | 42 | 固定权限和其他段落，每次只移除实际提示中的一段。含一种文档方法、五类动作和一段登记规则 |
+| `--scope main-contract` | 36 | 同一组上下文中六段有精确字段或格式的说明，去掉选项做短答 |
+| `--scope workflow --best-choice` | 114 | 三个 5.2 模板按角色分组，保留角色指令和技能索引，逐项对照有无正文。相同绑定的并行通道取一个代表 |
+| `--scope workflow-contract` | 42 | 完整 PRD 已覆盖全部方法，选其中七种有明确协议值的方法各测一个角色 |
+
+各组默认三轮。目录组的三轮是不同问题。其他组用中英文配对并打乱顺序。同一规则的翻译和重复采样相关，不能按独立业务任务计数。正文作为只读参考提供，模型不能借此改变权限。主对话使用构造的场景，工作流使用真实绑定，未执行产品任务。
+
+按每个 `topics` 条目分别查看适用决策、无关请求、协议短答和旧题。统计分母为 `total - unknown`，其中 `unknown` 表示缺失可判定配对。模型主动弃答另记在 `bare_abstained` 或 `full_abstained`，从弃答转为正确与纠正错误分别统计。缺少工具名的旧回执仅在独立敏感性分析中假设为 Shell 读取。有目录条目不保证发生读取，命令未返回文件头也不能排除查阅。核对 `matched_usage` 时区分总输入、缓存和延迟，未提供费用时保留空值。
+
+保留计划、客户端版本、回执、计划摘要和结果以供离线复算。检查失败先定位输入、工具和版本差异，在新目录做配对复测，保留原始失败。用上一节的 `--study verification` 补测 Verify、Judge 裁决和开放造例。该试验中的通用清单单独对照，不能据此推断工作流默认加载了清单。
