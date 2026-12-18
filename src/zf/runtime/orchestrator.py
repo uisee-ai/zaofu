@@ -585,11 +585,13 @@ class WorkflowRuntimeCoordinator(
         #
         # We emit a real worker.state.changed → idle event so persistence
         # is consistent and future restarts won't replay the block.
+        from zf.runtime.host_restart_guard import should_clear_operator_park_on_init
+        allow_unpark = should_clear_operator_park_on_init(control_plane_only=control_plane_only)
         blocked_instances = [
             inst for inst, st in self._last_worker_state.items()
             if st == "blocked_human"
         ]
-        if blocked_instances and not control_plane_only:
+        if blocked_instances and allow_unpark:
             import sys
             print(
                 f"⚠ zf start: clearing blocked_human on "
@@ -635,7 +637,7 @@ class WorkflowRuntimeCoordinator(
                     latest_pause = event
                     break
             if (
-                not control_plane_only
+                allow_unpark
                 and latest_pause is not None
                 and isinstance(latest_pause.payload, dict)
                 and latest_pause.payload.get("source") == "remediation_cascade"

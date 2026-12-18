@@ -423,6 +423,18 @@ def classify_rework_trigger(
             "unsatisfiable inside allowed_paths",
         )
 
+    from zf.runtime.failure_attribution import attribute_failure_payload
+
+    structured_attr = attribute_failure_payload(payload, event_type=event.type)
+    if structured_attr is not None:
+        return _result(
+            structured_attr.classification,
+            gate or structured_attr.gate_rule,
+            structured_attr.suspected_owner,
+            structured_attr.recommended_action,
+            structured_attr.notes,
+        )
+
     # K2: YAML event-type routing has priority over text heuristics, but not
     # over a producer-owned structured root cause.
     if config is not None:

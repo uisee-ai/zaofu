@@ -8986,6 +8986,27 @@ def _consume_human_decisions(
             seen.add(token)
             seen.add(event.id)
             continue
+        from zf.runtime.source_repair_decisions import consume_source_repair_decision
+
+        repair_decision_outcome = consume_source_repair_decision(
+            writer=writer,
+            event=event,
+            token=token,
+            decision=decision,
+            escalation=escalation,
+            events=events,
+            action=action,
+            action_payload=_action_payload(action),
+            applied_event_type=RUN_MANAGER_HUMAN_DECISION_APPLIED,
+            rejected_event_type=RUN_MANAGER_HUMAN_DECISION_REJECTED,
+        )
+        if repair_decision_outcome is not None:
+            if repair_decision_outcome == "applied":
+                applied += 1
+            else:
+                rejected += 1
+            seen.update({token, event.id})
+            continue
         writer.emit(
             RUN_MANAGER_HUMAN_DECISION_REJECTED,
             actor="run-manager",
@@ -9523,6 +9544,8 @@ def _pending_repair_apply_actions(
         if grant:
             action["workflow_run_id"] = run_id
             action["approval_ref"] = grant["approval_ref"]
+            grant_error = checkpoint_grant_error(config, events, action)
+        elif not grant_error and bool(getattr(source_repair, "require_recovery_authorization", False)):
             grant_error = checkpoint_grant_error(config, events, action)
         if _action_seen(events, action):
             continue
@@ -12705,34 +12728,9 @@ _OUTCOME_PROGRESS_EVENTS = frozenset({
 
 def _outcome_no_progress_break(events: list[ZfEvent], action: dict[str, Any]) -> str:
     """Break repeated task or batch recovery that produces no milestone."""
+    from zf.runtime.recovery_no_progress import outcome_no_progress_break
 
-    scope = _run_action_scope(action)
-    safe_action = str(action.get("safe_resume_action") or "")
-    if not scope or not safe_action:
-        return ""
-    applied_idx: list[int] = []
-    for idx, event in enumerate(events):
-        if event.type != "workflow.resume.applied":
-            continue
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        if str(payload.get("safe_resume_action") or "") != safe_action:
-            continue
-        if not _event_matches_run_action_scope(event, scope):
-            continue
-        applied_idx.append(idx)
-    if len(applied_idx) < 3:
-        return ""
-    window_start = applied_idx[-3]
-    for event in events[window_start + 1:]:
-        if event.type not in _OUTCOME_PROGRESS_EVENTS:
-            continue
-        if _event_matches_run_action_scope(event, scope):
-            return ""
-    scope_text = ",".join(f"{key}={value}" for key, value in scope)
-    return (
-        f"safe_resume_action {safe_action!r} applied "
-        f"{len(applied_idx)} times for {scope_text} without progress"
-    )
+    return outcome_no_progress_break(events, action)
 
 
 def _run_action_scope(action: dict[str, Any]) -> tuple[tuple[str, str], ...]:

@@ -133,6 +133,7 @@ class ExecutionProfileLimitsConfig:
     max_depth: int = 0
     timeout_seconds: float = 0.0
     max_usage_samples: int = 0
+    max_provider_turns: int = 0
     token_budget: int = 0
     cost_budget_usd: float = 0.0
 
@@ -152,6 +153,10 @@ class ExecutionProfileLimitsConfig:
         if not 0 <= self.max_usage_samples <= 1_000:
             raise ValueError(
                 "execution profile max_usage_samples must be between 0 and 1000"
+            )
+        if not 0 <= self.max_provider_turns <= 10_000:
+            raise ValueError(
+                "execution profile max_provider_turns must be between 0 and 10000"
             )
         if not 0 <= self.token_budget <= 10_000_000:
             raise ValueError(
@@ -1009,6 +1014,8 @@ class WorkflowRunLimitsConfig:
     timeout_seconds: float = 0.0
     token_budget: int = 0
     cost_budget_usd: float = 0.0
+    max_provider_turns: int = 0
+    max_diagnostic_runs: int = 0
 
     def __post_init__(self) -> None:
         if not 0 <= self.timeout_seconds <= 86_400:
@@ -1022,6 +1029,14 @@ class WorkflowRunLimitsConfig:
         if not 0 <= self.cost_budget_usd <= 10_000:
             raise ValueError(
                 "workflow.run_limits.cost_budget_usd must be between 0 and 10000"
+            )
+        if not 0 <= self.max_provider_turns <= 100_000:
+            raise ValueError(
+                "workflow.run_limits.max_provider_turns must be between 0 and 100000"
+            )
+        if not 0 <= self.max_diagnostic_runs <= 1_000:
+            raise ValueError(
+                "workflow.run_limits.max_diagnostic_runs must be between 0 and 1000"
             )
 
 
@@ -1518,6 +1533,7 @@ class RuntimeRunManagerSourceRepairConfig:
     restart_policy: str = "never_during_active_run"
     restart_boundary: str = "terminal_or_operator_approved_checkpoint"
     replay_before_restart: bool = True
+    require_recovery_authorization: bool = False
     allow_paths: list[str] = field(default_factory=lambda: [
         "src/zf/**",
         "tests/**",

@@ -66,13 +66,13 @@ runtime:
     max_actions_per_tick: 4
     max_cost_usd: 2.0
     max_tokens: 50000
-    sealed_root: .zf/evolution/sealed
+    sealed_root: /var/lib/zaofu/evolution/sealed
     access_token_env: ZF_EVOLUTION_EVALUATOR_TOKEN
 ```
 
 - `runtime.autoresearch_resident.enabled` 必须为 `true`，否则 evolution 配置 fail closed；
 - `backend` 当前只接受 `codex` 或 `claude-code`；
-- `sealed_root` 必填，且不得暴露给候选 Agent、Web 或普通 artifact 浏览器；
+- `sealed_root` 必填，且必须位于 `project.state_dir` 之外（与运行时隔离校验一致），不得暴露给候选 Agent、Web 或普通 artifact 浏览器；
 - `access_token_env` 是环境变量名称，不是 token 值；
 - 只有 `mode: auto_low_risk` 可以无人干预推进显式 allowlist 中的 `memory_entry`、`runbook`、`regression_fixture`；
 - `skill_prompt`、`framework_code`、`workflow_config`、`provider_route`、`tool_capability`

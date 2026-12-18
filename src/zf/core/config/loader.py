@@ -2584,6 +2584,7 @@ def _build_execution_profiles(
         "max_depth",
         "timeout_seconds",
         "max_usage_samples",
+        "max_provider_turns",
         "token_budget",
         "cost_budget_usd",
     })
@@ -2622,6 +2623,9 @@ def _build_execution_profiles(
                 ),
                 max_usage_samples=int(
                     raw_limits.get("max_usage_samples", 0) or 0
+                ),
+                max_provider_turns=int(
+                    raw_limits.get("max_provider_turns", 0) or 0
                 ),
                 token_budget=int(raw_limits.get("token_budget", 0) or 0),
                 cost_budget_usd=float(
@@ -2672,7 +2676,13 @@ def _build_workflow_run_limits(data: object) -> WorkflowRunLimitsConfig:
         raise ConfigError("workflow.run_limits must be a mapping")
     _reject_unknown_keys(
         data,
-        frozenset({"timeout_seconds", "token_budget", "cost_budget_usd"}),
+        frozenset({
+            "timeout_seconds",
+            "token_budget",
+            "cost_budget_usd",
+            "max_provider_turns",
+            "max_diagnostic_runs",
+        }),
         "workflow.run_limits",
     )
     try:
@@ -2680,6 +2690,8 @@ def _build_workflow_run_limits(data: object) -> WorkflowRunLimitsConfig:
             timeout_seconds=float(data.get("timeout_seconds", 0.0) or 0.0),
             token_budget=int(data.get("token_budget", 0) or 0),
             cost_budget_usd=float(data.get("cost_budget_usd", 0.0) or 0.0),
+            max_provider_turns=int(data.get("max_provider_turns", 0) or 0),
+            max_diagnostic_runs=int(data.get("max_diagnostic_runs", 0) or 0),
         )
     except (TypeError, ValueError) as exc:
         raise ConfigError(f"Invalid workflow.run_limits: {exc}") from exc
@@ -4737,6 +4749,10 @@ def _build_runtime(
                 replay_before_restart=_bool_value(
                     source_repair_raw.get("replay_before_restart"),
                     default=True,
+                ),
+                require_recovery_authorization=_bool_value(
+                    source_repair_raw.get("require_recovery_authorization"),
+                    default=False,
                 ),
                 allow_paths=_string_list(
                     source_repair_raw.get("allow_paths"),

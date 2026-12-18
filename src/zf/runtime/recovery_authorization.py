@@ -154,12 +154,38 @@ def dispatch_with_reader_reservation(
     return decision, ""
 
 
+def _has_once_source_repair_approval(events: list[ZfEvent], action: dict) -> bool:
+    """Return True when an explicit operator single-use approval matches this repair."""
+    target_fp = str(action.get("fingerprint") or "").strip()
+    target_cp = str(
+        action.get("checkpoint_id") or action.get("continuation_checkpoint_id") or ""
+    ).strip()
+    for event in reversed(events):
+        if event.type != "run.manager.repair.accepted" or event.actor != "run-manager":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if payload.get("approval_scope") != "once" or not payload.get("approved_decision_token"):
+            continue
+        ev_fp = str(payload.get("fingerprint") or "").strip()
+        ev_cp = str(payload.get("checkpoint_id") or "").strip()
+        if (target_fp and ev_fp == target_fp) or (target_cp and ev_cp == target_cp):
+            return True
+    return False
+
+
 def checkpoint_grant_error(config: ZfConfig | None, events: list[ZfEvent], action: dict) -> str:
     continuation = action.get("continuation") or {}
     run_id = continuation.get("workflow_run_id") or continuation.get("run_id") or ""
     grant, error = current_run_grant(config, events, run_id)
-    if error or not grant:
+    if error:
         return error
+    if not grant:
+        repair_cfg = getattr(getattr(getattr(config, "runtime", None), "run_manager", None), "source_repair", None)
+        if bool(getattr(repair_cfg, "require_recovery_authorization", False)):
+            if _has_once_source_repair_approval(events, action):
+                return ""
+            return "missing_required_run_recovery_authorization"
+        return ""
     from zf.runtime.run_admission import build_run_admission_projection
     from zf.runtime.run_continuation import blocking_decisions_for_action
     from zf.runtime.run_manager import _pending_human_decisions, _repair_continuation_stale_reason
