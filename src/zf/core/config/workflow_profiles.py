@@ -163,7 +163,7 @@ _TASK_MAP_CONTRACT_INSTRUCTIONS = [
     "Plan handoff hard contract: preserve explicit Appendix/task acceptance mappings exactly; never round-robin ids or emit shared placeholder trace statements. Every trace row needs its source id, meaningful requirement statement, owning task(s), and evidence status; missing mapping is rework and cannot claim derived_plan_full.",
     "Plan handoff hard contract: carry named UI/UX boundaries into the integration task, preserving the exact screens and interaction requirements named in the authority.",
     "Plan review contract: the human approval entry must bind PRD user outcomes, SDD boundaries and input/output or data/event contracts, TDD expected results and evidence paths, and a stable Decision Register with affected-task and blocker impact; a task title, source excerpt, or command name alone is insufficient.",
-    "Plan review contract: `owner_decision_items` must agree with the bound Decision Register; if the payload omits them, preserve the register through an explicit artifact/ref and let Critic request rework when the register cannot be reconstructed.",
+    "Plan review contract: `owner_decision_items` must agree with the bound Decision Register. If the payload omits them, preserve the register through an explicit artifact/ref. Flag any unresolved decisions before submission.",
     "Plan handoff hard contract: produce source-index.v1 and expose source_index_ref or a source_index plan port; every task needs source_key, source_ref, and source_excerpt.",
     "Goal handoff hard contract: explicit mandatory goal_claims must be mapped through task goal_claim_ids to structured acceptance criteria and verification command ids; every command and acceptance criterion needs an owner and tier.",
     "Product planning contract: slice normal tasks by runnable user journey across the layers it needs, not by backend/frontend/test-only horizontal ownership; each slice owns its focused implementation and evidence.",
@@ -183,7 +183,6 @@ _PRD_TASK_MAP_ONLY_INSTRUCTIONS = [
 
 
 _PRD_PLAN_INSTRUCTIONS = [
-    "Convert the completed PRD scan into a machine-readable task_map and a human-readable plan.",
     "The task_map must be JSON and must contain implementable tasks with stable ids, owned paths, acceptance criteria, and verification.",
     "Do not treat unimplemented product requirements as plan failure; they belong in the task_map.",
 ]
@@ -1805,7 +1804,14 @@ def expand_prd_flow(params: dict) -> dict[str, Any]:
     if plan_mode == "task_map_only":
         plan_instructions = list(_PRD_TASK_MAP_ONLY_INSTRUCTIONS)
     else:
-        plan_instructions = list(_PRD_PLAN_INSTRUCTIONS)
+        plan_source = (
+            "Read the bound PRD and inspect the relevant code and tests to produce"
+            if skip_scan else "Convert the completed PRD scan into"
+        )
+        plan_instructions = [
+            f"{plan_source} a machine-readable task_map and a human-readable plan.",
+            *_PRD_PLAN_INSTRUCTIONS,
+        ]
         if plan_role != "orchestrator":
             plan_instructions.append(
                 "Read artifact_package.task_input_policy in the effective flow metadata. When task-scoped-v1 is selected, every Task must declare evidence_contract.plan_input_selection; produce execution_spec and task_execution_input plus the full acceptance/test/real-E2E matrices. Follow zf-yoke-planner-role-context for complete shared and task-specific obligations; do not leave this policy implicit."

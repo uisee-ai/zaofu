@@ -348,7 +348,7 @@ def test_v52_installed_and_registered_controllers_agree(assembly, approved):
         "prd_readiness": "approved", "plan_mode": "task_map_only",
         "skip_scan": True, "change_surface": "library",
         "plan_review": {"mode": "none", "reason": "approved PRD with numbered checks"},
-    } if approved else {"prd_readiness": "raw", "skip_scan": False}
+    } if approved else {"prd_readiness": "raw"}
     params.update(routing)
     _, _, registered = _candidate(assembly)
     installed = base.parent / "new-project"
@@ -360,9 +360,11 @@ def test_v52_installed_and_registered_controllers_agree(assembly, approved):
     initial = load_config(installed / "zf.yaml")
     assert initial.version == "5.2.0" and initial.project.state_dir == ".parcel"
     assert initial.workflow.flow_metadata["plan_mode"] == "full"
-    assert "planner" not in entry["roles"]
-    assert "zf-yoke-planner-role-context" not in entry["skills"]
-    assert not (installed / "skills" / "zf-yoke-planner-role-context").exists()
+    retired = {"product-scan", "tech-scan", "planner", "plan-critic"}
+    assert retired.isdisjoint(entry["roles"])
+    for skill in ("zf-yoke-planner-role-context", "zf-document-reading", "zf-yoke-critic-role-context"):
+        assert skill not in entry["skills"]
+        assert not (installed / "skills" / skill).exists()
     assert next(s for s in initial.workflow.stages if s.id == "prd-plan").roles == ["orchestrator"]
     assert all((installed / "skills" / name / "SKILL.md").is_file()
                for role in initial.roles for name in role.skills)
@@ -374,24 +376,41 @@ def test_v52_installed_and_registered_controllers_agree(assembly, approved):
         assert config.version == "5.2.0"
         meta = config.workflow.flow_metadata
         assert meta["prd_readiness"] == routing["prd_readiness"]
-        assert meta["skip_scan"] is approved
+        assert meta["skip_scan"] is True and meta["plan_review"]["mode"] == "none"
         assert meta["plan_mode"] == ("task_map_only" if approved else "full")
         plan = next(stage for stage in config.workflow.stages if stage.id == "prd-plan")
         assert plan.roles == ["orchestrator"]
-        assert "planner" not in {role.name for role in config.roles}
-        assert plan.aggregate.synth_role == ("" if approved else "plan-critic")
+        assert retired.isdisjoint(role.name for role in config.roles)
+        assert plan.trigger == "prd.requested" and not plan.aggregate.synth_role
+        assert "prd-scan" not in {stage.id for stage in config.workflow.stages}
+        assert config.workflow.admission_replan.resynth_trigger == plan.trigger
+        assert "prd.scan.failed" not in config.workflow.rework_routing
         assert config.workflow.rework_routing["prd.plan.failed"] == "orchestrator"
-        if not approved:
-            assert plan.trigger == "prd.scan.completed"
-            assert config.workflow.rework_routing["prd.scan.failed"] == "orchestrator"
         assert "zf-yoke-planner-role-context" not in " ".join(plan.criteria.instructions)
         if approved:
             assert meta["change_surface"] == "library"
-            assert meta["plan_review"]["mode"] == "none"
         prompt = " ".join(plan.criteria.instructions)
+        assert "completed PRD scan" not in prompt
         for field in ("plan_input_selection", "task-plan-input-selection.v1",
                       "task-verify", "real_e2e_matrix", "stage_skills_required"):
             assert field in prompt
+
+
+@pytest.mark.parametrize("assembly", [("prd", "zaofu-prd-v5-2-production-codex")], indirect=True)
+@pytest.mark.parametrize("override", [
+    {"skip_scan": False},
+    {"plan_critic_enabled": True},
+    {"plan_review": {"mode": "full", "reason": "stale review selection"}},
+    {"stage_teams": {"plan": {"author": "orchestrator", "members": [], "reason": "stale team"}}},
+])
+def test_registered_direct_prd_rejects_reintroducing_retired_planning_roles(assembly, override):
+    from zf.runtime.workflow_registered_controller import assemble_controller
+
+    base, _, _, result, _ = assembly
+    short = result["short_flow_spec"]
+    short["parameters"].update(override)
+    with pytest.raises(ValueError, match="direct PRD planning"):
+        assemble_controller(base_path=base, short_spec=short, requirement={"source_ref": "prd.md"})
 
 
 def test_unapproved_prd_cannot_self_select_task_map_compilation(assembly):

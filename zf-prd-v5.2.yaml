@@ -13,6 +13,10 @@ spec:
   flowProfile: prd-flow-v4-task-pipeline
   topology: fanout
   planRole: orchestrator
+  skipScan: true
+  planReview:
+    mode: none
+    reason: OA checks the plan and task map before admission. Independent Verify and Judge follow implementation.
   lanes: 8
   backend: codex
   roleDefaults:
@@ -41,7 +45,6 @@ spec:
   productAcceptanceMode: blocking
   semanticSubmitProfiles:
     workflow-read: blocking
-    plan-synth: blocking
     implementation: blocking
     task-verify: blocking
     candidate-verify: blocking
@@ -93,10 +96,10 @@ metadata:
     catalog:
       id: zaofu-prd-v5-2-production-codex
       label: ZaoFu PRD Workflow v5.2 Production (Codex)
-      description: OA owns the Plan and Task Map. Scan and independently review raw requirements. Compile approved PRDs directly.
+      description: OA reads the PRD and code directly. Produce a full Plan and Task Map for raw requirements or compile approved acceptance IDs.
       intent: build
       backend: codex
-      roles: 28
+      roles: 25
       assembly: project-bound-v1
       recommended_for: [build, prd]
       preferred: false
@@ -228,9 +231,11 @@ spec:
       publishes: [orchestrator.rework.triage.recorded]
       guardrails:
         - >-
-          At prd-plan, turn raw requirements and bound scan findings into a full
-          Plan and Task Map for independent review. In task_map_only mode, compile
-          the approved acceptance IDs directly into tasks.
+          At prd-plan, read the bound PRD and inspect relevant code, contracts
+          and tests. Produce a full Plan and Task Map for raw requirements. In
+          task_map_only mode, compile the approved acceptance IDs directly into tasks.
+          Check scope, path ownership, dependencies and runnable verification for
+          each acceptance ID before submission. Surface unresolved assumptions.
           Reserve skills_required for shared methods. Put stage-only
           methods in stage_skills_required.impl or stage_skills_required.verify.
           Leave unrelated optional methods unselected. Preserve independent checks
@@ -337,13 +342,13 @@ spec:
           mode: exception_advisor
     kind_routes:
       prd:
-        pattern_id: prd-scan
+        pattern_id: prd-plan
         default_tier: standard
     dag:
       external_triggers: [prd.requested]
     admission_replan:
       enabled: true
-      resynth_trigger: prd.scan.completed
+      resynth_trigger: prd.requested
     completion_audit:
       enabled: true
       provider_completed_state: completed_unverified
@@ -358,7 +363,6 @@ spec:
         - worker.context.critical
         - worker.stuck
     rework_routing:
-      prd.scan.failed: orchestrator
       prd.plan.failed: orchestrator
       integration.failed: dev-lane-0
       static_gate.failed: dev-lane-0

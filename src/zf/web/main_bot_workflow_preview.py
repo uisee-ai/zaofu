@@ -18,6 +18,7 @@ from typing import Any
 from zf.core.config.schema import ZfConfig
 from zf.core.events.factory import event_log_from_project
 from zf.core.security.redaction import redact_obj
+from zf.core.workflow.flow_metadata import flow_metadata_for
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 from zf.runtime.workflow_route_catalog import resolve_workflow_route, workflow_route_catalog
 from zf.runtime.workflow_start import WorkflowStartService
@@ -28,6 +29,15 @@ _REQUEST_PREPARABLE_ADAPTERS = frozenset({
     "light_delivery_request_submit",
     "registered_general",
 })
+
+
+def _is_approved_prd_fast_path(route: dict[str, Any], params: dict[str, Any]) -> bool:
+    if route.get("kind") != "prd" or route.get("flow_topology") == "light":
+        return False
+    mode = str(params.get("plan_mode") or "").strip().lower()
+    if mode:
+        return mode == "task_map_only"
+    return str(params.get("prd_readiness") or "").strip().lower() == "approved"
 
 
 def _build_static_graph_for_route(
@@ -52,15 +62,7 @@ def _build_static_graph_for_route(
     roles = [str(r) for r in (route.get("roles") or []) if str(r)]
     writer_roles = set(str(r) for r in (route.get("writer_roles") or []) if str(r))
     verify_roles = set(str(r) for r in (route.get("verify_roles") or []) if str(r))
-    is_approved_prd_fast_path = (
-        str(route.get("kind") or "") == "prd"
-        and route.get("flow_topology") != "light"
-        and (
-            str(params.get("prd_readiness") or "").strip().lower() == "approved"
-            or bool(params.get("skip_scan"))
-            or str(params.get("plan_mode") or "").strip().lower() == "task_map_only"
-        )
-    )
+    is_approved_prd_fast_path = _is_approved_prd_fast_path(route, params)
     skip_discovery_by_surface = (
         is_approved_prd_fast_path
         and str(params.get("change_surface") or "").strip().lower() in {"library", "backend_library"}
@@ -112,7 +114,7 @@ def _build_static_graph_for_route(
             if not str(getattr(s, "id", "")).startswith("research-")
             and (not selected or getattr(s, "id", "") in selected)
         ]
-        if is_approved_prd_fast_path:
+        if is_approved_prd_fast_path or (route.get("kind") == "prd" and params.get("skip_scan")):
             non_research = [
                 s for s in non_research
                 if str(getattr(s, "id", "")) != "prd-scan"
@@ -322,15 +324,10 @@ def build_main_bot_workflow_preview(
     adapter = str(route.get("start_adapter") or "")
     params_in = prepared.get("parameters") or (payload.get("parameters") if isinstance(payload.get("parameters"), dict) else {})
     static_graph = _build_static_graph_for_route(config, route, params_in)
-    is_fast_prd = (
-        str(route.get("kind") or "") == "prd"
-        and route.get("flow_topology") != "light"
-        and (
-            str(params_in.get("prd_readiness") or "").strip().lower() == "approved"
-            or bool(params_in.get("skip_scan"))
-            or str(params_in.get("plan_mode") or "").strip().lower() == "task_map_only"
-        )
-    )
+    is_fast_prd = _is_approved_prd_fast_path(route, params_in)
+    metadata = flow_metadata_for(config, "prd") if route.get("kind") == "prd" else {}
+    plan_review = params_in.get("plan_review") or metadata.get("plan_review") or {}
+    review_mode = plan_review.get("mode") if isinstance(plan_review, dict) else plan_review
     skip_disc = is_fast_prd and str(params_in.get("change_surface") or "").strip().lower() in {"library", "backend_library"}
     effective_roles = list(route.get("roles") or [])
     if is_fast_prd:
@@ -356,8 +353,8 @@ def build_main_bot_workflow_preview(
         "fast_path": {"enabled": False} if route.get("flow_topology") == "light" else {
             "enabled": is_fast_prd,
             "plan_mode": str(params_in.get("plan_mode") or ("task_map_only" if is_fast_prd else "full")),
-            "skip_scan": is_fast_prd,
-            "plan_review": "none" if is_fast_prd else "default",
+            "skip_scan": params_in.get("skip_scan", is_fast_prd or bool(metadata.get("skip_scan"))),
+            "plan_review": "none" if is_fast_prd else review_mode or "default",
             "change_surface": str(params_in.get("change_surface") or "auto"),
         },
         "route": {

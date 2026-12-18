@@ -9,7 +9,7 @@
 跨提供方顾问、委员会、动态工作流和研究扇出保留显式入口。显式限制适用于客户端自动发现，
 运行时绑定或其他方法声明的依赖仍能提供对应方法。选择方法不授权启动工作流或发布录像。
 交付项目的角色和 Channel 从实际配置解析包及其依赖。固定研究的 risk_critic 判断目标项目的风险和反证，
-plan-critic 才审查任务图、交付责任与计划裁决。外部项目不需要复制控制器的代码布局和运维流程。
+启用独立规划评审的旧版流程由 plan-critic 审查任务图和交付责任。外部项目不需要复制控制器的代码布局和运维流程。
 内核仍然校验授权、来源、版本与证据。用户为项目配置的方法由其配置决定。
 
 主对话中需要明确带入文档方法时，把 `$zf-document-reading` 作为首个独立词或末尾选择器。
@@ -28,9 +28,11 @@ zf project init --kind prd --name parcel --root ./parcel --create --git-init \
 项目初始化 API 支持同名 `controller_id`。仪表盘默认仍用 `zaofu-prd-v5-production-codex`（5.1）。
 已有项目沿用当前配置。切换已有工作流时，重新生成提案并核对版本、摘要及审批范围。
 
-5.2 完整版的两条路径都由 OA（`orchestrator`）拆解任务并生成任务图。新项目不再安装独立 Planner 及其角色技能。
-原始需求先由产品与技术角色扫描，OA 编写完整计划，Plan Critic 独立评审。扫描和计划的返工目标均为 OA。
-已批准且带验收编号的 PRD 默认按 `task_map_only` 由 OA 直接编译。两条路径保留 `prd-plan` 阶段和已有的审批配置。
+[5.2 完整版](../../spec/approved/prd-oa-only-v52.md)收到 `prd.requested` 后直接进入 `prd-plan`。只有 OA（`orchestrator`）参与规划。
+OA 读取绑定的需求，查阅相关代码、契约和测试，自查验收覆盖、文件归属、依赖和可执行的验证命令。规划失败仍交给 OA。
+原始需求按 `full` 生成完整计划和任务图。已批准且带验收编号的 PRD 默认按 `task_map_only` 编译。跳过扫描不代表已批准。
+新模板移除 `product-scan`、`tech-scan`、`planner` 和 `plan-critic`。包含研究角色在内共 25 个角色实例，绑定 8 种技能，
+其中 19 处绑定自动注入。保留任务图准入、可配置的人工审批、独立 Verify 和最终 Judge。
 已有项目需要通过新提案切换，旧版 5.1 沿用原有规划角色。
 选择 `task-scoped-v1` 时，每个任务须提供 `evidence_contract.plan_input_selection`。实施与任务验收各自声明输入，
 两者至少选择本包中的 `execution_spec` 或 `task_execution_input` 之一。完整矩阵仍交给独立验收。

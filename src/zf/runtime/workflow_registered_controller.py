@@ -21,6 +21,7 @@ from zf.core.config.loader import (
     _profile_source_refs_from_documents,
     load_config,
 )
+from zf.core.config.plan_review import resolve_plan_review
 from zf.core.config.render import renderable_config_to_primitive
 from zf.core.profile.flows import _catalog_entries, flow_path
 from zf.runtime.execution_profiles import execution_profile_catalog
@@ -251,6 +252,16 @@ def assemble_controller(
 
         from zf.runtime.workflow_controller_candidate import apply_prd_routing
 
+        planning = flow_metadata_for(template, "prd")
+        if planning.get("skip_scan") and (planning.get("plan_review") or {}).get("mode") == "none":
+            teams = parameters.get("stage_teams")
+            if (
+                parameters.get("skip_scan") is False
+                or parameters.get("plan_critic_enabled") is True
+                or ("plan_review" in parameters and resolve_plan_review(parameters)["mode"] != "none")
+                or (isinstance(teams, Mapping) and "plan" in teams)
+            ):
+                raise ValueError("registered direct PRD planning cannot add scans, a Plan team or Plan Critic")
         apply_prd_routing(flow["spec"], parameters)
         board_policy = flow_metadata_for(base_config, "prd").get("run_board_policy")
         if board_policy is not None:
@@ -263,7 +274,6 @@ def assemble_controller(
             raise ValueError("plan_critic_enabled requires PrdFlow and a boolean")
         flow["spec"]["planCriticEnabled"] = value
     if "plan_review" in parameters:
-        from zf.core.config.plan_review import resolve_plan_review
         if short_spec["flow_family"] != "PrdFlow":
             raise ValueError("plan_review requires PrdFlow")
         flow["spec"]["planReview"] = resolve_plan_review(parameters)

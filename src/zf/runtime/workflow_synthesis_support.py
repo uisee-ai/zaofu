@@ -191,6 +191,8 @@ def synthesis_prompt(
         "then independent Verify and Judge. They have no Plan, Plan Critic or stage teams. "
         "Omit plan_mode, plan_review, plan_critic_enabled and stage_teams for light controllers. "
         "If Plan approval is required, select a compatible controller or report the conflict. "
+        "For direct OA planning, preserve the controller's scan and review settings. Omit stage_teams.plan. "
+        "The OA authors the full Plan and Task Map for raw requirements. Keep human approval independent. "
         "Use the selected entry's completion_profile. Keep its lane/pipeline defaults; do not combine "
         "this selection with task_pipeline overrides. Do not ask how to install a controller "
         "that is already registered. Project identity, PRD/target paths and Git baseline are "

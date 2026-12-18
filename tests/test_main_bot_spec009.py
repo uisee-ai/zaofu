@@ -848,5 +848,35 @@ def test_prd_recommendation_uses_compiled_plan_author(template, author):
         rec = _prd_routing("Review checkout expiry", config, approved=approved)
         assert rec["recommended_plan_mode"] == "full"
         assert rec["recommended_plan_role"] == author
+        assert rec["recommended_skip_scan"] is (author == "orchestrator")
+        if author == "orchestrator":
+            assert rec["recommended_plan_review"] == "none"
     fast = _prd_routing("- AC-1: Expired sessions fail.", config, approved=True)
     assert (fast["recommended_plan_mode"], fast["recommended_plan_role"]) == ("task_map_only", "orchestrator")
+
+
+@pytest.mark.parametrize("params,fast", [
+    ({}, False),
+    ({"skip_scan": True}, False),
+    ({"prd_readiness": "raw", "skip_scan": True, "plan_mode": "full"}, False),
+    ({"prd_readiness": "approved", "plan_mode": "task_map_only"}, True),
+])
+def test_prd_v52_preview_keeps_scan_free_raw_requirements_in_full_mode(tmp_path, params, fast):
+    from zf.runtime.workflow_route_catalog import workflow_route_catalog
+    from zf.web.main_bot_workflow_preview import build_main_bot_workflow_preview
+
+    config = load_config(Path(__file__).parents[1] / "zf-prd-v5.2.yaml")
+    route = next(r for r in workflow_route_catalog(config)["routes"] if r["kind"] == "prd")
+    preview = build_main_bot_workflow_preview(
+        tmp_path / "state", tmp_path, config, project_id="shop",
+        payload={"route_id": route["route_id"], "parameters": params},
+    )
+    path = preview["fast_path"]
+    assert path["enabled"] is fast and path["plan_mode"] == ("task_map_only" if fast else "full")
+    assert path["skip_scan"] and path["plan_review"] == "none"
+    nodes = preview["static_graph"]["nodes"]
+    assert [n["id"] for n in nodes[:2]] == ["intake", "prd-plan"]
+    assert ("Approved PRD" in nodes[0]["label"]) is fast
+    roles = preview["route"]["roles"]
+    assert roles.count("orchestrator") == 1
+    assert {"planner", "plan-critic", "product-scan", "tech-scan"}.isdisjoint(roles)

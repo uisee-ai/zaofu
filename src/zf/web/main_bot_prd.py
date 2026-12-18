@@ -420,6 +420,11 @@ def _prd_routing(markdown: str, config: ZfConfig | None, *, approved: bool) -> d
         plan = next((stage for stage in config.workflow.stages if stage.id == "prd-plan"), None)
         if plan and len(plan.roles) == 1:
             policy["recommended_plan_role"] = plan.roles[0]
+            if metadata.get("skip_scan") and (metadata.get("plan_review") or {}).get("mode") == "none":
+                policy.update(
+                    recommended_skip_scan=True, recommended_plan_review="none",
+                    reason=f"{plan.roles[0]} reads the PRD and code directly and produces a full plan and task map.",
+                )
     return policy
 
 
@@ -722,7 +727,7 @@ def approve_main_bot_prd(
             if is_fast_prd:
                 desc_roles = [
                     r for r in (route.get("roles") or [])
-                    if r not in {"product-scan", "tech-scan", "planner", "plan-critic"}
+                    if r not in {"orchestrator", "product-scan", "tech-scan", "planner", "plan-critic"}
                     and not (routing_rec.get("recommended_skip_flow_discovery") and r == "flow-discovery")
                 ]
                 desc = (

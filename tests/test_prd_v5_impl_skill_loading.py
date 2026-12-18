@@ -19,16 +19,20 @@ def test_v5_impl_handoff_loading_and_explicit_git_binding(tmp_path, template):
         for role in roles
     ]
     legacy = template == "zf-prd-v5.yaml"
-    assert len(roles) == (29 if legacy else 28)
+    assert len(roles) == (29 if legacy else 25)
     names = {entry.name for group in entries for entry in group}
     assert "zf-project-suggest" in names and "zf-cr" not in names
     assert ("zf-yoke-planner-role-context" in names) == legacy
-    assert len(names) == (11 if legacy else 10)
+    assert len(names) == (11 if legacy else 8)
     assert sum(map(len, entries)) == len(roles)
     required = {role.instance_id: [e.name for e in group if e.auto_inject] for role, group in zip(roles, entries)}
     assert required["risk_critic"] == ["zf-project-suggest"]
-    assert required["plan-critic"] == ["zf-yoke-critic-role-context"]
-    assert sum(map(len, required.values())) == (21 if legacy else 20)
+    if legacy:
+        assert required["plan-critic"] == ["zf-yoke-critic-role-context"]
+    else:
+        assert {"product-scan", "tech-scan", "planner", "plan-critic"}.isdisjoint(required)
+        assert {"zf-document-reading", "zf-yoke-critic-role-context"}.isdisjoint(names)
+    assert sum(map(len, required.values())) == (21 if legacy else 19)
     for role, group in zip(roles, entries):
         if role.instance_id.startswith("dev-lane-"):
             assert len(group) == 1

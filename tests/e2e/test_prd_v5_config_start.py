@@ -220,28 +220,24 @@ def _submit_and_check_oa_plan(root, state, approved):
             op = operations[operation]
             role = op["role_instance"]
             request = hydrate_sidecar_ref(state, op["request_ref"]).payload["request"]
-            assert role != "planner"
-            if role in {"orchestrator", "plan-critic"}:
-                assert request["stage_id"] == "prd-plan"
-                briefing = next((state / "briefings").glob(f"{role}-*prd-plan*.md")).read_text()
-                assert "planner" not in briefing.lower()
-                if role == "orchestrator":
-                    assert "OA 规划职责" in briefing
-                    assert "task-plan-input-selection.v1" in briefing and "stage_skills_required" in briefing
-            receipt, semantic = submit_planning_operation(root, state, service, operation, op, request)
+            assert role == "orchestrator" and request["stage_id"] == "prd-plan"
+            assert "requirement" in {read["source_id"] for read in request["required_reads"]}
+            briefing = next((state / "briefings").glob(f"{role}-*prd-plan*.md")).read_text()
+            assert "OA 规划职责" in briefing
+            assert ("Read the bound PRD and inspect" in briefing) is (not approved)
+            assert "task-plan-input-selection.v1" in briefing and "stage_skills_required" in briefing
+            for stale in ("planner", "plan-critic", "product-scan", "tech-scan",
+                          "completed prd scan", "bound scan findings", "let critic request rework"):
+                assert stale not in briefing.lower()
+            receipt, plan = submit_planning_operation(root, state, service, operation, op, request)
             submitted[operation] = (role, receipt.canonical_event_id)
-            if role == "orchestrator":
-                assert receipt.canonical_event_type == "prd.plan.child.completed"
-                plan = semantic
+            assert receipt.canonical_event_type == "prd.plan.child.completed"
             print("v5.2", request.get("stage_id"), role, receipt.canonical_event_type, operation, flush=True)
         time.sleep(0.2)
     assert {event_id for _, event_id in submitted.values()} <= {e.id for e in events}
     authors = [role for role, _ in submitted.values()]
-    if approved:
-        assert authors == ["orchestrator"]
-    else:
-        assert sorted(authors[:2]) == ["product-scan", "tech-scan"]
-        assert authors[2:] == ["orchestrator", "plan-critic"], authors
+    assert authors == ["orchestrator"]
+    assert not any(e.type.startswith(("prd.scan.", "fanout.synth.")) for e in events)
     assert plan is not None
     assert sum(e.type == "task_map.admitted" for e in events) == 1
     assert any(e.type == "task.pipeline.generation.admitted" for e in events), [
