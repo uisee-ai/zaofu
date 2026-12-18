@@ -222,3 +222,28 @@ def test_read_only_lookup_rejects_missing_unbound_mismatched_and_interrupted_jou
     _complete_idempotency_key(state, key="other", action=operation, payload_hash=_payload_hash({"message": "different"}),
                               response={"ok": True, "turn_id": "not-ours"})
     assert read("d") == "unknown"
+
+
+@pytest.mark.parametrize("fault", ["", "origin", "request", "task", "run", "cause", "duplicate", "order", "missing"])
+def test_delayed_workflow_start_requires_the_exact_admission(fault):
+    from zf.core.events import ZfEvent
+    from zf.web.main_bot_receipts import _admitted_submission
+
+    payload = {"request_id": "request", "task_id": "T", "workflow_run_id": "run"}
+    invoke = ZfEvent(type="workflow.invoke.requested", actor="web", payload=payload)
+    admitted = ZfEvent(type="run.admission.admitted", origin="kernel", causation_id=invoke.id,
+                       payload={**payload, "source_event_id": invoke.id})
+    events = [invoke, admitted]
+    if fault == "origin":
+        admitted.origin = "worker"
+    if fault in {"request", "task", "run"}:
+        admitted.payload[{"request": "request_id", "task": "task_id", "run": "workflow_run_id"}[fault]] = "wrong"
+    if fault == "cause":
+        admitted.causation_id = "different"
+    if fault == "duplicate":
+        events.append(admitted)
+    if fault == "order":
+        events.reverse()
+    if fault == "missing":
+        events.pop()
+    assert _admitted_submission(events, invoke.id, "request") == ("" if fault else "run")

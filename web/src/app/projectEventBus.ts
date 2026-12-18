@@ -92,6 +92,30 @@ export class ProjectEventBus {
     });
   }
 
+  private detachPage?: () => void;
+
+  connectForPage(page: EventTarget): () => void {
+    this.detachPage?.();
+    let hidden = false;
+    const hide = () => {
+      hidden = true;
+      this.suspend();
+    };
+    const show = () => {
+      if (!hidden) return;
+      hidden = false;
+      this.connect();
+    };
+    page.addEventListener("pagehide", hide);
+    page.addEventListener("pageshow", show);
+    this.detachPage = () => {
+      page.removeEventListener("pagehide", hide);
+      page.removeEventListener("pageshow", show);
+    };
+    this.connect();
+    return () => this.close();
+  }
+
   connect(): void {
     this.gapRecoveryToken = null;
     const generation = ++this.generation;
@@ -138,6 +162,12 @@ export class ProjectEventBus {
   }
 
   close(): void {
+    this.detachPage?.();
+    this.detachPage = undefined;
+    this.suspend();
+  }
+
+  private suspend(): void {
     this.generation += 1;
     this.gapRecoveryToken = null;
     this.streamBatcher.close();

@@ -767,3 +767,38 @@ def test_light_approval_preserves_unnumbered_and_structured_checks(tmp_path):
     ]
     assert second["acceptance_criteria"] == [{"statement": "Reload the original list"}]
     assert "Keep four tickets" in preview["task_map_markdown"]
+
+
+@pytest.mark.parametrize("mismatch", ["", "workflow", "approval", "digest"])
+def test_bundle_markdown_visible_with_engineering_package(tmp_path, mismatch):
+    from tests.test_plan_artifact_package import _package
+    from zf.runtime.plan_artifact_package import write_plan_artifact_package
+    from zf.runtime.plan_preview_sources import bound_plan_source, PlanSourceError
+
+    state, _, payload = _artifacts(tmp_path)
+    package = _package(state)
+    descriptor = write_plan_artifact_package(state, package)
+    task_map = next(p for p in package["produced"] if p["logical_name"] == "task_map")
+    ref = "artifacts/main-agent-prd-source.md"
+    (state / ref).write_text("# 41 minutes")
+    source = dict(name="requirement_1_main-agent-prd-source.md", ref=ref,
+                  sha256=hashlib.sha256((state / ref).read_bytes()).hexdigest())
+    bundle = state / "artifacts/preview.json"
+    bundle.write_text(json.dumps(dict(schema_version="plan-preview-bundle.v1", artifacts=[source],
+                                     workflow_run_id="other" if mismatch == "workflow" else "run-1",
+                                     source_event_id="other" if mismatch == "approval" else "evt-plan")))
+    payload.update(workflow_run_id="run-1", task_map_ref=task_map["ref"],
+                   plan_artifact_package_ref=descriptor["ref"], plan_artifact_package_digest=descriptor["sha256"],
+                   plan_preview_bundle_ref="artifacts/preview.json",
+                   plan_preview_bundle_digest="0" * 64 if mismatch == "digest" else hashlib.sha256(bundle.read_bytes()).hexdigest())
+    request = ZfEvent(type="plan.approval.requested", actor="zf-cli", payload=payload)
+
+    def read():
+        return bound_plan_source(state, [request], plan_id="evt-plan", name=source["name"], project_root=tmp_path)
+
+    if mismatch:
+        with pytest.raises(PlanSourceError):
+            read()
+    else:
+        assert read() == source
+        assert source in _preview(state, payload)["artifacts"]

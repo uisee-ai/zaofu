@@ -1997,3 +1997,16 @@ def test_handoff_resolver_materializes_current_required_plan_ports(
             attempt_id="attempt-tampered-port",
             dispatch_id="dispatch-tampered-port",
         )
+
+
+def test_canonical_missing_reads_does_not_require_writable_projection(tmp_path, monkeypatch):
+    _, _, service = _service(tmp_path)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("canonical compliance checks must not open the projection DB")
+
+    monkeypatch.setattr("zf.runtime.artifact_query.service.get_reducer_projection", forbidden)
+    monkeypatch.setattr(service, "catalog_list", forbidden)
+    result = service.attempt_missing_reads("unknown", context=service.context(actor="operator", mode="canonical"))
+    assert result["source"] == "canonical"
+    assert result["required_policy_status"] == "unknown"

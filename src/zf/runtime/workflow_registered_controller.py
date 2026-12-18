@@ -217,6 +217,39 @@ def _requirement_source(root: Path, requirement: Mapping[str, Any]) -> str:
     return str(descriptor["ref"])
 
 
+def _preserve_prd_providers(base_path: Path, flow: dict, config: dict) -> None:
+    """Keep explicit provider choices when regenerating the same controller.
+
+    Only provider settings come from the installed project. Skills, tools,
+    execution profiles, approvals and role membership remain package-owned.
+    """
+    docs = _documents(base_path)
+    originals = [d for d in docs if d.get("kind") == "PrdFlow"]
+    installed = [d for d in docs if d.get("kind") == "ZfConfig"]
+    if len(originals) != 1 or len(installed) != 1:
+        return
+    meta = originals[0].get("metadata", {})
+    if any(meta.get(k) != flow["metadata"].get(k) for k in ("name", "version")):
+        return
+    source, target = installed[0]["spec"], config["spec"]
+
+    def bind(old: dict, new: dict) -> None:
+        for key in ("backend", "model", "model_reasoning_effort"):
+            if old.get(key):
+                new[key] = old[key]
+        sandbox = (old.get("provider_session") or {}).get("sandbox")
+        if sandbox and not (new.get("provider_session") or {}).get("sandbox"):
+            new.setdefault("provider_session", {})["sandbox"] = sandbox
+
+    bind(originals[0]["spec"].get("roleDefaults", {}), flow["spec"].setdefault("roleDefaults", {}))
+    bind(source.get("orchestrator", {}), target.setdefault("orchestrator", {}))
+    by_id = {row.get("instance_id") or row["name"]: row for row in source.get("roles", [])}
+    for role in target.get("roles", []):
+        match = by_id.get(role.get("instance_id") or role["name"])
+        if match and match["name"] == role["name"]:
+            bind(match, role)
+
+
 def assemble_controller(
     *, base_path: Path, short_spec: Mapping[str, Any], requirement: Mapping[str, Any],
 ) -> list[dict[str, Any]]:
@@ -269,7 +302,10 @@ def assemble_controller(
     if len(config_docs) != 1:
         raise ValueError("registered controller requires exactly one ZfConfig")
     spec = config_docs[0]["spec"]
-    from zf.runtime.workflow_controller_candidate import bind_verification_checkpoint
+    from zf.runtime.workflow_controller_candidate import bind_prd_route, bind_verification_checkpoint
+    if flow["kind"] == "PrdFlow":
+        bind_prd_route(flow["spec"], parameters)
+        _preserve_prd_providers(base_path, flow, config_docs[0])
     bind_verification_checkpoint(documents, flow["spec"].get("stageTeams") or {}, template)
     from zf.runtime.workflow_approval_requirements import validate_approval_requirements
     approval = validate_approval_requirements(parameters, requirement)

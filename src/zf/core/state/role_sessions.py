@@ -395,7 +395,12 @@ class RoleSessionRegistry:
                 }
             else:
                 if binding.get("status") == "archived":
-                    raise ValueError("task-stage session binding is archived")
+                    # A daemon stop retires the physical placement. A newer
+                    # dispatch may resume it after the usual identity checks.
+                    if (binding.get("archived_reason") != "graceful_stop"
+                            or not binding.get("placement_history")
+                            or placement_epoch <= int(binding.get("current_placement_epoch") or 0)):
+                        raise ValueError("task-stage session binding is archived")
                 existing_backend = str(binding.get("backend") or "")
                 if existing_backend and backend and existing_backend != str(backend):
                     raise ValueError("task-stage backend changed")
@@ -417,6 +422,9 @@ class RoleSessionRegistry:
                         raise ValueError("task-stage placement epoch is already bound")
                     self._task_stage_bindings[binding_key] = binding
                     return _copy_binding(binding)
+            if binding.get("status") == "archived":
+                history[-1]["archived_reason"] = binding.pop("archived_reason")
+                history[-1]["archived_at"] = binding.pop("archived_at", "")
             if not history or placement_epoch > int(
                 history[-1].get("placement_epoch") or 0
             ):

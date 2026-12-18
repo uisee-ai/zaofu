@@ -561,17 +561,21 @@ class GoalClosureBridgeMixin:
                 )
         from zf.runtime.call_result_envelope import write_immutable_json_sidecar
 
-        if (batch and batch["discovery"] and not product_report_descriptor
-                and product_acceptance.get("required") and spec.get("candidate_reader_assignments")
-                and payload.get("flow_kind") == "refactor" and payload.get("source") == "module_parity_scan_bridge"):
-            from zf.runtime.candidate_reader_report import refactor_reader_report
+        flow_kind = payload.get("flow_kind")
+        parity = (batch and batch["discovery"] and flow_kind == "refactor"
+                  and payload.get("source") == "module_parity_scan_bridge")
+        direct = (batch and not batch["discovery"] and flow_kind in {"prd", "issue"}
+                  and payload.get("source") == "verified_flow_closure_bridge")
+        if ((parity or direct) and not product_report_descriptor and product_acceptance.get("required")
+                and spec.get("candidate_reader_assignments")):
+            from zf.runtime.candidate_reader_report import local_reader_report
 
             by_id = {row.id: row for row in events}
             freeze = by_id[batch["candidate_event_id"]]
             publication = by_id[batch["publication"]]
             try:
-                product_report = refactor_reader_report(
-                    self.state_dir, reader_controls, spec=spec, package_digest=package_digest,
+                product_report = local_reader_report(
+                    self.state_dir, reader_controls, spec=spec, package_digest=package_digest, flow_kind=flow_kind,
                     freeze_id=freeze.payload.get("candidate_snapshot_event_id") or freeze.id,
                     fanout_id=publication.payload.get("fanout_id"),
                     expected=report_identity,
@@ -581,7 +585,8 @@ class GoalClosureBridgeMixin:
             product_report_descriptor = write_immutable_json_sidecar(
                 self.state_dir, product_report, root="product-acceptance/reports",
                 kind="product_acceptance_report", schema_version=product_report["schema_version"],
-                created_by="refactor-parity-reader-batch", source_event_id=publication.id,
+                created_by="refactor-parity-reader-batch" if parity else "candidate-reader-batch",
+                source_event_id=publication.id,
             )
             add_descriptor(ref=product_report_descriptor["ref"], digest=product_report_descriptor["sha256"],
                            source_id="product-acceptance-report", kind="product_acceptance_report")

@@ -148,6 +148,20 @@ def run(args: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
+    if not workspace_shell and not getattr(args, "read_only", False) and context.config:
+        # A persistent chat provider can hold the project cwd even after its
+        # turn ends. Declare dependencies before serving the first turn.
+        workdirs = context.config.runtime.workdirs
+        if workdirs.enabled:
+            from zf.runtime.environment_resources import register_environment_resources
+
+            try:
+                register_environment_resources(context.project_root, workdirs.provision_paths)
+            except (OSError, ValueError) as exc:
+                # The runtime still enforces this fence at launch. Keep the
+                # dashboard available to diagnose existing holders.
+                print(f"warning: cannot declare environment resources: {exc}", file=sys.stderr)
+
     app = create_app(
         state_dir,
         config=context.config,

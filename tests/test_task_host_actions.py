@@ -269,3 +269,30 @@ def test_missing_git_identity_fails_before_staging_or_effect(case, monkeypatch):
         preview(service, operation_id='op-1', kind='commit', paths=['probe.py'])
     assert not git(root, 'diff', '--cached', '--name-only')
     assert not any(e.type == 'runtime.action.attempt.started' for e in service.writer.event_log.read_all())
+
+
+def test_absent_optional_provision_is_pinned_but_required_dependency_still_blocks(case):
+    from zf.runtime.task_host_manifest import dependency_digest
+
+    service, root, _ = case
+    cfg = service.config.runtime.workdirs
+    cfg.provision_paths = ["optional"]
+    before = dependency_digest(service, root)
+    cfg.required_paths = ["optional"]
+    with pytest.raises(ValueError, match="declared dependency is missing"):
+        dependency_digest(service, root)
+    cfg.required_paths = []
+    (root / "optional").mkdir()
+    assert before != dependency_digest(service, root)
+
+
+def test_host_probe_python_bytecode_is_outside_reviewed_worktree(case):
+    from zf.runtime.task_host_actions import _verify
+
+    service, root, _ = case
+    approve(service, preview(service, operation_id="op-1", kind="commit", paths=["probe.py"]))
+    manifest = preview(service, operation_id="op-1", kind="verify", command_id="contract-verification")
+    manifest["command"]["command"] = "python3 -m py_compile probe.py"
+    result, output = _verify(root, manifest)
+    assert result["exit_code"] == 0 and result["source_stable"], output
+    assert not (root / "__pycache__").exists()

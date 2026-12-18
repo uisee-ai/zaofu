@@ -62,8 +62,8 @@ export function MainBotReceipts({ state, dismiss, onConfirmed }: {
   return <section aria-label={t("Check results")} data-testid="mb-receipts">
     {state.items.map((item) => {
       const result = state.checked[item.id];
-      const refs = result ? [result.turn_id, result.queue_id, result.workflow_run_id, result.request_id,
-        result.run_id, result.service_id, result.task_id, result.state].filter(Boolean).join(" · ") : "";
+      const refs = result ? [...new Set([result.turn_id, result.queue_id, result.workflow_run_id, result.request_id,
+        result.run_id, result.service_id, result.task_id, result.state].filter(Boolean))].join(" · ") : "";
       return <div key={item.id} className="mb-goal-banner mb-delivery-check" data-testid="mb-delivery-check">
         <strong>{t(labels[item.kind])}</strong>
         <span role="status">{result ? t(notices[result.status]) : t("Delivery unconfirmed. Check before resending.")}

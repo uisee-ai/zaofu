@@ -199,3 +199,21 @@ def test_resolve_web_context_loads_config_for_explicit_state_dir(tmp_path, monke
     assert context.state_dir == state_dir
     assert context.config is not None
     assert context.config.roles[0].instance_id == "orchestrator"
+
+
+@pytest.mark.parametrize("read_only, workspace", [(False, False), (True, False), (False, True)])
+def test_web_declares_resources_before_main_agent_holds_project(tmp_path, monkeypatch, read_only, workspace):
+    from zf.runtime.environment_resources import read_resource_paths
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runtime-state").mkdir()
+    (tmp_path / "zf.yaml").write_text(
+        'version: "1.0"\nproject:\n  name: test\n  state_dir: runtime-state\n'
+        'runtime:\n  workdirs:\n    enabled: true\n    provision_paths: [deps]\n'
+    )
+    args = argparse.Namespace(host="127.0.0.1", port=8001, state_dir=None, reload=False,
+                              workspace_only=workspace, read_only=read_only)
+    with mock.patch("uvicorn.run"), mock.patch("zf.web.server.create_app"), \
+            mock.patch("zf.cli.web_access.configure_web_access"):
+        assert cli_web.run(args) == 0
+    assert read_resource_paths(tmp_path) == ([] if read_only or workspace else ["deps"])

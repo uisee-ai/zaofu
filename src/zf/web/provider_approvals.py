@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import ExitStack
 import json
+import os
 from pathlib import Path
 import tempfile
 from typing import Any, Callable
@@ -128,6 +129,7 @@ class CodexPatchReview:
         if not changes or not isinstance(changes, list) or params.get("grantRoot"):
             return False
         targets = []
+        directories: dict[str, None] = {}
         for change in changes:
             if not isinstance(change, dict) or not isinstance(change.get("kind"), dict):
                 return False
@@ -148,15 +150,54 @@ class CodexPatchReview:
                         return False
                 except (OSError, RuntimeError, ValueError):
                     return False
+                if kind["type"] == "add":
+                    try:
+                        relative = target.relative_to(self.cwd)
+                        if ".." in relative.parts:
+                            return False
+                        for parent in reversed(relative.parents):
+                            folder = self.cwd / parent
+                            if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
+                                return False
+                            if not folder.exists():
+                                directories[parent.as_posix()] = None
+                    except (ValueError, OSError):
+                        return False
                 targets.append(target)
 
         # The file or a parent symlink may change while the operator reads the card.
         try:
             before = [_target_identity(path) for path in targets]
-            result = self.callback({"tool": "apply_patch", "input": {"changes": changes}})
-            return result.get("behavior") == "allow" and before == [_target_identity(path) for path in targets]
-        except OSError:
+            payload = {"changes": changes}
+            if directories:
+                payload["create_directories"] = list(directories)
+            result = self.callback({"tool": "apply_patch", "input": payload})
+            if result.get("behavior") != "allow" or before != [_target_identity(path) for path in targets]:
+                return False
+            # Only create ancestors listed in this single-use approval. Walk
+            # by descriptor so a concurrent symlink cannot redirect mkdir.
+            if directories:
+                _create_approved_parents(self.cwd, directories)
+            return before == [_target_identity(path) for path in targets]
+        except (OSError, RuntimeError):
             return False
+
+
+def _create_approved_parents(root: Path, directories: dict[str, None]) -> None:
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    with ExitStack() as stack:
+        handles = {Path(): os.open(root, flags)}
+        stack.callback(os.close, handles[Path()])
+        for relative in directories:
+            parent = Path()
+            for part in Path(relative).parts:
+                child = parent / part
+                if child not in handles:
+                    if child.as_posix() in directories:
+                        os.mkdir(part, dir_fd=handles[parent])
+                    handles[child] = os.open(part, flags, dir_fd=handles[parent])
+                    stack.callback(os.close, handles[child])
+                parent = child
 
 
 def _target_identity(path: Path) -> tuple:

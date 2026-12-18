@@ -12,6 +12,17 @@ export function deliveryShipStatus(ship: Pick<DeliveryTrace["ship"], "status" | 
   return ship.status;
 }
 
+// A ready task graph alone does not establish a release or a verified delivery.
+export function deliveryVerdict(status: string, ship: string) {
+  if (["blocked", "failed", "error", "conflict"].includes(ship)) return { label: "Delivery blocked", tone: "err" };
+  if (["done", "shipped"].includes(status)) {
+    if (ship === "shipped") return { label: "Shipped", tone: "ok" };
+    if (ship === "ready") return { label: "Tasks complete · Shipment unconfirmed", tone: "info" };
+  }
+  if (["in_progress", "running"].includes(status)) return { label: "Running", tone: "info" };
+  return { label: status || "unknown", tone: "warn" };
+}
+
 export function copyText(value: string): void {
   void navigator.clipboard?.writeText(value);
 }

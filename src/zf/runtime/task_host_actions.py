@@ -58,7 +58,7 @@ def _verify(root: Path, manifest: dict) -> tuple[dict, str]:
     with tempfile.TemporaryDirectory(prefix="zf-host-probe-") as temporary:
         # Operator credentials and provider configuration never enter the probe.
         env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": temporary,
-               "TMPDIR": temporary, "LANG": "C.UTF-8"}
+               "TMPDIR": temporary, "LANG": "C.UTF-8", "PYTHONPYCACHEPREFIX": temporary}
         with tempfile.TemporaryFile() as output:
             process = subprocess.Popen(["/bin/sh", "-c", command["command"]], cwd=root,
                 env=env, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)

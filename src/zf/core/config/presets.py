@@ -290,12 +290,14 @@ def list_presets_detailed() -> list[dict]:
     return out
 
 
-def generate_preset_yaml(name: str, project_name: str) -> str:
+def generate_preset_yaml(name: str, project_name: str, *, state_dir: str | Path | None = None) -> str:
     """Generate a zf.yaml string from a preset."""
     config = get_preset(name)
-    # Deep-substitute project name
-    yaml_str = yaml.dump(config, default_flow_style=False, allow_unicode=True)
-    return yaml_str.replace("{project_name}", project_name)
+    # Keep the shared preset immutable and let YAML quote user-supplied paths.
+    project = {**config["project"], "name": project_name}
+    if state_dir is not None:
+        project["state_dir"] = str(state_dir)
+    return yaml.safe_dump({**config, "project": project}, allow_unicode=True)
 
 
 # ---------------------------------------------------------------- V3

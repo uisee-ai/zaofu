@@ -1200,7 +1200,7 @@ export function App() {
           || ["task.created", "task.updated", "task.contract.update"].includes(event.type)) reader.schedule();
       });
       eventBusRef.current = bus;
-      bus.connect();
+      bus.connectForPage(window);
     }
 
     void bootstrap();

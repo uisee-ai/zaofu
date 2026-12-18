@@ -5677,38 +5677,9 @@ class FanoutCoordinationMixin(
             )
         ):
             return
-        from zf.runtime.fanout_aggregate_recovery import candidate_binding_current
-        from zf.runtime.run_scope import resolve_run_for_event
+        from zf.runtime.fanout_aggregate_recovery import replay_current_aggregate
 
-        if any(item.type == "fanout.cancelled" and item.origin in {"", "kernel"}
-               and item.payload.get("fanout_id") == fanout_id for item in events):
-            return
-        stale_reason, _superseded_by = self._fanout_identity_stale_reason(fanout_id)
-        if stale_reason or not candidate_binding_current(self, events, source, resolve_run_for_event(events, event)):
-            return
-        existing = next((item for item in events if item.type == "fanout.aggregate.completed"
-            and item.payload.get("fanout_id") == fanout_id
-            and item.payload.get("rebuild_of") == source_event_id), None)
-        if existing is not None:
-            if existing.payload.get("rebuild_publication_ref"):
-                from zf.runtime.reader_aggregate_publication import publish_prepared
-
-                publish_prepared(self, existing, events)
-            return
-        children = [
-            child
-            for child in manifest.get("children", []) or []
-            if isinstance(child, dict)
-        ]
-        if not children or not all(
-            str(child.get("status") or "") in {"completed", "failed"}
-            for child in children
-        ):
-            return
-        self._evaluate_reader_fanout(
-            fanout_id,
-            rebuild_request=event,
-        )
+        replay_current_aggregate(self, events, event, source, manifest)
 
     def _evaluate_reader_fanout(
         self,

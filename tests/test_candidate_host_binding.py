@@ -1,4 +1,5 @@
 """Frozen candidate host probes retain reader identity and reject stale authority."""
+import json
 import subprocess
 
 import pytest
@@ -29,7 +30,7 @@ def candidate(case):
     write_workdir_owner_marker(root.parent, project_name='test', instance_id='task',
         project_root=service.project_root, created_by='test')
     frozen = {'schema_version': 'candidate-freeze-receipt.v1', 'workflow_run_id': 'run-1',
-              'task_map_generation': 'map-1', 'candidate_head_commit': head, 'candidate_ref': 'candidate/test'}
+              'task_map_generation': 'map-1', 'pdd_id': 'T1', 'candidate_head_commit': head, 'candidate_ref': 'refs/heads/candidate/T1'}
     frozen_ref = write_sidecar_json(service.state_dir, 'artifacts/freeze.json', frozen,
         kind='candidate_freeze_receipt', schema_version='candidate-freeze-receipt.v1', created_by='test')
     event = service.writer.append(ZfEvent(type='candidate.ready', payload={**frozen, 'freeze_receipt_ref': frozen_ref}))
@@ -39,7 +40,7 @@ def candidate(case):
                                          for row in contract['verification_commands']]
     descriptor = write_task_contract_snapshot(service.state_dir, contract)
     target = build_target_snapshot(descriptor, target_commit=head, contract_snapshot=contract)
-    target.update(authority_scope='candidate', candidate_ref='candidate/test',
+    target.update(authority_scope='candidate', candidate_ref='refs/heads/candidate/T1',
                   freeze_receipt_ref=frozen_ref['ref'], freeze_receipt_digest=frozen_ref['sha256'])
     target_ref = write_target_snapshot(service.state_dir, target)
     identity = {**previous, 'operation_id': 'candidate-1', 'task_pipeline_stage': '',
@@ -54,7 +55,7 @@ def candidate(case):
         kind='test', schema_version='verification-result.v1', created_by='test')
     for kind, extra in [('workflow.operation.requested', {'request_ref': req}),
                         ('fanout.child.dispatched', {'fanout_id': 'fanout', 'child_id': 'reader',
-                            'stage_id': 'verify', 'run_id': 'reader-attempt', 'target_ref': 'candidate/test'}),
+                            'stage_id': 'verify', 'run_id': 'reader-attempt', 'target_ref': 'refs/heads/candidate/T1'}),
                         ('workflow.call.result.admitted', {'semantic_verdict': 'blocked', 'control_result_ref': result}),
                         ('workflow.operation.settled', {})]:
         service.writer.append(ZfEvent(type=kind, origin='kernel', payload={**identity, **extra}))
@@ -148,3 +149,27 @@ def test_candidate_probe_rejects_changed_authority_or_source_write(candidate, ch
     with pytest.raises(ValueError):
         preview(service, operation_id='candidate-1', kind='commit' if change == 'commit' else 'verify',
                 paths=['probe.py'] if change == 'commit' else [], command_id='contract-verification')
+
+
+@pytest.mark.parametrize("change", ["", "other", "drift", "alias", "dirty"])
+def test_host_probe_binds_only_the_reused_frozen_worktree(candidate, change):
+    service, role_path, _, frozen = candidate
+    head = frozen["candidate_head_commit"]
+    ref = frozen["candidate_ref"]
+    git(service.project_root, "update-ref", ref, head + "^" if change == "drift" else head)
+    root = service.state_dir / "candidates" / ("T2" if change == "other" else "T1") / "worktree"
+    root.parent.mkdir(parents=True)
+    actual = root.with_name("real") if change == "alias" else root
+    git(service.project_root, "worktree", "move", str(role_path), str(actual))
+    if change == "alias":
+        root.symlink_to(actual)
+    if change == "dirty":
+        (root / "unknown.txt").write_text("untracked")
+    (role_path.parent / "meta.json").write_text(json.dumps({"reused_workspace_path": str(root)}))
+    if change:
+        with pytest.raises(ValueError):
+            preview(service, operation_id="candidate-1", kind="verify", command_id="contract-verification")
+        return
+    manifest = preview(service, operation_id="candidate-1", kind="verify", command_id="contract-verification")
+    assert manifest["workdir"] == str(root)
+    assert approve(service, manifest)["result"]["source_stable"]
