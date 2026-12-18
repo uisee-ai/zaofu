@@ -2968,7 +2968,7 @@ class FanoutCoordinationMixin(
                 context.expected_children,
             )
             apply_stage_attempt_domain(stage, context.expected_children)
-            apply_stage_result_semantics(stage, context.expected_children)
+            apply_stage_result_semantics(stage, context.expected_children, trigger_payload=trigger_payload)
             identity_diagnostics = self._fanout_child_identity_diagnostics(context)
             if identity_diagnostics:
                 self.event_writer.append(ZfEvent(
