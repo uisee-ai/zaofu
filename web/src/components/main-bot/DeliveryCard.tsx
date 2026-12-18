@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { CheckCircle2, CircleAlert, History, MessageSquarePlus, Play, Users, X } from "lucide-react";
+import { Activity, ArrowUpRight, CheckCircle2, CircleAlert, FileCheck2, GitCommitHorizontal, ListPlus, MessageSquarePlus, Play, Users, X } from "lucide-react";
 import { mbFetch } from "../../api/mainBotClient";
+import { useTeamText } from "./useAgentTeam";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { deliveryLabel, useDeliveries, type Delivery } from "./useThreadDelivery";
 import { relativeTimeShort } from "./types";
+import { DeliveryActions, DeliveryHistory, DeliveryTrail, Intervention } from "./DeliveryActions";
 import "./DeliveryCard.css";
 
-type Preview = { html: string; commit: string; digest: string; entry: string; files: Array<{path: string; sha256: string}> };
+type Preview = { local_forms?: boolean; html: string; commit: string; digest: string; entry: string; files: Array<{path: string; sha256: string}> };
 type Continuation = { status: string; reviewed_digest: string; commit: string; task_ids: string[] };
 type Props = {
   projectId: string; item: Delivery;
@@ -27,7 +29,7 @@ function CandidatePreview({ bundle, onClose, onFeedback }: {
   }, []);
   return <dialog className="mb-delivery-preview" ref={dialog} aria-label={t("Verified preview")} onCancel={onClose}>
     <header>
-      <strong>{t("Verified preview")} <code>{bundle.commit.slice(0, 8)}</code></strong>
+      <strong><CheckCircle2 size={17}/> {t("Verified preview")} <code>{bundle.commit.slice(0, 8)}</code></strong>
       <button type="button" className="mb-btn-ghost" data-testid="mb-preview-feedback" onClick={() => {
         const el = frame.current!;
         onFeedback(el.clientWidth + " × " + el.clientHeight);
@@ -36,16 +38,17 @@ function CandidatePreview({ bundle, onClose, onFeedback }: {
     </header>
     <small>{t("Isolated preview. Local progress is not saved.")}</small>
     <iframe ref={frame} srcDoc={bundle.html} title={t("Verified preview")} data-testid="mb-candidate-preview"
-      sandbox="allow-scripts" referrerPolicy="no-referrer"/>
+      sandbox={bundle.local_forms ? "allow-scripts allow-forms" : "allow-scripts"} referrerPolicy="no-referrer"/>
   </dialog>;
 }
 
 function WorkflowSteps({ item }: { item: Delivery }) {
   const { t } = useUiPreferences();
-  const steps = item.steps?.filter(step => item.status === "running"
+  const active = item.status === "running" || item.status === "blocked" && !!item.active_roles?.length;
+  const steps = item.steps?.filter(step => active
     || !["running", "requested", "reserved"].includes(step.status));
   if (!steps?.length) return null;
-  const roles = item.status === "running" ? item.active_roles : undefined;
+  const roles = active ? item.active_roles : undefined;
   return <details className="mb-delivery-steps" data-testid="mb-delivery-steps">
     <summary>
       {t("Workflow steps")}
@@ -58,7 +61,7 @@ function WorkflowSteps({ item }: { item: Delivery }) {
     <ol>
       {steps.map(step => <li key={step.operation_id} data-status={step.status}>
         <span>{[t(step.stage), step.role, step.task_id].filter(Boolean).join(" · ")}</span>
-        <span>{t(step.status)}</span>
+        <span title={step.reason}>{t(step.status)}{step.attempt_id && <code title={step.attempt_id}> · {step.attempt_id.slice(-8)}</code>}</span>
       </li>)}
     </ol>
   </details>;
@@ -66,6 +69,7 @@ function WorkflowSteps({ item }: { item: Delivery }) {
 
 export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) {
   const { t } = useUiPreferences();
+  const l = useTeamText();
   const { feed, refresh, checkout, error: stale } = useDeliveries()!;
   const [preview, setPreview] = useState<Preview>();
   const [review, setReview] = useState<Continuation>();
@@ -84,7 +88,7 @@ export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) 
   const live = item.status === "running";
   const title = t(stale && live ? "Delivery status unavailable" : deliveryLabel(item));
   const stage = item.operation_status === "running" && item.steps?.length
-    ? t(item.stage || "")
+    ? t(item.stage === "fanout_writer_child" ? "Implementing" : item.stage === "fanout_reader_child" ? "Reviewing" : item.stage || "")
     : [item.role, t(item.stage || ""), t(item.operation_status || "")].filter(Boolean).join(" · ");
   const binding = { thread_id, run_id, event_id };
   const fullId = [projectId, thread_id, run_id, event_id, commit, source?.digest].join("/");
@@ -147,7 +151,7 @@ export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) 
     setPreview(undefined);
     const marker = "[" + t("Feedback") + " · " + version + "]";
     onDraft([marker, size && t("Preview size") + " · " + size,
-      different && t("Compare the verified version with the current checkout before editing."), t("Steps, expected and actual behavior")].filter(Boolean).join("\n"), marker);
+      different && t("Compare the verified version with the current checkout before editing."), item.task_id && t("Task") + " · " + item.task_id, source?.digest, t("Steps, expected and actual behavior")].filter(Boolean).join("\n"), marker);
   }
   function addChange() {
     const marker = "[" + t("Proposed change") + " · " + version + "]";
@@ -159,43 +163,59 @@ export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) 
     onDraft(body.filter(Boolean).join("\n"), body.slice(0,4).join("\n"));
     setChanging(false);
   }
-  return <article className="mb-delivery" data-testid="mb-delivery" data-state={item.status}>
-    <header>
-      {verified ? <CheckCircle2 size={17}/> : live && !stale ? <History size={17}/> : <CircleAlert size={17}/>}
-      <strong>{title}</strong>
-      {!stale && (item.operation_status === "repair_requested" ?
-        <span>{item.role} · {item.repair_round}/{item.repair_cap}</span> :
-        item.stage && !["completed", "retry_requested", "accepted"].includes(item.stage) &&
-        (live || item.operation_status !== "running") && <span>{stage}</span>)}
-      <time dateTime={item.ts} title={item.ts}>{t(relativeTimeShort(item.ts))}</time>
-    </header>
-    {!stale && <WorkflowSteps item={item}/>}
-    {item.summary && <p>{item.summary}</p>}
-    {commit && <div className="mb-delivery-target">
+  const decision = !stale && item.status === "blocked";
+  const accent = stale ? "muted" : verified ? "ok" : decision ? "attention" : live ? "active" : "muted";
+  const Icon = verified && !stale ? CheckCircle2 : live && !stale ? Activity : CircleAlert;
+  const retryPending = live && item.stage === "retry_requested";
+  const heading = item.objective || (decision ? l("需要你的决定","Needs your decision") : "");
+  const versionDetails = <>
+    {commit && <div className="mb-delivery-target"><GitCommitHorizontal size={15} aria-hidden/>
       {t(verified ? "Verified version" : "Candidate")} <code title={commit}>{commit.slice(0,8)}</code>
       {different && <span>{t("Project root")} <code title={root.head}>{root.head?.slice(0,8) || t("Unknown")}</code>
         {root.branch && " · " + root.branch}{root.dirty && " · " + t("Uncommitted changes")}</span>}
     </div>}
     {commit && worktree && <p>{t("Selected worktree")} · {checkout.name} · {checkout.branch} · <code>{checkout.head.slice(0,8)}</code></p>}
+  </>;
+  return <article data-accent={accent} id={"delivery-"+encodeURIComponent(item.id)} className="mb-delivery" data-testid="mb-delivery" data-state={item.status}>
+    <header className="mb-outcome">
+      <span className="mb-outcome-icon"><Icon size={21} aria-hidden/></span>
+      <div>
+        <div className="mb-outcome-label">
+          <strong>{title}</strong>
+          {!stale && (item.operation_status === "repair_requested" ?
+            <span>{item.role} · {item.repair_round}/{item.repair_cap}</span> :
+            !decision && item.stage && !["completed", "retry_requested", "accepted"].includes(item.stage) &&
+            (live || item.operation_status !== "running") && <span>{stage}</span>)}
+          {!heading && !retryPending && (item.task_id || item.request_id) && <span>{item.task_id || item.request_id}</span>}
+        </div>
+        {heading && <h3>{heading}</h3>}
+      </div>
+      <time dateTime={item.ts} title={item.ts}>{t(relativeTimeShort(item.ts))}</time>
+    </header>
+    <DeliveryTrail item={item}/>
+
+    {item.status === "blocked" && <Intervention key={JSON.stringify([item.operation_id,item.retry?.version,item.progress_event_id])}
+      item={item} projectId={projectId} onDraft={onDraft}/>}
+    {item.summary && item.summary !== heading && <p className="mb-result-summary">{item.summary}</p>}
+    {!decision && !retryPending && versionDetails}
     {stale && !live && <p role="status">{t("Delivery status unavailable")}</p>}
-    {item.reason && <p className="mb-delivery-warning">{item.reason}</p>}
-    {item.verification_summary && <p>{item.verification_summary}</p>}
-    {!!item.unverified?.length && <p>{t("Not verified")} · {item.unverified.join(" · ")}</p>}
+    {item.reason && (item.status !== "blocked" || stale) && <p className="mb-delivery-warning">{item.reason}</p>}
+    {item.verification_summary && <p className="mb-verified-note"><CheckCircle2 size={15}/>{item.verification_summary}</p>}
+    {!!item.unverified?.length && <p className="mb-gap-note"><CircleAlert size={15}/>{t("Not verified")} · {item.unverified.join(" · ")}</p>}
     {verified && !playable && <p className="mb-delivery-warning">{source?.reason || t("No verified preview is available.")}</p>}
     {item.next_action && <p>{item.next_action}</p>}
-    <div className="mb-delivery-actions">
+    <div className="mb-delivery-actions mb-result-actions">
       {playable && <button type="button" className="mb-btn-primary" data-testid="mb-play-candidate" disabled={busy || stale}
         onClick={open}><Play size={14}/>{t("Try verified version")}</button>}
       {verified && <><button type="button" data-testid="mb-delivery-feedback" className="mb-btn-ghost"
         disabled={stale} onClick={() => feedback()}>{t("Give feedback")}</button>
       <button type="button" data-testid="mb-next-change" className="mb-btn-ghost" aria-expanded={changing}
-        onClick={() => setChanging(!changing)}>{t("Plan next change")}</button></>}
+        onClick={() => setChanging(!changing)}><ListPlus size={15}/>{t("Plan next change")}</button></>}
       {item.can_continue && !item.continuation_run_id && !review && !notice &&
         <button type="button" className="mb-btn-primary" disabled={busy || stale} onClick={continueFromCandidate}
           data-testid="mb-check-continuation">{t("Check continuation eligibility")}</button>}
-      {!verified && <button type="button" className="mb-btn-ghost" onClick={onOperations}>
-        {t(item.retry?.status === "preview" ? "Review retry options" : "View run status")}</button>}
     </div>
+    {verified && <DeliveryActions key={fullId} item={item}/>}
     {item.continuation_run_id && <p>{t("Continued in")} · {item.continuation_run_id}</p>}
     {review && item.can_continue && !item.continuation_run_id && <div className="mb-delivery-form">
       <strong>{t("Create a new run with this frozen candidate?")}</strong>
@@ -217,12 +237,21 @@ export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) 
     </div>}
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
+    {!stale && <WorkflowSteps item={item}/>}
+    <footer className="mb-outcome-footer">
+    {!verified && <button type="button" className="mb-run-link" onClick={onOperations}>
+      {t("View run status")} <ArrowUpRight size={14}/></button>}
+    <DeliveryHistory item={item}/>
     <details>
-      <summary>{t("Changes and evidence")}{item.files?.length ? " · " + item.files.length : ""}</summary>
+      <summary><FileCheck2 size={14}/>{t("Changes and evidence")}{item.files?.length ? " · " + item.files.length : ""}</summary>
       <div>{item.files?.map(file => <code key={file}>{file}</code>)}</div>
+      {(decision || retryPending) && versionDetails}
+      {retryPending && item.request_id && <p>{l("请求","Request")} · {item.request_id}</p>}
+      {item.task_id && <p>{t("Task")} · {item.task_id}</p>}
       <p>{t("Run")} · {run_id}{item.parent_run_id && " ← " + item.parent_run_id}</p>
       <code>{[commit, event_id, item.progress_event_id, item.operation_id, item.attempt_id, source?.digest, ...(item.evidence_refs || [])].filter(Boolean).join("\n")}</code>
     </details>
+    </footer>
     {preview && playable && <CandidatePreview bundle={preview} onClose={() => setPreview(undefined)} onFeedback={feedback}/>}
   </article>;
 }

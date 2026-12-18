@@ -1,7 +1,7 @@
 """Produce a bounded srcDoc from the *verified Git tree*, never a mutable checkout.
 
-Only a root index and its declared classic scripts and styles are supported.
-The caller supplies a verified commit, not a user path or a branch. This is
+The index can declare classic scripts, styles, and passive SVG backgrounds.
+The caller supplies the verified commit. The isolated document is
 separate from the existing, deliberately inline-only HTML snippet preview.
 """
 
@@ -11,6 +11,7 @@ import base64
 import hashlib
 import re
 import subprocess
+import xml.etree.ElementTree as ET
 from html import escape
 from html.parser import HTMLParser
 from pathlib import Path
@@ -117,16 +118,53 @@ class _Files:
 
 
 # Reconstruct inert markup, rather than allowing an untrusted base, refresh,
-# form, nested document, event attribute, URL or alternate resource loader.
+# form target, nested document, event attribute, URL or alternate resource loader.
 _TAGS = frozenset("""
     title main article aside header footer section nav div span em strong b i small p
     h1 h2 h3 h4 h5 h6 label button br hr canvas progress meter output ul ol li dl dt dd
-    details summary dialog kbd mark pre code time sub sup table thead tbody tr th td
+    details summary dialog form input select option textarea fieldset legend kbd mark pre code time sub sup table thead tbody tr th td
 """.split())
 _ATTRIBUTES = frozenset("""
     id class role style title disabled hidden tabindex type name value width height min max
-    dir lang translate inert open autofocus accesskey draggable
+    dir lang translate inert open autofocus accesskey draggable datetime
 """.split())
+
+
+_FORM_FIELDS = {
+    "label": {"for"},
+    "input": {"placeholder", "required", "readonly", "checked", "maxlength", "minlength",
+              "step", "autocomplete", "autocapitalize", "spellcheck", "inputmode"},
+    "textarea": {"placeholder", "required", "readonly", "rows", "cols", "maxlength"},
+    "select": {"required", "multiple"},
+    "option": {"selected"},
+}
+_SHAPES = frozenset("svg symbol use g defs path circle ellipse rect line polygon polyline".split())
+_PAINT = frozenset("xmlns viewbox d cx cy r rx ry x y x1 y1 x2 y2 fill fill-rule stroke stroke-width "
+                   "stroke-linejoin stroke-linecap points transform opacity".split())
+
+
+def _image_url(raw: str) -> str:
+    # A CSS image never becomes an active document. Reject foreign elements and nonlocal references too.
+    if re.search(r"<!(?!--)|<\?", raw):
+        raise PreviewError("预览仅支持静态 SVG。")
+    try:
+        svg = ET.fromstring(raw)
+    except ET.ParseError as exc:
+        raise PreviewError("SVG 格式无效。") from exc
+    namespace = "{http://www.w3.org/2000/svg}"
+    if svg.tag != namespace + "svg":
+        raise PreviewError("SVG 命名空间无效。")
+    allowed = _SHAPES | {"title", "linearGradient", "radialGradient", "stop", "filter",
+                         "feColorMatrix", "feTurbulence"}
+    for node in svg.iter():
+        if not node.tag.startswith(namespace) or node.tag[len(namespace):] not in allowed:
+            raise PreviewError("SVG 含不支持的元素。")
+        for key, value in node.attrib.items():
+            if (key.lower().startswith("on") or key == "style" or "}" in key
+                    or (key == "href" and not re.fullmatch(r"#[\w-]+", value))
+                    or ("url" in value.lower() and not re.fullmatch(r"url\(#[\w-]+\)", value))):
+                raise PreviewError("SVG 不允许事件和外部资源。")
+    return "url(data:image/svg+xml;base64," + base64.b64encode(raw.encode()).decode() + ")"
 
 
 def _check_local_policy(policy: str) -> None:
@@ -159,12 +197,21 @@ class _StaticDocument(HTMLParser):
         self.inline = ""
         self.external = False
         self.local_policy = False
+        self.local_forms = False
+        self.images = False
+        self.svg_depth = 0
         self.inline_content = False
 
-    def _style(self, source: str) -> None:
-        if re.search(r"</style|@import|url\s*\(", source, re.I):
+    def _style(self, source: str, directory: str = "") -> None:
+        def asset(match: re.Match[str]) -> str:
+            self.images = True
+            path = directory + match[2].removeprefix("./")
+            return _image_url(self.files.read(path, ".svg"))
+
+        token = re.compile(r"""url\(\s*(['"]?)([\w./-]+\.svg)\1\s*\)""", re.I)
+        if re.search(r"</style|@import|url\s*\(", token.sub("", source), re.I):
             raise PreviewError("暂不支持附带额外资源的样式。")
-        self.parts.append(f"<style>{source}</style>")
+        self.parts.append(f"<style>{token.sub(asset, source)}</style>")
 
     def _script(self, source: str) -> None:
         if len(self.scripts) >= _MAX_SCRIPT_COUNT or re.search(r"</script", source, re.I):
@@ -177,7 +224,19 @@ class _StaticDocument(HTMLParser):
         fields = {name: value or "" for name, value in attrs}
         if len(fields) != len(attrs) or self.inline:
             raise PreviewError("页面包含有歧义的标签。")
-        if tag in {"html", "head", "body"}:
+        if tag == "svg" or self.svg_depth:
+            if tag not in _SHAPES:
+                raise PreviewError("不支持交互式 SVG 元素。")
+            if tag == "svg":
+                self.svg_depth += 1
+            for key, value in fields.items():
+                if key == "href" and tag == "use" and re.fullmatch(r"#[\w-]+", value):
+                    continue
+                if (key not in (_PAINT | {"class", "id", "role", "width", "height"})
+                        and not key.startswith("aria-")) or re.search(r"url|\\", value, re.I):
+                    raise PreviewError("不支持外部 SVG 引用或事件。")
+            safe = fields
+        elif tag in {"html", "head", "body"}:
             safe = {k: v for k, v in fields.items() if k in {"id", "class", "lang", "dir"}}
         elif tag == "meta":
             if "http-equiv" in fields:
@@ -193,7 +252,8 @@ class _StaticDocument(HTMLParser):
                 raise PreviewError("不支持页面重定向或其他元数据。")
             safe = {k: v for k, v in fields.items() if k in {"name", "content"}}
         elif tag == "link" and fields.get("rel", "").lower() == "stylesheet":
-            self._style(self.files.read(fields.get("href", ""), ".css"))
+            path = fields.get("href", "").removeprefix("./")
+            self._style(self.files.read(path, ".css"), path[:path.rfind("/") + 1])
             return
         elif tag == "style":
             self.inline_content = True
@@ -210,8 +270,14 @@ class _StaticDocument(HTMLParser):
                 self._script(self.files.read(fields["src"], ".js"))
             return
         elif tag in _TAGS:
+            if tag == "form":
+                self.local_forms = True
+            if tag == "input" and fields.get("type", "text").lower() not in {
+                "text", "number", "checkbox", "radio", "button", "submit", "range", "search"
+            }:
+                raise PreviewError("不支持此输入类型。")
             safe = {k: v for k, v in fields.items()
-                    if k in _ATTRIBUTES or re.fullmatch(r"(?:data|aria)-[a-z0-9_-]+", k)}
+                    if k in _ATTRIBUTES or k in _FORM_FIELDS.get(tag, ()) or re.fullmatch(r"(?:data|aria)-[a-z0-9_-]+", k)}
             if safe != fields:
                 raise PreviewError("页面含不支持的属性或内联事件。")
         else:
@@ -224,6 +290,10 @@ class _StaticDocument(HTMLParser):
     def handle_endtag(self, tag: str) -> None:
         if tag in {"style", "script"}:
             self.inline = ""
+        elif tag in _SHAPES and self.svg_depth:
+            if tag == "svg":
+                self.svg_depth -= 1
+            self.parts.append(f"</{tag}>")
         elif tag in _TAGS or tag == "head":
             self.parts.append(f"</{tag}>")
 
@@ -239,6 +309,8 @@ class _StaticDocument(HTMLParser):
     def render(self) -> str:
         if self.local_policy and self.inline_content:
             raise PreviewError("原页面的策略未授权内联脚本或样式。")
+        if self.svg_depth or (self.local_policy and self.images):
+            raise PreviewError("SVG 未闭合或原页面策略限制图形资源。")
         if self.inline:
             raise PreviewError("脚本或样式标签不完整。")
         hashes = sorted({base64.b64encode(hashlib.sha256(s.encode()).digest()).decode() for s in self.scripts})
@@ -246,6 +318,8 @@ class _StaticDocument(HTMLParser):
         csp = (f"default-src 'none'; script-src {sources}; style-src 'unsafe-inline'; "
                "connect-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; "
                "form-action 'none'; base-uri 'none'")
+        if self.images:
+            csp += "; img-src data:"
         prologue = ('<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">'
                     f'<meta http-equiv="Content-Security-Policy" content="{csp}">')
         # Classic deferred scripts run in declaration order after all elements exist.
@@ -265,5 +339,5 @@ def preview_bundle(root: Path | None, state: Path, commit: str) -> dict:
     except (UnicodeError, AssertionError) as exc:
         raise PreviewError("预览只支持有效的 UTF-8 HTML、CSS 和 JavaScript。") from exc
     manifest = [{"path": path, "sha256": digest} for path, digest in sorted(files.files.items())]
-    return {"html": html, "commit": commit, "entry": "index.html", "files": manifest,
+    return {"local_forms": document.local_forms, "html": html, "commit": commit, "entry": "index.html", "files": manifest,
             "digest": digest_json([commit, manifest])}

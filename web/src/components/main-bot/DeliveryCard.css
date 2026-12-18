@@ -122,3 +122,22 @@
   .mb-delivery button { min-height: 44px; }
   .mb-delivery-preview header { padding: 4px 8px; gap: 5px; }
 }
+
+.mb-delivery .mb-attempts { margin: 8px 0; padding-inline-start: 20px; }
+.mb-attempts li { margin-block: 8px; }
+.mb-attempts :is([data-state=failed],[data-state=blocked]) b { color: var(--danger, var(--text-primary)); }
+.mb-delivery-target a { color: var(--brand-strong); }
+.mb-delegation select, .mb-delegation input, .mb-delegation textarea {
+  display: block;
+  margin-top: 5px;
+  padding: 8px;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-1);
+  color: inherit;
+  font: inherit;
+}
+.mb-delegation pre { white-space: pre-wrap; max-height: 220px; overflow: auto; }
+.mb-delegation details p { max-height: 260px; overflow: auto; }
+.mb-delivery-preview iframe { min-width: 0; }

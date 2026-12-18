@@ -1,3 +1,4 @@
+import { prepareChatPlan, previewChatPlan } from "./prepareChatPlan";
 import { matchesDelivery, useDeliveries } from "./useThreadDelivery";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -12,13 +13,12 @@ import {
 } from "lucide-react";
 import { getWorkflowRequestDetail, postAction } from "../../api/client";
 import {
-  previewMainBotWorkflow,
   type MainBotWorkflowPreviewResponse,
 } from "../../api/mainBotClient";
 import type { RecentEvent, WorkflowRequestDetail } from "../../api/types";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { startWorkflow } from "../workflow/workflowStartModel";
-import { belongsToChat, checkWorkflowReview, openChatWorkflow, prepareWorkflowPayload } from "./mainBotWorkflowModel";
+import { belongsToChat, checkWorkflowReview, openChatWorkflow } from "./mainBotWorkflowModel";
 import { ThreadWorkflows, type WorkflowHistory } from "./ThreadWorkflows";
 import { WorkflowExecutionPlan, WorkflowPlanActions, stageName, usePlanText } from "../workflow/WorkflowExecutionPlan";
 import { sameWorkflowVersion, stageQuote, type StageQuote } from "../workflow/executionPlanModel";
@@ -85,14 +85,7 @@ function WorkflowPreview({
       setPreparing(false);
     }
     try {
-      const res = await previewMainBotWorkflow(projectId, {
-        request_id: target.requestId || undefined,
-        route_id: target.routeId || undefined,
-        task_id: target.taskId || undefined,
-        objective: target.objective || undefined,
-        parameters: target.parameters || undefined,
-        config_digest: target.configDigest || undefined,
-      });
+      const res = await previewChatPlan(projectId, target);
       if (res.project_id !== projectId || (target.requestId && res.request_id !== target.requestId)) {
         throw new Error("Workflow preview identity mismatch");
       }
@@ -155,13 +148,7 @@ function WorkflowPreview({
     setError("");
     setNotice("");
     try {
-      const res = await postAction("workflow-request", prepareWorkflowPayload(scope, target, preview), projectId, threadId);
-      if (!res.ok || res.status === "duplicate_pending") {
-        throw new Error(res.reason || res.status || "Failed to prepare workflow request");
-      }
-      const resRec = res as unknown as Record<string, unknown>;
-      const reqId = String(resRec.request_id || "");
-      if (!reqId) throw new Error("Missing workflow request ID. Check this chat's workflows before retrying.");
+      const reqId = await prepareChatPlan(scope, target, preview);
       onTargetChange({ ...target, requestId: reqId });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to prepare workflow graph");

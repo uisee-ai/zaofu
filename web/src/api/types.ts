@@ -269,6 +269,7 @@ export interface WorkflowRequestsPage {
 }
 
 export interface WorkflowRequestDetail {
+  light_delivery?: boolean;
   prd_blocker?: string;
   prd_review_event_id?: string;
   previous_proposal?: Record<string, unknown> | null;

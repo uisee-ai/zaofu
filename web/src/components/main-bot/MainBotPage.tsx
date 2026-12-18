@@ -273,6 +273,7 @@ export function MainBotPage({
   const reviews = useChatReviews({
     controller: interactionController, prd, scope, onOpenPrd: rev => openRightTabByUser("prd", rev), onRevise: requestRevision,
     refresh: async () => { setMatched(null); await Promise.all([refreshCoreAsync(), loadPendingProposals(), prd.refresh()]); },
+    onSubmitted: id => { if (currentScope.current === workflowScope) { setSubmitted(id); void delivery.refresh(); } },
     history, matched, submitted, openWorkflow, onOperations: () => selectTool("operations"), runs: delivery.items, stale: delivery.error,
   });
 
@@ -700,7 +701,8 @@ export function MainBotPage({
   const showStart = runtime && !hasTimeline && !activeTurn && !reviews.hasDock && !receipts.items.length
     && !runtime.queue?.some(item => item.conversation_id === conversationId);
   return (
-    <DeliveryContext.Provider value={delivery}>
+    <DeliveryContext.Provider value={{...delivery, team, browserEnabled: overview?.browser_enabled,
+      openBrowser: () => { team.visit("browser"); openRightTabByUser("team"); }}}>
     <TurnDiffContext.Provider value={{ turns: diff?.turns, open: id => {
       review.select(id);
       openRightTabByUser("diff");
