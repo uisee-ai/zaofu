@@ -1,12 +1,16 @@
 # PRD 完整版 5.2 的规划归属
 
-[执行记录](../../../tasks/active/2026-12-18-1011-approved-prd-oa-v52.md) · [安装手册](../../manual/operations/skill-scope-evaluation.md)
+[执行记录](../../../tasks/done/2026-12-18-1011-approved-prd-oa-v52.md) · [安装手册](../../manual/operations/skill-scope-evaluation.md)
 
 来源 webchat:01a25882-5d13-71e0-a634-fe7281b1f161。用户要求去掉独立 Planner，并重新测试一轮 PRD。
 
+## 完成状态
+
+已完成，三项验收均通过。实现提交 `f5213dd6`，结果见[执行记录](../../../tasks/done/2026-12-18-1011-approved-prd-oa-v52.md)。启动和交付使用脚本模拟模型。
+
 ## 问题和决定
 
-完整版 5.2 的原始 PRD 仍在安装、推荐和派发独立 Planner。将任务图编制和相关返工绑定至编排角色 OA。
+调整前，完整版 5.2 对原始 PRD 仍会安装、推荐和派发独立 Planner。将任务图编制和相关返工绑定至编排角色 OA。
 保留原始需求的扫描和独立 Plan Critic，已批准且有编号验收条件的 PRD 由 OA 直接编译任务图。
 这一变更不改变任务图、审批、独立验证、终审和交付契约。5.1、Light、既有项目和运行快照不自动迁移。
 
