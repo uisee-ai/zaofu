@@ -100,11 +100,11 @@ def test_receipt_needs_successful_tool_output(tmp_path, echoed, expected_pass):
     assert row["passed"] is expected_pass
 
 
-def test_default_prepare_is_bilingual_and_answer_blind(tmp_path, monkeypatch):
+def test_legacy_controller_prepare_is_bilingual_and_answer_blind(tmp_path, monkeypatch):
     import sys
 
     out = tmp_path / "study"
-    monkeypatch.setattr(sys, "argv", ["study", "--original-root", str(ROOT), "--candidate-root", str(ROOT),
+    monkeypatch.setattr(sys, "argv", ["study", "--controller", "zf-prd-v5.yaml", "--original-root", str(ROOT), "--candidate-root", str(ROOT),
                                      "--output", str(out), "--prepare-only"])
     STUDY["main"]()
     suite = json.loads((out / "suite.json").read_text())

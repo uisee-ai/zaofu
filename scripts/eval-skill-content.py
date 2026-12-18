@@ -278,8 +278,41 @@ CURRENT_ROLES = {
 CURRENT_ARMS = ("original", "candidate", "bare")
 
 
+DEFAULT_CONTROLLER = "zf-prd-v5.2.yaml"
+CONTROLLERS = ("zf-prd-v5.yaml", DEFAULT_CONTROLLER, "zf-prd-light-v5.2.yaml", "zf-issue-v5.2.yaml")
+
+
+def active_bindings(config):
+    pipeline, = config.workflow.pipelines
+    lanes = {s.stage_id: s.role_pattern.format(lane=0) for s in pipeline.stages}
+    bindings = {"build": lanes["impl"], "verify": lanes["verify"]}
+    plan = next((s for s in config.workflow.stages if s.id == "prd-plan"), None)
+    if plan:
+        owner, = plan.roles
+        bindings["planner"] = owner
+    members = {role for stage in config.workflow.stages for role in stage.roles}
+    for group in ("research", "matrix", "discovery", "critic"):
+        if CURRENT_ROLES[group] in members:
+            bindings[group] = CURRENT_ROLES[group]
+    return bindings
+
+
+def enrolled_suite(suite, controller):
+    """Keep frozen v1/5.1 inputs replayable. Bind logical probes only to active stages."""
+    if controller is None or controller == "zf-prd-v5.yaml":
+        return suite
+    if controller not in CONTROLLERS or suite["version"] != "2":
+        raise ValueError("unsupported study controller or suite")
+    bindings = active_bindings(load_config(ROOT / controller))
+    cases = [c for c in suite["cases"] if c["group"] in bindings]
+    return dict(suite, controller=controller, bindings=bindings, cases=cases,
+                omitted=[c["id"] for c in suite["cases"] if c["group"] not in bindings])
+
+
 def roles_for(suite, group):
-    return [CURRENT_ROLES[group]] if suite["version"] == "2" else ROLES[group]
+    if suite.get("version") == "1":
+        return ROLES[group]
+    return [suite.get("bindings", CURRENT_ROLES)[group]]
 
 
 def arms_for(suite, group):
@@ -301,10 +334,12 @@ def prepare(args, suite):
     registry = {}
     for arm, root in (("original", args.original_root), ("candidate", args.english_root), ("bare", None)):
         if root is not None:
-            config = load_config(root / "zf-prd-v5.yaml")
+            config = load_config(root / suite.get("controller", "zf-prd-v5.yaml"))
+            if "bindings" in suite and suite["bindings"] != active_bindings(config):
+                raise ValueError(f"controller role mismatch: {arm}")
             roles = {role.instance_id: role for role in config.roles}
         for group in dict.fromkeys(c["group"] for c in cases):
-            role_id = CURRENT_ROLES[group]
+            role_id, = roles_for(suite, group)
             key = f"{group}/{role_id}/{arm}"
             template = args.output / "templates" / key
             project = template / "project"
@@ -342,7 +377,7 @@ def prepare(args, suite):
 def paired_outcomes(rows, suite):
     """Do not reward missing trials or conflate a witnessed read with a correct decision."""
     expected = {
-        (c["group"], CURRENT_ROLES[c["group"]], c["id"], lang)
+        (c["group"], roles_for(suite, c["group"])[0], c["id"], lang)
         for c in suite["cases"] for lang in suite["policy"]["languages"]
     }
     samples = {}
@@ -593,7 +628,7 @@ def replay(output, registered_suite):
     suite = json.loads((output / "suite.json").read_text())
     if registered_suite is None:
         registered_suite = LEGACY_SUITE if suite["version"] == "1" else SUITE
-    if suite != json.loads(registered_suite.read_text()):
+    if suite != enrolled_suite(json.loads(registered_suite.read_text()), suite.get("controller")):
         raise ValueError("frozen suite differs from the registered fixture")
     registry = json.loads((output / "registry.json").read_text())
     digest = TRANSPORT["digest"]
@@ -673,6 +708,7 @@ def main():
     parser.add_argument("--candidate-root", "--english-root", dest="english_root", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--suite", type=Path)
+    parser.add_argument("--controller", choices=CONTROLLERS, help="Stock controller for fresh bilingual probes")
     parser.add_argument("--model")
     parser.add_argument("--reasoning-effort", choices=["low", "medium", "high", "xhigh"])
     parser.add_argument("--max-provider-calls", type=int, default=0)
@@ -694,7 +730,8 @@ def main():
     args.english_root, args.original_root, args.output = (
         p.resolve() for p in (args.english_root, args.original_root, args.output)
     )
-    suite = json.loads((args.suite or SUITE).read_text())
+    controller = args.controller or (None if args.suite else DEFAULT_CONTROLLER)
+    suite = enrolled_suite(json.loads((args.suite or SUITE).read_text()), controller)
     if not args.prepare_only:
         calls = sum(len(roles_for(suite, c["group"])) * len(arms_for(suite, c["group"]))
                     for c in suite["cases"]) * len(suite["policy"]["languages"])
@@ -707,7 +744,7 @@ def main():
         if suite["version"] == "2":
             prompts = {}
             for c in suite["cases"]:
-                role = CURRENT_ROLES[c["group"]]
+                role, = roles_for(suite, c["group"])
                 for arm in CURRENT_ARMS:
                     key = f"{c['group']}/{role}/{arm}"
                     index = (args.output / "templates" / key / "index.txt").read_text()

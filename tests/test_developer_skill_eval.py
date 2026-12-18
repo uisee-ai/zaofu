@@ -98,3 +98,8 @@ def test_codex_prompt_probe_distinguishes_visibility_drift_and_path_length(tmp_p
     assert {"cli", "default.descriptions", "default.body_prefixes"}.issubset(diff)
     with pytest.raises(ValueError, match="No recognizable"):
         probe["inspect_prompt"]([], skills, tmp_path)
+    with pytest.raises(ValueError, match="No recognizable"):
+        probe["inspect_prompt"]([], skills, tmp_path, expect_empty=True)
+    other = ["- system-method: (file: r0/system-method/SKILL.md)"]
+    empty = probe["inspect_prompt"](other, skills, tmp_path, expect_empty=True)
+    assert empty["listed"] == [] and empty["unlisted"] == sorted(skills)
