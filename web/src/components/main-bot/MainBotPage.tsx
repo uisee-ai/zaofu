@@ -177,6 +177,11 @@ export function MainBotPage({
 
   const review = useReviewDiff(projectId, effectiveThreadId, checkoutId);
   const { diff, loadDiff } = review;
+  function openWorkspaceDiff() {
+    if (review.selected) review.select("");
+    else void loadDiff();
+    openRightTabByUser("diff");
+  }
 
   const loadMemory = useCallback(async () => {
     if (!projectId) return;
@@ -739,7 +744,7 @@ export function MainBotPage({
           diff={diff}
           onRenameThread={handleRenameThread}
           onPromoteScratch={handlePromoteScratch}
-          onOpenDiff={() => openRightTabByUser("diff")}
+          onOpenDiff={openWorkspaceDiff}
           activity={reviews.activity}
           onSelectTool={selectTool}
           canResume={checkout.ready && !!terminalSessionId(terminalContext)}
@@ -805,7 +810,7 @@ export function MainBotPage({
           onRemoveChip={(id) => setChips((prev) => prev.filter((c) => c.id !== id || !chips.includes(c)))}
           picker={picker}
           checkout={checkout}
-          onOpenDiff={() => openRightTabByUser("diff")}
+          onOpenDiff={openWorkspaceDiff}
           permissionTier={permissionTier}
           onPermissionTierChange={setPermissionTier}
           activeTurn={activeTurn}
@@ -971,9 +976,7 @@ export function MainBotPage({
           onAttach={(chip) => setChips((prev) => [...prev.filter((c) => !c.pageAnnotation), chip])}
           onReview={() => {
             checkout.setOpenedService(null);
-            if (review.selected) review.select("");
-            else void loadDiff();
-            openRightTabByUser("diff");
+            openWorkspaceDiff();
           }}
         />
       )}
