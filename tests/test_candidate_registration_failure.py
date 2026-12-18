@@ -137,3 +137,41 @@ def test_legacy_repeat_requires_evidence_of_obsolete_completion(tmp_path, varian
     assert obsolete_roster_failure(tmp_path, events, aggregate, candidate) is blocks_replay
     checkpoints = build_workflow_batch_resume_checkpoints(tmp_path, events=events)
     assert (not checkpoints) is blocks_replay
+
+
+def test_unbound_frozen_suite_has_one_diagnosis_and_no_product_rework(batch, monkeypatch):
+    """Already frozen plans must not redrive every Reader on the same broken command."""
+    from zf.runtime.candidate_reader_assignments import candidate_acceptance_id, scope_reader_contract
+
+    orch, event, transport = batch
+    spec = {"candidate_reader_assignments": []}
+    criteria = []
+    for i in range(8):
+        ac = f"AC-{i}"
+        spec["candidate_reader_assignments"].append({
+            "role_instance": f"verify-{i}", "journey_ids": [],
+            "acceptance": [{"task_id": "CLI", "acceptance_id": ac}],
+        })
+        criteria.append({"source_task_id": "CLI", "source_acceptance_id": ac,
+                         "acceptance_id": candidate_acceptance_id("CLI", ac)})
+
+    def prepare(*, child, **kwargs):
+        aggregate = {"acceptance_criteria": criteria, "verification_commands": [{
+            "owner": "candidate_verify", "command_id": "candidate-cmd-suite", "acceptance_ids": [],
+            "source_task_ids": ["CLI"],
+        }]}
+        return scope_reader_contract(aggregate, spec, role=child.role_instance,
+                                     target=event.payload["candidate_head_commit"])
+
+    monkeypatch.setattr(orch, "_prepare_reader_fanout_child_operation", prepare)
+    assert orch._maybe_start_reader_fanout(event)
+    assert orch._maybe_start_reader_fanout(event)
+    rows = orch.event_log.read_all()
+    failure, = [e for e in rows if e.type == "fanout.cancelled"]
+    assert failure.payload["candidate_snapshot_event_id"] == event.id
+    assert "candidate-cmd-suite" in failure.payload["reason"]
+    action, = pending_candidate_infrastructure_diagnoses(rows)
+    assert action["action"] == "diagnose-attention"
+    assert not transport.sent
+    assert not any(e.type in {"fanout.child.failed", "test.failed", "candidate.rework.requested",
+                              "workflow.resume.applied"} for e in rows)

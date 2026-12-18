@@ -428,6 +428,9 @@ def should_skip_post_verify_discovery(
     """True when library-only change_surface allows skipping UI/API post-verify discovery."""
     if payload.get("force_post_verify_discovery"):
         return False
+    if (metadata.get("post_verify_discovery") == "product_completeness"
+            and (metadata.get("product_acceptance") or {}).get("mode") == "blocking"):
+        return False
     surface = str(payload.get("change_surface") or metadata.get("change_surface") or "").strip().lower()
     if not surface:
         tm_ref = str(payload.get("task_map_ref") or "").strip()

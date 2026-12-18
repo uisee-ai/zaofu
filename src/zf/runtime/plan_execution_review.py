@@ -85,7 +85,11 @@ def planning_execution_context(config: Any, *, flow_kind: str = "") -> list[str]
     if seats:
         reader_guidance.append(
             "For product_acceptance_spec.candidate_reader_assignments, choose role_instance from these "
-            f"configured seats: {', '.join(seats)}. Use plan_reads selectors that exist in the submitted ports."
+            f"configured seats: {', '.join(seats)}. Use plan_reads selectors that exist in the submitted ports. "
+            "With scoped Readers, bind every Candidate command, including the full suite, to explicit "
+            "acceptance_ids of its owning task in both validation.commands and test_matrix.commands. "
+            "Include the command ID in the matching verification_command_ids in both the Task Map and "
+            "acceptance_matrix. Keep task-local checks. A full suite cannot have empty acceptance_ids."
         )
     policy.update({
         "plan_review": metadata.get("plan_review", {}),

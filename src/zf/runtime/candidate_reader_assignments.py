@@ -194,6 +194,13 @@ def validate_candidate_reader_inputs(spec: Mapping[str, Any], metadata: Mapping[
     team = (metadata.get("stage_teams") or {}).get("candidate_verify") or {}
     seats = configured_candidate_reader_seats(metadata)
     rows = spec.get("candidate_reader_assignments") or []
+    if (rows and metadata.get("flow_kind") in {"prd", "issue"}
+            and (metadata.get("product_acceptance") or {}).get("mode") == "blocking"
+            and metadata.get("post_verify_discovery") != "product_completeness"):
+        raise ValueError(
+            "Scoped Candidate Readers require product_completeness to assemble the full acceptance report. "
+            "When discovery is disabled, use an unscoped full-product Verify if the approved policy allows it."
+        )
     if team and len(rows) != team["width"]:
         raise ValueError("Candidate Reader roster must match the approved width and Reader seats")
     if not seats and not team:
@@ -347,6 +354,40 @@ def validate_plan_assignment_coverage(spec: Mapping[str, Any], task_map: Mapping
     if any(set(c["task_ids"]) - known_tasks for c in integration_checks(spec).values()):
         raise ValueError("Candidate integration check names a task outside the Plan")
     validate_acceptance_coverage(spec["candidate_reader_assignments"], criteria)
+    _validate_scoped_commands(tasks)
+
+
+def _validate_scoped_commands(tasks: list[dict]) -> None:
+    """Check the same command groups as the frozen Candidate before starting writers."""
+    from zf.runtime.plan_matrix_admission import _refs
+    from zf.runtime.verification_commands import task_map_verification_commands
+
+    # The registry projects shared commands into tasks that cite their IDs.
+    # Candidate aggregation then joins forward and reverse links by literal and tier.
+    referenced = {
+        ref for task in tasks for ac in task.get("acceptance_criteria") or task["acceptance"]
+        for ref in _refs(ac, "verification_command_ids", "command_ids", "verification_commands")
+    }
+    bound = set()
+    required = {}
+    for task in tasks:
+        task_id = task.get("task_id") or task.get("id") or task.get("task")
+        local = {ac.get("id") or ac.get("acceptance_id")
+                 for ac in task.get("acceptance_criteria") or task["acceptance"]}
+        for command in task_map_verification_commands(task):
+            key = (command["command_digest"], command["tier"])
+            if command["id"] in referenced or local.intersection(command["acceptance_ids"]):
+                bound.add(key)
+            elif command["owner"] != "impl_self_check":
+                required.setdefault(key, (task_id, command["id"]))
+    for key, (task_id, command_id) in required.items():
+        if key not in bound:
+            raise ValueError(
+                f"{task_id}.validation.commands[{command_id}].acceptance_ids lacks a binding for scoped "
+                "Candidate verification. Bind the command to the applicable task acceptance IDs and "
+                "cite its ID in verification_command_ids. Mirror both links in the test and acceptance "
+                "matrices. Keep the local checks and the full suite."
+            )
 
 
 def scope_reader_contract(aggregate: dict, spec: dict, *, role: str, target: str, all_declared: bool = True) -> dict:
@@ -369,7 +410,13 @@ def scope_reader_contract(aggregate: dict, spec: dict, *, role: str, target: str
             # A task hint can scope legacy static checks, but cannot grant
             # acceptance authority to an explicitly owned verification.
             if command.get("owner") == "candidate_verify":
-                raise ValueError("scoped Candidate commands require an explicit AC binding: " + command["command_id"])
+                # This invalidates the shared freeze for every Reader. Route it through
+                # the existing batch authority incident instead of per-role test failures.
+                from zf.runtime.candidate_verification_authority import CandidateVerificationAuthorityError
+
+                raise CandidateVerificationAuthorityError(
+                    "scoped Candidate commands require an explicit AC binding: " + command["command_id"]
+                )
             source_tasks = set(command.get("source_task_ids") or [])
             if source_tasks:
                 if source_tasks & reader_tasks:

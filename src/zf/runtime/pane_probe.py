@@ -18,6 +18,7 @@ from zf.runtime.provider_interactive_prompt import (
     provider_interactive_prompt_marker,
 )
 from zf.runtime.tmux import TmuxSession
+from zf.runtime.tmux_socket import read_tmux_socket_metadata
 
 
 PANE_PROBE_SCHEMA_VERSION = "runtime.pane_probe.v0"
@@ -44,6 +45,10 @@ def build_runtime_pane_probe(
     bindings = _read_bindings(Path(state_dir))
     role_meta = _role_session_meta(Path(state_dir))
     run = runner or subprocess.run
+    socket = read_tmux_socket_metadata(Path(state_dir))
+    prefix = ["tmux"]
+    if socket.get("socket_path") and socket.get("session_name") == session_name:
+        prefix.extend(["-S", socket["socket_path"]])
 
     panes: list[dict[str, Any]] = []
     for role in roles:
@@ -66,6 +71,7 @@ def build_runtime_pane_probe(
             role_threshold=float(role.get("stuck_threshold_seconds") or 300.0),
             now=current,
             runner=run,
+            tmux_prefix=prefix,
             capture_lines=max(10, min(capture_lines, 300)),
         ))
     status_counts = Counter(str(item.get("activity_status") or "unknown") for item in panes)
@@ -316,6 +322,7 @@ def _probe_role(
     role_threshold: float,
     now: datetime,
     runner: Runner,
+    tmux_prefix: list[str],
     capture_lines: int,
 ) -> dict[str, Any]:
     target = str(target_ref.get("target") or "")
@@ -350,7 +357,7 @@ def _probe_role(
     display = _tmux(
         runner,
         [
-            "tmux", "display-message",
+            *tmux_prefix, "display-message",
             "-p", "-t", target,
             "#{pane_id}\t#{pane_current_command}\t#{pane_current_path}\t#{pane_dead}",
         ],
@@ -360,7 +367,7 @@ def _probe_role(
     pane_id, current_command, current_path, pane_dead = _split_display(display.stdout)
     capture = _tmux(
         runner,
-        ["tmux", "capture-pane", "-t", target, "-p", "-S", str(-capture_lines)],
+        [*tmux_prefix, "capture-pane", "-t", target, "-p", "-S", str(-capture_lines)],
     )
     excerpt = ""
     digest = ""
@@ -372,6 +379,11 @@ def _probe_role(
     prompt_marker = (
         provider_interactive_prompt_marker(excerpt) if alive else ""
     )
+    if prompt_marker:
+        # Keep the historical excerpt for diagnostics, but confirm any prompt on the live screen.
+        live = _tmux(runner, [*tmux_prefix, "capture-pane", "-t", target, "-p", "-S", "0"])
+        if live.returncode == 0:
+            prompt_marker = provider_interactive_prompt_marker(TmuxSession.strip_ansi(live.stdout))
     status = _activity_status(
         alive=alive,
         capture_ok=capture.returncode == 0,

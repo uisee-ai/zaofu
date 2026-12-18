@@ -561,12 +561,17 @@ def test_issue_flow_discovery_blocking_call_stays_candidate_scoped(
     assert [sent[0] for sent in transport.sent] == ["flow-discovery"]
 
 
-def test_prd_test_passed_flow_discovery_can_start_reader_fanout(tmp_path: Path) -> None:
+@pytest.mark.parametrize("metadata", [
+    {},
+    {"change_surface": "library", "product_acceptance": {"mode": "blocking"}},
+])
+def test_prd_test_passed_flow_discovery_can_start_reader_fanout(tmp_path: Path, metadata: dict) -> None:
     _state_dir, log, transport, orch = _flow_discovery_state(
         tmp_path,
         flow_kind="prd",
         discovery_profile="product_completeness",
         with_discovery_stage=True,
+        extra_flow_metadata=metadata,
     )
 
     decisions = orch.run_once(events=[ZfEvent(
