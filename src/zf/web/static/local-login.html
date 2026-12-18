@@ -19,7 +19,9 @@
 }
 * { box-sizing:border-box }
 body {
-  width:46%; min-height:100svh; padding:48px 30px; margin:0; display:flex;
+  --gutter:clamp(24px,3.5vw,72px);
+  position:relative; width:50%; min-height:100svh; margin:0; display:flex;
+  padding:clamp(64px,12svh,104px) var(--gutter) clamp(12px,8svh,72px);
   background:var(--bg); color:var(--text);
   font:14px/1.5 Geist,ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
   -webkit-font-smoothing:antialiased; font-feature-settings:"ss01","cv11";
@@ -27,13 +29,14 @@ body {
 main { width:min(392px,100%); margin:auto; min-width:0 }
 .brand,.host,.row,button { display:flex; align-items:center }
 .row { justify-content:space-between; gap:12px }
-.brand { gap:10px; font-size:22px; font-weight:650; letter-spacing:-.045em }
+header { position:absolute; inset:clamp(12px,6svh - 16px,32px) var(--gutter) auto }
+.brand { gap:10px; font-size:21px; font-weight:650; letter-spacing:-.045em }
 .brand::before {
-  content:""; width:36px; height:36px; border-radius:10px;
+  content:""; width:34px; height:34px; border-radius:9px;
   background:url("/favicon.ico") center / cover no-repeat;
 }
 .art {
-  position:fixed; inset:16px 16px 16px 46%; overflow:hidden; border-radius:22px;
+  position:fixed; inset:18px 18px 18px 50%; overflow:hidden; border-radius:24px;
   background:#4942ac url("/auth/steed-dusk.webp") 54% 50% / cover no-repeat;
 }
 @keyframes glint {
@@ -53,7 +56,7 @@ main { width:min(392px,100%); margin:auto; min-width:0 }
   }
 }
 @keyframes spin { to { transform:rotate(1turn) } }
-h1 { margin:40px 0 6px; font-size:31px; line-height:1.3; font-weight:650; letter-spacing:-.035em }
+h1 { margin:0 0 6px; font-size:31px; line-height:1.3; font-weight:650; letter-spacing:-.035em }
 p { margin:0 }
 .host { gap:7px; color:var(--muted); font-size:13px; flex-wrap:wrap; row-gap:2px }
 .host span { overflow-wrap:anywhere }
@@ -70,7 +73,7 @@ button:not(.primary):hover { color:var(--accent) }
 button:focus-visible { outline:2px solid var(--accent); outline-offset:3px }
 button:disabled { cursor:wait }
 #language { min-height:36px }
-#help { color:var(--accent); margin:-7px 0; padding:7px 0 }
+#help { margin:-7px 0; padding:7px 0 }
 #help:hover { text-decoration:underline; text-underline-offset:3px }
 input {
   display:block; width:100%; height:46px; margin-top:8px; padding:0 14px;
@@ -103,6 +106,7 @@ dialog button { margin-top:22px }
 @media (max-width:879px) {
   body { width:100%; padding:clamp(16px,4svh,48px) clamp(20px,6vw,36px) }
   main { margin:0 auto }
+  header { position:static }
   .art {
     position:relative; inset:auto; width:100%; border-radius:15px; background-position:50% 52%;
     height:clamp(0px,85svh - 380px,180px); margin-top:clamp(0px,18svh - 80px,22px);
@@ -115,7 +119,7 @@ dialog button { margin-top:22px }
   .art { visibility:hidden }
 }
 @media (max-height:540px) {
-  body { padding-block:12px }
+  body { padding-bottom:12px }
   h1 { font-size:23px; margin-top:10px; margin-bottom:3px }
   form,.password-label { margin-top:10px }
   input { margin-top:4px }
@@ -138,7 +142,7 @@ dialog button { margin-top:22px }
     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
       <rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/>
     </svg>
-    <span id="environment"></span><span id="host" dir="ltr"></span>
+    <span data-copy="remote"></span><span id="host" dir="ltr"></span>
   </p>
   <form method="post" action="/auth/local/login">
     <label for="username" data-copy="username">用户名</label>
@@ -177,11 +181,12 @@ const submit = form.querySelector("[type=submit]"), toggle = document.querySelec
 const error = document.querySelector("#error"), notice = document.querySelector("#notice");
 const language = document.querySelector("#language"), dialog = document.querySelector("dialog");
 const local = /^(localhost\.?|127(?:\.\d+){3}|\[::1\])$/.test(location.hostname);
-document.querySelector("#host").textContent = location.host;
+if (local) document.querySelector(".host").remove();
+else document.querySelector("#host").textContent = location.host;
 
 const messages = {
   "zh-CN": {
-    title:"登录工作区", local:"本机", remote:"远程", username:"用户名", password:"密码",
+    title:"登录工作区", remote:"远程", username:"用户名", password:"密码",
     help:"无法登录？", show:"显示密码", submit:"登录", pending:"正在登录…", dismiss:"知道了",
     recovery:"请联系工作区管理员。管理员可在运行 ZaoFu 的主机上，使用启动服务时的账号和工作区环境重置密码。",
     warning:"重置会使所有已登录的浏览器退出。完成后请重启该工作区的所有 Dashboard 进程。",
@@ -189,7 +194,7 @@ const messages = {
     limited:"登录尝试过多，请稍后再试。", failed:"登录失败，请重试。", offline:"连接失败，请重试。"
   },
   en: {
-    title:"Sign in to workspace", local:"Local", remote:"Remote", username:"Username", password:"Password",
+    title:"Sign in to workspace", remote:"Remote", username:"Username", password:"Password",
     help:"Can’t sign in?", show:"Show password", submit:"Sign in", pending:"Signing in…", dismiss:"Got it",
     recovery:"Contact your workspace administrator. On the ZaoFu host, an administrator can reset the password using the same account and workspace environment that started the service.",
     warning:"This signs out all browsers. Restart all Dashboard processes for this workspace after the reset.",
@@ -221,7 +226,6 @@ function translate() {
   document.documentElement.lang = locale;
   document.title = copy.title + " · ZaoFu";
   document.querySelectorAll("[data-copy]").forEach(el => { el.textContent = copy[el.dataset.copy]; });
-  document.querySelector("#environment").textContent = local ? copy.local : copy.remote;
   const other = language.querySelector("span");
   other.lang = locale === "en" ? "zh-CN" : "en";
   other.textContent = locale === "en" ? "中文" : "English";

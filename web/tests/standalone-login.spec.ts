@@ -16,9 +16,15 @@ test("local login, first use, and password change across two browsers", async ({
   try {
     await page.goto("/?page=project");
     await expect(page.locator("header .brand")).toHaveText("ZaoFu");
-    await expect(page.locator("#host")).toHaveText(new URL(origin).host);
+    await expect(page.locator(".host")).toHaveCount(0);
+    await expect(page.locator("body")).not.toContainText(new URL(origin).host);
     await expect(page.getByText("造", { exact: true })).toHaveCount(0);
     await page.evaluate(() => document.fonts.ready);
+    const brand = await page.locator(".brand").boundingBox();
+    const title = await page.locator("h1").boundingBox();
+    expect(brand!.y).toBeLessThan(48);
+    expect(brand!.x).toBeLessThan(title!.x);
+    expect((await page.locator("#language").boundingBox())!.x).toBeGreaterThan(title!.x);
     expect(await page.evaluate(() => document.fonts.check('600 14.5px Geist', "ZaoFu"))).toBe(true);
     const signInButton = page.getByRole("button", { name: "登录", exact: true });
     await expect(signInButton).toHaveCSS("height", "46px");
@@ -125,7 +131,7 @@ test("compact sign-in keeps the action visible and respects appearance preferenc
   await page.goto("/");
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
   await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
-  await expect(page.locator("#environment")).toHaveText("Local");
+  await expect(page.locator(".host")).toHaveCount(0);
   await expect(page.getByLabel("Password", { exact: true })).not.toBeFocused();
   expect(await page.locator(".art").evaluate(el => getComputedStyle(el, "::before").animationName)).toBe("none");
   const submit = page.getByRole("button", { name: "Sign in", exact: true });
@@ -189,7 +195,9 @@ test("a remote address shows only the browser host, never the query or fragment"
     return route.fulfill({ response: await page.request.get(asset) });
   });
   await page.goto("https://dashboard.example.test:8443/?project=private-project#details");
-  await expect(page.locator("#environment")).toHaveText("远程");
+  await expect(page.locator(".host")).toContainText("远程");
   await expect(page.locator("#host")).toHaveText("dashboard.example.test:8443");
+  await page.getByRole("button", { name: "English" }).click();
+  await expect(page.locator(".host")).toContainText("Remote");
   await expect(page.locator("body")).not.toContainText("private-project");
 });
