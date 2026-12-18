@@ -29,6 +29,7 @@ from zf.web.browser_report import render_report
 from zf.web.browser_runner import FILES, JOURNEY, RESET, SCENARIOS, Blocked, StartupFailure, run_check
 from zf.web.chat_checkout import resolve_checkout
 from zf.web.main_bot_checkpoint_git import git_output, preview_workspace_tree
+from zf.web.main_bot_delivery_binding import verified_delivery
 from zf.web.main_bot_handoff import browser_scope
 from zf.web.main_bot_page_capture import safe_text
 from zf.web.main_bot_threads import MainBotThreadMetaStore
@@ -120,6 +121,20 @@ def _check(policy, files, backend, deadline, cancelled, result, progress=None):
     attempt("playwright", "independent")
 
 
+def _matches_delivery(ctx, detail):
+    old = detail["binding"]
+    current, _ = snapshot(ctx, detail["checkout_id"], detail["backend"], old["scenario"])
+    if "delivery" in old:
+        try:
+            cwd = resolve_checkout(ctx.project_root, detail["checkout_id"])
+            current["delivery"] = verified_delivery(
+                ctx, detail["project"], detail["parent"], old["delivery"], cwd, snapshot=current,
+            )
+        except (OSError, ValueError, RuntimeError):
+            return False
+    return old == current
+
+
 def _execute(ctx, project, ident, detail, files):
     state = ctx.state_dir
     config = ctx.config.browser
@@ -144,7 +159,7 @@ def _execute(ctx, project, ident, detail, files):
     try:
         _check(config, files, detail["backend"], deadline, cancelled, receipt, progress)
         status = "fallback" if len(receipt["attempts"]) == 3 else "passed"
-        if snapshot(ctx, detail["checkout_id"], detail["backend"], detail["binding"]["scenario"])[0] != detail["binding"]:
+        if not _matches_delivery(ctx, detail):
             status = "stale"
     except Blocked as exc:
         receipt["reason"] = str(exc)
@@ -192,7 +207,7 @@ def _load(ctx, project, row):
     try:
         stale = (
             not getattr(ctx.config, "browser", None)
-            or snapshot(ctx, meta["checkout_id"], meta["backend"], meta["binding"]["scenario"])[0] != meta["binding"]
+            or not _matches_delivery(ctx, meta)
         )
     except (OSError, ValueError, RuntimeError):
         stale = True
@@ -273,6 +288,9 @@ def operate(ctx, project, parent, subject, body):
 
     require_provider(backend, "browser")
     binding, files = snapshot(ctx, checkout, backend, body.get("scenario", RESET))
+    if "delivery" in body:
+        cwd = resolve_checkout(ctx.project_root, checkout)
+        binding["delivery"] = verified_delivery(ctx, project, parent, body["delivery"], cwd, snapshot=binding)
     if action == "preview":
         return binding
     if action != "start" or body.get("binding") != binding:

@@ -1,4 +1,4 @@
-import { belongsToChat, checkWorkflowReview, prepareWorkflowPayload } from "../src/components/main-bot/mainBotWorkflowModel.js";
+import { simpleDelivery, belongsToChat, checkWorkflowReview, prepareWorkflowPayload } from "../src/components/main-bot/mainBotWorkflowModel.js";
 import type { MainBotWorkflowPreviewResponse } from "../src/api/mainBotClient.js";
 import type { WorkflowRequestDetail } from "../src/api/types.js";
 
@@ -35,3 +35,30 @@ for (const change of [{ request_id: "other" }, { revision: 3 }, { proposal_diges
   if (!rejected) throw new Error("A changed workflow cannot reuse the previous confirmation");
 }
 console.log("Main Agent workflow scope, review and retry checks passed");
+
+const prepared = {
+  ok: true, light_delivery: true,
+  result: { ...result, status: "proposed", task_id: "T", proposal_ref: { ref: "plan" } },
+  proposal: { proposal_digest:"current", blockers:[], risk_class:"parameter_only",
+    change_mode:"run_parameters_only", approval_status:"approvable" },
+  requirement: { objective:"Accept a coupon", scope:["index.html"], acceptance:["Show the total"] },
+  links: { intake_ref:"intake" }, lifecycle:{},
+};
+const brief = (change: object) => simpleDelivery({...prepared, ...change} as unknown as WorkflowRequestDetail, chat, "R", "T");
+if (brief({})?.paths[0] !== "index.html") throw new Error("Prepared scoped delivery did not offer a shortcut");
+for (const change of [
+  {light_delivery:false}, {prd_blocker:"missing"}, {previous_proposal:{}}, {lifecycle:{submitted:true}},
+  ...[{proposal_digest:"old"}, {blockers:["gate"]}, {risk_class:"elevated"}, {change_mode:"config_change"}]
+    .map(delta=>({proposal:{...prepared.proposal, ...delta}})),
+  ...[{origin_binding:{}}, {task_id:"other"}, {request_id:"other"}, {run_id:"existing"}, {proposal_ref:{}}]
+    .map(delta=>({result:{...prepared.result, ...delta}})),
+  ...[{acceptance:[]}, {open_questions:["Which ferry?"]}, {scope:["*"]}, {scope:["../"]}, {scope:["a","b","c","d"]}]
+    .map(delta=>({requirement:{...prepared.requirement, ...delta}})),
+]) if (brief(change)) throw new Error("Ambiguous or stale brief was offered");
+
+
+const issue = { ...prepared, result:{ ...prepared.result, task_id:"", kind:"issue" } };
+if (!simpleDelivery(issue as unknown as WorkflowRequestDetail, chat, "R", "")
+  || simpleDelivery({...issue, result:{...issue.result, kind:"prd"}} as unknown as WorkflowRequestDetail, chat, "R", "")) {
+  throw new Error("Only a confirmed unbound issue may use its request in place of a task");
+}

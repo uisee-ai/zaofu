@@ -76,3 +76,27 @@ export function openChatWorkflow(onOpenPage: (page: string) => void, requestId: 
   window.history.replaceState(null, "", url);
   onOpenPage("workflows");
 }
+
+function entries(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length > 0
+    && value.every(row => typeof row === "string" && !!row.trim());
+}
+
+// Only shorten navigation. The same proposal, policy and authenticated submit apply.
+export function simpleDelivery(detail: WorkflowRequestDetail, scope: ChatWorkflowScope, request: string, task: string) {
+  const { result, requirement, proposal, lifecycle, links } = detail;
+  if (!detail.ok || !detail.light_delivery || (!task && result.kind !== "issue") || !request || detail.prd_blocker
+    || !belongsToChat(result.origin_binding, scope) || result.request_id !== request || result.task_id !== task
+    || result.status !== "proposed" || result.revision == null || !result.proposal_digest
+    || result.proposal_digest !== proposal.proposal_digest || proposal.approval_status !== "approvable"
+    || proposal.risk_class !== "parameter_only" || proposal.change_mode !== "run_parameters_only"
+    || !Array.isArray(proposal.blockers) || proposal.blockers.length || detail.previous_proposal
+    || lifecycle.submitted || links.run_id || result.run_id || !links.intake_ref
+    || !result.proposal_ref || !(result.proposal_ref as Record<string, unknown>).ref
+    || typeof requirement.objective !== "string" || !requirement.objective.trim()
+    || !entries(requirement.scope) || requirement.scope.length > 3 || !entries(requirement.acceptance)
+    || requirement.scope.some(path => /(^\/|[\\*?]|(^|\/)\.\.?($|\/)|\/$)/.test(path))
+    || (requirement.open_questions != null && (!Array.isArray(requirement.open_questions)
+      || requirement.open_questions.length))) return null;
+  return { objective: requirement.objective, paths: requirement.scope, criteria: requirement.acceptance };
+}

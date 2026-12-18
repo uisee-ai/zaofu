@@ -773,3 +773,29 @@ def test_swarm_existing_channel_and_writer_role(lab):
                     "commit", "--allow-empty", "-qm", "advance"], cwd=linked, check=True)
     assert client.post(TEAM, json={**run, "request_id": "drift", "previous": third["turn_id"]}).status_code == 409
     assert len(prompts) == 3
+
+
+def test_delivery_assignment_requires_review_role_clean_version_and_confirmation(lab, tmp_path):
+    from tests.test_main_bot_deliveries import URL, seed_delivery
+
+    client, body, prompts, root = lab
+    seed_delivery(tmp_path / "state", body["head"])
+    item, = client.get(URL).json()["items"]
+    binding = {key: item[key] for key in ("id", "run_id", "commit")}
+    body.update(delivery=binding, mode="review", confirmed=True, role="review", message="diagnose checkout")
+    for change in (dict(role="develop"), dict(confirmed=False), dict(mode="write"),
+                   dict(delivery={**binding, "id": "other"})):
+        assert client.post(TEAM, json={**body, **change}).status_code in (400, 409)
+    assert not prompts
+    member, first, _ = complete(client, body)
+    assert first["area"] == "delivery/review/" + item["id"]
+    assert binding["commit"] in prompts[0] and binding["run_id"] in prompts[0]
+    assert client.post(TEAM, json=body).json()["replayed"] and len(prompts) == 1
+    follow = dict(action="message", member=member["id"], previous=first["turn_id"], request_id="follow",
+                  mode="question", delivery=binding, confirmed=True, message="diagnose totals")
+    (root / "draft").write_text("not reviewed")
+    assert client.post(TEAM, json=follow).status_code in (400, 409)
+    (root / "draft").unlink()
+    _, reply, _ = complete(client, follow)
+    assert reply["previous"] == first["turn_id"] and reply["area"] == "delivery/question/" + item["id"]
+    assert len(prompts) == 2

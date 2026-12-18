@@ -1,3 +1,4 @@
+import type { AgentTeam } from "./useAgentTeam";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { takeFirstDraft } from "./firstDraft";
 import { mbFetch, type ChatWorktree } from "../../api/mainBotClient";
@@ -15,7 +16,9 @@ export interface Delivery {
   candidate_event_id: string; parent_run_id: string; continuation_run_id: string;
   repair_round?: number; repair_cap?: number;
   role: string; operation_status: string; operation_id: string; attempt_id: string; progress_event_id: string;
-  steps?: Array<{ operation_id: string; event_id: string; stage: string; role: string; task_id: string; status: string }>;
+  objective?: string; operation_task_id?: string; operation_verdict?: string;
+  history?: Array<{operation_id: string; event_id: string; ts: string; state: string; reason: string; task_id: string; attempt_id: string}>;
+  steps?: Array<{ attempt_id?: string; generation?: number; reason?: string; operation_id: string; event_id: string; stage: string; role: string; task_id: string; status: string }>;
   steps_total?: number; active_roles?: string[];
   retry?: Retry; can_continue: boolean;
 }
@@ -108,7 +111,7 @@ export function useThreadDelivery(project: string, thread: string, events: Recen
   return { feed: current, items, refresh, error: !!project && failed === project, checkout };
 }
 
-export const DeliveryContext = createContext<ReturnType<typeof useThreadDelivery> | null>(null);
+export const DeliveryContext = createContext<(ReturnType<typeof useThreadDelivery> & {team?: AgentTeam; browserEnabled?: boolean; openBrowser?: () => void}) | null>(null);
 export const useDeliveries = () => useContext(DeliveryContext);
 
 // Keep unsent text in the tab that owns it. Neither credentials nor attachment data are serialized here.

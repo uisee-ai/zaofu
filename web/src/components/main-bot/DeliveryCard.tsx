@@ -4,9 +4,10 @@ import { mbFetch } from "../../api/mainBotClient";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { deliveryLabel, useDeliveries, type Delivery } from "./useThreadDelivery";
 import { relativeTimeShort } from "./types";
+import { DeliveryActions, DeliveryTrail, Intervention } from "./DeliveryActions";
 import "./DeliveryCard.css";
 
-type Preview = { html: string; commit: string; digest: string; entry: string; files: Array<{path: string; sha256: string}> };
+type Preview = { local_forms?: boolean; html: string; commit: string; digest: string; entry: string; files: Array<{path: string; sha256: string}> };
 type Continuation = { status: string; reviewed_digest: string; commit: string; task_ids: string[] };
 type Props = {
   projectId: string; item: Delivery;
@@ -36,16 +37,17 @@ function CandidatePreview({ bundle, onClose, onFeedback }: {
     </header>
     <small>{t("Isolated preview. Local progress is not saved.")}</small>
     <iframe ref={frame} srcDoc={bundle.html} title={t("Verified preview")} data-testid="mb-candidate-preview"
-      sandbox="allow-scripts" referrerPolicy="no-referrer"/>
+      sandbox={bundle.local_forms ? "allow-scripts allow-forms" : "allow-scripts"} referrerPolicy="no-referrer"/>
   </dialog>;
 }
 
 function WorkflowSteps({ item }: { item: Delivery }) {
   const { t } = useUiPreferences();
-  const steps = item.steps?.filter(step => item.status === "running"
+  const active = item.status === "running" || item.status === "blocked" && !!item.active_roles?.length;
+  const steps = item.steps?.filter(step => active
     || !["running", "requested", "reserved"].includes(step.status));
   if (!steps?.length) return null;
-  const roles = item.status === "running" ? item.active_roles : undefined;
+  const roles = active ? item.active_roles : undefined;
   return <details className="mb-delivery-steps" data-testid="mb-delivery-steps">
     <summary>
       {t("Workflow steps")}
@@ -58,7 +60,7 @@ function WorkflowSteps({ item }: { item: Delivery }) {
     <ol>
       {steps.map(step => <li key={step.operation_id} data-status={step.status}>
         <span>{[t(step.stage), step.role, step.task_id].filter(Boolean).join(" · ")}</span>
-        <span>{t(step.status)}</span>
+        <span title={step.reason}>{t(step.status)}{step.attempt_id && <code title={step.attempt_id}> · {step.attempt_id.slice(-8)}</code>}</span>
       </li>)}
     </ol>
   </details>;
@@ -84,7 +86,7 @@ export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) 
   const live = item.status === "running";
   const title = t(stale && live ? "Delivery status unavailable" : deliveryLabel(item));
   const stage = item.operation_status === "running" && item.steps?.length
-    ? t(item.stage || "")
+    ? t(item.stage === "fanout_writer_child" ? "Implementing" : item.stage === "fanout_reader_child" ? "Reviewing" : item.stage || "")
     : [item.role, t(item.stage || ""), t(item.operation_status || "")].filter(Boolean).join(" · ");
   const binding = { thread_id, run_id, event_id };
   const fullId = [projectId, thread_id, run_id, event_id, commit, source?.digest].join("/");
@@ -147,7 +149,7 @@ export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) 
     setPreview(undefined);
     const marker = "[" + t("Feedback") + " · " + version + "]";
     onDraft([marker, size && t("Preview size") + " · " + size,
-      different && t("Compare the verified version with the current checkout before editing."), t("Steps, expected and actual behavior")].filter(Boolean).join("\n"), marker);
+      different && t("Compare the verified version with the current checkout before editing."), item.task_id && t("Task") + " · " + item.task_id, source?.digest, t("Steps, expected and actual behavior")].filter(Boolean).join("\n"), marker);
   }
   function addChange() {
     const marker = "[" + t("Proposed change") + " · " + version + "]";
@@ -159,7 +161,7 @@ export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) 
     onDraft(body.filter(Boolean).join("\n"), body.slice(0,4).join("\n"));
     setChanging(false);
   }
-  return <article className="mb-delivery" data-testid="mb-delivery" data-state={item.status}>
+  return <article id={"delivery-"+encodeURIComponent(item.id)} className="mb-delivery" data-testid="mb-delivery" data-state={item.status}>
     <header>
       {verified ? <CheckCircle2 size={17}/> : live && !stale ? <History size={17}/> : <CircleAlert size={17}/>}
       <strong>{title}</strong>
@@ -169,7 +171,10 @@ export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) 
         (live || item.operation_status !== "running") && <span>{stage}</span>)}
       <time dateTime={item.ts} title={item.ts}>{t(relativeTimeShort(item.ts))}</time>
     </header>
+    <DeliveryTrail item={item}/>
     {!stale && <WorkflowSteps item={item}/>}
+    {item.status === "blocked" && <Intervention key={JSON.stringify([item.operation_id,item.retry?.version,item.progress_event_id])}
+      item={item} projectId={projectId} onDraft={onDraft}/>}
     {item.summary && <p>{item.summary}</p>}
     {commit && <div className="mb-delivery-target">
       {t(verified ? "Verified version" : "Candidate")} <code title={commit}>{commit.slice(0,8)}</code>
@@ -178,7 +183,7 @@ export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) 
     </div>}
     {commit && worktree && <p>{t("Selected worktree")} · {checkout.name} · {checkout.branch} · <code>{checkout.head.slice(0,8)}</code></p>}
     {stale && !live && <p role="status">{t("Delivery status unavailable")}</p>}
-    {item.reason && <p className="mb-delivery-warning">{item.reason}</p>}
+    {item.reason && (item.status !== "blocked" || stale) && <p className="mb-delivery-warning">{item.reason}</p>}
     {item.verification_summary && <p>{item.verification_summary}</p>}
     {!!item.unverified?.length && <p>{t("Not verified")} · {item.unverified.join(" · ")}</p>}
     {verified && !playable && <p className="mb-delivery-warning">{source?.reason || t("No verified preview is available.")}</p>}
@@ -194,8 +199,9 @@ export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) 
         <button type="button" className="mb-btn-primary" disabled={busy || stale} onClick={continueFromCandidate}
           data-testid="mb-check-continuation">{t("Check continuation eligibility")}</button>}
       {!verified && <button type="button" className="mb-btn-ghost" onClick={onOperations}>
-        {t(item.retry?.status === "preview" ? "Review retry options" : "View run status")}</button>}
+        {t("View run status")}</button>}
     </div>
+    {verified && <DeliveryActions key={fullId} item={item}/>}
     {item.continuation_run_id && <p>{t("Continued in")} · {item.continuation_run_id}</p>}
     {review && item.can_continue && !item.continuation_run_id && <div className="mb-delivery-form">
       <strong>{t("Create a new run with this frozen candidate?")}</strong>

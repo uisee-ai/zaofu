@@ -1,5 +1,6 @@
 """Workflow list reads share admission work without mixing Request identities."""
 import json
+from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
@@ -89,3 +90,47 @@ def test_start_failure_is_scoped_to_the_current_invocation_and_retry(tmp_path, m
     assert lifecycle()["runtime_start_failed"]
     emit("run.admission.admitted", **identity)
     assert not lifecycle()["runtime_start_failed"]
+
+
+@pytest.mark.parametrize("light", [True, False])
+def test_original_chat_can_identify_a_prepared_light_issue(tmp_path, monkeypatch, light):
+    from tests import test_web_workflow_proposals as proposals
+
+    original = proposals._write_config
+
+    def configure(path):
+        original(path)
+        topology = "light" if light else "fanout"
+        path.write_text(path.read_text().replace("lanes: 1", f"topology: {topology}"))
+
+    monkeypatch.setattr(proposals, "_write_config", configure)
+    client, state = _client(tmp_path, monkeypatch)
+    key = "REQ-COUPON"
+    response = client.post(
+        "/api/projects/default/actions/workflow-request",
+        headers={"x-zf-web-token": "test-token", "x-idempotency-key": key},
+        json=proposals._action_body(key, dict(
+            request_id=key, conversation_id="kanban-agent:default", thread_key="orders", kind="issue",
+            objective="Apply the SUNSET coupon", scope=["index.html"], acceptance=["Show ¥298"],
+            backend="mock", allow_missing_env=True,
+        )),
+    )
+    assert response.status_code == 202 and response.json()["status"] == "proposal_ready", response.text
+    data = client.get("/api/projects/default/workflow-requests/" + key).json()
+    assert data["light_delivery"] is light
+    assert data["result"]["origin_binding"]["thread_key"] == "orders"
+    assert data["proposal"]["risk_class"] == "parameter_only"
+    assert data["requirement"]["scope"] == ["index.html"]
+    if light:
+        request = data["result"]
+        from zf.web.main_bot_deliveries import _accepted_objective
+
+        accepted = ZfEvent(type="workflow.invoke.accepted", origin="kernel",
+                           payload={**request, "request_revision": request["revision"]})
+        ctx = SimpleNamespace(state_dir=state)
+        assert _accepted_objective(ctx, accepted) == "Apply the SUNSET coupon"
+        accepted.payload["request_revision"] += 1
+        assert not _accepted_objective(ctx, accepted)
+        ref = Path(request["requirement_spec_ref"])
+        ref.write_text(ref.read_text().replace("SUNSET", "OTHER"))
+        assert not client.get("/api/projects/default/workflow-requests/" + key).json()["light_delivery"]
