@@ -1,6 +1,6 @@
 # PRD 5.2 由 OA 直接编制任务图
 
-[执行记录](../../../tasks/active/2026-12-18-1207-approved-prd-oa-only-v52.md) · [工作流手册](../../manual/operations/skill-scope-evaluation.md)
+[执行记录](../../../tasks/done/2026-12-18-1207-approved-prd-oa-only-v52.md) · [工作流手册](../../manual/operations/skill-scope-evaluation.md)
 
 来源 webchat:01a25882-5d13-71e0-a634-fe7281b1f161。用户要求取消产品和技术扫描以及规划阶段的 Critic。本规格替代[上一版](prd-oa-v52.md)中保留这三个角色的约定。
 
