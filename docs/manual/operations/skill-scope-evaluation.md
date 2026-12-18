@@ -28,7 +28,10 @@ zf project init --kind prd --name parcel --root ./parcel --create --git-init \
 项目初始化 API 支持同名 `controller_id`。仪表盘默认仍用 `zaofu-prd-v5-production-codex`（5.1）。
 已有项目沿用当前配置。切换已有工作流时，重新生成提案并核对版本、摘要及审批范围。
 
-已批准、带验收编号的 PRD 可以按 `task_map_only` 交给 OA 编译。输入为原始需求时，默认保留扫描和 Planner。
+5.2 完整版的两条路径都由 OA（`orchestrator`）拆解任务并生成任务图。新项目不再安装独立 Planner 及其角色技能。
+原始需求先由产品与技术角色扫描，OA 编写完整计划，Plan Critic 独立评审。扫描和计划的返工目标均为 OA。
+已批准且带验收编号的 PRD 默认按 `task_map_only` 由 OA 直接编译。两条路径保留 `prd-plan` 阶段和已有的审批配置。
+已有项目需要通过新提案切换，旧版 5.1 沿用原有规划角色。
 选择 `task-scoped-v1` 时，每个任务须提供 `evidence_contract.plan_input_selection`。实施与任务验收各自声明输入，
 两者至少选择本包中的 `execution_spec` 或 `task_execution_input` 之一。完整矩阵仍交给独立验收。
 

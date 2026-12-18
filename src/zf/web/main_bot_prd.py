@@ -416,6 +416,10 @@ def _prd_routing(markdown: str, config: ZfConfig | None, *, approved: bool) -> d
                       reason="Light PRD dispatches one task directly to implementation, Verify and Judge.")
         for key in ("recommended_plan_mode", "recommended_plan_role", "recommended_plan_review"):
             policy.pop(key, None)
+    elif config and policy["recommended_plan_mode"] == "full":
+        plan = next((stage for stage in config.workflow.stages if stage.id == "prd-plan"), None)
+        if plan and len(plan.roles) == 1:
+            policy["recommended_plan_role"] = plan.roles[0]
     return policy
 
 

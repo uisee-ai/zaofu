@@ -214,8 +214,8 @@ def build_orchestrator_agent_operation_briefing(
                 "use work_units.task_ids and stage_ids (impl, verify, acceptance_review); "
                 "preferred_role_refs are ordered soft preferences within the stage pool. "
                 "WRC enforces capabilities/dependencies and may use a compatible idle fallback. "
-                "Graph/dependency changes require Planner revision and normal approval, "
-                "not new edges in this advisory execution plan."
+                "Graph and dependency changes require a revision by the plan author and normal approval. "
+                "Do not add edges to this advisory execution plan."
             )
             output_rules.append(
                 "- every `run_plan.context_routes[].required_sources[]` must use an "

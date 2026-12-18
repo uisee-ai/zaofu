@@ -207,7 +207,7 @@ def _route_rejected(runtime: Any, event: ZfEvent, *, result: dict) -> None:
             "source": "goal_closure_semantic_router",
             "replan_scope": "goal_gap",
             "rework_of": event.id,
-            "reason": "Thin Judge Goal gaps require planner/synth recovery",
+            "reason": "Thin Judge identified goal gaps that require a revised plan",
         },
     ))
 

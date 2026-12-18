@@ -360,6 +360,10 @@ def test_v52_installed_and_registered_controllers_agree(assembly, approved):
     initial = load_config(installed / "zf.yaml")
     assert initial.version == "5.2.0" and initial.project.state_dir == ".parcel"
     assert initial.workflow.flow_metadata["plan_mode"] == "full"
+    assert "planner" not in entry["roles"]
+    assert "zf-yoke-planner-role-context" not in entry["skills"]
+    assert not (installed / "skills" / "zf-yoke-planner-role-context").exists()
+    assert next(s for s in initial.workflow.stages if s.id == "prd-plan").roles == ["orchestrator"]
     assert all((installed / "skills" / name / "SKILL.md").is_file()
                for role in initial.roles for name in role.skills)
     direct = materialize_controller_candidate(
@@ -373,15 +377,21 @@ def test_v52_installed_and_registered_controllers_agree(assembly, approved):
         assert meta["skip_scan"] is approved
         assert meta["plan_mode"] == ("task_map_only" if approved else "full")
         plan = next(stage for stage in config.workflow.stages if stage.id == "prd-plan")
-        assert plan.roles == (["orchestrator"] if approved else ["planner"])
-        assert ("planner" in {role.name for role in config.roles}) is (not approved)
+        assert plan.roles == ["orchestrator"]
+        assert "planner" not in {role.name for role in config.roles}
+        assert plan.aggregate.synth_role == ("" if approved else "plan-critic")
+        assert config.workflow.rework_routing["prd.plan.failed"] == "orchestrator"
+        if not approved:
+            assert plan.trigger == "prd.scan.completed"
+            assert config.workflow.rework_routing["prd.scan.failed"] == "orchestrator"
+        assert "zf-yoke-planner-role-context" not in " ".join(plan.criteria.instructions)
         if approved:
             assert meta["change_surface"] == "library"
             assert meta["plan_review"]["mode"] == "none"
-            prompt = " ".join(plan.criteria.instructions)
-            for field in ("plan_input_selection", "task-plan-input-selection.v1",
-                          "task-verify", "real_e2e_matrix", "stage_skills_required"):
-                assert field in prompt
+        prompt = " ".join(plan.criteria.instructions)
+        for field in ("plan_input_selection", "task-plan-input-selection.v1",
+                      "task-verify", "real_e2e_matrix", "stage_skills_required"):
+            assert field in prompt
 
 
 def test_unapproved_prd_cannot_self_select_task_map_compilation(assembly):

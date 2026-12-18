@@ -132,6 +132,35 @@ D-1：Owner 已确认缺失时报错；D-2：生成完整 Plan 后等待审批�
             "source_index": index, "source_index_ref": refs["source-index.json"], "plan_ports": ports}
 
 
+def submit_planning_operation(project, state, service, operation_id, op, request):
+    """Read the bound inputs and submit the response for one dispatched planning step."""
+    profile = request["output_profile_id"]
+    role = op["role_instance"]
+    token = (state / "private/result-submit/roles" / f"{role}.token").read_text().strip()
+    manifest_paths = list((state / "artifacts/attempts" / op["active_attempt_id"] / "source-manifests").glob("*.json"))
+    manifests = [json.loads(path.read_text()) for path in manifest_paths]
+    manifest = next(m for m in manifests if m.get("schema_version") == "attempt-source-manifest.v1")
+    for required in request.get("required_reads", []):
+        read_attempt_artifact(state, manifest=manifest, source_id=required["source_id"],
+                              artifact_id=required["artifact_id"], json_path=required["json_path"],
+                              max_items=0, max_chars=0)
+    if profile == "plan-synth":
+        semantic = {"status": "completed", "execution_status": "completed", "recommendation": "approve",
+                    "plan_content_profile": "derived_plan",
+                    "summary": "Scripted critic reviewed the bound candidate and requirement.",
+                    "report": {"status": "passed", "recommendation": "approve", "findings": [],
+                               "summary": "Source, README behavior, negative test, ownership and approval boundary are covered."}}
+    elif request.get("stage_id") == "prd-plan":
+        semantic = candidate(project, request, operation_id,
+            replan=any(s.get("source_id") == "plan-rework-context" for s in manifest["sources"]))
+    else:
+        semantic = {"status": "passed", "execution_status": "completed", "result_semantics": "artifact_production",
+                    "summary": "README.md is the current repository entry; no product implementation exists.",
+                    "findings": [], "artifact_refs": []}
+    result = service.submit(operation_id=operation_id, role_instance=role, credential=token, semantic_result=semantic)
+    return result, semantic
+
+
 def serve(project: Path) -> None:
     state = project / load_config(project / "zf.yaml").project.state_dir
     log = EventLog(state / "events.jsonl")
@@ -151,29 +180,8 @@ def serve(project: Path) -> None:
                 continue
             attempted.add(operation_id)
             try:
+                result, _ = submit_planning_operation(project, state, service, operation_id, op, request)
                 role = op["role_instance"]
-                token = (state / "private/result-submit/roles" / f"{role}.token").read_text().strip()
-                manifest_paths = list((state / "artifacts/attempts" / op["active_attempt_id"] / "source-manifests").glob("*.json"))
-                manifests = [json.loads(path.read_text()) for path in manifest_paths]
-                manifest = next(m for m in manifests if m.get("schema_version") == "attempt-source-manifest.v1")
-                for required in request.get("required_reads", []):
-                    read_attempt_artifact(state, manifest=manifest, source_id=required["source_id"],
-                                          artifact_id=required["artifact_id"], json_path=required["json_path"],
-                                          max_items=0, max_chars=0)
-                if profile == "plan-synth":
-                    semantic = {"status": "completed", "execution_status": "completed", "recommendation": "approve",
-                                "plan_content_profile": "derived_plan",
-                                "summary": "Scripted critic reviewed the bound candidate and requirement.",
-                                "report": {"status": "passed", "recommendation": "approve", "findings": [],
-                                           "summary": "Source, README behavior, negative test, ownership and approval boundary are covered."}}
-                elif request.get("stage_id") == "prd-plan":
-                    semantic = candidate(project, request, operation_id,
-                        replan=any(s.get("source_id") == "plan-rework-context" for s in manifest["sources"]))
-                else:
-                    semantic = {"status": "passed", "execution_status": "completed", "result_semantics": "artifact_production",
-                                "summary": "README.md is the current repository entry; no product implementation exists.",
-                                "findings": [], "artifact_refs": []}
-                result = service.submit(operation_id=operation_id, role_instance=role, credential=token, semantic_result=semantic)
                 print(json.dumps({"operation_id": operation_id, "role": role, "event": result.canonical_event_type}), flush=True)
             except Exception as exc:
                 print(json.dumps({"operation_id": operation_id, "error": f"{type(exc).__name__}: {exc}", "details": getattr(exc, "details", {})}), flush=True)

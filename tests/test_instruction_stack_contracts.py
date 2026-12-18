@@ -175,8 +175,8 @@ def test_plan_critic_skill_defers_mechanical_port_closure_to_kernel() -> None:
     assert "planning_result" in text
     assert "Issue Flow adapts `requirement_spec` to" in text
     assert "`issue_spec`" in text
-    assert "never ask Planner to" in text
-    assert "duplicate those ports in `plan_ports`" in text
+    assert "Never ask the plan author to duplicate those ports in `plan_ports`" in text
+    assert "Planner" not in text
     assert "readiness vs execution" in text
     assert "zf-browser-e2e-contract" in text
     assert "Keep command registry owners, writer" in text

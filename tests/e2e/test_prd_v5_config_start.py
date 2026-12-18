@@ -29,14 +29,15 @@ pytestmark = [pytest.mark.host, pytest.mark.mock_e2e]
 ROOT = Path(__file__).resolve().parents[2]
 
 
-@pytest.mark.parametrize("version,template,kind,first_writer", [
-    ("5.1.0", "zf-prd-v5.yaml", "prd", ""),
-    ("5.2.0", "zf-prd-v5.2.yaml", "prd", ""),
-    ("5.2.0", "zf-issue-v5.2.yaml", "issue", "fix-lane-0"),
-    ("5.2.0", "zf-prd-light-v5.2.yaml", "prd", "dev-lane-0"),
+@pytest.mark.parametrize("version,template,kind,first_writer,approved", [
+    ("5.1.0", "zf-prd-v5.yaml", "prd", "", False),
+    ("5.2.0", "zf-prd-v5.2.yaml", "prd", "", False),
+    ("5.2.0", "zf-prd-v5.2.yaml", "prd", "", True),
+    ("5.2.0", "zf-issue-v5.2.yaml", "issue", "fix-lane-0", False),
+    ("5.2.0", "zf-prd-light-v5.2.yaml", "prd", "dev-lane-0", False),
 ])
 def test_v5_approved_config_starts_from_clean_delivery_baseline(
-    monkeypatch, workflow_runtime_launcher, version, template, kind, first_writer,
+    monkeypatch, workflow_runtime_launcher, version, template, kind, first_writer, approved,
 ):
     if not shutil.which("tmux"):
         pytest.skip("tmux required for actual runtime startup")
@@ -44,7 +45,6 @@ def test_v5_approved_config_starts_from_clean_delivery_baseline(
     root = Path(tempfile.mkdtemp(prefix=f"zf-v5-start-{stamp}-"))
     state = root / ".test-state"
     try:
-        approved = version == "5.2.0" and not first_writer
         source = ROOT / template
         documents = list(yaml.safe_load_all(source.read_text()))
         flow, controller = documents
@@ -53,7 +53,7 @@ def test_v5_approved_config_starts_from_clean_delivery_baseline(
             assert flow["spec"]["topology"] == "light"
         else:
             assert flow["metadata"]["name"] == (
-                "zaofu-prd/v5-2-production" if approved else "zaofu-prd/v5-production"
+                "zaofu-prd/v5-2-production" if version == "5.2.0" else "zaofu-prd/v5-production"
             )
         if approved:
             flow["spec"].update(prdReadiness="approved", planMode="task_map_only",
@@ -86,7 +86,7 @@ def test_v5_approved_config_starts_from_clean_delivery_baseline(
         if first_writer:
             objective = "修复空列表导出缺少表头的问题" if kind == "issue" else "支持单文件 CSV 导出"
             requirement = f"# {objective}\nAC-1: 导出空列表也应包含 name 表头。通过 python -m unittest -q 验证。\n"
-        if approved:
+        if version == "5.2.0" and not first_writer:
             objective = "保持 README 可读并验证缺失文件错误"
             requirement = (
                 "# README 本地读取\nAC-1: README.md remains readable and missing files fail explicitly.\n"
@@ -183,8 +183,8 @@ def test_v5_approved_config_starts_from_clean_delivery_baseline(
                 assert [op["role_instance"] for op in sent] == [first_writer]
                 task = hydrate_sidecar_ref(state, sent[0]["request_ref"]).payload["request"]
                 assert task["stage_id"] == f"{kind}-lanes-impl"
-            elif approved:
-                _submit_and_check_oa_plan(root, state, events)
+            elif version == "5.2.0":
+                _submit_and_check_oa_plan(root, state, approved)
             assert hashlib.sha256(config_path.read_bytes()).hexdigest() == proposal["target_config"]["sha256"]
     finally:
         if state.exists():
@@ -195,49 +195,59 @@ def test_v5_approved_config_starts_from_clean_delivery_baseline(
         shutil.rmtree(root)
 
 
-def _submit_and_check_oa_plan(root, state, events):
+def _submit_and_check_oa_plan(root, state, approved):
     """Script the planning model only. Exercise real request, reads and submission."""
-    from tests.e2e.prd_ui.worker import candidate
-    from zf.runtime.artifact_read_ledger import read_attempt_artifact
+    from tests.e2e.prd_ui.worker import submit_planning_operation
     from zf.runtime.result_submit import SemanticResultSubmitService
     from zf.runtime.workflow_operation import reduce_workflow_operations
 
-    sent = {e.payload["operation_id"] for e in events if e.type == "task.attempt.sent"}
-    operations = reduce_workflow_operations(events)
-    assert len(sent) == 1
-    operation = sent.pop()
-    op = operations[operation]
-    request = hydrate_sidecar_ref(state, op["request_ref"]).payload["request"]
-    role = op["role_instance"]
-    assert request["stage_id"] == "prd-plan" and role == "orchestrator"
-    briefing = next((state / "briefings").glob(f"{role}-*.md")).read_text()
-    assert "task-plan-input-selection.v1" in briefing and "stage_skills_required" in briefing
-    manifests = state / "artifacts/attempts" / op["active_attempt_id"] / "source-manifests"
-    manifest = next(m for m in (json.loads(p.read_text()) for p in manifests.glob("*.json"))
-                    if m.get("schema_version") == "attempt-source-manifest.v1")
-    for read in request["required_reads"]:
-        read_attempt_artifact(state, manifest=manifest, source_id=read["source_id"],
-                              artifact_id=read["artifact_id"], json_path=read["json_path"],
-                              max_items=0, max_chars=0)
-    semantic = candidate(root, request, operation)
     log = EventLog(state / "events.jsonl")
-    token = (state / "private/result-submit/roles" / f"{role}.token").read_text().strip()
-    receipt = SemanticResultSubmitService(
-        state_dir=state, event_log=log, event_writer=EventWriter(log),
-    ).submit(operation_id=operation, role_instance=role, credential=token, semantic_result=semantic)
-    assert receipt.canonical_event_type == "prd.plan.child.completed"
-    deadline = time.monotonic() + 20
+    service = SemanticResultSubmitService(state_dir=state, event_log=log, event_writer=EventWriter(log))
+    submitted = {}
+    plan = None
+    deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
         events = log.read_all()
         if any(e.type == "task.pipeline.generation.admitted" for e in events):
             break
+        operations = reduce_workflow_operations(events)
+        for event in events:
+            if event.type != "task.attempt.sent":
+                continue
+            operation = event.payload["operation_id"]
+            if operation in submitted:
+                continue
+            op = operations[operation]
+            role = op["role_instance"]
+            request = hydrate_sidecar_ref(state, op["request_ref"]).payload["request"]
+            assert role != "planner"
+            if role in {"orchestrator", "plan-critic"}:
+                assert request["stage_id"] == "prd-plan"
+                briefing = next((state / "briefings").glob(f"{role}-*prd-plan*.md")).read_text()
+                assert "planner" not in briefing.lower()
+                if role == "orchestrator":
+                    assert "OA 规划职责" in briefing
+                    assert "task-plan-input-selection.v1" in briefing and "stage_skills_required" in briefing
+            receipt, semantic = submit_planning_operation(root, state, service, operation, op, request)
+            submitted[operation] = (role, receipt.canonical_event_id)
+            if role == "orchestrator":
+                assert receipt.canonical_event_type == "prd.plan.child.completed"
+                plan = semantic
+            print("v5.2", request.get("stage_id"), role, receipt.canonical_event_type, operation, flush=True)
         time.sleep(0.2)
-    assert any(e.id == receipt.canonical_event_id for e in events)
+    assert {event_id for _, event_id in submitted.values()} <= {e.id for e in events}
+    authors = [role for role, _ in submitted.values()]
+    if approved:
+        assert authors == ["orchestrator"]
+    else:
+        assert sorted(authors[:2]) == ["product-scan", "tech-scan"]
+        assert authors[2:] == ["orchestrator", "plan-critic"], authors
+    assert plan is not None
     assert sum(e.type == "task_map.admitted" for e in events) == 1
     assert any(e.type == "task.pipeline.generation.admitted" for e in events), [
         e.type for e in events[-15:]
     ]
-    task_map = json.loads((state / semantic["task_map_ref"]).read_text())
+    task_map = json.loads((state / plan["task_map_ref"]).read_text())
     task, = task_map["tasks"]
     criterion, = task["acceptance_criteria"]
     assert criterion["id"] == "AC-1"
@@ -248,6 +258,5 @@ def _submit_and_check_oa_plan(root, state, events):
     assert command["id"] in criterion["verification_command_ids"]
     selection = task["evidence_contract"]["plan_input_selection"]
     assert selection["implementation"] == selection["task-verify"] == ["task_execution_input"]
-    print("v5.2", request["stage_id"], role, receipt.canonical_event_type, operation,
-          "task.pipeline.generation.admitted",
-          "task-map", hashlib.sha256((state / semantic["task_map_ref"]).read_bytes()).hexdigest())
+    print("task.pipeline.generation.admitted", "task-map",
+          hashlib.sha256((state / plan["task_map_ref"]).read_bytes()).hexdigest())

@@ -12,6 +12,7 @@ metadata:
 spec:
   flowProfile: prd-flow-v4-task-pipeline
   topology: fanout
+  planRole: orchestrator
   lanes: 8
   backend: codex
   roleDefaults:
@@ -92,10 +93,10 @@ metadata:
     catalog:
       id: zaofu-prd-v5-2-production-codex
       label: ZaoFu PRD Workflow v5.2 Production (Codex)
-      description: Compile approved PRDs with OA, scoped Plan inputs and stage-specific methods. Keep full planning for raw requirements.
+      description: OA owns the Plan and Task Map. Scan and independently review raw requirements. Compile approved PRDs directly.
       intent: build
       backend: codex
-      roles: 29
+      roles: 28
       assembly: project-bound-v1
       recommended_for: [build, prd]
       preferred: false
@@ -202,7 +203,7 @@ spec:
       spawn_ready_timeout_seconds: 240
       budget_usd: 25
       skills: [zf-project-suggest]
-    # OA owns semantic checkpoints and re-planning proposals. Kernel/WRC owns
+    # OA owns the PRD Plan, semantic checkpoints and re-planning proposals. Kernel/WRC owns
     # normal frontier dispatch, leases, workspace, evidence, and terminal state.
     - name: orchestrator
       instance_id: orchestrator
@@ -227,8 +228,10 @@ spec:
       publishes: [orchestrator.rework.triage.recorded]
       guardrails:
         - >-
-          For an approved PRD in task_map_only mode, compile the frozen acceptance IDs
-          into tasks. Reserve skills_required for shared methods. Put stage-only
+          At prd-plan, turn raw requirements and bound scan findings into a full
+          Plan and Task Map for independent review. In task_map_only mode, compile
+          the approved acceptance IDs directly into tasks.
+          Reserve skills_required for shared methods. Put stage-only
           methods in stage_skills_required.impl or stage_skills_required.verify.
           Leave unrelated optional methods unselected. Preserve independent checks
           for each acceptance ID and the nearest boundary case.
@@ -355,8 +358,8 @@ spec:
         - worker.context.critical
         - worker.stuck
     rework_routing:
-      prd.scan.failed: planner
-      prd.plan.failed: planner
+      prd.scan.failed: orchestrator
+      prd.plan.failed: orchestrator
       integration.failed: dev-lane-0
       static_gate.failed: dev-lane-0
       test.failed: dev-lane-0

@@ -66,7 +66,7 @@ def goal_briefing_section(
         ]
     elif any(token in identity for token in ("plan", "planner", "synth")):
         role_clause = [
-            "Planner/Synth 职责:",
+            "OA 规划职责" if role == "orchestrator" else "Planner/Synth 职责:",
             "- 检查 Goal/AC 覆盖、风险、依赖和可执行切片，产出当前阶段规划 artifact。",
             "- 不实施产品代码，不把 proposal 当作已准入的 canonical plan。",
         ]

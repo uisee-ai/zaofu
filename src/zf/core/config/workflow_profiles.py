@@ -186,8 +186,6 @@ _PRD_PLAN_INSTRUCTIONS = [
     "Convert the completed PRD scan into a machine-readable task_map and a human-readable plan.",
     "The task_map must be JSON and must contain implementable tasks with stable ids, owned paths, acceptance criteria, and verification.",
     "Do not treat unimplemented product requirements as plan failure; they belong in the task_map.",
-    "Read artifact_package.task_input_policy in the effective flow metadata. When task-scoped-v1 is selected, every Task must declare evidence_contract.plan_input_selection; produce execution_spec and task_execution_input plus the full acceptance/test/real-E2E matrices. Follow zf-yoke-planner-role-context for complete shared and task-specific obligations; do not leave this policy implicit.",
-    *_TASK_MAP_CONTRACT_INSTRUCTIONS,
 ]
 
 _ISSUE_TRIAGE_INSTRUCTIONS = [
@@ -1804,15 +1802,24 @@ def expand_prd_flow(params: dict) -> dict[str, Any]:
         ),
     ]
     plan_trigger = entry if skip_scan else "prd.scan.completed"
-    plan_instructions = _PRD_PLAN_INSTRUCTIONS
     if plan_mode == "task_map_only":
         plan_instructions = list(_PRD_TASK_MAP_ONLY_INSTRUCTIONS)
-        if _pick(params, "planInputPolicy", "plan_input_policy", default="full") == "task-scoped-v1":
-            plan_instructions.extend([
-                "Supply execution_spec, task_execution_input (shared + one partition per task_id), acceptance_matrix, test_matrix and real_e2e_matrix. Keep global matrices out of task partitions.",
-                "Each task needs evidence_contract.plan_input_selection with schema_version task-plan-input-selection.v1 and nonempty implementation and task-verify lists. Each must select execution_spec or task_execution_input from this package.",
-                "Use skills_required for shared methods only, stage_skills_required.impl and .verify for stage-specific methods. Optional methods may be empty.",
-            ])
+    else:
+        plan_instructions = list(_PRD_PLAN_INSTRUCTIONS)
+        if plan_role != "orchestrator":
+            plan_instructions.append(
+                "Read artifact_package.task_input_policy in the effective flow metadata. When task-scoped-v1 is selected, every Task must declare evidence_contract.plan_input_selection; produce execution_spec and task_execution_input plus the full acceptance/test/real-E2E matrices. Follow zf-yoke-planner-role-context for complete shared and task-specific obligations; do not leave this policy implicit."
+            )
+        plan_instructions.extend(_TASK_MAP_CONTRACT_INSTRUCTIONS)
+    if (
+        (plan_mode == "task_map_only" or plan_role == "orchestrator")
+        and _pick(params, "planInputPolicy", "plan_input_policy", default="full") == "task-scoped-v1"
+    ):
+        plan_instructions.extend([
+            "Supply execution_spec, task_execution_input (shared + one partition per task_id), acceptance_matrix, test_matrix and real_e2e_matrix. Keep global matrices out of task partitions.",
+            "Each task needs evidence_contract.plan_input_selection with schema_version task-plan-input-selection.v1 and nonempty implementation and task-verify lists. Each must select execution_spec or task_execution_input from this package.",
+            "Use skills_required for shared methods only, stage_skills_required.impl and .verify for stage-specific methods. Optional methods may be empty.",
+        ])
     stages = [
         *(
             [

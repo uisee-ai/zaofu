@@ -837,3 +837,16 @@ def test_light_issue_preview_excludes_full_prd_stages(tmp_path):
     assert [n["id"] for n in nodes] == [
         "intake", "issue-lanes-impl", "issue-lanes-verify", "issue-lanes-final", "delivery",
     ]
+
+
+@pytest.mark.parametrize("template,author", [("zf-prd-v5.yaml", "planner"), ("zf-prd-v5.2.yaml", "orchestrator")])
+def test_prd_recommendation_uses_compiled_plan_author(template, author):
+    from zf.web.main_bot_prd import _prd_routing
+
+    config = load_config(Path(__file__).parents[1] / template)
+    for approved in (False, True):
+        rec = _prd_routing("Review checkout expiry", config, approved=approved)
+        assert rec["recommended_plan_mode"] == "full"
+        assert rec["recommended_plan_role"] == author
+    fast = _prd_routing("- AC-1: Expired sessions fail.", config, approved=True)
+    assert (fast["recommended_plan_mode"], fast["recommended_plan_role"]) == ("task_map_only", "orchestrator")

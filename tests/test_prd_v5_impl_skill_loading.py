@@ -18,15 +18,17 @@ def test_v5_impl_handoff_loading_and_explicit_git_binding(tmp_path, template):
         build_skill_lock_entries(project_root=root, state_dir=tmp_path, role=role, config=config)
         for role in roles
     ]
-    assert len(roles) == 29
+    legacy = template == "zf-prd-v5.yaml"
+    assert len(roles) == (29 if legacy else 28)
     names = {entry.name for group in entries for entry in group}
     assert "zf-project-suggest" in names and "zf-cr" not in names
-    assert len(names) == 11
-    assert sum(map(len, entries)) == 29
+    assert ("zf-yoke-planner-role-context" in names) == legacy
+    assert len(names) == (11 if legacy else 10)
+    assert sum(map(len, entries)) == len(roles)
     required = {role.instance_id: [e.name for e in group if e.auto_inject] for role, group in zip(roles, entries)}
     assert required["risk_critic"] == ["zf-project-suggest"]
     assert required["plan-critic"] == ["zf-yoke-critic-role-context"]
-    assert sum(map(len, required.values())) == 21
+    assert sum(map(len, required.values())) == (21 if legacy else 20)
     for role, group in zip(roles, entries):
         if role.instance_id.startswith("dev-lane-"):
             assert len(group) == 1

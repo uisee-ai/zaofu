@@ -27,6 +27,12 @@ def test_section_rendered_with_objective_and_clauses() -> None:
 
 
 def test_role_specific_goal_clauses_do_not_cross_stage_boundaries() -> None:
+    for author, expected in (("orchestrator", "OA 规划职责"), ("planner", "Planner/Synth 职责")):
+        plan = "\n".join(goal_briefing_section(
+            _events(), config=_cfg(), role=author, stage="prd-plan", output_profile="workflow-read",
+        ))
+        assert expected in plan and "不实施产品代码" in plan
+
     judge = "\n".join(goal_briefing_section(
         _events(), config=_cfg(), role="judge-1", stage="thin-judge",
         output_profile="thin-judge-goal-closure",
