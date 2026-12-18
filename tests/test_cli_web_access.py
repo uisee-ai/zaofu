@@ -51,6 +51,8 @@ def test_login_page_serves_public_art_but_keeps_other_resources_private(launch):
     with TestClient(launch(), follow_redirects=False) as client:
         page = client.get("/", headers={"accept": "text/html"})
         assert 'href="/favicon.ico"' in page.text
+        assert f'name="username" value="{LocalAccount.username}"' in page.text
+        assert 'name="password" type="password" autocomplete="current-password" required>' in page.text
         assert "img-src 'self'" in page.headers["content-security-policy"]
         icon = client.get("/favicon.ico")
         assert icon.status_code == 200
@@ -79,7 +81,7 @@ def test_cli_launch_access_controls_real_task_creation(launch, tmp_path, capsys,
         assert client.get("/readyz").json() == {"ok": True}
         assert client.get("/api/workspace/onboarding").status_code == 401
         assert client.get("/health").status_code == 401
-        assert "登录本地工作区" in client.get("/?page=project", headers={"accept": "text/html"}).text
+        assert "登录工作区" in client.get("/?page=project", headers={"accept": "text/html"}).text
         font = client.get("/auth/local/geist-latin.woff2")
         assert font.headers["content-type"] == "font/woff2" and font.content.startswith(b"wOF2")
         assert client.get("/auth/local/other.woff2").status_code == 401
