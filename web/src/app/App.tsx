@@ -681,10 +681,10 @@ export function App() {
   }, [sessionMode, welcomeAttempt]);
   useLayoutEffect(() => {
     if (!sessionMode) return;
-    configureDashboardSession(window.localStorage, sessionMode);
+    configureDashboardSession(window.localStorage, sessionMode, webSessionStatus?.local_account);
     window.dispatchEvent(new Event("zf:dashboard-session-ready"));
     setWebActionTokenPresent(Boolean(storedWebActionToken()));
-  }, [sessionMode]);
+  }, [sessionMode, webSessionStatus?.local_account]);
   const [orchestratorFocusSignal, setOrchestratorFocusSignal] = useState(0);
   const [liveState, setLiveState] = useState<LiveState>("connecting");
   const [error, setError] = useState<string | null>(null);

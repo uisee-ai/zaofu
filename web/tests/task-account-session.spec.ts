@@ -11,9 +11,9 @@ test("password login authorizes a task conversation and logout revokes it", asyn
   const beforeLogin = await page.request.get("/api/web-session");
   expect(beforeLogin.status()).toBe(401);
   await page.goto("/?page=board&task=TASK-TRAIN");
-  await page.getByLabel("用户名").fill("zaofu");
-  await page.getByLabel("密码", { exact: true }).fill(readFileSync(passwordFile!, "utf8").trim());
-  await page.getByRole("button", { name: "登录", exact: true }).click();
+  await expect(page.getByLabel(/^(Username|用户名)$/)).toHaveValue("zaofu");
+  await page.getByLabel(/^(Password|密码)$/).fill(readFileSync(passwordFile!, "utf8").trim());
+  await page.getByRole("button", { name: /^(Sign in|登录)$/ }).click();
 
   const reader = page.getByRole("region", { name: "任务详情" });
   await expect(reader.getByRole("heading", { level: 1 })).toContainText("checkpoint", { timeout: 30_000 });
@@ -104,5 +104,5 @@ test("password login authorizes a task conversation and logout revokes it", asyn
   expect(logout.ok()).toBeTruthy();
   const denied = await page.request.post(response.url(), { headers: { Origin: origin }, data: response.request().postDataJSON() });
   expect(denied.status()).toBe(401);
-  await expect(page.getByRole("button", { name: "登录", exact: true })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("button", { name: /^(Sign in|登录)$/ })).toBeVisible({ timeout: 20_000 });
 });

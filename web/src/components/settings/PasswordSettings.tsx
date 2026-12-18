@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
+import { returnToLocalSignIn } from "../../api/dashboardLaunch";
 import { useUiPreferences } from "../../app/UiPreferences";
 
 export function PasswordSettings({ writable }: { writable: boolean }) {
@@ -22,7 +23,8 @@ export function PasswordSettings({ writable }: { writable: boolean }) {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ current: data.get("current"), password: data.get("password") }),
       });
-      if (response.ok || response.status === 401) { window.location.replace("/"); return; }
+      if (response.ok) { returnToLocalSignIn(); return; }
+      if (response.status === 401) { window.location.reload(); return; }
       const body = await response.json();
       setError(body.error || t("Could not change password."));
     } catch { setError(t("Could not change password.")); }

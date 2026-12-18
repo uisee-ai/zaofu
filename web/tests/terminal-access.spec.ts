@@ -140,7 +140,7 @@ test("a revoked terminal WebSocket checks the login session and returns to the s
   });
   const { open } = await setup(page, "local_account");
   await page.route(url => url.pathname === "/", route => expired && route.request().isNavigationRequest()
-    ? route.fulfill({ contentType: "text/html; charset=utf-8", body: "<h1>登录本地工作区</h1>" })
+    ? route.fulfill({ contentType: "text/html; charset=utf-8", body: "<h1>登录工作区</h1>" })
     : route.continue());
   await page.route("**/api/web-session", route => expired
     ? route.fulfill({ status: 401, headers: { "X-ZF-Login": "required" }, json: { error: "local_login_required" } })
@@ -149,7 +149,8 @@ test("a revoked terminal WebSocket checks the login session and returns to the s
     json: { subprotocol: "zf-terminal-v1", ticket: "one-use-fixture" },
   }));
   await open();
-  await expect(page.getByRole("heading", { name: "登录本地工作区" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "登录工作区" })).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem("zf.localSessionSeen"))).toBe("1");
   expect(new URL(page.url()).searchParams.get("project")).toBe("ui-review");
 });
 
