@@ -199,7 +199,7 @@ class TmuxReadinessMixin:
 
     def _interactive_prompt_blocker(self, role_name: str) -> str:
         try:
-            screen = self.tmux.capture_pane(role_name, lines=40)
+            screen = self.tmux.capture_pane(role_name, lines=0)
         except Exception:
             return ""
         launch = self._launch_records.get(role_name, {})

@@ -1740,6 +1740,9 @@ def expand_prd_flow(params: dict) -> dict[str, Any]:
 
     discovery_disabled_by_surface = (
         change_surface in {"library", "backend_library"}
+        # Scoped Readers submit partial observations. Blocking acceptance still needs an assembler.
+        and not (task_pipeline and task_pipeline.get("mode") == "blocking"
+                 and _product_acceptance_mode_param(params) == "blocking")
         and "postVerifyDiscovery" not in params
         and "post_verify_discovery" not in params
     )

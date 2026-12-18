@@ -80,10 +80,14 @@ def live_provider_interactive_prompt_marker(transport: Any, role_name: str) -> s
     Watchdogs can defer destructive recovery while the existing Pane Probe
     surfaces the external action. Missing/dead panes retain normal recovery.
     """
+    from zf.runtime.transport import CompositeTransport, TmuxTransport
+
     try:
         if not transport.is_alive(role_name):
             return ""
-        screen = transport.capture_log(role_name, lines=40)
+        adapter = transport.for_role(role_name) if isinstance(transport, CompositeTransport) else transport
+        # tmux -S 0 captures the visible pane without already answered prompts in scrollback.
+        screen = adapter.capture_log(role_name, lines=0 if isinstance(adapter, TmuxTransport) else 40)
     except Exception:
         return ""
     return provider_interactive_prompt_marker(str(screen))
