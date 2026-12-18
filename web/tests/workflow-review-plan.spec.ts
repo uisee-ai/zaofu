@@ -89,7 +89,7 @@ test("approval rechecks request revision, expired PRDs disable actions and termi
   await page.evaluate(() => dispatchEvent(new Event("online")));
   await expect(page.locator(".workflow-proposal-notice.tone-error").filter({ hasText: "PRD approval changed" })).toBeVisible();
   await expect(submit).toBeDisabled();
-  await page.getByRole("button", { name: "Refresh workflows" }).click();
+  await page.getByRole("button", { name: "刷新工作流", exact: true }).click();
   await expect(submit).toBeEnabled();
   detail.lifecycle = { submitted: true, run_started: true, terminal: "run.failed" };
   detail.result.status = "failed";

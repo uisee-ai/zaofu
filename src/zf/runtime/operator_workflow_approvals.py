@@ -52,10 +52,13 @@ def project_workflow_approval_event(
             requirement = hydrate_workflow_requirement(state_dir, body)
         except (WorkflowRequestError, OSError, ValueError):
             return True
+        binding = requirement.get("task_input_binding")
+        task_id = str(binding.get("task_id") or "") if isinstance(binding, dict) else ""
         summary = str(requirement.get("objective") or "Review the workflow before execution.")
         put_inbox_item(items, key, {
             "id": key, "kind": "approval", "reviewable": True,
             "owner_route": "workflow_proposal", "status": "pending",
+            **({"task_id": task_id} if task_id else {}),
             "title": "Workflow approval", "summary": summary,
             "request_id": request_id, "revision": revision,
             "approval_ref": f"workflow:{request_id}:r{revision}",

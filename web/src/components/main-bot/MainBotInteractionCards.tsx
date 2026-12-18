@@ -50,6 +50,7 @@ function optionRouteMeta(
   optionId: string,
 ): {
   routeId: string;
+  submitAction: string;
   taskId: string;
   mode: string;
   objective: string;
@@ -72,6 +73,7 @@ function optionRouteMeta(
     const payload = asRecord(effect.payload ?? rec.submit_payload ?? rec.payload);
     return {
       routeId: text(payload.route_id) || text(rec.route_id),
+      submitAction: text(effect.action) || text(rec.submit_action) || text(req.submit_action),
       taskId: text(payload.task_id) || text(req.task_id),
       mode: (text(effect.mode) || text(rec.submit_mode) || text(req.submit_mode)).toLowerCase(),
       objective: text(payload.objective),
@@ -79,7 +81,7 @@ function optionRouteMeta(
       configDigest: text(payload.config_digest) || text(req.config_digest),
     };
   }
-  return { routeId: "", taskId: text(req.task_id), mode: "", objective: "", parameters: {}, configDigest: text(req.config_digest) };
+  return { routeId: "", submitAction: text(req.submit_action), taskId: text(req.task_id), mode: "", objective: "", parameters: {}, configDigest: text(req.config_digest) };
 }
 
 function proposalDetailRows(item: MainBotActionProposalCardItem): Array<[string, string]> {
@@ -238,6 +240,8 @@ function AskUserPlanCard({
                 className={`mb-plan-option ${selected ? "selected" : ""}`}
                 data-testid={`mb-plan-option-${opt.id}`}
                 data-route-id={meta.routeId || undefined}
+                data-option-id={opt.id}
+                data-submit-action={meta.submitAction || undefined}
                 onClick={() => {
                   const nextIds = currentQuestion.multiSelect
                     ? selected

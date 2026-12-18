@@ -43,6 +43,9 @@ function Evidence({run, close, download, team, trees}: {team: AgentTeam; trees:C
     edit:l("修改状态","Edit status"), seed: l("创建工单","Create"), filter: l("组合筛选","Filter"),
     clear: l("清除筛选","Clear"), reload: l("刷新","Reload")};
   const [index, setIndex] = useState(()=>{
+    if (run.status==="fallback") {
+      return Math.max(0, run.attempts?.findIndex(a=>a.mode==="fallback" && a.status==="passed") ?? -1);
+    }
     if (run.status!=="failed") return 0;
     return Math.max(0,run.attempts?.findIndex(a=>a.status==="failed") ?? -1);
   });
@@ -66,13 +69,18 @@ function Evidence({run, close, download, team, trees}: {team: AgentTeam; trees:C
   return <dialog className="zt-walk zb-proof" ref={dialog} onClose={close} aria-label={l("浏览器验证回执","Browser receipt")}>
     <header className="zb-top">
       <div><small>{l("浏览器验证","Browser check")}　/　{provider(run.backend)}</small>
-        <h2>{title} <span className="zt-status" data-tone={run.status==="passed"?"done":run.status==="failed"?"error":""}>
+        <h2>{title} <span className="zt-status" data-tone={run.status==="passed"?"done":run.status==="failed"?"error":run.status==="fallback"?"wait":""}>
           {l(states[run.status]||run.status,run.status)}</span></h2></div>
       {run.digest && <button data-testid="browser-html" onClick={download}><Download size={15}/>HTML</button>}
       <button onClick={close} aria-label={l("关闭","Close")}><X size={16}/></button>
     </header>
     <small>{tree?.branch || tree?.name || run.binding.checkout_id} · {run.binding.head.slice(0,8)} · {run.calls?.length ?? 0} MCP</small>
     {run.stale && <p className="zb-alert" role="alert">{l("工作树或策略已变化，仅供查阅。","Checkout or policy changed. Historical evidence only.")}</p>}
+    {run.status==="fallback" && <div className="zb-fallback" role="status">
+      <strong>{l("备用浏览器已完成验证","Fallback check passed")}</strong>
+      <span>{l("主浏览器未启动，模型没有执行操作。可查看备用结果和独立回放。",
+        "The primary browser could not start. No model actions ran. Review the fallback and independent replay below.")}</span>
+    </div>}
     <div className="zb-tabs">{run.attempts?.map((a,i)=>
       <button key={a.mode} aria-pressed={index===i} onClick={()=>{setIndex(i);select("");play(false);}}>
         {a.mode==="model" ? l("模型操作","Model") : a.mode==="fallback" ? l("备用接替","Fallback") : l("独立重放","Replay")}
@@ -95,11 +103,12 @@ function Evidence({run, close, download, team, trees}: {team: AgentTeam; trees:C
             <small title={step.dataHash}>{step.elapsed_ms} ms · SHA-256 {step.dataHash.slice(0,10)}</small></div>
         </>}
         {last?.mediaError && <small>{l("录屏不可用","Recording unavailable")}</small>}
-        {!step && <p>{attempt?.reason || l("暂无步骤截图","No step captured")}</p>}
+        {!step && <p className="zb-empty">{attempt?.reason || l("暂无步骤截图","No step captured")}</p>}
       </section>
       <aside>
         <div className="zt-row"><strong>{l("验证步骤","Steps")}</strong>
-          <small>{steps.filter(s=>s.ok).length} / 4 {l("通过","passed")}</small></div>
+          <small>{steps.length ? <>{steps.filter(s=>s.ok).length} / 4 {l("通过","passed")}</>
+            : l("未执行","No steps run")}</small></div>
         <div className="zb-tabs zb-steps">{steps.map((s,i)=>
           <button data-testid="browser-step" data-ok={s.ok} key={s.op} aria-pressed={step===s}
             onClick={()=>{select(s.op);play(false);}}>
@@ -110,7 +119,7 @@ function Evidence({run, close, download, team, trees}: {team: AgentTeam; trees:C
         {steps.some(s=>!s.ok) && <p className="zb-alert">{spec ? l("页面与预期不符，请核对步骤和截图。","Review the step against the captured page.") :
           persistence ? l("刷新前后的工单内容或状态不符合预期。","The ticket or persisted state did not match.") :
           l("核对两个筛选条件和工单数量，预期为 2 → 1 → 2 → 2。","Check both filters and the expected counts 2 → 1 → 2 → 2.")}</p>}
-        {attempt && <small>{attempt.version} · {(attempt.duration_ms/1000).toFixed(1)} s</small>}
+        {attempt && <small>{attempt.version && attempt.version+" · "}{(attempt.duration_ms/1000).toFixed(1)} s</small>}
       </aside>
     </div>
     {canRepair && <RepairBrief persistence={persistence} team={team} tree={tree}

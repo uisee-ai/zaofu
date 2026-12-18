@@ -49,8 +49,10 @@ class Pane:
     def clear_input(self, role):
         self.inputs.append("clear")
 
-    def send_paste(self, role, prompt):
+    def send_paste(self, role, prompt, *, before_submit=None):
         self.inputs.append(prompt)
+        if before_submit:
+            before_submit()
 
 
 def test_quota_model_chooser_is_not_a_passive_warning():
@@ -137,3 +139,39 @@ def test_existing_interactive_blockers_also_prevent_dispatch(screen):
         TmuxTransport(pane).send_task("planner", Path("briefing.md"), "new task",
                                       context=DispatchContext(backend="codex"))
     assert pane.inputs == []
+
+
+@pytest.mark.parametrize("screen", [
+    "Folder access\n  /tmp/task\nTrust this folder? Codex can read, edit, and run files here.\n"
+    "› 1. Trust and continue\n  2. Back to Agent Command Center\n  enter continue · esc back",
+    "Trust this\nfolder? Codex can read files here.\n› 1. Trust and continue",
+    "  1. Trust and continue\n› 2. Back to Agent Command Center",
+])
+def test_codex_folder_access_blocks_launch_and_reused_panes(screen):
+    pane = Pane(screen)
+    transport = TmuxTransport(pane)
+    assert not transport.wait_ready("writer", "›", timeout=1)
+    assert transport.readiness_diagnostics("writer")["failure_class"] == "provider_trust_interactive"
+    with pytest.raises(TmuxError):
+        transport.send_task("writer", Path("briefing.md"), "task", context=DispatchContext(backend="codex"))
+    assert not pane.inputs
+
+
+def test_codex_folder_access_words_in_a_normal_message_do_not_block_dispatch():
+    assert not provider_interactive_prompt_marker("Explain the Trust and continue option.\n› Ask Codex")
+
+
+def test_codex_trust_dialog_during_paste_withholds_enter():
+    class LatePrompt(Pane):
+        def send_paste(self, role, prompt, *, before_submit=None):
+            self.inputs.append(prompt)
+            self.screen = "Folder access\n› 1. Trust and continue"
+            before_submit()
+            self.inputs.append("enter")
+
+    pane = LatePrompt("› Ask Codex to do anything")
+    transport = TmuxTransport(pane)
+    with pytest.raises(TmuxError):
+        transport.send_task("writer", Path("briefing.md"), "task", context=DispatchContext(backend="codex"))
+    assert pane.inputs == ["clear", "task"]
+    assert transport.readiness_diagnostics("writer")["input_not_sent"] is False

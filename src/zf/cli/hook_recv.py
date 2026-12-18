@@ -851,6 +851,8 @@ def run(args: argparse.Namespace) -> int:
         except Exception:
             pass
 
+    # Ledger compaction must never remove inputs used for policy decisions.
+    # Keep the original arguments in memory and persist the slim projection only.
     guard_payload = (
         {**event_payload, "tool_input": raw_tool_input}
         if "tool_input" in payload
@@ -872,7 +874,7 @@ def run(args: argparse.Namespace) -> int:
 
     reader_guard_exit = _evaluate_reader_readonly_guard(
         config=config, state_dir=state_dir, project_root=project_root,
-        event_type=args.event, actor=actor, event_payload=event_payload,
+        event_type=args.event, actor=actor, event_payload=guard_payload,
         event_log=event_log, event_writer=event_writer, causation_id=causation_id,
         should_check_actor=_should_check_causation, active_task_id_for_actor=_active_task_id_for_actor,
     )
@@ -884,7 +886,7 @@ def run(args: argparse.Namespace) -> int:
         project_root=project_root,
         event_type=args.event,
         actor=actor,
-        event_payload=event_payload,
+        event_payload=guard_payload,
         event_log=event_log,
         event_writer=event_writer,
         causation_id=causation_id,
@@ -898,7 +900,7 @@ def run(args: argparse.Namespace) -> int:
         state_dir=state_dir,
         event_type=args.event,
         actor=actor,
-        event_payload=event_payload,
+        event_payload=guard_payload,
         event_log=event_log,
         event_writer=event_writer,
         causation_id=causation_id,

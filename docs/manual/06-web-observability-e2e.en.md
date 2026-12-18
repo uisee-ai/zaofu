@@ -36,6 +36,10 @@ Channel/Kanban Agent provider operations.
 Select the Project at the top. Project scopes every Task, Run, Channel, and projection. Before acting,
 confirm that the Project name, Live state, and URL query changed together.
 
+Press `Ctrl+K` or `Cmd+K` to search from the Command Palette. Press `Esc` to
+dismiss it and return keyboard focus to the previous control. If a Task was
+open, its details stay open.
+
 ## 2. Workspace: Daily Operations
 
 Workspace answers “what do I need to do?”:
@@ -53,6 +57,8 @@ In **Automations**, **New schedule** opens an Agent task by default. From **Work
 New report templates suggest 09:00 daily for Daily brief, Fridays at 17:00 for Weekly review, and every 60 minutes for Project monitor. Confirm the timezone and upcoming times before enabling. Filter **Executions** by task, scheduled date and status. The overview covers all matching records. The success rate counts completed and failed executions. Pending proposals and dispatched tasks are shown separately. A dash indicates missing usage data.
 
 Saved report tasks remain in **All tasks**. Pausing preserves work in flight. Resume starts from now. Run now keeps the original cadence. Deletion retains history. Expand **Executions → Earlier reports** to read saved summaries from other sources over the last 14 days. Reports run through Schedules appear once in the execution list. Older links using `page=automations` still work.
+
+Execution details show the UTC offset at each scheduled time. During the fall clock change, use the offset to tell the two occurrences of a local time apart. The next 24 hours exclude slots before the schedule takes effect.
 
 The writable Dashboard runs the project timer even with the page closed. Use `zf workflow schedule --serve` in the project for a standalone timer or `zf workflow schedule --tick` for one reconciliation. Both share claims. With both stopped, missed times are reconciled on restart. Check receipts, skipped windows and revisions under **Executions**. Reconcile unknown outcomes before trying again. Retry failed delivery independently.
 
@@ -263,6 +269,8 @@ The global terminal and the terminal in chat share your Dashboard sign-in. Read-
 
 If the terminal rejects your session, check that the Dashboard and terminal requests reach the same service, then select **Reconnect**. Reconnecting requests a fresh ticket for an existing terminal. If creation or takeover failed, check the terminal list before trying that action again. When your sign-in expires, the Dashboard returns to the login page.
 
+A Web takeover returns HTTP 409 while another writer holds the role. Wait for the current turn or local takeover to end before trying again. When releasing a role takeover through the API, send the positive integer `lease_generation` from the grant as `expected_generation`. An invalid or missing value returns HTTP 400. If the lease changed or was released, HTTP 409 leaves the current owner unchanged. Check the active session before requesting another takeover.
+
 ### Send follow-ups during a reply
 
 The composer has one primary button. Click ↑ to send. During a reply the empty composer shows ■ to stop. Typing or attaching a file brings back ↑. Esc stops the turn and keeps the draft. Open menus and input methods handle keys first.
@@ -276,6 +284,7 @@ The composer has one primary button. Click ↑ to send. During a reply the empty
 ### Inspect a reply and its changes
 
 - Follow the status above a reply. Elapsed time starts with the first execution attempt and includes later waits and retries. Select the duration to inspect the operations. A request for approval, an interruption and a failure have distinct labels.
+- After a failed reply, choose **Add to draft** to put the previous question before any unsent text. Review the draft and send it when ready. If the Ask sandbox did not start, run `zf doctor provider --backend codex` on the host and resolve the reported issue first.
 - Select **View changes** below a reply to compare the snapshots taken before and after that turn. Reading a file does not count as an edit. Binary changes contribute to file counts only. The summary requires both snapshots.
 - Hover the original question or focus its actions with the keyboard and select **Edit from here**. Without a matching snapshot you can only return the prompt to the composer. To save a snapshot manually, open **⋯ → Snapshot history**.
 - Expand **Workflow steps** on the delivery card to see up to 24 recent steps. Only role instances with evidence of execution count as active. The workflow may still be running when the reply ends.
@@ -314,6 +323,10 @@ Open the chat sidebar and choose **Operations**. Check the branch and worktree b
 
 Both people need project access. In the original conversation and worktree, open **Handoff** and identify each browser. The writer reserves writes, enters the recipient’s browser ID and describes the next step. Finish active turns, queues, terminals, services and tests before offering a handoff. The recipient refreshes and reviews the goal, directory, changes and checks before accepting. Refresh the offer after changes. The lock covers controlled Web writes. Approval rights stay separate. External editors and CLIs remain independent. Release or transfer ownership before switching browsers or clearing site data.
 
+For an IssueFlow handoff, check the files and task type before confirming. After the task is created, the original composer becomes a read-only notice. Open the task from that notice to prepare the workflow for review. Transferring the changes does not approve execution. For uncommitted changes, set `runtime.workdirs.enabled` to `true` and `runtime.workdirs.mode` to `worktree` in `zf.yaml`. Preparation checks these settings before requesting a proposal so the writer can restore the patch in an isolated checkout.
+
+If the project runtime fails to start after approval, the workflow page marks the request as blocked. Check the startup log before attempting recovery. The original approval is preserved.
+
 At widths up to 920 pixels, threads and Operations each use the chat area. Press Escape or close the panel to return to the preserved draft. Review suggestions before sending them.
 
 Read-only analysis uses the model and effort selected in chat. Recompute advice after changing either setting. In Past checks, expand a verified repair and choose **Compare with current worktree**. The failed attempt, passing rerun and repair diff must still be available. Review the suggested retest against the current version and environment. Earlier success cannot establish a new result.
@@ -343,6 +356,8 @@ POST JSON to that URL. Match the first five fields exactly and replace the place
 ```
 
 Use `passed`, `failed` or `needs_input`. Missing summaries or source references return 422. Supply the missing evidence and retry. Identical callbacks count once. Conflicting results return 409. Refresh CI to investigate failures. The callback updates the original check only. Repair, approval and release require separate actions.
+
+The CI panel shows registration and result times. For **Evidence needed**, resend the same check with both `summary` and `source_ref`, then refresh the panel.
 
 #### Report a check from GitHub Actions
 

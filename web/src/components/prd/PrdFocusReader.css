@@ -156,16 +156,24 @@ dialog.prd-focus {
 .prd-focus-warning { color: var(--warn-strong); font-size: var(--text-14); margin-bottom: 18px; }
 .prd-delta :is(del,ins) {
   display: block;
-  white-space: pre-wrap;
+  text-decoration: none;
   font-family: var(--font-sans);
   font-size: .95em;
   padding: 9px 14px;
   min-height: 2em;
-  border-radius: 9px;
-  margin: 8px 0;
+  border-inline-start: 3px solid var(--delta-accent);
+  margin: 14px 0;
+  background: var(--canvas);
 }
-.prd-delta del { background: var(--err-subtle); color: var(--err-strong); }
-.prd-delta ins { background: var(--ok-subtle); color: var(--ok-strong); text-decoration: none; }
+.prd-delta del { --delta-accent: var(--err-strong); }
+.prd-delta ins { --delta-accent: var(--ok-strong); }
+.prd-delta :is(del,ins)::before {
+  content: attr(data-label);
+  display: block;
+  color: var(--delta-accent);
+  margin-bottom: 6px;
+  font: 600 var(--text-13) var(--font-sans);
+}
 .prd-focus .prd-context { margin: 4px 0; border-color: var(--line); }
 .prd-focus .prd-quote { color: var(--text-secondary); min-height: 28px; padding: 4px 8px; }
 .prd-focus .prd-selection {
@@ -221,5 +229,8 @@ dialog.prd-focus {
 @media (max-width: 480px) {
   .prd-focus .prd-focus-top { padding-inline: 4px; }
   .prd-focus .prd-focus-meta { padding-right: 5px; }
-  .prd-focus-views { gap: 2px; }
+  .prd-focus-views { gap: 2px; flex-wrap: wrap; }
+  .prd-focus-views button { padding: 5px 7px; }
+  .prd-focus .prd-focus-tools { align-items: flex-start; }
+  .prd-focus .prd-focus-actions span { width: auto; margin-right: auto; }
 }

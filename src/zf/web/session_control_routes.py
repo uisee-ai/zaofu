@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -282,12 +283,22 @@ def build_session_control_router(
 
         payload = data if isinstance(data, dict) else {}
         owner = str(payload.get("owner") or "human_terminal").strip() or "human_terminal"
+        if owner == "kernel":
+            return JSONResponse({"ok": False, "error": "kernel is a reserved owner"}, status_code=400)
         reason = str(payload.get("reason") or "").strip()
         task_id = str(payload.get("task_id") or "").strip()
 
         ctx = resolve_ctx(project_id)
         registry = RoleSessionRegistry(Path(ctx.state_dir) / "role_sessions.yaml", Path(ctx.project_root))
-        with registry._locked():
+        with ExitStack() as guard:
+            try:
+                guard.enter_context(registry.writer_lock(role_instance))
+            except TimeoutError:
+                return JSONResponse(
+                    {"ok": False, "error": "Role has an active writer. Wait for the turn or takeover to end."},
+                    status_code=409,
+                )
+            guard.enter_context(registry._locked())
             if registry.path.exists():
                 registry._load()
             meta = registry._meta.setdefault(role_instance, {})
@@ -352,6 +363,11 @@ def build_session_control_router(
 
         payload = data if isinstance(data, dict) else {}
         expected_gen = payload.get("expected_generation")
+        if type(expected_gen) is not int or expected_gen <= 0:
+            return JSONResponse(
+                {"ok": False, "error": "expected_generation must be a positive integer"},
+                status_code=400,
+            )
         task_id = str(payload.get("task_id") or "").strip()
 
         ctx = resolve_ctx(project_id)
@@ -362,7 +378,12 @@ def build_session_control_router(
             meta = registry._meta.setdefault(role_instance, {})
             existing = meta.get("takeover_lease") if isinstance(meta.get("takeover_lease"), dict) else {}
             current_gen = int(existing.get("lease_generation") or 0)
-            if expected_gen is not None and int(expected_gen) != current_gen:
+            if existing.get("write_owner", "kernel") == "kernel":
+                return JSONResponse(
+                    {"ok": False, "error": "no active takeover", "lease": _lease_projection(role_instance, meta)},
+                    status_code=409,
+                )
+            if expected_gen != current_gen:
                 return JSONResponse(
                     {
                         "ok": False,

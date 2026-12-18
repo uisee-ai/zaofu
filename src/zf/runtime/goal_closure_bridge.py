@@ -331,6 +331,20 @@ class GoalClosureBridgeMixin:
         candidate_child_authorities: dict[str, dict] = {}
         product_report: dict = {}
         product_report_descriptor: dict = {}
+        reader_controls = []
+        spec = product_acceptance.get("spec") or {}
+        target = str(identity.get("candidate_head_commit") or "")
+        candidate_ref = _resolve_candidate_ref(
+            events, workflow_run_id=workflow_run_id, target_commit=target, payload=payload,
+        )
+        report_identity = {
+            "workflow_run_id": workflow_run_id,
+            "task_map_generation": str(identity.get("task_map_generation") or ""),
+            "candidate_ref": candidate_ref,
+            "target_commit": target,
+            "product_acceptance_spec_ref": str(product_acceptance.get("spec_ref") or ""),
+            "product_acceptance_spec_digest": str(product_acceptance.get("spec_digest") or ""),
+        }
         source_types = {item.id: item.type for item in events}
         for event in reversed(events):
             if event.type != "workflow.call.result.admitted" or not isinstance(event.payload, dict):
@@ -385,6 +399,8 @@ class GoalClosureBridgeMixin:
             if batch and event.id not in selected:
                 history.append((ref_text, digest))
                 continue
+            if batch and event.id in batch["readers"]:
+                reader_controls.append(envelope.get("control_result") or {})
             remaining.discard(event.id)
             admitted_index += 1
             admitted_refs.append(ref_text)
@@ -482,49 +498,16 @@ class GoalClosureBridgeMixin:
                 and str(body.get("product_acceptance_report_digest") or "")
             ):
                 candidate_descriptor = {
-                    "ref": str(body.get("product_acceptance_report_ref") or ""),
-                    "sha256": str(
-                        body.get("product_acceptance_report_digest") or ""
-                    ),
+                    "ref": str(body["product_acceptance_report_ref"]),
+                    "sha256": str(body["product_acceptance_report_digest"]),
                 }
                 try:
-                    from zf.runtime.product_acceptance import (
-                        validate_product_acceptance_report,
-                    )
+                    from zf.runtime.product_acceptance import validate_product_acceptance_report
 
-                    hydrated_report = hydrate_sidecar_ref(
-                        self.state_dir,
-                        candidate_descriptor,
-                    ).payload
+                    hydrated_report = hydrate_sidecar_ref(self.state_dir, candidate_descriptor).payload
                     if not isinstance(hydrated_report, dict):
                         continue
-                    validate_product_acceptance_report(
-                        hydrated_report,
-                        spec=dict(product_acceptance.get("spec") or {}),
-                        expected={
-                            "workflow_run_id": workflow_run_id,
-                            "task_map_generation": str(
-                                identity.get("task_map_generation") or ""
-                            ),
-                            "candidate_ref": _resolve_candidate_ref(
-                                events,
-                                workflow_run_id=workflow_run_id,
-                                target_commit=str(
-                                    identity.get("candidate_head_commit") or ""
-                                ),
-                                payload=payload,
-                            ),
-                            "target_commit": str(
-                                identity.get("candidate_head_commit") or ""
-                            ),
-                            "product_acceptance_spec_ref": str(
-                                product_acceptance.get("spec_ref") or ""
-                            ),
-                            "product_acceptance_spec_digest": str(
-                                product_acceptance.get("spec_digest") or ""
-                            ),
-                        },
-                    )
+                    validate_product_acceptance_report(hydrated_report, spec=spec, expected=report_identity)
                 except (OSError, ValueError):
                     continue
                 product_report = dict(hydrated_report)
@@ -541,12 +524,6 @@ class GoalClosureBridgeMixin:
         add_historical_judge_inputs(self.state_dir, events, identity, admitted_refs, add_descriptor)
 
         planning_result_ref = str(payload.get("task_map_ref") or "").strip()
-        candidate_ref = _resolve_candidate_ref(
-            events,
-            workflow_run_id=workflow_run_id,
-            target_commit=str(identity.get("candidate_head_commit") or ""),
-            payload=payload,
-        )
         for event in reversed(events):
             body = event.payload if isinstance(event.payload, dict) else {}
             if not planning_result_ref and event.type in {"task_map.ready", "task_map.amended"}:
@@ -583,6 +560,31 @@ class GoalClosureBridgeMixin:
                     kind=kind,
                 )
         from zf.runtime.call_result_envelope import write_immutable_json_sidecar
+
+        if (batch and batch["discovery"] and not product_report_descriptor
+                and product_acceptance.get("required") and spec.get("candidate_reader_assignments")
+                and payload.get("flow_kind") == "refactor" and payload.get("source") == "module_parity_scan_bridge"):
+            from zf.runtime.candidate_reader_report import refactor_reader_report
+
+            by_id = {row.id: row for row in events}
+            freeze = by_id[batch["candidate_event_id"]]
+            publication = by_id[batch["publication"]]
+            try:
+                product_report = refactor_reader_report(
+                    self.state_dir, reader_controls, spec=spec, package_digest=package_digest,
+                    freeze_id=freeze.payload.get("candidate_snapshot_event_id") or freeze.id,
+                    fanout_id=publication.payload.get("fanout_id"),
+                    expected=report_identity,
+                )
+            except (ValueError, OSError) as exc:
+                raise JudgeAdmissionError(str(exc)) from exc
+            product_report_descriptor = write_immutable_json_sidecar(
+                self.state_dir, product_report, root="product-acceptance/reports",
+                kind="product_acceptance_report", schema_version=product_report["schema_version"],
+                created_by="refactor-parity-reader-batch", source_event_id=publication.id,
+            )
+            add_descriptor(ref=product_report_descriptor["ref"], digest=product_report_descriptor["sha256"],
+                           source_id="product-acceptance-report", kind="product_acceptance_report")
 
         provider_qualification = {
             "required": False,

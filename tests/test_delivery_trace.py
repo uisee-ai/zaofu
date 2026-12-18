@@ -1083,3 +1083,21 @@ def test_delivery_trace_projects_autoresearch_review_gate_cycle():
     assert cycle["review_gate"]["attempt_cap"] == 2
     assert cycle["review_gate"]["decision"] == "approve"
     assert ".zf/autoresearch/runs/r1/review-gate/closeout.json" in cycle["evidence_refs"]
+
+
+def test_workflow_ship_uses_kernel_pdd_when_no_task_or_feature_is_present():
+    tasks = {"T1": _task("T1", status="done", wave=1), "T2": _task("T2", status="done", wave=2)}
+    for origin, fields, shipped in [
+        ("kernel", {"pdd_id": "F-1"}, True),
+        ("kernel", {"pdd_id": "F-2"}, False),
+        ("worker", {"pdd_id": "F-1"}, False),
+        ("kernel", {"feature_id": "F-2", "pdd_id": "F-1"}, False),
+        ("kernel", {"task_id": "OTHER", "pdd_id": "F-1"}, False),
+    ]:
+        event = ZfEvent(type="ship.completed", id="ship", origin=origin,
+                        payload={**fields, "final_commit": "abc123"})
+        trace = build_delivery_trace(feature_id="F-1", generated_at=_NOW, tasks=tasks,
+                                     task_map=_task_map(), events=[(1, event)])
+        assert trace["ship"]["shipped"] is shipped
+        assert trace["ship"]["merge_ref"] == ("abc123" if shipped else "")
+        assert trace["ship"]["readiness"] == "ready"

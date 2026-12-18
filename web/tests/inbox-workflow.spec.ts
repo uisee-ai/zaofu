@@ -202,6 +202,7 @@ test("Inbox row read control acknowledges only its own item", async ({ page }) =
   await page.getByRole("button", { name: "Mark read: Report second" }).click();
   await expect(page.getByRole("button", { name: "Mark read: Report second" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Mark read: Report first" })).toBeVisible();
+  await expect(page.locator('[data-inbox-id="second"]')).toHaveAttribute("aria-pressed", "true");
   expect(reads).toEqual(["second"]);
   await page.setViewportSize({ width: 320, height: 844 });
   await page.locator('[data-inbox-id="first"]').click();
@@ -348,4 +349,60 @@ test("Owner questions remain answerable when candidate body is unavailable", asy
   await dialog.getByRole("textbox", { name: "Owner 答复内容" }).fill("SCOPE-01: retain the existing scope");
   await expect(dialog.getByRole("button", { name: "提交答复并重新规划", exact: true })).toBeEnabled();
   await expect(dialog.getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
+});
+
+for (const valid of [true, false]) test(`inline approval rechecks ${valid ? "matching" : "damaged"} evidence`, async ({ page }) => {
+  const item = { id: "item-1", kind: "plan_approval", status: "pending", title: "Export",
+    plan_id: "plan-1", created_event_id: "request-1", actionability: "human_required", preview: { available: true } };
+  const writes: string[] = [];
+  await page.route("**/api/projects/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (route.request().method() === "POST") {
+      writes.push(path.split("/").pop()!);
+      await route.fulfill({ json: { ok: true } });
+    } else if (path.endsWith("/operator/inbox")) {
+      await route.fulfill({ json: { items: [item], pending: [item], summary: { action_required_pending: 1 } } });
+    } else {
+      await route.fulfill({ json: { plan_id: item.plan_id, requested_event_id: item.created_event_id,
+        status: "pending", content_kind: "full_plan", markdown: "# Export", refs: {}, artifacts: [],
+        artifacts_error: valid ? "" : "task map mismatch", actions: { approve: "plan-approve" } } });
+    }
+  });
+  await page.goto("/tests/inbox-workflow.html?surface=inbox");
+  await page.locator(".inbox-reading-pane").getByRole("button", { name: "Approve", exact: true }).click();
+  if (valid) {
+    await expect.poll(() => writes).toEqual(["plan-approve"]);
+  } else {
+    await expect(page.getByRole("dialog").getByRole("alert")).toContainText("task map mismatch");
+    expect(writes).toEqual([]);
+  }
+});
+
+test("a stale approval stays visible inside the plan dialog and locks the resolved form", async ({ page }, info) => {
+  const item = { id: "item-1", kind: "plan_approval", status: "pending", title: "Export",
+    plan_id: "plan-1", created_event_id: "request-1", actionability: "human_required", preview: { available: true } };
+  let attempts = 0;
+  await page.route("**/api/projects/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (route.request().method() === "POST") {
+      attempts++;
+      await route.fulfill({ status: 409, json: { ok: false, status: "stale_decision", reason: "plan is not awaiting review" } });
+    } else if (path.endsWith("/operator/inbox")) {
+      const pending = attempts ? [] : [item];
+      await route.fulfill({ json: { items: pending, pending, summary: { action_required_pending: pending.length } } });
+    } else {
+      await route.fulfill({ json: { plan_id: item.plan_id, requested_event_id: item.created_event_id,
+        status: attempts ? "approved" : "pending", content_kind: "full_plan", markdown: "# Export",
+        refs: {}, artifacts: [], actions: { approve: "plan-approve" } } });
+    }
+  });
+  await page.goto("/tests/inbox-workflow.html?surface=inbox");
+  await page.locator(".inbox-reading-pane").getByRole("button", { name: "Preview", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Plan preview" });
+  await dialog.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(dialog.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
+  await page.screenshot({ path: info.outputPath("stale.png") });
+  await expect(dialog.getByRole("alert")).toContainText("This request is no longer pending");
+  await expect(dialog.getByPlaceholder("reject reason")).toBeDisabled();
+  expect(attempts).toBe(1);
 });

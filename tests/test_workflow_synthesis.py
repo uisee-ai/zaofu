@@ -1033,3 +1033,24 @@ def test_consumer_lock_contention_defers_without_reporting_failure(tmp_path):
             )
     assert before == [e.id for e in writer.event_log.read_all()]
     assert load_workflow_operation(writer.event_log, queued.operation_id)["status"] == "requested"
+
+
+def test_antigravity_oa_uses_configured_model_on_matching_provider(tmp_path):
+    config, state, writer, request = _context(tmp_path)
+    role = config.roles[0]
+    config.workflow.orchestration.oa_profile = role.instance_id
+    role.backend, role.model, role.model_reasoning_effort = "antigravity", "gemini-4-neon-high", "high"
+    calls = []
+
+    class Agent:
+        def run_turn(self, **kw):
+            calls.append(kw)
+            return SimpleNamespace(ok=True, reply=json.dumps(_result(request, "IssueFlow")))
+
+    run_workflow_synthesis(
+        state_dir=state, project_root=tmp_path, config=config, writer=writer,
+        request_id="req-synth", actor="test", backend="antigravity", agent=Agent(),
+    )
+    assert calls[0]["model"] == role.model
+    assert calls[0]["thinking_level"] == "high"
+    assert calls[0]["permission_profile"] == "read_only"

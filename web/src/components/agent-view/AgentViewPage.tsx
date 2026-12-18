@@ -125,6 +125,8 @@ export function AgentMonitor({
     ? projectCost.totalTokens
     : fleetMetrics.totalInputTokens + fleetMetrics.totalOutputTokens;
   const displayedCost = projectCost.hasUsage ? projectCost.totalUsd : fleetMetrics.totalCostUsd;
+  const metered = projectCost.hasUsage || displayedTokens > 0 || displayedCost > 0
+    || workers.some(agent => agent.cost?.entries);
   const agentsUnavailable = !metricsReady && !monitoring.loading && Boolean(monitoring.error);
   const agentsLoading = !metricsReady && !agentsUnavailable;
   const agentsUnknown = agentsLoading || agentsUnavailable;
@@ -462,8 +464,8 @@ export function AgentMonitor({
         />
         <RuntimeSummaryCard
           label={t("Tokens")}
-          value={!projectCost.hasUsage && !displayedTokens && !workers.some(agent => agent.cost?.entries) ? "—" : formatTokens(displayedTokens)}
-          meta={typeof metricsSnapshot?.cost_per_task === "number" && metricsSnapshot.cost_per_task > 0
+          value={!metered ? "—" : formatTokens(displayedTokens)}
+          meta={!metered ? t("No usage recorded") : typeof metricsSnapshot?.cost_per_task === "number" && metricsSnapshot.cost_per_task > 0
             ? `${formatUsd(displayedCost)} · $${metricsSnapshot.cost_per_task.toFixed(2)}/task${projectCost.precisionLabel ? ` · ${projectCost.precisionLabel}` : ""}`
             : `${formatUsd(displayedCost)}${projectCost.precisionLabel ? ` · ${projectCost.precisionLabel}` : ""}`}
           tone={displayedTokens || displayedCost

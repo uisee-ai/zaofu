@@ -3,10 +3,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { useKanbanModelSelection } from "./useKanbanModelSelection";
 import { kanbanEffortLabel } from "./kanbanModelSelection";
 
-export function KanbanModelMenu({ selection, disabled, catalogSupported, unlocked, onSwitchToCodex, onReauthorize }: {
+export function KanbanModelMenu({ selection, disabled, catalogSupported, unlocked, provider, onSwitchToCodex, onReauthorize }: {
   selection: ReturnType<typeof useKanbanModelSelection>;
   disabled?: boolean;
   catalogSupported: boolean;
+  provider?: { current: string; options: { id: string; title: string }[]; select: (id: string) => void };
   unlocked: boolean;
   onSwitchToCodex?: () => void;
   onReauthorize?: () => void;
@@ -52,7 +53,9 @@ export function KanbanModelMenu({ selection, disabled, catalogSupported, unlocke
     document.addEventListener("keydown", escape);
     return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", escape); };
   }, [open]);
-  const modelName = selection.selected?.label || selection.defaultModel || "Default";
+  const modelName = !catalogSupported && provider
+    ? provider.options.find(option => option.id === provider.current)?.title || provider.current
+    : selection.selected?.label || selection.defaultModel || "Default";
   const displayedEffort = selection.effort || selection.defaultEffort;
   const effortName = displayedEffort ? kanbanEffortLabel(displayedEffort) : "Auto";
   const levels = ["", ...selection.availableEfforts];
@@ -62,13 +65,20 @@ export function KanbanModelMenu({ selection, disabled, catalogSupported, unlocke
       <button ref={trigger} type="button" className="kanban-model-trigger" aria-label="Model and thinking effort"
         aria-haspopup="dialog" aria-expanded={open} disabled={disabled}
         onClick={() => { setView("effort"); setOpen((value) => !value); }}>
-        <span className="kanban-model-name">{modelName}</span><span className="kanban-effort-label">{effortName}</span>
+        <span className="kanban-model-name">{modelName}</span>{catalogSupported && <span className="kanban-effort-label">{effortName}</span>}
         <ChevronDown size={14} aria-hidden="true" />
       </button>
       {open ? <div ref={menu} className="kanban-model-popover" role="dialog" aria-label="Model and thinking effort">
+        {provider && provider.options.length > 1 && <label className="kanban-model-provider">
+          Provider
+          <select value={provider.current} disabled={disabled || !unlocked}
+            onChange={e => { provider.select(e.target.value); setView("effort"); }}>
+            {provider.options.map(item => <option value={item.id} key={item.id}>{item.title}</option>)}
+          </select>
+        </label>}
         {!catalogSupported ? <div className="kanban-model-empty">
           <span>Model selection is available with Codex.</span>
-          {onSwitchToCodex ? <button type="button" onClick={onSwitchToCodex}>Switch to Codex</button> : null}
+          {!provider && onSwitchToCodex ? <button type="button" onClick={onSwitchToCodex}>Switch to Codex</button> : null}
         </div> : !unlocked ? <p className="kanban-model-hint">Enable chat actions to choose a model and effort.</p>
           : selection.authorizationRejected ? <div className="kanban-model-empty"><span>Dashboard authorization was rejected. Unlock again to load Codex models.</span>
             {onReauthorize ? <button type="button" onClick={onReauthorize}>Re-enter action token</button> : null}</div>

@@ -183,6 +183,7 @@ from zf.web.proposal_extraction import (
 )
 from zf.web import plan_runtime, terminal_routes
 from zf.web.webchat_execution_bridge import (
+    bind_channel_conversation,
     handle_headless_kanban_agent_chat as _handle_headless_kanban_agent_chat,
     headless_stream_flush_interval_s as _headless_stream_flush_interval_s,
     kanban_agent_sidecar_threshold_bytes as _kanban_agent_sidecar_threshold_bytes,
@@ -7068,6 +7069,7 @@ def _handle_chat_orchestrator(
                 "requested_action": requested_action,
                 "reason": authority_error,
             }
+    payload = bind_channel_conversation(state_dir, payload)
     task_id = _task_id_from_payload(payload)
     payload, terminal = plan_runtime.prepare_web_plan_interaction(
         writer, requested=requested, action=action,

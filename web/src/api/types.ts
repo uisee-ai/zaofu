@@ -3627,6 +3627,7 @@ export interface OperatorInputResponse {
 }
 
 export interface ActionResponse {
+  request_id?: string;
   ok: boolean;
   status: string;
   action: string;

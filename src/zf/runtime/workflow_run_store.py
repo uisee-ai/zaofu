@@ -75,6 +75,22 @@ def load_pinned_recipe(state_dir: Path, workflow_run_id: str) -> dict[str, Any] 
     return data if isinstance(data, dict) else None
 
 
+def verified_recipe_pin(state_dir: Path, run_id: str) -> dict[str, Any] | None:
+    """Distinguish legacy runs without a pin from corrupt or aliased pins."""
+    if not run_id:
+        return None
+    if run_id in {".", ".."}:
+        raise ValueError("Invalid run ID")
+    if not _pin_path(state_dir, run_id).exists():
+        return None
+    pin = load_pinned_recipe(state_dir, run_id)
+    if (not pin or pin.get("workflow_run_id") != run_id or pin.get("schema_version") != RECIPE_PIN_SCHEMA
+            or not isinstance(pin.get("recipe"), dict) or not pin["recipe"] or not pin.get("recipe_version")
+            or _canonical_digest(pin["recipe"]) != pin.get("recipe_digest")):
+        raise ValueError("Invalid workflow recipe pin")
+    return pin
+
+
 def validate_and_apply_recipe_update(
     recipe_path: Path,
     candidate_recipe: dict[str, Any],

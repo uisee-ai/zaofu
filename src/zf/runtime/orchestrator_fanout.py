@@ -385,11 +385,11 @@ class FanoutCoordinationMixin(
     WriterPreparationRecoveryMixin,
     WriterFanoutResultBindingMixin,
 ):
-    def _recover_unrecorded_writer_fanout_results(self) -> None:
+    def _recover_unrecorded_writer_fanout_results(self, *, events: list[ZfEvent] | None = None) -> None:
         try:
             from zf.runtime.event_window import read_runtime_events
-
-            events = read_runtime_events(self.event_log, self.state_dir)
+            if events is None:
+                events = read_runtime_events(self.event_log, self.state_dir)
         except Exception:
             return
         self._recover_durable_fanout_aggregate_results(events)
@@ -432,8 +432,8 @@ class FanoutCoordinationMixin(
             return None
     def _task_has_active_writer_fanout_dispatch(self, task_id: str) -> bool:
         return task_has_active_writer_fanout_dispatch(self, task_id)
-    def _recover_unrecorded_reader_fanout_results(self) -> None:
-        recover_unrecorded_reader_fanout_results(self)
+    def _recover_unrecorded_reader_fanout_results(self, *, events: list[ZfEvent] | None = None) -> None:
+        recover_unrecorded_reader_fanout_results(self, events=events)
 
     def _has_nonterminal_reader_fanouts(self) -> bool:
         return has_nonterminal_reader_fanouts(self)
@@ -5108,6 +5108,10 @@ class FanoutCoordinationMixin(
                 adopted_from=fanout_id,
                 reason=stale_reason,
             )
+            if target.child.get("assignment_strategy") == "affinity_stage_slots":
+                payload["lane_id"] = self._adopted_writer_lane(
+                    child or {}, target.child, str(target.manifest.get("stage_id") or ""),
+                )
             manifest = target.manifest
             child = target.child
             fanout_id = str(manifest.get("fanout_id") or fanout_id)
@@ -5240,10 +5244,13 @@ class FanoutCoordinationMixin(
                     manifest=manifest,
                 )
                 return
-        if event.type in {"dev.build.done", "task.ref.updated"}:
+            task_ref = self._writer_current_task_ref(
+                self._task_ref_entry(base_payload["task_id"]), event=event, payload=payload,
+            )
             try:
                 self._ensure_writer_completion_contract_identity(
                     event=event,
+                    task_ref=task_ref,
                     child=child or {},
                     base_payload=base_payload,
                 )
@@ -5352,15 +5359,8 @@ class FanoutCoordinationMixin(
                 manifest=manifest,
             )
             return
-        task_ref = self._writer_current_task_ref(
-            self._task_ref_entry(base_payload["task_id"]), event=event, payload=payload,
-        )
         if not task_ref:
-            # Task-ref creation is a separate mechanical projection and may
-            # settle a few seconds after this event when recovery/watcher
-            # processes overlap. Keep the writer child pending until the
-            # canonical task.ref.updated/rejected signal arrives; treating
-            # this interval as a semantic failure wastes a rework attempt.
+            # Wait for the canonical update or rejection for this attempt.
             if event.type == "dev.build.done":
                 return
             self._record_writer_fanout_child_failed(

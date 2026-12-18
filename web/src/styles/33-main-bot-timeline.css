@@ -378,6 +378,7 @@
 
 .mb-diag-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -386,6 +387,9 @@
 
 .mb-diag-toggle {
   display: inline-flex;
+  flex: 1 1 220px;
+  padding: 0;
+  text-align: start;
   align-items: center;
   gap: 7px;
   border: 0;
@@ -405,7 +409,21 @@
   color: var(--text-secondary);
   font-size: var(--text-12);
 }
-.mb-sandbox-help span { flex: 1 1 240px; }
+.mb-sandbox-help > div {
+  flex: 1 1 240px;
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+}
+.mb-sandbox-help code {
+  width: fit-content;
+  padding: 3px 7px;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
 
 .mb-diag-body {
   padding: 10px 12px 12px;

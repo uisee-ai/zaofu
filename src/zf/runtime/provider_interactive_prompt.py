@@ -57,6 +57,11 @@ def provider_interactive_prompt_marker(screen: str, *, backend: str = "") -> str
         and "do you want to proceed?" in text
     ):
         return "permission_confirmation"
+    # Codex 0.177 uses the same chevron for its folder chooser and composer.
+    # A narrow pane can wrap the question or scroll it above the viewport.
+    if (re.search(r"trust\s+this\s+folder\?\s+codex\b", text)
+            or re.search(r"(?m)^\s*[›>]?\s*1\.\s*trust\s+and\s+continue\s*$", text)):
+        return "trust_prompt"
     if backend:
         from zf.runtime.provider_adapters_extra import tui_spec_for_backend
 

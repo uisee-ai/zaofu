@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from zf.core.events.log import EventLog
 from zf.core.events.model import ZfEvent
 from zf.core.events.writer import EventWriter
@@ -277,8 +279,9 @@ def test_stage_replan_new_generation_reopens_run_and_parent_once(
     assert task.blocked_reason == ""
 
 
+@pytest.mark.parametrize("source_type", ["flow.discovery.completed", "module.parity.scan.completed"])
 def test_fanout_aggregate_rebuild_requires_terminal_manifest_and_is_idempotent(
-    tmp_path: Path,
+    tmp_path: Path, source_type: str,
 ) -> None:
     svc = _service(tmp_path)
     log = svc.writer.event_log
@@ -287,16 +290,17 @@ def test_fanout_aggregate_rebuild_requires_terminal_manifest_and_is_idempotent(
     manifest_path.parent.mkdir(parents=True)
     manifest_path.write_text(json.dumps({
         "fanout_id": fanout_id,
+        "aggregate_config": {"success_event": source_type},
         "children": [{"child_id": "child-1", "status": "completed"}],
     }), encoding="utf-8")
     source = svc.writer.append(ZfEvent(
-        type="flow.discovery.completed",
+        type=source_type, origin="kernel",
         actor="zf-cli",
         correlation_id="run-1",
         payload={"fanout_id": fanout_id, "goal_id": "wrong"},
     ))
     invalid = svc.writer.append(ZfEvent(
-        type="goal.closure.identity.invalid",
+        type="goal.closure.identity.invalid", origin="kernel",
         actor="zf-cli",
         correlation_id="run-1",
         payload={"source_event_id": source.id, "goal_id": "goal-1"},
@@ -324,6 +328,33 @@ def test_fanout_aggregate_rebuild_requires_terminal_manifest_and_is_idempotent(
     assert requests[0].payload["source_event_id"] == source.id
     assert requests[0].payload["identity_invalid_event_id"] == invalid.id
     assert duplicate["ok"] is False
+
+
+@pytest.mark.parametrize("fault", ["untrusted", "unbound", "no-manifest-policy", "other-stage"])
+def test_parity_rebuild_needs_kernel_error_and_exact_manifest(tmp_path, fault):
+    service = _service(tmp_path)
+    name = "fanout-aggregate-rebuild"
+    manifest = service.state_dir / "fanouts" / "parity" / "manifest.json"
+    manifest.parent.mkdir(parents=True)
+    source = service.writer.append(ZfEvent(
+        type="module.parity.scan.completed", actor="zf-cli", origin="kernel",
+        payload={"fanout_id": "parity"},
+    ))
+    failure = service.writer.append(ZfEvent(
+        type="goal.closure.identity.invalid", actor="zf-cli", origin="worker" if fault == "untrusted" else "kernel",
+        payload={"source_event_id": source.id},
+    ))
+    config = {"success_event": "test.passed" if fault == "other-stage" else source.type}
+    manifest.write_text(json.dumps({
+        "fanout_id": "parity", "children": [{"child_id": "one", "status": "completed"}],
+        "aggregate_config": {} if fault == "no-manifest-policy" else config,
+    }))
+    result = service._fanout_aggregate_rebuild_action(
+        requested=_req({}), action=name, requested_action=name,
+        payload={"source_event_id": source.id if fault == "unbound" else failure.id},
+    )
+    assert not result["ok"]
+    assert all(e.type != "fanout.aggregate.rebuild.requested" for e in service.writer.event_log.read_all())
 
 
 def test_fanout_aggregate_rebuild_accepts_blocked_goal_closure_schema_event(

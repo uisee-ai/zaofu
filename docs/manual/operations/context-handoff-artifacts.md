@@ -106,6 +106,37 @@ Provider session resume 保留对话连续性，但不拥有 Task truth。Sessio
 或换 Agent 后，新的 briefing/context envelope 仍必须从 canonical facts 重建，而不是把
 旧对话当作 current contract。
 
+### 工作树交接与复开
+
+此交接入口支持 IssueFlow 的小功能（`work_type=feat`）和缺陷修复（`work_type=bugfix`）。明确的 PRD 请走 PrdFlow。类型冲突时返回 HTTP 400，不会创建快照或锁定原会话。
+
+通过已鉴权的项目操作 `task-escalate-from-l1` 交接已登记的工作树。可选字段
+`include_untracked` 逐个列出相对于工作树根目录的新增文件。省略时，新增文件留在原处。
+忽略文件、符号链接及运行状态文件不能选入。交接时检查 `unpatched_files`，再核对
+`base_commit`、`handoff_snapshot_ref` 和 `patch_sha256`，确认后在接收树应用 `patch_ref`。
+
+在主智能体的操作面板打开工作树交接，识别浏览器后核对预览、填写标题、勾选要携带的新文件。
+预览已变化或存在活跃写入时需重新检查。确认后生成等待调度的 IssueFlow 任务，执行进度另查。
+用 `handoff_context_digest` 校验 `handoff_artifacts` 中的交接单，核对文件、补丁、任务、运行和基线。
+任务终结前，其他对话无法在该工作树取得写权限。原对话保持只读。此保护仅适用于仪表板请求，外部编辑器仍可修改文件。
+
+打开接收任务，点击 **准备工作流方案**。已鉴权的 `workflow-request` 操作以
+`task_id` 和 `prepare_issue_flow: true` 绑定已确认的任务输入与项目编排提供方。
+审阅方案后启动，启用计划审批时还需在收件箱核对并批准对应任务图。
+任务就绪和提交回执均不能证明写入者已接单。轻量 IssueFlow 需要兼容的调度配置
+和干净的交付基线。未提交的对话改动请保存在独立的已登记工作树中。
+写入者核对输入后，只在固定基线上恢复被选中的补丁。
+
+在途返工沿用原任务。已完成任务可在详情页填写问题编号和标题追单，生成的任务通过 `fix_of`
+回链原卡，已固定的配方从原运行继承。重试 `task-spawn-followup` 时传入相同的显式 `source_key`。同一父任务会返回已有的子任务和
+Run。其他父任务复用该键时返回冲突。
+
+启用 SHA 校验时，测试和评审版本须与当前候选一致。交付收据至少要有一条验收条件，且全部通过。
+评审版本 `reviewed_sha` 需要显式提供。新收据在当前记录旁保留不可变版本。版本记录缺失、
+损坏或归属不符会阻止合入。此前从未签发收据的旧流程保留原有行为。
+清理时核对工作树分支，保留本地修改及被忽略的环境文件。将
+`cleanup_after_ship.keep_when` 设为 `any_local_files` 可保护所有忽略文件。
+
 ## Freshness 与 Currentness
 
 检查一个结果能否接力时，至少核对：

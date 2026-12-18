@@ -16,7 +16,7 @@ test("handoff requires evidence, CI registration is scoped and analysis goes to 
   } }));
   await page.route("**/main-bot/overview*", r => r.fulfill({ json: {
     ...scope, default_thread_id: "orders", conversation_id: "kanban-agent:ui-review",
-    threads: [], counts: {}, child_activities: [], git_hooks: {},
+    threads: [{ ...scope, title: "Order totals", bucket: "active" }], counts: {}, child_activities: [], git_hooks: {},
   } }));
   await page.route("**/main-bot/threads/*/recovery*", r => r.fulfill({ json: {
     ...scope, pending: [], runs: [], workers: [], requirements: [], reviews: [], ci: [],
@@ -44,7 +44,11 @@ test("handoff requires evidence, CI registration is scoped and analysis goes to 
           tree: "version2", checks: [], history: [],
           handoff: { owner, recipient: owner === "alice" ? browser : "", next_step: "Verify cart", revision: "r1", version: "version2" },
         } });
-      case "ci-list": return r.fulfill({ json: { items: [check] } });
+      case "ci-list": return r.fulfill({ json: { items: [
+        { ...check, id: "unconfirmed", status: "needs_evidence", created_at: "2026-12-17T04:11:00Z",
+          failed_tests: [], source_ref: "", evidence_ref: "", run_id: "run-4" },
+        { ...check, received_at: "2026-12-17T04:12:00Z" },
+      ] } });
       case "ci-wait": return r.fulfill({ json: { ...check, id: "check-2", callback_token: "fixture-only" } });
       case "analyze":
         if (body.model === "gpt-6.2-astra") return r.fulfill({ status: 409, json: {
@@ -73,6 +77,13 @@ test("handoff requires evidence, CI registration is scoped and analysis goes to 
   expect(sent.at(-1)).toMatchObject({ action: "accept", revision: "r1", version: "version2", checkout_id: "primary" });
   await button("CI").click();
   await expect(panel).toContainText("run/5/log");
+  await expect(panel.locator('time[datetime="2026-12-17T04:11:00Z"]')).toBeVisible();
+  await expect(panel.locator('time[datetime="2026-12-17T04:12:00Z"]')).toBeVisible();
+  const pending = panel.locator("section").filter({ hasText: "run-4" }).last();
+  await expect(pending).toContainText("Evidence needed");
+  await expect(pending).toContainText("summary");
+  await expect(pending).toContainText("source_ref");
+  await expect(pending).not.toContainText("needs_evidence");
   await panel.locator("summary").click();
   for (const [name, value] of [["Repository (org/repo)", "shop/orders"], ["CI run ID", "run-6"],
     ["Waiting step", "verify"], ["Check name", "integration"]]) {
@@ -119,5 +130,21 @@ test("handoff requires evidence, CI registration is scoped and analysis goes to 
   ]);
   expect(sent.at(-1)).toMatchObject({ verify_version: "v2", verify_ref: "analysis.json" });
   expect(writes.some(w => w.path.endsWith("chat-orchestrator"))).toBeFalsy();
+
+  await button("Handoff").click();
+  await button("Identify this browser").click();
+  await page.route("**/actions/task-escalate-from-l1", route => {
+    sent.push(route.request().postDataJSON().payload);
+    return route.fulfill({ json: { ok: true, task_id: "BUG-102", status: "escalated" } });
+  });
+  await panel.getByLabel("Task title").fill("Restore totals");
+  await panel.getByRole("group", { name: "Task type" }).getByText("Bug").click();
+  await panel.getByRole("button", { name: /Confirm handoff/ }).click();
+  await expect(panel.getByRole("link", { name: /BUG-102/ })).toHaveAttribute("href", /task=BUG-102/);
+  expect(sent.at(-1)).toMatchObject({ thread_id: "orders", worktree_path: "/workspace/studio", work_type: "bugfix",
+    handoff_version: "version2", include_untracked: [], workflow_name: "IssueFlow" });
+  await expect(page.getByTestId("mb-composer-textarea")).toHaveCount(0);
+  await expect(page.locator(".mb-handoff-notice a")).toHaveAttribute("href", /task=BUG-102/);
+  await page.screenshot({ path: info.outputPath("handoff-read-only.png") });
   expect(errors).toEqual([]);
 });

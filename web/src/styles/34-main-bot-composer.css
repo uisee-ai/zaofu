@@ -601,6 +601,22 @@
   padding: 8px 12px 0;
 }
 
+.mb-skill-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--text-12);
+}
+
+.mb-skill-hint kbd {
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font: inherit;
+  font-size: var(--text-11);
+}
+
 .mb-chips-row {
   display: flex;
   flex-wrap: wrap;

@@ -277,6 +277,17 @@ def _project_operator_requests(
                     item["verification_required"] = True
                     item["actions"] = []
 
+    # A newer PRD pauses its predecessor across request IDs. Recompute on
+    # every projection so a withdrawal restores the old, still-open review.
+    from zf.runtime.prd_review import prd_review_state
+
+    for item in items.values():
+        if (item.get("owner_route") == "workflow_proposal" and item.get("status") == "pending"
+                and item.get("task_id")):
+            blocker = prd_review_state(typed_events, item["task_id"])["prd_blocker"]
+            if blocker:
+                item.update(status="superseded", resolution=blocker, actions=[])
+
     return sorted(
         (_decorate_item(item, read_versions=read_versions) for item in items.values()),
         key=lambda item: (item.get("status") != "pending", item.get("created_ts") or ""),

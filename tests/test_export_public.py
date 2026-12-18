@@ -42,9 +42,11 @@ def _run_export(
     target: Path,
     *,
     env: dict[str, str],
+    historical: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["/bin/bash", str(script), "--target", str(target), "--ref", "HEAD"],
+        ["/bin/bash", str(script), "--target", str(target), "--ref", "HEAD",
+         *(["--include-historical-releases"] if historical else [])],
         cwd=source_root,
         env=env,
         text=True,
@@ -116,6 +118,7 @@ def _init_fixture_repo(root: Path, manual_name: str, manual_text: str) -> Path:
     )
 
     subprocess.run(["git", "init", "-q"], cwd=source, check=True)
+    subprocess.run(["git", "config", "--local", "core.excludesFile", os.devnull], cwd=source, check=True)
     subprocess.run(
         [
             "git",
@@ -246,7 +249,13 @@ def test_grep_fallback_sanitizes_path_with_spaces(tmp_path: Path) -> None:
     env = os.environ.copy()
     env["PATH"] = _restricted_path(tmp_path / "restricted")
 
-    result = _run_export(source / "tools" / "export-public.sh", source, target, env=env)
+    current = tmp_path / "current"
+    script = source / "tools" / "export-public.sh"
+    result = _run_export(script, source, current, env=env)
+    assert result.returncode == 0, result.stderr
+    assert not (current / "docs" / "releases").exists()
+    result = _run_export(script, source, target, env=env, historical=True)
+
 
     assert result.returncode == 0, result.stdout + result.stderr
     exported = (target / "docs" / "manual" / "manual with spaces.md").read_text(
@@ -327,3 +336,16 @@ def test_export_rejects_literal_feishu_credentials(tmp_path: Path) -> None:
 
     assert result.returncode != 0
     assert "literal Feishu credential field exported" in result.stderr
+
+
+def test_private_material_does_not_leave_a_partial_export(tmp_path: Path) -> None:
+    source = _init_fixture_repo(
+        tmp_path, "unsafe.md", "-----BEGIN PRIVATE KEY-----\nfixture\n-----END PRIVATE KEY-----\n",
+    )
+    target = tmp_path / "target"
+    env = os.environ.copy()
+    env.pop("ZF_EXPORT_PRIVATE_RG_PATTERN", None)
+    result = _run_export(SCRIPT, source, target, env=env)
+    assert result.returncode != 0
+    assert "private sanitization scan matched" in result.stderr
+    assert not target.exists()

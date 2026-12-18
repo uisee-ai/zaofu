@@ -12,7 +12,6 @@ import {
 } from "../components/channel/channelControlActions.js";
 import {
   defaultKanbanThreadKey,
-  kanbanAgentConversationId,
   kanbanAgentProjectId,
   kanbanThreadStorageKey,
 } from "../components/orchestrator/kanbanAgentHistoryPolicy.js";
@@ -269,7 +268,7 @@ export function createChannelActionAdapter(args: ChannelActionAdapterArgs) {
       ],
       storedBackend: args.readStoredBackend(),
     });
-    const permissionProfile = agentSurface?.permission_profile || "dangerous_full";
+    const permissionProfile = "read_only";
     const idempotencyKey = channelWorkflowHandoffIdempotencyKey({
       backend,
       channelId: channelId(),
@@ -281,13 +280,12 @@ export function createChannelActionAdapter(args: ChannelActionAdapterArgs) {
       threadKey,
       workflowContext: planning.workflowContext,
     });
+    // The server resolves the thread's persisted conversation, including legacy threads.
     const result = await args.submitAction("chat-orchestrator", {
       backend,
       permission_profile: permissionProfile,
-      dangerous_ack: permissionProfile === "dangerous_full" || undefined,
       scope: "project",
       project_id: projectId,
-      conversation_id: kanbanAgentConversationId(projectId),
       thread_key: threadKey,
       task_id: taskId,
       message: planning.message,
@@ -309,10 +307,9 @@ export function createChannelActionAdapter(args: ChannelActionAdapterArgs) {
     const projectId = kanbanAgentProjectId(args.activeProjectId, args.snapshot?.project?.project_id || "");
     const threadKey = defaultKanbanThreadKey(args.activeProjectId, args.snapshot?.project?.project_id || "");
     const backend = resolveChannelWorkflowBackend({ storedBackend: args.readStoredBackend() });
-    args.prepareTaskAgent();
     const result = await args.submitAction("chat-orchestrator", {
       backend, permission_profile: "read_only", scope: "project", project_id: projectId,
-      conversation_id: kanbanAgentConversationId(projectId), thread_key: threadKey,
+      thread_key: threadKey,
       channel_id: channelId(), channel_thread_id: threadId,
       message: `请为当前项目生成或复用 Channel Profile。角色需求：${objective}\n`
         + `来源频道 ${channelId()}，讨论线程 ${threadId}。先检查项目目录；无合适配置时生成 channel-profile-register 提案，`
@@ -321,6 +318,7 @@ export function createChannelActionAdapter(args: ChannelActionAdapterArgs) {
       source: "web-channel-project-profile",
     });
     if (!result.ok) throw new Error(result.reason || "项目角色生成请求失败");
+    args.prepareTaskAgent(undefined, threadKey);
   }
 
   async function adoptResearchResult(payload: Record<string, unknown>) {

@@ -30,7 +30,7 @@ from pathlib import Path
 import yaml
 
 from zf.core.state.atomic_io import atomic_write_text
-from zf.core.state.locks import locked_path
+from zf.core.state.locks import FileLock, locked_path
 
 
 # Codex session file root. Patchable in tests via monkeypatch.
@@ -116,6 +116,11 @@ class RoleSessionRegistry:
                 sort_keys=True,
             ),
         )
+
+    def writer_lock(self, instance_id: str) -> FileLock:
+        """Serialize Web grants and active native writers without blocking other roles."""
+        key = hashlib.sha256(instance_id.encode()).hexdigest()
+        return FileLock(self.path.parent / "role-writers" / f"{key}.lock", timeout_seconds=0)
 
     def _locked(self):
         return locked_path(self.path)

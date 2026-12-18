@@ -15,6 +15,7 @@ test("browser check needs a reviewed checkout and restores the receipt after rel
     policy: { runtime: "native", container_engine: "podman", recording: "off", timeout_seconds: 300 } };
   const run = { id: "r1", backend: "codex-headless", status: "passed", binding, created: "2026-12-14T01:00:00Z" };
   let starts = 0;
+  let fallback = false;
   const steps = ["seed","filter","clear","reload"].map((op,i)=>({
     op, items:i===1 ? 1 : 2, ok:true, elapsed_ms:10, dataHash:"abc"+i, status:"", owner:"",
     png:"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
@@ -36,7 +37,11 @@ test("browser check needs a reviewed checkout and restores the receipt after rel
         expect(body.request_id).toBeTruthy();
         starts++;
         return route.fulfill({json: run});
-      case "read": return route.fulfill({json: {...run, stale: true, digest: "sha256:receipt", attempts:[
+      case "read": return route.fulfill({json: {...run, status: fallback ? "fallback" : "failed", stale: true, digest: "sha256:receipt", attempts: fallback ? [
+        {mode:"model",engine:"agent-browser",status:"blocked",reason:"Missing agent-browser",duration_ms:12},
+        {mode:"fallback",engine:"playwright",status:"passed",duration_ms:40,steps},
+        {mode:"independent",engine:"playwright",status:"passed",duration_ms:40,steps},
+      ] : [
         {mode:"model",engine:"agent-browser",status:"failed",duration_ms:30,
           steps:[steps[0],steps[1],{...steps[2],ok:false,items:1}]},
         {mode:"fallback",engine:"playwright",status:"passed",duration_ms:40,steps},
@@ -73,6 +78,16 @@ test("browser check needs a reviewed checkout and restores the receipt after rel
   await page.getByRole("button",{name:/Model · agent-browser/}).click();
   await expect(current).toHaveText("Clear · Failed");
   await expect(page.locator(".zb-frame img")).toHaveAttribute("alt","Clear");
+  expect(await page.locator(".zb-proof").evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
+  await page.locator(".zb-proof").getByRole("button",{name:"Close",exact:true}).click();
+  fallback = true;
+  await id("browser-read").click();
+  await expect(current).toHaveText("Reload · Passed");
+  await expect(page.getByRole("button",{name:/Fallback · playwright/})).toHaveAttribute("aria-pressed","true");
+  await expect(page.locator(".zb-fallback")).toContainText("No model actions ran");
+  await page.getByRole("button",{name:/Model · agent-browser/}).click();
+  await expect(page.locator(".zb-layout")).toContainText("No steps run");
+  await expect(page.locator(".zb-frame")).toContainText("Missing agent-browser");
   expect(await page.locator(".zb-proof").evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
   expect(starts).toBe(1);
 });

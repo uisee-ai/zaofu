@@ -284,7 +284,11 @@ class DurablePartRecorder:
             isinstance(message.raw, dict)
             and (message.raw.get("replay") or message.raw.get("origin_kind") == "replay")
         )
-        if message.type == "question" and native is not None and not is_replay:
+        # Loaded history already belongs to earlier turns, including its
+        # questions and tool output. Do not append it to the current stream.
+        if is_replay:
+            return
+        if message.type == "question" and native is not None:
             try:
                 request_id = str(native.get("request_id") or "")
                 self.pending_interaction = self.store.request_interaction(

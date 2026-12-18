@@ -109,3 +109,41 @@ test("Enter cannot send a partial skill while the menu is loading", async ({ pag
     release();
   }
 });
+
+test("skill search distinguishes an empty checkout, hidden skills, no matches and errors", async ({ page }) => {
+  const { writes } = await installUiFixture(page);
+  await page.route("**/main-bot/overview*", (route) => route.fulfill({ json: {
+    project_id: "ui-review", conversation_id: "kanban-agent:ui-review", default_thread_id: "test-thread",
+    counts: {}, threads: [], child_activities: [], git_hooks: {},
+  } }));
+  let catalog: object = { commands: [], skills: [] };
+  await page.route("**/main-bot/skills-commands?**", (route) => route.fulfill({ json: catalog }));
+  await page.goto("/?project=ui-review&page=chat");
+  const draft = page.getByTestId("mb-composer-textarea");
+  const hint = page.getByTestId("mb-skill-hint");
+  await draft.fill("$");
+  await expect(hint).toContainText("No skills available for this checkout and provider.");
+  await draft.press("Escape");
+  await expect(hint).toBeHidden();
+  await expect(draft).toHaveValue("$");
+  catalog = { commands: [], skills: [{
+    id: "review", name: "$review", kind: "skill", description: "Review changes",
+    publication: "explicit_only", source: "skills/review/SKILL.md",
+  }] };
+  await page.reload();
+  await draft.fill("$");
+  await expect(hint).toContainText("Type a skill name to search.");
+  await draft.fill("$missing");
+  await expect(hint).toContainText("No matching skills.");
+  await draft.fill("$rev");
+  await expect(hint).toBeHidden();
+  await expect(page.getByTestId("mb-autocomplete-popover")).toContainText("$review");
+  catalog = { commands: [], skills: [], skill_error: "unavailable" };
+  await page.reload();
+  await draft.fill("$");
+  await expect(page.getByText("Skill list unavailable for this checkout.")).toBeVisible();
+  await expect(hint).toBeHidden();
+  await draft.press("Escape");
+  await expect(page.getByText("Skill list unavailable for this checkout.")).toBeHidden();
+  expect(writes.filter((w) => w.path.endsWith("/chat-orchestrator"))).toHaveLength(0);
+});

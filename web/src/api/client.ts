@@ -115,7 +115,13 @@ export async function getKanbanModelCatalog(
     const detail = await response.json().catch(() => ({}));
     throw new KanbanModelCatalogError(response.status, detail.error || detail.status, detail.last_success);
   }
-  return response.json() as Promise<KanbanModelCatalog>;
+  const data = await response.json() as KanbanModelCatalog;
+  if (!Array.isArray(data?.models) || data.models.some(item =>
+    !item || typeof item.model !== "string" || !Array.isArray(item.efforts)
+    || item.efforts.some(effort => typeof effort !== "string"))) {
+    throw new KanbanModelCatalogError(502);
+  }
+  return data;
 }
 
 export async function uploadChannelAttachment(projectId: string, channelId: string, threadId: string, file: File): Promise<Record<string, unknown>> {
@@ -1646,7 +1652,7 @@ export async function requestRoleTakeover(
 export async function releaseRoleTakeover(
   projectId: string,
   roleInstance: string,
-  payload: { expected_generation?: number; task_id?: string } = {},
+  payload: { expected_generation: number; task_id?: string },
 ): Promise<SessionMutationResponse> {
   const response = await fetch(
     `${projectPrefix(projectId)}/roles/${encodeURIComponent(roleInstance)}/takeover/release`,

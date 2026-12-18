@@ -99,6 +99,7 @@ def criterion_text(value: Any) -> str:
             or value.get("criterion")
             or value.get("description")
             or value.get("acceptance")
+            or (value.get("criteria") if isinstance(value.get("criteria"), str) else "")
             or ""
         ).strip()
     return str(value or "").strip()

@@ -9,7 +9,7 @@ import { ProjectInitOnboarding } from "../components/workspace/ProjectInitOnboar
 import { projectEntryText } from "../components/workspace/projectEntryText";
 import { useUiPreferences } from "./UiPreferences";
 import type { CSSProperties, PointerEvent, ReactNode, UIEvent as ReactUIEvent } from "react";
-import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
   Archive,
@@ -128,7 +128,10 @@ import { useProjectRequestScope } from "./useProjectRequestScope";
 import { resolveWorkspaceProjectId, resolveWorkspaceProjectPath } from "./workspaceProjectSelection";
 import { agentReviewLink, focusKeys } from "../components/main-bot/DecisionFocus";
 import type { SwarmTarget } from "../components/main-bot/useAgentTeam";
-import { ChannelRoute, MainBotRoute, ProjectionRoute, TaskReaderRoute, TracesRoute } from "./lazyRoutes";
+import {
+  ChannelRoute, MainBotRoute, OverviewDashboard, PlanApprovalPanel, ProjectionRoute, SettingsRoute,
+  TaskReaderRoute, TerminalDrawer, TracesRoute, WelcomeWizard,
+} from "./lazyRoutes";
 import { CommandPaletteMainBotSection } from "../components/main-bot/CommandPaletteMainBotSection";
 import type { TerminalHandoffRequest } from "../components/terminal/TerminalDrawer";
 import {
@@ -138,7 +141,7 @@ import {
   resolvePageCompatibility,
 } from "./pageCompatibility";
 import { dashboardActionAccess } from "./dashboardActionAccess";
-import { isRefreshNoiseEventType, isTaskBusinessEvent } from "./refreshEventPolicy";
+import { isTaskBusinessEvent, shouldRefreshForEvent } from "./refreshEventPolicy";
 import { createChannelActionAdapter } from "./channelActionAdapter";
 import { useChannelDiagnostics } from "./useChannelDiagnostics";
 import { useChannelLiveConvergence } from "./useChannelLiveConvergence";
@@ -217,13 +220,6 @@ import type { OverviewControls } from "../components/overview/OverviewDashboard"
 import type { AddAgentDraft, ChannelPermissionProfile, LiveState, OrchestratorContext, OverviewTab, PageId, ProjectionKind, UiTone, ViewMode, OperatorBackend } from "./sharedTypes";
 import { KeyValuePanel, PreBlock, actionFailed, actionFailureReason, allBoardTasks, asRecord, asRecordArray, asStringArray, automationShortRunId, automationStatusTone, channelIdOf, channelNameOf, csvList, emptyAddAgentDraft, formatAge, isObservabilityPage, projectLabelFromId, recordString, recordValue, stringify, textValue } from "./shared";
 
-const REFRESH_EVENT_TYPES = new Set(["stream.gap"]);
-const LOCAL_AGENT_STREAM_EVENTS = new Set([
-  "agent.session.part.delta",
-  "kanban.agent.turn.delta",
-  "kanban.agent.message.delta",
-  "channel.message.stream.delta",
-]);
 const BEHAVIOR_LOOP_QUERY_KEYS = new Set(["layout", "lens", "loop_id", "stage", "node_id", "v", "request", "expected_run", "workflow_node"]);
 const PAGE_QUERY_KEYS: Partial<Record<PageId, ReadonlySet<string>>> = {
   project: new Set(["agent", "agent_thread", "agent_request"]),
@@ -244,47 +240,11 @@ const PAGE_QUERY_KEYS: Partial<Record<PageId, ReadonlySet<string>>> = {
   fanouts: new Set(["fanout_id"]),
   candidates: new Set(["pdd_id"]),
 };
-const REFRESH_EVENT_PREFIXES = [
-  "task.",
-  "feature.",
-  "dev.",
-  "review.",
-  "verify.",
-  "test.",
-  "judge.",
-  "worker.",
-  "kanban.",
-  "operator.",
-  "candidate.",
-  "fanout.",
-  "channel.",
-  "workflow.invoke.",
-  "run.",
-  "ship.",
-  "runtime.action.",
-  "web.action.",
-  "skills.",
-  "workdir.",
-  "reader.",
-  "user.",
-  "autopilot.",
-  "automation.",
-  "assignment.",
-  "agent.session.",
-  "spine_review.",
-];
-
 
 interface NewChannelDraft {
   name: string;
   channelId: string;
 }
-
-const WelcomeWizard = lazy(() => import("../components/workspace/WelcomeWizard").then(m => ({ default: m.WelcomeWizard })));
-const OverviewDashboard = lazy(() => import("../components/overview/OverviewDashboard").then(m => ({ default: m.OverviewDashboard })));
-const SettingsRoute = lazy(() => import("../components/settings/SettingsPage").then(m => ({ default: m.SettingsPage })));
-const PlanApprovalPanel = lazy(() => import("../components/delivery-trace/PlanApprovalPanel").then(m => ({ default: m.PlanApprovalPanel })));
-const TerminalDrawer = lazy(() => import("../components/terminal/TerminalDrawer"));
 
 interface HeadlessActionProposal {
   action: string;
@@ -348,19 +308,6 @@ function snapshotAgeLabel(value?: string): string {
 
 function prependEvent(events: RecentEvent[], event: RecentEvent): RecentEvent[] {
   return [event, ...events].slice(0, 120);
-}
-
-// Control-loop churn events fire ~1/second on live projects (observed:
-// task.requeue.skipped at 1 Hz on r10). Each one matches a refresh prefix and
-// used to trigger a slice reload per event — a request storm that resonated
-// with the server-side rebuild storm. These carry no operator-visible state.
-function shouldRefreshForEvent(eventType: string): boolean {
-  if (isRefreshNoiseEventType(eventType)) return false;
-  if (LOCAL_AGENT_STREAM_EVENTS.has(eventType)) return false;
-  return (
-    REFRESH_EVENT_TYPES.has(eventType)
-    || REFRESH_EVENT_PREFIXES.some((prefix) => eventType.startsWith(prefix))
-  );
 }
 
 function connectionStatusView({
@@ -1708,10 +1655,11 @@ export function App() {
     channelDetail: channelDetail ? { ...channelDiagnosticsDetail, ...channelDetail } : null,
     prepareTaskAgent: (taskId, agentThread, topic) => {
       if (topic && agentThread) {
-        window.location.assign(agentReviewLink(activeProjectId,agentThread,selectedChannelId,topic,
+        window.location.assign(agentReviewLink(activeProjectId, agentThread, selectedChannelId, topic,
           String(channelDetail?.consensus?.[topic]?.proposed_event_id || "")));
         return;
       }
+      if (agentThread) setMainBotTargetThread(cur => ({ threadId: agentThread, nonce: cur.nonce + 1 }));
       if (taskId) setSelectedTaskId(taskId);
       openTaskAgent();
     },
@@ -2609,6 +2557,7 @@ export function App() {
       ) : null}
       {commandOpen ? (
         <CommandPalette
+          onTaskChat={readingTask ? () => { setCommandOpen(false); openTaskAgent(); } : undefined}
           actionReady={actionGate.actionReady}
           events={events}
           projectId={activeProjectId}
@@ -3343,6 +3292,7 @@ function TriageList({
 }
 
 function CommandPalette({
+  onTaskChat,
   actionReady,
   events,
   projectId,
@@ -3363,6 +3313,7 @@ function CommandPalette({
   onAction: (action: string, payload: Record<string, unknown>) => void;
   onClose: () => void;
   onOpenAgent: () => void;
+  onTaskChat?: () => void;
   onOpenStash: () => void;
   onSelectMainBotThread: (threadId: string) => void;
   onNewMainBotChat: () => void;
@@ -3373,6 +3324,14 @@ function CommandPalette({
 }) {
   const { t } = useUiPreferences();
   const [query, setQuery] = useState("");
+  const dialog = useRef<HTMLDialogElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    const panel = dialog.current!;
+    panel.showModal();
+    search.current?.focus();
+    return () => panel.close();
+  }, []);
   const needle = query.trim().toLowerCase();
   const tasks = (snapshot ? allBoardTasks(snapshot, { includeArchived: true }) : [])
     .filter((task) => {
@@ -3392,8 +3351,8 @@ function CommandPalette({
     .slice(0, 5);
 
   return (
-    <div className="modal-backdrop" role="presentation">
-      <section className="modal-panel command-palette" role="dialog" aria-modal="true" aria-label="Command Palette">
+    <dialog className="command-layer" ref={dialog} onCancel={onClose} aria-label="Command Palette">
+      <section className="modal-panel command-palette">
         <div className="section-heading">
           <div>
             <h2>Command Palette</h2>
@@ -3403,7 +3362,8 @@ function CommandPalette({
         </div>
         <div className="modal-body">
           <input
-            autoFocus
+            ref={search}
+            aria-label={t("Search workspace")}
             className="filter-input command-input"
             data-testid="cmd-palette-input"
             placeholder="chat message, thread, task, event, run"
@@ -3411,6 +3371,7 @@ function CommandPalette({
             onChange={(event) => setQuery(event.target.value)}
           />
           <div className="command-actions">
+            {onTaskChat && <button className="icon-button" type="button" onClick={onTaskChat}>{t("Task conversation")}</button>}
             <button className="icon-button" type="button" onClick={onOpenAgent}>{t("Chat")}</button>
             {projectId && <button className="icon-button" type="button" onClick={onOpenStash}>{t("Prompt stash")}</button>}
             <button className="icon-button" type="button" onClick={onNewMainBotChat}>+ {t("New chat")}</button>
@@ -3487,7 +3448,7 @@ function CommandPalette({
           </div>
         </div>
       </section>
-    </div>
+    </dialog>
   );
 }
 

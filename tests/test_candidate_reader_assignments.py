@@ -27,10 +27,10 @@ def _assignments():
     ]
 
 
-def _scoped_project(tmp_path, monkeypatch, *, team=None, seed_options=None):
-    runtime = _runtime(tmp_path)
+def _scoped_project(tmp_path, monkeypatch, *, team=None, seed_options=None, runtime=None, assignments=None):
+    runtime = runtime or _runtime(tmp_path)
     spec = product._spec()
-    spec["candidate_reader_assignments"] = _assignments()
+    spec["candidate_reader_assignments"] = assignments or _assignments()
     if team:
         from zf.runtime.candidate_reader_assignments import bind_reader_obligations
         spec = bind_reader_obligations(spec, team)
@@ -341,3 +341,92 @@ def test_scope_reader_contract_binds_task_scoped_static_commands_without_ac_ids(
                   "contract_revision": "r1", "verification_commands": [orphan_cmd]}
     with pytest.raises(ValueError, match="scoped Candidate commands require an explicit AC binding"):
         scope_reader_contract(agg_orphan, spec, role="reader-a", target="d" * 40)
+
+
+@pytest.mark.parametrize("fault", ["", "no_bridge", "no_parity", "no_judge", "shared_role", "shadow", "wrong_kind"])
+def test_refactor_candidate_needs_independent_module_parity_and_final_judge(tmp_path, monkeypatch, fault):
+    from zf.core.config.workflow_profiles import expand_refactor_flow_v3
+    from zf.runtime import candidate_reader_assignments
+
+    runtime = _scoped_project(tmp_path, monkeypatch)
+    candidate = runtime.event_log.read_all()[-1]
+    assigned = candidate_reader_assignments.assigned_spec(runtime.state_dir, candidate.payload)
+    monkeypatch.setattr(candidate_reader_assignments, "assigned_spec", lambda *_: {**assigned, "flow_kind": "refactor"})
+    metadata = runtime.config.workflow.flow_metadata
+    metadata.update(flow_kind="refactor", controller_profile="refactor-flow-v4-task-pipeline",
+                    post_verify_discovery="module_parity")
+    stages = runtime.config.workflow.stages[:1]
+    stages[0].id = "flow-lanes-verify"
+    compiled = expand_refactor_flow_v3({"lanes": 2, "assembly": "none"})
+    for stage in compiled["stages"][-3:]:
+        stages.append(WorkflowStageConfig(
+            id=stage["id"], trigger=stage["trigger"], topology=stage["topology"],
+            roles=stage["roles"], aggregate=FanoutAggregateConfig(**stage["aggregate"])))
+    if fault.startswith("no_"):
+        stages.pop({"no_bridge": 1, "no_parity": 2, "no_judge": 3}[fault])
+    elif fault == "shared_role":
+        stages[2].roles = ["reader-a"]
+    elif fault == "shadow":
+        metadata["result_protocol"]["semantic_submit_profiles"]["workflow-read"] = "shadow"
+    elif fault == "wrong_kind":
+        metadata["flow_kind"] = "prd"
+    runtime.config.workflow.stages = stages
+    selected = candidate_reader_stages(runtime, candidate)
+    assert [s.roles for s in selected] == ([] if fault else [["reader-a", "reader-b"]])
+
+
+@pytest.mark.parametrize("restricted", [False, True])
+def test_candidate_verifier_gets_its_assigned_optional_matrix_only(tmp_path, monkeypatch, restricted):
+    from zf.runtime.call_result_envelope import write_immutable_json_sidecar
+    from zf.runtime import candidate_reader_assignments
+
+    if restricted:
+        from zf.runtime import task_scoped_plan_inputs
+        from zf.runtime.artifact_read_ledger import ArtifactReadError
+
+        original_paths = task_scoped_plan_inputs.task_input_paths
+
+        def deny_first_command(body, **kwargs):
+            if isinstance(body, dict) and body.get("schema_version") == "test_matrix.v1":
+                return ["$.commands[1]"]
+            return original_paths(body, **kwargs)
+
+        monkeypatch.setattr(task_scoped_plan_inputs, "task_input_paths", deny_first_command)
+
+    original = product.build_plan_artifact_package
+    assignments = _assignments()
+    assignments[0]["plan_reads"]["test_matrix"] = ["$.commands[0]"]
+    runtime = _runtime(tmp_path)
+
+    def with_matrix(**kwargs):
+        ref = write_immutable_json_sidecar(
+            runtime.state_dir, {"schema_version": "test_matrix.v1", "commands": ["first", "second"]},
+            root="fixtures/matrix", kind="test_matrix", schema_version="test_matrix.v1", created_by="test")
+        kwargs["produced"].append(dict(logical_name="test_matrix", artifact_kind="test_matrix",
+                                       schema_version="test_matrix.v1", producer_stage_id="prd-plan",
+                                       ref=ref["ref"], sha256=ref["sha256"]))
+        return original(**kwargs)
+
+    monkeypatch.setattr(product, "build_plan_artifact_package", with_matrix)
+    _scoped_project(tmp_path, monkeypatch, runtime=runtime, assignments=assignments)
+    candidate = runtime.event_log.read_all()[-1]
+    stage, = candidate_reader_stages(runtime, candidate)
+    for role in stage.roles:
+        payload = dict(workflow_run_id=product.RUN_ID, task_id="FLOW-ANCHOR", fanout_id="fanout-1",
+                       child_id=role, role_instance=role, stage_id=stage.id, output_profile_id="candidate-verify",
+                       target_commit=candidate.payload["target_commit"], artifact_package_mode="shadow",
+                       canonical_success_event="test.passed", canonical_failure_event="test.failed")
+        def prepare():
+            prepare_call_operation(runtime, payload=payload, operation_type="fanout_reader_child",
+                                   operation_key=role, stage_id=stage.id, task_id="FLOW-ANCHOR",
+                                   dispatch_id="dispatch-" + role, causation_id=candidate.id)
+
+        if restricted and role == "reader-a":
+            with pytest.raises(ArtifactReadError, match="exceed the candidate input policy"):
+                prepare()
+            continue
+        prepare()
+        matrix_reads = [r["json_path"] for r in payload["required_reads"] if r["source_id"] == "plan-port-test_matrix"]
+        assert matrix_reads == (["$.commands[0]"] if role == "reader-a" else [])
+    with pytest.raises(ValueError, match="unbound"):
+        candidate_reader_assignments.scope_plan_reads([], assignments[0], runtime.state_dir)

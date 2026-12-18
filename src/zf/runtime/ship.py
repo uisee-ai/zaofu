@@ -319,8 +319,14 @@ class ShipService:
         original_head = self._git(self.project_root, "rev-parse", target_branch)
         source_commit = self._git(self.project_root, "rev-parse", target_ref)
         receipt_id = str(payload_base.get("task_id") or payload_base.get("pdd_id") or "").strip()
-        if receipt_id and self.config.runtime.git.receipt_require_tested_sha_match:
-            receipt = load_delivery_receipt(self.state_dir, receipt_id)
+        if receipt_id:
+            try:
+                receipt = load_delivery_receipt(self.state_dir, receipt_id)
+            except ValueError as exc:
+                return self._blocked(
+                    {**payload_base, "target_branch": target_branch}, [str(exc)],
+                    event_writer=event_writer, causation_id=causation_id, correlation_id=correlation_id,
+                )
             if receipt is not None:
                 ok_rcpt, rcpt_reasons = validate_receipt_for_landing(
                     receipt,

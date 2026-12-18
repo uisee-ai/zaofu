@@ -1274,7 +1274,7 @@ def operator_inbox(
     events = hydrate_events(
         state_dir,
         types=types,
-        type_prefixes=["runtime.attention.", *PRD_EVENT_PREFIXES, "workflow.request."],
+        type_prefixes=["runtime.attention.", *PRD_EVENT_PREFIXES, "workflow.request.", "main_bot.prd."],
         config=config,
         require_fresh=True,
         slim=False,

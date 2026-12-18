@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from zf.core.config.schema import ProjectConfig, RoleConfig, RuntimeConfig, RuntimeProviderHomeConfig, ZfConfig
@@ -137,6 +138,9 @@ def test_web_session_control_routes_discovery_adoption_and_takeover(tmp_path: Pa
     assert r_conflict.status_code == 409
 
     # 3. Single-writer takeover via Web API blocks CodexAppServerTransport across process boundary
+    assert client.post(
+        "/api/projects/default/roles/dev-lane-1/takeover", headers=headers, json={"owner": " kernel "}
+    ).status_code == 400
     r_take = client.post(
         "/api/projects/default/roles/dev-lane-1/takeover",
         headers=headers,
@@ -171,6 +175,16 @@ def test_web_session_control_routes_discovery_adoption_and_takeover(tmp_path: Pa
         except TakeoverLeaseError:
             pass
 
+        with pytest.raises(TakeoverLeaseError):
+            transport.request_human_takeover("dev-lane-1")
+        release = "/api/projects/default/roles/dev-lane-1/takeover/release"
+        for payload in [{}, {"expected_generation": None}, {"expected_generation": True},
+                        {"expected_generation": "1"}, {"expected_generation": 1.5},
+                        {"expected_generation": "not-a-number"}]:
+            assert client.post(release, headers=headers, json=payload).status_code == 400
+        with pytest.raises(TakeoverLeaseError):
+            transport.steer_turn("dev-lane-1", "stale window cannot steer")
+
         # Wrong generation release rejected with 409
         r_bad_rel = client.post(
             "/api/projects/default/roles/dev-lane-1/takeover/release",
@@ -188,8 +202,38 @@ def test_web_session_control_routes_discovery_adoption_and_takeover(tmp_path: Pa
         assert r_rel.status_code == 200
         assert r_rel.json()["lease"]["write_owner"] == "kernel"
 
+        assert client.post(release, headers=headers, json={"expected_generation": 2}).status_code == 409
         # Now automatic dispatch succeeds cleanly again
         transport.send_task("dev-lane-1", briefing, "allowed after release")
+        takeover = "/api/projects/default/roles/dev-lane-1/takeover"
+        assert client.post(takeover, headers=headers, json={}).status_code == 409
+        with pytest.raises(TakeoverLeaseError):
+            transport.send_task("dev-lane-1", briefing, "overlapping turn")
+
+        def complete(turn_id):
+            transport._ingest_notifications(
+                "dev-lane-1",
+                [{"method": "turn/completed", "params": {"threadId": "thr-web-1", "turnId": turn_id}}],
+                context=None,
+            )
+
+        complete("earlier-turn")
+        assert client.post(takeover, headers=headers, json={}).status_code == 409
+
+        def interrupt_failed(*args, **kwargs):
+            raise TimeoutError("interrupt not acknowledged")
+
+        with monkeypatch.context() as m:
+            m.setattr(transport._client, "request", interrupt_failed)
+            with pytest.raises(TakeoverLeaseError):
+                transport.request_human_takeover("dev-lane-1")
+            transport.terminate("dev-lane-1")
+            assert client.post(takeover, headers=headers, json={}).status_code == 409
+        complete("turn-1")
+        local = transport.request_human_takeover("dev-lane-1")
+        assert client.post(takeover, headers=headers, json={}).status_code == 409
+        transport.release_human_takeover("dev-lane-1", expected_generation=local["lease_generation"])
+        assert client.post(takeover, headers=headers, json={}).status_code == 200
     finally:
         transport.shutdown()
 
@@ -197,7 +241,7 @@ def test_web_session_control_routes_discovery_adoption_and_takeover(tmp_path: Pa
     event_types = [e.type for e in EventLog(state_a / "events.jsonl").read_all()]
     assert "task.session.adopted" in event_types
     assert "task.attempt.takeover.granted" in event_types
-    assert "task.attempt.takeover.released" in event_types
+    assert event_types.count("task.attempt.takeover.released") == 1
 
     # Read-only server blocks mutations with 403
     ro_client = TestClient(create_app(state_dir=state_a, project_root=project_a, config=cfg, read_only=True))

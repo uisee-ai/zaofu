@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from zf.core.config.schema import (
     FanoutAggregateConfig,
     ProjectConfig,
@@ -119,11 +121,12 @@ def _invoke() -> ZfEvent:
     )
 
 
+@pytest.mark.parametrize("initial_status", ["backlog", "ready"])
 def test_accepted_workflow_activates_managed_task_once(
-    tmp_path: Path,
+    tmp_path: Path, initial_status: str,
 ) -> None:
     runtime, log, store = _runtime(tmp_path, workflow_managed=True)
-    store.update("TASK-RESEARCH", assigned_to="research-reader")
+    store.update("TASK-RESEARCH", status=initial_status, assigned_to="research-reader")
     invoke = _invoke()
 
     runtime.run_once(events=[invoke])
@@ -146,12 +149,13 @@ def test_accepted_workflow_activates_managed_task_once(
         == WORKFLOW_TASK_ACTIVATION_SOURCE
     ]
     assert len(status_events) == 1
+    assert status_events[0].payload["from"] == initial_status
     assert status_events[0].causation_id == accepted.id
     assert status_events[0].payload["previous_assigned_to"] == "research-reader"
     assert status_events[0].payload["assignment_released"] is True
     assert task.started_at == accepted.ts
 
-    store.update("TASK-RESEARCH", status="backlog")
+    store.update("TASK-RESEARCH", status=initial_status)
     restarted = Orchestrator(
         runtime.state_dir,
         _config(),
