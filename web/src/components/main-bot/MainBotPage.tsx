@@ -9,7 +9,7 @@ import { useChatReviews } from "./useChatReviews";
 import { useThreadPrd } from "./PrdReviewCard";
 import { useThreadWorkflows } from "./ThreadWorkflows";
 import { useChatPanels, useContextTabs } from "./useChatPanels";
-import { useReviewDiff } from "./useReviewDiff";
+import { reviewNavigation, useReviewDiff } from "./useReviewDiff";
 import { isCurrentNote, reviewChip } from "./reviewModel";
 import { useRunInput } from "./useRunInput";
 import { MainBotReceipts, useDeliveryReceipts } from "./MainBotReceipts";
@@ -179,11 +179,7 @@ export function MainBotPage({
 
   const review = useReviewDiff(projectId, effectiveThreadId, checkoutId);
   const { diff, loadDiff } = review;
-  function openWorkspaceDiff() {
-    if (review.selected) review.select("");
-    else void loadDiff();
-    openRightTabByUser("diff");
-  }
+  const { openWorkspaceDiff, turnDiff } = reviewNavigation(review, () => openRightTabByUser("diff"));
 
   const loadMemory = useCallback(async () => {
     if (!projectId) return;
@@ -703,10 +699,7 @@ export function MainBotPage({
   return (
     <DeliveryContext.Provider value={{...delivery, team, browserEnabled: overview?.browser_enabled,
       openBrowser: () => { team.visit("browser"); openRightTabByUser("team"); }}}>
-    <TurnDiffContext.Provider value={{ turns: diff?.turns, open: id => {
-      review.select(id);
-      openRightTabByUser("diff");
-    } }}>
+    <TurnDiffContext.Provider value={turnDiff}>
     <div
       ref={shell}
       className={`mb-shell ${sidebarOpen ? "has-sidebar" : ""} ${rightOpen ? "has-right" : ""}`}
