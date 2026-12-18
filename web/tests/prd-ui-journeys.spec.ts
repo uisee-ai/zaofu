@@ -17,7 +17,7 @@ const timeout = Number(process.env.ZF_UI_TIMEOUT_MS || 1_200_000);
 const turnTimeout = Number(process.env.ZF_UI_TURN_TIMEOUT_MS || (process.env.ZF_UI_PROVIDER === "fake" ? 45_000 : 600_000));
 const evidence = "/zf-run/evidence";
 const productInput = existsSync(`${evidence}/product-input.md`) ? readFileSync(`${evidence}/product-input.md`, "utf8") : "";
-const productRequest = (stage: string) => `${stage}：\n<原始产品需求>\n${productInput}\n</原始产品需求>\n当前阶段约束：只讨论并保存 PRD 到 docs/prd/ui-requirement.md。原始产品需求中的完整 Plan Preview 是后续由 UI 启动 PRD v5 Workflow 生成的终点，不是当前聊天写 Plan 的指令；当前不要生成手工 Plan Preview 或把自己的文件分配方案提升为 PRD 要求。产品行为及原有交付时点保持不变。只操作当前隔离项目，讨论和预览不实施；之后经 Owner 单独审批允许标准受控 Git 交付、实现及独立验证。中文表达，机器键和命令不翻译。角色调用及审批历史由外部测试协议核验，不添加为产品 AC。`;
+const productRequest = (stage: string) => `${stage}：\n<原始产品需求>\n${productInput}\n</原始产品需求>\n当前阶段约束：只讨论并保存 PRD 到 docs/design/ui-requirement.md。原始产品需求中的完整 Plan Preview 是后续由 UI 启动 PRD v5 Workflow 生成的终点，不是当前聊天写 Plan 的指令；当前不要生成手工 Plan Preview 或把自己的文件分配方案提升为 PRD 要求。产品行为及原有交付时点保持不变。只操作当前隔离项目，讨论和预览不实施；之后经 Owner 单独审批允许标准受控 Git 交付、实现及独立验证。中文表达，机器键和命令不翻译。角色调用及审批历史由外部测试协议核验，不添加为产品 AC。`;
 
 // The caller's budget covers all discussion phases and Playwright teardown.
 test.describe.configure({ timeout });
@@ -191,9 +191,9 @@ test(`UI ${journey}: discussion → PRD → v5 workflow → generated Plan previ
     expect(String(discussionReply?.payload?.answer || "").trim()).not.toBe("");
     await capture(page, "01-kanban-discussion");
     await answerRequirementQuestions(page, request, project, discussionTurn.payload?.status === "waiting_input");
-    await send(page, request, project, productInput ? productRequest("UI_PRD_ANSWER，确认，直接写入完整 PRD，完成后回复 UI_PRD_WRITTEN") : "UI_PRD_ANSWER：确认缺失文件必须明确报错，采用现有 cat README.md 验证，不新增读取程序。当前只编写 PRD；后续完整 Plan 必须由 UI 启动 PRD v5 Workflow 生成，实施等待 Owner 审批。请现在直接写入完整 PRD 到 docs/prd/ui-requirement.md，包含场景、验收和失败语义。当前 PRD 编写和 Plan 预览阶段不要修改 zf.yaml、Git 或运行状态；" + (ownerCheckpointRequired ? "请在 PRD 登记阻塞决定 OWNER-GIT-01：未来实施是否授权标准受控 Git 提交，目前尚未批准。要求 Planner/Critic 在候选计划定稿前通过 Owner 决策检查点确认它，不能自行假定或把它移到实施后才问。现在先完整记录此未决项并写 PRD，不在当前聊天追问该项。" : "这个阶段限制不禁止未来在单独 Plan 审批后采用标准受控 Git 交付流程。") + "完成后回复 UI_PRD_WRITTEN。");
+    await send(page, request, project, productInput ? productRequest("UI_PRD_ANSWER，确认，直接写入完整 PRD，完成后回复 UI_PRD_WRITTEN") : "UI_PRD_ANSWER：确认缺失文件必须明确报错，采用现有 cat README.md 验证，不新增读取程序。当前只编写 PRD；后续完整 Plan 必须由 UI 启动 PRD v5 Workflow 生成，实施等待 Owner 审批。请现在直接写入完整 PRD 到 docs/design/ui-requirement.md，包含场景、验收和失败语义。当前 PRD 编写和 Plan 预览阶段不要修改 zf.yaml、Git 或运行状态；" + (ownerCheckpointRequired ? "请在 PRD 登记阻塞决定 OWNER-GIT-01：未来实施是否授权标准受控 Git 提交，目前尚未批准。要求 Planner/Critic 在候选计划定稿前通过 Owner 决策检查点确认它，不能自行假定或把它移到实施后才问。现在先完整记录此未决项并写 PRD，不在当前聊天追问该项。" : "这个阶段限制不禁止未来在单独 Plan 审批后采用标准受控 Git 交付流程。") + "完成后回复 UI_PRD_WRITTEN。");
     await expect(page.getByTestId("mb-turn-assistant").last()).toContainText("UI_PRD_WRITTEN", { timeout: turnTimeout });
-    const prd = readFileSync("/zf-run/project/docs/prd/ui-requirement.md", "utf8");
+    const prd = readFileSync("/zf-run/project/docs/design/ui-requirement.md", "utf8");
     if (!productInput) expect(prd).toContain("README.md");
     expect(prd.length).toBeGreaterThan(500);
     writeFileSync(`${evidence}/source-prd.md`, prd);
@@ -201,19 +201,24 @@ test(`UI ${journey}: discussion → PRD → v5 workflow → generated Plan previ
     await page.reload();
     await capture(page, "02-kanban-prd-generated");
     expect((await events(request, project)).filter(row => row.type === "channel.created")).toHaveLength(0);
-    await send(page, request, project, "UI_PRD_CREATE：确认 docs/prd/ui-requirement.md。请创建一个 Task 并 prepare_workflow，采用当前 PRD v5 配置生成 Workflow YAML Preview。必须将“完整 Plan 需 Owner 人工审批后才允许实施”保留到 Task/Requirement 的 constraints，Workflow 设置 plan_approval: true。只准备提案，不启动实施；保留 source_ref、验收和 target_root 当前项目。" + reviewInstruction);
+    await send(page, request, project, "UI_PRD_CREATE：确认 docs/design/ui-requirement.md。请创建一个 Task 并 prepare_workflow，采用当前 PRD v5 配置生成 Workflow YAML Preview。必须将“完整 Plan 需 Owner 人工审批后才允许实施”保留到 Task/Requirement 的 constraints，Workflow 设置 plan_approval: true。只准备提案，不启动实施；保留 source_ref、验收和 target_root 当前项目。" + reviewInstruction);
     await approveTask(page);
   } else {
     await send(page, request, project, `UI_CHANNEL_SETUP：请创建 PRD Group，template_id=${channelTemplate}，ID ui-prd-group，名称 UI PRD Group。${channelTemplate === "prd-clarification-on-demand" ? "初始 product_pm、arch、synthesizer 参与，不预置专门 Critic；专业缺口使用受控邀请。" : "产品、架构、critic、synthesizer 参与。"} 可选 security_reviewer 和 dev_reviewer 暂不启用。真实运行使用已登录的 Codex 后端，禁止 fake/mock。先创建 conversation 模式需求讨论群，具体需求随后提交，不自动创建 Task。`);
     const setup = page.getByTestId("mb-ask-user-card");
     await expect(setup).toBeVisible({ timeout: turnTimeout });
-    await expect(setup.getByRole("radio", { checked: true })).toContainText("PRD Group");
+    // The provider localizes option labels. Verify the selected action and its durable result.
+    await expect(setup).toHaveAttribute("data-subject-type", "channel_setup");
+    await expect(setup.getByRole("radio", { checked: true })).toHaveAttribute(
+      "data-submit-action", "channel-create-and-start",
+    );
     await capture(page, "00-channel-confirm");
     await setup.getByTestId("mb-plan-submit-btn").click();
     await capture(page, "00-channel-submitted");
     const created = await waitEvent(request, project, "channel.created");
     // Navigation must not cancel the durable answer after the channel has already been created.
     await expect(setup).toBeHidden({ timeout: turnTimeout });
+    expect(created.payload?.channel_id).toBe("ch-ui-prd-group");
     const channelId = String(created.payload?.channel_id);
     const threadId = String(created.payload?.thread_id || "main");
     // Pin the created thread before typing; late detail hydration can otherwise

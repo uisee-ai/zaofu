@@ -1,4 +1,5 @@
 """Exact frozen-candidate authority for reviewed host probes, never source writes."""
+import json
 from pathlib import Path
 
 from zf.core.safety import assert_owned_workdir
@@ -113,6 +114,22 @@ def binding(service, op, request, events, operations):
             # metadata override or fall back to the operator's checkout.
             pdd = receipt.get('pdd_id')
             ref = str(target.get('candidate_ref') or '')
+            # Boot can reset the role slot while a pinned reader retry retains
+            # the detached candidate. Never probe the project checkout.
+            if root == service.project_root and len(dispatches) > 1 and not dispatched_workdir:
+                meta_path = Path(plan.workdir) / 'meta.json'
+                try:
+                    meta = json.loads(meta_path.read_text(encoding='utf-8'))
+                except (OSError, ValueError) as exc:
+                    raise ValueError('candidate reader metadata is unavailable') from exc
+                if (not isinstance(meta, dict) or meta_path.is_symlink()
+                        or meta.get('instance_id') != op['role_instance'] or meta.get('role_kind') != 'reader'
+                        or meta.get('git_worktree_created') is not False or meta.get('reused_workspace_path')
+                        or Path(plan.project_path).exists() or Path(plan.project_path).is_symlink()
+                        or any(d.payload.get('workdir') or (d.payload.get('payload') or {}).get('workdir')
+                               for d in dispatches)):
+                    raise ValueError('candidate reader slot is not an unbound restart slot')
+                root = service.state_dir / 'candidates' / str(pdd) / 'worktree'
             if (not isinstance(pdd, str) or pdd in ('', '.', '..') or Path(pdd).name != pdd
                     or freeze.payload.get('pdd_id') != pdd or op['task_id'] != pdd
                     or ref != f'refs/heads/{service.config.runtime.git.candidate_branch_prefix}/{pdd}'

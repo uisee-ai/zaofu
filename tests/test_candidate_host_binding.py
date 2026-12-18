@@ -173,3 +173,43 @@ def test_host_probe_binds_only_the_reused_frozen_worktree(candidate, change):
     manifest = preview(service, operation_id="candidate-1", kind="verify", command_id="contract-verification")
     assert manifest["workdir"] == str(root)
     assert approve(service, manifest)["result"]["source_stable"]
+
+
+@pytest.mark.parametrize("change", ["", "wrong_ref", "dirty", "wrong_path", "no_retry", "override", "moved_head"])
+def test_probe_after_restart_uses_only_the_retry_bound_detached_candidate(candidate, change):
+    from zf.runtime.sidecar_refs import hydrate_sidecar_ref
+    from zf.runtime.workflow_operation import reduce_workflow_operations
+
+    service, role_path, identity, frozen = candidate
+    events = service.writer.event_log.read_all()
+    first = next(e for e in events if e.type == "fanout.child.dispatched"
+                 and e.payload.get("operation_id") == "candidate-1")
+    op = reduce_workflow_operations(events)["candidate-1"]
+    request = hydrate_sidecar_ref(service.state_dir, op["request_ref"]).payload["request"]
+    nested = {**identity, **request["result_identity"], "target_commit": request["target_commit"]}
+    if change == "wrong_path":
+        nested["workdir"] = str(service.project_root)
+    if change != "no_retry":
+        service.writer.append(ZfEvent(type="fanout.child.dispatched", origin="kernel", causation_id=first.id,
+            payload={**first.payload, "run_id": "retry", "retry_of_run_id": first.payload["run_id"], "payload": nested}))
+    root = service.state_dir / "candidates" / "T1" / "worktree"
+    root.parent.mkdir(parents=True)
+    head = frozen["candidate_head_commit"]
+    git(service.project_root, "update-ref", frozen["candidate_ref"], head + "^" if change == "wrong_ref" else head)
+    git(service.project_root, "worktree", "move", str(role_path), str(root))
+    meta = {"instance_id": "task", "role_kind": "reader", "git_worktree_created": False}
+    if change == "override":
+        meta["reused_workspace_path"] = str(service.project_root)
+    (role_path.parent / "meta.json").write_text(json.dumps(meta))
+    if change == "dirty":
+        (root / "unexpected.txt").write_text("unexpected")
+    if change == "moved_head":
+        git(root, "checkout", "--detach", head + "^")
+    args = dict(operation_id="candidate-1", kind="verify", command_id="contract-verification")
+    if change:
+        with pytest.raises(ValueError):
+            preview(service, **args)
+        return
+    manifest = preview(service, **args)
+    assert manifest["workdir"] == str(root)
+    assert approve(service, manifest)["result"]["source_stable"]

@@ -56,7 +56,7 @@ def prepare(root: Path, mode: str, journey: str, *, review_policy=None,
         )
     documents = list(yaml.safe_load_all((REPO / "zf-prd-v5.yaml").read_text()))
     flow, controller = documents
-    flow["spec"].update(prdRef="docs/prd/ui-requirement.md", targetRoot=str(project))
+    flow["spec"].update(prdRef="docs/design/ui-requirement.md", targetRoot=str(project))
     if review_policy:
         flow["spec"]["planReview"] = review_policy
         env["ZF_UI_REVIEW_POLICY"] = json.dumps(review_policy, ensure_ascii=False)
@@ -81,7 +81,7 @@ def prepare(root: Path, mode: str, journey: str, *, review_policy=None,
         configure(spec, env, REPO)
     (project / "zf.yaml").write_text(yaml.safe_dump_all(documents, sort_keys=False))
     (project / "README.md").write_text("# Isolated PRD UI acceptance project\n")
-    (project / ".gitignore").write_text(".ui-state/\nartifacts/\ndocs/intake/\ndocs/prd/\n.claude/\n.codex/\n")
+    (project / ".gitignore").write_text(".ui-state/\nartifacts/\ndocs/intake/\ndocs/prd/\ndocs/design/ui-requirement.md\n.claude/\n.codex/\n")
     command(["git", "init", "-q", "-b", "dev"], cwd=project, env=env)
     command(["git", "config", "user.name", "ZaoFu UI test"], cwd=project, env=env)
     command(["git", "config", "user.email", "ui-test@example.invalid"], cwd=project, env=env)

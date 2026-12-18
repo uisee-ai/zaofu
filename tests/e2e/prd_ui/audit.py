@@ -179,7 +179,7 @@ def audit(project: Path, *, journey: str, owner_checkpoint: bool = False, replan
     confirmations = [e for e in events if e.type == "channel.consensus.reached"]
     if journey == "kanban":
         assert not any(e.type == "channel.created" for e in events), "Kanban independence was replaced with Channel"
-        assert str(task.contract.source_ref).endswith("docs/prd/ui-requirement.md")
+        assert str(task.contract.source_ref).endswith("docs/design/ui-requirement.md")
     else:
         assert len(confirmations) == 1, "Channel has no unique owner-confirmed PRD"
         binding = task.contract.evidence_contract
