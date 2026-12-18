@@ -61,6 +61,16 @@ test("review, cancel, submit and reopen the exact workflow from the originating 
   await expect(review).toHaveCount(0);
   expect(actions).toHaveLength(0);
   await page.getByTestId("mb-preview-workflow-btn").click();
+  await page.route("**/actions/workflow-request", handler => handler.fulfill({
+    status: 409, json: { ok: false, status: "clarification_required",
+      blockers: [{ kind: "git_repository_missing", message: "No Git baseline.", fix_it: "Commit the reviewed files." }] },
+  }), { times: 1 });
+  await page.getByTestId("mb-wf-prepare-graph-btn").click();
+  const failure = page.getByTestId("mb-workflow-preview-panel").getByRole("alert");
+  await expect(failure).toContainText("No Git baseline.");
+  await expect(failure).toContainText("Commit the reviewed files.");
+  await expect(page.getByTestId("mb-wf-submit-prepared-btn")).toHaveCount(0);
+  expect(actions).toHaveLength(0);
   await page.clock.install();
   await page.getByTestId("mb-wf-prepare-graph-btn").click();
   await expect(page.getByTestId("mb-wf-preparing")).toBeVisible();
