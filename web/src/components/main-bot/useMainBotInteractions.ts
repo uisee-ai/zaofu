@@ -67,6 +67,7 @@ export interface MainBotInteractionController {
   onApproveProposal: (item: MainBotActionProposalCardItem, reviewEvent?: string) => Promise<void>;
   onRejectProposal: (item: MainBotActionProposalCardItem) => Promise<void>;
   onOpenPage?: (page: string) => void;
+  onOpenTask?: (taskId: string) => void;
   onPreviewWorkflow?: (target: MainBotWorkflowPreviewTarget) => void;
 }
 
@@ -117,6 +118,7 @@ interface UseMainBotInteractionsParams {
   onRefreshAll: () => Promise<void>;
   onFlashStatus: (msg: string) => void;
   onOpenPage?: (page: string) => void;
+  onOpenTask?: (taskId: string) => void;
   onPreviewWorkflow?: (target: MainBotWorkflowPreviewTarget) => void;
 }
 
@@ -132,6 +134,7 @@ export function useMainBotInteractions({
   onRefreshAll,
   onFlashStatus,
   onOpenPage,
+  onOpenTask,
   onPreviewWorkflow,
 }: UseMainBotInteractionsParams) {
   const { t } = useUiPreferences();
@@ -528,7 +531,7 @@ export function useMainBotInteractions({
         const resRec = res as unknown as Record<string, unknown>;
         const wfReq = asRecord(resRec.workflow_request);
         const routeId = text(resRec.route_id) || text(item.payload.route_id);
-        const taskId = text(resRec.task_id) || text(item.payload.task_id);
+        const taskId = text(resRec.task_id) || (item.action === "create-task" ? "" : text(item.payload.task_id));
         const requestId = text(resRec.request_id) || text(wfReq.request_id);
         const runId = text(resRec.workflow_run_id) || text(resRec.run_id) || text(resRec.research_id);
         const channelId = text(resRec.channel_id);
@@ -646,6 +649,7 @@ export function useMainBotInteractions({
       onApproveProposal,
       onRejectProposal,
       onOpenPage,
+      onOpenTask,
       onPreviewWorkflow,
     }),
     [
@@ -660,6 +664,7 @@ export function useMainBotInteractions({
       onApproveProposal,
       onRejectProposal,
       onOpenPage,
+      onOpenTask,
       onPreviewWorkflow,
     ],
   );

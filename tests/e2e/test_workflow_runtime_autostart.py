@@ -54,7 +54,7 @@ def test_approved_start_launches_runtime_and_dispatches_without_manual_start(
                         "commit", "-qm", "test: initialize isolated mock project"], check=True)
         monkeypatch.chdir(root)
         monkeypatch.setattr(workflow_runtime_start, "ensure_project_runtime", lambda **kwargs:
-                            workflow_runtime_launcher.real(**kwargs, timeout_seconds=startup_wait_seconds))
+                            workflow_runtime_launcher.real(**{**kwargs, "timeout_seconds": startup_wait_seconds}))
         monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "isolated-web-token")
         monkeypatch.setenv("ZF_WORKFLOW_ACTION_TOKEN", "isolated-cli-token")
         for key in ("ZF_PROJECT_ROOT", "ZF_STATE_DIR", "ZF_TMUX_SESSION", "ZF_CLI_CMD"):

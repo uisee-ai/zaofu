@@ -41,7 +41,7 @@ metadata:
       preferred: false
       order: 162
 spec:
-  profile_sources: [examples/prod/controller/common/profiles.yaml]
+  profile_sources: [controllers/common/profiles.yaml]
   uses: [prod-runtime/v1]
   version: "5.2.0"
   browser: {enabled: true}

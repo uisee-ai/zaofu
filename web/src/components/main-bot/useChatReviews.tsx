@@ -1,3 +1,4 @@
+import { QuickDelivery } from "./QuickDelivery";
 import { useRef, useState, type ReactNode } from "react";
 import { GitBranch } from "lucide-react";
 import { useUiPreferences } from "../../app/UiPreferences";
@@ -29,6 +30,7 @@ interface Reviews {
   onRevise: (title: string, revision: number, sourcePath: string) => void;
   history: WorkflowHistory;
   submitted: string;
+  onSubmitted: (requestId: string) => void;
   matched: MainBotWorkflowPreviewTarget | null;
   openWorkflow: (target: MainBotWorkflowPreviewTarget) => void;
   onOperations: () => void;
@@ -38,7 +40,7 @@ interface Reviews {
 
 // Keep the original action handlers. Moving a workflow card must not create a second approval path.
 export function useChatReviews({
-  controller, prd, scope, refresh, onOpenPrd, onRevise, history, matched, submitted, openWorkflow, onOperations, runs, stale,
+  controller, prd, scope, refresh, onOpenPrd, onRevise, history, matched, submitted, onSubmitted, openWorkflow, onOperations, runs, stale,
 }: Reviews) {
   const { t } = useUiPreferences();
   const first = useRef<HTMLDivElement>(null);
@@ -133,7 +135,11 @@ export function useChatReviews({
     const ask = controller.onAnswerAskUser;
     add(doc?.turn_id || (isPlan ? item.interaction.turn_id : item.turnId), item.key,
       <div className="mb-chat-decisions">
-        <MainBotInteractionCards prdTitle={doc?.title} controller={{ ...controller, askUserItems: isPlan ? [item] : [],
+        <MainBotInteractionCards prdTitle={doc?.title}
+          planScope={isPlan && doc?.approval_state === "approved" && !stale && !history.error &&
+            doc.approval?.workflow_plan_event_id && doc.approval.workflow_plan_event_id === item.interaction.request?.request_event_id
+            && !doc.approval.workflow_deferred && !doc.approval.workflow_paused ? scope : undefined}
+          controller={{ ...controller, askUserItems: isPlan ? [item] : [],
           proposalItems: isPlan ? [] : [item], lastReceipt: null, toolApprovalItems: [],
           busyKey: action.busy && doc && action.id === cardKey(doc) ? item.key : controller.busyKey,
           onAnswerAskUser: (question, response) => doc && response.option_id === "defer-route"
@@ -150,6 +156,10 @@ export function useChatReviews({
       add(doc?.turn_id, requestId, <article className="mb-chat-plan" data-testid="mb-prepared-review">
         <strong><GitBranch size={14}/>{t("Workflow plan")}</strong>
         <span>{String(row.objective || row.task_id || requestId)}</span>
+        {!stale && !history.error && (!!row.task_id || row.kind === "issue") && <QuickDelivery
+          key={JSON.stringify([scope, requestId, row.revision, row.proposal_digest])}
+          scope={scope} requestId={requestId} taskId={String(row.task_id || "")}
+          onSubmitted={() => { onSubmitted(requestId); void refresh(); }}/>}
         <button type="button" className="mb-btn-ghost mb-btn-sm"
           onClick={() => openWorkflow({ requestId })}>{t("Resume review")}</button>
       </article>, "Resume review");
@@ -163,8 +173,8 @@ export function useChatReviews({
           <GitBranch size={14}/>{t(message)} · {requestId}
         </button>
       </div>);
-    } else if (doc && accepted) {
-      add(doc.turn_id, requestId, <div className="mb-review-receipt" data-testid="mb-workflow-receipt">
+    } else if (accepted && (doc || (!run && submitted === requestId))) {
+      add(doc?.turn_id, requestId, <div className="mb-review-receipt" data-testid="mb-workflow-receipt">
         <button type="button" className="mb-btn-ghost mb-btn-sm"
           onClick={() => controller.onOpenPage && openChatWorkflow(controller.onOpenPage, requestId, String(row.run_id || run?.run_id || ""))}>
           <GitBranch size={14}/>{t("Workflow submitted")} · {requestId}

@@ -1,5 +1,9 @@
+import { prepareChatPlan, previewChatPlan } from "./prepareChatPlan";
+import type { ChatWorkflowScope } from "./mainBotWorkflowModel";
+import { useTeamText } from "./useAgentTeam";
+import "./ChatDecisions.css";
 import { ToolApprovalCard } from "./ToolApprovalCard";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useUiPreferences } from "../../app/UiPreferences";
 import {
   AlertTriangle,
@@ -12,6 +16,7 @@ import {
   Eye,
   GitBranch,
   HelpCircle,
+  Layers,
   Play,
   Sparkles,
   Square,
@@ -114,13 +119,15 @@ function proposalDetailRows(item: MainBotActionProposalCardItem): Array<[string,
 function AskUserPlanCard({
   item,
   prdTitle,
-  busy,
+  planScope,
+  busy: pending,
   error,
   onSubmit,
   onPreviewWorkflow,
 }: {
   item: MainBotAskUserCardItem;
   prdTitle?: string;
+  planScope?: ChatWorkflowScope;
   busy: boolean;
   error: string;
   onSubmit: (response: Record<string, unknown>) => Promise<void>;
@@ -128,6 +135,17 @@ function AskUserPlanCard({
 }) {
   const { t } = useUiPreferences();
   const { interaction } = item;
+  const l = useTeamText();
+  const [preparing, setPreparing] = useState(false);
+  const [prepareError, setPrepareError] = useState("");
+  const flight = useRef<AbortController>();
+  const busy = pending || preparing;
+  const identity = JSON.stringify([planScope, item.key, interaction.revision, interaction.request_digest]);
+  useEffect(() => {
+    setPreparing(false);
+    setPrepareError("");
+    return () => { flight.current?.abort(); flight.current = undefined; };
+  }, [identity]);
   const req = asRecord(interaction.request);
   const subjectType = text(req.subject_type);
   const isWorkflowPlan = subjectType === "task_workflow";
@@ -154,6 +172,7 @@ function AskUserPlanCard({
   const taskId = text(req.task_id);
 
   const setAnswer = (qId: string, optionIds: string[], freeText: string) => {
+    setPrepareError("");
     setDraft((prev) => ({
       ...prev,
       answers: {
@@ -169,8 +188,35 @@ function AskUserPlanCard({
   const pickedMeta = optionRouteMeta(req, pickedId);
   const question = prdTitle ? t("Choose a workflow for {title}").replace("{title}", prdTitle)
     : currentQuestion.question || heading;
-  const reason = prdTitle ? t("Previewing a route does not start it. You can switch routes or decide later.") : text(req.reason);
+  const fullReason = prdTitle ? t("Previewing a route does not start it. You can switch routes or decide later.") : text(req.reason);
   const workflowPreview = isWorkflowPlan && !!pickedMeta.routeId && !!onPreviewWorkflow;
+  const route = { planKey: item.key, optionId: pickedId, routeId: pickedMeta.routeId,
+    taskId: pickedMeta.taskId, objective: pickedMeta.objective, parameters: pickedMeta.parameters,
+    configDigest: pickedMeta.configDigest, title: heading };
+  const canPrepare = workflowPreview && planScope && questions.length === 1 && !currentQuestion.multiSelect
+    && !!taskId && pickedMeta.taskId === taskId && /^delivery:prd(?::|$)/.test(pickedMeta.routeId)
+    && !prepareError;
+  const reason = canPrepare
+    ? l("先生成方案，审核后再启动。", "Review the generated plan before starting.") : fullReason;
+  async function prepare() {
+    if (!planScope || !onPreviewWorkflow || !canPrepare || busy || flight.current) return;
+    const control = new AbortController();
+    flight.current = control;
+    setPreparing(true);
+    try {
+      const preview = await previewChatPlan(planScope.projectId, route);
+      if (control.signal.aborted) return;
+      const requestId = await prepareChatPlan(planScope, route, preview);
+      if (!control.signal.aborted) onPreviewWorkflow({ ...route, requestId });
+    } catch (err) {
+      if (!control.signal.aborted) setPrepareError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (!control.signal.aborted) {
+        flight.current = undefined;
+        setPreparing(false);
+      }
+    }
+  }
 
   return (
     <div
@@ -307,6 +353,7 @@ function AskUserPlanCard({
           />
         )}
 
+      {prepareError && <div className="mb-interaction-error" role="alert">{prepareError}</div>}
       {error && (
         <div className="mb-interaction-error" role="alert">
           <AlertTriangle size={13} /> {error}
@@ -334,14 +381,16 @@ function AskUserPlanCard({
             {t("Next")} <ChevronRight size={13} />
           </button>
         ) : workflowPreview ? (
-          <button type="button" className="mb-btn-primary mb-btn-sm" data-testid="mb-preview-workflow-btn"
-            disabled={busy} onClick={() => onPreviewWorkflow({
-              planKey: item.key, optionId: pickedId, routeId: pickedMeta.routeId,
-              taskId: pickedMeta.taskId, objective: pickedMeta.objective, parameters: pickedMeta.parameters,
-              configDigest: pickedMeta.configDigest, title: heading,
-            })}>
-            <Eye size={13} /> {t("Preview Workflow")}
-          </button>
+          <>
+            {canPrepare && <button type="button" className="mb-btn-primary" data-testid="mb-prepare-inline"
+              disabled={busy} onClick={() => void prepare()}>
+              <Layers size={15}/>{preparing ? l("正在生成…","Preparing…") : l("生成并审核方案","Prepare and review")}
+            </button>}
+            <button type="button" className={canPrepare ? "mb-btn-ghost" : "mb-btn-primary"}
+              data-testid="mb-preview-workflow-btn" disabled={busy} onClick={() => onPreviewWorkflow(route)}>
+              <Eye size={15}/>{t("Preview Workflow")}
+            </button>
+          </>
         ) : (
           <button
             type="button"
@@ -370,10 +419,11 @@ function AskUserPlanCard({
 }
 
 export function MainBotInteractionCards({
-  controller, prdTitle, projectId,
+  controller, prdTitle, projectId, planScope,
 }: {
   projectId?: string;
   prdTitle?: string;
+  planScope?: ChatWorkflowScope;
   controller: MainBotInteractionController;
 }) {
   const { t } = useUiPreferences();
@@ -390,8 +440,10 @@ export function MainBotInteractionCards({
     onApproveProposal,
     onRejectProposal,
     onOpenPage,
+    onOpenTask,
     onPreviewWorkflow,
   } = controller;
+  const createdTask = lastReceipt?.targetPage === "board" && onOpenTask ? lastReceipt.taskId : undefined;
 
   return (
     <>
@@ -404,16 +456,19 @@ export function MainBotInteractionCards({
               type="button"
               className="mb-btn-ghost mb-btn-sm"
               data-testid="mb-receipt-jump-btn"
-              onClick={() => lastReceipt.targetPage === "workflows" && lastReceipt.requestId
-                ? openChatWorkflow(onOpenPage, lastReceipt.requestId, lastReceipt.runId)
-                : onOpenPage(lastReceipt.targetPage!)}
+              onClick={() => {
+                if (createdTask) onOpenTask?.(createdTask);
+                else if (lastReceipt.targetPage === "workflows" && lastReceipt.requestId) {
+                  openChatWorkflow(onOpenPage, lastReceipt.requestId, lastReceipt.runId);
+                } else onOpenPage(lastReceipt.targetPage!);
+              }}
             >
               {lastReceipt.targetPage === "workflows"
                 ? t("View Workflows")
                 : lastReceipt.targetPage === "delivery"
                   ? "View Delivery"
                   : lastReceipt.targetPage === "board"
-                    ? "View Tasks"
+                    ? (createdTask ? t("View task") : "View Tasks")
                     : "View Channels"}
               <ArrowUpRight size={12} />
             </button>
@@ -437,6 +492,7 @@ export function MainBotInteractionCards({
           busy={busyKey === item.key}
           error={errorsByKey[item.key] || ""}
           onSubmit={(res) => onAnswerAskUser(item, res)}
+          planScope={planScope}
           onPreviewWorkflow={onPreviewWorkflow}
         />
       ))}

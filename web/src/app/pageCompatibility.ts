@@ -74,7 +74,20 @@ export function resolvePageCompatibility(source: URLSearchParams): CompatiblePag
   const params = new URLSearchParams(source);
   let page = params.get("page") ?? "";
 
-  if (page === "agents" || page === "roles") {
+  if (page === "project" && params.get("agent") === "open") {
+    page = "chat";
+    // A legacy link targets its original request, never a replacement in another thread.
+    const thread = params.get("agent_thread");
+    const request = params.get("agent_request");
+    if (thread && !["focusThread", "requestEvent", "decision", "rev", "proof"].some(key => params.has(key))) {
+      params.set("focusThread", thread);
+      if (request) {
+        params.set("requestEvent", request);
+        params.set("rev", "1");
+      }
+    }
+    for (const key of ["agent", "agent_thread", "agent_request"]) params.delete(key);
+  } else if (page === "agents" || page === "roles") {
     page = "project";
     params.set("overview", "agents");
   } else if (page === "workflow") page = "workflows";

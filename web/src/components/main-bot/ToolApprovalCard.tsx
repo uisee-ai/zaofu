@@ -40,6 +40,8 @@ export function ToolApprovalCard({ interaction, busy, error, answer }: {
   const provider = req.origin === "provider_tool";
   const tool = text(req.tool) || interaction.kind;
   const files = provider ? patchFiles(req.input) : [];
+  const parents = provider && asRecord(req.input).create_directories;
+  const directories = Array.isArray(parents) ? parents.map(text).filter(Boolean) : [];
   const target = [text(req.workspace), text(req.team_branch)].filter(Boolean).join(" / ");
   const actor = text(req.team_member) || text(req.backend);
   const raw = provider ? JSON.stringify(req.input, null, 2) : text(req.command) || text(req.summary) || text(req.question);
@@ -50,6 +52,9 @@ export function ToolApprovalCard({ interaction, busy, error, answer }: {
     : files.length ? l("变更 " + files.length + " 个文件", "Change " + files.length + " files") : tool;
   const preview = files.length > 0 && (
       <div className="tool-files">
+        {directories.length > 0 && <div className="tool-path">
+          <b>{l("将创建目录", "Create directories")}</b><bdi>{directories.join(" · ")}</bdi>
+        </div>}
         {files.map((file, index) => <div key={index}>
           <div className="tool-path"><b>{verb(file)}</b><bdi>{file.path}{file.to && " → " + file.to}</bdi></div>
           <pre className="mono">{file.diff.replace(/\n$/, "").split("\n").map((line, i) => {

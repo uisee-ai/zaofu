@@ -103,21 +103,21 @@ WT="/tmp/zf-autoresearch-${STAMP}"
 uv run zf autoresearch run \
   --scenario controlled-stuck-recovery \
   --worktree "$WT" \
-  --config examples/prod/controller/prd-task-pipeline-v4-canary.yaml \
+  --config zf-prd-v5.yaml \
   --expected-done 1 \
   --timeout 7200 \
   --budget-usd 180
 ```
 
 需要做 v3 兼容性对照时,显式改用
-`examples/prod/controller/prd-fanout-v3.yaml`。`examples/tmp/` 与旧
-`examples/zf-full-*.yaml` 不再作为 Autoresearch 验证基线。
+`tests/fixtures/legacy/prod/controller/prd-fanout-v3.yaml`。`tests/fixtures/legacy/tmp/` 与旧
+`tests/fixtures/legacy/tmp/zf-full-*.yaml` 不再作为 Autoresearch 验证基线。
 
 ```bash
 uv run zf autoresearch run \
   --scenario controlled-stuck-recovery \
   --worktree /tmp/zf-ar-prd-v3-template-dry \
-  --config examples/prod/controller/prd-fanout-v3.yaml \
+  --config tests/fixtures/legacy/prod/controller/prd-fanout-v3.yaml \
   --expected-done 1 \
   --timeout 7200 \
   --budget-usd 260
@@ -132,7 +132,7 @@ provider 长跑。
 uv run zf autoresearch run \
   --scenario controlled-stuck-recovery \
   --worktree "$WT" \
-  --config examples/prod/controller/prd-task-pipeline-v4-canary.yaml \
+  --config zf-prd-v5.yaml \
   --expected-done 1 \
   --timeout 7200 \
   --budget-usd 180 \
@@ -264,7 +264,7 @@ $WT/.zf/autoresearch/runs/<run-id>/
 uv run zf autoresearch run \
   --scenario controlled-stuck-recovery \
   --worktree "$WT" \
-  --config examples/prod/controller/prd-task-pipeline-v4-canary.yaml \
+  --config zf-prd-v5.yaml \
   --expected-done 1 \
   --timeout 7200 \
   --budget-usd 180 \
@@ -304,7 +304,7 @@ uv run zf autoresearch loop \
   --worktree /tmp/zf-ar-loop \
   --max-iterations 4 \
   --budget-usd 500 \
-  --config examples/prod/controller/prd-task-pipeline-v4-canary.yaml \
+  --config zf-prd-v5.yaml \
   --fix-wait-strategy head_change
 ```
 
@@ -373,7 +373,7 @@ uv run zf autoresearch campaign plan \
   --campaign harness-hardening \
   --output-dir /tmp/zf-ar-campaign-plan \
   --worktree-root /tmp/zf-ar-campaign \
-  --config examples/prod/controller/prd-task-pipeline-v4-canary.yaml
+  --config zf-prd-v5.yaml
 ```
 
 输出:
@@ -470,7 +470,7 @@ WT="/tmp/zf-ar-smoke-${STAMP}"
 uv run zf autoresearch run \
   --scenario controlled-stuck-recovery \
   --worktree "$WT" \
-  --config examples/prod/controller/prd-task-pipeline-v4-canary.yaml \
+  --config zf-prd-v5.yaml \
   --expected-done 1 \
   --timeout 7200 \
   --budget-usd 180 \
@@ -509,7 +509,7 @@ uv run zf backlog why-not-done TASK-ABCDEF --state-dir "$WT/.zf"
 uv run zf autoresearch run \
   --scenario <failed-scenario> \
   --worktree /tmp/zf-ar-regression \
-  --config examples/prod/controller/prd-task-pipeline-v4-canary.yaml \
+  --config zf-prd-v5.yaml \
   --backlog-on-failure \
   --tmux \
   --confirm

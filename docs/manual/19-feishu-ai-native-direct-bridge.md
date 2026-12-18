@@ -465,4 +465,4 @@ Kanban Agent 需要人确认时，headless provider 不直接调用同步的
 
 - Channel 协作:[15-channel-collaboration.md](15-channel-collaboration.md)
 - Kanban / Automation 同步:[11-feishu-automation-kanban-sync.md](11-feishu-automation-kanban-sync.md)
-- 示例:`examples/feishu-bridge-watch.yaml`、`scripts/feishu-bridge-watch.sh`
+- 示例:`tests/fixtures/legacy/tmp/feishu-bridge-watch.yaml`、`scripts/feishu-bridge-watch.sh`

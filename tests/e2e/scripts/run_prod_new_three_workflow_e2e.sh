@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Real-provider smoke for examples/prod/new.
+# Real-provider smoke for tests/fixtures/legacy/prod/new.
 #
 # This script intentionally consumes provider tokens. It creates a tiny Node.js
 # product under /tmp, then runs PRD -> issue -> refactor with the production
-# templates in examples/prod/new. It records a compact report and stops tmux
+# templates in tests/fixtures/legacy/prod/new. It records a compact report and stops tmux
 # sessions after each workflow.
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -102,29 +102,29 @@ fi
 
 case "$TEMPLATE_FAMILY" in
   controller-v3)
-    PRD_TEMPLATE="$ROOT/examples/prod/controller/prd-fanout-v3.yaml"
-    ISSUE_TEMPLATE="$ROOT/examples/prod/controller/issue-fanout-v3.yaml"
-    REFACTOR_TEMPLATE="$ROOT/examples/prod/controller/refactor-lane-v3.yaml"
+    PRD_TEMPLATE="$ROOT/tests/fixtures/legacy/prod/controller/prd-fanout-v3.yaml"
+    ISSUE_TEMPLATE="$ROOT/tests/fixtures/legacy/prod/controller/issue-fanout-v3.yaml"
+    REFACTOR_TEMPLATE="$ROOT/tests/fixtures/legacy/prod/controller/refactor-lane-v3.yaml"
     ;;
   controller-v3-claude)
-    PRD_TEMPLATE="$ROOT/examples/prod/controller/prd-fanout-v3-claude.yaml"
-    ISSUE_TEMPLATE="$ROOT/examples/prod/controller/issue-fanout-v3-claude.yaml"
-    REFACTOR_TEMPLATE="$ROOT/examples/prod/controller/refactor-lane-v3-claude.yaml"
+    PRD_TEMPLATE="$ROOT/tests/fixtures/legacy/prod/controller/prd-fanout-v3-claude.yaml"
+    ISSUE_TEMPLATE="$ROOT/tests/fixtures/legacy/prod/controller/issue-fanout-v3-claude.yaml"
+    REFACTOR_TEMPLATE="$ROOT/tests/fixtures/legacy/prod/controller/refactor-lane-v3-claude.yaml"
     ;;
   controller-v4)
-    PRD_TEMPLATE="$ROOT/examples/prod/controller/prd-task-pipeline-v4-canary.yaml"
-    ISSUE_TEMPLATE="$ROOT/examples/prod/controller/issue-task-pipeline-v4-canary.yaml"
-    REFACTOR_TEMPLATE="$ROOT/examples/prod/controller/refactor-task-pipeline-v4-canary.yaml"
+    PRD_TEMPLATE="$ROOT/tests/fixtures/legacy/prod/controller/prd-task-pipeline-v4-canary.yaml"
+    ISSUE_TEMPLATE="$ROOT/tests/fixtures/legacy/prod/controller/issue-task-pipeline-v4-canary.yaml"
+    REFACTOR_TEMPLATE="$ROOT/tests/fixtures/legacy/prod/controller/refactor-task-pipeline-v4-canary.yaml"
     ;;
   controller-v4-claude)
-    PRD_TEMPLATE="$ROOT/examples/prod/controller/prd-task-pipeline-v4-canary-claude.yaml"
-    ISSUE_TEMPLATE="$ROOT/examples/prod/controller/issue-task-pipeline-v4-canary-claude.yaml"
-    REFACTOR_TEMPLATE="$ROOT/examples/prod/controller/refactor-task-pipeline-v4-canary-claude.yaml"
+    PRD_TEMPLATE="$ROOT/tests/fixtures/legacy/prod/controller/prd-task-pipeline-v4-canary-claude.yaml"
+    ISSUE_TEMPLATE="$ROOT/tests/fixtures/legacy/prod/controller/issue-task-pipeline-v4-canary-claude.yaml"
+    REFACTOR_TEMPLATE="$ROOT/tests/fixtures/legacy/prod/controller/refactor-task-pipeline-v4-canary-claude.yaml"
     ;;
   legacy-v2)
-    PRD_TEMPLATE="$ROOT/examples/prod/new/prd-fanout-v2.yaml"
-    ISSUE_TEMPLATE="$ROOT/examples/prod/new/issue-fanout-v2.yaml"
-    REFACTOR_TEMPLATE="$ROOT/examples/prod/new/refactor-lane-v2.yaml"
+    PRD_TEMPLATE="$ROOT/tests/fixtures/legacy/prod/new/prd-fanout-v2.yaml"
+    ISSUE_TEMPLATE="$ROOT/tests/fixtures/legacy/prod/new/issue-fanout-v2.yaml"
+    REFACTOR_TEMPLATE="$ROOT/tests/fixtures/legacy/prod/new/refactor-lane-v2.yaml"
     ;;
   *)
     echo "unknown ZF_E2E_TEMPLATE_FAMILY: $TEMPLATE_FAMILY (expected controller-v3, controller-v3-claude, controller-v4, controller-v4-claude, or legacy-v2)" >&2

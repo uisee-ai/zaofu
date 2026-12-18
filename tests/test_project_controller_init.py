@@ -132,7 +132,7 @@ def test_light_v52_dashboard_installation(tmp_path, monkeypatch, kind, controlle
         body["controller_id"] = controller
     headers = {"x-zf-web-token": "test-token"}
     for invalid in ({"controller_id": controller, "kind": "prd" if kind == "issue" else "issue"},
-                    {"lanes": 2}):
+                    {"controller_id": controller, "tier": "standard"}, {"lanes": 2}):
         response = client.post("/api/workspace/projects/init", headers=headers, json={**body, **invalid})
         assert response.status_code == 422, response.text
         assert not target.exists()
@@ -153,3 +153,18 @@ def test_light_v52_dashboard_installation(tmp_path, monkeypatch, kind, controlle
         "orchestrator": ["zf-yoke-orchestrator-role-context"],
     }
     assert all((target / "skills" / skill / "SKILL.md").is_file() for names in roles.values() for skill in names)
+
+
+@pytest.mark.parametrize("kind,tier,writer", [("issue", "standard", "fix-lane-0"), ("prd", "light", "dev-lane-0")])
+def test_dashboard_can_create_delivery_variant(tmp_path, monkeypatch, kind, tier, writer):
+    client = _client(tmp_path, monkeypatch)
+    root = tmp_path / kind
+    response = client.post("/api/workspace/projects/init", headers={"x-zf-web-token": "test-token"},
+                           json={"root": str(root), "name": "tickets", "backend": "codex",
+                                 "kind": kind, "tier": tier, "skip_instruction_docs": True})
+    assert response.status_code == 201, response.text
+    config = load_config(root / "zf.yaml")
+    assert config.version == "5.1.0"
+    assert config.workflow.kind_routes[kind].default_tier == tier
+    assert {writer, "verify-lane-0"} <= {role.instance_id for role in config.roles}
+    assert all(role.instance_id != "planner" for role in config.roles)

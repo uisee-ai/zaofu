@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -253,6 +254,7 @@ def test_original_run_recovery_appears_only_for_the_current_attempt(tmp_path, mo
     web = app(state)
     item, = feed(web)["items"]
     assert item["status"] == "blocked" and item["retry"]["next_stage"] == "verify"
+    assert item["operation_task_id"] == "T1" and item["operation_verdict"] == "abstained"
     assert item["commit"] == "a" * 40
     response = web.post("/api/projects/default/main-bot/threads/orders/recovery/retry",
                         headers=AUTH, json=confirm(item["retry"]))
@@ -260,6 +262,7 @@ def test_original_run_recovery_appears_only_for_the_current_attempt(tmp_path, mo
     after, = feed(web)["items"]
     assert not after.get("retry") and not after["verified"]
     assert after["stage"] == "retry_requested", after
+    assert after["progress_event_id"] == response.json()["event_id"]
     assert after["progress_event_id"] == response.json()["event_id"]
     assert len(log.query(type="workflow.operation.superseded")) == 1
     previous = log.query(type="workflow.operation.requested")[-1]
@@ -394,6 +397,11 @@ def test_inline_steps_show_only_this_runs_current_operations_and_active_roles(tm
     assert [(step["operation_id"], step["status"]) for step in item["steps"]] == [
         ("plan", "settled"), ("one", "running"), ("two", "running"), ("queue", "requested")]
     assert all(step["event_id"] for step in item["steps"])
+    history = item["history"]
+    assert [entry["state"] for entry in history if entry["operation_id"] == "plan"] == ["started", "settled"]
+    assert [entry["task_id"] for entry in history if entry["operation_id"] == "one"] == ["B"]
+    assert not any(entry["operation_id"] in {"queue", "forged"} for entry in history)
+    assert history[-1]["attempt_id"] == "two-attempt"
     assert "private-session" not in json.dumps(item)
     log.append(ZfEvent(type="run.cancelled", origin="kernel", payload={"run_id": "run"}))
     stopped, = feed(web)["items"]
@@ -415,3 +423,102 @@ def test_preview_translates_local_only_csp_to_isolated_script_hashes(tmp_path):
     rendered = response.json()["html"]
     assert "script-src 'sha256-" in rendered and "connect-src 'none'" in rendered
     assert "file:" not in rendered and "Pilot" in rendered
+
+
+COUPON = """<!doctype html><html><head><meta charset="utf-8"><style>
+body{background:#e4f1ef;font:16px system-ui;color:#12374a;padding:28px}
+main{max-width:415px;margin:auto;background:white;padding:24px;border-radius:16px}
+h1{font-size:22px}input,button{padding:10px;border:1px solid #b2cdca;border-radius:7px}
+button{background:#006862;color:white}output{font-weight:bold;font-size:25px}
+</style></head><body><main>
+<svg viewBox="0 0 36 24" width="36" height="24"><path fill="#006862" d="M0 20 L16 0 L36 20 Z"/></svg>
+<strong>ISLET · 海岛轮渡</strong><h1>南港 → 日落岛</h1><p>双人往返 · 2 张成人票</p>
+<form id="coupon"><label for="promo">优惠码 </label><input id="promo" type="text" placeholder="输入优惠码">
+<button type="submit">应用</button></form><p id="note">试试 SUNSET</p>
+合计　<output id="total">¥336</output></main><script>
+document.getElementById("coupon").addEventListener("submit", event => {
+  event.preventDefault();
+  const ok = document.getElementById("promo").value === "SUNSET";
+  document.getElementById("total").textContent = ok ? "¥298" : "¥336";
+  document.getElementById("note").textContent = ok ? "已减 ¥38" : "优惠码无效，已按原价计算";
+});
+</script></body></html>"""
+
+
+def test_interactive_coupon_preview_keeps_forms_local(tmp_path):
+    web, root, _, sha = project(tmp_path, COUPON)
+    item, = feed(web)["items"]
+    assert item["preview"]["status"] == "available", item["preview"]
+    bundle = web.post(URL + "/preview", headers=AUTH, json=selection(item)).json()
+    assert bundle["commit"] == sha and bundle["local_forms"]
+    assert "SUNSET" in bundle["html"] and "form-action 'none'" in bundle["html"]
+    assert "connect-src 'none'" in bundle["html"] and "unsafe-inline" not in bundle["html"].split("script-src")[1].split(";")[0]
+    assert "older root" in (root / "index.html").read_text()
+
+
+@pytest.mark.parametrize("element", [
+    '<form action="/post"></form>', '<form><button formaction="/post">Send</button></form>',
+    '<input type="file">', '<input type="password">', '<svg><use href="other.svg#foo"/></svg>',
+    '<svg onload="alert(1)"></svg>', '<form><input onfocus="alert(1)"></form>',
+])
+def test_active_form_and_vector_resources_are_not_admitted(tmp_path, element):
+    web, _, _, _ = project(tmp_path, element)
+    item, = feed(web)["items"]
+    assert item["preview"]["status"] == "unavailable"
+
+
+def test_assignment_origin_is_verified_in_the_selected_conversation(tmp_path):
+    web, root, _, sha = project(tmp_path)
+    item, = feed(web)["items"]
+    from zf.web.main_bot_delivery_binding import verified_delivery
+
+    ctx = SimpleNamespace(state_dir=root / "runtime", config=None, project_root=root)
+    binding = {k: item[k] for k in ("id", "run_id", "commit")}
+    git(root, "switch", "-q", "candidate")
+    assert verified_delivery(ctx, "default", "orders", binding, root) == binding
+    for other in ("", "cart"):
+        with pytest.raises(ValueError):
+            verified_delivery(ctx, "default", other, binding, root)
+    with pytest.raises(ValueError):
+        verified_delivery(ctx, "default", "orders", dict(binding, commit=sha[::-1]), root)
+
+
+
+def test_local_svg_background_is_bound_to_git_and_cannot_load_active_content(tmp_path):
+    from zf.web.main_bot_candidate_preview import PreviewError, preview_bundle
+
+    _, root, _, _ = project(tmp_path)
+    git(root, "switch", "-q", "candidate")
+    (root / "game.css").write_text('body { background: url("./coast.svg") }')
+    svg = root / "coast.svg"
+    svg.write_text('<svg xmlns="http://www.w3.org/2000/svg"><path d="M1 1L3 3"/></svg>')
+    git(root, "add", "--", "game.css", "coast.svg")
+    git(root, "commit", "-qm", "static coast")
+    commit = git(root, "rev-parse", "HEAD")
+    svg.write_text('<svg xmlns="http://www.w3.org/2000/svg"><script>bad()</script></svg>')
+    bundle = preview_bundle(root, root / "runtime", commit)
+    assert "data:image/svg+xml;base64," in bundle["html"] and "bad()" not in bundle["html"]
+    assert "coast.svg" in {file["path"] for file in bundle["files"]}
+    git(root, "add", "--", "coast.svg")
+    git(root, "commit", "-qm", "active coast")
+    with pytest.raises(PreviewError):
+        preview_bundle(root, root / "runtime", git(root, "rev-parse", "HEAD"))
+
+
+def test_retry_history_preserves_each_attempt_and_its_own_reason():
+    from zf.web.main_bot_deliveries import _attempt_history
+
+    def receipt(kind, **payload):
+        return ZfEvent(type="workflow.operation." + kind, origin="kernel", task_id="A",
+                       payload={"operation_id": "build", **payload})
+
+    events = [
+        receipt("started", active_attempt_id="first"),
+        receipt("failed", reason="timeout"),
+        receipt("retry_started", active_attempt_id="second"),
+        receipt("settled", reason="verified"),
+    ]
+    assert [(r["state"], r["attempt_id"], r["reason"]) for r in _attempt_history(events)] == [
+        ("started", "first", ""), ("failed", "first", "timeout"),
+        ("retry_started", "second", ""), ("settled", "second", "verified"),
+    ]

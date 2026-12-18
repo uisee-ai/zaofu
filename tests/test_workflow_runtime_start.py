@@ -192,3 +192,23 @@ def test_failed_start_preserves_proposal_for_retry_without_duplicate_invoke(
     assert json.loads(capsys.readouterr().out)["status"] == "already_resolved"
     assert workflow_runtime_launcher.call_count == 2
     assert sum(e.type == "workflow.invoke.requested" for e in service.writer.event_log.read_all()) == 1
+
+
+def test_cold_start_declares_resources_before_detaching(tmp_path, monkeypatch):
+    from zf.runtime.environment_resources import read_resource_paths
+    root, state, writer = _context(tmp_path)
+    (root / "zf.yaml").write_text(
+        'version: "1.0"\nproject: {name: demo, state_dir: .custom-state}\n'
+        'runtime:\n  workdirs:\n    enabled: true\n    provision_paths: [deps]\n'
+    )
+    monkeypatch.chdir(root)
+    monkeypatch.setattr(runtime, "_ready_owner", Mock(side_effect=[0, 123]))
+    monkeypatch.setattr(runtime, "_process_identity", lambda _: "runtime")
+
+    def launch(*args, **kwargs):
+        assert read_resource_paths(root) == ["deps"]
+        return Mock(pid=123)
+
+    monkeypatch.setattr(runtime.subprocess, "Popen", launch)
+    result = ensure_project_runtime(project_root=root, state_dir=state, writer=writer)
+    assert result["ok"], result

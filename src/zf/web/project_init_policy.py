@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from zf.cli.flow import draft_flow_spec, draft_multi_kind_project_spec
-from zf.cli.project_controller import DEFAULT_PROJECT_CONTROLLER, draft_project_controller, project_controller_id
+from zf.cli.project_controller import delivery_controller, draft_project_controller
 from zf.core.config.backend_identity import canonical_backend_id
 from zf.core.workflow.request_policy import default_lanes_for_kind
 from zf.core.workspace.onboarding import (
@@ -95,9 +95,10 @@ def draft_project_init_config(
         lanes = int(lanes_raw) if lanes_raw else 0
     except (TypeError, ValueError) as exc:
         raise ValueError("lanes must be an integer") from exc
-    controller_id = project_controller_id(flow_kind, str(payload.get("controller_id") or "").strip())
-    if not controller_id and inherit_onboarding and flow_kind == "prd":
-        controller_id = DEFAULT_PROJECT_CONTROLLER
+    controller_id = delivery_controller(
+        flow_kind, str(payload.get("tier") or ""), default_prd=inherit_onboarding,
+        controller_id=str(payload.get("controller_id") or "").strip(),
+    )
     if not lanes and flow_kind != "multi" and not controller_id:
         lanes = default_lanes_for_kind(flow_kind)
 

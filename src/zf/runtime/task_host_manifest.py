@@ -129,7 +129,12 @@ def dependency_digest(service, root: Path) -> str:
     for name in sorted(set(config.required_paths + config.provision_paths)):
         path = _relative(root, name)
         if not path.exists():
-            raise ValueError(f"declared dependency is missing: {name}")
+            # Provisioning deliberately skips absent optional sources. Pin
+            # absence too, so even an empty directory invalidates the review.
+            if name in config.required_paths or path.is_symlink():
+                raise ValueError(f"declared dependency is missing: {name}")
+            rows.append((name, "absent"))
+            continue
         for item in sorted(path.rglob("*")) if path.is_dir() else [path]:
             relative = str(item.relative_to(root))
             if item.is_symlink():

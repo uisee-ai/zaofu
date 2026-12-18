@@ -122,6 +122,10 @@ def _assigned_reader_stage(runtime: Any, stage: WorkflowStageConfig, event: ZfEv
         metadata.get("discovery_skipped_by_surface")
         or str(metadata.get("change_surface") or "").strip().lower() in {"library", "backend_library"}
     )
+    discovery_profiles = {"product_completeness"}
+    if kind == "issue" and metadata.get("controller_profile") == "issue-flow-v4-task-pipeline":
+        # IssueFlow compiles its independent post-verify reader for regression impact.
+        discovery_profiles.add("regression_impact")
     if kind == "refactor":
         discovery_ids = _refactor_review_roles(runtime)
         if (not discovery_ids or metadata.get("flow_kind") != kind
@@ -144,14 +148,15 @@ def _assigned_reader_stage(runtime: Any, stage: WorkflowStageConfig, event: ZfEv
     else:
         discovery_valid = not (
             kind not in {"prd", "issue"} or metadata.get("flow_kind") != kind
-            or metadata.get("post_verify_discovery") != "product_completeness" or discovery is None
+            or metadata.get("post_verify_discovery") not in discovery_profiles or discovery is None
             or stage.children or (discovery.children and not specialists) or discovery.assignment.strategy != "static_index"
             or stage.aggregate.review_strategy not in {"", "all_approve_or_one_rejects"}
             or stage.aggregate.mode != "wait_for_all" or not required_roles <= discovery_ids
             or len(discovery_ids) != 1 + len(required_roles)
         )
     if not discovery_valid:
-        raise ValueError("assigned Candidate readers require wait_for_all and a wired independent product_completeness Reader")
+        expected = " or ".join(sorted(discovery_profiles))
+        raise ValueError(f"assigned Candidate readers require wait_for_all and a wired independent {expected} Reader")
     submit_modes = (metadata.get("result_protocol") or {}).get("semantic_submit_profiles") or {}
     if (result_protocol_mode(runtime.config, body) != "blocking"
             or any(submit_modes.get(profile) != "blocking" for profile in ("candidate-verify", "workflow-read"))):

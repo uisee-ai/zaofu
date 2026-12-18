@@ -69,6 +69,7 @@ def controller_catalog() -> dict[str, dict[str, Any]]:
             "flow_family": flow["kind"], "version": flow.get("metadata", {}).get("version", ""),
             "lanes": flow["spec"].get("lanes"),
             "topology": config.workflow.flow_metadata.get("topology", "fanout"),
+            "tier": getattr(config.workflow.kind_routes.get(config.workflow.flow_metadata["flow_kind"]), "default_tier", ""),
             "normal_frontier_owner": config.workflow.orchestration.normal_frontier_owner,
             "task_pipeline": flow["spec"].get("taskPipeline", {}),
             "roles": sorted({str(r.instance_id or r.name) for r in config.roles}),
@@ -108,6 +109,11 @@ def selected_controller(
             raise ValueError("light controller has no Plan stage for required owner approval")
         if {"plan_mode", "plan_critic_enabled", "plan_review", "stage_teams"} & parameters.keys():
             raise ValueError("light controller has no Plan or stage teams")
+    elif entry.get("tier") == "light" and (
+        parameters.get("plan_mode", "task_map_only") != "task_map_only"
+        or parameters.get("skip_scan", True) is not True
+    ):
+        raise ValueError("light PRD requires task_map_only and skip_scan")
     commands = parameters.get("verification_commands")
     width = parameters.get("candidate_verify_width")
     if width is not None and (type(width) is not int or not 1 <= width <= int(entry["lanes"])
@@ -225,6 +231,52 @@ def _requirement_source(root: Path, requirement: Mapping[str, Any]) -> str:
     return str(descriptor["ref"])
 
 
+def _preserve_delivery_providers(base_path: Path, flow: dict, config: dict) -> None:
+    """Keep explicit provider choices between trusted versions of a delivery controller.
+
+    Only provider settings come from the installed project. Skills, tools,
+    execution profiles, approvals and role membership remain package-owned.
+    """
+    docs = _documents(base_path)
+    originals = [d for d in docs if d.get("kind") in {"PrdFlow", "IssueFlow"}]
+    installed = [d for d in docs if d.get("kind") == "ZfConfig"]
+    if len(originals) != 1 or len(installed) != 1:
+        return
+    meta = originals[0].get("metadata", {})
+    supported = {
+        "zaofu-prd/v5-production", "zaofu-prd-light/v5-production", "zaofu-issue/v5-production",
+        "zaofu-prd/v5-2-production", "zaofu-prd-light/v5-2-production", "zaofu-issue/v5-2-production",
+    }
+    if (meta.get("name") not in supported or flow["metadata"].get("name") not in supported
+            or meta.get("version") != flow["metadata"].get("version")):
+        return
+    source, target = installed[0]["spec"], config["spec"]
+
+    def bind(old: dict, new: dict) -> None:
+        if old.get("backend") and old["backend"] != new.get("backend"):
+            new.pop("model", None)
+        for key in ("backend", "model", "model_reasoning_effort"):
+            if old.get(key):
+                new[key] = old[key]
+        sandbox = (old.get("provider_session") or {}).get("sandbox")
+        if sandbox and not (new.get("provider_session") or {}).get("sandbox"):
+            new.setdefault("provider_session", {})["sandbox"] = sandbox
+
+    for key in ("backend", "verifyBackend"):
+        if originals[0]["spec"].get(key):
+            flow["spec"][key] = originals[0]["spec"][key]
+    defaults = flow["spec"].setdefault("roleDefaults", {})
+    if flow["spec"]["backend"] != "codex" or flow["spec"].get("verifyBackend"):
+        defaults.pop("model", None)
+    bind(originals[0]["spec"].get("roleDefaults", {}), defaults)
+    bind(source.get("orchestrator", {}), target.setdefault("orchestrator", {}))
+    by_id = {row.get("instance_id") or row["name"]: row for row in source.get("roles", [])}
+    for role in target.get("roles", []):
+        match = by_id.get(role.get("instance_id") or role["name"])
+        if match and match["name"] == role["name"]:
+            bind(match, role)
+
+
 def assemble_controller(
     *, base_path: Path, short_spec: Mapping[str, Any], requirement: Mapping[str, Any],
 ) -> list[dict[str, Any]]:
@@ -290,6 +342,7 @@ def assemble_controller(
         raise ValueError("registered controller requires exactly one ZfConfig")
     spec = config_docs[0]["spec"]
     from zf.runtime.workflow_controller_candidate import bind_verification_checkpoint
+    _preserve_delivery_providers(base_path, flow, config_docs[0])
     bind_verification_checkpoint(documents, flow["spec"].get("stageTeams") or {}, template)
     from zf.runtime.workflow_approval_requirements import validate_approval_requirements
     approval = validate_approval_requirements(parameters, requirement)

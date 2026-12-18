@@ -20,7 +20,7 @@ metadata:
   name: zaofu
 spec:
   profile_sources:
-    - examples/prod/controller/common/profiles.yaml
+    - controllers/common/profiles.yaml
   uses: [prod-runtime/v1, kanban-collaboration/v1]
   version: "1.0"
   browser: {enabled: true}

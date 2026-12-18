@@ -85,7 +85,7 @@ async function render(browser) {
 }
 
 (async () => {
-  const executablePath = '/ms-playwright/' + fs.readdirSync('/ms-playwright').find(x => /^chromium-\d+$/.test(x)) + '/chrome-linux/chrome';
+  const executablePath = chromium.executablePath();
   const browser = await chromium.launch({executablePath});
   try { process.stdout.write(JSON.stringify(await render(browser))); }
   finally { await browser.close(); }

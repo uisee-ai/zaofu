@@ -53,3 +53,19 @@ export function useReviewDiff(projectId: string, threadId: string, checkoutId?: 
     diff: latest?.view ?? null, error: latest?.error,
   };
 }
+
+export function reviewNavigation(review: ReturnType<typeof useReviewDiff>, showDiff: () => void) {
+  function openWorkspaceDiff() {
+    // Changing checkpoints triggers a load. Reopen the current workspace with fresh data.
+    if (review.selected) review.select("");
+    else void review.loadDiff();
+    showDiff();
+  }
+
+  function openTurn(checkpoint: string) {
+    review.select(checkpoint);
+    showDiff();
+  }
+
+  return { openWorkspaceDiff, turnDiff: { turns: review.diff?.turns, open: openTurn } };
+}

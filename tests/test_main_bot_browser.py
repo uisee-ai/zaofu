@@ -22,7 +22,7 @@ BOARD = API + "/orders/browser"
 
 
 @pytest.fixture
-def lab(tmp_path, monkeypatch):
+def lab(tmp_path, monkeypatch, request):
     monkeypatch.setattr("zf.web.main_bot_providers._operator_backend_command_status", lambda key: (True, ""))
     monkeypatch.setattr("zf.web.main_bot_providers._login", lambda key: "unknown")
     monkeypatch.setitem(main_bot_providers._BOARD, "codex-headless", "git")
@@ -36,6 +36,17 @@ def lab(tmp_path, monkeypatch):
         (root / name).write_text("fixture\n")
     cfg = root / "zf.yaml"
     cfg.write_text(f"project:\n  name: board\n  state_dir: {state}\nbrowser:\n  enabled: true\n")
+    if getattr(request, "param", None) == "journey":
+        with cfg.open("a") as stream:
+            stream.write("""  journey:
+    entry: index.html
+    assets: []
+    steps:
+      - {action: reload}
+      - {action: fill, selector: '#promo', value: SUNSET}
+      - {action: click, selector: '#apply'}
+      - {action: expect, selector: '#note', value: Discount}
+""")
     monkeypatch.setenv("ZF_WORKSPACE_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "board-test")
     monkeypatch.setenv("ZF_KANBAN_WEBCHAT_RUNTIME", "durable")
@@ -305,3 +316,44 @@ def test_agent_browser_uses_read_only_launcher_with_sandbox_flags_preserved(tmp_
     assert args[args.index("--network") + 1] == "none"
     assert "no-new-privileges" in args and "--read-only" in args
     assert "exec" not in args[args.index("--tmpfs") + 1].split(",")
+
+
+@pytest.mark.parametrize("lab", ["journey"], indirect=True)
+def test_browser_run_binds_verified_delivery_and_rejects_tree_drift(lab, tmp_path, monkeypatch):
+    from zf.web.browser_runner import JOURNEY, SCENARIOS
+    from tests.test_main_bot_deliveries import URL, seed_delivery
+    from tests.test_main_bot_review import git
+
+    client, root, start = lab
+    git(root, "add", "--", "zf.yaml")
+    git(root, "commit", "-qm", "track project configuration")
+    seed_delivery(tmp_path / "data", git(root, "rev-parse", "HEAD"))
+    item, = client.get(URL).json()["items"]
+    delivery = {key: item[key] for key in ("id", "run_id", "commit")}
+    start["scenario"] = JOURNEY
+    preview = {**start, "action": "preview", "delivery": delivery}
+    response = client.post(BOARD, json=preview)
+    assert response.is_success, response.text
+    assert response.json()["delivery"] == delivery
+    assert client.post(BOARD, json={**preview, "delivery": dict(delivery, run_id="other")}).is_error
+    bound = {**start, "binding": response.json(), "delivery": delivery}
+    assert client.post(BOARD, json={**bound, "delivery": None}).is_error
+
+    def check(policy, engine, files, deadline, cancelled, attempt, provider, progress):
+        assert set(files) == {"index.html"}
+        attempt.update(status="passed", steps=[
+            dict(op=op, action=step["action"], matched=step["action"] == "expect", dataHash="data",
+                 ok=True, png="image") for op, step in zip(SCENARIOS[JOURNEY], policy.journey["steps"])
+        ])
+
+    monkeypatch.setattr(board, "run_check", check)
+    result = client.post(BOARD, json=bound)
+    assert result.is_success, result.text
+    ident = result.json()["id"]
+    proof = wait_for_finish(client, ident)
+    assert proof["status"] == "passed" and proof["digest"] and not proof["stale"], proof
+    assert proof["binding"]["delivery"] == delivery
+    assert client.post(BOARD, json=bound).json()["id"] == ident
+    (root / "index.html").write_text("changed")
+    assert client.post(BOARD, json={**bound, "request_id": "different"}).is_error
+    assert client.post(BOARD, json={"action": "read", "id": ident}).json()["stale"]

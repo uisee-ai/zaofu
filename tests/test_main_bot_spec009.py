@@ -359,7 +359,7 @@ def test_approved_prd_fast_path_skips_scan_in_preview_and_workflow_request(
     repo_root = Path(__file__).resolve().parents[1]
     template = "zf-prd-light-v5.2.yaml" if light else "zf.yaml"
     (root / "zf.yaml").write_text((repo_root / template).read_text(encoding="utf-8"), encoding="utf-8")
-    (root / "examples").symlink_to(repo_root / "examples")
+    (root / "controllers").symlink_to(repo_root / "controllers")
     (root / "skills").symlink_to(repo_root / "skills")
     markdown = (
         "# Fast Path Library PRD\n\n"

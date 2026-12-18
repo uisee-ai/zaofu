@@ -411,6 +411,16 @@ def render_human_review_dossier(
     lines.append(
         f"- 验收追踪：`{len(trace_rows)}` 条；状态统计：`NOT_RUN={trace_status.get('NOT_RUN', 0)}`、`BLOCKED={trace_status.get('BLOCKED', 0)}`、`PASS={trace_status.get('PASS', 0)}`。"
     )
+    ui_checks = sum(
+        1 for journey in journeys if isinstance(journey, dict) and journey.get("mandatory", True)
+        for check in journey.get("assertions", []) if isinstance(check, dict) and check.get("mandatory", True)
+        and check.get("observation_kind") in ("dom", "interaction", "visual")
+    )
+    if ui_checks:
+        lines.append(
+            f"- **审批前核对界面取证**　有 {ui_checks} 项必验界面断言。请确认独立验证工位能运行应用并操作界面。"
+            "若需主机协助，请提前核对同版端到端命令、执行权限和证据文件。单测或健康检查通过仍需补齐真实交互记录。"
+        )
     lines.append(f"- 验证命令：`{len(commands)}` 条；每条命令绑定 owner、tier 和 acceptance IDs。")
     lines.append("")
     assertion_by_command: dict[str, list[dict[str, Any]]] = {}

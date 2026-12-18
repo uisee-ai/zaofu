@@ -670,6 +670,14 @@ def _dispatch(runtime, event, scope, role, events):
             "allow_truncated": False,
         }
     ]
+    # Inherit the original Reader's sealed package. A newer Plan must still invalidate this result.
+    original = hydrate_sidecar_ref(runtime.state_dir, scope["source_request_ref"]).payload["request"]
+    identity = original.get("result_identity") or {}
+    package = {k: identity[k] for k in (
+        "plan_artifact_package_id", "plan_artifact_package_ref", "plan_artifact_package_digest",
+    ) if identity.get(k)}
+    if package and len(package) != 3:
+        raise ValueError("Incomplete frozen Reader plan package identity")
     child.payload.update(
         workflow_run_id=context.trace_id,
         flow_kind=scope["flow_kind"],
@@ -681,6 +689,7 @@ def _dispatch(runtime, event, scope, role, events):
         fanout_id=context.fanout_id,
         run_id=dispatch_id,
         task_map_generation=scope["task_map_generation"],
+        **package,
         target_commit=scope["source_commit"],
         input_refs=inputs,
         required_reads=required_reads,

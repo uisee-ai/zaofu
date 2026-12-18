@@ -16,7 +16,7 @@ import type {
 } from "../../api/types";
 import { LatestRequestGate } from "../../app/latestRequestGate";
 import type { LiveState, PageId } from "../../app/sharedTypes";
-import { deliveryShipStatus } from "./DeliveryTraceViewUtils";
+import { deliveryShipStatus, deliveryVerdict } from "./DeliveryTraceViewUtils";
 import { DeliveryMapView } from "./DeliveryMapView";
 import { DeliveryOverview } from "./DeliveryOverview";
 import {
@@ -38,17 +38,6 @@ interface DeliveryTracePageProps {
   liveState: LiveState;
   mode?: "overview" | "trace" | "graph";
   totalUsd?: number;
-}
-
-// Use the same delivery status in the verdict and the metric.
-function heroVerdict(trace: DeliveryTrace): { label: string; tone: "ok" | "err" | "info" | "warn" } {
-  const ship = deliveryShipStatus(trace.ship);
-  if (["blocked", "failed", "error", "conflict"].includes(ship)) return { label: "🔴 Blocked", tone: "err" };
-  if (["done", "shipped"].includes(trace.status) && ["ready", "shipped"].includes(ship)) {
-    return { label: ship === "shipped" ? "✅ Shipped" : "✅ Ready to ship", tone: "ok" };
-  }
-  if (["in_progress", "running"].includes(trace.status)) return { label: "▶ Running", tone: "info" };
-  return { label: trace.status || "unknown", tone: "warn" };
 }
 
 function heroDuration(trace: DeliveryTrace): string {
@@ -552,8 +541,8 @@ export function DeliveryTracePage({
               </div>
             </div>
             <div className="delivery-cockpit-metrics" aria-label={uiText("Delivery status summary")}>
-              {(() => { const v = heroVerdict(trace); return (
-                <div className={`dt-verdict tone-${v.tone}`} data-testid="dt-verdict">{v.label}</div>
+              {(() => { const v = deliveryVerdict(trace.status, shipStatus); return (
+                <div className={`dt-verdict tone-${v.tone}`} data-testid="dt-verdict">{uiText(v.label)}</div>
               ); })()}
               <div className="delivery-cockpit-metric">
                 <span>{uiText("Status")}</span>
@@ -573,7 +562,7 @@ export function DeliveryTracePage({
               )}
               {shipEvaluated ? (
                 <div className="delivery-cockpit-metric">
-                  <span>{uiText("Ship")}</span>
+                  <span>{shipStatus === "ready" ? uiText("Task readiness") : uiText("Ship")}</span>
                   {shipStatus === "shipped" && trace.ship.merge_ref ? (
                     <strong title={trace.ship.merge_ref}>
                       {/^[a-f0-9]{40,64}$/i.test(trace.ship.merge_ref)

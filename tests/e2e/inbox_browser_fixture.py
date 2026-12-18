@@ -12,6 +12,7 @@ import argparse
 from contextlib import asynccontextmanager
 import os
 from pathlib import Path
+import subprocess
 
 import uvicorn
 
@@ -54,7 +55,14 @@ def main() -> None:
         writer = EventWriter(EventLog(state / "events.jsonl"))
         if args.scenario == "kanban":
             config_path.write_text((REPO / "zf.yaml").read_text(encoding="utf-8"), encoding="utf-8")
-            for name in ("examples", "skills"):
+            # Delivery previews require a named, committed base, even with mock workers.
+            subprocess.run(["git", "init", "-q", "-b", "dev"], cwd=root, check=True)
+            subprocess.run(["git", "add", "--", "zf.yaml"], cwd=root, check=True)
+            subprocess.run([
+                "git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                "commit", "-qm", "test: seed the isolated inbox workflow", "--", "zf.yaml",
+            ], cwd=root, check=True)
+            for name in ("controllers", "skills"):
                 (root / name).symlink_to(REPO / name, target_is_directory=True)
         else:
             config_path.write_text("version: '1.0'\nproject:\n  name: inbox-browser\n  state_dir: .zf\npreset: minimal\n")
@@ -72,8 +80,14 @@ def main() -> None:
             "text": "Preserve database requirements and record explicit Owner deferral.", "source": "test",
         })
     elif args.scenario == "plan":
+        (root / "docs/plans").mkdir(parents=True)
+        (root / "docs/plans/inbox.md").write_text(
+            "# Restore the owner filter\n\nClear the owner filter and verify that all four tickets return.\n",
+            encoding="utf-8",
+        )
         writer.append(ZfEvent(type="plan.approval.requested", id="evt-plan-inbox", actor="zf-cli", payload={
             "plan_id": "plan-inbox", "stage_id": "plan", "task_count": 1,
+            "plan_artifact_ref": "docs/plans/inbox.md",
         }))
         writer.append(ZfEvent(type="channel.question.opened", id="evt-question-inbox", actor="agent", payload={
             "channel_id": "ch-inbox", "thread_id": "main", "question_id": "q-inbox",

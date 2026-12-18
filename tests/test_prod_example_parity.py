@@ -6,7 +6,7 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parent.parent
-PROD = ROOT / "examples" / "prod"
+PROD = ROOT / "tests/fixtures/legacy" / "prod"
 
 
 def _config_spec(path: Path) -> dict:

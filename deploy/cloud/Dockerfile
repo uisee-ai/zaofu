@@ -23,8 +23,8 @@ COPY src/ ./src/
 COPY skills/ ./skills/
 COPY channel_roles/ ./channel_roles/
 COPY yoke/ ./yoke/
-COPY examples/prod/ ./examples/prod/
-COPY zf-prd-v5.yaml zf-prd-v5.2.yaml zf-issue-v5.2.yaml zf-prd-light-v5.2.yaml ./
+COPY controllers/ ./controllers/
+COPY zf-*-v5.yaml zf-*-v5.2.yaml ./
 COPY deploy/cloud/check_runtime.py ./deploy/cloud/check_runtime.py
 COPY tools/install_herdr.py ./tools/install_herdr.py
 COPY deploy/cloud/providers/ ./providers/

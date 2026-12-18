@@ -177,12 +177,12 @@ def prepare(output: Path) -> None:
             command(['git', 'config', 'user.name', 'ZaoFu Delivery Evaluation'], cwd=project)
             command(['git', 'config', 'user.email', 'delivery-eval@localhost'], cwd=project)
             session = f'zf-delivery-{output.name[-8:]}-{case}-{arm}'
-            config = yaml.safe_load_all((repo / 'examples/prod/controller/prd-fanout-v3.yaml').read_text())
+            config = yaml.safe_load_all((repo / 'zf-prd-v5.yaml').read_text())
             docs = list(config)
             flow, runtime = docs[0]['spec'], docs[1]['spec']
             flow.update(lanes=1, prdRef='docs/prd.md', targetRoot='app', targetRef='HEAD')
             flow['roleDefaults'] = {'model': 'gpt-6-astra', 'model_reasoning_effort': 'medium', 'transport': 'tmux'}
-            runtime['profile_sources'] = [str(repo / 'examples/prod/controller/common/profiles.yaml')]
+            runtime['profile_sources'] = [str(repo / ref) for ref in runtime['profile_sources']]
             runtime['project'] = {'name': run_id, 'state_dir': '.zf-eval', 'scripts': {'setup': 'bash scripts/setup-worktree.sh'}}
             runtime['session'] = {'tmux_session': session}
             runtime['skill_sources'] = [{'name': 'zaofu-skills', 'path': str(repo / 'skills'), 'mode': 'readonly'}]

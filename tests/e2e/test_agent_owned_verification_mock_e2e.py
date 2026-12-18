@@ -130,7 +130,7 @@ def test_light_profile_mock_e2e_exact_verify(
     workflow_run_id = "evt-light-entry-148"
     config_source = (
         Path(__file__).resolve().parents[2]
-        / "examples"
+        / "tests/fixtures/legacy"
         / "prod"
         / "controller"
         / "prd-light-v3.yaml"

@@ -22,7 +22,9 @@ export function prepareWorkflowPayload(
   target: MainBotWorkflowPreviewTarget,
   preview: MainBotWorkflowPreviewResponse,
 ): Record<string, unknown> {
-  if (!preview.can_prepare_request || preview.preflight !== "ready"
+  if (!preview.can_prepare_request || preview.preflight !== "ready" || preview.prd_blocker
+    || preview.request_id || preview.run_id || preview.preflight_errors?.length || preview.ok === false
+    || (target.configDigest && target.configDigest !== preview.route.config_digest)
     || preview.preview_mode !== "static_route" || preview.project_id !== scope.projectId
     || !preview.route.route_id || preview.route.route_id !== target.routeId
     || (target.taskId && (preview.task_id !== target.taskId || !preview.task_contract_digest))) {
@@ -75,4 +77,28 @@ export function openChatWorkflow(onOpenPage: (page: string) => void, requestId: 
   else url.searchParams.delete("expected_run");
   window.history.replaceState(null, "", url);
   onOpenPage("workflows");
+}
+
+function entries(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length > 0
+    && value.every(row => typeof row === "string" && !!row.trim());
+}
+
+// Only shorten navigation. The same proposal, policy and authenticated submit apply.
+export function simpleDelivery(detail: WorkflowRequestDetail, scope: ChatWorkflowScope, request: string, task: string) {
+  const { result, requirement, proposal, lifecycle, links } = detail;
+  if (!detail.ok || !detail.light_delivery || (!task && result.kind !== "issue") || !request || detail.prd_blocker
+    || !belongsToChat(result.origin_binding, scope) || result.request_id !== request || result.task_id !== task
+    || result.status !== "proposed" || result.revision == null || !result.proposal_digest
+    || result.proposal_digest !== proposal.proposal_digest || proposal.approval_status !== "approvable"
+    || proposal.risk_class !== "parameter_only" || proposal.change_mode !== "run_parameters_only"
+    || !Array.isArray(proposal.blockers) || proposal.blockers.length || detail.previous_proposal
+    || lifecycle.submitted || links.run_id || result.run_id || !links.intake_ref
+    || !result.proposal_ref || !(result.proposal_ref as Record<string, unknown>).ref
+    || typeof requirement.objective !== "string" || !requirement.objective.trim()
+    || !entries(requirement.scope) || requirement.scope.length > 3 || !entries(requirement.acceptance)
+    || requirement.scope.some(path => /(^\/|[\\*?]|(^|\/)\.\.?($|\/)|\/$)/.test(path))
+    || (requirement.open_questions != null && (!Array.isArray(requirement.open_questions)
+      || requirement.open_questions.length))) return null;
+  return { objective: requirement.objective, paths: requirement.scope, criteria: requirement.acceptance };
 }

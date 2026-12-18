@@ -31,7 +31,8 @@ from zf.runtime.cli_command import zf_cli_cmd
 # 0.163.0 re-verified 2026-10-24: native app-server hooks/list returned
 # identical currentHash values for all ten synthetic path/event vectors.
 # This verifies trust identity; real hook execution is a separate tier.
-CODEX_HASH_VERIFIED_VERSION = "0.163"
+# Native Codex 0.177.4 returned the same ten currentHash values on 2026-12-18.
+CODEX_HASH_VERIFIED_VERSION = "0.177"
 
 
 CODEX_HOOK_EVENTS: tuple[tuple[str, str], ...] = (

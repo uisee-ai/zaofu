@@ -99,7 +99,7 @@ def run_bootstrap(args: argparse.Namespace) -> int:
     root.mkdir(parents=True, exist_ok=True)
     zf_yaml = root / "zf.yaml"
     if not zf_yaml.exists():
-        zf_yaml.write_text(materialize_zf_yaml(rec.archetype, root.name, rec), encoding="utf-8")
+        zf_yaml.write_text(materialize_zf_yaml(rec.archetype, root.name, rec, project_root=root), encoding="utf-8")
         print(f"\n  + generated zf.yaml (archetype={rec.archetype}, profile={rec.harness_profile})")
         if rec.catalog == "flow":
             assets = materialize_flow_assets(rec.archetype, root, config_path=zf_yaml)

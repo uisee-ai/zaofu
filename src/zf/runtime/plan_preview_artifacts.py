@@ -144,7 +144,30 @@ def preview_package_artifacts(
         task_map = next((p for p in ports if p["logical_name"] == "task_map"), None)
         if task_map and payload.get("task_map_ref"):
             verify_review_task_map(payload, package, task_map, state_dir=state_dir, project_root=project_root)
-        return [{"name": p["logical_name"], "ref": p["ref"], "sha256": p["sha256"]} for p in ports], ""
+        rows = [{"name": p["logical_name"], "ref": p["ref"], "sha256": p["sha256"]} for p in ports]
+        # The engineering package owns executable ports. A separately signed
+        # review bundle can supply the original PRD for this exact approval.
+        if payload.get("plan_preview_bundle_ref"):
+            bundle, error = read_plan_preview_bundle(payload, state_dir=state_dir, project_root=project_root)
+            if error:
+                return rows, error
+            if (payload.get("plan_id") and bundle.get("source_event_id") == payload["plan_id"]
+                    and bundle.get("workflow_run_id") == package["workflow_run_id"]):
+                for item in bundle.get("artifacts") or []:
+                    if not isinstance(item, dict):
+                        continue
+                    name = str(item.get("name") or "")
+                    ref = str(item.get("ref") or "")
+                    digest = str(item.get("sha256") or "")
+                    if not (name.startswith("requirement_") and ref.lower().endswith((".md", ".markdown"))
+                            and len(digest) == 64 and all(c in "0123456789abcdef" for c in digest)):
+                        continue
+                    source = {"name": name, "ref": ref, "sha256": digest}
+                    if any(row["name"] == name and row != source for row in rows):
+                        return rows, "conflicting approval source"
+                    if source not in rows:
+                        rows.append(source)
+        return rows, ""
     except (OSError, ValueError, KeyError, TypeError) as exc:
         return [], str(exc)
 

@@ -588,6 +588,7 @@ _ACTION_ALIASES = {
     "workflow-request",
     "project-git-baseline",
     "task-host-assist",
+    "child-rebuild",
     "candidate-continue",
     "workflow.request",
     "task-workflow-start",
@@ -1430,7 +1431,7 @@ def create_app(
                     pass
         try:
             if generated_config is not None:
-                from zf.cli.project_controller import materialize_project_assets
+                from zf.core.profile.apply import materialize_project_assets
                 materialize_project_assets(generated_config.controller_id, root)
             result = ProjectInitializer(
                 workspace=str(payload.get("workspace") or "default"),
@@ -5756,7 +5757,7 @@ def _web_action(
     configured_token = os.environ.get("ZF_WEB_ACTION_TOKEN", "")
     supplied = x_zf_web_token or _bearer_token(authorization)
     token_ok = bool(configured_token and supplied and secrets.compare_digest(supplied, configured_token))
-    if action_name in {"task-host-assist", "candidate-continue"} and not token_ok:
+    if action_name in {"task-host-assist", "candidate-continue", "child-rebuild"} and not token_ok:
         return {"_status_code": 403, "ok": False, "status": "unauthorized",
                 "reason": f"{action_name} requires the explicit operator action token"}
 
@@ -5765,10 +5766,11 @@ def _web_action(
             default_state_dir=state_dir, default_config=config, default_project_root=project_root,
             require_initialized=False).config
     canonical_action = _canonical_action(action_name)
-    request_payload, idempotency_key = _action_request_identity(
-        payload,
-        idempotency_key=x_idempotency_key,
-    )
+    request_payload, idempotency_key = _action_request_identity(payload, idempotency_key=x_idempotency_key)
+    if canonical_action == "child-rebuild":
+        from zf.web.operator_contract import require_reader_retry_identity
+        if error := require_reader_retry_identity(request_payload, idempotency_key):
+            return error
     if canonical_action.startswith("workflow-"):
         request_payload = _action_payload(payload, preserve_request_id=True)
     payload_hash = _payload_hash(request_payload)
@@ -6136,9 +6138,7 @@ def _web_action(
             writer,
             config=config,
             project_root=project_root,
-            actor="web",
-            source="kanban-agent",
-            surface="web",
+            actor="web", source="kanban-agent", surface="web",
         ).execute(
             action=canonical_action,
             requested_action=action_name,

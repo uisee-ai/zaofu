@@ -269,6 +269,7 @@ export interface WorkflowRequestsPage {
 }
 
 export interface WorkflowRequestDetail {
+  light_delivery?: boolean;
   prd_blocker?: string;
   prd_review_event_id?: string;
   previous_proposal?: Record<string, unknown> | null;
@@ -3654,7 +3655,7 @@ export interface ActionResponse {
   client_message_id?: string;
   message_id?: string;
   duplicate?: boolean;
-  blockers?: string[];
+  blockers?: Array<string | { title?: string; message?: string; fix_it?: string }>;
 }
 
 // overview-pulse.v1 — RUN PULSE / TASK FLOW bands (read-only derived

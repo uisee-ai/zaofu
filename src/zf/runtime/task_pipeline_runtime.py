@@ -506,9 +506,7 @@ def reconcile_task_pipeline_runtime(
     from zf.runtime.task_pipeline_acceptance import (
         reconcile_task_pipeline_acceptance_routes,
     )
-    from zf.runtime.task_pipeline_integration import (
-        reconcile_task_pipeline_integration,
-    )
+    from zf.runtime.task_pipeline_integration import reconcile_task_pipeline_integration
     from zf.runtime.task_pipeline_dispatch import dispatch_task_pipeline_stage
     from zf.runtime.task_pipeline_projection import (
         normalize_task_pipeline_operation_semantics,
@@ -566,7 +564,8 @@ def reconcile_task_pipeline_runtime(
             for task_id in sorted(group_contexts)
             if (task := runtime.task_store.get(task_id)) is not None
         ]
-        attempts = list(task_attempt_store(runtime).current_rows())
+        from zf.runtime.task_pipeline_placement import with_gate_evidence
+        attempts = with_gate_evidence(task_attempt_store(runtime).current_rows(), group_operations, events)
         impl_rework_requests = derive_impl_rework_requests(
             events=events,
             generation_contexts=group_contexts,

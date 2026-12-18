@@ -36,8 +36,8 @@ def _project(tmp_path: Path) -> tuple[Path, Path]:
         (ROOT / "zf.yaml").read_text(encoding="utf-8"),
         encoding="utf-8",
     )
-    (project_root / "examples").symlink_to(
-        ROOT / "examples",
+    (project_root / "controllers").symlink_to(
+        ROOT / "controllers",
         target_is_directory=True,
     )
     (project_root / "skills").symlink_to(

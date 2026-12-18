@@ -22,6 +22,7 @@ from zf.core.state.locks import FileLock
 from zf.web.agent_conversation_store import AgentConversationStore
 from zf.web.main_bot_agenda import AgendaRunner, agenda, assist, schedule
 from zf.web.main_bot_providers import require_provider
+from zf.web.main_bot_delivery_binding import verified_delivery
 from zf.web.main_bot_delivery import gate, goals, learn, operate_goal
 from zf.web.main_bot_handoff import browser_scope
 from zf.web.main_bot_helpers import attach_helpers, relation
@@ -325,6 +326,17 @@ def team_action(ctx: Any, project: str, parent: str, body: dict, dispatch: Calla
         if action == "swarm_message":
             area, context = continuation(state, project, parent, subject, body, selected, tree["head"])
         cwd = resolve_checkout(ctx.project_root, checkout, expected_head=tree["head"])
+        if "delivery" in body:
+            mode = _field(body, "mode")
+            if (action not in ("dispatch", "message") or role != "review" or goal_id or fork_message
+                    or mode not in {"question", "handoff", "review"} or body.get("relation") or purpose
+                    or body.get("confirmed") is not True):
+                raise ValueError("Choose a read-only member and confirm the assignment.")
+            bound = verified_delivery(ctx, project, parent, body["delivery"], cwd)
+            area = f"delivery/{mode}/{bound['id']}"
+            context = (f"Delivery {mode}. Run {bound['run_id']} at verified commit {bound['commit']}. "
+                       "Check HEAD and stop if the worktree has changed. Reply with findings, "
+                       "supporting evidence and remaining limits. This does not approve a release.\n")
         if role != "review" and not (cwd / ".git").is_file():
             raise HTTPException(409, "Choose an isolated linked worktree for a writing member.")
         with closing(connect(state)) as conn:

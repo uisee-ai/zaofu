@@ -147,7 +147,7 @@ uv run zf profile bootstrap /path/to/my-project \
   --intent build --backend codex --scale launch
 ```
 
-把推荐结果作为人工审批点。确认它是 `examples/prod/controller/` 中的 `[flow]`
+把推荐结果作为人工审批点。确认它是 已注册的 `[flow]`
 entry，并审核目标项目真实 quality gates 和 Controller inputs 后再继续。
 
 完整的 apply、初始化、cold-start、dry-run、正式启动和首个 workflow request
@@ -170,7 +170,7 @@ ZaoFu 适用于多模块产品交付、大型重构与迁移、带回归证据�
 
 ## 核心能力
 
-- **产品 Controller**：`examples/prod/controller/` 下的短 YAML 编译为
+- **产品 Controller**：已注册的版本化 YAML 编译为
   canonical roles、stages、pipelines、schema policy、skill bundles、预算和
   recovery policy。项目本地 `zf.yaml` 始终是唯一有效控制面配置。
 - **契约化多 Agent 执行**：Impl 和 Verify 固定不可变的 TaskContract snapshot。
@@ -253,17 +253,17 @@ ZaoFu 适用于多模块产品交付、大型重构与迁移、带回归证据�
 
 ### Controller Catalog
 
-`examples/prod/controller/` 是唯一面向用户的产品 YAML catalog：
+交付模板使用 5.1 规范，初始化后由项目的 `zf.yaml` 决定可用路由。
 
 | Controller | 使用场景 |
 |---|---|
-| `prd-fanout-v3.yaml` | 多 lane PRD 和产品功能交付 |
-| `prd-light-v3.yaml` | 可以容纳在单上下文的小型 PRD |
-| `issue-fanout-v3.yaml` | issue、bug 与 regression 修复 |
-| `refactor-lane-v3.yaml` | 大型重构、迁移与替代式实现 |
-| `*-claude.yaml` | 同一组 Controller 的 Claude Code 变体 |
+| `zf-prd-v5.yaml` | 多 lane PRD 和产品功能交付 |
+| `zf-prd-light-v5.yaml` | 范围明确、需要独立验证的单通道功能 |
+| `zf-issue-v5.yaml` | issue、bug 与 regression 修复 |
+| `controllers/refactor-lane-v3.yaml` | 大型重构、迁移与替代式实现 |
+| `*-claude` | 同一组 Controller 的 Claude Code 变体 |
 
-Controller 选择与组合规则见 [catalog guide](examples/prod/controller/README.md)。
+Controller 选择与组合规则见 [catalog guide](controllers/README.md)。
 
 ### 操作面
 

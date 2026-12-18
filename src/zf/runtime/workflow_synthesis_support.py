@@ -110,6 +110,7 @@ def admission_catalog(config: Any, project_root: Path) -> dict[str, Any]:
         "configured_role_skills": {str(role.instance_id or role.name): list(role.skills)
                                   for role in getattr(config, "roles", []) or []},
         "configured_completion_by_family": completion_by_family,
+        "issue_topology": metadata_by_kind.get("issue", {}).get("topology"),
         "registered_controllers": controller_catalog(),
     }
 
@@ -154,6 +155,7 @@ def synthesis_prompt(
         "requirement": dict(requirement),
     }
     if (requirement.get("kind") == "issue" and requirement.get("task_input_binding")
+            and catalog.get("issue_topology") == "light"
             and "issue" in catalog.get("configured_completion_by_family", {}) and not catalog.get("run_program")):
         return (
             "This is a closed-input IssueFlow review. Work only from the embedded contract. "
@@ -187,7 +189,7 @@ def synthesis_prompt(
         "human review for registered controllers. If the owner asks to review/approve the Plan "
         "before implementation, choose required and cite that instruction; Workflow approval "
         "alone is a separate gate. Do not infer no Plan approval from a template default. "
-        "Light controllers (Issue Light and PRD Light) dispatch one task directly to implementation, "
+        "For topology=light (5.2 Issue Light and PRD Light), dispatch one task directly to implementation, "
         "then independent Verify and Judge. They have no Plan, Plan Critic or stage teams. "
         "Omit plan_mode, plan_review, plan_critic_enabled and stage_teams for light controllers. "
         "If Plan approval is required, select a compatible controller or report the conflict. "
@@ -197,6 +199,10 @@ def synthesis_prompt(
         "this selection with task_pipeline overrides. Do not ask how to install a controller "
         "that is already registered. Project identity, PRD/target paths and Git baseline are "
         "bound by the compiler, followed by explicit Apply config and Approve & Run. "
+        "Use the standard fanout IssueFlow for complex defects. Keep reproduction, source linkage and regression checks. "
+        "The 5.1 light PRD tier uses fanout with OA task-map compilation. Preserve its skip_scan setting. "
+        "Choose the light PRD tier only for one well-defined approved change with explicit acceptance. "
+        "Use the standard PRD tier for broader scope, unknown dependencies or cross-boundary changes. "
         "For a confirmed Task-bound Requirement without source_ref, the compiler validates "
         "task_input_contract_ref/digest/binding and snapshots the entire Requirement as the "
         "project-local input, including its objective and clarification answers. Do not ask "

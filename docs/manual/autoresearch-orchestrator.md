@@ -21,7 +21,7 @@
 - 代码目录: `src/zf/autoresearch/`
 - CLI: `src/zf/cli/autoresearch.py`
 - 默认内层 runner: `tests.e2e.run_mixed`
-- 默认配置模板: `examples/prod/controller/prd-task-pipeline-v4-canary.yaml`
+- 默认配置模板: `zf-prd-v5.yaml`
 - 默认入口: `flow intake -> flow clarify -> flow submit`,不再用旧
   `user.message` 语义驱动 controller workflow。
 
@@ -31,8 +31,7 @@
 
 - 当前仓库在 `/path/to/zaofu`。
 - `git`、`tmux`、`python3` 可用。
-- Codex/Claude 等 provider CLI 已登录,且 `examples/prod/controller/` 中
-  所选 v3/v4 controller 的 backend 配置可用。
+- Codex/Claude 等 provider CLI 已登录,且所选控制器的 backend 配置可用。
 - 当前 repo 可以创建 `git worktree`。
 - 预算上限已明确,不要在未确认预算时加 `--confirm` 真跑。
 
@@ -72,7 +71,7 @@ WT="/tmp/zaofu-autoresearch-${STAMP}"
 PYTHONPATH="$(pwd)/src" python3 -m zf.cli.main autoresearch run \
   --scenario self-eval-backlog \
   --worktree "$WT" \
-  --config examples/prod/controller/prd-task-pipeline-v4-canary.yaml \
+  --config zf-prd-v5.yaml \
   --expected-done 4 \
   --timeout 10800 \
   --budget-usd 500 \
@@ -198,7 +197,7 @@ PYTHONPATH="$(pwd)/src" python3 -m zf.cli.main autoresearch run \
 |---|---:|---|
 | `--scenario` | `self-eval-backlog` | 内置评估场景名 |
 | `--worktree` | 必填 | 被测隔离 worktree 路径 |
-| `--config` | `examples/prod/controller/prd-task-pipeline-v4-canary.yaml` | 生成被测 `zf.yaml` 的 v4 controller 模板；兼容性验证可显式选择对应 v3 |
+| `--config` | `zf-prd-v5.yaml` | 生成被测 `zf.yaml` 的 PRD 5.1 模板 |
 | `--expected-done` | 场景默认值 | 期望完成 task 数 |
 | `--timeout` | 场景默认值 | 内层 runner 超时时间,单位秒 |
 | `--budget-usd` | `500` | 写入被测 `zf.yaml` 的全局预算 |
@@ -222,7 +221,7 @@ PYTHONPATH="$(pwd)/src" python3 -m zf.cli.main autoresearch run \
 PYTHONPATH="$(pwd)/src" python3 -m zf.cli.main autoresearch run \
   --scenario controlled-stuck-recovery \
   --worktree "$WT" \
-  --config examples/prod/controller/prd-task-pipeline-v4-canary.yaml \
+  --config zf-prd-v5.yaml \
   --expected-done 1 \
   --timeout 7200 \
   --budget-usd 180 \

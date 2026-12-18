@@ -521,6 +521,8 @@ def _active_task_scope(state_dir: Path, task_id: str) -> list[str]:
 
 def _evaluate_allowed_paths_guard(
     *,
+    config: ZfConfig | None = None,
+    project_root: Path | None = None,
     state_dir: Path,
     event_type: str,
     actor: str,
@@ -569,6 +571,7 @@ def _evaluate_allowed_paths_guard(
     frames = _workdir_scope_frames(
         state_dir, event_log, actor, [target for _, target in operations],
         str(event_payload.get("cwd") or ""),
+        config=config, project_root=project_root, operation_scope=operation_scope,
     )
     offending = sorted({
         target
@@ -897,6 +900,7 @@ def run(args: argparse.Namespace) -> int:
         return workdir_guard_exit
 
     scope_guard_exit = _evaluate_allowed_paths_guard(
+        config=config, project_root=project_root,
         state_dir=state_dir,
         event_type=args.event,
         actor=actor,

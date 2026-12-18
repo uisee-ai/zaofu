@@ -118,7 +118,7 @@ def test_controller_noop_retains_exact_config_bytes(tmp_path):
 def test_task_pipeline_requires_explicit_pool_revision(tmp_path, family, kind):
     from zf.runtime.workflow_controller_candidate import materialize_controller_candidate
 
-    source = Path(__file__).parents[1] / f"examples/prod/controller/{kind}-task-pipeline-v4-canary.yaml"
+    source = Path(__file__).parents[1] / f"tests/fixtures/legacy/prod/controller/{kind}-task-pipeline-v4-canary.yaml"
     docs = list(yaml.safe_load_all(source.read_text()))
     base = tmp_path / "zf.yaml"
     base.write_text(yaml.safe_dump_all(docs))

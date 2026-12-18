@@ -39,7 +39,8 @@ OA 读取绑定的需求，查阅相关代码、契约和测试，自查验收�
 
 ## 启用 Issue 和轻量 PRD 5.2
 
-`zf project init --kind issue` 默认安装 `zaofu-issue-v5-2-production-codex`。轻量 PRD 需要显式选用。
+`zf project init --kind issue` 默认安装 `zaofu-issue-v5-2-production-codex`。轻量 PRD 5.2 需要显式选用下方的控制器。
+保留 5.1 路线时，使用 `--kind issue --tier standard` 或 `--kind prd --tier light`。同时指定档位与控制器时，两者必须一致。
 Web 初始化接口传入相同的 `kind` 和 `controller_id`。模板版本均为 5.2.0，适用于可由一名实施者完成的单任务。
 
 ```bash

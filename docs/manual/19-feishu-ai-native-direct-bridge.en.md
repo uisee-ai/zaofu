@@ -368,5 +368,5 @@ Feishu delivery.
 
 - [Channel Collaboration](15-channel-collaboration.en.md)
 - [Feishu Automation and Kanban Sync](11-feishu-automation-kanban-sync.en.md)
-- `examples/feishu-bridge-watch.yaml`
+- `tests/fixtures/legacy/tmp/feishu-bridge-watch.yaml`
 - `scripts/feishu-bridge-watch.sh`

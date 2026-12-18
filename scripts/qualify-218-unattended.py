@@ -147,7 +147,7 @@ def main():
             "the product PRD differs from the fixture")
     catalog = home / "catalog"
     catalog.mkdir()
-    shutil.copytree(engine / "examples/prod/controller/common", catalog / "examples/prod/controller/common")
+    shutil.copytree(engine / "controllers/common", catalog / "controllers/common")
     shutil.copytree(engine / "skills", catalog / "skills")
     docs = list(yaml.safe_load_all((engine / "zf-prd-v5.yaml").read_text()))
     configure(docs, oa_verify_team=args.oa_verify_team)
@@ -156,7 +156,7 @@ def main():
     for key in ("ZF_PROJECT_ROOT", "ZF_STATE_DIR"):
         os.environ.pop(key, None)
     os.environ.update(TMUX_TMPDIR=str(home / "tmux"), ZF_WORKSPACE_HOME=str(home / "workspaces"),
-                      ZF_EXAMPLES_DIR=str(catalog / "examples"))
+                      ZF_CONTROLLERS_DIR=str(catalog / "controllers"))
     for path in [home / "tmux", home / "workspaces"]:
         path.mkdir(exist_ok=True, mode=0o700)
     os.chdir(project)
@@ -192,7 +192,7 @@ def main():
         require(resolved and any(resolved.resolve().is_relative_to(p) for p in (engine, catalog)), "missing pinned Skill " + name)
         skills[name] = hashlib.sha256(resolved.read_bytes()).hexdigest()
         pending.extend(read_skill_metadata(resolved, expected_name=name).dependencies)
-    require((catalog / "examples/prod/controller/common/skill-adapter-policy.yaml").is_file(), "missing controller adapter policy")
+    require((catalog / "controllers/common/skill-adapter-policy.yaml").is_file(), "missing controller adapter policy")
     state.mkdir()
     SessionStore(state / "session.yaml").create(project_root=str(project))
     meter = usage_meter_snapshot(SimpleNamespace(state_dir=state))

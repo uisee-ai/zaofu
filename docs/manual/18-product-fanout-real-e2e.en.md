@@ -111,9 +111,9 @@ only; never place it in argv or reports.
 The PRD/Issue/Refactor v4 profiles are:
 
 ```text
-examples/prod/controller/issue-task-pipeline-v4-canary*.yaml
-examples/prod/controller/prd-task-pipeline-v4-canary*.yaml
-examples/prod/controller/refactor-task-pipeline-v4-canary*.yaml
+tests/fixtures/legacy/prod/controller/issue-task-pipeline-v4-canary*.yaml
+tests/fixtures/legacy/prod/controller/prd-task-pipeline-v4-canary*.yaml
+tests/fixtures/legacy/prod/controller/refactor-task-pipeline-v4-canary*.yaml
 ```
 
 All declare `preferred: false` and default `ZF_TASK_PIPELINE_MODE` to `shadow`.

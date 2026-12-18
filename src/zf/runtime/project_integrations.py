@@ -21,6 +21,7 @@ from cryptography.fernet import Fernet, InvalidToken
 
 from zf.core.state.locks import locked_path
 from zf.core.workspace.registry import registry_path
+from zf.integrations.gitlab_webhooks import signing_key
 from zf.integrations.tracker_grants import configure_grant, renew
 from zf.integrations.trackers import IntegrationError, Tracker, https_origin, require
 
@@ -347,9 +348,16 @@ class ProjectIntegrations:
             and not body.get("remove_hook")
         ):
             binding.update(hook_secret=old["hook_secret"], hook_id=old["hook_id"])
+            if old.get("hook_signed"):
+                binding["hook_signed"] = True
         if body.get("hook_secret"):
             secret = str(body["hook_secret"])
             require(len(secret) >= 24, "Use a unique webhook secret of at least 24 characters")
+            if account["provider"] == "gitlab":
+                # Existing bindings keep their original authentication until their token is rotated.
+                binding["hook_signed"] = secret.startswith("whsec_")
+                if binding["hook_signed"]:
+                    signing_key(secret)
             binding.update(hook_secret=secret, hook_id=uid())
         return account, source, binding
 

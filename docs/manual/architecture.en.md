@@ -295,7 +295,7 @@ The v4 `verify_admitted` default is a zero-Agent-turn mechanical admission.
 High-risk `risk_review` is a separate, default-off canary. Local Task success
 never replaces global acceptance of the frozen exact Candidate, and a partial
 Candidate cannot auto-ship. Available examples live under
-`examples/prod/controller/*-task-pipeline-v4-canary*.yaml` and declare
+`tests/fixtures/legacy/prod/controller/*-task-pipeline-v4-canary*.yaml` and declare
 `preferred: false`.
 
 ### Controlled Dynamic Workflows

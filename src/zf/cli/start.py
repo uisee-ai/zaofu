@@ -1163,11 +1163,7 @@ def run(args: argparse.Namespace) -> int:
                 role.name == "orchestrator"
                 and role.transport == "stream-json"
             )
-            resume_obligation = _role_has_resume_obligation(
-                state_dir=state_dir,
-                registry=registry,
-                role=role,
-            )
+            resume_obligation = _role_has_resume_obligation(state_dir=state_dir, registry=registry, role=role)
             defer_spawn = (
                 role.lifecycle.mode == "on_demand"
                 and not headless_orchestrator
@@ -1285,6 +1281,9 @@ def run(args: argparse.Namespace) -> int:
                 else:
                     print(f"    {role.instance_id}: timeout waiting for ready (continuing)")
             elif control_plane_only:
+                from zf.runtime.restricted_worker_reconnect import restore_worker_pipe
+                if not dry_run:
+                    restore_worker_pipe(project_root, state_dir, role, transport)
                 print(f"    {role.instance_id}: preserved")
 
             # Write role instructions to .zf/instructions/ for reference
@@ -1322,9 +1321,7 @@ def run(args: argparse.Namespace) -> int:
         if control_plane_only:
             from zf.runtime.session_tailer_recovery import restore_preserved_session_tailers
 
-            restore_preserved_session_tailers(
-                registry, codex_tailer, claude_tailer, dry_run=dry_run,
-            )
+            restore_preserved_session_tailers(registry, codex_tailer, claude_tailer, dry_run=dry_run)
 
         from zf.runtime.run_manager_resident import (
             clear_resident_preserve_marker,

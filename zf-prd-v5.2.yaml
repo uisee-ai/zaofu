@@ -106,7 +106,7 @@ metadata:
       order: 161
 spec:
   profile_sources:
-    - examples/prod/controller/common/profiles.yaml
+    - controllers/common/profiles.yaml
   uses: [prod-runtime/v1, kanban-collaboration/v1]
   version: "5.2.0"
   browser: {enabled: true}

@@ -381,8 +381,9 @@ def build_workflow_request_router(
 
     def read_workflow_request_detail(project_id: str, request_id: str, *, events=None, context=None,
                                      as_mapping: bool = False) -> JSONResponse | dict:
+        from zf.runtime.light_flow import light_flow_metadata
         from zf.runtime.workflow_review_candidate import review_candidate
-        from zf.runtime.workflow_requests import load_workflow_request
+        from zf.runtime.workflow_requests import hydrate_workflow_requirement, load_workflow_request
 
         context = context if context is not None else resolve(project_id)
         result = load_workflow_request(context.state_dir, request_id)
@@ -474,8 +475,18 @@ def build_workflow_request_router(
         from zf.web.workflow_review_history import proposal_history
 
         proposal, previous = proposal_history(context.state_dir, events, result, proposal)
+        light = light_flow_metadata(context.config, flow_kind=str(result.get("kind") or ""))
+        standalone = (result.get("kind") == "issue" and not result.get("task_id")
+                      and manifest and not manifest.get("task_input_binding"))
+        brief = False
+        if light and requirement and (effective_result["task_id"] or standalone):
+            try:
+                brief = hydrate_workflow_requirement(context.state_dir, result) == requirement
+            except (ValueError, TypeError, OSError):
+                pass
         body = redact_obj({
             "previous_proposal": previous,
+            "light_delivery": brief,
             **prd_review_state(events, "" if lifecycle.get("submitted") else effective_result["task_id"]),
             "ok": True,
             "status": effective_result.get("status"),

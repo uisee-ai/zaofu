@@ -284,7 +284,7 @@ spec:
 The only valid profile IDs are `issue-flow-v4-task-pipeline`,
 `prd-flow-v4-task-pipeline`, and `refactor-flow-v4-task-pipeline`. Repository
 canaries live under
-`examples/prod/controller/*-task-pipeline-v4-canary*.yaml` and all declare
+`tests/fixtures/legacy/prod/controller/*-task-pipeline-v4-canary*.yaml` and all declare
 `preferred: false`. The implementation is complete but rollout remains NO-GO.
 Do not interpret `shadow` as owning business dispatch, and never hot-edit its
 mode/profile during an active Run.

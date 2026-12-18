@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from zf.core.config.loader import load_config
+from zf.core.config.loader import ConfigError, load_config
 from zf.core.config.schema import ZfConfig
 from zf.core.events import EventWriter
 from zf.core.events.factory import event_log_from_project
@@ -201,6 +201,16 @@ def ensure_project_runtime(
             elif record.get("process_identity") and _process_identity(saved_pid) == record["process_identity"]:
                 pid = saved_pid
             else:
+                # Declare dependencies while the initiating Web process still
+                # owns the launch. Once detached it can look like a competing
+                # workspace holder. Keep the normal exclusive lock and checks.
+                config_path = project_root / "zf.yaml"
+                if config_path.is_file():
+                    from zf.runtime.environment_resources import register_environment_resources
+
+                    workdirs = load_config(config_path).runtime.workdirs
+                    if workdirs.enabled:
+                        register_environment_resources(project_root, workdirs.provision_paths)
                 ensure_minimal_runtime_state(project_root, state_dir)
                 log_path.parent.mkdir(parents=True, exist_ok=True)
                 child_env = {
@@ -250,7 +260,7 @@ def ensure_project_runtime(
                         "launched": launched, "log_ref": str(log_path),
                         "reason": "project runtime is still starting; follow runtime readiness and Workflow events"}
             time.sleep(min(next(intervals), remaining))
-    except (OSError, ValueError, TimeoutError) as exc:
+    except (ConfigError, OSError, ValueError, TimeoutError) as exc:
         reason, status = f"could not start project runtime: {exc}", "failed"
     writer.emit("runtime.start.failed", actor="kernel", causation_id=causation_id or None,
                 payload={"pid": pid, "status": status, "reason": reason,

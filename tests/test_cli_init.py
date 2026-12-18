@@ -445,3 +445,17 @@ def test_init_setup_hint_absent_when_declared(tmp_path: Path, monkeypatch, capsy
     assert main(["init"]) == 0
 
     assert "建议在 zf.yaml 加" not in capsys.readouterr().out
+
+
+def test_preset_persists_explicit_state_dir_without_mutating_defaults(tmp_path, monkeypatch):
+    from zf.core.config.loader import load_config
+    from zf.core.config.presets import get_preset
+    from zf.core.config.project_context import resolve_project_context
+
+    monkeypatch.chdir(tmp_path)
+    old = get_preset("minimal")["project"]["state_dir"]
+    assert main(["init", "--preset", "minimal", "--state-dir", "state: custom"]) == 0
+    assert load_config(tmp_path / "zf.yaml").project.state_dir == "state: custom"
+    assert resolve_project_context(cwd=tmp_path).state_dir == tmp_path / "state: custom"
+    assert (tmp_path / "state: custom/events.jsonl").exists()
+    assert get_preset("minimal")["project"]["state_dir"] == old

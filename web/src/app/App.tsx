@@ -1200,7 +1200,7 @@ export function App() {
           || ["task.created", "task.updated", "task.contract.update"].includes(event.type)) reader.schedule();
       });
       eventBusRef.current = bus;
-      bus.connect();
+      bus.connectForPage(window);
     }
 
     void bootstrap();
@@ -2256,6 +2256,7 @@ export function App() {
               openStash={stashProject === activeProjectId}
               onStashOpened={() => setStashProject("")}
               onOpenPage={(target) => setPage(target as PageId)}
+              onOpenTask={openTask}
               onOpenTerminal={(handoff) => {
                 if (selectProjectForTool()) {
                   if (handoff) setTerminalHandoff(handoff);

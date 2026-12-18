@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import sys
 import pytest
 
 from zf.core.config.schema import (
@@ -299,6 +300,17 @@ class TestClaudeRespawn:
 
 
 class TestCodexFirstSpawn:
+    @pytest.mark.skipif(sys.platform != "linux", reason="Linux worker IPC")
+    def test_workspace_worker_gets_a_pipe_without_state_write_access(self, coordinator, transport):
+        role = RoleConfig(name="dev", backend="codex", provider_session=ProviderSessionConfig(sandbox="workspace-write"))
+        coordinator.spawn(role)
+        _, argv, _ = transport.spawn_calls[0]
+        assert "--add-dir" not in argv
+        assert "--dangerously-bypass-approvals-and-sandbox" not in argv
+        path = next(item.split("=", 1)[1] for item in argv if item.startswith("ZF_RESTRICTED_WORKER_PIPE="))
+        assert Path(path).is_fifo()
+        assert Path(path).is_relative_to(coordinator.state_dir)
+
     def test_codex_first_spawn_calls_transport_spawn_with_interactive_argv(
         self, coordinator, transport
     ):

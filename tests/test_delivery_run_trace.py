@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def _dynamic_config():
     return load_config(
-        ROOT / "examples" / "tmp" / "workflow-task-flow-dynamic-codex.yaml"
+        ROOT / "tests/fixtures/legacy" / "tmp" / "workflow-task-flow-dynamic-codex.yaml"
     )
 
 

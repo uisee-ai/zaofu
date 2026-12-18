@@ -6,36 +6,36 @@ from zf.core.config.loader import load_config
 
 
 PLAN_STAGE_REQUIRED_KEYS = {
-    "examples/tmp/workflow-product-fanout-standard-codex.yaml": {
+    "tests/fixtures/legacy/tmp/workflow-product-fanout-standard-codex.yaml": {
         "product-plan-authoring": {"plan_artifact_ref", "artifact_refs"},
         "product-task-map": {"plan_artifact_ref", "task_map_ref", "artifact_refs"},
     },
-    "examples/tmp/workflow-refactor-standard-codex.yaml": {
+    "tests/fixtures/legacy/tmp/workflow-refactor-standard-codex.yaml": {
         "refactor-plan": {"plan_artifact_ref", "task_map_ref", "artifact_refs"},
     },
-    "examples/tmp/hermes-codex.yaml": {
+    "tests/fixtures/legacy/tmp/hermes-codex.yaml": {
         "cj-min-refactor-plan": {"plan_artifact_ref", "task_map_ref", "artifact_refs"},
     },
-    "examples/tmp/hermes-mixed.yaml": {
+    "tests/fixtures/legacy/tmp/hermes-mixed.yaml": {
         "cj-min-refactor-scan": {"plan_artifact_ref", "task_map_ref", "artifact_refs"},
     },
-    "examples/tmp/star-refactor-planning-reader.yaml": {
+    "tests/fixtures/legacy/tmp/star-refactor-planning-reader.yaml": {
         "refactor-planning-scan": {"plan_artifact_ref", "task_map_ref", "artifact_refs"},
     },
-    "examples/tmp/star-zaofu-refactor-review.yaml": {
+    "tests/fixtures/legacy/tmp/star-zaofu-refactor-review.yaml": {
         "zaofu-refactor-plan-synthesis": {"plan_artifact_ref", "task_map_ref", "artifact_refs"},
     },
 }
 
 
 DAG_PLAN_REF_EXAMPLES = [
-    "examples/tmp/workflow-product-standard-codex.yaml",
-    "examples/tmp/zf-codex.yaml",
-    "examples/tmp/zf-full-claude.yaml",
-    "examples/tmp/zf-full-codex.yaml",
-    "examples/tmp/zf-mixed.yaml",
-    "examples/tmp/zf-standard-codex.yaml",
-    "examples/tmp/zf-strict-codex.yaml",
+    "tests/fixtures/legacy/tmp/workflow-product-standard-codex.yaml",
+    "tests/fixtures/legacy/tmp/zf-codex.yaml",
+    "tests/fixtures/legacy/tmp/zf-full-claude.yaml",
+    "tests/fixtures/legacy/tmp/zf-full-codex.yaml",
+    "tests/fixtures/legacy/tmp/zf-mixed.yaml",
+    "tests/fixtures/legacy/tmp/zf-standard-codex.yaml",
+    "tests/fixtures/legacy/tmp/zf-strict-codex.yaml",
 ]
 
 

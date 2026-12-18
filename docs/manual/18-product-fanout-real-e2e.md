@@ -107,9 +107,9 @@ RoleSession、相关事件、artifact refs 和 diagnostics。需要浏览器证�
 PRD/Issue/Refactor 的 v4 profile 位于：
 
 ```text
-examples/prod/controller/issue-task-pipeline-v4-canary*.yaml
-examples/prod/controller/prd-task-pipeline-v4-canary*.yaml
-examples/prod/controller/refactor-task-pipeline-v4-canary*.yaml
+tests/fixtures/legacy/prod/controller/issue-task-pipeline-v4-canary*.yaml
+tests/fixtures/legacy/prod/controller/prd-task-pipeline-v4-canary*.yaml
+tests/fixtures/legacy/prod/controller/refactor-task-pipeline-v4-canary*.yaml
 ```
 
 它们均为 `preferred: false`，默认 `ZF_TASK_PIPELINE_MODE=shadow`。测试 blocking 时必须显式

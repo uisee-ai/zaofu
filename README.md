@@ -161,7 +161,7 @@ uv run zf profile bootstrap /path/to/my-project \
 ```
 
 Treat the recommendation as an approval point. Continue only after confirming
-that it is a `[flow]` entry from `examples/prod/controller/`, reviewing the
+that it is a registered `[flow]` entry, reviewing the
 target project's real quality gates, and resolving Controller inputs.
 
 The complete apply, initialization, cold-start, dry-run, startup, and first
@@ -188,8 +188,7 @@ not a general workflow automation platform or a single-agent coding assistant.
 
 ## Core Capabilities
 
-- **Product Controllers**: short YAML entries under
-  `examples/prod/controller/` compile into canonical roles, stages, pipelines,
+- **Product Controllers**: versioned YAML packages compile into canonical roles, stages, pipelines,
   schema policy, skill bundles, budgets, and recovery policy. Project-local
   `zf.yaml` remains the only active control-plane config.
 - **Contracted multi-agent execution**: implementation and verification pin an
@@ -276,18 +275,18 @@ The main loops remain separate and composable:
 
 ### Controller Catalog
 
-`examples/prod/controller/` is the only user-facing product YAML catalog:
+The registered delivery catalog includes the following packages.
 
 | Controller | Use case |
 |---|---|
-| `prd-fanout-v3.yaml` | multi-lane PRD and product delivery |
-| `prd-light-v3.yaml` | small PRD work that fits one context |
-| `issue-fanout-v3.yaml` | issue, bug, and regression repair |
-| `refactor-lane-v3.yaml` | large refactor, migration, and replacement work |
-| `*-claude.yaml` | Claude Code variants of the same Controllers |
+| `zf-prd-v5.yaml` | multi-lane PRD and product delivery |
+| `zf-prd-light-v5.yaml` | bounded feature with a task map and independent verification |
+| `zf-issue-v5.yaml` | issue, bug, and regression repair |
+| `controllers/refactor-lane-v3.yaml` | large refactor, migration, and replacement work |
+| `*-claude` | Claude Code variants of the same Controllers |
 
 Controller selection and composition details live in the
-[catalog guide](examples/prod/controller/README.md).
+[catalog guide](controllers/README.md).
 
 ### Operator Surfaces
 

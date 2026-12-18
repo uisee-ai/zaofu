@@ -147,3 +147,19 @@ def test_submit_fence_requires_the_exact_owner_and_review(handoff, monkeypatch):
     assert not matches_issue_receiver(state, "other", review)
     for field in ("proposal_digest", "proposal_ref", "kind", "task_id"):
         assert not matches_issue_receiver(state, owner, {**review, field: "other"})
+
+
+def test_v5_issue_followup_preserves_baseline_and_rejects_ambiguous_dirty_writer(handoff):
+    from zf.core.config.loader import load_config
+
+    service, _, dirty = handoff
+    service.config = load_config(Path(__file__).parents[1] / "zf-issue-v5.yaml")
+    assert prepare(service, dirty["task_id"])["reason"] == "issue_patch_requires_pinned_light_writer"
+    store = TaskStore(service.state_dir / "kanban.json")
+    store.add(Task(id="PARENT", title="Tickets", status="done", evidence=TaskEvidence(commit="b" * 40)))
+    child = _execute(service, "task-spawn-followup", {
+        "origin_task_id": "PARENT", "source_key": "issue:tenant", "title": "Restrict tenant data",
+    })
+    response = prepare(service, child["task_id"])
+    assert response["status"] == "synthesis_queued", response
+    assert store.get("PARENT").status == "done"

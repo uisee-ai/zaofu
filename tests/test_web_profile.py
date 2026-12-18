@@ -106,9 +106,9 @@ def test_web_catalog_lists_prod_flows_and_presets(client):
     assert r.status_code == 200
     by_name = {p["name"]: p for p in r.json()["presets"]}
     # validated prod flows are the main catalog + minimal preset fallback
-    assert "prd-fanout-claude" in by_name and "minimal" in by_name
-    prd = by_name["prd-fanout-claude"]
-    assert prd["kind"] == "flow" and prd["backend"] == "claude" and prd["roleCount"] == 8
+    assert "zaofu-prd-v5-production-claude" in by_name and "minimal" in by_name
+    prd = by_name["zaofu-prd-v5-production-claude"]
+    assert prd["kind"] == "flow" and prd["backend"] == "claude" and prd["roleCount"] == 29
     assert prd["description"]
     assert by_name["minimal"]["kind"] == "preset"
 
@@ -121,15 +121,15 @@ def test_web_init_writes_catalog_flow_yaml(client, tmp_path, monkeypatch):
         headers={"X-Zf-Web-Token": "secret-token"},
         json={
             "root": str(target),
-            "preset": "prd-fanout-claude",
+            "preset": "zaofu-prd-v5-production-claude",
             "skip_instruction_docs": True,
         },
     )
     assert r.status_code == 201, r.text
     text = (target / "zf.yaml").read_text(encoding="utf-8")
-    assert "kind: Workflow" in text
-    assert "id: prd-fanout-claude" in text
-    assert "preset: prod-prd-fanout-claude" in text
+    assert "kind: PrdFlow" in text
+    assert "id: zaofu-prd-v5-production-claude" in text
+    assert load_config(target / "zf.yaml").version == "5.1.0"
 
 
 def test_web_init_with_kind_writes_typed_flow_yaml(client, tmp_path, monkeypatch):
@@ -229,10 +229,10 @@ def test_web_recommend_backend_codex_flow(client, py_repo):
                    params={"path": str(py_repo), "intent": "build", "backend": "codex"})
     # doc-125 controller flows: codex "build" intent now resolves to the v3
     # controller flow (flow_id_for_intent prefers controller/*.yaml). Matches
-    # test_profile_catalog::test_codex_prefers_controller_v3_flows, which is the
+    # test_profile_catalog::test_codex_prefers_versioned_flows, which is the
     # authority on this mapping. The bare prd-fanout-codex expectation predated
     # the v3 controller catalog.
-    assert r.json()["recommendation"]["archetype"] == "prd-fanout-v3-codex"
+    assert r.json()["recommendation"]["archetype"] == "zaofu-prd-v5-production-codex"
 
 
 def test_web_init_writes_operator_notes(client, tmp_path, monkeypatch):

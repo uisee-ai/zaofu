@@ -9,7 +9,7 @@ from zf.core.workflow.run_program_frontier import project_frontier
 from zf.core.workflow.run_program_schema import RunProgramError
 
 
-EXAMPLES = Path(__file__).resolve().parents[1]/"examples/workflow-programs"
+EXAMPLES = Path(__file__).resolve().parents[1]/"tests/fixtures/legacy/workflow-programs"
 REQUEST = {"versions":["a","b"], "probe_scope":"public commands"}
 
 

@@ -39,6 +39,7 @@ WORKFLOW_RESUME_APPLIED_EVENT = "workflow.resume.applied"
 WORKFLOW_RESUME_REJECTED_EVENT = "workflow.resume.rejected"
 STAGE_TRANSITION_STALLED_EVENT = "stage.transition.stalled"
 TASK_REF_REPAIR_REQUESTED_EVENT = "task.ref.repair.requested"
+_REPLAYABLE_RUNTIME_STOPS = frozenset({"graceful_stop", "fast_stop", "zf_start_boot_reconcile"})
 _CONTROL_REWORK_ROLES = {"", "orchestrator"}
 _DESIGN_REWORK_ROLES = {"arch", "critic"}
 _GENERIC_IMPL_ROLES = {"dev", "impl", "writer", "coding", "coding-agent"}
@@ -344,12 +345,7 @@ def build_workflow_operation_resume_checkpoints(
             status == "suspended"
             and task_pipeline_stage
             and str(operation.get("reason") or "")
-            in {
-                "graceful_stop",
-                "fast_stop",
-                "task_pipeline_attempt_lease_expired",
-                "completion_audit_retry",
-            }
+            in (_REPLAYABLE_RUNTIME_STOPS | {"task_pipeline_attempt_lease_expired", "completion_audit_retry"})
         ):
             action = "redrive_interrupted_task_pipeline_operation"
             reason = (
@@ -359,7 +355,7 @@ def build_workflow_operation_resume_checkpoints(
         elif (
             status == "suspended"
             and str(operation.get("operation_type") or "") in {"fanout_reader_child", "fanout_synth"}
-            and str(operation.get("reason") or "") in {"graceful_stop", "fast_stop"}
+            and str(operation.get("reason") or "") in _REPLAYABLE_RUNTIME_STOPS
         ):
             action = "redrive_interrupted_reader_operation"
             reason = "reader operation retains its pinned request after runtime stop"

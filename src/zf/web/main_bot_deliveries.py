@@ -16,8 +16,9 @@ from zf.runtime.run_admission import build_run_admission_projection
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 from zf.runtime.task_pipeline_contexts import latest_task_pipeline_generation_context
 from zf.runtime.thread_pipeline_retry import thread_runs
-from zf.runtime.workflow_operation import reduce_workflow_operations
+from zf.runtime.workflow_operation import OPERATION_EVENT_TYPES, reduce_workflow_operations
 from zf.runtime.workflow_origin import workflow_origin_from_request
+from zf.runtime.workflow_requests import hydrate_workflow_requirement
 from zf.web.agent_runtime_db import digest_json
 from zf.web.main_bot_candidate_preview import PreviewError, changed_files, preview_bundle, root_status
 from zf.web.main_bot_run_status import _operation
@@ -186,16 +187,55 @@ def _current_operations(events: list[ZfEvent], run: str, indexes: dict[str, int]
     return operations
 
 
+def _accepted_objective(ctx, accepted: ZfEvent) -> str:
+    """Only use the requirement revision bound by the kernel at submission."""
+    payload = accepted.payload
+    if not payload.get("requirement_spec_ref"):
+        return _text(payload.get("objective"))
+    try:
+        bound = {**payload, "revision": payload.get("request_revision")}
+        return _text(hydrate_workflow_requirement(ctx.state_dir, bound).get("objective"))
+    except (ValueError, TypeError, OSError):
+        return ""
+
+
+def _attempt_history(events: list[ZfEvent]) -> list[dict]:
+    """Show the original kernel receipts, including operations no longer in the live generation."""
+    history = []
+    attempts: dict[str, str] = {}
+    for event in events:
+        if event.origin != "kernel" or event.type not in OPERATION_EVENT_TYPES:
+            continue
+        payload = event.payload
+        key = payload.get("operation_id")
+        phase = event.type.removeprefix("workflow.operation.")
+        if not isinstance(key, str) or not key:
+            continue
+        attempt = _text(payload.get("active_attempt_id") or payload.get("attempt_id"))
+        if phase in ("started", "retry_started"):
+            attempts[key] = attempt
+        elif phase in ("requested", "reserved"):
+            continue
+        history.append({
+            "operation_id": _text(key), "event_id": event.id, "ts": event.ts, "state": phase,
+            "task_id": _text(event.task_id or payload.get("task_id")),
+            "attempt_id": attempt or attempts.get(key, ""), "reason": _text(payload.get("reason")),
+        })
+    return history[-48:]
+
+
 def _inline_progress(row: dict, operations: list[dict], events: list[ZfEvent], indexes: dict[str, int]) -> None:
     """Only show actual operation transitions, never planned or inferred steps."""
     steps = []
     roles = set()
+    # A blocked projection can still have independent active workers on a running Run.
+    active = row.pop("_run_active", False)
     for op in operations:
         event_id = op["last_event_id"]
         status = op["status"]
         if status == "superseded" or any(events[indexes[eid]].origin != "kernel" for eid in op["source_event_ids"]):
             continue
-        if row["status"] != "running" and status in {"running", "reserved", "requested"}:
+        if not active and status in {"running", "reserved", "requested"}:
             continue
         role = _text(op["role_instance"])
         if op["operation_id"] == row["operation_id"]:
@@ -210,6 +250,8 @@ def _inline_progress(row: dict, operations: list[dict], events: list[ZfEvent], i
             "operation_id": op["operation_id"], "event_id": event_id,
             "task_id": _text(op["task_id"]), "role": role, "status": status,
             "stage": _text(op["task_pipeline_stage"] or op["operation_type"]),
+            "attempt_id": _text(op.get("active_attempt_id")), "reason": _text(op.get("reason")),
+            "generation": op.get("operation_generation"),
         })
     steps.sort(key=lambda step: indexes[step["event_id"]])
     row.update(steps=steps[-24:], steps_total=len(steps), active_roles=sorted(roles))
@@ -225,7 +267,7 @@ def _in_progress(ctx, log, events, project, row, operations, indexes) -> None:
             row.update(stage="accepted", operation_status="accepted")
         return
     latest = rows[0]
-    row.update(stage=latest["stage"], role=latest["role"], operation_status=latest["status"],
+    row.update(operation_task_id=latest["task_id"], stage=latest["stage"], role=latest["role"], operation_status=latest["status"],
                attempt_id=latest["attempt_id"], operation_id=latest["operation_id"],
                progress_event_id=latest["event_id"])
     if row["status"] != "running":
@@ -256,6 +298,7 @@ def _in_progress(ctx, log, events, project, row, operations, indexes) -> None:
     if worker:
         reason = worker.get("blocked") or worker["reason"]
         row.update(status="blocked", reason=_text(reason), role=worker["role"], stage=worker["stage"],
+                   operation_task_id=worker["task_id"], operation_verdict=_text(worker["verdict"]),
                    operation_id=worker["operation_id"], operation_status=worker["status"],
                    attempt_id=worker["attempt_id"], progress_event_id=worker["event_id"])
         retry = worker.get("retry")
@@ -312,6 +355,9 @@ def delivery_feed(ctx, log, project: str, *, thread: str = "", selected_run: str
             "candidate_event_id": "", "parent_run_id": parents.get(run, ""),
             "continuation_run_id": children.get(run, ""), "can_continue": False,
         }
+        row["_run_active"] = status == "running"
+        row["history"] = _attempt_history(run_events[run])
+        row["objective"] = _accepted_objective(ctx, accepted)
         operations = _current_operations(run_events[run], run, indexes)
         if status == "completed":
             try:

@@ -57,6 +57,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
             "clarified before selecting and igniting issue/prd/refactor."
         ),
     )
+    init.add_argument("--tier", choices=["standard", "light"], default="", help="Select a registered delivery controller")
     init.add_argument("--name", required=True)
     init.add_argument(
         "--description",
@@ -203,6 +204,7 @@ def init_flow_project(
     with_instruction_docs: bool = True,
     notes: str = "",
     controller_id: str = "",
+    tier: str = "",
 ) -> dict[str, Any]:
     """Single implementation of kind-based project init, shared by
     `zf project init` and the Web wizard (doc 125 §4/§8). Raises ValueError /
@@ -215,9 +217,9 @@ def init_flow_project(
     kind = str(kind or "multi").strip().lower()
     if kind not in {"multi", "issue", "prd", "refactor"}:
         raise ValueError("kind must be one of multi, issue, prd, refactor")
-    from zf.cli.project_controller import draft_project_controller, project_controller_id
+    from zf.cli.project_controller import delivery_controller, draft_project_controller
 
-    controller_id = project_controller_id(kind, controller_id)
+    controller_id = delivery_controller(kind, tier, controller_id=controller_id)
     backend = canonical_backend_id(backend)
     verify_backend = canonical_backend_id(verify_backend)
     if verify_backend == backend:
@@ -335,7 +337,7 @@ def init_flow_project(
         yaml.safe_dump_all(docs, sort_keys=False, allow_unicode=True),
         encoding="utf-8",
     )
-    from zf.cli.project_controller import materialize_project_assets
+    from zf.core.profile.apply import materialize_project_assets
 
     materialized_assets = materialize_project_assets(controller_id, project_root)
     result = ProjectInitializer(workspace=workspace).initialize(
@@ -581,6 +583,7 @@ def _run_project_init(args: argparse.Namespace) -> int:
     try:
         payload = init_flow_project(
             kind=args.kind,
+            tier=args.tier,
             name=args.name,
             project_root=args.root,
             description=args.description,

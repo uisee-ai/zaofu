@@ -41,7 +41,10 @@ def apply_prd_routing(spec: dict[str, Any], parameters: Mapping[str, Any]) -> bo
     """Apply only the routing fields admitted by workflow synthesis."""
     readiness = parameters.get("prd_readiness", spec.get("prdReadiness", spec.get("prd_readiness", "raw")))
     mode = parameters.get("plan_mode", spec.get("planMode", spec.get("plan_mode")))
-    if str(mode).strip().lower() == "task_map_only" and str(readiness).strip().lower() != "approved":
+    # A frozen 5.1 Light template already declares its planning mode. Changing it or
+    # declaring readiness still requires an approved PRD for task-map compilation.
+    if ({"plan_mode", "prd_readiness"} & parameters.keys()
+            and str(mode).strip().lower() == "task_map_only" and str(readiness).strip().lower() != "approved"):
         raise ValueError("task_map_only requires an approved PRD")
     changed = False
     for key, field in _PRD_ROUTING.items():
