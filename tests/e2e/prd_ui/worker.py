@@ -30,7 +30,14 @@ def candidate(project: Path, request: dict, operation: str, *, replan: bool = Fa
     task["acceptance_criteria"][0]["statement"] = task_map["goal_claims"][0]["text"]
     command = "python -m unittest discover -s tests -p test_readme.py"
     task["validation"]["commands"][0]["command"] = command
-    task["validation"]["commands"].append({"id": "readme-smoke", "command": "test -r README.md", "rolling_smoke": True, "owner": "task_verify", "tier": "runtime", "deterministic": True, "reusable": True, "timeout_seconds": 30})
+    criterion = task["acceptance_criteria"][0]
+    smoke = {
+        "id": "readme-smoke", "command": "test -r README.md", "rolling_smoke": True,
+        "owner": "task_verify", "tier": "runtime", "acceptance_ids": [criterion["id"]],
+        "deterministic": True, "reusable": True, "timeout_seconds": 30,
+    }
+    task["validation"]["commands"].append(smoke)
+    criterion["verification_command_ids"].append(smoke["id"])
     task["verification"] = command
     source = (request.get("plan_candidate_validation") or {}).get("manifest", {}).get("trigger_payload", {})
     source_ref = source.get("prd_ref") or source.get("requirement_spec_ref") or "docs/design/ui-requirement.md"
@@ -47,8 +54,9 @@ def candidate(project: Path, request: dict, operation: str, *, replan: bool = Fa
         "task-verify": ["task_execution_input"],
     }}
     ports = _plan_ports()
+    ports[1]["body"]["acceptance"][0]["verification_command_ids"] = list(criterion["verification_command_ids"])
     ports[2]["body"]["commands"][0]["command"] = command
-    ports[2]["body"]["commands"].append(dict(task["validation"]["commands"][-1]))
+    ports[2]["body"]["commands"].append(dict(smoke))
     acceptance = _product_acceptance_spec()
     acceptance["entrypoints"][0].update(start_command="cat README.md", health_check="test -r README.md")
     acceptance["user_journeys"][0].update(title="Read README and receive an explicit error when absent")
@@ -85,7 +93,7 @@ def candidate(project: Path, request: dict, operation: str, *, replan: bool = Fa
 实现 owner=TASK-1；测试 owner=task_verify。测试使用临时目录，避免破坏真实文件。
 
 ## TDD
-AC-1 → test-command → `{command}`。
+AC-1 → test-command → `{command}`。滚动冒烟检查 readme-smoke → `test -r README.md` 同样验证 AC-1。
 测试场景包括文件存在、可读和缺失。预期：存在时读取成功，缺失时错误明确。
 验证层级 runtime；owner task_verify；证据 artifacts/readme-tests.json；当前 NOT_RUN。
 命令及产品测试在后续实施任务中创建，规划阶段不声称已经执行通过。
