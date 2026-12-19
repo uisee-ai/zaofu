@@ -54,6 +54,52 @@ def test_developer_trials_cover_every_method_without_sending_keys(study):
         assert '"target"' not in job["task"]
 
 
+def test_supporting_trials_change_only_the_reference_and_keep_short_answers_blind(study):
+    import yaml
+
+    plain, index = [study["prepare"](s, "HEAD", "fake", 1, 7, 60, best=True)
+                    for s in ("supporting", "supporting-description")]
+    published = json.loads((ROOT / "yoke/publication.json").read_text())["role_or_on_demand"]
+    assert set(plain["methods"]) <= set(published)
+    assert plain["order"] == index["order"] and len(plain["jobs"]) == 24
+    for topic, method in plain["methods"].items():
+        source = (ROOT / "yoke" / topic / "SKILL.md").read_text()
+        meta = yaml.safe_load(source.split("---", 2)[1])
+        assert method == {"bare": "", "full": source}
+        assert index["methods"][topic]["full"] == source
+        assert yaml.safe_load(index["methods"][topic]["bare"]) == {
+            "name": topic, "description": meta["description"],
+        }
+    for code, job in plain["jobs"].items():
+        other = index["jobs"][code]
+        assert job["key"] == other["key"] and job["task"] == other["task"]
+        assert (job["prompt_sha"] == other["prompt_sha"]) == (job["arm"] == "full")
+        assert {(r["split"], r["lang"]) for r in job["key"].values()} == {
+            (split, lang) for split in ("apply", "boundary", "unrelated", "contract") for lang in ("zh", "en")
+        }
+        for row in job["key"].values():
+            if row["split"] == "contract":
+                assert not row["options"] and row["target"].casefold() not in job["task"].casefold()
+                assert row["target"] in plain["methods"][job["topic"]]["full"]
+
+
+def test_supporting_rerun_reuses_original_pairs_and_rejects_cues(study, monkeypatch):
+    name = "zf-harness-design-handoff"
+    args = ("supporting", "HEAD", "fake", 2, 7, 60)
+    original = study["prepare"](*args)
+    focused = study["prepare"](*args, topics=[name])
+    keys = [k for k in original["order"] if original["jobs"][k]["topic"] == name]
+    assert len(keys) == 4 and keys == focused["order"]
+    assert focused["jobs"] == {k: original["jobs"][k] for k in keys}
+    with pytest.raises(ValueError, match="enrolled"):
+        study["prepare"](*args, topics=["zf-cr"])
+    cases = study["read"](study["FIXTURES"] / "margins-supporting.json")
+    cases[name][0][-1] = cases[name][-1][-1].upper()
+    monkeypatch.setitem(study["components"].__globals__, "read", lambda path: cases)
+    with pytest.raises(ValueError, match="Short answer visible"):
+        study["prepare"](*args)
+
+
 def test_catalog_arm_is_one_native_question_without_forced_method(study):
     plan = study["prepare"]("discovery", "HEAD", "fake", 3, 7, 90)
     assert len(plan["methods"]) == 12 and len(plan["jobs"]) == 72

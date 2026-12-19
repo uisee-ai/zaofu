@@ -12,13 +12,16 @@ import runpy
 import subprocess
 import tempfile
 
+import yaml
+
 from developer_skill_trials import ROOT, freeze, git, install_catalog, observe
 
 BASE = runpy.run_path(str(ROOT / "scripts/eval-skill-ablation.py"))
 read, save, digest, encode = (BASE[k] for k in ("read", "save", "digest", "encode"))
 FIXTURES = BASE["FIXTURES"]
 ARMS = ("bare", "full")
-SCOPES = ("developer", "discovery", "main", "main-contract", "workflow", "workflow-contract")
+SUPPORTING = ("supporting", "supporting-description")
+SCOPES = ("developer", "discovery", "main", "main-contract", "workflow", "workflow-contract", *SUPPORTING)
 FORMAT = ("Return only one JSON object mapping question numbers (strings) to answer strings. "
           "Choose one exact option per question, or supply just the requested short value. "
           "Use unknown if the convention is unsupported. No explanations or Markdown.")
@@ -48,6 +51,23 @@ def components(scope, ref):
         yield from contexts(scope, ref)
         return
     manifest = json.loads(git("show", f"{ref}:skills/publication.json"))
+    if scope in SUPPORTING:
+        cases = read(FIXTURES / "margins-supporting.json")
+        if not cases or not set(cases) <= set(manifest["role_or_on_demand"]):
+            raise ValueError("Expected published role or on-demand methods")
+        for name, rows in sorted(cases.items()):
+            if len(rows) != 4 or len(rows[-1]) != 3 or not all(rows[-1]):
+                raise ValueError("Expected three decision cases and a bilingual contract question")
+            body = git("show", f"{ref}:skills/{name}/SKILL.md").decode()
+            baseline = ""
+            if scope == "supporting-description":
+                meta = yaml.safe_load(body.split("---", 2)[1])
+                if meta["name"] != name or not meta["description"]:
+                    raise ValueError(f"Bad metadata: {name}")
+                baseline = yaml.safe_dump({k: meta[k] for k in ("name", "description")},
+                                          allow_unicode=True, sort_keys=False)
+            yield name, {"bare": baseline, "full": body}, rows[:3], rows[-1:], dict(skill=name)
+        return
     developer = manifest["developer_mirrors"]
     names = developer + manifest["explicit_only"]
     cases = read(FIXTURES / "margins-developer.json")
@@ -66,7 +86,7 @@ def components(scope, ref):
         yield name, methods, cases[name], historic.get(name, []), dict(skill=name, implicit=name in developer)
 
 
-def questions(cases, historic, rng, native_index=None, *, best=False):
+def questions(cases, historic, rng, native_index=None, *, best=False, contract=()):
     if len(cases) != 3:
         raise ValueError("Expected an application, boundary and unrelated case")
     items = []
@@ -80,6 +100,9 @@ def questions(cases, historic, rng, native_index=None, *, best=False):
             opts = rng.sample(options, len(options))
             items.append((text + " [" + " | ".join(opts) + "]", split, lang, options[0], opts, split + "-" + lang))
     if native_index is None:
+        for i, (zh, en, target) in enumerate(contract):
+            for lang, text in (("zh", zh), ("en", en)):
+                items.append((text, "contract", lang, target, [], f"contract-{i}-{lang}"))
         for i, (text, target) in enumerate(historic):
             split = "legacy_yes_no" if target in ("yes", "no") else "legacy_short"
             items.append((text, split, "", target, [], f"legacy-{i + 1}"))
@@ -109,7 +132,7 @@ def render(plan, job):
     return BASE["render"](job["task"], plan["methods"][job["topic"]][job["arm"]])
 
 
-def prepare(scope, base, model, repeats, seed, timeout, *, best=False):
+def prepare(scope, base, model, repeats, seed, timeout, *, best=False, topics=()):
     if not 1 <= repeats <= 10 or not 15 <= timeout <= 240 or not re.fullmatch(r"[\w.-]+", model):
         raise ValueError("Invalid provider settings")
     ref = freeze(base)
@@ -130,6 +153,10 @@ def prepare(scope, base, model, repeats, seed, timeout, *, best=False):
         for rep in range(repeats):
             if scope.endswith("-contract"):
                 text, key = contract_questions(cases, rng)
+            elif scope in SUPPORTING:
+                text, key = questions(cases, [], rng, best=best, contract=historic)
+                if historic[0][2].casefold() in text.casefold():
+                    raise ValueError(f"Short answer visible in the questions: {topic}")
             else:
                 text, key = questions(cases, historic, rng, rep % 3 if scope == "discovery" else None, best=best)
             for arm in ARMS:
@@ -138,6 +165,14 @@ def prepare(scope, base, model, repeats, seed, timeout, *, best=False):
                 plan["jobs"][code] = dict(job, prompt_sha=digest(render(plan, job)))
     plan["order"] = list(plan["jobs"])
     rng.shuffle(plan["order"])
+    if topics:
+        # Subset after randomization so focused reruns keep the original question and job order.
+        if scope not in SUPPORTING or not set(topics) <= plan["methods"].keys():
+            raise ValueError("Choose enrolled supporting methods for a focused rerun")
+        for field in ("methods", "notes"):
+            plan[field] = {k: v for k, v in plan[field].items() if k in topics}
+        plan["jobs"] = {k: j for k, j in plan["jobs"].items() if j["topic"] in topics}
+        plan["order"] = [k for k in plan["order"] if k in plan["jobs"]]
     validate(plan)
     return plan
 
@@ -211,6 +246,7 @@ def main():
     parser.add_argument("mode", choices=["prepare", "run", "score"])
     parser.add_argument("folder", type=Path)
     parser.add_argument("--scope", choices=SCOPES)
+    parser.add_argument("--topic", action="append", help="Repeat to prepare only selected supporting methods")
     parser.add_argument("--best-choice", action="store_true", help="Require a decision on listed alternatives")
     parser.add_argument("--base", default="HEAD")
     parser.add_argument("--model", default="gpt-6.3-astra")
@@ -225,7 +261,8 @@ def main():
     if args.mode == "prepare":
         if not args.scope or (args.scope == "discovery" and args.repeats % 3):
             parser.error("Choose a scope. Discovery runs in sets of three scenarios.")
-        plan = prepare(args.scope, args.base, args.model, args.repeats, args.seed, args.timeout, best=args.best_choice)
+        plan = prepare(args.scope, args.base, args.model, args.repeats, args.seed, args.timeout,
+                       best=args.best_choice, topics=args.topic)
         folder.mkdir(parents=True, mode=0o700)
         (folder / "calls").mkdir()
         save(folder / "plan.json", plan)

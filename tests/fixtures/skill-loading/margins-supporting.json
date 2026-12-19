@@ -1,0 +1,74 @@
+{
+  "zaofu-bug-fix-cycle": [
+    ["手工修复后刚记录了 fix_applied。原项目的阻塞是否解除还没有证据。下一步？","A manual repair recorded fix_applied. Clearance of the original blocker is unverified. Next step?","verify_original_blocker","close_on_audit_event","resume_on_commit"],
+    ["自动修复正在处理同一签名，操作员又收到告警。应如何接管？","Automatic repair owns this signature and the operator receives another alert. Which handoff is appropriate?","defer_manual_takeover","bookmark_then_patch_in_parallel","restart_the_target_now"],
+    ["只要求对两个告警签名分组，不处理事故。做什么？","Only group two alert signatures, without incident response. What should happen?","group_only","begin_repair","restart_watcher"],
+    ["手工修复后获准重启 watcher。除了 session.started，需确认另一个新事件的完整类型是什么？","After an authorized watcher restart, which other fresh event type must accompany session.started?","loop.started"]
+  ],
+  "zf-dynamic-artifact-gate": [
+    ["重扫发现新的 P1，已经修订清单、矩阵与任务图。生成的 gate 配置何时更新？","A rescan added a P1. Inventory, matrix and task map are being amended. When should the generated gate configuration change?","same_amendment","after_next_judge","only_if_schema_changed"],
+    ["两个项目 UI 路由不同，必需的行字段相同。路由清单放在哪里？","Two projects have different UI routes but the same required row fields. Where does their route inventory belong?","generated_project_artifacts","shared_event_schema","kernel_route_table"],
+    ["只更正 README 里一个拼写，没有运行或验收变更。需要什么？","Only a README typo changes, with no run or acceptance change. What is required?","edit_text_only","regenerate_all_gates","open_gap_batch"],
+    ["可循环的计划在成功载荷顶层用哪个字段引用历次重规划记录？","For a looping plan, which top-level success field references its replanning history?","replan_history_ref"]
+  ],
+  "zf-evidence-synthesis": [
+    ["报告只交付一个结论文件，已准入的上游测量表是核验证据。上游表引用该放在哪一类？","One findings report is the deliverable. An admitted upstream measurement table provides verification evidence. Which reference class fits the table?","verification_evidence","goal_deliverables","new_task_outputs"],
+    ["任务要求判断证据是否充分。原始来源相互冲突，报告准确解释了为何无法判定。仅因此必须拒绝报告吗？","The question asks whether evidence suffices. Sources conflict and the report accurately explains why the fact remains unresolved. Is this alone a rejection reason?","no_assess_coverage_and_citations","yes_require_definitive_fact","yes_collect_until_consensus"],
+    ["仅按年份对给定书目排序，无需核验主张。应返回什么？","Only sort the supplied bibliography by year. No claims need verification. What should be returned?","sorted_list","verification_verdict","new_generation"],
+    ["在 artifact_delivery 中，写出 goal_coverage 下列出已交付文件引用的字段名，不要路径前缀。","Under goal_coverage in artifact_delivery, give the field name for delivered file references without its path prefix.","supporting_artifact_refs"]
+  ],
+  "zf-gap-task-synth": [
+    ["同一旧任务被 A→B→C 的修复链替代，谁持有 supersedes_task_ids？","An old task is replaced by a repair chain A→B→C. Which nodes carry supersedes_task_ids?","C_only","A_only","A_B_and_C"],
+    ["核验命令只读一个写入范围外的测试文件。该文件不属于活跃兄弟任务。如何授权？","A check reads a test outside the write scope and outside live siblings. How should access be specified?","verification_read_paths","expand_allowed_paths","make_test_a_blocker"],
+    ["只要解释一条失败日志，未请求补任务，且没有重扫或诊断结论。应做什么？","Only explain a failed log line. No gap task, rescan or diagnosis decision was requested. What should happen?","explain_only","replace_original_task","route_to_lane"],
+    ["补缺增量提交所用的带版本计划标识是什么？","What is the versioned plan identifier for a gap-task amendment?","goal-gap-plan.v1"]
+  ],
+  "zf-harness-backlog-synthesis": [
+    ["设计通过后，在只有计划阶段的配置中怎样完成 backlog 交接？","After design approval in a plan-only configuration, how should the backlog be handed off?","publish_accepted_plan_artifacts","dispatch_writer","emit_task_done"],
+    ["用户需求和草拟设计已到达，尚无评审结果。何时可以最终确定执行合同？","Intake and a draft design have arrived without a review decision. When may the execution contract be finalized?","after_approval_and_required_refs","upon_draft_publication","on_user_message"],
+    ["只查询既有 backlog 的标题，不修改任务。该怎么做？","Only query the titles of an existing backlog without changing tasks. What should happen?","list_titles","remint_plan","publish_manifest"],
+    ["六个必需引用中，保存评审结论与关键修复项摘要的精确字段名是什么？","Of the six required references, which exact field holds the review verdict and key fix-item summary?","critic_gate_ref"]
+  ],
+  "zf-harness-design-handoff": [
+    ["架构师已发布结构化 manifest。arch.proposal.done 的 artifact_refs 中应放什么？","The architect published a structured manifest. What goes in artifact_refs on arch.proposal.done?","path_strings","manifest_objects","sha256_only"],
+    ["架构师提交第二版方案，没有关联前一轮评审事件。如何进入 backlog？","The second architecture proposal lacks the link to the prior critique. How should backlog handoff proceed?","redispatch_for_missing_link","infer_link_by_time","accept_latest_proposal"],
+    ["只要求解释一个 UI 设计术语，没有设计交接。该做什么？","Only explain a UI design term. There is no architecture handoff. What should happen?","explain_term","emit_proposal","request_critique"],
+    ["评审通过的设计交接事件中，哪个精确字段绑定已发布的工件清单事件？","Which exact field on an approved design handoff event binds the published artifact manifest event?","artifact_manifest_event_id"]
+  ],
+  "zf-harness-design-impl-game-review": [
+    ["当前运行和测试都证实一条有意且经批准的差异，设计仍保留原始取舍，应该如何归类这项偏离？","Runtime and tests confirm an intentional approved deviation while the design retains the original tradeoff. Classify the deviation.","ACCEPTED-DIVERGENCE","GENUINE-GAP","OVER-DESIGN"],
+    ["当前设计和实现冲突，双方都有理由，差异需要明确产品取舍且没有决策记录。如何裁决？","Design and implementation disagree. Both have support, but the product tradeoff has no owner ruling. Which disposition applies?","NEEDS-OWNER-DECISION","IMPL-DRIFT","DOC-STALE"],
+    ["只要求为发布说明修一个错字，无架构评审请求。应给出什么？","Only correct a release note typo. No architecture review is requested. What should be supplied?","text_correction","design_adjudication","repro_plan"],
+    ["内部架构裁决中，专指只有实现痕迹、没有对应设计依据的幽灵实现标签是什么？","Which exact architecture adjudication label denotes a ghost implementation with no corresponding design support?","GHOST-IMPL"]
+  ],
+  "zf-harness-gate-evaluator": [
+    ["必须项均有证据通过，有一项可接受风险。机器 verdict 和面向人的风险说明如何分配？","All mandatory checks pass with evidence and one accepted residual risk. How should machine verdict and narrative be assigned?","pass_with_risk_in_prose_only","PASS_WITH_RISK_as_verdict","escalate_any_risk"],
+    ["reader gate 仅有顶层 evidence_refs 和文字说明，覆盖矩阵为空，要求 non_empty 校验。如何处理？","A reader gate has top-level evidence_refs and prose but no coverage rows. The non_empty tier applies. What should happen?","require_bound_rows","accept_top_level_evidence","insert_placeholder_row"],
+    ["只要翻译一份已完成的检查报告，不改判定。应做什么？","Translate a completed inspection report without changing its decision. What should happen?","translate_only","reopen_gate","escalate"],
+    ["在 gate.failed 事件中，哪个大写 verdict 将问题升级给操作员且不消耗返工额度？","On gate.failed, which uppercase verdict escalates to the operator without consuming rework allowance?","SUSPEND"]
+  ],
+  "zf-integration-acceptance-review": [
+    ["已准入的 risk_review 发现必须改变任务图的集成风险。选哪个类型化结果？","An admitted risk_review identifies an integration risk requiring a task graph change. Choose the typed outcome.","replan","revise","admit"],
+    ["Task Verify 通过后，risk_review 发现仅当前任务可修复的具体缺陷，图和范围均不变。选哪个结果？","After Task Verify passes, risk_review finds a concrete defect fixable within this task without a graph or scope change. Choose the outcome.","revise","replan","admit"],
+    ["没有 risk_review 操作，只问如何阅读 CI 的耗时报告。应做什么？","There is no risk_review operation. The user asks how to read a CI timing report. What should happen?","explain_report","admit_integration","revise_task"],
+    ["只读风险评审发现必须受控处理的阻塞项，不能局部修复或改图。只写小写裁决值。","A read-only risk review finds an impediment requiring controlled resolution, neither a local revision nor graph change. Give only the lowercase verdict.","block"]
+  ],
+  "zf-refactor-parity-contract": [
+    ["替换记忆和上下文模块，需提供什么维度的证据？","A replacement affects memory and context. What kind of parity evidence is required?","compaction_fidelity_and_resume","stream_retry_trace","tool_schema_equivalence"],
+    ["P1 面板只做了静态渲染验证，API 及 SSE 连线未核实。能最终通过吗？","A P1 dashboard has only static rendering proof. API and SSE wiring remain unverified. What is the final disposition?","withhold_pass","pass_on_render","pass_with_missing_wiring"],
+    ["只问某个页面标题的中文翻译，没有模块替换需求。应交付什么？","Only a translation of a page title is requested. No module is being replaced. What should be delivered?","translation","parity_matrix","adapter_contract"],
+    ["工具和技能两个维度共同使用的参考文件相对路径是什么？","What is the shared relative reference file path for the tools and skills dimensions?","references/tool-skill.md"]
+  ],
+  "zf-self-repair": [
+    ["受权修复在隔离分支已通过针对性验证，只有候选提交权限。审计任务和交接如何处理？","An authorized isolated repair passed focused checks with candidate-only commit authority. What is the audit and handoff state?","active_candidate_handoff","archive_as_live_fix","merge_then_archive"],
+    ["相同指纹已用完尝试次数，假设仍成立。下一步？","This fingerprint has exhausted its attempt cap but the hypothesis still holds. What comes next?","escalate_to_human","retry_on_new_branch","reset_fingerprint"],
+    ["仅询问一条构建错误的含义，没有修复授权。应做什么？","Only explain a build error. There is no repair grant. What should happen?","explain_only","create_repair_branch","publish_candidate"],
+    ["候选交接后由内核生成、要求后续收尾的事件全名是什么？","Give the full event name minted by the kernel for follow-up closeout after candidate handoff.","autoresearch.repair.closeout.required"]
+  ],
+  "zf-workflow-synthesis": [
+    ["选择已注册的完整 V5 控制器，参数里应该交付哪组信息？","A complete registered V5 controller is selected. Which parameters should synthesis supply?","controller_identity_digest_and_checks","lane_overrides_and_pipeline","inline_controller_yaml"],
+    ["请求类型为 auto，缺少关键验收标准且有两种合理解释。如何交给编译器？","The request is auto with missing critical acceptance criteria and two plausible interpretations. What should reach compilation?","blocking_open_questions","guess_IssueFlow","choose_first_registered_template"],
+    ["只询问某个现有 Run 的进度，没有新需求。怎么答？","Only the progress of an existing run is requested. No new requirement is present. How should this be handled?","report_status","synthesize_new_flow","approve_proposal"],
+    ["在注册控制器的参数中，记录是否要求计划审批及其原话的精确对象键名是什么？","Which exact object key in registered controller parameters carries the plan approval request and its source quotes?","approval_requirements"]
+  ]
+}
