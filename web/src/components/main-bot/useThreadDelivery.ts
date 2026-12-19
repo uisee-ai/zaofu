@@ -16,6 +16,8 @@ export interface Delivery {
   candidate_event_id: string; parent_run_id: string; continuation_run_id: string;
   repair_round?: number; repair_cap?: number;
   role: string; operation_status: string; operation_id: string; attempt_id: string; progress_event_id: string;
+  task_counts?: {terminal: number; total: number};
+  claim_counts?: {closed: number; mandatory: number; open_gaps: number};
   objective?: string; operation_task_id?: string; operation_verdict?: string;
   history?: Array<{operation_id: string; event_id: string; ts: string; state: string; reason: string; task_id: string; attempt_id: string}>;
   steps?: Array<{ attempt_id?: string; generation?: number; reason?: string; operation_id: string; event_id: string; stage: string; role: string; task_id: string; status: string }>;
@@ -24,7 +26,7 @@ export interface Delivery {
 }
 export interface DeliveryFeed {
   project_id: string; sequence: number;
-  root: { head: string; branch: string; dirty: boolean | null };
+  root: { head: string; branch: string; dirty: boolean | null; plan_files?: number; has_other_changes?: boolean };
   items: Delivery[];
 }
 

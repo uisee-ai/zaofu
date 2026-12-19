@@ -59,10 +59,10 @@ export default function WorkflowGraphWorkbench({ projectId, requestId, revision,
   const layoutCache = useRef(new GraphLayoutCache());
   const [canvasScope, setCanvasScope] = useState("");
   const [canvasNodes, setCanvasNodes] = useState<Node[]>([]);
-  const { graph: baseGraph, error: readError, refresh, requireFull } = useWorkflowGraph(projectId, requestId, revision, asOf, recentEvents, liveState);
+  const { graph: baseGraph, error: readError, syncing, refresh, requireFull } = useWorkflowGraph(projectId, requestId, revision, asOf, recentEvents, liveState);
   const baseStructure = baseGraph && "partial" in baseGraph && baseGraph.partial ? baseGraph : null;
   const execution = useWorkflowExecutionSummary(projectId, requestId, asOf, baseStructure,
-    Boolean(baseStructure?.scope.execution_started && view === "workflow"));
+    Boolean(baseStructure?.scope.execution_started && view === "workflow"), refresh);
   const graph = execution.summary || baseGraph;
   const partial = Boolean(graph && "partial" in graph && graph.partial);
   const executionSummary = Boolean(graph && "partial" in graph && graph.execution_summary);
@@ -235,6 +235,7 @@ export default function WorkflowGraphWorkbench({ projectId, requestId, revision,
           <button type="button" onClick={() => setExpanded(!expanded)} aria-label={expanded ? "收回工作台" : "展开工作台"}>{expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}</button>
         </div>
       </header>
+      {!error && (syncing || execution.syncing) && <div className="sdlc-summary-note" role="status" data-testid="workflow-graph-sync">流程有新进展，正在同步。当前展示上次读取的快照。</div>}
       {error && <p role="alert">{error} <button type="button" onClick={() => execution.error ? void retryExecution() : void refresh()}>Retry</button>{partial && <button type="button" onClick={loadFull}>读取完整运行图</button>}</p>}
       {!graph && !error && <p>正在读取流程与运行关系…</p>}
       {graph && <>

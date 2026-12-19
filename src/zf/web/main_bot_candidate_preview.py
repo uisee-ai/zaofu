@@ -52,7 +52,28 @@ def _scope(root: Path, state: Path) -> list[str]:
     return [state.relative_to(root).as_posix()] if state.is_relative_to(root) else []
 
 
-def root_status(root: Path | None, state: Path) -> dict:
+def _unchanged_plan(root: Path, row: bytes, plans: dict[str, str]) -> bool:
+    # A path match alone would hide local edits. Only classify an exact, untracked copy.
+    if not row.startswith(b"?? docs/plans/"):
+        return False
+    try:
+        name = row[3:].decode("utf-8")
+    except UnicodeError:
+        return False
+    expected = plans.get(name)
+    if not expected or len(expected) > _MAX_BYTES:
+        return False
+    path = root / name
+    try:
+        if path.resolve() != path or not path.is_file():
+            return False
+        with path.open("rb") as stream:
+            return stream.read(_MAX_BYTES + 1) == expected.encode("utf-8")
+    except (OSError, RuntimeError, UnicodeError):
+        return False
+
+
+def root_status(root: Path | None, state: Path, *, plans: dict[str, str] | None = None) -> dict:
     summary = {"branch": "", "head": "", "dirty": None}
     if not root:
         return summary
@@ -63,9 +84,21 @@ def root_status(root: Path | None, state: Path) -> dict:
         summary["branch"] = _git(root, "branch", "--show-current").decode().strip()
         rows = _git(root, "status", "--porcelain=v1", "--no-renames", "--ignore-submodules=all",
                     "--untracked-files=normal", "-z").split(b"\0")
-        summary["dirty"] = any(
-            row and not any(row[3:].startswith((name + "/").encode()) for name in excluded) for row in rows
-        )
+        # Keep untracked directories collapsed outside the planner's output tree.
+        if plans:
+            for directory in (b"docs/", b"docs/plans/"):
+                marker = b"?? " + directory
+                if marker in rows:
+                    rows.remove(marker)
+                    paths = _git(root, "ls-files", "--others", "--exclude-standard", "-z", "--",
+                                 directory.decode()).split(b"\0")
+                    rows.extend(b"?? " + path for path in paths if path)
+                    break
+        changes = [row for row in rows if row and not any(
+            row[3:].startswith((name + "/").encode()) for name in excluded
+        )]
+        copies = sum(_unchanged_plan(root, row, plans) for row in changes) if plans else 0
+        summary.update(dirty=bool(changes), plan_files=copies, has_other_changes=len(changes) > copies)
     except (PreviewError, UnicodeError):
         pass
     return summary

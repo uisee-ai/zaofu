@@ -224,6 +224,12 @@ def build_orchestrator_agent_operation_briefing(
                 "manifest; previous source authority does not carry over automatically. "
                 "Repair invalid refs in the same scratch before resubmission."
             )
+            output_rules.append(
+                "- delegation[].capability_refs selects execution capabilities of one preferred role "
+                "from effective-config (e.g. role_kind:writer or backend:codex). Leave [] when no "
+                "extra constraint is needed. Task Map CAP-* business IDs belong in goal coverage. "
+                "Validate the draft and correct any reported role or capability in the same scratch."
+            )
             strategy = context.input_body.get("checkpoint_context") or {}
             if strategy.get("candidate_reader_assignments_digest"):
                 output_rules.append("- Review the Plan product_acceptance_spec Candidate Reader assignments, scopes and "

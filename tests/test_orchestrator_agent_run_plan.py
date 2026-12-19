@@ -627,7 +627,7 @@ def test_pre_impl_rejects_unbounded_delegation_or_context(
 
     # Historical results admitted before preflight still face the apply-time gate.
     with monkeypatch.context() as patch:
-        if mutation == "outside_source":
+        if mutation in {"outside_source", "unknown_role", "capability"}:
             patch.setattr(
                 "zf.runtime.orchestrator_directive_refs.validate_orchestrator_submission",
                 lambda **kwargs: {"status": "passed"},
@@ -641,3 +641,30 @@ def test_pre_impl_rejects_unbounded_delegation_or_context(
         event.type == "orchestrator.run_plan.admitted"
         for event in runtime.event_log.read_all()
     )
+
+
+def test_delegation_preflight_keeps_invalid_business_ids_repairable(tmp_path):
+    from zf.runtime.orchestrator_agent_briefing import build_orchestrator_agent_operation_briefing
+    from zf.runtime.result_submit import ResultSubmitError
+
+    runtime, trigger, loaded, *_ = _runtime(tmp_path)
+    _, prepared = _checkpoint(runtime, trigger, loaded)
+    briefing = build_orchestrator_agent_operation_briefing(state_dir=runtime.state_dir, prepared=prepared)
+    assert "CAP-* business IDs" in briefing
+    decision = _decision(prepared)
+    row = decision["run_plan"]["delegation"][0]
+    row["capability_refs"] = ["CAP-AUDIT", "CAP-HISTORY"]
+    with pytest.raises(ResultSubmitError, match="CAP-AUDIT.*role_kind:writer") as exc:
+        _submit(runtime, prepared, decision)
+    assert exc.value.details["semantic_rework_cost"] == 0
+    assert exc.value.details["issues"][0]["code"] == "invalid_delegation"
+    assert not any(e.type == "workflow.call.result.admitted" for e in runtime.event_log.read_all())
+    row["capability_refs"] = ["role_kind:writer"]
+    service = SemanticResultSubmitService(
+        state_dir=runtime.state_dir, event_log=runtime.event_log, event_writer=runtime.event_writer,
+    )
+    submitted = service.submit(
+        operation_id=prepared.operation_id, semantic_result=decision, role_instance="orchestrator",
+        credential=(runtime.state_dir / "private/result-submit/roles/orchestrator.token").read_text().strip(),
+    )
+    assert submitted.canonical_event_id

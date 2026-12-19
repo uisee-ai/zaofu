@@ -126,6 +126,8 @@ def test_admitted_terminal_reaches_original_chat_once_and_plays_the_pinned_tree(
     assert item["event_id"] == "evt-completed" and item["thread_id"] == "orders"
     assert item["verification_summary"] == "Navigation works" and "Mobile device" in item["unverified"]
     assert item["preview"]["status"] == "available", item
+    assert item["task_counts"]["terminal"] == item["task_counts"]["total"] == 1
+    assert item["claim_counts"]["closed"] == item["claim_counts"]["mandatory"]
     assert result["root"]["head"] == git(root, "rev-parse", "HEAD") != sha
     assert result["root"]["dirty"] is False
     assert not feed(web, thread_id="cart")["items"]
@@ -148,6 +150,35 @@ def test_admitted_terminal_reaches_original_chat_once_and_plays_the_pinned_tree(
     for key in [*body, "path"]:
         assert web.post(URL + "/preview", json={**body, key: "other"}, headers=AUTH).status_code in {400, 409}
     assert log.path.read_bytes() == before
+
+
+def test_delivery_keeps_recorded_plans_distinct_from_local_edits(tmp_path):
+    web, root, log, _ = project(tmp_path)
+    ref = "docs/plans/prd-plan-planner-plan.md"
+    plan = root / ref
+    plan.parent.mkdir(parents=True)
+    plan.write_text("# Implementation plan")
+    payload = {
+        "workflow_run_id": RUN_ID, "role_instance": "planner", "semantic_verdict": "passed",
+        "report": {"plan_artifact_ref": ref, "plan_md": plan.read_text()},
+    }
+    writer = EventWriter(log)
+    writer.append(ZfEvent(type="fanout.child.completed", origin="kernel", payload={**payload, "workflow_run_id": "other"}))
+    assert feed(web)["root"]["plan_files"] == 0
+    writer.append(ZfEvent(type="fanout.child.completed", origin="kernel", payload=payload))
+    status = feed(web)["root"]
+    assert status["dirty"] and status["plan_files"] == 1 and not status["has_other_changes"]
+    unrelated = root / "docs" / "notes.md"
+    unrelated.write_text("User notes")
+    status = feed(web)["root"]
+    assert status["plan_files"] == 1 and status["has_other_changes"]
+    unrelated.unlink()
+    plan.write_text("Manually updated")
+    status = feed(web)["root"]
+    assert status["dirty"] and status["plan_files"] == 0 and status["has_other_changes"]
+    plan.write_text(payload["report"]["plan_md"])
+    git(root, "add", "--", ref)
+    assert feed(web)["root"]["plan_files"] == 0
 
 
 @pytest.mark.parametrize("html,link,reason", [

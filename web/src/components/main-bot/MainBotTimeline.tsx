@@ -1,6 +1,7 @@
 import { ResponseActivity } from "./ResponseActivity";
 import { TurnDiffSummary } from "./TurnDiffSummary";
 import { useUiPreferences } from "../../app/UiPreferences";
+import type { PrdReply } from "./useChatPanels";
 import { DeliveryCard } from "./DeliveryCard";
 import { useDeliveries, type Delivery } from "./useThreadDelivery";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -15,6 +16,7 @@ import {
   CornerUpLeft,
   Eye,
   FileDiff,
+  FilePlus2,
   FileSearch,
   GitFork, GitCompareArrows,
   History,
@@ -42,6 +44,7 @@ interface MainBotTimelineProps {
   reviewCards?: Map<string, React.ReactNode[]>;
   teamSummary?: React.ReactNode;
   onDeliveryDraft: (text: string, marker: string) => void;
+  onPreparePrd?: (reply: PrdReply) => void;
   onOperations: () => void;
   hasActiveRun: boolean;
   onReplyTurn: (turn: MainBotRenderedTurn) => void;
@@ -334,6 +337,7 @@ export function MainBotTimeline({
   turns,
   reviewCards, teamSummary,
   onDeliveryDraft,
+  onPreparePrd,
   onOperations,
   hasActiveRun,
   onReplyTurn,
@@ -482,6 +486,11 @@ export function MainBotTimeline({
             const isUser = turn.role === "user";
             const isFailed = ["failed", "interrupted", "abandoned"].includes(turn.state);
             const isStreaming = turn.state === "streaming" || turn.state === "running";
+            // A mention only offers the editor. The operator must submit the draft separately.
+            const replyId = turn.turnId;
+            const canPrepare = onPreparePrd && !readOnly && idx === turns.length - 1 && turn.role === "assistant"
+              && turn.state === "completed" && turn.content.trim() && replyId && !reviewCards?.has(replyId)
+              && /\bprd\b|需求文档|需求规格/i.test(turn.content + "\n" + (turns[idx - 1]?.role === "user" ? turns[idx - 1].content : ""));
             const prevUserTurn = !readOnly && isFailed && !isUser
               ? [...turns.slice(0, idx)].reverse().find((t) => t.role === "user")
               : null;
@@ -566,6 +575,11 @@ export function MainBotTimeline({
                     )}
 
                     {turn.turnId && reviewAnchors.get(turn.turnId) === turn.id && reviewCards?.get(turn.turnId)}
+                    {canPrepare && <button type="button" className="mb-btn-ghost mb-prd-from-reply"
+                      data-testid="mb-prd-from-reply" onClick={() => onPreparePrd({turnId: replyId, markdown: turn.content})}>
+                      <FilePlus2 size={15} aria-hidden />
+                      {language === "zh-CN" ? "用此回复起草 PRD" : "Draft PRD from reply"}
+                    </button>}
                     <TurnDiffSummary turnId={turn.turnId} />
 
                     {isFailed && turn.turnId && (

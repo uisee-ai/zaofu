@@ -875,6 +875,8 @@ def test_light_profile_mock_e2e_exact_verify(
         )
     judge_briefing_path = Path(judge_dispatch.payload["briefing_path"])
     judge_briefing = judge_briefing_path.read_text(encoding="utf-8")
+    scratch_path = (state_dir / judge_child_payload["result_scratch_ref"]).resolve()
+    assert judge_briefing.count(str(scratch_path)) == 1
     assert "result submit" in judge_briefing
     assert "ZF_RESULT_SUBMIT_TOKEN" not in judge_briefing
     command = judge_briefing.split(
