@@ -31,9 +31,9 @@ def adapter(monkeypatch):
             fallback_reason="",
         )
 
-    # Bind the router to the real catalog before replacing the schedule lookup.
-    # A first request inside this fixture would otherwise leak the fake to later Web tests.
+    # Both routers import the catalog by name. Bind them before patching the schedule lookup.
     import_module("zf.web.webchat_routes")
+    import_module("zf.web.main_bot_routes")
     monkeypatch.setattr(main_bot_providers, "_operator_backend_command_status", lambda _: (True, ""))
     monkeypatch.setattr(main_bot_providers, "_login", lambda _: "configured")
     monkeypatch.setattr(

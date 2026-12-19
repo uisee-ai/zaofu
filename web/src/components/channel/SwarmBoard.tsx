@@ -15,6 +15,7 @@ export type Post = {
   quality?:string[]; attempts?:{turn:string;kind:string}[];
   blocking?: {trigger:string; steps:string; failure:string; fix:string; expected:string}[];
   advice?:string[]; questions?:string[];
+  probes?:{input:string;expected:string;observed:string;status:"match"|"mismatch"|"unspecified"}[];
   decision?:string; check?: Check; repair?:string | boolean;
   evidence?: {status:string; artifact_ref:string; path:string; excerpt:string};
   number: number; ref: number; stage: string; sender: string; target: string; body: string;
@@ -23,8 +24,9 @@ export type Post = {
 };
 export type Board = {
   revision?:number; verified?:Record<string,string>; models?:Record<string,string>; retired?:string[];
-  pause?:{kind:string;member:string;number:number;turn:string};
-  changes?:{goal:string;at:string;invalidated:Record<string,string>;affected:string[]}[];
+  quality?:boolean; clarification?:{question:string;version:string;number:number};
+  pause?:{kind:string;member:string;number:number;turn:string;at?:number;retry_after?:number};
+  changes?:{goal:string;at:string;invalidated:Record<string,string>;affected:string[];resolution?:{question:string}}[];
   design?: "risk" | "review"; profiles?:string[];
   id: string; phase: string; goal: string; reason: string; summary: string; mode: string;
   names: Record<string,string>; coordinator: string; verifier: string; posts: Post[];
@@ -42,7 +44,8 @@ function useLabels() {
     guide:l("调整方案","Replanned"), offer:l("提议转交","Offered"),
     plan:l("分工","Plan"), work:l("交付","Work"), peer:l("同伴提问","Peer question"),
     integrate:l("整合","Integrate"), verify:l("复核","Verify"), revise:l("返工","Revise"),
-    draft:l("设计候选稿","Design candidate"), design_review:l("终稿复核","Final design review"),
+    invalid_plan:l("格式错误，已请求重新规划","Invalid JSON, requested a fresh plan"),
+    draft:l("候选稿","Candidate"), design_review:l("终稿复核","Final review"), clarify:l("待确认","Decision needed"),
     summary:l("汇总","Summary"), queued:l("待唤醒","Queued"), reserved:l("待投递","Reserved"),
     team_verify:l("团队集成复核","Team verification"), testing:l("正在运行集成测试","Testing combined version"),
     paused:l("已暂停","Paused"), superseded:l("已作废","Superseded"),
@@ -82,6 +85,12 @@ function Posts({board, posts, replay=false}: {board:Board; posts:Post[]; replay?
       {p.answer && p.stage==="draft" ? <details><summary>{l("查看候选稿","View candidate")}</summary>
         <MarkdownText content={p.answer}/></details>
         : p.answer && (replay || p.stage!=="summary") && <MarkdownText content={p.answer}/>}
+      {p.probes?.map((probe,i)=><div data-testid="swarm-probe" key={i}>
+        <b>{l("边界推演","Boundary analysis")} · {probe.status==="unspecified" ? l("未定义","Unspecified")
+          : probe.status==="mismatch" ? l("不符","Mismatch") : l("相符","Match")}</b>
+        <p>{probe.input}</p><p>{l("预期","Expected")} · {probe.expected}</p>
+        <p>{l("观察","Observed")} · {probe.observed}</p>
+      </div>)}
       {p.blocking?.map((issue,i)=><div key={i} data-testid="design-blocker">
         <b>{l("阻塞","Blocker")} {i+1} · {issue.trigger}</b>
         <p>{issue.steps} → {issue.failure}</p>
@@ -192,6 +201,7 @@ export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, updat
   const [goal, edit] = useState(initialGoal || "");
   const [integration, setIntegration] = useState("");
   const [design, setDesign] = useState("");
+  const [quality, setQuality] = useState(true);
   const [write, execute] = useState(false);
   const [limits, setLimits] = useState<Record<string,{files?:string;test?:string}>>({});
   const writers = swarm.members.filter(m=>m.role!=="review");
@@ -218,7 +228,7 @@ export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, updat
   };
   const submit = async (op: "start"|"resume"|"stop")=>{
     const scope = {action:"swarm_board_"+op, swarm:swarm.id, channel:swarm.channel, topic:swarm.topic};
-    const body = op === "start" ? {...scope, goal:goal.trim(), coordinator, verifier, confirmed:true,
+    const body = op === "start" ? {...scope, goal:goal.trim(), coordinator, verifier, quality, confirmed:true,
       ...(!write && design ? {design} : {}),
       ...(write && integration.trim() ? {integration_test:integration.trim()} : {}),
       scopes:write ? Object.fromEntries(writers.map(({id})=>[id,{
@@ -248,6 +258,8 @@ export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, updat
         <textarea data-testid="board-goal" rows={3} maxLength={600} value={goal} onChange={e=>edit(e.target.value)}
           placeholder={l("共同目标、工作边界和验收要求","Goal, scope and acceptance criteria")} />
         {goal.length>600 && <p role="alert">{l("请将共享目标缩短至 600 字符内。","Shorten the shared goal to 600 characters.")}</p>}
+        <label className="zs-inline"><input type="checkbox" data-testid="board-quality" checked={quality}
+          onChange={e=>setQuality(e.target.checked)}/>{l("核对业务假设、边界和终稿","Check assumptions, boundaries and final output")}</label>
         {!write && <label>{l("只读协作方式","Read-only method")}
           <select data-testid="board-design" value={design} onChange={e=>setDesign(e.target.value)}>
             <option value="">{l("常规汇总","Standard summary")}</option>
@@ -297,7 +309,8 @@ export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, updat
       {board && <>
 
         <div className="zs-line">
-          <b data-testid="board-phase" data-phase={board.phase}>{running && board.pause ? l("派工已暂停","Dispatch paused")
+          <b data-testid="board-phase" data-phase={board.phase}>{running && board.clarification ? l("待确认业务规则","Decision needed")
+            : running && board.pause ? l("派工已暂停","Dispatch paused")
             : running ? (board.armed ? l("协作中","Active") : l("等待重新授权","Awaiting authorization"))
             : board.phase==="reviewed" ? l("复核完成，等待人工验收","Reviewed · Awaiting acceptance")
             : board.phase==="blocked" ? l("已阻塞","Blocked") : l("已停止","Stopped")}</b>
@@ -312,15 +325,16 @@ export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, updat
         {!!board.changes?.length && <details data-testid="swarm-revisions"><summary>
           {l("目标修订","Goal revision")} · {board.revision}</summary>
           {board.changes.map((entry,i)=><div key={i}>
+            {entry.resolution && <p>{l("已回应","Answered")} · {entry.resolution.question}</p>}
             <p>{entry.goal}</p><small>{l("已撤销审核","Invalidated reviews")} · {Object.keys(entry.invalidated).length}</small>
           </div>)}
         </details>}
-        {running && board.armed && !swarm.archived && enabled && <SwarmControls key={[board.id,board.pause?.turn,board.revision,updateGoal].join("/")}
+        {running && board.armed && !swarm.archived && enabled && <SwarmControls key={[board.id,board.pause?.turn,board.clarification?.version,board.revision,updateGoal].join("/")}
           {...{board,swarm,project,refresh,updateGoal}} done={onStarted}/>}
         <Progress board={board}/>
         {board.reason && <p role="status">{board.reason}</p>}
         {board.mode==="ask" && <p className="zs-meta">{l("只读评审，未执行独立测试。","Read-only review. No independent tests run.")}</p>}
-        {running && !board.pause && board.posts.map(p=>p.state==="awaiting_check" && p.check &&
+        {running && !board.pause && !board.clarification && board.posts.map(p=>p.state==="awaiting_check" && p.check &&
           <section key={p.number} className="zs-check">
             <b>{p.stage==="team_verify" ? l("在临时副本测试已复核的组合版本","Test the reviewed combination in a temporary copy")
               : "@"+board.names[p.sender]+" · "+l("在成员工作树运行测试","Run in the member checkout")}</b>
@@ -335,8 +349,8 @@ export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, updat
               {l("确认运行此版本的测试","Run test on this version")}
             </button>
           </section>)}
-        {board.design && <div className="zs-line" data-testid="design-status">
-          <b>{l("终稿复核","Final design review")} · {board.phase==="reviewed" ? l("通过","Passed")
+        {(board.design || board.quality) && <div className="zs-line" data-testid="design-status">
+          <b>{l("终稿复核","Final review")} · {board.phase==="reviewed" ? l("通过","Passed")
             : l("尚未通过","Pending approval")}</b>
           <small>{board.profiles?.join(" · ")} {l("修正","Corrections")} {Math.max(0,board.posts.filter(p=>p.stage==="draft" && !p.superseded).length-1)}/2</small>
         </div>}

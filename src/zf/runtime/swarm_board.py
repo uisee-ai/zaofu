@@ -12,7 +12,7 @@ import time
 from typing import Any
 
 from zf.core.security.redaction import redact_text
-from zf.runtime import swarm_design
+from zf.runtime import swarm_design, swarm_quality
 from zf.runtime.channel_reply_text import addressable_text
 
 MAX_AUTHORS = 6
@@ -130,6 +130,10 @@ def prompt(run: dict, post: dict) -> str:
     if run.get("design") == "risk":
         risk = swarm_design.risk_rule(run, stage)
         rule = risk if stage == "plan" else rule + " " + risk
+    rule = swarm_quality.rule(run, stage, rule)
+    if stage == "plan" and post.get("format_retry"):
+        rule += (" The previous text was invalid JSON. Regenerate once from the goal. "
+                 "Check balanced braces: close assignments once, then the outer object once.")
     if stage in ("draft", "design_review"):
         # Pass the complete frozen text without JSON escaping, clipping or unrelated history.
         message = (
@@ -176,6 +180,12 @@ def prompt(run: dict, post: dict) -> str:
     elif post.get("mode") == "execute":
         prefix += "Only edit the listed files. Never edit the regression or run it yourself. " + json.dumps(
             run["scopes"][post["target"]], ensure_ascii=False) + "\n"
+    if run.get("quality") and stage in ("verify", "team_verify"):
+        # Keep the exact review evidence. JSON escaping and unrelated history can crowd it out.
+        message = prefix + post["body"]
+        if len(message) > 4000:
+            raise ValueError("Complete QA evidence exceeds the prompt budget. Shorten the assignment.")
+        return message
     data = dict(post=post["number"], message=post["body"], recent=list(reversed(history)))
     message = prefix + json.dumps(data, ensure_ascii=False)
     if len(message) > 4000:
@@ -227,6 +237,9 @@ def _coordinate(run: dict, row: dict, body: str) -> str:
     action = decision.get("action")
     brief = _text(decision.get("brief"), 500)
     if action == "block":
+        if run.get("quality"):
+            swarm_quality.ask(run, row, brief)
+            return brief
         run.update(phase="blocked", reason=brief)
     elif row.get("repair"):
         if action != "guide":
@@ -303,7 +316,19 @@ def answer_post(run: dict, row: dict, raw: str) -> None:
     target = row["target"]
     body = _text(raw, 2400)
     if stage == "plan":
-        plan = _object(body)
+        try:
+            plan = _object(body)
+        except ValueError:
+            # Retry syntax only, once, on the read-only coordinator. No invalid assignment is used.
+            if not run.get("quality") or row.get("format_retry") or target != run["coordinator"]:
+                raise
+            retry = enqueue(run, "plan", row["sender"], target, row["body"], ref=row["number"])
+            retry["format_retry"] = True
+            if "assign" in row:
+                retry["assign"] = list(row["assign"])
+            row.update(answer="Invalid plan JSON. Requested a fresh plan.", decision="invalid_plan")
+            transition(run, row, "answered")
+            return
         assignments = plan.get("assignments")
         if run.get("design") == "risk":
             run["profiles"] = swarm_design.select_profiles(plan)
@@ -333,11 +358,21 @@ def answer_post(run: dict, row: dict, raw: str) -> None:
             raise ValueError("Verifier must cite the exact delivery version and a valid verdict.")
         body = _text(decision.get("evidence"), 900)
         author = row["sender"]
+        question = swarm_quality.inspect(run, row, decision)
         row["verdict"] = decision["verdict"]
+        mismatch = next((p for p in row.get("probes", []) if p["status"] == "mismatch"), None)
+        if mismatch:
+            row["verdict"] = "revise"
+            body = (f"Boundary: {mismatch['input']}; expected {mismatch['expected']}; "
+                    f"observed {mismatch['observed']}\n{body}")[:900]
         if row.get("failure"):
             row["verdict"] = "revise"
             body = row["failure"] + "\nReviewer: " + body[:500]
-        if stage == "team_verify":
+        if question and not row.get("failure") and not mismatch and (
+                stage != "team_verify" or row["evidence"]["status"] == "passed"):
+            swarm_quality.ask(run, row, question)
+            row["verdict"] = "clarify"
+        elif stage == "team_verify":
             if row["evidence"]["status"] != "passed":
                 row["verdict"] = "revise"
                 body = "Integration failed: " + row["evidence"]["excerpt"] + "\nQA: " + body[:420]
@@ -357,19 +392,23 @@ def answer_post(run: dict, row: dict, raw: str) -> None:
             row["needs_coordinator"] = decision.get("needs_coordinator") is True
             _reject(run, row, body)
     elif stage == "draft":
-        if (not run.get("design") or run["phase"] != "pending" or row["number"] != len(run["posts"])
+        if (not (run.get("design") or run.get("quality")) or run["phase"] != "pending" or row["number"] != len(run["posts"])
                 or target != run["coordinator"] or row["versions"] != run["verified"]):
             raise ValueError("Stale design draft.")
         row["answer"] = body
         version = swarm_design.version(run, row)
         review = enqueue(run, "design_review", target, run["verifier"],
-                         swarm_design.review_body(version, body), ref=row["number"])
+                         swarm_design.review_body(run, version, body), ref=row["number"])
         review["version"] = version
     elif stage == "design_review":
         decision = _object(body)
         body = _text(decision.get("evidence"), 900)
         draft, findings = swarm_design.review(run, row, decision)
-        if row["verdict"] == "pass":
+        question = swarm_quality.inspect(run, row, decision)
+        if question:
+            swarm_quality.ask(run, row, question)
+            row["verdict"] = "clarify"
+        elif row["verdict"] == "pass":
             run.update(phase="reviewed", summary=draft["answer"])
         elif sum(p["stage"] == "draft" and not p.get("superseded") for p in run["posts"]) > MAX_REVISIONS:
             run.update(phase="blocked", reason="Design revision budget exhausted. Inspect the remaining blockers.")
@@ -378,7 +417,7 @@ def answer_post(run: dict, row: dict, raw: str) -> None:
                              f"Blockers:\n{findings}\nPrevious candidate:\n{draft['answer']}", ref=row["number"])
             repair["versions"] = dict(run["verified"])
     elif stage == "summary":
-        if run.get("design"):
+        if run.get("design") or run.get("quality"):
             raise ValueError("Design publication requires independent whole-candidate review.")
         run.update(phase="reviewed", summary=body)
     row["answer"] = body
@@ -388,7 +427,7 @@ def answer_post(run: dict, row: dict, raw: str) -> None:
 def advance(run: dict) -> None:
     """Advance each delivery once its own dependencies settle. Join only at summary."""
     posts = run["posts"]
-    if run["phase"] != "pending" or run.get("pause"):
+    if run["phase"] != "pending" or run.get("pause") or run.get("clarification"):
         return
     if run.get("replan"):
         if any(p["state"] in ("running", "reserved") for p in posts):
@@ -435,6 +474,7 @@ def advance(run: dict) -> None:
         # Spend the available prompt space on current evidence. Earlier revisions
         # must not displace the reviewed text or reintroduce rejected decisions.
         lines = []
+        receipt = "artifact_ref" if run.get("quality") else "id"
         if run.get("integration"):
             candidate = next((p for p in reversed(posts) if p["stage"] == "team_verify"
                               and not p.get("superseded") and p.get("versions") == run["verified"]), None)
@@ -445,13 +485,13 @@ def advance(run: dict) -> None:
             if candidate.get("verdict") != "pass" or candidate["evidence"]["status"] != "passed":
                 raise ValueError("A combined candidate must pass its test and independent review.")
             lines.append(f"Combined tree {candidate['check']['tree']}: {candidate['check']['path']} "
-                         f"passed {candidate['evidence']['id']}. QA: {candidate['answer'][:140]}")
+                         f"passed {candidate['evidence'][receipt]}. QA: {candidate['answer'][:140]}")
         share = max(145, (2200 - sum(map(len, lines))) // len(run["authors"]) - 120)
         for author, version in run["verified"].items():
             check = next(p for p in run["posts"] if p.get("version") == version and p.get("verdict") == "pass")
             work = run["posts"][check["ref"] - 1]
             proof = check.get("evidence")
-            result = f"{proof['path']} passed {proof['id']}" if proof else "read-only review, no test"
+            result = f"{proof['path']} passed {proof[receipt]}" if proof else "read-only review, no test"
             content = work["answer"]
             if run.get("design") == "risk":
                 lines.append(f"{run['names'][author]} #{work['number']}:\n{content}")
@@ -460,7 +500,7 @@ def advance(run: dict) -> None:
                 content = content[:share * 2 // 3] + " … " + content[-(share // 3):]
             lines.append(f"{run['names'][author]} #{work['number']}: {content}\n"
                          f"Review: {check['answer'][:105]} / {result}")
-        stage = "draft" if run.get("design") else "summary"
+        stage = "draft" if run.get("design") or run.get("quality") else "summary"
         post = enqueue(run, stage, run["verifier"], run["coordinator"], "\n".join(lines))
         if stage == "draft":
             post["versions"] = dict(run["verified"])

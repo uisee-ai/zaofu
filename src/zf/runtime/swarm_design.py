@@ -93,16 +93,30 @@ def version(run: dict, draft: dict) -> str:
     return "sha256:" + hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
 
 
-def review_body(version_id: str, answer: str) -> str:
-    return f"Version: {version_id}\nCandidate:\n{answer}"
+def review_body(run: dict, version_id: str, answer: str) -> str:
+    evidence = []
+    if run.get("quality"):
+        for post in run["posts"]:
+            proof = post.get("evidence")
+            if (not proof or post.get("superseded") or post.get("verdict") != "pass"
+                    or proof["status"] != "passed"):
+                continue
+            if post["stage"] == "verify" and run["verified"].get(post["sender"]) == post["version"]:
+                owner = run["names"][post["sender"]]
+            elif post["stage"] == "team_verify" and post["versions"] == run["verified"]:
+                owner = "Combined"
+            else:
+                continue
+            evidence.append(f"Passed ({owner}): {proof['artifact_ref']}")
+    return "\n".join([f"Version: {version_id}", *evidence, "Candidate:", answer])
 
 
 def review(run: dict, row: dict, response: dict) -> tuple[dict, str]:
     draft = run["posts"][row["ref"] - 1]
-    if (run["phase"] != "pending" or not run.get("design") or draft["stage"] != "draft"
+    if (run["phase"] != "pending" or not (run.get("design") or run.get("quality")) or draft["stage"] != "draft"
             or draft["state"] != "answered" or draft["target"] != run["coordinator"]
             or draft["versions"] != run["verified"] or row["sender"] != run["coordinator"]
-            or row["body"] != review_body(row["version"], draft["answer"])
+            or row["body"] != review_body(run, row["version"], draft["answer"])
             or row["target"] != run["verifier"] or row["target"] == draft["target"]
             or row["number"] != len(run["posts"]) or row["ref"] != row["number"] - 1
             or row["version"] != version(run, draft) or response.get("version") != row["version"]):

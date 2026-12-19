@@ -126,6 +126,10 @@ def _start(ctx: Any, project: str, parent: str, link: dict, body: dict, ident: s
                coordinator=coordinator, verifier=verifier, names={k: m["name"] for k, m in members.items()},
                authors=[mid for mid in members if mid not in (coordinator, verifier)], verified={},
                binding=binding, phase="pending", posts=[], reason="", summary="")
+    if not isinstance(body.get("quality", False), bool):
+        raise ValueError("Choose whether to require boundary and policy checks.")
+    if body.get("quality"):
+        run["quality"] = True
     if design:
         run["design"] = design
     if test := integration_test(ctx, binding, body.get("integration_test", "")):
@@ -216,7 +220,7 @@ def _step(ctx: Any, project: str, parent: str, subject: str, link: dict, run: di
             raise ValueError("Integration result unavailable. Inspect the interrupted test before starting a new board.")
         return False
     from zf.web.main_bot_swarm_control import pause_turn, watch
-    if run.get("pause"):
+    if run.get("pause") or run.get("clarification"):
         return False
     members = _members(ctx, project, parent, link, run)
     changed = False
@@ -230,10 +234,15 @@ def _step(ctx: Any, project: str, parent: str, subject: str, link: dict, run: di
                 pending["turn_id"] = last["turn_id"]
                 transition(run, pending, "running")
                 changed = True
-            if last["active"]:
-                continue
             if last["turn_id"] != pending["turn_id"]:
                 raise ValueError("The member turn changed outside the board.")
+            if last["active"]:
+                # A quick Web restart can precede lease expiry. Reconcile only this exact turn.
+                if pending.get("check_lease"):
+                    from zf.web.agent_turn_store import AgentTurnStore
+
+                    AgentTurnStore(ctx.state_dir).reconcile_expired(board_turn_id=last["turn_id"])
+                continue
             if last["state"] != "completed":
                 pause_turn(ctx, run, pending, last)
                 if run.get("pause"):
@@ -245,7 +254,7 @@ def _step(ctx: Any, project: str, parent: str, subject: str, link: dict, run: di
                 transition(run, pending, "superseded")
             else:
                 answer_post(run, pending, last["answer"])
-            if run["phase"] == "blocked":
+            if run["phase"] == "blocked" or run.get("clarification"):
                 return True
             changed = True
         elif (pending and pending["state"] == "running" or last["turn_id"] != binding["last"]
@@ -392,7 +401,8 @@ def board_action(ctx: Any, project: str, parent: str, subject: str, body: dict,
                     raise ValueError("Unknown or changed candidate.")
                 if post["state"] == "testing" or check["request_id"] in run.get("candidate_results", {}):
                     return {"ok": True, "replayed": True, "board": public_board(run)}
-                if (run["phase"] != "pending" or run.get("pause") or post["state"] != "awaiting_check"
+                if (run["phase"] != "pending" or run.get("pause") or run.get("clarification")
+                        or post["state"] != "awaiting_check"
                         or time.time() >= run["expires"] or compose(ctx, run, post) != check):
                     raise ValueError("Candidate approval is no longer current.")
                 _validate_proofs(ctx, project, run)
@@ -402,6 +412,10 @@ def board_action(ctx: Any, project: str, parent: str, subject: str, body: dict,
                 return {"ok": True, "board": public_board(run)}
             elif action == "swarm_board_stop":
                 run.update(phase="stopped", reason="Further dispatch stopped. Active turns remain in Team.")
+            elif action == "swarm_board_resume":
+                for post in run["posts"]:
+                    if post["state"] in ("reserved", "running"):
+                        post["check_lease"] = True
             elif action == "swarm_board_tick":
                 try:
                     if not _step(ctx, project, parent, subject, link, run, dispatch):

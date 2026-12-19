@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from collections.abc import Callable
 from pathlib import Path
@@ -16,6 +17,22 @@ from zf.web.agent_turn_contract import (
     decode_runtime_row,
     new_runtime_id,
 )
+
+
+def _live_web_owner(owner: str) -> bool:
+    """Long native calls can outlast a lease. Leave a live local Web owner in charge."""
+    if os.name != "posix" or not owner.startswith("web:"):
+        return False
+    try:
+        pid = int(owner[4:])
+        if pid <= 0:
+            return False
+        os.kill(pid, 0)
+    except (ProcessLookupError, ValueError, OverflowError):
+        return False
+    except OSError:
+        return True
+    return True
 
 
 class AgentTurnLifecycleMixin:
@@ -262,20 +279,26 @@ class AgentTurnLifecycleMixin:
             ).fetchall()
         return [decode_runtime_row(row) or {} for row in rows]
 
-    def reconcile_expired(self, *, now: str | None = None) -> list[dict[str, Any]]:
+    def reconcile_expired(self, *, now: str | None = None, board_turn_id: str = "") -> list[dict[str, Any]]:
+        """Reconcile startup or one resumed board turn. Only its board can authorize another call."""
         now = now or utc_now()
         reconciled: list[dict[str, Any]] = []
         with transaction(self.state_dir) as conn:
             rows = conn.execute(
                 """
-                SELECT a.*, t.state AS turn_state, t.current_attempt_id
+                SELECT a.*, t.state AS turn_state, t.current_attempt_id,
+                       json_extract(t.request_json, '$.payload.team_board') AS board
                 FROM webchat_attempt a JOIN webchat_turn t ON t.turn_id = a.turn_id
                 WHERE a.state IN ('claimed', 'running') AND a.lease_expires_at <= ?
-                  AND t.current_attempt_id = a.attempt_id
+                  AND t.current_attempt_id = a.attempt_id AND (? = '' OR t.turn_id = ?)
                 """,
-                (now,),
+                (now, board_turn_id, board_turn_id),
             ).fetchall()
             for row in rows:
+                if board_turn_id and not row["board"]:
+                    continue
+                if row["board"] and _live_web_owner(row["owner"]):
+                    continue
                 self._retire_provider_approvals(conn, row["attempt_id"], now)
                 conn.execute(
                     "UPDATE webchat_attempt SET state = 'abandoned', terminal_reason = ?, updated_at = ? WHERE attempt_id = ?",
@@ -283,7 +306,7 @@ class AgentTurnLifecycleMixin:
                 )
                 conn.execute(
                     """
-                    UPDATE webchat_turn SET state = 'resume_queued',
+                    UPDATE webchat_turn SET state = ?,
                       pending_interaction_id = CASE WHEN pending_interaction_id IN (
                           SELECT interaction_id FROM webchat_interaction
                           WHERE turn_id=webchat_turn.turn_id AND status='cancelled'
@@ -292,7 +315,7 @@ class AgentTurnLifecycleMixin:
                       revision = revision + 1, updated_at = ?
                     WHERE turn_id = ? AND current_attempt_id = ?
                     """,
-                    (now, str(row["turn_id"]), str(row["attempt_id"])),
+                    ("failed" if row["board"] else "resume_queued", now, str(row["turn_id"]), str(row["attempt_id"])),
                 )
                 reconciled.append(dict(row))
         return reconciled

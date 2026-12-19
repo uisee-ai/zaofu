@@ -8,7 +8,7 @@ import pytest
 
 from tests.test_main_bot_team import API, TEAM, lab as lab
 from zf.web.headless_agent import HeadlessTurnResult
-from zf.web.main_bot_swarm_control import watch
+from zf.web.main_bot_swarm_control import interruption, watch
 from zf.web.main_bot_swarm_evidence import python_findings
 
 
@@ -29,9 +29,14 @@ def swarm(lab, monkeypatch):
         if stage == "plan":
             names = json.loads(re.findall(r"Authors: (\[.*?\])", prompt)[-1])
             msg = json.dumps(dict(assignments={k: "Investigate " + k for k in names}))
-        if stage == "verify":
-            msg = json.dumps(dict(version=re.findall(r"Version: (sha256:[a-f0-9]+)", prompt)[-1],
-                                  verdict="pass", evidence="Aligned"))
+        if stage in ("verify", "design_review"):
+            review = dict(version=re.findall(r"Version: (sha256:[a-f0-9]+)", prompt)[-1],
+                          verdict="pass", evidence="Aligned")
+            if '"clarify"' in prompt:
+                review.update(clarify="", probes=[dict(input="t=0", expected="open", observed="open", status="match")])
+            if stage == "design_review":
+                review.update(blocking=[], clarify="Which start event?" if "new period" not in prompt else "")
+            msg = json.dumps(review)
         if stage == "work" and who == "Paused" and sum(c[1] == who for c in calls) == 1:
             return HeadlessTurnResult(ok=False, status="failed", backend="codex-headless",
                                       thread_id=thread_id, provider_session_id="failed", reply="",
@@ -178,3 +183,46 @@ def test_dead_statement_gate_on_frozen_delivery(swarm):
     assert "pricing.py:3 unreachable" in python_findings(cwd, original, version, ["pricing.py"])[0]
     assert not python_findings(cwd, original, clean, ["pricing.py"])
     assert not python_findings(cwd, version, version, ["pricing.py"])
+
+
+def test_quality_review_waits_for_bound_decision_and_rechecks_all_authors(swarm):
+    client, launch, post, advance, calls, _ = swarm
+    assert client.post(TEAM, json=dict(launch, quality="true")).status_code == 409
+    link = post(dict(launch, quality=True))["link"]
+    before = advance(link, lambda d: d.get("clarification"))
+    question = before["clarification"]
+    assert not before["summary"] and len(before["verified"]) == 2
+    assert question["version"] == before["posts"][-1]["version"]
+    assert before["posts"][-1]["verdict"] == "clarify"
+    assert advance(link, lambda _: True)["posts"] == before["posts"]
+    cmd = dict(link, action="swarm_board_change", confirmed=True, id=before["id"], request_id="clarify",
+               resolution=question["version"], goal="new period from allocation", revision=0, affected=[])
+    for diff in (dict(resolution="old"), dict(resolution=None), dict(goal=before["goal"]), dict(confirmed=False)):
+        assert client.post(TEAM, json={**cmd, **diff}).status_code == 409
+    revised = post(cmd)["board"]
+    assert not revised.get("clarification") and not revised["verified"]
+    assert revised["changes"][-1]["resolution"] == question
+    assert revised["changes"][-1]["invalidated"] == before["verified"]
+    assert post(cmd)["replayed"]
+    assert client.post(TEAM, json=dict(cmd, revision=1, request_id="late")).status_code == 409
+    final = advance(link)
+    assert final["phase"] == "reviewed" and final["summary"] == "updated"
+    assert final["posts"][-2]["answer"] == final["summary"]
+    assert sum(stage == "work" for stage, *_ in calls) == 4
+    assert all(p["probes"] for p in final["posts"] if p["stage"] == "verify")
+
+
+@pytest.mark.parametrize(("message", "info"), [
+    ("You've hit your usage limit", {"kind": "quota"}),
+    ("RESOURCE_EXHAUSTED", {"kind": "quota"}),
+    ("429 Retry-After: 60", {"kind": "quota", "retry_after": 60}),
+    ("quota retry_after=2 minutes", {"kind": "quota"}),
+    ("429 Retry-After: 5 seconds", {"kind": "quota", "retry_after": 5}),
+    ("rate_limit_exceeded retry_after=0", {"kind": "quota"}),
+    ("quota Retry-After: 2300000", {"kind": "quota"}),
+    ("lost_owner_lease_expired", {"kind": "interrupted"}),
+    ("test case 4290 failed", {"kind": "interrupted"}),
+])
+def test_interruption_exposes_only_valid_provider_hints(message, info):
+    assert interruption(dict(state="failed", answer=message)) == info
+    assert interruption(dict(state="cancelled", answer=message)) == {"kind": "cancelled"}

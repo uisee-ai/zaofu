@@ -263,6 +263,27 @@ inspection and a new board. **Member models** applies a new model ID on the
 next dispatch. Expand **Collaboration graph** while replaying the timeline to
 inspect the assignments and handoffs recorded so far.
 
+**Check assumptions, boundaries and final output** is selected by default on
+both Web launch forms. The verifier records one to three boundary examples
+per contribution and combined candidate, with inputs, expectations and
+observations. These examples can be static reasoning. Only separate test
+receipts establish execution. A mismatch requires correction even if the
+verifier also reports a pass. An unspecified boundary stays visible without
+becoming a new requirement.
+
+A required business decision pauses dispatch. Read the question and edit
+the **full goal** to include the answer. **Confirm and replan** invalidates
+all earlier approvals and sends the new goal through the full review cycle.
+You can stop the board instead. Suggestions and optional unknowns do not
+need a decision. The read-only coordinator gets one fresh planning turn
+after invalid JSON, within the original turn budget. Invalid QA responses
+stop publication.
+
+After a Web restart, resume the board explicitly. A running call can remain
+visible until its lease expires. Inspect an interrupted turn and confirm a
+retry. A quota or rate-limit notice can include a suggested retry time
+when the provider supplies a delay in seconds. It never schedules a retry.
+
 Passing Python tests still requires review. The board flags new syntax errors
 and direct unreachable statements after unconditional exits in changed Python
 files. This limited check cannot establish general correctness.
@@ -298,10 +319,11 @@ does not transfer files, private chats, approvals or verification status.
 
 ### Choose a design review
 
-The **Read-only method** selector applies to one board. **Standard summary**
-retains the original flow. The coordinator combines the reviewed contributions.
-**Design · final review** adds an independent check of the entire candidate
-against the goal. **Design · risk assignments and final review** also asks the
+The **Read-only method** selector applies to one board. With **Standard
+summary**, the coordinator combines reviewed contributions. When assumption
+checks are enabled, an independent verifier also checks the exact final text
+before publication, including on writing boards. **Design · final review**
+checks the entire design even when assumption checks are disabled. **Design · risk assignments and final review** also asks the
 coordinator to select one or two relevant profiles covering transactions,
 access, time, delivery or product behavior. Authors own distinct risks and
 report rules, invariants, counterexamples, decisions, observable checks and

@@ -87,8 +87,9 @@ test("a board shares only its goal and confirms the exact writer check", async (
   const byId=(id:string)=>page.getByTestId(id);
   await byId("swarm-board-open").click();
   await byId("board-goal").fill(board.goal);
-  const mode = byId("swarm-board").getByRole("checkbox");
+  const mode = byId("swarm-board").getByRole("checkbox", {name:/Run writers in isolated/});
   await expect(mode).not.toBeChecked();
+  await expect(byId("board-quality")).toBeChecked();
   await expect(byId("board-design")).toHaveValue("");
   await byId("board-design").selectOption("risk");
   await mode.check();
@@ -103,6 +104,7 @@ test("a board shares only its goal and confirms the exact writer check", async (
     coordinator:"PM",verifier:"QA",goal:board.goal,confirmed:true,
     integration_test:"test_combined.py", scopes:{Dev:{files:["contacts.py"],test:check.path}},previous:{PM:"seed-PM",QA:"seed-QA",Dev:"seed-Dev"}})]);
   expect(requests[0]).not.toHaveProperty("design");
+  expect(requests[0].quality).toBe(true);
   expect(JSON.stringify(requests)).not.toContain("private message");
   await byId("board-confirm-test").click();
   await expect.poll(()=>requests.length).toBe(2);
@@ -299,6 +301,7 @@ test("Main Agent commands keep Swarm sharing opt-in and preserve thread dividers
   await expect(id("mb-divider-clear")).toBeVisible();
   await send("/swarm Investigate with 3 authors");
   await expect(id("launch-count")).toHaveValue("3");
+  await expect(id("launch-quality")).toBeChecked();
   await id("launch-writers").check();
   await expect(id("launch-confirm")).toBeDisabled();
   await id("launch-writers").uncheck();
@@ -306,8 +309,45 @@ test("Main Agent commands keep Swarm sharing opt-in and preserve thread dividers
   expect(requests).toHaveLength(0);
   await id("launch-confirm").click();
   await expect.poll(()=>requests.length).toBe(1);
-  expect(requests[0]).toMatchObject({action:"swarm_launch",confirmed:true,mode:"ask",goal:"Check retention",
+  expect(requests[0]).toMatchObject({action:"swarm_launch",confirmed:true,quality:true,mode:"ask",goal:"Check retention",
     lead:"PM",qa:"QA",head:"1234567",workers:[{name:"Worker-1"},{name:"Worker-2"},{name:"Worker-3"}]});
   expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("a missing business rule requires a versioned decision before replanning", async ({page})=>{
+  const {errors}=await installUiFixture(page);
+  const id=(name:string)=>page.getByTestId(name);
+  const channel={channel_id:"ch-decision",name:"Review",status:"open",members:[],messages:[],seq:1};
+  const members=["PM","Dev","QA"].map(name=>({id:name,name,role:"review",checkout_id:"linked",
+    history:[{turn_id:"seed-"+name,state:"completed",active:false}]}));
+  const board={id:"board",phase:"pending",mode:"ask",quality:true,revision:2,armed:true,
+    names:{PM:"PM",Dev:"Dev",QA:"QA"},coordinator:"PM",verifier:"QA",goal:"48 hours",summary:"",
+    clarification:{number:1,version:"v3",question:"Which starting event?"},
+    posts:[{number:1,sender:"Dev",target:"QA",stage:"verify",state:"answered",verdict:"clarify",
+      probes:[{input:"t=0",expected:"unspecified",observed:"unconfirmed",status:"unspecified"}]}]};
+  const requests:Record<string,unknown>[]=[];
+  await page.route("**/channels*",r=>r.fulfill({json:{channels:[channel]}}));
+  await page.route("**/channels/ch-decision**",r=>r.fulfill({json:channel}));
+  await page.route("**/main-bot/channel-teams?**",r=>r.fulfill({json:{swarms:[{
+    id:"bound",label:"Review",channel:"ch-decision",topic:"main",parent:"parent",archived:"",members,boards:[board],
+  }]}}));
+  await page.route("**/main-bot/threads/parent/team",r=>{
+    requests.push(r.request().postDataJSON());
+    return r.fulfill({json:{ok:true,board}});
+  });
+  await page.goto("/?project=ui-review&page=channels&channel=ch-decision&thread=main&preview=swarm&swarm=bound");
+  await id("swarm-board-open").click();
+  await expect(id("swarm-clarification")).toContainText("Which starting event?");
+  await expect(id("swarm-probe")).toContainText("t=0");
+  await expect(id("board-summary")).toHaveCount(0);
+  await expect(id("swarm-recover")).toHaveCount(0);
+  await expect(id("swarm-resolve")).toBeDisabled();
+  await id("swarm-goal-change").fill("48 hours from assignment");
+  await id("swarm-resolve").click();
+  await expect.poll(()=>requests.length).toBe(1);
+  expect(requests[0]).toMatchObject({action:"swarm_board_change",revision:2,resolution:"v3",
+    confirmed:true,goal:"48 hours from assignment"});
+  expect(requests[0]).not.toHaveProperty("affected");
   expect(errors).toEqual([]);
 });

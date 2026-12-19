@@ -41,7 +41,7 @@ export function SwarmLaunch({team,trees,checkout,providers}: LaunchOptions & {te
       return {name,checkout_id:selected?.id,head:selected?.head,files:value("files"+i).split("\n").map(f=>f.trim()).filter(Boolean),
         test:value("test"+i)};
     });
-    await team.act({action:"swarm_launch",confirmed:true,backend:value("backend"),workers,
+    await team.act({action:"swarm_launch",confirmed:true,quality:!!value("quality"),backend:value("backend"),workers,
       label:value("label"),goal:goal.trim(),lead:value("lead"),qa:value("qa"),checkout_id:tree.id,head:tree.head,
       mode:writers?"execute":"ask",...(writers ? {integration_test:value("integration")} : {design:value("design")})});
   }}>
@@ -85,6 +85,8 @@ export function SwarmLaunch({team,trees,checkout,providers}: LaunchOptions & {te
         <option value="review">{l("终稿复核","Final review")}</option>
         <option value="risk">{l("风险分工与终稿复核","Risk assignments and final review")}</option>
       </select></label>}
+    <label className="zs-inline"><input type="checkbox" data-testid="launch-quality" name="quality" defaultChecked/>
+      {l("核对业务假设、边界和终稿","Check assumptions, boundaries and final output")}</label>
     <small>{l("创建频道并在后台派工，最多 1 小时、48 轮。只共享目标与看板记录，不共享私聊。",
       "Create a Channel and dispatch in the background for up to one hour and 48 turns. Share the goal and board posts only.")}</small>
     <button type="submit" data-testid="launch-confirm" className="zt-primary" disabled={team.busy||!ready}>

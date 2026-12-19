@@ -98,7 +98,8 @@ def _replan(run: dict, goal: str, selected: list[str]) -> None:
             or len(set(selected)) != len(selected)):
         raise ValueError("Select the affected authors.")
     redo = [a for a in run["authors"] if a in selected or a not in run["verified"]]
-    if len(run["posts"]) + 2 * len(redo) + 2 > MAX_POSTS:
+    reserve = 2 + int(bool(run.get("design") or run.get("quality"))) + int(bool(run.get("integration")))
+    if len(run["posts"]) + 2 * len(redo) + reserve > MAX_POSTS:
         raise ValueError("Not enough turns left for a fresh plan and verification.")
     run.setdefault("changes", []).append(dict(
         goal=run["goal"], at=utc_now(), affected=redo, invalidated={a: run["verified"][a] for a in redo
@@ -129,6 +130,22 @@ def _unchanged(ctx: Any, binding: dict) -> None:
         raise ValueError("Interrupted work changed the checkout. Inspect it before starting a new board.")
 
 
+def interruption(last: dict) -> dict:
+    """Classify provider diagnostics without exposing the original error or guessing a reset time."""
+    if last["state"] == "cancelled":
+        return {"kind": "cancelled"}
+    error = last.get("answer", "")
+    if not re.search(r"\b429\b|quota|(?:rate|usage)[ _-]?limit|resource[_ ]exhausted|too many requests|额度|限流",
+                     error, re.I):
+        return {"kind": "interrupted"}
+    info: dict[str, str | int] = {"kind": "quota"}
+    delay = re.search(r"\bretry[-_ ]after[\"']?\s*[:=]\s*[\"']?(\d{1,6})(?:[ \t]*s(?:ec(?:onds?)?)?)?"
+                      r"(?=[ \t]*(?:[\"',;}\r\n]|$))", error, re.I)
+    if delay and 0 < int(delay[1]) <= 86400:
+        info["retry_after"] = int(delay[1])
+    return info
+
+
 def pause_turn(ctx: Any, run: dict, post: dict, last: dict) -> None:
     """A failed provider never authorizes another model call or replays a tool approval."""
     member = post["target"]
@@ -140,10 +157,8 @@ def pause_turn(ctx: Any, run: dict, post: dict, last: dict) -> None:
     if post.get("superseded"):
         transition(run, post, "superseded")
         return
-    reason = "cancelled" if last["state"] == "cancelled" else "interrupted"
-    if re.search(r"\b429\b|quota|rate.limit|额度", last.get("answer", ""), re.I):
-        reason = "quota"
-    run["pause"] = dict(member=member, number=post["number"], turn=last["turn_id"], kind=reason)
+    run["pause"] = dict(member=member, number=post["number"], turn=last["turn_id"],
+                        at=int(time.time()), **interruption(last))
     transition(run, post, "paused")
 
 
@@ -185,7 +200,16 @@ def change(ctx: Any, project: str, parent: str, link: dict, run: dict, body: dic
         if run.get("pause"):
             raise ValueError("Resolve the paused turn first.")
         goal = redact_text(_field(body, "goal", 600))
-        _replan(run, goal, body.get("affected", run["authors"]))
+        pending = run.get("clarification")
+        if pending:
+            if body.get("resolution") != pending["version"] or goal == run["goal"]:
+                raise ValueError("Answer the current operator question in the revised goal.")
+            _replan(run, goal, run["authors"])
+            run["changes"][-1]["resolution"] = run.pop("clarification")
+        elif "resolution" in body:
+            raise ValueError("The operator question has changed.")
+        else:
+            _replan(run, goal, body.get("affected", run["authors"]))
     else:
         member = _field(body, "member")
         if member not in run["binding"]:
@@ -223,7 +247,7 @@ def change(ctx: Any, project: str, parent: str, link: dict, run: dict, body: dic
                 if len(attempts) >= 2:
                     raise ValueError("Retry budget exhausted. Replace the author or inspect the board.")
                 attempts.append(dict(paused))
-                for key in ("model", "action_id", "turn_id", "quiet_since"):
+                for key in ("model", "action_id", "turn_id", "quiet_since", "check_lease"):
                     post.pop(key, None)
                 transition(run, post, "queued")
             if body.get("model"):

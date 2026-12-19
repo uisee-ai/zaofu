@@ -9,6 +9,7 @@ export function SwarmControls({board,swarm,project,refresh,updateGoal,done}:{
 }) {
   const l=useTeamText();
   const pause=board.pause;
+  const question=board.clarification;
   const members=Object.keys(board.names).filter(id=>!board.retired?.includes(id));
   const authors=members.filter(id=>![board.coordinator,board.verifier].includes(id));
   const [selected,select]=useState(authors);
@@ -43,11 +44,22 @@ export function SwarmControls({board,swarm,project,refresh,updateGoal,done}:{
       placeholder={board.models?.[member]||l("使用当前模型","Current model")}/></label>;
   return <div className="zs-controls">
     {error && <p role="alert">{error}</p>}
-    {pause ? <section data-testid="swarm-paused" className="zs-check">
-      <b>@{board.names[pause.member]} · {pause.kind==="quota" ? l("额度不足","Quota exhausted")
+    {question ? <section className="zs-check" data-testid="swarm-clarification">
+      <b>#{question.number} · {l("请确认业务规则","Decision needed")}</b><p>{question.question}</p>
+      <label>{l("将答复写入完整目标","Include your decision in the full goal")}
+        <textarea data-testid="swarm-goal-change" rows={5} value={goal} maxLength={600} onChange={e=>edit(e.target.value)}/></label>
+      <small>{l("全部作者将按新目标重做并重新复核，原审批不转移。",
+        "All authors will be replanned and reviewed. Previous approvals do not carry over.")}</small>
+      <button data-testid="swarm-resolve" className="zs-send" disabled={busy||!goal.trim()||goal.length>600||goal.trim()===board.goal}
+        onClick={()=>void send("change",{goal:goal.trim(),resolution:question.version})}>{l("确认规则并重新派工","Confirm and replan")}</button>
+    </section> : pause ? <section data-testid="swarm-paused" className="zs-check">
+      <b>@{board.names[pause.member]} · {pause.kind==="quota" ? l("额度或调用频率受限","Quota or rate limit")
         :pause.kind==="cancelled" ? l("成员已中止","Member cancelled") : l("回合中断","Turn interrupted")}</b>
       <small>{l("派工已暂停。可在限额恢复后重试，或指定同一工具可用的模型。重试不沿用审批。",
         "Dispatch paused. Retry after recovery or choose a supported model. Approvals are never reused.")}</small>
+      {pause.at && pause.retry_after && <small data-testid="swarm-retry-time">
+        {l("服务建议重试时间","Suggested retry time")} · {new Date(1000*(pause.at+pause.retry_after)).toLocaleString()}
+      </small>}
       {modelField}
       {canReplace && <label>{l("替补名称，留空重试原成员","Replacement name, blank to retry")}
         <input data-testid="swarm-replacement" maxLength={40} value={replacement} onChange={e=>replace(e.target.value)}/></label>}
