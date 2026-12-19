@@ -5,6 +5,8 @@ import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from zf.core.config.schema import ProjectConfig, ZfConfig
 from zf.core.events.log import EventLog
 from zf.core.events.model import ZfEvent
@@ -14,6 +16,7 @@ from zf.core.task.store import TaskStore
 from zf.runtime.task_pipeline_entry import (
     reconcile_task_pipeline_entries,
     task_pipeline_entry_mode,
+    task_pipeline_entry_target,
     task_pipeline_external_evidence_bindings,
 )
 from zf.runtime.writer_task_materialization import writer_task_allowed_paths
@@ -287,3 +290,31 @@ def test_external_gate_rejects_mutable_or_digest_mismatched_file(
         event for event in log.read_all()
         if event.type == "task.pipeline.external_gate.satisfied"
     ]
+
+
+def test_split_audit_keeps_initial_verification_on_admitted_baseline(tmp_path):
+    root = tmp_path / "repo"
+    baseline = _repo(root)
+    _git(root, "commit", "--allow-empty", "-qm", "separate candidate")
+    head = _git(root, "rev-parse", "HEAD")
+    evidence = {
+        "candidate_target": "frozen_candidate", "immutable_baseline": f"git:{baseline}",
+        "runtime_only": True, "write_free": True, "frozen_candidate_acceptance_ids": ["AC-INT"],
+    }
+
+    def resolve(base=baseline, **overrides):
+        task = {"contract": {"scope": [], "evidence_contract": {**evidence, **overrides}}}
+        return task_pipeline_entry_target(task, {"dispatch_base_commit": base}, project_root=root)
+
+    assert resolve() == baseline != head
+    with pytest.raises(ValueError, match="generation dispatch base"):
+        resolve(head)
+    for invalid in (
+        {"candidate_target": f"git:{head}"}, {"candidate_target": "git:frozen_candidate"},
+        {"continuation_checkpoint": head}, {"runtime_only": False}, {"write_free": False},
+        {"frozen_candidate_acceptance_ids": []}, {"immutable_baseline": ""},
+    ):
+        with pytest.raises(ValueError):
+            resolve(**invalid)
+    with pytest.raises(ValueError):
+        resolve("")
