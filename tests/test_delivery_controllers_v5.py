@@ -37,7 +37,8 @@ def test_bound_controller_replaces_only_reviewed_config(
     flow, config = yaml.safe_load_all(flow_path(DEFAULT_PROJECT_CONTROLLER).read_text())
     spec = config["spec"]
     spec["profile_sources"] = [str(ROOT / ref) for ref in spec["profile_sources"]]
-    spec["skill_sources"][0]["path"] = str(ROOT / "skills")
+    source = spec["skill_sources"][0]
+    source["path"] = str(ROOT / source["path"])
     spec["project"]["state_dir"] = ".custom"
     flow["spec"]["roleDefaults"]["provider_session"] = {"sandbox": "workspace-write"}
     oa = next(r for r in spec["roles"] if r["name"] == "orchestrator")
@@ -116,7 +117,7 @@ def test_project_cli_generates_relocatable_delivery_flow(tmp_path, monkeypatch, 
     assert cfg.version == version
     assert cfg.workflow.kind_routes[kind].default_tier == (tier or "light")
     assert (moved / "controllers/common/profiles.yaml").is_file()
-    assert all((moved / "skills" / skill / "SKILL.md").is_file() for r in cfg.roles for skill in r.skills)
+    assert all((moved / "yoke" / skill / "SKILL.md").is_file() for r in cfg.roles for skill in r.skills)
 
 
 def test_main_agent_recommends_direct_edits_without_authorizing_them():

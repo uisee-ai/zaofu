@@ -27,7 +27,7 @@ def variants(base, name, *, checkout_candidate=False):
     if checkout_candidate:
         # Freeze the edited entry point before any model call. Rules and attachments
         # still come from the same base for both methods.
-        candidate = (ROOT / "skills" / name / "SKILL.md").read_text()
+        candidate = (ROOT / "yoke" / name / "SKILL.md").read_text()
         return dict(original=original, lean=candidate, none="")
     front, body = original.split("\n---\n", 1)
     replacement = (LEAN / (name + ".md")).read_text()
@@ -115,7 +115,9 @@ def supplies(base, project, name, arm):
         if name == "zf-cr":
             paths += ["skills/zf-cr/references", "skills/zf-cr/scripts"]
     trials.extract(base, project, paths)
-    if (project / ".codex/skills").exists() or (project / "skills" / name / "SKILL.md").exists():
+    if (project / ".codex/skills").exists() or any(
+        (project / folder / name / "SKILL.md").exists() for folder in ("yoke", "skills")
+    ):
         raise ValueError("Unexpected discovery or fallback copy")
 
 

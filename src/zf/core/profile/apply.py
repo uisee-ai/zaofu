@@ -155,17 +155,17 @@ def materialize_flow_assets(
     root = Path(target_root).resolve()
     cfg_path = Path(config_path or root / "zf.yaml").resolve()
     copied_profiles = _copy_flow_profile_sources(source_path, cfg_path, root)
-    rewrote = _rewrite_flow_skill_sources_to_local(cfg_path)
     copied_skills = _copy_flow_skills(source_path, cfg_path, root)
-    # fb9aa16a 起 profile 自带绝对 skill_sources;vendor 完启用技能后把
-    # 拷贝件里的源统一重写为项目本地 `skills`,bootstrap 目标保持自包含。
-    rewrote_profiles = _rewrite_copied_profile_skill_sources(
-        root, copied_profiles,
-    )
+    rewrote = False
+    if copied_skills:
+        folder = Path(copied_skills[0]).parts[0]
+        for path in (cfg_path, *(root / rel for rel in copied_profiles)):
+            if _rewrite_config_skill_sources_to_local(path, folder):
+                rewrote = True
     return {
         "profile_sources": copied_profiles,
         "skills": copied_skills,
-        "rewrote_skill_sources": rewrote or rewrote_profiles,
+        "rewrote_skill_sources": rewrote,
     }
 
 
@@ -207,7 +207,7 @@ def materialize_config_skills(
         )
     rewrote = False
     if copied:
-        rewrote = _rewrite_config_skill_sources_to_local(cfg_path)
+        rewrote = _rewrite_config_skill_sources_to_local(cfg_path, Path(copied[0]).parts[0])
     return {
         "skills": copied,
         "rewrote_skill_sources": rewrote,
@@ -265,37 +265,7 @@ def _relative_profile_target(ref: str, match: Path, source_base: Path) -> Path:
     return Path(ref)
 
 
-def _rewrite_flow_skill_sources_to_local(config_path: Path) -> bool:
-    try:
-        docs = list(yaml.safe_load_all(config_path.read_text(encoding="utf-8")))
-    except yaml.YAMLError:
-        return False
-    changed = False
-    for doc in docs:
-        if not isinstance(doc, dict) or str(doc.get("kind") or "") != "ZfConfig":
-            continue
-        spec = doc.get("spec") or {}
-        if not isinstance(spec, dict):
-            continue
-        sources = spec.get("skill_sources") or []
-        if not isinstance(sources, list):
-            continue
-        for source in sources:
-            if not isinstance(source, dict):
-                continue
-            raw_path = str(source.get("path") or "")
-            if raw_path in {"../../../skills", "../../skills"}:
-                source["path"] = "skills"
-                changed = True
-    if changed:
-        config_path.write_text(
-            yaml.safe_dump_all(docs, sort_keys=False, allow_unicode=True),
-            encoding="utf-8",
-        )
-    return changed
-
-
-def _rewrite_config_skill_sources_to_local(config_path: Path) -> bool:
+def _rewrite_config_skill_sources_to_local(config_path: Path, folder: str) -> bool:
     try:
         docs = list(yaml.safe_load_all(config_path.read_text(encoding="utf-8")))
     except yaml.YAMLError:
@@ -315,8 +285,8 @@ def _rewrite_config_skill_sources_to_local(config_path: Path) -> bool:
             if not isinstance(source, dict):
                 continue
             raw_path = str(source.get("path") or "").strip()
-            if raw_path and raw_path != "skills":
-                source["path"] = "skills"
+            if raw_path and raw_path != folder:
+                source["path"] = folder
                 changed = True
     if changed:
         config_path.write_text(
@@ -339,36 +309,27 @@ def _copy_flow_skills(source_path: Path, config_path: Path, target_root: Path) -
     })
     if not skill_names:
         return []
-    source_roots = _source_skill_roots(source_path)
-    # profile 声明的 skill_sources(fb9aa16a 起为绝对路径)也是 vendor
-    # 来源——启用技能一并拷进项目本地,拷贝件的源随后统一重写为 `skills`。
-    for source in list(getattr(config, "skill_sources", []) or []):
-        raw = str(getattr(source, "path", "") or "").strip()
-        if not raw:
+    # Keep existing projects using skills/ compatible. New controllers declare
+    # yoke/ and vendor only their enabled methods and transitive dependencies.
+    use_yoke = any(Path(s.path).name == "yoke" for s in config.skill_sources)
+    if not config.skill_sources and (source_path.parent / "yoke").is_dir():
+        use_yoke = not (source_path.parent / "skills").is_dir()
+    folder = "yoke" if use_yoke else "skills"
+    source_roots = [] if use_yoke else _source_skill_roots(source_path)
+    if use_yoke and not config.skill_sources:
+        source_roots.append(source_path.parent / "yoke")
+    for source in config.skill_sources:
+        if not source.path.strip():
             continue
-        root = Path(raw).expanduser()
+        root = Path(source.path).expanduser()
         if not root.is_absolute():
-            root = config_path.parent / root
+            root = source_path.parent / root
         if root.is_dir():
             source_roots.append(root.resolve())
-    # bundle 直挂的裸 yoke 方法论技能(2026-07-08 agent-skills 退役后)
-    # 从各 skills 根的兄弟 yoke/ 目录 vendor,保持 bootstrap 自包含契约。
-    for root in list(source_roots):
-        yoke_root = root.parent / "yoke"
-        if yoke_root.is_dir():
-            source_roots.append(yoke_root.resolve())
-    from zf.core.skills.provenance import read_skill_metadata
+    from zf.core.skills.provenance import COMPANION_METHODS, read_skill_metadata
 
     copied: list[str] = []
-    target_skills = target_root / "skills"
-    # Vendor the transitive dependency closure, not just directly-enabled
-    # skills: a `zf-yoke-*-role-context` wrapper declares `dependencies:`
-    # (tdd-evidence, source-verification, ...) that are materialized on demand
-    # at runtime. If bootstrap copies only the wrapper, those method skills
-    # resolve at runtime via the zaofu repo `yoke/` — the project is NOT
-    # self-contained and breaks on another host or a stale repo checkout
-    # (2026-07-08 E2E finding). Closure-vendor so the project carries every
-    # skill it can enable.
+    target_skills = target_root / folder
     queue: list[str] = list(skill_names)
     seen: set[str] = set()
     while queue:
@@ -376,11 +337,16 @@ def _copy_flow_skills(source_path: Path, config_path: Path, target_root: Path) -
         if skill in seen:
             continue
         seen.add(skill)
+        roots = source_roots
+        if not use_yoke and skill in COMPANION_METHODS:
+            roots = [*roots, *(root.parent / "yoke" for root in roots)]
         source_dir = next(
-            (root / skill for root in source_roots if (root / skill / "SKILL.md").is_file()),
+            (root / skill for root in roots if (root / skill / "SKILL.md").is_file()),
             None,
         )
         if source_dir is None:
+            if folder == "yoke":
+                raise FileNotFoundError(f"could not materialize enabled project skill(s): {skill}")
             continue
         dest = target_skills / skill
         if source_dir.resolve() != dest.resolve():
@@ -400,46 +366,8 @@ def _copy_flow_skills(source_path: Path, config_path: Path, target_root: Path) -
 
 
 def _source_skill_roots(source_path: Path) -> list[Path]:
-    roots = [source_path.parent / "skills", source_path.parent / "../skills", source_path.parent / "../../../skills", source_path.parent / "../../skills"]
+    roots = [source_path.parent / parent / "skills" for parent in (".", "..", "../../..", "../..")]
     return [root.resolve() for root in roots if root.exists()]
-
-
-def _rewrite_copied_profile_skill_sources(
-    target_root: Path,
-    copied_profiles: list[str],
-) -> bool:
-    """拷贝进项目的 ConfigProfile 里,skill_sources 的机器绝对路径重写为
-    项目本地 `skills`。启用技能已由 `_copy_flow_skills` vendor;留绝对
-    路径 = bootstrap 目标在别的机器上悬挂 + strict 模式必炸。"""
-    changed = False
-    for rel in copied_profiles:
-        path = target_root / rel
-        try:
-            docs = list(yaml.safe_load_all(path.read_text(encoding="utf-8")))
-        except (OSError, yaml.YAMLError):
-            continue
-        doc_changed = False
-        for doc in docs:
-            if not isinstance(doc, dict) or str(doc.get("kind") or "") != "ConfigProfile":
-                continue
-            spec = doc.get("spec") or {}
-            sources = spec.get("skill_sources") if isinstance(spec, dict) else None
-            if not isinstance(sources, list):
-                continue
-            for source in sources:
-                if (
-                    isinstance(source, dict)
-                    and str(source.get("path") or "").strip() not in ("", "skills")
-                ):
-                    source["path"] = "skills"
-                    doc_changed = True
-        if doc_changed:
-            path.write_text(
-                yaml.safe_dump_all(docs, sort_keys=False, allow_unicode=True),
-                encoding="utf-8",
-            )
-            changed = True
-    return changed
 
 
 def fill_required_checks(config_path: str | Path, checks, *, write: bool = False) -> dict:

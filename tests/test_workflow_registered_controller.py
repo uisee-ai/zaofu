@@ -181,7 +181,7 @@ def test_existing_project_skills_do_not_collide_with_missing_skill_package(assem
     from zf.core.skills import validate_skill_sources
     base = assembly[0]
     name = "zf-yoke-dev-worker-role-context"
-    source = Path(__file__).parents[1] / "skills" / name
+    source = Path(__file__).parents[1] / "yoke" / name
     local = base.parent / "skills" / name
     shutil.copytree(source, local)
     before = (local / "SKILL.md").read_bytes()
@@ -364,9 +364,9 @@ def test_v52_installed_and_registered_controllers_agree(assembly, approved):
     assert retired.isdisjoint(entry["roles"])
     for skill in ("zf-yoke-planner-role-context", "zf-document-reading", "zf-yoke-critic-role-context"):
         assert skill not in entry["skills"]
-        assert not (installed / "skills" / skill).exists()
+        assert not (installed / "yoke" / skill).exists()
     assert next(s for s in initial.workflow.stages if s.id == "prd-plan").roles == ["orchestrator"]
-    assert all((installed / "skills" / name / "SKILL.md").is_file()
+    assert all((installed / "yoke" / name / "SKILL.md").is_file()
                for role in initial.roles for name in role.skills)
     direct = materialize_controller_candidate(
         base_path=installed / "zf.yaml", request_id="parcel-routing",
@@ -475,7 +475,8 @@ def test_registered_v5_preserves_frozen_prd_route_and_project_providers(assembly
     flow, config = yaml.safe_load_all((Path(__file__).parents[1] / template).read_text())
     root = Path(__file__).parents[1]
     config["spec"]["profile_sources"] = [str(root / p) for p in config["spec"]["profile_sources"]]
-    config["spec"]["skill_sources"][0]["path"] = str(root / "skills")
+    source = config["spec"]["skill_sources"][0]
+    source["path"] = str(root / source["path"])
     flow["spec"]["roleDefaults"]["provider_session"] = {"sandbox": "workspace-write"}
     config["spec"]["project"]["state_dir"] = ".state-demo"
     oa = next(r for r in config["spec"]["roles"] if r["name"] == "orchestrator")

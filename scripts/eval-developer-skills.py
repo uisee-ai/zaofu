@@ -110,15 +110,16 @@ def cases(phase: str) -> tuple[dict, dict]:
 
 def probe(root: Path, phase: str, *, minimal: bool = False) -> dict:
     questions, _ = cases(phase)
+    catalog = root / ("yoke" if (root / "yoke/publication.json").is_file() else "skills")
     names = sorted({row[0] for row in BEHAVIOR})
     if phase == "selection":
-        names = sorted(json.loads((root / "skills/publication.json").read_text())["developer_mirrors"])
+        names = sorted(json.loads((catalog / "publication.json").read_text())["developer_mirrors"])
     methods = {}
     for name in names:
         if minimal:
             methods[name] = ""
             continue
-        _, header, body = (root / "skills" / name / "SKILL.md").read_text().split("---", 2)
+        _, header, body = (catalog / name / "SKILL.md").read_text().split("---", 2)
         methods[name] = yaml.safe_load(header)["description"] if phase == "selection" else body.strip()
     instruction = ("Choose one best method by name or none for each independent request."
                    if phase == "selection" else "Apply the given method to each scenario. Pick one listed choice.")
@@ -158,7 +159,7 @@ def score(phase: str, answers: dict) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=["selection", "behavior"])
-    parser.add_argument("--root", type=Path, default=ROOT, help="candidate or exported base with skills/")
+    parser.add_argument("--root", type=Path, default=ROOT, help="candidate or exported base with a skill catalog")
     parser.add_argument("--minimal", action="store_true", help="Keep method IDs and task contract only")
     parser.add_argument("--catalog", choices=["paths", "descriptions"],
                         help="Selection view. Default: names and paths as in modern Codex CLI")

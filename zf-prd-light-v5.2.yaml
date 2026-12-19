@@ -76,7 +76,7 @@ spec:
     enabled: true
   skill_sources:
     - name: zaofu-skills
-      path: skills
+      path: yoke
       mode: readonly
   quality_gates:
     static:

@@ -63,7 +63,8 @@ def prepare(root: Path, mode: str, journey: str, *, review_policy=None,
     env["ZF_UI_CHANNEL_TEMPLATE"] = channel_template
     spec = controller["spec"]
     spec["profile_sources"] = [str(REPO / path) for path in spec["profile_sources"]]
-    spec["skill_sources"][0]["path"] = str(REPO / "skills")
+    source = spec["skill_sources"][0]
+    source["path"] = str(REPO / source["path"])
     spec["project"] = {"name": f"ui-prd-{journey}-{mode}", "state_dir": ".ui-state"}
     spec["session"] = {"tmux_session": "zf-ui-prd"}
     spec["runtime"]["run_manager"] = {"backend": "codex", "resident_agent": {"enabled": False}}
@@ -190,14 +191,17 @@ def main() -> int:
         manifest["fake_fault"] = env.get("ZF_UI_FAKE_FAULT", "")
     manifest["owner_checkpoint_required"] = args.owner_checkpoint
     manifest["source_diff_sha256"] = hashlib.sha256(subprocess.check_output(
-        ["git", "diff", "HEAD", "--", "src", "web/src", "web/tests", "tests", "skills"], cwd=REPO)).hexdigest()
+        ["git", "diff", "HEAD", "--", "src", "web/src", "web/tests", "tests", "yoke", "skills"], cwd=REPO)).hexdigest()
     manifest["test_sources"] = {str(path.relative_to(REPO)): hashlib.sha256(path.read_bytes()).hexdigest()
                                 for path in [*sorted((REPO / "tests/e2e/prd_ui").glob("*.py")), REPO / "web/tests/prd-ui-journeys.spec.ts", REPO / "web/tests/codex-channel-recovery.spec.ts"]}
     (evidence / "run.json").write_text(json.dumps(manifest, indent=2))
     # Freeze the actual configured Skill source, not only the runtime commit.
-    skill_hashes = {str(p.relative_to(REPO / "skills")): hashlib.sha256(p.read_bytes()).hexdigest()
-                    for p in sorted((REPO / "skills").rglob("*")) if p.is_file() and ".git" not in p.parts}
-    (evidence / "skill-source.json").write_text(json.dumps({"path": str(REPO / "skills"), "files": skill_hashes}, indent=2))
+    from zf.core.config.loader import load_config
+
+    skill_root = project / load_config(project / "zf.yaml").skill_sources[0].path
+    skill_hashes = {str(p.relative_to(skill_root)): hashlib.sha256(p.read_bytes()).hexdigest()
+                    for p in sorted(skill_root.rglob("*")) if p.is_file() and ".git" not in p.parts}
+    (evidence / "skill-source.json").write_text(json.dumps({"path": str(skill_root), "files": skill_hashes}, indent=2))
     if args.requirement_file:
         requirement = args.requirement_file.read_bytes()
         if args.execution_replan:
@@ -220,7 +224,6 @@ def main() -> int:
             processes.append(runtime)
             # Let zf start finish declaring dependency locks before any other
             # process uses this checkout as its working directory.
-            from zf.core.config.loader import load_config
             from zf.runtime.environment_resources import read_resource_paths
             workdirs = load_config(project / "zf.yaml").runtime.workdirs
             if workdirs.enabled:
@@ -282,7 +285,6 @@ def main() -> int:
             if (args.workflow_runtime == "cold" and not handoff.exists()
                     and (evidence / "runtime-handoff-request.json").exists()):
                 from zf.core.events import EventLog
-                from zf.core.config.loader import load_config
                 from zf.runtime.workflow_operation import reduce_workflow_operations, TERMINAL_OPERATION_STATUSES
                 from zf.runtime.workflow_runtime_start import _runtime_owner, _process_identity
                 state = project / load_config(project / "zf.yaml").project.state_dir
@@ -333,7 +335,7 @@ def main() -> int:
                     result_audit = audit(project, journey=args.journey, owner_checkpoint=args.owner_checkpoint, replan=args.replan)
                 if args.provider == "fake" and args.workflow_runtime == "existing":
                     from zf.core.events import EventLog
-                    from zf.core.config.loader import load_config
+
                     state = project / load_config(project / "zf.yaml").project.state_dir
                     log = EventLog(state / "events.jsonl")
                     try:

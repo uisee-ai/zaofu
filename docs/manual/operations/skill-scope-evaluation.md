@@ -1,6 +1,12 @@
 # 核对开发与外部项目的 Skill
 
-[返回手册](../00-index.md) · [发布清单](../../../skills/publication.json) · [分发范围](../../spec/approved/skill-scope-evaluation.md) · [阶段验收](../../spec/approved/skill-stage-alignment.md) · [闭环与独立评审](../../spec/approved/workflow-closure-and-channel-evaluation.md)
+[返回手册](../00-index.md) · [发布清单](../../../yoke/publication.json) · [分发范围](../../spec/approved/skill-scope-evaluation.md) · [阶段验收](../../spec/approved/skill-stage-alignment.md) · [闭环与独立评审](../../spec/approved/workflow-closure-and-channel-evaluation.md)
+
+## 统一源码和旧路径
+
+在 [yoke 目录](../../../yoke/INDEX.md) 维护全部 56 个包，包括 51 个第一方包和 5 个独立方法。开发镜像仍使用 `.codex/skills/` 和 `.claude/skills/`。旧版 `skills/<name>` 为相对链接，供历史命令和文档过渡，禁止另存一份源码。
+新建项目按角色与依赖安装到项目的 `yoke/`。各控制器保留原来的角色、必读策略和来源名称。受控讨论的 `skills/<name>/SKILL.md` 是逻辑引用，实际路径由解析和摘要绑定决定。
+现有项目继续使用各自的配置和真实本地覆盖。历史实验从所选提交取包和附件，旧提交使用 `skills/`，新提交使用 `yoke/`。从 Git 直接取文件时按该提交是否存在 `yoke/publication.json` 判断。
 
 ## 先区分使用者
 
@@ -308,7 +314,7 @@ base=$(git rev-parse HEAD)
 在有两个版本源码的开发检出中运行 `scripts/eval-skill-ablation.py`。先选历史版本和改动前的当前版本，
 输出到不同的本地新目录。主实验覆盖开发目录、开发正文包、八个 Workflow 角色场景、三种独立发言、
 固定发言综合和独立的 AGENTS.md。附加实验用 `--transfer` 另行冻结，测精确短答及自由综合。
-方法对照固定取指定版本的完整原文。用 `--blind-candidate skills/zf-channel-quick-change/SKILL.md`
+方法对照固定取指定版本的完整原文。用 `--blind-candidate yoke/zf-channel-quick-change/SKILL.md`
 仅比较三种独立发言，D 取候选盲答片段。另加 `--challenge` 换用迁移题，每轮各 12 次。
 用 `scripts/eval-skill-stages.py` 核对实际投递摘要与候选文本，避免把原文长度当作实际提示词长度。
 
@@ -332,7 +338,7 @@ python scripts/eval-skill-ablation.py score "$study" --plan-sha "$SHA" --labels 
 
 ## 单项消融与独立验收
 
-见[单项方法与讨论人数验收](../../spec/approved/independent-acceptance-and-panel-size.md)。沿用前节工具、计划摘要和预算约束。用下列参数替换历史对照的 `--old`，同一轮次内固定 `--current`、`--seed`、`--repeats`、`--model`。为每套题单独建目录。候选目录形如 `$CANDIDATE/skills/<名称>/SKILL.md`。版本二自动评分，直接执行 `score`，不需要 `review` 或标签文件。
+见[单项方法与讨论人数验收](../../spec/approved/independent-acceptance-and-panel-size.md)。沿用前节工具、计划摘要和预算约束。用下列参数替换历史对照的 `--old`，同一轮次内固定 `--current`、`--seed`、`--repeats`、`--model`。为每套题单独建目录。候选目录使用 `$CANDIDATE/yoke/<名称>/SKILL.md`，旧候选的 `skills/` 路径仍可读取。版本二自动评分，直接执行 `score`，不需要 `review` 或标签文件。
 
 | prepare 参数 | 每轮调用数 | 比较范围 |
 | --- | ---: | --- |

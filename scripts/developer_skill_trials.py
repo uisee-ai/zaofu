@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -21,8 +22,20 @@ def sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def catalog_at(revision: str) -> str:
+    """Git object lookup does not follow checkout compatibility symlinks."""
+    marker = subprocess.check_output(
+        ["git", "ls-tree", "--name-only", revision, "--", "yoke/publication.json"], cwd=ROOT,
+    )
+    return "yoke" if marker.strip() else "skills"
+
+
 def git(*args: str, cwd: Path = ROOT) -> bytes:
     env = None
+    if cwd == ROOT and len(args) == 2 and args[0] == "show":
+        revision, _, path = args[1].partition(":")
+        if path.startswith("skills/"):
+            args = ("show", f"{revision}:{catalog_at(revision)}/{path[7:]}")
     if cwd != ROOT:
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
@@ -42,6 +55,15 @@ def save(path: Path, data: object) -> None:
 def extract(commit: str, project: Path, selected: list[str]) -> None:
     if not selected:
         raise ValueError("Empty archive selection")
+    # Export only ordinary files. Supply the legacy reference paths from the
+    # same frozen tree, without trusting or extracting links from the archive.
+    compat = [p for p in selected if p == "skills" or p.startswith("skills/")]
+    if compat and catalog_at(commit) == "yoke":
+        selected = list(dict.fromkeys(
+            "yoke" + p[6:] if p in compat else p for p in selected
+        ))
+    else:
+        compat = []
     objects = git("ls-tree", "-r", commit, "--", *selected)
     if any(line.startswith((b"120000", b"160000")) for line in objects.splitlines()):
         raise ValueError("Fixture contains linked code")
@@ -49,6 +71,17 @@ def extract(commit: str, project: Path, selected: list[str]) -> None:
         subprocess.run(["git", "archive", commit, "--", *selected], cwd=ROOT, stdout=buf, check=True)
         buf.seek(0)
         subprocess.run(["tar", "-xf", "-", "-C", str(project)], stdin=buf, check=True)
+    for rel in compat:
+        source = project / ("yoke" + rel[6:])
+        if rel == "skills":
+            groups = json.loads((source / "publication.json").read_text())
+            for category in ("developer_mirrors", "explicit_only", "role_or_on_demand"):
+                for name in groups[category]:
+                    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", name):
+                        raise ValueError("Invalid catalog entry")
+                    shutil.copytree(source / name, project / rel / name)
+        else:
+            shutil.copytree(source, project / rel)
 
 
 def checkout(commit: str, project: Path, *, fixture: bool = False) -> None:
@@ -107,7 +140,10 @@ def install_catalog(project: Path, arm: str, base: str, *, hide: str | None = No
         raise ValueError("Unknown catalog")
     fixed = ["AGENTS.md", ".claude/rules", ".codex/skills", "skills", "yoke"]
     extract(base, project, fixed)
-    manifest = json.loads((project / "skills/publication.json").read_text())
+    catalog = project / "yoke/publication.json"
+    if not catalog.is_file():
+        catalog = project / "skills/publication.json"
+    manifest = json.loads(catalog.read_text())
     visible = set(manifest["developer_mirrors"])
     installed = {p.parent.name for p in (project / ".codex/skills").glob("*/SKILL.md")}
     if installed != visible | set(manifest["explicit_only"]):
@@ -234,7 +270,7 @@ def parse_trace(out: str) -> dict:
             output = item.get("aggregated_output") or ""
             commands.append({"cmd": cmd[:450], "exit": item.get("exit_code"), "output_sha": sha(output.encode())})
             if item.get("exit_code") == 0:
-                for name in re.findall(r"skills/([a-z0-9-]+)/SKILL\.md", cmd):
+                for name in re.findall(r"(?:skills|yoke)/([a-z0-9-]+)/SKILL\.md", cmd):
                     if f"name: {name}" in output.splitlines():
                         reads.add(name)
     return dict(completed=completed, usage=usage, steps=commands, answer=answers[-1] if answers else "",

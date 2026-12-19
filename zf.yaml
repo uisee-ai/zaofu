@@ -45,7 +45,7 @@ spec:
   # Resolve the portable profile's named source from the repository root.
   skill_sources:
     - name: zaofu-skills
-      path: skills
+      path: yoke
       mode: readonly
   quality_gates:
     static:

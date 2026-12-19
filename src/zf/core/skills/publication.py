@@ -12,7 +12,9 @@ DEVELOPER_MIRRORS = {"codex": ".codex/skills", "claude": ".claude/skills"}
 
 def read_publication(root: Path) -> dict[str, str] | None:
     """Read an optional distribution declaration, never select a runtime bundle."""
-    path = root / "skills/publication.json"
+    path = root / "yoke/publication.json"
+    if not path.exists():
+        path = root / "skills/publication.json"
     if not path.exists():
         return None
     if not path.resolve().is_relative_to(root.resolve()) or not path.is_file() or path.stat().st_size > 256_000:

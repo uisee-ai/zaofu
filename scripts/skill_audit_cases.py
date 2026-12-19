@@ -15,7 +15,7 @@ FIXTURES = ROOT / "tests/fixtures/skill-loading"
 
 def inputs(base, paths):
     original = [git("show", f"{base}:{p}").decode() for p in paths]
-    current = [(ROOT / p).read_text() for p in paths]
+    current = [(ROOT / ("yoke/" + p[7:] if p.startswith("skills/") else p)).read_text() for p in paths]
     return dict(original="\n".join(original), current="\n".join(current))
 
 
@@ -25,7 +25,7 @@ def exercises(base, rng, questions):
     checks = [(q, a, "boundary") for q, a in extra["harness"]]
     yield "harness", rules, *questions(checks, rng)
 
-    catalog = read(ROOT / "skills/publication.json")
+    catalog = read(ROOT / "yoke/publication.json")
     names = catalog["developer_mirrors"]
     methods = {"original": [], "current": []}
     for name in names:

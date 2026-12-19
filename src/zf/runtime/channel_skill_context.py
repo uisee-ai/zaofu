@@ -64,7 +64,10 @@ def load_channel_skill_guidance(
 ) -> list[dict[str, str]]:
     roots = [(state_dir / "runtime-skills").resolve()]
     if project_root is not None:
-        roots.append((project_root / "skills").resolve())
+        for folder in ("skills", "yoke"):
+            root = (project_root / folder).resolve()
+            if root.is_relative_to(project_root.resolve()):
+                roots.append(root)
     result = []
     remaining = max_bytes
     for item in refs:

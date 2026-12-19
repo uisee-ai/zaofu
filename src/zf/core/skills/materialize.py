@@ -414,7 +414,7 @@ def _is_project_local_skill(source_dir: Path, project_root: Path) -> bool:
         root = project_root.resolve()
     except OSError:
         return False
-    for rel in ("skills", ".agents/skills", ".claude/skills"):
+    for rel in ("yoke", "skills", ".agents/skills", ".claude/skills"):
         base = (root / rel).resolve()
         if resolved == base or resolved.is_relative_to(base):
             return True
@@ -436,7 +436,7 @@ def publish_immutable_skill_set(
     """Publish a content-addressed read-only skill set under runtime-skills/<set>/<digest>/.
 
     When ``skip_project_local=True`` (``project_shared`` mode), skills that already
-    live inside the project's canonical ``skills/`` / ``.agents/skills/`` /
+    live inside the project's canonical ``yoke/`` / ``skills/`` / ``.agents/skills/`` /
     ``.claude/skills/`` trees are referenced in place with zero copying, and
     ``.zf/runtime-skills/`` is only created if external/role-scoped skills exist.
     """
@@ -556,9 +556,9 @@ def sync_project_skill_entrypoints(
     *,
     link_mode: str = "copy",
 ) -> dict[str, dict[str, str]]:
-    """Verify/sync canonical `skills/` into `.agents/skills/` and `.claude/skills/` by digest."""
+    """Sync published methods into provider entry points by digest."""
     root = Path(project_root).resolve()
-    source_root = root / "skills"
+    source_root = root / ("yoke" if (root / "yoke/publication.json").is_file() else "skills")
     if not source_root.is_dir():
         return {"source": {}, "agents": {}, "claude": {}}
     from zf.core.skills.publication import MIRRORED_GROUPS, read_publication
@@ -588,7 +588,7 @@ def sync_project_skill_entrypoints(
                     else:
                         shutil.rmtree(dest)
                 if link_mode == "symlink":
-                    dest.symlink_to(Path("../..") / "skills" / name, target_is_directory=True)
+                    dest.symlink_to(Path("../..") / source_root.name / name, target_is_directory=True)
                 else:
                     shutil.copytree(src_skill, dest)
             digests[name] = _hash_skill_tree(dest)
