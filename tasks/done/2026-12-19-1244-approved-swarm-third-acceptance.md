@@ -1,6 +1,7 @@
 # Swarm 第三轮场景验收
 
-> 状态: active
+> 状态: done
+> 实现 commit: 7bab83ea test: record third-round Swarm browser acceptance and blind fault attribution
 
 按用户要求在 be01f677 上再次执行六项验收，不改变产品逻辑。沿用真实浏览器入口，增加选择性修订、等待唤醒和盲测变体。保存失败样本与运行边界。
 
@@ -31,3 +32,8 @@
 
 - 显式等待的终稿自行补入每单只提醒一次等策略，仍需客户确认。盲测按题面隐藏组合断言和责任人，未做文件系统级隔离。负数末索引未定义，附加探测中 -1 返回空列表。
 - 真实账户没有耗尽额度。换模型的共享指令可见，未验证全部私有历史。未运行独立 Channel 或 Google Antigravity 对照，不能判断跨产品对齐度。此次只做验收和记录。
+
+## 本地证据
+
+- reports/swarm-round3-20261219/index.html 和同目录 swarm-round3-evidence.zip 按仓库规则忽略。首次断网检查两种宽度后连接中断，改为独立浏览器重跑 390、768、1024、1440 四种宽度，全部展开 30 张截图、10 份证据和 80 条看板记录。无页面错误或外网请求。
+- 证据包 SHA-256 为 b5d5d762148cc781cb3307e4c119554d2e79e185d6b52229e760f8af5f76ed6d。重新解压执行 sha256sum --check --quiet SHA256SUMS 校验 317 项，python3 -B evidence/verify.py 校验行为、刷新回放和版本关联，均通过。已结束 10 个隔离服务和配套浏览器。
