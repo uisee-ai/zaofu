@@ -63,6 +63,7 @@ _RUN_MANAGER_NOOP_INPUT_EVENTS = frozenset({
     "workflow.fragment.cancelled",
     "channel.result.receipt.recorded",
     "channel.result.receipt.failed",
+    "recovery.signal.recorded",
 })
 _RUN_MANAGER_REACTIVE_SELF_EVENTS = frozenset({
     "run.manager.agent.recommendation",
@@ -400,13 +401,31 @@ def run_standard_tick_services(
         try:
             # G1(灰度):goal active 且空转 N 个心跳 tick → 有界 rescan
             from zf.runtime.goal_idle_driver import maybe_emit_goal_idle_rescan
-
-            maybe_emit_goal_idle_rescan(
-                event_log.read_all(),
-                config=config,
-                state=state,
-                event_writer=event_writer,
+            from zf.runtime.recovery_signal_gate import (
+                outer_recovery_mutation_blocked,
+                record_recovery_signal,
             )
+
+            _goal_events = event_log.read_all()
+            _goal_blocked, _goal_blocked_by, _goal_detail = outer_recovery_mutation_blocked(
+                state_dir, _goal_events, source="goal_idle_driver",
+            )
+            if _goal_blocked:
+                record_recovery_signal(
+                    event_writer,
+                    source="goal_idle_driver",
+                    reason="goal_idle_rescan_suppressed",
+                    blocked_by=_goal_blocked_by,
+                    detail=_goal_detail,
+                    events=_goal_events,
+                )
+            else:
+                maybe_emit_goal_idle_rescan(
+                    _goal_events,
+                    config=config,
+                    state=state,
+                    event_writer=event_writer,
+                )
         except Exception:
             pass
         heartbeat_sweep = True
@@ -476,12 +495,32 @@ def run_standard_tick_services(
             config,
             event_writer=event_writer,
         )
-        stall_recovery = _emit_stall_recoveries(
-            event_log=event_log,
-            writer=event_writer,
-            state_dir=state_dir,
-            config=config,
+        from zf.runtime.recovery_signal_gate import (
+            outer_recovery_mutation_blocked,
+            record_recovery_signal,
         )
+
+        _stall_events = event_log.read_all()
+        _stall_blocked, _stall_blocked_by, _stall_detail = outer_recovery_mutation_blocked(
+            state_dir, _stall_events, source="stall_detector",
+        )
+        if _stall_blocked:
+            record_recovery_signal(
+                event_writer,
+                source="stall_detector",
+                reason="stall_recovery_suppressed",
+                blocked_by=_stall_blocked_by,
+                detail=_stall_detail,
+                events=_stall_events,
+            )
+            stall_recovery = False
+        else:
+            stall_recovery = _emit_stall_recoveries(
+                event_log=event_log,
+                writer=event_writer,
+                state_dir=state_dir,
+                config=config,
+            )
         remediation_shadow = _run_remediation_shadow(
             orchestrator=orchestrator,
             event_log=event_log,
@@ -593,10 +632,30 @@ def run_standard_tick_services(
             )
             stillness_state_label = _report.state
             if _report.state == "stalled":
-                _emitted = emit_stalled_and_redrive(
-                    event_writer, _st_events, _report,
+                from zf.runtime.recovery_signal_gate import (
+                    outer_recovery_mutation_blocked,
+                    record_recovery_signal,
                 )
-                stillness_redriven = _emitted.get("redriven", 0)
+
+                _st_blocked, _st_blocked_by, _st_detail = outer_recovery_mutation_blocked(
+                    state_dir, _st_events, source="stillness_auditor",
+                )
+                if _st_blocked:
+                    record_recovery_signal(
+                        event_writer,
+                        source="stillness_auditor",
+                        reason=_report.reason or "stalled_suppressed",
+                        blocked_by=_st_blocked_by,
+                        detail={**_st_detail, "pending_digest": _report.pending_digest},
+                        events=_st_events,
+                        fingerprint=f"stillness:{_st_blocked_by}:{_report.pending_digest}",
+                    )
+                    stillness_redriven = 0
+                else:
+                    _emitted = emit_stalled_and_redrive(
+                        event_writer, _st_events, _report,
+                    )
+                    stillness_redriven = _emitted.get("redriven", 0)
             # 恢复案卷:三表对账矛盾投影,供 RM resident 裁决
             try:
                 import yaml as _yaml

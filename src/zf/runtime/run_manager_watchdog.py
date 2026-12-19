@@ -20,9 +20,12 @@ from zf.core.events.writer import EventWriter
 from zf.runtime.terminal_events import latest_quiescent_run_terminal
 
 DEFAULT_PROJECTION_STALE_SECONDS = 600
+DEFAULT_MAX_RESIDENT_RESTARTS = 2
+DEFAULT_RESIDENT_RESTART_COOLDOWN_SECONDS = 300.0
 
 RUN_MANAGER_UNHEALTHY = "run.manager.unhealthy"
 RUN_MANAGER_RESIDENT_RESTART_REQUESTED = "run.manager.resident.restart_requested"
+RUN_MANAGER_RESIDENT_RESTART_EXHAUSTED = "run.manager.resident.restart_exhausted"
 RUN_MANAGER_SOURCE_REPAIR_DISPATCH_REQUESTED = "run.manager.source_repair.dispatch_requested"
 RUN_MANAGER_TICK_STARTED = "run.manager.tick.started"
 RUN_MANAGER_TICK_COMPLETED = "run.manager.tick.completed"
@@ -55,6 +58,8 @@ def run_manager_watchdog_tick(
     max_projection_stale_seconds: float = DEFAULT_PROJECTION_STALE_SECONDS,
     tick_failure_threshold: int = 3,
     resident_probe: Callable[[], dict[str, Any]] | None = None,
+    max_resident_restarts: int = DEFAULT_MAX_RESIDENT_RESTARTS,
+    resident_restart_cooldown_seconds: float = DEFAULT_RESIDENT_RESTART_COOLDOWN_SECONDS,
 ) -> RunManagerWatchdogResult:
     state_dir = Path(state_dir)
     now = now or datetime.now(timezone.utc)
@@ -82,10 +87,34 @@ def run_manager_watchdog_tick(
         fingerprint = f"run-manager:{reason}:{detail.get('fingerprint_hint', '')}"
         resident_dead = reason == "resident_pane_dead"
         previous = None
+        restart_attempt = 1
         if resident_dead:
-            previous = _resident_outage_event(events, fingerprint, _resident_instance_id(config))
-            if previous is not None and previous.type == RUN_MANAGER_RESIDENT_RESTART_REQUESTED:
-                continue
+            owner = _resident_instance_id(config)
+            previous, restart_events, exhausted = _resident_outage_state(events, fingerprint, owner)
+            if restart_events:
+                last_restart = restart_events[-1]
+                last_ts = _parse_ts(last_restart.ts)
+                elapsed = (now - last_ts).total_seconds() if last_ts is not None else 0.0
+                if len(restart_events) >= max(1, max_resident_restarts):
+                    if not exhausted and elapsed >= resident_restart_cooldown_seconds:
+                        writer.emit(
+                            RUN_MANAGER_RESIDENT_RESTART_EXHAUSTED,
+                            actor="run-manager-watchdog",
+                            causation_id=last_restart.id,
+                            payload={
+                                "schema_version": "run-manager.resident-restart.v1",
+                                "fingerprint": fingerprint,
+                                "reason": reason,
+                                "instance_id": owner,
+                                "attempts": len(restart_events),
+                                "max_attempts": max(1, max_resident_restarts),
+                                "state_dir": str(state_dir),
+                            },
+                        )
+                    continue
+                if elapsed < resident_restart_cooldown_seconds:
+                    continue
+                restart_attempt = len(restart_events) + 1
         elif _fingerprint_seen(events, fingerprint):
             continue
         unhealthy = previous or writer.emit(
@@ -118,6 +147,8 @@ def run_manager_watchdog_tick(
                     "instance_id": _resident_instance_id(config),
                     "restart_scope": "resident_only",
                     "first_tick_mode": "observe_only",
+                    "attempt": restart_attempt,
+                    "max_attempts": max(1, max_resident_restarts),
                 },
             )
             emitted_restart += 1
@@ -374,20 +405,41 @@ def _resident_response(event: ZfEvent) -> bool:
     }
 
 
-def _resident_outage_event(events: list[ZfEvent], fingerprint: str, owner: str) -> ZfEvent | None:
-    """The same dead slot gets one restart until its resident actually responds."""
+def _resident_outage_state(
+    events: list[ZfEvent],
+    fingerprint: str,
+    owner: str,
+) -> tuple[ZfEvent | None, list[ZfEvent], bool]:
+    """Track outage attempts since the resident last responded."""
+    previous_unhealthy: ZfEvent | None = None
+    restarts: list[ZfEvent] = []
+    exhausted = False
     for event in reversed(events):
         if event.actor == owner and _resident_response(event):
-            return None
-        if (event.origin in {"", "kernel"} and event.actor == "run-manager-watchdog"
-                and event.payload.get("fingerprint") == fingerprint
-                and event.type in {RUN_MANAGER_UNHEALTHY, RUN_MANAGER_RESIDENT_RESTART_REQUESTED}):
-            return event
-    return None
+            break
+        if (
+            event.origin in {"", "kernel"}
+            and event.actor == "run-manager-watchdog"
+            and isinstance(event.payload, dict)
+            and event.payload.get("fingerprint") == fingerprint
+        ):
+            if event.type == RUN_MANAGER_RESIDENT_RESTART_REQUESTED:
+                restarts.append(event)
+                if previous_unhealthy is None:
+                    previous_unhealthy = event
+            elif event.type == RUN_MANAGER_UNHEALTHY and previous_unhealthy is None:
+                previous_unhealthy = event
+            elif event.type == RUN_MANAGER_RESIDENT_RESTART_EXHAUSTED:
+                exhausted = True
+    restarts.reverse()
+    return previous_unhealthy, restarts, exhausted
 
 
 def _fingerprint_seen(events: list[ZfEvent], fingerprint: str) -> bool:
-    for event in reversed(events[-200:]):
+    """Deduplicate active-session watchdog alerts without a 200-event cliff."""
+    for event in reversed(events):
+        if event.type in {"loop.started", "session.started", "run.goal.quiescent.exited"}:
+            return False
         payload = event.payload if isinstance(event.payload, dict) else {}
         if str(payload.get("fingerprint") or "") != fingerprint:
             continue

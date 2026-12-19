@@ -27,6 +27,7 @@ def render_user_unit(*, project_root: Path, state_dir: Path, python: Path,
     cli = f'{executable} -m zf.cli.main'
     environment = environment or {}
     env = {'ZF_PROJECT_ROOT': str(root), 'ZF_STATE_DIR': str(state),
+           'ZF_HOST_AUTO_RESTART': '1',
            'PYTHONPATH': str(source_root.resolve() / 'src'),
            'PATH': str(python.absolute().parent) + ':' + environment.get('PATH', '/usr/bin:/bin')}
     # Only non-secret process-placement values are persisted. No inherited tokens.

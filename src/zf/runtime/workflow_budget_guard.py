@@ -98,6 +98,24 @@ def enforce_active_workflow_budgets(
                 getattr(runtime.config, "budget_fail_closed", False)
             ),
         )
+        if (
+            int(run_limits.get("max_provider_turns") or 0) > 0
+            or int(run_limits.get("max_diagnostic_runs") or 0) > 0
+        ):
+            from zf.runtime.rsi_budget_ledger import collect_hierarchical_budget
+
+            hierarchical = collect_hierarchical_budget(
+                runtime.state_dir,
+                events=events,
+                workflow_run_id=entry.run_id,
+                now_epoch=now,
+            )
+            measurement["provider_turns"] = hierarchical.provider_turns
+            measurement["diagnostic_runs"] = hierarchical.diagnostic_runs
+            measurement["hierarchical_tokens"] = hierarchical.total_tokens
+            measurement["hierarchical_sources"] = hierarchical.sources
+            if hierarchical.total_tokens > int(measurement.get("total_tokens") or 0):
+                measurement["total_tokens"] = hierarchical.total_tokens
         exceeded = _exceeded_dimensions(run_limits, measurement)
         if not exceeded:
             from zf.runtime.workflow_budget_status import emit_budget_warning
@@ -357,6 +375,8 @@ def _operation_limits(
                 limits["max_usage_samples"] = int(patch["max_usage_samples"])
             if redrive_operation_id == operation_id and "token_budget" in patch:
                 limits["token_budget"] = int(patch["token_budget"])
+            if redrive_operation_id == operation_id and "non_cache_token_budget" in patch:
+                limits["non_cache_token_budget"] = int(patch["non_cache_token_budget"])
     return limits
 
 
@@ -397,7 +417,10 @@ def _effective_run_limits(
         for key in (
             "timeout_seconds",
             "token_budget",
+            "non_cache_token_budget",
             "cost_budget_usd",
+            "max_provider_turns",
+            "max_diagnostic_runs",
         ):
             if key in patch:
                 candidate[key] = patch[key]
@@ -415,8 +438,14 @@ def _validated_limits(value: Mapping[str, Any]) -> dict[str, float | int]:
         raise ValueError("invalid timeout_seconds")
     if not 0 <= int(limits["token_budget"]) <= 100_000_000:
         raise ValueError("invalid token_budget")
+    if not 0 <= int(limits.get("non_cache_token_budget", 0)) <= 100_000_000:
+        raise ValueError("invalid non_cache_token_budget")
     if not 0 <= float(limits["cost_budget_usd"]) <= 10_000:
         raise ValueError("invalid cost_budget_usd")
+    if not 0 <= int(limits.get("max_provider_turns", 0)) <= 100_000:
+        raise ValueError("invalid max_provider_turns")
+    if not 0 <= int(limits.get("max_diagnostic_runs", 0)) <= 1_000:
+        raise ValueError("invalid max_diagnostic_runs")
     return limits
 
 
@@ -427,15 +456,28 @@ def _limits_dict(value: object) -> dict[str, float | int]:
         source = {
             "timeout_seconds": getattr(value, "timeout_seconds", 0.0),
             "max_usage_samples": getattr(value, "max_usage_samples", 0),
+            "max_provider_turns": getattr(value, "max_provider_turns", 0),
+            "max_diagnostic_runs": getattr(value, "max_diagnostic_runs", 0),
             "token_budget": getattr(value, "token_budget", 0),
+            "non_cache_token_budget": getattr(value, "non_cache_token_budget", 0),
             "cost_budget_usd": getattr(value, "cost_budget_usd", 0.0),
         }
-    return {
+    out: dict[str, float | int] = {
         "timeout_seconds": float(source.get("timeout_seconds", 0.0) or 0.0),
         "max_usage_samples": int(source.get("max_usage_samples", 0) or 0),
         "token_budget": int(source.get("token_budget", 0) or 0),
         "cost_budget_usd": float(source.get("cost_budget_usd", 0.0) or 0.0),
     }
+    non_cache_budget = int(source.get("non_cache_token_budget", 0) or 0)
+    if non_cache_budget:
+        out["non_cache_token_budget"] = non_cache_budget
+    max_turns = int(source.get("max_provider_turns", 0) or 0)
+    if max_turns:
+        out["max_provider_turns"] = max_turns
+    max_diag = int(source.get("max_diagnostic_runs", 0) or 0)
+    if max_diag:
+        out["max_diagnostic_runs"] = max_diag
+    return out
 
 
 def _has_limits(limits: Mapping[str, float | int]) -> bool:
@@ -536,8 +578,14 @@ def _exceeded_dimensions(
 ) -> list[str]:
     if not measurement.get("meter_available") and (
         float(limits.get("token_budget") or 0) > 0
+        or float(limits.get("non_cache_token_budget") or 0) > 0
         or float(limits.get("cost_budget_usd") or 0) > 0
         or float(limits.get("max_usage_samples") or 0) > 0
+    ):
+        return ["meter_unavailable"]
+    if (
+        float(limits.get("non_cache_token_budget") or 0) > 0
+        and measurement.get("non_cache_read_tokens") is None
     ):
         return ["meter_unavailable"]
     if (
@@ -550,7 +598,10 @@ def _exceeded_dimensions(
     checks = (
         ("wall_clock", "timeout_seconds", "elapsed_seconds"),
         ("usage_samples", "max_usage_samples", "usage_samples"),
+        ("provider_turns", "max_provider_turns", "provider_turns"),
+        ("diagnostic_runs", "max_diagnostic_runs", "diagnostic_runs"),
         ("tokens", "token_budget", "total_tokens"),
+        ("non_cache_tokens", "non_cache_token_budget", "non_cache_read_tokens"),
         ("usd", "cost_budget_usd", "total_usd"),
     )
     for dimension, limit_key, current_key in checks:

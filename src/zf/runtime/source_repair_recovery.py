@@ -126,6 +126,82 @@ def rollback_unstarted_repair(root: Path, receipt: dict[str, Any]) -> dict[str, 
             "base_commit": base, "reverted_commit": applied}
 
 
+def probe_and_rollback_failed_boot(
+    root: Path,
+    state_dir: Path,
+    receipt: dict[str, Any],
+    *,
+    read_events: Any | None = None,
+    writer: Any | None = None,
+    boot_timeout_seconds: float = 20.0,
+    poll_interval: float = 0.25,
+    process: Any | None = None,
+) -> dict[str, Any]:
+    """Wait for a matching ``loop.started`` boot receipt; auto-revert on failure.
+
+    If the restarted control plane exits before publishing a matching
+    ``runtime-load.v1`` receipt or fails to do so within
+    ``boot_timeout_seconds``, revert the applied repair commit cleanly via
+    ``rollback_unstarted_repair`` and record the rollback event.
+    """
+    import time
+    from zf.core.events.log import EventLog
+
+    deadline = time.monotonic() + max(0.0, float(boot_timeout_seconds))
+    failure_reason = "boot_probe_timeout"
+
+    def _load_events() -> list[ZfEvent]:
+        if read_events is not None:
+            return list(read_events())
+        try:
+            return EventLog(Path(state_dir) / "events.jsonl").read_all()
+        except Exception:
+            return []
+
+    while True:
+        events = _load_events()
+        if repaired_runtime_observed(state_dir, events, receipt):
+            return {
+                "status": "boot_verified",
+                "applied_commit": receipt.get("applied_commit", ""),
+            }
+        if process is not None:
+            exit_code = process.poll()
+            if exit_code is not None:
+                failure_reason = f"boot_process_exited:{exit_code}"
+                break
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(max(0.01, float(poll_interval)))
+
+    rollback = rollback_unstarted_repair(root, receipt)
+    event_type = (
+        "run.manager.repair.rollback.completed"
+        if rollback.get("status") == "reverted"
+        else "run.manager.repair.rollback.blocked"
+    )
+    if writer is not None:
+        try:
+            writer.emit(
+                event_type,
+                actor="run-manager",
+                payload={
+                    "schema_version": "source-repair.rollback.v1",
+                    "reason": failure_reason,
+                    "applied_commit": receipt.get("applied_commit", ""),
+                    "base_commit": receipt.get("base_commit", ""),
+                    "rollback": rollback,
+                },
+            )
+        except Exception:
+            pass
+    return {
+        "status": "rolled_back" if rollback.get("status") == "reverted" else "rollback_failed",
+        "reason": failure_reason,
+        "rollback": rollback,
+    }
+
+
 def repaired_runtime_observed(
     state_dir: Path | None, events: list[ZfEvent], receipt: dict[str, Any],
 ) -> bool:

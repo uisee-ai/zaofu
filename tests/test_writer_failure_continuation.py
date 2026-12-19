@@ -241,3 +241,157 @@ def test_only_direct_in_scope_history_can_continue(tmp_path, change):
     with pytest.raises(ValueError, match="writer continuation blocked"):
         _verify_checkout(tmp_path, manager.plan(role), "main", old["base_commit"],
                          _git(work, "rev-parse", "HEAD"), ["a.txt"])
+
+
+def test_verify_rejection_rework_allows_clean_published_writer_head(tmp_path):
+    """After Verify rejects a cleanly completed & published writer commit, rework must not deadlock."""
+    from types import SimpleNamespace
+    from zf.core.events import ZfEvent
+    from zf.runtime.workdirs import WorkdirManager
+    from zf.runtime.writer_failure_continuation import verified_writer_continuation
+
+    runtime, log, old, work, commit = _failed_writer(tmp_path)
+    # Replace prior writer failure with a clean published completion + downstream verify failure.
+    events_path = log.path
+    kept = [
+        e for e in log.read_all()
+        if e.type not in {"fanout.child.failed", "dev.blocked"}
+    ]
+    events_path.write_text("", encoding="utf-8")
+    for e in kept:
+        log.append(e)
+    log.append(ZfEvent(
+        type="task.ref.updated",
+        actor="zf-cli",
+        origin="kernel",
+        task_id="T1",
+        payload={"task_id": "T1", "source_commit": commit},
+    ))
+    log.append(ZfEvent(
+        type="fanout.child.completed",
+        actor="zf-cli",
+        origin="kernel",
+        task_id="T1",
+        payload={
+            "task_id": "T1",
+            "role_instance": "dev-1",
+            "stage_id": "prd-lanes-impl",
+            "source_commit": commit,
+        },
+    ))
+    log.append(ZfEvent(
+        type="fanout.child.failed",
+        actor="zf-cli",
+        origin="kernel",
+        task_id="T1",
+        payload={
+            "task_id": "T1",
+            "role_instance": "verify-1",
+            "stage_id": "prd-lanes-verify",
+            "reason": "semantic verdict: rejected",
+        },
+    ))
+
+    role = next(r for r in runtime.config.roles if r.instance_id == "dev-1")
+    manager = WorkdirManager(state_dir=runtime.state_dir, project_root=tmp_path, config=runtime.config)
+    ctx = SimpleNamespace(stage_id="prd-lanes-impl", fanout_id="fanout-rework-2", trigger_event_id="evt-t")
+    child = SimpleNamespace(child_id="dev-1-T1")
+    item = {"task_id": "T1", "rework_source": "test.failed", "resume_scope": "failed_children_only"}
+
+    # Clean HEAD matching published completion -> allowed to enter rework (returns {}).
+    assert verified_writer_continuation(
+        runtime, runtime.task_store.get("T1"), item, ctx, child, role, manager, "main"
+    ) == {}
+
+    # Unaccounted extra commit on top of published completion -> MUST still fail closed!
+    _commit(work, "a.txt", "unaccounted extra commit\n", "unaccounted")
+    with pytest.raises(ValueError, match="checkout changed without a sealed checkpoint"):
+        verified_writer_continuation(
+            runtime, runtime.task_store.get("T1"), item, ctx, child, role, manager, "main"
+        )
+
+
+def test_verify_rejection_rework_continues_from_published_writer_head(tmp_path):
+    """Post-verify rework preserves the clean published writer commit instead of resetting to base."""
+    runtime, log, old, work, commit = _failed_writer(tmp_path)
+    kept = [
+        e for e in log.read_all()
+        if e.type not in {"fanout.child.failed", "dev.blocked", "integration.failed", "human.escalate"}
+    ]
+    log.path.write_text("", encoding="utf-8")
+    for event in kept:
+        log.append(event)
+    runtime.event_writer.append(ZfEvent(
+        type="task.ref.updated",
+        actor="zf-cli",
+        origin="kernel",
+        task_id="TASK-1",
+        correlation_id="trace-1",
+        payload={"task_id": "TASK-1", "source_commit": commit, "task_ref": "task/TASK-1"},
+    ))
+    completed = runtime.event_writer.append(ZfEvent(
+        type="fanout.child.completed",
+        actor="zf-cli",
+        origin="kernel",
+        task_id="TASK-1",
+        correlation_id="trace-1",
+        payload={
+            "task_id": "TASK-1",
+            "fanout_id": old["fanout_id"],
+            "role_instance": "dev-1",
+            "stage_id": old["stage_id"],
+            "source_commit": commit,
+            "status": "completed",
+        },
+    ))
+    test_failed = runtime.event_writer.append(ZfEvent(
+        type="test.failed",
+        actor="zf-cli",
+        origin="kernel",
+        correlation_id="trace-1",
+        payload={
+            "pdd_id": "F-11111111",
+            "workflow_run_id": "trace-1",
+            "target_ref": "candidate/F-11111111",
+            "reason": "edge-case fix needed",
+        },
+    ))
+    runtime._set_worker_state("dev-1", "idle", reason="verify rejection rework", force=True)
+    rework_ready = runtime.event_writer.append(ZfEvent(
+        type="task_map.ready",
+        actor="zf-cli",
+        causation_id=test_failed.id,
+        correlation_id="trace-1",
+        payload={
+            "pdd_id": "F-11111111",
+            "workflow_run_id": "trace-1",
+            "trace_id": "trace-1",
+            "task_map_ref": old["task_map_ref"],
+            "task_map_generation": old["task_map_generation"],
+            "source_commit": old["base_commit"],
+            "candidate_base_commit": old["base_commit"],
+            "target_ref": "main",
+            "task_ids": ["TASK-1"],
+            "resume_scope": "failed_children_only",
+            "rework_source": "test.failed",
+            "rework_of": test_failed.id,
+            "rework_attempt": 1,
+            "rework_feedback": ["Fix edge case cleanly"],
+            "source": "run_manager_candidate_rework",
+        },
+    ))
+    offset = len(log.read_all())
+    runtime.run_once(events=[rework_ready])
+    emitted = log.read_all()[offset:]
+
+    retry, = [e.payload for e in emitted if e.type == "fanout.child.dispatched"]
+    assert _git(work, "rev-parse", "HEAD") == commit
+    assert (work / "a.txt").read_text(encoding="utf-8") == "committed partial implementation\n"
+    assert retry["handoff_kind"] == "published_task_rework_continuation"
+    assert retry["continuation_commit"] == commit
+    assert retry["continuation_source_event_id"] == completed.id
+    assert retry["target_ref"] == commit
+    assert retry["base_commit"] == old["base_commit"]
+    assert retry["contract_snapshot_digest"] == old["contract_snapshot_digest"]
+
+

@@ -172,6 +172,10 @@ def build_run_contract(
                     "cost_budget_usd",
                     0.0,
                 ) or 0.0),
+                **({"max_provider_turns": int(getattr(getattr(getattr(config, "workflow", None), "run_limits", None), "max_provider_turns", 0) or 0)}
+                   if int(getattr(getattr(getattr(config, "workflow", None), "run_limits", None), "max_provider_turns", 0) or 0) else {}),
+                **({"max_diagnostic_runs": int(getattr(getattr(getattr(config, "workflow", None), "run_limits", None), "max_diagnostic_runs", 0) or 0)}
+                   if int(getattr(getattr(getattr(config, "workflow", None), "run_limits", None), "max_diagnostic_runs", 0) or 0) else {}),
             },
         },
         "config": {

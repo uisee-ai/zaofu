@@ -912,6 +912,22 @@ def run(args: argparse.Namespace) -> int:
     if scope_guard_exit:
         return scope_guard_exit
 
+    # CD-03: detect consecutive identical tool calls & readonly spin streaks.
+    try:
+        from zf.runtime.hook_loop_detector import observe_hook_tool_call
+
+        observe_hook_tool_call(
+            state_dir=state_dir,
+            event_writer=event_writer,
+            event_type=args.event,
+            actor=actor,
+            event_payload=guard_payload,
+            causation_id=causation_id,
+            task_id=_active_task_id_for_actor(event_log, actor),
+        )
+    except Exception:
+        pass
+
     # 6. ZF-PWF-STOP-GUARD-001 (doc 41 §4.5): for `provider.stop.check`
     # events, evaluate task gates and return exit 2 (block) when
     # required gates are missing. Audit event was already emitted in
@@ -929,6 +945,22 @@ def run(args: argparse.Namespace) -> int:
             # than blocking forever — the kernel discriminator still
             # provides post-hoc enforcement.
             return 0
+
+    if args.event in {
+        "worker.context.precompact",
+        "worker.context.postcompact",
+        "codex.hook.session_start",
+        "claude.hook.session_start",
+    }:
+        from zf.runtime.compaction_continuity import emit_compaction_continuity_output
+
+        emit_compaction_continuity_output(
+            state_dir=state_dir,
+            event_type=args.event,
+            actor=actor,
+            raw_payload=payload,
+            task_id=_active_task_id_for_actor(event_log, actor),
+        )
 
     return 0
 

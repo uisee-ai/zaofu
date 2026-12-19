@@ -116,6 +116,11 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         action="store_true",
         help=argparse.SUPPRESS,
     )
+    parser.add_argument(
+        "--host-restart",
+        action="store_true",
+        help="Mark startup as an automated host/supervisor restart (preserves blocked_human and safe-halt pause)",
+    )
     parser.set_defaults(func=run)
 
 
@@ -234,6 +239,18 @@ def _write_claude_hook_settings(state_dir: Path) -> None:
                     "command": (
                         f"{zf_cli_cmd()} hook-recv --event worker.context.precompact "
                         f"--state-dir {state_dir_arg}"
+                    ),
+                }],
+            }],
+            # Post-compaction SessionStart continuity anchor: re-injects Active task,
+            # contract scope, and verification gates immediately after compaction.
+            "SessionStart": [{
+                "matcher": "compact",
+                "hooks": [{
+                    "type": "command",
+                    "command": (
+                        f"{zf_cli_cmd()} hook-recv --event worker.context.postcompact "
+                        f"--backend claude-code --state-dir {state_dir_arg}"
                     ),
                 }],
             }],
@@ -795,6 +812,8 @@ def run(args: argparse.Namespace) -> int:
     skip_workflow_inspect = getattr(args, "skip_workflow_inspect", False)
     simulation = getattr(args, "simulation", False)
     control_plane_only = getattr(args, "control_plane_only", False)
+    if getattr(args, "host_restart", False):
+        os.environ["ZF_HOST_AUTO_RESTART"] = "1"
     legacy_foreground = getattr(args, "foreground", False)
     if legacy_foreground:
         print(

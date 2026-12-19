@@ -118,6 +118,9 @@ def _command(policy: BrowserConfig, engine: str, name: str):
         "-v",
         f"{DRIVER}:/app/zf-board.cjs:ro",
     ]
+    probe_path = DRIVER.with_name("browser_metrics_probe.js")
+    if probe_path.is_file():
+        args.extend(["-v", f"{probe_path}:/app/browser_metrics_probe.js:ro"])
     if policy.container_engine == "docker":
         # Playwright v1.61.0 utils/docker/seccomp_profile.json (Microsoft, Apache-2.0).
         # Chromium needs namespace creation to keep its own sandbox enabled.
@@ -272,3 +275,94 @@ def run_check(policy, engine, files, deadline, cancelled, attempt, provider=None
         if not valid_proof(scenario, steps):
             raise Blocked("Incomplete board proof")
     attempt["status"] = "passed"
+
+
+def ui_quality_summary(steps: list[dict]) -> dict:
+    """Aggregate deterministic UI layout & PAINTED probe results across steps.
+
+    Preserves ``unknown`` status if any probe timed out or crashed instead of
+    converting infrastructure failure into a product-defect verdict.
+    """
+    probed = [step.get("uiMetrics") for step in steps if isinstance(step.get("uiMetrics"), dict)]
+    if not probed:
+        return {"status": "not_probed", "issues": [], "steps_probed": 0, "min_painted_ratio": None}
+    unknowns = [item for item in probed if item.get("status") != "ok"]
+    if unknowns:
+        first = unknowns[0]
+        return {
+            "status": "unknown",
+            "failure_stage": first.get("failure_stage", "browser_probe"),
+            "exception_type": first.get("exception_type", "UnknownProbeError"),
+            "error": first.get("error", ""),
+            "issues": [],
+            "steps_probed": len(probed),
+            "min_painted_ratio": None,
+        }
+    issues = sorted({issue for item in probed for issue in (item.get("issues") or [])})
+    ratios = [
+        float(item["painted_ratio"])
+        for item in probed
+        if isinstance(item.get("painted_ratio"), (int, float))
+    ]
+    return {
+        "status": "failed" if issues else "passed",
+        "issues": issues,
+        "steps_probed": len(probed),
+        "min_painted_ratio": min(ratios) if ratios else 1.0,
+        "metrics_by_step": [item.get("metrics") or {} for item in probed],
+    }
+
+
+_BROWSER_RESOURCE_GATE = None
+
+
+def _browser_resource_gate():
+    global _BROWSER_RESOURCE_GATE
+    if _BROWSER_RESOURCE_GATE is None:
+        from zf.runtime.live_preflight import DualResourceGate
+
+        _BROWSER_RESOURCE_GATE = DualResourceGate(model_concurrency=4, verify_concurrency=1)
+    return _BROWSER_RESOURCE_GATE
+
+
+def run_ui_layout_probe(
+    policy: BrowserConfig,
+    files: dict[str, str],
+    *,
+    entry: str = "index.html",
+    engine: str = "playwright",
+    timeout_seconds: float = 35.0,
+) -> dict:
+    """Run one standalone containerized deterministic UI layout & PAINTED probe."""
+    from dataclasses import replace
+
+    probe_policy = replace(
+        policy,
+        recording="off",
+        journey={"entry": entry, "steps": []},
+    )
+    deadline = time.monotonic() + max(5.0, float(timeout_seconds))
+    try:
+        with _browser_resource_gate().acquire_verify(timeout=max(5.0, float(timeout_seconds))):
+            with session(probe_policy, engine, files, deadline, lambda: False) as (hello, exchange):
+                result = exchange("ui_probe")
+                summary = ui_quality_summary([result])
+                return {
+                    "engine": engine,
+                    "image": hello.get("image", ""),
+                    "startup_ms": hello.get("startup_ms", 0),
+                    "ui_metrics": result.get("uiMetrics") or {},
+                    "summary": summary,
+                    "data_hash": result.get("dataHash", ""),
+                }
+    except (Blocked, TimeoutError) as exc:
+        return {
+            "engine": engine,
+            "summary": {
+                "status": "unknown",
+                "failure_stage": "browser_probe",
+                "exception_type": type(exc).__name__,
+                "error": str(exc),
+                "issues": [],
+            },
+        }

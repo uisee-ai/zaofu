@@ -434,6 +434,8 @@ def register(subparsers) -> None:
         "--inner-wait-timeout", type=int, default=900,
         help="(bypass mode) seconds to poll terminal done before declaring failed.",
     )
+    loop.add_argument("--fast-incident-triage", action="store_true",
+                      help="Run fast read-only deterministic incident triage instead of nested E2E.")
     loop.set_defaults(func=_run_loop)
 
     campaign = nested.add_parser(
@@ -915,61 +917,43 @@ def _run_loop(args) -> int:
         == parent_state_dir.resolve()
         else None
     )
-    output_dir = (
-        args.output_dir
-        if args.output_dir is not None
-        else parent_state_dir / "autoresearch" / "loop"
-    )
+    output_dir = args.output_dir if args.output_dir is not None else parent_state_dir / "autoresearch" / "loop"
     parent = context.config if parent_limits is not None else None
     reflect_backend, reflect_options = reflection_provider_options(
         args.reflect_backend, parent.runtime.run_manager if parent else None,
     )
     resources, budget = loop_resource_settings(args, parent_state_dir, parent)
     cfg = LoopConfig(
-        scenarios=list(args.scenarios),
-        worktree=args.worktree,
-        parent_state_dir=parent_state_dir,
-        max_iterations=args.max_iterations,
-        budget_usd=budget,
-        diagnostic_resources=resources,
+        scenarios=list(args.scenarios), worktree=args.worktree, parent_state_dir=parent_state_dir,
+        max_iterations=args.max_iterations, budget_usd=budget, diagnostic_resources=resources,
         token_budget=parent_limits.token_budget if parent_limits is not None else None,
-        role_provider_settings=parent_role_provider_settings(parent),
-        output_dir=output_dir,
-        reflect_backend=reflect_backend,
-        fix_wait_strategy=args.fix_wait_strategy,
-        fix_wait_timeout=args.fix_wait_timeout,
-        config_template=args.config_template,
-        screenshot_url=args.screenshot_url,
-        screenshot_docker_image=args.screenshot_docker_image,
-        screenshot_shot_js=args.screenshot_shot_js,
-        bypass_autoresearch=args.bypass_autoresearch,
-        yaml_template=args.yaml_template,
-        seed_text=args.seed_text,
-        expected_done=args.expected_done,
-        inner_wait_timeout=args.inner_wait_timeout,
-        review_gate=args.review_gate,
+        role_provider_settings=parent_role_provider_settings(parent), output_dir=output_dir,
+        reflect_backend=reflect_backend, fix_wait_strategy=args.fix_wait_strategy,
+        fix_wait_timeout=args.fix_wait_timeout, config_template=args.config_template,
+        screenshot_url=args.screenshot_url, screenshot_docker_image=args.screenshot_docker_image,
+        screenshot_shot_js=args.screenshot_shot_js, bypass_autoresearch=args.bypass_autoresearch,
+        yaml_template=args.yaml_template, seed_text=args.seed_text, expected_done=args.expected_done,
+        inner_wait_timeout=args.inner_wait_timeout, review_gate=args.review_gate,
         backlog_on_failure=args.backlog_on_failure,
+        fast_incident_triage=bool(getattr(args, "fast_incident_triage", False)),
     )
-    inner_fn = bypass_inner_run if args.bypass_autoresearch else _real_autoresearch_fn
+    from zf.autoresearch.incident_triage import resolve_fast_triage_runners
+    inner_fn, reflect_fn = resolve_fast_triage_runners(
+        cfg, bypass_autoresearch=args.bypass_autoresearch,
+        default_inner_fn=bypass_inner_run if args.bypass_autoresearch else _real_autoresearch_fn,
+        default_reflect_fn=partial(invoke_reflection_llm, **reflect_options),
+    )
     from zf.autoresearch.diagnosis_disposition import resident_loop_stop
     stop_disposition = resident_loop_stop(parent_state_dir, cfg.worktree, cfg.seed_text)
     result = run_loop(
-        cfg,
-        **({"stop_disposition": stop_disposition} if stop_disposition else {}),
-        autoresearch_fn=inner_fn,
-        eval_collector_fn=_real_eval_collector,
-        reflect_fn=partial(invoke_reflection_llm, **reflect_options),
-        git_head_fn=_real_git_head,
-        git_diff_fn=_real_git_diff,
-        backlog_fn=_real_backlog_reader,
+        cfg, **({"stop_disposition": stop_disposition} if stop_disposition else {}),
+        autoresearch_fn=inner_fn, eval_collector_fn=_real_eval_collector, reflect_fn=reflect_fn,
+        git_head_fn=_real_git_head, git_diff_fn=_real_git_diff, backlog_fn=_real_backlog_reader,
         wait_for_fix_fn=_real_wait_for_head_change,
         screenshot_fn=capture_kanban_screenshot if args.screenshot_url else None,
     )
-    print()
-    print(f"Loop final status: {result.final_status}")
-    print(f"Iterations: {result.iterations}")
-    print(f"Journal: {result.journal_path}")
-    print(f"Report:  {result.report_path}")
+    print(f"\nLoop final status: {result.final_status}\nIterations: {result.iterations}\n"
+          f"Journal: {result.journal_path}\nReport:  {result.report_path}")
     return 0 if result.final_status in {"done", "converged"} else 1
 
 

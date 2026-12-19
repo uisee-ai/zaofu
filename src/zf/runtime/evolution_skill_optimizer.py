@@ -167,6 +167,35 @@ class SkillOptimizationService:
             str(base["content"]),
             normalized_proposal["edits"],
         )
+        from zf.runtime.rsi_novelty_filter import check_candidate_novelty
+        from zf.runtime.rsi_regularizer import audit_candidate_overfitting
+
+        prior_digests = [
+            str(item.get("candidate_content_digest") or "")
+            for item in (state.get("rejection_buffer") or [])
+            if isinstance(item, Mapping)
+        ]
+        novelty = check_candidate_novelty(
+            base_content=str(base["content"]),
+            candidate_content=candidate_content,
+            edits=normalized_proposal["edits"],
+            prior_digests=prior_digests,
+        )
+        if not novelty["novel"]:
+            raise SkillOptimizerError(
+                f"Skill edit proposal rejected by novelty filter: {novelty['reason']}"
+            )
+        regularization = audit_candidate_overfitting(
+            base_content=str(base["content"]),
+            candidate_content=candidate_content,
+            epoch=next_epoch,
+            max_epochs=int(campaign["max_epochs"]),
+        )
+        if regularization["risk_level"] == "high":
+            rules = sorted({str(f.get("rule") or "") for f in regularization["findings"]})
+            raise SkillOptimizerError(
+                f"Skill edit proposal rejected by RRSI regularizer: {','.join(rules)}"
+            )
         candidate = validate_skill_candidate({
             **dict(campaign["candidate_metadata"]),
             "schema_version": "skill-candidate.v1",
@@ -204,6 +233,8 @@ class SkillOptimizationService:
             "proposal_ref": proposal_ref,
             "candidate_material_ref": material_ref,
             "candidate_content_digest": candidate["content_digest"],
+            "novelty": novelty,
+            "regularization": regularization,
             "status": "prepared",
         }
         step_ref = _write_sidecar(
@@ -393,11 +424,49 @@ class SkillOptimizationService:
                     "stop_reason": stop_reason,
                 },
             ))
+        from zf.runtime.rsi_pareto import (
+            ParetoScope,
+            build_rhi_pairwise_feedback,
+            update_pareto_frontier,
+        )
+
+        meta = campaign.get("candidate_metadata") if isinstance(campaign.get("candidate_metadata"), Mapping) else {}
+        pareto_scope = ParetoScope(
+            provider=str(meta.get("provider") or "generic"),
+            model_family=str(meta.get("model_family") or "generic"),
+            role=str(meta.get("target_role") or meta.get("role") or campaign.get("skill_name") or "generic"),
+            workflow_kind=str(meta.get("workflow_kind") or meta.get("task_family") or "generic"),
+        )
+        parent_metrics = {
+            "candidate_id": str(state["best_content_digest"])[:16],
+            "quality_score": float(state["best_total_score"]),
+            "latency_seconds": float(state.get("best_latency_seconds") or 0.0),
+            "input_tokens": int(state.get("best_input_tokens") or 0),
+            "gate_passed": True,
+            "critical_false_pass": 0,
+        }
+        cand_metrics = {
+            "candidate_id": str(step["step_id"])[:16],
+            "content_digest": candidate_digest,
+            "quality_score": float(normalized_evaluation["total_score"]),
+            "latency_seconds": float(evaluation.get("latency_seconds") or 0.0),
+            "input_tokens": int(evaluation.get("input_tokens") or 0),
+            "gate_passed": not blocking_regressions,
+            "critical_false_pass": len(blocking_regressions),
+        }
+        rhi_feedback = build_rhi_pairwise_feedback(parent=parent_metrics, candidate=cand_metrics)
+        pareto_outcome = update_pareto_frontier(
+            self.state_dir,
+            scope=pareto_scope,
+            record=cand_metrics,
+        )
         return {
             "selection": "accepted" if accepted else "rejected",
             "selection_reason": reason,
             "score_delta": delta,
             "blocking_regressions": blocking_regressions,
+            "rhi_feedback": rhi_feedback,
+            "pareto": pareto_outcome,
             "evaluation": normalized_evaluation,
             "evaluation_ref": evaluation_ref,
             "state": new_state,

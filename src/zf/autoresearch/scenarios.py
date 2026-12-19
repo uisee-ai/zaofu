@@ -184,7 +184,7 @@ SIMPLIFICATION_AUDIT = AutoresearchScenario(
 INCIDENT_REPRODUCTION = AutoresearchScenario(
     name="incident-reproduction",
     expected_done=1,
-    timeout_seconds=7200,
+    timeout_seconds=1800,
     description="Reproduce the referenced incident in isolation and verify a bounded repair.",
     seed_text=(
         "Diagnose the actual incident in the appended diagnostic context. Read its "

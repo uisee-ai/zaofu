@@ -7,6 +7,8 @@ const execute = promisify(execFile);
 const {createHash} = require('node:crypto');
 const {createInterface} = require('node:readline');
 const {join} = require('node:path');
+let metricsProbe = null;
+try { metricsProbe = require(join(__dirname, 'browser_metrics_probe.js')); } catch { metricsProbe = null; }
 
 
 let peak=0;
@@ -158,11 +160,31 @@ async function staticStep(op, click, fill){
   const matched=action==='expect' && row.visible && row.text===value;
   const ok=action==='expect'?matched:action==='reload'||before.visible;
   const png=await capture();
+  const uiMetrics = input.collect_ui_metrics && metricsProbe
+    ? await metricsProbe.evaluateUiMetrics(expr => isPW ? page.evaluate(expr) : ab('eval', expr).then(r => r.result))
+    : undefined;
   return {op,action,ok,matched,items:row.visible?1:0,owner:'',status:'',
+    ...(uiMetrics ? {uiMetrics} : {}),
     dataHash:createHash('sha256').update(Buffer.from(png,'base64')).digest('hex'),png};
 }
 
 async function act(op) {
+  if (op === 'ui_probe') {
+    const uiMetrics = metricsProbe
+      ? await metricsProbe.evaluateUiMetrics(expr => isPW ? page.evaluate(expr) : ab('eval', expr).then(r => r.result))
+      : { status: 'unknown', failure_stage: 'browser_probe', exception_type: 'ProbeUnavailable', metrics: {}, issues: [] };
+    const png = await capture();
+    return {
+      op,
+      ok: uiMetrics.status === 'ok',
+      uiMetrics,
+      items: 0,
+      owner: '',
+      status: uiMetrics.status,
+      dataHash: createHash('sha256').update(Buffer.from(png, 'base64')).digest('hex'),
+      png,
+    };
+  }
   const click = selector=> isPW ? page.locator(selector).click() : ab('click',selector);
   const fill = (selector,v)=>isPW ? page.locator(selector).fill(v) : ab('fill',selector,v);
   const select = (selector,v)=>isPW ? page.locator(selector).selectOption({label:v}) : ab('select',selector,v);
@@ -248,7 +270,7 @@ async function main(){
       }
       action=true;
       const step=await act(line);
-      if(!step.ok || line==='reload' || line==='step4'){
+      if(!step.ok || line==='reload' || line==='step4' || line==='ui_probe'){
         try{step.video=await finish(!step.ok);}catch(e){step.mediaError=true;}
         await shutdown();
         step.cgroupSampleMax=peak;
