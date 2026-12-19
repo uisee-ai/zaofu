@@ -61,7 +61,8 @@ export function channelFlow(detail: ChannelDetail | null, threadId: string, deli
   const workflows: Row[] = [...requests, ...results, ...runs];
   const inputs = (detail?.messages ?? detail?.recent_messages ?? [])
     .map((row) => row as Row)
-    .filter((row) => inThread(row, threadId) && (row.role === "user" || row.member_id === "operator"));
+    .filter((row) => inThread(row, threadId) && (row.role === "user" || row.member_id === "operator"
+      || (row.role === "system" && row.member_id === "zf-kernel" && (row.refs as Row | undefined)?.synthesis_repair_id)));
   const discussion = detail?.discussions?.[threadId];
   // A repair has its own message. The original requirement may still be pinned in the UI.
   const inputsById = new Map(inputs.map(row => [flowText(row.message_id) || flowText(row.event_id), row]));

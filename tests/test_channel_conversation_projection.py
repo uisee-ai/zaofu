@@ -186,6 +186,30 @@ def test_channel_conversation_compacts_internal_synthesis_repair_message(
     assert message["refs"]["synthesis_repair_revision"] == 2
 
 
+def test_conversation_retains_recovery_identity_without_the_repair_prompt(tmp_path: Path) -> None:
+    log = EventLog(tmp_path / "events.jsonl")
+    _append(log, "channel.created", {"name": "Recovery"})
+    _append(log, "channel.synthesis.repair.requested", {
+        "thread_id": "main", "request_id": "s1", "repair_id": "repair-2",
+        "prompt": "private repair details", "invalid_reply_ref": {"path": "private-ref"},
+    })
+    _append(log, "channel.message.posted", {
+        "message_id": "m1", "thread_id": "main", "role": "user", "member_id": "operator",
+        "refs": {"synthesis_request_id": "s1", "synthesis_repair_id": "repair-2"},
+    })
+    reply = {"request_id": "r1", "message_id": "m1", "target_member_id": "pm", "run_generation": 1}
+    _append(log, "channel.agent.reply.requested", reply)
+    _append(log, "channel.agent.reply.failed", {**reply, "failure_status": "delivery_unknown"})
+    _append(log, "channel.agent.reply.remediation.exhausted", reply)
+    page = project_channel_conversation(tmp_path, CHANNEL_ID)
+    request = page["synthesis_requests"][-1]
+    assert request["status"] == "failed"
+    assert request["request_id"] == page["messages"][0]["refs"]["synthesis_request_id"] == "s1"
+    assert request["repair_id"] == page["messages"][0]["refs"]["synthesis_repair_id"] == "repair-2"
+    assert request["recovery_reply_id"] == page["reply_requests"][0]["request_id"] == "r1"
+    assert "prompt" not in request and "invalid_reply_ref" not in request
+
+
 def test_channel_conversation_paginates_without_duplicates(tmp_path: Path) -> None:
     state_dir = tmp_path / ".zf"
     state_dir.mkdir()

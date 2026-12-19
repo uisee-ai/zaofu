@@ -229,7 +229,10 @@ def project_channel_conversation(
         "consensus": detail.get("consensus") or {},
         "syntheses": _compact_rows(detail.get("syntheses"), limit=8),
         "synthesis_requests": [
-            {key: row[key] for key in ("thread_id", "synthesis_event_id", "status", "reason", "contract_error")
+            {key: row[key] for key in (
+                "thread_id", "request_id", "repair_id", "recovery_reply_id",
+                "synthesis_event_id", "status", "reason", "contract_error",
+            )
              if key in row}
             for row in _compact_rows(detail.get("synthesis_requests"), limit=8)
         ],

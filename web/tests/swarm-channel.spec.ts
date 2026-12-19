@@ -176,7 +176,8 @@ test("Main Agent replays a reviewed board without dispatch and previews a scoped
 test("activity distinguishes a queued follow-up from the running synthesis on retry", async ({page})=>{
   const {errors,writes}=await installUiFixture(page);
   const channel = {channel_id:"ch-follow",name:"Recovery",status:"open",members:[],seq:1,
-    messages:[{message_id:"synth",thread_id:"main",role:"user",text:"Prepare draft",refs:{synthesis_request_id:"s1"}},
+    messages:[{message_id:"synth",thread_id:"main",role:"system",member_id:"zf-kernel",text:"Retrying synthesis",
+      refs:{synthesis_request_id:"s1",synthesis_repair_id:"repair-1"}},
       {message_id:"next",thread_id:"main",role:"user",text:"@pm Reply"}],
     reply_requests:[
       {request_id:"r1",message_id:"synth",thread_id:"main",target_member_id:"pm",status:"running",run_generation:2},
