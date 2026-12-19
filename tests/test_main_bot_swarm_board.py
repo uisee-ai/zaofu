@@ -23,7 +23,8 @@ def board(lab, monkeypatch, request):
 
     client, initial, _, cwd = lab
     combined = getattr(request, "param", "") == "combined"
-    writing = getattr(request, "param", "") == "write" or combined
+    quality = getattr(request, "param", "") == "quality"
+    writing = getattr(request, "param", "") == "write" or quality or combined
     design = getattr(request, "param", "") == "design"
     negotiate = getattr(request, "param", "") == "negotiate"
     coordinator_awake = threading.Event()
@@ -58,6 +59,8 @@ def board(lab, monkeypatch, request):
                  coordinator=pm, verifier=qa, mode="ask", goal="Design a contact import.")
     if writing:
         start.update(mode="execute", scopes={dev: dict(files=["next_id"], test="test_contact.py")})
+    if quality:
+        start["scopes"][dev]["files"].append("generate.py")
     if combined:
         start.update(integration_test="test_combined.py",
                      scopes={arch: dict(files=["arch.txt"], test="test_arch.py"),
@@ -104,7 +107,10 @@ def board(lab, monkeypatch, request):
             answer = json.dumps(dict(version=version, verdict="pass", author="Dev", evidence="Claimed success."))
         elif writing and who == "Dev" and stage in {"work", "revise"}:
             assert kw["permission_profile"] == "isolated_writer"
-            (cwd / "next_id").write_text("3" if stage == "revise" else "2")
+            (cwd / "next_id").write_text("3" if quality or stage == "revise" else "2")
+            if quality:
+                dead = "    raise NotImplementedError\n" if stage == "work" else ""
+                (cwd / "generate.py").write_text("def generate():\n    return 3\n" + dead)
         if stage == "verify":
             version = re.findall(r"Version: (sha256:[a-f0-9]+)", prompt)[-1]
             first = not writing and not negotiate and sum(c[0] == "verify" for c in calls) == 1
@@ -224,7 +230,7 @@ def test_board_refuses_checkout_drift(board):
     assert not calls
 
 
-@pytest.mark.parametrize("board", ["write"], indirect=True)
+@pytest.mark.parametrize("board", ["write", "quality"], indirect=True)
 def test_writer_reruns_a_confirmed_check_on_the_repaired_version(board):
     client, start, scope, calls, ticks, _ = board
     author = next(iter(start["scopes"]))
@@ -254,10 +260,15 @@ def test_writer_reruns_a_confirmed_check_on_the_repaired_version(board):
         time.sleep(.05)
     run = _read(client, scope)
     assert run["phase"] == "reviewed", (run["reason"], run["posts"][-1], [c[:2] for c in calls])
-    assert [r["status"] for r in confirmed] == ["failed", "passed"]
-    assert confirmed[0]["tree"] != confirmed[1]["tree"]
-    assert confirmed[1]["previous_failure_id"] == confirmed[0]["id"]
     reviews = [p for p in run["posts"] if "evidence" in p]
+    if "generate.py" in start["scopes"][author]["files"]:
+        assert [r["status"] for r in confirmed] == ["passed", "passed"]
+        assert "generate.py:3 unreachable" in reviews[0]["quality"][0]
+        assert "quality" not in reviews[1]
+    else:
+        assert [r["status"] for r in confirmed] == ["failed", "passed"]
+        assert confirmed[1]["previous_failure_id"] == confirmed[0]["id"]
+    assert confirmed[0]["tree"] != confirmed[1]["tree"]
     assert [p["verdict"] for p in reviews] == ["revise", "pass"]
     assert [p["evidence"]["id"] for p in reviews] == [r["id"] for r in confirmed]
     assert confirmed[0]["artifact_ref"] in next(c[2] for c in calls if c[0] == "revise")

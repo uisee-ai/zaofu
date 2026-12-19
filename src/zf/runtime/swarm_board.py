@@ -37,7 +37,7 @@ def progress(run: dict) -> dict:
         questions_left=MAX_QUESTIONS - sum(p["stage"] in ("peer", "coordinate") for p in posts),
         authors={run["names"][a]: dict(
             verified=a in run["verified"],
-            pending=[p["stage"] for p in posts if p["state"] != "answered"
+            pending=[p["stage"] for p in posts if p["state"] != "answered" and not p.get("superseded")
                      and a in (p["sender"], p["target"], p.get("owner"))],
             revisions_left=MAX_REVISIONS - sum(p["stage"] == "revise" and p["target"] == a for p in posts),
             interventions_left=MAX_INTERVENTIONS - sum(p["stage"] == "coordinate" and p.get("owner") == a
@@ -70,6 +70,8 @@ def enqueue(run: dict, stage: str, sender: str, target: str, body: str, *, ref: 
         raise ValueError("Board turn budget exhausted.")
     item = dict(number=len(posts) + 1, stage=stage, sender=sender, target=target,
                 body=body, ref=ref, state="queued")
+    if run.get("revision"):
+        item["revision"] = run["revision"]
     posts.append(item)
     transition(run, item, "queued")
     return item
@@ -77,7 +79,8 @@ def enqueue(run: dict, stage: str, sender: str, target: str, body: str, *, ref: 
 
 def prompt(run: dict, post: dict) -> str:
     stage = post["stage"]
-    names = [run["names"][m] for m in run["authors"]]
+    subset = post.get("assign", run["authors"]) if stage == "plan" else run["authors"]
+    names = [run["names"][m] for m in subset]
     rule = {
         "plan": 'Split the goal among ALL authors. Each brief must state scope, exclusions and a testable '
                 'done condition. Return only JSON {"assignments":{"exact author name":"brief"}}. '
@@ -115,6 +118,9 @@ def prompt(run: dict, post: dict) -> str:
                    'preserve concrete examples. Avoid a recap of assignments or review activity. Include '
                    'evidence limits and risks. Never claim acceptance, merge or execution without evidence.',
     }[stage]
+    if stage == "work" and run.get("mode") == "ask":
+        rule += (" If waiting for another contribution with no work possible, reply with "
+                 "'@standby ' followed by the missing input. Do not use this for a finished delivery.")
     if stage == "coordinate" and post.get("repair"):
         rule = (('QA rejected two versions. Resolve the conflict before the final permitted revision. '
                  if post["repair"] == "last" else 'Resolve the cross-author conflict raised by QA. ') +
@@ -138,7 +144,7 @@ def prompt(run: dict, post: dict) -> str:
     history = []
     prior = run["posts"][:post["number"]-1] if stage != "summary" else []
     for row in reversed(prior):
-        if row["state"] != "answered":
+        if row["state"] != "answered" or row.get("superseded"):
             continue
         if stage == "coordinate" and row["stage"] != "verify":
             continue
@@ -152,8 +158,17 @@ def prompt(run: dict, post: dict) -> str:
         f"Keep the total response under {1100 if stage in ('work','revise','integrate') else 1900} characters.\n"
         f"{rule}\nAuthors: {json.dumps(names, ensure_ascii=False)}\nGoal: {run['goal']}\n"
     )
+    if run.get("revision"):
+        prefix += "Current goal revision " + str(run["revision"]) + " replaces earlier instructions.\n"
     if stage == "plan":
-        limits = {run["names"][mid]: spec for mid, spec in run.get("scopes", {}).items()}
+        if "assign" in post:
+            retained = [run["names"][mid] for mid in run["verified"]]
+            prefix += f"Only plan the listed authors. Already verified and out of scope: {json.dumps(retained)}.\n"
+            replacement = run["changes"][-1].get("replacement")
+            if replacement:
+                old, new = (run["names"][replacement[k]] for k in ("previous", "current"))
+                prefix += f"{new} takes over {old}'s scope in a fresh thread. Restate the full assignment.\n"
+        limits = {run["names"][mid]: spec for mid, spec in run.get("scopes", {}).items() if mid in subset}
         if limits:
             prefix += f"Authorized files and fixed regression per writer: {json.dumps(limits)}. Other roles read only.\n"
     elif stage == "coordinate":
@@ -268,7 +283,7 @@ def _reject(run: dict, review: dict, findings: str) -> None:
     last = remaining["revisions_left"] == 1
     conflict = review.get("needs_coordinator") or any(
         p.get("verdict") == "revise" and p["stage"] == "verify" and p["sender"] != author
-        and p["sender"] not in run["verified"] for p in run["posts"]
+        and not p.get("superseded") and p["sender"] not in run["verified"] for p in run["posts"]
     )
     reserve = 4 + int(bool(run.get("integration")))
     if ((last or conflict) and remaining["interventions_left"] > 0
@@ -292,12 +307,16 @@ def answer_post(run: dict, row: dict, raw: str) -> None:
         assignments = plan.get("assignments")
         if run.get("design") == "risk":
             run["profiles"] = swarm_design.select_profiles(plan)
-        if not isinstance(assignments, dict) or set(assignments) != {run["names"][a] for a in run["authors"]}:
+        selected = row.get("assign", run["authors"])
+        if not isinstance(assignments, dict) or set(assignments) != {run["names"][a] for a in selected}:
             raise ValueError("The plan must assign every selected author exactly once.")
-        run["briefs"] = {a: _text(assignments[run["names"][a]], 500) for a in run["authors"]}
-        for author, brief in run["briefs"].items():
+        briefs = {a: _text(assignments[run["names"][a]], 500) for a in selected}
+        run.setdefault("briefs", {}).update(briefs)
+        for author, brief in briefs.items():
             enqueue(run, "work", target, author, brief, ref=row["number"])
-        body = "\n".join(f"@{run['names'][a]} {b}" for a, b in run["briefs"].items())
+        body = "\n".join(f"@{run['names'][a]} {b}" for a, b in briefs.items())
+    elif stage == "work" and run.get("mode") == "ask" and body.startswith("@standby "):
+        row["waiting"] = _text(body[len("@standby "):], 500)
     elif stage in DELIVERIES:
         before = len(run["posts"])
         _questions(run, row, body)
@@ -352,7 +371,7 @@ def answer_post(run: dict, row: dict, raw: str) -> None:
         draft, findings = swarm_design.review(run, row, decision)
         if row["verdict"] == "pass":
             run.update(phase="reviewed", summary=draft["answer"])
-        elif sum(p["stage"] == "draft" for p in run["posts"]) > MAX_REVISIONS:
+        elif sum(p["stage"] == "draft" and not p.get("superseded") for p in run["posts"]) > MAX_REVISIONS:
             run.update(phase="blocked", reason="Design revision budget exhausted. Inspect the remaining blockers.")
         else:
             repair = enqueue(run, "draft", target, run["coordinator"],
@@ -369,12 +388,20 @@ def answer_post(run: dict, row: dict, raw: str) -> None:
 def advance(run: dict) -> None:
     """Advance each delivery once its own dependencies settle. Join only at summary."""
     posts = run["posts"]
-    if run["phase"] != "pending":
+    if run["phase"] != "pending" or run.get("pause"):
+        return
+    if run.get("replan"):
+        if any(p["state"] in ("running", "reserved") for p in posts):
+            return
+        selected = run.pop("replan")
+        plan = enqueue(run, "plan", "", run["coordinator"], run["goal"])
+        plan["assign"] = selected
         return
     for author in run["authors"]:
         if author in run["verified"]:
             continue
-        result = next((p for p in reversed(posts) if p["target"] == author and p["stage"] in DELIVERIES), None)
+        result = next((p for p in reversed(posts) if p["target"] == author and p["stage"] in DELIVERIES
+                       and not p.get("superseded")), None)
         if not result or result["state"] != "answered":
             continue
         ref = result["number"]
@@ -383,6 +410,8 @@ def advance(run: dict) -> None:
         replies = [p for p in posts if (p["stage"] == "peer" and p["ref"] == ref) or p.get("root") == ref]
         if any(p["state"] != "answered" for p in replies):
             continue
+        if result.get("waiting") and not replies:
+            continue
         if replies:
             answers = "\n".join(f"@{run['names'][p['target']]}: {p['answer'][:400]}" for p in replies
                                 if p["stage"] in ("peer", "assist") or p.get("decision") == "guide")
@@ -390,14 +419,25 @@ def advance(run: dict) -> None:
                     run["briefs"][author] + "\n" + answers[:1600], ref=ref)
         else:
             enqueue(run, "verify", author, run["verifier"], "", ref=ref)
-    if (len(run["verified"]) == len(run["authors"]) and all(p["state"] == "answered" for p in posts)
-            and not any(p["stage"] in ("summary", "draft") for p in posts)):
+    if not all(p["state"] == "answered" or p.get("superseded") for p in posts):
+        return
+    # No runnable turn, pending approval or live provider. Wake one coordinator
+    # per unresolved standby. Its queued post suppresses repeat ticks.
+    if len(run["verified"]) < len(run["authors"]):
+        waiting = next((p for p in posts if p.get("waiting") and not p.get("superseded")
+                        and not p.get("wake") and p["target"] not in run["verified"]), None)
+        if waiting:
+            wake = _ask_coordinator(run, waiting, waiting["target"], waiting["waiting"], waiting["number"])
+            wake["monitor"] = True
+            waiting["wake"] = wake["number"]
+        return
+    if not any(p["stage"] in ("summary", "draft") and not p.get("superseded") for p in posts):
         # Spend the available prompt space on current evidence. Earlier revisions
         # must not displace the reviewed text or reintroduce rejected decisions.
         lines = []
         if run.get("integration"):
             candidate = next((p for p in reversed(posts) if p["stage"] == "team_verify"
-                              and p.get("versions") == run["verified"]), None)
+                              and not p.get("superseded") and p.get("versions") == run["verified"]), None)
             if not candidate:
                 review = enqueue(run, "team_verify", run["coordinator"], run["verifier"], "")
                 review["versions"] = dict(run["verified"])

@@ -5,7 +5,7 @@ import type { WebChatInteraction } from "../../api/types";
 import { useUiPreferences } from "../../app/UiPreferences";
 
 export type SwarmLink = {
-  id:string; label:string; topic:string; channel:string; parent:string; roster:string[]; archived:string;
+  id:string; label:string; topic:string; channel:string; parent:string; roster:string[]; archived:string; phase?:string;
 };
 export type SwarmTarget = {project:string; parent:string; member:string; turn:string; approval?:string};
 export type TeamSection = "members" | "agenda" | "browser" | "feed";
@@ -45,7 +45,8 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
   const current = useRef(scope);
   current.current = scope;
   const [feed, setFeed] = useState<{scope: string; members: Member[]; swarms:SwarmLink[]; groups: Group[]; goals: RepairGoal[]; agenda:Schedule[]}>();
-  const [proposal, propose] = useState<{scope:string; text:string; nonce:string}>();
+  const [proposal, propose] = useState<{scope:string; text:string; nonce:string; intent:"review"|"launch"|"update"}>();
+  const [opened, openSwarm] = useState<{scope:string; id:string}>();
   const [modal, show] = useState<{scope: string; value: Comparison}>();
   const [page, navigate] = useState<{scope:string; section:TeamSection}>({scope,section:"members"});
   const visit = (section:TeamSection) => {
@@ -144,11 +145,15 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
     // A network failure after dispatch must not launch a second turn on retry.
     const key = JSON.stringify([scope, body]);
     if (request.current?.key !== key) request.current = { key, id: teamRequestId() };
-    const reply = await mbFetch<{ok: boolean; reason?: string; member?:string}>(project, path, {
+    const reply = await mbFetch<{ok: boolean; reason?: string; member?:string; link?:{swarm:string}}>(project, path, {
       method: "POST", body: { ...body, request_id: request.current.id },
     });
     request.current = undefined;
     if (!reply.ok) throw new Error(reply.reason || "Team action failed.");
+    if (body.action==="swarm_launch" && reply.link && current.current===scope) {
+      openSwarm({scope,id:reply.link.swarm});
+      propose(undefined);
+    }
     if ((body.action==="interview" || body.action==="dispatch") && reply.member && current.current===scope) {
       pin({scope,member:reply.member,turn:""});
       visit("members");
@@ -159,9 +164,10 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
   }));
   return { members, swarms:feed?.scope===scope ? feed.swarms : [], goals, agenda, approvals, act, refresh, stop, running, path, project, parent,
     swarmDraft: proposal?.scope === scope ? proposal : undefined,
-    suggestSwarm: (text:string) => {
+    openedSwarm: opened?.scope===scope ? opened.id : undefined,
+    suggestSwarm: (text:string, intent:"review"|"launch"|"update"="review") => {
       if (current.current !== scope) return;
-      propose({scope, text:text.trim().replace(/^[@/]swarm\s+/i,""), nonce:teamRequestId()});
+      propose({scope, intent, text:text.trim().replace(/^[@/]swarm\s+/i,""), nonce:teamRequestId()});
       visit("members");
     },
     clearSwarmDraft: () => propose(undefined),
@@ -174,6 +180,16 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
 }
 
 export type AgentTeam = ReturnType<typeof useAgentTeam>;
+
+// Parse a local draft only. Sharing and dispatch require a separate confirmation.
+export function swarmCommand(team:AgentTeam, text:string) {
+  const command = text.match(/^\/swarm(?:\s+(update|change|调整|更新))?(?:\s+([\s\S]+))?$/i);
+  if (command) return {text:command[2] || "", intent:command[1] ? "update" as const : "launch" as const};
+  if (team.swarms.some(s=>s.phase==="pending") && /swarm/i.test(text)
+      && /^(新要求|调整|修改|更改|更新|change\b|update\b|revise\b)/i.test(text)) {
+    return {text,intent:"update" as const};
+  }
+}
 
 // Focus the original card without triggering a decision. If it has expired,
 // show the recorded turn instead of navigating to a different pending action.

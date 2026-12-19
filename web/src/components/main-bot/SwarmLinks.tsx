@@ -6,6 +6,7 @@ import { type AgentTeam, useTeamText } from "./useAgentTeam";
 import { useSwarmTopic } from "../channel/ChannelSwarm";
 import { SwarmBoard } from "../channel/SwarmBoard";
 import type { MainBotWorkflowPreviewTarget } from "./types";
+import { SwarmLaunch, type LaunchOptions } from "./SwarmLaunch";
 import "./Swarm.css";
 
 export type OpenWorkflow = (target:MainBotWorkflowPreviewTarget)=>void;
@@ -21,7 +22,8 @@ function LinkedBoard({team, link, onWorkflow, keepOpen}: {
   if (!swarm) return <p>{rows ? l("请刷新关联。","Refresh the link.") : l("读取看板…","Loading board…")}</p>;
   return <section className="zs-drawer zs-main-board" data-testid="main-swarm-board">
     <SwarmBoard swarm={swarm} project={team.project} enabled refresh={refresh}
-      initialGoal={team.swarmDraft?.text} onStarted={()=>{keepOpen();team.clearSwarmDraft();}} onWorkflow={onWorkflow}/>
+      updateGoal={team.swarmDraft?.intent==="update" ? team.swarmDraft.text : undefined}
+      initialGoal={team.swarmDraft?.intent==="review" ? team.swarmDraft.text : undefined} onStarted={()=>{keepOpen();team.clearSwarmDraft();}} onWorkflow={onWorkflow}/>
   </section>;
 }
 
@@ -33,7 +35,7 @@ function topics(row?: ChannelSummary): string[] {
   return names.size ? Array.from(names) : ["main"];
 }
 
-export function SwarmLinks({team, onWorkflow}: {team: AgentTeam; onWorkflow:OpenWorkflow}) {
+export function SwarmLinks({team, onWorkflow, ...options}: LaunchOptions & {team: AgentTeam; onWorkflow:OpenWorkflow}) {
   const l = useTeamText();
   const [open, show] = useState(false);
   const [channels, setChannels] = useState<ChannelSummary[]>([]);
@@ -60,7 +62,9 @@ export function SwarmLinks({team, onWorkflow}: {team: AgentTeam; onWorkflow:Open
   const [expanded, expand] = useState<string>();
   const suggested = team.swarmDraft;
   useEffect(()=>{ if(suggested) expand(undefined); },[suggested]);
-  const focused = expanded ?? (suggested && active.length===1 ? active[0].id : "");
+  useEffect(()=>{ if(team.openedSwarm) expand(team.openedSwarm); },[team.openedSwarm]);
+  const candidates = suggested?.intent==="update" ? active.filter(s=>s.phase==="pending") : active;
+  const focused = expanded ?? (suggested && suggested.intent!=="launch" && candidates.length===1 ? candidates[0].id : "");
   if (!team.swarms.length && !available.length && !suggested) return null;
   function item(link: AgentTeam["swarms"][number]) {
     const params = new URLSearchParams({project:team.project, page:"channels", channel:link.channel,
@@ -88,9 +92,12 @@ export function SwarmLinks({team, onWorkflow}: {team: AgentTeam; onWorkflow:Open
   }
   return <section className="zs-bind" data-testid="swarm-links">
     {suggested && <div className="zs-confirm">
-      <strong>{l("来自 Main Agent 的建议","Main Agent suggestion")}</strong>
-      <p>{active.length ? l("选择团队，检查共享目标后再启动。","Choose a team and review the shared goal before starting.")
-        : l("请先派工并关联 3–8 位成员，至少两位只读。","Assign and link 3–8 members, including two reviewers.")}</p>
+      {suggested.intent==="update" ? <p>{candidates.length
+        ? l("在运行中的看板确认新目标。","Confirm the revised goal on an active board.")
+        : l("没有运行中的看板。请使用 /swarm 创建看板。","No active board. Use /swarm to start one.")}</p>
+        : suggested.intent==="launch" || !active.length ?
+          <SwarmLaunch key={suggested.nonce} team={team} {...options}/> :
+          <p>{l("选择团队，检查共享目标后再启动。","Choose a team and review the shared goal before starting.")}</p>}
       <button onClick={team.clearSwarmDraft}>{l("取消建议","Dismiss suggestion")}</button>
     </div>}
     {active.map(item)}

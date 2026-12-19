@@ -41,7 +41,7 @@ import { HandoffNotice, MainBotComposer } from "./MainBotComposer";
 import { CompareCandidates } from "./CompareCandidates";
 import { TeamPanel, TeamSummary } from "./TeamPanel";
 import { DecisionFocus } from "./DecisionFocus";
-import { useAgentTeam, useSwarmReturn, type SwarmTarget } from "./useAgentTeam";
+import { swarmCommand, useAgentTeam, useSwarmReturn, useTeamText, type SwarmTarget } from "./useAgentTeam";
 import { MainBotHeader } from "./MainBotHeader";
 import { MainBotRewindModal } from "./MainBotRewindModal";
 import { MainBotRightSurface } from "./MainBotRightSurface";
@@ -224,6 +224,7 @@ export function MainBotPage({
 
   const canSteer = !!activeTurn?.current_attempt_id && activeTurn.state === "running"
     && runtime?.capabilities?.native_steer === true;
+  const teamText = useTeamText();
   const team = useAgentTeam(projectId, effectiveThreadId,
     !!activeThread?.has_team || !!swarmTarget || (rightOpen && rightTab === "team"), loadOverview);
   useSwarmReturn(team, activeThread ? swarmTarget : undefined, shell,
@@ -437,22 +438,16 @@ export function MainBotPage({
     }
   };
 
-  // Compact & Clear handlers
+  const addDivider = (dividerKind:"compact"|"clear", content="", key=String(Date.now())) => {
+    setLocalDividers(prev => [...prev, {
+      id: dividerKind+"-"+key, role: "system", content, ts: new Date().toISOString(),
+      state: "completed", parts: [], dividerKind,
+    }]);
+  };
   const handleCompact = async (instructions = "") => {
     try {
       const res = await compactMainBotThread(projectId, effectiveThreadId, { instructions });
-      setLocalDividers((prev) => [
-        ...prev,
-        {
-          id: `compact-${res.summary_id || Date.now()}`,
-          role: "system",
-          content: res.summary,
-          ts: new Date().toISOString(),
-          state: "completed",
-          parts: [],
-          dividerKind: "compact",
-        },
-      ]);
+      addDivider("compact", res.summary, res.summary_id || undefined);
       await loadRuntime();
       flashStatus(`Compacted ${res.covered_count} message(s) · provider sessions reset`);
     } catch (err) {
@@ -463,18 +458,7 @@ export function MainBotPage({
   const handleClear = async () => {
     try {
       await clearMainBotThread(projectId, effectiveThreadId);
-      setLocalDividers((prev) => [
-        ...prev,
-        {
-          id: `clear-${Date.now()}`,
-          role: "system",
-          content: "",
-          ts: new Date().toISOString(),
-          state: "completed",
-          parts: [],
-          dividerKind: "clear",
-        },
-      ]);
+      addDivider("clear");
       await loadRuntime();
       flashStatus("Started fresh native session above divider");
     } catch (err) {
@@ -489,6 +473,16 @@ export function MainBotPage({
     if (!rawText && chips.length === 0) return;
     const blocked = runInput.textRestriction(textOnly, picker.supportsText, mode, activeTurn, rawText, chips.length);
     if (blocked) return flashStatus(blocked);
+
+    const swarm = swarmCommand(team, rawText);
+    if (swarm) {
+      if (chips.length || mode!=="send" || textOnly) return flashStatus(teamText(
+        "请使用不含附件的普通消息，或在团队面板核对共享目标。",
+        "Use a plain message without attachments or open Team to review the shared goal."));
+      team.suggestSwarm(swarm.text, swarm.intent);
+      setDraft("");
+      return openRightTabByUser("team");
+    }
 
     // Built-in slash commands
     if (rawText === "/compact" || rawText.startsWith("/compact ")) {

@@ -1,0 +1,180 @@
+"""Exercise confirmed launch and in-flight controls via the real durable Team entry point."""
+
+import json
+import re
+import time
+
+import pytest
+
+from tests.test_main_bot_team import API, TEAM, lab as lab
+from zf.web.headless_agent import HeadlessTurnResult
+from zf.web.main_bot_swarm_control import watch
+from zf.web.main_bot_swarm_evidence import python_findings
+
+
+@pytest.fixture
+def swarm(lab, monkeypatch):
+    from zf.web import observability
+    from zf.web.main_bot_agenda import AgendaRunner
+
+    client, initial, _, cwd = lab
+    ticks, calls = [], []
+    monkeypatch.setattr(AgendaRunner, "bind", lambda self, scope, result, tick: ticks.append(tick))
+    original = observability.create_observed_headless_agent
+
+    def reply(*, prompt, thread_id, **kw):
+        stage, who = re.findall(r"Swarm board / (\w+)\. You are (\w+)\.", prompt)[-1]
+        calls.append((stage, who, kw.get("model"), prompt))
+        msg = "updated" if "new period" in prompt else "original"
+        if stage == "plan":
+            names = json.loads(re.findall(r"Authors: (\[.*?\])", prompt)[-1])
+            msg = json.dumps(dict(assignments={k: "Investigate " + k for k in names}))
+        if stage == "verify":
+            msg = json.dumps(dict(version=re.findall(r"Version: (sha256:[a-f0-9]+)", prompt)[-1],
+                                  verdict="pass", evidence="Aligned"))
+        if stage == "work" and who == "Paused" and sum(c[1] == who for c in calls) == 1:
+            return HeadlessTurnResult(ok=False, status="failed", backend="codex-headless",
+                                      thread_id=thread_id, provider_session_id="failed", reply="",
+                                      error="429 insufficient_quota", messages=[], usage={})
+        if stage == "work" and who == "Waiting":
+            msg = "@standby Need an example."
+        if stage == "coordinate":
+            msg = '{"action":"guide","brief":"Use order 45."}'
+        return HeadlessTurnResult(ok=True, status="completed", backend="codex-headless", thread_id=thread_id,
+                                  provider_session_id="session-" + who, reply=msg, messages=[], usage={})
+
+    def create(**kwargs):
+        instance = original(**kwargs)
+        instance.backends["codex-headless"].run_turn = reply
+        return instance
+
+    monkeypatch.setattr(observability, "create_observed_headless_agent", create)
+    launch = dict(action="swarm_launch", request_id="launch", confirmed=True, backend="codex-headless",
+                  mode="ask", checkout_id=initial["checkout_id"], head=initial["head"],
+                  workers=[dict(name="Data"), dict(name="Views")], label="Retention", goal="original period")
+
+    def post(body):
+        r = client.post(TEAM, json=body)
+        assert r.is_success, r.text
+        return r.json()
+
+    def advance(link, until=lambda d: d["phase"] != "pending"):
+        end = time.monotonic() + 45
+        while time.monotonic() < end:
+            ticks[-1]()
+            d = client.get(API + "/channel-teams", params=dict(channel=link["channel"],
+                                                              topic="main")).json()["swarms"][0]["boards"][0]
+            if until(d):
+                return d
+            assert d["phase"] == "pending", d["reason"]
+            time.sleep(.04)
+        pytest.fail("Board failed to make progress")
+
+    return client, launch, post, advance, calls, cwd
+
+
+def test_launch_and_redirect_while_summary_is_in_flight(swarm):
+    client, launch, post, advance, calls, cwd = swarm
+    for override in (dict(confirmed=False), dict(workers=[]), dict(head="moved"), dict(mode="execute"),
+                     dict(workers=[{"name": "Data"}, {"name": "DATA"}])):
+        assert client.post(TEAM, json={**launch, **override}).status_code == 409
+    assert not client.get(TEAM).json()["swarms"]
+    receipt = post(launch)
+    link = receipt["link"]
+    assert post(launch)["replayed"] and not calls
+    assert client.post(TEAM, json=dict(launch, goal="changed")).status_code == 409
+    old = advance(link, lambda d: d["posts"][-1]["stage"] == "summary")
+    assert len(old["verified"]) == 2
+    data = next(k for k, v in old["names"].items() if v == "Data")
+    change = dict(link, action="swarm_board_change", id=old["id"], request_id="update", revision=0,
+                  goal="new period", affected=[data], confirmed=True)
+    assert client.post(TEAM, json=dict(change, affected=[old["verifier"]])).status_code == 409
+    updated = post(change)["board"]
+    assert not updated["summary"] and len(updated["verified"]) == 1 and data not in updated["verified"]
+    assert post(change)["replayed"]
+    assert client.post(TEAM, json=dict(change, request_id="stale")).status_code == 409
+    final = advance(link)
+    assert final["phase"] == "reviewed" and final["summary"] == "updated"
+    assert final["verified"][data] != old["verified"][data]
+    assert [c[1] for c in calls if c[0] == "work"] == ["Data", "Views", "Data"]
+    assert final["posts"][len(old["posts"]) - 1]["superseded"]
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_failed_worker_can_resume_with_fresh_authorization(swarm, replace):
+    client, launch, post, advance, calls, cwd = swarm
+    launch["workers"] = [dict(name="Paused")]
+    link = post(launch)["link"]
+    held = advance(link, lambda d: d.get("pause"))
+    pause = held["pause"]
+    assert held["phase"] == "pending"
+    assert advance(link, lambda _: True)["pause"] == pause
+    assert len([c for c in calls if c[0] == "work"]) == 1
+    body = dict(link, action="swarm_board_recover", request_id="resume", confirmed=True, id=held["id"],
+                member=pause["member"], turn=pause["turn"], revision=0, replace=replace, name="Other", model="gpt-5")
+    for diff in [dict(turn="wrong"), dict(model="invalid model"), dict(confirmed=False)]:
+        assert client.post(TEAM, json={**body, **diff}).status_code == 409
+    drift = cwd / "interrupted.txt"
+    drift.write_text("change outside the board")
+    assert client.post(TEAM, json=body).status_code == 409
+    drift.unlink()
+    assert not post(body)["board"].get("pause")
+    assert post(body)["replayed"]
+    final = advance(link)
+    assert final["phase"] == "reviewed" and final["id"] == held["id"]
+    work = [c for c in calls if c[0] == "work"]
+    assert len(work) == 2 and work[-1][1:3] == ("Other" if replace else "Paused", "gpt-5")
+    assert (pause["member"] in final.get("retired", [])) == replace
+    if replace:
+        assert "Other takes over Paused" in [c[3] for c in calls if c[0] == "plan"][-1]
+
+
+def test_member_model_only_changes_future_dispatches(swarm):
+    client, launch, post, advance, calls, _ = swarm
+    receipt = post(launch)
+    link, board = receipt["link"], receipt["board"]
+    assert client.get(TEAM).json()["swarms"][0]["phase"] == "pending"
+    mid = next(k for k, v in board["names"].items() if v == "Data")
+    cmd = dict(link, action="swarm_board_model", request_id="model", id=board["id"],
+               member=mid, model="gpt-5", confirmed=True, revision=0)
+    assert client.post(TEAM, json=dict(cmd, member="unknown")).status_code == 409
+    assert post(cmd)["board"]["models"] == {mid: "gpt-5"}
+    assert post(cmd)["replayed"]
+    assert client.post(TEAM, json=dict(cmd, model="other")).status_code == 409
+    assert advance(link)["phase"] == "reviewed"
+    assert client.get(TEAM).json()["swarms"][0]["phase"] == "reviewed"
+    assert [(stage, name) for stage, name, model, _ in calls if model == "gpt-5"] == [("work", "Data")]
+
+
+def test_monitor_wakes_coordinator_only_once(swarm):
+    _, launch, post, advance, calls, _ = swarm
+    launch["workers"] = [dict(name="Waiting")]
+    link = post(launch)["link"]
+    final = advance(link)
+    assert final["phase"] == "reviewed"
+    assert [p["stage"] for p in final["posts"] if p.get("monitor")] == ["coordinate"]
+    assert [c[0] for c in calls] == ["plan", "work", "coordinate", "integrate", "verify", "summary"]
+
+
+def test_watch_excludes_approvals_and_does_not_redispatch():
+    run = dict(posts=[dict(number=1, target="x", state="running")], timeline=[dict(number=1,state="running",at=10)])
+    turn = dict(state="waiting_input", interactions=[])
+    members = {"x": dict(turns=[turn])}
+    assert not watch(run, members)
+    turn.update(state="running")
+    assert watch(run, members) and not watch(run, members)
+    assert len(run["posts"]) == 1
+
+
+def test_dead_statement_gate_on_frozen_delivery(swarm):
+    from zf.web.main_bot_checkpoint_git import capture_workspace_tree
+    *_, cwd = swarm
+    def snapshot(text):
+        (cwd / "pricing.py").write_text(text)
+        return capture_workspace_tree(cwd.parent / "state", cwd)
+    original = snapshot("def subtotal(a,b):\n    raise NotImplementedError\n")
+    version = snapshot("def subtotal(a,b):\n    return a*b\n    raise NotImplementedError\n")
+    clean = snapshot("def subtotal(a,b):\n    return a*b\n")
+    assert "pricing.py:3 unreachable" in python_findings(cwd, original, version, ["pricing.py"])[0]
+    assert not python_findings(cwd, original, clean, ["pricing.py"])
+    assert not python_findings(cwd, version, version, ["pricing.py"])

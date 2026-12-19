@@ -4,11 +4,15 @@ import { mbFetch } from "../../api/mainBotClient";
 import { teamRequestId, useTeamText } from "../main-bot/useAgentTeam";
 import type { OpenWorkflow } from "../main-bot/SwarmLinks";
 import type { Swarm } from "./ChannelSwarm";
+import { SwarmControls, SwarmGraph } from "./SwarmControls";
 
 type Check = {
   path:string; command:string; blob:string; head:string; tree:string; checkout_id:string; request_id:string;
 };
-type Post = {
+
+export type Post = {
+  monitor?:boolean; superseded?:boolean; superseded_at?:number; quiet_since?:number; waiting?:string; model?:string;
+  quality?:string[]; attempts?:{turn:string;kind:string}[];
   blocking?: {trigger:string; steps:string; failure:string; fix:string; expected:string}[];
   advice?:string[]; questions?:string[];
   decision?:string; check?: Check; repair?:string | boolean;
@@ -18,6 +22,9 @@ type Post = {
   head?: string; tree?: string; delivery?: string; mode?: string;
 };
 export type Board = {
+  revision?:number; verified?:Record<string,string>; models?:Record<string,string>; retired?:string[];
+  pause?:{kind:string;member:string;number:number;turn:string};
+  changes?:{goal:string;at:string;invalidated:Record<string,string>;affected:string[]}[];
   design?: "risk" | "review"; profiles?:string[];
   id: string; phase: string; goal: string; reason: string; summary: string; mode: string;
   names: Record<string,string>; coordinator: string; verifier: string; posts: Post[];
@@ -38,6 +45,7 @@ function useLabels() {
     draft:l("设计候选稿","Design candidate"), design_review:l("终稿复核","Final design review"),
     summary:l("汇总","Summary"), queued:l("待唤醒","Queued"), reserved:l("待投递","Reserved"),
     team_verify:l("团队集成复核","Team verification"), testing:l("正在运行集成测试","Testing combined version"),
+    paused:l("已暂停","Paused"), superseded:l("已作废","Superseded"),
     awaiting_check:l("等待批准测试","Awaiting test approval"),
     cancelled:l("已取消","Cancelled"), detached:l("已脱离看板，查看成员记录","Detached · See member history"),
     running:l("运行中","Running"), answered:l("已回答","Answered"), pass:l("复核通过","Passed"),
@@ -52,12 +60,18 @@ function Posts({board, posts, replay=false}: {board:Board; posts:Post[]; replay?
   return <ol className="zs-posts" data-testid="board-posts">{posts.map(p=>
     <li key={p.number} data-stage={p.stage} data-state={p.state}>
       <div className="zs-line"><b>#{p.number} {labels[p.stage]} · {name(p.sender)} → {name(p.target)}</b>
+        {p.monitor && <small>{l("监测唤醒","Monitor wake")}</small>}
         {p.repair && <small>{p.repair==="conflict" ? l("自动介入 · 协作冲突","Automatic · conflict")
           : l("自动介入 · 最后一次返工","Automatic · last revision")}</small>}
-        <small>{labels[p.decision || p.verdict || p.state]}</small></div>
+        <small>{labels[p.superseded?"superseded":p.decision || p.verdict || p.state]}</small></div>
+      {p.quality?.map(msg=><p role="alert" key={msg}>{msg}</p>)}
+      {p.model && <small>{p.model}</small>}
+      {p.state==="running" && p.quiet_since && <p role="status">{l("本轮持续超过两分钟，请查看成员进度。不会重复派工。",
+        "Still running after two minutes. Inspect the member. No duplicate dispatch.")}</p>}
       <details>
         <summary>{p.ref ? l("回复","Reply to")+" #"+p.ref+" · " : ""}{l("任务与依据","Brief and evidence")}</summary>
         <p>{p.body}</p>
+        {p.attempts?.map(a=><small key={a.turn}>{a.kind} · {a.turn}</small>)}
         {p.turn_id && <small>{p.turn_id}</small>}
         {p.evidence && <><b>{p.evidence.path} · {p.evidence.status}</b>
           <code>{p.evidence.artifact_ref}</code><pre>{p.evidence.excerpt}</pre></>}
@@ -94,7 +108,11 @@ function History({board}:{board:Board}) {
   const states=new Map(events.slice(0,step).map(e=>[e.number,e.state]));
   const visible=frame ? board.posts.filter(p=>states.has(p.number)).map(p=>{
     const state=states.get(p.number)!;
-    if (state==="answered") return p;
+    if (state==="answered") {
+      const boundary=p.superseded_at;
+      if (boundary!==undefined && (board.timeline || []).indexOf(frame)<boundary) return {...p,superseded:false};
+      return p;
+    }
     // A replay frame must not show the future decision or evidence.
     return {number:p.number, stage:p.stage, target:p.target, sender:p.sender, ref:p.ref, state,
       body:["verify","team_verify","design_review"].includes(p.stage) ? "" : p.body};
@@ -114,6 +132,7 @@ function History({board}:{board:Board}) {
       {frame && <div data-testid="replay-frame">{new Date(frame.at*1000).toLocaleTimeString()} · #{frame.number}
         {" "}{labels[board.posts[frame.number-1].stage]} · {labels[frame.state]}</div>}
     </div>}
+    <SwarmGraph board={board} posts={visible}/>
     <Posts board={board} posts={visible} replay={!!frame}/>
   </>;
 }
@@ -162,8 +181,8 @@ function WorkflowHandoff({swarm,board,open}:{swarm:Swarm;board:Board;open:OpenWo
   </details>;
 }
 
-export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, onStarted, onWorkflow}: {
-  initialGoal?:string; onStarted?:()=>void; onWorkflow?:OpenWorkflow;
+export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, updateGoal, onStarted, onWorkflow}: {
+  initialGoal?:string; updateGoal?:string; onStarted?:()=>void; onWorkflow?:OpenWorkflow;
   swarm: Swarm; project: string; enabled: boolean; refresh: ()=>Promise<void>;
 }) {
   const l = useTeamText();
@@ -278,7 +297,8 @@ export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, onSta
       {board && <>
 
         <div className="zs-line">
-          <b data-testid="board-phase" data-phase={board.phase}>{running ? (board.armed ? l("协作中","Active") : l("等待重新授权","Awaiting authorization"))
+          <b data-testid="board-phase" data-phase={board.phase}>{running && board.pause ? l("派工已暂停","Dispatch paused")
+            : running ? (board.armed ? l("协作中","Active") : l("等待重新授权","Awaiting authorization"))
             : board.phase==="reviewed" ? l("复核完成，等待人工验收","Reviewed · Awaiting acceptance")
             : board.phase==="blocked" ? l("已阻塞","Blocked") : l("已停止","Stopped")}</b>
           {running && !swarm.archived && <>
@@ -289,10 +309,18 @@ export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, onSta
         </div>
         <p className="zs-meta">{l("团队共享","Shared with team")} · {l("协调","Coordinator")} @{board.names[board.coordinator]} · {l("复核","Verifier")} @{board.names[board.verifier]}</p>
         <details open={running}><summary>{l("共同目标","Shared goal")}</summary><p>{board.goal}</p></details>
+        {!!board.changes?.length && <details data-testid="swarm-revisions"><summary>
+          {l("目标修订","Goal revision")} · {board.revision}</summary>
+          {board.changes.map((entry,i)=><div key={i}>
+            <p>{entry.goal}</p><small>{l("已撤销审核","Invalidated reviews")} · {Object.keys(entry.invalidated).length}</small>
+          </div>)}
+        </details>}
+        {running && board.armed && !swarm.archived && enabled && <SwarmControls key={[board.id,board.pause?.turn,board.revision,updateGoal].join("/")}
+          {...{board,swarm,project,refresh,updateGoal}} done={onStarted}/>}
         <Progress board={board}/>
         {board.reason && <p role="status">{board.reason}</p>}
         {board.mode==="ask" && <p className="zs-meta">{l("只读评审，未执行独立测试。","Read-only review. No independent tests run.")}</p>}
-        {running && board.posts.map(p=>p.state==="awaiting_check" && p.check &&
+        {running && !board.pause && board.posts.map(p=>p.state==="awaiting_check" && p.check &&
           <section key={p.number} className="zs-check">
             <b>{p.stage==="team_verify" ? l("在临时副本测试已复核的组合版本","Test the reviewed combination in a temporary copy")
               : "@"+board.names[p.sender]+" · "+l("在成员工作树运行测试","Run in the member checkout")}</b>
@@ -310,7 +338,7 @@ export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, onSta
         {board.design && <div className="zs-line" data-testid="design-status">
           <b>{l("终稿复核","Final design review")} · {board.phase==="reviewed" ? l("通过","Passed")
             : l("尚未通过","Pending approval")}</b>
-          <small>{board.profiles?.join(" · ")} {l("修正","Corrections")} {Math.max(0,board.posts.filter(p=>p.stage==="draft").length-1)}/2</small>
+          <small>{board.profiles?.join(" · ")} {l("修正","Corrections")} {Math.max(0,board.posts.filter(p=>p.stage==="draft" && !p.superseded).length-1)}/2</small>
         </div>}
         {board.phase==="reviewed" && board.summary && <section className="zs-summary" data-testid="board-summary"><MarkdownText content={board.summary}/></section>}
         {board.phase==="reviewed" && enabled && !swarm.archived && onWorkflow &&

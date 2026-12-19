@@ -267,3 +267,47 @@ test("a design candidate stays unpublished through targeted rework", async ({pag
   expect(requests).toHaveLength(1);
   expect(errors).toEqual([]);
 });
+
+test("Main Agent commands keep Swarm sharing opt-in and preserve thread dividers", async ({page})=>{
+  const {errors,writes}=await installUiFixture(page);
+  const id=(name:string)=>page.getByTestId(name);
+  const requests:Record<string,unknown>[]=[];
+  await page.route("**/main-bot/overview*",route=>route.fulfill({json:{
+    default_thread_id:"parent",project_id:"ui-review",conversation_id:"kanban-agent:ui-review",
+    threads:[{thread_id:"parent",title:"Orders",bucket:"active"}],counts:{},child_activities:[],
+  }}));
+  await page.route("**/main-bot/providers",r=>r.fulfill({json:{providers:[
+    {id:"codex-headless",available:true,reasons:{team:""}},
+  ]}}));
+  await page.route("**/main-bot/threads/parent/team**",r=>{
+    if (r.request().method()==="GET") return r.fulfill({json:{members:[],swarms:[]}});
+    requests.push(r.request().postDataJSON());
+    return r.fulfill({json:{ok:true,link:{swarm:"new"}}});
+  });
+  await page.route("**/main-bot/threads/parent/compact",r=>r.fulfill({json:{
+    ok:true,summary_id:"test",summary:"Current goal retained",covered_count:2,reset_backends:[],
+  }}));
+  await page.route("**/main-bot/threads/parent/clear",r=>r.fulfill({json:{ok:true,reset_backends:[]}}));
+  await page.goto("/?project=ui-review&page=chat");
+  const send=async(text:string)=>{
+    await id("mb-composer-textarea").fill(text);
+    await id("mb-send-btn").click();
+  };
+  await send("/compact check the goal");
+  await expect(id("mb-divider-compact")).toContainText("Current goal retained");
+  await send("/clear");
+  await expect(id("mb-divider-clear")).toBeVisible();
+  await send("/swarm Investigate with 3 authors");
+  await expect(id("launch-count")).toHaveValue("3");
+  await id("launch-writers").check();
+  await expect(id("launch-confirm")).toBeDisabled();
+  await id("launch-writers").uncheck();
+  await id("launch-goal").fill("Check retention");
+  expect(requests).toHaveLength(0);
+  await id("launch-confirm").click();
+  await expect.poll(()=>requests.length).toBe(1);
+  expect(requests[0]).toMatchObject({action:"swarm_launch",confirmed:true,mode:"ask",goal:"Check retention",
+    lead:"PM",qa:"QA",head:"1234567",workers:[{name:"Worker-1"},{name:"Worker-2"},{name:"Worker-3"}]});
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});

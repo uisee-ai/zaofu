@@ -1,0 +1,233 @@
+"""Authenticated Swarm lifecycle operations. The caller supplies the parent and operator scope."""
+
+from __future__ import annotations
+
+import re
+import time
+from collections.abc import Callable
+from typing import Any
+
+from zf.core.security.redaction import redact_text
+from zf.core.state.locks import FileLock
+from zf.runtime.swarm_board import MAX_AUTHORS, MAX_POSTS, transition
+from zf.web.agent_runtime_db import digest_json, utc_now
+from zf.web.chat_checkout import checkout_catalog, resolve_checkout
+from zf.web.main_bot_checkpoint_git import capture_workspace_tree
+from zf.web.main_bot_providers import require_provider
+from zf.web.main_bot_swarm import bind
+from zf.web.main_bot_swarm_board import _save, _start, boards, public_board
+
+CONTROLS = {"swarm_board_change", "swarm_board_recover", "swarm_board_model"}
+
+
+def _request(body: dict) -> str:
+    rid = body.get("request_id")
+    if not isinstance(rid, str) or not re.fullmatch(r"[\w-]{1,128}", rid) or body.get("confirmed") is not True:
+        raise ValueError("Confirm the shared action with a unique request ID.")
+    return rid
+
+
+def _name(value: object, taken: set[str]) -> str:
+    if (not isinstance(value, str) or not re.fullmatch(r"[\w-]{1,40}", value)
+            or value.casefold() in taken | {"all", "coordinator", "standby", "monitor"}):
+        raise ValueError("Use unique, unreserved member names (letters, numbers, dash, underscore).")
+    taken.add(value.casefold())
+    return value
+
+
+def launch(ctx: Any, project: str, parent: str, subject: str, body: dict, dispatch: Callable) -> dict:
+    """Reserve named slots and validate the complete checkout plan before creating a channel."""
+    from zf.web.main_bot_team import _field, team_view
+
+    rid = _request(body)
+    state = ctx.state_dir
+    token = digest_json([project, subject, parent, "launch", rid])[7:39]
+    sid = "swarm-" + digest_json([project, subject, parent, token])[7:39]
+    ident = "board-" + digest_json([sid, rid])[7:39]
+    link = dict(swarm=sid, channel="ch-" + sid, topic="main")
+    with (FileLock(state / "locks" / "swarm-board.lock", timeout_seconds=12),
+          FileLock(state / "locks" / "team-dispatch.lock", timeout_seconds=8)):
+        previous = boards(state, sid, ident)
+        if previous:
+            if previous[0]["digest"] != digest_json(body):
+                raise ValueError("Launch ID already used with other inputs.")
+            return dict(ok=True, replayed=True, link=link, board=public_board(previous[0]))
+        workers = body.get("workers")
+        if not isinstance(workers, list) or not 1 <= len(workers) <= MAX_AUTHORS:
+            raise ValueError("Choose one to six workers.")
+        backend = _field(body, "backend")
+        require_provider(backend, "team")
+        existing = team_view(state, project, parent)["members"]
+        taken = {m["name"].casefold() for m in existing}
+        trees = {r["id"]: r for r in checkout_catalog(ctx.project_root)["worktrees"]}
+        members, scopes = {}, {}
+        for i, spec in enumerate([{"name": body.get("lead", "PM")}, {"name": body.get("qa", "QA")}, *workers]):
+            if not isinstance(spec, dict):
+                raise ValueError("Choose a name for each worker.")
+            name = _name(spec.get("name"), taken)
+            mid = "team-" + digest_json([ident, i])[7:39]
+            writer = "files" in spec
+            source = spec if writer else body
+            tree = trees.get(_field(source, "checkout_id"))
+            if not tree or not tree["head"] or tree["head"] != source.get("head"):
+                raise ValueError("Refresh the selected checkout before launching.")
+            if writer:
+                scopes[mid] = {"files": spec["files"], "test": spec.get("test")}
+            members[mid] = dict(id=mid, name=name, role="develop" if writer else "review",
+                                backend=backend, checkout_id=tree["id"], head=tree["head"])
+        roster = list(members)
+        plan = dict(body, coordinator=roster[0], verifier=roster[1], scopes=scopes)
+        run = _start(ctx, project, parent, {"id": sid}, plan, ident, fresh=members)
+        run["digest"] = digest_json(body)
+        label = _field(body, "label", 64)
+        receipt = bind(ctx, project, parent, subject, dict(
+            action="swarm_bind", request_id=token, label=label, create=True, channel="", topic="main",
+            roster=roster, launch_digest=run["digest"],
+        ), dispatch, existing, allocated=tuple(roster))
+        if not receipt.get("ok"):
+            return receipt
+        if receipt["swarm"] != sid or receipt["channel"] != link["channel"]:
+            raise ValueError("Unexpected channel binding.")
+        _save(state, run)
+        return dict(ok=True, link=link, board=public_board(run))
+
+
+def _replan(run: dict, goal: str, selected: list[str]) -> None:
+    """Drain currently running turns, retaining evidence only for explicitly unaffected authors."""
+    if (not isinstance(selected, list) or not selected or any(a not in run["authors"] for a in selected)
+            or len(set(selected)) != len(selected)):
+        raise ValueError("Select the affected authors.")
+    redo = [a for a in run["authors"] if a in selected or a not in run["verified"]]
+    if len(run["posts"]) + 2 * len(redo) + 2 > MAX_POSTS:
+        raise ValueError("Not enough turns left for a fresh plan and verification.")
+    run.setdefault("changes", []).append(dict(
+        goal=run["goal"], at=utc_now(), affected=redo, invalidated={a: run["verified"][a] for a in redo
+                                                                 if a in run["verified"]}))
+    for a in redo:
+        run["verified"].pop(a, None)
+    run.update(goal=goal, revision=run.get("revision", 0) + 1, replan=redo, summary="", reason="")
+    for p in run["posts"]:
+        if p.get("superseded"):
+            continue
+        if p.get("delivery") in run["verified"].values() or p.get("version") in run["verified"].values():
+            continue
+        p["superseded"] = True
+        p["superseded_at"] = len(run["timeline"])
+        if p["state"] not in ("running", "answered"):
+            transition(run, p, "superseded")
+
+
+def _model(run: dict, member: str, model: str) -> None:
+    if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}", model):
+        raise ValueError("Choose a model ID supported by the member's provider.")
+    run.setdefault("models", {})[member] = model
+
+
+def _unchanged(ctx: Any, binding: dict) -> None:
+    cwd = resolve_checkout(ctx.project_root, binding["checkout"], expected_head=binding["head"])
+    if capture_workspace_tree(ctx.state_dir, cwd) != binding["tree"]:
+        raise ValueError("Interrupted work changed the checkout. Inspect it before starting a new board.")
+
+
+def pause_turn(ctx: Any, run: dict, post: dict, last: dict) -> None:
+    """A failed provider never authorizes another model call or replays a tool approval."""
+    member = post["target"]
+    b = run["binding"][member]
+    _unchanged(ctx, b)
+    if last["head"] != b["head"]:
+        raise ValueError("Interrupted checkout changed.")
+    b.update(last=last["turn_id"], attempt=last["current_attempt_id"], retry=last["turn_id"])
+    if post.get("superseded"):
+        transition(run, post, "superseded")
+        return
+    reason = "cancelled" if last["state"] == "cancelled" else "interrupted"
+    if re.search(r"\b429\b|quota|rate.limit|额度", last.get("answer", ""), re.I):
+        reason = "quota"
+    run["pause"] = dict(member=member, number=post["number"], turn=last["turn_id"], kind=reason)
+    transition(run, post, "paused")
+
+
+def watch(run: dict, members: dict) -> bool:
+    """Flag long-running turns once. Never preempt an active provider or approval."""
+    now = int(time.time())
+    updated = False
+    for p in run["posts"]:
+        if p["state"] != "running" or p.get("quiet_since"):
+            continue
+        turn = members[p["target"]]["turns"][-1]
+        if turn["state"] == "waiting_input" or any(i["status"] == "pending" for i in turn["interactions"]):
+            continue
+        start = next(e["at"] for e in reversed(run["timeline"])
+                     if e["number"] == p["number"] and e["state"] == "running")
+        if now - start >= 120:
+            p["quiet_since"] = start
+            updated = True
+    return updated
+
+
+def change(ctx: Any, project: str, parent: str, link: dict, run: dict, body: dict) -> tuple[list[str] | None, bool]:
+    """Compare-and-swap operator commands under the board and team locks."""
+    from zf.web.main_bot_team import _field, team_view
+
+    rid = _request(body)
+    receipts = run.setdefault("commands", {})
+    if rid in receipts:
+        if receipts[rid] != digest_json(body):
+            raise ValueError("Command ID already used with other inputs.")
+        return None, True
+    if (run["phase"] != "pending" or time.time() >= run["expires"] or len(receipts) >= 32
+            or body.get("revision") != run.get("revision", 0) or set(link["roster"]) != set(run["binding"])
+            or any(p["state"] in ("testing", "reserved") for p in run["posts"])):
+        raise ValueError("Refresh the current board before changing it.")
+    action = body["action"]
+    roster = None
+    if action == "swarm_board_change":
+        if run.get("pause"):
+            raise ValueError("Resolve the paused turn first.")
+        goal = redact_text(_field(body, "goal", 600))
+        _replan(run, goal, body.get("affected", run["authors"]))
+    else:
+        member = _field(body, "member")
+        if member not in run["binding"]:
+            raise ValueError("Unknown board member.")
+        b = run["binding"][member]
+        if action == "swarm_board_model":
+            _model(run, member, body.get("model"))
+        else:
+            paused = run.get("pause") or {}
+            if paused.get("member") != member or not paused or paused["turn"] != body.get("turn"):
+                raise ValueError("The paused turn changed.")
+            _unchanged(ctx, b)
+            post = run["posts"][paused["number"] - 1]
+            if body.get("replace") is True:
+                if member not in run["authors"]:
+                    raise ValueError("Only authors can transfer their assignment.")
+                taken = {m["name"].casefold() for m in team_view(ctx.state_dir, project, parent)["members"]}
+                name = _name(body.get("name"), taken | {s.casefold() for s in run["names"].values()})
+                new = "team-" + digest_json([run["id"], rid, member])[7:39]
+                roster = [new if m == member else m for m in link["roster"]]
+                run["authors"][run["authors"].index(member)] = new
+                run["names"][new] = name
+                run.setdefault("retired", []).append(member)
+                run["binding"][new] = run["binding"].pop(member)
+                b.update(last="", attempt="")
+                b.pop("retry", None)
+                if member in run["scopes"]:
+                    run["scopes"][new] = run["scopes"].pop(member)
+                run["verified"].pop(member, None)
+                _replan(run, run["goal"], [new])
+                run["changes"][-1]["replacement"] = {"previous": member, "current": new}
+                member = new
+            else:
+                attempts = post.setdefault("attempts", [])
+                if len(attempts) >= 2:
+                    raise ValueError("Retry budget exhausted. Replace the author or inspect the board.")
+                attempts.append(dict(paused))
+                for key in ("model", "action_id", "turn_id", "quiet_since"):
+                    post.pop(key, None)
+                transition(run, post, "queued")
+            if body.get("model"):
+                _model(run, member, body["model"])
+            run.pop("pause")
+    receipts[rid] = digest_json(body)
+    return roster, False

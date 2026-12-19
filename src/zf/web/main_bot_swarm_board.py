@@ -22,7 +22,7 @@ from zf.web.chat_checkout import resolve_checkout
 from zf.web.main_bot_checkpoint_git import capture_workspace_tree
 from zf.web.main_bot_review import _turns, review_diff
 from zf.web.main_bot_swarm_candidate import combined_evidence, compose, integration_test, run_combined_check
-from zf.web.main_bot_swarm_evidence import check_scope, checked_result, request_check, writer_scope
+from zf.web.main_bot_swarm_evidence import check_scope, checked_result, python_findings, request_check, writer_scope
 from zf.web.main_bot_swarm import _topic, links
 
 
@@ -49,8 +49,12 @@ def active_board(state: Path, member: str) -> str:
         return row[0] if row else ""
 
 
-def _save(state: Path, run: dict) -> None:
+def _save(state: Path, run: dict, *, roster: list[str] | None = None) -> None:
     with transaction(state) as conn:
+        if roster is not None:
+            if not conn.execute("UPDATE main_bot_swarm SET roster=? WHERE id=? AND archived=''",
+                                (dumps(roster), run["swarm"])).rowcount:
+                raise ValueError("The Swarm link has changed.")
         conn.execute("""CREATE TABLE IF NOT EXISTS main_bot_swarm_board (
             id TEXT PRIMARY KEY, swarm TEXT NOT NULL, detail TEXT NOT NULL)""")
         conn.execute("""INSERT INTO main_bot_swarm_board VALUES (?,?,?)
@@ -59,25 +63,27 @@ def _save(state: Path, run: dict) -> None:
 
 
 def public_board(run: dict) -> dict:
-    view = {k: v for k, v in run.items() if k not in {"binding", "digest", "briefs", "candidate_results"}}
+    view = {k: v for k, v in run.items() if k not in {"binding", "digest", "briefs", "candidate_results", "commands"}}
     view["progress"] = progress(run)
     return view
 
 
-def _members(ctx: Any, project: str, parent: str, link: dict) -> dict[str, dict]:
+def _members(ctx: Any, project: str, parent: str, link: dict, run: dict | None = None) -> dict[str, dict]:
     from zf.web.main_bot_team import team_view
 
     members = {m["id"]: m for m in team_view(ctx.state_dir, project, parent)["members"]
                if m["id"] in link["roster"]}
-    if set(members) != set(link["roster"]):
+    fresh = {mid for mid, b in (run or {}).get("binding", {}).items() if not b["last"]}
+    if set(members) | fresh != set(link["roster"]) or (run and set(run["binding"]) != set(link["roster"])):
         raise ValueError("The Swarm roster has changed.")
     return members
 
 
-def _start(ctx: Any, project: str, parent: str, link: dict, body: dict, ident: str) -> dict:
+def _start(ctx: Any, project: str, parent: str, link: dict, body: dict, ident: str, *,
+           fresh: dict[str, dict] | None = None) -> dict:
     from zf.web.main_bot_team import _field
 
-    members = _members(ctx, project, parent, link)
+    members = fresh or _members(ctx, project, parent, link)
     coordinator, verifier = _field(body, "coordinator"), _field(body, "verifier")
     if (coordinator == verifier or not 3 <= len(members) <= MAX_AUTHORS + 2 or
             any(members.get(key, {}).get("role") != "review" for key in (coordinator, verifier))):
@@ -95,21 +101,23 @@ def _start(ctx: Any, project: str, parent: str, link: dict, body: dict, ident: s
         raise ValueError("Confirm each writer's file scope and regression.")
     limits = {}
     for mid, member in members.items():
-        last = member["turns"][-1]
+        last = member["turns"][-1] if not fresh else None
         if active_board(ctx.state_dir, mid):
             raise ValueError("A selected member is busy on another board.")
-        if (last["state"] != "completed" or not last["head"]
-                or body.get("previous", {}).get(mid) != last["turn_id"]):
+        if last and (last["state"] != "completed" or not last["head"]
+                     or body.get("previous", {}).get(mid) != last["turn_id"]):
             raise ValueError("Complete the current turns and refresh before starting.")
         checkout = member["checkout_id"]
-        cwd = resolve_checkout(ctx.project_root, checkout, expected_head=last["head"])
+        head = last["head"] if last else member["head"]
+        cwd = resolve_checkout(ctx.project_root, checkout, expected_head=head)
         write = mid in writers
         if write and (not (cwd / ".git").is_file() or any(
                 m["checkout_id"] == checkout and m["id"] != mid for m in members.values())):
             raise ValueError("A writer must have an exclusive linked worktree.")
         tree = capture_workspace_tree(ctx.state_dir, cwd)
-        binding[mid] = dict(checkout=checkout, head=last["head"], original=tree, tree=tree,
-                            last=last["turn_id"], attempt=last["current_attempt_id"], write=write)
+        binding[mid] = dict(checkout=checkout, head=head, original=tree, tree=tree,
+                            last=last["turn_id"] if last else "", attempt=last["current_attempt_id"] if last else "",
+                            role=member["role"], backend=member["backend"], write=write)
         if write:
             limit = binding[mid]["scope"] = writer_scope(ctx.state_dir, cwd, tree, scopes[mid])
             limits[mid] = {"files": limit["files"], "test": limit["test"]["path"]}
@@ -167,6 +175,12 @@ def _review(ctx: Any, project: str, run: dict, row: dict) -> bool:
         if evidence["status"] != "passed":
             row["failure"] = report
     diff = review_diff(ctx.state_dir, cwd, base_tree=binding["original"], target_tree=work["tree"])
+    if binding["write"]:
+        issues = python_findings(cwd, binding["original"], work["tree"], [f["path"] for f in diff["files"]])
+        if issues:
+            row["quality"] = issues
+            report = "Quality gate failed: " + "; ".join(issues)[:480] + "\n" + report
+            row["failure"] = report
     row["body"] = (
         f"Version: {work['delivery']}\nAuthor: {run['names'][author]}\nBrief: {run['briefs'][author]}\n"
         f"Result: {work['answer']}\nChanged files: {diff['file_count']}\n"
@@ -201,7 +215,10 @@ def _step(ctx: Any, project: str, parent: str, subject: str, link: dict, run: di
         if time.time() > run["posts"][-1]["testing_until"]:
             raise ValueError("Integration result unavailable. Inspect the interrupted test before starting a new board.")
         return False
-    members = _members(ctx, project, parent, link)
+    from zf.web.main_bot_swarm_control import pause_turn, watch
+    if run.get("pause"):
+        return False
+    members = _members(ctx, project, parent, link, run)
     changed = False
     for mid, m in members.items():
         binding = run["binding"][mid]
@@ -215,10 +232,19 @@ def _step(ctx: Any, project: str, parent: str, subject: str, link: dict, run: di
                 changed = True
             if last["active"]:
                 continue
-            if last["state"] != "completed" or last["turn_id"] != pending["turn_id"]:
-                raise ValueError("The member did not complete the reserved turn.")
+            if last["turn_id"] != pending["turn_id"]:
+                raise ValueError("The member turn changed outside the board.")
+            if last["state"] != "completed":
+                pause_turn(ctx, run, pending, last)
+                if run.get("pause"):
+                    return True
+                changed = True
+                continue
             _freeze(ctx, project, run, pending, last)
-            answer_post(run, pending, last["answer"])
+            if pending.get("superseded"):
+                transition(run, pending, "superseded")
+            else:
+                answer_post(run, pending, last["answer"])
             if run["phase"] == "blocked":
                 return True
             changed = True
@@ -231,7 +257,7 @@ def _step(ctx: Any, project: str, parent: str, subject: str, link: dict, run: di
     if not changed and busy and not any(
             p["state"] in ("reserved", "queued", "awaiting_check") and p["target"] not in busy
             for p in run["posts"]):
-        return False
+        return watch(run, members)
     checked = {}
     for mid, b in run["binding"].items():
         if mid in busy:
@@ -251,6 +277,8 @@ def _step(ctx: Any, project: str, parent: str, subject: str, link: dict, run: di
             continue
         b = run["binding"][mid]
         rid = f"{run['id']}-{post['number']}"
+        if post.get("attempts"):
+            rid += f"-retry-{len(post['attempts'])}"
         if post["state"] != "reserved":
             if post["stage"] == "verify":
                 fresh = post["state"] == "queued"
@@ -280,6 +308,8 @@ def _step(ctx: Any, project: str, parent: str, subject: str, link: dict, run: di
                 # An offer may wait behind a different intervention. Freeze fresh
                 # counters at reservation so a replay uses the same projection.
                 post["progress"] = dict(progress(run), seconds_left=max(0, run["expires"] - int(time.time())))
+            if model := run.get("models", {}).get(mid):
+                post["model"] = model
             write = b["write"] and post["stage"] in DELIVERIES
             transition(run, post, "reserved")
             post.update(mode="execute" if write else "ask",
@@ -288,8 +318,12 @@ def _step(ctx: Any, project: str, parent: str, subject: str, link: dict, run: di
         body = dict(action="swarm_message", swarm=link["id"], channel=link["channel"], topic=link["topic"],
                     member=mid, previous=b["last"], checkout_id=b["checkout"], request_id=rid,
                     mode=post["mode"], message=prompt(run, post))
+        if post.get("model"):
+            body["model"] = post["model"]
+        seat = None if b["last"] else dict(name=run["names"][mid], role=b["role"], head=b["head"],
+                                          checkout_id=b["checkout"], backend=b["backend"])
         outcome = team_action(ctx, project, parent, body, dispatch, subject=subject, internal=True,
-                              board_run=run["id"])
+                              board_run=run["id"], seat=seat, retry=b.get("retry") == b["last"])
         if not outcome.get("ok") or outcome.get("action_id") != post["action_id"]:
             raise ValueError("Board dispatch was not confirmed.")
         post["turn_id"] = outcome["turn_id"]
@@ -305,14 +339,15 @@ def board_action(ctx: Any, project: str, parent: str, subject: str, body: dict,
 
     state = ctx.state_dir
     action = body["action"]
-    if action not in {"swarm_board_start", "swarm_board_stop", "swarm_board_resume", "swarm_board_tick", "swarm_board_check"}:
+    from zf.web.main_bot_swarm_control import CONTROLS, change
+    if action not in CONTROLS and action not in {"swarm_board_start", "swarm_board_stop", "swarm_board_resume", "swarm_board_tick", "swarm_board_check"}:
         raise HTTPException(400, "Invalid board action.")
     if action == "swarm_board_tick" and not internal:
         raise HTTPException(403, "Only the authorized background runner can advance the board.")
     start = action == "swarm_board_start"
     # Serialize roster reservation against archive and manual Team commands. A tick
     # acquires the dispatch lock in team_action, after taking the board lock.
-    reservation = FileLock(state / "locks" / "team-dispatch.lock", timeout_seconds=8) if start else nullcontext()
+    reservation = FileLock(state / "locks" / "team-dispatch.lock", timeout_seconds=8) if start or action in CONTROLS else nullcontext()
     with FileLock(state / "locks" / "swarm-board.lock", timeout_seconds=12), reservation:
         link = next((s for s in links(state, project, subject, parent=parent)
                      if s["id"] == body.get("swarm") and s["channel"] == body.get("channel")
@@ -342,6 +377,11 @@ def board_action(ctx: Any, project: str, parent: str, subject: str, body: dict,
             if not current:
                 raise HTTPException(404, "Board not found.")
             run = current[0]
+            if action in CONTROLS:
+                roster, replay = change(ctx, project, parent, link, run, body)
+                if not replay:
+                    _save(state, run, roster=roster)
+                return {"ok": True, "board": public_board(run), "replayed": replay}
             if action == "swarm_board_check":
                 check = body.get("check")
                 if not isinstance(check, dict) or body.get("confirmed") is not True:
@@ -352,7 +392,7 @@ def board_action(ctx: Any, project: str, parent: str, subject: str, body: dict,
                     raise ValueError("Unknown or changed candidate.")
                 if post["state"] == "testing" or check["request_id"] in run.get("candidate_results", {}):
                     return {"ok": True, "replayed": True, "board": public_board(run)}
-                if (run["phase"] != "pending" or post["state"] != "awaiting_check"
+                if (run["phase"] != "pending" or run.get("pause") or post["state"] != "awaiting_check"
                         or time.time() >= run["expires"] or compose(ctx, run, post) != check):
                     raise ValueError("Candidate approval is no longer current.")
                 _validate_proofs(ctx, project, run)

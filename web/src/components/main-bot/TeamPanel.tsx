@@ -270,7 +270,7 @@ export function TeamPanel({team, onWorkflow, trees, checkout, shell, toDraft, re
       {assign && <Dispatch providers={providers} team={team} trees={trees} checkout={checkout}
         onDone={()=>{search("");setAssign(false);}}/>}
       {!assign && <>
-        <SwarmLinks team={team} onWorkflow={onWorkflow}/>
+        <SwarmLinks team={team} trees={trees} checkout={checkout} providers={providers} onWorkflow={onWorkflow}/>
         <GroupLinks team={team}/>
         {!!approvals.length && <button className="zt-pending" onClick={()=>reveal(approvals[0].interaction_id)}>
           <CircleAlert size={15}/>{approvals.length+l(" 项待处理"," pending")}
@@ -279,7 +279,7 @@ export function TeamPanel({team, onWorkflow, trees, checkout, shell, toDraft, re
           <input data-testid="team-search" type="search" value={query} onChange={e=>search(e.target.value)}
             aria-label={l("查找成员","Find members")} placeholder={l("查找成员、分支或任务","Find member, branch or task")}/></label>}
         {treeView && !!members.length && <strong className="zt-root"><GitFork size={15}/>Agent · {l("协调者","Coordinator")}</strong>}
-        {!members.length && <div className="zt-empty"><Users size={26}/>
+        {!members.length && !team.swarmDraft && !team.swarms.length && <div className="zt-empty"><Users size={26}/>
           <strong>{l("从一项任务开始","Start with a task")}</strong>
           <p>{l("派给开发、测试或只读评审。成员回复和审批会回到当前聊天。","Assign a developer, tester or reviewer. Replies and approvals return to this chat.")}</p>
           <button className="zt-quiet" onClick={()=>visit("agenda")}><CalendarClock size={15}/>{l("安排定时检查或需求访谈","Schedule a review or interview")}<ChevronRight size={14}/></button>

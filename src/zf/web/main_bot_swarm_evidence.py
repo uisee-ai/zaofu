@@ -41,7 +41,8 @@ def check_scope(state: Path, cwd: Path, binding: dict, tree: str) -> None:
 def request_check(run: dict, post: dict, binding: dict) -> None:
     tree = binding["tree"]
     if tree == binding["original"] or any(
-        p.get("check", {}).get("tree") == tree and p["sender"] == post["sender"] for p in run["posts"]
+        p.get("check", {}).get("tree") == tree and p["sender"] == post["sender"] and not p.get("superseded")
+        for p in run["posts"]
     ):
         raise ValueError("The writer must deliver a changed version before verification.")
     post.update(state="awaiting_check", check={
@@ -73,3 +74,49 @@ def checked_result(state: Path, cwd: Path, project: str, post: dict) -> dict | N
         raise ValueError("The required check is stale, superseded, inconclusive or lacks evidence.")
     return {**{k: proof[k] for k in ("id", "path", "status", "artifact_ref", "digest", "previous_failure_id")},
             "excerpt": redact_text(proof["output"][-400:])}
+
+
+def python_findings(cwd: Path, base: str, target: str, paths: list[str]) -> list[str]:
+    """Review changed Python blobs without importing code or penalizing pre-existing dead statements."""
+    import ast
+    from collections import Counter
+
+    from zf.web.main_bot_checkpoint_git import git_output
+
+    def dead(tree: str, path: str) -> list[tuple[int, str]]:
+        listing = git_output(cwd, "ls-tree", "-z", tree, "--", ":(literal)" + path)
+        if not listing:
+            return []
+        mode, kind, oid = listing.split("\t", 1)[0].split()
+        if kind != "blob" or mode not in ("100644", "100755") or int(git_output(cwd, "cat-file", "-s", oid)) > 512_000:
+            raise ValueError("Python quality review requires regular source files up to 512 KB.")
+        code = ast.parse(git_output(cwd, "cat-file", "blob", oid))
+        issues = []
+        for owner in ast.walk(code):
+            for field in ("body", "orelse", "finalbody"):
+                block = getattr(owner, field, None)
+                if not isinstance(block, list):
+                    continue
+                for stmt, following in zip(block, block[1:]):
+                    if isinstance(stmt, (ast.Return, ast.Raise, ast.Break, ast.Continue)):
+                        issues.append((following.lineno, ast.dump(following)))
+        return issues
+
+    findings = []
+    for path in paths:
+        if not path.endswith((".py", ".pyi")):
+            continue
+        try:
+            before = Counter(node for _, node in dead(base, path))
+        except (SyntaxError, RecursionError):
+            before = Counter()
+        try:
+            for line, node in dead(target, path):
+                if before[node] <= 0:
+                    findings.append(f"{path}:{line} unreachable statement after unconditional exit")
+                before[node] -= 1
+        except SyntaxError as exc:
+            findings.append(f"{path}:{exc.lineno} invalid Python syntax")
+        except RecursionError as exc:
+            raise ValueError("Python quality review exceeded the source nesting limit.") from exc
+    return findings[:4]

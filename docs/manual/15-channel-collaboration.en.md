@@ -205,13 +205,13 @@ recipients receive no automatic retry.
 
 ### Start a shared Swarm board
 
-1. In the parent chat, finish the initial Team assignments and link the selected
-   members to a Channel topic. In Main Agent, choose **Team** and **Open
-   Swarm board**. The same board is available in the topic under **Swarm**,
-   **Shared board**. For a suggested goal, explicitly ask Main Agent to convene
-   a Swarm. A reply starting with `@swarm ` offers **Review with Swarm**.
-   You can also forward one completed reply from its action bar. Review the
-   editable draft and team before starting. No reply itself dispatches work.
+1. Enter `/swarm <goal>` in Main Agent, even in a new chat. You can also ask
+   Main Agent to convene a Swarm. A reply starting with `@swarm ` offers
+   **Review with Swarm**. Check the editable goal, author count, names,
+   provider and checkout. **Confirm and launch** creates a Channel and
+   starts planning. Each member's first turn is their assignment. You can
+   also link existing Team members to a topic and choose **Open Swarm board**.
+   Open the same board in the topic under **Swarm**, **Shared board**.
 2. Pick separate read-only members for coordination and verification. The other
    one to six members are authors. Enter the goal, exclusions and acceptance
    criteria. The goal, board replies and evidence are shared within this team.
@@ -244,6 +244,28 @@ recipients receive no automatic retry.
    A new combined version requires fresh confirmation. The verifier must also
    review the result and identify a responsible writer on failure. Ambiguous
    ownership or inconclusive test evidence stops the board for inspection.
+
+While the board is running, use **Revise goal and assignments** or enter
+`/swarm update <complete revised goal>` in Main Agent. Review the affected
+authors before confirming. All are selected by default. Uncheck an approved
+author only when their work remains valid. Outstanding work is always replanned.
+Earlier turns finish under their original permissions. The board excludes stale
+answers and requires fresh verification for the revised assignments.
+
+A worker can return `@standby` on a separate line with a reason. When the team
+has no other work in progress, the coordinator receives a bounded request for
+guidance. After two minutes a running turn may show a long-running indicator.
+The board leaves approvals and active calls alone. If a turn is cancelled or
+the provider fails, inspect the paused turn. Retry on the same thread, choose
+another supported model for that provider, or replace an author with a fresh
+thread and the same checkout scope. A changed interrupted checkout requires
+inspection and a new board. **Member models** applies a new model ID on the
+next dispatch. Expand **Collaboration graph** while replaying the timeline to
+inspect the assignments and handoffs recorded so far.
+
+Passing Python tests still requires review. The board flags new syntax errors
+and direct unreachable statements after unconditional exits in changed Python
+files. This limited check cannot establish general correctness.
 
 A renewable local Web session is required. After a restart, inspect the board
 and resume to authorize further dispatch. **Stop new turns** leaves active

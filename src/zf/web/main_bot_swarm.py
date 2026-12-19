@@ -24,7 +24,7 @@ def _install(db: sqlite3.Connection) -> None:
 
 
 def links(state: Path, project: str, subject: str, *, parent: str = "", channel: str = "",
-          topic: str = "") -> list[dict]:
+          topic: str = "", include_phase: bool = False) -> list[dict]:
     with closing(connect(state)) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name='main_bot_swarm'").fetchone():
             return []
@@ -33,7 +33,19 @@ def links(state: Path, project: str, subject: str, *, parent: str = "", channel:
             WHERE project=? AND subject=? AND (parent=? OR (channel=? AND topic=?))
             ORDER BY rowid DESC
         """, (project, subject, parent, channel, topic))
-        return [dict(row, roster=loads(row["roster"], [])) for row in rows]
+        result = [dict(row, roster=loads(row["roster"], [])) for row in rows]
+        if include_phase and result and db.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='main_bot_swarm_board'").fetchone():
+            phases = dict(db.execute("""
+                SELECT b.swarm, json_extract(b.detail, '$.phase') FROM main_bot_swarm_board b
+                JOIN (SELECT MAX(b.rowid) AS latest FROM main_bot_swarm_board b
+                      JOIN main_bot_swarm s ON s.id=b.swarm WHERE s.project=? AND s.subject=?
+                      AND s.parent=? AND s.archived='' GROUP BY b.swarm) r ON b.rowid=r.latest
+            """, (project, subject, parent)))
+            for link in result:
+                if link["id"] in phases:
+                    link["phase"] = phases[link["id"]]
+        return result
 
 
 def turn_topics(state: Path, project: str, subject: str) -> dict[str, dict[str, str]]:
@@ -62,11 +74,11 @@ def _topic(state: Path, channel: str, topic: str) -> None:
 
 def _eligible(member: dict) -> bool:
     first = member["turns"][0]
-    return not first["area"].startswith(("helper:", "goal:")) and not first["purpose"]
+    return first["area"].startswith("board:") or (not first["area"].startswith(("helper:", "goal:")) and not first["purpose"])
 
 
 def bind(ctx: Any, project: str, parent: str, subject: str, body: dict, dispatch: Callable,
-         members: list[dict]) -> dict:
+         members: list[dict], *, allocated: tuple[str, ...] = ()) -> dict:
     """Called under the Team dispatch lock, shared with follow-ups and archival."""
     from zf.web.main_bot_team import _field
 
@@ -94,7 +106,7 @@ def bind(ctx: Any, project: str, parent: str, subject: str, body: dict, dispatch
                 raise HTTPException(409, "Request already used with different inputs.")
             return {"ok": True, "swarm": key, "channel": old["channel"], "replayed": True}
     roster = body.get("roster")
-    available = {m["id"] for m in members if _eligible(m)}
+    available = set(allocated) if allocated else {m["id"] for m in members if _eligible(m)}
     if (not isinstance(roster, list) or not roster or not all(isinstance(i, str) and i in available for i in roster)
             or len(set(roster)) != len(roster)):
         raise HTTPException(400, "Choose reusable members from this Team.")
@@ -122,7 +134,7 @@ def bind(ctx: Any, project: str, parent: str, subject: str, body: dict, dispatch
 
 
 def continuation(state: Path, project: str, parent: str, subject: str, body: dict,
-                 member: dict, head: str) -> tuple[str, str]:
+                 member: dict, head: str, *, retry: bool = False) -> tuple[str, str]:
     """Bind a directed message to a live mapping, never to a display name."""
     link = next((row for row in links(state, project, subject, parent=parent)
                  if row["id"] == body.get("swarm") and not row["archived"]
@@ -132,7 +144,7 @@ def continuation(state: Path, project: str, parent: str, subject: str, body: dic
         raise HTTPException(409, "Swarm link changed. Refresh the topic.")
     _topic(state, link["channel"], link["topic"])
     last = member["turns"][-1]
-    if last["state"] != "completed" or not head or last["head"] != head:
+    if (last["state"] != "completed" and not retry) or not head or last["head"] != head:
         raise HTTPException(409, "Review the previous turn and checkout in the parent chat before continuing.")
     if body.get("mode") not in ("ask", "execute") or (
         body["mode"] == "execute" and member["role"] == "review"
