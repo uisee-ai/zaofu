@@ -291,11 +291,14 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
         env_prefix.append(f"ZF_LAUNCH_NONCE={uuid.uuid4().hex[:16]}")
         env_prefix.append(f"ZF_HOOK_TOKEN={role.instance_id}")
         if role.backend == "codex":
-            codex_home = self._prepare_codex_home(
-                role,
-                hook_project_root=spawn_cwd,
-            )
+            codex_home = self._prepare_codex_home(role, hook_project_root=spawn_cwd)
             env_prefix.append(f"CODEX_HOME={codex_home}")
+            if role.transport == "tmux":
+                from zf.runtime.provider_home_shared import codex_project_trust_args
+
+                argv[1:1] = codex_project_trust_args(
+                    self.config, Path(self.project_root), self.state_dir, spawn_cwd, codex_home,
+                )
         if role.backend == "claude-code":
             claude_home = self._prepare_claude_home()
             if claude_home is not None:

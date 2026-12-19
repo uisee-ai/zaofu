@@ -109,6 +109,21 @@ PYTHONPATH="$(pwd)/src" python3 -m zf.cli.main task trace <task_id>
 PYTHONPATH="$(pwd)/src" python3 -m zf.cli.main doctor
 ```
 
+### Codex folder access on first dispatch
+
+When `provider_interactive:trust_prompt` appears, inspect the directory shown in the Codex pane before deciding whether to trust it. Local settings and hooks may execute code automatically. Interactive confirmation remains the default.
+
+For a single project you have inspected and trust, start the relevant process from its root using one of the commands below. When starting both Web and the runtime separately, set it for each process so that a Web-initiated restart has the same consent.
+
+```bash
+ZF_CODEX_TRUSTED_PROJECT_ROOT="$(pwd -P)" zf web
+ZF_CODEX_TRUSTED_PROJECT_ROOT="$(pwd -P)" zf start
+```
+
+This applies to Codex tmux roles using `user_shared`. It covers the exact project root and its registered Git worktrees in the worker pool or at `candidates/<task-id>/worktree` under the active state directory. It leaves the personal configuration and existing project decisions intact. Keep the setting out of global shell profiles and project files. Restart the affected processes without the variable to withdraw consent.
+
+If a graceful stop interrupted the first dispatch, inspect `zf recover workflow --dry-run --json` after startup. Verify the run, role, and checkpoint. For a still-current request marked `redrive_interrupted_reader_operation`, use `zf recover workflow --resume-pending --checkpoint-id <id>` for that checkpoint. Check the new delivery, work record, and candidate commit.
+
 ## 6. Codex Hooks Need Review
 
 If output says `hooks need review`, attach to the relevant Codex pane, open

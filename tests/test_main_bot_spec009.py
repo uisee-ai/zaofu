@@ -678,7 +678,8 @@ def test_approved_prd_fast_path_skips_scan_in_preview_and_workflow_request(
         assert frozen["result"]["proposal_digest"] == r_body["proposal_digest"]
 
 
-def test_main_agent_prd_reply_requires_a_bound_structured_draft(tmp_path, monkeypatch):
+@pytest.mark.parametrize("writer", ["workspace_writer", "project_writer"])
+def test_main_agent_prd_reply_requires_a_bound_structured_draft(tmp_path, monkeypatch, writer):
     from zf.web.headless_agent import HeadlessTurnResult, KanbanHeadlessAgent
 
     root, state, cfg = _make_git_project(tmp_path)
@@ -705,7 +706,7 @@ def test_main_agent_prd_reply_requires_a_bound_structured_draft(tmp_path, monkey
 
     monkeypatch.setattr(KanbanHeadlessAgent, "run_turn", fake_turn)
     with TestClient(create_app(state, project_root=root, config=cfg), headers=headers) as client:
-        def chat(message, profile="workspace_writer"):
+        def chat(message, profile=writer):
             response = client.post("/api/actions/chat-orchestrator", json={
                 "backend": "codex-headless", "project_id": "default", "conversation_id": "kanban-agent:default",
                 "thread_key": "main", "sync": True, "message": message, "permission_profile": profile,
@@ -723,6 +724,10 @@ def test_main_agent_prd_reply_requires_a_bound_structured_draft(tmp_path, monkey
         assert rev["summary"] == draft["summary"]
         assert rev["acceptance"] == draft["acceptance"]
         assert rev["approval_state"] == "draft"
+        published, = [e for e in EventLog(state / "events.jsonl").read_all()
+                      if e.type == "main_bot.prd.published"]
+        assert published.actor == "main-agent"
+        assert published.payload["turn_id"] == rev["turn_id"]
         assert client.post(path.replace("/main/", "/other/") + "/publish", json={
             "turn_id": rev["turn_id"], "markdown": "# Other",
         }).status_code == 409

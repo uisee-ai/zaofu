@@ -144,6 +144,79 @@ def test_spawn_coordinator_shared_codex_home_creates_zero_per_role_homes(
     assert legacy_path == state_dir / "workdirs" / "dev-lane-3" / "codex-home"
 
 
+@pytest.mark.parametrize("case", [
+    "root", "linked", "candidate", "candidate_sibling", "missing", "mismatch", "relative", "external", "unrelated",
+    "untrusted", "untrusted_worker", "invalid_config", "service_shared", "codex-app-server",
+])
+def test_codex_folder_consent_is_process_and_project_scoped(
+    case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import tomllib
+    from unittest.mock import Mock
+
+    from zf.core.config.schema import ZfConfig
+    from zf.core.state.role_sessions import RoleSessionRegistry
+    from zf.runtime.spawn_coordinator import SpawnCoordinator
+    from zf.runtime.transport import TransportAdapter
+
+    root = tmp_path / 'my.project "one"'
+    root.mkdir()
+    state = root / ".trial"
+    state.mkdir()
+    cfg = ZfConfig()
+    cfg.runtime.provider_home.mode = "user_shared"
+    cfg.runtime.workdirs.root = str(state / "custom-workers")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    home = tmp_path / "shared"
+    home.mkdir()
+    (home / "state_5.sqlite").write_bytes(b"warm")
+    config = home / "config.toml"
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    monkeypatch.setenv("ZF_SERVICE_CODEX_HOME", str(home))
+    monkeypatch.delenv("ZF_PROVIDER_HOME_MODE", raising=False)
+    if case == "service_shared":
+        monkeypatch.setenv("ZF_PROVIDER_HOME_MODE", "service_shared")
+    monkeypatch.setenv("ZF_CODEX_TRUSTED_PROJECT_ROOT", str(root))
+    if case == "missing":
+        monkeypatch.delenv("ZF_CODEX_TRUSTED_PROJECT_ROOT")
+    elif case == "relative":
+        monkeypatch.chdir(root)
+        monkeypatch.setenv("ZF_CODEX_TRUSTED_PROJECT_ROOT", ".")
+    elif case == "mismatch":
+        monkeypatch.setenv("ZF_CODEX_TRUSTED_PROJECT_ROOT", str(root.parent))
+    cwd = root
+    if case in {"linked", "candidate", "candidate_sibling", "untrusted_worker", "external", "unrelated"}:
+        cwd = tmp_path / "external" if case == "external" else state / "custom-workers" / "dev" / "project"
+        if case in {"candidate", "candidate_sibling"}:
+            cwd = state / "candidates" / "TASK-PRD" / ("worktree" if case == "candidate" else "other")
+        subprocess.run(["git", "init", "-q", root], check=True)
+        if case == "unrelated":
+            subprocess.run(["git", "init", "-q", cwd], check=True)
+        else:
+            subprocess.run(["git", "-C", root, "-c", "user.email=zf@example.invalid", "-c", "user.name=ZF",
+                            "commit", "--allow-empty", "-qm", "test: seed isolated project"], check=True)
+            subprocess.run(["git", "-C", root, "worktree", "add", "-q", "--detach", cwd], check=True)
+    before = "# operator config\n"
+    if case in {"untrusted", "untrusted_worker"}:
+        before += f'[projects.{json.dumps(str(cwd))}]\ntrust_level = "untrusted"\n'
+    if case == "invalid_config":
+        before = "[projects."
+    config.write_text(before)
+    transport = Mock(spec=TransportAdapter)
+    coordinator = SpawnCoordinator(
+        state_dir=state, registry=RoleSessionRegistry(state / "role_sessions.yaml", str(root)),
+        transport=transport, project_root=str(root), config=cfg,
+    )
+    role = RoleConfig(name="dev", backend="codex",
+                      transport="codex-app-server" if case == "codex-app-server" else "tmux")
+    coordinator.spawn(role, cwd=cwd)
+    argv = transport.spawn.call_args.args[1]
+    overrides = [tomllib.loads(arg)["projects"] for arg in argv if arg.startswith("projects=")]
+    expected = [{str(root): {"trust_level": "trusted"}}] if case in {"root", "linked", "candidate"} else []
+    assert overrides == expected
+    assert config.read_text() == before
+
+
 def test_project_native_session_discovery_isolates_projects_and_supports_explicit_adoption(
     tmp_path: Path,
 ) -> None:

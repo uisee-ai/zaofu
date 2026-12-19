@@ -26,7 +26,7 @@ from zf.web.main_bot_prd import (
 from zf.web.proposal_extraction import action_json_candidates
 
 
-_PRD_PROFILES = {"workspace_writer", "dangerous_full", "operator"}
+_PRD_PROFILES = {"project_writer", "workspace_writer", "dangerous_full", "operator"}
 
 
 def prd_turn_guidance(context: dict[str, Any], profile: str) -> list[str]:
