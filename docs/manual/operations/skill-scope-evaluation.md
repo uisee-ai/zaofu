@@ -372,3 +372,31 @@ python scripts/eval-skill-margins.py score "$folder" --plan-sha "$sha" > "$folde
 按每个 `topics` 条目分别查看适用决策、无关请求、协议短答和旧题。统计分母为 `total - unknown`，其中 `unknown` 表示缺失可判定配对。模型主动弃答另记在 `bare_abstained` 或 `full_abstained`，从弃答转为正确与纠正错误分别统计。缺少工具名的旧回执仅在独立敏感性分析中假设为 Shell 读取。有目录条目不保证发生读取，命令未返回文件头也不能排除查阅。核对 `matched_usage` 时区分总输入、缓存和延迟，未提供费用时保留空值。
 
 保留计划、客户端版本、回执、计划摘要和结果以供离线复算。检查失败先定位输入、工具和版本差异，在新目录做配对复测，保留原始失败。用上一节的 `--study verification` 补测 Verify、Judge 裁决和开放造例。该试验中的通用清单单独对照，不能据此推断工作流默认加载了清单。
+
+## 精简正文的交付对照
+
+[精简技能交付试验](../../spec/approved/skill-delivery-trial.md)比较原版、短稿和无目标方法。候选正文保存在 `tests/fixtures/skill-loading/lean/`，组装时沿用原名称、描述和绑定信息。不会安装或替换仓库中的包。对照组始终保留仓库规则。开发组通过任务直接提供目标正文，两种有方法的组均提供相同的参考文件，空白组不提供方法及其附件。三组都没有隐式目录。
+
+以包含历史提交的检出、隔离的 Python 环境和本地已有 Docker 镜像为前提。在仓库根执行。准备步骤不请求模型。默认 12 个实施任务、5 个评审任务，三组共 51 次调用。可在 `prepare` 添加可重复的 `--case bug-6` 只复测指定任务，每项仍含三组。
+
+```bash
+export PYTHONPATH="$PWD/src"
+folder="reports/delivery-$(date -u +%Y%m%dT%H%M%SZ)"
+image=$(docker image inspect mcr.microsoft.com/playwright:v1.62.0-noble --format '{{.Id}}')
+plan=$(python scripts/eval-skill-delivery.py prepare "$folder" --image "$image" --base HEAD)
+read -r sig count unit <<< "$plan"
+python scripts/eval-skill-delivery.py calibrate "$folder" --plan-sha "$sig"
+python scripts/eval-skill-delivery.py run "$folder" --plan-sha "$sig" --max-calls 51
+python scripts/skill_delivery_recheck.py "$folder" --plan-sha "$sig" --controls
+python scripts/skill_delivery_recheck.py "$folder" --plan-sha "$sig"
+python scripts/eval-skill-delivery.py review "$folder" --plan-sha "$sig" > "$folder/review.json"
+python scripts/eval-skill-delivery.py score "$folder" --plan-sha "$sig" --grades "$folder/grades.json"
+```
+
+校准要看到修复前原断言失败、修复后通过，再执行 `run`。容器禁网，验收时仅从模型工作区移交源码，以冻结的历史测试覆盖测试输入。额外的 `skill_delivery_recheck.py` 在另一份快照上执行整份测试文件，保留测试子进程的依赖及 Git 钩子执行环境。检查两类回执和测试数。即使目标断言通过，整文件新增失败仍须单独定位。
+
+评审时仅交付 `review.json`。用同一 `packet_sha` 和随机编号生成 `grades.json`，每个 `items` 值包含布尔 `passed` 和非空 `evidence`。只有编码任务时可省略评分文件。评分先校验调用、来源与测试，再分组报告通过、失败和未知。对耗时和用量使用三组都有结论的任务。超时、快照缺失或验收环境问题要保留原记录，在新目录对受影响的三组一起重测。第二版执行器将历史 `.gitignore` 一并恢复，避免把测试生成的运行时锁当作候选源码。
+
+主对话与工作流用 `python scripts/eval-lean-contexts.py prepare "$folder"` 独立准备。另选新目录，使用同样的计划摘要传递方式执行该脚本的 `run` 与 `score`，无需人工标签。默认 54 次包括简化讨论上下文、Verify、Judge 与开放造例。使用 `--turn-context` 经实际计划讨论和对话构建函数只测主对话，共 27 次。再加 `--revised` 评估第二版短稿和新增迁移题，共 45 次。使用 `--turn-context --revised --typed` 对同一组题复测第三版，仅补交接字段类型。涉及 `verification` 时核对单条命令字符串，数组在转为任务契约时会变成带方括号的文本。生产解析器只检查方案或参数，未执行通道创建、任务发布或工作流交付。测试完整动作结构时还要核对用户授权和业务字段，字段短答不能替代整体验收。
+
+第三版固定后，在新目录加上 `--holdout` 只测不同模板模式和两条验收条件，共 18 次。报告时单列这两题，避免把改稿用的样本算作独立验证。开发组如有 `module-results`，评分还会核对每份提交的来源、测试、镜像和执行器绑定。查看每项的 `module` 及其测试摘要，目标断言的 `passed` 单独保留。

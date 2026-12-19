@@ -188,8 +188,7 @@ def observe(project: Path, case: dict, model: str, effort: str, timeout: int, *,
                "-c", "permissions.isolated.filesystem={" + ",".join(fs) + "}",
                "-c", 'approval_policy="never"', "-c", 'web_search="disabled"',
                "-c", 'model_reasoning_effort=' + json.dumps(effort), "-m", model, "-"]
-    if request is not None:
-        command[2:2] = ["-c", "features.multi_agent=false"]
+    command[2:2] = ["-c", "features.multi_agent=false"]
     started = time.monotonic()
     proc = subprocess.Popen(command, cwd=project, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, text=True, start_new_session=True)
