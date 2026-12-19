@@ -13,7 +13,9 @@ from fastapi import HTTPException
 
 from zf.core.security.redaction import redact_text
 from zf.core.state.locks import FileLock
-from zf.runtime.swarm_board import MAX_AUTHORS, advance, answer_post, enqueue, prompt
+from zf.runtime.swarm_board import (
+    DELIVERIES, MAX_AUTHORS, advance, answer_post, enqueue, progress, prompt, transition,
+)
 from zf.web.agent_runtime_db import connect, digest_json, dumps, loads, transaction, utc_now
 from zf.web.chat_checkout import resolve_checkout
 from zf.web.main_bot_checkpoint_git import capture_workspace_tree
@@ -55,7 +57,9 @@ def _save(state: Path, run: dict) -> None:
 
 
 def public_board(run: dict) -> dict:
-    return {k: v for k, v in run.items() if k not in {"binding", "digest", "briefs"}}
+    view = {k: v for k, v in run.items() if k not in {"binding", "digest", "briefs"}}
+    view["progress"] = progress(run)
+    return view
 
 
 def _members(ctx: Any, project: str, parent: str, link: dict) -> dict[str, dict]:
@@ -144,6 +148,7 @@ def _review(ctx: Any, project: str, run: dict, row: dict) -> bool:
     if binding["write"]:
         if not row.get("check"):
             request_check(run, row, binding)
+            transition(run, row, "awaiting_check")
             return False
         evidence = checked_result(ctx.state_dir, cwd, project, row)
         if not evidence:
@@ -186,7 +191,8 @@ def _step(ctx: Any, project: str, parent: str, subject: str, link: dict, run: di
                         and p["state"] in ("reserved", "running")), None)
         if pending and last["action_id"] == pending["action_id"]:
             if pending["state"] == "reserved":
-                pending.update(state="running", turn_id=last["turn_id"])
+                pending["turn_id"] = last["turn_id"]
+                transition(run, pending, "running")
                 changed = True
             if last["active"]:
                 continue
@@ -194,14 +200,19 @@ def _step(ctx: Any, project: str, parent: str, subject: str, link: dict, run: di
                 raise ValueError("The member did not complete the reserved turn.")
             _freeze(ctx, project, run, pending, last)
             answer_post(run, pending, last["answer"])
+            if run["phase"] == "blocked":
+                return True
             changed = True
         elif (pending and pending["state"] == "running" or last["turn_id"] != binding["last"]
               or last["current_attempt_id"] != binding["attempt"] or last["active"]):
             raise ValueError("Member turn changed outside this board.")
-    if not changed and any(p["state"] == "running" for p in run["posts"]):
-        return False
-    # Check all frozen trees before delegating or publishing a final summary.
+    # Active authors keep their isolated checkout until _freeze. Other members
+    # may proceed on their own snapshots, including while a test needs approval.
     busy = {p["target"] for p in run["posts"] if p["state"] == "running"}
+    if not changed and busy and not any(
+            p["state"] in ("reserved", "queued", "awaiting_check") and p["target"] not in busy
+            for p in run["posts"]):
+        return False
     checked = {}
     for mid, b in run["binding"].items():
         if mid in busy:
@@ -212,18 +223,12 @@ def _step(ctx: Any, project: str, parent: str, subject: str, link: dict, run: di
             checked[key] = capture_workspace_tree(ctx.state_dir, cwd)
         if checked[key] != b["tree"]:
             raise ValueError("The selected worktree no longer matches its frozen result.")
-    if busy:
-        return changed
     if run["phase"] == "reviewed" or len(run["verified"]) == len(run["authors"]):
         _validate_proofs(ctx, project, run)
     advance(run)
     for post in run["posts"]:
         mid = post["target"]
         if post["state"] not in {"queued", "reserved", "awaiting_check"} or mid in busy:
-            continue
-        if post["stage"] == "peer" and any(
-            p["stage"] == "work" and p["state"] != "answered" for p in run["posts"]
-        ):
             continue
         b = run["binding"][mid]
         rid = f"{run['id']}-{post['number']}"
@@ -233,8 +238,13 @@ def _step(ctx: Any, project: str, parent: str, subject: str, link: dict, run: di
                 if not _review(ctx, project, run, post):
                     changed |= fresh
                     continue
-            write = b["write"] and post["stage"] in ("work", "revise", "integrate")
-            post.update(state="reserved", mode="execute" if write else "ask",
+            if post["stage"] == "coordinate":
+                # An offer may wait behind a different intervention. Freeze fresh
+                # counters at reservation so a replay uses the same projection.
+                post["progress"] = dict(progress(run), seconds_left=max(0, run["expires"] - int(time.time())))
+            write = b["write"] and post["stage"] in DELIVERIES
+            transition(run, post, "reserved")
+            post.update(mode="execute" if write else "ask",
                         action_id=digest_json([project, parent, subject, rid, "swarm"]))
             _save(ctx.state_dir, run)
         body = dict(action="swarm_message", swarm=link["id"], channel=link["channel"], topic=link["topic"],
@@ -244,7 +254,8 @@ def _step(ctx: Any, project: str, parent: str, subject: str, link: dict, run: di
                               board_run=run["id"])
         if not outcome.get("ok") or outcome.get("action_id") != post["action_id"]:
             raise ValueError("Board dispatch was not confirmed.")
-        post.update(state="running", turn_id=outcome["turn_id"])
+        post["turn_id"] = outcome["turn_id"]
+        transition(run, post, "running")
         busy.add(mid)
         changed = True
     return changed
@@ -307,6 +318,6 @@ def board_action(ctx: Any, project: str, parent: str, subject: str, body: dict,
         if run["phase"] in ("blocked", "stopped"):
             for post in run["posts"]:
                 if post["state"] != "answered":
-                    post["state"] = "detached" if post.get("turn_id") else "cancelled"
+                    transition(run, post, "detached" if post.get("turn_id") else "cancelled")
         _save(state, run)
         return {"ok": True, "board": public_board(run)}

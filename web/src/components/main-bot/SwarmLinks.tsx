@@ -3,7 +3,27 @@ import { Archive, ArrowUpRight, Hash, Link2, X } from "lucide-react";
 import { getChannels } from "../../api/client";
 import type { ChannelSummary } from "../../api/types";
 import { type AgentTeam, useTeamText } from "./useAgentTeam";
+import { useSwarmTopic } from "../channel/ChannelSwarm";
+import { SwarmBoard } from "../channel/SwarmBoard";
+import type { MainBotWorkflowPreviewTarget } from "./types";
 import "./Swarm.css";
+
+export type OpenWorkflow = (target:MainBotWorkflowPreviewTarget)=>void;
+
+function LinkedBoard({team, link, onWorkflow, keepOpen}: {
+  keepOpen:()=>void;
+  team: AgentTeam; link:AgentTeam["swarms"][number]; onWorkflow:OpenWorkflow;
+}) {
+  const l = useTeamText();
+  const {rows, error, refresh} = useSwarmTopic(team.project, link.channel, link.topic, true);
+  const swarm = rows?.find(s => s.id===link.id && s.parent===team.parent);
+  if (error) return <p role="alert">{error}</p>;
+  if (!swarm) return <p>{rows ? l("请刷新关联。","Refresh the link.") : l("读取看板…","Loading board…")}</p>;
+  return <section className="zs-drawer zs-main-board" data-testid="main-swarm-board">
+    <SwarmBoard swarm={swarm} project={team.project} enabled refresh={refresh}
+      initialGoal={team.swarmDraft?.text} onStarted={()=>{keepOpen();team.clearSwarmDraft();}} onWorkflow={onWorkflow}/>
+  </section>;
+}
 
 function topics(row?: ChannelSummary): string[] {
   const names = new Set<string>(Object.keys(row?.discussions || {}));
@@ -13,7 +33,7 @@ function topics(row?: ChannelSummary): string[] {
   return names.size ? Array.from(names) : ["main"];
 }
 
-export function SwarmLinks({team}: {team: AgentTeam}) {
+export function SwarmLinks({team, onWorkflow}: {team: AgentTeam; onWorkflow:OpenWorkflow}) {
   const l = useTeamText();
   const [open, show] = useState(false);
   const [channels, setChannels] = useState<ChannelSummary[]>([]);
@@ -37,7 +57,11 @@ export function SwarmLinks({team}: {team: AgentTeam}) {
     }).catch(e => { if (live) fail(String(e)); });
     return () => { live = false; };
   }, [open, team.project]);
-  if (!team.swarms.length && !available.length) return null;
+  const [expanded, expand] = useState<string>();
+  const suggested = team.swarmDraft;
+  useEffect(()=>{ if(suggested) expand(undefined); },[suggested]);
+  const focused = expanded ?? (suggested && active.length===1 ? active[0].id : "");
+  if (!team.swarms.length && !available.length && !suggested) return null;
   function item(link: AgentTeam["swarms"][number]) {
     const params = new URLSearchParams({project:team.project, page:"channels", channel:link.channel,
       thread:link.topic, preview:"swarm", swarm:link.id});
@@ -48,6 +72,11 @@ export function SwarmLinks({team}: {team: AgentTeam}) {
           <Archive size={14}/></button>}
       </div>
       <small>{link.topic} · {link.roster.length} {l("名成员","members")} · {link.archived ? l("已归档","Archived") : l("在频道中打开","Open in Channel")}</small>
+      {!link.archived && <button className="zt-quiet" data-testid="main-swarm-open"
+        aria-expanded={focused===link.id} onClick={()=>expand(focused===link.id?"":link.id)}>
+        {focused===link.id ? l("收起看板","Hide board") : l("打开 Swarm 看板","Open Swarm board")}</button>}
+      {focused===link.id && !link.archived && <LinkedBoard key={suggested?.nonce || link.id}
+        team={team} link={link} onWorkflow={onWorkflow} keepOpen={()=>expand(link.id)}/>}
       {closing===link.id && !link.archived && <div className="zs-confirm">
         <p>{l("归档后保留历史，停止从此关联派工。已启动的回合会继续。","Keep history and block new requests. Active turns continue.")}</p>
         <div className="zt-row">
@@ -58,6 +87,12 @@ export function SwarmLinks({team}: {team: AgentTeam}) {
     </div>;
   }
   return <section className="zs-bind" data-testid="swarm-links">
+    {suggested && <div className="zs-confirm">
+      <strong>{l("来自 Main Agent 的建议","Main Agent suggestion")}</strong>
+      <p>{active.length ? l("选择团队，检查共享目标后再启动。","Choose a team and review the shared goal before starting.")
+        : l("请先派工并关联 3–8 位成员，至少两位只读。","Assign and link 3–8 members, including two reviewers.")}</p>
+      <button onClick={team.clearSwarmDraft}>{l("取消建议","Dismiss suggestion")}</button>
+    </div>}
     {active.map(item)}
     {available.length>0 && <button className="zt-quiet" data-testid="swarm-link" onClick={()=>{
       show(!open); check(available.map(m=>m.id)); choose(""); select(""); rename("");

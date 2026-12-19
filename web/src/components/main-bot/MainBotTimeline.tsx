@@ -44,6 +44,7 @@ interface MainBotTimelineProps {
   onDeliveryDraft: (text: string, marker: string) => void;
   onOperations: () => void;
   hasActiveRun: boolean;
+  onSwarm?: (goal:string)=>void;
   onReplyTurn: (turn: MainBotRenderedTurn) => void;
   onCompare: (turn: MainBotRenderedTurn) => void;
   onForkTurn: (turn: MainBotRenderedTurn) => void;
@@ -336,7 +337,7 @@ export function MainBotTimeline({
   onDeliveryDraft,
   onOperations,
   hasActiveRun,
-  onReplyTurn,
+  onSwarm, onReplyTurn,
   onForkTurn, onCompare,
   onEditRewindTurn,
   onPreviewHtml,
@@ -584,6 +585,11 @@ export function MainBotTimeline({
                       />
                     )}
 
+                    {!readOnly && turn.state === "completed" && onSwarm && /^[@/]swarm\s+/i.test(turn.content.trim()) &&
+                      <button type="button" className="mb-swarm-proposal" data-testid="main-swarm-proposal"
+                        onClick={()=>onSwarm(turn.content)}>
+                        <Users size={14}/>{language === "zh-CN" ? "在 Swarm 中确认分工" : "Review with Swarm"}
+                      </button>}
                     {turn.content && <div className="mb-turn-meta-bar">
                       <div className="mb-turn-hover-actions">
                         <button
@@ -594,6 +600,10 @@ export function MainBotTimeline({
                         >
                           {copiedId === turn.id ? <Check size={12} /> : <Copy size={12} />}
                         </button>
+                        {!readOnly && onSwarm && turn.state === "completed" &&
+                          <button type="button" className="mb-icon-btn" data-testid="main-swarm-forward"
+                            title={language==="zh-CN"?"将这条回复交给 Swarm":"Send this reply to Swarm"}
+                            onClick={()=>onSwarm(turn.content)}><Users size={12}/></button>}
                         {!readOnly && <button
                           type="button"
                           className="mb-icon-btn"

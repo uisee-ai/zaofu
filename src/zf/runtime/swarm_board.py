@@ -1,13 +1,14 @@
 """Bounded collaboration protocol for an explicitly selected Team roster.
 
-Only the coordinator and verifier make semantic decisions. The reducer binds
-those decisions to deliveries and never accepts a change or grants a tool.
+Members negotiate contributions. The reducer binds decisions to specific
+deliveries and never accepts a change or grants a tool.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import time
 from typing import Any
 
 from zf.core.security.redaction import redact_text
@@ -17,6 +18,31 @@ MAX_AUTHORS = 6
 MAX_REVISIONS = 2
 MAX_POSTS = 48
 MAX_QUESTIONS = 8
+MAX_INTERVENTIONS = 3
+DELIVERIES = ("work", "integrate", "revise")
+
+
+def transition(run: dict, post: dict, state: str) -> None:
+    """Persist only transition metadata, in observation order across concurrent turns."""
+    post["state"] = state
+    run.setdefault("timeline", []).append(dict(number=post["number"], state=state, at=int(time.time())))
+
+
+def progress(run: dict) -> dict:
+    """Project only counters and team activity, never private member history."""
+    posts = run["posts"]
+    return dict(
+        turns_left=MAX_POSTS - len(posts),
+        questions_left=MAX_QUESTIONS - sum(p["stage"] in ("peer", "coordinate") for p in posts),
+        authors={run["names"][a]: dict(
+            verified=a in run["verified"],
+            pending=[p["stage"] for p in posts if p["state"] != "answered"
+                     and a in (p["sender"], p["target"], p.get("owner"))],
+            revisions_left=MAX_REVISIONS - sum(p["stage"] == "revise" and p["target"] == a for p in posts),
+            interventions_left=MAX_INTERVENTIONS - sum(p["stage"] == "coordinate" and p.get("owner") == a
+                                                      for p in posts),
+        ) for a in run["authors"]},
+    )
 
 
 def _text(value: Any, limit: int = 900) -> str:
@@ -44,6 +70,7 @@ def enqueue(run: dict, stage: str, sender: str, target: str, body: str, *, ref: 
     item = dict(number=len(posts) + 1, stage=stage, sender=sender, target=target,
                 body=body, ref=ref, state="queued")
     posts.append(item)
+    transition(run, item, "queued")
     return item
 
 
@@ -55,22 +82,40 @@ def prompt(run: dict, post: dict) -> str:
                 'done condition. Return only JSON {"assignments":{"exact author name":"brief"}}. '
                 'Use every author once, no other keys. Each brief <= 500 characters.',
         "work": 'Deliver your assignment. To ask a peer, put @Name followed by a question at the start '
-                'of a separate line. Only listed authors can receive questions. No broadcasts.',
+                'of a separate line. If blocked or needing a change of plan, start a line with '
+                '@coordinator and explain the blocker or requested transfer. Never quote mentions as commands.',
+        "coordinate": 'Resolve the blocker for the original author. Return JSON only. Give a concrete revised '
+                      'brief via {"action":"guide","brief":"..."}, offer a read-only subtask to one OTHER '
+                      'author via {"action":"offer","to":"exact author name","brief":"..."}, or stop for '
+                      'human intervention via {"action":"block","brief":"reason"}. Max 500 characters per brief. '
+                      'Never transfer write permission. Respect remaining budget and declined offers.',
+        "claim": 'Negotiate this read-only subtask. Return only {"decision":"accept","note":"scope"} '
+                 'or {"decision":"counter","note":"why and suggested alternative"}. Max 300 characters per note.',
+        "assist": 'Deliver the subtask you accepted, with evidence. Read only. No further handoff.',
         "peer": 'Answer the question as a read-only peer. No further handoff.',
-        "integrate": 'Use the peer answers to finish your assignment. No further handoff.',
+        "integrate": 'Finish your original assignment with the supplied decisions and contributions. '
+                     'Only for a new blocker, start a line with @coordinator and explain it.',
         "verify": 'Independently review the exact cited delivery against its brief and the goal. '
                   'Check the supplied evidence. Report concrete counterexamples and a correction if it fails. '
                   'Return only JSON {"version":"exact version","verdict":"pass or revise","evidence":"why"}. '
                   'Use pass or revise as one literal value. Never infer a test ran from a claim.',
-        "revise": 'Correct the rejected delivery. Address the verifier findings and give evidence. No handoff.',
-        "summary": 'Summarize the reviewed deliveries, test evidence and remaining risks for the operator. '
-                   'Do not assert acceptance, merge, execution or test success without independent evidence.',
+        "revise": 'Correct the rejected delivery. Address the verifier findings and give evidence. For blockers start a line with @coordinator.',
+        "summary": 'Produce the complete, self-contained deliverable requested by the shared goal, in its '
+                   'requested structure. Combine the latest reviewed contributions, resolve conflicts and '
+                   'preserve concrete examples. Avoid a recap of assignments or review activity. Include '
+                   'evidence limits and risks. Never claim acceptance, merge or execution without evidence.',
     }[stage]
+    if stage == "coordinate" and post.get("repair"):
+        rule = ('QA rejected two versions. Resolve the conflict before the final permitted revision. '
+                'Give one precise repair plan and an acceptance example. Preserve the brief and all checks. '
+                'Return only {"action":"guide","brief":"..."} or {"action":"block","brief":"reason"} '
+                'for an operator. Max 500 characters. No transfer or approval.')
     history = []
-    for row in reversed(run["posts"][:post["number"]-1]):
+    prior = run["posts"][:post["number"]-1] if stage != "summary" else []
+    for row in reversed(prior):
         if row["state"] != "answered":
             continue
-        if stage == "summary" and row["stage"] != "verify":
+        if stage == "coordinate" and row["stage"] != "verify":
             continue
         history.append([row["number"], run["names"][row["target"]], row["answer"][:160]])
         if len(history) == 4:
@@ -86,6 +131,8 @@ def prompt(run: dict, post: dict) -> str:
         limits = {run["names"][mid]: spec for mid, spec in run.get("scopes", {}).items()}
         if limits:
             prefix += f"Authorized files and fixed regression per writer: {json.dumps(limits)}. Other roles read only.\n"
+    elif stage == "coordinate":
+        prefix += "Progress: " + json.dumps(post["progress"], ensure_ascii=False) + "\n"
     elif post.get("mode") == "execute":
         prefix += "Only edit the listed files. Never edit the regression or run it yourself. " + json.dumps(
             run["scopes"][post["target"]], ensure_ascii=False) + "\n"
@@ -99,21 +146,107 @@ def prompt(run: dict, post: dict) -> str:
     return message
 
 
+def _ask_coordinator(run: dict, root: dict, sender: str, question: str, ref: int) -> dict:
+    author = root["target"]
+    status = progress(run)
+    if status["questions_left"] <= 0 or status["authors"][run["names"][author]]["interventions_left"] <= 0:
+        raise ValueError("Coordinator intervention budget exhausted. Review the outstanding blocker.")
+    status["seconds_left"] = max(0, run["expires"] - int(time.time()))
+    body = (f"Owner: {run['names'][author]}\nAssignment: {run['briefs'][author]}\n"
+            f"Blocker: {question}\nScope: {run.get('scopes', {}).get(author, {}).get('files', [])}")
+    post = enqueue(run, "coordinate", sender, run["coordinator"], body, ref=ref)
+    post.update(owner=author, root=root["number"], progress=status)
+    return post
+
+
 def _questions(run: dict, row: dict, answer: str) -> None:
     seen = set()
-    names = {run["names"][mid].casefold(): mid for mid in run["authors"]}
+    names = {run["names"][mid].casefold(): mid for mid in run["authors"]} if row["stage"] == "work" else {}
+    names["coordinator"] = run["coordinator"]
+    names.setdefault(run["names"][run["coordinator"]].casefold(), run["coordinator"])
     for line in addressable_text(answer).splitlines():
         line = line.strip()
         if not line.startswith("@"):
             continue
-        target = next((names[name] for name in sorted(names, key=len, reverse=True)
-                       if line[1:].casefold().startswith(name + " ")), "")
+        name = next((k for k in sorted(names, key=len, reverse=True)
+                     if line[1:].casefold().startswith(k + " ")), "")
+        target = names.get(name)
         if not target or target == row["target"] or target in seen:
             continue
-        if sum(p["stage"] == "peer" for p in run["posts"]) >= MAX_QUESTIONS:
-            raise ValueError("Peer handoff budget exhausted.")
         seen.add(target)
+        if target == run["coordinator"]:
+            _ask_coordinator(run, row, row["target"], _text(line, 700), row["number"])
+            continue
+        if progress(run)["questions_left"] <= 0:
+            raise ValueError("Peer handoff budget exhausted.")
         enqueue(run, "peer", row["target"], target, _text(line, 700), ref=row["number"])
+
+
+def _coordinate(run: dict, row: dict, body: str) -> str:
+    decision = _object(body)
+    action = decision.get("action")
+    brief = _text(decision.get("brief"), 500)
+    if action == "block":
+        run.update(phase="blocked", reason=brief)
+    elif row.get("repair"):
+        if action != "guide":
+            raise ValueError("Final revision requires guidance or operator review.")
+        review = run["posts"][row["ref"]-1]
+        _revise(run, review, review["answer"], brief)
+    elif action == "offer":
+        target = next((a for a in run["authors"] if run["names"][a] == decision.get("to")), None)
+        if not target or target == row["owner"]:
+            raise ValueError("Choose another selected author for this subtask.")
+        claim = enqueue(run, "claim", row["target"], target, brief, ref=row["number"])
+        claim.update(owner=row["owner"], root=row["root"])
+    elif action != "guide":
+        raise ValueError("Invalid coordinator decision.")
+    row["decision"] = action
+    return brief
+
+
+def _claim(run: dict, row: dict, body: str) -> str:
+    response = _object(body)
+    note = _text(response.get("note"), 300)
+    decision = response.get("decision")
+    if decision == "accept":
+        task = enqueue(run, "assist", run["coordinator"], row["target"],
+                       row["body"] + "\nAgreed scope: " + note, ref=row["number"])
+        task.update(owner=row["owner"], root=row["root"])
+    elif decision == "counter":
+        root = run["posts"][row["root"]-1]
+        _ask_coordinator(run, root, row["target"],
+                         f"{run['names'][row['target']]} declined {row['body']}\nAlternative: {note}", row["number"])
+    else:
+        raise ValueError("Invalid subtask response.")
+    row["decision"] = decision
+    return note
+
+
+def _revise(run: dict, review: dict, findings: str, guidance: str = "") -> None:
+    author = review["sender"]
+    message = run["briefs"][author] + "\nFindings: " + findings
+    if guidance:
+        message += "\nCoordinator guidance: " + guidance
+    enqueue(run, "revise", run["verifier"], author, message, ref=review["number"])
+
+
+def _reject(run: dict, review: dict, findings: str) -> None:
+    author = review["sender"]
+    status = progress(run)
+    remaining = status["authors"][run["names"][author]]
+    if remaining["revisions_left"] <= 0:
+        review["answer"] = findings
+        transition(run, review, "answered")
+        raise ValueError("Revision budget exhausted. Review the outstanding findings.")
+    # Reserve room for guidance, correction, verification and the summary.
+    if (remaining["revisions_left"] == 1 and remaining["interventions_left"] > 0
+            and status["questions_left"] > 0 and status["turns_left"] >= 4):
+        root = run["posts"][review["ref"]-1]
+        post = _ask_coordinator(run, root, run["verifier"], findings[:700], review["number"])
+        post["repair"] = True
+    else:
+        _revise(run, review, findings)
 
 
 def answer_post(run: dict, row: dict, raw: str) -> None:
@@ -131,8 +264,12 @@ def answer_post(run: dict, row: dict, raw: str) -> None:
         for author, brief in run["briefs"].items():
             enqueue(run, "work", target, author, brief, ref=row["number"])
         body = "\n".join(f"@{run['names'][a]} {b}" for a, b in run["briefs"].items())
-    elif stage == "work":
+    elif stage in DELIVERIES:
         _questions(run, row, body)
+    elif stage == "coordinate":
+        body = _coordinate(run, row, body)
+    elif stage == "claim":
+        body = _claim(run, row, body)
     elif stage == "verify":
         decision = _object(body)
         version = row["version"]
@@ -147,41 +284,51 @@ def answer_post(run: dict, row: dict, raw: str) -> None:
         if row["verdict"] == "pass":
             run["verified"][author] = version
         else:
-            if sum(p["stage"] == "revise" and p["target"] == author for p in run["posts"]) >= MAX_REVISIONS:
-                row.update(state="answered", answer=body)
-                raise ValueError("Revision budget exhausted. Review the outstanding findings.")
-            enqueue(run, "revise", target, author, run["briefs"][author] + "\nFindings: " + body,
-                    ref=row["number"])
+            _reject(run, row, body)
     elif stage == "summary":
         run.update(phase="reviewed", summary=body)
-    row.update(state="answered", answer=body)
+    row["answer"] = body
+    transition(run, row, "answered")
 
 
 def advance(run: dict) -> None:
-    """Plan follow-ups only once the current wave has settled."""
-    if run["phase"] != "pending" or any(p["state"] != "answered" for p in run["posts"]):
-        return
-    for author in run["authors"]:
-        peers = [p for p in run["posts"] if p["stage"] == "peer" and p["sender"] == author]
-        if peers and not any(p["stage"] == "integrate" and p["target"] == author for p in run["posts"]):
-            answers = "\n".join(f"@{run['names'][p['target']]} {p['answer'][:300]}" for p in peers)
-            enqueue(run, "integrate", run["coordinator"], author, run["briefs"][author] + "\n" + answers,
-                    ref=peers[0]["number"])
-    if any(p["state"] == "queued" for p in run["posts"]):
+    """Advance each delivery once its own dependencies settle. Join only at summary."""
+    posts = run["posts"]
+    if run["phase"] != "pending":
         return
     for author in run["authors"]:
         if author in run["verified"]:
             continue
-        result = next(p for p in reversed(run["posts"]) if p["target"] == author
-                      and p["stage"] in {"work", "integrate", "revise"})
-        enqueue(run, "verify", author, run["verifier"], "", ref=result["number"])
-    if len(run["verified"]) == len(run["authors"]):
+        result = next((p for p in reversed(posts) if p["target"] == author and p["stage"] in DELIVERIES), None)
+        if not result or result["state"] != "answered":
+            continue
+        ref = result["number"]
+        if any(p["stage"] == "verify" and p["ref"] == ref for p in posts):
+            continue
+        replies = [p for p in posts if (p["stage"] == "peer" and p["ref"] == ref) or p.get("root") == ref]
+        if any(p["state"] != "answered" for p in replies):
+            continue
+        if replies:
+            answers = "\n".join(f"@{run['names'][p['target']]}: {p['answer'][:400]}" for p in replies
+                                if p["stage"] in ("peer", "assist") or p.get("decision") == "guide")
+            enqueue(run, "integrate", run["coordinator"], author,
+                    run["briefs"][author] + "\n" + answers[:1600], ref=ref)
+        else:
+            enqueue(run, "verify", author, run["verifier"], "", ref=ref)
+    if (len(run["verified"]) == len(run["authors"]) and all(p["state"] == "answered" for p in posts)
+            and not any(p["stage"] == "summary" for p in posts)):
+        # Spend the available prompt space on current evidence. Earlier revisions
+        # must not displace the reviewed text or reintroduce rejected decisions.
         lines = []
+        share = max(210, 2200 // len(run["authors"]) - 120)
         for author, version in run["verified"].items():
             check = next(p for p in run["posts"] if p.get("version") == version and p.get("verdict") == "pass")
             work = run["posts"][check["ref"] - 1]
             proof = check.get("evidence")
             result = f"{proof['path']} passed {proof['id']}" if proof else "read-only review, no test"
-            lines.append(f"{run['names'][author]} #{work['number']}: {work['answer'][:210]} / "
-                         f"{check['answer'][:105]} / {result}")
+            content = work["answer"]
+            if len(content) > share:
+                content = content[:share * 2 // 3] + " … " + content[-(share // 3):]
+            lines.append(f"{run['names'][author]} #{work['number']}: {content}\n"
+                         f"Review: {check['answer'][:105]} / {result}")
         enqueue(run, "summary", run["verifier"], run["coordinator"], "\n".join(lines))

@@ -192,7 +192,12 @@ recipients receive no automatic retry.
 ### Start a shared Swarm board
 
 1. In the parent chat, finish the initial Team assignments and link the selected
-   members to a Channel topic. Open **Swarm** and choose **Shared board**.
+   members to a Channel topic. In Main Agent, choose **Team** and **Open
+   Swarm board**. The same board is available in the topic under **Swarm**,
+   **Shared board**. For a suggested goal, explicitly ask Main Agent to convene
+   a Swarm. A reply starting with `@swarm ` offers **Review with Swarm**.
+   You can also forward one completed reply from its action bar. Review the
+   editable draft and team before starting. No reply itself dispatches work.
 2. Pick separate read-only members for coordination and verification. The other
    one to six members are authors. Enter the goal, exclusions and acceptance
    criteria. The goal, board replies and evidence are shared within this team.
@@ -205,6 +210,12 @@ recipients receive no automatic retry.
 4. Authors can ask another author a question on a separate line beginning with
    `@Name `. The board wakes that peer and returns the answer to the sender.
    Expand **Brief and evidence** to inspect the referenced turn and version.
+   During work, integration or revision, a separate `@coordinator` line can
+   request a decision. The coordinator can revise the approach, offer a
+   read-only subtask to another author or stop for an operator. The recipient
+   can claim the subtask or suggest an alternative. The original author
+   incorporates the response and keeps responsibility for the reviewed version.
+   Delegation never moves file access or changes a writer's checkout.
 5. Before a writer can pass review, inspect the checkout and confirm the
    displayed test command for that exact version. The command executes project
    code on the host. A failed check sends the findings to the original writer.
@@ -212,13 +223,30 @@ recipients receive no automatic retry.
 
 A renewable local Web session is required. After a restart, inspect the board
 and resume to authorize further dispatch. **Stop new turns** leaves active
-turns in Team. The board is limited to one hour, 48 posts, eight peer questions
-and two revisions per author. A blocked board retains its evidence. Use the
+turns in Team. Each board has one hour and 48 posts. Peer questions and
+coordinator interventions share a limit of eight. Each author has up to three
+interventions (including counteroffers) and two revisions. When QA rejects
+a second version and budgets allow, the coordinator gives guidance or
+escalates to the operator before the final revision. This never grants extra
+attempts or waives verification. A blocked board retains its evidence. Use the
 parent chat to investigate approvals, failures or a changed checkout.
+
+Authors advance as their own dependencies finish. Each member handles one
+turn at a time. The coordinator summarizes once all current versions pass.
+The progress area shows pending stages and remaining limits. Use **Replay**
+or drag the slider to step through recorded transitions in observation order.
+Playback is local and does not pause live work or issue new requests. Older
+boards without transition data retain their post history.
 
 **Reviewed** records a snapshot awaiting human acceptance. Read-only reviews
 carry no independent test result. Acceptance, merging and workflow completion
-remain separate operator and kernel actions.
+remain separate operator and kernel actions. Per-author reviews provide no
+combined checkout test. To hand off results, open the latest reviewed board
+in Main Agent, choose **Continue in Workflow**, select a configured route,
+and review the goal and summary. **Confirm and preview Workflow** opens the
+existing preview with the board and final turn references. Preparing a plan
+and approving execution are separate actions. This passes text only and
+does not transfer files, private chats, approvals or verification status.
 
 ## 7. PRD Finalize And Owner Authority
 

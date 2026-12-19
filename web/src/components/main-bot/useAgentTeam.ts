@@ -45,6 +45,7 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
   const current = useRef(scope);
   current.current = scope;
   const [feed, setFeed] = useState<{scope: string; members: Member[]; swarms:SwarmLink[]; groups: Group[]; goals: RepairGoal[]; agenda:Schedule[]}>();
+  const [proposal, propose] = useState<{scope:string; text:string; nonce:string}>();
   const [modal, show] = useState<{scope: string; value: Comparison}>();
   const [page, navigate] = useState<{scope:string; section:TeamSection}>({scope,section:"members"});
   const visit = (section:TeamSection) => {
@@ -157,6 +158,13 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
     operation: "cancel", idempotency_key: "team-stop-" + turn.turn_id, expected_attempt_id: turn.current_attempt_id,
   }));
   return { members, swarms:feed?.scope===scope ? feed.swarms : [], goals, agenda, approvals, act, refresh, stop, running, path, project, parent,
+    swarmDraft: proposal?.scope === scope ? proposal : undefined,
+    suggestSwarm: (text:string) => {
+      if (current.current !== scope) return;
+      propose({scope, text:text.trim().replace(/^[@/]swarm\s+/i,""), nonce:teamRequestId()});
+      visit("members");
+    },
+    clearSwarmDraft: () => propose(undefined),
     compare, comparison: modal?.scope === scope ? modal.value : undefined,
     groups: feed?.scope === scope ? feed.groups : [], selection: focus.scope === scope ? focus : undefined,
     section: page.scope === scope ? page.section : "members" as TeamSection, visit,

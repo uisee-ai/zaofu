@@ -9,7 +9,7 @@ type Turn = {turn_id:string; state:string; active:boolean; created:string; accep
   message?:string; answer?:string; mode?:string};
 type Person = {id:string; name:string; backend:string; role:string; branch:string; checkout_id:string;
   history:Turn[]; pending:string};
-export type Swarm = SwarmLink & {members: Person[]; boards?: Board[]};
+export type Swarm = SwarmLink & {members: Person[]; boards?: Board[]; workflow_options?:{routeId:string;configDigest:string}[]};
 type Open = (target:SwarmTarget)=>void;
 const last = (p:Person) => p.history[p.history.length-1];
 

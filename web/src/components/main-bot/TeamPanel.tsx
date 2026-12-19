@@ -8,7 +8,7 @@ import { BoardChecks } from "./BoardChecks";
 import { optionsFor, ProviderOptions, useProviders, type Backend } from "./ProviderOptions";
 import { TeamAgenda, InterviewActions, TeamFeed } from "./TeamAgenda";
 import { MemberIcon, MemberLabel, memberTitle, messagePreview, memberOrder, Outcome, pending, readyForReview, Status } from "./TeamIdentity";
-import { SwarmLinks } from "./SwarmLinks";
+import { SwarmLinks, type OpenWorkflow } from "./SwarmLinks";
 import "./TeamPanel.css";
 import "./TeamWorkspace.css";
 
@@ -169,8 +169,8 @@ function GroupLinks({team}: {team: AgentTeam}) {
     <ArrowUpRight size={14}/></button>)}</>;
 }
 
-export function TeamPanel({team, trees, checkout, shell, toDraft, returnToChat, browserEnabled}: {
-  toDraft: (text:string)=>void;
+export function TeamPanel({team, onWorkflow, trees, checkout, shell, toDraft, returnToChat, browserEnabled}: {
+  onWorkflow: OpenWorkflow; toDraft: (text:string)=>void;
   team: AgentTeam; trees: ChatWorktree[]; checkout?: string; shell: React.RefObject<HTMLElement>; browserEnabled?: boolean; returnToChat: () => void;
 }) {
   function reveal(id: string) {
@@ -210,6 +210,9 @@ export function TeamPanel({team, trees, checkout, shell, toDraft, returnToChat, 
     panel.current?.scrollTo({top:0});
     if (section!=="members") browse("");
   },[section,selection,assign]);
+  useEffect(()=>{
+    if(team.swarmDraft) { setAssign(false); panel.current?.scrollTo({top:0}); }
+  },[team.swarmDraft]);
   const showMembers=section==="members";
   const queued=team.agenda.filter(j=>j.phase==="pending");
   const rows=(treeView ? members : memberOrder(team)).filter(row=>
@@ -267,7 +270,7 @@ export function TeamPanel({team, trees, checkout, shell, toDraft, returnToChat, 
       {assign && <Dispatch providers={providers} team={team} trees={trees} checkout={checkout}
         onDone={()=>{search("");setAssign(false);}}/>}
       {!assign && <>
-        <SwarmLinks team={team}/>
+        <SwarmLinks team={team} onWorkflow={onWorkflow}/>
         <GroupLinks team={team}/>
         {!!approvals.length && <button className="zt-pending" onClick={()=>reveal(approvals[0].interaction_id)}>
           <CircleAlert size={15}/>{approvals.length+l(" 项待处理"," pending")}

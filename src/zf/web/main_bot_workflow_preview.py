@@ -31,6 +31,16 @@ _REQUEST_PREPARABLE_ADAPTERS = frozenset({
 })
 
 
+def swarm_workflow_options(config: Any) -> list[dict[str, str]]:
+    """Only expose configured routes supported by the existing request review UI."""
+    catalog = workflow_route_catalog(config)
+    return [
+        {"routeId": route["route_id"], "configDigest": catalog["config_digest"]}
+        for route in catalog["routes"]
+        if route.get("available") and route["start_adapter"] in _REQUEST_PREPARABLE_ADAPTERS
+    ]
+
+
 def _is_approved_prd_fast_path(route: dict[str, Any], params: dict[str, Any]) -> bool:
     if route.get("kind") != "prd" or route.get("flow_topology") == "light":
         return False

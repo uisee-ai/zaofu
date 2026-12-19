@@ -424,10 +424,16 @@ def build_team_router(*, resolve_ctx: Callable, mutation_auth_error: Callable,
         ctx = resolve_ctx(project_id)
         subject = browser_scope(ctx, request)
         data = channel_teams(ctx.state_dir, project_id, subject, channel, topic)
+        options = None
         for link in data["swarms"]:
             scope = [str(ctx.state_dir), project_id, link["parent"], subject]
             link["boards"] = [dict(public_board(b), armed=runner.armed(scope, b["id"]))
                               for b in boards(ctx.state_dir, link["id"])]
+            if link["boards"] and link["boards"][0]["phase"] == "reviewed" and not link["archived"]:
+                from zf.web.main_bot_workflow_preview import swarm_workflow_options
+                if options is None:
+                    options = swarm_workflow_options(ctx.config)
+                link["workflow_options"] = options
         return JSONResponse(data, headers={"Cache-Control": "no-store"})
 
     @router.get(path)

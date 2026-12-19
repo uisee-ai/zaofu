@@ -105,3 +105,60 @@ test("a board shares only its goal and confirms the exact writer check", async (
   expect(writes).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+test("Main Agent replays a reviewed board without dispatch and previews a scoped Workflow", async ({page})=>{
+  const {errors,writes}=await installUiFixture(page);
+  const id=(name:string)=>page.getByTestId(name);
+  const link={id:"bound",parent:"parent",channel:"ch-review",topic:"main",archived:"",label:"Review",roster:["PM","Dev","QA"]};
+  const members=link.roster.map(name=>({
+    id:name,name,role:"review",checkout_id:"linked",backend:"codex-headless",branch:"orders",
+    turns:[{turn_id:"seed-"+name,active:false,current_attempt_id:"attempt-"+name,created:"2026-12-15T01:00:00Z",
+      state:"completed",answer:"Private answer",message:"Private question",interactions:[]}],
+  }));
+  const board={id:"board-run",phase:"reviewed",mode:"ask",goal:"Order safety",coordinator:"PM",verifier:"QA",
+    names:{PM:"PM",Dev:"Dev",QA:"QA"},summary:"Reject duplicate refunds.",reason:"",
+    posts:[{number:1,sender:"Dev",target:"PM",stage:"coordinate",state:"answered",body:"Retry?",answer:"Check the ledger",
+      decision:"guide",turn_id:"answer"},{number:2,sender:"QA",target:"PM",stage:"summary",state:"answered",
+      body:"Complete",answer:"Reject duplicate refunds.",turn_id:"final-turn"}],
+    timeline:[{number:1,state:"running",at:10},{number:1,state:"answered",at:12},{number:2,state:"answered",at:14}],
+    progress:{turns_left:46,questions_left:7,authors:{Dev:{verified:true,pending:[],interventions_left:2,revisions_left:2}}}};
+  await page.route("**/main-bot/overview*",route=>route.fulfill({json:{
+    default_thread_id:"parent",project_id:"ui-review",conversation_id:"kanban-agent:ui-review",
+    threads:[{thread_id:"parent",title:"Orders",has_team:true,bucket:"active"}],counts:{},child_activities:[],
+  }}));
+  await page.route("**/main-bot/threads/parent/team**",r=>{
+    expect(r.request().method()).toBe("GET");
+    return r.fulfill({json:{members,swarms:[link]}});
+  });
+  await page.route("**/main-bot/channel-teams?**",r=>r.fulfill({json:{swarms:[{
+    ...link,members:members.map(({turns,...m})=>({...m,history:turns})),boards:[board],
+    workflow_options:[{routeId:"general:scope",configDigest:"pinned"}],
+  }]}}));
+  const previews:Record<string,unknown>[]=[];
+  await page.route("**/main-bot/workflow-preview",r=>{
+    previews.push(r.request().postDataJSON());
+    return r.fulfill({json:{ok:false,reason:"Stale route"}});
+  });
+  await page.goto("/?project=ui-review&page=chat");
+  await id("team-open").click();
+  await id("main-swarm-open").click();
+  await expect(id("board-progress")).toContainText("1/1");
+  await id("board-play").click();
+  await id("board-play").click();
+  await expect(id("board-posts")).not.toContainText("Check the ledger");
+  await expect(id("board-posts").locator("li")).toHaveCount(1);
+  await page.getByRole("button",{name:"Exit replay"}).click();
+  await expect(id("board-posts")).toContainText("Check the ledger");
+  await id("swarm-workflow").locator("summary").click();
+  await expect(id("swarm-preview")).toBeDisabled();
+  await id("swarm-workflow").locator("select").selectOption("general:scope");
+  await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+  await expect(id("swarm-preview")).toBeEnabled();
+  expect(previews).toEqual([]);
+  await id("swarm-preview").click();
+  await expect.poll(()=>previews.length).toBe(1);
+  expect(previews[0]).toMatchObject({route_id:"general:scope",config_digest:"pinned",
+    objective:"Order safety\n\nReject duplicate refunds.\n\nSwarm board-run · final-turn"});
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});

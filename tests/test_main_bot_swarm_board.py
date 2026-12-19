@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 
 import pytest
@@ -20,6 +21,8 @@ def board(lab, monkeypatch, request):
 
     client, initial, _, cwd = lab
     writing = getattr(request, "param", "") == "write"
+    negotiate = getattr(request, "param", "") == "negotiate"
+    coordinator_awake = threading.Event()
     other = next(t for t in checkout_catalog(cwd)["worktrees"] if not t["linked"])
     if writing:
         (cwd / "test_contact.py").write_text(
@@ -52,12 +55,26 @@ def board(lab, monkeypatch, request):
             answer = json.dumps({"assignments": {"Arch": "Define the API", "Dev": "Review sparse IDs"}})
         if stage == "work" and who == "Arch":
             answer = "API draft\n@Dev Can IDs collide?\n@Dev duplicate\n`@PM`\n> @QA example"
+        if negotiate:
+            if stage == "work" and who == "Arch":
+                answer = "@coordinator Could Dev check the ID limit?"
+            if stage == "work" and who == "Dev":
+                # A board-wide barrier deadlocks here. The unrelated author must wake PM first.
+                if not coordinator_awake.wait(10):
+                    raise RuntimeError("The coordinator waited for an unrelated author.")
+            if stage == "coordinate":
+                coordinator_awake.set()
+                answer = '{"action":"offer","to":"Dev","brief":"Check ID range"}'
+            if stage == "claim":
+                answer = '{"decision":"accept","note":"Review range"}'
+            if stage == "assist":
+                answer = "Reject overflow"
         if writing and who == "Dev" and stage in {"work", "revise"}:
             assert kw["permission_profile"] == "isolated_writer"
             (cwd / "next_id").write_text("3" if stage == "revise" else "2")
         if stage == "verify":
             version = re.findall(r"Version: (sha256:[a-f0-9]+)", prompt)[-1]
-            first = not writing and sum(c[0] == "verify" for c in calls) == 1
+            first = not writing and not negotiate and sum(c[0] == "verify" for c in calls) == 1
             answer = json.dumps(dict(version=version, verdict="revise" if first else "pass",
                                      evidence="Exercise a sparse ID." if first else "ID 2 then 3."))
         return HeadlessTurnResult(ok=True, status="completed", backend="codex-headless", thread_id=thread_id,
@@ -96,14 +113,18 @@ def test_board_handoff_rework_and_recovery(board):
     assert run["phase"] == "reviewed", (run["reason"], calls and calls[-1][:2], run["posts"][-1])
     assert len(run["verified"]) == 2
     assert run["summary"] == "Result from PM"
-    assert [c[:2] for c in calls if c[0] in ("peer", "revise", "integrate")] == [
-        ("peer", "Dev"), ("integrate", "Arch"), ("revise", "Arch")]
+    assert [c[:2] for c in calls if c[0] in ("peer", "integrate")] == [("peer", "Dev"), ("integrate", "Arch")]
+    rejected = next(p for p in run["posts"] if p.get("verdict") == "revise")
+    retry = next(p for p in run["posts"] if p["stage"] == "revise")
+    assert retry["target"] == rejected["sender"] and retry["ref"] == rejected["number"]
+    assert [c[1] for c in calls if c[0] == "revise"] == [run["names"][rejected["sender"]]]
     assert all("private-only-source" not in c[2] and c[3] != "test-session" for c in calls)
     assert len(calls) == len(run["posts"]) == 10
     assert not ticks[0]() and not ticks[1]()
     assert len({p["turn_id"] for p in run["posts"]}) == len(calls)
     checks = [p for p in run["posts"] if p["stage"] == "verify"]
-    assert checks[0]["version"] != checks[-1]["version"]
+    repaired = next(p for p in checks if p["ref"] == retry["number"])
+    assert repaired["version"] != rejected["version"] and repaired["verdict"] == "pass"
     assert all(p["mode"] == "ask" for p in run["posts"])
 
 
@@ -171,3 +192,43 @@ def test_writer_reruns_a_confirmed_check_on_the_repaired_version(board):
     assert [p["evidence"]["id"] for p in reviews] == [r["id"] for r in confirmed]
     assert confirmed[0]["artifact_ref"] in next(c[2] for c in calls if c[0] == "revise")
     assert confirmed[1]["id"] in calls[-1][2]
+
+
+@pytest.mark.parametrize("board", ["negotiate"], indirect=True)
+def test_main_agent_board_delegates_and_exposes_only_replay_metadata(board):
+    client, start, scope, calls, ticks, _ = board
+    assert client.post(TEAM, json=start).is_success
+    for _ in range(160):
+        if not ticks[0]():
+            break
+        time.sleep(.05)
+    run = _read(client, scope)
+    assert run["phase"] == "reviewed", run["reason"]
+    assert [(c[0], c[1]) for c in calls if c[0] in ("coordinate", "claim", "assist", "integrate")] == [
+        ("coordinate", "PM"), ("claim", "Dev"), ("assist", "Dev"), ("integrate", "Arch")]
+    assert "Reject overflow" in next(c[2] for c in calls if c[0] == "integrate")
+    coordinate = next(p for p in run["posts"] if p["stage"] == "coordinate")
+    slow = next(p for p in run["posts"] if p["stage"] == "work" and run["names"][p["target"]] == "Dev")
+    events = [(e["number"], e["state"]) for e in run["timeline"]]
+    assert events.index((coordinate["number"], "running")) < events.index((slow["number"], "answered"))
+    assert all(p["mode"] == "ask" for p in run["posts"])
+    assert "private-only-source" not in str(run)
+    assert all(set(e) == {"number", "state", "at"} for e in run["timeline"])
+    for p in run["posts"]:
+        assert [e["state"] for e in run["timeline"] if e["number"] == p["number"]] == [
+            "queued", "reserved", "running", "answered"]
+    assert all(a["verified"] for a in run["progress"]["authors"].values())
+    assert _read(client, scope) == run and not ticks[0]()
+    assert len(calls) == len(run["posts"])
+
+
+def test_workflow_options_use_only_configured_preparable_routes():
+    from pathlib import Path
+
+    from zf.core.config.loader import load_config
+    from zf.web.main_bot_workflow_preview import swarm_workflow_options
+
+    template = Path(__file__).resolve().parents[1] / "controllers" / "general-workflow-v3.yaml"
+    choice, = swarm_workflow_options(load_config(template))
+    assert choice["routeId"] == "general:scope"
+    assert choice["configDigest"].startswith("sha256:")

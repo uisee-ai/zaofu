@@ -767,6 +767,7 @@ export function MainBotPage({
           }}
           onOperations={() => openRightTabByUser("operations")}
           hasActiveRun={Boolean(activeTurn)}
+          onSwarm={text => { team.suggestSwarm(text); openRightTabByUser("team"); }}
           onReplyTurn={(turn) => {
             setChips((prev) => [
               ...prev,
@@ -875,7 +876,7 @@ export function MainBotPage({
       {/* RIGHT SURFACE: Diff, Files, Checkpoints, Memory, Side /btw, HTML Preview */}
       {rightOpen && (
         <MainBotRightSurface
-          teamPanel={<TeamPanel browserEnabled={overview?.browser_enabled} key={workflowScope} team={team} trees={checkout.catalog?.worktrees || []} checkout={checkoutId}
+          teamPanel={<TeamPanel onWorkflow={openWorkflow} browserEnabled={overview?.browser_enabled} key={workflowScope} team={team} trees={checkout.catalog?.worktrees || []} checkout={checkoutId}
             toDraft={text => setDraft(prev => [prev, text].filter(Boolean).join("\n\n"))}
             shell={shell} returnToChat={() => { if (compact) setRightOpen(false); }} />}
           key={checkoutId || projectId}

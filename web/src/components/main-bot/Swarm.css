@@ -58,3 +58,13 @@
 .zs-summary {border-inline-start:3px solid var(--brand);background:var(--zs-wash);padding:10px 16px;margin:12px 0;border-radius:4px 10px 10px 4px}
 .zs-drawer .zs-new-board {font-size:.95em; padding:4px 0 10px; margin:0 0 10px; border:0; border-bottom:1px solid var(--border)}
 .zs-new-board summary {color:var(--brand)}
+
+.mb-swarm-proposal {display:inline-flex;align-items:center;gap:6px;margin:6px 0;color:var(--brand);background:var(--surface-1);
+  border:1px solid var(--brand);border-radius:8px;padding:7px 12px;cursor:pointer}
+.zs-main-board .zs-board {max-height:none;overflow:visible}
+.zs-progress,.zs-replay {padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--surface-1);margin:12px 0}
+.zs-replay input,.zs-progress progress {width:100%;margin:10px 0;accent-color:var(--brand)}
+.zs-progress progress {height:7px}
+.zs-progress .zs-line + .zs-line {border-top:1px solid var(--border);margin-top:6px;padding-top:6px}
+.zs-progress .zs-line b {font-weight:550}
+.zs-main-board .zs-line label {flex:1}
