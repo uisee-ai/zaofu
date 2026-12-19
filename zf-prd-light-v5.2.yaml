@@ -89,6 +89,7 @@ spec:
       materialize: project_shared
     workdirs:
       provision_paths: [.venv, web/node_modules]
+      copy_paths: [web/node_modules]
     run_manager:
       backend: codex
     git:
@@ -96,6 +97,12 @@ spec:
       ship_target_branch: dev
       auto_ship_on_judge_passed: false
   workflow:
+    run_limits:
+      timeout_seconds: 0
+      # Prompt cache reads dominate Codex total_tokens; bound fresh token spend explicitly.
+      token_budget: 0
+      non_cache_token_budget: 2500000
+      cost_budget_usd: 40
     orchestration:
       mode: exception_advisor
     plan_approval: false

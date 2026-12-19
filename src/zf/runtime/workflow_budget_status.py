@@ -20,6 +20,7 @@ def budget_headroom(
     dimensions = {}
     for name, limit_key, used_key in (
         ("tokens", "token_budget", "total_tokens"),
+        ("non_cache_tokens", "non_cache_token_budget", "non_cache_read_tokens"),
         ("usd", "cost_budget_usd", "total_usd"),
         ("usage_samples", "max_usage_samples", "usage_samples"),
         ("wall_clock", "timeout_seconds", "elapsed_seconds"),
@@ -28,6 +29,8 @@ def budget_headroom(
         if not limit:
             continue
         known = name == "wall_clock" or bool(measurement.get("meter_available"))
+        if name == "non_cache_tokens" and measurement.get("non_cache_read_tokens") is None:
+            known = False
         if name == "usd" and (
             measurement.get("unpriced_entries") or measurement.get("partial_entries")
         ):

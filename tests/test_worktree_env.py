@@ -278,3 +278,56 @@ def test_bootstrap_uv_dev_preserves_preexisting_lock_and_rejects_external_manife
     assert (worktree / "uv.lock").exists()  # Pre-existing uv.lock must never be deleted.
     receipt = json.loads((environment_preparation_dir(worktree) / "uv-bootstrap.json").read_text())
     assert receipt["status"] == "failed"
+
+
+def test_copy_paths_isolates_node_modules_and_falls_back_to_symlink_when_oversized(tmp_path: Path):
+    import pytest
+
+    source = tmp_path / "source"
+    wt_isolated = tmp_path / "wt-isolated"
+    wt_fallback = tmp_path / "wt-fallback"
+    for d in (source / "web" / "node_modules" / ".bin", wt_isolated, wt_fallback):
+        d.mkdir(parents=True)
+    tsc_bin = source / "web" / "node_modules" / ".bin" / "tsc"
+    tsc_bin.write_text("#!/bin/sh\necho tsc\n", encoding="utf-8")
+
+    # Small node_modules is copied so mutating/pruning it in a writer worktree
+    # never wipes the shared host directory used by candidate/verify lanes.
+    provisioned = provision_worktree_env(
+        wt_isolated,
+        source,
+        ["web/node_modules"],
+        copy_paths=["web/node_modules"],
+        bootstrap_uv_dev=False,
+    )
+    assert provisioned == ["web/node_modules"]
+    dst_nm = wt_isolated / "web" / "node_modules"
+    assert dst_nm.is_dir() and not dst_nm.is_symlink()
+    (dst_nm / ".bin" / "tsc").unlink()
+    assert tsc_bin.exists()
+
+    # When copy_max_bytes rejects a huge directory and the path is also in provision_paths,
+    # it falls back to symlinking; when copy_paths-only, it still fails closed.
+    provisioned_fb = provision_worktree_env(
+        wt_fallback,
+        source,
+        ["web/node_modules"],
+        copy_paths=["web/node_modules"],
+        copy_max_bytes=1,
+        bootstrap_uv_dev=False,
+    )
+    assert provisioned_fb == ["web/node_modules"]
+    assert (wt_fallback / "web" / "node_modules").is_symlink()
+
+    wt_strict = tmp_path / "wt-strict"
+    wt_strict.mkdir()
+    with pytest.raises(RuntimeError, match="exceeds copy_max_bytes"):
+        provision_worktree_env(
+            wt_strict,
+            source,
+            [],
+            copy_paths=["web/node_modules"],
+            copy_max_bytes=1,
+            bootstrap_uv_dev=False,
+        )
+

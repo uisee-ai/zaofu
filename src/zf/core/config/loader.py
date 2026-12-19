@@ -2586,6 +2586,7 @@ def _build_execution_profiles(
         "max_usage_samples",
         "max_provider_turns",
         "token_budget",
+        "non_cache_token_budget",
         "cost_budget_usd",
     })
     for raw_name, raw_profile in data.items():
@@ -2628,6 +2629,9 @@ def _build_execution_profiles(
                     raw_limits.get("max_provider_turns", 0) or 0
                 ),
                 token_budget=int(raw_limits.get("token_budget", 0) or 0),
+                non_cache_token_budget=int(
+                    raw_limits.get("non_cache_token_budget", 0) or 0
+                ),
                 cost_budget_usd=float(
                     raw_limits.get("cost_budget_usd", 0.0) or 0.0
                 ),
@@ -2679,6 +2683,7 @@ def _build_workflow_run_limits(data: object) -> WorkflowRunLimitsConfig:
         frozenset({
             "timeout_seconds",
             "token_budget",
+            "non_cache_token_budget",
             "cost_budget_usd",
             "max_provider_turns",
             "max_diagnostic_runs",
@@ -2689,6 +2694,9 @@ def _build_workflow_run_limits(data: object) -> WorkflowRunLimitsConfig:
         return WorkflowRunLimitsConfig(
             timeout_seconds=float(data.get("timeout_seconds", 0.0) or 0.0),
             token_budget=int(data.get("token_budget", 0) or 0),
+            non_cache_token_budget=int(
+                data.get("non_cache_token_budget", 0) or 0
+            ),
             cost_budget_usd=float(data.get("cost_budget_usd", 0.0) or 0.0),
             max_provider_turns=int(data.get("max_provider_turns", 0) or 0),
             max_diagnostic_runs=int(data.get("max_diagnostic_runs", 0) or 0),

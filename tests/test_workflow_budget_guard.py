@@ -614,3 +614,75 @@ def test_operation_usage_sample_limit_is_relative_to_start_baseline(
     assert budget.payload["measurement"]["usage_samples"] == 2
     assert budget.payload["measurement"]["baseline"]["entries"] == 1
     assert transport.terminated == ["dev"]
+
+
+def test_non_cache_token_budget_bounds_fresh_tokens_without_tripping_on_cache_reads(
+    tmp_path: Path,
+) -> None:
+    root = Path(__file__).resolve().parents[1]
+    light_cfg = load_config(root / "zf-prd-light-v5.2.yaml")
+    assert light_cfg.workflow.run_limits.token_budget == 0
+    assert light_cfg.workflow.run_limits.non_cache_token_budget == 2_500_000
+    assert light_cfg.workflow.run_limits.cost_budget_usd == 40
+
+    runtime, transport = _runtime(
+        tmp_path,
+        operation_limits=ExecutionProfileLimitsConfig(),
+        run_limits=WorkflowRunLimitsConfig(non_cache_token_budget=500_000),
+    )
+    run_id = "run-non-cache-budget"
+    _start_operation(runtime, run_id=run_id)
+    runtime.event_writer.append(ZfEvent(
+        type="run.admission.admitted",
+        actor="orchestrator",
+        task_id="TASK-BUDGET",
+        correlation_id=run_id,
+        payload={
+            "run_id": run_id,
+            "workflow_run_id": run_id,
+            "request_id": run_id,
+            "task_id": "TASK-BUDGET",
+            "source_event_id": "invoke-non-cache",
+            "budget_snapshot": usage_meter_snapshot(runtime),
+            "run_limits": {
+                "timeout_seconds": 0,
+                "token_budget": 0,
+                "non_cache_token_budget": 500_000,
+                "cost_budget_usd": 0,
+            },
+        },
+    ))
+    # High prompt-cache reads (12M) with modest fresh tokens (200K) must NOT trip.
+    runtime.cost_tracker.record_usage(
+        "dev",
+        180_000,
+        20_000,
+        cache_read_tokens=12_000_000,
+        instance_id="dev",
+        source_event_id="usage-cached-heavy",
+    )
+    first = enforce_active_workflow_budgets(runtime)
+    assert not any(event.type == "workflow.budget.exceeded" for event in first)
+    assert transport.terminated == []
+
+    # Crossing fresh non-cache budget (additional 350K -> 550K >= 500K) MUST trip.
+    runtime.cost_tracker.record_usage(
+        "dev",
+        300_000,
+        50_000,
+        cache_read_tokens=1_000_000,
+        instance_id="dev",
+        source_event_id="usage-fresh-over",
+    )
+    second = enforce_active_workflow_budgets(runtime)
+    budget = next(event for event in second if event.type == "workflow.budget.exceeded")
+    assert budget.payload["exceeded_dimensions"] == ["non_cache_tokens"]
+    assert budget.payload["measurement"]["non_cache_read_tokens"] == 550_000
+    assert transport.terminated == ["dev"]
+
+    # Fail closed when non_cache_read_tokens breakdown is unavailable.
+    assert workflow_budget_guard._exceeded_dimensions(
+        {"non_cache_token_budget": 1000},
+        {"meter_available": True, "non_cache_read_tokens": None},
+    ) == ["meter_unavailable"]
+

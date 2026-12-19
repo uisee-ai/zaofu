@@ -74,8 +74,15 @@ def _repair_provider_settings(state_dir: Path) -> tuple[str, str, str]:
     from zf.core.config.loader import ConfigError
     from zf.core.config.project_context import resolve_project_context
     try:
-        context = resolve_project_context(explicit_state_dir=state_dir, load_config_with_explicit=True)
+        cwd = state_dir.parent if (state_dir.parent / "zf.yaml").exists() else None
+        context = resolve_project_context(
+            cwd=cwd,
+            explicit_state_dir=state_dir,
+            load_config_with_explicit=True,
+        )
     except (ConfigError, OSError):
+        return "", "", ""
+    if context.config is None:
         return "", "", ""
     config = context.config.runtime.run_manager.source_repair
     return config.backend, config.model, config.model_reasoning_effort
@@ -483,11 +490,19 @@ def emit_self_repair_closeouts(
             from zf.core.config.project_context import resolve_project_context
             try:
                 state = Path(writer.event_log.path).parent
-                context = resolve_project_context(explicit_state_dir=state, load_config_with_explicit=True)
-                published = publish_repair_candidate(writer=writer, state_dir=state, harness=hroot,
-                    root=worktree, payload=payload, contract=repair_contract,
-                    policy=context.config.runtime.run_manager.source_repair)
-                branch_head = published or branch_head
+                cwd = state.parent if (state.parent / "zf.yaml").exists() else None
+                context = resolve_project_context(
+                    cwd=cwd,
+                    explicit_state_dir=state,
+                    load_config_with_explicit=True,
+                )
+                if context.config is not None:
+                    published = publish_repair_candidate(
+                        writer=writer, state_dir=state, harness=hroot,
+                        root=worktree, payload=payload, contract=repair_contract,
+                        policy=context.config.runtime.run_manager.source_repair,
+                    )
+                    branch_head = published or branch_head
             except (ConfigError, ValueError, OSError) as exc:
                 emit_repair_terminal(writer, dispatched_event=event, spawned_event=spawned_event,
                     payload=payload, status="blocked", reason=f"candidate_publish_blocked:{exc}",
@@ -495,13 +510,18 @@ def emit_self_repair_closeouts(
                 continue
         if not branch_head or branch_head == comparison_base:
             if spawned_event is not None and process_result is not None:
+                has_uncommitted = bool(_git_lines(worktree, "status", "--porcelain"))
                 emit_repair_terminal(
                     writer,
                     dispatched_event=event,
                     spawned_event=spawned_event,
                     payload=payload,
                     status="no_commit",
-                    reason="repair_process_exited_without_commit",
+                    reason=(
+                        "repair_process_exited_with_uncommitted_patch_publish_disabled"
+                        if has_uncommitted
+                        else "repair_process_exited_without_commit"
+                    ),
                     process_result=process_result,
                 )
             continue

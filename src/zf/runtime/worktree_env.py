@@ -529,7 +529,6 @@ def _provision_locked(
         for raw in (copy_paths or [])
         if str(raw).strip().strip("/")
     ]
-    copy_set = set(normalized_copies)
     bootstrapped: set[str] = set()
     local_python_required = bootstrap_uv_dev and (worktree / "pyproject.toml").exists()
     if bootstrap_uv_dev and ".venv" in normalized_paths:
@@ -547,17 +546,26 @@ def _provision_locked(
 
     provisioned: list[str] = []
     excluded_paths: list[str] = []
+    copied: set[str] = set()
+    symlink_fallback = set(normalized_paths)
     for rel in normalized_copies:
         src = source_root / rel
         dst = worktree / rel
         if rel == ".venv" and local_python_required:
             continue
-        if copy_worktree_path(src, dst, max_bytes=copy_max_bytes):
+        try:
+            did_copy = copy_worktree_path(src, dst, max_bytes=copy_max_bytes)
+        except RuntimeError:
+            if rel in symlink_fallback:
+                continue
+            raise
+        if did_copy:
             provisioned.append(rel)
             excluded_paths.append(rel)
+            copied.add(rel)
 
     for rel in normalized_paths:
-        if rel in copy_set:
+        if rel in copied:
             continue
         src = source_root / rel
         dst = worktree / rel

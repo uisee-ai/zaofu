@@ -44,6 +44,7 @@ class LoopConfig:
     # Standalone loops keep legacy task creation; resident callers disable it.
     backlog_on_failure: bool = True
     diagnostic_resources: DiagnosticResourcePolicy | None = None
+    fast_incident_triage: bool = False
 
 
 def default_metric_sources() -> dict[str, str]:

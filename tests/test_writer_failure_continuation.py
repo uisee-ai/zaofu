@@ -310,3 +310,88 @@ def test_verify_rejection_rework_allows_clean_published_writer_head(tmp_path):
             runtime, runtime.task_store.get("T1"), item, ctx, child, role, manager, "main"
         )
 
+
+def test_verify_rejection_rework_continues_from_published_writer_head(tmp_path):
+    """Post-verify rework preserves the clean published writer commit instead of resetting to base."""
+    runtime, log, old, work, commit = _failed_writer(tmp_path)
+    kept = [
+        e for e in log.read_all()
+        if e.type not in {"fanout.child.failed", "dev.blocked", "integration.failed", "human.escalate"}
+    ]
+    log.path.write_text("", encoding="utf-8")
+    for event in kept:
+        log.append(event)
+    runtime.event_writer.append(ZfEvent(
+        type="task.ref.updated",
+        actor="zf-cli",
+        origin="kernel",
+        task_id="TASK-1",
+        correlation_id="trace-1",
+        payload={"task_id": "TASK-1", "source_commit": commit, "task_ref": "task/TASK-1"},
+    ))
+    completed = runtime.event_writer.append(ZfEvent(
+        type="fanout.child.completed",
+        actor="zf-cli",
+        origin="kernel",
+        task_id="TASK-1",
+        correlation_id="trace-1",
+        payload={
+            "task_id": "TASK-1",
+            "fanout_id": old["fanout_id"],
+            "role_instance": "dev-1",
+            "stage_id": old["stage_id"],
+            "source_commit": commit,
+            "status": "completed",
+        },
+    ))
+    test_failed = runtime.event_writer.append(ZfEvent(
+        type="test.failed",
+        actor="zf-cli",
+        origin="kernel",
+        correlation_id="trace-1",
+        payload={
+            "pdd_id": "F-11111111",
+            "workflow_run_id": "trace-1",
+            "target_ref": "candidate/F-11111111",
+            "reason": "edge-case fix needed",
+        },
+    ))
+    runtime._set_worker_state("dev-1", "idle", reason="verify rejection rework", force=True)
+    rework_ready = runtime.event_writer.append(ZfEvent(
+        type="task_map.ready",
+        actor="zf-cli",
+        causation_id=test_failed.id,
+        correlation_id="trace-1",
+        payload={
+            "pdd_id": "F-11111111",
+            "workflow_run_id": "trace-1",
+            "trace_id": "trace-1",
+            "task_map_ref": old["task_map_ref"],
+            "task_map_generation": old["task_map_generation"],
+            "source_commit": old["base_commit"],
+            "candidate_base_commit": old["base_commit"],
+            "target_ref": "main",
+            "task_ids": ["TASK-1"],
+            "resume_scope": "failed_children_only",
+            "rework_source": "test.failed",
+            "rework_of": test_failed.id,
+            "rework_attempt": 1,
+            "rework_feedback": ["Fix edge case cleanly"],
+            "source": "run_manager_candidate_rework",
+        },
+    ))
+    offset = len(log.read_all())
+    runtime.run_once(events=[rework_ready])
+    emitted = log.read_all()[offset:]
+
+    retry, = [e.payload for e in emitted if e.type == "fanout.child.dispatched"]
+    assert _git(work, "rev-parse", "HEAD") == commit
+    assert (work / "a.txt").read_text(encoding="utf-8") == "committed partial implementation\n"
+    assert retry["handoff_kind"] == "published_task_rework_continuation"
+    assert retry["continuation_commit"] == commit
+    assert retry["continuation_source_event_id"] == completed.id
+    assert retry["target_ref"] == commit
+    assert retry["base_commit"] == old["base_commit"]
+    assert retry["contract_snapshot_digest"] == old["contract_snapshot_digest"]
+
+

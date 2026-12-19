@@ -95,17 +95,17 @@ def _verify_checkout(
     _require(previous == head, "unrelated commit")
 
 
-def _is_published_writer_completion(
+def _published_writer_completion_event(
     events: list[ZfEvent],
     *,
     task_id: str,
     role_instance: str,
     stage_id: str,
     commit: str,
-) -> bool:
-    """True when ``commit`` is a kernel-recorded completed & published writer build."""
+) -> ZfEvent | None:
+    """Return kernel-recorded completed writer event when ``commit`` was also published."""
     if not commit:
-        return False
+        return None
     completed = next(
         (
             e
@@ -119,7 +119,7 @@ def _is_published_writer_completion(
         None,
     )
     if completed is None:
-        return False
+        return None
     published = next(
         (
             e
@@ -130,7 +130,92 @@ def _is_published_writer_completion(
         ),
         None,
     )
-    return published is not None
+    return completed if published is not None else None
+
+
+def _published_rework_continuation(
+    runtime: WorkflowRuntimeCoordinator,
+    task: Task | None,
+    item: dict[str, Any],
+    context: FanoutContext,
+    role: RoleConfig,
+    plan: WorkdirPlan,
+    source_ref: str,
+    events: list[ZfEvent],
+    *,
+    completed: ZfEvent,
+    actual_head: str,
+    expected_base: str,
+) -> dict[str, str]:
+    """Continue post-verify rework from the writer's verified clean published commit."""
+    if task is None or actual_head == expected_base:
+        return {}
+    if item.get("blocked_by") or item.get("depends_on"):
+        return {}
+    task_id = item["task_id"]
+    completed_index = events.index(completed)
+    dispatch = next(
+        (
+            e
+            for e in reversed(events[:completed_index])
+            if _kernel(e, "fanout.child.dispatched")
+            and (e.task_id or e.payload.get("task_id")) == task_id
+            and str(e.payload.get("role_instance") or "") == role.instance_id
+            and str(e.payload.get("stage_id") or "") == context.stage_id
+        ),
+        None,
+    )
+    if dispatch is None:
+        return {}
+    d = dispatch.payload if isinstance(dispatch.payload, dict) else {}
+    if not d.get("contract_snapshot_digest") or not d.get("base_commit"):
+        return {}
+    if (
+        d.get("base_commit") != expected_base
+        or d.get("source_branch") != plan.branch_or_ref
+        or d.get("workdir") != plan.project_path
+        or (item.get("workflow_run_id") and d.get("workflow_run_id") != item.get("workflow_run_id"))
+        or (item.get("task_map_ref") and d.get("task_map_ref") != item.get("task_map_ref"))
+    ):
+        return {}
+    from zf.runtime.task_contract_snapshot import (
+        current_task_contract_identity,
+        descriptor_from_payload,
+        hydrate_task_contract_snapshot,
+        snapshot_payload_fields,
+    )
+
+    identity = current_task_contract_identity(task, task_map_ref=str(d.get("task_map_ref") or ""))
+    if any(str(d.get(k) or "") != v for k, v in identity.items() if k in {
+        "task_id", "workflow_run_id", "contract_revision",
+        "contract_authority_revision", "task_map_generation",
+    }):
+        return {}
+    try:
+        descriptor = descriptor_from_payload(d)
+        if descriptor["sha256"] != d["contract_snapshot_digest"]:
+            return {}
+        snapshot = hydrate_task_contract_snapshot(runtime.state_dir, descriptor, expected=identity)
+    except (KeyError, TypeError, ValueError, OSError):
+        return {}
+    scope = snapshot.get("allowed_paths")
+    item_scope = item.get("allowed_paths")
+    if (
+        not scope
+        or scope != task.contract.scope
+        or (item_scope and scope != item_scope)
+        or snapshot.get("base_commit") != expected_base
+    ):
+        return {}
+    _verify_checkout(runtime.project_root, plan, source_ref, expected_base, actual_head, scope)
+    return {
+        "base_commit": expected_base,
+        "handoff_kind": "published_task_rework_continuation",
+        **snapshot_payload_fields(descriptor),
+        "continuation_commit": actual_head,
+        "continuation_ref": plan.branch_or_ref,
+        "continuation_source_event_id": completed.id,
+    }
 
 
 def verified_writer_continuation(
@@ -148,32 +233,58 @@ def verified_writer_continuation(
                    and (e.task_id or e.payload.get("task_id")) == task_id
                    and (not e.payload.get("role_instance") or e.payload.get("role_instance") == role.instance_id)
                    and (not e.payload.get("stage_id") or e.payload.get("stage_id") == context.stage_id)), None)
+    latest_completed = next(
+        (
+            e
+            for e in reversed(events)
+            if _kernel(e, "fanout.child.completed")
+            and (e.task_id or e.payload.get("task_id")) == task_id
+            and str(e.payload.get("role_instance") or "") == role.instance_id
+            and str(e.payload.get("stage_id") or "") == context.stage_id
+        ),
+        None,
+    )
+    if failed is not None and latest_completed is not None and events.index(latest_completed) > events.index(failed):
+        failed = None
     plan = manager.plan(role)
     if not failed or not failed.payload.get("partial_head_commit"):
         # A missing seal must not turn uncommitted or unaccounted progress
         # into a reset, including after the preparation retry cap is reached.
         # However, when independent Verify rejects a writer's cleanly completed
         # and kernel-published commit (`fanout.child.completed` + `task.ref.updated`),
-        # the clean worktree HEAD is accounted for and may enter rework.
+        # preserve that verified in-scope HEAD as an incremental rework continuation
+        # instead of resetting the writer back to base and discarding prior work.
         work = Path(plan.project_path)
         if work.exists() and plan.mode == "worktree":
             actual_head = _git(work, "rev-parse", "HEAD")
             expected_base = _git(
                 runtime.project_root, "rev-parse", "--verify", "--end-of-options", source_ref + "^{commit}")
-            head_accounted = (
-                actual_head == expected_base
-                or _is_published_writer_completion(
-                    events,
-                    task_id=task_id,
-                    role_instance=role.instance_id,
-                    stage_id=context.stage_id,
-                    commit=actual_head,
-                )
+            published_completed = _published_writer_completion_event(
+                events,
+                task_id=task_id,
+                role_instance=role.instance_id,
+                stage_id=context.stage_id,
+                commit=actual_head,
             )
+            head_accounted = actual_head == expected_base or published_completed is not None
             _require(not (failed and failed.payload.get("continuation_commit"))
                      and head_accounted
                      and not _git(work, "status", "--porcelain", "-z", "--untracked-files=all"),
                      "checkout changed without a sealed checkpoint")
+            if published_completed is not None and not failed:
+                return _published_rework_continuation(
+                    runtime,
+                    task,
+                    item,
+                    context,
+                    role,
+                    plan,
+                    source_ref,
+                    events,
+                    completed=published_completed,
+                    actual_head=actual_head,
+                    expected_base=expected_base,
+                )
         return {}
     _require(task is not None, "canonical task missing")
     try:

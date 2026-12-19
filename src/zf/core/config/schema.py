@@ -135,6 +135,7 @@ class ExecutionProfileLimitsConfig:
     max_usage_samples: int = 0
     max_provider_turns: int = 0
     token_budget: int = 0
+    non_cache_token_budget: int = 0
     cost_budget_usd: float = 0.0
 
     def __post_init__(self) -> None:
@@ -161,6 +162,10 @@ class ExecutionProfileLimitsConfig:
         if not 0 <= self.token_budget <= 10_000_000:
             raise ValueError(
                 "execution profile token_budget must be between 0 and 10000000"
+            )
+        if not 0 <= self.non_cache_token_budget <= 10_000_000:
+            raise ValueError(
+                "execution profile non_cache_token_budget must be between 0 and 10000000"
             )
         if not 0 <= self.cost_budget_usd <= 10_000:
             raise ValueError(
@@ -1013,6 +1018,7 @@ class WorkflowRunLimitsConfig:
 
     timeout_seconds: float = 0.0
     token_budget: int = 0
+    non_cache_token_budget: int = 0
     cost_budget_usd: float = 0.0
     max_provider_turns: int = 0
     max_diagnostic_runs: int = 0
@@ -1025,6 +1031,10 @@ class WorkflowRunLimitsConfig:
         if not 0 <= self.token_budget <= 100_000_000:
             raise ValueError(
                 "workflow.run_limits.token_budget must be between 0 and 100000000"
+            )
+        if not 0 <= self.non_cache_token_budget <= 100_000_000:
+            raise ValueError(
+                "workflow.run_limits.non_cache_token_budget must be between 0 and 100000000"
             )
         if not 0 <= self.cost_budget_usd <= 10_000:
             raise ValueError(
