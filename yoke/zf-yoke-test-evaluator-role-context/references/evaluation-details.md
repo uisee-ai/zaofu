@@ -12,13 +12,15 @@ Reference material for `zf-yoke-test-evaluator-role-context` when handling indep
 ## Fresh Candidate Probe & Hook Evidence
 
 1. Verify `git rev-parse HEAD` matches `target_commit`, execute each non-reusable contract command verbatim from repo root (preserving native exit code and full stdout/stderr — never infer exit status from outer wrapper success).
-2. Query PostToolUse evidence via the briefing's CLI and state dir:
+2. Where available, query PostToolUse through the dispatched CLI and state directory.
    ```text
    zf events --actor <role-instance> --type codex.hook.post_tool_use --last 20 --index --json --state-dir <state-dir>
    zf events --id <hook-event-id> --json --state-dir <state-dir>
    zf events --id <dispatch-event-id> --json --state-dir <state-dir>
    ```
    Verify `causation_id` -> current dispatch (`operation_id`, `attempt_id`, target, cwd) and follow inline output or `refs.raw_output` (`task_id` may be empty). Keep separate stdout/stderr proofs distinct when raw stream bytes are asserted.
+3. An empty hook index leaves that source unknown. Check the active contract for other permitted evidence. If observed results suffice, cite an existing bound receipt or use `zf artifact work-record publish --help` and `--stdin` on this operation. Record the target, command, exit code, actual outputs, tool IDs and assertion IDs. For read-only work use `evidence_files: []`. Bind each supported assertion to the returned `work_record_ref` with its exact `ref` and `sha256`.
+4. The record preserves observations only. It cannot confer acceptance, replace required raw bytes or native receipts, or prove an unexecuted check. Report any remaining gap under the assigned result contract. Never invent a digest or submit another dispatch's evidence.
 
 ## Recovery & Controlled Host Test Receipts
 
