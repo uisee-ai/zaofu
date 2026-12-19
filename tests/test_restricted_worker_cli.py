@@ -14,6 +14,10 @@ import pytest
     ["artifact", "read", "--attempt", "ok", "--state-dir=/tmp/other"],
     ["artifact", "manifest", "create"],
     ["emit", "task.done"],
+    ["result", "submit", "--operation", "op", "--scratch", "--stdin"],
+    ["result", "submit", "--operation", "op", "--scratch", "--result-file", "/tmp/file"],
+    ["result", "validate", "--operation", "op", "--scratch", "--scratch"],
+    ["result", "validate", "--operation", "op", "--scratch", "--state-dir", "/tmp/other"],
 ])
 def test_restricted_actions_refuse_ambient_authority(tmp_path, argv):
     from zf.runtime.restricted_worker_cli import _validated
@@ -51,9 +55,14 @@ def test_bound_worker_pipe_rotates_and_authenticates(tmp_path, monkeypatch):
     op = ["result", "validate", "--operation", "op", "--stdin", "--submit"]
     assert request(pipe, op, "{}")[0] == 0
     assert calls[-1][1]["input"] == "{}"
+    for action in ("validate", "submit"):
+        scratch = ["result", action, "--operation", "op", "--scratch"]
+        assert request(pipe, scratch, "")[0] == 0
+        assert calls[-1][0][4:] == [*scratch, "--state-dir", str(state)]
+        assert calls[-1][1]["input"] == ""
     monkeypatch.setenv("ZF_ARTIFACT_READ_TOKEN_FILE", tokens["ZF_RESULT_SUBMIT_TOKEN_FILE"])
     assert request(pipe, read, "")[0] != 0
-    assert len(calls) == 2
+    assert len(calls) == 4
     Path(tokens["ZF_RESULT_SUBMIT_TOKEN_FILE"]).write_text("new")
     import time
     for _ in range(60):
