@@ -241,3 +241,72 @@ def test_only_direct_in_scope_history_can_continue(tmp_path, change):
     with pytest.raises(ValueError, match="writer continuation blocked"):
         _verify_checkout(tmp_path, manager.plan(role), "main", old["base_commit"],
                          _git(work, "rev-parse", "HEAD"), ["a.txt"])
+
+
+def test_verify_rejection_rework_allows_clean_published_writer_head(tmp_path):
+    """After Verify rejects a cleanly completed & published writer commit, rework must not deadlock."""
+    from types import SimpleNamespace
+    from zf.core.events import ZfEvent
+    from zf.runtime.workdirs import WorkdirManager
+    from zf.runtime.writer_failure_continuation import verified_writer_continuation
+
+    runtime, log, old, work, commit = _failed_writer(tmp_path)
+    # Replace prior writer failure with a clean published completion + downstream verify failure.
+    events_path = log.path
+    kept = [
+        e for e in log.read_all()
+        if e.type not in {"fanout.child.failed", "dev.blocked"}
+    ]
+    events_path.write_text("", encoding="utf-8")
+    for e in kept:
+        log.append(e)
+    log.append(ZfEvent(
+        type="task.ref.updated",
+        actor="zf-cli",
+        origin="kernel",
+        task_id="T1",
+        payload={"task_id": "T1", "source_commit": commit},
+    ))
+    log.append(ZfEvent(
+        type="fanout.child.completed",
+        actor="zf-cli",
+        origin="kernel",
+        task_id="T1",
+        payload={
+            "task_id": "T1",
+            "role_instance": "dev-1",
+            "stage_id": "prd-lanes-impl",
+            "source_commit": commit,
+        },
+    ))
+    log.append(ZfEvent(
+        type="fanout.child.failed",
+        actor="zf-cli",
+        origin="kernel",
+        task_id="T1",
+        payload={
+            "task_id": "T1",
+            "role_instance": "verify-1",
+            "stage_id": "prd-lanes-verify",
+            "reason": "semantic verdict: rejected",
+        },
+    ))
+
+    role = next(r for r in runtime.config.roles if r.instance_id == "dev-1")
+    manager = WorkdirManager(state_dir=runtime.state_dir, project_root=tmp_path, config=runtime.config)
+    ctx = SimpleNamespace(stage_id="prd-lanes-impl", fanout_id="fanout-rework-2", trigger_event_id="evt-t")
+    child = SimpleNamespace(child_id="dev-1-T1")
+    item = {"task_id": "T1", "rework_source": "test.failed", "resume_scope": "failed_children_only"}
+
+    # Clean HEAD matching published completion -> allowed to enter rework (returns {}).
+    assert verified_writer_continuation(
+        runtime, runtime.task_store.get("T1"), item, ctx, child, role, manager, "main"
+    ) == {}
+
+    # Unaccounted extra commit on top of published completion -> MUST still fail closed!
+    _commit(work, "a.txt", "unaccounted extra commit\n", "unaccounted")
+    with pytest.raises(ValueError, match="checkout changed without a sealed checkpoint"):
+        verified_writer_continuation(
+            runtime, runtime.task_store.get("T1"), item, ctx, child, role, manager, "main"
+        )
+

@@ -546,6 +546,7 @@ def _provision_locked(
             bootstrapped.add(".venv")
 
     provisioned: list[str] = []
+    excluded_paths: list[str] = []
     for rel in normalized_copies:
         src = source_root / rel
         dst = worktree / rel
@@ -553,6 +554,7 @@ def _provision_locked(
             continue
         if copy_worktree_path(src, dst, max_bytes=copy_max_bytes):
             provisioned.append(rel)
+            excluded_paths.append(rel)
 
     for rel in normalized_paths:
         if rel in copy_set:
@@ -561,12 +563,15 @@ def _provision_locked(
         dst = worktree / rel
         if rel in bootstrapped:
             provisioned.append(rel)
+            excluded_paths.append(rel)
             continue
         if rel == ".venv" and local_python_required:
             continue  # A failed local bootstrap must not inherit another checkout's editable install.
         if not src.exists():
             continue
         if dst.exists() or dst.is_symlink():
+            if dst.is_symlink():
+                excluded_paths.append(rel)
             continue
         try:
             dst.parent.mkdir(parents=True, exist_ok=True)
@@ -574,7 +579,92 @@ def _provision_locked(
         except OSError:
             continue
         provisioned.append(rel)
+        excluded_paths.append(rel)
+    if excluded_paths:
+        _ensure_worktree_git_excludes(worktree, excluded_paths)
     return provisioned
+
+
+def _discover_egg_info_rel_paths(project_root: Path) -> set[str]:
+    """Find top-level and src-level *.egg-info directories in a checkout."""
+    found: set[str] = set()
+    for base in (project_root, project_root / "src"):
+        if not base.is_dir():
+            continue
+        try:
+            for entry in base.iterdir():
+                if entry.name.endswith(".egg-info") and entry.is_dir():
+                    found.add(entry.relative_to(project_root).as_posix())
+        except OSError:
+            continue
+    return found
+
+
+def _ensure_worktree_git_excludes(worktree: Path, rel_paths: list[str]) -> None:
+    """Add untracked provisioned paths to git info/exclude without trailing slash.
+
+    In git, ``node_modules/`` in ``.gitignore`` ignores only real directories, not
+    symlinks created by ``provision_worktree_env``. Writing ``/web/node_modules``
+    to ``info/exclude`` keeps linked worktrees clean for ``git status --porcelain``
+    without touching any tracked file or ``.gitignore``.
+    """
+    normalized = [
+        str(item or "").strip().strip("/")
+        for item in rel_paths
+        if str(item or "").strip().strip("/")
+    ]
+    if not normalized:
+        return
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(worktree), "rev-parse", "--git-path", "info/exclude"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return
+    if res.returncode != 0:
+        return
+    raw_exclude = (res.stdout or "").strip()
+    if not raw_exclude:
+        return
+    exclude_path = Path(raw_exclude)
+    if not exclude_path.is_absolute():
+        exclude_path = (worktree / exclude_path).resolve()
+    untracked: list[str] = []
+    for rel in dict.fromkeys(normalized):
+        try:
+            tracked = subprocess.run(
+                ["git", "-C", str(worktree), "ls-files", "--error-unmatch", "--", rel],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            if tracked.returncode == 0:
+                continue
+        except (OSError, subprocess.SubprocessError):
+            continue
+        untracked.append(rel)
+    if not untracked:
+        return
+    try:
+        exclude_path.parent.mkdir(parents=True, exist_ok=True)
+        existing = exclude_path.read_text(encoding="utf-8") if exclude_path.exists() else ""
+        existing_lines = {line.strip() for line in existing.splitlines() if line.strip()}
+        to_add = [
+            f"/{rel}"
+            for rel in untracked
+            if f"/{rel}" not in existing_lines and rel not in existing_lines
+        ]
+        if to_add:
+            prefix = "" if (not existing or existing.endswith("\n")) else "\n"
+            with exclude_path.open("a", encoding="utf-8") as fh:
+                fh.write(prefix + "\n".join(to_add) + "\n")
+    except OSError:
+        return
 
 
 def _bootstrap_uv_dev_env(
@@ -632,6 +722,8 @@ def _bootstrap_uv_dev_env(
         workspace_kind=workspace_kind,
         target_ref=target_ref,
     )
+    had_uv_lock = (project_root / "uv.lock").exists()
+    pre_egg_infos = _discover_egg_info_rel_paths(project_root)
     last_detail = ""
     last_exit_code: int | None = None
     for argv in attempts:
@@ -679,6 +771,16 @@ def _bootstrap_uv_dev_env(
                     }) + "\n",
                 )
                 return False
+        if not had_uv_lock:
+            transient_lock = project_root / "uv.lock"
+            if transient_lock.is_file():
+                try:
+                    transient_lock.unlink()
+                except OSError:
+                    pass
+        new_egg_infos = sorted(_discover_egg_info_rel_paths(project_root) - pre_egg_infos)
+        if new_egg_infos:
+            _ensure_worktree_git_excludes(project_root, new_egg_infos)
         environment = _local_venv_identity(project_root)
         if (ok and environment
                 and _setup_digest(project_root, digest_key) == digest):

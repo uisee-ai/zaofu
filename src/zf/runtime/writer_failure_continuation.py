@@ -95,6 +95,44 @@ def _verify_checkout(
     _require(previous == head, "unrelated commit")
 
 
+def _is_published_writer_completion(
+    events: list[ZfEvent],
+    *,
+    task_id: str,
+    role_instance: str,
+    stage_id: str,
+    commit: str,
+) -> bool:
+    """True when ``commit`` is a kernel-recorded completed & published writer build."""
+    if not commit:
+        return False
+    completed = next(
+        (
+            e
+            for e in reversed(events)
+            if _kernel(e, "fanout.child.completed")
+            and (e.task_id or e.payload.get("task_id")) == task_id
+            and str(e.payload.get("role_instance") or "") == role_instance
+            and str(e.payload.get("stage_id") or "") == stage_id
+            and str(e.payload.get("source_commit") or "") == commit
+        ),
+        None,
+    )
+    if completed is None:
+        return False
+    published = next(
+        (
+            e
+            for e in reversed(events)
+            if _kernel(e, "task.ref.updated")
+            and (e.task_id or e.payload.get("task_id")) == task_id
+            and str(e.payload.get("source_commit") or "") == commit
+        ),
+        None,
+    )
+    return published is not None
+
+
 def verified_writer_continuation(
     runtime: WorkflowRuntimeCoordinator, task: Task | None, item: dict[str, Any],
     context: FanoutContext, child: FanoutChild, role: RoleConfig, manager: WorkdirManager,
@@ -107,16 +145,33 @@ def verified_writer_continuation(
     events = runtime.event_log.read_all()
     task_id = item["task_id"]
     failed = next((e for e in reversed(events) if e.type == "fanout.child.failed"
-                   and (e.task_id or e.payload.get("task_id")) == task_id), None)
+                   and (e.task_id or e.payload.get("task_id")) == task_id
+                   and (not e.payload.get("role_instance") or e.payload.get("role_instance") == role.instance_id)
+                   and (not e.payload.get("stage_id") or e.payload.get("stage_id") == context.stage_id)), None)
     plan = manager.plan(role)
     if not failed or not failed.payload.get("partial_head_commit"):
         # A missing seal must not turn uncommitted or unaccounted progress
         # into a reset, including after the preparation retry cap is reached.
+        # However, when independent Verify rejects a writer's cleanly completed
+        # and kernel-published commit (`fanout.child.completed` + `task.ref.updated`),
+        # the clean worktree HEAD is accounted for and may enter rework.
         work = Path(plan.project_path)
         if work.exists() and plan.mode == "worktree":
+            actual_head = _git(work, "rev-parse", "HEAD")
+            expected_base = _git(
+                runtime.project_root, "rev-parse", "--verify", "--end-of-options", source_ref + "^{commit}")
+            head_accounted = (
+                actual_head == expected_base
+                or _is_published_writer_completion(
+                    events,
+                    task_id=task_id,
+                    role_instance=role.instance_id,
+                    stage_id=context.stage_id,
+                    commit=actual_head,
+                )
+            )
             _require(not (failed and failed.payload.get("continuation_commit"))
-                     and _git(work, "rev-parse", "HEAD") == _git(
-                         runtime.project_root, "rev-parse", "--verify", "--end-of-options", source_ref + "^{commit}")
+                     and head_accounted
                      and not _git(work, "status", "--porcelain", "-z", "--untracked-files=all"),
                      "checkout changed without a sealed checkpoint")
         return {}

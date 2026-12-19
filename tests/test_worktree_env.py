@@ -187,3 +187,94 @@ def test_run_project_setup_no_declaration_is_noop(tmp_path: Path):
     result = run_project_setup(worktree, "   ")
 
     assert not result.ran and result.ok
+
+
+def test_bootstrap_uv_dev_cleans_transient_lock_and_excludes_symlinks_in_git_worktree(tmp_path: Path):
+    import json
+    import subprocess
+    from zf.runtime.environment_preparation import environment_preparation_dir
+    from zf.runtime.environment_usage import environment_in_use
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git = lambda cwd, *args: subprocess.check_output(
+        ["git", "-C", str(cwd), *args], text=True
+    ).strip()
+    git(repo, "init", "-q", "-b", "dev")
+    (repo / ".gitignore").write_text(".venv/\nweb/node_modules/\n", encoding="utf-8")
+    (repo / "pyproject.toml").write_text(
+        "[project]\nname='sample'\nversion='0.1.0'\n",
+        encoding="utf-8",
+    )
+    (repo / "src" / "sample").mkdir(parents=True)
+    (repo / "src" / "sample" / "__init__.py").write_text("", encoding="utf-8")
+    (repo / "web").mkdir(parents=True)
+    (repo / "web" / "package.json").write_text('{"name":"web"}\n', encoding="utf-8")
+    git(repo, "add", "--", ".gitignore", "pyproject.toml", "src", "web/package.json")
+    git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "init")
+    (repo / "web" / "node_modules").mkdir(parents=True)
+
+    worktree = tmp_path / "wt"
+    git(repo, "worktree", "add", "-q", "-b", "worker/dev-0", str(worktree), "dev")
+
+    def fake_uv_sync(argv, **kwargs):  # type: ignore[no-untyped-def]
+        (worktree / ".venv" / "bin").mkdir(parents=True, exist_ok=True)
+        (worktree / "uv.lock").write_text("version = 1\n", encoding="utf-8")
+        (worktree / "src" / "sample.egg-info").mkdir(parents=True, exist_ok=True)
+        return subprocess.CompletedProcess(argv, 0, "Installed 1 package", "")
+
+    provisioned = provision_worktree_env(
+        worktree,
+        repo,
+        [".venv", "web/node_modules"],
+        bootstrap_uv_dev=True,
+        runner=fake_uv_sync,
+    )
+
+    assert provisioned == [".venv", "web/node_modules"]
+    assert not (worktree / "uv.lock").exists()
+    receipt = json.loads((environment_preparation_dir(worktree) / "uv-bootstrap.json").read_text())
+    assert receipt["status"] == "ready"
+    # Worktree git status must stay completely clean despite trailing-slash .gitignore + egg-info.
+    assert git(worktree, "status", "--porcelain", "--untracked-files=all") == ""
+    # Re-provisioning while a worker holds LOCK_SH must reuse cleanly instead of raising TimeoutError.
+    with environment_in_use(worktree):
+        reused = provision_worktree_env(
+            worktree,
+            repo,
+            [".venv", "web/node_modules"],
+            bootstrap_uv_dev=True,
+            runner=fake_uv_sync,
+        )
+    assert ".venv" in reused
+
+
+def test_bootstrap_uv_dev_preserves_preexisting_lock_and_rejects_external_manifest_mutation(tmp_path: Path):
+    import json
+    import subprocess
+    from zf.runtime.environment_preparation import environment_preparation_dir
+
+    source = tmp_path / "main"
+    source.mkdir()
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    (worktree / "pyproject.toml").write_text("[project]\nname='s'\nversion='0.1.0'\n", encoding="utf-8")
+    (worktree / "uv.lock").write_text("version = 1\n", encoding="utf-8")
+
+    def mutate_manifest(argv, **kwargs):  # type: ignore[no-untyped-def]
+        (worktree / ".venv").mkdir(exist_ok=True)
+        (worktree / "pyproject.toml").write_text("[project]\nname='s'\nversion='0.2.0'\n", encoding="utf-8")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    provisioned = provision_worktree_env(
+        worktree,
+        source,
+        [".venv"],
+        bootstrap_uv_dev=True,
+        runner=mutate_manifest,
+    )
+
+    assert provisioned == []
+    assert (worktree / "uv.lock").exists()  # Pre-existing uv.lock must never be deleted.
+    receipt = json.loads((environment_preparation_dir(worktree) / "uv-bootstrap.json").read_text())
+    assert receipt["status"] == "failed"

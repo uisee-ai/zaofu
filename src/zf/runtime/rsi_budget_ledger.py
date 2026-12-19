@@ -32,6 +32,7 @@ _PROVIDER_TURN_EVENTS = frozenset({
     "run.manager.agent.recommendation",
     "workflow.operation.completed",
     "workflow.operation.failed",
+    "provider.turn.closed",
     "autoresearch.loop.completed",
     "evolution.trial.execution.completed",
     "evolution.trial.execution.failed",
@@ -132,6 +133,51 @@ def _discover_child_state_dirs(
     return discovered
 
 
+def _aggregate_agent_usage_events(
+    events: list[ZfEvent],
+    *,
+    workflow_run_id: str,
+    aliases: Mapping[str, str],
+) -> tuple[int, int]:
+    """Fallback token metering from ``agent.usage`` receipts (subscription providers).
+
+    Codex / Claude Code OAuth runs often omit ``cost.jsonl`` and stream
+    cumulative ``provider-usage-receipt.v1`` samples in ``agent.usage``.
+    Taking the maximum per ``usage_series_id`` avoids double-counting polls.
+    """
+    cumulative_by_series: dict[str, int] = {}
+    incremental_tokens = 0
+    unpriced_series: set[str] = set()
+    for event in events:
+        if event.type != "agent.usage":
+            continue
+        if workflow_run_id:
+            ev_run = event_run_id(event, aliases=aliases)
+            if ev_run and ev_run != workflow_run_id:
+                continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else payload
+        inp = int(usage.get("input_tokens") or usage.get("prompt_tokens") or 0)
+        out = int(usage.get("output_tokens") or usage.get("completion_tokens") or 0)
+        tot = int(usage.get("total_tokens") or (inp + out) or 0)
+        if tot <= 0:
+            continue
+        series_id = str(
+            payload.get("usage_series_id")
+            or payload.get("provider_session_id")
+            or event.actor
+            or "default"
+        )
+        semantics = str(payload.get("usage_semantics") or "").strip().lower()
+        if semantics == "cumulative" or "usage_series_id" in payload:
+            cumulative_by_series[series_id] = max(cumulative_by_series.get(series_id, 0), tot)
+        else:
+            incremental_tokens += tot
+        if str(payload.get("accounting_mode") or "").strip().lower() == "subscription":
+            unpriced_series.add(series_id)
+    return sum(cumulative_by_series.values()) + incremental_tokens, len(unpriced_series)
+
+
 def _count_run_events(
     events: list[ZfEvent],
     *,
@@ -189,9 +235,16 @@ def collect_hierarchical_budget(
         aliases=aliases,
     )
     parent_turns = max(int(parent_cost.get("entries") or 0), event_turns)
+    usage_tokens, usage_unpriced = _aggregate_agent_usage_events(
+        event_list,
+        workflow_run_id=workflow_run_id,
+        aliases=aliases,
+    )
     total_tokens = int(parent_cost.get("total_tokens") or 0)
+    if total_tokens == 0 and usage_tokens > 0:
+        total_tokens = usage_tokens
     cost_usd = float(parent_cost.get("total_usd") or 0.0)
-    unpriced_records = int(parent_cost.get("unpriced_entries") or 0)
+    unpriced_records = max(int(parent_cost.get("unpriced_entries") or 0), usage_unpriced)
     sources: dict[str, dict[str, Any]] = {
         "parent_run": {
             "state_dir": str(Path(state_dir).resolve(strict=False)),

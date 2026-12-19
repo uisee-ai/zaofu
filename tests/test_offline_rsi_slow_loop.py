@@ -316,3 +316,60 @@ def test_rsi_cli_subcommands_end_to_end(tmp_path: Path, capsys: pytest.CaptureFi
     assert args_pre.func(args_pre) == 0
     pre_out = json.loads(capsys.readouterr().out)
     assert pre_out["ok"] is True
+
+
+def test_rsi_budget_and_trace_index_capture_subscription_usage_and_scope_rejects(tmp_path: Path) -> None:
+    from zf.runtime.rsi_budget_ledger import collect_hierarchical_budget
+    from zf.runtime.rsi_trace_archive import index_run_traces
+
+    state_dir = tmp_path / ".zf"
+    state_dir.mkdir()
+    log = EventLog(state_dir / "events.jsonl")
+    log.append(ZfEvent(
+        type="agent.usage",
+        actor="dev-lane-0",
+        payload={
+            "usage": {"input_tokens": 10_000, "output_tokens": 500},
+            "usage_semantics": "cumulative",
+            "usage_series_id": "disk_reader:dev-lane-0:s1",
+            "accounting_mode": "subscription",
+        },
+    ))
+    log.append(ZfEvent(
+        type="agent.usage",
+        actor="dev-lane-0",
+        payload={
+            "usage": {"input_tokens": 42_000, "output_tokens": 3_000},
+            "usage_semantics": "cumulative",
+            "usage_series_id": "disk_reader:dev-lane-0:s1",
+            "accounting_mode": "subscription",
+        },
+    ))
+    log.append(ZfEvent(
+        type="agent.usage",
+        actor="verify-lane-0",
+        payload={
+            "usage": {"input_tokens": 15_000, "output_tokens": 1_000},
+            "usage_semantics": "cumulative",
+            "usage_series_id": "disk_reader:verify-lane-0:s2",
+            "accounting_mode": "subscription",
+        },
+    ))
+    log.append(ZfEvent(
+        type="worker.scope_write.rejected",
+        actor="zf-cli",
+        payload={"reason": "reader_readonly_guard", "failure_class": "reader_write_violation"},
+    ))
+    log.append(ZfEvent(type="provider.turn.closed", actor="dev-lane-0", payload={}))
+
+    totals = collect_hierarchical_budget(state_dir, events=log.read_all())
+    assert totals.total_tokens == 61_000  # max(s1)=45_000 + max(s2)=16_000 (no double counting)
+    assert totals.unpriced_records == 2
+    assert totals.provider_turns >= 1
+
+    index = index_run_traces([state_dir], workflow_kind="prd-light-v5.2")
+    assert index["aggregate"]["total_tokens"] == 61_000
+    assert index["aggregate"]["total_unpriced_records"] == 2
+    clusters = {c["cluster_key"]: c["count"] for c in index["failure_clusters"]}
+    assert clusters.get("worker.scope_write.rejected:reader_write_violation") == 1
+

@@ -38,6 +38,7 @@ _FAILURE_EVENT_TYPES = frozenset({
     "run.goal.blocked",
     "worker.loop.repeated_tool",
     "worker.loop.readonly_streak",
+    "worker.scope_write.rejected",
     "recovery.signal.recorded",
     "run.manager.action.no_progress_break",
     "run.manager.unhealthy",

@@ -17,6 +17,7 @@ Implement the assigned task slice within the active briefing's bound worktree, `
 - Bind exact identity: match `task_id`, `operation_id`, `attempt_id`, `dispatch_id`, `lease`, `workdir`, result scratch path, and submission command. On rework or session reuse, read the new briefing first and preserve accepted code, remaining ACs, and every open `rework_item_id`.
 - Read required sources and selectors via mounted `INPUTS.md` (`/usr/bin/cat ABSOLUTE_PATH`) or `zf artifact read --required` (`required-artifact-page.v2`, paging `next_cursor` to null; raw checkout reads do not satisfy controlled receipts). Check `zf attempt missing-reads` for read gaps.
 - On compaction, reread bound requirements via `artifact recover` (`authorizes_execution=false` / `current_memory=unknown` describe the report, not a denial).
+- **Bounded orientation**: After required artifact reads, batch local repo inspection (`git status`, `git ls-files`, and target source/test reads) into 1–2 compound read calls rather than chaining single-file shell commands or `--help` probes. Move to your first failing test or code edit within <=8 orientation commands to avoid readonly streaks (`worker.loop.readonly_streak`).
 
 ## Git & Implementation Discipline
 
