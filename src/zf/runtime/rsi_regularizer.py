@@ -13,7 +13,10 @@ from __future__ import annotations
 import difflib
 import re
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any
+
+from zf.runtime.rsi_surface import get_surface, read_surface_tree, validate_surface_tree
 
 REGULARIZER_SCHEMA = "rsi-regularizer.v1"
 INTEGRATE_SCHEMA = "rsi-elite-integrate.v1"
@@ -287,10 +290,34 @@ def integrate_candidate_proposals(
     }
 
 
+def audit_harness_surface(
+    harness_dir: Path,
+    *,
+    surface_name: str = "codex",
+    allow_subagents: bool = True,
+) -> dict[str, Any]:
+    """Run ``SurfaceSpec`` static compilation & anti-leakage checks on a harness directory."""
+    surface = get_surface(surface_name)
+    rejected: list[str] = []
+    tree = read_surface_tree(surface, Path(harness_dir), rejected=rejected)
+    report = validate_surface_tree(
+        surface,
+        tree,
+        allow_subagents=allow_subagents,
+        check_grader_leaks=True,
+    )
+    if rejected:
+        report["rejected_off_surface"] = sorted(rejected)
+        report["errors"] = list(report["errors"]) + [f"off-surface files found: {', '.join(sorted(rejected)[:6])}"]
+        report["passed"] = False
+    return report
+
+
 __all__ = [
     "INTEGRATE_SCHEMA",
     "REGULARIZER_SCHEMA",
     "annealed_edit_budget",
     "audit_candidate_overfitting",
+    "audit_harness_surface",
     "integrate_candidate_proposals",
 ]

@@ -946,6 +946,22 @@ def run(args: argparse.Namespace) -> int:
             # provides post-hoc enforcement.
             return 0
 
+    if args.event in {
+        "worker.context.precompact",
+        "worker.context.postcompact",
+        "codex.hook.session_start",
+        "claude.hook.session_start",
+    }:
+        from zf.runtime.compaction_continuity import emit_compaction_continuity_output
+
+        emit_compaction_continuity_output(
+            state_dir=state_dir,
+            event_type=args.event,
+            actor=actor,
+            raw_payload=payload,
+            task_id=_active_task_id_for_actor(event_log, actor),
+        )
+
     return 0
 
 

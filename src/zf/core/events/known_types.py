@@ -303,6 +303,7 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset({
     # hook → worker.context.precompact (observed) →
     # worker.context.snapshot_requested (kernel-internal trigger).
     "worker.context.precompact",
+    "worker.context.postcompact",
     "worker.context.snapshot_requested",
     "worker.drift.detected",
     # Operator reliability recovery catalog (read-only projection consumers;

@@ -242,6 +242,18 @@ def _write_claude_hook_settings(state_dir: Path) -> None:
                     ),
                 }],
             }],
+            # Post-compaction SessionStart continuity anchor: re-injects Active task,
+            # contract scope, and verification gates immediately after compaction.
+            "SessionStart": [{
+                "matcher": "compact",
+                "hooks": [{
+                    "type": "command",
+                    "command": (
+                        f"{zf_cli_cmd()} hook-recv --event worker.context.postcompact "
+                        f"--backend claude-code --state-dir {state_dir_arg}"
+                    ),
+                }],
+            }],
         },
     }
     settings_path = hooks_dir / "settings.json"

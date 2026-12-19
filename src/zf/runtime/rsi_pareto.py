@@ -19,6 +19,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from zf.runtime.rsi_verdict import (
+    evaluate_candidate_family,
+    evaluate_paired_verdict,
+)
+
 PARETO_SCHEMA = "rsi-pareto-frontier.v1"
 RHI_FEEDBACK_SCHEMA = "rsi-rhi-feedback.v1"
 OFFLINE_QUARANTINE_SCHEMA = "rsi-offline-quarantine.v1"
@@ -306,6 +311,90 @@ def evaluate_offline_quarantine(
     }
 
 
+def evaluate_pareto_promotion_verdict(
+    state_dir: Path,
+    *,
+    scope: ParetoScope,
+    candidate_id: str,
+    baseline_records: Sequence[Mapping[str, Any]],
+    candidate_records: Sequence[Mapping[str, Any]],
+    target_metric: str = "merge_ready",
+    critical_false_pass: int = 0,
+    gate_passed: bool = True,
+    content_digest: str = "",
+    variant_records: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
+    family_id: str = "",
+) -> dict[str, Any]:
+    """Combine Gate-Before-Score Pareto admission with Bayesian confidence tiers.
+
+    Prevents single-point ``n=1`` or Winner's-Curse promotions: even if a
+    candidate has higher point-estimate quality or lower latency, promotion
+    requires a promotable Bayesian tier (``clear_win`` or
+    ``cheaper_within_margin`` with sufficient paired tasks).
+    """
+    verdict = evaluate_paired_verdict(
+        baseline_records=baseline_records,
+        candidate_records=candidate_records,
+        target_metric=target_metric,
+    )
+    family_summary: dict[str, Any] | None = None
+    if variant_records:
+        family_summary = evaluate_candidate_family(
+            family_id=family_id or candidate_id,
+            baseline_records=baseline_records,
+            variant_records=variant_records,
+            target_metric=target_metric,
+        )
+
+    cand_layers = verdict["candidate_layers"]
+    valid_cand = [
+        r for r in candidate_records
+        if not (str(r.get("runtime_error") or "").strip() and int(r.get("input_tokens") or 0) == 0 and int(r.get("output_tokens") or 0) == 0)
+    ]
+    avg_latency = (
+        sum(float(r.get("latency_seconds") or 0.0) for r in valid_cand) / len(valid_cand)
+        if valid_cand else 0.0
+    )
+    avg_tokens = (
+        int(sum(int(r.get("input_tokens") or 0) for r in valid_cand) / len(valid_cand))
+        if valid_cand else 0
+    )
+    quality_metric = float(
+        cand_layers.get(f"{target_metric}_rate")
+        if cand_layers.get(f"{target_metric}_rate") is not None
+        else (cand_layers.get("mean_score") or 0.0)
+    )
+    pareto_outcome = update_pareto_frontier(
+        state_dir,
+        scope=scope,
+        record={
+            "candidate_id": candidate_id,
+            "content_digest": content_digest,
+            "quality_score": quality_metric,
+            "latency_seconds": avg_latency,
+            "input_tokens": avg_tokens,
+            "critical_false_pass": critical_false_pass,
+            "gate_passed": gate_passed and bool(verdict["promotable"]),
+            "metadata": {
+                "verdict_tier": verdict["verdict_tier"],
+                "p_candidate_better": verdict["posterior"]["p_candidate_better"],
+                "paired_task_count": verdict["paired_task_count"],
+            },
+        },
+    )
+    return {
+        "schema_version": PARETO_SCHEMA,
+        "candidate_id": candidate_id,
+        "scope_key": scope.key,
+        "gate_passed": gate_passed and critical_false_pass == 0,
+        "bayesian_promotable": bool(verdict["promotable"]),
+        "promoted": bool(pareto_outcome.get("admitted_to_frontier")) and bool(verdict["promotable"]),
+        "verdict": verdict,
+        "family": family_summary,
+        "pareto": pareto_outcome,
+    }
+
+
 __all__ = [
     "OFFLINE_QUARANTINE_SCHEMA",
     "PARETO_SCHEMA",
@@ -313,6 +402,7 @@ __all__ = [
     "RHI_FEEDBACK_SCHEMA",
     "build_rhi_pairwise_feedback",
     "evaluate_offline_quarantine",
+    "evaluate_pareto_promotion_verdict",
     "load_pareto_store",
     "update_pareto_frontier",
 ]
