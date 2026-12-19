@@ -581,10 +581,12 @@ def apply_flow_submit(
     task = str(payload.get("task_id") or "")
     handoff = {}
     if preview["status"] != "STOP":
+        from zf.runtime.execution_preflight import environment_blockers
+        if missing := environment_blockers(config, check_tools=True):
+            return {**preview, "status": "STOP", "reason": missing[0]["message"], "blockers": missing}
         handoff = prepare_workflow_consumer(config_path=config_path, state_dir=state_dir, writer=writer, payload=payload)
         if handoff.get("status") == "STOP":
             return {**preview, **handoff}
-    if preview["status"] != "STOP":
         _pin_submitted_run_contract(
             state_dir=state_dir,
             preview=preview,

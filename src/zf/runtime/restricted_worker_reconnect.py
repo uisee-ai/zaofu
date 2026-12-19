@@ -31,7 +31,20 @@ def replacement_pipe(original: Path) -> Path:
     return state / "processes" / name / "request"
 
 
-def restore_worker_pipe(root: Path, state: Path, role, transport) -> bool:
+def restore_restarted_worker_pipe(runtime, event) -> bool:
+    """Move IPC service from the short-lived restart CLI to the persistent kernel."""
+    data = event.payload
+    generation = data.get("artifact_read_generation")
+    if (event.actor != "zf-cli" or event.origin != "kernel" or data.get("recovery_action") != "respawn"
+            or type(generation) is not int or generation < 1):
+        return False
+    role = next((r for r in runtime.config.roles if r.instance_id == data.get("role_instance")
+                 and r.name == data.get("role")), None)
+    return bool(role and restore_worker_pipe(runtime.project_root, runtime.state_dir, role,
+                                             runtime.transport, expected_generation=generation))
+
+
+def restore_worker_pipe(root: Path, state: Path, role, transport, *, expected_generation: int | None = None) -> bool:
     """Only attach to existing, live, workspace-write launches at controller restart."""
     from zf.runtime import artifact_read_capability as reads, result_submit as results
     from zf.runtime.restricted_worker_cli import start_worker_pipe
@@ -44,6 +57,9 @@ def restore_worker_pipe(root: Path, state: Path, role, transport) -> bool:
     with reads.role_credential_lock(state, instance):
         for purpose, module in (("artifact-read", reads), ("result-submit", results)):
             record = module._credential_metadata(state, instance)
+            if (purpose == "artifact-read" and expected_generation is not None
+                    and record.get("generation") != expected_generation):
+                return False
             if record.get("role_instance") != instance:
                 return False
             path = Path(record["token_ref"])

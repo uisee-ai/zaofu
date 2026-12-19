@@ -3252,6 +3252,9 @@ class WorkflowRuntimeCoordinator(
                     apply_acceptance_evidence_event(self.task_store, event)
                 except Exception:
                     pass
+            elif event.type == "worker.restarted":
+                from zf.runtime.restricted_worker_reconnect import restore_restarted_worker_pipe
+                restore_restarted_worker_pipe(self, event)
             elif event.type == "worker.heartbeat":
                 # α-2 (2026-05-17): persist worker liveness to
                 # role_sessions.yaml so α-3 sweep can sense idle / silent

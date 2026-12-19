@@ -5,6 +5,7 @@ from __future__ import annotations
 from zf.core.config.browser import BrowserConfig
 from zf.core.config.durable_mailbox import DurableMailboxConfig
 from zf.core.config.host_verification import HostVerificationConfig
+from zf.core.config.execution_preflight import ExecutionPreflightConfig
 from zf.core.config.task_publication import TaskPublicationConfig
 
 from dataclasses import dataclass, field, fields
@@ -1703,6 +1704,7 @@ class RuntimeConfig:
     durable_mailbox: DurableMailboxConfig = field(default_factory=DurableMailboxConfig)
     host_watchdog_seconds: float = 0.0  # opt-in external main-loop watchdog
     host_verification: HostVerificationConfig = field(default_factory=HostVerificationConfig)
+    execution_preflight: ExecutionPreflightConfig = field(default_factory=ExecutionPreflightConfig)
     task_publication: TaskPublicationConfig = field(default_factory=TaskPublicationConfig)
     workdirs: WorkdirConfig = field(default_factory=WorkdirConfig)
     provider_home: RuntimeProviderHomeConfig = field(default_factory=RuntimeProviderHomeConfig)

@@ -257,3 +257,74 @@ test("review changed sections, navigate and quote into an existing draft across 
   expect(writes.filter(w => w.path.includes("/webchat/") || w.path.includes("chat-orchestrator"))).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+test("Ask keeps the chat draft and requires a separate decision to register a PRD reply", async ({page}, info) => {
+  const { errors, writes } = await installUiFixture(page);
+  const scope = { project_id: "ui-review", conversation_id: "kanban-agent:ui-review", thread_id: "orders" };
+  const turn = { ...scope, turn_id: "draft-1", state: "completed", created_at: "2026-12-13T02:44:00Z" };
+  const markdown = "# Order history\n\nShow an audit table to account owners.";
+  const revised = markdown + "\n\n## Acceptance\n\n1. Hide other accounts.";
+  const publications: Record<string, unknown>[] = [];
+  const latest = { revision: 1, turn_id: turn.turn_id, approval_state: "draft", title: "Order history",
+    source_path: "", artifact_ref: "order-history", artifact_digest: "sha256:order" };
+  await page.route("**/main-bot/overview*", route => route.fulfill({json:{
+    ...scope, default_thread_id: scope.thread_id, counts: {}, child_activities: [], git_hooks: {},
+    threads: [{ thread_id: scope.thread_id, title: "Orders", bucket: "active" }],
+  }}));
+  await page.route("**/webchat/runtime?**", route => route.fulfill({json:{
+    ...scope, turns: [turn], queue: [], threads: [], interactions: [], artifacts: [],
+    messages: [
+      { role: "user", message_id: "q", content: "Write a PRD for order history", created_at: turn.created_at },
+      { role: "assistant", message_id: "a", content: markdown, created_at: "2026-12-13T02:44:03Z",
+        attachment_refs: [{ turn_id: turn.turn_id }] },
+    ],
+  }}));
+  await page.route("**/main-bot/threads/orders/prd", route => route.fulfill({json:{
+    ...scope, latest_revision: publications.length, latest: publications.length ? latest : null,
+    approval_state: publications.length ? "draft" : "none", revisions: publications.length ? [latest] : [],
+    detected_prd_files: [],
+  }}));
+  await page.route("**/main-bot/threads/orders/prd/publish", route => {
+    publications.push(route.request().postDataJSON());
+    return route.fulfill({json: { ...scope, ok: true, ...latest }});
+  });
+  await page.route("**/main-bot/threads/orders/prd/preview?*", route => route.fulfill({json:{
+    ...scope, latest_revision: 1, ...latest, markdown: revised,
+  }}));
+  await page.goto("/?project=ui-review&page=chat");
+  const permission = page.getByTestId("mb-permission-trigger");
+  const draft = page.getByTestId("mb-composer-textarea");
+  await draft.fill("Keep my notes");
+  await expect(permission).toHaveAttribute("aria-label", /Ask/);
+  const prepare = page.getByTestId("mb-prd-from-reply");
+  await expect(prepare).toBeVisible();
+  await page.screenshot({path: info.outputPath("ask-reply.png")});
+  await prepare.click();
+  await page.getByTestId("mb-prd-publish-form").getByRole("button", {name:"Cancel"}).click();
+  await expect(prepare).toBeVisible();
+  await expect(draft).toHaveValue("Keep my notes");
+  await prepare.click();
+  const editor = page.getByTestId("mb-prd-publish-form").locator("textarea");
+  await expect(editor).toHaveValue(markdown);
+  await editor.fill(revised);
+  await expect(page.getByTestId("mb-prd-approve-btn")).toHaveCount(0);
+  await page.screenshot({path: info.outputPath("ask-register.png")});
+  await page.setViewportSize({width:390,height:844});
+  await expect(editor).toHaveValue(revised);
+  const submit = page.getByTestId("mb-prd-publish-submit-btn");
+  expect((await submit.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  await page.screenshot({path: info.outputPath("ask-register-390.png")});
+  await page.setViewportSize({width:1280,height:720});
+  expect(publications).toEqual([]);
+  await page.getByTestId("mb-prd-publish-submit-btn").click();
+  await expect(page.getByTestId("mb-prd-approve-btn")).toBeEnabled();
+  await expect(page.getByTestId("mb-prd-review-card")).toContainText(latest.title);
+  await page.screenshot({path: info.outputPath("ask-review.png")});
+  await expect(draft).toHaveValue("Keep my notes");
+  await expect(permission).toHaveAttribute("aria-label", /Ask/);
+  expect(publications).toHaveLength(1);
+  expect(publications[0]).toMatchObject({turn_id: turn.turn_id, conversation_id: scope.conversation_id, markdown: revised});
+  expect(publications[0]).not.toHaveProperty("permission_profile");
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});

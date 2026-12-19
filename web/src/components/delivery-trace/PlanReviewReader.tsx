@@ -196,7 +196,9 @@ export default function PlanReviewReader({ preview, projectId, onBodyRequested }
               </>}
               <h3>验收项与验证责任</h3>
               {!selected.criteria.length && <p>未提供结构化验收项，请查看完整原文。</p>}
-              {selected.criteria.map((ac, i) => <article className="plan-review-card" key={i}><h4>{ac.id}</h4><p>{ac.statement}</p><p>验证层级：{ac.tier || "未声明"} · 命令：{ac.commandReferences.map(ref => `${ref.id}（${ref.label}）`).join("；") || "未绑定"}</p><SourceRefs refs={ac.sourceRefs} {...sourceProps} /></article>)}
+              {selected.criteria.map((ac, i) => <article className="plan-review-card" key={i}><h4>{ac.id}</h4><p>{ac.statement}</p>
+                {ac.readers && <p>独立验收人 · {ac.readers.join("、") || "未分配"}</p>}
+                <p>验证层级：{ac.tier || "未声明"} · 命令：{ac.commandReferences.map(ref => `${ref.id}（${ref.label}）`).join("；") || "未绑定"}</p><SourceRefs refs={ac.sourceRefs} {...sourceProps} /></article>)}
             </section>}
           </>}
         </div>}

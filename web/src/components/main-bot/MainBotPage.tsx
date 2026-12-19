@@ -127,7 +127,7 @@ export function MainBotPage({
   const workflowScope = JSON.stringify([projectId, conversationId, effectiveThreadId]);
   const currentScope = useRef(workflowScope);
   currentScope.current = workflowScope;
-  const { rightTab, prdRevision, userActionRevision, openRightTabByUser, selectTool, openWorkflow,
+  const { rightTab, prdRevision, prdReply, userActionRevision, openRightTabByUser, selectTool, openWorkflow,
     workflowPreviewTarget, setWorkflowPreviewTarget } = useContextTabs(workflowScope, rightOpen, setRightOpen);
   const [matched, setMatched] = useState<MainBotWorkflowPreviewTarget | null>(null);
   const checkout = useChatCheckout(projectId, effectiveThreadId);
@@ -751,6 +751,8 @@ export function MainBotPage({
           readOnly={Boolean(handoffTask)}
           projectId={projectId}
           turns={renderedTurns}
+          onPreparePrd={permissionTier !== "full" && rightTab !== "prd" && !sending && !activeTurn
+            ? reply => openRightTabByUser("prd", undefined, reply) : undefined}
           onReviewPermissions={provider === "codex-headless" && permissionTier === "ask" && !sending && !activeTurn
             ? () => picker.setEntry("permissions") : undefined}
           reviewCards={reviews.cards}
@@ -938,8 +940,7 @@ export function MainBotPage({
             flashStatus(res.workflow_plan_warning || `PRD v${res.revision} · ${t("Approval recorded")}`);
             await Promise.all([loadOverview(), loadRuntime(), loadPendingProposals(), prd.refresh()]);
           }}
-          prdRevision={prdRevision}
-          prdList={prd.list}
+          prdRevision={prdRevision} prdReply={prdReply} prdList={prd.list}
           onRequestPrdRevision={requestRevision}
           onQuoteStage={attachReview}
           proposalBusy={!!interactionController.busyKey}

@@ -67,8 +67,11 @@ def _validated(argv: list[str], state: Path, *, role: str = "") -> list[str]:
         required = {"--actor", "--operation-id", "--attempt-id", "--lease-id", "--question", "--evidence-ref"}
         fields.update({"--owner", "--tried"})
     else:
-        flags.add("--stdin")
-        required.add("--stdin")
+        # Scratch is resolved from the signed operation after role and
+        # capability checks. Never accept a worker-supplied result path.
+        mode = "--scratch" if "--scratch" in argv else "--stdin"
+        flags.add(mode)
+        required.add(mode)
         if action == ("result", "validate"):
             flags.add("--submit")
     fields.update(required - flags)
@@ -248,7 +251,7 @@ def start_worker_pipe(root: Path, state: Path, identity: dict[str, str], *, reco
                     response = [run.returncode, run.stdout, run.stderr]
                 except (ValueError, TypeError, OSError, KeyError, RecursionError, subprocess.TimeoutExpired):
                     response = [1, "", "Restricted action rejected or unavailable. Use artifact read "
-                                "or result validate/submit --stdin for this launch.\n"]
+                                "or result validate/submit --stdin or --scratch for this launch.\n"]
                 if previous:
                     previous.unlink(missing_ok=True)
                 previous = pipe.parent / nonce

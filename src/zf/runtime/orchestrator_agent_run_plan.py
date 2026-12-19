@@ -193,7 +193,7 @@ def validate_run_plan_admission(
             raise OrchestratorAgentContractError(
                 f"run_plan identity mismatch for {key}"
             )
-    _validate_delegation(runtime, run_plan)
+    validate_delegation(runtime.config.roles, run_plan)
     from zf.runtime.oa_task_verify_assignment import validate_verify_units
     validate_verify_units(runtime, run_plan, request)
     from zf.runtime.oa_initial_verify_scope import initial_verify_errors
@@ -489,9 +489,10 @@ def _selected_work_units(
     return selected
 
 
-def _validate_delegation(runtime: Any, run_plan: Mapping[str, Any]) -> None:
+def validate_delegation(roles: Sequence[Any], run_plan: Mapping[str, Any]) -> None:
+    """Apply the same capability vocabulary at draft validation and live admission."""
     roles_by_ref: dict[str, list[Any]] = {}
-    for role in runtime.config.roles:
+    for role in roles:
         for ref in {
             str(getattr(role, "instance_id", "") or ""),
             str(getattr(role, "name", "") or ""),
@@ -518,6 +519,11 @@ def _validate_delegation(runtime: Any, run_plan: Mapping[str, Any]) -> None:
             raise OrchestratorAgentContractError(
                 "delegation capabilities do not match a preferred role: "
                 + ", ".join(sorted(capabilities))
+                + ". Available per preferred role: "
+                + (" | ".join(
+                    f"{ref} = {', '.join(sorted(_role_capabilities(role)))}"
+                    for ref, role in zip(preferred, candidates)
+                ) or "no role selected")
             )
 
 
