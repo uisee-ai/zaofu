@@ -1,6 +1,7 @@
 # Swarm 六场景验收
 
-> 状态: active
+> 状态: done
+> 实现 commit: 714ce392 test: record six Swarm browser acceptance scenarios and observed gaps
 
 用户批准执行上一轮提出的六个场景。基线 c702c0c7。通过 agent-browser 验收当前版本，记录功能差距，不在本批实现新增编排。只在临时项目中操作测试代码和模拟故障，区分真实模型与模拟结果。
 
