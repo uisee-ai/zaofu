@@ -681,34 +681,25 @@ def test_builtin_handler_table_has_no_dangling_methods():
 
 
 def test_skills_index_matches_directory():
-    """skills/INDEX.md 名字集守卫(2026-07-08):INDEX 是目录地图,新增/删除
-    技能不同步 = 地图失真。按名字集(非描述)双向比对 skills/ 与 yoke/。"""
+    """The index covers the single physical catalog, including independent methods."""
     repo = _REPO
-    index = repo / "skills" / "INDEX.md"
-    assert index.is_file(), "skills/INDEX.md missing — regenerate the map"
+    index = repo / "yoke" / "INDEX.md"
+    assert index.is_file(), "yoke/INDEX.md missing — regenerate the map"
     text = index.read_text(encoding="utf-8")
     listed = set(re.findall(r"^- `(?:yoke/)?([a-z0-9-]+)`", text, re.M))
-    actual = {
-        p.parent.name for p in repo.glob("skills/*/SKILL.md")
-    } | {
-        p.parent.name for p in repo.glob("yoke/*/SKILL.md")
-    }
+    actual = {p.parent.name for p in repo.glob("yoke/*/SKILL.md")}
     missing = sorted(actual - listed)
     stale = sorted(listed - actual)
     assert not missing and not stale, (
-        f"skills/INDEX.md drifted — missing entries: {missing}; "
+        f"yoke/INDEX.md drifted — missing entries: {missing}; "
         f"stale entries: {stale}. 新增/删除技能必须同步 INDEX。"
     )
 
 
 def test_provider_skill_mirrors_stay_in_sync():
-    """技能镜像同步哨兵(2026-07-08, 2026-12-01 扩展至整目录):同名技能在 skills/、
-    .claude/skills/、.codex/skills/ 多树并存时，SKILL.md 以及 references/、
-    agents/、scripts/ 等所有非 ignored 镜像文件必须逐字节一致——skills/ 为
-    canonical，provider 树是镜像。
+    """Compare complete tracked and unignored packages against the physical yoke tree."""
+    from zf.core.skills.provenance import COMPANION_METHODS
 
-    通过 `--cached --others --exclude-standard` 仅枚举非 gitignore 文件，
-    既不漏掉新拆出的 references 文件，也不受 gitignored 本地物化副本干扰。"""
     repo = _REPO
     tracked_or_unignored = subprocess.run(
         [
@@ -719,7 +710,7 @@ def test_provider_skill_mirrors_stay_in_sync():
             "--cached",
             "--others",
             "--exclude-standard",
-            "skills",
+            "yoke",
             ".claude/skills",
             ".codex/skills",
         ],
@@ -728,7 +719,7 @@ def test_provider_skill_mirrors_stay_in_sync():
         check=True,
     ).stdout.splitlines()
 
-    roots = ("skills/", ".claude/skills/", ".codex/skills/")
+    roots = ("yoke/", ".claude/skills/", ".codex/skills/")
     by_skill: dict[str, dict[str, dict[str, bytes]]] = {}
     for rel in tracked_or_unignored:
         rel = rel.strip()
@@ -751,14 +742,14 @@ def test_provider_skill_mirrors_stay_in_sync():
     from zf.core.skills.publication import DEVELOPER_MIRRORS, MIRRORED_GROUPS, read_publication
 
     publication = read_publication(repo)
-    assert publication is not None, "Missing skills/publication.json"
+    assert publication is not None, "Missing yoke/publication.json"
     # A deleted directory cannot be caught by comparing files in surviving mirrors.
     expected = {name for name, group in publication.items() if group in MIRRORED_GROUPS}
-    for root_name in ("skills", *DEVELOPER_MIRRORS.values()):
+    for root_name in ("yoke", *DEVELOPER_MIRRORS.values()):
         actual = {name for name, roots in by_skill.items() if "SKILL.md" in roots.get(root_name, {})}
-        declared = set(publication) if root_name == "skills" else expected
+        declared = set(publication) | COMPANION_METHODS if root_name == "yoke" else expected
         assert actual == declared, (
-            f"{root_name} vs skills/publication.json: missing={sorted(declared - actual)}, "
+            f"{root_name} vs yoke/publication.json: missing={sorted(declared - actual)}, "
             f"undeclared={sorted(actual - declared)}"
         )
 
@@ -766,10 +757,10 @@ def test_provider_skill_mirrors_stay_in_sync():
     for skill_name, root_map in sorted(by_skill.items()):
         if len(root_map) < 2:
             continue
-        canonical = root_map.get("skills")
+        canonical = root_map.get("yoke")
         if canonical is None:
             drifted.append(
-                f"{skill_name}: missing canonical skills/{skill_name} "
+                f"{skill_name}: missing canonical yoke/{skill_name} "
                 f"(present in {sorted(root_map)})"
             )
             continue
@@ -783,12 +774,12 @@ def test_provider_skill_mirrors_stay_in_sync():
                     if canonical[k] != files[k]
                 )
                 drifted.append(
-                    f"{skill_name} ({root_name} != skills): "
+                    f"{skill_name} ({root_name} != yoke): "
                     f"missing={missing} extra={extra} diff={changed}"
                 )
     assert not drifted, (
         "skill mirror drift(同名多树技能必须同 changeset 同步整目录,"
-        "canonical 在 skills/):\n" + "\n".join(drifted)
+        "canonical 在 yoke/):\n" + "\n".join(drifted)
     )
 
 
@@ -801,9 +792,7 @@ def test_skills_tier1_hygiene_and_size_budgets():
     1. 所有 canonical SKILL.md 必须无 provenance warnings 且 dependencies 无悬空引用;
     2. 新技能与已精简技能正文 <= 150 行，存量冻结超大技能不得继续膨胀。"""
     repo = _REPO
-    skill_paths = sorted(
-        list(repo.glob("skills/*/SKILL.md")) + list(repo.glob("yoke/*/SKILL.md"))
-    )
+    skill_paths = sorted(repo.glob("yoke/*/SKILL.md"))
     all_names = {p.parent.name for p in skill_paths}
     hygiene_errors: list[str] = []
     oversized: dict[str, int] = {}

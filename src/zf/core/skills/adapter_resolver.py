@@ -419,7 +419,9 @@ def _canonical_zaofu_candidates(
     seen: list[SkillCandidate],
 ) -> list[SkillCandidate]:
     root = _zaofu_repo_root()
-    path = root / "skills" / name / "SKILL.md"
+    path = root / "yoke" / name / "SKILL.md"
+    if not path.is_file():
+        path = root / "skills" / name / "SKILL.md"
     if not path.is_file():
         return []
     resolved = path.resolve(strict=False)
@@ -543,9 +545,11 @@ def _skill_search_roots(
     roots = [
         state_dir / "skills",
         project_root / "skills",
+        project_root / "yoke",
     ]
     if include_canonical:
-        roots.append(_zaofu_repo_root() / "skills")
+        root = _zaofu_repo_root()
+        roots.extend((root / "yoke", root / "skills"))
     if config is not None:
         for source in config.skill_sources:
             root = Path(source.path).expanduser()

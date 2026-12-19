@@ -21,7 +21,7 @@ def test_description_and_body_are_separate_and_bilingual():
         if name in selection["methods"]:
             assert selection["methods"][name] not in body
             assert body not in selection["methods"][name]
-        assert body == (ROOT / "skills" / name / "SKILL.md").read_text().split("---", 2)[2].strip()
+        assert body == (ROOT / "yoke" / name / "SKILL.md").read_text().split("---", 2)[2].strip()
 
 
 @pytest.mark.parametrize("phase", ["selection", "behavior"])
@@ -43,7 +43,7 @@ def test_comparison_reads_the_selected_checkout_and_minimal_hides_methods(tmp_pa
 
     (tmp_path / "skills").mkdir()
     name = "zf-cr"
-    shutil.copytree(ROOT / "skills" / name, tmp_path / "skills" / name)
+    shutil.copytree(ROOT / "yoke" / name, tmp_path / "skills" / name)
     (tmp_path / "skills/publication.json").write_text(json.dumps({"developer_mirrors": [name]}))
     assert list(MOD["probe"](tmp_path, "selection")["methods"]) == [name]
     for phase in ("selection", "behavior"):
@@ -98,3 +98,8 @@ def test_codex_prompt_probe_distinguishes_visibility_drift_and_path_length(tmp_p
     assert {"cli", "default.descriptions", "default.body_prefixes"}.issubset(diff)
     with pytest.raises(ValueError, match="No recognizable"):
         probe["inspect_prompt"]([], skills, tmp_path)
+    with pytest.raises(ValueError, match="No recognizable"):
+        probe["inspect_prompt"]([], skills, tmp_path, expect_empty=True)
+    other = ["- system-method: (file: r0/system-method/SKILL.md)"]
+    empty = probe["inspect_prompt"](other, skills, tmp_path, expect_empty=True)
+    assert empty["listed"] == [] and empty["unlisted"] == sorted(skills)

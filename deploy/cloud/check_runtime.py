@@ -43,7 +43,7 @@ def main():
         assert result['git_readiness']['created']
         issues = validate_skill_sources(config=config, project_root=project)
         assert not issues, issues
-        assert all((project / 'skills' / skill / 'SKILL.md').is_file()
+        assert all((project / 'yoke' / skill / 'SKILL.md').is_file()
                    for role in config.roles for skill in role.skills)
         assert (Path(result['state_dir']) / 'session.yaml').is_file()
     print('Default controller, skills, project init, Herdr protocol and Codex binary: passed')

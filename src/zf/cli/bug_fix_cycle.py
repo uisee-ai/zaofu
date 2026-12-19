@@ -1,6 +1,6 @@
 """zf bug-fix-cycle — operator helper for β-3 of the zero-touch roadmap.
 
-Wraps the markdown playbook (`skills/zaofu-bug-fix-cycle/SKILL.md`)
+Wraps the markdown playbook (`yoke/zaofu-bug-fix-cycle/SKILL.md`)
 into a deterministic CLI flow. Reads the most-recent `zaofu.bug.detected`
 event from a project state `events.jsonl`, surfaces the evidence and suggested
 fix area, and (in `--auto-stash` mode) actually runs the stash / restart /
@@ -127,7 +127,7 @@ def _render_human(bug_event) -> str:
     lines.append("")
     lines.append("-" * 60)
     lines.append(
-        "Operator playbook (see skills/zaofu-bug-fix-cycle/SKILL.md):"
+        "Operator playbook (see yoke/zaofu-bug-fix-cycle/SKILL.md):"
     )
     lines.append("")
     lines.append("1. stash target project state:")

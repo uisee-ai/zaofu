@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from zf.core.skills.provenance import (
-    read_skill_metadata, resolve_builtin_skill_source, resolve_skill_source,
+    project_skill_path, read_skill_metadata, resolve_builtin_skill_source, resolve_skill_source,
 )
 from zf.core.state.atomic_io import atomic_write_text
 from zf.core.state.locks import locked_path
@@ -44,7 +44,7 @@ def _materialize_channel_skill_refs(
             unresolved.append(ref)
             continue
         name = parts[1]
-        project_target = project_root / "skills" / name / "SKILL.md"
+        project_target = project_skill_path(project_root, name)
         if project_target.exists():
             resolved.append(_resolved_channel_skill(
                 logical_ref=ref,

@@ -9,8 +9,8 @@ from zf.core.skills import materialize_role_skills, read_skill_metadata
 
 
 @pytest.mark.parametrize("role_skill,method,source", [
-    ("zf-channel-discussion-synthesizer", "zf-requirement-reconciliation", "skills"),
-    ("zf-channel-discussion-synthesizer", "zf-browser-e2e-contract", "skills"),
+    ("zf-channel-discussion-synthesizer", "zf-requirement-reconciliation", "yoke"),
+    ("zf-channel-discussion-synthesizer", "zf-browser-e2e-contract", "yoke"),
 ])
 def test_active_roles_receive_current_review_and_evidence_methods(tmp_path, role_skill, method, source):
     root = Path(__file__).resolve().parents[1]
@@ -29,7 +29,7 @@ def test_active_roles_receive_current_review_and_evidence_methods(tmp_path, role
     assert metadata.name == method
     if method == "zf-requirement-reconciliation":
         companion = actual.parent.parent / "zf-document-reading/SKILL.md"
-        assert companion.read_bytes() == (root / "skills/zf-document-reading/SKILL.md").read_bytes()
+        assert companion.read_bytes() == (root / "yoke/zf-document-reading/SKILL.md").read_bytes()
         assert "zf-document-reading" in metadata.dependencies
         assert any(row["name"] == "zf-document-reading" and row["dependency_of"] for row in manifest["skills"])
 
@@ -49,7 +49,7 @@ def test_phase_methods_ship_only_to_assigned_roles(tmp_path, backend, name):
     config = ZfConfig(project=ProjectConfig(name="readiness"), roles=[role])
     result = materialize_role_skills(config=config, project_root=root, state_dir=tmp_path, role=role)
     bundle = result.materialized_paths_under(root)[name]
-    canonical = root / "skills" / name
+    canonical = root / "yoke" / name
     assert (bundle / "SKILL.md").read_bytes() == (canonical / "SKILL.md").read_bytes()
     if name == "zf-yoke-planner-role-context":
         for ref in ("execution-consistency.md", "human-review.md", "epic-refinement.md", "epic-plan-example.json",
@@ -64,7 +64,7 @@ def test_epic_draft_preserves_future_goal_in_task_reads_and_rejects_dispatch_sch
     from zf.runtime.task_scoped_plan_inputs import task_input_paths
 
     root = Path(__file__).resolve().parents[1]
-    body = json.loads((root / "skills/zf-yoke-planner-role-context/references/epic-plan-example.json").read_text())
+    body = json.loads((root / "yoke/zf-yoke-planner-role-context/references/epic-plan-example.json").read_text())
     paths = task_input_paths(body, task_id="vehicle-read")
     selected = [_select_json_path(body, path) for path in paths]
     assert selected[0] == body["shared"]
@@ -93,7 +93,7 @@ def test_human_review_example_reaches_existing_task_scoped_reader():
     from zf.runtime.task_scoped_plan_inputs import task_input_paths
 
     root = Path(__file__).resolve().parents[1]
-    method = (root / "skills/zf-yoke-planner-role-context/references/human-review.md").read_text()
+    method = (root / "yoke/zf-yoke-planner-role-context/references/human-review.md").read_text()
     body = json.loads(method.split("```json\n", 1)[1].split("```", 1)[0])
     task_id = body["tasks"][0]["task_id"]
     assert task_input_paths(body, task_id=task_id) == ["$.shared", "$.tasks[0]"]
@@ -104,7 +104,7 @@ def test_human_review_example_reaches_existing_task_scoped_reader():
 @pytest.mark.parametrize("name", ["zf-requirement-reconciliation", "zf-yoke-planner-role-context", "zf-workflow-start-planner", "zf-harness-self-improve", "zf-harness-evidence-collection", "zf-harness-verification-checklist"])
 def test_operator_methods_keep_references_in_provider_materialization(tmp_path, name):
     root = Path(__file__).resolve().parents[1]
-    source = root / "skills" / name
+    source = root / "yoke" / name
     role = RoleConfig(name="operator", backend="codex", skills=[name])
     state = tmp_path / "runtime"
     state.mkdir()

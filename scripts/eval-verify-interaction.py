@@ -34,14 +34,7 @@ def prepare(args, suite):
             for n in suite["support"] + [suite["skill"]]
             if n not in PAIR or n in added
         ]
-        paths = {
-            n: next(
-                root / n / "SKILL.md"
-                for root in (ROOT / "skills", ROOT / "yoke")
-                if (root / n / "SKILL.md").is_file()
-            )
-            for n in enabled
-        }
+        paths = {n: ROOT / "yoke" / n / "SKILL.md" for n in enabled}
         role = RoleConfig(name="verify", backend="codex", skills=enabled)
         pack = materialize_role_skills(
             project_root=project,

@@ -70,6 +70,10 @@ export function WorkflowExecutionPlan({ detail, onQuote, onRaw, onGraph }: {
   const limited = ["run_parameters_only","unchanged"].includes(textValue(proposal.change_mode));
   const state = executionState(detail);
   const settled = ["completed","failed","cancelled"].includes(state) || !!lifecycle.terminal;
+  const shipped = asRecord(lifecycle.shipped);
+  const commit = textValue(shipped.final_commit);
+  const branch = textValue(shipped.target_branch);
+  const candidate = policy === "ship_candidate" && state === "completed" && commit && branch;
   function focusStage(id: string) {
     const target = sections.current.get(id);
     if (!target) return;
@@ -149,7 +153,15 @@ export function WorkflowExecutionPlan({ detail, onQuote, onRaw, onGraph }: {
       {asRecordArray(requirement.clarification_answers).map((answer,i) => <blockquote key={i}>
         <small>{t("澄清时补充","Clarification")}</small>{textValue(answer.answer)}</blockquote>)}
       {!!constraints.length && <><h3>{t("约束","Constraints")}</h3>{constraints.map((item,i) => <p key={i}>{item}</p>)}</>}
-      <h3>{t("交付物","Deliverables")}</h3><p>{outputs.join(" · ") || unknown}</p>
+      <h3>{t("交付物","Deliverables")}</h3>
+      <div data-testid="workflow-deliverables">
+        {outputs.length > 0 && <p>{outputs.join(" · ")}</p>}
+        {candidate ? <p>{t("已交付到","Shipped to")} <code>{branch}</code> · <code title={commit}>{commit.slice(0, 8)}</code></p>
+          : policy === "ship_candidate" ? <p>{settled
+            ? t("候选版本尚无可核对的交付提交。","No confirmed delivery commit for this candidate.")
+            : t("计划交付通过验证的候选版本，包含本次任务的代码变更。","Planned delivery includes the code changes in the verified candidate.")}</p>
+          : !outputs.length && <p>{unknown}</p>}
+      </div>
     </aside>
     <details className="wf-plan-delta" open={modified && !applied}>
       <summary>{t("方案与配置变化","Proposal and configuration changes")}{changes?.length ? ' · ' + changes.length : ''}</summary>

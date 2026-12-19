@@ -349,6 +349,51 @@ def test_ready_event_cannot_drop_a_previously_pinned_plan_digest(setup, admissio
     assert response.json()['goal_coverage']['identity']['goal_id'] == 'runtime-goal'
 
 
+@pytest.mark.parametrize("change", ["", "run", "source", "admission", "digest", "stale", "no_terminal", "damaged"])
+def test_workbench_binds_pipeline_generation_to_the_admitted_map(tmp_path, change):
+    import hashlib
+    from types import SimpleNamespace
+    from zf.core.task.store import TaskStore
+    from zf.web.projections.workflow_workbench_sources import read_workbench_sources
+
+    state = tmp_path / "state"
+    path = state / "artifacts/graph-map.json"
+    path.parent.mkdir(parents=True)
+    path.write_text('{"tasks":[{"task_id":"T1"}]}')
+    TaskStore(state / "kanban.json").add(Task(id="T1", title="Task", status="done"))
+    context = SimpleNamespace(state_dir=state, project_root=tmp_path)
+    detail = {"result": {"request_id": "R", "run_id": "run-a"}}
+    binding = {"task_map_ref": "artifacts/graph-map.json", "task_map_digest": hashlib.sha256(path.read_bytes()).hexdigest()}
+    if change == "damaged":
+        path.write_text('{"tasks":[]}')
+    admission = ZfEvent(id="map", type="task_map.admitted", origin="kernel", task_id="T1",
+                        correlation_id="run-a", payload=binding)
+    generation = ZfEvent(id="pipeline", type="task.pipeline.generation.admitted", causation_id=admission.id,
+                         origin="worker" if change == "source" else "kernel", payload={
+        **binding, "schema_version": "task-pipeline-generation.v1", "task_ids": ["T1"],
+        "task_map_admitted_event_id": "other" if change == "admission" else admission.id,
+        "workflow_run_id": "run-b" if change == "run" else "run-a", "task_map_generation": "G2",
+    })
+    if change == "digest":
+        generation.payload.pop("task_map_digest")
+    events = [admission, generation]
+    if change != "no_terminal":
+        events.append(ZfEvent(id="goal", type="run.goal.completed", origin="kernel", payload={
+            "workflow_run_id": "run-a", "task_map_generation": "G1" if change == "stale" else "G2",
+            "completed_task_ids": ["T1"]}))
+    before = read_workbench_sources(context, detail, all_events=events, as_of=1)
+    if change == "damaged":
+        current = read_workbench_sources(context, detail, all_events=events)
+        assert not current["versions"] and any("task map unavailable" in row for row in current["diagnostics"])
+        return
+    assert not before["versions"][-1]["task_map_generation"]
+    graph = build_sdlc_graph(read_workbench_sources(context, detail, all_events=events))
+    assert len(graph["versions"]) == 1
+    task = next(n for n in graph["nodes"] if n["id"] == "task:T1")
+    assert task["status"] == ("evidence_missing" if change else "done")
+    assert task["data"]["accepted_event_ids"] == ([] if change else ["goal"])
+
+
 @pytest.mark.parametrize('latest_status', ['settled', 'cancelled', 'superseded'])
 def test_rework_updates_stage_without_erasing_failed_operation(latest_status):
     events = []

@@ -43,7 +43,7 @@ not biased toward only the files already known to the reviewer:
   bodies/evidence through sanctioned artifact/sidecar writers.
 - Flag direct writes to `events.jsonl`, `kanban.json`, `session.yaml`,
   `feature_list.json`, or `role_sessions.yaml` outside allowed helpers.
-- Treat `skills/` as source and provider skill trees as synced copies. Do not
+- Treat `yoke/` as source and provider skill trees as synced copies. Do not
   classify active workdirs/worktrees as disposable while they may contain
   uncommitted candidates. Classify lockfiles, progress, cost, diagnostics,
   traces, and dashboard state individually as projections unless code proves a

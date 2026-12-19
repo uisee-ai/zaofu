@@ -1,6 +1,6 @@
 # 评估审查技能的改动
 
-修改 `skills/zf-cr/` 时，先固定当前包和验收样例，再比较候选。
+修改 `yoke/zf-cr/` 时，先固定当前包和验收样例，再比较候选。
 本流程验证技能方法和分发兼容性；不替代 ZaoFu runtime 的发布验收。
 
 ## 先界定成功
@@ -18,13 +18,13 @@
 
 ## 运行
 
-先将 base commit 中的 `skills/zf-cr/` 导出到隔离目录，例如通过
-`git archive <base> skills/zf-cr`，保留整个包而非单个 `SKILL.md`。
-然后在当前 worktree 执行：
+先将 base commit 中的 `yoke/zf-cr/` 导出到隔离目录，例如通过
+`git archive <base> yoke/zf-cr`，保留整个包而非单个 `SKILL.md`。
+若基线提交没有 `yoke/publication.json`，将导出和基线路径中的 `yoke/zf-cr` 换成 `skills/zf-cr`。然后在当前 worktree 执行下列命令。
 
 ```bash
 python scripts/eval-review-skill.py \
-  --baseline /tmp/zf-review-eval-<UTC>/baseline/skills/zf-cr \
+  --baseline /tmp/zf-review-eval-<UTC>/baseline/yoke/zf-cr \
   --output /tmp/zf-review-eval-<UTC>/paired \
   --model <固定模型> --repetitions 3
 ```
@@ -40,7 +40,7 @@ python scripts/eval-review-skill.py \
 
 ```bash
 python scripts/eval-review-skill.py \
-  --baseline /tmp/zf-review-eval-<UTC>/baseline/skills/zf-cr \
+  --baseline /tmp/zf-review-eval-<UTC>/baseline/yoke/zf-cr \
   --output /tmp/zf-review-eval-<UTC>/container-paired \
   --model <固定模型> --repetitions 3 \
   --docker-image <已有镜像>

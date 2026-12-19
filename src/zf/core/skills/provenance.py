@@ -98,6 +98,28 @@ def resolve_skill_source(
     return resolution.path
 
 
+# Standalone methods available to legacy projects without a configured source.
+COMPANION_METHODS = frozenset({
+    "context-hygiene", "debugging-triage", "diagnosis", "source-verification", "tdd-evidence",
+})
+
+
+def project_skill_path(root: Path, name: str) -> Path:
+    """Locate a local source, preserving real legacy overrides and ignoring migration links."""
+    name = _normalize_dependency_name(name)
+    legacy = root / "skills" / name
+    current = root / "yoke" / name
+    if legacy.is_symlink() and legacy.resolve() == current.resolve():
+        return current / "SKILL.md"
+    if (legacy / "SKILL.md").is_file():
+        return legacy / "SKILL.md"
+    if current.is_dir() or (root / "yoke/publication.json").is_file() or (
+        (root / "yoke").is_dir() and not (root / "skills").is_dir()
+    ):
+        return current / "SKILL.md"
+    return legacy / "SKILL.md"
+
+
 def resolve_builtin_skill_source(name: str) -> Path | None:
     """Resolve one ZaoFu-shipped Skill for a built-in runtime template.
 
@@ -106,8 +128,12 @@ def resolve_builtin_skill_source(name: str) -> Path | None:
     only built-in runtime templates may request this fallback explicitly.
     """
     normalized = _normalize_dependency_name(name)
-    path = _zaofu_repo_root() / "skills" / normalized / "SKILL.md"
-    return path if path.is_file() else None
+    root = _zaofu_repo_root()
+    for folder in ("yoke", "skills"):
+        path = root / folder / normalized / "SKILL.md"
+        if path.is_file():
+            return path
+    return None
 
 
 def resolve_skill(
@@ -151,8 +177,10 @@ def find_skill_candidates(
     name = _normalize_dependency_name(name)
     candidate_paths: list[tuple[str, Path]] = [
         ("state", state_dir / "skills" / name / "SKILL.md"),
-        ("project", project_root / "skills" / name / "SKILL.md"),
     ]
+    local = project_skill_path(project_root, name)
+    if local.parent.parent == project_root / "skills":
+        candidate_paths.append(("project", local))
     if config is not None:
         for source in config.skill_sources:
             root = Path(source.path).expanduser()
@@ -193,33 +221,23 @@ def _repo_local_yoke_candidates(project_root: Path, name: str) -> list[tuple[str
     every project zf.yaml to declare another absolute skill source.
     """
     normalized = _normalize_dependency_name(name)
-    roots = [project_root / "yoke"]
     # A runner may import ZaoFu from a different checkout while executing a
     # project worktree (the real-provider harness does this deliberately).
     # In that shape both checkouts expose the same yoke skill name.  The
     # project-local overlay is authoritative; only fall back to the packaged
     # checkout when the local overlay does not provide this exact skill.
-    local_path = roots[0] / _normalize_dependency_name(name) / "SKILL.md"
-    if not local_path.is_file():
-        roots.append(_zaofu_repo_root() / "yoke")
-    candidates: list[tuple[str, Path]] = []
-    seen: set[Path] = set()
-    for root in roots:
-        path = root / normalized / "SKILL.md"
-        resolved = path.resolve(strict=False)
-        if resolved in seen:
-            continue
-        seen.add(resolved)
-        candidates.append(("yoke", path))
-    return candidates
+    path = project_root / "yoke" / normalized / "SKILL.md"
+    if not path.is_file() and normalized in COMPANION_METHODS:
+        path = _zaofu_repo_root() / "yoke" / normalized / "SKILL.md"
+    return [("yoke", path)]
 
 
 def _zaofu_repo_root() -> Path:
     package_root = Path(__file__).resolve().parents[4]
-    if (package_root / "skills").is_dir():
+    if (package_root / "yoke").is_dir() or (package_root / "skills").is_dir():
         return package_root
     installed_root = installed_local_source_root()
-    if installed_root is not None and (installed_root / "skills").is_dir():
+    if installed_root is not None and any((installed_root / folder).is_dir() for folder in ("yoke", "skills")):
         return installed_root
     return package_root
 

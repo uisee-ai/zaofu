@@ -416,8 +416,8 @@ def test_each_executable_task_workflow_option_requires_approve_then_starts(
         ROOT / "controllers",
         target_is_directory=True,
     )
-    (tmp_path / "skills").symlink_to(
-        ROOT / "skills",
+    (tmp_path / "yoke").symlink_to(
+        ROOT / "yoke",
         target_is_directory=True,
     )
     state_dir = tmp_path / ".zf"
@@ -588,7 +588,7 @@ def test_task_workflow_start_runs_delivery_request_and_submit(
         ROOT / "controllers",
         target_is_directory=True,
     )
-    (tmp_path / "skills").symlink_to(ROOT / "skills", target_is_directory=True)
+    (tmp_path / "yoke").symlink_to(ROOT / "yoke", target_is_directory=True)
     requirement = tmp_path / "requirement.md"
     requirement.write_text(
         "# Requirement\n\nImplement and verify the requested behavior.\n",

@@ -423,7 +423,7 @@ def test_prod_controller_profiles_wire_yoke_and_enforcement():
 
     wrapper = (
         _Path(__file__).resolve().parents[1]
-        / "skills" / "zf-yoke-dev-worker-role-context" / "SKILL.md"
+        / "yoke" / "zf-yoke-dev-worker-role-context" / "SKILL.md"
     ).read_text(encoding="utf-8")
     assert "dependencies: []" in wrapper
     assert "Clean staging" in wrapper

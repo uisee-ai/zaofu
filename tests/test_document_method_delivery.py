@@ -22,7 +22,7 @@ from zf.web.headless_agent import KanbanHeadlessAgent, HeadlessTurnResult
 from zf.web.headless_methods import document_method_context, turn_document_guidance
 
 ROOT = Path(__file__).resolve().parents[1]
-METHOD = ROOT / 'skills/zf-document-reading/SKILL.md'
+METHOD = ROOT / 'yoke/zf-document-reading/SKILL.md'
 
 
 class CaptureBackend:

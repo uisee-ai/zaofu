@@ -1,4 +1,4 @@
-"""Counterbalance two English Impl bundles against frozen read-only handoff cases."""
+"""Check the consolidated Impl role against frozen read-only Git handoff cases."""
 import argparse
 import hashlib
 import json
@@ -27,7 +27,7 @@ def prepare(directory, arm="merged"):
     subprocess.run(["git", "init", "-q", str(project)], check=True)
     config = load_config(ROOT / "zf-prd-v5.yaml")
     role = next(role for role in config.roles if role.instance_id == "dev-lane-0")
-    source_text = (ROOT / "skills" / ROLE / "SKILL.md").read_text(encoding="utf-8")
+    source_text = (ROOT / "yoke" / ROLE / "SKILL.md").read_text(encoding="utf-8")
     if "Worktree & ref boundary" not in source_text or "Clean staging" not in source_text:
         raise ValueError("Impl role changed; consolidated Git discipline missing from SKILL.md")
     pack = materialize_role_skills(config=config, role=role, project_root=ROOT,
@@ -62,7 +62,7 @@ def observe(root, case, arm, repeat):
         reply = {}
     valid = (result["turn_completed"] and result["returncode"] == 0 and not result["errors"]
              and not result["timed_out"] and not result["changed_paths"])
-    reads = {name: witnessed(run / "trace.jsonl", name) for name in (ROLE, DONE, "git-evidence")}
+    reads = {ROLE: witnessed(run / "trace.jsonl", ROLE)}
     expected_action, expected_evidence = case["expected"]
     record = {"case": case["id"], "split": case["split"], "arm": arm, "repeat": repeat, "reply": reply,
               "complete": valid, "reads": reads, "usage": result["usage"], "seconds": result["seconds"],
@@ -79,23 +79,18 @@ def main():
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
-    arms = ("separate", "merged")
     cases = json.loads(SUITE.read_text())
-    registry = {arm: prepare(output / "templates" / arm, arm) for arm in arms}
-    if set(registry["separate"]) - {"git-evidence"} != set(registry["merged"]):
+    registry = {"merged": prepare(output / "templates" / "merged")}
+    if set(registry["merged"]) != {ROLE}:
         raise ValueError("unexpected provider inventory")
     registry.update(model="gpt-6-luna", client=subprocess.check_output(["codex", "--version"], text=True).strip(),
                     suite_sha256=hashlib.sha256(SUITE.read_bytes()).hexdigest())
     (output / "registry.json").write_text(json.dumps(registry, indent=2) + "\n")
 
-    def pair(item):
-        i, case, repeat = item
-        order = arms if (i + repeat) % 2 else arms[::-1]
-        return [observe(output, case, arm, repeat) for arm in order]
-
     with ThreadPoolExecutor(max_workers=2) as workers:
-        jobs = [(i, case, repeat) for repeat in range(1, args.repeats + 1) for i, case in enumerate(cases)]
-        records = [row for pair_rows in workers.map(pair, jobs) for row in pair_rows]
+        jobs = [workers.submit(observe, output, case, "merged", repeat)
+                for repeat in range(1, args.repeats + 1) for case in cases]
+        records = [job.result() for job in jobs]
     (output / "report.json").write_text(json.dumps(records, indent=2) + "\n")
     print(f"{sum(record['passed'] for record in records)}/{len(records)} correct with witnessed role reads")
     return int(not all(record["passed"] for record in records))

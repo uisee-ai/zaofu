@@ -111,6 +111,22 @@ PYTHONPATH="$(pwd)/src" python3 -m zf.cli.main task trace <task_id>
 PYTHONPATH="$(pwd)/src" python3 -m zf.cli.main doctor
 ```
 
+<a id="codex-folder-access"></a>
+### 新项目首次派发等待 Codex 目录确认
+
+看到 `provider_interactive:trust_prompt` 时，先核对 Codex 窗格中的实际目录，再决定是否信任。目录里的配置、脚本和 Hook 可能自动执行。默认保留 Codex 的交互确认。
+
+对已检查并信任的单个项目，使用 `user_shared` 的 Codex tmux 角色可以在启动时接收一次明确授权。进入项目根目录后，按实际启动方式选择一条命令。若分别启动 Web 和运行时，两者都需在该项目下带上此设置，以覆盖批准配置后的重启。
+
+```bash
+ZF_CODEX_TRUSTED_PROJECT_ROOT="$(pwd -P)" zf web
+ZF_CODEX_TRUSTED_PROJECT_ROOT="$(pwd -P)" zf start
+```
+
+请勿全局导出或写进项目配置。授权只随启动进程传递，不写入个人配置，已有项目决定仍由 Codex 处理。撤回时去掉该变量并重启对应进程。只适用于根目录，以及该项目在受管工作区或 `candidates/<任务标识>/worktree` 下登记的 Git 工作树。
+
+如果已在首次派发等待期间正常停机，启动后用 `zf recover workflow --dry-run --json` 检查中断的操作。逐一核对运行、角色和检查点。只有标明 `redrive_interrupted_reader_operation` 且原请求仍有效时，才用 `zf recover workflow --resume-pending --checkpoint-id <id>` 恢复对应验证。核对新派发、工作记录和候选提交。不要把旧的未发送记录当成已验收。
+
 ## 6. Codex Hooks 需要 Review
 
 现象可能包含:

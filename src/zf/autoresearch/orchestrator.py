@@ -317,11 +317,15 @@ def _apply_autoresearch_controller_overrides(
             continue
         source = dict(raw_source)
         name = str(source.get("name") or "")
-        local_root = worktree / {"zaofu-skills": "skills", "yoke": "yoke"}.get(name, "")
+        folder = "yoke" if name == "yoke" or Path(str(source.get("path") or "")).name == "yoke" else "skills"
+        local_root = worktree / folder
+        if name == "zaofu-skills" and not local_root.is_dir():
+            local_root = worktree / ("yoke" if folder == "skills" else "skills")
         if name in {"zaofu-skills", "yoke"} and local_root.is_dir():
             source["path"] = str(local_root)
         elif name == "zaofu-skills":
-            source["path"] = str(repo_root() / "skills")
+            launcher = repo_root()
+            source["path"] = str(launcher / ("yoke" if (launcher / "yoke/publication.json").is_file() else folder))
         root = Path(source["path"]).expanduser()
         root = (root if root.is_absolute() else worktree / root).resolve()
         if root == worktree / "skills" or root in seen_roots:

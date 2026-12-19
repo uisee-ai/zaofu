@@ -27,10 +27,13 @@ def workflow(config, state):
     roles = {r.instance_id: r for r in config.roles}
     runtime = SimpleNamespace(config=config, project_root=ROOT, state_dir=state)
     methods = {"impl": "tdd-evidence", "verify": "zf-browser-e2e-contract"}
+    pipeline, = config.workflow.pipelines
+    lanes = {s.stage_id: s.role_pattern.format(lane=0) for s in pipeline.stages}
     for arm in ("shared", "scoped"):
         task = Task(id=f"fixture-{arm}", skills_required=list(methods.values()) if arm == "shared" else [],
                     stage_skills_required={k: [v] for k, v in methods.items()} if arm == "scoped" else {})
-        for stage, lane in (("impl", "dev-lane-0"), ("verify", "verify-lane-0")):
+        for stage in methods:
+            lane = lanes[stage]
             role = _effective_pipeline_role(runtime, roles[lane], workflow_run_id="fixture",
                                             task_map_generation="v1", policy={}, task=task, stage=stage)
             package = materialize_role_skills(config=config, role=role, project_root=ROOT,
@@ -123,7 +126,7 @@ def evaluate(config):
         turns = list(channels(config, path))
     failures = sum(bool(t["missing"] or t["extra"] or t["unbound"]) for t in tasks)
     failures += sum(bool(t["issues"]) for t in turns)
-    return dict(schema="skill-stage-delivery.v1", provider_calls=0, failures=failures,
+    return dict(schema="skill-stage-delivery.v1", controller_version=config.version, provider_calls=0, failures=failures,
                 workflow=tasks, channels=turns, outcomes=None)
 
 
@@ -322,7 +325,7 @@ def reviewed_outcomes(path: Path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, default=ROOT / "zf-prd-v5.yaml")
+    parser.add_argument("--config", type=Path, default=ROOT / "zf-prd-v5.2.yaml")
     parser.add_argument("--reviews", type=Path, help="paired human assessments with receipt digests")
     args = parser.parse_args()
     result = evaluate(load_config(args.config.resolve()))

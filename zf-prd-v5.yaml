@@ -248,7 +248,7 @@ spec:
       skill_loading: {zf-yoke-orchestrator-role-context: on_demand}
   skill_sources:
     - name: zaofu-skills
-      path: skills
+      path: yoke
       mode: readonly
   quality_gates:
     static:

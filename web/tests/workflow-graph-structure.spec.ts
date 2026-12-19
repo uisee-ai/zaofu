@@ -12,7 +12,8 @@ const full = (id: string, seq = 10) => ({ scope: scope(id, seq), diagnostics: []
     views: ["workflow"], data: { nested: { value: "full-search-needle" } } }], edges: [],
   plans: [{ plan_id: `PLAN-${id}`, status: "pending", artifacts: [], refs: {}, action_payload: {} }] });
 
-async function setup(page: Page) {
+async function setup(page: Page, language = "en") {
+  await page.addInitScript(lang => localStorage.setItem("zf.uiPreferences.v1", JSON.stringify({ language: lang })), language);
   await page.route("**/api/projects/**", route => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith("/workflow-requests")) return route.fulfill({ json: { items: [request("A"), request("B")] } });
@@ -31,7 +32,7 @@ async function open(page: Page) {
 
 test("standard stages use readable names and waiting discovery remains available", async ({ page }, testInfo) => {
   test.setTimeout(60_000);
-  await setup(page);
+  await setup(page, "zh-CN");
   await page.route("**/workflow-requests/A/graph/structure?*", route => route.fulfill({ status: 404 }));
   const stage = (id: string, status: string) => ({ id: `workflow:stage:${id}`, kind: "workflow", label: id, status, views: ["workflow"], data: { stage_id: id, definition: { type: "fanout_stage" } } });
   const graph = { ...full("A", 1), nodes: [stage("prd-scan", "completed"), stage("prd-lanes-final", "pending"), stage("prd-post-verify-discovery", "pending"),
@@ -56,7 +57,7 @@ test("standard stages use readable names and waiting discovery remains available
   await page.getByRole("button", { name: "返回阶段与执行概览" }).click();
   graph.nodes[2].status = "failed"; graph.scope.head_seq = 2; graph.scope.source_seq = 2;
   await page.getByRole("button", { name: "Graph event", exact: true }).click();
-  await expect(discovery).toContainText("failed");
+  await expect(discovery).toContainText("失败");
   await expect(page.getByText("其他阶段：", { exact: false })).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
@@ -79,8 +80,11 @@ test("standard stages use readable names and waiting discovery remains available
   await expect(page.getByRole("complementary", { name: "图节点详情" })).toContainText("验证后扫描");
 });
 
-test("long goal expands exactly and resets when the workflow changes", async ({ page }) => {
-  await setup(page);
+for (const [language, context, expand, selection, toggle] of [
+  ["en", "Goal context", "Expand goal", "Select workflow", /goal/],
+  ["zh-CN", "目标上下文", "展开目标", "选择工作流", /目标/],
+] as const) test(`long goal expands exactly and resets when the workflow changes (${language})`, async ({ page }) => {
+  await setup(page, language);
   const longGoal = "交付😀可验证功能。".repeat(25);
   await page.route("**/api/projects/*/workflow-requests/*", route => {
     const id = new URL(route.request().url()).pathname.split("/").at(-1)!;
@@ -89,16 +93,16 @@ test("long goal expands exactly and resets when the workflow changes", async ({ 
   await page.route("**/workflow-requests/*/graph/structure?*", route => route.fulfill({ status: 404 }));
   await page.route("**/workflow-requests/*/graph?*", route => route.fulfill({ json: full(new URL(route.request().url()).pathname.split("/").at(-2)!) }));
   await open(page);
-  const goal = page.getByLabel("Goal context");
-  await expect(goal.getByRole("button", { name: "Expand goal" })).toHaveAttribute("aria-expanded", "false");
+  const goal = page.getByLabel(context);
+  await expect(goal.getByRole("button", { name: expand })).toHaveAttribute("aria-expanded", "false");
   await expect(goal.locator("strong")).not.toHaveText(longGoal);
-  await goal.getByRole("button", { name: "Expand goal" }).click();
+  await goal.getByRole("button", { name: expand }).click();
   await expect(goal.locator("strong")).toHaveText(longGoal);
-  await page.getByLabel("Select workflow").selectOption("B");
+  await page.getByLabel(selection).selectOption("B");
   await expect(goal.locator("strong")).toHaveText("短目标");
-  await expect(goal.getByRole("button", { name: /goal/ })).toHaveCount(0);
-  await page.getByLabel("Select workflow").selectOption("A");
-  await expect(goal.getByRole("button", { name: "Expand goal" })).toBeVisible();
+  await expect(goal.getByRole("button", { name: toggle })).toHaveCount(0);
+  await page.getByLabel(selection).selectOption("A");
+  await expect(goal.getByRole("button", { name: expand })).toBeVisible();
   await expect(goal.locator("strong")).not.toHaveText(longGoal);
 });
 

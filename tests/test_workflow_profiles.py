@@ -1047,7 +1047,7 @@ spec:
             ), relative
             assert any(
                 source.name == "zaofu-skills"
-                and source.path == "../../../../../skills"
+                and source.path == "../../../../../yoke"
                 for source in cfg.skill_sources
             ), relative
             assert not any(

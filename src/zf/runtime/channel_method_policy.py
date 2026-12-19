@@ -56,9 +56,6 @@ def mark_builtin_bindings(bindings: list[dict[str, str]]) -> None:
     for item in bindings:
         name = item["logical_ref"].split("/")[1]
         source = resolve_builtin_skill_source(name)
-        if name == "source-verification":
-            anchor = resolve_builtin_skill_source("zf-channel-research-participant")
-            source = anchor.parents[2] / "yoke" / name / "SKILL.md" if anchor else None
         if source is None:
             return
         origin = item["resolved_path"] if item["source"] == "project" else item["source"]

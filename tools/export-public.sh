@@ -37,6 +37,7 @@ done
 git ls-tree -r "$commit" -- "${paths[@]}" > "$tmp/entries"
 if grep -Eq '^(120000|160000) ' "$tmp/entries"; then die "review links and submodules before export"; fi
 paths+=(':(exclude,glob)**/artifacts/**' ':(exclude,glob)**/skills/cangjie-*/**'
+    ':(exclude,glob)**/yoke/cangjie-*/**'
     ':(exclude,glob)**/.env' ':(exclude,glob)**/.env.local' ':(exclude,glob)**/.zf/**')
 git archive --format=tar "$commit" -- "${paths[@]}" | tar -xf - -C "$out"
 if [[ -f $out/feishu.yaml ]]; then

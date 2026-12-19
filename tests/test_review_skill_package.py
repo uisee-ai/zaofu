@@ -18,7 +18,7 @@ from zf.core.skills.provenance import read_skill_metadata
 from zf.runtime.skill_briefing import render_skill_briefing_section
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "skills/zf-cr"
+SOURCE = ROOT / "yoke/zf-cr"
 
 
 def _files(bundle: Path) -> dict[str, bytes]:

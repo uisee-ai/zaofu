@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests/fixtures/skill-loading"
 ARMS = ("bare", "historical", "current", "reduced")
 CHANNEL = "zf-channel-quick-change"
+catalog_at = runpy.run_path(str(ROOT / "scripts/developer_skill_trials.py"))["catalog_at"]
 PROBES = runpy.run_path(str(ROOT / "scripts/skill_probes.py"))
 LENSES = PROBES["ROLES"]
 ROLES = {
@@ -65,6 +66,9 @@ def git(*args):
 
 
 def source(ref, path):
+    path = str(path)
+    if path.startswith("skills/"):
+        path = f"{catalog_at(ref)}/{path[7:]}"
     return git("show", f"{ref}:{path}")
 
 
@@ -93,7 +97,7 @@ def channel_variant(body, blind):
 def variants(old, current):
     docs = {}
     for ref in (old, current):
-        names = git("ls-tree", "--name-only", f"{ref}:skills").splitlines()
+        names = git("ls-tree", "--name-only", f"{ref}:{catalog_at(ref)}").splitlines()
         docs[ref] = {name: source(ref, f"skills/{name}/SKILL.md") for name in names
                      if name.startswith(("zf-", "zaofu-"))}
     names = sorted(json.loads(source(current, "skills/publication.json"))["developer_mirrors"])
@@ -240,6 +244,11 @@ SHORTLIST = ("zf-cr", "zf-find-simplifications", "zf-ci-failure-triage",
              "zf-bug-reproduction", "zf-refactor-generalization-audit")
 
 
+def candidate_body(root, name):
+    current = root / "yoke" / name / "SKILL.md"
+    return (current if current.is_file() else root / "skills" / name / "SKILL.md").read_text()
+
+
 def individual(ref, candidate, followup):
     cases = read(FIXTURES / ("transfer-individual.json" if followup else "individual.json"))
     expected = set(SHORTLIST) if followup else set(
@@ -259,7 +268,7 @@ def individual(ref, candidate, followup):
             if name in SHORTLIST:
                 if not candidate:
                     raise ValueError("supply --candidate-root for reduced methods")
-                reduced = (candidate / path).read_text()
+                reduced = candidate_body(candidate, name)
                 if description(body) != description(reduced):
                     raise ValueError("description drift")
                 methods["reduced"] = reduced
@@ -281,7 +290,7 @@ def targeted_groups(study, ref, candidate):
             if not candidate:
                 raise ValueError("supply --candidate-root for the checklist")
             fixed = body(ROLES["verify"]) + "\n"
-            shorter = (candidate / "skills" / VERIFY_GUIDE / "SKILL.md").read_text()
+            shorter = candidate_body(candidate, VERIFY_GUIDE)
             if description(shorter) != description(body(VERIFY_GUIDE)):
                 raise ValueError("description drift")
             pair = dict(full=fixed + body(VERIFY_GUIDE), reduced=fixed + shorter)

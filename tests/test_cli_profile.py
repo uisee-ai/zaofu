@@ -96,12 +96,9 @@ def test_cli_bootstrap_refactor_flow_copies_profile_sources_and_skills(tmp_path)
     assert any(role.skills for role in config.roles)
     assert combined_candidate_gate_gap(config) == ""
     assert config.quality_gates["static"].required_checks == ["npm run lint", "npm test"]
-    # fb9aa16a 起 profile 携带 skill_sources(2026-07-08 agent-skills 退役
-    # 后只剩 zaofu-skills);bootstrap 自包含契约 = 启用技能(含 bundle 直挂
-    # 的裸 yoke 名)全部 vendor 进项目 `skills/`,拷贝的 profile 源全部重写
-    # 为本地相对路径,不留机器绝对路径。
+    # Copied profiles and enabled methods must stay in the same local tree.
     assert [(source.name, source.path) for source in config.skill_sources] == [
-        ("zaofu-skills", "skills"),
+        ("zaofu-skills", "yoke"),
     ]
     enabled = {
         str(skill)
@@ -110,11 +107,11 @@ def test_cli_bootstrap_refactor_flow_copies_profile_sources_and_skills(tmp_path)
     }
     vendored = {
         p.parent.name
-        for p in (tmp_path / "skills").glob("*/SKILL.md")
+        for p in (tmp_path / "yoke").glob("*/SKILL.md")
     }
     missing = sorted(enabled - vendored)
     assert not missing, f"enabled skills not vendored locally: {missing}"
-    # Option B: 每个阶段角色直挂 1 个自包含薄技能，bootstrap 将启用技能完整 vendor 进项目本地 skills/。
+    # Option B: 每个阶段角色直挂 1 个自包含薄技能，bootstrap 将启用技能完整 vendor 进项目本地 yoke/。
     assert "zf-yoke-dev-worker-role-context" in vendored
     for expected in (
         "zf-document-reading",

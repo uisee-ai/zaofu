@@ -63,7 +63,9 @@ def test_v5_approved_config_starts_from_clean_delivery_baseline(
         flow["spec"].update({f"{kind}Ref": "requirement.md", "targetRoot": str(root)})
         spec = controller["spec"]
         spec["profile_sources"] = [str(ROOT / path) for path in spec["profile_sources"]]
-        spec["skill_sources"][0]["path"] = str(ROOT / "skills")
+        source = spec["skill_sources"][0]
+        assert source["path"] == "yoke"
+        source["path"] = str(ROOT / source["path"])
         spec["project"] = {"name": "v5-start-test", "state_dir": ".test-state"}
         spec["session"] = {"tmux_session": f"zf-v5-{root.name[-8:]}"}
         spec["runtime"]["run_manager"] = {"backend": "codex", "resident_agent": {"enabled": False}}

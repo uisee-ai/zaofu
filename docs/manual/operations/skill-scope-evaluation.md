@@ -1,6 +1,12 @@
 # 核对开发与外部项目的 Skill
 
-[返回手册](../00-index.md) · [发布清单](../../../skills/publication.json) · [分发范围](../../spec/approved/skill-scope-evaluation.md) · [阶段验收](../../spec/approved/skill-stage-alignment.md) · [闭环与独立评审](../../spec/approved/workflow-closure-and-channel-evaluation.md)
+[返回手册](../00-index.md) · [发布清单](../../../yoke/publication.json) · [分发范围](../../spec/approved/skill-scope-evaluation.md) · [阶段验收](../../spec/approved/skill-stage-alignment.md) · [闭环与独立评审](../../spec/approved/workflow-closure-and-channel-evaluation.md)
+
+## 统一源码和旧路径
+
+在 [yoke 目录](../../../yoke/INDEX.md) 维护全部 56 个包，包括 51 个第一方包和 5 个独立方法。开发镜像仍使用 `.codex/skills/` 和 `.claude/skills/`。仓库根目录已移除旧的 `skills/` 链接。51 个第一方包中，12 个允许自动匹配，4 个需要显式调用，另外 35 个按角色或任务提供。两个开发镜像各分发同一组 16 个包。目录总数、可发现数、必读数和实际读取数要分开核对。
+新建项目按角色与依赖安装到项目的 `yoke/`。各控制器保留原来的角色、必读策略和来源名称。受控讨论的 `skills/<name>/SKILL.md` 是逻辑引用，实际路径由解析和摘要绑定决定。
+现有项目继续使用各自的配置和真实本地覆盖。历史实验从所选提交取包和附件，旧提交使用 `skills/`，新提交使用 `yoke/`。从 Git 直接取文件时按该提交是否存在 `yoke/publication.json` 判断。
 
 ## 先区分使用者
 
@@ -15,6 +21,8 @@
 主对话中需要明确带入文档方法时，把 `$zf-document-reading` 作为首个独立词或末尾选择器。
 句中提及和引号内的名称只保留按需定位提示。末尾选择器有歧义时，用反引号引用该名称。
 绑定来源、计划上下文或角色声明仍会携带完整方法。没有因此授予新权限。
+
+普通计划讨论仍会携带文档方法。只有主对话中未回答、全部选项仅用于继续讨论、没有其他绑定的有效计划，才会缩短 Channel 与 Handoff 两节，并保留完整指南路径。空通道投影允许走这条路径。已有任务、通道 PRD、修订动作、已提交答案或无法识别的结构沿用完整指南。短稿不改变确认和权限。
 
 ## 选择 PRD 5.2
 
@@ -119,11 +127,15 @@ Channel 单个成员可以直接声明最多 8 项。依赖扩展后最多 64 �
 ```bash
 .venv/bin/python scripts/probe-codex-skill-catalog.py > catalog-before.json
 .venv/bin/python scripts/probe-codex-skill-catalog.py --baseline catalog-before.json
+for arm in current core explicit; do
+  .venv/bin/python scripts/probe-codex-skill-catalog.py --arm "$arm" --base HEAD > "catalog-$arm.json"
+done
 ```
 
 `listed`、`descriptions` 和 `body_prefixes` 分别记录目录名称、完整描述和匹配到的正文前缀。
 `row_bytes` 仅统计目录行的 UTF-8 字节，不含换行。`changed_fields` 忽略临时路径长度。
-`--model` 可指定模型配置。结果只说明该 CLI 组装了哪些输入，无法证明模型选择、阅读或遵循了方法。
+`--model` 可指定模型配置。省略 `--arm` 时读取当前工作目录，指定后从 Git 提交构造历史任务的三种目录之一，
+实际条目偏离预期时退出。结果只说明该 CLI 组装了哪些输入，无法证明模型选择、阅读或遵循了方法。
 
 ## 解释进化评估
 
@@ -142,11 +154,13 @@ Channel 单个成员可以直接声明最多 8 项。依赖扩展后最多 64 �
 
 ```bash
 .venv/bin/python scripts/eval-skill-inventory.py --config zf.yaml --json
-.venv/bin/python scripts/eval-skill-inventory.py --config zf-prd-v5.yaml --json
+.venv/bin/python scripts/eval-skill-inventory.py --config zf-prd-v5.2.yaml --json
 .venv/bin/python scripts/eval-developer-skills.py selection
+.venv/bin/python scripts/eval-developer-skills.py selection --catalog descriptions
 .venv/bin/python scripts/eval-developer-skills.py behavior
 .venv/bin/python scripts/eval-developer-skills.py selection --compare-root "$BASE_CHECKOUT"
-.venv/bin/python scripts/eval-skill-stages.py --config zf-prd-v5.yaml
+.venv/bin/python scripts/eval-skill-stages.py --config zf-prd-v5.2.yaml
+.venv/bin/python scripts/eval-oa-skill-loading.py --prepare-only --output "$FRESH_OA_OUTPUT"
 .venv/bin/python scripts/eval-channel-skill-protocol.py --prepare-only --candidate-policy phase-v2 \
   --output "$FRESH_CHANNEL_OUTPUT"
 .venv/bin/python scripts/eval-skill-content.py --prepare-only \
@@ -157,21 +171,37 @@ Channel 单个成员可以直接声明最多 8 项。依赖扩展后最多 64 �
 检查范围是已识别的本地资源路径和已知退役名，不能代替全部语义审查。
 字词重叠仅作提示。只有传入由项目上下文解析的 `--state-dir` 才统计本机观察，缺少观察记为未知。
 
+用 `lifecycle.entries` 对照每个包的发布范围、入口摘要、必读和按需角色。必读槽位字节数反映选定配置重复投递正文的规模，实际调用量还取决于派发和模型行为。
+`matching_groups` 和 `unmatched_groups` 是同份报告中 `tier4_live_reads.dispatch_observations.groups` 的零起始下标。只有同名、相同入口摘要的观测才计入当前版本。附件与环境需另行核对。
+`unknown` 表示无匹配观测，`no_header_observed` 表示有派发但没观察到文件头，`observed_header` 仅证明观察到文件头。按模型、角色、版本与投递模式查看原组，不用路径提及推断实际使用。
+
+维护者先查依赖、显式入口和强制绑定，再决定是否做消融。保留负例、盲评依据、逐项退步和用量。遇到模型、客户端或协议变更时按新版本分组复测。只有排除必要用途、核对替代路径、通过独立迁移题并准备回退后，才向负责人提议退役。评估脚本不会发布、降级或删除技能。
+
 安装 `skillevaluator`、Codex 和 Claude Code 后可选跑 `scripts/eval-skill-compatibility.py`。
 默认检查 PRD v5 的规划、验证和使用 `--changed-skill` 指定方法的角色。未绑定的方法按单包检查。
 静态预测按角色单独物化目录，`catalog_count` 统计角色实际解析的方法，避免把整个共享源码目录算到每个角色。
 静态预测单列，不能证明实际读取。
 
-开发题用 `--minimal` 生成只留名称或最小合同的对照，`--answers` 对独立返回的答案判分。
+开发选择题默认展示名称和相对路径。用 `--catalog descriptions` 比较完整描述，
+用 `--minimal` 生成只留名称或最小合同的对照。判分时保留同样参数并加 `--answers` 指定答案文件。
 现有双语题包括 50 个选择输入与 28 个行为输入。比较目录时报告描述字节及题目需要但目录未提供的方法次数。
 `--compare-root` 只给操作员做诊断。向模型分别提供单独的 `selection --root` 输出，在相同题目上检查误触、漏触和方法选错。
 行为题在给定方法正文后考查决策。
-交付题 v2 按两个检出的 PRD v5 分别物化，加入不带可选方法的空包对照。三组都受同一只读约束。
+交付题 v2 在两个检出中按同一版本分别物化，加入不带可选方法的空包对照。三组都受同一只读约束。
 `templates.json` 记录安装文件摘要和读法，`prompts.json` 是双语输入。题目答案在被测项目外的 `suite.json`。
-当前公开题覆盖 7 个角色位置、21 个场景，两种语言共 126 个输入。准备不调用模型，不计作通过。
+默认完整 PRD 5.2 把规划题交给 OA，省略独立计划评审题，20 个场景共 120 个输入。
+轻量与 Issue 各保留 9 个实施和验证场景，共 54 个输入。省略项记录在 `suite.json`。
+历史 5.1 用 `--controller zf-prd-v5.yaml`，21 个场景共 126 个输入。指定历史题集时保留原绑定。
+准备不调用模型，不计作通过。
 新题是开发与回归样本。发布前另留未见任务，按任务计算差异，避免重复计算双语样本。
 
 ## 核对交付与人工评审
+
+阶段、OA 和投递表面脚本用 `--config`，交付题用 `--controller` 选择同名模板。
+默认完整 PRD 5.2，也可指定 `zf-prd-light-v5.2.yaml` 或 `zf-issue-v5.2.yaml`。
+Issue 实施角色为 `fix-lane-0`。OA 对照默认用 5.1 作基线，历史基线可用
+`--baseline-config` 指向带有相应配置依赖的检出。查看 `plans` 了解 OA 是否负责规划。
+OA 上下文按需可用。研究分支的风险分析角色和独立计划评审分别核算。
 
 `eval-skill-stages.py` 对照共享和分阶段的任务声明，并在临时外部项目中将六个模板分别切换到多视角模式。
 它对 25 个成员位置逐一构造六个阶段，对照 `full` 和 `phase-v2` 的正文、隔离、来源、账本和提示体积。
@@ -243,12 +273,48 @@ Verify 可读取完整草稿模板，将验证命令的 `--scratch` 换成 `--st
 有对应条件且已送达的比例。待定项、仅列探针、正文提及均不得作为已确定行为计分。
 送达只证明实际输入。补丁行为、独立验收和内核终态分别核实。
 
+## 用历史开发任务评估发现范围
+
+在有完整 Git 历史的独立开发检出运行。题目和验收依据固定在
+`tests/fixtures/skill-loading/developer-history.json`。快照从每个修复的首个父提交导出，
+按同一个基线叠加开发规则和技能。三组分别自动展示现有目录、五项核心方法和零项。
+显式调用及磁盘文件仍可用。执行前检查当前 CLI 目录，换客户端需重新测量。
+
+准备和评分均不调用模型。历史校准与实现验收使用本地 Docker 只读挂载的 Python 环境，
+默认镜像 `mcr.microsoft.com/playwright:v1.62.0-noble`，禁用网络和拉取。使用独立 Linux
+虚拟环境，安装开发与 Web 依赖，避免把当前检出以可编辑包安装进评测环境。
+真实运行需要已登录的 Codex CLI 和可用的文件系统隔离。该步骤把题目和模型选读的历史代码交给提供方。
+输出为本地私有证据，包含代码、回答和命令。每次使用新目录。
+
+```bash
+export PYTHONPATH="$PWD/src"
+study=reports/developer-skill-trial
+base=$(git rev-parse HEAD)
+.venv/bin/python scripts/eval-developer-history.py --base "$base" --output "$study/plan"
+.venv/bin/python scripts/eval-developer-history.py --base "$base" --calibrate --output "$study/controls"
+# 核对十个旧版本均触发原始断言、修复版本通过。下面一条执行 90 次真实调用。
+.venv/bin/python scripts/eval-developer-history.py --base "$base" --run --max-calls 90 --output "$study/run"
+.venv/bin/python scripts/report-developer-history.py export "$study/run" --review "$study/review"
+# 只交付 review.json 给评审者，按题目和评分依据为每个随机编号记录判定与理由。
+.venv/bin/python scripts/report-developer-history.py score "$study/run" --review "$study/review" \
+  --grades "$study/grades.json" > "$study/results.json"
+```
+
+可用 `--group implementation` 与 `--group analysis` 分批运行，预算分别为 30 和 60。
+导出和评分时按同一顺序列出两个目录。评分文件是以随机编号为键的对象，每项如
+`{"passed":false,"evidence":"遗漏授权与代次绑定"}`。评审者只核对分析题，实现题独立运行原始测试。
+无有效回答的运行返回非零并留存回执。核对回执齐全后仍可评分，不挑选重试。
+缺少完整三组时，对应题留在总表中，单列 `complete_triplets` 比较可比耗时与用量。
+输入含缓存的重复前缀，未缓存输入另计。命令同时包含方法路径和成功返回的名称行
+才记一次可观测读取，该指标会漏记其他读法。单次对照不能证明单项技能的因果效果。
+
 ## 单独测量方法增量
 
+以下保留原有文本消融题的历史角色和输入，不能用来证明 5.2 的实际投递。
 在有两个版本源码的开发检出中运行 `scripts/eval-skill-ablation.py`。先选历史版本和改动前的当前版本，
 输出到不同的本地新目录。主实验覆盖开发目录、开发正文包、八个 Workflow 角色场景、三种独立发言、
 固定发言综合和独立的 AGENTS.md。附加实验用 `--transfer` 另行冻结，测精确短答及自由综合。
-方法对照固定取指定版本的完整原文。用 `--blind-candidate skills/zf-channel-quick-change/SKILL.md`
+方法对照固定取指定版本的完整原文。用 `--blind-candidate yoke/zf-channel-quick-change/SKILL.md`
 仅比较三种独立发言，D 取候选盲答片段。另加 `--challenge` 换用迁移题，每轮各 12 次。
 用 `scripts/eval-skill-stages.py` 核对实际投递摘要与候选文本，避免把原文长度当作实际提示词长度。
 
@@ -272,7 +338,7 @@ python scripts/eval-skill-ablation.py score "$study" --plan-sha "$SHA" --labels 
 
 ## 单项消融与独立验收
 
-见[单项方法与讨论人数验收](../../spec/approved/independent-acceptance-and-panel-size.md)。沿用前节工具、计划摘要和预算约束。用下列参数替换历史对照的 `--old`，同一轮次内固定 `--current`、`--seed`、`--repeats`、`--model`。为每套题单独建目录。候选目录形如 `$CANDIDATE/skills/<名称>/SKILL.md`。版本二自动评分，直接执行 `score`，不需要 `review` 或标签文件。
+见[单项方法与讨论人数验收](../../spec/approved/independent-acceptance-and-panel-size.md)。沿用前节工具、计划摘要和预算约束。用下列参数替换历史对照的 `--old`，同一轮次内固定 `--current`、`--seed`、`--repeats`、`--model`。为每套题单独建目录。候选目录使用 `$CANDIDATE/yoke/<名称>/SKILL.md`，旧候选的 `skills/` 路径仍可读取。版本二自动评分，直接执行 `score`，不需要 `review` 或标签文件。
 
 | prepare 参数 | 每轮调用数 | 比较范围 |
 | --- | ---: | --- |
@@ -288,3 +354,93 @@ python scripts/eval-skill-ablation.py score "$study" --plan-sha "$SHA" --labels 
 `probes` 中组合成本含所选成员和一次综合。成员输入按组合复用，不能把各组合成本相加当作账单。
 `advice` 只用于相近低风险任务的人工选组。三轮内任一轮不能保留全员覆盖和综合结果、证据不足或任务风险高时保留全员。生产成员、权限与回放均不随此报告改变。
 角色简报对同名 Skill 仅展示一次。优先保留角色顺序，随后列出传递依赖，必读和按需规则仍由锁定的绑定决定。
+
+## 分开测量自研、主对话和工作流
+
+[逐项消融规格](../../spec/approved/skill-margins.md)规定了三层边界。先用 `python scripts/skill_margin_context.py` 查看本仓库的建议目录和主对话实际组装情况。用 `python scripts/probe-codex-skill-catalog.py --base HEAD --arm current --hide zf-cr` 在临时项目中核对单项隐藏。两步都不调用模型。
+
+选择下表的一行，在有开发依赖的干净检出中执行。每组使用一个新目录。`prepare` 打印计划摘要与调用数。只有 `run` 会使用当前 Codex 凭据发起模型请求。示例中的上限适用于自研必选题。
+
+```bash
+export PYTHONPATH="$PWD/src"
+folder="reports/skill-margins/$(date -u +%Y%m%dT%H%M%SZ)-developer-best"
+plan=$(python scripts/eval-skill-margins.py prepare "$folder" --scope developer --best-choice --base HEAD)
+printf '%s\n' "$plan"
+read -r sha count unit <<< "$plan"
+python scripts/eval-skill-margins.py run "$folder" --plan-sha "$sha" --max-calls 96 --workers 3
+python scripts/eval-skill-margins.py score "$folder" --plan-sha "$sha" > "$folder/results.json"
+```
+
+| prepare 选项 | 默认调用数 | 固定条件和变化 |
+| --- | ---: | --- |
+| `--scope developer` | 96 | 保留仓库规则，16 个方法分别有无正文。无依据允许回答 unknown |
+| `--scope developer --best-choice` | 96 | 只调整选项题作答要求。强制选择最合适的一项，旧短答仍可弃答 |
+| `--scope discovery` | 72 | 12 个可发现方法逐项隐藏，16 个包仍在磁盘。每项独立跑中文适用、英文边界、中文无关三对单题 |
+| `--scope main --best-choice` | 42 | 固定权限和其他段落，每次只移除实际提示中的一段。含一种文档方法、五类动作和一段登记规则 |
+| `--scope main-contract` | 36 | 同一组上下文中六段有精确字段或格式的说明，去掉选项做短答 |
+| `--scope workflow --best-choice` | 114 | 三个 5.2 模板按角色分组，保留角色指令和技能索引，逐项对照有无正文。相同绑定的并行通道取一个代表 |
+| `--scope workflow-contract` | 42 | 完整 PRD 已覆盖全部方法，选其中七种有明确协议值的方法各测一个角色 |
+| `--scope supporting --best-choice` | 72 | 逐项对照 12 个其他入口和历史兼容方法。对照组不提供方法，实验组给出该版本的完整 SKILL.md |
+| `--scope supporting-description --best-choice` | 72 | 同一套题，对照组只给名称和描述，实验组给出相同的完整 SKILL.md |
+
+各组默认三轮。目录组的三轮是不同问题。其他组用中英文配对并打乱顺序。同一规则的翻译和重复采样相关，不能按独立业务任务计数。正文作为只读参考提供，模型不能借此改变权限。主对话使用构造的场景，工作流使用真实绑定，未执行产品任务。
+
+按每个 `topics` 条目分别查看适用决策、无关请求、协议短答和旧题。统计分母为 `total - unknown`，其中 `unknown` 表示缺失可判定配对。模型主动弃答另记在 `bare_abstained` 或 `full_abstained`，从弃答转为正确与纠正错误分别统计。缺少工具名的旧回执仅在独立敏感性分析中假设为 Shell 读取。有目录条目不保证发生读取，命令未返回文件头也不能排除查阅。核对 `matched_usage` 时区分总输入、缓存和延迟，未提供费用时保留空值。
+
+保留计划、客户端版本、回执、计划摘要和结果以供离线复算。检查失败先定位输入、工具和版本差异，在新目录做配对复测，保留原始失败。用上一节的 `--study verification` 补测 Verify、Judge 裁决和开放造例。该试验中的通用清单单独对照，不能据此推断工作流默认加载了清单。
+
+### 评估单个方法能否退出
+
+先在可信的 Git 版本执行 `python scripts/eval-skill-exit.py --base HEAD`。它在临时目录导出该版本的代码和方法，读取当前检出的[题集](../../../tests/fixtures/skill-loading/margins-supporting.json)确定评估范围。逐个移走包及其发布项后比较七份配置、Channel、通用控制器、两份旧配置的相关角色及三类项目适配方案，再恢复原包。旧配置只检查入选方法。每项另建一个显式绑定的示例阶段，测试移除前、移除时和恢复后的回放。命令不请求模型，不扫描用户项目。回放被阻断只说明已有该绑定时的后果。
+
+再按上表两种 `supporting` 选项分别准备，固定相同的提交、模型、轮数和随机种子。用 `--topic zf-harness-design-handoff` 可只准备该方法，重复指定可加入多项。每项每轮两次调用。题目包含中英文适用、边界、无关选择题和协议短答。短答不得出现在同组题目或选项中。发现提示泄漏时保留原始回执，修订题目，在新目录重测受影响的完整配对。
+
+检查 `changed` 中的角色缺失、适配建议及告警，另查受控修复、人工命令等条件入口。结合版本一致的真实读取和任务结果再决定去留。协议短答只能反映在给定材料中查找约定的能力。普通模板未命中、短题打平和没有可用历史记录均不足以单独支持删除。
+
+## 精简正文的交付对照
+
+[精简技能交付试验](../../spec/approved/skill-delivery-trial.md)比较原版、短稿和无目标方法。候选正文保存在 `tests/fixtures/skill-loading/lean/`，组装时沿用原名称、描述和绑定信息。不会安装或替换仓库中的包。对照组始终保留仓库规则。开发组通过任务直接提供目标正文，两种有方法的组均提供相同的参考文件，空白组不提供方法及其附件。三组都没有隐式目录。
+
+以包含历史提交的检出、隔离的 Python 环境和本地已有 Docker 镜像为前提。在仓库根执行。准备步骤不请求模型。默认 12 个实施任务、7 个评审任务，三组共 57 次调用。可在 `prepare` 添加可重复的 `--case bug-6` 只复测指定任务，每项仍含三组。
+
+```bash
+export PYTHONPATH="$PWD/src"
+folder="reports/delivery-$(date -u +%Y%m%dT%H%M%SZ)"
+image=$(docker image inspect mcr.microsoft.com/playwright:v1.62.0-noble --format '{{.Id}}')
+plan=$(python scripts/eval-skill-delivery.py prepare "$folder" --image "$image" --base HEAD)
+read -r sig count unit <<< "$plan"
+python scripts/eval-skill-delivery.py calibrate "$folder" --plan-sha "$sig"
+python scripts/eval-skill-delivery.py run "$folder" --plan-sha "$sig" --max-calls 57
+python scripts/skill_delivery_recheck.py "$folder" --plan-sha "$sig" --controls
+python scripts/skill_delivery_recheck.py "$folder" --plan-sha "$sig"
+python scripts/eval-skill-delivery.py review "$folder" --plan-sha "$sig" > "$folder/review.json"
+python scripts/eval-skill-delivery.py score "$folder" --plan-sha "$sig" --grades "$folder/grades.json"
+```
+
+校准要看到修复前原断言失败、修复后通过，再执行 `run`。容器禁网，验收时仅从模型工作区移交源码，以冻结的历史测试覆盖测试输入。额外的 `skill_delivery_recheck.py` 在另一份快照上执行整份测试文件，保留测试子进程的依赖及 Git 钩子执行环境。检查两类回执和测试数。即使目标断言通过，整文件新增失败仍须单独定位。
+
+评审时仅交付 `review.json`。用同一 `packet_sha` 和随机编号生成 `grades.json`，每个 `items` 值包含布尔 `passed` 和非空 `evidence`。只有编码任务时可省略评分文件。评分先校验调用、来源与测试，再分组报告通过、失败和未知。对耗时和用量使用三组都有结论的任务。超时、快照缺失或验收环境问题要保留原记录，在新目录对受影响的三组一起重测。第二版执行器将历史 `.gitignore` 一并恢复，避免把测试生成的运行时锁当作候选源码。
+
+主对话与工作流用 `python scripts/eval-lean-contexts.py prepare "$folder"` 独立准备。另选新目录，使用同样的计划摘要传递方式执行该脚本的 `run` 与 `score`，无需人工标签。默认 54 次包括简化讨论上下文、Verify、Judge 与开放造例。使用 `--turn-context` 经实际计划讨论和对话构建函数只测主对话，共 27 次。再加 `--revised` 评估第二版短稿和新增迁移题，共 45 次。使用 `--turn-context --revised --typed` 对同一组题复测第三版，仅补交接字段类型。涉及 `verification` 时核对单条命令字符串，数组在转为任务契约时会变成带方括号的文本。生产解析器只检查方案或参数，未执行通道创建、任务发布或工作流交付。测试完整动作结构时还要核对用户授权和业务字段，字段短答不能替代整体验收。
+
+第三版固定后，在新目录加上 `--holdout` 只测不同模板模式和两条验收条件，共 18 次。报告时单列这两题，避免把改稿用的样本算作独立验证。开发组如有 `module-results`，评分还会核对每份提交的来源、测试、镜像和执行器绑定。查看每项的 `module` 及其测试摘要，目标断言的 `passed` 单独保留。
+
+
+## 审计当前工作区
+
+[审计规格](../../spec/approved/harness-prompt-skill-audit.md)将开发入口、主对话与角色正文分开。用改动前的提交设置 `BASE`。准备和评分仅本地执行。中间的 `run` 会请求真实模型，每组重复三次，可先核对冻结的计划和调用数。
+
+```bash
+export PYTHONPATH="$PWD/src"
+folder="reports/audit-$(date -u +%Y%m%dT%H%M%SZ)"
+plan=$(python scripts/eval-lean-contexts.py prepare "$folder" --base "${BASE:?}" --audit)
+read -r sig calls unit <<< "$plan"
+python scripts/eval-lean-contexts.py run "$folder" --plan-sha "$sig" --max-calls "$calls"
+python scripts/eval-lean-contexts.py score "$folder" --plan-sha "$sig" > "$folder/score.json"
+```
+
+全套 102 次。用 `--audit roles` 复测两个角色，共 45 次。用 `--audit judge` 单测终审及其完整通过与拒绝对象，共 27 次。主对话在同一真实构建上下文切换完整与实际投递说明，角色使用同一索引分别加旧版、当前或空正文。控制器必须与基线一致。目录选择以名字、旧描述、新描述分别测试，与真实客户端目录探针分开解读。规则题拼接共享入口和 Claude 开发规则，不能从中推算客户端每轮的固定开销。
+
+查看 `paired_changes`。同一轮的编号对应同一道题，开放造例按具体缺陷标识对比。传输缺失排除整组，格式无效按失败计。Judge 完整对象经过运行时结构、主证据与逐行引用检查，并另核对选定目标、已准入豁免和外部提供方状态。模拟题不提交产品事件。
+
+开发正文另用上节 `eval-skill-delivery.py prepare` 命令，加 `--checkout-candidate --case feature-1` 并传入改动前的 `--base`。只选目标方法确有改动的任务，三组分别使用基线正文、当前正文和无目标正文。附件与规则固定在基线。评审第六、七题保留给未参与改稿的迁移验证。各题首次用于改稿后即转为回归题。

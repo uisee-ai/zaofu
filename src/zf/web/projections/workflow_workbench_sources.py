@@ -13,7 +13,7 @@ from zf.runtime.candidate_result_binding import same_task_map_generation
 from zf.runtime.operator_plan_preview import build_plan_preview
 from zf.runtime.goal_claim_set import hydrate_pinned_goal_claim_set
 from zf.runtime.plan_preview_artifacts import read_preview_artifact
-from zf.runtime.task_pipeline_contexts import task_pipeline_generation_contexts
+from zf.runtime.task_pipeline_contexts import TASK_PIPELINE_GENERATION_SCHEMA, task_pipeline_generation_contexts
 
 
 def scope_events(events, *, request_id: str, run_id: str, tasks, generations=None) -> list[tuple[int, ZfEvent]]:
@@ -92,6 +92,7 @@ def read_workbench_sources(context, detail: dict, *, as_of: int = 0, all_events=
     diagnostics: list[str] = []
     plans, versions = [], []
     seen_plans, seen_maps = set(), set()
+    admissions = {e.id for _, e in scoped if e.type == "task_map.admitted" and e.origin == "kernel"}
     for seq, event in scoped:
         p = event.payload
         if event.type in {"plan.approval.requested", "replan.requested", "task_map.ready"} or (
@@ -112,7 +113,20 @@ def read_workbench_sources(context, detail: dict, *, as_of: int = 0, all_events=
                               "task.pipeline.generation.admitted", "task_map.materialization.committed", "task_map.admitted", "replan.requested"}:
             continue
         identity = (ref, digest, admitted)
-        if not ref or identity in seen_maps:
+        if not ref:
+            continue
+        if identity in seen_maps:
+            # The pipeline pins the generation after map admission. Keep one
+            # version, but retain that exact kernel binding for goal receipts.
+            if (event.type == "task.pipeline.generation.admitted" and event.origin == "kernel"
+                    and p.get("schema_version") == TASK_PIPELINE_GENERATION_SCHEMA
+                    and run_id and p.get("workflow_run_id") == run_id
+                    and prior and prior is versions[-1] and prior["event_id"] in admissions
+                    and p.get("task_map_admitted_event_id") == prior["event_id"]
+                    and digest and p.get("task_map_digest") == prior["digest"]
+                    and p.get("task_map_generation") and not prior["task_map_generation"]):
+                prior["task_map_generation"] = p["task_map_generation"]
+                prior["generation_event_id"] = event.id
             continue
         seen_maps.add(identity)
         try:

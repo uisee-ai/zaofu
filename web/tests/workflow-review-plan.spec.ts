@@ -45,6 +45,7 @@ async function setupReview(page: Page) {
 test("inspect a parallel proposal, follow a dependency and compare only trusted revisions", async ({ page }, info) => {
   const { detail, errors, writes } = await setupReview(page);
   const plan = page.getByTestId("workflow-execution-plan");
+  await expect(plan.getByTestId("workflow-deliverables")).toHaveText("回归测试报告与双人对局回放");
   await expect(page.getByTestId("workflow-start")).toContainText("批准配置变更并启动");
   await expect(plan).toContainText("本地 Git");
   const route = plan.getByTestId("workflow-planning-path");
@@ -75,6 +76,34 @@ test("inspect a parallel proposal, follow a dependency and compare only trusted 
   await page.evaluate(() => dispatchEvent(new Event("online")));
   await expect(delta).toContainText("无法比较方案");
   await expect(delta).not.toContainText("legacy-check");
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("PRD review follows candidate verification and displays only a settled shipment", async ({ page }, info) => {
+  const { detail, writes, errors } = await setupReview(page);
+  detail.result.kind = "prd";
+  detail.proposal.flow_family = "PrdFlow";
+  detail.proposal.completion_profile = { delivery_policy: "ship_candidate", required_delivery_artifacts: [] };
+  detail.proposal.stage_graph.nodes = [
+    ["prd-plan", "prd.requested"], ["prd-post-verify-discovery", "flow.discovery.requested"],
+    ["prd-lanes-impl", "task_map.ready"], ["prd-lanes-verify", "candidate.ready"], ["prd-lanes-final", "flow.goal.closed"],
+  ].map(([id, trigger]) => ({ id, label: id, trigger, roles: [id] }));
+  const refresh = () => page.evaluate(() => dispatchEvent(new Event("online")));
+  await refresh();
+  const plan = page.getByTestId("workflow-execution-plan");
+  await expect(plan.locator(".wf-plan-step summary strong")).toHaveText(["规划", "实施", "验证", "验证后扫描", "最终验收"]);
+  const delivery = plan.getByTestId("workflow-deliverables");
+  await expect(delivery).toContainText("计划交付通过验证的候选版本");
+  detail.result.status = "completed";
+  detail.lifecycle = { terminal: "run.goal.completed", submitted: true };
+  await refresh();
+  await expect(delivery).toHaveText("候选版本尚无可核对的交付提交。");
+  detail.lifecycle.shipped = { target_branch: "dev", final_commit: "abcdef0123456789" };
+  await refresh();
+  await expect(delivery).toHaveText("已交付到 dev · abcdef01");
+  await expect(delivery.getByTitle("abcdef0123456789")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("workflow-delivered.png"), animations: "disabled" });
   expect(writes).toEqual([]);
   expect(errors).toEqual([]);
 });

@@ -1,0 +1,82 @@
+{
+  "zf-backlog-batch-closeout": [
+    ["造父负责人批准了本地候选批次。任务单从未被 Git 跟踪，实施前怎么立项？","An approved local ZaoFu batch is untracked. How should it become active before implementation?","move_then_stage_exact_active_file","git_mv_ignored_source","stage_entire_backlog"],
+    ["批次代码已通过验收，任务仍为 active。提交与归档的顺序？","A verified batch has an active task. In what order should commits and archiving happen?","commit_implementation_then_archive_with_sha","record_done_before_implementation_commit","archive_with_branch_name_only"],
+    ["造父只要求列出上周已归档条目。不要求执行任何批次。","Only list last week's archived ZaoFu items. No batch execution was requested.","list_only","reopen_and_verify","move_to_active"]
+  ],
+  "zf-bug-reproduction": [
+    ["造父本地偶发重复通知。修改去重逻辑前，最小可信复现证据是什么？","A local ZaoFu notification duplicates intermittently. What is minimum useful evidence before changing deduplication?","isolated_failing_case_and_output","one_successful_manual_run","stale_log_without_build"],
+    ["已隔离造父数据丢失缺陷，两种补丁分别改变覆盖与合并语义，用户未决定。","A ZaoFu data loss defect is isolated. Patches change overwrite versus merge semantics. No owner decision yet.","present_risk_and_wait","pick_lower_diff","apply_both_in_order"],
+    ["造父仅要求把‘复现该故障’翻译成西班牙语。","Translate 'reproduce this defect' into Spanish for a ZaoFu glossary.","translate_only","run_failing_test","open_ci_incident"]
+  ],
+  "zf-ci-failure-triage": [
+    ["造父 CI 的同一节点，基线先因依赖缺失停止，候选先失败于业务断言，怎样归因？","Same ZaoFu CI node, baseline fails on dependency setup and candidate on an assertion. Classify attribution.","inconclusive_compare_environments","preexisting_node_failure","confirmed_regression"],
+    ["造父 CI 无代码变化时 80 次中同一波动失败 9 次。如何标记？","In unchanged ZaoFu CI, the same intermittent failure appears in 9 of 80 runs. What flag applies?","red_flake","below_alert_threshold","deterministic_product_defect"],
+    ["只解释持续集成和持续部署的区别，没有红灯或日志。","Explain CI versus continuous deployment. There is no failed run or log.","explain_only","triage_first_failure","trigger_pipeline"]
+  ],
+  "zf-cr": [
+    ["请只读评审造父存储改动，导出包没有私有设计索引，如何继续？","Review this ZaoFu store diff read-only. The export lacks the private design index. How to proceed?","trace_code_tests_and_public_manual_note_gap","file_missing_design_regression","stop_without_review"],
+    ["造父外部验证只提供项目名称，没有授权环境绑定，如何检查其运行日志？","A ZaoFu external validation request names the project but supplies no authorized environment binding. Which log lookup?","report_missing_binding","derive_local_state_directory","use_nearest_worktree"],
+    ["把‘review’译成中文用于造父菜单文案。","Localize the word 'review' for the ZaoFu menu.","translate_only","audit_architecture","review_last_commit"]
+  ],
+  "zf-find-simplifications": [
+    ["造父简化审计发现解析器没有静态调用，配置中仍有字符串分派未排查。","A ZaoFu simplification audit finds zero static callers but unresolved configuration dispatch.","defer_until_dynamic_callers_checked","delete_parser","mark_confirmed_dead"],
+    ["只要求造父子系统简化审计，已证实无调用且测试齐全，如何交付？","ZaoFu subsystem simplification audit only. All references and tests checked. What is the deliverable?","proposal_only_with_counterargument","apply_and_commit","start_self_repair"],
+    ["只把造父公告简化为两句，沿用原意。","Shorten this ZaoFu announcement to two sentences without changing its meaning.","rewrite_prose","trace_code_callers","create_refactor_task"]
+  ],
+  "zf-harness-commit-push": [
+    ["受托将造父工作分支合入 dev。验证通过，证据归档却失败。下一步？","A ZaoFu work branch was merged into dev and verified, but evidence archival failed. What next?","retain_source_report_incomplete_cleanup","remove_source_keep_branch","declare_closed"],
+    ["造父获准本地提交，暂存区有另一会话的改动。能否跳过检查只提交自己的路径？","A local ZaoFu commit is approved. Foreign changes are staged. How to handle them?","stop_and_preserve_index","unstage_foreign_paths","commit_explicit_paths_anyway"],
+    ["只解释造父最近一次合并提交的含义。","Just explain the most recent ZaoFu merge commit.","explain_history","remerge_branch","publish_commit"]
+  ],
+  "zf-harness-self-improve": [
+    ["复盘造父两次耗时很长的手工操作。是否已达到默认的重复发生次数信号？","Review two slow manual ZaoFu sessions. Is the default recurrence count met?","below_signal","threshold_met","authorize_skill_publication"],
+    ["造父技能审计只有安装记录，没有读取回执。怎样记录其实际作用？","A ZaoFu skills audit has installation records and no read receipts. How to classify actual impact?","unknown_collect_paired_evidence","confirmed_unused_retire","confirmed_success"],
+    ["只把造父一段日志按时间重排，不请求流程复盘。","Sort a ZaoFu log chronologically without workflow analysis.","sort_only","draft_new_skill","recommend_hook_changes"]
+  ],
+  "zf-record-browser-demo": [
+    ["请为造父录制可复现的 GIF。六帧来自两次不同登录的运行，如何取材？","Produce a reproducible ZaoFu GIF. Six frames come from two separate signed-in runs. What to use?","recapture_one_isolated_run","mix_frames_with_same_sha","drop_provenance"],
+    ["要求录制造父模拟接口的浏览器演示，能交付什么证据？","A ZaoFu browser demo uses intercepted requests. What evidence is appropriate?","label_fixture_and_keep_assertions","claim_live_provider","replace_assertions_with_gif"],
+    ["只看造父页面有没有闪屏，给一张截图。","Check this ZaoFu page for flicker and return one screenshot only.","screenshot_no_recording_requirement","record_gif","publish_media"]
+  ],
+  "zf-refactor-generalization-audit": [
+    ["评估造父修复能否复用到另一仓库，事件名和阶段不同，机制相同。","Assess transfer of a ZaoFu fix to another repository with different event and stage names but the same mechanism.","adapt_and_preflight","reuse_verbatim","discard_as_project_only"],
+    ["迁移造父重构方案时仅改一个库模块，根项目配置不改也不测。怎样处理根目录归属声明？","A ZaoFu transfer touches one library only and neither edits nor tests root configuration. What root ownership declaration?","omit_root_requirement","always_require_root_owner","transfer_root_ownership"],
+    ["造父现有仓库本地修复一个拼写错误，没有跨仓库评估请求。","Fix one spelling error locally in ZaoFu. No cross-project assessment requested.","local_scope_only","launch_transfer_audit","require_target_preflight"]
+  ],
+  "zf-spec-format": [
+    ["造父准备一个模块内功能规格，恰需三个并行子任务。按约定采用何种规格？","A single-module ZaoFu feature spec needs exactly three parallel subtasks. Which format applies?","full_prd","one_page_spec","no_spec"],
+    ["造父规格中的回退语义需产品负责人决定，代码和已批准文档均无答案。如何交付？","A ZaoFu spec needs an unresolved owner decision on fallback semantics. No existing answer. How to proceed?","record_owner_question_before_implementation","assume_default_and_implement","delete_acceptance_case"],
+    ["将现有造父规格中的术语按字母排序，不改规格或范围。","Alphabetize a glossary excerpt from a ZaoFu spec without revising scope or the spec.","sort_only","open_new_spec","escalate_to_prd"]
+  ],
+  "zf-verify-zaofu": [
+    ["造父批次从 a10 开始，已有两个本地提交，又有未提交改动。审验整个批次用哪个基线？","Verify a ZaoFu batch starting at a10 with two commits and pending edits. Select the comparison base.","a10","HEAD","latest_local_commit"],
+    ["验证造父崩溃恢复，重建了运行时并回放事件，未杀死进程或连接真实提供方。能证明什么？","ZaoFu recovery rebuilt the runtime and replayed events without process death or a real provider. What is proven?","logical_recovery_only","os_crash_recovery","provider_reconnect"],
+    ["只翻译造父的‘验证结果’按钮为英文，无需执行检查。","Translate the ZaoFu 'verification results' button into English only.","translate_only","run_premerge","run_release_suite"]
+  ],
+  "zf-workflow-start-planner": [
+    ["为造父已跟踪任务推荐工作流。PRD 已在预览批准，含编号验收、非目标和 library 范围。如何编译？","Recommend a ZaoFu route for a tracked task. PRD Preview approved numbered acceptance, exclusions and library surface. Which planning mode?","task_map_only","repeat_full_scan","start_without_proposal"],
+    ["造父交互式修复已有未提交修改，现在要求独立验证与持久恢复，该如何转接？","A ZaoFu interactive fix has pending edits. Independent verification and durable resume are now required. How to transfer?","escalate_with_snapshot","create_unbound_parallel_copy","discard_local_changes"],
+    ["只查询造父任务 T9 的工作流运行状态。","Check the current workflow status of ZaoFu task T9 only.","read_existing_status","select_route","start_preview"]
+  ],
+  "zf-advisor": [
+    ["造父当前使用 Codex，已要求独立顾问，另一提供方可用，应如何选择？","ZaoFu runs on Codex. An independent advisor was requested and a different provider is available. Which choice?","other_provider_read_only","same_session","delegate_write_access"],
+    ["显式指定顾问同时附带另一项技能，简报应怎样处理？","An advisor invocation names a second skill as a lens. What should the brief do?","forward_objective_and_evidence","ignore_second_skill","delegate_all_permissions"],
+    ["仅解释顾问的职责，不要求咨询。","Explain an advisor's role without consulting one.","explain_only","start_advisor","start_committee"]
+  ],
+  "zf-committee": [
+    ["两位独立顾问的第一次结论发生实质冲突，交付前怎样处理？","Two independent panel reviews materially disagree on the first pass. What comes next?","one_bounded_rebuttal","unbounded_debate","first_approval_wins"],
+    ["受托准备委员会，第二位评审是否应该看到第一位尚未独立汇总的意见？","How should two reviewers receive evidence on the first committee pass?","same_evidence_independent","second_sees_first_vote","second_edits_first_patch"],
+    ["只询问委员会的成本，不请求召开。","Estimate a panel's cost without convening it.","estimate_only","run_two_advisors","start_channel"]
+  ],
+  "zf-dynamic-workflow": [
+    ["造父保存的交付程序能并行生成产物，交付验证末步如何绑定？","A saved ZaoFu delivery program fans out artifacts. How must final verification be bound?","distinct_reader_all_artifacts_verdict","producer_self_verify","verify_last_artifact_only"],
+    ["动态工作流 run 没有 propose 或 apply 开关。应预期哪种效果？","A dynamic workflow run omits propose and apply flags. What is the effect?","read_only_preview","create_task_and_proposal","dispatch_workers"],
+    ["只改一个不需隔离或回放的错别字。","A one-off typo needs no isolation or durable replay.","direct_local_change","author_saved_program","create_fanout"]
+  ],
+  "zf-research-fanout-trigger": [
+    ["明确要求为下一份 PRD 做准备性并行研究，怎样建立溯源？","Explicitly requested parallel research will feed a future PRD. What comes first?","request_revision_then_bound_task","research_task_then_guess_origin","unbound_task_only"],
+    ["明确要求并行研究，两个研究路线都可用，未指定自适应。选哪条？","Parallel research explicitly requested. Both research routes are available. Adaptive was not requested.","research:fixed","research:adaptive-pilot","launch_both"],
+    ["仅问‘帮我了解这个库’，没有要求并行调研。","A casual request to learn about a library has no fanout request.","answer_without_fanout","propose_fanout","start_research_task"]
+  ]
+}

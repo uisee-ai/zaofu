@@ -12,7 +12,7 @@ Turn an approved backlog batch into verified commits, archived `tasks/done/` rec
 - Follow `AGENTS.md` / `.claude/rules/` (backlog, commit, verification, multi-driver `wip/<driver>-<utc>-<slug>`, and `bash scripts/dev-premerge-gate.sh` before any `dev` merge).
 - Act **only** on explicitly approved backlog/task items (leave unapproved proposals in gitignored `backlogs/`; never stage unrelated dirty files, push, run `git add -A`/`--amend`/`--no-verify`, or delete/remove worktrees here).
 - Do not archive or mark `done` without passing verification; reproduce stale backlog bugs against `HEAD` first (mark verified-resolved if gone) and verify runtime caller wiring for new orchestration modules.
-- Sync published skills according to `skills/publication.json`.
+- Sync published skills according to `yoke/publication.json`.
 
 ## Workflow (`backlogs -> tasks/active -> impl commit -> tasks/done -> archive commit -> handoff`)
 

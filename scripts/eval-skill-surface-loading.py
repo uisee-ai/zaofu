@@ -71,7 +71,7 @@ def kanban(case, arm, project):
     if user.count(method) != 1:
         raise ValueError("Kanban method insertion changed")
     if arm == "candidate":
-        source = ROOT / "skills" / DOC / "SKILL.md"
+        source = ROOT / "yoke" / DOC / "SKILL.md"
         install(project, source)
         replacement = (f"When authoring or reviewing a PRD/Plan, read .agents/skills/{DOC}/SKILL.md "
                        f"(sha256 {sha(source.read_bytes())}) and apply its method. "
@@ -120,8 +120,10 @@ def channel(case, arm, member, methods):
 def make_trials(args, suite):
     from dataclasses import replace
 
-    cfg = load_config(ROOT / "zf-prd-v5.yaml")
-    base_role = next(r for r in cfg.roles if r.instance_id == "dev-lane-0")
+    cfg = load_config(getattr(args, "config", ROOT / "zf-prd-v5.2.yaml"))
+    pipeline, = cfg.workflow.pipelines
+    writer = next(s for s in pipeline.stages if s.stage_id == "impl").role_pattern.format(lane=0)
+    base_role = next(r for r in cfg.roles if r.instance_id == writer)
     role = replace(base_role, skills=[*base_role.skills, SIMPLIFY])
     entries = build_skill_lock_entries(config=cfg, role=role, project_root=ROOT, state_dir=args.output)
     if not all(e.status == "resolved" for e in entries) or SIMPLIFY not in [e.name for e in entries]:
@@ -258,6 +260,7 @@ def summarize(root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, default=ROOT / "zf-prd-v5.2.yaml")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--replay", action="store_true")
     parser.add_argument("--prepare-only", action="store_true")
@@ -283,7 +286,7 @@ def main():
     shutil.copyfile(SUITE, args.output / "suite.json")
     shutil.copyfile(__file__, args.output / "runner-enrolled.py")
     templates = make_trials(args, suite)
-    registry = {"suite_sha256": sha(SUITE.read_bytes()), "templates": templates,
+    registry = {"config_sha256": sha(args.config.read_bytes()), "suite_sha256": sha(SUITE.read_bytes()), "templates": templates,
                 "base": subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip(),
                 "client": subprocess.check_output(["codex", "--version"], text=True).strip(),
                 "model": args.model, "effort": args.reasoning_effort, "timeout": args.timeout,

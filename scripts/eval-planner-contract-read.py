@@ -309,7 +309,7 @@ def main():
         parser.error("standalone runner required")
     args.model, args.reasoning_effort, args.timeout = "gpt-6-luna", "high", 150
     args.auth_file = Path.home() / ".codex/auth.json"
-    source = ROOT / "skills" / NAME / "SKILL.md"
+    source = ROOT / "yoke" / NAME / "SKILL.md"
     if (
         not args.auth_file.is_file()
         or hashlib.sha256(source.read_bytes()).hexdigest() != SOURCE_SHA

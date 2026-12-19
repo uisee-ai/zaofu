@@ -17,7 +17,7 @@ def test_shipped_product_acceptance_descriptor_passes_preflight(tmp_path, backen
     from zf.core.config.schema import ProjectConfig, RoleConfig, ZfConfig
     from zf.core.skills import materialize_role_skills
 
-    source = ROOT / "skills" / EXAMPLE
+    source = ROOT / "yoke" / EXAMPLE
     if backend:
         name, ref = EXAMPLE.split("/", 1)
         role = RoleConfig(name="planner", backend=backend, skills=[name])
@@ -43,7 +43,7 @@ def test_shipped_product_acceptance_descriptor_passes_preflight(tmp_path, backen
 
 @pytest.mark.parametrize("missing", ["title", "assertion_id", "observation_kind"])
 def test_example_does_not_relax_fields_missing_in_real_planner_output(missing):
-    body = json.loads((ROOT / "skills" / EXAMPLE).read_text())["body"]
+    body = json.loads((ROOT / "yoke" / EXAMPLE).read_text())["body"]
     journey = body["user_journeys"][0]
     row = journey if missing == "title" else journey["assertions"][0]
     row.pop(missing)
@@ -58,7 +58,7 @@ def test_example_does_not_relax_fields_missing_in_real_planner_output(missing):
 
 
 def test_single_task_candidate_keeps_product_coverage_with_empty_integration_checks():
-    body = json.loads((ROOT / "skills" / EXAMPLE).read_text())["body"]
+    body = json.loads((ROOT / "yoke" / EXAMPLE).read_text())["body"]
     task = {"task_id": "TASK-ONE", "acceptance_criteria": [{"id": "AC-SAVE"}]}
     task_map = {"tasks": [task]}
     body["assembly_owner"] = body["entrypoints"][0]["owner"] = task["task_id"]

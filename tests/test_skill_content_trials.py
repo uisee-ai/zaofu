@@ -16,7 +16,7 @@ STUDY = runpy.run_path(str(ROOT / "scripts/eval-skill-content.py"))
 
 def test_planner_chapters_reassemble_the_complete_entry(tmp_path):
     directory = tmp_path / "contract"
-    shutil.copytree(ROOT / "skills" / STUDY["P"], directory)
+    shutil.copytree(ROOT / "yoke" / STUDY["P"], directory)
     entry = directory / "SKILL.md"
     entry_text = entry.read_text()
     refs = re.findall(r"\]\((references/[^)]+)\)", entry_text)
@@ -32,7 +32,7 @@ def test_planner_chapters_reassemble_the_complete_entry(tmp_path):
 def test_shared_verification_keeps_standalone_fallback_and_report(tmp_path):
     checklist = tmp_path / "checklist"
     review = tmp_path / "review"
-    shutil.copytree(ROOT / "skills" / STUDY["C"], checklist)
+    shutil.copytree(ROOT / "yoke" / STUDY["C"], checklist)
     review.mkdir()
     entry = review / "SKILL.md"
     original = (
@@ -100,11 +100,11 @@ def test_receipt_needs_successful_tool_output(tmp_path, echoed, expected_pass):
     assert row["passed"] is expected_pass
 
 
-def test_default_prepare_is_bilingual_and_answer_blind(tmp_path, monkeypatch):
+def test_legacy_controller_prepare_is_bilingual_and_answer_blind(tmp_path, monkeypatch):
     import sys
 
     out = tmp_path / "study"
-    monkeypatch.setattr(sys, "argv", ["study", "--original-root", str(ROOT), "--candidate-root", str(ROOT),
+    monkeypatch.setattr(sys, "argv", ["study", "--controller", "zf-prd-v5.yaml", "--original-root", str(ROOT), "--candidate-root", str(ROOT),
                                      "--output", str(out), "--prepare-only"])
     STUDY["main"]()
     suite = json.loads((out / "suite.json").read_text())

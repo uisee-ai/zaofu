@@ -15,13 +15,13 @@
   原有全文布局；四层默认展示与新的离线包能力尚未实施。
 
 方法入口：
-[产品阅读与证据](../../../skills/zf-yoke-planner-role-context/references/product-reading-evidence.md)、
-[设计调研与交接](../../../skills/zf-yoke-planner-role-context/references/design-research-handoff.md)。
+[产品阅读与证据](../../../yoke/zf-yoke-planner-role-context/references/product-reading-evidence.md)、
+[设计调研与交接](../../../yoke/zf-yoke-planner-role-context/references/design-research-handoff.md)。
 可用[设计方法回归用例](../../../tests/test_prd_design_methods.py)核对 Channel 和 PRD 角色收到的指导。
 
 ## 从 Spec 形成任务并阅读
 
-Planner/Critic 使用[任务规格切片方法](../../../skills/zf-yoke-planner-role-context/references/task-spec-slices.md)，
+Planner/Critic 使用[任务规格切片方法](../../../yoke/zf-yoke-planner-role-context/references/task-spec-slices.md)，
 先明确可观察行为、拒绝及失败不变项，再按可演示结果、依赖和写入所有权分配任务。
 任务引用同版共享合同及具名场景，不复制整份 PRD，也不为增加任务数拆散事务。
 最终序列化的任务、决定登记、场景和正文须相互一致；配置的独立 Critic 负责语义复核。
@@ -110,7 +110,7 @@ Web Plan Preview 的「模块规格」按正式 task_id 定位任务。已有 ex
 proposed、deferred、pending_validation 自动归成已关闭；通用统计口径保持原样。
 
 编写规格时按“规则—具体例子—未知问题”澄清，共享规则按同版引用，Task 只展开本片
-义务与必要反例。评估方法效果按[评估协议](../../../skills/zf-yoke-planner-role-context/references/spec-quality-evaluation.md)
+义务与必要反例。评估方法效果按[评估协议](../../../yoke/zf-yoke-planner-role-context/references/spec-quality-evaluation.md)
 区分能力、产物和实际效果；给独立接手者规格及同版引用，移除作者聊天背景，记录
 澄清、遗漏、返工与实测成本。只读回放不能替代新的生成或实现实验。
 

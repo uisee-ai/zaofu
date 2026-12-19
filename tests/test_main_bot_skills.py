@@ -112,7 +112,7 @@ def test_repository_publication_controls_and_dependency_closure():
             "zf-workflow-start-planner", "zf-find-simplifications"} <= defaults
     assert "zf-cr" in defaults and "zf-committee" in explicit
     for name in defaults | explicit:
-        source = root / "skills" / name
+        source = root / "yoke" / name
         skill = source / "SKILL.md"
         header = yaml.safe_load(skill.read_text().split("---", 2)[1])
         assert header.get("disable-model-invocation", False) is (name in explicit)
@@ -122,7 +122,7 @@ def test_repository_publication_controls_and_dependency_closure():
         metadata = read_skill_metadata(skill, expected_name=name)
         assert 0 < len(metadata.description) <= 180
         for dep in metadata.dependencies:
-            assert dep in publication and f"skills/{dep}/SKILL.md" in skill.read_text()
+            assert dep in publication and f"yoke/{dep}/SKILL.md" in skill.read_text()
     for backend in ("codex-headless", "claude-headless"):
         rows = {row["id"]: row for row in skill_catalog(root, backend)}
         for name in defaults | explicit:

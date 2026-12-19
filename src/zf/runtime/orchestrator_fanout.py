@@ -511,6 +511,15 @@ class FanoutCoordinationMixin(
             prepared_call = prepared_dispatch.get("prepared_call")
             from zf.runtime.reader_initial_delivery import prior_reader_delivery
 
+            if prepared_call is not None and prepared_call.replay_hit:
+                from zf.runtime.reader_checkpoint_dispatch import initial_reader_transport
+
+                delivery = initial_reader_transport(
+                    self, prepared_call, run_id, causation_id, fanout_id=context.fanout_id, child_id=child.child_id,
+                )
+                if delivery is None:
+                    return False
+                run_id, causation_id = delivery
             prior = prior_reader_delivery(self, context, child, role, prepared_call, run_id, causation_id)
             if prior is not None and prior.context is None:
                 return True

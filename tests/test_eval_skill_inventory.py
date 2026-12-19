@@ -190,9 +190,9 @@ def test_default_role_scope_and_negative_bindings():
 
 def test_maintenance_paths_are_scoped():
     for method in ("zaofu-bug-fix-cycle", "zf-harness-backlog-synthesis"):
-        body = (ROOT / "skills" / method / "SKILL.md").read_text()
+        body = (ROOT / "yoke" / method / "SKILL.md").read_text()
         assert "project.state_dir" in body and ".zf/tmp/" not in body
-    repair = (ROOT / "skills/zf-self-repair/SKILL.md").read_text()
+    repair = (ROOT / "yoke/zf-self-repair/SKILL.md").read_text()
     assert "Do not archive the audit" in repair and "tasks/active/" in repair
 
 
@@ -253,3 +253,34 @@ def test_shared_source_catalog_is_not_billed_to_each_role(tmp_path, monkeypatch)
         row, = rows
         assert row["catalog_scope"] == "role_projection" and row["catalog_count"] == 1
         assert row["static_status"] == "loads" and row["runtime_read"] == "unmeasured"
+
+
+def test_lifecycle_binds_entry_digest_without_turning_missing_reads_into_disuse(tmp_path):
+    from zf.core.security.hash import sha256_file
+
+    name = "zf-committee"
+    (tmp_path / "SKILL.md").write_text("中文")
+    digest = sha256_file(tmp_path / "SKILL.md")
+    roles = [
+        dict(role="verify", required_names=[name], on_demand_names=[]),
+        dict(role="judge", required_names=[], on_demand_names=[name]),
+    ]
+    groups = [dict(name=name, digest="old", observed_reads=1),
+              dict(name="other", digest=digest, observed_reads=1)]
+
+    def evidence():
+        report = MOD["lifecycle_evidence"]({name: tmp_path}, dict(roles_summary=roles), groups)
+        return report["entries"][name]
+
+    row = evidence()
+    assert row["publication"] == "explicit_only"
+    assert row["required_roles"] == ["verify"] and row["on_demand_roles"] == ["judge"]
+    assert row["required_slot_bytes"] == len("中文".encode())
+    assert row["read_evidence"] == "unknown" and row["unmatched_groups"] == [0]
+    groups.append(dict(name=name, digest=digest, observed_reads=0, model="a"))
+    assert evidence()["read_evidence"] == "no_header_observed"
+    groups.append(dict(name=name, digest=digest, observed_reads=1, model="b"))
+    assert evidence()["matching_groups"] == [2, 3]
+    assert evidence()["read_evidence"] == "observed_header"
+    (tmp_path / "SKILL.md").write_text("revised")
+    assert evidence()["read_evidence"] == "unknown"

@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
 
+from zf.core.skills.provenance import project_skill_path
 from zf.runtime.call_result_envelope import write_immutable_json_sidecar
 from zf.runtime.sidecar_refs import SidecarRefError, hydrate_sidecar_ref
 
@@ -322,6 +323,7 @@ def validate_repair_contract_action(
 def build_repair_briefing(
     req: RepairRequest,
     *,
+    worktree: Path | None = None,
     repair_contract: Mapping[str, Any] | None = None,
     repair_contract_ref: Mapping[str, Any] | None = None,
     state_dir: Path | None = None,
@@ -342,10 +344,13 @@ def build_repair_briefing(
     contract_ref = str((repair_contract_ref or {}).get("ref") or "")
     if state_dir is not None and contract_ref:
         contract_ref = str(state_dir / contract_ref)
+    method = Path("yoke/zf-self-repair/SKILL.md")
+    if worktree is not None:
+        method = project_skill_path(worktree, "zf-self-repair").relative_to(worktree)
     return (
         f"# Authorized self-repair — {req.candidate_id}\n\n"
         "Follow the **zf-self-repair** skill exactly: write backlog → fix → "
-        "verify → candidate handoff. Read skills/zf-self-repair/SKILL.md in this isolated checkout.\n"
+        f"verify → candidate handoff. Read {method.as_posix()} in this isolated checkout.\n"
         "Scope paths and verification cwd refer to THIS checkout, never the source harness.\n"
         "The bound contract's source_event_id identifies the kernel dispatch authorization; "
         "verify that grant in the parent ZF_STATE_DIR ledger. Do not infer authorization "

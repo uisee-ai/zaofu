@@ -10,8 +10,7 @@ Codex and Claude Code share these rules. Briefings may narrow scope but cannot r
 
 ## Scope
 
-- Follow the user's authorization for development, review, and troubleshooting. Examples and quoted task IDs do not activate workers.
-- Apply the Worker Protocol below only when the dispatch briefing starts with `Active task: <task_id>`.
+- Follow the user's authorization. Only a dispatch briefing starting with `Active task: <task_id>` activates the Worker Protocol. Quoted examples do not.
   Without that marker, do not emit task/workflow events or heartbeats.
 - For external delivery, follow the target project's conventions and authorized contract. Do not impose ZaoFu's branches, task archive, or code layout.
 
@@ -29,8 +28,8 @@ State material assumptions. Clarify consequential ambiguity if no safe default e
 - Use current code and tests. Kernel `Orchestrator` owns [dispatch](src/zf/runtime/orchestrator.py) and mechanical transitions. A configured `orchestrator` role agent may advise when enabled. For conflicts, consult `docs/design/142-layered-runtime-authority-and-orchestration-modes.md` if available.
 - `zf.yaml` is the sole control plane configuration. Resolve `project.state_dir` per project. Never hardcode `.zf` or treat runtime state as source. Use `contract`, never `sprint_contract`.
 - Submit judgments via artifacts, events, or controlled actions. Never edit authoritative state directly. Web/API and integration projections default to read-only. Writes require deterministic, token-authenticated kernel actions.
-- Prompts supply goals and context. Skills and profiles supply methods. Edit first-party Skills only in `skills/`. Sync mirrors per the [manifest](skills/publication.json). Resolve independent `yoke/` methods as declared.
-- Follow required and explicitly requested skills within your authorized scope. Load optional skills only when they match the task and improve the result. You may skip all optional skills and work directly.
+- Prompts supply goals and context. Skills and profiles supply methods. Edit Skills in `yoke/` and sync only the [published mirrors](yoke/publication.json).
+- Follow required and explicitly requested skills within your authorized scope. You may skip all optional skills. For read-only ZaoFu review use `zf-cr` when helpful. For change or recovery verification consider `zf-verify-zaofu`. `zf-workflow-start-planner` only proposes routes for tracked tasks.
 
 ## Verification and delivery
 
@@ -45,7 +44,7 @@ State material assumptions. Clarify consequential ambiguity if no safe default e
 - Use only your exact paths with `git add -- <paths>` and `git commit -m "<subject>" -- <paths>`. Check `git diff --cached --name-only` and `git log -1` first. Stop if others have staged changes. Preserve their index. Push only on explicit request.
 - Write commits in English. Use `feat:` for features including single-feature TDD, `fix:` for fixes, `docs:` for plans, `chore:` for tooling, or `style:`, `refactor:`, `test:` as applicable. Give merges descriptive prefixed subjects. Report branch and worktree separately.
 - Concurrent sessions use `wip/<driver>-<utc-date>-<slug>`. Only the designated session merges into `dev`. Direct commits there require exclusive access. Switch to a work branch if HEAD moves unexpectedly. If another checkout moves `dev`, confirm a clean, synchronized checkout before using Web or tools.
-- Require a passing `bash scripts/dev-premerge-gate.sh` before merging into `dev`. Rerun affected checks after merging. Unless asked to retain the checkout, the merger follows [closeout](skills/zf-harness-commit-push/SKILL.md) after verification, regardless of push. Archive evidence and check handoffs and active users before removing only this worktree and its fully merged branch. Report `merged_not_closed` if blocked. Never force removal or clean up other sessions or runtime workers.
+- Require a passing `bash scripts/dev-premerge-gate.sh` before merging into `dev`. Rerun affected checks after merging. Unless asked to retain the checkout, the merger follows [closeout](yoke/zf-harness-commit-push/SKILL.md) after verification, regardless of push. Archive evidence and check handoffs and active users before removing only this worktree and its fully merged branch. Report `merged_not_closed` if blocked. Never force removal or clean up other sessions or runtime workers.
 
 <!-- ZF:START -->
 ## Worker Protocol (managed by ZaoFu — do not edit between markers)

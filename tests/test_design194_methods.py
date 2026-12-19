@@ -32,7 +32,7 @@ def test_document_review_uses_existing_generic_workflow(suffix):
 @pytest.mark.parametrize("name", ["zf-evidence-synthesis", "zf-yoke-orchestrator-role-context"])
 @pytest.mark.parametrize("backend", ["codex", "claude-code"])
 def test_required_method_survives_distribution_and_runtime_materialization(tmp_path, name, backend):
-    source = ROOT / "skills" / name
+    source = ROOT / "yoke" / name
     for dist in (".codex/skills", ".claude/skills"):
         assert not (ROOT / dist / name).exists()
     shutil.copytree(source, tmp_path / "skills" / name)

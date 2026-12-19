@@ -2,6 +2,7 @@
 // intercepted by the spec; no project runtime or provider is started.
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
+import { UiPreferencesProvider } from "../src/app/UiPreferences";
 import { PlanApprovalPanel } from "../src/components/delivery-trace/PlanApprovalPanel";
 import { WorkflowProposalPage } from "../src/components/workflow/WorkflowProposalPage";
 import { BoardWorkbench } from "../src/components/kanban/BoardWorkbench";
@@ -45,9 +46,9 @@ function Fixture() {
       selectedTaskId={selected} setAssigneeFilter={noop} setPriorityFilter={noop} setQuickFilter={noop} setSkillFilter={noop}
       showTokenRow={false} skillFilter="all" skills={[]} setStatusFilter={noop} setTextFilter={noop} setViewMode={setMode}
       statusFilter="all" textFilter="" totalTaskCount={tasks.length} viewMode={mode}
-    /> : <WorkflowProposalPage actionReady actionState="ready" projectId={project} onOpenProjection={noop}
+    /> : <UiPreferencesProvider><WorkflowProposalPage actionReady actionState="ready" projectId={project} onOpenProjection={noop}
       recentEvents={graphEvents} liveState={liveState}
-      onAction={async (action, payload) => { setActions((items) => [...items, { project, action, payload }]); return { ok: true }; }} />}
+      onAction={async (action, payload) => { setActions((items) => [...items, { project, action, payload }]); return { ok: true }; }} /></UiPreferencesProvider>}
   </>;
 }
 createRoot(document.getElementById("root")!).render(<React.StrictMode><Fixture /></React.StrictMode>);

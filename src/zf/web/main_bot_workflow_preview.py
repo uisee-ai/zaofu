@@ -130,6 +130,15 @@ def _build_static_graph_for_route(
                 if str(getattr(s, "id", "")) != "prd-scan"
                 and not (skip_discovery_by_surface and str(getattr(s, "id", "")) == "prd-post-verify-discovery")
             ]
+        # Lane expansion appends verification after the auxiliary reader. The
+        # route outline and its sequential edges must show their execution order.
+        kind = route.get("kind")
+        if kind in {"prd", "issue", "refactor"} and not any(getattr(s, "dependencies", None) for s in non_research):
+            ids = [s.id for s in non_research]
+            reader, verify = f"{kind}-post-verify-discovery", f"{kind}-lanes-verify"
+            if (reader in ids and verify in ids and ids.index(reader) < ids.index(verify)
+                    and non_research[ids.index(reader)].trigger == "flow.discovery.requested"):
+                non_research.insert(ids.index(verify), non_research.pop(ids.index(reader)))
         if non_research:
             entry_label = (
                 f"Approved PRD ({route_id})"

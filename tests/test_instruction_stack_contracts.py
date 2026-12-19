@@ -119,7 +119,7 @@ def test_git_only_exposes_approved_planning_files(tmp_path: Path) -> None:
 
 
 def test_zf_cr_canonical_and_provider_copies_match() -> None:
-    canonical = (ROOT / "skills/zf-cr/SKILL.md").read_bytes()
+    canonical = (ROOT / "yoke/zf-cr/SKILL.md").read_bytes()
     codex = (ROOT / ".codex/skills/zf-cr/SKILL.md").read_bytes()
     claude = (ROOT / ".claude/skills/zf-cr/SKILL.md").read_bytes()
 
@@ -135,7 +135,7 @@ def test_closeout_skill_provider_copies_match_canonical() -> None:
         "zf-backlog-batch-closeout",
         "zf-harness-commit-push",
     ):
-        canonical = (ROOT / "skills" / skill / "SKILL.md").read_bytes()
+        canonical = (ROOT / "yoke" / skill / "SKILL.md").read_bytes()
         claude = (
             ROOT / ".claude" / "skills" / skill / "SKILL.md"
         ).read_bytes()
@@ -145,7 +145,7 @@ def test_closeout_skill_provider_copies_match_canonical() -> None:
 
 
 def test_plan_task_map_skill_requires_first_pass_mechanical_closure() -> None:
-    text = _read("skills/zf-yoke-planner-role-context/SKILL.md")
+    text = _read("yoke/zf-yoke-planner-role-context/SKILL.md")
 
     assert "Mechanical Closure Before Output" in text
     assert "`verification_command_ids` must exactly equal" in text
@@ -167,7 +167,7 @@ def test_plan_task_map_skill_requires_first_pass_mechanical_closure() -> None:
 
 
 def test_plan_critic_skill_defers_mechanical_port_closure_to_kernel() -> None:
-    text = _read("skills/zf-yoke-critic-role-context/SKILL.md")
+    text = _read("yoke/zf-yoke-critic-role-context/SKILL.md")
 
     assert "pre-submit validator" in text
     assert "Kernel-derived" in text
@@ -190,9 +190,9 @@ def test_plan_critic_skill_defers_mechanical_port_closure_to_kernel() -> None:
 
 
 def test_browser_planning_contract_keeps_future_evidence_out_of_blockers() -> None:
-    browser = _read("skills/zf-browser-e2e-contract/SKILL.md")
-    planner = _read("skills/zf-yoke-planner-role-context/SKILL.md")
-    synthesizer = _read("skills/zf-channel-discussion-synthesizer/SKILL.md")
+    browser = _read("yoke/zf-browser-e2e-contract/SKILL.md")
+    planner = _read("yoke/zf-yoke-planner-role-context/SKILL.md")
+    synthesizer = _read("yoke/zf-channel-discussion-synthesizer/SKILL.md")
 
     assert "Planning readiness is not execution success" in browser
     assert "future evidence has not been generated" in planner
@@ -202,13 +202,13 @@ def test_browser_planning_contract_keeps_future_evidence_out_of_blockers() -> No
     assert "瞬时状态只写入 `readiness`" in synthesizer
     assert (
         read_skill_metadata(
-            ROOT / "skills/zf-yoke-planner-role-context/SKILL.md",
+            ROOT / "yoke/zf-yoke-planner-role-context/SKILL.md",
             expected_name="zf-yoke-planner-role-context",
         ).dependencies
         == ()
     )
     assert "zf-browser-e2e-contract" in read_skill_metadata(
-        ROOT / "skills/zf-channel-discussion-synthesizer/SKILL.md",
+        ROOT / "yoke/zf-channel-discussion-synthesizer/SKILL.md",
         expected_name="zf-channel-discussion-synthesizer",
     ).dependencies
     assert "owner-facing origin" in browser

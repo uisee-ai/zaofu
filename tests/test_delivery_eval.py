@@ -15,6 +15,18 @@ def load_script(relative):
     return module
 
 
+def test_frozen_delivery_follows_the_enrolled_checkout_catalog(tmp_path):
+    script = load_script('scripts/eval-delivery.py')
+    (tmp_path / 'skills').mkdir()
+    (tmp_path / 'yoke').mkdir()
+    # Historical arms already had a companion-only yoke directory.
+    assert script.skill_source(tmp_path) == tmp_path / 'skills'
+    (tmp_path / 'yoke/publication.json').write_text('{}')
+    assert script.skill_source(tmp_path) == tmp_path / 'yoke'
+    (tmp_path / 'skills').rmdir()
+    assert script.skill_source(tmp_path) == tmp_path / 'yoke'
+
+
 def test_registration_tampering_cannot_silently_change_the_experiment(tmp_path):
     script = load_script('scripts/eval-delivery.py')
     registration = tmp_path / 'registration.json'

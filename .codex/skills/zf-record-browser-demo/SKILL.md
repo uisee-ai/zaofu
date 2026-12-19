@@ -14,7 +14,7 @@ Record three to six meaningful states from one isolated browser run, encode
 them deterministically, and bind the media to enough provenance that another
 person can tell what it actually proves.
 
-Read dependencies at `skills/zf-browser-e2e-contract/SKILL.md` and `skills/zf-harness-evidence-collection/SKILL.md` in a development checkout.
+Read dependencies at `yoke/zf-browser-e2e-contract/SKILL.md` and `yoke/zf-harness-evidence-collection/SKILL.md` in a development checkout.
 
 This skill adds presentation evidence. The loaded `zf-browser-e2e-contract`
 still owns browser runner shape and environment classification;
@@ -89,7 +89,7 @@ when the binaries, frames, dimensions, duration, animation, or byte budget are
 invalid; it never installs host dependencies.
 
 ```bash
-export ZF_BROWSER_DEMO_SKILL=/absolute/path/to/skills/zf-record-browser-demo
+export ZF_BROWSER_DEMO_SKILL=/absolute/path/to/yoke/zf-record-browser-demo
 python3 "$ZF_BROWSER_DEMO_SKILL/scripts/encode_gif.py" \
   /absolute/path/to/frames /absolute/path/to/demo.gif \
   --durations 1.5,1.5,1.5,3.5 --fps 10 --max-width 1200 --colors 128

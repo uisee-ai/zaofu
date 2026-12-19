@@ -48,10 +48,10 @@ def test_dashboard_default_uses_v5_with_local_assets(tmp_path, monkeypatch):
     flow = next(d for d in docs if d["kind"] == "PrdFlow")
     assert flow["metadata"]["name"] == "zaofu-prd/v5-production"
     assert flow["spec"]["lanes"] == 8
-    assert {source.path for source in config.skill_sources} == {"skills"}
+    assert {source.path for source in config.skill_sources} == {"yoke"}
     spec = next(d["spec"] for d in docs if d["kind"] == "ZfConfig")
     assert all(not Path(ref).is_absolute() and (target / ref).is_file() for ref in spec["profile_sources"])
-    assert all((target / "skills" / skill / "SKILL.md").is_file() for role in config.roles for skill in role.skills)
+    assert all((target / "yoke" / skill / "SKILL.md").is_file() for role in config.roles for skill in role.skills)
     assert not any(e.type == "workflow.invoke.requested" for e in EventLog(target / ".runtime/events.jsonl").read_all())
     moved = tmp_path / "relocated"
     shutil.move(target, moved)
@@ -152,7 +152,7 @@ def test_light_v52_dashboard_installation(tmp_path, monkeypatch, kind, controlle
         f"judge-{kind}": ["zf-goal-closure-judge-contract"],
         "orchestrator": ["zf-yoke-orchestrator-role-context"],
     }
-    assert all((target / "skills" / skill / "SKILL.md").is_file() for names in roles.values() for skill in names)
+    assert all((target / "yoke" / skill / "SKILL.md").is_file() for names in roles.values() for skill in names)
 
 
 @pytest.mark.parametrize("kind,tier,writer", [("issue", "standard", "fix-lane-0"), ("prd", "light", "dev-lane-0")])

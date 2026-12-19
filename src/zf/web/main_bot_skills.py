@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 from zf.core.config.provider_registry import get_provider_descriptor
-from zf.core.skills.provenance import read_skill_metadata
+from zf.core.skills.provenance import COMPANION_METHODS, project_skill_path, read_skill_metadata
 from zf.core.skills.publication import DEVELOPER_MIRRORS, MIRRORED_GROUPS, read_publication
 
 
@@ -67,6 +67,11 @@ def skill_catalog(project_root: Path, provider: str) -> list[dict[str, str]]:
     paths = descriptor.skill_discovery_dirs if descriptor else ()
     mirror_path = DEVELOPER_MIRRORS.get(descriptor.family) if descriptor else None
     sources = _entries(root, "skills")
+    for name, path in _entries(root, "yoke").items():
+        if publication is not None and name in COMPANION_METHODS and name not in publication:
+            continue
+        if name not in sources or project_skill_path(root, name) == path:
+            sources[name] = path
     native = {}
     for folder in reversed(paths):
         native.update(_entries(root, folder))

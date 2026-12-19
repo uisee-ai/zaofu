@@ -110,15 +110,16 @@ def cases(phase: str) -> tuple[dict, dict]:
 
 def probe(root: Path, phase: str, *, minimal: bool = False) -> dict:
     questions, _ = cases(phase)
+    catalog = root / ("yoke" if (root / "yoke/publication.json").is_file() else "skills")
     names = sorted({row[0] for row in BEHAVIOR})
     if phase == "selection":
-        names = sorted(json.loads((root / "skills/publication.json").read_text())["developer_mirrors"])
+        names = sorted(json.loads((catalog / "publication.json").read_text())["developer_mirrors"])
     methods = {}
     for name in names:
         if minimal:
             methods[name] = ""
             continue
-        _, header, body = (root / "skills" / name / "SKILL.md").read_text().split("---", 2)
+        _, header, body = (catalog / name / "SKILL.md").read_text().split("---", 2)
         methods[name] = yaml.safe_load(header)["description"] if phase == "selection" else body.strip()
     instruction = ("Choose one best method by name or none for each independent request."
                    if phase == "selection" else "Apply the given method to each scenario. Pick one listed choice.")
@@ -158,21 +159,30 @@ def score(phase: str, answers: dict) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=["selection", "behavior"])
-    parser.add_argument("--root", type=Path, default=ROOT, help="candidate or exported base with skills/")
+    parser.add_argument("--root", type=Path, default=ROOT, help="candidate or exported base with a skill catalog")
     parser.add_argument("--minimal", action="store_true", help="Keep method IDs and task contract only")
+    parser.add_argument("--catalog", choices=["paths", "descriptions"],
+                        help="Selection view. Default: names and paths as in modern Codex CLI")
     parser.add_argument("--answers", type=Path, help="score answers instead of printing the blind prompt")
     parser.add_argument("--compare-root", type=Path, help="paired selection catalog diagnostics, without a model call")
     args = parser.parse_args()
+    if args.catalog and (args.minimal or args.phase != "selection" or args.compare_root):
+        parser.error("--catalog is for selection and cannot change an existing comparison or --minimal")
     if args.compare_root:
         if args.phase != "selection" or args.answers or args.minimal:
             parser.error("--compare-root requires selection without --answers or --minimal")
         print(json.dumps(compare_catalogs(args.root, args.compare_root), ensure_ascii=False, indent=2))
         return 0
-    prompt = json.dumps(probe(args.root, args.phase, minimal=args.minimal), ensure_ascii=False, sort_keys=True) + "\n"
+    data = probe(args.root, args.phase, minimal=args.minimal)
+    if args.phase == "selection" and not args.minimal and args.catalog != "descriptions":
+        data["methods"] = {name: f".codex/skills/{name}/SKILL.md" for name in data["methods"]}
+    prompt = json.dumps(data, ensure_ascii=False, sort_keys=True) + "\n"
     if not args.answers:
         print(prompt, end="")
         return 0
     report = score(args.phase, json.loads(args.answers.read_text()))
+    if args.phase == "selection":
+        report["catalog"] = "names" if args.minimal else (args.catalog or "paths")
     report.update(phase=args.phase, prompt_sha256=hashlib.sha256(prompt.encode()).hexdigest(),
                   input_bytes=len(prompt.encode()))
     print(json.dumps(report, indent=2))

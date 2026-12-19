@@ -146,7 +146,7 @@ def test_role_materialization_includes_current_judge_citation_guidance(tmp_path,
     entry, = output.skills
     assert entry.status == "resolved"
     actual = Path(entry.materialized_to)/"SKILL.md"
-    assert actual.read_bytes() == (root/"skills"/name/"SKILL.md").read_bytes()
+    assert actual.read_bytes() == (root/"yoke"/name/"SKILL.md").read_bytes()
     assert "closure-fact.task_verify_evidence" in actual.read_text()
 
 

@@ -148,7 +148,7 @@ def main():
     catalog = home / "catalog"
     catalog.mkdir()
     shutil.copytree(engine / "controllers/common", catalog / "controllers/common")
-    shutil.copytree(engine / "skills", catalog / "skills")
+    shutil.copytree(engine / "yoke", catalog / "yoke")
     docs = list(yaml.safe_load_all((engine / "zf-prd-v5.yaml").read_text()))
     configure(docs, oa_verify_team=args.oa_verify_team)
     (catalog / "zf-prd-v5.yaml").write_text(yaml.safe_dump_all(docs, sort_keys=False, allow_unicode=True))

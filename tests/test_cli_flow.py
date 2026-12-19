@@ -248,7 +248,7 @@ def test_flow_draft_refactor_outputs_goal_loop_defaults(capsys):
 
 def test_flow_draft_force_rewrite_preserves_resolved_external_skill_source(tmp_path):
     output = tmp_path / "zf.yaml"
-    repo_skills = Path(__file__).resolve().parents[1] / "skills"
+    repo_skills = Path(__file__).resolve().parents[1] / "yoke"
     output.write_text(f"""\
 apiVersion: zaofu.dev/v1
 kind: ZfConfig
@@ -1540,7 +1540,7 @@ def test_project_init_creates_flow_project(tmp_path, capsys, monkeypatch):
     assert config.session.tmux_session == "zf-issue-project"
     assert [role.name for role in config.roles].count("orchestrator") == 1
     assert config.workflow.candidate_quality_source == "task_contract_required"
-    assert {source.path for source in config.skill_sources} == {"skills"}
+    assert {source.path for source in config.skill_sources} == {"yoke"}
     assert result["materialized_assets"]["rewrote_skill_sources"] is True
     assert result["materialized_assets"]["skills"]
     assert (root / result["materialized_assets"]["skills"][0]).is_dir()
@@ -1551,8 +1551,8 @@ def test_project_init_creates_flow_project(tmp_path, capsys, monkeypatch):
     shutil.copytree(root, relocated)
     shutil.rmtree(root)
     relocated_config = load_config(relocated / "zf.yaml")
-    assert {source.path for source in relocated_config.skill_sources} == {"skills"}
-    assert any((relocated / "skills").glob("*/SKILL.md"))
+    assert {source.path for source in relocated_config.skill_sources} == {"yoke"}
+    assert any((relocated / "yoke").glob("*/SKILL.md"))
 
 
 def test_project_init_defaults_to_multi_kind_without_ignition(
@@ -1591,8 +1591,8 @@ def test_project_init_defaults_to_multi_kind_without_ignition(
     assert set(config.workflow.flow_metadata_by_kind) == {"issue", "prd", "refactor"}
     assert [role.name for role in config.roles].count("orchestrator") == 1
     assert config.workflow.candidate_quality_source == "task_contract_required"
-    assert {source.path for source in config.skill_sources} == {"skills"}
-    assert any((root / "skills").glob("*/SKILL.md"))
+    assert {source.path for source in config.skill_sources} == {"yoke"}
+    assert any((root / "yoke").glob("*/SKILL.md"))
     assert (root / "README.md").exists()
     assert (root / "src" / ".gitkeep").exists()
     assert (root / "tests" / ".gitkeep").exists()

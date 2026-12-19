@@ -665,7 +665,7 @@ for role in config.get("roles") or []:
             role["transport"] = role_transport
 for source in config.get("skill_sources") or []:
     if source.get("name") == "zaofu-skills":
-        source["path"] = str(Path(root) / "skills")
+        source["path"] = str(Path(root) / "yoke")
 run_manager = config.setdefault("runtime", {}).setdefault("run_manager", {})
 run_manager["backend"] = run_manager_backend
 resident = run_manager.setdefault("resident_agent", {})

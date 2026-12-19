@@ -104,3 +104,31 @@ def test_clarification_is_identical_for_both_arms_and_registered(tmp_path, monke
     manifest = json.loads((output / 'manifest.json').read_text())
     assert manifest['max_provider_calls'] == 4
     assert manifest['addendum_sha256'] == m.sha((output / 'case-addendum.json').read_bytes())
+
+
+@pytest.mark.parametrize('catalog', ['readiness', 'skills', 'yoke'])
+def test_prepare_keeps_frozen_method_separate_from_current_catalog(tmp_path, monkeypatch, catalog):
+    import sys
+    m = module()
+    revision = 'a' * 40
+    expected = ('skills/zf-plan-execution-readiness/references/task-spec-slices.md'
+                if catalog == 'readiness' else f'{catalog}/{m.METHOD}')
+
+    def historical_file(cmd, **kwargs):
+        if cmd[1] == 'rev-parse':
+            return revision + '\n'
+        if cmd[1] == 'ls-tree':
+            if cmd[-1] == 'yoke/publication.json':
+                return b'yoke/publication.json\n' if catalog == 'yoke' else b''
+            return expected.encode() if cmd[-1] == expected else b''
+        assert cmd == ['git', 'show', f'{revision}:{expected}']
+        return b'frozen method'
+
+    monkeypatch.setattr(m.subprocess, 'check_output', historical_file)
+    output = tmp_path / 'prepared'
+    monkeypatch.setattr(sys, 'argv', ['eval', '--output', str(output), '--model', 'test',
+                                      '--prepare-only', '--case', 'dependency-cycle'])
+    assert m.main() == 0
+    assert json.loads((output / 'manifest.json').read_text())['baseline_method_path'] == expected
+    assert (output / 'baseline-method.md').read_bytes() == b'frozen method'
+    assert (output / 'candidate-method.md').read_bytes() == (m.ROOT / 'yoke' / m.METHOD).read_bytes()

@@ -48,15 +48,8 @@ def prepare(args, suite):
     inputs.mkdir(parents=True)
     names = [*suite["support"], suite["skill"]]
     for name in names:
-        source = next(
-            (
-                root / name
-                for root in (ROOT / "skills", ROOT / "yoke")
-                if (root / name / "SKILL.md").is_file()
-            ),
-            None,
-        )
-        if source is None:
+        source = ROOT / "yoke" / name
+        if not (source / "SKILL.md").is_file():
             raise ValueError(f"missing enabled skill {name}")
         shutil.copytree(source, inputs / name)
     image = subprocess.check_output(

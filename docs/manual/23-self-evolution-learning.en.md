@@ -186,7 +186,7 @@ Self-evolution may automatically revoke a `canary_active` overlay so future
 dispatches stop loading the Candidate. Role, task family, and cohort must all match;
 the dispatch cohort currently uses the exact Task ID. It does not mutate an already-running Provider
 context. Autoresearch may propose `optimize`, `replace`, `merge`, or `deactivate`, but
-canonical `skills/` optimization, replacement, deactivation, or deletion requires
+canonical `yoke/` optimization, replacement, deactivation, or deletion requires
 owner approval, exact source-currentness checks, and `.codex/skills/` plus
 `.claude/skills/` parity sync. There is no valid path for an Agent to autonomously
 uninstall a source Skill.
@@ -218,7 +218,7 @@ An optimizer campaign uses disjoint Train, Selection, and Test splits:
 - the Selection evaluator chooses steps and must bind the exact split, generation,
   and case-result refs;
 - Test remains sealed for the final design-179 adoption proof, and the best candidate
-  never writes `skills/` directly.
+  never writes `yoke/` directly.
 
 The production loop has the Autoresearch resident execute a proposal-only Agent
 request, a sealed evaluator publish Selection, and Run Manager verify currentness
@@ -288,7 +288,7 @@ candidate -> validated -> approved -> canary_active -> active_retained
                   negative transfer, conflict, or policy change
 ```
 
-Evolution Coordinator does not autonomously edit source, `zf.yaml`, `skills/`, or
+Evolution Coordinator does not autonomously edit source, `zf.yaml`, `yoke/`, or
 ordinary Memory. A Skill retain writes canonical source only through an explicit
 `skill-source-apply` owner action. Object-specific apply owners must supply immutable
 receipts, and transitions use revision/CAS protection.

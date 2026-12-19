@@ -60,7 +60,7 @@ def prepare(output, roles):
                 if wrapper not in role.skills:
                     raise ValueError(f"unexpected wrapper in {role_id}")
                 directory = template / "overlay" / wrapper
-                shutil.copytree(ROOT / "skills" / wrapper, directory)
+                shutil.copytree(ROOT / "yoke" / wrapper, directory)
                 entry = directory / "SKILL.md"
                 _, front, _ = entry.read_text().split("---\n", 2)
                 meta = yaml.safe_load(front)

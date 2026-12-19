@@ -165,8 +165,8 @@ def test_channel_prd_context_enters_task_workflow_plan_before_ignition(
         ROOT / "controllers",
         target_is_directory=True,
     )
-    (tmp_path / "skills").symlink_to(
-        ROOT / "skills",
+    (tmp_path / "yoke").symlink_to(
+        ROOT / "yoke",
         target_is_directory=True,
     )
     task = Task(

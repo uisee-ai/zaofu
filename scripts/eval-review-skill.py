@@ -199,7 +199,7 @@ def run_one(run_dir: Path, prompt: str, args: argparse.Namespace) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", type=Path, required=True)
-    parser.add_argument("--candidate", type=Path, default=ROOT / "skills/zf-cr")
+    parser.add_argument("--candidate", type=Path, default=ROOT / "yoke/zf-cr")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--model", required=True)
     parser.add_argument("--repetitions", type=int, default=3, choices=range(1, 4))

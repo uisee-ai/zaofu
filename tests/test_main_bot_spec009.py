@@ -360,7 +360,7 @@ def test_approved_prd_fast_path_skips_scan_in_preview_and_workflow_request(
     template = "zf-prd-light-v5.2.yaml" if light else "zf.yaml"
     (root / "zf.yaml").write_text((repo_root / template).read_text(encoding="utf-8"), encoding="utf-8")
     (root / "controllers").symlink_to(repo_root / "controllers")
-    (root / "skills").symlink_to(repo_root / "skills")
+    (root / "yoke").symlink_to(repo_root / "yoke")
     markdown = (
         "# Fast Path Library PRD\n\n"
         "change_surface: library\n\n"
@@ -678,7 +678,20 @@ def test_approved_prd_fast_path_skips_scan_in_preview_and_workflow_request(
         assert frozen["result"]["proposal_digest"] == r_body["proposal_digest"]
 
 
-def test_main_agent_prd_reply_requires_a_bound_structured_draft(tmp_path, monkeypatch):
+def test_main_agent_standard_preview_follows_candidate_verification():
+    from zf.web.main_bot_workflow_preview import _build_static_graph_for_route
+
+    cfg = load_config(Path(__file__).resolve().parents[1] / "zf-prd-v5.2.yaml")
+    route = {"kind": "prd", "family": "delivery", "route_id": "delivery:prd:standard"}
+    graph = _build_static_graph_for_route(cfg, route, {"plan_mode": "task_map_only"})
+    order = ["intake", "prd-plan", "prd-lanes-impl", "prd-lanes-verify",
+             "prd-post-verify-discovery", "prd-lanes-final", "delivery"]
+    assert [node["id"] for node in graph["nodes"]] == order
+    assert [(edge["source"], edge["target"]) for edge in graph["edges"]] == list(zip(order, order[1:]))
+
+
+@pytest.mark.parametrize("writer", ["workspace_writer", "project_writer"])
+def test_main_agent_prd_reply_requires_a_bound_structured_draft(tmp_path, monkeypatch, writer):
     from zf.web.headless_agent import HeadlessTurnResult, KanbanHeadlessAgent
 
     root, state, cfg = _make_git_project(tmp_path)
@@ -698,6 +711,7 @@ def test_main_agent_prd_reply_requires_a_bound_structured_draft(tmp_path, monkey
             permission_profile=kwargs["permission_profile"],
         )
         assert ('"prd_draft"' in prompt) == (kwargs["permission_profile"] != "read_only")
+        assert ("AC-01" in prompt and "AC-02" in prompt) == (kwargs["permission_profile"] != "read_only")
         return HeadlessTurnResult(
             ok=True, status="completed", backend="codex-headless", thread_id="thread-1",
             provider_session_id="provider-1", reply=reply, messages=[], usage={},
@@ -705,7 +719,7 @@ def test_main_agent_prd_reply_requires_a_bound_structured_draft(tmp_path, monkey
 
     monkeypatch.setattr(KanbanHeadlessAgent, "run_turn", fake_turn)
     with TestClient(create_app(state, project_root=root, config=cfg), headers=headers) as client:
-        def chat(message, profile="workspace_writer"):
+        def chat(message, profile=writer):
             response = client.post("/api/actions/chat-orchestrator", json={
                 "backend": "codex-headless", "project_id": "default", "conversation_id": "kanban-agent:default",
                 "thread_key": "main", "sync": True, "message": message, "permission_profile": profile,
@@ -723,6 +737,10 @@ def test_main_agent_prd_reply_requires_a_bound_structured_draft(tmp_path, monkey
         assert rev["summary"] == draft["summary"]
         assert rev["acceptance"] == draft["acceptance"]
         assert rev["approval_state"] == "draft"
+        published, = [e for e in EventLog(state / "events.jsonl").read_all()
+                      if e.type == "main_bot.prd.published"]
+        assert published.actor == "main-agent"
+        assert published.payload["turn_id"] == rev["turn_id"]
         assert client.post(path.replace("/main/", "/other/") + "/publish", json={
             "turn_id": rev["turn_id"], "markdown": "# Other",
         }).status_code == 409

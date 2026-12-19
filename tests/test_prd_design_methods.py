@@ -54,7 +54,7 @@ def test_prd_role_materializes_design_dependency_and_reference_bytes(tmp_path, r
         ("zf-yoke-planner-role-context", "spec-quality-evaluation.md"),
     ):
         relative = Path(name) / "references" / reference
-        canonical = root / "skills" / relative
+        canonical = root / "yoke" / relative
         assert (target / relative).read_bytes() == canonical.read_bytes()
         for distribution in (".codex/skills", ".claude/skills"):
             assert not (root / distribution / name).exists()
