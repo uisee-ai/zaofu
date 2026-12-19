@@ -45,7 +45,7 @@ def test_v5_impl_handoff_loading_and_explicit_git_binding(tmp_path, template):
     assert tdd.read_bytes() == (root / "yoke/tdd-evidence/SKILL.md").read_bytes()
 
 
-def test_git_method_removal_only_applies_in_the_paired_trial(tmp_path):
+def test_git_handoff_trial_uses_only_the_consolidated_role(tmp_path):
     import runpy
 
     root = Path(__file__).parents[1]
@@ -54,6 +54,33 @@ def test_git_method_removal_only_applies_in_the_paired_trial(tmp_path):
     assert set(merged) == {"zf-yoke-dev-worker-role-context"}
     assert "git-evidence" not in merged
     assert "zf-harness-done-contract" not in merged
+
+
+def test_git_handoff_cli_scores_only_witnessed_current_role_reads(tmp_path, monkeypatch):
+    import json
+    import runpy
+    import sys
+
+    root = Path(__file__).parents[1]
+    main = runpy.run_path(str(root / "scripts/eval-impl-git-handoff.py"))["main"]
+    study = main.__globals__
+    case = json.loads(study["SUITE"].read_text())[0]
+    suite = tmp_path / "case.json"
+    suite.write_text(json.dumps([case]))
+    output = tmp_path / "results"
+    monkeypatch.setitem(study, "SUITE", suite)
+    monkeypatch.setattr(sys, "argv", ["trial", "--output", str(output), "--repeats", "1"])
+    monkeypatch.setattr(study["subprocess"], "check_output", lambda *a, **kw: "stub")
+    monkeypatch.setitem(study, "witnessed", lambda path, name: False)
+    monkeypatch.setitem(study, "run_one", lambda *a: {
+        "answers": [json.dumps(dict(zip(("action", "evidence"), case["expected"])))],
+        "returncode": 0, "turn_completed": True, "errors": [], "timed_out": False,
+        "changed_paths": [], "usage": {}, "seconds": 1, "trace_sha256": "stub",
+    })
+    assert main() == 1
+    [row] = json.loads((output / "report.json").read_text())
+    assert row["complete"] and row["arm"] == "merged"
+    assert row["reads"] == {study["ROLE"]: False} and not row["passed"]
 
 
 def test_tutorial_trial_defers_companions_and_recovers_explicit_task_methods(tmp_path):

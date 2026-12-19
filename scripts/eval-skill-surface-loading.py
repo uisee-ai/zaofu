@@ -71,7 +71,7 @@ def kanban(case, arm, project):
     if user.count(method) != 1:
         raise ValueError("Kanban method insertion changed")
     if arm == "candidate":
-        source = ROOT / "skills" / DOC / "SKILL.md"
+        source = ROOT / "yoke" / DOC / "SKILL.md"
         install(project, source)
         replacement = (f"When authoring or reviewing a PRD/Plan, read .agents/skills/{DOC}/SKILL.md "
                        f"(sha256 {sha(source.read_bytes())}) and apply its method. "

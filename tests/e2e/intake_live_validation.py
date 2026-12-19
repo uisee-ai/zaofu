@@ -59,7 +59,7 @@ def prepare(root: Path, harness: Path, evidence: Path) -> None:
         config["profile_sources"] = [str(harness / "controllers/common/profiles.yaml")]
         config["project"] = {"name": f"184-live-{kind}", "state_dir": ".zf-validation"}
         config["session"] = {"tmux_session": f"zf-184-live-{root.name[-7:]}-{kind}"}
-        config["skill_sources"] = [{"name": "zaofu-skills", "path": str(harness / "skills"), "mode": "readonly"}]
+        config["skill_sources"] = [{"name": "zaofu-skills", "path": str(harness / "yoke"), "mode": "readonly"}]
         config["runtime"] = {
             "run_manager": {"resident_agent": {"enabled": False}},
             "autoresearch_resident": {"enabled": False},

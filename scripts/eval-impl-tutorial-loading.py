@@ -37,7 +37,7 @@ def prepare(directory, config, role, deferred, declared):
     """Materialize the frozen role and add only the methods explicitly named in this task."""
     project = directory / "project"
     subprocess.run(["git", "init", "-q", str(project)], check=True)
-    source = (ROOT / "skills" / ROLE / "SKILL.md").read_text()
+    source = (ROOT / "yoke" / ROLE / "SKILL.md").read_text()
     lines = source.splitlines(keepends=True)
     for name in deferred:
         needle = f"{name}, "
