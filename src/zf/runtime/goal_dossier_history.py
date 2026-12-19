@@ -251,6 +251,34 @@ def _latest_terminal(events: list[ZfEvent]) -> dict[str, Any]:
     return {}
 
 
+def _admitted_project_map_digest(
+    terminal: ZfEvent, current: Mapping[str, Any], events: list[ZfEvent],
+) -> str:
+    """Bind a terminal project ref to the frozen plan port without opening the project file."""
+    payload = terminal.payload
+    run = payload.get("workflow_run_id")
+    generation = payload.get("task_map_generation")
+    if (
+        terminal.origin != "kernel" or payload.get("task_map_snapshot_ref")
+        or not run or current.get("workflow_run_id") != run
+        or not generation or current.get("task_map_generation") != generation
+        or current.get("status") != "current" or current.get("hydrate_status") != "ready"
+    ):
+        return ""
+    for event in reversed(events):
+        if event.type != "task_map.admitted" or event.origin != "kernel":
+            continue
+        admission = event.payload
+        if (admission.get("workflow_run_id") or event.correlation_id) != run:
+            continue
+        # An older admission cannot authorize a new map at a reused project path.
+        if (admission.get("task_map_ref") != payload.get("task_map_ref")
+                or admission.get("task_map_generation") not in (None, "", generation)):
+            return ""
+        return str(admission.get("task_map_digest") or "")
+    return ""
+
+
 def _hydrate_task_map(
     state_dir: Any,
     *,
@@ -259,6 +287,9 @@ def _hydrate_task_map(
     optional: bool = False,
 ) -> tuple[dict[str, Any], dict[str, str], list[dict[str, Any]]]:
     binding: dict[str, str] = {}
+    current = package_roadmap.get("current_plan_package")
+    current = current if isinstance(current, Mapping) else {}
+    admitted_digest = ""
     for event in reversed(events):
         if event.type not in {"run.goal.completed", "run.goal.blocked"}:
             continue
@@ -278,12 +309,14 @@ def _hydrate_task_map(
                 ),
                 "source": "run_terminal",
             }
+            if not binding["sha256"]:
+                admitted_digest = _admitted_project_map_digest(event, current, events)
         break
-    current = package_roadmap.get("current_plan_package")
-    current = current if isinstance(current, Mapping) else {}
-    if not binding.get("ref"):
+    if not binding.get("ref") or admitted_digest:
         for port in current.get("ports") or []:
             if not isinstance(port, Mapping):
+                continue
+            if admitted_digest and port.get("sha256") != admitted_digest:
                 continue
             if str(port.get("logical_name") or "") not in {
                 "task_map", "task-map", "task_map_json",
