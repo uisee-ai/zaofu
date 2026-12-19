@@ -1,6 +1,6 @@
 # 统一技能源码与工作流安装
 
-> 状态: done · [执行及验收](../../../tasks/done/2026-12-19-1005-approved-yoke-skill-source.md)
+> 状态: done · [执行及验收](../../../tasks/done/2026-12-19-1005-approved-yoke-skill-source.md) · [后续移除旧目录与技能清单](../../../tasks/done/2026-12-19-1138-approved-retire-skills-aliases.md)
 
 本轮统一第一方与独立方法的物理源码到 `yoke/<name>/`。保留技能名、开发端镜像、原发布范围、旧项目的本地优先级与历史工件的逻辑引用。旧目录作为过渡入口，后续按调用方逐项退出。现有用户项目不批量迁移。
 
