@@ -133,6 +133,34 @@ def test_plan_gate_orthogonal_dimensions_conservative_reflection_and_library(tmp
     assert all(r["verdict"] == "confounded" for r in refl_conf["edits"])
     assert refl_conf["experience"]["status"] == "NO_ENTRY"
 
+    # Even with ablation_isolated=True, 2+ non-always-on components MUST stay confounded!
+    refl_multi_ablation = reflect_trial_attribution(
+        base_tree=base,
+        candidate_tree=multi_cand,
+        verdict=verdict_win,
+        cue="Multi-file Python tasks",
+        lesson="Add multiple levers at once",
+        ablation_isolated=True,
+    )
+    assert all(r["verdict"] == "confounded" for r in refl_multi_ablation["edits"])
+    assert refl_multi_ablation["experience"]["status"] == "NO_ENTRY"
+
+    # Controlled single-lever ablation (1 script + its AGENTS.md pointer) with ablation_isolated=True -> RECORDED!
+    inv_only = {
+        "AGENTS.md": "# Base\nRun `python3 scripts/preflight.py` before finishing.\n",
+        "scripts/preflight.py": "print('ok')\n",
+    }
+    refl_inv = reflect_trial_attribution(
+        base_tree=base,
+        candidate_tree=inv_only,
+        verdict=verdict_win,
+        cue="Python repos with strict lint and scope gates",
+        lesson="Add deterministic scripts/preflight.py helper invoked from AGENTS.md",
+        ablation_isolated=True,
+    )
+    assert all(r["verdict"] == "helped" for r in refl_inv["edits"])
+    assert refl_inv["experience"]["status"] == "RECORDED"
+
     # Isolated single-component edit with strong evidence -> helped + RECORDED -> library add + retain()!
     single_cand = {"AGENTS.md": "# Base\nRun `ruff check` and verify `git status` before finishing.\n"}
     refl_ok = reflect_trial_attribution(

@@ -106,6 +106,8 @@ def reflect_trial_attribution(
     cue: str = "",
     lesson: str = "",
     min_paired_tasks_for_lesson: int = 3,
+    ablation_isolated: bool = False,
+    always_on_paths: Sequence[str] = ("AGENTS.md", "CLAUDE.md"),
 ) -> dict[str, Any]:
     """Produce a conservative per-component attribution record and optional transferable lesson.
 
@@ -113,6 +115,11 @@ def reflect_trial_attribution(
     - Defaults to ``confounded`` whenever multiple editable components changed
       simultaneously (no single-component isolation) or paired task evidence is
       below ``min_paired_tasks_for_lesson``.
+    - When ``ablation_isolated=True`` (explicit single-lever ablation experiment),
+      a single non-always-on component paired ONLY with its required always-on
+      trigger file (e.g. ``AGENTS.md`` + one skill OR ``AGENTS.md`` + one script)
+      is treated as one atomic isolated lever; changing 2+ non-always-on
+      components remains strictly ``confounded`` even with ``ablation_isolated=True``.
     - Emits ``status = "NO_ENTRY"`` whenever no non-confounded causal evidence
       supports a durable memory entry — preventing library poisoning.
     """
@@ -126,7 +133,14 @@ def reflect_trial_attribution(
     cand_layers = verdict.get("candidate_layers") or {}
     fire_rate = cand_layers.get("trigger_fire_rate")
 
-    multi_component = len(changed_files) > 1
+    always_on_set = set(always_on_paths)
+    non_always_on_changed = [p for p in changed_files if p not in always_on_set]
+    atomic_single_lever = (
+        ablation_isolated
+        and len(non_always_on_changed) == 1
+        and len(changed_files) <= 2
+    )
+    multi_component = (len(changed_files) > 1) and not atomic_single_lever
     edit_rows: list[dict[str, Any]] = []
     for path in changed_files:
         if fire_rate is not None and float(fire_rate) == 0.0:

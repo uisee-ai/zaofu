@@ -143,6 +143,11 @@ def register_rsi_commands(commands: argparse._SubParsersAction) -> None:
     reflect.add_argument("--library-root", default="")
     reflect.add_argument("--domain", default="generic")
     reflect.add_argument("--entry-id", default="")
+    reflect.add_argument(
+        "--ablation-isolated",
+        action="store_true",
+        help="Treat a controlled single-lever ablation (1 non-always-on component + trigger file) as isolated",
+    )
     reflect.set_defaults(func=_cmd_rsi_reflect)
 
 
@@ -317,6 +322,8 @@ def _cmd_rsi_reflect(args: argparse.Namespace) -> int:
         verdict=verdict,
         cue=str(args.cue or ""),
         lesson=str(args.lesson or ""),
+        ablation_isolated=bool(getattr(args, "ablation_isolated", False)),
+        always_on_paths=surface.always_on,
     )
     if args.library_root and args.entry_id:
         lib = DomainHarnessLibrary(Path(args.library_root), str(args.domain or "generic"), surface)
