@@ -1,5 +1,5 @@
 import type { WorkflowRequestDetail } from "../src/api/types.js";
-import { executionState, planChanges, planStages, sameWorkflowVersion, stageGroups, stageQuote } from "../src/components/workflow/executionPlanModel.js";
+import { executionState, planChanges, planningPath, planStages, sameWorkflowVersion, stageGroups, stageQuote } from "../src/components/workflow/executionPlanModel.js";
 import { readinessPresentation } from "../src/components/workflow/workflowProposalModel.js";
 import { workflowStartActions } from "../src/components/workflow/workflowStartModel.js";
 
@@ -25,6 +25,13 @@ const detail = {
   links: {}, lifecycle: {}, operation: {}, requirement: {},
 } as unknown as WorkflowRequestDetail;
 const stages = planStages(detail);
+check(planningPath(stages)?.stage.roles[0] === "planner", "Show the assigned planning role");
+const productPlan = { ...stages[0], id: "prd-plan", roles: ["orchestrator"] };
+const consumer = { ...stages[1], id: "prd-lanes-impl", trigger: "task_map.ready" };
+check(planningPath([consumer, productPlan])?.stage.roles[0] === "orchestrator", "The compiled planner may be another role");
+check(planningPath([consumer])?.kind === "task-map", "A direct route needs an explicit Task Map trigger");
+check(planningPath([{ ...productPlan, id: "issue-triage" }])?.kind === "triage", "Issue triage produces a task map");
+check(planningPath([stages[3]]) === null, "Incomplete proposals cannot imply a direct execution path");
 check(stageGroups(stages).map(group => group.length).join() === "1,2,1,1", "Group only actual branches");
 check(stages.at(-1)?.dependencies.length === 0, "Do not invent a predecessor from list order");
 check(stages[3].node.dependency_failure_events?.toString() === "retry", "Retain declared failure events");

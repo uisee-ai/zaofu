@@ -19,6 +19,14 @@
 .plan-source-reader > label { padding: 12px; }
 .plan-document-outline { max-height: 30vh; overflow: auto; flex-shrink: 0; }
 .plan-document-outline input { margin-left: 8px; }
+.plan-reader-assignments {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); font-size: var(--text-13);
+  line-height: 1.5; margin: 10px 0; overflow-wrap: anywhere;
+}
+.plan-reader-assignments > div { display: contents; }
+.plan-reader-assignments :is(dt, dd) { margin: 0; padding: 5px 8px; border-bottom: 1px solid var(--line); }
+.plan-reader-assignments > :is(dt, dd) { background: var(--muted); font-weight: 600; }
+.plan-reader-assignments strong { color: var(--err); }
 .plan-review-card > .delivery-action-button { margin: 4px; }
 .plan-task-command { max-width: 100%; overflow: auto; white-space: pre; }
 .plan-document-status { margin: 0; padding: 8px 16px; font-size: var(--text-12); color: var(--muted-foreground); border-bottom: 1px solid var(--line); }

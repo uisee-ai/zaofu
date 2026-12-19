@@ -33,6 +33,9 @@ def _run_concurrent_sse_readers(
         seen_ids: set[str] = set()
         polls = 0
         while True:
+            # A poll started before the last publication can return empty after
+            # the publisher signals completion. Only a subsequent poll can drain it.
+            published_before_poll = done_publishing.is_set()
             rows, cursors = bus.read_since(cursors)
             polls += 1
             now_ms = time.monotonic() * 1000.0
@@ -44,7 +47,7 @@ def _run_concurrent_sse_readers(
                         latencies_ms.append(max(0.0, now_ms - float(sent_ms)))
             if done_publishing.is_set() and len(seen_ids) >= delta_count:
                 break
-            if done_publishing.is_set() and not rows:
+            if published_before_poll and not rows:
                 break
             time.sleep(0.002)
         with metrics_lock:

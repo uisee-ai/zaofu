@@ -1,0 +1,71 @@
+"""Exercise the provider envelope through ingestion, routing and the Web projection."""
+
+import json
+
+import pytest
+
+from tests.e2e.test_channel_group_product_mock_e2e import _create_group, _post, _runtime
+from zf.runtime.channel_conversation_projection import project_channel_conversation
+from zf.runtime.channel_reply_parsing import channel_reply_prose
+from zf.runtime.channel_reply_stream import ChannelReplyStreamFilter
+from zf.runtime.channel_router import detect_channel_mention_tokens
+from zf.runtime.channel_sidecar import hydrate_channel_message_text
+
+
+@pytest.mark.parametrize("field", ["body", "reply", "content", "message"])
+def test_json_handoff_round_trip(tmp_path, field):
+    state, log, writer, service = _runtime(tmp_path)
+    channel = _create_group(service, writer, mode="clarification", members=(
+        ("pm", "product_pm"), ("arch", "architect"), ("dev", "developer"), ("qa", "qa"),
+    ))
+    text = "核对边界。" + "字" * 2500 + "\n@arch @dev @qa @unknown @arch"
+    raw = json.dumps({field: text, "consumed_message_digests": ["@pm"]}, ensure_ascii=False)
+    args = dict(client_message_id="relay", member_id="pm", role="assistant", text=raw)
+    first = _post(service, writer, channel, **args)
+    assert first["route"]["targets"] == ["arch", "dev", "qa"]
+    _post(service, writer, channel, **args)
+    page = project_channel_conversation(state, channel)
+    message = next(m for m in page["messages"] if m["member_id"] == "pm")
+    assert message["text"] == text
+    receipts = {r["target"]: r for r in message["recipient_status"]}
+    assert receipts["unknown"]["reason"] == "no_target"
+    assert len({receipts[k]["request_id"] for k in ("arch", "dev", "qa")}) == 3
+    assert len(page["reply_requests"]) == 3
+    event = next(e for e in log.read_all() if e.type == "channel.message.posted")
+    assert "consumed_message_digests" not in event.payload["text"]
+    assert hydrate_channel_message_text(state, event.payload, strict=True) == raw
+
+
+def test_code_quotes_metadata_and_non_addresses_are_inert():
+    raw = json.dumps({"content": "`@a`\n> @b\n```ts\n@c\n```\n“@d” https://x/@e a@b.co @qa",
+                      "summary": "@pm", "consumed_message_digests": []})
+    assert detect_channel_mention_tokens(channel_reply_prose(raw)) == ["qa"]
+    assert detect_channel_mention_tokens(channel_reply_prose('{"metadata":"@qa"}')) == []
+    assert detect_channel_mention_tokens(channel_reply_prose(raw[:-1])) == []
+    assert channel_reply_prose("hello\n<!-- zf:channel-contract -->\n@qa") == "hello"
+    assert channel_reply_prose('{"ordinary":"json"}') == '{"ordinary":"json"}'
+    stream = ChannelReplyStreamFilter()
+    assert not "".join(stream.feed(char) for char in raw) + stream.finish()
+
+
+def test_reordered_envelope_does_not_leak_its_first_key_to_the_live_stream():
+    from dataclasses import dataclass
+    from zf.runtime.channel_reply_stream import ChannelVisibleMessageEmitter
+    from zf.runtime.channel_reply_text import INVALID_REPLY
+
+    @dataclass
+    class Text:
+        content: str
+        type: str = "text"
+
+    raw = json.dumps({"other": "@dev", "text": "hello\n@qa", "consumed_message_digests": ["@pm"]})
+    emitted = []
+    bridge = ChannelVisibleMessageEmitter(emitted.append)
+    for char in raw:
+        bridge.emit(Text(char))
+    assert not emitted
+    bridge.finish(raw)
+    assert emitted == [Text("hello\n@qa")]
+    assert channel_reply_prose('{"reply": "broken\n@pm') == INVALID_REPLY
+    code = '```json\n{"message":"@qa"}\n```'
+    assert detect_channel_mention_tokens(channel_reply_prose(code)) == []

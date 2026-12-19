@@ -1,6 +1,7 @@
 """Single-schedule approvals and current workflow outcomes through real schedule callers."""
 
 from datetime import datetime, timedelta, timezone
+from importlib import import_module
 from types import SimpleNamespace
 
 import pytest
@@ -30,8 +31,9 @@ def adapter(monkeypatch):
             fallback_reason="",
         )
 
-    # Keep the provider guard intact. Routers imported during the first Web
-    # request can retain a reference to it beyond the lifetime of this fixture.
+    # Both routers import the catalog by name. Bind them before patching the schedule lookup.
+    import_module("zf.web.webchat_routes")
+    import_module("zf.web.main_bot_routes")
     monkeypatch.setattr(main_bot_providers, "_operator_backend_command_status", lambda _: (True, ""))
     monkeypatch.setattr(main_bot_providers, "_login", lambda _: "configured")
     monkeypatch.setattr(

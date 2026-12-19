@@ -39,6 +39,7 @@ from zf.runtime.channel_provider_prompt import (
     channel_context_pack_by_id,
 )
 from zf.runtime.channel_reply_remediation import emit_channel_reply_failed
+from zf.runtime.channel_synthesis_currentness import retired_synthesis_input
 from zf.runtime.channel_reply_stream import ChannelVisibleMessageEmitter
 from zf.runtime.channel_contracts import (
     normalize_permission_profile,
@@ -125,6 +126,14 @@ def dispatch_reply_request(
 
         member = _member_by_id(channel, str(request.get("target_member_id") or ""))
         message = _message_by_id(channel, str(request.get("message_id") or ""))
+        if ((message.get("refs") or {}).get("synthesis_request_id")
+                and retired_synthesis_input(writer.event_log.read_all(), channel, channel_id, message)):
+            emit_channel_reply_failed(
+                writer=writer, channel_id=channel_id, request=request, request_id=request_id,
+                actor=actor, source=source, started_event_id=str(request.get("event_id") or ""),
+                reason="superseded by newer synthesis state", provider_session_id="",
+            )
+            return ChannelDispatchResult(failed=[request_id])
         target_member_id = str(request.get("target_member_id") or "")
         inactive = reject_inactive_channel_member(
             writer=writer,

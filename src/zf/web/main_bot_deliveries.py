@@ -133,6 +133,7 @@ def _complete(ctx, events: list[ZfEvent], project: str, row: dict, terminal: ZfE
             if isinstance(gaps, list):
                 row["unverified"] = [_text(gap) for gap in gaps[:10] if isinstance(gap, str)]
     row.update(status="completed", verified=software, summary=_text(summary["summary"]),
+               task_counts=summary["task_counts"], claim_counts=summary["claim_counts"],
                next_action=_text(summary["next_action"]), evidence_refs=sources, commit=target,
                candidate_event_id=candidate["event_id"], stage="completed")
     if not software:
@@ -327,8 +328,17 @@ def delivery_feed(ctx, log, project: str, *, thread: str = "", selected_run: str
     # Legacy operation rows without origin still participate in recovery. Only
     # kernel-authored transitions are eligible for the inline activity view.
     run_events: dict[str, list[ZfEvent]] = {run: [] for run in bindings}
+    plans: dict[str, str] = {}
     for event in events:
         run = _event_run(event)
+        if (not selected_run and run in run_events and event.origin == "kernel"
+                and event.type == "fanout.child.completed" and event.payload.get("role_instance") == "planner"
+                and event.payload.get("semantic_verdict") == "passed"):
+            report = event.payload.get("report")
+            if isinstance(report, dict):
+                ref, body = report.get("plan_artifact_ref"), report.get("plan_md")
+                if isinstance(ref, str) and ref.startswith("docs/plans/") and isinstance(body, str):
+                    plans[ref] = body
         if run in run_events and event.origin in {"kernel", ""}:
             run_events[run].append(event)
     rows = []
@@ -391,5 +401,5 @@ def delivery_feed(ctx, log, project: str, *, thread: str = "", selected_run: str
     rows.sort(key=lambda row: indexes[row["event_id"]], reverse=True)
     return {
         "project_id": project, "sequence": len(raw), "items": rows,
-        "root": root_status(ctx.project_root, ctx.state_dir) if not selected_run else {},
+        "root": root_status(ctx.project_root, ctx.state_dir, plans=plans) if not selected_run else {},
     }, selected_bundle

@@ -36,7 +36,8 @@ export function channelFlow(detail: ChannelDetail | null, threadId: string, deli
     inThread(row, threadId) && row.status === "open");
   const questionCount = Math.max(openQuestions.length, Number(detail?.discussion_attention?.[threadId]?.owner_question_count) || 0);
   // A newly synthesized draft must not inherit the previous approved PRD's CTA.
-  const synthesisRequest = (detail?.synthesis_requests ?? []).filter((row) => inThread(row, threadId)).at(-1);
+  const synthesisRequests = (detail?.synthesis_requests ?? []).filter((row) => inThread(row, threadId));
+  const synthesisRequest = synthesisRequests.at(-1);
   const superseded = Boolean(synthesisRequest && latest && synthesisRequest.synthesis_event_id !== latest.event_id);
   const ready = !superseded && canonical.ready && artifactRef === canonical.artifactRef
     && digest(artifactDigest) === digest(canonical.artifactDigest)
@@ -60,8 +61,22 @@ export function channelFlow(detail: ChannelDetail | null, threadId: string, deli
   const workflows: Row[] = [...requests, ...results, ...runs];
   const inputs = (detail?.messages ?? detail?.recent_messages ?? [])
     .map((row) => row as Row)
-    .filter((row) => inThread(row, threadId) && (row.role === "user" || row.member_id === "operator"));
+    .filter((row) => inThread(row, threadId) && (row.role === "user" || row.member_id === "operator"
+      || (row.role === "system" && row.member_id === "zf-kernel" && (row.refs as Row | undefined)?.synthesis_repair_id)));
   const discussion = detail?.discussions?.[threadId];
+  // A repair has its own message. The original requirement may still be pinned in the UI.
+  const inputsById = new Map(inputs.map(row => [flowText(row.message_id) || flowText(row.event_id), row]));
+  const synthesisRefs = (row: Row) => inputsById.get(flowText(row.message_id))?.refs as Row | undefined;
+  const isSynthesis = (row: Row) => Boolean(synthesisRefs(row)?.synthesis_request_id ||
+    (row.request_id && synthesisRequests.some(request => request.recovery_reply_id === row.request_id)));
+  const currentFailure = (row: Row, requirementId: string) => {
+    if (!isSynthesis(row)) return !row.message_id || row.message_id === requirementId;
+    if (row.request_id && row.request_id === synthesisRequest?.recovery_reply_id) return synthesisRequest.status === "failed";
+    const refs = synthesisRefs(row);
+    return Boolean(refs?.synthesis_request_id) && refs?.synthesis_request_id === synthesisRequest?.request_id
+      && flowText(refs?.synthesis_repair_id) === flowText(synthesisRequest?.repair_id)
+      && ["requested", "repair_requested"].includes(flowText(synthesisRequest?.status));
+  };
   const attention = detail?.discussion_attention?.[threadId];
   const discussionState = flowText(attention?.state) || flowText(discussion?.state);
   const hasDiscussion = Boolean(discussionState && discussionState !== "idle");
@@ -124,7 +139,7 @@ export function channelFlow(detail: ChannelDetail | null, threadId: string, deli
   };
   return { canonical, currentConsensus: currentConsensus ? consensus : undefined, superseded, artifactRef, artifactDigest, revision, ready, latest, requirements, inputs,
     openQuestions, questionCount, tasks, workflows, current, statuses, complete, plans: [...taskPlans, ...workflowPlans],
-    hasArtifact: Boolean(artifactRef), generationError, loading: !detail };
+    hasArtifact: Boolean(artifactRef), generationError, inputsById, isSynthesis, currentFailure, loading: !detail };
 }
 export type ChannelFlow = ReturnType<typeof channelFlow>;
 

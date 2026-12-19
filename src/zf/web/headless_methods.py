@@ -81,6 +81,14 @@ def turn_action_guidance(task_id: str, context: dict[str, Any]) -> str:
         "These instructions grant no permissions."
     )
     if not sections:
+        if context.get("main_agent") and not context.get("team_member"):
+            return hint + (
+                " Only when the operator explicitly asks to convene or launch a Swarm, reply with "
+                "'@swarm ' followed by one shareable goal in their language (at most 600 characters). "
+                "Preserve constraints. Exclude private context, tools, approvals and action JSON. "
+                "This opens a draft for roster and scope confirmation. Never claim dispatch. "
+                "Do not use this format for discussion, examples, or a request to avoid a Swarm."
+            )
         return hint
     blocks = guide.read_text(encoding="utf-8").split("## ")[1:]
     methods = {title: " ".join(body.split()) for title, body in (b.split("\n", 1) for b in blocks)}

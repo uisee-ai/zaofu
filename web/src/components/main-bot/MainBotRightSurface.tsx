@@ -44,6 +44,7 @@ import {
   type MainBotThreadPrdList,
 } from "../../api/mainBotClient";
 import type { RecentEvent } from "../../api/types";
+import type { PrdReply } from "./useChatPanels";
 import { MainBotPrdPanel } from "./MainBotPrdPanel";
 import { MainBotWorkflowPreviewPanel } from "./MainBotWorkflowPreviewPanel";
 import {
@@ -89,6 +90,7 @@ interface MainBotRightSurfaceProps {
   onChangeWorkflowPreviewTarget: (next: MainBotWorkflowPreviewTarget | null) => void;
   onPrdApproved: (res: MainBotPrdApproveResult) => Promise<void>;
   prdRevision?: number;
+  prdReply?: PrdReply;
   prdList?: MainBotThreadPrdList;
   onRequestPrdRevision: (title: string, revision: number, sourcePath: string, quote?: PrdQuote) => void;
   onQuoteStage: (label: string, value: string, binding?: ReviewBinding) => void;
@@ -145,7 +147,7 @@ export function MainBotRightSurface({
   workflowPreviewTarget,
   onChangeWorkflowPreviewTarget,
   onPrdApproved,
-  onRequestPrdRevision, prdRevision, prdList, onQuoteStage, onApproveProposal, onSelectRoute, proposalBusy,
+  onRequestPrdRevision, prdRevision, prdReply, prdList, onQuoteStage, onApproveProposal, onSelectRoute, proposalBusy,
   onWorkflowSubmitted,
   onOpenPage,
 }: MainBotRightSurfaceProps) {
@@ -716,6 +718,7 @@ export function MainBotRightSurface({
             <MainBotPrdPanel
               key={JSON.stringify([projectId, conversationId, threadId, userActionRevision])}
               initialRevision={prdRevision}
+              initialReply={prdReply}
               observedList={prdList}
               onClose={onClose}
               onListUpdated={onPrdListUpdated}

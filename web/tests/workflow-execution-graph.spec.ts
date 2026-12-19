@@ -64,7 +64,7 @@ test('slow execution reads finish while newer structures coalesce into one follo
   }
   release();
   await expect.poll(() => reads).toBe(2);
-  await expect(page.locator('.react-flow__node[data-id="workflow:stage:impl"]')).toContainText('3 个已观测角色');
+  await expect(page.locator('.react-flow__node[data-id="workflow:stage:impl"]')).toContainText('Roles observed · 3');
   await expect(page.locator('.sdlc-footer')).toHaveAttribute('title', /Event 3/);
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
@@ -174,7 +174,7 @@ test('observed worker records, task relations and cross-view navigation', async 
   await expect(role).toContainText('orchestrator');
   await expect.poll(async () => { const card = await role.boundingBox(); const canvas = await page.getByTestId('workflow-graph-canvas').boundingBox(); return Boolean(card && canvas && card.x >= canvas.x && card.x + card.width <= canvas.x + canvas.width); }).toBe(true);
   const impl = page.locator('.react-flow__node[data-id="workflow:stage:impl"]');
-  await expect(impl).toContainText('3 个已观测角色 · 4 条执行记录');
+  await expect(impl).toContainText('Roles observed · 3 / Records · 4');
   await expect(impl).toContainText('TASK-1 · 实现登录');
   await expect(impl).toContainText('Bash');
   expect(fullReads).toBe(0);
@@ -213,11 +213,11 @@ test('observed worker records, task relations and cross-view navigation', async 
   await expect(inspector).toContainText('当前执行记录未提供 Trace ID');
   await expect(page.getByLabel('更多视图')).toHaveCount(0);
   await page.getByRole('button', { name: 'Close node details' }).click();
-  await impl.getByRole('button', { name: /展开全部/ }).click();
+  await impl.getByRole('button', { name: /Show all/ }).click();
   await expect(impl).toContainText('dev-3');
   await page.getByRole('button', { name: '展开记录', exact: true }).click();
-  await expect(impl).toContainText('记录：old');
-  await expect(impl).toContainText('记录：new');
+  await expect(impl).toContainText('Record · old');
+  await expect(impl).toContainText('Record · new');
   await page.screenshot({ path: info.outputPath('execution-graph.png') });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
@@ -240,10 +240,10 @@ test('started execution loads automatically and retains a retryable structure on
   await page.goto('/tests/inbox-workflow.html?surface=graph-refresh&graph=workflow');
   await page.locator('#root').evaluate(el => { el.style.height = '100vh'; });
   await expect(page.getByRole('alert')).toContainText('503');
-  await expect(page.locator('.execution-graph-stage').first()).toContainText('执行记录未加载');
+  await expect(page.locator('.execution-graph-stage').first()).toContainText('Records not loaded');
   expect(reads).toBe(1);
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
-  await expect(page.locator('.react-flow__node[data-id="workflow:stage:impl"]')).toContainText('3 个已观测角色');
+  await expect(page.locator('.react-flow__node[data-id="workflow:stage:impl"]')).toContainText('Roles observed · 3');
   expect(reads).toBe(2);
 });
 
@@ -330,9 +330,7 @@ test('stale execution summary refreshes structure and remains generation-bound',
   });
   await page.goto('/tests/inbox-workflow.html?surface=graph-refresh&graph=workflow');
   await page.locator('#root').evaluate(el => { el.style.height = '100vh'; });
-  await expect(page.getByRole('alert')).toContainText('409');
-  await page.getByRole('button', { name: 'Retry', exact: true }).click();
-  await expect(page.locator('.react-flow__node[data-id="workflow:stage:impl"]')).toContainText('3 个已观测角色');
+  await expect(page.locator('.react-flow__node[data-id="workflow:stage:impl"]')).toContainText('Roles observed · 3');
   expect(structures).toBe(2);
   expect(summaries).toBe(2);
 });
@@ -353,7 +351,7 @@ test('unidentified tasks are never linked to unrelated execution records', async
   await page.goto('/tests/inbox-workflow.html?surface=graph-refresh&graph=workflow');
   await page.locator('#root').evaluate(el => { el.style.height = '100vh'; });
   const worker = page.getByRole('button', { name: /dev-unbound/ });
-  await expect(worker).toContainText('Task：未关联');
+  await expect(worker).toContainText('Task · Unassigned');
   await expect(worker).not.toContainText('不相关任务');
   await worker.click();
   const inspector = page.getByRole('complementary', { name: '图节点详情' });

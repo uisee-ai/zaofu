@@ -47,6 +47,12 @@ test("inspect a parallel proposal, follow a dependency and compare only trusted 
   const plan = page.getByTestId("workflow-execution-plan");
   await expect(page.getByTestId("workflow-start")).toContainText("批准配置变更并启动");
   await expect(plan).toContainText("本地 Git");
+  const route = plan.getByTestId("workflow-planning-path");
+  await expect(route).toContainText("生成实施计划");
+  await expect(route).toContainText("planner");
+  await route.getByRole("button", { name: "梳理双人计分与暂停规则" }).click();
+  await expect(plan.locator(".wf-plan-step[open] summary strong")).toHaveText("梳理双人计分与暂停规则");
+  await plan.locator(".wf-plan-step[open] summary").click();
   await expect(plan).toContainText("保留原连击数");
   await plan.locator(".wf-plan-group > summary").click();
   await expect(plan.locator(".wf-plan-step:visible")).toHaveCount(5);
@@ -120,4 +126,34 @@ test("a receipt waits for the run projection without offering another start", as
   await expect(page.locator(".workflow-goal-context")).toContainText("已完成");
   await expect(page.getByTestId("workflow-execution-plan")).toContainText("receipt-21");
   expect(errors).toEqual([]);
+});
+
+test("approval overview binds independent readers by task and criterion", async ({ page }) => {
+  const ports = {
+    task_map: { tasks: ["T1", "T2"].map(task_id => ({
+      task_id, title: task_id === "T1" ? "导出服务" : "导出历史",
+      acceptance_criteria: [{ id: "AC1", statement: "按租户隔离", verification_owner: "task_verify" }],
+    })) },
+    product_acceptance_spec: { candidate_reader_assignments: [
+      { role_instance: "verify-lane-1", acceptance: [{ task_id: "T1", acceptance_id: "AC1" }] },
+    ] },
+  };
+  await page.route("**/api/projects/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/operator/inbox")) return route.fulfill({ json: { items: [], pending: [], summary: {}, policy: {} } });
+    for (const [name, json] of Object.entries(ports)) {
+      if (path.endsWith(`/artifacts/${name}`)) return route.fulfill({ json });
+    }
+    return route.fulfill({ json: { plan_id: "PLAN-1", status: "pending", content_kind: "full", markdown: "# 导出审计",
+      refs: {}, artifacts: Object.keys(ports).map(name => ({ name })), actions: {} } });
+  });
+  await page.goto("/tests/inbox-workflow.html?surface=inbox&plan=PLAN-1");
+  const dialog = page.getByRole("dialog", { name: "Plan preview" });
+  await dialog.getByRole("button", { name: "审批概览", exact: true }).click();
+  await expect(dialog.getByText("T2 / AC1 尚未分配独立验收人")).toBeVisible();
+  await expect(dialog.getByLabel("T1 独立验收分工")).toContainText("verify-lane-1");
+  await expect(dialog.getByLabel("T2 独立验收分工")).toContainText("未分配");
+  await dialog.getByLabel("T2 独立验收分工").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: test.info().outputPath("reader-assignments.png") });
+  await expect(page.getByTestId("actions")).toHaveText("[]");
 });

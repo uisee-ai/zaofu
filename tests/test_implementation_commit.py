@@ -159,6 +159,10 @@ def test_published_impl_briefing_and_completion_bind_the_same_commit(published_c
     ordinary = render({**operation, "operation_generation": 3})
     assert f"- workspace_base_commit: `{base}`" in ordinary and "actual workspace HEAD at submission" in ordinary
     assert "- target_commit: `" not in ordinary and "reproduce these failures first" in ordinary
+    assert "failure_class=host_publication_required" in ordinary
+    service.config.runtime.task_publication.enabled = False
+    assert "failure_class=host_publication_required" not in render({**operation, "operation_generation": 3})
+    service.config.runtime.task_publication.enabled = True
     explicitly_bound = render({**operation, "operation_generation": 3, "target_commit": base})
     assert f"- target_commit: `{base}`" in explicitly_bound and "workspace_base_commit:" not in explicitly_bound
     assert "Reassess published commit" not in ordinary
@@ -168,6 +172,10 @@ def test_published_impl_briefing_and_completion_bind_the_same_commit(published_c
     assert "each separate product finding" in brief and "independent-sort-failure" in brief
     assert "required self-checks" in brief and "for the Owner separately" in brief
     assert "Commit task changes with explicit pathspecs" not in brief
+    assert "failure_class=host_publication_required" not in brief
+    assert "host_execution_evidence_reads" not in brief
+    with_handoff = render({**operation, "task_handoff_ref": {"sha256": "a" * 64}})
+    assert "host_execution_evidence_reads" in with_handoff and "Run any uncovered checks" in with_handoff
     conflict = render({**operation, "target_commit": base})
     assert f"- target_commit: `{base}`" in conflict and f"Reassess published commit {published}" in conflict
     assert "report the observed hashes" in conflict

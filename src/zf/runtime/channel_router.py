@@ -12,6 +12,8 @@ from zf.core.config.schema import ZfConfig
 from zf.core.events import EventWriter
 from zf.core.events.model import ZfEvent
 from zf.runtime.channel_adapter import dispatch_reply_request
+from zf.runtime.channel_reply_parsing import channel_reply_prose
+from zf.runtime.channel_reply_text import addressable_text
 from zf.runtime.channel_reply_queue import reply_coalescing_key, supersede_queued_replies
 from zf.runtime.channel_contracts import (
     MAX_CHANNEL_PARALLEL_REPLIES,
@@ -140,6 +142,8 @@ def route_channel_message(
         )
         return ChannelRouteResult(skipped=[{"reason": "message_body_missing"}])
     role = str(message_payload.get("role") or "").strip().lower()
+    if role == "assistant":
+        text = channel_reply_prose(text)
     if not channel_id:
         _emit_route_blocked(
             writer=writer,
@@ -803,7 +807,7 @@ def _debate_round_guard_reason(
 
 
 def _mention_tokens(text: str) -> list[str]:
-    return [_normalize_token(match.group(1)) for match in MENTION_RE.finditer(text)]
+    return [_normalize_token(match.group(1)) for match in MENTION_RE.finditer(addressable_text(text))]
 
 
 def detect_channel_mention_tokens(

@@ -80,6 +80,22 @@ def write_task_pipeline_briefing(
             "Set target_commit and every self-check target to the exact HEAD.",
             "Do not update candidate/main refs or runtime truth directly.",
         ]
+        publication = getattr(getattr(getattr(runtime, "config", None), "runtime", None), "task_publication", None)
+        if publication and publication.enabled and not commit and not publication_error:
+            stage_instructions.append(
+                "If the implementation delta is ready but the sandbox denies Git publication, preserve the "
+                "unstaged changes and submit the blocked result with failure_class=host_publication_required, "
+                "target_commit from git rev-parse HEAD (full hash), and changed_files listing the entire delta "
+                "including untracked files. Cite the denial. Never bypass Git protections. The kernel checks "
+                "the exact authorized paths and budget. Other blockers do not request publication."
+            )
+        if commit and payload.get("task_handoff_ref"):
+            stage_instructions.append(
+                "Inspect task-handoff.host_execution_evidence_reads before repeating any sandbox-limited "
+                "self-check. Cite the receipt and output for each matching command and exact published commit, "
+                "including the observed exit code. Run any uncovered checks. A host receipt supplies execution "
+                "evidence only. Assess the result yourself."
+            )
         if publication_error:
             stage_instructions.append(f"Host publication evidence is unavailable: {publication_error}. "
                                       "Report a blocker if this prevents validating the result.")
@@ -125,6 +141,10 @@ def write_task_pipeline_briefing(
             "updates within the admitted contract; do not omit outputs or expand "
             "the contract's write authority.",
         ]
+        from zf.runtime.execution_preflight import reader_execution_route
+        stage_instructions.extend(reader_execution_route(
+            getattr(runtime, "config", None), contract_snapshot, payload, candidate=False,
+        ))
         if payload.get("external_evidence_bindings"):
             stage_instructions.append(
                 "Before running a command that references an external evidence "

@@ -1207,6 +1207,11 @@ class KanbanHeadlessAgent:
 
         # Keep the operator's visible thread while isolating native sessions per report.
         session_key = f"{thread_key}:report:{report_id}" if report_id else thread_key
+        if team and context.get("team_board"):
+            # A public board must never resume the member's private provider transcript.
+            session_key = f"{thread_key}:board:{context['team_board']}"
+            context = dict(context, fresh_session=True, thread_context={}, requirement_source_messages=[],
+                           canonical_channel_prds=[], current_prd={})
         thread = self.store.load(scope=scope, task_id=task_id, thread_key=session_key)
         thread_id = str(thread["thread_id"])
         with self.store.locked(thread_id):

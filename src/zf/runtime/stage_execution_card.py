@@ -575,11 +575,11 @@ def prepare_profiled_stage_result(
         f"- profile: `{profile_id}` revision `{profile_revision}`",
         f"- schema: `{profile.schema_version}`",
         *result_workspace_guidance(scratch),
-        f"- Edit `{scratch}`. Its JSON root is the complete "
+        "- The authorized template JSON root is the complete "
         f"`{profile.semantic_field}` body; author fields for the actual outcome at the root. "
         f"Do not wrap it under `{profile.semantic_field}` or add identity fields. "
         "The Kernel supplies immutable identity and selects the canonical event.",
-        "- Update the prefilled scratch file in place. With apply_patch use "
+        "- For file-based submission only, update the prefilled scratch in place. With apply_patch use "
         "`*** Update File`; never delete, add, move, or recreate the scratch path.",
         failure_guidance,
         "- Complete authoring contract: this briefing, prefilled result, and skills. "

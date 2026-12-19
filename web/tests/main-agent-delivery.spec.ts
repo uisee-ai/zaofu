@@ -13,7 +13,7 @@ const finished = {
 
 async function chat(page: Page, item: Record<string, unknown> = finished) {
   const fixture = await installUiFixture(page);
-  const feed = { project_id: "ui-review", sequence: 3, root, items: [item] };
+  const feed = { project_id: "ui-review", sequence: 3, root: {...root}, items: [item] };
   await page.route("**/main-bot/overview*", r => r.fulfill({ json: {
     project_id: feed.project_id, conversation_id: "kanban-agent:ui-review", default_thread_id: "orders",
     threads: [{ thread_id: "orders", title: "Star Harbor", bucket: "active" },
@@ -30,7 +30,7 @@ async function chat(page: Page, item: Record<string, unknown> = finished) {
   return { ...fixture, feed, card };
 }
 
-test("delivery in the original conversation opens the verified snapshot, preserves feedback and scopes the draft", async ({page}) => {
+test("delivery in the original conversation opens the verified snapshot, preserves feedback and scopes the draft", async ({page}, info) => {
   const { card, errors, writes, feed } = await chat(page);
   const opens: unknown[] = [];
   await page.route("**/main-bot/deliveries/preview", r => {
@@ -69,6 +69,22 @@ test("delivery in the original conversation opens the verified snapshot, preserv
   await page.getByTestId("mb-change-regression").fill("Pause");
   await page.getByTestId("mb-change-apply").click();
   await expect(draft).toHaveValue(/Dash on Space[\s\S]*High score[\s\S]*Pause/);
+  await card.getByTestId("mb-next-change").click();
+  for (const key of ["goal", "preserve", "regression"]) {
+    await expect(card.getByTestId("mb-change-" + key)).toHaveValue("");
+  }
+  const reuse = card.getByTestId("mb-change-reuse");
+  await expect(reuse).toBeEnabled();
+  await page.setViewportSize({width:1440,height:1260});
+  await reuse.scrollIntoViewIfNeeded();
+  await page.screenshot({path:info.outputPath("change-reset.png")});
+  await card.getByTestId("mb-change-goal").fill("New request");
+  await expect(reuse).toBeDisabled();
+  await card.getByTestId("mb-change-goal").clear();
+  await reuse.click();
+  await expect(card.getByTestId("mb-change-goal")).toHaveValue("Dash on Space");
+  await expect(card.getByTestId("mb-change-preserve")).toHaveValue("High score");
+  await expect(card.getByTestId("mb-change-regression")).toHaveValue("Pause");
   feed.items = [finished, finished];
   await page.reload();
   await expect(card).toHaveCount(1);
@@ -266,5 +282,40 @@ test("a retry stays in chat, binds the current attempt and requires a reason", a
   await expect(confirm).toHaveCount(0);
   expect(requests).toEqual([{operation_id:"verify", run_id:"r1", next_stage:"verify", version:"v2",
     confirmed:true, reason:"Environment restored"}]);
+  expect(errors).toEqual([]);
+});
+
+test("verified outcomes expose coverage and distinguish recorded plans from other changes", async ({page}, info) => {
+  const {card, feed, errors} = await chat(page, {
+    ...finished, task_counts: {terminal:3, total:3}, claim_counts: {closed:15, mandatory:15, open_gaps:0},
+    objective: "Account owners can review their own export history.",
+    verification_summary: "The exact candidate passed the isolated browser replay.",
+    preview: { status: "unsupported", reason: "Inline navigation is restricted." },
+  });
+  Object.assign(feed.root, {dirty:true, has_other_changes:false, plan_files:1});
+  const refresh = async () => {
+    feed.sequence++;
+    const updated = page.waitForResponse(r => r.url().endsWith("/deliveries"));
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await updated;
+  };
+  await refresh();
+  const versions = card.getByTestId("mb-delivery-verification");
+  await expect(card.getByTestId("mb-delivery-metrics")).toContainText(/3\/3.*15\/15.*Open gaps0/);
+  await expect(card.getByText("The exact candidate", {exact:false})).toBeHidden();
+  await expect(card.getByText("Not verified", {exact:false})).toBeVisible();
+  await expect(versions).not.toContainText("Uncommitted changes");
+  await page.screenshot({path:info.outputPath("delivery-summary.png")});
+  await page.setViewportSize({width:360,height:760});
+  await card.scrollIntoViewIfNeeded();
+  await card.screenshot({path:info.outputPath("delivery-summary-360.png")});
+  await versions.locator("summary").click();
+  await expect(card.getByTestId("mb-delivery-plans")).toBeVisible();
+  await expect(versions).toContainText("Inline navigation is restricted.");
+  Object.assign(feed.root, {has_other_changes:true});
+  await refresh();
+  await expect(versions).toContainText("Uncommitted changes");
+  expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
+  await page.screenshot({path:info.outputPath("delivery-details-360.png")});
   expect(errors).toEqual([]);
 });

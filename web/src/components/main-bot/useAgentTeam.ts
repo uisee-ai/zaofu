@@ -5,7 +5,7 @@ import type { WebChatInteraction } from "../../api/types";
 import { useUiPreferences } from "../../app/UiPreferences";
 
 export type SwarmLink = {
-  id:string; label:string; topic:string; channel:string; parent:string; roster:string[]; archived:string;
+  id:string; label:string; topic:string; channel:string; parent:string; roster:string[]; archived:string; phase?:string;
 };
 export type SwarmTarget = {project:string; parent:string; member:string; turn:string; approval?:string};
 export type TeamSection = "members" | "agenda" | "browser" | "feed";
@@ -45,10 +45,15 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
   const current = useRef(scope);
   current.current = scope;
   const [feed, setFeed] = useState<{scope: string; members: Member[]; swarms:SwarmLink[]; groups: Group[]; goals: RepairGoal[]; agenda:Schedule[]}>();
+  const [proposal, propose] = useState<{scope:string; text:string; nonce:string; intent:"review"|"launch"|"update"}>();
+  const [opened, openSwarm] = useState<{scope:string; id:string}>();
   const [modal, show] = useState<{scope: string; value: Comparison}>();
   const [page, navigate] = useState<{scope:string; section:TeamSection}>({scope,section:"members"});
   const visit = (section:TeamSection) => {
-    if (current.current === scope) navigate({scope,section});
+    if (current.current === scope) {
+      if (section!=="members") openSwarm(undefined);
+      navigate({scope,section});
+    }
   };
   const [focus, pin] = useState({scope, member: "", turn: ""});
   const compare = (value?: Comparison) => {
@@ -66,7 +71,9 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
   const goals = useMemo(() => feed?.scope === scope ? feed.goals : [], [feed, scope]);
   const agenda = feed?.scope === scope ? feed.agenda : [];
   const active = goals.filter(g => ["repair","regression"].includes(g.phase) && (!g.paused || Date.now() >= g.expires * 1000));
-  const running = members.some(m => latest(m).active) || active.length > 0 || agenda.some(j => j.phase === "pending" && j.armed);
+  const swarms = feed?.scope===scope ? feed.swarms : [];
+  const running = members.some(m => latest(m).active) || active.length > 0 || agenda.some(j => j.phase === "pending" && j.armed)
+    || swarms.some(s=>!s.archived && s.phase==="pending");
   const ticks = JSON.stringify(active.filter(g => !g.background && (
     !members.some(m => m.id === g.member && latest(m).active) || Date.now() >= g.expires * 1000
   )).map(({id, checkout_id}) => ({id, checkout_id})));
@@ -143,11 +150,15 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
     // A network failure after dispatch must not launch a second turn on retry.
     const key = JSON.stringify([scope, body]);
     if (request.current?.key !== key) request.current = { key, id: teamRequestId() };
-    const reply = await mbFetch<{ok: boolean; reason?: string; member?:string}>(project, path, {
+    const reply = await mbFetch<{ok: boolean; reason?: string; member?:string; link?:{swarm:string}}>(project, path, {
       method: "POST", body: { ...body, request_id: request.current.id },
     });
     request.current = undefined;
     if (!reply.ok) throw new Error(reply.reason || "Team action failed.");
+    if (body.action==="swarm_launch" && reply.link && current.current===scope) {
+      openSwarm({scope,id:reply.link.swarm});
+      propose(undefined);
+    }
     if ((body.action==="interview" || body.action==="dispatch") && reply.member && current.current===scope) {
       pin({scope,member:reply.member,turn:""});
       visit("members");
@@ -156,16 +167,42 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
   const stop = (turn: TeamTurn) => perform(() => controlWebChatTurn(project, turn.turn_id, {
     operation: "cancel", idempotency_key: "team-stop-" + turn.turn_id, expected_attempt_id: turn.current_attempt_id,
   }));
-  return { members, swarms:feed?.scope===scope ? feed.swarms : [], goals, agenda, approvals, act, refresh, stop, running, path, project, parent,
+  return { members, swarms, goals, agenda, approvals, act, refresh, stop, running, path, project, parent,
+    swarmDraft: proposal?.scope === scope ? proposal : undefined,
+    openedSwarm: opened?.scope===scope ? opened.id : undefined,
+    suggestSwarm: (text:string, intent:"review"|"launch"|"update"="review") => {
+      if (current.current !== scope) return;
+      openSwarm(undefined);
+      propose({scope, intent, text:text.trim().replace(/^[@/]swarm\s+/i,""), nonce:teamRequestId()});
+      visit("members");
+    },
+    viewSwarm: (id:string,keepDraft=false) => {
+      if (current.current !== scope) return;
+      if (!keepDraft) propose(undefined);
+      pin({scope,member:"",turn:""});
+      openSwarm(id ? {scope,id} : undefined);
+      visit("members");
+    },
+    clearSwarmDraft: () => propose(undefined),
     compare, comparison: modal?.scope === scope ? modal.value : undefined,
     groups: feed?.scope === scope ? feed.groups : [], selection: focus.scope === scope ? focus : undefined,
     section: page.scope === scope ? page.section : "members" as TeamSection, visit,
-    focus: (member: string, turn="") => { pin({scope, member, turn}); visit("members"); },
+    focus: (member: string, turn="") => { propose(undefined); openSwarm(undefined); pin({scope, member, turn}); visit("members"); },
     busy: busy === scope, error: (problem.scope === scope && problem.message)
       || (fetchError.scope === scope ? fetchError.message : "") };
 }
 
 export type AgentTeam = ReturnType<typeof useAgentTeam>;
+
+// Parse a local draft only. Sharing and dispatch require a separate confirmation.
+export function swarmCommand(team:AgentTeam, text:string) {
+  const command = text.match(/^\/swarm(?:\s+(update|change|调整|更新))?(?:\s+([\s\S]+))?$/i);
+  if (command) return {text:command[2] || "", intent:command[1] ? "update" as const : "launch" as const};
+  if (team.swarms.some(s=>s.phase==="pending") && /swarm/i.test(text)
+      && /^(新要求|调整|修改|更改|更新|change\b|update\b|revise\b)/i.test(text)) {
+    return {text,intent:"update" as const};
+  }
+}
 
 // Focus the original card without triggering a decision. If it has expired,
 // show the recorded turn instead of navigating to a different pending action.

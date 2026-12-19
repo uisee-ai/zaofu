@@ -14,6 +14,10 @@ import pytest
     ["artifact", "read", "--attempt", "ok", "--state-dir=/tmp/other"],
     ["artifact", "manifest", "create"],
     ["emit", "task.done"],
+    ["result", "submit", "--operation", "op", "--scratch", "--stdin"],
+    ["result", "submit", "--operation", "op", "--scratch", "--result-file", "/tmp/file"],
+    ["result", "validate", "--operation", "op", "--scratch", "--scratch"],
+    ["result", "validate", "--operation", "op", "--scratch", "--state-dir", "/tmp/other"],
 ])
 def test_restricted_actions_refuse_ambient_authority(tmp_path, argv):
     from zf.runtime.restricted_worker_cli import _validated
@@ -51,9 +55,14 @@ def test_bound_worker_pipe_rotates_and_authenticates(tmp_path, monkeypatch):
     op = ["result", "validate", "--operation", "op", "--stdin", "--submit"]
     assert request(pipe, op, "{}")[0] == 0
     assert calls[-1][1]["input"] == "{}"
+    for action in ("validate", "submit"):
+        scratch = ["result", action, "--operation", "op", "--scratch"]
+        assert request(pipe, scratch, "")[0] == 0
+        assert calls[-1][0][4:] == [*scratch, "--state-dir", str(state)]
+        assert calls[-1][1]["input"] == ""
     monkeypatch.setenv("ZF_ARTIFACT_READ_TOKEN_FILE", tokens["ZF_RESULT_SUBMIT_TOKEN_FILE"])
     assert request(pipe, read, "")[0] != 0
-    assert len(calls) == 2
+    assert len(calls) == 4
     Path(tokens["ZF_RESULT_SUBMIT_TOKEN_FILE"]).write_text("new")
     import time
     for _ in range(60):
@@ -121,6 +130,14 @@ def test_real_codex_sandbox_keeps_state_readonly_and_records_ledger(request):
     assert (state / "artifacts/attempts/read-1/read-ledger.active.jsonl").exists()
     result = run("zf", "artifact", "recover", "--attempt", "read-1", "--state-dir", str(state))
     assert result.returncode == 0 and "read-1" in result.stdout, result.stderr
+    scratch = state / op.result_scratch_ref
+    scratch.parent.mkdir(parents=True, exist_ok=True)
+    scratch.write_text(json.dumps(_semantic()))
+    result = run("zf", "result", "validate", "--operation", op.operation_id, "--scratch",
+                 "--state-dir", str(state))
+    assert result.returncode == 0, result.stderr
+    assert run("zf", "result", "submit", "--operation", op.operation_id, "--result-file",
+               str(scratch), "--state-dir", str(state)).returncode != 0
     result = run("zf", "result", "submit", "--operation", op.operation_id, "--stdin",
                  "--state-dir", str(state), body=json.dumps(_semantic()))
     assert result.returncode == 0, result.stderr
@@ -208,3 +225,46 @@ def test_control_plane_reconnect_keeps_existing_grants_only(tmp_path, monkeypatc
     with pytest.raises(FileNotFoundError):
         request(pipe, ["result", "submit", "--operation", "op", "--stdin"], "{}")
     assert len(calls) == 2
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux restricted worker IPC")
+def test_runtime_persists_only_current_cli_restart_pipe(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from zf.core.config.schema import ProjectConfig, RoleConfig, ProviderSessionConfig, ZfConfig
+    from zf.core.events import ZfEvent
+    from zf.runtime.orchestrator import Orchestrator
+    from zf.runtime.restricted_worker_cli import request
+    from zf.runtime.artifact_read_capability import provision_role_artifact_read_credential as issue_read
+    from zf.runtime.result_submit import provision_role_submit_credential as issue_submit
+
+    state = tmp_path / "state"
+    pipe = state / "processes" / "worker-cli-gone" / "request"
+    pipe.parent.mkdir(parents=True)
+    monkeypatch.setenv("ZF_STATE_DIR", str(state))
+    monkeypatch.setenv("ZF_ARTIFACT_READ_TOKEN_FILE", str(issue_read(state, "critic")))
+    monkeypatch.setenv("ZF_RESULT_SUBMIT_TOKEN_FILE", str(issue_submit(state, "critic", rotate=True)))
+    runtime = Orchestrator.__new__(Orchestrator)
+    runtime.state_dir, runtime.project_root = state, tmp_path
+    runtime._promoted_causations = set()
+    runtime.config = ZfConfig(project=ProjectConfig(name="test"), roles=[
+        RoleConfig(name="critic", instance_id="critic", backend="codex", role_kind="reader",
+                   provider_session=ProviderSessionConfig(sandbox="workspace-write"))])
+    runtime.transport = SimpleNamespace(is_alive=lambda role: role == "critic")
+    monkeypatch.setattr("zf.runtime.restricted_worker_cli.subprocess.run",
+                        lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout="ok", stderr=""))
+
+    def restart(origin="kernel", generation=1, instance="critic"):
+        runtime._apply_housekeeping(ZfEvent(type="worker.restarted", origin=origin, actor="zf-cli",
+            payload={"role": "critic", "role_instance": instance, "recovery_action": "respawn",
+                     "artifact_read_generation": generation}))
+
+    restart(origin="worker")
+    restart(generation=2)
+    restart(instance="other")
+    assert not list(pipe.parent.parent.glob("worker-reconnect-*"))
+    restart()
+    command = ["result", "validate", "--operation", "test-op", "--scratch"]
+    assert request(pipe, command, "") == [0, "ok", ""]
+    issue_read(state, "critic")
+    restart()
+    assert len(list(pipe.parent.parent.glob("worker-reconnect-*"))) == 1

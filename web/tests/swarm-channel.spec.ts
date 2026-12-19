@@ -56,3 +56,430 @@ test("the directed composer stays on its topic, defaults to read only and closes
   expect(writes).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+test("a board shares only its goal and confirms the exact writer check", async ({page})=>{
+  const {errors, writes} = await installUiFixture(page);
+  const channel = {channel_id:"ch-search",name:"Search",status:"open",members:[],messages:[],seq:1};
+  const members = ["PM","Dev","QA"].map(name=>({id:name,name,role:name==="Dev"?"develop":"review",
+    branch:name,backend:"codex-headless",checkout_id:name+"-tree",
+    history:[{turn_id:"seed-"+name,state:"completed",active:false,answer:"private message"}]}));
+  const scope = {swarm:"bound",channel:"ch-search",topic:"main"};
+  const check = {command:"python -m pytest -- test_contact.py",path:"test_contact.py",tree:"new-tree",
+    blob:"test-blob",head:"HEAD-id",request_id:"check-for-this-version",checkout_id:"Dev-tree"};
+  const board = {id:"board-id",phase:"pending",mode:"execute",armed:true,goal:"Preserve historical IDs",
+    names:{PM:"PM",Dev:"Dev",QA:"QA"},posts:[{number:1,stage:"verify",state:"awaiting_check",sender:"Dev",
+      target:"QA",check,body:"Review the change"}]};
+  const requests:Record<string,unknown>[]=[];
+  await page.route("**/channels*", r=>r.fulfill({json:{channels:[channel]}}));
+  await page.route("**/channels/ch-search**",r=>r.fulfill({json:channel}));
+  await page.route("**/main-bot/channel-teams?**",r=>r.fulfill({json:{swarms:[{
+    ...scope,id:scope.swarm,label:"Import",parent:"parent",archived:"", members,boards:requests.length?[board]:[],
+  }]}}));
+  await page.route("**/main-bot/threads/parent/team",r=>{
+    requests.push(r.request().postDataJSON());
+    return r.fulfill({json:{ok:true,board}});
+  });
+  await page.route("**/main-bot/threads/Dev/review/checks",r=>{
+    requests.push(r.request().postDataJSON());
+    return r.fulfill({json:{check:{status:"failed"}}});
+  });
+  await page.goto("/?project=ui-review&page=channels&channel=ch-search&thread=main&preview=swarm&swarm=bound");
+  const byId=(id:string)=>page.getByTestId(id);
+  await byId("swarm-board-open").click();
+  await byId("board-goal").fill(board.goal);
+  const mode = byId("swarm-board").getByRole("checkbox", {name:/Run writers in isolated/});
+  await expect(mode).not.toBeChecked();
+  await expect(byId("board-quality")).toBeChecked();
+  await expect(byId("board-design")).toHaveValue("");
+  await byId("board-design").selectOption("risk");
+  await mode.check();
+  await expect(byId("board-design")).toHaveCount(0);
+  await byId("board-files").fill("contacts.py");
+  await byId("board-test").fill(check.path);
+  await byId("board-integration-test").fill("test_combined.py");
+  await byId("board-start").click();
+  await expect(byId("board-confirm-test")).toBeVisible();
+  await expect(byId("swarm-board")).toContainText(check.tree);
+  expect(requests).toEqual([expect.objectContaining({...scope,action:"swarm_board_start",mode:"execute",
+    coordinator:"PM",verifier:"QA",goal:board.goal,confirmed:true,
+    integration_test:"test_combined.py", scopes:{Dev:{files:["contacts.py"],test:check.path}},previous:{PM:"seed-PM",QA:"seed-QA",Dev:"seed-Dev"}})]);
+  expect(requests[0]).not.toHaveProperty("design");
+  expect(requests[0].quality).toBe(true);
+  expect(JSON.stringify(requests)).not.toContain("private message");
+  await byId("board-confirm-test").click();
+  await expect.poll(()=>requests.length).toBe(2);
+  expect(requests[1]).toEqual({...check,confirmed:true});
+  const combined = {...check,checkout_id:board.id,tree:"combined-tree",request_id:"combined-request",
+    path:"test_combined.py",command:"python -m pytest -- test_combined.py",version:"v2"};
+  board.posts[0] = {...board.posts[0],stage:"team_verify",sender:"PM",check:combined};
+  await expect(byId("board-confirm-combined")).toBeVisible();
+  await expect(byId("swarm-board")).toContainText("combined-tree");
+  expect(requests).toHaveLength(2);
+  await byId("board-confirm-combined").click();
+  await expect.poll(()=>requests.length).toBe(3);
+  expect(requests[2]).toEqual({...scope,id:board.id,action:"swarm_board_check",check:combined,confirmed:true});
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("Main Agent replays a reviewed board without dispatch and previews a scoped Workflow", async ({page})=>{
+  const {errors,writes}=await installUiFixture(page);
+  const id=(name:string)=>page.getByTestId(name);
+  const link={id:"bound",parent:"parent",channel:"ch-review",topic:"main",archived:"",label:"Review",roster:["PM","Dev","QA"]};
+  const members=link.roster.map(name=>({
+    id:name,name,role:"review",checkout_id:"linked",backend:"codex-headless",branch:"orders",
+    turns:[{turn_id:"seed-"+name,active:false,current_attempt_id:"attempt-"+name,created:"2026-12-15T01:00:00Z",
+      state:"completed",answer:"Private answer",message:"Private question",interactions:[]}],
+  }));
+  const board={id:"board-run",phase:"reviewed",mode:"ask",goal:"Order safety",coordinator:"PM",verifier:"QA",
+    names:{PM:"PM",Dev:"Dev",QA:"QA"},summary:"Reject duplicate refunds.",reason:"",
+    posts:[{number:1,sender:"Dev",target:"PM",stage:"coordinate",state:"answered",body:"Retry?",answer:"Check the ledger",
+      decision:"guide",turn_id:"answer"},{number:2,sender:"QA",target:"PM",stage:"summary",state:"answered",
+      body:"Complete",answer:"Reject duplicate refunds.",turn_id:"final-turn"}],
+    timeline:[{number:1,state:"running",at:10},{number:1,state:"answered",at:12},{number:2,state:"answered",at:14}],
+    progress:{turns_left:46,questions_left:7,authors:{Dev:{verified:true,pending:[],interventions_left:2,revisions_left:2}}}};
+  await page.route("**/main-bot/overview*",route=>route.fulfill({json:{
+    default_thread_id:"parent",project_id:"ui-review",conversation_id:"kanban-agent:ui-review",
+    threads:[{thread_id:"parent",title:"Orders",has_team:true,bucket:"active"}],counts:{},child_activities:[],
+  }}));
+  await page.route("**/main-bot/threads/parent/team**",r=>{
+    expect(r.request().method()).toBe("GET");
+    return r.fulfill({json:{members,swarms:[link]}});
+  });
+  await page.route("**/main-bot/channel-teams?**",r=>r.fulfill({json:{swarms:[{
+    ...link,members:members.map(({turns,...m})=>({...m,history:turns})),boards:[board],
+    workflow_options:[{routeId:"general:scope",configDigest:"pinned"}],
+  }]}}));
+  const previews:Record<string,unknown>[]=[];
+  await page.route("**/main-bot/workflow-preview",r=>{
+    previews.push(r.request().postDataJSON());
+    return r.fulfill({json:{ok:false,reason:"Stale route"}});
+  });
+  await page.goto("/?project=ui-review&page=chat");
+  await id("team-open").click();
+  await id("main-swarm-open").click();
+  await expect(id("board-progress")).toContainText("1/1");
+  await id("board-play").click();
+  await id("board-play").click();
+  await expect(id("board-posts")).not.toContainText("Check the ledger");
+  await expect(id("board-posts").locator("li")).toHaveCount(1);
+  await page.getByRole("button",{name:"Exit replay"}).click();
+  await expect(id("board-posts")).toContainText("Check the ledger");
+  await id("swarm-workflow").locator("summary").click();
+  await expect(id("swarm-preview")).toBeDisabled();
+  await id("swarm-workflow").locator("select").selectOption("general:scope");
+  await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+  await expect(id("swarm-preview")).toBeEnabled();
+  expect(previews).toEqual([]);
+  await id("swarm-preview").click();
+  await expect.poll(()=>previews.length).toBe(1);
+  expect(previews[0]).toMatchObject({route_id:"general:scope",config_digest:"pinned",
+    objective:"Order safety\n\nReject duplicate refunds.\n\nSwarm board-run · final-turn"});
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("activity distinguishes a queued follow-up from the running synthesis on retry", async ({page})=>{
+  const {errors,writes}=await installUiFixture(page);
+  const channel = {channel_id:"ch-follow",name:"Recovery",status:"open",members:[],seq:1,
+    messages:[{message_id:"synth",thread_id:"main",role:"system",member_id:"zf-kernel",text:"Retrying synthesis",
+      refs:{synthesis_request_id:"s1",synthesis_repair_id:"repair-1"}},
+      {message_id:"next",thread_id:"main",role:"user",text:"@pm Reply"}],
+    reply_requests:[
+      {request_id:"r1",message_id:"synth",thread_id:"main",target_member_id:"pm",status:"running",run_generation:2},
+      {request_id:"r2",message_id:"next",thread_id:"main",target_member_id:"pm",status:"queued",run_generation:1},
+    ]};
+  await page.route("**/channels*", r=>r.fulfill({json:{channels:[channel]}}));
+  await page.route("**/channels/ch-follow**",r=>r.fulfill({json:channel}));
+  await page.goto("/?project=ui-review&page=channels&channel=ch-follow&thread=main&preview=attention");
+  const events=page.locator(".channel-events");
+  await expect(events).toContainText("Synthesizing");
+  await expect(events).toContainText("Retries · 1");
+  await expect(events).toContainText("Queued behind this member’s synthesis");
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("only the latest failed synthesis exposes its recovery action in current activity", async ({page})=>{
+  const {errors,writes}=await installUiFixture(page);
+  const channel = {channel_id:"ch-recover",name:"Recovery",status:"open",members:[],seq:1,
+    messages:[{message_id:"brief",role:"user",text:"Review reservations",thread_id:"main"},
+      ...["old","new"].map(id=>({message_id:id,thread_id:"main",role:"user",text:"Repair",refs:{synthesis_request_id:id}}))],
+    synthesis_requests:["old","new"].map(id=>({thread_id:"main",request_id:id,recovery_reply_id:"r-"+id,status:"failed"})),
+    reply_requests:["old","new"].map(id=>({request_id:"r-"+id,event_id:"e-"+id,message_id:id,thread_id:"main",
+      target_member_id:"pm",status:"failed",failure_status:"delivery_unknown",run_generation:1})),
+  };
+  await page.route("**/channels*", r=>r.fulfill({json:{channels:[channel]}}));
+  await page.route("**/channels/ch-recover**",r=>r.fulfill({json:channel}));
+  await page.goto("/?project=ui-review&page=channels&channel=ch-recover&thread=main");
+  await page.getByTestId("channel-header-failures").click({timeout:5000});
+  const events=page.locator(".channel-events");
+  await expect(events.locator("button.delivery-action-button")).toHaveCount(1);
+  await expect(events.locator("button.delivery-action-button")).toBeVisible();
+  await expect(events.locator(".channel-reply-history")).toContainText("原回复投递结果未知");
+  channel.synthesis_requests.push({thread_id:"main",request_id:"latest",recovery_reply_id:"",status:"requested"});
+  await page.reload();
+  await expect(page.getByTestId("channel-header-members")).toBeVisible();
+  await expect(page.getByTestId("channel-header-failures")).toHaveCount(0);
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("a design candidate stays unpublished through targeted rework", async ({page})=>{
+  const {errors}=await installUiFixture(page);
+  const id=(name:string)=>page.getByTestId(name);
+  const channel={channel_id:"ch-review",name:"Review",status:"open",members:[],messages:[],seq:1};
+  const members=["PM","Dev","QA"].map(name=>({id:name,name,role:"review",checkout_id:"linked",
+    history:[{turn_id:"seed-"+name,state:"completed",active:false}]}));
+  const board={id:"board",phase:"pending",mode:"ask",design:"risk",profiles:["access"],armed:true,
+    names:{PM:"PM",Dev:"Dev",QA:"QA"},goal:"Object safety",summary:"",
+    posts:[
+      {number:1,sender:"QA",target:"PM",stage:"draft",state:"answered",answer:"Unapproved proposal"},
+      {number:2,ref:1,sender:"PM",target:"QA",stage:"design_review",state:"answered",verdict:"revise",
+       answer:"Wrong owner",blocking:[{trigger:"Other user",steps:"Read object",failure:"Data leak",
+         fix:"Check scope",expected:"Access denied"}],advice:["Shorten names"],questions:["Which region?"]},
+      {number:3,ref:2,sender:"QA",target:"PM",stage:"draft",state:"running",body:"Repair access"}],
+    timeline:[{number:1,state:"answered",at:1},{number:2,state:"running",at:2},{number:2,state:"answered",at:3}]};
+  const requests:Record<string,unknown>[]=[];
+  await page.route("**/channels*",r=>r.fulfill({json:{channels:[channel]}}));
+  await page.route("**/channels/ch-review**",r=>r.fulfill({json:channel}));
+  await page.route("**/main-bot/channel-teams?**",r=>r.fulfill({json:{swarms:[{
+    id:"bound",label:"Review",channel:"ch-review",topic:"main",parent:"parent",archived:"",members,
+    boards:requests.length?[board]:[],
+  }]}}));
+  await page.route("**/main-bot/threads/parent/team",r=>{
+    requests.push(r.request().postDataJSON());
+    return r.fulfill({json:{ok:true,board}});
+  });
+  await page.goto("/?project=ui-review&page=channels&channel=ch-review&thread=main&preview=swarm&swarm=bound");
+  await id("swarm-board-open").click();
+  await id("board-design").selectOption("risk");
+  await id("board-goal").fill(board.goal);
+  await id("board-start").click();
+  await expect(id("design-status")).toContainText("1/2");
+  expect(requests).toEqual([expect.objectContaining({mode:"ask",design:"risk",verifier:"QA",coordinator:"PM"})]);
+  await expect(id("design-blocker")).toContainText("Access denied");
+  await expect(id("board-posts")).toContainText("Shorten names");
+  await expect(id("board-posts")).toContainText("Which region?");
+  await expect(id("swarm-workflow")).toHaveCount(0);
+  await expect(id("board-summary")).toHaveCount(0);
+  await id("board-play").click();
+  await id("board-play").click();
+  await expect(id("design-blocker")).toHaveCount(0);
+  expect(requests).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
+
+test("Main Agent commands keep Swarm sharing opt-in and preserve thread dividers", async ({page})=>{
+  const {errors,writes}=await installUiFixture(page);
+  const id=(name:string)=>page.getByTestId(name);
+  const requests:Record<string,unknown>[]=[];
+  await page.route("**/main-bot/overview*",route=>route.fulfill({json:{
+    default_thread_id:"parent",project_id:"ui-review",conversation_id:"kanban-agent:ui-review",
+    threads:[{thread_id:"parent",title:"Orders",bucket:"active"}],counts:{},child_activities:[],
+  }}));
+  await page.route("**/main-bot/providers",r=>r.fulfill({json:{providers:[
+    {id:"codex-headless",available:true,reasons:{team:""}},
+  ]}}));
+  await page.route("**/main-bot/threads/parent/team**",r=>{
+    if (r.request().method()==="GET") return r.fulfill({json:{members:[],swarms:[]}});
+    requests.push(r.request().postDataJSON());
+    return r.fulfill({json:{ok:true,link:{swarm:"new"}}});
+  });
+  await page.route("**/main-bot/threads/parent/compact",r=>r.fulfill({json:{
+    ok:true,summary_id:"test",summary:"Current goal retained",covered_count:2,reset_backends:[],
+  }}));
+  await page.route("**/main-bot/threads/parent/clear",r=>r.fulfill({json:{ok:true,reset_backends:[]}}));
+  await page.goto("/?project=ui-review&page=chat");
+  const send=async(text:string)=>{
+    await id("mb-composer-textarea").fill(text);
+    await id("mb-send-btn").click();
+  };
+  await send("/compact check the goal");
+  await expect(id("mb-divider-compact")).toContainText("Current goal retained");
+  await send("/clear");
+  await expect(id("mb-divider-clear")).toBeVisible();
+  await send("/swarm Investigate with 3 authors");
+  await expect(id("launch-count")).toHaveValue("3");
+  await expect(id("launch-quality")).toBeChecked();
+  await id("launch-writers").check();
+  await expect(id("launch-confirm")).toBeDisabled();
+  await id("launch-writers").uncheck();
+  await id("launch-goal").fill("Check retention");
+  expect(requests).toHaveLength(0);
+  await id("launch-confirm").click();
+  await expect.poll(()=>requests.length).toBe(1);
+  expect(requests[0]).toMatchObject({action:"swarm_launch",confirmed:true,quality:true,mode:"ask",goal:"Check retention",
+    lead:"PM",qa:"QA",head:"1234567",workers:[{name:"Worker-1"},{name:"Worker-2"},{name:"Worker-3"}]});
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("a missing business rule requires a versioned decision before replanning", async ({page})=>{
+  const {errors}=await installUiFixture(page);
+  const id=(name:string)=>page.getByTestId(name);
+  const channel={channel_id:"ch-decision",name:"Review",status:"open",members:[],messages:[],seq:1};
+  const members=["PM","Dev","QA"].map(name=>({id:name,name,role:"review",checkout_id:"linked",
+    history:[{turn_id:"seed-"+name,state:"completed",active:false}]}));
+  const board={id:"board",phase:"pending",mode:"ask",quality:true,revision:2,armed:true,
+    names:{PM:"PM",Dev:"Dev",QA:"QA"},coordinator:"PM",verifier:"QA",goal:"48 hours",summary:"",
+    clarification:{number:1,version:"v3",question:"Which starting event?"},
+    posts:[{number:1,sender:"Dev",target:"QA",stage:"verify",state:"answered",verdict:"clarify",
+      probes:[{input:"t=0",expected:"unspecified",observed:"unconfirmed",status:"unspecified"}]}]};
+  const requests:Record<string,unknown>[]=[];
+  await page.route("**/channels*",r=>r.fulfill({json:{channels:[channel]}}));
+  await page.route("**/channels/ch-decision**",r=>r.fulfill({json:channel}));
+  await page.route("**/main-bot/channel-teams?**",r=>r.fulfill({json:{swarms:[{
+    id:"bound",label:"Review",channel:"ch-decision",topic:"main",parent:"parent",archived:"",members,boards:[board],
+  }]}}));
+  await page.route("**/main-bot/threads/parent/team",r=>{
+    requests.push(r.request().postDataJSON());
+    return r.fulfill({json:{ok:true,board}});
+  });
+  await page.goto("/?project=ui-review&page=channels&channel=ch-decision&thread=main&preview=swarm&swarm=bound");
+  await id("swarm-board-open").click();
+  await expect(id("swarm-clarification")).toContainText("Which starting event?");
+  await expect(id("swarm-probe")).toContainText("t=0");
+  await expect(id("board-summary")).toHaveCount(0);
+  await expect(id("swarm-recover")).toHaveCount(0);
+  await expect(id("swarm-resolve")).toBeDisabled();
+  await id("swarm-goal-change").fill("48 hours from assignment");
+  await id("swarm-resolve").click();
+  await expect.poll(()=>requests.length).toBe(1);
+  expect(requests[0]).toMatchObject({action:"swarm_board_change",revision:2,resolution:"v3",
+    confirmed:true,goal:"48 hours from assignment"});
+  expect(requests[0]).not.toHaveProperty("affected");
+  expect(errors).toEqual([]);
+});
+
+test("Team opens a scoped board, its handoffs and a member without submitting a turn", async ({page})=>{
+  const {errors,writes}=await installUiFixture(page);
+  const id=(testId:string)=>page.getByTestId(testId);
+  const names={PM:"Coordinator",Dev:"North",QA:"Verifier",Old:"Former"};
+  const link={id:"bound",parent:"parent",channel:"ch-orders",topic:"main",archived:"",phase:"reviewed",
+    label:"Refunds",roster:["PM","Dev","QA"]};
+  const members=link.roster.map(key=>({
+    id:key,name:names[key as keyof typeof names],role:"review",checkout_id:"linked",backend:"codex-headless",branch:"orders",
+    turns:[{turn_id:"seed-"+key,active:false,area:"board:run",created:"2026-12-15T01:00:00Z",
+      state:"completed",answer:key==="QA" ? JSON.stringify({version:"hidden-id",evidence:"Ledger reviewed"}) : "Private "+key,
+      message:"Private prompt",interactions:[]}],
+  }));
+  const board={id:"run",phase:"reviewed",mode:"ask",goal:"Review order safety",coordinator:"PM",verifier:"QA",
+    names,models:{Dev:"test-model"},retired:["Old"],summary:"Order review",reason:"",
+    posts:[
+      {number:1,sender:"PM",target:"Dev",stage:"work",state:"answered",body:"Check orders",answer:"Initial work"},
+      {number:2,sender:"Dev",target:"QA",stage:"verify",state:"answered",body:"Check the ledger",answer:"Ledger reviewed"},
+      {number:3,sender:"PM",target:"Dev",stage:"revise",state:"answered",body:"Retry",answer:"Retry was safe. ".repeat(18)},
+    ],timeline:[{number:1,state:"running",at:10},{number:1,state:"answered",at:11},
+      {number:2,state:"running",at:12},{number:2,state:"answered",at:13},{number:3,state:"answered",at:14}]};
+  await page.route("**/main-bot/overview*",r=>r.fulfill({json:{
+    default_thread_id:"parent",project_id:"ui-review",conversation_id:"kanban-agent:ui-review",
+    threads:[{thread_id:"parent",title:"Orders",has_team:true,bucket:"active"}],counts:{},child_activities:[],
+  }}));
+  await page.route("**/main-bot/threads/parent/team**",r=>{
+    expect(r.request().method()).toBe("GET");
+    return r.fulfill({json:{members,swarms:[link]}});
+  });
+  await page.route("**/main-bot/channel-teams?**",r=>r.fulfill({json:{swarms:[{
+    ...link,members:members.map(({turns,...m})=>({...m,history:turns})),boards:[board],
+  }]}}));
+  await page.goto("/?project=ui-review&page=chat");
+  await expect(id("team-summary")).toContainText("Ledger reviewed");
+  await expect(id("team-summary")).not.toContainText("hidden-id");
+  await id("summary-swarm-open").press("Enter");
+  await expect(id("swarm-workspace")).toBeVisible();
+  await expect(id("team-member")).toHaveCount(0);
+  await expect(id("swarm-board")).not.toContainText(/Private (Dev|PM|prompt)/);
+  await id("board-filter").click();
+  await page.getByLabel("From",{exact:true}).selectOption("PM");
+  await page.getByLabel("To",{exact:true}).selectOption("Dev");
+  const items=id("board-posts").locator(":scope > li");
+  await expect(items).toHaveCount(2);
+  await page.getByPlaceholder("Find posts or #").fill("#3");
+  await expect(items).toHaveCount(1);
+  await items.getByRole("button",{name:"Read more"}).click();
+  await expect(items).toContainText(board.posts[2].answer.trim());
+  await page.getByRole("button",{name:"Clear filters"}).click();
+  await expect(items).toHaveCount(3);
+  await id("board-tab-graph").press("Space");
+  const graph=id("swarm-graph");
+  await expect(graph.getByRole("img")).toBeVisible();
+  await expect(graph.locator(".zs-route")).toHaveCount(2);
+  await expect(graph.locator(".zs-route").first()).toContainText("2");
+  await graph.locator(".zs-route").first().click();
+  await expect(graph.locator(".zs-route").first()).toHaveAttribute("aria-pressed","true");
+  await page.getByRole("slider",{name:"Replay position"}).press("Home");
+  await expect(graph.locator(".zs-route")).toHaveCount(1);
+  await expect(graph).not.toContainText("Verifier");
+  await id("board-tab-posts").click();
+  await expect(items).toHaveCount(1);
+  await expect(id("board-posts")).not.toContainText("Initial work");
+  await page.getByRole("button",{name:"Next step"}).click();
+  await expect(id("board-posts")).toContainText("Initial work");
+  await id("board-tab-members").click();
+  await expect(id("replay-frame")).toHaveCount(0);
+  await expect(id("board-members").getByText("@Former")).not.toBeVisible();
+  await page.getByPlaceholder("Search members, roles or models").fill("test-model");
+  await expect(id("board-members").getByRole("button")).toHaveCount(1);
+  await id("board-members").getByRole("button",{name:"Open member conversation @North"}).press("Enter");
+  await expect(page.locator(".zt-inspector")).toContainText("Private Dev");
+  await id("main-swarm-open").click();
+  await expect(id("board-posts")).toBeVisible();
+  await id("swarm-back").click();
+  await id("team-new-swarm").click();
+  await expect(id("launch-writers")).not.toBeChecked();
+  await expect(id("launch-confirm")).toBeDisabled();
+  await id("swarm-back").click();
+  await expect(id("team-member")).toHaveCount(3);
+  expect(errors).toEqual([]);
+  expect(writes).toEqual([]);
+});
+
+test("narrow Channel follows new board posts locally and keeps private history separate",async ({page})=>{
+  const {errors,writes}=await installUiFixture(page);
+  const id=(testId:string)=>page.getByTestId(testId);
+  const channel={channel_id:"ch-orders",name:"Orders",status:"open",members:[],messages:[],seq:1};
+  const members=["PM","Dev","QA"].map(name=>({id:name,name,role:"review",branch:"review",backend:"codex-headless",
+    checkout_id:"linked",history:[{turn_id:"seed-"+name,state:"completed",active:false,answer:"Private "+name}]}));
+  const post=(number:number)=>({number,sender:"PM",target:"Dev",state:"answered",stage:"work",body:"Task "+number,answer:"Update "+number});
+  const board={id:"current",phase:"pending",mode:"ask",armed:true,goal:"Invoices",coordinator:"PM",verifier:"QA",
+    names:{PM:"PM",Dev:"Dev",QA:"QA"},posts:[post(1)]};
+  await page.route("**/channels*",r=>r.fulfill({json:{channels:[channel]}}));
+  await page.route("**/channels/ch-orders**",r=>r.fulfill({json:channel}));
+  await page.route("**/main-bot/channel-teams?**",r=>r.fulfill({json:{swarms:[{
+    id:"bound",label:"Orders",parent:"parent",archived:"",members,channel:"ch-orders",topic:"main",boards:[board],
+  }]}}));
+  await page.setViewportSize({width:390,height:844});
+  await page.goto("/?project=ui-review&page=channels&channel=ch-orders&thread=main&preview=swarm&swarm=bound");
+  await expect(id("board-follow")).toHaveAttribute("aria-pressed","false");
+  await expect(id("board-posts")).not.toContainText("Private");
+  await id("board-tab-members").click();
+  board.posts.push(post(2));
+  await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+  await expect(id("board-members")).toContainText("#2");
+  await id("board-tab-posts").click();
+  await expect(id("board-new")).toContainText("1 update");
+  await id("board-new").click();
+  await expect(id("board-new")).toHaveCount(0);
+  await id("board-follow").click();
+  await expect(id("board-follow")).toHaveAttribute("aria-pressed","true");
+  board.posts.push(...Array.from({length:12},(_,i)=>post(i+3)));
+  await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+  await expect(id("board-posts").getByText("Update 14",{exact:true})).toBeInViewport();
+  await expect(id("board-new")).toHaveCount(0);
+  await expect(id("swarm-board").evaluate(e=>e.scrollWidth<=e.clientWidth+1)).resolves.toBe(true);
+  await id("board-tab-members").click();
+  await id("board-members").getByRole("button",{name:"Open member conversation @Dev"}).click();
+  await expect(page).toHaveURL(/member=Dev/);
+  await expect(id("channel-swarm")).toContainText("Private Dev");
+  await page.reload();
+  await expect(id("channel-swarm")).toContainText("Private Dev");
+  await id("swarm-board-open").click();
+  await expect(page).not.toHaveURL(/member=Dev/);
+  board.phase="reviewed";
+  await page.reload();
+  await expect(id("board-phase")).toHaveAttribute("data-phase","reviewed");
+  await expect(id("channel-swarm")).not.toContainText("Private Dev");
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});

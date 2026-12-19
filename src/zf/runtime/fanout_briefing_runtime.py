@@ -748,6 +748,9 @@ class FanoutBriefingMixin:
                 has_contract_snapshot=bool(contract_snapshot),
             )
         )
+        if child_payload.get("output_profile_id") == "candidate-verify" and success_payload.get("verification_result"):
+            from zf.runtime.execution_preflight import reader_execution_route
+            result_guidance.extend(reader_execution_route(self.config, contract_snapshot, child_payload, candidate=True))
         if is_artifact_delivery:
             result_guidance.extend(ARTIFACT_DELIVERY_RESULT_GUIDANCE)
         if (
@@ -1011,15 +1014,16 @@ class FanoutBriefingMixin:
             failure_payload_file = prepare_fanout_result_draft(
                 self.state_dir, run_id=run_id, label="failure", payload=failure_payload,
             )
+        confined_reader = not semantic_submit and bool(getattr(role.provider_session, "sandbox", ""))
         success_command = _emit_command(
             child_success_event,
             success_payload,
-            payload_file=success_payload_file,
+            payload_file="-" if confined_reader else success_payload_file,
         )
         failure_command = _emit_command(
             child_failure_event,
             failure_payload,
-            payload_file=failure_payload_file,
+            payload_file="-" if confined_reader else failure_payload_file,
         )
         output_contract_lines: list[str] = []
         if semantic_submit:
@@ -1042,7 +1046,18 @@ class FanoutBriefingMixin:
             child_payload=child_payload,
         )
         result_preview_lines: list[str] = []
-        if not semantic_submit:
+        if confined_reader:
+            result_preview_lines = [
+                "Read the selected current attempt template without editing any file:",
+                f"- Success: `{success_payload_file}`",
+                f"- Failure: `{failure_payload_file}`",
+                "Keep all prefilled identity fields. Replace report placeholders with your evidence. "
+                "Submit the complete JSON via stdin to exactly one command below. Append "
+                "` <<'ZF_CHILD'` to that command, then supply the JSON and a final line containing "
+                "only `ZF_CHILD`. Do not edit the drafts, use inline `--payload`, or change the target.",
+                "",
+            ]
+        elif not semantic_submit:
             # Non-semantic readers still benefit from the schema example.  The
             # actual command submits the editable draft; semantic submitters
             # use their scratch contract and omit this potentially large block.

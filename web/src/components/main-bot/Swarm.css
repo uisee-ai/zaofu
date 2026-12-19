@@ -1,8 +1,8 @@
-.zs-bind,.zs-drawer {--zs-wash:color-mix(in srgb,var(--brand) 7%,var(--surface-1));overflow-wrap:anywhere}
-.zs-bind {margin:4px 0 10px;border-bottom:1px solid var(--border);padding:0 0 8px}
-.zs-bind form,.zs-link,.zs-confirm {padding:10px;background:var(--surface-2);border-radius:10px;margin:6px 0}
-.zs-link a,.zs-drawer .zs-back {text-decoration:none;color:var(--brand);display:inline-flex;gap:5px;align-items:center;font-weight:550}
-.zs-link a:hover,.zs-back:hover {text-decoration:underline}
+.zs-workspace,.zs-bind,.zs-drawer {--zs-wash:color-mix(in srgb,var(--brand) 7%,var(--surface-1));overflow-wrap:anywhere}
+.zs-bind {margin:4px 0 12px}
+.zs-bind form,.zs-confirm {padding:10px;background:var(--surface-2);border-radius:10px;margin:6px 0}
+.zs-crumb a,.zs-bind a,.zs-drawer .zs-back {text-decoration:none;color:var(--brand);display:inline-flex;gap:5px;align-items:center;font-weight:550}
+.zs-crumb a:hover,.zs-bind a:hover,.zs-back:hover {text-decoration:underline}
 .zs-drawer {font-size:var(--font-size-sm,.875rem);color:var(--text-primary);padding:6px;line-height:1.55}
 .zs-drawer strong {font-size:1.15em}
 .zs-drawer svg {flex:none;vertical-align:middle}
@@ -22,7 +22,7 @@
 .zs-people button {display:grid;gap:3px;flex:1 1 42%;text-align:left;overflow-wrap:anywhere}
 .zs-people button[aria-pressed=true],.zs-chips button[aria-pressed=true] {background:var(--zs-wash);border-color:var(--brand);color:var(--brand)}
 .zs-drawer button.zs-pending {width:100%;justify-content:center;background:var(--zs-wash);color:var(--brand);margin:10px 0}
-.zs-drawer :is(details,article,form) {border-top:1px solid var(--border);padding:12px 0;margin-top:8px}
+.zs-drawer :is(details,article,form):where(:not(.zs-history *)) {border-top:1px solid var(--border);padding:12px 0;margin-top:8px}
 .zs-drawer p {white-space:pre-wrap;margin:8px 0;line-height:1.65}
 .zs-drawer .zs-question {background:var(--surface-2);border-radius:8px;padding:8px}
 .zs-drawer .zs-back {padding:3px 0;background:none;border:none}
@@ -37,7 +37,120 @@
 .zs-activity button {background:none;border:none;font:inherit;font-weight:600;color:var(--brand);cursor:pointer;padding:0}
 .zs-activity button:hover {text-decoration:underline}
 .channel-page-chat .channel-drawer:has(.zs-drawer) {max-height:none}
-.zs-drawer form {position:sticky;bottom:0;background:var(--surface-1);box-shadow:0 -10px 12px var(--surface-1)}
+.zs-drawer > form {position:sticky;bottom:0;background:var(--surface-1);box-shadow:0 -10px 12px var(--surface-1)}
 @media (max-width:680px) {
   .zs-drawer {padding:0 4px}
 }
+
+.zs-board label {min-width:0}
+.zs-board select {max-width:100%}
+.zs-board textarea {width:100%}
+
+.zs-board fieldset,.zs-check{border:1px solid var(--border);border-radius:10px;min-width:0;padding:12px;display:grid;gap:10px}
+.zs-board fieldset label{display:grid;gap:4px}
+.zs-board fieldset input{width:100%;min-width:0;box-sizing:border-box;padding:8px;background:transparent;color:inherit;border:1px solid var(--border);border-radius:6px}
+.zs-board pre,.zs-check code,.zs-check small{white-space:pre-wrap;overflow-wrap:anywhere}
+.mb-swarm-proposal {display:inline-flex;align-items:center;gap:6px;margin:6px 0;color:var(--brand);background:var(--surface-1);
+  border:1px solid var(--brand);border-radius:8px;padding:7px 12px;cursor:pointer}
+.zs-main-board .zs-board {max-height:none;overflow:visible}
+.zs-controls label,.zs-launch label {display:grid;gap:5px;min-width:0;margin:6px 0}
+.zs-controls :is(input,textarea,select),.zs-launch :is(input,textarea,select) {max-width:100%;min-width:0}
+.zs-controls .zs-inline,.zs-launch .zs-inline {display:flex;align-items:center;gap:7px;overflow-wrap:anywhere}
+.zs-controls .zs-inline input,.zs-launch .zs-inline input {width:auto}
+.zs-launch fieldset {min-width:0;border:1px solid var(--border);border-radius:8px}
+.zs-controls summary {cursor:pointer}
+.zs-controls button {margin-top:7px}
+
+/* A board replaces the directory in the Team pane. Leave chat and the workspace rail in place. */
+@media (min-width:1280px) {
+  .mb-shell.has-right:not(.has-sidebar):not([data-focused=true]):has(.zt-panel:not([hidden]) .zs-workspace) {
+    grid-template-columns:minmax(0,1fr) clamp(440px,36vw,620px)
+  }
+}
+.zt-panel:has(.zs-workspace) {scroll-padding-top:0}
+.zt-directory,.zs-crumb,.zs-link-tools,.zs-shortcut .zs-enter,.zs-composition,.zs-composition span {display:flex;align-items:center;gap:7px}
+.zt-directory {justify-content:space-between;margin:12px 0 6px}
+.zt-directory .zt-search {margin:0;flex:1;min-width:0}
+.zt-team .zs-shortcut {
+  display:flex;width:100%;gap:12px;align-items:center;justify-content:flex-start;text-align:left;
+  background:var(--zt-tint);color:var(--text-primary);border:0;border-radius:12px;padding:13px
+}
+.zt-team .zs-shortcut:hover {background:color-mix(in srgb,var(--brand) 11%,var(--surface-1))}
+.zs-emblem {
+  display:grid;place-items:center;flex:none;border:1px solid var(--zt-rule);border-radius:11px;
+  width:36px;height:36px;background:var(--surface-1);color:var(--zt-accent)
+}
+.zs-shortcut .zt-grow {font-size:var(--text-14)}
+.zs-shortcut .zs-enter {gap:2px;font-size:var(--text-12);font-weight:550;color:var(--zt-accent)}
+.zt-summary .zs-shortcut {border-radius:0;padding:12px 16px}
+.zs-link {margin:8px 0;border:1px solid var(--border);border-radius:12px;overflow:hidden}
+.zs-link .zs-shortcut {border-radius:0}
+.zs-link-tools {justify-content:space-between;padding:3px 9px 3px 15px}
+.zs-link-tools a,.zs-crumb a {color:var(--text-secondary);font-size:var(--text-12)}
+.zs-crumb {margin:0 -4px 9px;min-height:46px;color:var(--text-secondary);font-size:var(--text-13)}
+.zs-crumb span {opacity:.52;margin-right:3px}
+.zs-crumb a {margin-left:auto;padding:5px}
+.zs-workspace h2 {text-transform:none;font-size:var(--text-18,18px);font-weight:640;line-height:1.4;margin:0 0 5px;letter-spacing:-.02em}
+.zt-panel .zs-launch {gap:14px;grid-template-columns:minmax(0,1fr)}
+.zt-panel .zs-launch :is(label,.zt-pair) {margin:0}
+.zt-panel .zs-launch .zs-inline input,.zt-panel .zs-controls .zs-inline input {width:16px;min-height:16px;margin:0;accent-color:var(--brand);flex:none}
+.zt-panel .zs-launch textarea {line-height:1.65;padding:10px 12px}
+.zs-composition {justify-content:space-between;flex-wrap:wrap;border-block:1px solid var(--border);padding:12px 0}
+.zs-composition span {color:var(--text-secondary)}
+.zs-composition svg,.zs-advanced summary svg {color:var(--zt-accent)}
+.zs-composition strong {font-weight:550}
+.zs-advanced {border-radius:10px;background:var(--zt-soft);padding:10px 12px}
+.zs-advanced summary {font-weight:520}
+.zs-advanced summary svg {margin:0 5px}
+.zt-panel .zs-advanced :is(.zt-pair,label) {margin-top:7px}
+.zt-panel .zs-launch .zs-sharing {display:flex;gap:7px;color:var(--text-secondary);line-height:1.7}
+.zs-sharing svg {color:var(--accent-teal);margin-top:2px}
+.zt-panel .zs-launch .zt-primary {padding:10px;font-weight:550}
+.zs-workspace .zs-main-board {padding:0;font-size:var(--text-13)}
+.zs-main-board .zs-line label {flex:1}
+.zs-board .zs-phase {margin:7px 0 10px;gap:8px}
+.zs-phase b {display:inline-flex;align-items:center;gap:6px;font-size:var(--text-13);font-weight:550;color:var(--text-secondary)}
+.zs-phase [data-phase=reviewed] {color:color-mix(in srgb,var(--success) 76%,var(--text-primary))}
+.zs-phase [data-phase=pending] {color:var(--brand)}
+.zs-phase [data-phase=blocked] {color:var(--destructive)}
+.zs-drawer .zs-phase button {font-size:var(--text-12);padding:5px 8px}
+.zs-actions,.zs-overview,.zs-controls:not(:has(.zs-check)) {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px}
+.zs-board :is(.zs-overview,.zs-controls) details,.zs-board .zs-new-board,.zs-board [data-testid=swarm-workflow] {
+  font-size:var(--text-13);border:0;padding:5px 0;margin:0;color:var(--text-secondary)
+}
+.zs-board :is(.zs-actions,.zs-overview,.zs-controls) details[open] {width:100%;color:var(--text-primary)}
+.zs-progress summary,.zs-summary summary {display:flex;align-items:center;gap:8px}
+.zs-progress summary::-webkit-details-marker,.zs-summary summary::-webkit-details-marker {display:none}
+.zs-progress[open] summary svg:last-child,.zs-summary[open] summary svg:last-child {transform:rotate(180deg)}
+.zs-progress progress {width:66px;height:6px;accent-color:var(--accent-teal)}
+.zs-progress .zs-line {margin-top:6px;padding-top:6px}
+.zs-progress .zs-line + .zs-line {border-top:1px solid var(--border)}
+.zs-board .zs-design {font-size:var(--text-12);font-weight:450;color:var(--text-secondary);margin:4px 0}
+.zs-progress b,.zs-design b {font-weight:500}
+.zs-board details.zs-summary {padding:0;margin:10px 0;border:0}
+.zs-summary summary {background:var(--zs-wash);color:var(--brand);font-weight:570;padding:10px 12px;border-radius:9px}
+.zs-summary summary svg:last-child {margin-left:auto}
+.zs-board .zs-check {background:var(--warning-subtle);border-color:color-mix(in srgb,var(--warn-strong) 25%,transparent);margin:10px 0}
+.zs-board .zs-check b {color:var(--warn-strong)}
+.zs-board .zs-check code {font-size:var(--text-12)}
+.zs-board .zs-check p {margin:0}
+.zs-board button.zs-send {justify-content:center;font-weight:550;min-height:36px}
+.zs-board :is(button,input,textarea,select,summary):focus-visible {outline:2px solid var(--brand);outline-offset:2px}
+@container (max-width:355px) {
+  .zs-shortcut .zs-enter {font-size:0}
+  .zt-toolbar {gap:4px}
+  .zt-toolbar .zt-link {padding-inline:6px}
+}
+
+.zs-workspace .zs-crumb {position:sticky;top:0;z-index:3;background:var(--surface-1);margin-bottom:4px}
+.zs-main-board .zs-tools {top:46px}
+.zs-crumb a {color:var(--text-secondary)}
+.zs-overview .zs-goal:not([open]) {flex:1;min-width:0}
+.zs-goal:not([open]) summary {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.zs-goal[open] summary span {display:none}
+
+.zs-channel-heading {display:flex;flex-wrap:wrap;align-items:center;gap:10px;justify-content:space-between;padding:6px 0 10px}
+.zs-channel-heading .zs-line {gap:10px}
+.zs-channel-heading .zs-mode {display:flex;align-items:center;border-radius:10px;background:var(--surface-2);padding:3px}
+.zs-mode button {border:1px solid transparent;border-radius:8px;padding:6px 10px;background:transparent;color:var(--text-secondary);font-size:var(--text-13)}
+.zs-mode button[aria-pressed=true] {background:var(--surface-1);border-color:var(--border);color:var(--text-primary);font-weight:550}

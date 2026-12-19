@@ -81,6 +81,26 @@ def validate_orchestrator_submission(
         run_plan = decision.get("run_plan")
         run_plan = run_plan if isinstance(run_plan, Mapping) else {}
         if run_plan and decision.get("decision") == "adopt":
+            # Older operations may lack a role snapshot. Their live gate still applies.
+            ref = request.get("effective_config_ref")
+            if isinstance(ref, Mapping) and ref.get("ref") and run_plan.get("delegation"):
+                from types import SimpleNamespace
+                from zf.runtime.orchestrator_agent_run_plan import validate_delegation
+
+                snapshot = hydrate_sidecar_ref(state_dir, dict(ref)).payload
+                roles = (snapshot.get("config") or {}).get("roles") if isinstance(snapshot, Mapping) else None
+                if isinstance(roles, list) and roles:
+                    try:
+                        validate_delegation(
+                            [SimpleNamespace(**r) for r in roles if isinstance(r, dict)], run_plan,
+                        )
+                    except OrchestratorAgentContractError as exc:
+                        errors.append({
+                            "field": "run_plan.delegation", "code": "invalid_delegation", "message": str(exc),
+                            "required_change": "Select configured roles and their execution capabilities. "
+                            "Keep business IDs in goal coverage. Use [] for no extra requirement. "
+                            "Correct this scratch and rerun result validate/submit.",
+                        })
             from zf.runtime.oa_task_verify_assignment import validate_verify_units
             try:
                 validate_verify_units(None, run_plan, request)

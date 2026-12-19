@@ -10,7 +10,7 @@ from zf.core.events.model import ZfEvent
 from zf.core.security.redaction import redact_obj
 from zf.runtime.channel_contract_artifacts import CONTRIBUTION_SCHEMA_VERSION
 from zf.runtime.channel_projection import project_channel
-from zf.runtime.channel_reply_parsing import structured_reply_display_text
+from zf.runtime.channel_reply_parsing import channel_reply_prose
 from zf.runtime.channel_sidecar import hydrate_channel_message_text
 from zf.runtime.sidecar_refs import SidecarRefError, hydrate_sidecar_ref
 
@@ -147,6 +147,7 @@ def project_channel_conversation(
         if isinstance(item, dict)
         and str(item.get("message_id") or "") in page_message_ids
     ]
+    _attach_recipients(public_messages, detail, reply_requests, routes)
     selected_request_ids = {
         str(item.get("request_id") or "") for item in reply_requests
     } | page_request_ids
@@ -228,7 +229,10 @@ def project_channel_conversation(
         "consensus": detail.get("consensus") or {},
         "syntheses": _compact_rows(detail.get("syntheses"), limit=8),
         "synthesis_requests": [
-            {key: row[key] for key in ("thread_id", "synthesis_event_id", "status", "reason", "contract_error")
+            {key: row[key] for key in (
+                "thread_id", "request_id", "repair_id", "recovery_reply_id",
+                "synthesis_event_id", "status", "reason", "contract_error",
+            )
              if key in row}
             for row in _compact_rows(detail.get("synthesis_requests"), limit=8)
         ],
@@ -251,6 +255,42 @@ def project_channel_conversation(
         },
     }
     return redact_obj(payload)
+
+
+def _attach_recipients(messages: list[dict], detail: dict, requests: list[dict], routes: list[dict]) -> None:
+    """Join actual deliveries to explicit intent, including names that never got a request."""
+    from zf.runtime.channel_router import detect_channel_mention_tokens, resolve_channel_mentions
+
+    actual: dict[str, dict[str, dict]] = {}
+    for item in requests:
+        target = item.get("target_member_id")
+        if target:
+            actual.setdefault(item.get("message_id", ""), {})[target] = {
+                "target": target, "status": item.get("status"), "request_id": item.get("request_id"),
+                "reason": item.get("reason", "") if item.get("status") != "completed" else "",
+            }
+    blocked = {row.get("message_id"): row["reason"] for row in [*routes, *detail.get("relay_events", [])]
+               if row.get("reason") and (row.get("routing_reason") == "blocked"
+                                         or row.get("type") == "channel.relay.suppressed")}
+    for message in messages:
+        mid = message.get("message_id", "")
+        rows = actual.get(mid, {})
+        tokens = detect_channel_mention_tokens(message.get("text", ""), explicit_mentions=message.get("mentions"))
+        for token in tokens:
+            if token in rows:
+                continue
+            targets = resolve_channel_mentions(detail, text="", explicit_mentions=[token],
+                                               sender_member_id=message.get("member_id", ""), max_targets=1000)
+            reason = blocked.get(mid)
+            if token == "all" and reason:
+                targets = [token]
+            for target in targets or [token]:
+                rows.setdefault(target, {
+                    "target": target, "status": "skipped" if reason or not targets else "unconfirmed",
+                    "reason": reason or ("no_request" if targets else "no_target"),
+                })
+        if rows:
+            message["recipient_status"] = list(rows.values())
 
 
 def _message_page(
@@ -310,7 +350,7 @@ def _conversation_message(
             text = "完整消息正文不可读取，请检查来源文件后重试。"
 
     if role == "assistant" or request_id:
-        text = structured_reply_display_text(text, "channel_contribution")
+        text = channel_reply_prose(text)
     out = {
         key: message.get(key)
         for key in (

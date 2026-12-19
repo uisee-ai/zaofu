@@ -4181,6 +4181,7 @@ def _build_runtime(
         raise ConfigError("runtime.autoresearch_resident.on_parent_terminal must be cancel, preserve or continue")
     from zf.core.config.durable_mailbox import parse_durable_mailbox
     from zf.core.config.host_verification import parse_host_verification
+    from zf.core.config.execution_preflight import parse_execution_preflight
     from zf.core.config.task_publication import parse_task_publication
     try:
         durable_mailbox = parse_durable_mailbox(data.get("durable_mailbox"))
@@ -4188,6 +4189,7 @@ def _build_runtime(
         if (host_verification.enabled and host_watchdog_seconds
                 and host_watchdog_seconds <= host_verification.timeout_seconds):
             raise ValueError("runtime.host_watchdog_seconds must exceed the synchronous host_verification.timeout_seconds; allow additional tick overhead")
+        execution_preflight = parse_execution_preflight(data.get("execution_preflight"), host_verification)
         task_publication = parse_task_publication(data.get("task_publication"))
     except (ValueError, TypeError) as exc:
         raise ConfigError(str(exc)) from exc
@@ -4709,6 +4711,7 @@ def _build_runtime(
         ),
         durable_mailbox=durable_mailbox,
         host_verification=host_verification,
+        execution_preflight=execution_preflight,
         task_publication=task_publication,
         run_manager=RuntimeRunManagerConfig(
             backend=run_manager_backend,

@@ -8,6 +8,8 @@ import { relativeTimeShort } from "./types";
 import { DeliveryActions, DeliveryHistory, DeliveryTrail, Intervention } from "./DeliveryActions";
 import "./DeliveryCard.css";
 
+const emptyChange = { goal: "", preserve: "", regression: "" };
+
 type Preview = { local_forms?: boolean; html: string; commit: string; digest: string; entry: string; files: Array<{path: string; sha256: string}> };
 type Continuation = { status: string; reviewed_digest: string; commit: string; task_ids: string[] };
 type Props = {
@@ -77,7 +79,8 @@ export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) 
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [changing, setChanging] = useState(false);
-  const [edit, setEdit] = useState({ goal: "", preserve: "", regression: "" });
+  const [edit, setEdit] = useState(emptyChange);
+  const [previous, setPrevious] = useState<typeof emptyChange>();
   const pending = useRef<AbortController>();
   const { commit, thread_id, run_id, event_id, preview: source } = item;
   const verified = item.status === "completed" && item.verified && !!commit;
@@ -161,6 +164,9 @@ export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) 
       different && t("Compare the verified version with the current checkout before editing."),
       t("Draft an incremental plan for review. Do not start implementation yet.")];
     onDraft(body.filter(Boolean).join("\n"), body.slice(0,4).join("\n"));
+    // The composer now owns the editable text and retains it if sending fails.
+    setPrevious(edit);
+    setEdit(emptyChange);
     setChanging(false);
   }
   const decision = !stale && item.status === "blocked";
@@ -168,13 +174,30 @@ export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) 
   const Icon = verified && !stale ? CheckCircle2 : live && !stale ? Activity : CircleAlert;
   const retryPending = live && item.stage === "retry_requested";
   const heading = item.objective || (decision ? l("需要你的决定","Needs your decision") : "");
+  const tasks = item.task_counts;
+  const claims = item.claim_counts;
+  const metrics = verified && tasks && claims && <dl className="mb-delivery-metrics" data-testid="mb-delivery-metrics">
+    <div><dt>{l("已结束任务", "Tasks finished")}</dt><dd>{tasks.terminal}/{tasks.total}</dd></div>
+    <div><dt>{l("必选目标", "Required goals")}</dt><dd>{claims.closed}/{claims.mandatory}</dd></div>
+    <div><dt>{l("未闭合缺口", "Open gaps")}</dt><dd data-warning={claims.open_gaps > 0}>{claims.open_gaps}</dd></div>
+  </dl>;
   const versionDetails = <>
     {commit && <div className="mb-delivery-target"><GitCommitHorizontal size={15} aria-hidden/>
       {t(verified ? "Verified version" : "Candidate")} <code title={commit}>{commit.slice(0,8)}</code>
       {different && <span>{t("Project root")} <code title={root.head}>{root.head?.slice(0,8) || t("Unknown")}</code>
-        {root.branch && " · " + root.branch}{root.dirty && " · " + t("Uncommitted changes")}</span>}
+        {root.branch && " · " + root.branch}
+        {root.dirty && root.has_other_changes !== false && " · " + t("Uncommitted changes")}</span>}
     </div>}
+    {commit && !!root.plan_files && <p data-testid="mb-delivery-plans">
+      {l("未跟踪的原始计划文件", "Untracked copies of workflow plans")} · {root.plan_files}
+    </p>}
     {commit && worktree && <p>{t("Selected worktree")} · {checkout.name} · {checkout.branch} · <code>{checkout.head.slice(0,8)}</code></p>}
+  </>;
+  const verification = <>
+    {item.reason && (item.status !== "blocked" || stale) &&
+      <p className={verified ? "mb-muted" : "mb-delivery-warning"}>{item.reason}</p>}
+    {item.verification_summary && <p className="mb-verified-note"><CheckCircle2 size={15}/>{item.verification_summary}</p>}
+    {verified && !playable && <p>{source?.reason || t("No verified preview is available.")}</p>}
   </>;
   return <article data-accent={accent} id={"delivery-"+encodeURIComponent(item.id)} className="mb-delivery" data-testid="mb-delivery" data-state={item.status}>
     <header className="mb-outcome">
@@ -196,20 +219,20 @@ export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) 
 
     {item.status === "blocked" && <Intervention key={JSON.stringify([item.operation_id,item.retry?.version,item.progress_event_id])}
       item={item} projectId={projectId} onDraft={onDraft}/>}
-    {item.summary && item.summary !== heading && <p className="mb-result-summary">{item.summary}</p>}
-    {!decision && !retryPending && versionDetails}
+    {metrics}
+    {(!metrics || !heading) && item.summary && item.summary !== heading && <p className="mb-result-summary">{item.summary}</p>}
+    {!verified && !decision && !retryPending && versionDetails}
     {stale && !live && <p role="status">{t("Delivery status unavailable")}</p>}
-    {item.reason && (item.status !== "blocked" || stale) && <p className="mb-delivery-warning">{item.reason}</p>}
-    {item.verification_summary && <p className="mb-verified-note"><CheckCircle2 size={15}/>{item.verification_summary}</p>}
+    {!verified && verification}
     {!!item.unverified?.length && <p className="mb-gap-note"><CircleAlert size={15}/>{t("Not verified")} · {item.unverified.join(" · ")}</p>}
-    {verified && !playable && <p className="mb-delivery-warning">{source?.reason || t("No verified preview is available.")}</p>}
     {item.next_action && <p>{item.next_action}</p>}
     <div className="mb-delivery-actions mb-result-actions">
       {playable && <button type="button" className="mb-btn-primary" data-testid="mb-play-candidate" disabled={busy || stale}
         onClick={open}><Play size={14}/>{t("Try verified version")}</button>}
       {verified && <><button type="button" data-testid="mb-delivery-feedback" className="mb-btn-ghost"
-        disabled={stale} onClick={() => feedback()}>{t("Give feedback")}</button>
-      <button type="button" data-testid="mb-next-change" className="mb-btn-ghost" aria-expanded={changing}
+        disabled={stale} onClick={() => feedback()}><MessageSquarePlus size={15}/>{t("Give feedback")}</button>
+      <button type="button" data-testid="mb-next-change" disabled={stale}
+        className={playable ? "mb-btn-ghost" : "mb-btn-primary"} aria-expanded={changing}
         onClick={() => setChanging(!changing)}><ListPlus size={15}/>{t("Plan next change")}</button></>}
       {item.can_continue && !item.continuation_run_id && !review && !notice &&
         <button type="button" className="mb-btn-primary" disabled={busy || stale} onClick={continueFromCandidate}
@@ -227,6 +250,10 @@ export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) 
       </div>
     </div>}
     {changing && verified && <div className="mb-delivery-form">
+      {previous && <button type="button" className="mb-btn-ghost" data-testid="mb-change-reuse"
+        disabled={stale || !!(edit.goal || edit.preserve || edit.regression)} onClick={() => setEdit(previous)}>
+        {l("复用上一项变更", "Reuse last change")}
+      </button>}
       {different && <p>{t("Compare the verified version with the current checkout before editing.")}</p>}
       {(["goal","preserve","regression"] as const).map(key =>
         <label key={key}>{t({goal:"New behavior",preserve:"Keep unchanged",regression:"Regression checks"}[key])}
@@ -241,6 +268,11 @@ export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) 
     <footer className="mb-outcome-footer">
     {!verified && <button type="button" className="mb-run-link" onClick={onOperations}>
       {t("View run status")} <ArrowUpRight size={14}/></button>}
+    {verified && <details data-testid="mb-delivery-verification">
+      <summary><CheckCircle2 size={14}/>{l("验收与版本", "Verification & versions")}</summary>
+      {versionDetails}
+      {verification}
+    </details>}
     <DeliveryHistory item={item}/>
     <details>
       <summary><FileCheck2 size={14}/>{t("Changes and evidence")}{item.files?.length ? " · " + item.files.length : ""}</summary>

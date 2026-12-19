@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUpRight, Check, CircleAlert, GitBranch, History, Moon, Send } from "lucide-react";
+import { ArrowUpRight, Check, CircleAlert, GitBranch, History, LockKeyhole, Moon, Orbit, Send } from "lucide-react";
 import { mbFetch } from "../../api/mainBotClient";
 import { teamRequestId, useTeamText, type SwarmLink, type SwarmTarget } from "../main-bot/useAgentTeam";
 import "../main-bot/Swarm.css";
+import { SwarmBoard, type Board } from "./SwarmBoard";
 
 type Turn = {turn_id:string; state:string; active:boolean; created:string; accepted:boolean;
   message?:string; answer?:string; mode?:string};
 type Person = {id:string; name:string; backend:string; role:string; branch:string; checkout_id:string;
   history:Turn[]; pending:string};
-type Swarm = SwarmLink & {members: Person[]};
+export type Swarm = SwarmLink & {members: Person[]; boards?: Board[]; workflow_options?:{routeId:string;configDigest:string}[]};
 type Open = (target:SwarmTarget)=>void;
 const last = (p:Person) => p.history[p.history.length-1];
 
@@ -34,7 +35,7 @@ export function useSwarmTopic(project:string,channel:string,topic:string,enabled
       if (ticket===seq.current) setFeed({scope,error:String(e)});
     }
   },[project,channel,topic,scope,enabled]);
-  const running=rows?.some(s=>s.members.some(m=>last(m).active));
+  const running=rows?.some(s=>s.boards?.[0]?.phase==="pending" || s.members.some(m=>last(m).active));
   useEffect(()=>{
     if (!enabled) return;
     void refresh();
@@ -78,28 +79,38 @@ function Roster({project, swarm, open, enabled, refresh, drafts}:{
 }) {
   const l=useTeamText();
   const active=swarm.members.filter(m=>last(m).active);
-  const [selected,pick]=useState(()=>{
-    const member=new URLSearchParams(window.location.search).get("member");
-    return swarm.members.find(m=>m.id===member)?.id || active[0]?.id || swarm.members[0]?.id;
-  });
+  const member=new URLSearchParams(window.location.search).get("member");
+  const linked=swarm.members.find(m=>m.id===member);
+  const [board,showBoard]=useState(!!swarm.boards?.length && !linked);
+  const [selected,pick]=useState(linked?.id || active[0]?.id || swarm.members[0]?.id);
   const person=swarm.members.find(m=>m.id===selected);
+  function openMember(id?:string) {
+    if (id && !swarm.members.some(m=>m.id===id)) return;
+    showBoard(!id);
+    if (id) pick(id);
+    const url=new URL(window.location.href);
+    if (id) url.searchParams.set("member",id);
+    else url.searchParams.delete("member");
+    url.searchParams.set("swarm",swarm.id);
+    window.history.replaceState(window.history.state,"",url);
+  }
   const status=(m:Person)=>m.pending ? l("待审批","Pending") : last(m).active ? l("执行中","Running") :
     last(m).state==="completed" ? l("休眠","Idle") : l("已中断","Interrupted");
   return <>
-    <div className="zs-line"><strong>{swarm.label}</strong>
+    <div className="zs-channel-heading"><div className="zs-line"><strong>{swarm.label}</strong>
       <span>{swarm.archived ? l("已归档","Archived") : active.length ? l("运行中","Active") : <><Moon size={13}/>{l("休眠","Idle")}</>}</span>
     </div>
-    <div className="zs-people">{swarm.members.map(m=><button key={m.id} data-testid="swarm-member" aria-pressed={m===person}
-      onClick={()=>{
-        pick(m.id);
-        const url=new URL(window.location.href);
-        url.searchParams.set("member",m.id);
-        url.searchParams.set("swarm",swarm.id);
-        window.history.replaceState(window.history.state,"",url);
-      }}>
+    <div className="zs-mode">
+      <button type="button" data-testid="swarm-board-open" aria-pressed={board} onClick={()=>openMember()}>
+        <Orbit size={15}/>{l("共享看板","Shared board")}</button>
+      <button type="button" aria-pressed={!board} onClick={()=>openMember(person?.id)} disabled={!person}>
+        <LockKeyhole size={14}/>{l("私密追问","Private")}</button>
+    </div></div>
+    {!board && <div className="zs-people">{swarm.members.map(m=><button key={m.id} data-testid="swarm-member" aria-pressed={m===person}
+      onClick={()=>openMember(m.id)}>
       <b>@{m.name}</b><small>{status(m)} · {m.history.length} {l("轮","turns")}</small>
-    </button>)}</div>
-    {person && <MemberView key={person.id} {...{person,swarm,project,open,refresh,enabled,drafts}}/>}
+    </button>)}</div>}
+    {board ? <SwarmBoard onMember={openMember} {...{swarm,project,enabled,refresh}}/> : person && <MemberView key={person.id} {...{person,swarm,project,open,refresh,enabled,drafts}}/>}
   </>;
 }
 
@@ -120,7 +131,7 @@ function MemberView({person, swarm, project, open, refresh, enabled,drafts}:{
   const [error, fail]=useState("");
   const retry=useRef<{key:string;id:string}>();
   const turn=last(person);
-  const permitted=enabled && !busy && !person.pending && !swarm.archived && turn.state==="completed";
+  const permitted=enabled && swarm.boards?.[0]?.phase!=="pending" && !busy && !person.pending && !swarm.archived && turn.state==="completed";
   const visit=(row:Turn,approval?:string)=>open({project,parent:swarm.parent,member:person.id,turn:row.turn_id,approval});
   const submit=async()=>{
     if (!text.trim() || !permitted) return;

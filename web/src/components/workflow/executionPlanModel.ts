@@ -24,6 +24,15 @@ export function planStages(detail: WorkflowRequestDetail, proposal = detail.prop
 }
 
 export type PlanStage = ReturnType<typeof planStages>[number];
+/** The preview describes only the selected revision's compiled route. */
+export function planningPath(stages: PlanStage[]) {
+  const owner = stages.find(stage => ["prd-plan", "refactor-plan", "flow-plan", "issue-triage"].includes(stage.id))
+    ?? stages.find(stage => stage.roles.includes("planner"));
+  if (owner) return { kind: owner.id === "issue-triage" ? "triage" : "plan", stage: owner } as const;
+  const consumer = stages.find(stage => stage.trigger === "task_map.ready");
+  return consumer ? { kind: "task-map", stage: consumer } as const : null;
+}
+
 export type StageQuote = { label: string; text: string; requestId: string; revision: string; digest: string };
 
 export function stageQuote(detail: WorkflowRequestDetail, stage?: PlanStage): StageQuote {

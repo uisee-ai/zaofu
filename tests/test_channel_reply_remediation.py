@@ -762,3 +762,37 @@ def test_runtime_dispatch_returns_while_provider_turn_is_blocked(
     wait_for_channel(lambda: any(e.type == "channel.agent.reply.completed"
                                 and e.payload.get("run_generation") == 2
                                 for e in log.read_all()))
+
+
+def test_queued_followup_waits_for_synthesis_without_spending_a_generation(tmp_path):
+    log = _seeded_log(tmp_path, [
+        _evt("channel.agent.reply.requested", age=1200),
+        _evt("channel.agent.reply.started", age=1100, provider_timeout_seconds=1800),
+        _evt("channel.agent.reply.requested", age=1000, request_id="follow", status="queued"),
+    ])
+    writer = EventWriter(log)
+    before = log.read_all()
+    assert remediate_channel_replies(writer, events=before, now=NOW) == {"redispatched": [], "exhausted": []}
+    assert [e.id for e in log.read_all()] == [e.id for e in before]
+
+
+def test_competing_watchdogs_recheck_claim_and_latest_generation(tmp_path):
+    from zf.runtime.channel_dispatch_claim import with_channel_reply_dispatch_claim
+
+    log = _seeded_log(tmp_path, [
+        _evt("channel.agent.reply.requested", age=65, context_pack_id="frozen-input"),
+        _evt("channel.agent.reply.failed", age=20, failure_status="timeout"),
+    ])
+    writer = EventWriter(log)
+    snapshot = log.read_all()
+
+    @with_channel_reply_dispatch_claim
+    def live(**kw):
+        assert not remediate_channel_replies(writer, events=snapshot, now=NOW)["redispatched"]
+
+    live(state_dir=tmp_path, channel_id=CH, request_id=REQ)
+    assert remediate_channel_replies(writer, events=snapshot, now=NOW)["redispatched"] == [REQ]
+    assert not remediate_channel_replies(writer, events=snapshot, now=NOW)["redispatched"]
+    assert len(log.read_all()) == 3
+    assert log.read_all()[-1].payload["context_pack_id"] == "frozen-input"
+    assert log.read_all()[-1].payload["run_generation"] == 2
