@@ -179,6 +179,20 @@ fanout for a duplicate post.
 
 ![Natural discussion, directed replies, and multi-role convergence in a Channel Group](assets/quickstart-channel-discussion.webp)
 
+### Follow a long synthesis
+
+Open **Activity** to distinguish synthesis from a follow-up waiting for the
+same member. A queued message retains its request and retry budget until the
+member is available. Refreshing the page does not start a new generation.
+A confirmed timeout can be retried by the runtime for the same request and
+context, up to three generations. Once a newer synthesis or repair has taken
+over, the old prompt cannot start another provider turn. If delivery is
+unknown, automatic retries stop. Open **Activity** and use the current
+failure's recovery action to verify the original Codex abort receipt before
+retrying. A completed or unverified turn stays blocked. Older synthesis
+failures remain in history. When waiting for a short follow-up,
+check that member's queue as well as the latest PRD revision.
+
 ### Check who received a message
 
 Expand **Recipients** beneath the conversation. Each entry identifies the source
@@ -220,12 +234,24 @@ recipients receive no automatic retry.
    displayed test command for that exact version. The command executes project
    code on the host. A failed check sends the findings to the original writer.
    A changed version requires fresh confirmation and a new test result.
+6. For two or more writers, enter an existing Python or Node integration test.
+   One writer can opt in. Writers must share a starting HEAD and tree. Use
+   disjoint file scopes that exclude all selected tests. The combined check
+   supports regular project files, without symbolic links or submodules.
+   Once each current delivery passes review, inspect the combined tree and
+   command, then approve that exact version. The test runs project code on the
+   host in a new temporary copy without the writer environments or Git metadata.
+   A new combined version requires fresh confirmation. The verifier must also
+   review the result and identify a responsible writer on failure. Ambiguous
+   ownership or inconclusive test evidence stops the board for inspection.
 
 A renewable local Web session is required. After a restart, inspect the board
 and resume to authorize further dispatch. **Stop new turns** leaves active
 turns in Team. Each board has one hour and 48 posts. Peer questions and
 coordinator interventions share a limit of eight. Each author has up to three
-interventions (including counteroffers) and two revisions. When QA rejects
+interventions (including counteroffers) and two revisions. A cross-author
+conflict raised by QA, multiple unresolved rejections, or a failed integration
+review can bring in the coordinator on the first rejection. When QA rejects
 a second version and budgets allow, the coordinator gives guidance or
 escalates to the operator before the final revision. This never grants extra
 attempts or waives verification. A blocked board retains its evidence. Use the
@@ -240,8 +266,8 @@ boards without transition data retain their post history.
 
 **Reviewed** records a snapshot awaiting human acceptance. Read-only reviews
 carry no independent test result. Acceptance, merging and workflow completion
-remain separate operator and kernel actions. Per-author reviews provide no
-combined checkout test. To hand off results, open the latest reviewed board
+remain separate operator and kernel actions. A combined check covers the
+selected regression and records its tree and output. To hand off results, open the latest reviewed board
 in Main Agent, choose **Continue in Workflow**, select a configured route,
 and review the goal and summary. **Confirm and preview Workflow** opens the
 existing preview with the board and final turn references. Preparing a plan

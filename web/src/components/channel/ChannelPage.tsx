@@ -1006,7 +1006,7 @@ export function ChannelPage({
   });
   const replyHealth = channelReplyHealth(conversationReplyRequests, controlThreadId);
   const pendingReplies = replyHealth.active.length;
-  const currentFailures = replyHealth.failed.filter(row => !row.message_id || row.message_id === latestThreadRequirementId);
+  const currentFailures = replyHealth.failed.filter(row => flow.currentFailure(row, latestThreadRequirementId));
   const contextRejections = discussionBand?.attention.context_rejections ?? [];
   const unsettledCrossReviews = (detail?.cross_reviews ?? diagnosticsDetail?.cross_reviews ?? [])
     .filter((row) => recordString(row, "thread_id", "main") === controlThreadId

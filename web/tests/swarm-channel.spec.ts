@@ -92,16 +92,26 @@ test("a board shares only its goal and confirms the exact writer check", async (
   await mode.check();
   await byId("board-files").fill("contacts.py");
   await byId("board-test").fill(check.path);
+  await byId("board-integration-test").fill("test_combined.py");
   await byId("board-start").click();
   await expect(byId("board-confirm-test")).toBeVisible();
   await expect(byId("swarm-board")).toContainText(check.tree);
   expect(requests).toEqual([expect.objectContaining({...scope,action:"swarm_board_start",mode:"execute",
     coordinator:"PM",verifier:"QA",goal:board.goal,confirmed:true,
-    scopes:{Dev:{files:["contacts.py"],test:check.path}},previous:{PM:"seed-PM",QA:"seed-QA",Dev:"seed-Dev"}})]);
+    integration_test:"test_combined.py", scopes:{Dev:{files:["contacts.py"],test:check.path}},previous:{PM:"seed-PM",QA:"seed-QA",Dev:"seed-Dev"}})]);
   expect(JSON.stringify(requests)).not.toContain("private message");
   await byId("board-confirm-test").click();
   await expect.poll(()=>requests.length).toBe(2);
   expect(requests[1]).toEqual({...check,confirmed:true});
+  const combined = {...check,checkout_id:board.id,tree:"combined-tree",request_id:"combined-request",
+    path:"test_combined.py",command:"python -m pytest -- test_combined.py",version:"v2"};
+  board.posts[0] = {...board.posts[0],stage:"team_verify",sender:"PM",check:combined};
+  await expect(byId("board-confirm-combined")).toBeVisible();
+  await expect(byId("swarm-board")).toContainText("combined-tree");
+  expect(requests).toHaveLength(2);
+  await byId("board-confirm-combined").click();
+  await expect.poll(()=>requests.length).toBe(3);
+  expect(requests[2]).toEqual({...scope,id:board.id,action:"swarm_board_check",check:combined,confirmed:true});
   expect(writes).toEqual([]);
   expect(errors).toEqual([]);
 });
@@ -159,6 +169,51 @@ test("Main Agent replays a reviewed board without dispatch and previews a scoped
   await expect.poll(()=>previews.length).toBe(1);
   expect(previews[0]).toMatchObject({route_id:"general:scope",config_digest:"pinned",
     objective:"Order safety\n\nReject duplicate refunds.\n\nSwarm board-run · final-turn"});
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("activity distinguishes a queued follow-up from the running synthesis on retry", async ({page})=>{
+  const {errors,writes}=await installUiFixture(page);
+  const channel = {channel_id:"ch-follow",name:"Recovery",status:"open",members:[],seq:1,
+    messages:[{message_id:"synth",thread_id:"main",role:"user",text:"Prepare draft",refs:{synthesis_request_id:"s1"}},
+      {message_id:"next",thread_id:"main",role:"user",text:"@pm Reply"}],
+    reply_requests:[
+      {request_id:"r1",message_id:"synth",thread_id:"main",target_member_id:"pm",status:"running",run_generation:2},
+      {request_id:"r2",message_id:"next",thread_id:"main",target_member_id:"pm",status:"queued",run_generation:1},
+    ]};
+  await page.route("**/channels*", r=>r.fulfill({json:{channels:[channel]}}));
+  await page.route("**/channels/ch-follow**",r=>r.fulfill({json:channel}));
+  await page.goto("/?project=ui-review&page=channels&channel=ch-follow&thread=main&preview=attention");
+  const events=page.locator(".channel-events");
+  await expect(events).toContainText("Synthesizing");
+  await expect(events).toContainText("Retries · 1");
+  await expect(events).toContainText("Queued behind this member’s synthesis");
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("only the latest failed synthesis exposes its recovery action in current activity", async ({page})=>{
+  const {errors,writes}=await installUiFixture(page);
+  const channel = {channel_id:"ch-recover",name:"Recovery",status:"open",members:[],seq:1,
+    messages:[{message_id:"brief",role:"user",text:"Review reservations",thread_id:"main"},
+      ...["old","new"].map(id=>({message_id:id,thread_id:"main",role:"user",text:"Repair",refs:{synthesis_request_id:id}}))],
+    synthesis_requests:["old","new"].map(id=>({thread_id:"main",request_id:id,recovery_reply_id:"r-"+id,status:"failed"})),
+    reply_requests:["old","new"].map(id=>({request_id:"r-"+id,event_id:"e-"+id,message_id:id,thread_id:"main",
+      target_member_id:"pm",status:"failed",failure_status:"delivery_unknown",run_generation:1})),
+  };
+  await page.route("**/channels*", r=>r.fulfill({json:{channels:[channel]}}));
+  await page.route("**/channels/ch-recover**",r=>r.fulfill({json:channel}));
+  await page.goto("/?project=ui-review&page=channels&channel=ch-recover&thread=main");
+  await page.getByTestId("channel-header-failures").click({timeout:5000});
+  const events=page.locator(".channel-events");
+  await expect(events.locator("button.delivery-action-button")).toHaveCount(1);
+  await expect(events.locator("button.delivery-action-button")).toBeVisible();
+  await expect(events.locator(".channel-reply-history")).toContainText("原回复投递结果未知");
+  channel.synthesis_requests.push({thread_id:"main",request_id:"latest",recovery_reply_id:"",status:"requested"});
+  await page.reload();
+  await expect(page.getByTestId("channel-header-members")).toBeVisible();
+  await expect(page.getByTestId("channel-header-failures")).toHaveCount(0);
   expect(writes).toEqual([]);
   expect(errors).toEqual([]);
 });

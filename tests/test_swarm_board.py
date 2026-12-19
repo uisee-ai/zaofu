@@ -190,3 +190,50 @@ def test_summary_preserves_current_deliveries_and_excludes_superseded_findings(c
     assert all("Boundary " + author in message for author in run["authors"])
     if count == 2:
         assert message.count(" Audit ") == 2
+
+
+def test_first_cross_author_rejection_invites_coordinator_once_without_transferring_qa():
+    run, first, slow = _live()
+    _answer(run, first, "The API expects cents.")
+    review = run["posts"][-1]
+    review["version"] = "api-1"
+    failure = json.dumps(dict(version="api-1", verdict="revise", needs_coordinator=True,
+                              evidence="Cart uses dollars but the API expects cents."))
+    _answer(run, review, failure)
+    escalation = run["posts"][-1]
+    assert escalation["repair"] == "conflict" and escalation["owner"] == "a"
+    assert escalation["target"] == "c" and slow["state"] == "running"
+    answer_post(run, review, failure)
+    advance(run)
+    assert run["posts"][-1] is escalation
+    _answer(run, escalation, '{"action":"guide","brief":"Specify integer cents."}')
+    revision = run["posts"][-1]
+    assert revision["target"] == "a" and revision["ref"] == review["number"]
+    assert "integer cents" in revision["body"] and not run["verified"]
+
+
+def test_distinct_open_rejections_escalate_even_without_an_explicit_request():
+    run, first, second = _live()
+    for i, work in enumerate((first, second)):
+        _answer(run, work, "A draft")
+        review = run["posts"][-1]
+        review["version"] = str(i)
+        _answer(run, review, json.dumps(dict(version=str(i), verdict="revise", evidence="Inconsistent units")))
+    assert run["posts"][-1]["stage"] == "coordinate"
+    assert run["posts"][-1]["owner"] == "b"
+    assert sum(p["stage"] == "revise" for p in run["posts"]) == 1
+
+
+def test_combined_rejection_requires_an_exact_writer_and_matching_version():
+    run = _run()
+    run.update(verified={"a": "a1", "b": "b1"}, scopes={"a": {}, "b": {}}, integration={"path": "test_api.py"})
+    advance(run)
+    review = run["posts"][-1]
+    assert review["stage"] == "team_verify" and review["versions"] == run["verified"]
+    review.update(state="running", version="combined", evidence=dict(status="failed", excerpt="Mismatch"))
+    result = dict(version="stale", verdict="pass", author="QA", evidence="Overrule the failure")
+    with pytest.raises(ValueError, match="exact delivery"):
+        answer_post(run, review, json.dumps(result))
+    _answer(run, review, json.dumps(dict(result, version="combined")))
+    assert run["phase"] == "blocked" and review["verdict"] == "revise"
+    assert run["posts"] == [review] and not run.get("summary")

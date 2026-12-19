@@ -98,7 +98,14 @@ def prompt(run: dict, post: dict) -> str:
         "verify": 'Independently review the exact cited delivery against its brief and the goal. '
                   'Check the supplied evidence. Report concrete counterexamples and a correction if it fails. '
                   'Return only JSON {"version":"exact version","verdict":"pass or revise","evidence":"why"}. '
-                  'Use pass or revise as one literal value. Never infer a test ran from a claim.',
+                  'Use pass or revise as one literal value. For a cross-author conflict, include '
+                  '"needs_coordinator":true with revise and identify the incompatible rules. '
+                  'Never infer a test ran from a claim.',
+        "team_verify": 'Review the exact combined candidate, independent test result and interface assumptions. '
+                       'Return only JSON {"version":"exact version","verdict":"pass or revise",'
+                       '"author":"one writer name when revising","evidence":"why"}. A failed test requires '
+                       'revise. Name the responsible writer from the supplied scopes. If the cause is '
+                       'ambiguous, use an empty author to require operator review.',
         "revise": 'Correct the rejected delivery. Address the verifier findings and give evidence. For blockers start a line with @coordinator.',
         "summary": 'Produce the complete, self-contained deliverable requested by the shared goal, in its '
                    'requested structure. Combine the latest reviewed contributions, resolve conflicts and '
@@ -106,7 +113,8 @@ def prompt(run: dict, post: dict) -> str:
                    'evidence limits and risks. Never claim acceptance, merge or execution without evidence.',
     }[stage]
     if stage == "coordinate" and post.get("repair"):
-        rule = ('QA rejected two versions. Resolve the conflict before the final permitted revision. '
+        rule = (('QA rejected two versions. Resolve the conflict before the final permitted revision. '
+                 if post["repair"] == "last" else 'Resolve the cross-author conflict raised by QA. ') +
                 'Give one precise repair plan and an acceptance example. Preserve the brief and all checks. '
                 'Return only {"action":"guide","brief":"..."} or {"action":"block","brief":"reason"} '
                 'for an operator. Max 500 characters. No transfer or approval.')
@@ -224,7 +232,7 @@ def _claim(run: dict, row: dict, body: str) -> str:
 
 
 def _revise(run: dict, review: dict, findings: str, guidance: str = "") -> None:
-    author = review["sender"]
+    author = review.get("owner", review["sender"])
     message = run["briefs"][author] + "\nFindings: " + findings
     if guidance:
         message += "\nCoordinator guidance: " + guidance
@@ -232,7 +240,7 @@ def _revise(run: dict, review: dict, findings: str, guidance: str = "") -> None:
 
 
 def _reject(run: dict, review: dict, findings: str) -> None:
-    author = review["sender"]
+    author = review.get("owner", review["sender"])
     status = progress(run)
     remaining = status["authors"][run["names"][author]]
     if remaining["revisions_left"] <= 0:
@@ -240,11 +248,17 @@ def _reject(run: dict, review: dict, findings: str) -> None:
         transition(run, review, "answered")
         raise ValueError("Revision budget exhausted. Review the outstanding findings.")
     # Reserve room for guidance, correction, verification and the summary.
-    if (remaining["revisions_left"] == 1 and remaining["interventions_left"] > 0
-            and status["questions_left"] > 0 and status["turns_left"] >= 4):
+    last = remaining["revisions_left"] == 1
+    conflict = review.get("needs_coordinator") or any(
+        p.get("verdict") == "revise" and p["stage"] == "verify" and p["sender"] != author
+        and p["sender"] not in run["verified"] for p in run["posts"]
+    )
+    reserve = 4 + int(bool(run.get("integration")))
+    if ((last or conflict) and remaining["interventions_left"] > 0
+            and status["questions_left"] > 0 and status["turns_left"] >= reserve):
         root = run["posts"][review["ref"]-1]
         post = _ask_coordinator(run, root, run["verifier"], findings[:700], review["number"])
-        post["repair"] = True
+        post["repair"] = "last" if last else "conflict"
     else:
         _revise(run, review, findings)
 
@@ -270,7 +284,7 @@ def answer_post(run: dict, row: dict, raw: str) -> None:
         body = _coordinate(run, row, body)
     elif stage == "claim":
         body = _claim(run, row, body)
-    elif stage == "verify":
+    elif stage in ("verify", "team_verify"):
         decision = _object(body)
         version = row["version"]
         if decision.get("version") != version or decision.get("verdict") not in ("pass", "revise"):
@@ -281,9 +295,24 @@ def answer_post(run: dict, row: dict, raw: str) -> None:
         if row.get("failure"):
             row["verdict"] = "revise"
             body = row["failure"] + "\nReviewer: " + body[:500]
-        if row["verdict"] == "pass":
+        if stage == "team_verify":
+            if row["evidence"]["status"] != "passed":
+                row["verdict"] = "revise"
+                body = "Integration failed: " + row["evidence"]["excerpt"] + "\nQA: " + body[:420]
+            if row["verdict"] == "revise":
+                owner = next((a for a in run["scopes"] if run["names"][a] == decision.get("author")), "")
+                if not owner:
+                    run.update(phase="blocked", reason="Integration failed without an unambiguous writer. Inspect QA findings.")
+                else:
+                    previous = run["verified"].pop(owner)
+                    row.update(owner=owner, needs_coordinator=True, ref=next(
+                        p["ref"] for p in run["posts"] if p.get("version") == previous and p.get("verdict") == "pass"
+                    ))
+                    _reject(run, row, body)
+        elif row["verdict"] == "pass":
             run["verified"][author] = version
         else:
+            row["needs_coordinator"] = decision.get("needs_coordinator") is True
             _reject(run, row, body)
     elif stage == "summary":
         run.update(phase="reviewed", summary=body)
@@ -320,7 +349,18 @@ def advance(run: dict) -> None:
         # Spend the available prompt space on current evidence. Earlier revisions
         # must not displace the reviewed text or reintroduce rejected decisions.
         lines = []
-        share = max(210, 2200 // len(run["authors"]) - 120)
+        if run.get("integration"):
+            candidate = next((p for p in reversed(posts) if p["stage"] == "team_verify"
+                              and p.get("versions") == run["verified"]), None)
+            if not candidate:
+                review = enqueue(run, "team_verify", run["coordinator"], run["verifier"], "")
+                review["versions"] = dict(run["verified"])
+                return
+            if candidate.get("verdict") != "pass" or candidate["evidence"]["status"] != "passed":
+                raise ValueError("A combined candidate must pass its test and independent review.")
+            lines.append(f"Combined tree {candidate['check']['tree']}: {candidate['check']['path']} "
+                         f"passed {candidate['evidence']['id']}. QA: {candidate['answer'][:140]}")
+        share = max(145, (2200 - sum(map(len, lines))) // len(run["authors"]) - 120)
         for author, version in run["verified"].items():
             check = next(p for p in run["posts"] if p.get("version") == version and p.get("verdict") == "pass")
             work = run["posts"][check["ref"] - 1]

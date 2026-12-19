@@ -161,3 +161,31 @@ def ignore_superseded_synthesis_reply(
         },
     )
     return True
+
+
+def retired_synthesis_input(
+    events: list[ZfEvent], channel: dict[str, Any], channel_id: str, message: dict[str, Any],
+) -> bool:
+    """Only the latest unpublished synthesis or its current repair may consume a provider turn."""
+    refs = message.get("refs") or {}
+    ident = refs.get("synthesis_request_id")
+    if not ident:
+        return False
+    topic = str(message.get("thread_id") or "main")
+    session = (channel.get("discussions") or {}).get(topic) or {}
+    stale = synthesis_request_currentness(
+        events, channel_id=channel_id, thread_id=topic, request_id=ident, session=session,
+    )
+    if stale or session.get("state") == "closed":
+        return True
+    repair = ""
+    for event in events:
+        data = event.payload
+        if (data.get("channel_id") != channel_id or str(data.get("thread_id") or "main") != topic
+                or data.get("request_id") != ident):
+            continue
+        if event.type in {"channel.synthesis.proposed", "channel.synthesis.failed"}:
+            return True
+        if event.type == "channel.synthesis.repair.requested":
+            repair = data.get("repair_id") or ""
+    return bool(repair and repair != refs.get("synthesis_repair_id"))

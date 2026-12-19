@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -20,15 +22,28 @@ def board(lab, monkeypatch, request):
     from zf.web.main_bot_agenda import AgendaRunner
 
     client, initial, _, cwd = lab
-    writing = getattr(request, "param", "") == "write"
+    combined = getattr(request, "param", "") == "combined"
+    writing = getattr(request, "param", "") == "write" or combined
     negotiate = getattr(request, "param", "") == "negotiate"
     coordinator_awake = threading.Event()
     other = next(t for t in checkout_catalog(cwd)["worktrees"] if not t["linked"])
-    if writing:
+    writers = {"Dev": initial["checkout_id"]} if writing else {}
+    if combined:
+        second = cwd.parent / "arch"
+        subprocess.run(["git", "worktree", "add", "-q", "-b", "arch", str(second)], cwd=cwd, check=True)
+        writers["Arch"] = next(t["id"] for t in checkout_catalog(cwd)["worktrees"] if t["branch"] == "arch")
+        for root in (cwd, second):
+            for name in ("arch", "dev"):
+                (root / f"test_{name}.py").write_text(
+                    f"from pathlib import Path\ndef test_exists(): assert Path('{name}.txt').read_text()\n")
+            (root / "test_combined.py").write_text(
+                "from pathlib import Path\ndef test_contract():\n"
+                "    assert Path('arch.txt').read_text() == Path('dev.txt').read_text()\n")
+    elif writing:
         (cwd / "test_contact.py").write_text(
             "from pathlib import Path\n\ndef test_sparse():\n    assert Path('next_id').read_text() == '3'\n")
-    members = [complete(client, dict(initial, role="develop" if writing and name == "Dev" else "review",
-                                      checkout_id=initial["checkout_id"] if name == "Dev" else other["id"],
+    members = [complete(client, dict(initial, role="develop" if name in writers else "review",
+                                      checkout_id=writers.get(name, initial["checkout_id"] if name == "Dev" else other["id"]),
                                       name=name, request_id="seed-"+name,
                                       message="diagnose private-only-source"))[0]
                for name in ["PM", "Arch", "Dev", "QA"]]
@@ -42,6 +57,10 @@ def board(lab, monkeypatch, request):
                  coordinator=pm, verifier=qa, mode="ask", goal="Design a contact import.")
     if writing:
         start.update(mode="execute", scopes={dev: dict(files=["next_id"], test="test_contact.py")})
+    if combined:
+        start.update(integration_test="test_combined.py",
+                     scopes={arch: dict(files=["arch.txt"], test="test_arch.py"),
+                             dev: dict(files=["dev.txt"], test="test_dev.py")})
     calls = []
     ticks = []
     monkeypatch.setattr(AgendaRunner, "bind", lambda self, scope, result, tick: ticks.append(tick))
@@ -69,7 +88,20 @@ def board(lab, monkeypatch, request):
                 answer = '{"decision":"accept","note":"Review range"}'
             if stage == "assist":
                 answer = "Reject overflow"
-        if writing and who == "Dev" and stage in {"work", "revise"}:
+        if combined and stage in {"work", "revise"}:
+            assert kw["permission_profile"] == "isolated_writer"
+            target = cwd if who == "Dev" else second
+            assert Path(kw["cwd"]) == target
+            value = "wrong" if who == "Dev" and stage == "work" else "aligned"
+            (target / f"{who.lower()}.txt").write_text(value)
+            answer = "Published " + value
+        elif combined and stage == "coordinate":
+            answer = '{"action":"guide","brief":"Use the contract from Arch."}'
+        elif combined and stage == "team_verify":
+            version = re.findall(r"Version: (sha256:[a-f0-9]+)", prompt)[-1]
+            # Attempting to pass a failed regression must still result in targeted rework.
+            answer = json.dumps(dict(version=version, verdict="pass", author="Dev", evidence="Claimed success."))
+        elif writing and who == "Dev" and stage in {"work", "revise"}:
             assert kw["permission_profile"] == "isolated_writer"
             (cwd / "next_id").write_text("3" if stage == "revise" else "2")
         if stage == "verify":
@@ -232,3 +264,65 @@ def test_workflow_options_use_only_configured_preparable_routes():
     choice, = swarm_workflow_options(load_config(template))
     assert choice["routeId"] == "general:scope"
     assert choice["configDigest"].startswith("sha256:")
+
+
+@pytest.mark.parametrize("board", ["combined"], indirect=True)
+def test_combined_check_fails_reworks_one_writer_then_verifies_new_tree(board):
+    client, start, scope, calls, ticks, dev = board
+    arch = dev.parent / "arch"
+    for path in ("", "missing.py", "../test_combined.py"):
+        assert client.post(TEAM, json=dict(start, integration_test=path)).status_code == 409
+    for conflict in ("arch.txt", "test_arch.py", "test_combined.py"):
+        invalid = json.loads(json.dumps(start))
+        next(x for x in invalid["scopes"].values() if x["test"] == "test_dev.py")["files"] = [conflict]
+        assert client.post(TEAM, json=invalid).status_code == 409
+    (arch / "other").write_text("drift")
+    assert client.post(TEAM, json=start).status_code == 409
+    (arch / "other").unlink()
+    result = client.post(TEAM, json=start)
+    assert result.is_success, result.text
+    ident = result.json()["board"]["id"]
+    approvals = []
+    independent = []
+    for _ in range(260):
+        if not ticks[0]():
+            break
+        run = _read(client, scope)
+        for post in run["posts"]:
+            if post["state"] != "awaiting_check":
+                continue
+            check = post["check"]
+            if post["stage"] == "verify":
+                response = client.post(API + f"/threads/{post['sender']}/review/checks", json=dict(check, confirmed=True))
+                assert response.is_success, response.text
+                independent.append(response.json()["check"]["status"])
+                continue
+            assert post["stage"] == "team_verify" and len(run["verified"]) == 2
+            assert not any(p["stage"] == "summary" for p in run["posts"])
+            action = dict(scope, id=ident, action="swarm_board_check", check=check, confirmed=True)
+            assert client.post(TEAM, json=dict(action, confirmed=False)).status_code == 409
+            assert client.post(TEAM, json=dict(action, check=dict(check, tree="stale"))).status_code == 409
+            assert client.post(TEAM, json=dict(action, check=dict(check, command="other"))).status_code == 409
+            if not approvals:
+                (arch / "arch.txt").write_text("unexpected")
+                assert client.post(TEAM, json=action).status_code == 409
+                (arch / "arch.txt").write_text("aligned")
+            response = client.post(TEAM, json=action)
+            assert response.is_success, response.text
+            assert client.post(TEAM, json=action).json()["replayed"]
+            approvals.append(action)
+        time.sleep(.03)
+    run = _read(client, scope)
+    assert run["phase"] == "reviewed", (run["reason"], [c[:2] for c in calls], run["posts"][-1])
+    assert independent == ["passed"] * 3
+    assert len(approvals) == 2
+    first, second = (p for p in run["posts"] if p["stage"] == "team_verify")
+    assert first["version"] != second["version"] and first["check"]["tree"] != second["check"]["tree"]
+    assert [p["evidence"]["status"] for p in (first, second)] == ["failed", "passed"]
+    assert first["verdict"] == "revise" and second["verdict"] == "pass"
+    assert "candidate_results" not in run
+    assert [(c[0], c[1]) for c in calls if c[0] in ("coordinate", "revise")] == [
+        ("coordinate", "PM"), ("revise", "Dev")]
+    assert not (arch / "dev.txt").exists() and not (dev / "arch.txt").exists()
+    assert second["check"]["tree"] in calls[-1][2] and second["evidence"]["id"] in calls[-1][2]
+    assert calls[-1][0] == "summary" and not ticks[0]()

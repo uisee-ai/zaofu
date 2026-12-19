@@ -9,7 +9,7 @@ type Check = {
   path:string; command:string; blob:string; head:string; tree:string; checkout_id:string; request_id:string;
 };
 type Post = {
-  decision?:string; check?: Check;
+  decision?:string; check?: Check; repair?:string | boolean;
   evidence?: {status:string; artifact_ref:string; path:string; excerpt:string};
   number: number; ref: number; stage: string; sender: string; target: string; body: string;
   answer?: string; state: string; verdict?: string; version?: string; turn_id?: string;
@@ -33,6 +33,7 @@ function useLabels() {
     plan:l("分工","Plan"), work:l("交付","Work"), peer:l("同伴提问","Peer question"),
     integrate:l("整合","Integrate"), verify:l("复核","Verify"), revise:l("返工","Revise"),
     summary:l("汇总","Summary"), queued:l("待唤醒","Queued"), reserved:l("待投递","Reserved"),
+    team_verify:l("团队集成复核","Team verification"), testing:l("正在运行集成测试","Testing combined version"),
     awaiting_check:l("等待批准测试","Awaiting test approval"),
     cancelled:l("已取消","Cancelled"), detached:l("已脱离看板，查看成员记录","Detached · See member history"),
     running:l("运行中","Running"), answered:l("已回答","Answered"), pass:l("复核通过","Passed"),
@@ -47,6 +48,8 @@ function Posts({board, posts, replay=false}: {board:Board; posts:Post[]; replay?
   return <ol className="zs-posts" data-testid="board-posts">{posts.map(p=>
     <li key={p.number} data-stage={p.stage} data-state={p.state}>
       <div className="zs-line"><b>#{p.number} {labels[p.stage]} · {name(p.sender)} → {name(p.target)}</b>
+        {p.repair && <small>{p.repair==="conflict" ? l("自动介入 · 协作冲突","Automatic · conflict")
+          : l("自动介入 · 最后一次返工","Automatic · last revision")}</small>}
         <small>{labels[p.decision || p.verdict || p.state]}</small></div>
       <details>
         <summary>{p.ref ? l("回复","Reply to")+" #"+p.ref+" · " : ""}{l("任务与依据","Brief and evidence")}</summary>
@@ -81,7 +84,7 @@ function History({board}:{board:Board}) {
     if (state==="answered") return p;
     // A replay frame must not show the future decision or evidence.
     return {number:p.number, stage:p.stage, target:p.target, sender:p.sender, ref:p.ref, state,
-      body:p.stage==="verify" ? "" : p.body};
+      body:["verify","team_verify"].includes(p.stage) ? "" : p.body};
   }) : board.posts;
   return <>
     {!!events.length && <div className="zs-replay" data-testid="board-replay">
@@ -155,6 +158,7 @@ export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, onSta
   const [coordinator, lead] = useState(reviewers.find(m=>/^pm$/i.test(m.name))?.id || reviewers[0]?.id || "");
   const [verifier, verify] = useState(reviewers.find(m=>/^qa$/i.test(m.name))?.id || reviewers.at(-1)?.id || "");
   const [goal, edit] = useState(initialGoal || "");
+  const [integration, setIntegration] = useState("");
   const [write, execute] = useState(false);
   const [limits, setLimits] = useState<Record<string,{files?:string;test?:string}>>({});
   const writers = swarm.members.filter(m=>m.role!=="review");
@@ -165,10 +169,15 @@ export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, onSta
   const running = board?.phase==="pending";
   const ready = swarm.members.every(m=>m.history.at(-1)?.state==="completed" && !m.pending);
   const allowed = reviewers.length>=2 && swarm.members.length>=3 && swarm.members.length<=8;
-  const check = async (member:string, review:Check) => {
+  const check = async (post:Post, review:Check) => {
     pending(true); fail("");
     try {
-      await mbFetch(project, "/threads/"+encodeURIComponent(member)+"/review/checks", {
+      if (post.stage==="team_verify") {
+        await mbFetch(project, "/threads/"+encodeURIComponent(swarm.parent)+"/team", {
+          method:"POST",body:{action:"swarm_board_check",id:board?.id,swarm:swarm.id,channel:swarm.channel,
+            topic:swarm.topic,check:review,confirmed:true},
+        });
+      } else await mbFetch(project, "/threads/"+encodeURIComponent(post.sender)+"/review/checks", {
         method:"POST", body:{...review,confirmed:true},
       });
     } catch(e) { fail(String(e)); }
@@ -177,6 +186,7 @@ export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, onSta
   const submit = async (op: "start"|"resume"|"stop")=>{
     const scope = {action:"swarm_board_"+op, swarm:swarm.id, channel:swarm.channel, topic:swarm.topic};
     const body = op === "start" ? {...scope, goal:goal.trim(), coordinator, verifier, confirmed:true,
+      ...(write && integration.trim() ? {integration_test:integration.trim()} : {}),
       scopes:write ? Object.fromEntries(writers.map(({id})=>[id,{
         files:limits[id]?.files?.split("\n").map(f=>f.trim()).filter(Boolean), test:limits[id]?.test?.trim(),
       }])) : {},
@@ -189,7 +199,7 @@ export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, onSta
       const result=await mbFetch<{ok:boolean;reason?:string}>(project,"/threads/"+encodeURIComponent(swarm.parent)+"/team",
         {method:"POST",body:{...body,request_id:retry.current.id}});
       if(!result.ok) throw new Error(result.reason);
-      if(op==="start"){ edit(""); execute(false); onStarted?.(); }
+      if(op==="start"){ edit(""); execute(false); setIntegration(""); onStarted?.(); }
       retry.current=undefined;
     } catch(e){fail(String(e));}
     finally{await refresh();pending(false);}
@@ -217,6 +227,15 @@ export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, onSta
             <input required value={limits[id]?.test||""} placeholder="tests/test_example.py" data-testid="board-test"
               onChange={e=>setLimits({...limits,[id]:{...limits[id],test:e.target.value}})} /></label>
         </fieldset>)}
+        {write && <fieldset>
+          <legend>{l("团队集成测试","Combined regression")}</legend>
+          <label>{writers.length>1 ? l("必填，所有作者需使用同一基线","Required for writers sharing a common base")
+            : l("选填，使用独立副本验证","Optional check in a separate copy")}
+            <input data-testid="board-integration-test" required={writers.length>1}
+              value={integration} onChange={e=>setIntegration(e.target.value)} placeholder="tests/test_integration.py" /></label>
+          <small>{l("使用基线中已有的测试文件。各作者的可写范围必须分开，且不能包含测试文件。",
+            "Use an existing test on the base. Keep writer scopes separate and exclude the selected tests.")}</small>
+        </fieldset>}
         <p className="zs-meta">{l("目标和看板回复在团队内共享，私聊保留。后台最多 1 小时，每位作者最多返工 2 次。",
           "The team shares this goal and board replies. Private chats stay separate. Up to one hour and two revisions per author.")}</p>
         {!ready && <p>{l("请先完成成员当前轮次。","Finish current turns first.")}</p>}
@@ -251,13 +270,16 @@ export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, onSta
         {board.mode==="ask" && <p className="zs-meta">{l("只读评审，未执行独立测试。","Read-only review. No independent tests run.")}</p>}
         {running && board.posts.map(p=>p.state==="awaiting_check" && p.check &&
           <section key={p.number} className="zs-check">
-            <b>@{board.names[p.sender]} · {l("在成员工作树运行测试","Run in the member checkout")}</b>
+            <b>{p.stage==="team_verify" ? l("在临时副本测试已复核的组合版本","Test the reviewed combination in a temporary copy")
+              : "@"+board.names[p.sender]+" · "+l("在成员工作树运行测试","Run in the member checkout")}</b>
+            {p.stage==="team_verify" && <small>{l("不会合并分支。测试通过后仍需 QA 复核。",
+              "Branches stay separate. A passing test still requires QA review.")}</small>}
             <code>{p.check.command}</code>
             <small>HEAD {p.check.head} · tree {p.check.tree} · blob {p.check.blob}</small>
             <p>{l("将在主机执行此版本的项目代码。请先检查工作树和测试文件。",
               "Runs this version of project code on the host. Inspect the checkout and test file first.")}</p>
-            <button type="button" className="zs-send" data-testid="board-confirm-test"
-              disabled={busy||!enabled||!board.armed} onClick={()=>void check(p.sender,p.check!)}>
+            <button type="button" className="zs-send" data-testid={p.stage==="team_verify"?"board-confirm-combined":"board-confirm-test"}
+              disabled={busy||!enabled||!board.armed} onClick={()=>void check(p,p.check!)}>
               {l("确认运行此版本的测试","Run test on this version")}
             </button>
           </section>)}

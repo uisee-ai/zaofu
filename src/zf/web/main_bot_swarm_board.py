@@ -6,6 +6,7 @@ from collections.abc import Callable
 from contextlib import closing, nullcontext
 from pathlib import Path
 import re
+import subprocess
 import time
 from typing import Any
 
@@ -20,6 +21,7 @@ from zf.web.agent_runtime_db import connect, digest_json, dumps, loads, transact
 from zf.web.chat_checkout import resolve_checkout
 from zf.web.main_bot_checkpoint_git import capture_workspace_tree
 from zf.web.main_bot_review import _turns, review_diff
+from zf.web.main_bot_swarm_candidate import combined_evidence, compose, integration_test, run_combined_check
 from zf.web.main_bot_swarm_evidence import check_scope, checked_result, request_check, writer_scope
 from zf.web.main_bot_swarm import _topic, links
 
@@ -57,7 +59,7 @@ def _save(state: Path, run: dict) -> None:
 
 
 def public_board(run: dict) -> dict:
-    view = {k: v for k, v in run.items() if k not in {"binding", "digest", "briefs"}}
+    view = {k: v for k, v in run.items() if k not in {"binding", "digest", "briefs", "candidate_results"}}
     view["progress"] = progress(run)
     return view
 
@@ -113,6 +115,8 @@ def _start(ctx: Any, project: str, parent: str, link: dict, body: dict, ident: s
                coordinator=coordinator, verifier=verifier, names={k: m["name"] for k, m in members.items()},
                authors=[mid for mid in members if mid not in (coordinator, verifier)], verified={},
                binding=binding, phase="pending", posts=[], reason="", summary="")
+    if test := integration_test(ctx, binding, body.get("integration_test", "")):
+        run["integration"] = test
     enqueue(run, "plan", "", coordinator, run["goal"])
     return run
 
@@ -169,7 +173,13 @@ def _review(ctx: Any, project: str, run: dict, row: dict) -> bool:
 
 def _validate_proofs(ctx: Any, project: str, run: dict) -> None:
     for post in run["posts"]:
-        if post.get("verdict") != "pass" or not post.get("check"):
+        if post["stage"] == "team_verify":
+            if post.get("versions") == run["verified"] and post.get("evidence"):
+                if combined_evidence(ctx, project, run, post) != post["evidence"]:
+                    raise ValueError("Combined evidence changed before the summary.")
+            continue
+        if (post.get("verdict") != "pass" or not post.get("check")
+                or run["verified"].get(post["sender"]) != post["version"]):
             continue
         b = run["binding"][post["sender"]]
         cwd = resolve_checkout(ctx.project_root, b["checkout"], expected_head=b["head"])
@@ -182,6 +192,10 @@ def _step(ctx: Any, project: str, parent: str, subject: str, link: dict, run: di
 
     if time.time() >= run["expires"]:
         raise ValueError("Board time budget exhausted.")
+    if run["posts"][-1]["state"] == "testing":
+        if time.time() > run["posts"][-1]["testing_until"]:
+            raise ValueError("Integration result unavailable. Inspect the interrupted test before starting a new board.")
+        return False
     members = _members(ctx, project, parent, link)
     changed = False
     for mid, m in members.items():
@@ -238,6 +252,25 @@ def _step(ctx: Any, project: str, parent: str, subject: str, link: dict, run: di
                 if not _review(ctx, project, run, post):
                     changed |= fresh
                     continue
+            if post["stage"] == "team_verify":
+                if not post.get("check"):
+                    post["check"] = compose(ctx, run, post)
+                    post["version"] = post["check"]["version"]
+                    transition(run, post, "awaiting_check")
+                    return True
+                if post["state"] == "awaiting_check":
+                    return changed
+                evidence = post["evidence"] = combined_evidence(ctx, project, run, post)
+                contributions = []
+                for author in run["scopes"]:
+                    work = next(p for p in run["posts"] if p.get("delivery") == post["versions"][author])
+                    files = ", ".join(run["scopes"][author]["files"])
+                    contributions.append(f"{run['names'][author]} #{work['number']} {files[:110]}: {work['answer'][:115]}")
+                post["body"] = (
+                    f"Version: {post['version']}\nCombined tree: {post['check']['tree']}\n"
+                    f"Independent check: {evidence['status']} {evidence['path']} {evidence['artifact_ref']}\n"
+                    + evidence["excerpt"] + "\nWriters:\n" + "\n".join(contributions)
+                )
             if post["stage"] == "coordinate":
                 # An offer may wait behind a different intervention. Freeze fresh
                 # counters at reservation so a replay uses the same projection.
@@ -267,7 +300,7 @@ def board_action(ctx: Any, project: str, parent: str, subject: str, body: dict,
 
     state = ctx.state_dir
     action = body["action"]
-    if action not in {"swarm_board_start", "swarm_board_stop", "swarm_board_resume", "swarm_board_tick"}:
+    if action not in {"swarm_board_start", "swarm_board_stop", "swarm_board_resume", "swarm_board_tick", "swarm_board_check"}:
         raise HTTPException(400, "Invalid board action.")
     if action == "swarm_board_tick" and not internal:
         raise HTTPException(403, "Only the authorized background runner can advance the board.")
@@ -304,9 +337,25 @@ def board_action(ctx: Any, project: str, parent: str, subject: str, body: dict,
             if not current:
                 raise HTTPException(404, "Board not found.")
             run = current[0]
-            if run["phase"] != "pending":
+            if action == "swarm_board_check":
+                check = body.get("check")
+                if not isinstance(check, dict) or body.get("confirmed") is not True:
+                    raise ValueError("Confirm the exact combined tree and command.")
+                post = next((p for p in run["posts"] if p["stage"] == "team_verify"
+                             and p.get("check") == check), None)
+                if not post:
+                    raise ValueError("Unknown or changed candidate.")
+                if post["state"] == "testing" or check["request_id"] in run.get("candidate_results", {}):
+                    return {"ok": True, "replayed": True, "board": public_board(run)}
+                if (run["phase"] != "pending" or post["state"] != "awaiting_check"
+                        or time.time() >= run["expires"] or compose(ctx, run, post) != check):
+                    raise ValueError("Candidate approval is no longer current.")
+                _validate_proofs(ctx, project, run)
+                post["testing_until"] = int(time.time()) + 180
+                transition(run, post, "testing")
+            elif run["phase"] != "pending":
                 return {"ok": True, "board": public_board(run)}
-            if action == "swarm_board_stop":
+            elif action == "swarm_board_stop":
                 run.update(phase="stopped", reason="Further dispatch stopped. Active turns remain in Team.")
             elif action == "swarm_board_tick":
                 try:
@@ -320,4 +369,23 @@ def board_action(ctx: Any, project: str, parent: str, subject: str, body: dict,
                 if post["state"] != "answered":
                     transition(run, post, "detached" if post.get("turn_id") else "cancelled")
         _save(state, run)
-        return {"ok": True, "board": public_board(run)}
+        if action != "swarm_board_check":
+            return {"ok": True, "board": public_board(run)}
+
+    # Never hold the global dispatch or board lock while running user code.
+    try:
+        result = run_combined_check(ctx, project, run, post)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        result = None
+    with FileLock(state / "locks" / "swarm-board.lock", timeout_seconds=12):
+        current = boards(state, link["id"], ident)[0]
+        check_post = current["posts"][post["number"] - 1]
+        if current["phase"] == "pending" and check_post["state"] == "testing" and check_post["check"] == check:
+            if result is None:
+                current.update(phase="blocked", reason="The isolated candidate could not be tested safely.")
+                transition(current, check_post, "cancelled")
+            else:
+                current.setdefault("candidate_results", {})[check["request_id"]] = result
+                transition(current, check_post, "queued")
+            _save(state, current)
+        return {"ok": True, "board": public_board(current)}
