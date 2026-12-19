@@ -1,6 +1,6 @@
 # 造父 Harness、Prompt、Skill 审计与优化
 
-> 状态: active · [批准任务](../../../tasks/active/2026-12-19-0922-approved-harness-prompt-skill-audit.md) · [需求来源](codex://threads/01a25882-5d13-71e0-a634-fe7281b1f161)
+> 状态: done · [批准任务](../../../tasks/done/2026-12-19-0922-approved-harness-prompt-skill-audit.md) · [需求来源](codex://threads/01a25882-5d13-71e0-a634-fe7281b1f161)
 
 [交付对照](skill-delivery-trial.md)表明缩短自研正文没有稳定降低总输入，主对话短稿和 Verify 具备扩大验证的条件。本次按 P0、P1 落地，按实际入口和证据区分是否采纳。
 
