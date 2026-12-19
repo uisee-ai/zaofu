@@ -753,7 +753,7 @@ def test_main_agent_prd_reply_requires_a_bound_structured_draft(tmp_path, monkey
         assert TaskStore(state / "kanban.json").get(approved["task_id"]).contract.behavior == draft["summary"]
 
 
-def test_ask_prd_requires_explicit_turn_bound_publication_before_approval(tmp_path, monkeypatch):
+def test_ask_plain_markdown_requires_explicit_turn_bound_publication_before_approval(tmp_path, monkeypatch):
     from zf.web.headless_agent import HeadlessTurnResult, KanbanHeadlessAgent
 
     root, state, cfg = _make_git_project(tmp_path)
@@ -768,7 +768,8 @@ def test_ask_prd_requires_explicit_turn_bound_publication_before_approval(tmp_pa
         prompt = agent._build_prompt(
             message=kwargs["message"], task_id="", context=context, permission_profile="project_writer",
         )
-        assert '"prd_draft"' not in prompt
+        # Ask supports structured drafts. A plain Markdown reply still needs an owner action.
+        assert '"prd_draft"' in prompt
         return HeadlessTurnResult(
             ok=True, status="completed", backend="codex-headless", thread_id="thread-1",
             provider_session_id="provider-1", reply="# Cart PRD", messages=[], usage={},
