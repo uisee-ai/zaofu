@@ -12,6 +12,34 @@ from zf.core.skills.provenance import resolve_builtin_skill_source
 _METHOD = "zf-document-reading"
 _MAX_BYTES = 64 * 1024
 
+_DISCUSSION_GUIDE = {
+    "Channel": (
+        "For setup or revision return one plan_request with a nonempty question, "
+        "submit_action=channel-create-and-start, submit_label='Create & start', allow_other=false and "
+        "top-level discussion_seed containing only the business requirement and supplied project paths. "
+        "Give two or three options with label, description and direct submit_payload. Its only keys are "
+        "template_id, mode, optional name and optional overrides. Never put the topic in submit_payload or "
+        "wrap options in effect. Set mode=multi_lens for independent reviews, clarification for facilitated "
+        "relay or conversation for one default responder. Omit overrides.budget.max_rounds unless the owner "
+        "explicitly requests a hard cap. Use only available templates and profiles. For profile changes or "
+        "invitations consult the full Channel rules and require approval."
+    ),
+    "Handoff": (
+        "Only bind a selected Channel PRD on explicit request. Ask if authority, source or scope is "
+        "ambiguous. Preserve exact source refs and contract.evidence_contract.channel_prd_digest. For "
+        "confirmed PRD creation use subject_type=task_create and an option effect with mode=propose, "
+        "action=create-task. Use a FLAT payload with title, objective, acceptance, acceptance_criteria, "
+        "verification, verification_tiers and channel_prd_scope. Never include contract, channel_authority "
+        "or execution_mode in that payload. The runtime binds authority. For bounded verification use "
+        "approved_task with explicit local criteria, executable command and tiers. For full_product use the "
+        "authoritative PRD. The complete Plan must include channel_prd_ref, channel_prd_digest, "
+        "channel_prd_intent with an exact source quote, and a no-action alternative with "
+        "effect.mode=continue. Consult full Handoff rules for workflow_plan or scope. Task approval never "
+        "starts execution. Use one executable command string for verification and arrays of strings for "
+        "verification_tiers and acceptance_criteria."
+    ),
+}
+
 
 def _document_invocation(message: str) -> bool:
     """Accept a leading command or a trailing selector. Prose mentions stay lazy."""
@@ -59,6 +87,54 @@ def document_method_context() -> str:
     )
 
 
+def _plain_discussion(context: dict[str, Any]) -> bool:
+    """Shorten only the known, unanswered clarification shape. Unknown bindings keep the full guide."""
+    # The Web server always sends a projection, even for a project with no Channel PRDs.
+    empty_catalog = {"schema_version": "channel-prd-context.v1", "is_derived_projection": True, "items": []}
+    background = {
+        "operation_kind", "main_agent", "requested_action", "plan_discussion", "thread_key",
+        "trace_id", "turn_id", "run_thread_id", "process_run_id", "project_id", "conversation_id",
+        "runtime_snapshot_ref", "requirement_source_messages", "conversation_summary", "thread_context",
+        "workflow_route_catalog", "channel_profile_catalog", "channel_profile_registration",
+        "canonical_channel_prds", "workflow_context",
+    }
+    if (context.get("operation_kind") != "kanban_turn" or context.get("main_agent") is not True
+            or context.get("requested_action") != "chat-orchestrator"
+            or context.get("canonical_channel_prds") not in (None, {}, empty_catalog)
+            or any(value for key, value in context.items() if key not in background)):
+        return False
+    workflow = context.get("workflow_context") or {}
+    if not isinstance(workflow, dict) or workflow.keys() - {"target_root"}:
+        return False
+    plan = context.get("plan_discussion")
+    if (not isinstance(plan, dict) or plan.get("schema_version") != "kanban-plan-discussion.v1"
+            or plan.keys() != {"schema_version", "request_event_id", "request_id", "request_digest", "revision",
+                               "header", "questions", "request_valid", "validation_error", "validation_errors",
+                               "submitted_answers"}
+            or plan["request_valid"] is not True or plan["submitted_answers"] != []
+            or not isinstance(plan["header"], str)
+            or plan["validation_error"] != "" or plan["validation_errors"] != []
+            or not all(isinstance(plan[k], str) and plan[k].strip()
+                       for k in ("request_event_id", "request_id", "request_digest"))
+            or type(plan["revision"]) is not int or plan["revision"] < 1
+            or not isinstance(plan["questions"], list) or not plan["questions"]):
+        return False
+    for question in plan["questions"]:
+        if (not isinstance(question, dict)
+                or question.keys() != {"id", "header", "question", "options", "allow_other"}
+                or not all(isinstance(question[k], str) for k in ("id", "header", "question"))
+                or not isinstance(question["allow_other"], bool)
+                or not isinstance(question["options"], list) or not 2 <= len(question["options"]) <= 3):
+            return False
+        for option in question["options"]:
+            if (not isinstance(option, dict)
+                    or option.keys() != {"id", "label", "description", "recommended", "submit_mode"}
+                    or not all(isinstance(option[k], str) for k in ("id", "label", "description"))
+                    or not isinstance(option["recommended"], bool) or option["submit_mode"] != "continue"):
+                return False
+    return True
+
+
 def turn_action_guidance(task_id: str, context: dict[str, Any]) -> str:
     """Attach bound sections only. Catalog availability says nothing about intent."""
     guide = Path(__file__).with_name("headless_actions.md")
@@ -84,6 +160,8 @@ def turn_action_guidance(task_id: str, context: dict[str, Any]) -> str:
         return hint
     blocks = guide.read_text(encoding="utf-8").split("## ")[1:]
     methods = {title: " ".join(body.split()) for title, body in (b.split("\n", 1) for b in blocks)}
-    if sections == methods.keys():
+    if not task_id and plan and _plain_discussion(context):
+        methods.update(_DISCUSSION_GUIDE)
+    elif sections == methods.keys():
         hint = "Action guide (fully included for this turn)."
     return "\n".join([hint, *(f"{title}: {methods[title]}" for title in sorted(sections))])

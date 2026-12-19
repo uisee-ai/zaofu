@@ -26,16 +26,13 @@ paths:
 - 用 `git diff --stat` 复核范围。避免一次性抽象、防御性包装和无关格式化。新编排组件须列出实际入口或注册服务
   和调用方测试（caller-level test），只有独立库测试不能验收。
 
-## Skill 与指令
+## Skills and instructions
 
-- 新建 Skill 用英文写明适用场景、`description`、正文和指导性引用。优化已有 Skill 时将中文指令译为英文。
-  用户交付使用其指定语言。原文证据、本地化字符串、协议字面量、命令和标识符保留原样。
-- 语言调整分别评估描述的触发行为和正文的执行效果。用等价中英文任务对照，按需加载的 Skill 另测无关请求。
-  第一方方法只改 `skills/` 源文件，按发布范围同步并核对分发副本。独立的 `yoke/` 方法在其自身源目录维护，不写入开发镜像。
-- 开发端由客户端按描述发现方法。任务与阶段明确声明的方法对新绑定必读，角色可选方法按需。Channel 按成员快照和阶段投递。
-  加载方法不授予执行权限。目标项目遵循自身的实现与 Git 约定。
-- 受管 Worker Protocol 只改 `src/zf/core/agents_md.py`，运行 `zf update agents-md --write` 生成，
-  再用 `zf update agents-md --check` 校验。禁止直接编辑 `ZF:START` 和 `ZF:END` 之间的内容。
+- Follow the shared language rules in AGENTS.md. Test descriptions and bodies separately on matched Chinese and English tasks. Include unrelated requests for optional methods.
+- Edit first-party sources in `skills/`, sync the published mirrors and check parity. Maintain independent `yoke/` methods in place.
+- Inspect what the client actually exposes. Names and paths may appear without descriptions. Catalog visibility does not prove a read or correct use. Follow required and explicit bindings. Load optional methods when useful.
+- New task and stage bindings require declared methods. Optional role methods stay on demand. Channel delivery follows the member snapshot and stage. Methods grant no authority. Follow the target project's conventions.
+- Edit the managed Worker Protocol in `src/zf/core/agents_md.py` only. Regenerate with `zf update agents-md --write` and verify with `zf update agents-md --check`. Never edit between `ZF:START` and `ZF:END`.
 
 ## 选择验证范围
 

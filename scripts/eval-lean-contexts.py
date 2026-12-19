@@ -22,7 +22,6 @@ from zf.web.plan_runtime import prepare_web_plan_discussion
 
 DELIVERY = runpy.run_path(str(ROOT / "scripts/eval-skill-delivery.py"))
 MARGINS = runpy.run_path(str(ROOT / "scripts/eval-skill-margins.py"))
-ARMS = DELIVERY["ARMS"]
 FIXTURES = MARGINS["FIXTURES"]
 PLAN = dict(operation_kind="kanban_turn", plan_discussion={"id": "p1"})
 SOURCE = dict(channel_id="ch-prd", thread_id="main", channel_member_id="product-pm",
@@ -105,6 +104,11 @@ def discussion(context, *, revised=False, typed=False):
     actions = turn_action_guidance("", context).replace(str(ROOT), "/controller")
     if not actions or full.count(actions) != 1:
         raise ValueError("Unexpected action guidance")
+    # Replay the original complete guide even after the production default changes.
+    if plain_discussion(context):
+        baseline = turn_action_guidance("", dict(context, plan_context={"bound": True})).replace(str(ROOT), "/controller")
+        full = full.replace(actions, baseline)
+        actions = baseline
     lean = full
     # Limit this experimental replacement to plain discussion without structured action data.
     if plain_discussion(context):
@@ -177,7 +181,19 @@ def cases(base, rng, realistic=False, revised=False, typed=False, holdout=False)
             yield "probes", role, skill_probes.BRIEF + "\n" + skill_probes.VERIFY, {}
 
 
-def prepare(base, realistic=False, revised=False, typed=False, holdout=False):
+def audit_cases(base, rng):
+    from skill_audit_cases import exercises
+
+    current = prompt_parts(turn_context())[0].replace(str(ROOT), "/controller")
+    for holdout in (False, True):
+        for topic, methods, text, key in cases(base, rng, True, True, True, holdout):
+            if current == methods["original"]:
+                raise ValueError("Plain discussion did not reach the production treatment")
+            yield topic, dict(original=methods["original"], current=current), text, key
+    yield from exercises(base, rng, questions)
+
+
+def prepare(base, realistic=False, revised=False, typed=False, holdout=False, *, audit=False):
     if holdout and not typed:
         raise ValueError("Use --typed for the holdout study")
     if revised and not realistic:
@@ -187,10 +203,16 @@ def prepare(base, realistic=False, revised=False, typed=False, holdout=False):
     plan = dict(version=1, base=freeze(base), model="gpt-6.3-astra", effort="low", scope="context",
                 repeats=3, seed=seed, timeout=110, methods={}, jobs={}, order=[])
     for rep in range(plan["repeats"]):
-        for name, methods, text, key in cases(plan["base"], rng, realistic, revised, typed, holdout):
+        study = (audit_cases(plan["base"], rng) if audit else
+                 cases(plan["base"], rng, realistic, revised, typed, holdout))
+        for name, methods, text, key in study:
+            if audit == "judge" and name not in ("judge", "closure", "closure-gap"):
+                continue
+            if audit == "roles" and name not in ("verify", "probes", "judge", "closure", "closure-gap"):
+                continue
             if plan["methods"].setdefault(name, methods) != methods:
                 raise ValueError("Inconsistent treatment")
-            for arm in ARMS:
+            for arm in methods:
                 code = f"{rng.getrandbits(64):016x}"
                 job = dict(topic=name, arm=arm, repeat=rep, task=text, key=key)
                 job["prompt_sha"] = digest(MARGINS["render"](plan, job))
@@ -261,20 +283,45 @@ def grade(job, obs):
                     hits[row["split"]] += 1
                 else:
                     errors.append(dict(key=key, expected=row["target"], observed=data[key]))
-            return dict(hits=dict(hits), errors=errors)
+            return dict(hits=dict(hits), errors=errors, passed_ids=sorted(expected.keys() - {r["key"] for r in errors}))
         if job["topic"] == "probes":
             if set(data) != {"A", "B"} or any(not isinstance(s, str) for s in data.values()):
                 return dict(invalid="probe_shape")
             checked = skill_probes.probes(data, 8)
-            return dict(hits=dict(mutants=len(checked["hits"])), errors=checked["bad"])
+            return dict(hits=dict(mutants=len(checked["hits"])), errors=checked["bad"],
+                        passed_ids=sorted(checked["hits"]))
+        if job["topic"] in ("closure", "closure-gap"):
+            from skill_audit_cases import grade_closure
+
+            ok = grade_closure(data, gap=job["topic"] == "closure-gap")
+            return dict(hits=dict(closure=int(ok)), errors=[] if ok else ["closure_contract"],
+                        passed_ids=["closure"] if ok else [])
         ok, reason = check_action(job["topic"], data)
-        return dict(hits=dict(actions=int(ok)), errors=[] if ok else [reason])
+        return dict(hits=dict(actions=int(ok)), errors=[] if ok else [reason], passed_ids=["action"] if ok else [])
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         return dict(invalid=type(error).__name__)
 
 
+def differences(group, excluded):
+    """A tie in aggregate accuracy can hide changed verdicts or lost counterexamples."""
+    paired = {}
+    for row in group:
+        if row["repeat"] not in excluded and row["arm"] in ("original", "current"):
+            pair = paired.setdefault(row["repeat"], {})
+            if row["arm"] in pair:
+                raise ValueError("Duplicate paired observation")
+            pair[row["arm"]] = set(row.get("passed_ids", []))
+    changes = []
+    for repeat, pair in sorted(paired.items()):
+        if pair.keys() != {"original", "current"}:
+            raise ValueError("Missing paired observation")
+        changes.append(dict(repeat=repeat, gains=sorted(pair["current"] - pair["original"]),
+                            losses=sorted(pair["original"] - pair["current"])))
+    return changes
+
+
 def score(folder, plan, signature):
-    rows, aggregates = [], {}
+    rows, aggregates, changes = [], {}, {}
     for job, obs, _, _ in verified(folder, plan, signature):
         result = grade(job, obs)
         rows.append(dict(topic=job["topic"], repeat=job["repeat"], arm=job["arm"],
@@ -282,13 +329,15 @@ def score(folder, plan, signature):
     for topic, methods in plan["methods"].items():
         group = [r for r in rows if r["topic"] == topic]
         excluded = {r["repeat"] for r in group if r.get("unknown")}
+        if "current" in methods:
+            changes[topic] = differences(group, excluded)
         aggregates[topic] = {}
         for arm, text in methods.items():
             matched = [r for r in group if r["arm"] == arm and r["repeat"] not in excluded]
             hits = sum((Counter(r.get("hits", {})) for r in matched), Counter())
             aggregates[topic][arm] = dict(hits=dict(hits), matched=totals(matched), bytes=len(text.encode()),
                                          invalid=sum("invalid" in r for r in matched), excluded=sorted(excluded))
-    return dict(plan=signature, topics=aggregates, rows=rows)
+    return dict(plan=signature, topics=aggregates, rows=rows, paired_changes=changes)
 
 
 def main():
@@ -300,13 +349,17 @@ def main():
     parser.add_argument("--revised", action="store_true", help="Test the second draft and transfer cases")
     parser.add_argument("--typed", action="store_true", help="Add the Handoff contract field types to draft two")
     parser.add_argument("--holdout", action="store_true", help="Test only the new mixed-mode and two-criterion cases")
+    parser.add_argument("--audit", nargs="?", const="all", choices=["all", "roles", "judge"],
+                        help="Compare the checkout with full guidance and pinned methods, or retest roles only")
     parser.add_argument("--plan-sha")
     parser.add_argument("--max-calls", type=int, default=0)
     parser.add_argument("--workers", type=int, default=3)
     args = parser.parse_args()
     folder = args.folder
     if args.action == "prepare":
-        plan = prepare(args.base, args.turn_context, args.revised, args.typed, args.holdout)
+        if args.audit and any((args.turn_context, args.revised, args.typed, args.holdout)):
+            parser.error("--audit selects its own scenarios")
+        plan = prepare(args.base, args.turn_context, args.revised, args.typed, args.holdout, audit=args.audit)
         folder.mkdir(mode=0o700, parents=True)
         (folder / "calls").mkdir()
         MARGINS["save"](folder / "plan.json", plan)

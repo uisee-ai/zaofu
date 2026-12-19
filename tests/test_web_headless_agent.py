@@ -2313,7 +2313,9 @@ def test_chat_orchestrator_extracts_and_resumes_durable_plan_request(
     ]) == user_message_count
 
 
+@pytest.mark.parametrize("main_bot", [False, True])
 def test_chat_orchestrator_discusses_exact_pending_plan_without_answering(
+    main_bot: bool,
     state_dir: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -2388,6 +2390,7 @@ def test_chat_orchestrator_discusses_exact_pending_plan_without_answering(
             "conversation_id": "kanban:project-a",
             "thread_key": "main",
             "sync": True,
+            **({"source": "main-bot"} if main_bot else {}),
             "message": "Why is Direct recommended over Research?",
             "plan_discussion": discussion,
         },
@@ -2397,6 +2400,8 @@ def test_chat_orchestrator_discusses_exact_pending_plan_without_answering(
     sent = json.loads(capture.read_text(encoding="utf-8"))
     prompt = sent["message"]["content"][0]["text"]
     assert "Why is Direct recommended over Research?" in prompt
+    assert ("Use a FLAT payload" in prompt) is main_bot
+    assert ("Action guide (fully included for this turn)" in prompt) is not main_bot
     assert '"schema_version": "kanban-plan-discussion.v1"' in prompt
     assert '"request_event_id":' in prompt
     assert "Chat about this plan before I choose" not in prompt

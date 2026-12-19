@@ -22,8 +22,13 @@ METHODS = {"bug": "zf-bug-reproduction", "feature": "zf-verify-zaofu", "review":
 HISTORY = runpy.run_path(str(ROOT / "scripts/eval-developer-history.py"))
 
 
-def variants(base, name):
+def variants(base, name, *, checkout_candidate=False):
     original = git("show", f"{base}:skills/{name}/SKILL.md").decode()
+    if checkout_candidate:
+        # Freeze the edited entry point before any model call. Rules and attachments
+        # still come from the same base for both methods.
+        candidate = (ROOT / "skills" / name / "SKILL.md").read_text()
+        return dict(original=original, lean=candidate, none="")
     front, body = original.split("\n---\n", 1)
     replacement = (LEAN / (name + ".md")).read_text()
     if not replacement.strip() or len(replacement.encode()) >= len(body.encode()):
@@ -40,9 +45,9 @@ def runner_id():
     return {p.name: sha(p.read_bytes()) for p in (Path(__file__), Path(trials.__file__))}
 
 
-def prepare(base, model, seed, timeout, image, selected=()):
+def prepare(base, model, seed, timeout, image, selected=(), *, checkout_candidate=False):
     base = freeze(base)
-    methods = {n: variants(base, n) for n in METHODS.values()}
+    methods = {n: variants(base, n, checkout_candidate=checkout_candidate) for n in METHODS.values()}
     cases, jobs = {}, []
     transfer = read(LEAN / "transfer.json")
     for row in read(trials.CASES) + transfer:
@@ -63,6 +68,10 @@ def prepare(base, model, seed, timeout, image, selected=()):
         cases[key] = case
     if selected and set(cases) != set(selected):
         raise ValueError("Unknown case selection")
+    if checkout_candidate:
+        for name in {case["method"] for case in cases.values()}:
+            if not methods[name]["lean"].strip() or methods[name]["original"] == methods[name]["lean"]:
+                raise ValueError(f"Expected an edited entry point for {name}")
     rng = random.Random(seed)
     keys = sorted(cases)
     rng.shuffle(keys)
@@ -76,6 +85,7 @@ def prepare(base, model, seed, timeout, image, selected=()):
         rng.shuffle(batch)
         jobs.extend(batch)
     return dict(version=2, model=model, effort="low", timeout=timeout, seed=seed, base=base,
+                candidate_source="checkout" if checkout_candidate else "fixture",
                 runner=runner_id(), image=image, methods=methods, cases=cases, jobs=jobs)
 
 
@@ -191,10 +201,12 @@ def main():
     p.add_argument("--plan-sha")
     p.add_argument("--grades", type=Path)
     p.add_argument("--case", action="append", default=[], help="Prepare all three arms of this task")
+    p.add_argument("--checkout-candidate", action="store_true", help="Freeze the working SKILL.md as the lean arm")
     args = p.parse_args()
     folder = args.folder
     if args.action == "prepare":
-        plan = prepare(args.base, args.model, args.seed, args.timeout, args.image, args.case)
+        plan = prepare(args.base, args.model, args.seed, args.timeout, args.image, args.case,
+                       checkout_candidate=args.checkout_candidate)
         signature = digest(encode(plan))
         validate(plan, signature)
         folder.mkdir(parents=True, mode=0o700)

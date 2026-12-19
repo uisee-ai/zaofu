@@ -439,6 +439,39 @@ def tier4_live_read_telemetry(
     }
 
 
+def lifecycle_evidence(catalog: dict[str, Path], footprint: dict, groups: list[dict]) -> dict:
+    """Join dispatch groups by exact body digest. Never infer a removal decision from silence."""
+    from zf.core.security.hash import sha256_file
+    from zf.core.skills.publication import read_publication
+
+    publication = read_publication(ROOT) or {}
+    roles = footprint["roles_summary"]
+    rows = {}
+    for name, folder in catalog.items():
+        source = folder / "SKILL.md"
+        digest = sha256_file(source)
+        matching = [i for i, row in enumerate(groups) if row["name"] == name and row.get("digest") == digest]
+        required = [r["role"] for r in roles if name in r["required_names"]]
+        rows[name] = {
+            "publication": publication.get(name, "independent" if folder.parent.name == "yoke" else "undeclared"),
+            "entry_sha256": digest,
+            "entry_bytes": source.stat().st_size,
+            "required_roles": required,
+            "on_demand_roles": [r["role"] for r in roles if name in r["on_demand_names"]],
+            "required_slot_bytes": source.stat().st_size * len(required),
+            "matching_groups": matching,
+            "unmatched_groups": [i for i, row in enumerate(groups) if row["name"] == name and i not in matching],
+            "read_evidence": ("unknown" if not matching else
+                              "observed_header" if any(groups[i]["observed_reads"] for i in matching)
+                              else "no_header_observed"),
+        }
+    return {
+        "basis": "Roles belong to this config. Group indices reference tier4 dispatch observations across "
+                 "the supplied states. Matching SKILL.md alone does not bind attachments, scope or quality.",
+        "entries": rows,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default="zf-prd-v5.yaml", help="Controller config relative to repo root.")
@@ -468,6 +501,8 @@ def main(argv: list[str] | None = None) -> int:
             catalog=catalog,
         )
 
+    groups = report.get("tier4_live_reads", {}).get("dispatch_observations", {}).get("groups", [])
+    report["lifecycle"] = lifecycle_evidence(catalog, report["tier3_footprint"], groups)
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False))
     else:

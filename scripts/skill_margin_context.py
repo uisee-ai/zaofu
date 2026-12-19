@@ -86,8 +86,8 @@ def role_contexts(cases, ref):
                 role_id, entry, entries = group[0]
                 skill = entry.name
                 covered.add(skill)
-                body = git("show", f"{ref}:{entry.source}")
-                if body != (ROOT / entry.source).read_bytes():
+                body = (ROOT / entry.source).read_bytes()
+                if ref is not None and body != git("show", f"{ref}:{entry.source}"):
                     raise ValueError(f"Skill source drift: {skill}")
                 locked = [replace(e, materialized_to=f".agents/skills/{e.name}") for e in entries]
                 with patch.dict(os.environ, ZF_CLI_CMD="zf"):

@@ -16,6 +16,8 @@
 句中提及和引号内的名称只保留按需定位提示。末尾选择器有歧义时，用反引号引用该名称。
 绑定来源、计划上下文或角色声明仍会携带完整方法。没有因此授予新权限。
 
+普通计划讨论仍会携带文档方法。只有主对话中未回答、全部选项仅用于继续讨论、没有其他绑定的有效计划，才会缩短 Channel 与 Handoff 两节，并保留完整指南路径。空通道投影允许走这条路径。已有任务、通道 PRD、修订动作、已提交答案或无法识别的结构沿用完整指南。短稿不改变确认和权限。
+
 ## 选择 PRD 5.2
 
 在新目录显式安装 5.2，安装命令会生成项目配置和角色使用的方法包。下例不注册工作区，也不启动任务。
@@ -162,6 +164,12 @@ done
 目录检查会验证内置配置的实际安装包和外部空项目中的 Channel 模板。查看 `hygiene_issues`、`tier3_footprint.issues` 和 `delivery_scope.issues`。
 检查范围是已识别的本地资源路径和已知退役名，不能代替全部语义审查。
 字词重叠仅作提示。只有传入由项目上下文解析的 `--state-dir` 才统计本机观察，缺少观察记为未知。
+
+用 `lifecycle.entries` 对照每个包的发布范围、入口摘要、必读和按需角色。必读槽位字节数反映选定配置重复投递正文的规模，实际调用量还取决于派发和模型行为。
+`matching_groups` 和 `unmatched_groups` 是同份报告中 `tier4_live_reads.dispatch_observations.groups` 的零起始下标。只有同名、相同入口摘要的观测才计入当前版本。附件与环境需另行核对。
+`unknown` 表示无匹配观测，`no_header_observed` 表示有派发但没观察到文件头，`observed_header` 仅证明观察到文件头。按模型、角色、版本与投递模式查看原组，不用路径提及推断实际使用。
+
+维护者先查依赖、显式入口和强制绑定，再决定是否做消融。保留负例、盲评依据、逐项退步和用量。遇到模型、客户端或协议变更时按新版本分组复测。只有排除必要用途、核对替代路径、通过独立迁移题并准备回退后，才向负责人提议退役。评估脚本不会发布、降级或删除技能。
 
 安装 `skillevaluator`、Codex 和 Claude Code 后可选跑 `scripts/eval-skill-compatibility.py`。
 默认检查 PRD v5 的规划、验证和使用 `--changed-skill` 指定方法的角色。未绑定的方法按单包检查。
@@ -377,7 +385,7 @@ python scripts/eval-skill-margins.py score "$folder" --plan-sha "$sha" > "$folde
 
 [精简技能交付试验](../../spec/approved/skill-delivery-trial.md)比较原版、短稿和无目标方法。候选正文保存在 `tests/fixtures/skill-loading/lean/`，组装时沿用原名称、描述和绑定信息。不会安装或替换仓库中的包。对照组始终保留仓库规则。开发组通过任务直接提供目标正文，两种有方法的组均提供相同的参考文件，空白组不提供方法及其附件。三组都没有隐式目录。
 
-以包含历史提交的检出、隔离的 Python 环境和本地已有 Docker 镜像为前提。在仓库根执行。准备步骤不请求模型。默认 12 个实施任务、5 个评审任务，三组共 51 次调用。可在 `prepare` 添加可重复的 `--case bug-6` 只复测指定任务，每项仍含三组。
+以包含历史提交的检出、隔离的 Python 环境和本地已有 Docker 镜像为前提。在仓库根执行。准备步骤不请求模型。默认 12 个实施任务、7 个评审任务，三组共 57 次调用。可在 `prepare` 添加可重复的 `--case bug-6` 只复测指定任务，每项仍含三组。
 
 ```bash
 export PYTHONPATH="$PWD/src"
@@ -386,7 +394,7 @@ image=$(docker image inspect mcr.microsoft.com/playwright:v1.62.0-noble --format
 plan=$(python scripts/eval-skill-delivery.py prepare "$folder" --image "$image" --base HEAD)
 read -r sig count unit <<< "$plan"
 python scripts/eval-skill-delivery.py calibrate "$folder" --plan-sha "$sig"
-python scripts/eval-skill-delivery.py run "$folder" --plan-sha "$sig" --max-calls 51
+python scripts/eval-skill-delivery.py run "$folder" --plan-sha "$sig" --max-calls 57
 python scripts/skill_delivery_recheck.py "$folder" --plan-sha "$sig" --controls
 python scripts/skill_delivery_recheck.py "$folder" --plan-sha "$sig"
 python scripts/eval-skill-delivery.py review "$folder" --plan-sha "$sig" > "$folder/review.json"
@@ -400,3 +408,23 @@ python scripts/eval-skill-delivery.py score "$folder" --plan-sha "$sig" --grades
 主对话与工作流用 `python scripts/eval-lean-contexts.py prepare "$folder"` 独立准备。另选新目录，使用同样的计划摘要传递方式执行该脚本的 `run` 与 `score`，无需人工标签。默认 54 次包括简化讨论上下文、Verify、Judge 与开放造例。使用 `--turn-context` 经实际计划讨论和对话构建函数只测主对话，共 27 次。再加 `--revised` 评估第二版短稿和新增迁移题，共 45 次。使用 `--turn-context --revised --typed` 对同一组题复测第三版，仅补交接字段类型。涉及 `verification` 时核对单条命令字符串，数组在转为任务契约时会变成带方括号的文本。生产解析器只检查方案或参数，未执行通道创建、任务发布或工作流交付。测试完整动作结构时还要核对用户授权和业务字段，字段短答不能替代整体验收。
 
 第三版固定后，在新目录加上 `--holdout` 只测不同模板模式和两条验收条件，共 18 次。报告时单列这两题，避免把改稿用的样本算作独立验证。开发组如有 `module-results`，评分还会核对每份提交的来源、测试、镜像和执行器绑定。查看每项的 `module` 及其测试摘要，目标断言的 `passed` 单独保留。
+
+
+## 审计当前工作区
+
+[审计规格](../../spec/approved/harness-prompt-skill-audit.md)将开发入口、主对话与角色正文分开。用改动前的提交设置 `BASE`。准备和评分仅本地执行。中间的 `run` 会请求真实模型，每组重复三次，可先核对冻结的计划和调用数。
+
+```bash
+export PYTHONPATH="$PWD/src"
+folder="reports/audit-$(date -u +%Y%m%dT%H%M%SZ)"
+plan=$(python scripts/eval-lean-contexts.py prepare "$folder" --base "${BASE:?}" --audit)
+read -r sig calls unit <<< "$plan"
+python scripts/eval-lean-contexts.py run "$folder" --plan-sha "$sig" --max-calls "$calls"
+python scripts/eval-lean-contexts.py score "$folder" --plan-sha "$sig" > "$folder/score.json"
+```
+
+全套 102 次。用 `--audit roles` 复测两个角色，共 45 次。用 `--audit judge` 单测终审及其完整通过与拒绝对象，共 27 次。主对话在同一真实构建上下文切换完整与实际投递说明，角色使用同一索引分别加旧版、当前或空正文。控制器必须与基线一致。目录选择以名字、旧描述、新描述分别测试，与真实客户端目录探针分开解读。规则题拼接共享入口和 Claude 开发规则，不能从中推算客户端每轮的固定开销。
+
+查看 `paired_changes`。同一轮的编号对应同一道题，开放造例按具体缺陷标识对比。传输缺失排除整组，格式无效按失败计。Judge 完整对象经过运行时结构、主证据与逐行引用检查，并另核对选定目标、已准入豁免和外部提供方状态。模拟题不提交产品事件。
+
+开发正文另用上节 `eval-skill-delivery.py prepare` 命令，加 `--checkout-candidate --case feature-1` 并传入改动前的 `--base`。只选目标方法确有改动的任务，三组分别使用基线正文、当前正文和无目标正文。附件与规则固定在基线。评审第六、七题保留给未参与改稿的迁移验证。各题首次用于改稿后即转为回归题。

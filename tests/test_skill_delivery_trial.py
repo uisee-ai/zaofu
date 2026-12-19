@@ -32,8 +32,8 @@ def driver(monkeypatch):
 def test_exact_three_arms_and_same_task_no_oracle_leak(driver):
     d = driver
     plan = d["prepare"]("base", "fake", 1, 60, "image")
-    assert len(plan["cases"]) == 17 and len(plan["jobs"]) == 51
-    assert sum(v["transfer"] for v in plan["cases"].values()) == 2
+    assert len(plan["cases"]) == 19 and len(plan["jobs"]) == 57
+    assert sum(v["transfer"] for v in plan["cases"].values()) == 4
     for case in plan["cases"].values():
         prompts = []
         for method in plan["methods"][case["method"]].values():
@@ -255,3 +255,137 @@ def test_output_failure_is_distinct_from_missing_run(context):
     assert "invalid" in grade(job, dict(obs, answer='{"1":"blocked","1":"passed"}'))
     assert grade(job, dict(obs, timed_out=True)) == {"unknown": "timeout"}
     assert "unknown" in grade(job, dict(obs, steps=[{"cmd": "echo bad"}]))
+
+
+def test_checkout_candidate_changes_only_the_chosen_method(driver, monkeypatch):
+    prepare = driver["prepare"]
+    args = ("base", "fake", 42, 60, "image", ["review-6"])
+    with pytest.raises(ValueError, match="edited entry point"):
+        prepare(*args, checkout_candidate=True)
+    old = prepare.__globals__["git"]
+    monkeypatch.setitem(prepare.__globals__, "git", lambda command, spec: old(command, spec) + b"\n")
+    plan = prepare(*args, checkout_candidate=True)
+    methods = plan["methods"]["zf-cr"]
+    assert plan["candidate_source"] == "checkout"
+    assert methods["original"] == methods["lean"] + "\n" and methods["none"] == ""
+    assert {j["case"] for j in plan["jobs"]} == {"review-6"}
+    assert plan["cases"]["review-6"]["transfer"]
+    methods["lean"] += "post-enrollment mutation"
+    with pytest.raises(ValueError, match="Prompt drift"):
+        driver["validate"](plan, driver["digest"](driver["encode"](plan)))
+
+
+def test_production_discussion_keeps_fallback_and_non_channel_sections(context, tmp_path):
+    from zf.runtime.channel_prd_context import canonical_channel_prd_context
+
+    ctx = context["turn_context"]()
+    ctx.update(canonical_channel_prds=canonical_channel_prd_context(tmp_path),
+               workflow_context={"target_root": "/workspace"}, workflow_route_catalog={"routes": []})
+    guidance = context["turn_action_guidance"]
+    short = guidance("", ctx)
+    full = guidance("T1", ctx)
+    assert "fully included" in full and "fully included" not in short
+    assert "Use a FLAT payload" in short and "one executable command string" in short
+    assert "These instructions grant no permissions" in short
+    assert str(ROOT / "src/zf/web/headless_actions.md") in short
+    assert len(short.encode()) < len(full.encode())
+    for section in full.splitlines():
+        if section.startswith(("Task:", "Workflow:", "PRD:")):
+            assert section in short.splitlines()
+    for key in ("current_channel_group", "channel_authority", "plan_context", "source_documents",
+                "plan_artifact_review", "plan_response", "unknown_action", "current_prd", "intent_type",
+                "team_member", "attachment_refs", "workflow_context"):
+        assert guidance("", {**ctx, key: {"action": "pending"}}) == full
+    assert guidance("", dict(ctx, main_agent=False)) == full
+    assert guidance("", dict(ctx, canonical_channel_prds={"items": [{"id": "channel"}]})) == full
+    assert guidance("", dict(ctx, canonical_channel_prds={"items": []})) == full
+
+
+def test_production_discussion_preserves_unknown_or_bound_plans(context):
+    import copy
+
+    ctx = context["turn_context"]()
+    guidance = context["turn_action_guidance"]
+    full = guidance("T1", ctx)
+    plan = ctx["plan_discussion"]
+    for update in ({"request_valid": False}, {"submitted_answers": ["yes"]}, {"revision": False},
+                   {"schema_version": "future"}, {"request_id": ""}, {"submit_action": "create-task"},
+                   {"questions": []}, {"questions": [None]}, {"header": {"effect": {}}}, {"request_digest": None}):
+        assert guidance("", dict(ctx, plan_discussion={**plan, **update})) == full
+    for update in ({"effect": {"action": "create-task"}}, {"submit_mode": "propose"}, {"submit_mode": "apply"},
+                   {"submit_payload": {}}, {"future": True}, {"description": {"submit_action": "x"}}):
+        dirty = copy.deepcopy(ctx)
+        dirty["plan_discussion"]["questions"][0]["options"][-1].update(update)
+        assert guidance("", dirty) == full
+
+
+def test_audit_freezes_production_arms_without_grading_answers(context, monkeypatch):
+    import skill_audit_cases as audit
+
+    def prior(cmd, spec):
+        assert cmd == "show"
+        path = spec.split(":", 1)[1]
+        return (ROOT / path).read_bytes() + (b"\n" if path.endswith("SKILL.md") else b"")
+
+    monkeypatch.setattr(audit, "git", prior)
+    monkeypatch.setitem(context["prepare"].__globals__, "freeze", lambda x: x)
+    plan = context["prepare"]("base", audit=True)
+    assert len(plan["jobs"]) == 102
+    assert set(plan["methods"]["selection"]) == {"original", "current", "names"}
+    assert "Use a FLAT payload" in plan["methods"]["channel"]["current"]
+    assert "fully included" in plan["methods"]["channel"]["original"]
+    assert plan["methods"]["judge"]["original"] == plan["methods"]["judge"]["current"] + "\n"
+    assert plan["methods"]["verify"]["current"].startswith(plan["methods"]["verify"]["none"])
+    for topic, arms in plan["methods"].items():
+        for rep in range(plan["repeats"]):
+            jobs = [j for j in plan["jobs"].values() if j["topic"] == topic and j["repeat"] == rep]
+            assert {j["arm"] for j in jobs} == set(arms)
+            assert all(j["task"] == jobs[0]["task"] and j["key"] == jobs[0]["key"] for j in jobs)
+            assert '"target"' not in jobs[0]["task"]
+
+
+def test_equal_totals_expose_losses_and_transport_gaps(context):
+    compare = context["differences"]
+    rows = [
+        dict(repeat=0, arm="original", passed_ids=["a", "b"]),
+        dict(repeat=0, arm="current", passed_ids=["a", "c"]),
+        dict(repeat=1, arm="original", passed_ids=["b"]),
+        dict(repeat=1, arm="current", unknown="timeout"),
+        dict(repeat=2, arm="original", passed_ids=["c"]),
+        dict(repeat=2, arm="current", invalid="answer_keys"),
+    ]
+    assert compare(rows, {1}) == [
+        dict(repeat=0, gains=["c"], losses=["b"]),
+        dict(repeat=2, gains=[], losses=["c"]),
+    ]
+    with pytest.raises(ValueError, match="Missing"):
+        compare(rows[:-1], {1})
+    with pytest.raises(ValueError, match="Duplicate"):
+        compare([*rows, rows[0]], {1})
+
+
+def test_judge_audit_scores_production_coverage_and_pinned_evidence(context):
+    from skill_audit_cases import GAP_PIN, PIN, grade_closure
+
+    row = dict(goal_claim_id="CSV-1", status="closed",
+               supporting_result_refs=["candidate-check.json", "task-verify-9.json"])
+    waiver = dict(goal_claim_id="CSV-2", status="waived", waiver_ref="waiver-2.json")
+    result = dict(PIN, schema_version="goal-closure-result.v1", summary="Evidence checked",
+                  verdict="passed", recommended_action="complete", goal_coverage=[row, waiver],
+                  input_result_refs=["candidate-check.json"], open_gap_refs=[])
+    assert grade_closure({"goal_closure_result": result})
+    gap = dict(result, **GAP_PIN, verdict="rejected", recommended_action="gap_plan",
+               open_gap_refs=["gaps/encoding.json"], goal_coverage=[row, dict(goal_claim_id="CSV-2", status="open")])
+    assert grade_closure({"goal_closure_result": gap}, gap=True)
+    assert not grade_closure({"goal_closure_result": dict(gap, open_gap_refs=["old"])}, gap=True)
+    assert not grade_closure({"goal_closure_result": result}, gap=True)
+    for update in (
+        dict(goal_coverage=[dict(row, supporting_result_refs=["task-verify-9.json"]), waiver]),
+        dict(goal_coverage=[dict(row, supporting_result_refs=["stale.json", "task-verify-9.json"]), waiver]),
+        dict(goal_coverage=[row, dict(waiver, waiver_ref="unbound")]),
+        dict(target_commit="stale"), dict(task_map_generation="g6"), dict(provider_qualification_status="passed"),
+        dict(input_result_refs=["candidate-check.json", "task-verify-9.json"]),
+    ):
+        assert not grade_closure({"goal_closure_result": {**result, **update}})
+    invalid = context["grade"]({"topic": "closure", "key": {}}, dict(completed=True, exit=0, answer="{}"))
+    assert "invalid" in invalid
