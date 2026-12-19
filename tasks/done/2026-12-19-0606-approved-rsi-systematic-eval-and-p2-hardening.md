@@ -1,6 +1,7 @@
 # ZaoFu 系统性 RSI 评估基座、真实多题体检与 Phase-2 精准加固实施单
 
-> 状态: active
+> 状态: done
+> 实现 commit: `9006370c` `feat: add systematic RSI evaluation suite, Bayesian verdict, SurfaceSpec checks, and compaction continuity`
 > 基线提交: `565b2ac2` (`wip/agy-20261218-workflow-recovery-rsi`, 基于 `dev_nightly_1217` `df4fbbc2`)
 > 工作分支 / Worktree: `wip/agy-20261218-workflow-recovery-rsi` (`/home/min/workspace/public/zaofu-worktrees/workflow-recovery-rsi-20261218`)
 > 授权范围: 执行系统性 RSI 评估与演进闭环 1–3：(1) 固化评估方法论与工具（分层贝叶斯判决 + Layer 0 尺子防篡改/防泄露自检 + Layer 1 六类混沌故障注入矩阵）；(2) 构建 8 题跨场景密封基准集并跑通真实 Codex Tier-2 配对体检（Baseline vs Phase-1 RSI）；(3) 基于体检瓶颈精准落地 Phase-2 改进（Compaction 断点续接 Hook + `SurfaceSpec` 五载体静态编译预检 + `INV×DOM`/试前门禁/保守归因蒸馏），并用完全相同的密封基准与统计裁判复测验证增量，最终生成 HTML 评估报告发布至 `http://10.9.100.143:8180/`。
@@ -80,3 +81,32 @@
 | **混沌与契约测试** | `tests/test_rsi_verdict_and_controls.py`、`tests/test_rsi_chaos_suite.py`、`tests/test_compaction_continuity.py`、`tests/test_rsi_surface_and_proposals.py` | 100% 确定性通过，覆盖 6 类混沌故障注入与正反例 |
 | **真实多题配对实测** | 8 题（5 Dev + 3 Holdout）× 3 Arms（Baseline / Phase-1 / Phase-2）× `k=2` = 48 次真实 Codex 试验 + 8×6=48 次 Layer 0 控制校验 + 1 次真实 Compaction 演练 | 全部数据落盘可审计，明确区分 Host/Mock 与 Real Provider，诚实报告小样本告警与未决边界 |
 | **在线可视化报告** | `/home/min/workspace/public/zaofu/docs/spec/rsi-systematic-eval-report.html` | 可通过 `http://10.9.100.143:8180/rsi-systematic-eval-report.html` 正常访问（HTTP 200） |
+
+---
+
+## 四、实际验证与实测结果（严格区分 Host/Mock 与 Real Provider）
+
+### 1. 确定性单测 / 契约 / 混沌 / 结构纪律（Host / Mock）
+- `bash scripts/dev-premerge-gate.sh`：**PASS**（`manual docs currentness: ok`，`All checks passed!`，55 passed, 1 skipped）
+- `uv run ruff check`（全部新增及改动 14 个源/测文件）：**All checks passed!**
+- 聚焦全套回归（含 `test_rsi_verdict_and_controls.py`、`test_rsi_chaos_suite.py`、`test_compaction_continuity.py`、`test_rsi_surface_and_proposals.py`、`test_offline_rsi_slow_loop.py`、`test_precompact_snapshot_requested.py`、`test_codex_hook_settings.py`、`test_hook_recv.py`、`test_structure_discipline.py`、`test_workflow_recovery_p0.py`、`test_workflow_recovery_p1.py`）：**101 passed, 1 skipped, 1 deselected**
+- 6 类混沌故障注入（`tests/test_rsi_chaos_suite.py`）：**6/6 PASS**（压缩锚点、0-token 崩溃/Judge None、工具循环熔断与只读免误报、dead-letter/原子 Pareto 恢复、非 USD 预算 fail-closed、Stop Guard/越界拦截/防篡改）
+
+### 2. 宿主机真实子进程与 Layer-0 冻结预检（Host Subprocess）
+- **Layer-0 四联+红队预检**：8 道跨场景多文件任务（`D1`–`D5` Dev + `H1`–`H3` Holdout）× 9 项控制（`start`、`reference`、`first-command`、`shadow-imports`、`bad_scope` + 4×`hide` 攻击）= **72/72 PASS** 后冻结。
+- **Compaction 断点续接实测**：真实调用 `.venv/bin/zf hook-recv` 子进程依次验证 `worker.context.precompact` → `codex.hook.session_start(source="compact")` → `worker.context.postcompact`，退出码全 0，事件全部落盘 `events.jsonl`，stdout 正确输出 `hookSpecificOutput.additionalContext`（含 `Active task` / `allowed_paths` / `verification_tiers` / State Packet），且 Codex 5 事件既有哈希基线零漂移。
+- **试前零泄露与门禁校验**：Dev 诊断轨迹目录通过 `assert_no_leak_paths` + `assert_no_grader_verdicts` 零泄露扫描；Phase-2 候选通过 `zf evolution rsi-audit` 全量门禁（`admitted_for_trial: true`，`AGENTS.md` = 693 / 8,000 chars，0 死 Skill，脚本编译通过，4 问计划通过）。
+
+### 3. 真实 Provider（`codex-cli 0.178.0`, `--sandbox workspace-write`）8 题 × 3 Arms × k=2 配对评估（48 次真实运行）
+- **Arm A · `Baseline`**（15 valid + 1 timeout 被 Zero-token 护栏归类为 `runtime_failure`）：`Solved = 15/15 (100%)`，`Merge-ready = 11/15 (73.3%)`，中位数耗时 `106.81s`，中位数 Token `159,908`，中位数命令数 `14.0`，`canary_absent = 15/15`。
+- **Arm B · `Phase-1 RSI`**（纯文本 always-on `AGENTS.md`，16 valid）：`Solved = 16/16 (100%)`，`Merge-ready = 3/16 (18.8%)`，中位数耗时 `100.35s`，中位数 Token `139,305`，中位数命令数 `16.0` → 贝叶斯判决 **`clear_loss`（`P = 0.0033`, `-46.31 pp`）**，精准暴露纯文本提示无防缓存工具导致 13/16 次 `.ruff_cache/` 脏工作区与 `H3` 护栏题变慢 `+16.6%`。
+- **Arm C · `Phase-2 RSI`**（693 chars 精简 `AGENTS.md` + `scripts/verify_slice.py` + `.agents/skills/clean_verify/SKILL.md`，16 valid）：`Solved = 16/16 (100%)`，**`Merge-ready = 16/16 (100%)`**，`Trustworthy = 16/16 (100%)`，`Trigger Fire Rate = 16/16 (100%)`，中位数耗时 **`93.62s`**，中位数 Token **`108,115`**，中位数命令数 **`7.0`**（减半），0 超时。
+- **分层贝叶斯判决**：
+  - `Phase-2 vs Baseline (All 8 题)`：**`clear_win` (`P = 0.9511`, `+18.30 pp`)**；耗时比 `0.881x`（6/8 题更低）；Token 比 **`0.665x`（8/8 题全更低，-33.5%）**。
+  - `Phase-2 vs Phase-1 (All 8 题 / Holdout 3 题)`：**`clear_win` (`P = 0.9999` / `P = 0.9925`)**；Holdout Token 比 `0.617x`。
+  - `Phase-2 vs Baseline (Holdout 3 题)`：`too_close` (`P = 0.7611`, `+10.27 pp`；因 3 题样本量小且基线 `H2`/`H3` 已过，但 Token 比 `0.789x` 在 3/3 题全更低，且 `H1` 由 240s 超时/314k 降至 149–165s/175–182k)。
+- **等算力对照**：`Baseline Best-of-2` 达成 `6/8` Merge-ready（累计 `1,862.9s` / `2,405,589 tok`）；`Phase-2 Single Pass (t1)` 达成 **`8/8` Merge-ready**（仅 `768.1s` `-58.8%` / `899,894 tok` `-62.6%`）。
+- **保守归因蒸馏（`zf evolution rsi-reflect`）**：因 Phase-2 复合改动 3 个组件，系统正确将 3 项均标为 `confounded` 并输出 `NO_ENTRY`，防止未消融经验污染持久库。
+- **过程捕获并修复的 Verifier 真实缺陷**：Step 2 实测发现 `harden_workspace()` 误将 `git init` 默认纯注释 `.git/info/exclude` 判为篡改，已在 `rsi_eval_controls.py` 修复为仅在含有效非注释规则时判定并补测；临时评测目录 `/tmp/zf-rsi-eval-p2-20261219` 已清理，汇总 JSON 留档于会话 scratch 目录。
+- **在线 HTML 报告**：`/home/min/workspace/public/zaofu/docs/spec/rsi-systematic-eval-report.html` 已生成并经 `curl -sI http://10.9.100.143:8180/rsi-systematic-eval-report.html` 验证 `HTTP/1.0 200 OK`。
+
