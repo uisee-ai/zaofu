@@ -30,6 +30,7 @@ from zf.runtime.workflow_delivery import (
 from zf.runtime.workflow_intake import build_flow_intake
 from zf.runtime.workflow_paths import project_path
 from zf.web.projections.request_util import _request_json
+from zf.web.projections.workflow_delivery import shipped_commit
 from zf.web.projections.workflow_yaml import project_workflow_yaml
 from zf.web.projections.workspace import _resolve_api_project
 from zf.runtime.workflow_git_readiness import preparation_git_diagnostics
@@ -881,6 +882,7 @@ def _workflow_request_lifecycle(
         "runtime_start_failed": start_failed and not (started or terminal or admission.get("active")),
         "terminal": terminal.type if terminal is not None else "",
         "terminal_event_id": str(terminal.id if terminal is not None else ""),
+        "shipped": shipped_commit(matched, terminal, effective_run_id),
         "run_id": effective_run_id,
         "event_count": len(matched),
         "refs": refs,

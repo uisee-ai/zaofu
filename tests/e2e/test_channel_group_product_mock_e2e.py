@@ -41,7 +41,7 @@ pytestmark = pytest.mark.mock_e2e
 def _runtime(tmp_path: Path) -> tuple[Path, EventLog, EventWriter, ControlledActionService]:
     state_dir = tmp_path / ".zf"
     state_dir.mkdir()
-    for name in ("controllers", "skills"):
+    for name in ("controllers", "yoke"):
         link = tmp_path / name
         if not link.exists():
             link.symlink_to(ROOT / name, target_is_directory=True)

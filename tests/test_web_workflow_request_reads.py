@@ -92,6 +92,41 @@ def test_start_failure_is_scoped_to_the_current_invocation_and_retry(tmp_path, m
     assert not lifecycle()["runtime_start_failed"]
 
 
+@pytest.mark.parametrize("change", [
+    "", "run", "claim", "commit", "receipt", "unsettled", "no_ship", "worker_goal", "worker_result",
+])
+def test_workflow_delivery_projects_only_the_bound_shipped_commit(tmp_path, monkeypatch, change):
+    client, state = _client(tmp_path, monkeypatch)
+    requests = state / "workflow-requests"
+    requests.mkdir()
+    identity = {"request_id": "REQ-1", "run_id": "RUN-1"}
+    (requests / "REQ-1.json").write_text(json.dumps({**identity, "status": "submitted"}))
+    writer = EventWriter(EventLog(state / "events.jsonl"), default_origin="kernel")
+    source, final = "a" * 40, "b" * 40
+    common = {**identity, "target_commit": source, "claim_id": "claim-1"}
+    delivery = ZfEvent(type="run.delivery.settled", actor="zf-cli", payload={
+        **common, "run_id": "RUN-2" if change == "run" else "RUN-1",
+        "claim_id": "other" if change == "claim" else "claim-1",
+        "ship_event_type": "ship.completed",
+        "ship_result": {"source_commit": "c" * 40 if change == "commit" else source,
+                        "target_branch": "dev", "final_commit": "" if change == "no_ship" else final},
+    })
+    if change == "worker_result":
+        delivery.origin = "worker"
+    writer.append(delivery)
+    url = "/api/projects/default/workflow-requests/REQ-1"
+    assert not client.get(url).json()["lifecycle"].get("shipped")
+    writer.append(ZfEvent(type="run.goal.completed", actor="zf-cli", origin="worker" if change == "worker_goal" else "kernel", payload={
+        **common, "delivery_status": "not_required" if change == "unsettled" else "settled",
+        "delivery_event_id": "missing" if change == "receipt" else delivery.id,
+    }))
+    result = client.get(url).json()["lifecycle"].get("shipped")
+    if change:
+        assert not result
+    else:
+        assert result == {"target_branch": "dev", "final_commit": final}
+
+
 @pytest.mark.parametrize("light", [True, False])
 def test_original_chat_can_identify_a_prepared_light_issue(tmp_path, monkeypatch, light):
     from tests import test_web_workflow_proposals as proposals

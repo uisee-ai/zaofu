@@ -1,5 +1,5 @@
 import type { WorkflowRequestDetail } from "../../api/types";
-import { stagesForCurrentFlow } from "./workflowProposalModel.js";
+import { normalizedFlowKind, stagesForCurrentFlow } from "./workflowProposalModel.js";
 
 type Row = Record<string, unknown>;
 const record = (value: unknown): Row => value && typeof value === "object" && !Array.isArray(value) ? value as Row : {};
@@ -12,7 +12,19 @@ export function planStages(detail: WorkflowRequestDetail, proposal = detail.prop
   // Never filter a prior revision through the current short flow. A removed stage must remain visible in the comparison.
   const shortFlow = proposal === detail.proposal ? record(detail.artifacts.short_flow_spec) : {};
   const flow = str(detail.result.selected_flow_family) || str(detail.result.kind);
-  return stagesForCurrentFlow(rows(record(proposal.stage_graph).nodes), shortFlow, flow, str(proposal.flow_family)).map(node => ({
+  const nodes = stagesForCurrentFlow(rows(record(proposal.stage_graph).nodes), shortFlow, flow, str(proposal.flow_family));
+  const kind = normalizedFlowKind(flow && flow !== "auto" ? flow : str(proposal.flow_family));
+  // Built-in profiles declare the discovery reader before expanding the lanes.
+  // Move it for presentation only. Custom graphs keep their declared order and edges.
+  if (["prd", "issue", "refactor"].includes(kind) && !nodes.some(node => strings(node.dependencies).length)) {
+    const review = nodes.findIndex(node => node.id === kind + "-post-verify-discovery" && node.trigger === "flow.discovery.requested");
+    const verify = nodes.findIndex(node => node.id === kind + "-lanes-verify");
+    if (review >= 0 && review < verify) {
+      const [reader] = nodes.splice(review, 1);
+      nodes.splice(verify, 0, reader);
+    }
+  }
+  return nodes.map(node => ({
     id: str(node.id),
     label: str(node.label) || str(node.name),
     roles: ordered([...strings(node.roles), str(node.role)].filter(Boolean)),

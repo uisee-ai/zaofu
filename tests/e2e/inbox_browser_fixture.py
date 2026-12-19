@@ -62,7 +62,7 @@ def main() -> None:
                 "git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                 "commit", "-qm", "test: seed the isolated inbox workflow", "--", "zf.yaml",
             ], cwd=root, check=True)
-            for name in ("controllers", "skills"):
+            for name in ("controllers", "yoke"):
                 (root / name).symlink_to(REPO / name, target_is_directory=True)
         else:
             config_path.write_text("version: '1.0'\nproject:\n  name: inbox-browser\n  state_dir: .zf\npreset: minimal\n")

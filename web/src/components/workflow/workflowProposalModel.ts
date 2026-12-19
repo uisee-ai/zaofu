@@ -152,7 +152,7 @@ export function stagesForCurrentFlow(
   return stages;
 }
 
-function normalizedFlowKind(value: string): string {
+export function normalizedFlowKind(value: string): string {
   const normalized = value.toLowerCase().replace(/[^a-z0-9]/g, "");
   if (normalized === "workflow") return normalized;
   return normalized.endsWith("flow") ? normalized.slice(0, -4) : normalized;

@@ -25,6 +25,24 @@ const detail = {
   links: {}, lifecycle: {}, operation: {}, requirement: {},
 } as unknown as WorkflowRequestDetail;
 const stages = planStages(detail);
+for (const kind of ["prd", "issue", "refactor"]) {
+  const pipeline = [
+    { id: kind + "-post-verify-discovery", trigger: "flow.discovery.requested" },
+    { id: kind + "-lanes-impl", trigger: "task_map.ready" },
+    { id: kind + "-lanes-verify", trigger: "candidate.ready" },
+    { id: kind + "-lanes-final", trigger: "flow.goal.closed" },
+  ];
+  const model = (items: typeof pipeline, family = kind) => planStages({
+    ...detail, result: { ...detail.result, kind: family },
+    proposal: { flow_family: family, stage_graph: { nodes: items } }, artifacts: {},
+  }).map(stage => stage.id);
+  const ids = pipeline.map(row => row.id);
+  check(model(pipeline).join() === [ids[1], ids[2], ids[0], ids[3]].join(), "Review the verified candidate before final judgment");
+  check(model(pipeline.slice(1)).join() === ids.slice(1).join(), "Light profiles must not gain a review");
+  check(model(pipeline, "workflow").join() === ids.join(), "Leave custom workflows and their edges alone");
+  check(model(pipeline.slice(0, 2)).join() === ids.slice(0, 2).join(), "Do not move stages without a matching verifier");
+  check(pipeline[0].id === ids[0], "Do not mutate proposal evidence");
+}
 check(stageGroups(stages).map(group => group.length).join() === "1,2,1,1", "Group only actual branches");
 check(stages.at(-1)?.dependencies.length === 0, "Do not invent a predecessor from list order");
 check(stages[3].node.dependency_failure_events?.toString() === "retry", "Retain declared failure events");

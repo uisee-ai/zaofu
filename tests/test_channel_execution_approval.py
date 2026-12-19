@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def _prepared(tmp_path: Path):
     state, writer, service, authority = _ready_prd_fixture(tmp_path, implementation_start=False)
-    for name in ("controllers", "skills"):
+    for name in ("controllers", "yoke"):
         (tmp_path / name).symlink_to(ROOT / name, target_is_directory=True)
     (tmp_path / "zf.yaml").write_text((ROOT / "zf.yaml").read_text())
     service.config = load_config(tmp_path / "zf.yaml")

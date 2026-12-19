@@ -678,6 +678,18 @@ def test_approved_prd_fast_path_skips_scan_in_preview_and_workflow_request(
         assert frozen["result"]["proposal_digest"] == r_body["proposal_digest"]
 
 
+def test_main_agent_standard_preview_follows_candidate_verification():
+    from zf.web.main_bot_workflow_preview import _build_static_graph_for_route
+
+    cfg = load_config(Path(__file__).resolve().parents[1] / "zf-prd-v5.2.yaml")
+    route = {"kind": "prd", "family": "delivery", "route_id": "delivery:prd:standard"}
+    graph = _build_static_graph_for_route(cfg, route, {"plan_mode": "task_map_only"})
+    order = ["intake", "prd-plan", "prd-lanes-impl", "prd-lanes-verify",
+             "prd-post-verify-discovery", "prd-lanes-final", "delivery"]
+    assert [node["id"] for node in graph["nodes"]] == order
+    assert [(edge["source"], edge["target"]) for edge in graph["edges"]] == list(zip(order, order[1:]))
+
+
 @pytest.mark.parametrize("writer", ["workspace_writer", "project_writer"])
 def test_main_agent_prd_reply_requires_a_bound_structured_draft(tmp_path, monkeypatch, writer):
     from zf.web.headless_agent import HeadlessTurnResult, KanbanHeadlessAgent
@@ -699,6 +711,7 @@ def test_main_agent_prd_reply_requires_a_bound_structured_draft(tmp_path, monkey
             permission_profile=kwargs["permission_profile"],
         )
         assert ('"prd_draft"' in prompt) == (kwargs["permission_profile"] != "read_only")
+        assert ("AC-01" in prompt and "AC-02" in prompt) == (kwargs["permission_profile"] != "read_only")
         return HeadlessTurnResult(
             ok=True, status="completed", backend="codex-headless", thread_id="thread-1",
             provider_session_id="provider-1", reply=reply, messages=[], usage={},

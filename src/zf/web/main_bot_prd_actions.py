@@ -39,6 +39,9 @@ def prd_turn_guidance(context: dict[str, Any], profile: str) -> list[str]:
         "and requirements are clear, respond with just one JSON object "
         '{"prd_draft":{"source_quote":"verbatim request from this turn","title":"...","markdown":"full PRD",'
         '"summary":"scope","exclusions":["..."],"acceptance":["..."],"changes":"..."}}. '
+        "In the Markdown, start each acceptance criterion with its own numbered heading "
+        "(e.g. ### AC-01 and ### AC-02). Reuse those IDs in the acceptance list. "
+        "Keep task names separate from acceptance IDs. "
         "When revising the same requirement, include revises_revision and revises_digest in prd_draft "
         "from current_prd.revision and current_prd.artifact_digest. Omit for an unrelated requirement. "
         "No PRD envelope for discussion, examples, cancellation, a file write alone, read-only turns, "
