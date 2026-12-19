@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUpRight, Check, CircleAlert, GitBranch, History, Moon, Send } from "lucide-react";
+import { ArrowUpRight, Check, CircleAlert, GitBranch, History, LockKeyhole, Moon, Orbit, Send } from "lucide-react";
 import { mbFetch } from "../../api/mainBotClient";
 import { teamRequestId, useTeamText, type SwarmLink, type SwarmTarget } from "../main-bot/useAgentTeam";
 import "../main-bot/Swarm.css";
@@ -78,34 +78,39 @@ function Roster({project, swarm, open, enabled, refresh, drafts}:{
   project:string; swarm:Swarm; open:Open; enabled:boolean; refresh:()=>Promise<void>;drafts:Map<string,string>;
 }) {
   const l=useTeamText();
-  const [board, showBoard]=useState(swarm.boards?.[0]?.phase==="pending");
   const active=swarm.members.filter(m=>last(m).active);
-  const [selected,pick]=useState(()=>{
-    const member=new URLSearchParams(window.location.search).get("member");
-    return swarm.members.find(m=>m.id===member)?.id || active[0]?.id || swarm.members[0]?.id;
-  });
+  const member=new URLSearchParams(window.location.search).get("member");
+  const linked=swarm.members.find(m=>m.id===member);
+  const [board,showBoard]=useState(!!swarm.boards?.length && !linked);
+  const [selected,pick]=useState(linked?.id || active[0]?.id || swarm.members[0]?.id);
   const person=swarm.members.find(m=>m.id===selected);
+  function openMember(id?:string) {
+    if (id && !swarm.members.some(m=>m.id===id)) return;
+    showBoard(!id);
+    if (id) pick(id);
+    const url=new URL(window.location.href);
+    if (id) url.searchParams.set("member",id);
+    else url.searchParams.delete("member");
+    url.searchParams.set("swarm",swarm.id);
+    window.history.replaceState(window.history.state,"",url);
+  }
   const status=(m:Person)=>m.pending ? l("待审批","Pending") : last(m).active ? l("执行中","Running") :
     last(m).state==="completed" ? l("休眠","Idle") : l("已中断","Interrupted");
   return <>
-    <div className="zs-line"><strong>{swarm.label}</strong>
+    <div className="zs-channel-heading"><div className="zs-line"><strong>{swarm.label}</strong>
       <span>{swarm.archived ? l("已归档","Archived") : active.length ? l("运行中","Active") : <><Moon size={13}/>{l("休眠","Idle")}</>}</span>
     </div>
-    <div className="zs-chips">
-      <button type="button" aria-pressed={!board} onClick={()=>showBoard(false)}>{l("私密追问","Private")}</button>
-      <button type="button" data-testid="swarm-board-open" aria-pressed={board} onClick={()=>showBoard(true)}>{l("共享看板","Shared board")}</button>
-    </div>
-    <div className="zs-people">{swarm.members.map(m=><button key={m.id} data-testid="swarm-member" aria-pressed={m===person}
-      onClick={()=>{
-        showBoard(false); pick(m.id);
-        const url=new URL(window.location.href);
-        url.searchParams.set("member",m.id);
-        url.searchParams.set("swarm",swarm.id);
-        window.history.replaceState(window.history.state,"",url);
-      }}>
+    <div className="zs-mode">
+      <button type="button" data-testid="swarm-board-open" aria-pressed={board} onClick={()=>openMember()}>
+        <Orbit size={15}/>{l("共享看板","Shared board")}</button>
+      <button type="button" aria-pressed={!board} onClick={()=>openMember(person?.id)} disabled={!person}>
+        <LockKeyhole size={14}/>{l("私密追问","Private")}</button>
+    </div></div>
+    {!board && <div className="zs-people">{swarm.members.map(m=><button key={m.id} data-testid="swarm-member" aria-pressed={m===person}
+      onClick={()=>openMember(m.id)}>
       <b>@{m.name}</b><small>{status(m)} · {m.history.length} {l("轮","turns")}</small>
-    </button>)}</div>
-    {board ? <SwarmBoard {...{swarm,project,enabled,refresh}}/> : person && <MemberView key={person.id} {...{person,swarm,project,open,refresh,enabled,drafts}}/>}
+    </button>)}</div>}
+    {board ? <SwarmBoard onMember={openMember} {...{swarm,project,enabled,refresh}}/> : person && <MemberView key={person.id} {...{person,swarm,project,open,refresh,enabled,drafts}}/>}
   </>;
 }
 

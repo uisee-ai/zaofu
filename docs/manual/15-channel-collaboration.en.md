@@ -205,13 +205,16 @@ recipients receive no automatic retry.
 
 ### Start a shared Swarm board
 
-1. Enter `/swarm <goal>` in Main Agent, even in a new chat. You can also ask
+1. Enter `/swarm <goal>` in Main Agent or choose **Team → New Swarm**.
+   Expand **Members and checkouts** to edit names and branches. You can also ask
    Main Agent to convene a Swarm. A reply starting with `@swarm ` offers
    **Review with Swarm**. Check the editable goal, author count, names,
    provider and checkout. **Confirm and launch** creates a Channel and
    starts planning. Each member's first turn is their assignment. You can
-   also link existing Team members to a topic and choose **Open Swarm board**.
-   Open the same board in the topic under **Swarm**, **Shared board**.
+   also link existing Team members to a topic. Choose **Open board** in
+   Team or in the parent chat's progress summary to see it beside the chat.
+   The Channel link opens the shared board when one exists. A link to a
+   specific member opens **Private** instead.
 2. Pick separate read-only members for coordination and verification. The other
    one to six members are authors. Enter the goal, exclusions and acceptance
    criteria. The goal, board replies and evidence are shared within this team.
@@ -302,12 +305,22 @@ parent chat to investigate approvals, failures or a changed checkout.
 
 Authors advance as their own dependencies finish. Each member handles one
 turn at a time. The coordinator summarizes once all current versions pass.
-The progress area shows pending stages and remaining limits. Use **Replay**
-or drag the slider to step through recorded transitions in observation order.
-Playback is local and does not pause live work or issue new requests. Older
-boards without transition data retain their post history.
+Expand **Verified** to see pending stages and remaining limits.
 
-**Reviewed** records a snapshot awaiting human acceptance. Read-only reviews
+- **Board** shows each handoff from sender to recipient. The recipient's
+  reply appears next to their avatar. Search messages or post numbers and
+  use **Filter participants** to narrow the sender and recipient. **Follow**
+  jumps to the latest post and keeps up with changes while the unfiltered
+  board is in view. Update counts apply to the current view session.
+- **Members** shows roles, latest assignments and last post numbers. Select
+  a member to inspect their conversation. Private replies stay separate.
+- **Graph** shows directed handoffs. Select a path to highlight it. Use
+  **Replay** on the board or graph and drag the slider or step through
+  recorded transitions. Playback is local and leaves dispatch unchanged.
+  Switching to **Members** returns to current status. Older boards without
+  transition data retain their post history.
+
+**Reviewed** records a snapshot awaiting human acceptance. Expand **Read full delivery** to inspect the result. Read-only reviews
 carry no independent test result. Acceptance, merging and workflow completion
 remain separate operator and kernel actions. A combined check covers the
 selected regression and records its tree and output. To hand off results, open the latest reviewed board

@@ -351,3 +351,135 @@ test("a missing business rule requires a versioned decision before replanning", 
   expect(requests[0]).not.toHaveProperty("affected");
   expect(errors).toEqual([]);
 });
+
+test("Team opens a scoped board, its handoffs and a member without submitting a turn", async ({page})=>{
+  const {errors,writes}=await installUiFixture(page);
+  const id=(testId:string)=>page.getByTestId(testId);
+  const names={PM:"Coordinator",Dev:"North",QA:"Verifier",Old:"Former"};
+  const link={id:"bound",parent:"parent",channel:"ch-orders",topic:"main",archived:"",phase:"reviewed",
+    label:"Refunds",roster:["PM","Dev","QA"]};
+  const members=link.roster.map(key=>({
+    id:key,name:names[key as keyof typeof names],role:"review",checkout_id:"linked",backend:"codex-headless",branch:"orders",
+    turns:[{turn_id:"seed-"+key,active:false,area:"board:run",created:"2026-12-15T01:00:00Z",
+      state:"completed",answer:key==="QA" ? JSON.stringify({version:"hidden-id",evidence:"Ledger reviewed"}) : "Private "+key,
+      message:"Private prompt",interactions:[]}],
+  }));
+  const board={id:"run",phase:"reviewed",mode:"ask",goal:"Review order safety",coordinator:"PM",verifier:"QA",
+    names,models:{Dev:"test-model"},retired:["Old"],summary:"Order review",reason:"",
+    posts:[
+      {number:1,sender:"PM",target:"Dev",stage:"work",state:"answered",body:"Check orders",answer:"Initial work"},
+      {number:2,sender:"Dev",target:"QA",stage:"verify",state:"answered",body:"Check the ledger",answer:"Ledger reviewed"},
+      {number:3,sender:"PM",target:"Dev",stage:"revise",state:"answered",body:"Retry",answer:"Retry was safe. ".repeat(18)},
+    ],timeline:[{number:1,state:"running",at:10},{number:1,state:"answered",at:11},
+      {number:2,state:"running",at:12},{number:2,state:"answered",at:13},{number:3,state:"answered",at:14}]};
+  await page.route("**/main-bot/overview*",r=>r.fulfill({json:{
+    default_thread_id:"parent",project_id:"ui-review",conversation_id:"kanban-agent:ui-review",
+    threads:[{thread_id:"parent",title:"Orders",has_team:true,bucket:"active"}],counts:{},child_activities:[],
+  }}));
+  await page.route("**/main-bot/threads/parent/team**",r=>{
+    expect(r.request().method()).toBe("GET");
+    return r.fulfill({json:{members,swarms:[link]}});
+  });
+  await page.route("**/main-bot/channel-teams?**",r=>r.fulfill({json:{swarms:[{
+    ...link,members:members.map(({turns,...m})=>({...m,history:turns})),boards:[board],
+  }]}}));
+  await page.goto("/?project=ui-review&page=chat");
+  await expect(id("team-summary")).toContainText("Ledger reviewed");
+  await expect(id("team-summary")).not.toContainText("hidden-id");
+  await id("summary-swarm-open").press("Enter");
+  await expect(id("swarm-workspace")).toBeVisible();
+  await expect(id("team-member")).toHaveCount(0);
+  await expect(id("swarm-board")).not.toContainText(/Private (Dev|PM|prompt)/);
+  await id("board-filter").click();
+  await page.getByLabel("From",{exact:true}).selectOption("PM");
+  await page.getByLabel("To",{exact:true}).selectOption("Dev");
+  const items=id("board-posts").locator(":scope > li");
+  await expect(items).toHaveCount(2);
+  await page.getByPlaceholder("Find posts or #").fill("#3");
+  await expect(items).toHaveCount(1);
+  await items.getByRole("button",{name:"Read more"}).click();
+  await expect(items).toContainText(board.posts[2].answer.trim());
+  await page.getByRole("button",{name:"Clear filters"}).click();
+  await expect(items).toHaveCount(3);
+  await id("board-tab-graph").press("Space");
+  const graph=id("swarm-graph");
+  await expect(graph.getByRole("img")).toBeVisible();
+  await expect(graph.locator(".zs-route")).toHaveCount(2);
+  await expect(graph.locator(".zs-route").first()).toContainText("2");
+  await graph.locator(".zs-route").first().click();
+  await expect(graph.locator(".zs-route").first()).toHaveAttribute("aria-pressed","true");
+  await page.getByRole("slider",{name:"Replay position"}).press("Home");
+  await expect(graph.locator(".zs-route")).toHaveCount(1);
+  await expect(graph).not.toContainText("Verifier");
+  await id("board-tab-posts").click();
+  await expect(items).toHaveCount(1);
+  await expect(id("board-posts")).not.toContainText("Initial work");
+  await page.getByRole("button",{name:"Next step"}).click();
+  await expect(id("board-posts")).toContainText("Initial work");
+  await id("board-tab-members").click();
+  await expect(id("replay-frame")).toHaveCount(0);
+  await expect(id("board-members").getByText("@Former")).not.toBeVisible();
+  await page.getByPlaceholder("Search members, roles or models").fill("test-model");
+  await expect(id("board-members").getByRole("button")).toHaveCount(1);
+  await id("board-members").getByRole("button",{name:"Open member conversation @North"}).press("Enter");
+  await expect(page.locator(".zt-inspector")).toContainText("Private Dev");
+  await id("main-swarm-open").click();
+  await expect(id("board-posts")).toBeVisible();
+  await id("swarm-back").click();
+  await id("team-new-swarm").click();
+  await expect(id("launch-writers")).not.toBeChecked();
+  await expect(id("launch-confirm")).toBeDisabled();
+  await id("swarm-back").click();
+  await expect(id("team-member")).toHaveCount(3);
+  expect(errors).toEqual([]);
+  expect(writes).toEqual([]);
+});
+
+test("narrow Channel follows new board posts locally and keeps private history separate",async ({page})=>{
+  const {errors,writes}=await installUiFixture(page);
+  const id=(testId:string)=>page.getByTestId(testId);
+  const channel={channel_id:"ch-orders",name:"Orders",status:"open",members:[],messages:[],seq:1};
+  const members=["PM","Dev","QA"].map(name=>({id:name,name,role:"review",branch:"review",backend:"codex-headless",
+    checkout_id:"linked",history:[{turn_id:"seed-"+name,state:"completed",active:false,answer:"Private "+name}]}));
+  const post=(number:number)=>({number,sender:"PM",target:"Dev",state:"answered",stage:"work",body:"Task "+number,answer:"Update "+number});
+  const board={id:"current",phase:"pending",mode:"ask",armed:true,goal:"Invoices",coordinator:"PM",verifier:"QA",
+    names:{PM:"PM",Dev:"Dev",QA:"QA"},posts:[post(1)]};
+  await page.route("**/channels*",r=>r.fulfill({json:{channels:[channel]}}));
+  await page.route("**/channels/ch-orders**",r=>r.fulfill({json:channel}));
+  await page.route("**/main-bot/channel-teams?**",r=>r.fulfill({json:{swarms:[{
+    id:"bound",label:"Orders",parent:"parent",archived:"",members,channel:"ch-orders",topic:"main",boards:[board],
+  }]}}));
+  await page.setViewportSize({width:390,height:844});
+  await page.goto("/?project=ui-review&page=channels&channel=ch-orders&thread=main&preview=swarm&swarm=bound");
+  await expect(id("board-follow")).toHaveAttribute("aria-pressed","false");
+  await expect(id("board-posts")).not.toContainText("Private");
+  await id("board-tab-members").click();
+  board.posts.push(post(2));
+  await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+  await expect(id("board-members")).toContainText("#2");
+  await id("board-tab-posts").click();
+  await expect(id("board-new")).toContainText("1 update");
+  await id("board-new").click();
+  await expect(id("board-new")).toHaveCount(0);
+  await id("board-follow").click();
+  await expect(id("board-follow")).toHaveAttribute("aria-pressed","true");
+  board.posts.push(...Array.from({length:12},(_,i)=>post(i+3)));
+  await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+  await expect(id("board-posts").getByText("Update 14",{exact:true})).toBeInViewport();
+  await expect(id("board-new")).toHaveCount(0);
+  await expect(id("swarm-board").evaluate(e=>e.scrollWidth<=e.clientWidth+1)).resolves.toBe(true);
+  await id("board-tab-members").click();
+  await id("board-members").getByRole("button",{name:"Open member conversation @Dev"}).click();
+  await expect(page).toHaveURL(/member=Dev/);
+  await expect(id("channel-swarm")).toContainText("Private Dev");
+  await page.reload();
+  await expect(id("channel-swarm")).toContainText("Private Dev");
+  await id("swarm-board-open").click();
+  await expect(page).not.toHaveURL(/member=Dev/);
+  board.phase="reviewed";
+  await page.reload();
+  await expect(id("board-phase")).toHaveAttribute("data-phase","reviewed");
+  await expect(id("channel-swarm")).not.toContainText("Private Dev");
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});

@@ -50,7 +50,10 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
   const [modal, show] = useState<{scope: string; value: Comparison}>();
   const [page, navigate] = useState<{scope:string; section:TeamSection}>({scope,section:"members"});
   const visit = (section:TeamSection) => {
-    if (current.current === scope) navigate({scope,section});
+    if (current.current === scope) {
+      if (section!=="members") openSwarm(undefined);
+      navigate({scope,section});
+    }
   };
   const [focus, pin] = useState({scope, member: "", turn: ""});
   const compare = (value?: Comparison) => {
@@ -68,7 +71,9 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
   const goals = useMemo(() => feed?.scope === scope ? feed.goals : [], [feed, scope]);
   const agenda = feed?.scope === scope ? feed.agenda : [];
   const active = goals.filter(g => ["repair","regression"].includes(g.phase) && (!g.paused || Date.now() >= g.expires * 1000));
-  const running = members.some(m => latest(m).active) || active.length > 0 || agenda.some(j => j.phase === "pending" && j.armed);
+  const swarms = feed?.scope===scope ? feed.swarms : [];
+  const running = members.some(m => latest(m).active) || active.length > 0 || agenda.some(j => j.phase === "pending" && j.armed)
+    || swarms.some(s=>!s.archived && s.phase==="pending");
   const ticks = JSON.stringify(active.filter(g => !g.background && (
     !members.some(m => m.id === g.member && latest(m).active) || Date.now() >= g.expires * 1000
   )).map(({id, checkout_id}) => ({id, checkout_id})));
@@ -162,19 +167,27 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
   const stop = (turn: TeamTurn) => perform(() => controlWebChatTurn(project, turn.turn_id, {
     operation: "cancel", idempotency_key: "team-stop-" + turn.turn_id, expected_attempt_id: turn.current_attempt_id,
   }));
-  return { members, swarms:feed?.scope===scope ? feed.swarms : [], goals, agenda, approvals, act, refresh, stop, running, path, project, parent,
+  return { members, swarms, goals, agenda, approvals, act, refresh, stop, running, path, project, parent,
     swarmDraft: proposal?.scope === scope ? proposal : undefined,
     openedSwarm: opened?.scope===scope ? opened.id : undefined,
     suggestSwarm: (text:string, intent:"review"|"launch"|"update"="review") => {
       if (current.current !== scope) return;
+      openSwarm(undefined);
       propose({scope, intent, text:text.trim().replace(/^[@/]swarm\s+/i,""), nonce:teamRequestId()});
+      visit("members");
+    },
+    viewSwarm: (id:string,keepDraft=false) => {
+      if (current.current !== scope) return;
+      if (!keepDraft) propose(undefined);
+      pin({scope,member:"",turn:""});
+      openSwarm(id ? {scope,id} : undefined);
       visit("members");
     },
     clearSwarmDraft: () => propose(undefined),
     compare, comparison: modal?.scope === scope ? modal.value : undefined,
     groups: feed?.scope === scope ? feed.groups : [], selection: focus.scope === scope ? focus : undefined,
     section: page.scope === scope ? page.section : "members" as TeamSection, visit,
-    focus: (member: string, turn="") => { pin({scope, member, turn}); visit("members"); },
+    focus: (member: string, turn="") => { propose(undefined); openSwarm(undefined); pin({scope, member, turn}); visit("members"); },
     busy: busy === scope, error: (problem.scope === scope && problem.message)
       || (fetchError.scope === scope ? fetchError.message : "") };
 }

@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { MarkdownText } from "../agent-session/MarkdownText";
 import { mbFetch } from "../../api/mainBotClient";
 import { teamRequestId, useTeamText } from "../main-bot/useAgentTeam";
 import type { OpenWorkflow } from "../main-bot/SwarmLinks";
 import type { Swarm } from "./ChannelSwarm";
-import { SwarmControls, SwarmGraph } from "./SwarmControls";
+import { CheckCheck, ChevronDown, CircleDot, FileText } from "lucide-react";
+import { SwarmControls } from "./SwarmControls";
+import { History, useLabels } from "./SwarmHistory";
 
 type Check = {
   path:string; command:string; blob:string; head:string; tree:string; checkout_id:string; request_id:string;
@@ -36,116 +38,6 @@ export type Board = {
     authors: Record<string,{verified:boolean; pending:string[]; revisions_left:number; interventions_left:number}>};
 };
 
-function useLabels() {
-  const l = useTeamText();
-  const labels: Record<string,string> = {
-    coordinate:l("协调求助","Escalation"), claim:l("认领协商","Negotiate"), assist:l("协作子任务","Subtask"),
-    accept:l("已认领","Claimed"), counter:l("提出替代方案","Countered"), block:l("阻塞","Blocked"),
-    guide:l("调整方案","Replanned"), offer:l("提议转交","Offered"),
-    plan:l("分工","Plan"), work:l("交付","Work"), peer:l("同伴提问","Peer question"),
-    integrate:l("整合","Integrate"), verify:l("复核","Verify"), revise:l("返工","Revise"),
-    invalid_plan:l("格式错误，已请求重新规划","Invalid JSON, requested a fresh plan"),
-    draft:l("候选稿","Candidate"), design_review:l("终稿复核","Final review"), clarify:l("待确认","Decision needed"),
-    summary:l("汇总","Summary"), queued:l("待唤醒","Queued"), reserved:l("待投递","Reserved"),
-    team_verify:l("团队集成复核","Team verification"), testing:l("正在运行集成测试","Testing combined version"),
-    paused:l("已暂停","Paused"), superseded:l("已作废","Superseded"),
-    awaiting_check:l("等待批准测试","Awaiting test approval"),
-    cancelled:l("已取消","Cancelled"), detached:l("已脱离看板，查看成员记录","Detached · See member history"),
-    running:l("运行中","Running"), answered:l("已回答","Answered"), pass:l("复核通过","Passed"),
-  };
-  return labels;
-}
-
-function Posts({board, posts, replay=false}: {board:Board; posts:Post[]; replay?:boolean}) {
-  const l=useTeamText();
-  const labels=useLabels();
-  const name = (id:string) => id ? "@"+board.names[id] : l("你","You");
-  return <ol className="zs-posts" data-testid="board-posts">{posts.map(p=>
-    <li key={p.number} data-stage={p.stage} data-state={p.state}>
-      <div className="zs-line"><b>#{p.number} {labels[p.stage]} · {name(p.sender)} → {name(p.target)}</b>
-        {p.monitor && <small>{l("监测唤醒","Monitor wake")}</small>}
-        {p.repair && <small>{p.repair==="conflict" ? l("自动介入 · 协作冲突","Automatic · conflict")
-          : l("自动介入 · 最后一次返工","Automatic · last revision")}</small>}
-        <small>{labels[p.superseded?"superseded":p.decision || p.verdict || p.state]}</small></div>
-      {p.quality?.map(msg=><p role="alert" key={msg}>{msg}</p>)}
-      {p.model && <small>{p.model}</small>}
-      {p.state==="running" && p.quiet_since && <p role="status">{l("本轮持续超过两分钟，请查看成员进度。不会重复派工。",
-        "Still running after two minutes. Inspect the member. No duplicate dispatch.")}</p>}
-      <details>
-        <summary>{p.ref ? l("回复","Reply to")+" #"+p.ref+" · " : ""}{l("任务与依据","Brief and evidence")}</summary>
-        <p>{p.body}</p>
-        {p.attempts?.map(a=><small key={a.turn}>{a.kind} · {a.turn}</small>)}
-        {p.turn_id && <small>{p.turn_id}</small>}
-        {p.evidence && <><b>{p.evidence.path} · {p.evidence.status}</b>
-          <code>{p.evidence.artifact_ref}</code><pre>{p.evidence.excerpt}</pre></>}
-        {p.version && <code>{p.version}</code>}
-        {p.delivery && <code>{p.delivery}</code>}
-        {p.head && <small>HEAD {p.head} · tree {p.tree}</small>}
-      </details>
-      {p.answer && p.stage==="draft" ? <details><summary>{l("查看候选稿","View candidate")}</summary>
-        <MarkdownText content={p.answer}/></details>
-        : p.answer && (replay || p.stage!=="summary") && <MarkdownText content={p.answer}/>}
-      {p.probes?.map((probe,i)=><div data-testid="swarm-probe" key={i}>
-        <b>{l("边界推演","Boundary analysis")} · {probe.status==="unspecified" ? l("未定义","Unspecified")
-          : probe.status==="mismatch" ? l("不符","Mismatch") : l("相符","Match")}</b>
-        <p>{probe.input}</p><p>{l("预期","Expected")} · {probe.expected}</p>
-        <p>{l("观察","Observed")} · {probe.observed}</p>
-      </div>)}
-      {p.blocking?.map((issue,i)=><div key={i} data-testid="design-blocker">
-        <b>{l("阻塞","Blocker")} {i+1} · {issue.trigger}</b>
-        <p>{issue.steps} → {issue.failure}</p>
-        <p>{l("修正","Fix")} · {issue.fix}</p><p>{l("验收","Expect")} · {issue.expected}</p>
-      </div>)}
-      {p.advice?.map((text,i)=><p key={i}>{l("建议","Suggestion")} · {text}</p>)}
-      {p.questions?.map((text,i)=><p key={i}>{l("未决","Open")} · {text}</p>)}
-    </li>)}</ol>;
-}
-
-function History({board}:{board:Board}) {
-  const l=useTeamText();
-  const labels=useLabels();
-  const [step, seek]=useState(0);
-  const [playing, play]=useState(false);
-  const events=(board.timeline || []).filter(e=>e.state!=="reserved");
-  const frame=events[step-1];
-  useEffect(()=>{
-    if (!playing) return;
-    if (step>=events.length) { play(false); return; }
-    const timer=window.setTimeout(()=>seek(i=>i+1),1000);
-    return ()=>window.clearTimeout(timer);
-  },[playing,step,events.length]);
-  const states=new Map(events.slice(0,step).map(e=>[e.number,e.state]));
-  const visible=frame ? board.posts.filter(p=>states.has(p.number)).map(p=>{
-    const state=states.get(p.number)!;
-    if (state==="answered") {
-      const boundary=p.superseded_at;
-      if (boundary!==undefined && (board.timeline || []).indexOf(frame)<boundary) return {...p,superseded:false};
-      return p;
-    }
-    // A replay frame must not show the future decision or evidence.
-    return {number:p.number, stage:p.stage, target:p.target, sender:p.sender, ref:p.ref, state,
-      body:["verify","team_verify","design_review"].includes(p.stage) ? "" : p.body};
-  }) : board.posts;
-  return <>
-    {!!events.length && <div className="zs-replay" data-testid="board-replay">
-      <div className="zs-line">
-        <button data-testid="board-play" onClick={()=>{
-          if(step===events.length || !step) seek(1);
-          play(!playing);
-        }}>{playing ? l("暂停","Pause") : l("回放","Replay")}</button>
-        <small>{frame ? step+" / "+events.length : l("当前记录","Current history")}</small>
-        {frame && <button onClick={()=>{play(false);seek(0);}}>{l("退出回放","Exit replay")}</button>}
-      </div>
-      <input aria-label={l("回放进度","Replay position")} type="range" min="1" max={events.length}
-        value={step||events.length} onChange={e=>{play(false);seek(Number(e.target.value));}}/>
-      {frame && <div data-testid="replay-frame">{new Date(frame.at*1000).toLocaleTimeString()} · #{frame.number}
-        {" "}{labels[board.posts[frame.number-1].stage]} · {labels[frame.state]}</div>}
-    </div>}
-    <SwarmGraph board={board} posts={visible}/>
-    <Posts board={board} posts={visible} replay={!!frame}/>
-  </>;
-}
-
 function Progress({board}:{board:Board}) {
   const labels=useLabels();
   const l=useTeamText();
@@ -153,17 +45,19 @@ function Progress({board}:{board:Board}) {
   const {authors,turns_left,questions_left}=board.progress;
   const list=Object.entries(authors);
   const count=list.filter(([,row])=>row.verified).length;
-  return <section className="zs-progress" data-testid="board-progress">
-    <div className="zs-line"><strong>{l("复核通过","Verified")} {count}/{list.length}</strong>
+  return <details className="zs-progress" data-testid="board-progress">
+    <summary><CheckCheck size={15}/><b>{l("复核通过","Verified")} {count}/{list.length}</b>
+      <progress max={list.length} value={count}/><ChevronDown size={14}/>
+    </summary>
+    <div className="zs-line">
       <small>{l("剩余轮次","Turns left")} {turns_left} · {l("提问","Questions")} {questions_left}</small>
     </div>
-    <progress max={list.length} value={count}/>
     {list.map(([name,row])=><div className="zs-line" key={name}>
       <b>@{name}</b><span>{row.verified && labels.pass} {[...new Set(row.pending)].map(k=>labels[k]).join(" · ")}</span>
       <small>{l("可求助","Escalations left")} {row.interventions_left} · {l("可返工","Revisions left")} {row.revisions_left}</small>
     </div>)}
     {board.phase==="pending" && <small>{l("截止","Until")} {new Date(board.expires*1000).toLocaleTimeString()}</small>}
-  </section>;
+  </details>;
 }
 
 function WorkflowHandoff({swarm,board,open}:{swarm:Swarm;board:Board;open:OpenWorkflow}) {
@@ -190,7 +84,8 @@ function WorkflowHandoff({swarm,board,open}:{swarm:Swarm;board:Board;open:OpenWo
   </details>;
 }
 
-export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, updateGoal, onStarted, onWorkflow}: {
+export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, updateGoal, onStarted, onWorkflow, onMember}: {
+  onMember?:(id:string)=>void;
   initialGoal?:string; updateGoal?:string; onStarted?:()=>void; onWorkflow?:OpenWorkflow;
   swarm: Swarm; project: string; enabled: boolean; refresh: ()=>Promise<void>;
 }) {
@@ -301,15 +196,15 @@ export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, updat
         "Select 3–8 members including two reviewers for coordination and verification.")}</p>);
   return (
     <div className="zs-scroll zs-board" data-testid="swarm-board">
-      {board && setup ? <details className="zs-new-board" open={initialGoal ? true : undefined}>
+      {board && setup && initialGoal ? <details className="zs-new-board" open={initialGoal ? true : undefined}>
         <summary>{l("发起新一轮协作","Start a new board")}</summary>
         {setup}
-      </details> : setup}
+      </details> : !board && setup}
       {error && <p role="alert">{error}</p>}
       {board && <>
 
-        <div className="zs-line">
-          <b data-testid="board-phase" data-phase={board.phase}>{running && board.clarification ? l("待确认业务规则","Decision needed")
+        <div className="zs-line zs-phase">
+          <b data-testid="board-phase" data-phase={board.phase}><CircleDot size={14}/>{running && board.clarification ? l("待确认业务规则","Decision needed")
             : running && board.pause ? l("派工已暂停","Dispatch paused")
             : running ? (board.armed ? l("协作中","Active") : l("等待重新授权","Awaiting authorization"))
             : board.phase==="reviewed" ? l("复核完成，等待人工验收","Reviewed · Awaiting acceptance")
@@ -320,8 +215,15 @@ export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, updat
             <button data-testid="board-stop" disabled={busy||!enabled} onClick={()=>void submit("stop")}>{l("停止后续派发","Stop new turns")}</button>
           </>}
         </div>
-        <p className="zs-meta">{l("团队共享","Shared with team")} · {l("协调","Coordinator")} @{board.names[board.coordinator]} · {l("复核","Verifier")} @{board.names[board.verifier]}</p>
-        <details open={running}><summary>{l("共同目标","Shared goal")}</summary><p>{board.goal}</p></details>
+        <div className="zs-overview">
+          <details className="zs-goal"><summary title={board.goal}>
+            {l("共同目标","Shared goal")}<span> · {board.goal}</span>
+          </summary>
+            <small>{l("团队共享","Shared with team")} · {l("协调","Coordinator")} @{board.names[board.coordinator]} · {l("复核","Verifier")} @{board.names[board.verifier]}</small>
+            <p>{board.goal}</p>
+          </details>
+          <Progress board={board}/>
+        </div>
         {!!board.changes?.length && <details data-testid="swarm-revisions"><summary>
           {l("目标修订","Goal revision")} · {board.revision}</summary>
           {board.changes.map((entry,i)=><div key={i}>
@@ -331,7 +233,6 @@ export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, updat
         </details>}
         {running && board.armed && !swarm.archived && enabled && <SwarmControls key={[board.id,board.pause?.turn,board.clarification?.version,board.revision,updateGoal].join("/")}
           {...{board,swarm,project,refresh,updateGoal}} done={onStarted}/>}
-        <Progress board={board}/>
         {board.reason && <p role="status">{board.reason}</p>}
         {board.mode==="ask" && <p className="zs-meta">{l("只读评审，未执行独立测试。","Read-only review. No independent tests run.")}</p>}
         {running && !board.pause && !board.clarification && board.posts.map(p=>p.state==="awaiting_check" && p.check &&
@@ -349,15 +250,23 @@ export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, updat
               {l("确认运行此版本的测试","Run test on this version")}
             </button>
           </section>)}
-        {(board.design || board.quality) && <div className="zs-line" data-testid="design-status">
+        {(board.design || board.quality) && <div className="zs-line zs-design" data-testid="design-status">
           <b>{l("终稿复核","Final review")} · {board.phase==="reviewed" ? l("通过","Passed")
             : l("尚未通过","Pending approval")}</b>
           <small>{board.profiles?.join(" · ")} {l("修正","Corrections")} {Math.max(0,board.posts.filter(p=>p.stage==="draft" && !p.superseded).length-1)}/2</small>
         </div>}
-        {board.phase==="reviewed" && board.summary && <section className="zs-summary" data-testid="board-summary"><MarkdownText content={board.summary}/></section>}
+        {board.phase==="reviewed" && board.summary && <details className="zs-summary" data-testid="board-summary">
+          <summary><FileText size={16}/>{l("查看完整交付","Read full delivery")}<ChevronDown size={15}/></summary>
+          <MarkdownText content={board.summary}/>
+        </details>}
+        <div className="zs-actions">
         {board.phase==="reviewed" && enabled && !swarm.archived && onWorkflow &&
           <WorkflowHandoff key={"handoff-"+board.id} board={board} swarm={swarm} open={onWorkflow}/>}
-        <History key={board.id} board={board}/>
+        {setup && !initialGoal && <details className="zs-new-board">
+          <summary>{l("发起新一轮协作","Start a new board")}</summary>{setup}
+        </details>}
+        </div>
+        <History key={board.id} board={board} onMember={onMember}/>
       </>}
       {swarm.boards?.slice(1).map(b=><details key={b.id}><summary>{b.goal} · {new Date(b.created).toLocaleString()}</summary>
         <p>{b.summary||b.reason}</p><History board={b}/></details>)}

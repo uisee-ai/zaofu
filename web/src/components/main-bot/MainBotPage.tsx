@@ -686,7 +686,8 @@ export function MainBotPage({
   };
 
   const newChat = <NewChatActions key={effectiveThreadId} onCreate={scope => { closeMobileList(); void handleCreateThread(scope); }} />;
-  const hasTeamSummary = team.members.length > 0 || team.groups.length > 0 || team.agenda.some(j => j.phase === "pending");
+  const hasTeamSummary = team.members.length > 0 || team.swarms.some(s => !s.archived)
+    || team.groups.length > 0 || team.agenda.some(j => j.phase === "pending");
   const hasTimeline = renderedTurns.length > 0 || delivery.items.length > 0 || !!reviews.cards || hasTeamSummary;
   const showStart = runtime && !hasTimeline && !activeTurn && !reviews.hasDock && !receipts.items.length
     && !runtime.queue?.some(item => item.conversation_id === conversationId);

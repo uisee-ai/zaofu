@@ -25,7 +25,15 @@ function assignment(member:Member) {
 const icons={goal:Wrench, interview:MessagesSquare, lesson:BookOpen, timer:CalendarClock, after:GitPullRequest,
   review:FileSearch, test:TestTube2, develop:Code2};
 
+export function SwarmAvatar({name}:{name:string}) {
+  const letters=Array.from(name);
+  const label=letters.length<=2 ? name : letters[0]+(name.match(/\d+$/)?.[0]?.slice(-1) || "");
+  const color=letters.reduce((sum,c)=>sum+c.charCodeAt(0),0)%5;
+  return <span aria-hidden="true" className="zs-avatar" data-color={color}>{label.toUpperCase()}</span>;
+}
+
 export function MemberIcon({member}:{member:Member}) {
+  if (latest(member).area?.startsWith("board:")) return <SwarmAvatar name={member.name}/>;
   const kind=assignment(member), Icon=icons[kind];
   return <span aria-hidden="true" className="zt-avatar" data-kind={kind}><Icon size={16}/></span>;
 }
@@ -82,4 +90,20 @@ export function Outcome({turn}: {turn: TeamTurn}) {
 
 export function messagePreview(text:string) {
   return text.replace(/\[([^\]\n]+)\]\((?:\/|file:\/\/)[^\n)]+\)/g,"$1").replace(/\*\*([^*]+)\*\*/g,"$1");
+}
+
+export function turnPreview(turn:TeamTurn,l:ReturnType<typeof useTeamText>) {
+  if (!turn.area?.startsWith("board:")) {
+    return messagePreview(turn.answer || (turn.purpose==="lesson" ? l("提炼已验收的经验","Extract a lesson") : turn.message));
+  }
+  const fallback=l("查看 Swarm 协作记录","See Swarm activity");
+  const text=turn.answer?.trim();
+  if (!text) return fallback;
+  if (text.startsWith("{")) {
+    try {
+      const data=JSON.parse(text);
+      return typeof data?.evidence==="string" && data.evidence.trim() ? data.evidence : fallback;
+    } catch { return fallback; }
+  }
+  return messagePreview(text).replace(/^#+\s+[^\n]+\n+/, "").split("\n")[0].replaceAll("`","");
 }

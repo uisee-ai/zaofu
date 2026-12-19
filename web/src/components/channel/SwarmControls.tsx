@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { mbFetch } from "../../api/mainBotClient";
 import { teamRequestId, useTeamText } from "../main-bot/useAgentTeam";
 import type { Board, Post } from "./SwarmBoard";
@@ -94,43 +94,4 @@ export function SwarmControls({board,swarm,project,refresh,updateGoal,done}:{
       </details>
     </>}
   </div>;
-}
-
-export function SwarmGraph({board,posts}:{board:Board;posts:Post[]}) {
-  const l=useTeamText();
-  const arrow=useId().replaceAll(":","");
-  const count=new Map<string,number>();
-  const nodes=new Set<string>();
-  for(const p of posts) {
-    const source=p.sender||"main";
-    nodes.add(source);nodes.add(p.target);
-    const k=source+" "+p.target;
-    count.set(k,(count.get(k)||0)+1);
-  }
-  const ids=[...nodes], height=Math.max(196,ids.length*30);
-  const pos=ids.map((id,i)=>{
-    const angle=2*Math.PI*i/ids.length-Math.PI/2;
-    return {id,x:166+114*Math.cos(angle),y:height/2+(height/2-23)*Math.sin(angle)};
-  });
-  const name=(id:string)=>board.names[id]||"Main";
-  return <details className="zs-graph" data-testid="swarm-graph">
-    <summary>{l("协作关系","Collaboration graph")} · {posts.length}</summary>
-    <svg viewBox={"0 0 332 "+height} role="img" aria-label={l("看板派工与交接次数","Board assignments and handoffs")}>
-      <defs><marker id={arrow} markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto" markerUnits="userSpaceOnUse">
-        <path d="M0,0 L6,3 L0,6 Z" fill="currentColor"/></marker></defs>
-      {[...count].map(([key,n])=>{
-        const [from,to]=key.split(" "),a=pos[ids.indexOf(from)],b=pos[ids.indexOf(to)];
-        const dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy)||1;
-        const gap=Math.min(.37,1/Math.max(Math.abs(dx)/41,Math.abs(dy)/17));
-        return <path key={key} d={"M"+a.x+","+a.y+" Q"+((a.x+b.x)/2-18*dy/d)+","+((a.y+b.y)/2+18*dx/d)
-          +" "+(b.x-dx*gap)+","+(b.y-dy*gap)} fill="none" stroke="currentColor" opacity=".7"
-          strokeWidth={Math.min(5,1+Math.log2(n))} markerEnd={"url(#"+arrow+")"}/>;
-      })}
-      {pos.map(({id,x,y})=><g key={id} transform={"translate("+x+" "+y+")"}>
-        <rect x="-38" y="-13" width="76" height="26" rx="7" fill="var(--surface-2)" stroke="currentColor"/>
-        <text textAnchor="middle" y="4" fontSize="11" fill="currentColor">{name(id).slice(0,9)}</text>
-      </g>)}
-    </svg>
-    {[...count].map(([key,n])=><div className="zs-line" key={key}><small>{key.split(" ").map(name).join(" → ")}</small><b>{n}</b></div>)}
-  </details>;
 }
