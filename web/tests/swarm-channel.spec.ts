@@ -89,7 +89,10 @@ test("a board shares only its goal and confirms the exact writer check", async (
   await byId("board-goal").fill(board.goal);
   const mode = byId("swarm-board").getByRole("checkbox");
   await expect(mode).not.toBeChecked();
+  await expect(byId("board-design")).toHaveValue("");
+  await byId("board-design").selectOption("risk");
   await mode.check();
+  await expect(byId("board-design")).toHaveCount(0);
   await byId("board-files").fill("contacts.py");
   await byId("board-test").fill(check.path);
   await byId("board-integration-test").fill("test_combined.py");
@@ -99,6 +102,7 @@ test("a board shares only its goal and confirms the exact writer check", async (
   expect(requests).toEqual([expect.objectContaining({...scope,action:"swarm_board_start",mode:"execute",
     coordinator:"PM",verifier:"QA",goal:board.goal,confirmed:true,
     integration_test:"test_combined.py", scopes:{Dev:{files:["contacts.py"],test:check.path}},previous:{PM:"seed-PM",QA:"seed-QA",Dev:"seed-Dev"}})]);
+  expect(requests[0]).not.toHaveProperty("design");
   expect(JSON.stringify(requests)).not.toContain("private message");
   await byId("board-confirm-test").click();
   await expect.poll(()=>requests.length).toBe(2);
@@ -216,5 +220,50 @@ test("only the latest failed synthesis exposes its recovery action in current ac
   await expect(page.getByTestId("channel-header-members")).toBeVisible();
   await expect(page.getByTestId("channel-header-failures")).toHaveCount(0);
   expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("a design candidate stays unpublished through targeted rework", async ({page})=>{
+  const {errors}=await installUiFixture(page);
+  const id=(name:string)=>page.getByTestId(name);
+  const channel={channel_id:"ch-review",name:"Review",status:"open",members:[],messages:[],seq:1};
+  const members=["PM","Dev","QA"].map(name=>({id:name,name,role:"review",checkout_id:"linked",
+    history:[{turn_id:"seed-"+name,state:"completed",active:false}]}));
+  const board={id:"board",phase:"pending",mode:"ask",design:"risk",profiles:["access"],armed:true,
+    names:{PM:"PM",Dev:"Dev",QA:"QA"},goal:"Object safety",summary:"",
+    posts:[
+      {number:1,sender:"QA",target:"PM",stage:"draft",state:"answered",answer:"Unapproved proposal"},
+      {number:2,ref:1,sender:"PM",target:"QA",stage:"design_review",state:"answered",verdict:"revise",
+       answer:"Wrong owner",blocking:[{trigger:"Other user",steps:"Read object",failure:"Data leak",
+         fix:"Check scope",expected:"Access denied"}],advice:["Shorten names"],questions:["Which region?"]},
+      {number:3,ref:2,sender:"QA",target:"PM",stage:"draft",state:"running",body:"Repair access"}],
+    timeline:[{number:1,state:"answered",at:1},{number:2,state:"running",at:2},{number:2,state:"answered",at:3}]};
+  const requests:Record<string,unknown>[]=[];
+  await page.route("**/channels*",r=>r.fulfill({json:{channels:[channel]}}));
+  await page.route("**/channels/ch-review**",r=>r.fulfill({json:channel}));
+  await page.route("**/main-bot/channel-teams?**",r=>r.fulfill({json:{swarms:[{
+    id:"bound",label:"Review",channel:"ch-review",topic:"main",parent:"parent",archived:"",members,
+    boards:requests.length?[board]:[],
+  }]}}));
+  await page.route("**/main-bot/threads/parent/team",r=>{
+    requests.push(r.request().postDataJSON());
+    return r.fulfill({json:{ok:true,board}});
+  });
+  await page.goto("/?project=ui-review&page=channels&channel=ch-review&thread=main&preview=swarm&swarm=bound");
+  await id("swarm-board-open").click();
+  await id("board-design").selectOption("risk");
+  await id("board-goal").fill(board.goal);
+  await id("board-start").click();
+  await expect(id("design-status")).toContainText("1/2");
+  expect(requests).toEqual([expect.objectContaining({mode:"ask",design:"risk",verifier:"QA",coordinator:"PM"})]);
+  await expect(id("design-blocker")).toContainText("Access denied");
+  await expect(id("board-posts")).toContainText("Shorten names");
+  await expect(id("board-posts")).toContainText("Which region?");
+  await expect(id("swarm-workflow")).toHaveCount(0);
+  await expect(id("board-summary")).toHaveCount(0);
+  await id("board-play").click();
+  await id("board-play").click();
+  await expect(id("design-blocker")).toHaveCount(0);
+  expect(requests).toHaveLength(1);
   expect(errors).toEqual([]);
 });

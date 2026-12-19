@@ -24,6 +24,7 @@ def board(lab, monkeypatch, request):
     client, initial, _, cwd = lab
     combined = getattr(request, "param", "") == "combined"
     writing = getattr(request, "param", "") == "write" or combined
+    design = getattr(request, "param", "") == "design"
     negotiate = getattr(request, "param", "") == "negotiate"
     coordinator_awake = threading.Event()
     other = next(t for t in checkout_catalog(cwd)["worktrees"] if not t["linked"])
@@ -109,6 +110,20 @@ def board(lab, monkeypatch, request):
             first = not writing and not negotiate and sum(c[0] == "verify" for c in calls) == 1
             answer = json.dumps(dict(version=version, verdict="revise" if first else "pass",
                                      evidence="Exercise a sparse ID." if first else "ID 2 then 3."))
+        if design:
+            if stage == "plan":
+                answer = json.dumps(dict(assignments={"Arch": "retry", "Dev": "visibility"}, profiles=["access"]))
+            if stage in ("work", "revise", "integrate"):
+                answer = json.dumps(dict(rule="private", invariant="one", counterexample="retry",
+                                         decision="dedup", acceptance="one row", assumption="known user"))
+            if stage == "draft":
+                answer = "fixed only" if "Blockers:" in prompt else "first draft"
+            if stage == "design_review":
+                version = re.findall(r"Version: (sha256:[a-f0-9]+)", prompt)[-1]
+                reject = "first draft" in prompt
+                finding = dict(trigger="retry", steps="create twice", failure="duplicate", fix="key", expected="one")
+                answer = json.dumps(dict(version=version, verdict="revise" if reject else "pass",
+                                         evidence="replayed request", blocking=[finding] if reject else []))
         return HeadlessTurnResult(ok=True, status="completed", backend="codex-headless", thread_id=thread_id,
                                   provider_session_id="session-" + who, reply=answer, messages=[], usage={})
 
@@ -160,9 +175,32 @@ def test_board_handoff_rework_and_recovery(board):
     assert all(p["mode"] == "ask" for p in run["posts"])
 
 
+@pytest.mark.parametrize("board", ["design"], indirect=True)
+def test_design_board_publishes_reviewed_text_without_extra_summary(board):
+    client, start, scope, calls, ticks, _ = board
+    start["design"] = "risk"
+    result = client.post(TEAM, json=start)
+    assert result.is_success, result.text
+    assert client.post(TEAM, json=dict(start, design="review")).status_code == 409
+    for _ in range(200):
+        if not ticks[-1]():
+            break
+        time.sleep(0.05)
+    run = _read(client, scope)
+    assert run["phase"] == "reviewed", run["reason"]
+    assert run["profiles"] == ["access"] and run["summary"] == "fixed only"
+    assert [c[:2] for c in calls[-4:]] == [("draft", "PM"), ("design_review", "QA")] * 2
+    assert all(p["mode"] == "ask" for p in run["posts"])
+    a, b, c, d = run["posts"][-4:]
+    assert b["version"] != d["version"] and b["blocking"][0]["fix"] == "key"
+    assert a["answer"] in b["body"] and "duplicate" in c["body"]
+    assert run["summary"] == c["answer"] and c["answer"] in d["body"]
+    assert not ticks[-1]() and client.post(TEAM, json=start).json()["replayed"]
+
+
 def test_board_requires_authority_and_stops(board):
     client, start, scope, calls, ticks, _ = board
-    for change in (dict(confirmed=False), dict(mode="write"), dict(verifier=start["coordinator"]),
+    for change in (dict(design="other"), dict(mode="execute", design="risk"), dict(confirmed=False), dict(mode="write"), dict(verifier=start["coordinator"]),
                    dict(previous={}), dict(topic="elsewhere")):
         assert client.post(TEAM, json={**start, **change}).status_code == 409
     result = client.post(TEAM, json=start).json()["board"]

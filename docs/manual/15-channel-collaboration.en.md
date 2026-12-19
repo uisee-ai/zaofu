@@ -274,6 +274,58 @@ existing preview with the board and final turn references. Preparing a plan
 and approving execution are separate actions. This passes text only and
 does not transfer files, private chats, approvals or verification status.
 
+### Choose a design review
+
+The **Read-only method** selector applies to one board. **Standard summary**
+retains the original flow. The coordinator combines the reviewed contributions.
+**Design · final review** adds an independent check of the entire candidate
+against the goal. **Design · risk assignments and final review** also asks the
+coordinator to select one or two relevant profiles covering transactions,
+access, time, delivery or product behavior. Authors own distinct risks and
+report rules, invariants, counterexamples, decisions, observable checks and
+assumptions. The coordinator receives those fields in full. Shorten the scope
+if the complete evidence cannot fit in a review turn.
+
+Reviewers can record suggestions and open questions alongside a pass. A
+blocker needs a trigger, steps, wrong outcome, fix and observable expected
+result. The coordinator can correct the complete design twice within the
+existing board budget. A stale decision, malformed response or remaining
+blocker stops publication. Expand **View candidate** to inspect earlier
+drafts. Only the exact candidate approved by the verifier becomes the
+summary available to Workflow. Design review provides no execution evidence.
+
+### Compare design outputs
+
+Before running a comparison, freeze the case prompts, twenty checks and three
+additional failure probes per case. Use the same model, effort, length guidance
+and timing boundaries. Save a local JSON manifest with a `spec` object
+containing `arms` and `cases` as lists of names and `repeats` as a positive
+integer. In `trials`, record each `arm`, `case`, one-based `repeat`, elapsed
+`seconds` and either the published `answer` or a `failure` description.
+Count failed trials and keep environment setup failures separately.
+
+```sh
+python scripts/eval_swarm_design.py blind manifest.json private.json packet.json
+python scripts/eval_swarm_design.py score grades.json private.json scores.json
+```
+
+Give the reviewer the shuffled packet and case rubric. Keep `private.json`
+separate until the grades are complete. Create one grade per response with
+its `id`, `digest`, a `reason`, a `critical` counterexample (empty string
+when none), and binary strings `checks` and `probes` in rubric order.
+Use integer ratings from 0 (missing or incorrect) to 5 (fully supported) in
+`scores`. The fields `requirements`, `architecture` and `failure_modes`
+each carry 20 points, `feasibility` and `testability` carry 15 each, and
+`simplicity` carries 10. Separate unstated scope from genuine counterexamples.
+A demonstrated critical defect vetoes the result. Compare coverage and
+weighted quality on completed designs alongside completion, average time
+and effective points per attempt, with zero effective points for a veto
+or missing answer. Provide an optional `held_out` list in `spec` to separate
+novel cases. The target checks use at least 95% coverage and two thirds of
+additional probes on completed reference cases. Across all cases they require
+zero critical vetoes, at least 90% completion and mean elapsed time no greater
+than 130% of the first arm's mean.
+
 ## 7. PRD Finalize And Owner Authority
 
 ```text

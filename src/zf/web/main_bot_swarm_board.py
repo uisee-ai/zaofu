@@ -85,6 +85,9 @@ def _start(ctx: Any, project: str, parent: str, link: dict, body: dict, ident: s
     mode = _field(body, "mode")
     if mode not in {"ask", "execute"}:
         raise ValueError("Choose read-only or isolated execution.")
+    design = body.get("design", "")
+    if design not in ("", "review", "risk") or (design and mode != "ask"):
+        raise ValueError("Design review is available only on read-only boards.")
     binding = {}
     writers = {mid for mid, member in members.items() if member["role"] != "review" and mode == "execute"}
     scopes = body.get("scopes", {})
@@ -115,6 +118,8 @@ def _start(ctx: Any, project: str, parent: str, link: dict, body: dict, ident: s
                coordinator=coordinator, verifier=verifier, names={k: m["name"] for k, m in members.items()},
                authors=[mid for mid in members if mid not in (coordinator, verifier)], verified={},
                binding=binding, phase="pending", posts=[], reason="", summary="")
+    if design:
+        run["design"] = design
     if test := integration_test(ctx, binding, body.get("integration_test", "")):
         run["integration"] = test
     enqueue(run, "plan", "", coordinator, run["goal"])
