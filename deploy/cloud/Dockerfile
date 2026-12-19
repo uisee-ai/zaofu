@@ -20,7 +20,6 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 WORKDIR /opt/zaofu
 COPY pyproject.toml uv.lock README.md ./
 COPY src/ ./src/
-COPY skills/ ./skills/
 COPY channel_roles/ ./channel_roles/
 COPY yoke/ ./yoke/
 COPY controllers/ ./controllers/

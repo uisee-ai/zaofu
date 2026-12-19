@@ -185,7 +185,7 @@ def prepare(output: Path) -> None:
             runtime['profile_sources'] = [str(repo / ref) for ref in runtime['profile_sources']]
             runtime['project'] = {'name': run_id, 'state_dir': '.zf-eval', 'scripts': {'setup': 'bash scripts/setup-worktree.sh'}}
             runtime['session'] = {'tmux_session': session}
-            runtime['skill_sources'] = [{'name': 'zaofu-skills', 'path': str(repo / 'skills'), 'mode': 'readonly'}]
+            runtime['skill_sources'] = [{'name': 'zaofu-skills', 'path': str(repo / 'yoke'), 'mode': 'readonly'}]
             runtime['runtime'] = {'run_manager': {'resident_agent': {'enabled': False}}, 'autoresearch_resident': {'enabled': False}, 'feishu_inbound': {'enabled': False}}
             for role in runtime.get('roles', []):
                 role.update(model='gpt-6-astra', model_reasoning_effort='medium', transport='tmux')

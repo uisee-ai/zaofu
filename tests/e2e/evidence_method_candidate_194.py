@@ -25,7 +25,7 @@ ADDITION = "\n逐项分别记录主张真假与证据充分性；目标/计划�
 
 def evaluate(root: Path, train_path: Path, *, resume_results=False):
     root.mkdir(parents=True, exist_ok=resume_results)
-    base = Path("skills/zf-evidence-synthesis/SKILL.md").read_text()
+    base = (Path(__file__).resolve().parents[2] / "yoke/zf-evidence-synthesis/SKILL.md").read_text()
     candidate = base + ADDITION
     (root / "candidate.md").write_text(candidate)
     (root / "base.md").write_text(base)

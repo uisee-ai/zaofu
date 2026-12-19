@@ -237,7 +237,7 @@ def test_invalid_skill_frontmatter_is_reported(tmp_path: Path):
 
 
 def test_prod_verify_and_judge_skill_activation_boundaries():
-    root = Path(__file__).resolve().parents[1] / "skills"
+    root = Path(__file__).resolve().parents[1] / "yoke"
     judge = read_skill_metadata(
         root / "zf-goal-closure-judge-contract" / "SKILL.md",
         expected_name="zf-goal-closure-judge-contract",

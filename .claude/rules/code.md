@@ -5,7 +5,6 @@ paths:
   - "web/**"
   - "scripts/**"
   - "yoke/**"
-  - "skills/**"
   - "pyproject.toml"
   - "zf.yaml"
 ---
@@ -30,7 +29,7 @@ paths:
 ## Skills and instructions
 
 - Follow the shared language rules in AGENTS.md. Test descriptions and bodies separately on matched Chinese and English tasks. Include unrelated requests for optional methods.
-- Edit sources in `yoke/` and sync only published mirrors. Check parity and keep `skills/` for compatibility links.
+- Edit sources in `yoke/` and sync only published mirrors. Check mirror parity.
 - Inspect what the client actually exposes. Names and paths may appear without descriptions. Catalog visibility does not prove a read or correct use. Follow required and explicit bindings. Load optional methods when useful.
 - New task and stage bindings require declared methods. Optional role methods stay on demand. Channel delivery follows the member snapshot and stage. Methods grant no authority. Follow the target project's conventions.
 - Edit the managed Worker Protocol in `src/zf/core/agents_md.py` only. Regenerate with `zf update agents-md --write` and verify with `zf update agents-md --check`. Never edit between `ZF:START` and `ZF:END`.

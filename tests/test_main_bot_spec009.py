@@ -360,7 +360,7 @@ def test_approved_prd_fast_path_skips_scan_in_preview_and_workflow_request(
     template = "zf-prd-light-v5.2.yaml" if light else "zf.yaml"
     (root / "zf.yaml").write_text((repo_root / template).read_text(encoding="utf-8"), encoding="utf-8")
     (root / "controllers").symlink_to(repo_root / "controllers")
-    (root / "skills").symlink_to(repo_root / "skills")
+    (root / "yoke").symlink_to(repo_root / "yoke")
     markdown = (
         "# Fast Path Library PRD\n\n"
         "change_surface: library\n\n"

@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from typing import Any, Mapping
 
+from zf.core.skills.provenance import COMPANION_METHODS
+from zf.core.skills.publication import read_publication
 from zf.core.workflow.generic_workflow import (
     COMPLETION_PROFILES,
     REGISTERED_OPERATIONS,
@@ -70,8 +72,15 @@ def admission_catalog(config: Any, project_root: Path) -> dict[str, Any]:
                 for item in raw_skills
                 if str(item).strip()
             )
-    for skill_path in Path(project_root).glob("skills/*/SKILL.md"):
-        skills.add(skill_path.parent.name)
+    root = Path(project_root)
+    publication = read_publication(root)
+    for folder in ("skills", "yoke"):
+        for path in (root / folder).glob("*/SKILL.md"):
+            name = path.parent.name
+            if folder == "yoke" and publication is not None and name in COMPANION_METHODS and name not in publication:
+                continue
+            if path.is_file():
+                skills.add(name)
     execution = execution_profile_catalog_projection(config)
     from zf.runtime.workflow_registered_controller import controller_catalog
     from zf.runtime.workflow_proposal_projection import completion_profile

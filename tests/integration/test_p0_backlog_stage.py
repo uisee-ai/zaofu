@@ -223,7 +223,7 @@ def test_orchestrator_briefing_teaches_backlog_synthesis():
 def test_orchestrator_role_context_skill_has_stage_routing(tmp_path: Path):
     """An OA worker can follow the legacy reference from its deployed bundle."""
     name = "zf-yoke-orchestrator-role-context"
-    source = Path(__file__).resolve().parents[2] / "skills" / name
+    source = Path(__file__).resolve().parents[2] / "yoke" / name
     shutil.copytree(source, tmp_path / "skills" / name)
     role = RoleConfig(name="orchestrator", backend="codex", skills=[name])
     config = ZfConfig(project=ProjectConfig(name="legacy", state_dir="state"), roles=[role])
@@ -248,7 +248,7 @@ def test_backlog_synthesis_skill_exists_and_has_frontmatter():
     """S1: the new backlog-synthesis skill exists with correct frontmatter."""
     src = (
         Path(__file__).resolve().parents[2]
-        / "skills/zf-harness-backlog-synthesis/SKILL.md"
+        / "yoke/zf-harness-backlog-synthesis/SKILL.md"
     )
     assert src.exists(), "S1: skill file missing"
     text = src.read_text(encoding="utf-8")

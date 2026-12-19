@@ -26,7 +26,7 @@ Add explicit `--tests` for uncovered callers or shared boundaries. Use scenario
 commands directly for an unchanged checkout. Follow the repository's release
 and premerge tiers. Separate environment failures from product failures.
 
-For a verdict, apply `skills/zf-harness-verification-checklist/SKILL.md` to the
+For a verdict, apply `yoke/zf-harness-verification-checklist/SKILL.md` to the
 original criteria. Report the target, commands, exit codes, evidence and gaps.
 Do not infer delivery from a green subset or emit events in maintenance sessions.
 

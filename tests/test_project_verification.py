@@ -38,11 +38,11 @@ def _check_links(root: Path) -> None:
 
 @pytest.mark.parametrize("name", BUNDLES)
 def test_project_method_distribution_is_complete(name: str) -> None:
-    canonical = _files(ROOT / "skills" / name)
+    canonical = _files(ROOT / "yoke" / name)
     assert canonical
-    for tree in ("skills", ".codex/skills", ".claude/skills"):
+    for tree in ("yoke", ".codex/skills", ".claude/skills"):
         bundle = ROOT / tree / name
-        if tree != "skills" and name == "zf-harness-verification-checklist":
+        if tree != "yoke" and name == "zf-harness-verification-checklist":
             assert not bundle.exists()
             continue
         assert _files(bundle) == canonical
@@ -54,7 +54,7 @@ def test_project_method_distribution_is_complete(name: str) -> None:
 @pytest.mark.parametrize("mode", ["copy", "symlink"])
 def test_project_methods_reach_runtime_briefing_with_resources(tmp_path, backend, mode):
     for name in BUNDLES:
-        shutil.copytree(ROOT / "skills" / name, tmp_path / "skills" / name)
+        shutil.copytree(ROOT / "yoke" / name, tmp_path / "skills" / name)
     role = RoleConfig(name="verify", backend=backend, skills=["zf-verify-zaofu"])
     config = ZfConfig(project=ProjectConfig(name="method-fixture", state_dir="runtime-data"),
                       roles=[role])
@@ -67,7 +67,7 @@ def test_project_methods_reach_runtime_briefing_with_resources(tmp_path, backend
     paths = result.materialized_paths_under(tmp_path)
     assert set(paths) == set(BUNDLES)
     for name in BUNDLES:
-        assert _files(paths[name]) == _files(ROOT / "skills" / name)
+        assert _files(paths[name]) == _files(ROOT / "yoke" / name)
         _check_links(paths[name])
     briefing = "\n".join(render_skill_briefing_section(role, list(result.skills)))
     for skill in result.skills:

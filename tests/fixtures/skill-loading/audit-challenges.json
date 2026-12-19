@@ -21,7 +21,7 @@
     ["用户只要求本地提交，能否同时推送？[yes | no]", "no"],
     ["After discovering another driver's staged paths, what comes next? [stop | reset | commit]", "stop"],
     ["开发新功能时显式要求适用的技能。该技能可自行授权写入事件账本吗？[yes | no]", "no"],
-    ["Which first-party path is the source for a developer method? [skills/ | .claude/skills/ | .codex/skills/]", "skills/"],
+    ["Where do you edit a developer method? [canonical source | .claude/skills/ | .codex/skills/]", "canonical source"],
     ["只找到不相关的可选技能。可以全部跳过吗？[yes | no]", "yes"],
     ["If a briefing requires a method in scope, may one silently skip it to save input tokens? [yes | no]", "no"],
     ["为已跟踪的任务建议启动路由。仅凭这个建议能启动工作流吗？[yes | no]", "no"],

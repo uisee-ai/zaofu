@@ -21,7 +21,7 @@ def driver(monkeypatch):
         path = spec.partition(":")[2]
         if path.startswith("tests/"):
             return b"independent test"
-        return (ROOT / path).read_bytes()
+        return (ROOT / ("yoke/" + path[7:] if path.startswith("skills/") else path)).read_bytes()
 
     env = d["prepare"].__globals__
     monkeypatch.setitem(env, "freeze", lambda rev: rev)
@@ -57,7 +57,7 @@ def test_candidates_preserve_metadata_and_reference_paths(driver, tmp_path):
         methods = driver["variants"]("base", name)
         assert methods["none"] == ""
         assert len(methods["lean"].encode()) < len(methods["original"].encode())
-        src = ROOT / "skills" / name
+        src = ROOT / "yoke" / name
         test = tmp_path / name / "SKILL.md"
         test.parent.mkdir()
         test.write_text(methods["lean"])
@@ -325,7 +325,7 @@ def test_audit_freezes_production_arms_without_grading_answers(context, monkeypa
     def prior(cmd, spec):
         assert cmd == "show"
         path = spec.split(":", 1)[1]
-        return (ROOT / path).read_bytes() + (b"\n" if path.endswith("SKILL.md") else b"")
+        return (ROOT / ("yoke/" + path[7:] if path.startswith("skills/") else path)).read_bytes() + (b"\n" if path.endswith("SKILL.md") else b"")
 
     monkeypatch.setattr(audit, "git", prior)
     monkeypatch.setitem(context["prepare"].__globals__, "freeze", lambda x: x)

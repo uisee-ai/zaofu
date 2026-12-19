@@ -108,11 +108,11 @@ def test_reject_mislabeled_target_mode_and_common_identity(comparison):
 def test_default_loading_trial_uses_published_role_methods():
     root = Path(__file__).resolve().parents[1]
     suite = json.loads((root / "tests/fixtures/skill-loading/task-verify.json").read_text())
-    published = json.loads((root / "skills/publication.json").read_text())["role_or_on_demand"]
+    published = json.loads((root / "yoke/publication.json").read_text())["role_or_on_demand"]
     assert suite["skill"] not in suite["support"]
     for name in [suite["skill"], *suite["support"]]:
         assert name in published
-        assert (root / "skills" / name / "SKILL.md").is_file()
+        assert (root / "yoke" / name / "SKILL.md").is_file()
     assert {case["route"] for case in suite["cases"]} == {"required", "optional", "forbidden"}
 
 

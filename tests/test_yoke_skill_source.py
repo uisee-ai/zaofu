@@ -18,16 +18,14 @@ from zf.web.main_bot_skills import skill_catalog
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_repository_keeps_only_relative_compatibility_links():
+def test_repository_has_one_physical_skill_catalog():
     publication = read_publication(ROOT)
     assert publication
-    for entry in (ROOT / "skills").iterdir():
-        if entry.name.startswith(".") or entry.name == "__pycache__":
-            continue
-        assert entry.is_symlink() and entry.readlink() == Path("../yoke") / entry.name
-        assert entry.exists() and (entry.name in publication or entry.name in {"INDEX.md", "publication.json"})
-    assert (ROOT / "skills/zf-cr/SKILL.md").samefile(ROOT / "yoke/zf-cr/SKILL.md")
-    assert all(not (ROOT / "yoke" / name).is_symlink() for name in publication)
+    legacy = ROOT / "skills"
+    assert not legacy.exists() and not legacy.is_symlink()
+    packages = {p.parent.name for p in (ROOT / "yoke").glob("*/SKILL.md") if p.is_file()}
+    assert packages == set(publication) | provenance.COMPANION_METHODS
+    assert not any(p.is_symlink() for p in (ROOT / "yoke").rglob("*"))
     for backend in ("codex", "claude-code"):
         catalog = skill_catalog(ROOT, backend)
         assert {item["id"] for item in catalog} == set(publication)
@@ -153,10 +151,17 @@ def test_pinned_catalog_reads_and_exports_both_git_layouts(tmp_path: Path):
         assert json.loads(trials["git"]("show", f"{ref}:skills/publication.json")) == manifest
         exported = tmp_path / folder
         exported.mkdir()
-        selected = ["skills", "yoke"] if folder == "yoke" else ["skills"]
-        trials["extract"](ref, exported, selected)
+        trials["extract"](ref, exported, ["skills", "yoke"])
         assert (exported / "skills/review/SKILL.md").read_text() == folder
         assert not any(p.is_symlink() for p in exported.rglob("*"))
+    for name in ("review", "publication.json"):
+        (repo / "skills" / name).unlink()
+    git("add", "-u", "--", "skills/review", "skills/publication.json")
+    current = tmp_path / "current"
+    current.mkdir()
+    trials["extract"](git("write-tree"), current, ["skills", "yoke"])
+    assert (current / "yoke/review/SKILL.md").read_text() == "yoke"
+    assert not (current / "skills").exists()
     (repo / "yoke/review/bad").symlink_to("outside")
     git("add", "--", "yoke/review/bad")
     with pytest.raises(ValueError, match="linked code"):

@@ -182,7 +182,7 @@ uv run zf evolution skill-maintenance-propose \
 自进化可以自动撤销 `canary_active` overlay，使后续 dispatch 不再加载 Candidate；role、
 task family 与 cohort 均须匹配，当前 dispatch 的 cohort 使用精确 Task ID。它不会
 修改已经启动的 Provider context。Autoresearch 可生成 `optimize/replace/merge/deactivate`
-proposal，但 canonical `skills/` 的优化、替换、禁用或删除必须由 owner 批准、校验精确
+proposal，但 canonical `yoke/` 的优化、替换、禁用或删除必须由 owner 批准、校验精确
 source currentness，并同步 `.codex/skills/` 与 `.claude/skills/`。当前没有“Agent 自行卸载
 源码 Skill”的合法路径。
 
@@ -207,7 +207,7 @@ Optimizer campaign 使用互斥的 Train、Selection、Test：
 
 - Optimizer Agent 只读取 current Skill、Train evidence、failure clusters 和 rejection buffer；
 - Selection evaluator 只用于逐步选择，并必须绑定精确 split、generation 和 case result refs；
-- Test 保持 sealed，只用于最终 179 adoption proof；best candidate 不会直接写入 `skills/`。
+- Test 保持 sealed，只用于最终 179 adoption proof；best candidate 不会直接写入 `yoke/`。
 
 生产闭环由 Autoresearch resident 执行 proposal-only Agent request，sealed evaluator 发布
 Selection，Run Manager 校验 currentness 并结算。常用恢复/运维入口：
@@ -279,7 +279,7 @@ candidate -> validated -> approved -> canary_active -> active_retained
                   任一阶段可因证据不足、负迁移、冲突或 policy 变化 -> revoked
 ```
 
-Evolution Coordinator 不会自主编辑源码、`zf.yaml`、`skills/` 或普通 Memory。Skill retain
+Evolution Coordinator 不会自主编辑源码、`zf.yaml`、`yoke/` 或普通 Memory。Skill retain
 只能通过显式 `skill-source-apply` owner action 写入 canonical source；对象特定 apply owner
 必须提供 immutable receipt，状态转换使用 revision/CAS 保护。
 

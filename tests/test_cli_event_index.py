@@ -11,7 +11,7 @@ from tests.test_cli_events import _init_with_state_dir
 
 def test_fresh_probe_skill_locates_current_reader_even_when_task_id_is_empty(tmp_path, monkeypatch, capsys):
     root = Path(__file__).resolve().parents[1]
-    procedure = root / "skills/zf-harness-verification-checklist/references/fresh-candidate-probe.md"
+    procedure = root / "yoke/zf-harness-verification-checklist/references/fresh-candidate-probe.md"
     _init_with_state_dir(tmp_path, monkeypatch)
     state = tmp_path / "runtime-state"
     log = EventLog(state / "events.jsonl")

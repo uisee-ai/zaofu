@@ -150,7 +150,7 @@ def test_quality_requires_independent_paired_receipts(tmp_path):
 def test_quick_change_role_lenses_and_synthesis_survive_projection():
     from zf.runtime.channel_method_policy import _QUALIFIED
 
-    source = Path(__file__).resolve().parents[1] / "skills/zf-channel-quick-change/SKILL.md"
+    source = Path(__file__).resolve().parents[1] / "yoke/zf-channel-quick-change/SKILL.md"
     method = " ".join(source.read_text().split())
     assert all(s in method for s in ("ownership boundary", "counterexample", "minimal pair",
                                      "absent, malformed and conflicting", "unresolved", "acceptance_criteria",
@@ -272,7 +272,7 @@ def test_quick_change_projection_matches_experiment_and_preserves_previous_snaps
 
     root = Path(__file__).resolve().parents[1]
     ref = "skills/zf-channel-quick-change/SKILL.md"
-    source = (root / ref).read_text()
+    source = (root / "yoke" / Path(ref).relative_to("skills")).read_text()
     current = dict(logical_ref=ref, content=source, sha256=hashlib.sha256(source.encode()).hexdigest())
     selected = project_selected_guidance([current], {ref}, blind=True, triggers={})[0]
     study = runpy.run_path(str(root / "scripts/eval-skill-ablation.py"))

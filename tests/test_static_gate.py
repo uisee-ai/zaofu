@@ -538,7 +538,7 @@ def test_grep_static_gate_failed_in_triage_triggers():
 def test_design_handoff_skill_exists():
     src = (
         Path(__file__).resolve().parents[1]
-        / "skills/zf-harness-design-handoff/SKILL.md"
+        / "yoke/zf-harness-design-handoff/SKILL.md"
     )
     assert src.exists()
     text = src.read_text(encoding="utf-8")

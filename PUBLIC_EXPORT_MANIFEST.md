@@ -48,7 +48,7 @@ The current GitHub dev publication permits only `docs/manual/` under the root `d
   state, caches, and local env files
 - all `docs/` subtrees except `docs/manual/` and `docs/releases/`
 - `backlogs/`, `tasks/`, `prompt/`, `prompts/`, `ideas/`, `reports/`, `slides/`
-- project-specific `skills/cangjie-*`
+- project-specific `yoke/cangjie-*` and legacy `skills/cangjie-*`
 
 ## Required Manual Checks Before Publishing
 

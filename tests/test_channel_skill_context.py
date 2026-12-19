@@ -97,7 +97,7 @@ def test_project_owned_skill_and_legacy_empty_refs_remain_supported(tmp_path):
 ])
 def test_canonical_quotation_method_reaches_actual_typed_provider_prompt(tmp_path, monkeypatch, skill, refs):
     root = Path(__file__).resolve().parents[1]
-    path = root / "skills" / skill / "SKILL.md"
+    path = root / "yoke" / skill / "SKILL.md"
     body = path.read_text()
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     channel = {"channel_id": "ch", "messages": [{"message_id": "trigger", "thread_id": "main",

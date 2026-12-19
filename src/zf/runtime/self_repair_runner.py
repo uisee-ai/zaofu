@@ -178,6 +178,7 @@ def dispatch_pending_self_repairs(
             continue
         briefing = build_repair_briefing(
             req,
+            worktree=worktree,
             repair_contract=repair_contract,
             repair_contract_ref=repair_contract_ref,
             state_dir=state_dir,

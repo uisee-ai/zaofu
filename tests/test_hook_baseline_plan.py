@@ -17,7 +17,7 @@ from zf.runtime.result_submit import provision_role_submit_credential
 def test_pinned_plan_paths_follow_the_assigned_reader_root(tmp_path: Path, monkeypatch, isolated):
     monkeypatch.chdir(tmp_path)
     cfg = Path(__file__).resolve().parents[1] / "zf-prd-v5.yaml"
-    for directory in ("controllers", "skills", "yoke"):
+    for directory in ("controllers", "yoke"):
         (tmp_path / directory).symlink_to(cfg.parent / directory, target_is_directory=True)
     (tmp_path / "zf.yaml").write_text(cfg.read_text().replace(
         "reader_checkout_mode: auto", "reader_checkout_mode: isolated" if isolated else "reader_checkout_mode: auto",

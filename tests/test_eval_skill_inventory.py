@@ -190,9 +190,9 @@ def test_default_role_scope_and_negative_bindings():
 
 def test_maintenance_paths_are_scoped():
     for method in ("zaofu-bug-fix-cycle", "zf-harness-backlog-synthesis"):
-        body = (ROOT / "skills" / method / "SKILL.md").read_text()
+        body = (ROOT / "yoke" / method / "SKILL.md").read_text()
         assert "project.state_dir" in body and ".zf/tmp/" not in body
-    repair = (ROOT / "skills/zf-self-repair/SKILL.md").read_text()
+    repair = (ROOT / "yoke/zf-self-repair/SKILL.md").read_text()
     assert "Do not archive the audit" in repair and "tasks/active/" in repair
 
 

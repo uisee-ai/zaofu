@@ -28,7 +28,7 @@ State material assumptions. Clarify consequential ambiguity if no safe default e
 - Use current code and tests. Kernel `Orchestrator` owns [dispatch](src/zf/runtime/orchestrator.py) and mechanical transitions. A configured `orchestrator` role agent may advise when enabled. For conflicts, consult `docs/design/142-layered-runtime-authority-and-orchestration-modes.md` if available.
 - `zf.yaml` is the sole control plane configuration. Resolve `project.state_dir` per project. Never hardcode `.zf` or treat runtime state as source. Use `contract`, never `sprint_contract`.
 - Submit judgments via artifacts, events, or controlled actions. Never edit authoritative state directly. Web/API and integration projections default to read-only. Writes require deterministic, token-authenticated kernel actions.
-- Prompts supply goals and context. Skills and profiles supply methods. Edit Skills in `yoke/` and sync only the [published mirrors](yoke/publication.json). Keep `skills/` for compatibility links.
+- Prompts supply goals and context. Skills and profiles supply methods. Edit Skills in `yoke/` and sync only the [published mirrors](yoke/publication.json).
 - Follow required and explicitly requested skills within your authorized scope. You may skip all optional skills. For read-only ZaoFu review use `zf-cr` when helpful. For change or recovery verification consider `zf-verify-zaofu`. `zf-workflow-start-planner` only proposes routes for tracked tasks.
 
 ## Verification and delivery

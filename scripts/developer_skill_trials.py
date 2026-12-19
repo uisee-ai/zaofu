@@ -55,6 +55,12 @@ def save(path: Path, data: object) -> None:
 def extract(commit: str, project: Path, selected: list[str]) -> None:
     if not selected:
         raise ValueError("Empty archive selection")
+    # Whole-catalog trials must reflect the selected revision's actual layout.
+    if "skills" in selected and "yoke" in selected:
+        roots = git("ls-tree", "--name-only", commit, "--", "skills", "yoke").decode().splitlines()
+        if not roots:
+            raise ValueError("Missing skill catalog")
+        selected = [p for p in selected if p not in {"skills", "yoke"} or p in roots]
     # Export only ordinary files. Supply the legacy reference paths from the
     # same frozen tree, without trusting or extracting links from the archive.
     compat = [p for p in selected if p == "skills" or p.startswith("skills/")]

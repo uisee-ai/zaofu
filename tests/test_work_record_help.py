@@ -39,7 +39,7 @@ def test_work_record_method_respects_publication_scope(name):
     from zf.core.skills.publication import MIRRORED_GROUPS, read_publication
 
     root = Path(__file__).resolve().parents[1]
-    source = root / "skills" / name
+    source = root / "yoke" / name
     files = [Path("SKILL.md")]
     if name == "zf-harness-evidence-collection":
         files.append(Path("references/work-record.md"))

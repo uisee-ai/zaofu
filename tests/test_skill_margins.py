@@ -21,10 +21,13 @@ def study(monkeypatch):
         if command == "diff":
             return b""
         assert command == "show"
-        return (ROOT / args[0].split(":", 1)[1]).read_bytes()
+        path = args[0].split(":", 1)[1]
+        return (ROOT / ("yoke/" + path[7:] if path.startswith("skills/") else path)).read_bytes()
 
     def extract(ref, project, paths):
         for path in paths:
+            if path == "skills":
+                continue  # This checkout has only the consolidated catalog.
             src = ROOT / path
             if src.is_dir():
                 shutil.copytree(src, project / path)
@@ -40,12 +43,12 @@ def study(monkeypatch):
 
 def test_developer_trials_cover_every_method_without_sending_keys(study):
     plan = study["prepare"]("developer", "HEAD", "fake", 3, 7, 90)
-    manifest = json.loads((ROOT / "skills/publication.json").read_text())
+    manifest = json.loads((ROOT / "yoke/publication.json").read_text())
     assert set(plan["methods"]) == set(manifest["developer_mirrors"] + manifest["explicit_only"])
     assert len(plan["jobs"]) == 96
     for topic, method in plan["methods"].items():
         assert method["bare"] and method["full"].startswith(method["bare"])
-        assert method["full"].endswith((ROOT / "skills" / topic / "SKILL.md").read_text())
+        assert method["full"].endswith((ROOT / "yoke" / topic / "SKILL.md").read_text())
     for job in plan["jobs"].values():
         assert set(q["split"] for q in job["key"].values()) >= {"apply", "boundary", "unrelated"}
         assert '"target"' not in job["task"]
@@ -82,7 +85,7 @@ def test_native_projection_preserves_every_other_method(study, tmp_path):
     root = tmp_path / "project"
     root.mkdir()
     names = study["catalog"](root, study["freeze"]("HEAD"), "zf-cr", "bare")
-    manifest = json.loads((root / "skills/publication.json").read_text())
+    manifest = json.loads((root / "yoke/publication.json").read_text())
     assert set(names) == set(manifest["developer_mirrors"]) - {"zf-cr"}
     for name in manifest["developer_mirrors"] + manifest["explicit_only"]:
         path = Path(".codex/skills") / name

@@ -248,7 +248,7 @@ def test_flow_draft_refactor_outputs_goal_loop_defaults(capsys):
 
 def test_flow_draft_force_rewrite_preserves_resolved_external_skill_source(tmp_path):
     output = tmp_path / "zf.yaml"
-    repo_skills = Path(__file__).resolve().parents[1] / "skills"
+    repo_skills = Path(__file__).resolve().parents[1] / "yoke"
     output.write_text(f"""\
 apiVersion: zaofu.dev/v1
 kind: ZfConfig

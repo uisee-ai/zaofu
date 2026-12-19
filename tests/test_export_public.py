@@ -67,6 +67,9 @@ def _init_fixture_repo(root: Path, manual_name: str, manual_text: str) -> Path:
     (source / ".codex" / "skills" / "public-skill").mkdir(parents=True)
     (source / ".claude" / "worktrees" / "private").mkdir(parents=True)
     (source / "yoke" / "context-hygiene").mkdir(parents=True)
+    private = source / "yoke" / "cangjie-private" / "SKILL.md"
+    private.parent.mkdir()
+    private.write_text("Internal method")
     shutil.copy2(SCRIPT, source / "tools" / "export-public.sh")
     (source / "AGENTS.md").write_text("# Public agent rules\n", encoding="utf-8")
     (source / "CLAUDE.md").write_text("@AGENTS.md\n", encoding="utf-8")
@@ -141,6 +144,7 @@ def _init_fixture_repo(root: Path, manual_name: str, manual_text: str) -> Path:
             ".claude/settings.local.json",
             ".claude/worktrees/private/secret.txt",
             "yoke/context-hygiene/SKILL.md",
+            "yoke/cangjie-private/SKILL.md",
             "tools/export-public.sh",
             f"docs/manual/{manual_name}",
             "docs/releases/v0.0.1.md",
@@ -210,7 +214,7 @@ def test_export_includes_disclaimer_and_accepts_no_private_matches(tmp_path: Pat
         for literal_prefix in ("ou_", "oc_", "cli_"):
             assert literal_prefix not in exported_feishu
         assert (target / "yoke" / "context-hygiene" / "SKILL.md").is_file()
-        exported_skill_index = (target / "skills" / "INDEX.md").read_text(
+        exported_skill_index = (target / "yoke" / "INDEX.md").read_text(
             encoding="utf-8"
         )
         assert "`cangjie-" not in exported_skill_index
@@ -254,6 +258,7 @@ def test_grep_fallback_sanitizes_path_with_spaces(tmp_path: Path) -> None:
     result = _run_export(script, source, current, env=env)
     assert result.returncode == 0, result.stderr
     assert not (current / "docs" / "releases").exists()
+    assert not (current / "yoke/cangjie-private").exists()
     result = _run_export(script, source, target, env=env, historical=True)
 
 

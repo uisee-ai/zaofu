@@ -4,7 +4,7 @@
 > `tests/test_structure_discipline.py::test_skills_index_matches_directory`
 > 在 dev premerge 门里按名字集校验,漂移即红。描述取自 frontmatter。
 
-发布分组以 [publication.json](publication.json) 为准。默认 12 项可隐式调用，另 4 项只可显式调用。两组同步开发镜像。其余方法由角色、阶段或显式引用提供，统一从 `yoke/<name>/SKILL.md` 维护。`skills/` 仅保留迁移前的兼容链接，新增方法直接放入 `yoke/`。镜像一致、项目入口可见、实际读取是不同证据。
+发布分组以 [publication.json](publication.json) 为准。默认 12 项可隐式调用，另 4 项只可显式调用。两组同步开发镜像。其余方法由角色、阶段或显式引用提供，统一从 `yoke/<name>/SKILL.md` 维护。仓库根目录不再维护 `skills/` 别名。镜像一致、项目入口可见、实际读取是不同证据。
 
 ## 按项目选择方法
 

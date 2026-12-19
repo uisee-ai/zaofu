@@ -153,14 +153,14 @@ def test_light_profile_mock_e2e_exact_verify(
     _git(tmp_path, "config", "user.name", "ZF 148 Mock")
     (tmp_path / "README.md").write_text("zf 148 mock\n", encoding="utf-8")
     (tmp_path / ".gitignore").write_text(
-        ".zf-148-mock/\nartifacts/\ndocs/intake/\nskills\n",
+        ".zf-148-mock/\nartifacts/\ndocs/intake/\nyoke\n",
         encoding="utf-8",
     )
     _git(tmp_path, "add", "README.md", ".gitignore", "zf.yaml")
     _git(tmp_path, "commit", "-q", "-m", "init")
     _git(tmp_path, "branch", "-M", "main")
-    (tmp_path / "skills").symlink_to(
-        Path(__file__).resolve().parents[2] / "skills",
+    (tmp_path / "yoke").symlink_to(
+        Path(__file__).resolve().parents[2] / "yoke",
         target_is_directory=True,
     )
 

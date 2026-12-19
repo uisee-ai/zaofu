@@ -154,7 +154,7 @@ def _run_dispatch_baseline(args: argparse.Namespace) -> int:
     try:
         head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=checkout, text=True).strip()
         dirty = subprocess.check_output(
-            ["git", "status", "--porcelain", "--untracked-files=all", "--", "src/zf", "skills"],
+            ["git", "status", "--porcelain", "--untracked-files=all", "--", "src/zf", "yoke", "skills"],
             cwd=checkout, text=True,
         )
         if args.release != head or dirty:

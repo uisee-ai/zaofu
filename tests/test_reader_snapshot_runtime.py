@@ -672,7 +672,7 @@ def test_registered_controller_assembly_preserves_workdirs_snapshot_config(tmp_p
         str(zaofu_root / p) for p in docs_in[1]["spec"]["profile_sources"]
     ]
     docs_in[1]["spec"]["skill_sources"] = [
-        {"name": "zaofu-skills", "path": str(zaofu_root / "skills"), "mode": "readonly"}
+        {"name": "zaofu-skills", "path": str(zaofu_root / "yoke"), "mode": "readonly"}
     ]
     docs_in[1]["spec"]["runtime"]["workdirs"] = {
         "enabled": True,

@@ -40,8 +40,8 @@ def _project(tmp_path: Path) -> tuple[Path, Path]:
         ROOT / "controllers",
         target_is_directory=True,
     )
-    (project_root / "skills").symlink_to(
-        ROOT / "skills",
+    (project_root / "yoke").symlink_to(
+        ROOT / "yoke",
         target_is_directory=True,
     )
     state_dir = project_root / ".zf"
