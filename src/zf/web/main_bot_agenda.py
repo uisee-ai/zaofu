@@ -63,13 +63,17 @@ class AgendaRunner:
             for row in result["agenda"] + result["goals"]:
                 row["armed"] = digest_json([scope, row["id"]]) in self._jobs
 
+    def armed(self, scope, ident):
+        with self._lock:
+            return digest_json([scope, ident]) in self._jobs
+
     def release(self, scope, result):
-        row = result.get("job") or result["goal"]
+        row = result.get("board") or result.get("job") or result["goal"]
         with self._lock:
             self._jobs.pop(digest_json([scope, row["id"]]), None)
 
     def bind(self, scope, result, tick):
-        row = result.get("job") or result["goal"]
+        row = result.get("board") or result.get("job") or result["goal"]
         key = digest_json([scope, row["id"]])
         with self._lock:
             if row["phase"] not in (*ACTIVE, "pending"):

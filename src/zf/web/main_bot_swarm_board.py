@@ -1,0 +1,312 @@
+"""Authorized Swarm board runs over durable Team turns and frozen checkpoints."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from contextlib import closing, nullcontext
+from pathlib import Path
+import re
+import time
+from typing import Any
+
+from fastapi import HTTPException
+
+from zf.core.security.redaction import redact_text
+from zf.core.state.locks import FileLock
+from zf.runtime.swarm_board import MAX_AUTHORS, advance, answer_post, enqueue, prompt
+from zf.web.agent_runtime_db import connect, digest_json, dumps, loads, transaction, utc_now
+from zf.web.chat_checkout import resolve_checkout
+from zf.web.main_bot_checkpoint_git import capture_workspace_tree
+from zf.web.main_bot_review import _turns, review_diff
+from zf.web.main_bot_swarm_evidence import check_scope, checked_result, request_check, writer_scope
+from zf.web.main_bot_swarm import _topic, links
+
+
+def boards(state: Path, swarm: str, ident: str = "") -> list[dict]:
+    """The caller must resolve an operator-scoped link before reading its boards."""
+    with closing(connect(state)) as conn:
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='main_bot_swarm_board'").fetchone():
+            return []
+        return [loads(row[0], {}) for row in conn.execute(
+            "SELECT detail FROM main_bot_swarm_board WHERE swarm=? AND (?='' OR id=?) ORDER BY rowid DESC LIMIT 10",
+            (swarm, ident, ident),
+        )]
+
+
+def active_board(state: Path, member: str) -> str:
+    """Called under the Team dispatch lock. A member belongs to one live board across operators."""
+    with closing(connect(state)) as conn:
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='main_bot_swarm_board'").fetchone():
+            return ""
+        row = conn.execute("""
+            SELECT b.id FROM main_bot_swarm_board b, json_each(b.detail,'$.binding') m
+            WHERE json_extract(b.detail,'$.phase')='pending' AND m.key=? LIMIT 1
+        """, (member,)).fetchone()
+        return row[0] if row else ""
+
+
+def _save(state: Path, run: dict) -> None:
+    with transaction(state) as conn:
+        conn.execute("""CREATE TABLE IF NOT EXISTS main_bot_swarm_board (
+            id TEXT PRIMARY KEY, swarm TEXT NOT NULL, detail TEXT NOT NULL)""")
+        conn.execute("""INSERT INTO main_bot_swarm_board VALUES (?,?,?)
+            ON CONFLICT(id) DO UPDATE SET detail=excluded.detail WHERE swarm=excluded.swarm""",
+                     (run["id"], run["swarm"], dumps(run)))
+
+
+def public_board(run: dict) -> dict:
+    return {k: v for k, v in run.items() if k not in {"binding", "digest", "briefs"}}
+
+
+def _members(ctx: Any, project: str, parent: str, link: dict) -> dict[str, dict]:
+    from zf.web.main_bot_team import team_view
+
+    members = {m["id"]: m for m in team_view(ctx.state_dir, project, parent)["members"]
+               if m["id"] in link["roster"]}
+    if set(members) != set(link["roster"]):
+        raise ValueError("The Swarm roster has changed.")
+    return members
+
+
+def _start(ctx: Any, project: str, parent: str, link: dict, body: dict, ident: str) -> dict:
+    from zf.web.main_bot_team import _field
+
+    members = _members(ctx, project, parent, link)
+    coordinator, verifier = _field(body, "coordinator"), _field(body, "verifier")
+    if (coordinator == verifier or not 3 <= len(members) <= MAX_AUTHORS + 2 or
+            any(members.get(key, {}).get("role") != "review" for key in (coordinator, verifier))):
+        raise ValueError("Select distinct read-only coordinator and verifier, and one to six authors.")
+    mode = _field(body, "mode")
+    if mode not in {"ask", "execute"}:
+        raise ValueError("Choose read-only or isolated execution.")
+    binding = {}
+    writers = {mid for mid, member in members.items() if member["role"] != "review" and mode == "execute"}
+    scopes = body.get("scopes", {})
+    if not isinstance(scopes, dict) or set(scopes) != writers or (mode == "execute" and not writers):
+        raise ValueError("Confirm each writer's file scope and regression.")
+    limits = {}
+    for mid, member in members.items():
+        last = member["turns"][-1]
+        if active_board(ctx.state_dir, mid):
+            raise ValueError("A selected member is busy on another board.")
+        if (last["state"] != "completed" or not last["head"]
+                or body.get("previous", {}).get(mid) != last["turn_id"]):
+            raise ValueError("Complete the current turns and refresh before starting.")
+        checkout = member["checkout_id"]
+        cwd = resolve_checkout(ctx.project_root, checkout, expected_head=last["head"])
+        write = mid in writers
+        if write and (not (cwd / ".git").is_file() or any(
+                m["checkout_id"] == checkout and m["id"] != mid for m in members.values())):
+            raise ValueError("A writer must have an exclusive linked worktree.")
+        tree = capture_workspace_tree(ctx.state_dir, cwd)
+        binding[mid] = dict(checkout=checkout, head=last["head"], original=tree, tree=tree,
+                            last=last["turn_id"], attempt=last["current_attempt_id"], write=write)
+        if write:
+            limit = binding[mid]["scope"] = writer_scope(ctx.state_dir, cwd, tree, scopes[mid])
+            limits[mid] = {"files": limit["files"], "test": limit["test"]["path"]}
+    run = dict(id=ident, scopes=limits, swarm=link["id"], digest=digest_json(body), mode=mode,
+               goal=redact_text(_field(body, "goal", 600)), created=utc_now(), expires=int(time.time()) + 3600,
+               coordinator=coordinator, verifier=verifier, names={k: m["name"] for k, m in members.items()},
+               authors=[mid for mid in members if mid not in (coordinator, verifier)], verified={},
+               binding=binding, phase="pending", posts=[], reason="", summary="")
+    enqueue(run, "plan", "", coordinator, run["goal"])
+    return run
+
+
+def _freeze(ctx: Any, project: str, run: dict, row: dict, turn: dict) -> None:
+    member = row["target"]
+    binding = run["binding"][member]
+    cwd = resolve_checkout(ctx.project_root, binding["checkout"], expected_head=binding["head"])
+    turns = _turns(ctx.state_dir, cwd, project_id=project, thread_id=member, checkout_id=binding["checkout"])
+    result = next((r for r in turns if r["turn_id"] == turn["turn_id"]), None)
+    if (not result or result["target_head"] != binding["head"] or result["base_tree"] != binding["tree"]
+            or not result["target_tree"]):
+        raise ValueError("No matching frozen turn or the worktree changed outside this assignment.")
+    if row["mode"] == "ask" and result["target_tree"] != binding["tree"]:
+        raise ValueError("Read-only turn changed its workspace.")
+    if row["mode"] == "execute":
+        check_scope(ctx.state_dir, cwd, binding, result["target_tree"])
+    binding.update(tree=result["target_tree"], last=turn["turn_id"], attempt=turn["current_attempt_id"])
+    row.update(tree=result["target_tree"], head=binding["head"], checkpoint=result["checkpoint_id"])
+    row["delivery"] = digest_json([run["id"], member, turn["turn_id"], turn["current_attempt_id"],
+                                   row["checkpoint"], row["tree"], row["head"], turn["answer"]])
+
+
+def _review(ctx: Any, project: str, run: dict, row: dict) -> bool:
+    author = row["sender"]
+    binding = run["binding"][author]
+    work = run["posts"][row["ref"]-1]
+    if work["tree"] != binding["tree"]:
+        raise ValueError("Author delivery has changed.")
+    cwd = resolve_checkout(ctx.project_root, binding["checkout"], expected_head=binding["head"])
+    row["version"] = work["delivery"]
+    report = "No independent test was run for this read-only review."
+    if binding["write"]:
+        if not row.get("check"):
+            request_check(run, row, binding)
+            return False
+        evidence = checked_result(ctx.state_dir, cwd, project, row)
+        if not evidence:
+            return False
+        row["evidence"] = evidence
+        report = f"{evidence['status']} {evidence['path']} {evidence['artifact_ref']}\n{evidence['excerpt']}"
+        if evidence["status"] != "passed":
+            row["failure"] = report
+    diff = review_diff(ctx.state_dir, cwd, base_tree=binding["original"], target_tree=work["tree"])
+    row["body"] = (
+        f"Version: {work['delivery']}\nAuthor: {run['names'][author]}\nBrief: {run['briefs'][author]}\n"
+        f"Result: {work['answer']}\nChanged files: {diff['file_count']}\n"
+        f"Diff excerpt: {redact_text(diff['diff'])[:600]}\n"
+        f"Independent check: {report}"
+    )
+    return True
+
+
+def _validate_proofs(ctx: Any, project: str, run: dict) -> None:
+    for post in run["posts"]:
+        if post.get("verdict") != "pass" or not post.get("check"):
+            continue
+        b = run["binding"][post["sender"]]
+        cwd = resolve_checkout(ctx.project_root, b["checkout"], expected_head=b["head"])
+        if checked_result(ctx.state_dir, cwd, project, post) != post["evidence"]:
+            raise ValueError("Review evidence changed before the summary.")
+
+
+def _step(ctx: Any, project: str, parent: str, subject: str, link: dict, run: dict, dispatch: Callable) -> bool:
+    from zf.web.main_bot_team import team_action
+
+    if time.time() >= run["expires"]:
+        raise ValueError("Board time budget exhausted.")
+    members = _members(ctx, project, parent, link)
+    changed = False
+    for mid, m in members.items():
+        binding = run["binding"][mid]
+        last = m["turns"][-1]
+        pending = next((p for p in run["posts"] if p["target"] == mid
+                        and p["state"] in ("reserved", "running")), None)
+        if pending and last["action_id"] == pending["action_id"]:
+            if pending["state"] == "reserved":
+                pending.update(state="running", turn_id=last["turn_id"])
+                changed = True
+            if last["active"]:
+                continue
+            if last["state"] != "completed" or last["turn_id"] != pending["turn_id"]:
+                raise ValueError("The member did not complete the reserved turn.")
+            _freeze(ctx, project, run, pending, last)
+            answer_post(run, pending, last["answer"])
+            changed = True
+        elif (pending and pending["state"] == "running" or last["turn_id"] != binding["last"]
+              or last["current_attempt_id"] != binding["attempt"] or last["active"]):
+            raise ValueError("Member turn changed outside this board.")
+    if not changed and any(p["state"] == "running" for p in run["posts"]):
+        return False
+    # Check all frozen trees before delegating or publishing a final summary.
+    busy = {p["target"] for p in run["posts"] if p["state"] == "running"}
+    checked = {}
+    for mid, b in run["binding"].items():
+        if mid in busy:
+            continue
+        key = b["checkout"]
+        if key not in checked:
+            cwd = resolve_checkout(ctx.project_root, key, expected_head=b["head"])
+            checked[key] = capture_workspace_tree(ctx.state_dir, cwd)
+        if checked[key] != b["tree"]:
+            raise ValueError("The selected worktree no longer matches its frozen result.")
+    if busy:
+        return changed
+    if run["phase"] == "reviewed" or len(run["verified"]) == len(run["authors"]):
+        _validate_proofs(ctx, project, run)
+    advance(run)
+    for post in run["posts"]:
+        mid = post["target"]
+        if post["state"] not in {"queued", "reserved", "awaiting_check"} or mid in busy:
+            continue
+        if post["stage"] == "peer" and any(
+            p["stage"] == "work" and p["state"] != "answered" for p in run["posts"]
+        ):
+            continue
+        b = run["binding"][mid]
+        rid = f"{run['id']}-{post['number']}"
+        if post["state"] != "reserved":
+            if post["stage"] == "verify":
+                fresh = post["state"] == "queued"
+                if not _review(ctx, project, run, post):
+                    changed |= fresh
+                    continue
+            write = b["write"] and post["stage"] in ("work", "revise", "integrate")
+            post.update(state="reserved", mode="execute" if write else "ask",
+                        action_id=digest_json([project, parent, subject, rid, "swarm"]))
+            _save(ctx.state_dir, run)
+        body = dict(action="swarm_message", swarm=link["id"], channel=link["channel"], topic=link["topic"],
+                    member=mid, previous=b["last"], checkout_id=b["checkout"], request_id=rid,
+                    mode=post["mode"], message=prompt(run, post))
+        outcome = team_action(ctx, project, parent, body, dispatch, subject=subject, internal=True,
+                              board_run=run["id"])
+        if not outcome.get("ok") or outcome.get("action_id") != post["action_id"]:
+            raise ValueError("Board dispatch was not confirmed.")
+        post.update(state="running", turn_id=outcome["turn_id"])
+        busy.add(mid)
+        changed = True
+    return changed
+
+
+def board_action(ctx: Any, project: str, parent: str, subject: str, body: dict,
+                 dispatch: Callable, *, internal: bool) -> dict:
+    from zf.web.main_bot_team import _field
+
+    state = ctx.state_dir
+    action = body["action"]
+    if action not in {"swarm_board_start", "swarm_board_stop", "swarm_board_resume", "swarm_board_tick"}:
+        raise HTTPException(400, "Invalid board action.")
+    if action == "swarm_board_tick" and not internal:
+        raise HTTPException(403, "Only the authorized background runner can advance the board.")
+    start = action == "swarm_board_start"
+    # Serialize roster reservation against archive and manual Team commands. A tick
+    # acquires the dispatch lock in team_action, after taking the board lock.
+    reservation = FileLock(state / "locks" / "team-dispatch.lock", timeout_seconds=8) if start else nullcontext()
+    with FileLock(state / "locks" / "swarm-board.lock", timeout_seconds=12), reservation:
+        link = next((s for s in links(state, project, subject, parent=parent)
+                     if s["id"] == body.get("swarm") and s["channel"] == body.get("channel")
+                     and s["topic"] == body.get("topic") and not s["archived"]), None)
+        if not link:
+            raise HTTPException(409, "Swarm link changed. Refresh the topic.")
+        if action != "swarm_board_stop":
+            _topic(state, link["channel"], link["topic"])
+        ident = _field(body, "request_id" if start else "id")
+        if start:
+            if not re.fullmatch(r"[\w-]{1,128}", ident):
+                raise ValueError("Invalid board request ID.")
+            ident = "board-" + digest_json([link["id"], ident])[7:39]
+        current = boards(state, link["id"], ident)
+        if action in ("swarm_board_start", "swarm_board_resume") and body.get("confirmed") is not True:
+            raise ValueError("Confirm the roster, shared goal, execution mode and background dispatch.")
+        if start and current:
+            if current[0]["digest"] != digest_json(body):
+                raise ValueError("Request ID already used with other inputs.")
+            return {"ok": True, "replayed": True, "board": public_board(current[0])}
+        if start:
+            if (not isinstance(body.get("previous"), dict)
+                    or any(b["phase"] == "pending" for b in boards(state, link["id"]))):
+                raise ValueError("Refresh the roster or finish the active board first.")
+            run = _start(ctx, project, parent, link, body, ident)
+        else:
+            if not current:
+                raise HTTPException(404, "Board not found.")
+            run = current[0]
+            if run["phase"] != "pending":
+                return {"ok": True, "board": public_board(run)}
+            if action == "swarm_board_stop":
+                run.update(phase="stopped", reason="Further dispatch stopped. Active turns remain in Team.")
+            elif action == "swarm_board_tick":
+                try:
+                    if not _step(ctx, project, parent, subject, link, run, dispatch):
+                        return {"ok": True, "board": public_board(run)}
+                except (HTTPException, ValueError, RuntimeError, TimeoutError) as exc:
+                    reason = str(exc.detail) if isinstance(exc, HTTPException) else str(exc)
+                    run.update(phase="blocked", summary="", reason=redact_text(reason)[:400])
+        if run["phase"] in ("blocked", "stopped"):
+            for post in run["posts"]:
+                if post["state"] != "answered":
+                    post["state"] = "detached" if post.get("turn_id") else "cancelled"
+        _save(state, run)
+        return {"ok": True, "board": public_board(run)}

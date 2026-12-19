@@ -7,7 +7,8 @@ import re
 from typing import Any
 
 from zf.runtime.channel_contract_artifacts import typed_items
-from zf.runtime.channel_reply_stream import CHANNEL_CONTRACT_MARKER
+from zf.runtime.channel_reply_stream import CHANNEL_CONTRACT_KEYS, CHANNEL_CONTRACT_MARKER
+from zf.runtime.channel_reply_text import reply_body
 
 
 def structured_reply_payload_with_error(
@@ -69,6 +70,15 @@ def structured_reply_payload_with_error(
 def structured_reply_payload(reply: str, key: str) -> dict[str, Any]:
     payload, _error = structured_reply_payload_with_error(reply, key)
     return payload
+
+
+def channel_reply_prose(reply: str) -> str:
+    """The display and addressing surface. Keep the audit sidecar untouched."""
+    prose = reply_body(reply)
+    for key in CHANNEL_CONTRACT_KEYS:
+        if key in prose or CHANNEL_CONTRACT_MARKER in prose:
+            prose = structured_reply_display_text(prose, key)
+    return prose
 
 
 def structured_reply_display_text(reply: str, key: str) -> str:
@@ -169,6 +179,7 @@ def display_value(value: object) -> str:
 
 
 __all__ = [
+    "channel_reply_prose",
     "display_value",
     "reply_question_texts",
     "string_items",

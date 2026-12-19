@@ -26,6 +26,8 @@ def kanban_turn_context(
                        and not payload.get("channel_id") and not payload.get("text_only")
                        and requested_action == "chat-orchestrator"),
         "team_member": payload.get("source") == "main-bot-team",
+        **({"team_board": payload["team_board"]}
+           if payload.get("source") == "main-bot-team" and payload.get("team_board") else {}),
         "checkout_id": str(payload.get("checkout_id") or ""),
         "checkout_head": str(payload.get("checkout_head") or ""),
         "worker_report_id": str((payload.get("worker_followup") or {}).get("report_id") or "")

@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Any, Callable
 
+from zf.runtime.channel_reply_text import BODY_FIELDS, METADATA_FIELDS, reply_body
+
 
 CHANNEL_CONTRACT_MARKER = "<!-- zf:channel-contract -->"
 CHANNEL_CONTRACT_KEYS = (
@@ -15,6 +17,7 @@ CHANNEL_CONTRACT_KEYS = (
     "channel_question_dedup",
 )
 
+_PROBE_KEYS = CHANNEL_CONTRACT_KEYS + BODY_FIELDS + METADATA_FIELDS + ("summary",)
 _WAIT = "wait"
 _VISIBLE = "visible"
 _HIDE = "hide"
@@ -93,6 +96,7 @@ class ChannelVisibleMessageEmitter:
         self._last_text_message: Any | None = None
         self._visible = ""
         self._continuing = False
+        self._leading_json: list[str] = []
 
     def begin_continuation(self) -> None:
         # A new turn may continue an unfinished JSON string. Buffer its text
@@ -106,19 +110,34 @@ class ChannelVisibleMessageEmitter:
         self._last_text_message = message
         if self._continuing:
             return
-        content = self._filter.feed(str(getattr(message, "content", "") or ""))
+        chunk = str(getattr(message, "content", "") or "")
+        # A provider may put an arbitrary key before the body and the receipt fields.
+        # Delay an initial object or fence until its full shape is known.
+        if self._leading_json or (not self._visible.strip() and chunk.lstrip().startswith(("{", "`"))):
+            self._leading_json.append(chunk)
+            return
+        content = self._filter.feed(chunk)
         if content:
             self._visible += content
             self._emit(replace(message, content=content))
 
     def finish(self, full_reply: str | None = None) -> None:
+        if self._leading_json:
+            from zf.runtime.channel_reply_parsing import channel_reply_prose
+
+            final = channel_reply_prose(full_reply if full_reply is not None else "".join(self._leading_json))
+            self._leading_json.clear()
+            if final:
+                self._emit(replace(self._last_text_message, content=final))
+            self._visible = final
+            return
         tail = self._filter.finish()
         if tail and self._last_text_message is not None:
             self._visible += tail
             self._emit(replace(self._last_text_message, content=tail))
         if full_reply is not None and self._last_text_message is not None:
             final_filter = ChannelReplyStreamFilter()
-            final = final_filter.feed(full_reply) + final_filter.finish()
+            final = final_filter.feed(reply_body(full_reply)) + final_filter.finish()
             if final.startswith(self._visible):
                 suffix = final[len(self._visible):]
                 if suffix:
@@ -179,11 +198,11 @@ def _classify_json_probe(probe: str) -> str:
         partial_key = key_tail
         return (
             _WAIT
-            if any(key.startswith(partial_key) for key in CHANNEL_CONTRACT_KEYS)
+            if any(key.startswith(partial_key) for key in _PROBE_KEYS)
             else _VISIBLE
         )
     key = key_tail[:quote]
-    return _HIDE if key in CHANNEL_CONTRACT_KEYS else _VISIBLE
+    return _HIDE if key in _PROBE_KEYS else _VISIBLE
 
 
 def _likely_contract_prefix(probe: str) -> bool:
@@ -203,7 +222,7 @@ def _likely_contract_prefix(probe: str) -> bool:
     if not remainder.startswith('"'):
         return False
     partial_key = remainder[1:].split('"', 1)[0]
-    return any(key.startswith(partial_key) for key in CHANNEL_CONTRACT_KEYS)
+    return any(key.startswith(partial_key) for key in _PROBE_KEYS)
 
 
 __all__ = [

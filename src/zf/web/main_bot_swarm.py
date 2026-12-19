@@ -77,6 +77,9 @@ def bind(ctx: Any, project: str, parent: str, subject: str, body: dict, dispatch
         if not match:
             raise HTTPException(404, "Swarm not found.")
         if not match["archived"]:
+            from zf.web.main_bot_swarm_board import boards
+            if any(b["phase"] == "pending" for b in boards(state, match["id"])):
+                raise HTTPException(409, "Stop board dispatch before archiving.")
             with transaction(state) as db:
                 db.execute("UPDATE main_bot_swarm SET archived=? WHERE id=?", (utc_now(), match["id"]))
         return {"ok": True, "swarm": match["id"], "replayed": bool(match["archived"])}

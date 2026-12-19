@@ -1,3 +1,4 @@
+import { ChannelRecipients } from "./ChannelRecipients";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { useChannelComposerDraft, useChannelThreadSelection, channelDraftStorageKey, type ComposerAttachment, type ChannelComposerDraft } from "./useChannelConversationState";
 import "./ChannelContinuity.css";
@@ -1263,7 +1264,11 @@ export function ChannelPage({
   }
   function targetMembersForMessage(text: string): string[] {
     const mentionableMembers = members.filter((member) => canMentionMember(member));
-    const tokens = [...text.matchAll(/@([^\s,，。；;:：)）\]]+)/g)]
+    const prose = text
+      .replace(/^[ \t]*(?:`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]*(?:`{3,}|~{3,})[ \t]*$|(?![\s\S]))/gm, " ")
+      .replace(/^[ \t]*>.*$|`+[^`\n]*`+|“[^”]*”|"(?:[^"\\\n]|\\.)*"|(?:https?:\/\/|www\.)\S+/gm, " ")
+      .replace(/<quoted_room_history>[\s\S]*?(?:<\/quoted_room_history>|$)|<!--[\s\S]*?(?:-->|$)/g, " ");
+    const tokens = [...prose.matchAll(/(?<![\w@./-])@([a-zA-Z0-9_.-]+)(?![\w.-])/g)]
       .map((match) => normalizeMentionQuery(match[1] || ""))
       .filter(Boolean);
     if (tokens.includes("all")) {
@@ -1273,14 +1278,14 @@ export function ChannelPage({
     }
     const targets = new Set<string>();
     for (const token of tokens) {
-      const match = mentionableMembers.find((member) => {
-        const memberId = recordString(member, "member_id");
-        return (
-          normalizeMentionQuery(memberId) === token
-          || normalizeMentionQuery(memberDisplayName(member)) === token
-        );
-      });
-      if (match) targets.add(recordString(match, "member_id"));
+      const exact = mentionableMembers.filter(member =>
+        ["member_id","persona","role","channel_role","backend","provider"]
+          .some(key => normalizeMentionQuery(recordString(member,key)) === token));
+      const prefix = exact.length ? [] : mentionableMembers.filter(member =>
+        normalizeMentionQuery(recordString(member,"member_id")).startsWith(token));
+      for (const member of exact.length ? exact : prefix.length===1 ? prefix : []) {
+        targets.add(recordString(member,"member_id"));
+      }
     }
     return [...targets];
   }
@@ -2537,7 +2542,7 @@ export function ChannelPage({
           {privateChat && <div className="channel-private" data-testid="channel-private">
             <div className="zs-line">
               <button className="icon-button" type="button" data-testid="channel-return" onClick={()=>setDrawer(null)}>← {local("频道讨论","Channel")}</button>
-              <small>{local("私密 · 仅你可见","Private · Only you")}</small>
+              <small>{local("Swarm · 不发到频道","Swarm · Outside the Channel timeline")}</small>
             </div>
             {renderDrawerContent("swarm")}
           </div>}
@@ -2629,6 +2634,8 @@ export function ChannelPage({
                   showThreadChips={channelHasMultipleThreads}
                   splitThreadId={channelSplitThreadId}
                 />
+                <ChannelRecipients messages={messages} thread={activeChannelThreadId}
+                  canDraft={!composerText.trim()} onMention={id=>insertComposerText("@" + id + " ")} />
                 <ChannelDecisionHistory key={`${selectedChannelId}:${activeChannelThreadId}`}
                   groups={decisionReceipts.groups} recordCount={decisionReceipts.recordCount} />
               </div>
@@ -2645,12 +2652,12 @@ export function ChannelPage({
                   void submitComposer();
                 }}
               >
-                {Boolean(swarmFeed.rows?.length || !defaultResponderMember) &&
+                {Boolean(swarmFeed.rows?.length || !defaultResponderMember || composerText.includes("@")) &&
                   <div className="channel-audience">
-                    <span>{local("频道讨论","Channel")} · {composerText.includes("@") ? local("按频道提及派发","Channel mentions")
+                    <span>{local("频道讨论","Channel")} · {composerText.includes("@") ? targetMembersForMessage(composerText).map(id=>"@"+id).join(" ") || local("检查收件人","Check recipients")
                       : defaultResponderMember ? defaultResponderLabel : local("未指定回复者，可 @ 成员","No default reply · @ a member")}</span>
                     {!!swarmFeed.rows?.length && <button type="button" onClick={()=>setDrawer("swarm")} data-testid="channel-target">
-                      <Users size={14}/> Swarm · {local("私密追问","Private")} ↗
+                      <Users size={14}/> Swarm · {local("私聊与看板","Private & board")} ↗
                     </button>}
                   </div>}
                 {replyTarget ? (

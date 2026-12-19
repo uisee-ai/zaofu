@@ -32,6 +32,7 @@ from zf.web.chat_checkout import checkout_catalog, resolve_checkout
 from zf.web.main_bot_checkpoint_git import git_output
 from zf.web.main_bot_review import _turn_change_counts, _turns, review_view
 from zf.web.main_bot_swarm import bind, channel_teams, continuation, links
+from zf.web.main_bot_swarm_board import active_board, board_action, boards, public_board
 from zf.web.main_bot_threads import MainBotThreadMetaStore
 from zf.web.projections.request_util import _request_json
 from zf.web.webchat_runtime import durable_webchat_enabled
@@ -227,7 +228,7 @@ def _field(body: dict, field: str, size: int = 160) -> str:
 
 def team_action(ctx: Any, project: str, parent: str, body: dict, dispatch: Callable,
                 *, fork_message: str = "", base_tree: str = "", goal_id: str = "", subject: str = "",
-                purpose: str = "", internal: bool = False) -> dict:
+                purpose: str = "", internal: bool = False, board_run: str = "") -> dict:
     if not durable_webchat_enabled():
         raise HTTPException(409, "Team requires durable WebChat.")
     state = ctx.state_dir
@@ -237,6 +238,8 @@ def team_action(ctx: Any, project: str, parent: str, body: dict, dispatch: Calla
                for m in meta.list_threads(project_id=project, conversation_id=conversation, include_archived=False)):
         raise HTTPException(409, "Open the parent conversation before dispatching.")
     action = _field(body, "action")
+    if action.startswith("swarm_board_"):
+        return board_action(ctx, project, parent, subject, body, dispatch, internal=internal)
     if action.startswith("agenda_"):
         return schedule(ctx, project, parent, subject, body, dispatch, internal=internal)
     if action in ("interview", "lesson"):
@@ -254,6 +257,10 @@ def team_action(ctx: Any, project: str, parent: str, body: dict, dispatch: Calla
         not re.fullmatch(r"[\w-]{1,128}", rid)
     ):
         raise HTTPException(400, "Invalid team action or request ID.")
+    if board_run and (not internal or action != "swarm_message"):
+        raise HTTPException(403, "Reserved board dispatch.")
+    if action == "swarm_message" and re.fullmatch(r"board-[a-f0-9]{32}-[1-9][0-9]*", rid) and not board_run:
+        raise HTTPException(400, "Reserved board request ID.")
     if action == "swarm_message":
         purpose = str(body.get("mode", ""))
         key = digest_json([project, parent, subject, rid, "swarm"])
@@ -298,6 +305,8 @@ def team_action(ctx: Any, project: str, parent: str, body: dict, dispatch: Calla
             selected = next((m for m in members if m["id"] == body.get("member")), None)
             if not selected:
                 raise HTTPException(404, "Member not found in this chat.")
+            if active_board(state, selected["id"]) != board_run:
+                raise HTTPException(409, "Finish or stop the active board before changing this member.")
             last = selected["turns"][-1]
             if selected["turns"][0]["area"].startswith("goal:") and action != "accept":
                 raise ValueError("Review this bounded repair or start a new goal from a failed check.")
@@ -325,6 +334,8 @@ def team_action(ctx: Any, project: str, parent: str, body: dict, dispatch: Calla
             raise HTTPException(409, "Checkout changed. Refresh before dispatching.")
         if action == "swarm_message":
             area, context = continuation(state, project, parent, subject, body, selected, tree["head"])
+            if board_run:
+                area, context = "board:" + board_run, ""
         cwd = resolve_checkout(ctx.project_root, checkout, expected_head=tree["head"])
         if "delivery" in body:
             mode = _field(body, "mode")
@@ -388,6 +399,7 @@ def team_action(ctx: Any, project: str, parent: str, body: dict, dispatch: Calla
             "allow_profile_override": True,
             "team_message": message.partition("\n")[2] if purpose == "interview" else message,
             "team_purpose": purpose,
+            **({"team_board": board_run} if board_run else {}),
             "message": f"Team assignment ({role}). {instruction}\n{context}{prefix}{message}",
         })
         if result.get("ok") and result.get("turn_id") != turn_id:
@@ -410,7 +422,12 @@ def build_team_router(*, resolve_ctx: Callable, mutation_auth_error: Callable,
             error = dict(denied)
             return JSONResponse(error, status_code=error.pop("_status_code", 403))
         ctx = resolve_ctx(project_id)
-        data = channel_teams(ctx.state_dir, project_id, browser_scope(ctx, request), channel, topic)
+        subject = browser_scope(ctx, request)
+        data = channel_teams(ctx.state_dir, project_id, subject, channel, topic)
+        for link in data["swarms"]:
+            scope = [str(ctx.state_dir), project_id, link["parent"], subject]
+            link["boards"] = [dict(public_board(b), armed=runner.armed(scope, b["id"]))
+                              for b in boards(ctx.state_dir, link["id"])]
         return JSONResponse(data, headers={"Cache-Control": "no-store"})
 
     @router.get(path)
@@ -441,15 +458,19 @@ def build_team_router(*, resolve_ctx: Callable, mutation_auth_error: Callable,
             if request.method == "POST":
                 body = await _request_json(request)
                 action = body.get("action")
-                background = action in ("agenda_create", "agenda_resume") or (
+                background = action in ("agenda_create", "agenda_resume", "swarm_board_start", "swarm_board_resume") or (
                     action in ("delivery_start", "delivery_resume") and body.get("background") is True)
                 if background and (request.scope.get("zf.access") is not None or not Context().run(authorized)):
                     raise HTTPException(403, "Background work requires a renewable local session.")
                 result = await run_in_threadpool(team_action, ctx, project_id, thread_id, body, dispatch, subject=subject)
                 if background and not result.get("replayed") and result.get("ok"):
-                    kind = "agenda" if "job" in result else "delivery"
-                    row = result.get("job") or result["goal"]
-                    tick_body = dict(action=kind + "_tick", id=row["id"], checkout_id=row["checkout_id"])
+                    if "board" in result:
+                        tick_body = dict(action="swarm_board_tick", id=result["board"]["id"],
+                                         **{k: body[k] for k in ("swarm", "channel", "topic")})
+                    else:
+                        kind = "agenda" if "job" in result else "delivery"
+                        row = result.get("job") or result["goal"]
+                        tick_body = dict(action=kind + "_tick", id=row["id"], checkout_id=row["checkout_id"])
 
                     def tick():
                         if not authorized():
@@ -459,10 +480,10 @@ def build_team_router(*, resolve_ctx: Callable, mutation_auth_error: Callable,
                             return False
                         data = team_action(current, project_id, thread_id, tick_body, dispatch,
                                            subject=subject, internal=True)
-                        return (data.get("job") or data["goal"])["phase"] in ("pending", "repair", "regression")
+                        return (data.get("board") or data.get("job") or data["goal"])["phase"] in ("pending", "repair", "regression")
 
                     runner.bind(scope, result, tick)
-                elif action in ("agenda_cancel", "delivery_stop") and result.get("ok"):
+                elif action in ("agenda_cancel", "delivery_stop", "swarm_board_stop") and result.get("ok"):
                     runner.release(scope, result)
             elif group_id:
                 result = await run_in_threadpool(compare_view, ctx, project_id, thread_id, group_id)

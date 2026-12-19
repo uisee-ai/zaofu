@@ -41,3 +41,20 @@
 @media (max-width:680px) {
   .zs-drawer {padding:0 4px}
 }
+
+.zs-posts {list-style:none; padding:0}
+.zs-posts li {padding:12px 0; border-top:1px solid var(--border)}
+.zs-posts li[data-state=running] {border-inline-start:3px solid var(--brand); padding-inline-start:10px}
+.zs-drawer .zs-posts details {font-size:.9em; border:0; padding:0; color:var(--text-secondary)}
+.zs-posts code,.zs-posts small {display:block; overflow-wrap:anywhere; white-space:normal}
+.zs-board label {min-width:0}
+.zs-board select {max-width:100%}
+.zs-board textarea {width:100%}
+
+.zs-board fieldset,.zs-check{border:1px solid var(--border);border-radius:10px;min-width:0;padding:12px;display:grid;gap:10px}
+.zs-board fieldset label{display:grid;gap:4px}
+.zs-board fieldset input{width:100%;min-width:0;box-sizing:border-box;padding:8px;background:transparent;color:inherit;border:1px solid var(--border);border-radius:6px}
+.zs-board pre,.zs-check code,.zs-check small{white-space:pre-wrap;overflow-wrap:anywhere}
+.zs-summary {border-inline-start:3px solid var(--brand);background:var(--zs-wash);padding:10px 16px;margin:12px 0;border-radius:4px 10px 10px 4px}
+.zs-drawer .zs-new-board {font-size:.95em; padding:4px 0 10px; margin:0 0 10px; border:0; border-bottom:1px solid var(--border)}
+.zs-new-board summary {color:var(--brand)}

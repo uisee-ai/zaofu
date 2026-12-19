@@ -179,6 +179,47 @@ fanout for a duplicate post.
 
 ![Natural discussion, directed replies, and multi-role convergence in a Channel Group](assets/quickstart-channel-discussion.webp)
 
+### Check who received a message
+
+Expand **Recipients** beneath the conversation. Each entry identifies the source
+message, the target, the current status and any recorded request ID or reason.
+The composer previews eligible targets. The receipt shows what the router did.
+Code, quoted examples, email addresses and URLs do not count as direct mentions.
+If a recipient fails or has no confirmed request, start with an empty draft and
+choose **Mention only**. Check the draft and send it yourself. Existing completed
+recipients receive no automatic retry.
+
+### Start a shared Swarm board
+
+1. In the parent chat, finish the initial Team assignments and link the selected
+   members to a Channel topic. Open **Swarm** and choose **Shared board**.
+2. Pick separate read-only members for coordination and verification. The other
+   one to six members are authors. Enter the goal, exclusions and acceptance
+   criteria. The goal, board replies and evidence are shared within this team.
+   Previous private messages stay out of the board.
+3. Start a read-only board for design work. For implementation, select isolated
+   execution, give each writer a separate linked worktree and list the exact
+   permitted files. Choose an existing Python or Node regression file outside
+   that list. Review each proposed edit. The board checks the resulting file
+   set at the end of each writing turn.
+4. Authors can ask another author a question on a separate line beginning with
+   `@Name `. The board wakes that peer and returns the answer to the sender.
+   Expand **Brief and evidence** to inspect the referenced turn and version.
+5. Before a writer can pass review, inspect the checkout and confirm the
+   displayed test command for that exact version. The command executes project
+   code on the host. A failed check sends the findings to the original writer.
+   A changed version requires fresh confirmation and a new test result.
+
+A renewable local Web session is required. After a restart, inspect the board
+and resume to authorize further dispatch. **Stop new turns** leaves active
+turns in Team. The board is limited to one hour, 48 posts, eight peer questions
+and two revisions per author. A blocked board retains its evidence. Use the
+parent chat to investigate approvals, failures or a changed checkout.
+
+**Reviewed** records a snapshot awaiting human acceptance. Read-only reviews
+carry no independent test result. Acceptance, merging and workflow completion
+remain separate operator and kernel actions.
+
 ## 7. PRD Finalize And Owner Authority
 
 ```text
