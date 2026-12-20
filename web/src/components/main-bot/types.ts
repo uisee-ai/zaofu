@@ -182,6 +182,7 @@ export interface MainBotRenderedTurn {
   startedAt?: string;
   endedAt?: string;
   waitingApproval?: boolean;
+  stoppedByUser?: boolean;
   errorMessage?: string;
 }
 

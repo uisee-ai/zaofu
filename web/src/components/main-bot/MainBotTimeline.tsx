@@ -1,3 +1,4 @@
+import { displayCommand } from "./responseStatus";
 import { ResponseActivity } from "./ResponseActivity";
 import { TurnDiffSummary } from "./TurnDiffSummary";
 import { useUiPreferences } from "../../app/UiPreferences";
@@ -13,6 +14,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  CircleStop,
   Copy,
   CornerUpLeft,
   Eye,
@@ -116,12 +118,13 @@ function SemanticPartCard({ part }: { part: MainBotTurnPart }) {
             : category === "workflow"
               ? "Workflow"
               : "Inspect");
-  const body = part.content || part.text || "";
+  const command = part.command && displayCommand(part.command);
+  const body = [part.command, part.content || part.text].filter(Boolean).join("\n");
   const detail =
-    part.command
+    command
     || part.file_path
     || part.summary
-    || (category === "thinking" && body ? body.slice(0, 72) : "");
+    || "";
   const status = String(part.status || part.state || "").toLowerCase();
 
   const Icon =
@@ -152,9 +155,9 @@ function SemanticPartCard({ part }: { part: MainBotTurnPart }) {
         <span className="mb-part-icon">
           <Icon size={13} strokeWidth={1.9} />
         </span>
-        <span className="mb-part-label">{category === "thinking" ? t("Thinking") : t(label)}</span>
-        {detail && <span className="mb-part-detail mono">{detail}</span>}
-        {status && status !== "committed" && (
+        {!command && <span className="mb-part-label">{category === "thinking" ? t("Thought") : t(label)}</span>}
+        {detail && <span className="mb-part-detail" title={detail}>{detail}</span>}
+        {status && !["committed", "completed"].includes(status) && (
           <span className={`mb-part-status status-${status}`}>{t(status)}</span>
         )}
         {body ? (
@@ -396,6 +399,7 @@ export function MainBotTimeline({
   const unbound = reviewCards && [...reviewCards].flatMap(([id, cards]) => reviewAnchors.has(id) ? [] : cards);
   const firstTurnId = turns[0]?.id || delivery?.items[0]?.id || "";
   const lastTurn = turns[turns.length - 1];
+  const lastRun = [...turns].reverse().find(turn => turn.role === "assistant" && turn.turnId);
   const scrollSignal = `${turns.length}:${lastTurn?.id || ""}:${lastTurn?.content.length || 0}:${lastTurn?.parts.length || 0}`;
 
   // Reset sticky pin when switching threads
@@ -485,6 +489,7 @@ export function MainBotTimeline({
             }
 
             const isUser = turn.role === "user";
+            const inlineStop = turn.stoppedByUser && (turn === lastRun || !turn.parts.length);
             const isFailed = ["failed", "interrupted", "abandoned"].includes(turn.state);
             const isStreaming = turn.state === "streaming" || turn.state === "running";
             // A mention only offers the editor. The operator must submit the draft separately.
@@ -495,6 +500,14 @@ export function MainBotTimeline({
             const prevUserTurn = !readOnly && isFailed && !isUser
               ? [...turns.slice(0, idx)].reverse().find((t) => t.role === "user")
               : null;
+
+            const parts = turn.parts.length > 0 && (
+              <div className="mb-parts-stack" data-testid={`mb-turn-parts-${turn.turnId || turn.id}`}>
+                {turn.parts.map((part, pIdx) => (
+                  <SemanticPartCard key={part.part_id || `${turn.id}-p-${pIdx}`} part={part} />
+                ))}
+              </div>
+            );
 
             return (
               <article
@@ -557,21 +570,11 @@ export function MainBotTimeline({
                   </div>
                 ) : (
                   <div className="mb-assistant-block">
-                    <ResponseActivity key={isStreaming ? "live" : turn.state} turn={turn}>
-                      {turn.parts.length > 0 && (
-                        <div
-                          className="mb-parts-stack"
-                          data-testid={`mb-turn-parts-${turn.turnId || turn.id}`}
-                        >
-                          {turn.parts.map((part, pIdx) => (
-                            <SemanticPartCard
-                              key={part.part_id || `${turn.id}-p-${pIdx}`}
-                              part={part}
-                            />
-                          ))}
-                        </div>
-                      )}
-                    </ResponseActivity>
+                    {inlineStop ? parts : (
+                      <ResponseActivity key={isStreaming ? "live" : turn.state} turn={turn}>
+                        {parts}
+                      </ResponseActivity>
+                    )}
 
                     {turn.content && (
                       <RichMessageBody
@@ -581,6 +584,12 @@ export function MainBotTimeline({
                       />
                     )}
 
+                    {inlineStop && (
+                      <div className="mb-response-interrupted" role="status">
+                        <CircleStop size={14} aria-hidden />{t("Run interrupted")}
+                        <span>· {t("Stopped by user")}</span>
+                      </div>
+                    )}
                     {turn.turnId && reviewAnchors.get(turn.turnId) === turn.id && reviewCards?.get(turn.turnId)}
                     {canPrepare && <button type="button" className="mb-btn-ghost mb-prd-from-reply"
                       data-testid="mb-prd-from-reply" onClick={() => onPreparePrd({turnId: replyId, markdown: turn.content})}>

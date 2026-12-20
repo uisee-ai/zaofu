@@ -54,45 +54,35 @@
   gap: 10px;
 }
 
-/* 6 Semantic Tool & Process Cards */
+/* Tool rows share the activity header's disclosure rhythm. */
 .mb-parts-stack {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
+  min-width: 0;
 }
 
-.mb-part-card {
-  border: 1px solid var(--border);
-  border-left-width: 3px;
-  border-radius: 8px;
-  background: var(--surface-1);
-  overflow: hidden;
-}
-
-.mb-part-card.cat-shell { border-left-color: var(--brand); }
-.mb-part-card.cat-read { border-left-color: var(--info); }
-.mb-part-card.cat-edit { border-left-color: var(--ok); }
-.mb-part-card.cat-thinking { border-left-color: var(--text-placeholder); background: transparent; }
-.mb-part-card.cat-subagent { border-left-color: var(--priority); }
-.mb-part-card.cat-workflow { border-left-color: var(--warn); }
+.mb-response .mb-parts-stack { padding-top: 8px; }
+.mb-part-card { min-width: 0; }
 
 .mb-part-summary {
   display: flex;
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 7px 10px;
+  min-height: 26px;
+  padding: 3px 4px;
   border: 0;
   background: transparent;
-  color: var(--text-primary);
-  font-size: var(--text-12);
+  color: var(--text-secondary);
+  font-size: var(--text-14);
   text-align: left;
   cursor: pointer;
 }
 
-.mb-part-summary:hover {
-  background: var(--surface-2);
-}
+.mb-part-summary:disabled { cursor: default; opacity: 1; }
+.mb-part-summary:enabled:hover { color: var(--text-primary); }
+.mb-part-summary > svg { flex: none; margin-left: auto; color: var(--text-tertiary); }
 
 .mb-part-icon {
   display: inline-flex;
@@ -100,8 +90,11 @@
 }
 
 .mb-part-label {
-  font-weight: var(--font-weight-medium);
-  flex: none;
+  min-width: 0;
+  max-width: 50%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .mb-part-detail {
@@ -110,7 +103,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--text-tertiary);
 }
 
 .mb-part-status {
@@ -123,7 +115,6 @@
   font-size: var(--text-12);
 }
 
-.mb-part-status.status-completed { color: var(--ok-strong); background: var(--ok-subtle); }
 .mb-part-status.status-failed { color: var(--err-strong); background: var(--err-subtle); }
 
 .mb-part-body {

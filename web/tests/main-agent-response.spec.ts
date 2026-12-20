@@ -36,7 +36,7 @@ async function conversation(page: Page, state: string, handedOff = false, plain 
       ] : [],
       turn_parts: { current: plain ? [] : [
         {kind: "tool", state: "committed", refs: { tool_name: "Read", file_path: "cart.ts" }},
-        {kind: "tool", state: "committed", refs: { tool_name: "Shell", command: "npm test", tool_call_id: "test" }},
+        {kind: "tool", state: "committed", refs: { tool_name: "Shell", command: "/bin/zsh -lc 'npm test'", tool_call_id: "test" }},
         ...(finished ? [{ kind: "tool_result", preview: "Checked cart totals", refs: { tool_call_id: "test" } }] : []),
       ] },
     } });
@@ -50,10 +50,12 @@ test("live activity folds into a stable duration with tool details and preserves
   const { errors, update } = await conversation(page, "running");
   const toggle = page.getByTestId("mb-response-toggle");
   const reply = page.getByTestId("mb-turn-assistant");
-  await expect(toggle).toHaveText(/Working\s*·\s*\d+s/);
-  const initial = await toggle.innerText();
-  await expect.poll(() => toggle.innerText()).not.toBe(initial);
-  await expect(page.getByTestId("mb-response-latest")).toHaveText("npm test");
+  const clock = reply.getByRole("status");
+  await expect(clock).toHaveText(/Working for \d+s/);
+  const initial = await clock.innerText();
+  await expect.poll(() => clock.innerText()).not.toBe(initial);
+  await expect(toggle).toHaveAccessibleName("Running npm");
+  await expect(reply).not.toContainText(/zsh|npm test/);
   await expect(reply).not.toContainText("cart.ts");
   await expect(reply).not.toContainText("example-model");
   await page.screenshot({ path: info.outputPath("working.png") });
@@ -62,6 +64,8 @@ test("live activity folds into a stable duration with tool details and preserves
   update("completed");
   await expect(toggle).toHaveText(/Worked for\s*8s/);
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(toggle).toHaveAccessibleName("Worked for 8s");
+  await expect(page.getByTestId("mb-response-latest")).toHaveCount(0);
   await expect(reply).toContainText("Discounts are correct.");
   await expect(reply).not.toContainText(/Generating|Checkpoint saved|files? touched|npm test|example-model/);
   await page.screenshot({ path: info.outputPath("completed.png") });
@@ -71,7 +75,10 @@ test("live activity folds into a stable duration with tool details and preserves
   await expect(reply.getByTestId("mb-turn-usage")).toHaveCount(0);
   await expect(reply.getByTestId("mb-context-usage")).toHaveCount(0);
   await expect(reply.getByTestId("mb-part-card-shell")).toHaveCount(1);
-  await reply.getByTestId("mb-part-card-shell").getByRole("button").click();
+  const shell = reply.getByTestId("mb-part-card-shell");
+  await expect(shell).toHaveText("npm test");
+  await shell.getByRole("button").click();
+  await expect(shell).toContainText("/bin/zsh -lc 'npm test'");
   await expect(reply).toContainText("Checked cart totals");
   await toggle.click();
   await expect(reply).not.toContainText("Checked cart totals");

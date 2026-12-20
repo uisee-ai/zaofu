@@ -384,6 +384,8 @@ export function buildRenderedTurns(
     startedAt: turn.started_at,
     endedAt: turn.ended_at,
     waitingApproval: approvals.has(turn.turn_id),
+    stoppedByUser: turn.state === "cancelled"
+      && (turn.terminal_reason === "operator_cancel" || turn.terminal_reason === "operator_force_stop"),
   });
 
   // A resumed turn can produce several messages. Only its latest reply owns the clock and diff.

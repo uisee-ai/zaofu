@@ -1,5 +1,5 @@
 import type { WebChatRuntime } from "../src/api/types";
-import { responseStatus, showResponseActivity } from "../src/components/main-bot/responseStatus.js";
+import { commandProgram, displayCommand, responseStatus, showResponseActivity } from "../src/components/main-bot/responseStatus.js";
 import { applyLiveStreamEvent, buildRenderedTurns } from "../src/components/main-bot/turnProjection.js";
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -10,7 +10,7 @@ const start = "2026-12-13T12:01:50Z";
 const end = "2026-12-13T12:03:02Z";
 const time = { startedAt: start, endedAt: end };
 const run = responseStatus({ ...time, state: "running" }, Date.parse(start) + 12000);
-assert(run.label === "Working" && run.elapsed === "12s", "count from execution, excluding queue time");
+assert(run.label === "Working for" && run.elapsed === "12s", "count from execution, excluding queue time");
 const completed = responseStatus({ ...time, state: "completed" }, Date.parse(end) + 90000);
 assert(completed.elapsed === "1m 12s", "a settled turn never restarts its timer");
 for (const [state, label] of Object.entries({
@@ -28,6 +28,25 @@ for (const state of ["failed", "cancelled", "interrupted", "abandoned"]) {
 assert(!responseStatus({state: "running"}).elapsed, "a missing start cannot supply elapsed time");
 assert(!responseStatus({state: "completed", startedAt: start}).elapsed, "do not run a live clock for old replies");
 assert(!responseStatus({state: "completed", startedAt: end, endedAt: start}).elapsed, "reject negative times");
+
+assert(responseStatus({state: "completed"}).label === "Worked", "unknown duration still labels genuine work");
+assert(responseStatus({state: "running"}).label === "Working...", "no made-up live start time");
+assert(responseStatus({state: "streaming", startedAt: start}, Date.parse(start) + 59999).elapsed === "59s",
+  "live timers show elapsed whole seconds");
+for (const [duration, expected] of [
+  [0, "1ms"], [900, "900ms"], [1249, "1.2s"], [9950, "10s"], [10499, "10s"],
+  [59500, "1m 0s"], [3599500, "1h"], [3603000, "1h 3s"], [3720000, "1h 2m 0s"],
+] as const) {
+  const endedAt = new Date(Date.parse(start) + duration).toISOString();
+  const status = responseStatus({state: "completed", startedAt: start, endedAt});
+  assert(status.label === "Worked for" && status.elapsed === expected, "duration boundary " + duration);
+}
+const command = "/bin/zsh -lc \"rg -n 'run' src\ncat file\"";
+assert(displayCommand(command) === "rg -n 'run' src\ncat file" && commandProgram(command) === "rg",
+  "live summary shows the program, nested details preserve the command");
+assert(displayCommand("npm test") === "npm test" && commandProgram("/usr/bin/git status") === "git",
+  "leave unwrapped command text alone");
+assert(!commandProgram("KEY=value npm test"), "do not present an assignment as the program");
 
 const row = { turn_id: "t1", state: "running", started_at: start, created_at: start };
 const user = { role: "user", message_id: "m1", content: "Investigate", created_at: start, refs: { turn_id: "t1" } };
@@ -56,7 +75,15 @@ assert(owners.length === 1 && owners[0].messageId === "m3" && owners[0].endedAt 
   "only the latest bound reply after a resume owns the activity and diff");
 const stopped = project({ ...history, turns: [{ ...row, state: "cancelled", ended_at: end }] });
 assert(stopped.at(-1)?.state === "cancelled", "an interrupted turn stays visible even without output");
-console.log("mainBotResponse.test.ts OK");
+assert(!stopped.at(-1)?.stoppedByUser, "cancellation alone does not imply user intent");
+for (const reason of ["operator_cancel", "operator_force_stop"]) {
+  const cancelled = { ...row, state: "cancelled", ended_at: end, terminal_reason: reason };
+  for (const messages of [[user], [user, firstReply]]) {
+    const turn = project({ ...history, turns: [cancelled], messages }).at(-1)!;
+    assert(turn.stoppedByUser && responseStatus(turn).label === "You stopped after", "explicit stop survives refresh");
+    assert(responseStatus({ ...turn, endedAt: undefined }).label === "You stopped this response", "untimed stop");
+  }
+}
 
 const restoredHistory = {
   messages: [user, firstReply],
@@ -87,3 +114,5 @@ assert(showResponseActivity({ ...simple, parts: [{ kind: "tool", command: "ls" }
 for (const state of ["running", "waiting_input", "failed", "cancelled", "interrupted"]) {
   assert(showResponseActivity({state, parts: []}), "keep actionable status without tool details: " + state);
 }
+
+console.log("mainBotResponse.test.ts OK");
