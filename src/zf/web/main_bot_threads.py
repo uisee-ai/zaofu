@@ -6,14 +6,14 @@ from __future__ import annotations
 
 import re
 import sqlite3
-import uuid
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any, Mapping
 
 from zf.web.agent_conversation_store import AgentConversationStore, ConversationConflict
 from zf.web.agent_runtime_db import connect, digest_json, dumps, loads, transaction, utc_now
-from zf.web.agent_turn_contract import TURN_ACTIVE_STATES
+from zf.web.agent_turn_contract import TURN_ACTIVE_STATES, TURN_CLAIMABLE_STATES
+from zf.web.main_agent_history import newer_than
 
 
 def derive_thread_bucket(
@@ -516,6 +516,27 @@ class MainBotThreadMetaStore:
         }
 
 
+@contextmanager
+def _context_change(state_dir: Path, project_root: Path, thread_id: str):
+    from fastapi import HTTPException
+    from zf.web.headless_agent import HeadlessThreadStore
+
+    store = HeadlessThreadStore(state_dir=state_dir, project_root=project_root)
+    busy = TURN_ACTIVE_STATES | TURN_CLAIMABLE_STATES
+    try:
+        with store.locked(store.thread_id(thread_key=thread_id), timeout=0):
+            with closing(connect(state_dir)) as conn:
+                active = conn.execute(
+                    "SELECT 1 FROM webchat_turn WHERE thread_id=? AND state IN ("
+                    + ",".join("?" for _ in busy) + ") LIMIT 1", (thread_id, *busy),
+                ).fetchone()
+            if active:
+                raise HTTPException(409, "Finish or cancel the active turn first")
+            yield store, store.load(thread_key=thread_id)
+    except TimeoutError as exc:
+        raise HTTPException(409, "Thread context is busy") from exc
+
+
 def execute_thread_compact(
     state_dir: Path,
     project_root: Path,
@@ -527,11 +548,37 @@ def execute_thread_compact(
     instructions: str = "",
 ) -> dict[str, Any]:
     """Perform real compaction: synthesize durable summary and reset underlying native sessions."""
-    conv = AgentConversationStore(state_dir)
-    listed = conv.list_messages(
-        project_id=project_id, conversation_id=conversation_id, thread_id=thread_id, limit=200,
-    )
-    items = listed.get("items") or []
+    scope = dict(project_id=project_id, conversation_id=conversation_id, thread_id=thread_id)
+    with _context_change(state_dir, project_root, thread_id) as (store, thread):
+        conv = AgentConversationStore(state_dir)
+        boundary = thread.get("main_context") or {}
+        cutoff = boundary.get("at", "")
+        prior = conv.latest_summary(**scope) if boundary.get("summary_id") else None
+        if prior and prior["summary_id"] != boundary["summary_id"]:
+            raise ConversationConflict("compact summary changed")
+        items = [
+            m for m in conv.list_messages(**scope, limit=200)["items"]
+            if newer_than(m["created_at"], cutoff)
+        ]
+        saved = _summarize(conv, scope, items, prior, custom_summary, instructions)
+        reset_backends = _reset_context(store, thread, summary_id=saved["summary_id"])
+        return {
+            "ok": True,
+            "mode": "compacted",
+            "summary_id": saved["summary_id"],
+            "summary": saved["summary"],
+            "covered_count": len(items),
+            "reset_backends": reset_backends,
+            "created_at": saved["created_at"],
+        }
+
+
+def _summarize(
+    conv: AgentConversationStore, scope: dict[str, str], items: list[dict[str, Any]],
+    prior: dict[str, Any] | None, custom_summary: str, instructions: str,
+) -> dict[str, Any]:
+    if not items:
+        return prior or {"summary_id": "", "summary": "", "created_at": utc_now()}
     covered_ids = [str(m["message_id"]) for m in items if m.get("message_id")]
     summary_text = str(custom_summary or "").strip()
     if not summary_text:
@@ -540,54 +587,29 @@ def execute_thread_compact(
         lines = [
             f"Compacted conversation summary ({len(items)} messages; {len(user_turns)} user, {len(asst_turns)} assistant).",
         ]
+        if prior:
+            lines.append(prior["summary"][-2000:])
         if instructions.strip():
             lines.append(f"Focus: {instructions.strip()}")
         if user_turns:
             lines.append("Initial request: " + " ".join(user_turns[0].split())[:280])
             if len(user_turns) > 1:
                 lines.append("Recent requests:")
-                for u in user_turns[-4:]:
+                for u in user_turns[1:][-4:]:
                     lines.append("- " + " ".join(u.split())[:220])
         if asst_turns:
             lines.append("Latest settled conclusion: " + " ".join(asst_turns[-1].split())[:420])
         summary_text = "\n".join(lines)
 
-    if covered_ids:
-        saved = conv.compact(
-            project_id=project_id,
-            conversation_id=conversation_id,
-            thread_id=thread_id,
-            summary=summary_text,
-            covered_message_ids=covered_ids,
-        )
-    else:
-        saved = {
-            "summary_id": f"cmp_{uuid.uuid4().hex[:12]}",
-            "summary": summary_text,
-            "covered_message_ids": [],
-            "created_at": utc_now(),
-        }
-
-    reset_backends = _reset_native_sessions_for_thread(state_dir, project_root, thread_id=thread_id)
-    return {
-        "ok": True,
-        "mode": "compacted",
-        "summary_id": saved.get("summary_id", ""),
-        "summary": summary_text,
-        "covered_count": len(covered_ids),
-        "reset_backends": reset_backends,
-        "created_at": saved.get("created_at") or utc_now(),
-    }
+    return conv.compact(**scope, summary=summary_text, covered_message_ids=covered_ids)
 
 
 def execute_thread_clear(
-    state_dir: Path,
-    project_root: Path,
-    *,
-    thread_id: str,
+    state_dir: Path, project_root: Path, *, thread_id: str,
 ) -> dict[str, Any]:
-    """Start a fresh provider session while preserving visual history above a divider."""
-    reset_backends = _reset_native_sessions_for_thread(state_dir, project_root, thread_id=thread_id)
+    """Keep the timeline and durable goals, but start a new dialogue."""
+    with _context_change(state_dir, project_root, thread_id) as (store, thread):
+        reset_backends = _reset_context(store, thread, summary_id="")
     return {
         "ok": True,
         "mode": "cleared",
@@ -597,11 +619,25 @@ def execute_thread_clear(
     }
 
 
+def _reset_context(store, thread: dict[str, Any], *, summary_id: str) -> list[str]:
+    thread["main_context"] = {
+        "after_seq": int(thread.get("turn_seq") or 0),
+        "at": utc_now(),
+        "summary_id": summary_id,
+    }
+    return _reset_providers(store, thread)
+
+
 def _reset_native_sessions_for_thread(state_dir: Path, project_root: Path, *, thread_id: str) -> list[str]:
+    """A checkpoint rewind resets native sessions without moving the dialogue boundary."""
     from zf.web.headless_agent import HeadlessThreadStore
 
     store = HeadlessThreadStore(state_dir=state_dir, project_root=project_root)
-    thread = store.load(thread_key=thread_id)
+    with store.locked(store.thread_id(thread_key=thread_id)):
+        return _reset_providers(store, store.load(thread_key=thread_id))
+
+
+def _reset_providers(store, thread: dict[str, Any]) -> list[str]:
     providers = thread.get("providers")
     reset: list[str] = []
     if isinstance(providers, dict):
@@ -611,8 +647,7 @@ def _reset_native_sessions_for_thread(state_dir: Path, project_root: Path, *, th
                 pdata["provider_session_id"] = ""
                 pdata["status"] = "cleared"
                 reset.append(str(backend_id))
-        if reset:
-            store.save(thread)
+    store.save(thread)
     return reset
 
 

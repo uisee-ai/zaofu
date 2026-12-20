@@ -11,16 +11,19 @@ from zf.core.security.redaction import redact_obj, redact_text
 from zf.core.task.store import TERMINAL_STATES, TaskStore
 from zf.runtime.task_contract_snapshot import criterion_text
 from zf.web.agent_turn_store import AgentTurnStore
+from zf.web.main_agent_history import newer_than
 from zf.web.main_bot_prd import MAIN_BOT_PRD_APPROVED_EVENT, MAIN_BOT_PRD_PUBLISHED_EVENT, list_thread_prds
 from zf.web.main_bot_threads import MainBotThreadMetaStore
 
 
-def _recent_decisions(state_dir: Path, scope: dict[str, str]) -> list[dict[str, Any]]:
+def _recent_decisions(state_dir: Path, scope: dict[str, str], since: str) -> list[dict[str, Any]]:
     # Do not carry tool permissions or action approvals into another run.
     decisions = []
     seen = set()
     for item in AgentTurnStore(state_dir).list_interactions(**scope, limit=12):
         if item["kind"] != "ask_user" or item["interaction_id"] in seen:
+            continue
+        if not newer_than(item["created_at"], since):
             continue
         seen.add(item["interaction_id"])
         request = item["request"]
@@ -49,7 +52,7 @@ def _recent_decisions(state_dir: Path, scope: dict[str, str]) -> list[dict[str, 
 
 def thread_context_snapshot(
     state_dir: Path, *, project_id: str, conversation_id: str, thread_id: str,
-    task_id: str, events: Sequence[ZfEvent],
+    task_id: str, events: Sequence[ZfEvent], decisions_since: str = "",
 ) -> dict[str, Any]:
     """Collect operator decisions and open acceptance from their owning stores."""
     scope = dict(project_id=project_id, conversation_id=conversation_id, thread_id=thread_id)
@@ -57,7 +60,7 @@ def thread_context_snapshot(
     goal = MainBotThreadMetaStore(state_dir).goal_snapshot(**scope)
     if goal:
         snapshot["goal"] = goal
-    decisions = _recent_decisions(state_dir, scope)
+    decisions = _recent_decisions(state_dir, scope, decisions_since)
     if decisions:
         snapshot["recent_decisions"] = decisions
 

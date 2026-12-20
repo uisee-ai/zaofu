@@ -172,11 +172,20 @@ def prepare_durable_webchat_run(
             )
         except Exception:
             pass
+    boundary = {}
+    if (payload.get("source") == "main-bot" and payload.get("actor", "web") == "web"
+            and not task_id and not text_only and not payload.get("channel_id") and not payload.get("worker_followup")):
+        from zf.web.headless_agent import HeadlessThreadStore
+
+        threads = HeadlessThreadStore(state_dir=state_dir, project_root=project_root)
+        boundary = threads.load(thread_key=thread_id).get("main_context") or {}
     compact_summary = conversations.latest_summary(
         project_id=project_id,
         conversation_id=conversation_id,
         thread_id=thread_id,
     )
+    if boundary and (compact_summary or {}).get("summary_id") != boundary["summary_id"]:
+        compact_summary = None
     permission_digest = digest_json({"permission_profile": permission_profile,
                                      **({"text_only": True} if text_only else {})})
     profile_digest = str(
@@ -195,7 +204,7 @@ def prepare_durable_webchat_run(
     }))
     thread_context = thread_context_snapshot(
         state_dir, project_id=project_id, conversation_id=conversation_id,
-        thread_id=thread_id, task_id=task_id, events=events,
+        thread_id=thread_id, task_id=task_id, events=events, decisions_since=boundary.get("at", ""),
     )
 
     def context_digest(snapshot: dict[str, Any]) -> str:

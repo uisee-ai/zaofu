@@ -264,7 +264,20 @@ function GenerationDiagnosticsCard({
   const tokenLabel = diag?.token_scope === "last_request" ? t("Last request tokens")
     : diag?.token_scope === "turn" ? t("Turn tokens") : t("Tokens");
   const usage = diag && <>{diag.tokens_in ?? "—"} {t("in /")} {diag.tokens_out ?? "—"} {t("out")}</>;
+  const context = diag?.context_usage;
   if (usageOnly) return <div className="mb-response-provider" data-testid="mb-turn-usage">
+    {context && (
+      <details data-testid="mb-context-usage">
+        <summary>
+          {context.session === "recovered" ? t("Session recovered")
+            : context.session === "resumed" ? t("Session resumed") : t("New session")}
+          {context.bridge !== "none" && <> · {context.bridge === "delta" ? t("Delta") : t("Handoff")} ({context.turns})</>}
+        </summary>
+        {t("Prompt characters")} · {context.prompt_chars}<br />
+        {t("History characters")} · {context.bridge_chars}<br />
+        {t("Summary characters")} · {context.summary_chars}
+      </details>
+    )}
     {diag ? <>{tokenLabel} · {usage}</> : loadErr ? t(loadErr) : t("Loading turn diagnostics…")}
   </div>;
 

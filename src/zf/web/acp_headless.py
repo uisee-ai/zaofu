@@ -437,6 +437,7 @@ class AcpHeadlessBackend:
         permission_profile: str = "workspace_writer",
         on_permission_request: PermissionCallback | None = None,
         team_member: bool = False,
+        on_fresh_prompt: Callable[[], str] | None = None,
         **_extra: Any,
     ) -> HeadlessTurnResult:
         argv = self._build_argv(permission_profile=permission_profile)
@@ -600,6 +601,8 @@ class AcpHeadlessBackend:
                 active_session_id = ""
 
             if not active_session_id:
+                if provider_session_id and on_fresh_prompt:
+                    prompt = on_fresh_prompt()
                 new_res = client.request(
                     "session/new",
                     {"cwd": str(cwd.resolve()), "mcpServers": []},

@@ -691,7 +691,10 @@ def build_turn_diagnostics(
         credentials = "rejected"
     elif inference in {"observed", "completed"}:
         credentials = "accepted"
+    from zf.web.main_agent_history import context_diagnostics
+    context_stats = context_diagnostics(turn, events)
     return {
+        **({"context_usage": context_stats} if context_stats else {}),
         "schema_version": "main-bot-diagnostics.v1",
         "error_kind": kind,
         "web_authorization": "accepted" if inputs.get("source") == "main-bot" else "unknown",

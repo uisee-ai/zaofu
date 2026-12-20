@@ -460,7 +460,7 @@ export function MainBotPage({
       await clearMainBotThread(projectId, effectiveThreadId);
       addDivider("clear");
       await loadRuntime();
-      flashStatus("Started fresh native session above divider");
+      flashStatus(t("Conversation context cleared. History and pinned goals kept."));
     } catch (err) {
       flashStatus(err instanceof Error ? err.message : "Failed to clear session");
     }

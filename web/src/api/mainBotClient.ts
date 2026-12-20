@@ -219,6 +219,14 @@ export interface MainBotTurnDiagnostics {
   latency_ms: number | null;
   tokens_in: number | null;
   tokens_out: number | null;
+  context_usage?: {
+    session: "fresh" | "resumed" | "recovered";
+    bridge: "handoff" | "delta" | "none";
+    turns: number;
+    prompt_chars: number;
+    bridge_chars: number;
+    summary_chars: number;
+  };
   token_scope?: "turn" | "last_request" | "unavailable";
   stderr_tail: string;
   parts_count: number;

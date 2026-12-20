@@ -286,8 +286,8 @@ class HeadlessThreadStore:
         return self.thread_dir / f"{thread_id}.json"
 
     @contextmanager
-    def locked(self, thread_id: str) -> Iterator[None]:
-        with FileLock(self.thread_dir / f"{thread_id}.lock"):
+    def locked(self, thread_id: str, *, timeout: float | None = None) -> Iterator[None]:
+        with FileLock(self.thread_dir / f"{thread_id}.lock", timeout_seconds=timeout):
             yield
 
     def load(
@@ -819,6 +819,7 @@ class CodexHeadlessBackend:
         model: str = "",
         model_restore: dict[str, str] | None = None,
         on_model_baseline: Callable[[dict[str, str]], None] | None = None,
+        on_fresh_prompt: Callable[[], str] | None = None,
         run_id: str = "",
         run_thread_id: str = "",
         project_id: str = "",
@@ -947,6 +948,8 @@ class CodexHeadlessBackend:
                     except RuntimeError as exc:
                         fallback_reason = f"resume failed; retried fresh: {exc}"
                 if not codex_thread_id:
+                    if provider_session_id and on_fresh_prompt:
+                        prompt = on_fresh_prompt()
                     result = client.request("thread/start", {
                         "cwd": str(cwd),
                         "developerInstructions": system_prompt or None,
@@ -1341,25 +1344,15 @@ class KanbanHeadlessAgent:
                     permission_drift=drift,
                 )
 
-            from zf.web.provider_context_bridge import (
-                build_cross_provider_context_prelude,
-                record_bridged_turn,
-            )
+            from zf.web.main_agent_history import TurnPrompt
+            from zf.web.provider_context_bridge import record_bridged_turn
 
-            bridge_prelude, bridge_meta = build_cross_provider_context_prelude(
-                thread,
-                target_backend=backend,
-                force_full=not provider_session_id,
-                active_workdir=active_workdir_hint,
-            )
-            prompt = self._build_prompt(
-                message=message,
-                task_id=task_id,
-                context=context,
-                context_prelude=bridge_prelude, reviewed=reviewed,
-                active_workdir=active_workdir_hint,
+            prompts = TurnPrompt(
+                thread, backend, context, self._build_prompt, message=message,
+                task_id=task_id, reviewed=reviewed, active_workdir=active_workdir_hint,
                 permission_profile=permission_profile,
             )
+            prompt = prompts.build(fresh=not provider_session_id)
             telemetry_launch = self._prepare_telemetry(
                 adapter=adapter,
                 backend=backend,
@@ -1407,6 +1400,8 @@ class KanbanHeadlessAgent:
                 project_id=str(context.get("project_id") or ""),
             )
             extra_turn_kwargs: dict[str, Any] = {}
+            if prompts.main and provider_session_id and backend in {"codex-headless", "antigravity-headless"}:
+                extra_turn_kwargs["on_fresh_prompt"] = prompts.recover
             if strict_read_only:
                 extra_turn_kwargs["strict_read_only"] = True
             if image_inputs:
@@ -1489,31 +1484,14 @@ class KanbanHeadlessAgent:
                 result.status != "cancelled"
                 and not result.ok
                 and not delivery_unknown
+                and not prompts.recovered
+                and not (prompts.main and (result.telemetry or {}).get("input_delivery") == "settled")
                 and provider_session_id
                 and not result.provider_session_id
             ):
                 fallback_reason = result.fallback_reason or "resume failed; retried fresh"
                 retry_thread_id = str(uuid.uuid4()) if backend == "claude-headless" else thread_id
-                retry_prelude, retry_bridge_meta = build_cross_provider_context_prelude(
-                    thread,
-                    target_backend=backend,
-                    force_full=True,
-                    active_workdir=active_workdir_hint,
-                )
-                retry_prompt = (
-                    self._build_prompt(
-                        message=message,
-                        task_id=task_id,
-                        context=context,
-                        context_prelude=retry_prelude, reviewed=reviewed,
-                        permission_profile=permission_profile,
-                        active_workdir=active_workdir_hint,
-                    )
-                    if retry_prelude
-                    else prompt
-                )
-                if retry_bridge_meta.get("injected"):
-                    bridge_meta = retry_bridge_meta
+                retry_prompt = prompts.recover()
                 retry = adapter.run_turn(
                     prompt=retry_prompt,
                     cwd=effective_cwd,
@@ -1556,8 +1534,10 @@ class KanbanHeadlessAgent:
                     "stage": native_seed.stage,
                     "source": native_seed.source,
                 }
-            if bridge_meta.get("injected"):
-                merged_telemetry["cross_provider_bridge"] = bridge_meta
+            if prompts.bridge.get("injected"):
+                merged_telemetry["cross_provider_bridge"] = prompts.bridge
+            if prompts.main:
+                merged_telemetry["main_agent_context"] = prompts.stats
             if telemetry_launch is not None:
                 merged_telemetry.update(
                     self._telemetry_result_payload(telemetry_launch)
@@ -1582,6 +1562,8 @@ class KanbanHeadlessAgent:
                 messages=result.messages,
                 ok=result.ok,
             )
+            if prompts.main and (sources := context.get("requirement_source_messages")):
+                thread["turns"][-1]["source_event"] = sources[-1].get("event_id")
             self.store.record_turn(thread, result=result, workdir=str(effective_cwd))
             self._record_telemetry_result(
                 telemetry_launch,

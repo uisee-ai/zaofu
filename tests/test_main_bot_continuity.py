@@ -64,12 +64,13 @@ def provider(
         )
 
     monkeypatch.setattr("zf.web.observability.create_observed_headless_agent", create_agent)
+    monkeypatch.setattr("zf.web.main_bot_providers.require_provider", lambda backend, surface: None)
 
-    def send(client: TestClient, backend: str, thread: str = "cart") -> dict[str, Any]:
+    def send(client: TestClient, backend: str, thread: str = "cart", **options: Any) -> dict[str, Any]:
         turn_id = f"check-{len(prompts)}"
         response = client.post("/api/actions/chat-orchestrator", headers=HEADERS, json={
             "project_id": "default", "thread_key": thread, "turn_id": turn_id,
-            "message": "Continue.", "backend": backend, "sync": True,
+            "message": "Continue.", "backend": backend, "sync": True, **options,
         })
         assert response.status_code == 200, response.text
         line = next(line for line in prompts[-1].splitlines() if line.startswith("context: "))
@@ -205,5 +206,66 @@ def test_prior_decision_revisions_and_unrelated_scopes_do_not_leak(state: Path) 
     assert current["goal"]["revision"] == 1
     assert len(current["recent_decisions"]) == 1
     assert current["recent_decisions"][0]["answers"] == ["2", "100"]
+    from zf.web.agent_runtime_db import utc_now
+    filtered = thread_context_snapshot(state, **scope, task_id="", events=[], decisions_since=utc_now())
+    assert "recent_decisions" not in filtered and filtered["goal"] == current["goal"]
     for key in scope:
         assert thread_context_snapshot(state, **{**scope, key: "other"}, task_id="", events=[]) == {}
+
+
+def test_main_chat_compact_clear_restart_and_diagnostics(state: Path, provider) -> None:
+    prompts, send = provider
+    main = {"source": "main-bot", "conversation_id": "kanban-agent:default"}
+    with TestClient(create_app(state, project_root=state.parent)) as client:
+        client.patch(API, json={"goal_text": "Pinned-Goal"}, headers=HEADERS).raise_for_status()
+        first = send(client, "codex-headless", message="Old-Body", **main)
+        assert prompts[-1].count("Old-Body") == 1
+        assert list(first["requirement_source_messages"][0]) == ["event_id"]
+        send(client, "claude-headless", message="Review", **main)
+        assert prompts[-1].count("Old-Body") == 1
+        compact = client.post(f"{API}/compact", headers=HEADERS, json={"summary": "Brief-A"}).json()
+        assert compact["covered_count"] == 4
+        assert set(compact["reset_backends"]) == {"codex-headless", "claude-headless"}
+        after = send(client, "codex-headless", message="New-Body", **main)
+        assert "Old-Body" not in prompts[-1] and prompts[-1].count("Brief-A") == 1
+        assert len(after["requirement_source_messages"]) == 1
+        send(client, "claude-headless", message="Evaluate", **main)
+        assert "Old-Body" not in prompts[-1] and prompts[-1].count("New-Body") == 1
+        stats = client.get("/api/projects/default/main-bot/turns/check-3/diagnostics").json()["context_usage"]
+        assert stats["session"] == "fresh" and stats["bridge"] == "handoff"
+        assert stats["turns"] == 1 and stats["summary_chars"] == len("Brief-A")
+        assert stats["prompt_chars"] == len(prompts[-1]) and stats["bridge_chars"] > 0
+        send(client, "codex-headless", message="Finalize", **main)
+        assert "Brief-A" not in prompts[-1] and "New-Body" not in prompts[-1]
+        assert "Evaluate" in prompts[-1]
+        send(client, "claude-headless", thread="other", message="Other-Thread", **main)
+        client.post(f"{API}/clear", headers=HEADERS).raise_for_status()
+
+    with TestClient(create_app(state, project_root=state.parent)) as client:
+        empty = client.post(f"{API}/compact", headers=HEADERS, json={}).json()
+        assert not empty["summary"] and not empty["covered_count"]
+        fresh = send(client, "claude-headless", message="Post-Clear", **main)
+        assert not fresh["conversation_summary"] and len(fresh["requirement_source_messages"]) == 1
+        assert "Pinned-Goal" in prompts[-1]
+        assert all(s not in prompts[-1] for s in ("Checked.", "Old-Body", "New-Body", "Brief-A", "Other-Thread"))
+        compact = client.post(f"{API}/compact", headers=HEADERS, json={}).json()
+        assert compact["covered_count"] == 2 and "Post-Clear" in compact["summary"]
+        assert "Old-Body" not in compact["summary"]
+        send(client, "codex-headless", thread="other", **main)
+        assert "Other-Thread" in prompts[-1] and "Post-Clear" not in prompts[-1]
+
+
+def test_main_context_changes_reject_active_turns(state: Path) -> None:
+    from zf.web.headless_agent import HeadlessThreadStore
+
+    store = HeadlessThreadStore(state_dir=state, project_root=state.parent)
+    with TestClient(create_app(state, project_root=state.parent)) as client:
+        with store.locked(store.thread_id(thread_key="cart")):
+            assert client.post(f"{API}/clear", headers=HEADERS).status_code == 409
+        AgentTurnStore(state).submit(
+            project_id="default", conversation_id="kanban-agent:default", thread_id="cart",
+            backend="codex-headless", permission_profile="read_only", turn_id="busy", idempotency_key="busy",
+        )
+        for action in ("compact", "clear"):
+            assert client.post(f"{API}/{action}", headers=HEADERS, json={}).status_code == 409
+    assert "main_context" not in store.load(thread_key="cart")

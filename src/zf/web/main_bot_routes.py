@@ -55,7 +55,7 @@ from zf.web.projections.request_util import _request_json
 _BUILTIN_SLASH_COMMANDS: tuple[dict[str, Any], ...] = (
     {"name": "/plan", "kind": "builtin", "description": "Switch to Plan / read-only analysis mode"},
     {"name": "/compact", "kind": "builtin", "description": "Summarize history & reset provider context window"},
-    {"name": "/clear", "kind": "builtin", "description": "Start a fresh native session above a visual divider"},
+    {"name": "/clear", "kind": "builtin", "description": "Clear conversation context and keep visible history and pinned goals"},
     {"name": "/btw", "kind": "builtin", "description": "Ask a side question in Right Panel without polluting context"},
     {"name": "/goal", "kind": "builtin", "description": "Set or clear an autonomous objective banner for this thread"},
     {"name": "/model", "kind": "builtin", "description": "Switch provider model or reasoning effort"},
