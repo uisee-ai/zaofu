@@ -72,3 +72,49 @@ def test_goal_gate_keeps_other_blockers_when_replaced_triage_timeout_is_projecte
     del events[4]  # The control service did not apply this successor.
     result = run_goal_completion_gate_event([start, *events, human, claim], claim=claim)
     assert "failed_action_effect" in result.payload["blockers"]
+
+
+@pytest.mark.parametrize("mismatch", [
+    "", "foreign_run", "wrong_attempt", "wrong_request", "wrong_failure",
+    "untrusted", "missing_start", "no_dispatch", "other_target",
+])
+@pytest.mark.parametrize("timed_out", [False, True])
+def test_goal_gate_replays_legacy_host_repair_in_a_shared_ledger(mismatch, timed_out):
+    from zf.runtime.run_manager import run_goal_completion_gate_event
+
+    original, failure, pending, trigger, receipt, child, _ = facts()
+    action = "stage-replan-new-generation"
+    request = ZfEvent(id="request", origin="kernel", actor="run-manager", type="control.action.requested",
+                      payload={"action": action, "repaired_failure_event_id": "failure"})
+    start = ZfEvent(id="start", origin="kernel", actor="run-manager", type="runtime.action.attempt.started",
+                    causation_id=request.id, payload={"action": action, "attempt_id": "attempt"})
+    receipt.actor = "run-manager"
+    receipt.causation_id = start.id
+    receipt.payload["attempt_id"] = "attempt"
+    if mismatch == "foreign_run":
+        receipt.correlation_id = "other"
+    if mismatch == "wrong_attempt":
+        receipt.payload["attempt_id"] = "other"
+    if mismatch == "wrong_request":
+        start.causation_id = "other"
+    if mismatch == "wrong_failure":
+        request.payload["repaired_failure_event_id"] = "other"
+    if mismatch == "untrusted":
+        start.origin = "worker"
+    if mismatch == "other_target":
+        child.payload["target_commit"] = "other"
+    claim = ZfEvent(type="run.goal.completion.claimed", payload={"run_id": "run", "claim_id": "claim"})
+    human = ZfEvent(type="human.escalate", correlation_id="run",
+                    payload={"decision_token": "owner", "blocking_scope": "release"})
+    events = [ZfEvent(type="run.goal.started", payload={"run_id": run}) for run in ("run", "other")]
+    events.extend([original, failure, pending, request, start, trigger, receipt, child, human, claim])
+    if timed_out:
+        events.insert(-1, facts()[-1])
+    if mismatch == "missing_start":
+        events.remove(start)
+    if mismatch == "no_dispatch":
+        events.remove(child)
+    result = run_goal_completion_gate_event(events, claim=claim)
+    assert "pending_human_decision" in result.payload["blockers"]
+    blocker = "failed_action_effect" if timed_out else "pending_action_effect"
+    assert (blocker in result.payload["blockers"]) == bool(mismatch)

@@ -335,7 +335,8 @@ def test_hierarchical_non_usd_budget_blocks_subscription_run_across_children(tmp
     CostTracker(child_state / "cost.jsonl").record_usage(
         "autoresearch", input_tokens=500, output_tokens=300, model="gpt-5-codex-sub",
     )
-    t0 = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
+    # Keep the admission inside the same bounded event window the guard reads.
+    t0 = datetime.now(timezone.utc) - timedelta(seconds=30)
     log = EventLog(parent_state / "events.jsonl")
     writer = EventWriter(log, default_origin="kernel")
     writer.append(ZfEvent(

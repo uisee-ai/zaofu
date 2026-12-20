@@ -3113,7 +3113,7 @@ def run_goal_completion_gate_event(
     )
     if active_fanout_ids:
         blockers.append("active_fanout")
-    pending_effect_ids, failed_effect_ids = _unresolved_action_effects(scoped_events)
+    pending_effect_ids, failed_effect_ids = _unresolved_action_effects(scoped_events, ledger=events)
     if pending_effect_ids:
         blockers.append("pending_action_effect")
     if failed_effect_ids:
@@ -3485,7 +3485,7 @@ def run_goal_completion_gate_event(
     )
 
 
-def _unresolved_action_effects(events: list[ZfEvent]) -> tuple[list[str], list[str]]:
+def _unresolved_action_effects(events: list[ZfEvent], *, ledger: list[ZfEvent] | None = None) -> tuple[list[str], list[str]]:
     pending: dict[str, tuple[int, dict[str, Any]]] = {}
     terminal: dict[str, tuple[int, str, dict[str, Any]]] = {}
     for index, event in enumerate(events):
@@ -3505,7 +3505,7 @@ def _unresolved_action_effects(events: list[ZfEvent]) -> tuple[list[str], list[s
     )
 
     open_scopes = {reader_triage_scope(row[-1]) for row in (*pending.values(), *terminal.values())}
-    replacements = dispatched_reader_replacements(events) if any(open_scopes) else set()
+    replacements = dispatched_reader_replacements(events, ledger=ledger or ()) if any(open_scopes) else set()
     pending_ids = sorted(effect_id for effect_id in pending.keys() - terminal.keys()
                          if reader_triage_scope(pending[effect_id][1]) not in replacements)
     failed_ids: list[str] = []

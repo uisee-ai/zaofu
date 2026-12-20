@@ -654,12 +654,14 @@ function LongRunTruthBand({
   projection?: LongRunTruthProjection;
   snapshotReady: boolean;
 }) {
-  if (!projection || projection.status === "empty") {
+  // Lightweight snapshots carry an empty object until the scoped projection arrives.
+  if (!projection?.status || projection.status === "empty") {
+    const empty = snapshotReady && projection?.status === "empty";
     return (
-      <section className="long-run-truth" data-testid="long-run-truth" data-state={snapshotReady ? "empty" : "loading"}>
+      <section className="long-run-truth" data-testid="long-run-truth" data-state={empty ? "empty" : "loading"}>
         <div className="long-run-truth-heading">
           <strong>Current Run Truth</strong>
-          <span>{snapshotReady ? "No scoped workflow run" : "Loading event authority"}</span>
+          <span>{empty ? "No scoped workflow run" : "Loading event authority"}</span>
         </div>
       </section>
     );
