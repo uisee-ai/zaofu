@@ -1,6 +1,6 @@
 # Main Agent conversation continuity
 
-Source Link — webchat:01a21ba3-943a-7942-8fcd-2a1208fe2b6e · [Approved task](../../../tasks/active/2026-12-20-0103-approved-main-agent-session-boundaries.md)
+Source Link — webchat:01a21ba3-943a-7942-8fcd-2a1208fe2b6e · [Completed task](../../../tasks/done/2026-12-20-0103-approved-main-agent-session-boundaries.md)
 
 ## Problem
 A lost Codex or Antigravity session can silently discard assistant decisions. Clearing a thread can restore old answers. Compaction still forwards raw messages already covered by the summary.
@@ -20,3 +20,6 @@ In scope are Main Agent project chat, its existing clear and compact actions, di
 
 ## Open questions and owner
 None. The operator approved P0–P2 in the source thread. The Main Agent maintainer owns acceptance.
+
+## Status
+Implemented in dba37dc7 and verified on dev_nightly_1220. The completed task records the live comparison, scoped tests and baseline failures. No change to Workflow, Channel Group or Swarm session policy.
