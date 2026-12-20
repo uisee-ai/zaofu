@@ -220,3 +220,22 @@ test("density, locale and timezone affect actual task rows, cards and timestamps
   await page.screenshot({ path: info.outputPath("inbox-dark.png"), fullPage: true });
   expect(writes).toEqual([]); expect(errors).toEqual([]);
 });
+
+test("Open Run keeps the page usable before the full observability snapshot arrives", async ({ page }) => {
+  const { errors } = await installUiFixture(page, { snapshot: { long_run_truth: {} } });
+  await page.goto("/?project=ui-review&page=observability&obs_tab=events");
+  await expect(page.getByTestId("observability-page")).toBeVisible({ timeout: 6000 });
+  const band = page.getByTestId("long-run-truth");
+  await expect(band).toHaveAttribute("data-state", "loading", { timeout: 6000 });
+  await expect(band).toContainText("Loading event authority");
+  expect(errors).toEqual([]);
+});
+
+test("Open Run only reports an empty run after confirmation", async ({ page }) => {
+  const { errors } = await installUiFixture(page, { snapshot: { long_run_truth: { status: "empty" } } });
+  await page.goto("/?project=ui-review&page=observability&obs_tab=events");
+  const band = page.getByTestId("long-run-truth");
+  await expect(band).toHaveAttribute("data-state", "empty", { timeout: 6000 });
+  await expect(band).toContainText("No scoped workflow run");
+  expect(errors).toEqual([]);
+});
