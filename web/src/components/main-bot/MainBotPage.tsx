@@ -140,8 +140,10 @@ export function MainBotPage({
   const workflowEvent = events.find(event => event.type?.startsWith("workflow."));
   const history = useThreadWorkflows({ projectId, conversationId, threadId: effectiveThreadId },
     JSON.stringify([workflowEvent?.id, submitted, workflowPreviewTarget?.requestId, rightOpen && rightTab === "workflow"]));
-  const { runtime, loadRuntime, isCurrent } = useChatRuntime(
-    projectId, conversationId, effectiveThreadId, checkoutId, setOptimisticTurns,
+  const boundary = events.find(event => event.payload?.thread_id === effectiveThreadId
+    && (event.type === "agent.session.compacted" || event.type === "agent.session.cleared"));
+  const { runtime, loadRuntime, reloadHistory, isCurrent } = useChatRuntime(
+    projectId, conversationId, effectiveThreadId, checkoutId, setOptimisticTurns, boundary?.id ?? boundary?.ts,
   );
   const finished = runtime?.turns?.find(turn => turn.state === "completed")?.turn_id;
   const prd = useThreadPrd(projectId, effectiveThreadId, events, finished, loadOverview);
@@ -438,17 +440,10 @@ export function MainBotPage({
     }
   };
 
-  const addDivider = (dividerKind:"compact"|"clear", content="", key=String(Date.now())) => {
-    setLocalDividers(prev => [...prev, {
-      id: dividerKind+"-"+key, role: "system", content, ts: new Date().toISOString(),
-      state: "completed", parts: [], dividerKind,
-    }]);
-  };
   const handleCompact = async (instructions = "") => {
     try {
       const res = await compactMainBotThread(projectId, effectiveThreadId, { instructions });
-      addDivider("compact", res.summary, res.summary_id || undefined);
-      await loadRuntime();
+      await reloadHistory();
       flashStatus(`Compacted ${res.covered_count} message(s) · provider sessions reset`);
     } catch (err) {
       flashStatus(err instanceof Error ? err.message : "Compaction failed");
@@ -458,8 +453,7 @@ export function MainBotPage({
   const handleClear = async () => {
     try {
       await clearMainBotThread(projectId, effectiveThreadId);
-      addDivider("clear");
-      await loadRuntime();
+      await reloadHistory();
       flashStatus(t("Conversation context cleared. History and pinned goals kept."));
     } catch (err) {
       flashStatus(err instanceof Error ? err.message : "Failed to clear session");

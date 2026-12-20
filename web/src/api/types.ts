@@ -3039,6 +3039,7 @@ export interface WebChatToolCatalog {
 }
 
 export interface WebChatRuntime {
+  context_dividers?: { id: string; kind: "clear" | "compact"; created_at: string; summary: string }[];
   checkout_id?: string;
   schema_version: "webchat-runtime.v1" | string;
   project_id: string;

@@ -10,6 +10,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any, Mapping
 
+from zf.core.events import EventLog
 from zf.web.agent_conversation_store import AgentConversationStore, ConversationConflict
 from zf.web.agent_runtime_db import connect, digest_json, dumps, loads, transaction, utc_now
 from zf.web.agent_turn_contract import TURN_ACTIVE_STATES, TURN_CLAIMABLE_STATES
@@ -535,6 +536,48 @@ def _context_change(state_dir: Path, project_root: Path, thread_id: str):
             yield store, store.load(thread_key=thread_id)
     except TimeoutError as exc:
         raise HTTPException(409, "Thread context is busy") from exc
+
+
+def context_dividers(
+    conversations: AgentConversationStore, log: EventLog, *,
+    project_id: str, conversation_id: str, thread_id: str, since: str = "",
+) -> list[dict[str, str]]:
+    """Project Main Agent actions without adding synthetic turns to provider history."""
+    kinds = {"agent.session.compacted": "compact", "agent.session.cleared": "clear"}
+    legacy_conversation = None
+    entries: dict[str, dict[str, str]] = {}
+    for event in log.read_all():
+        kind = kinds.get(event.type)
+        if not kind or event.actor != "web" or event.origin not in ("", "kernel"):
+            continue
+        data = event.payload
+        if data.get("project_id") != project_id or data.get("thread_id") != thread_id:
+            continue
+        # Old actions omit conversation_id. Only the owning Main Agent thread can replay them.
+        if "conversation_id" not in data and legacy_conversation is None:
+            legacy_conversation = MainBotThreadMetaStore(conversations.state_dir).conversation_for_thread(
+                project_id, thread_id,
+            )
+        if data.get("conversation_id", legacy_conversation) != conversation_id:
+            continue
+        stamp = event.ts.replace("+00:00", "Z")
+        if since and stamp < since:
+            continue
+        # Compacting without new messages returns the prior summary or no summary.
+        key = event.id if kind == "clear" else data.get("summary_id")
+        if not isinstance(key, str) or not key or key in entries:
+            continue
+        entries[key] = {"id": key, "kind": kind, "created_at": stamp, "summary": ""}
+
+    page = list(entries.values())[-500:]
+    texts = conversations.summary_texts(
+        project_id=project_id, conversation_id=conversation_id, thread_id=thread_id,
+        summary_ids=[entry["id"] for entry in page if entry["kind"] == "compact"],
+    )
+    for entry in page:
+        if entry["kind"] == "compact":
+            entry["summary"] = texts.get(entry["id"], "")
+    return page
 
 
 def execute_thread_compact(

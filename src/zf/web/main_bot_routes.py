@@ -547,6 +547,7 @@ def build_main_bot_router(
             instructions=str(payload.get("instructions") or ""),
         )
         emit(ctx, "agent.session.compacted", {
+            "conversation_id": conversation_id,
             "project_id": project_id,
             "thread_id": thread_id,
             "summary_id": res["summary_id"],
@@ -569,6 +570,7 @@ def build_main_bot_router(
         ctx = resolve_ctx(project_id)
         res = execute_thread_clear(ctx.state_dir, ctx.project_root, thread_id=thread_id)
         emit(ctx, "agent.session.cleared", {
+            "conversation_id": MainBotThreadMetaStore(ctx.state_dir).conversation_for_thread(project_id, thread_id),
             "project_id": project_id,
             "thread_id": thread_id,
             "reset_backends": res["reset_backends"],

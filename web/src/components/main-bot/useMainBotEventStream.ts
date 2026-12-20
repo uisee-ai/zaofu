@@ -5,40 +5,57 @@ import { applyLiveStreamEvent, type LiveStreamOverlay } from "./turnProjection";
 
 // Refresh the server queue on return. An old thread's late write must not supersede a newer read.
 export function useChatRuntime(projectId: string, conversationId: string, threadId: string,
-  checkoutId: string | undefined, clearOptimistic: (empty: []) => void) {
+  checkoutId: string | undefined, clearOptimistic: (empty: []) => void, boundaryId?: string) {
   const scope = JSON.stringify([projectId, conversationId, threadId, checkoutId]);
   const [last, setLast] = useState<{ scope: string; data: WebChatRuntime }>();
   const latest = useRef(scope);
   latest.current = scope;
   const revision = useRef(0);
+  // Ordinary turn polls must not replay the project event log.
+  const historyScope = useRef("");
   const isCurrent = useCallback(() => latest.current === scope, [scope]);
   const runtime = last?.scope === scope ? last.data : null;
   const loadRuntime = useCallback(async () => {
     if (!projectId || !threadId || !isCurrent()) return;
     try {
       const request = ++revision.current;
-      const data = await getWebChatRuntime(projectId, { conversationId, threadId, surface: "kanban_agent", checkoutId });
+      const data = await getWebChatRuntime(projectId, {
+        conversationId, threadId, surface: "kanban_agent", checkoutId,
+        includeContextDividers: historyScope.current !== scope,
+      });
       if (request !== revision.current || !isCurrent() || (data.project_id && data.project_id !== projectId)
         || (data.conversation_id && data.conversation_id !== conversationId)
         || (data.thread_id && data.thread_id !== threadId)
         || (checkoutId && data.checkout_id && data.checkout_id !== checkoutId)) return;
-      setLast({ scope, data });
+      if (data.context_dividers) historyScope.current = scope;
+      setLast(prev => ({
+        scope, data: {
+          ...data,
+          context_dividers: data.context_dividers ?? (prev?.scope === scope ? prev.data.context_dividers : []),
+        },
+      }));
       clearOptimistic([]);
     } catch {
       // Keep the last scoped projection while offline.
     }
   }, [projectId, threadId, conversationId, checkoutId, scope, clearOptimistic, isCurrent]);
 
+  const reloadHistory = useCallback(() => {
+    if (!isCurrent()) return;
+    historyScope.current = "";
+    return loadRuntime();
+  }, [isCurrent, loadRuntime]);
+
   useEffect(() => {
-    void loadRuntime();
-    window.addEventListener("online", loadRuntime);
-    window.addEventListener("focus", loadRuntime);
+    void reloadHistory();
+    window.addEventListener("online", reloadHistory);
+    window.addEventListener("focus", reloadHistory);
     return () => {
-      window.removeEventListener("online", loadRuntime);
-      window.removeEventListener("focus", loadRuntime);
+      window.removeEventListener("online", reloadHistory);
+      window.removeEventListener("focus", reloadHistory);
     };
-  }, [loadRuntime]);
-  return { runtime, loadRuntime, isCurrent };
+  }, [reloadHistory, boundaryId]);
+  return { runtime, loadRuntime, reloadHistory, isCurrent };
 }
 
 interface UseMainBotEventStreamParams {

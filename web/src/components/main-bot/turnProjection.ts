@@ -523,6 +523,12 @@ export function buildRenderedTurns(
     });
   }
 
+  for (const divider of runtime?.context_dividers ?? []) {
+    out.push({
+      id: divider.id, role: "system", content: divider.summary, ts: divider.created_at,
+      state: "completed", parts: [], dividerKind: divider.kind,
+    });
+  }
   const merged = [...out, ...localDividers, ...optimisticTurns];
   const liveTurnPersisted = liveStream
     ? turns.find((t) => t.turn_id === liveStream.turnId)

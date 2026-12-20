@@ -269,3 +269,69 @@ def test_main_context_changes_reject_active_turns(state: Path) -> None:
         for action in ("compact", "clear"):
             assert client.post(f"{API}/{action}", headers=HEADERS, json={}).status_code == 409
     assert "main_context" not in store.load(thread_key="cart")
+
+
+def test_timeline_dividers_survive_reload_without_becoming_messages(state: Path, provider) -> None:
+    prompts, send = provider
+    main = {"source": "main-bot", "conversation_id": "kanban-agent:default"}
+    runtime = "/api/projects/default/webchat/runtime"
+    params = dict(conversation_id=main["conversation_id"], thread_id="cart", include_context_dividers=True)
+    with TestClient(create_app(state, project_root=state.parent)) as client:
+        send(client, "codex-headless", message="Alpha", **main)
+        first = client.post(f"{API}/compact", headers=HEADERS, json={"summary": "First"}).json()
+        again = client.post(f"{API}/compact", headers=HEADERS, json={}).json()
+        assert first["summary_id"] == again["summary_id"]
+        send(client, "codex-headless", message="Beta", **main)
+        client.post(f"{API}/compact", headers=HEADERS, json={"summary": "Second"}).raise_for_status()
+        client.post(f"{API}/clear", headers=HEADERS).raise_for_status()
+        client.post(f"{API}/compact", headers=HEADERS, json={}).raise_for_status()
+        before = client.get(runtime, params=params).json()
+        assert [m["role"] for m in before["messages"]] == ["user", "assistant"] * 2
+        markers = before["context_dividers"]
+        assert [(m["kind"], m["summary"]) for m in markers] == [
+            ("compact", "First"), ("compact", "Second"), ("clear", ""),
+        ]
+        assert len({m["id"] for m in markers}) == 3
+        messages = before["messages"]
+        assert messages[1]["created_at"] < markers[0]["created_at"] < messages[2]["created_at"]
+        assert messages[-1]["created_at"] < markers[1]["created_at"] < markers[2]["created_at"]
+
+    with TestClient(create_app(state, project_root=state.parent)) as client:
+        assert client.get(runtime, params=params).json()["context_dividers"] == markers
+        for change in ({"thread_id": "other"}, {"conversation_id": "kanban:default"}):
+            assert client.get(runtime, params=params | change).json()["context_dividers"] == []
+        for change in ({"include_context_dividers": False}, {"surface": "channel"}):
+            assert "context_dividers" not in client.get(runtime, params=params | change).json()
+        send(client, "codex-headless", message="Gamma", **main)
+        assert all(s not in prompts[-1] for s in ("Alpha", "Beta", "First", "Second"))
+
+
+def test_legacy_dividers_are_scoped_and_verify_each_summary(state: Path) -> None:
+    from zf.core.events import EventLog, EventWriter
+    from zf.web.agent_conversation_store import AgentConversationStore
+
+    store = AgentConversationStore(state)
+    scope = dict(project_id="default", thread_id="cart", conversation_id="kanban:default")
+    message, _ = store.add_message(**scope, role="user", origin="web", content="Past")
+    old = store.compact(**scope, summary="Original", covered_message_ids=[message["message_id"]])
+    legacy = dict(project_id="default", thread_id="cart")
+    writer = EventWriter(EventLog(state / "events.jsonl"))
+    writer.emit("agent.session.compacted", actor="web", payload=dict(legacy, summary_id=old["summary_id"]))
+    writer.emit("agent.session.cleared", actor="web", payload=legacy)
+    writer.emit("agent.session.cleared", actor="web", payload=dict(legacy, project_id="another"))
+    writer.emit("agent.session.cleared", actor="web", payload=dict(legacy, conversation_id="unrelated"))
+    writer.emit("agent.session.cleared", actor="worker", payload=legacy)
+    with TestClient(create_app(state, project_root=state.parent)) as client:
+        def history(conversation: str = scope["conversation_id"]) -> list[dict[str, str]]:
+            return client.get("/api/projects/default/webchat/runtime", params={
+                "thread_id": "cart", "conversation_id": conversation, "include_context_dividers": True,
+            }).json()["context_dividers"]
+
+        markers = history()
+        assert [m["summary"] for m in markers] == ["Original", ""]
+        assert history("kanban-agent:default") == []
+        path = state / old["summary_ref"]
+        path.write_text('{"summary":"tampered"}')
+        assert [m["summary"] for m in history()] == ["", ""]
+        path.unlink()
+        assert [m["id"] for m in history()] == [m["id"] for m in markers]

@@ -53,6 +53,7 @@ from zf.web.agent_turn_contract import (
     TURN_TERMINAL_STATES,
 )
 from zf.web.agent_webchat_contract import build_legacy_shadow_projection, capabilities_for_surface
+from zf.web.main_bot_threads import context_dividers
 from zf.web.main_bot_runtime import (
     MainBotThreadMetaStore,
     QUEUE_EDIT_LEASES,
@@ -123,6 +124,7 @@ def build_webchat_router(
         thread_id: str = "",
         surface: str = "kanban_agent",
         include_shadow: bool = False,
+        include_context_dividers: bool = False,
         checkout_id: str = "",
     ) -> JSONResponse:
         ctx, turns, conversations, artifacts = services(project_id)
@@ -168,6 +170,9 @@ def build_webchat_router(
             run_id=active["current_attempt_id"], thread_id=thread_id,
             project_id=project_id, conversation_id=conversation_id,
         )))
+        page = conversations.list_messages(
+            project_id=project_id, conversation_id=conversation_id, thread_id=thread_id, limit=500,
+        ) if conversation_id and thread_id else None
         payload = {
             "schema_version": "webchat-runtime.v1",
             "rollout": {
@@ -208,12 +213,7 @@ def build_webchat_router(
                 project_id=project_id,
                 conversation_id=conversation_id,
             ),
-            "messages": conversations.list_messages(
-                project_id=project_id,
-                conversation_id=conversation_id,
-                thread_id=thread_id,
-                limit=500,
-            )["items"] if conversation_id and thread_id else [],
+            "messages": page["items"] if page else [],
             "artifacts": artifacts.list_versions(
                 project_id=project_id,
                 conversation_id=conversation_id,
@@ -227,6 +227,12 @@ def build_webchat_router(
                 "profile": (current_profile or {}).get("profile") or {},
             },
         }
+        if include_context_dividers and surface == "kanban_agent" and page:
+            payload["context_dividers"] = context_dividers(
+                conversations, writer(ctx).event_log,
+                project_id=project_id, conversation_id=conversation_id, thread_id=thread_id,
+                since=page["next_before"] if page["has_more"] else "",
+            )
         if include_shadow:
             payload["shadow"] = build_legacy_shadow_projection(
                 writer(ctx).event_log.read_all(),

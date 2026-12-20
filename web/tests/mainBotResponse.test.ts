@@ -57,3 +57,17 @@ assert(owners.length === 1 && owners[0].messageId === "m3" && owners[0].endedAt 
 const stopped = project({ ...history, turns: [{ ...row, state: "cancelled", ended_at: end }] });
 assert(stopped.at(-1)?.state === "cancelled", "an interrupted turn stays visible even without output");
 console.log("mainBotResponse.test.ts OK");
+
+const restoredHistory = {
+  messages: [user, firstReply],
+  context_dividers: [
+    { id: "brief", kind: "compact", created_at: "2026-12-13T12:02:00Z", summary: "First summary" },
+    { id: "reset", kind: "clear", created_at: "2026-12-13T12:04:00Z", summary: "" },
+  ],
+};
+for (const restored of [project(restoredHistory), project(JSON.parse(JSON.stringify(restoredHistory)))]) {
+  assert(restored.map(t => t.dividerKind ?? t.role).join() === "user,compact,assistant,clear",
+    "context markers survive a fresh runtime snapshot in timeline order, exactly once");
+  assert(restored[1].content === "First summary" && restored[1].id === "brief" && !restored[3].content,
+    "only the matching compaction exposes its own summary");
+}

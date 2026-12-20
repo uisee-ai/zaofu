@@ -888,13 +888,14 @@ async function webChatMutation<T>(
 
 export function getWebChatRuntime(
   projectId: string,
-  params: { conversationId: string; threadId: string; surface?: string; checkoutId?: string },
+  params: { conversationId: string; threadId: string; surface?: string; checkoutId?: string; includeContextDividers?: boolean },
 ): Promise<WebChatRuntime> {
   const search = new URLSearchParams({
     conversation_id: params.conversationId,
     thread_id: params.threadId,
     surface: params.surface ?? "kanban_agent",
   });
+  if (params.includeContextDividers) search.set("include_context_dividers", "true");
   if (params.checkoutId) search.set("checkout_id", params.checkoutId);
   return requestJson<WebChatRuntime>(
     `${projectPrefix(projectId)}/webchat/runtime?${search.toString()}`,
