@@ -16,7 +16,35 @@ def reader_triage_scope(body: Mapping) -> tuple[str, ...]:
     return scope if all(isinstance(v, str) and v for v in scope) else ()
 
 
-def dispatched_reader_replacements(events: Sequence[ZfEvent]) -> set[tuple[str, ...]]:
+def _legacy_host_results(ledger: Sequence[ZfEvent], scoped: Mapping[str, ZfEvent]) -> set[str]:
+    """Recover only unscoped host receipts causally bound to a scoped repair trigger."""
+    action = "stage-replan-new-generation"
+    chain: dict[str, ZfEvent] = {}
+    results = set()
+    for event in ledger:
+        body = event.payload
+        if (event.origin != "kernel" or event.actor != "run-manager" or event.correlation_id
+                or body.get("action") != action or any(body.get(k) for k in ("workflow_run_id", "run_id", "trace_id"))):
+            continue
+        if event.type in {"control.action.requested", "runtime.action.attempt.started"}:
+            chain[event.id] = event
+        elif event.type == "runtime.action.attempt.completed" and body.get("status") == "applied":
+            trigger = scoped.get(body.get("result_event_id"))
+            start = chain.get(event.causation_id)
+            if (not trigger or trigger.type != "candidate.ready" or not start
+                    or start.type != "runtime.action.attempt.started" or not body.get("attempt_id")
+                    or start.payload.get("attempt_id") != body["attempt_id"]):
+                continue
+            request = chain.get(start.causation_id)
+            if (request and request.type == "control.action.requested" and trigger.causation_id == request.id
+                    and request.payload.get("repaired_failure_event_id") == trigger.payload.get("repaired_failure_event_id")):
+                results.add(trigger.id)
+    return results
+
+
+def dispatched_reader_replacements(
+    events: Sequence[ZfEvent], *, ledger: Sequence[ZfEvent] = (),
+) -> set[tuple[str, ...]]:
     """Require the same frozen target, applied controlled action and actual new dispatch."""
     by_id = {e.id: e for e in events}
     # Dispatch can race publication of the control service's completion receipt.
@@ -24,6 +52,7 @@ def dispatched_reader_replacements(events: Sequence[ZfEvent]) -> set[tuple[str, 
                if e.origin == "kernel" and e.type == "runtime.action.attempt.completed"
                and e.payload.get("action") == "stage-replan-new-generation"
                and e.payload.get("status") == "applied" and e.payload.get("result_event_id")}
+    applied.update(_legacy_host_results(ledger, by_id))
     replaced = set()
     for child in events:
         if child.origin != "kernel" or child.type != "fanout.child.dispatched" or child.causation_id not in applied:
