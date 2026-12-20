@@ -28,3 +28,7 @@ export function responseStatus(turn: Status, now = Date.now()) {
   }
   return { tone: "settled", label: "Response details" };
 }
+
+export function showResponseActivity(turn: Pick<MainBotRenderedTurn, "state" | "parts">): boolean {
+  return turn.state.toLowerCase() !== "completed" || turn.parts.length > 0;
+}

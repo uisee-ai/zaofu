@@ -1,8 +1,8 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import { useUiPreferences } from "../../app/UiPreferences";
-import { providerLabel, type MainBotRenderedTurn } from "./types";
-import { responseStatus } from "./responseStatus";
+import type { MainBotRenderedTurn } from "./types";
+import { responseStatus, showResponseActivity } from "./responseStatus";
 import "./ResponseActivity.css";
 
 export function ResponseActivity({ turn, children }: { turn: MainBotRenderedTurn; children: ReactNode }) {
@@ -20,9 +20,8 @@ export function ResponseActivity({ turn, children }: { turn: MainBotRenderedTurn
     return () => window.clearInterval(timer);
   }, [active, turn.startedAt]);
 
-  const provider = [turn.backend && providerLabel(turn.backend), turn.model].filter(Boolean).join(" · ");
-  const hasDetails = Boolean(provider || turn.parts.length);
-  if (!hasDetails && tone === "settled" && !elapsed) return null;
+  if (!showResponseActivity(turn)) return null;
+  const hasDetails = turn.parts.length > 0;
   const latest = active && !expanded ? turn.parts.at(-1) : undefined;
   const operation = latest && (/think|reason/.test(latest.kind) ? t("Thinking")
     : latest.command || latest.file_path || latest.summary || latest.title || latest.tool_name);
@@ -45,10 +44,7 @@ export function ResponseActivity({ turn, children }: { turn: MainBotRenderedTurn
         {operation}
       </div>}
       {hasDetails && <div id={details} hidden={!expanded}>
-        {expanded && <>
-          {provider && <div className="mb-response-provider">{provider}</div>}
-          {children}
-        </>}
+        {expanded && children}
       </div>}
     </div>
   );

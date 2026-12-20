@@ -335,3 +335,28 @@ def test_legacy_dividers_are_scoped_and_verify_each_summary(state: Path) -> None
         assert [m["summary"] for m in history()] == ["", ""]
         path.unlink()
         assert [m["id"] for m in history()] == [m["id"] for m in markers]
+
+
+def test_only_delivered_cross_provider_history_marks_the_receiving_turn(state: Path, provider) -> None:
+    _, send = provider
+    main = {"source": "main-bot", "conversation_id": "kanban-agent:default"}
+    with TestClient(create_app(state, project_root=state.parent)) as client:
+        for backend in ("codex", "codex", "claude", "codex"):
+            send(client, backend + "-headless", **main)
+        client.post(f"{API}/clear", headers=HEADERS).raise_for_status()
+        send(client, "claude-headless", **main)
+
+    with TestClient(create_app(state, project_root=state.parent)) as client:
+        params = dict(thread_id="cart", conversation_id=main["conversation_id"], include_context_dividers=True)
+        url = "/api/projects/default/webchat/runtime"
+        runtime = client.get(url, params=params).json()
+        dividers = runtime["context_dividers"]
+        assert [row["kind"] for row in dividers] == ["handoff", "handoff", "clear"]
+        users = [msg["message_id"] for msg in runtime["messages"] if msg["role"] == "user"]
+        assert len(users) == 5
+        assert [(d["message_id"], d["sources"], d["target"]) for d in dividers[:2]] == [
+            (users[2], ["codex-headless"], "claude-headless"),
+            (users[3], ["claude-headless"], "codex-headless"),
+        ]
+        assert not any(k in row for row in dividers for k in ("telemetry", "prompt_chars", "session"))
+        assert client.get(url, params=params | {"thread_id": "other"}).json()["context_dividers"] == []

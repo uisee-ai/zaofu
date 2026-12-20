@@ -229,7 +229,7 @@ def build_webchat_router(
         }
         if include_context_dividers and surface == "kanban_agent" and page:
             payload["context_dividers"] = context_dividers(
-                conversations, writer(ctx).event_log,
+                conversations, writer(ctx).event_log, turns=listed_turns,
                 project_id=project_id, conversation_id=conversation_id, thread_id=thread_id,
                 since=page["next_before"] if page["has_more"] else "",
             )

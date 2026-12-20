@@ -14,7 +14,7 @@ from zf.core.events import EventLog
 from zf.web.agent_conversation_store import AgentConversationStore, ConversationConflict
 from zf.web.agent_runtime_db import connect, digest_json, dumps, loads, transaction, utc_now
 from zf.web.agent_turn_contract import TURN_ACTIVE_STATES, TURN_CLAIMABLE_STATES
-from zf.web.main_agent_history import newer_than
+from zf.web.main_agent_history import context_diagnostics, newer_than
 
 
 def derive_thread_bucket(
@@ -540,17 +540,39 @@ def _context_change(state_dir: Path, project_root: Path, thread_id: str):
 
 def context_dividers(
     conversations: AgentConversationStore, log: EventLog, *,
-    project_id: str, conversation_id: str, thread_id: str, since: str = "",
-) -> list[dict[str, str]]:
+    project_id: str, conversation_id: str, thread_id: str, turns: list[dict[str, Any]], since: str = "",
+) -> list[dict[str, Any]]:
     """Project Main Agent actions without adding synthetic turns to provider history."""
     kinds = {"agent.session.compacted": "compact", "agent.session.cleared": "clear"}
     legacy_conversation = None
-    entries: dict[str, dict[str, str]] = {}
+    completed = {t["turn_id"]: t for t in turns if t["state"] == "completed" and t.get("input_message_id")}
+    entries: dict[str, dict[str, Any]] = {}
     for event in log.read_all():
-        kind = kinds.get(event.type)
-        if not kind or event.actor != "web" or event.origin not in ("", "kernel"):
+        if event.actor != "web" or event.origin not in ("", "kernel"):
             continue
         data = event.payload
+        if event.type == "kanban.agent.reply":
+            # A provider switch alone is not proof that history was delivered.
+            turn = completed.get(data.get("turn_id"))
+            if not turn or not isinstance(data.get("telemetry"), dict):
+                continue
+            stats = context_diagnostics(turn, [event])
+            bridge = data["telemetry"].get("cross_provider_bridge")
+            if (stats.get("bridge") not in ("handoff", "delta") or not stats["turns"]
+                    or not isinstance(bridge, dict) or bridge.get("injected") is not True
+                    or not isinstance(bridge.get("source_backends"), list)):
+                continue
+            sources = [b for b in bridge["source_backends"] if isinstance(b, str) and b and b != turn["backend"]]
+            if sources:
+                key = f"handoff-{turn['turn_id']}"
+                entries[key] = {
+                    "id": key, "kind": "handoff", "message_id": turn["input_message_id"],
+                    "sources": sources, "target": turn["backend"],
+                }
+            continue
+        kind = kinds.get(event.type)
+        if not kind:
+            continue
         if data.get("project_id") != project_id or data.get("thread_id") != thread_id:
             continue
         # Old actions omit conversation_id. Only the owning Main Agent thread can replay them.

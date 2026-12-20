@@ -13,6 +13,7 @@ export function useChatRuntime(projectId: string, conversationId: string, thread
   const revision = useRef(0);
   // Ordinary turn polls must not replay the project event log.
   const historyScope = useRef("");
+  const historyTurn = useRef<string | undefined>(undefined);
   const isCurrent = useCallback(() => latest.current === scope, [scope]);
   const runtime = last?.scope === scope ? last.data : null;
   const loadRuntime = useCallback(async () => {
@@ -27,7 +28,10 @@ export function useChatRuntime(projectId: string, conversationId: string, thread
         || (data.conversation_id && data.conversation_id !== conversationId)
         || (data.thread_id && data.thread_id !== threadId)
         || (checkoutId && data.checkout_id && data.checkout_id !== checkoutId)) return;
-      if (data.context_dividers) historyScope.current = scope;
+      if (data.context_dividers) {
+        historyScope.current = scope;
+        historyTurn.current = data.turns.find(turn => turn.state === "completed")?.turn_id;
+      }
       setLast(prev => ({
         scope, data: {
           ...data,
@@ -45,6 +49,12 @@ export function useChatRuntime(projectId: string, conversationId: string, thread
     historyScope.current = "";
     return loadRuntime();
   }, [isCurrent, loadRuntime]);
+
+  // A completed reply can confirm a handoff even when its event is outside the live feed.
+  const completed = runtime?.turns.find(turn => turn.state === "completed")?.turn_id;
+  useEffect(() => {
+    if (completed && historyScope.current === scope && completed !== historyTurn.current) void reloadHistory();
+  }, [completed, scope, reloadHistory]);
 
   useEffect(() => {
     void reloadHistory();

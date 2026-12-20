@@ -1,5 +1,5 @@
 import type { WebChatRuntime } from "../src/api/types";
-import { responseStatus } from "../src/components/main-bot/responseStatus.js";
+import { responseStatus, showResponseActivity } from "../src/components/main-bot/responseStatus.js";
 import { applyLiveStreamEvent, buildRenderedTurns } from "../src/components/main-bot/turnProjection.js";
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -70,4 +70,20 @@ for (const restored of [project(restoredHistory), project(JSON.parse(JSON.string
     "context markers survive a fresh runtime snapshot in timeline order, exactly once");
   assert(restored[1].content === "First summary" && restored[1].id === "brief" && !restored[3].content,
     "only the matching compaction exposes its own summary");
+}
+
+const [incoming, simple] = project({
+  turns: [{ ...row, state: "completed", backend: "codex-headless", ended_at: end }],
+  messages: [user, firstReply],
+  turn_parts: { t1: [{ kind: "usage", preview: "12 in" }, { kind: "session", preview: "fresh" }] },
+  context_dividers: [
+    { kind: "handoff", message_id: user.message_id, sources: ["claude-headless"], target: "codex-headless" },
+    { kind: "handoff", message_id: "outside-page", sources: ["codex-headless"], target: "claude-headless" },
+  ],
+});
+assert(incoming.handoff?.target === "codex-headless" && !simple.handoff, "attach a transfer only to its receiving input");
+assert(!showResponseActivity(simple), "time, model and internal session counters alone do not produce a work fold");
+assert(showResponseActivity({ ...simple, parts: [{ kind: "tool", command: "ls" }] }), "visible work is expandable");
+for (const state of ["running", "waiting_input", "failed", "cancelled", "interrupted"]) {
+  assert(showResponseActivity({state, parts: []}), "keep actionable status without tool details: " + state);
 }

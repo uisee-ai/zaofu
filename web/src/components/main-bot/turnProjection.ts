@@ -523,7 +523,14 @@ export function buildRenderedTurns(
     });
   }
 
+  // Handoffs annotate their receiving prompt. Unlike clear, they never reset context usage.
+  const prompts = new Map(out.filter(item => item.role === "user").map(item => [item.messageId, item]));
   for (const divider of runtime?.context_dividers ?? []) {
+    if (divider.kind === "handoff") {
+      const prompt = prompts.get(divider.message_id);
+      if (prompt) prompt.handoff = { sources: divider.sources, target: divider.target };
+      continue;
+    }
     out.push({
       id: divider.id, role: "system", content: divider.summary, ts: divider.created_at,
       state: "completed", parts: [], dividerKind: divider.kind,

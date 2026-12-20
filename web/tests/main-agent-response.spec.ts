@@ -3,7 +3,7 @@ import { installUiFixture } from "./ui-alignment.fixture";
 
 test.use({ locale: "en-US" });
 
-async function conversation(page: Page, state: string, handedOff = false) {
+async function conversation(page: Page, state: string, handedOff = false, plain = false) {
   const fixture = await installUiFixture(page);
   const thread = { project_id: "ui-review", conversation_id: "kanban-agent:ui-review", thread_id: "orders" };
   const started = Date.now() - 12_000;
@@ -31,7 +31,10 @@ async function conversation(page: Page, state: string, handedOff = false) {
         ...(state === "completed" ? [{ role: "assistant", message_id: "answer", attachment_refs: [{turn_id: "current"}],
           content: "Discounts are correct.", created_at: iso(8000) }] : []),
       ],
-      turn_parts: { current: [
+      context_dividers: plain ? [
+        { id: "handoff", kind: "handoff", message_id: "question", sources: ["claude-headless"], target: "codex-headless" },
+      ] : [],
+      turn_parts: { current: plain ? [] : [
         {kind: "tool", state: "committed", refs: { tool_name: "Read", file_path: "cart.ts" }},
         {kind: "tool", state: "committed", refs: { tool_name: "Shell", command: "npm test", tool_call_id: "test" }},
         ...(finished ? [{ kind: "tool_result", preview: "Checked cart totals", refs: { tool_call_id: "test" } }] : []),
@@ -64,8 +67,9 @@ test("live activity folds into a stable duration with tool details and preserves
   await page.screenshot({ path: info.outputPath("completed.png") });
   await toggle.focus();
   await page.keyboard.press("Enter");
-  await expect(reply).toContainText("example-model");
-  await expect(reply.getByTestId("mb-turn-usage")).toContainText("Last request tokens · 12 in / 0 out");
+  await expect(reply).not.toContainText(/example-model|New session|Session resumed|Handoff|tokens|characters/i);
+  await expect(reply.getByTestId("mb-turn-usage")).toHaveCount(0);
+  await expect(reply.getByTestId("mb-context-usage")).toHaveCount(0);
   await expect(reply.getByTestId("mb-part-card-shell")).toHaveCount(1);
   await reply.getByTestId("mb-part-card-shell").getByRole("button").click();
   await expect(reply).toContainText("Checked cart totals");
@@ -90,6 +94,9 @@ for (const [state, label] of [["waiting_input", "Waiting for your input"], ["can
     if (state === "failed") {
       const diagnostics = page.getByTestId("mb-diagnostics-current");
       await expect(diagnostics).toContainText("Check failed");
+      await page.getByTestId("mb-diagnostics-toggle-current").click();
+      await expect(diagnostics).toContainText("Last request tokens");
+      await expect(diagnostics).toContainText("12 in / 0 out");
       await diagnostics.getByRole("button", { name: "Add to draft" }).click();
       await expect(page.getByTestId("mb-composer-textarea")).toHaveValue("Check order discounts");
     }
@@ -120,4 +127,14 @@ test("a transferred failure offers inspection without actions that need the orig
   await expect(page.getByTitle("Reply quoting this turn")).toHaveCount(0);
   await expect(page.getByTitle("Edit from here")).toHaveCount(0);
   await expect(page.getByTitle("Fork thread from here")).toHaveCount(1);
+});
+
+test("plain replies omit work details and confirmed handoffs belong to the prompt", async ({ page }) => {
+  const { errors } = await conversation(page, "completed", false, true);
+  const answer = page.getByTestId("mb-turn-assistant");
+  await expect(answer).toContainText("Discounts are correct.");
+  await expect(answer.getByTestId("mb-response")).toHaveCount(0);
+  await expect(page.getByTestId("mb-divider-handoff")).toContainText("Context handoff · Claude → Codex");
+  await expect(answer).not.toContainText(/New session|Context handoff|Worked for/);
+  expect(errors).toEqual([]);
 });

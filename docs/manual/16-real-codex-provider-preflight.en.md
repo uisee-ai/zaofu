@@ -58,12 +58,15 @@ This option requires a compatible native Claude Code CLI and durable WebChat.
 Codex, Antigravity and the other adapters keep their existing agent modes.
 The UI blocks sending if the selected agent loses text-only support.
 
-Expand the activity on a completed reply to see its provider-reported input and
-output tokens. **Turn tokens** include all observed Codex requests in that turn.
+A plain answer has no activity header. Expand **Worked for** to review the
+work performed. **New session** marks a cleared conversation. **Context handoff**
+identifies providers when chat history actually crossed between them.
+
+Failed-turn diagnostics show provider-reported input and output tokens.
+**Turn tokens** include all observed Codex requests in that turn.
 **Last request tokens** identify older snapshots or a reset in the cumulative
 counters where the whole turn cannot be reconstructed. The context indicator
-continues to use the last request. Failed turns show the same counters in
-diagnostics. A dash means the provider supplied no counter for that field.
+continues to use the last request. A dash means the provider supplied no counter for that field.
 An explicit zero is shown as zero.
 
 If the result says `sandbox: unsupported`, normal Codex sandbox startup may

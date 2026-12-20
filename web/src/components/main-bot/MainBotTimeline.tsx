@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowDown,
+  ArrowRightLeft,
   Brain,
   Check,
   ChevronDown,
@@ -33,6 +34,7 @@ import {
 import { MarkdownText } from "../agent-session/MarkdownText";
 import {
   relativeTimeShort,
+  MAIN_BOT_PROVIDERS,
   type MainBotRenderedTurn,
   type MainBotTurnPart,
 } from "./types";
@@ -224,17 +226,19 @@ function RichMessageBody({
   );
 }
 
+function handoffProvider(backend: string) {
+  return MAIN_BOT_PROVIDERS.find(provider => provider.id === backend)?.label ?? backend;
+}
+
 function GenerationDiagnosticsCard({
   projectId,
   turnId,
   fallbackError,
-  usageOnly = false,
   onAddToDraft, onReviewPermissions,
 }: {
   projectId: string;
   turnId: string;
   fallbackError?: string;
-  usageOnly?: boolean;
   onAddToDraft?: () => void;
   onReviewPermissions?: () => void;
 }) {
@@ -244,7 +248,7 @@ function GenerationDiagnosticsCard({
   const [diag, setDiag] = useState<MainBotTurnDiagnostics | null>(null);
   const [loadErr, setLoadErr] = useState("");
 
-  const visible = open || usageOnly || Boolean(onReviewPermissions);
+  const visible = open || Boolean(onReviewPermissions);
   useEffect(() => {
     if (!visible || !turnId || diag) return;
     let current = true;
@@ -264,23 +268,6 @@ function GenerationDiagnosticsCard({
   const tokenLabel = diag?.token_scope === "last_request" ? t("Last request tokens")
     : diag?.token_scope === "turn" ? t("Turn tokens") : t("Tokens");
   const usage = diag && <>{diag.tokens_in ?? "—"} {t("in /")} {diag.tokens_out ?? "—"} {t("out")}</>;
-  const context = diag?.context_usage;
-  if (usageOnly) return <div className="mb-response-provider" data-testid="mb-turn-usage">
-    {context && (
-      <details data-testid="mb-context-usage">
-        <summary>
-          {context.session === "recovered" ? t("Session recovered")
-            : context.session === "resumed" ? t("Session resumed") : t("New session")}
-          {context.bridge !== "none" && <> · {context.bridge === "delta" ? t("Delta") : t("Handoff")} ({context.turns})</>}
-        </summary>
-        {t("Prompt characters")} · {context.prompt_chars}<br />
-        {t("History characters")} · {context.bridge_chars}<br />
-        {t("Summary characters")} · {context.summary_chars}
-      </details>
-    )}
-    {diag ? <>{tokenLabel} · {usage}</> : loadErr ? t(loadErr) : t("Loading turn diagnostics…")}
-  </div>;
-
   return (
     <div className="mb-diag-card" data-testid={`mb-diagnostics-${turnId}`}>
       <div className="mb-diag-head">
@@ -516,6 +503,15 @@ export function MainBotTimeline({
                 data-testid={`mb-turn-${turn.role}`}
                 className={`mb-turn role-${turn.role} state-${turn.state}`}
               >
+                {isUser && turn.handoff && (
+                  <div className="mb-divider-marker" data-testid="mb-divider-handoff">
+                    <span className="mb-divider-pill">
+                      <ArrowRightLeft size={12} aria-hidden="true" />
+                      {t("Context handoff")} · {turn.handoff.sources.map(handoffProvider).join(", ")}
+                      {" → "}{handoffProvider(turn.handoff.target)}
+                    </span>
+                  </div>
+                )}
                 {isUser ? (
                   <div className="mb-user-bubble-wrap">
                     <div className="mb-user-bubble">
@@ -562,9 +558,6 @@ export function MainBotTimeline({
                 ) : (
                   <div className="mb-assistant-block">
                     <ResponseActivity key={isStreaming ? "live" : turn.state} turn={turn}>
-                      {turn.state === "completed" && turn.turnId && (
-                        <GenerationDiagnosticsCard key={turn.turnId} projectId={projectId} turnId={turn.turnId} usageOnly />
-                      )}
                       {turn.parts.length > 0 && (
                         <div
                           className="mb-parts-stack"

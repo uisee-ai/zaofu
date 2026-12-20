@@ -175,6 +175,7 @@ export interface MainBotRenderedTurn {
   model?: string;
   parts: MainBotTurnPart[];
   usage?: Record<string, unknown>;
+  handoff?: { sources: string[]; target: string };
   dividerKind?: "compact" | "clear" | "rewind";
   messageId?: string;
   checkpointId?: string;

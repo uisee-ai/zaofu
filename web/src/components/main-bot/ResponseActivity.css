@@ -33,15 +33,14 @@ button.mb-response-line:hover { color: var(--text-primary); }
 .mb-response.is-waiting .mb-response-line { color: var(--warn-strong); }
 .mb-response.is-failed .mb-response-line { color: var(--err-strong); }
 
-.mb-response-latest, .mb-response-provider {
+.mb-response-latest {
+  padding-left: 14px;
   color: var(--text-tertiary);
   font-size: var(--text-12);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.mb-response-latest { padding-left: 14px; }
-.mb-response-provider { margin: 4px 0 6px; }
 .mb-response .mb-part-label {
   max-width: 50%;
   overflow: hidden;
