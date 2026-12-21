@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { getProjectDeliveries } from "../../api/client";
+import { getProjectDeliveries, getWorkflowRequests } from "../../api/client";
 import type { Task } from "../../api/types";
 
 type Member = Task & { feature_id?: string; parent_task_id?: string; source_key?: string };
@@ -7,7 +7,7 @@ type Links = Pick<Member, "feature_id" | "parent_task_id" | "source_key">;
 
 // Board snapshots omit active task contracts. Use only relationship keys from
 // the execution projection, retaining the board's lifecycle and terminal facts.
-export function useDeliveryLinks(project: string, tasks: Task[] | undefined) {
+export function useDeliveryLinks(project: string, tasks: Task[] | undefined, seq?: number) {
   const signature = JSON.stringify(tasks?.map((t) => [t.id, t.task_card?.execution?.workflow_run_id]) ?? []);
   const [result, store] = useState<{ project: string; links: Map<string, Links>; partial: boolean }>();
   const enabled = !!project && !!tasks?.length;
@@ -42,9 +42,25 @@ export function useDeliveryLinks(project: string, tasks: Task[] | undefined) {
     });
     return () => controller.abort();
   }, [project, enabled, signature]);
+  // A proposed workflow has an approved source task before the board has a run binding.
+  const [proposals, setProposals] = useState<{ project: string; items: Record<string, unknown>[]; partial: boolean }>();
+  const needsRequests = enabled && tasks.some(t => !t.task_card?.execution?.request_id && !t.task_card?.execution?.workflow_run_id);
+  useEffect(() => {
+    if (!needsRequests) return;
+    const controller = new AbortController();
+    void getWorkflowRequests(project, controller.signal).then(({ items }) => {
+      if (!controller.signal.aborted) setProposals({ project, items: items ?? [], partial: false });
+    }).catch(() => {
+      if (!controller.signal.aborted) setProposals({ project, items: [], partial: true });
+    });
+    return () => controller.abort();
+  }, [project, needsRequests, seq]);
+
   const visible = enabled && result?.project === project ? result : undefined;
+  const requests = needsRequests && proposals?.project === project ? proposals : undefined;
   return {
-    partial: visible?.partial,
+    partial: visible?.partial || requests?.partial,
+    requests: requests?.items,
     tasks: useMemo(
       () =>
         tasks?.map((t) => {

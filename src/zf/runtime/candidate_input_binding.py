@@ -80,7 +80,9 @@ def current_candidate_input_binding(
             return False
     frozen = _latest_frozen_candidate(list(events), str(manifest["workflow_run_id"]))
     if frozen is None:
-        return False
+        # Light integrates directly. Only a Judge with an already verified, current
+        # closure may use that receipt for read continuity.
+        return goal_reader and _light_closure_candidate(events, manifest, target)
     if any(frozen.payload.get(freeze_key) != manifest.get(key) for key, freeze_key in (
         ("target_commit", "candidate_head_commit"),
         ("task_map_generation", "task_map_generation"),
@@ -90,6 +92,40 @@ def current_candidate_input_binding(
         return False
     hydrate_sidecar_ref(state_dir, frozen.payload.get("freeze_receipt_ref") or {})
     return True
+
+
+def _light_closure_candidate(
+    events: Sequence[ZfEvent], manifest: Mapping[str, Any], target: Mapping[str, Any],
+) -> bool:
+    from zf.runtime.goal_closure_identity import CLOSURE_EVENT_TYPES
+
+    ready = closed = False
+    kind = ""
+    for event in events:
+        body = event.payload
+        if (body.get("workflow_run_id") or event.correlation_id) != manifest["workflow_run_id"]:
+            continue
+        if event.type == "task_map.ready":
+            kind = body.get("flow_kind") if (
+                event.origin == "kernel" and body.get("source") == "light_flow_kernel"
+            ) else ""
+            ready = closed = False
+        elif event.type in {"candidate.started", "candidate.integration.started", "candidate.updated"}:
+            ready = closed = False
+        elif event.type == "candidate.ready":
+            if body.get("schema_version") == "candidate-freeze-receipt.v1":
+                return False
+            closed = False
+            ready = (kind in {"issue", "prd"} and body.get("flow_kind") == kind
+                     and event.origin == "kernel" and body.get("status") == "completed"
+                     and body.get("commit") == manifest["target_commit"]
+                     and all(body.get(key) == manifest[key] for key in (
+                         "task_map_generation", "plan_artifact_package_ref", "plan_artifact_package_digest"
+                     ) if body.get(key)))
+        elif event.type in CLOSURE_EVENT_TYPES and body.get("goal_id") == target.get("goal_id"):
+            closed = (ready and event.origin == "kernel"
+                      and body.get("closure_identity") == target.get("closure_identity"))
+    return closed
 
 
 def _scoped_task_reader_current(

@@ -34,6 +34,8 @@ export type WorkRow = {
   children: RemoteItem[];
   directTasks?: Task[];
   partial?: boolean;
+  requestId?: string;
+  runId?: string;
   tasks: Task[];
   delivery: Delivery;
 };
@@ -167,7 +169,8 @@ function indexBy<T>(rows: T[], key: (row: T) => string | undefined) {
 const uniqueTasks = (tasks: Task[]) => [...new Map(tasks.map((task) => [task.id, task])).values()];
 const scoped = (item: RemoteItem, id: string) => JSON.stringify([item.provider, item.binding, id]);
 
-export function workModel(items: RemoteItem[], goals: Feature[], tasks: Task[], archive: Task[] = []) {
+export function workModel(items: RemoteItem[], goals: Feature[], tasks: Task[], archive: Task[] = [],
+  requests: Record<string, unknown>[] = []) {
   const allTasks = uniqueTasks([...archive, ...tasks]);
   const byId = new Map(allTasks.map((t) => [t.id, t]));
   const byRun = indexBy(allTasks, (t) => t.task_card?.execution?.workflow_run_id);
@@ -289,26 +292,34 @@ export function workModel(items: RemoteItem[], goals: Feature[], tasks: Task[], 
         tasksDelivery(related) ?? { stage: "ready", signal: "unplanned" },
     });
   }
-  const standalone: WorkRow[] = tasks
-    .filter(
-      (t) =>
-        !linked.has(t.id) &&
-        !t.contract?.feature_id &&
-        !t.contract?.parent_task_id &&
-        !t.task_card?.execution?.workflow_run_id &&
-        !t.task_card?.execution?.request_id &&
-        !t.fanout?.child_id,
-    )
-    .map((t) => ({
-      key: "task:" + t.id,
-      id: t.id,
-      title: t.title,
-      type: "task",
-      children: [],
-      tasks: [t],
-      delivery: taskDelivery(t),
-    }));
-  return { issues, features, candidates, standalone, allTasks };
+  // The project request list is newest first. Never override a pinned board binding.
+  const byTask = indexBy(requests, (r) => typeof r.task_id === "string" ? r.task_id : "");
+  const standalone: WorkRow[] = [];
+  const workflows: WorkRow[] = [];
+  const active = new Set(tasks.map(t => t.id));
+  for (const task of allTasks) {
+    if (linked.has(task.id) || task.contract?.parent_task_id || task.fanout?.child_id) continue;
+    const execution = task.task_card?.execution;
+    const runId = execution?.workflow_run_id;
+    let requestId = execution?.request_id;
+    let delivery = taskDelivery(task);
+    if (!runId && !requestId && active.has(task.id) && delivery.stage !== "closed") {
+      const pending = byTask.get(task.id)?.[0];
+      const status = String(pending?.status);
+      if (typeof pending?.request_id === "string" && !pending.run_id &&
+          ["proposed", "synthesis_queued", "synthesis_running", "clarifying", "preparation_failed", "preparation_blocked"].includes(status)) {
+        requestId = pending.request_id;
+        if (status === "proposed") delivery = { stage: "design", signal: "approve", attention: true };
+        else if (status.startsWith("synthesis_")) delivery = { stage: "design", signal: "planning" };
+        else delivery = { stage: "design", signal: "blocked", attention: true };
+      }
+    }
+    const row: WorkRow = { key: "task:" + task.id, id: task.id, title: task.title, type: "task",
+      children: [], tasks: [task], delivery, runId, requestId };
+    if (runId || requestId) workflows.push(row);
+    else if (active.has(task.id) && !task.contract?.feature_id) standalone.push(row);
+  }
+  return { issues, features, candidates, standalone, workflows, allTasks };
 }
 
 export const initialFilters = { query: "", source: "", kind: "", owner: "", tag: "", status: "", stage: "", quick: "" };
@@ -322,7 +333,8 @@ export function matchesWork(row: WorkRow, f: Filters) {
   if (f.quick === "closed" && stage !== "closed") return false;
   if (f.stage && stage !== f.stage) return false;
   const query = f.query.trim().toLowerCase();
-  const localHit = [row.id, row.title, ...row.tasks.flatMap((t) => [t.id, t.title])]
+  const localHit = [row.id, row.title, row.runId, row.requestId,
+    ...row.tasks.flatMap((t) => [t.id, t.title])]
     .join(" ")
     .toLowerCase()
     .includes(query);

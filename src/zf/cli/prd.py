@@ -121,27 +121,10 @@ def _resolve_anchor_verification(
     route_id: str,
     rel_prd_path: str,
 ) -> str:
-    """Resolve an executable verification command for light-topology PRD flows.
+    from zf.runtime.light_flow import light_anchor_verification, light_flow_metadata
 
-    In ``light`` topology, ``light_flow.maybe_synthesize_light_task_map`` lifts
-    ``TaskContract.verification`` directly into ``validation.commands[0]``
-    (``light-verification-1``). Emitting English prose there causes every
-    worker's ``impl_self_check`` to fail with exit 127 (``Verify: command not
-    found``). Prefer the project's declared ``quality_gates.*.required_checks``
-    on light routes, falling back to an executable test command.
-    """
-    from zf.runtime.light_flow import light_flow_metadata
-
-    is_light = route_id.endswith(":light") or light_flow_metadata(config, flow_kind="prd") is not None
-    if is_light:
-        for gate in (getattr(config, "quality_gates", None) or {}).values():
-            if not getattr(gate, "enabled", True):
-                continue
-            for check in getattr(gate, "required_checks", None) or []:
-                cmd = str(check or "").strip()
-                if cmd:
-                    return cmd
-        return "python3 -m pytest -q"
+    if route_id.endswith(":light") or light_flow_metadata(config, flow_kind="prd") is not None:
+        return light_anchor_verification(config)
     return f"Verify all acceptance criteria in {rel_prd_path} and pass automated test suite."
 
 

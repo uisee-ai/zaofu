@@ -38,6 +38,7 @@ export interface MainBotActionReceipt {
   id: string;
   action: string;
   summary: string;
+  warning?: boolean;
   routeId?: string;
   taskId?: string;
   requestId?: string;
@@ -499,6 +500,9 @@ export function useMainBotInteractions({
           run_id: text(item.payload.run_id) || item.turnId || undefined,
           proposal_event_id: item.proposalEventId || undefined,
           source: text(item.payload.source) || "main-bot-proposal",
+          ...(item.action === "create-task" && item.proposalEventId && {
+            idempotency_key: "chat-create-" + encodeURIComponent(JSON.stringify([receiptScope, item.proposalEventId])),
+          }),
           ...(isWorkflowAction(item.action) && {
             prd_review_event_id: reviewEvent || undefined,
             idempotency_key: "chat-launch-" + encodeURIComponent(JSON.stringify([
@@ -551,15 +555,26 @@ export function useMainBotInteractions({
           });
           onFlashStatus(refLabel ? `Workflow start requested · ${refLabel}` : "Workflow start requested");
         } else if (item.action === "create-task") {
+          const preparation = asRecord(resRec.workflow_preparation);
+          const expected = item.payload.prepare_workflow === true || Object.keys(preparation).length > 0;
+          const preparedId = text(preparation.request_id);
+          const failed = preparation.ok === false || ["preparation_failed", "preparation_blocked"].includes(text(preparation.status));
+          const warning = expected && (failed || !preparedId);
+          const step = !expected ? "" : !warning ? t("Workflow requested. Review the plan before starting.")
+            : text(preparation.reason).includes("does not match the approved task and origin")
+              ? t("Workflow request failed. Return to the original PRD approval and bind this task before retrying.")
+              : failed ? t("Workflow request failed. Check the task before retrying.") + " " + text(preparation.reason)
+              : t("Workflow request unconfirmed. Check this task before retrying.");
+          const summary = [t("Task created") + " (" + (taskId || item.title) + ")", step].filter(Boolean).join(" · ");
           setLastReceipt({
             id: `rcpt-${Date.now()}`,
             action: item.action,
-            summary: taskId ? `Task created (${taskId})` : `Task created: ${item.title}`,
-            taskId,
+            summary, warning, taskId,
+            requestId: preparedId,
             targetPage: "board",
             ts: new Date().toISOString(),
           });
-          onFlashStatus(taskId ? `Task created · ${taskId}` : "Task created");
+          onFlashStatus(summary);
         } else if (channelId || item.action.startsWith("channel-")) {
           setLastReceipt({
             id: `rcpt-${Date.now()}`,
@@ -584,7 +599,7 @@ export function useMainBotInteractions({
         setBusyKey("");
       }
     },
-    [projectId, conversationId, effectiveThreadId, receiptScope, onFlashStatus, onRefreshAll, loadPendingProposals],
+    [projectId, conversationId, effectiveThreadId, receiptScope, t, onFlashStatus, onRefreshAll, loadPendingProposals],
   );
 
   const onRejectProposal = useCallback(

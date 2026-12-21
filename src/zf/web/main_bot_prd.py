@@ -526,6 +526,31 @@ def _select_owner_role(config: ZfConfig | None) -> str:
     return "planner"
 
 
+def _light_write_scope(markdown: str, root: Path) -> list[str]:
+    """Honor an explicit literal file list. The source document is a read input."""
+    declarations = re.findall(
+        r"(?mi)^[ \t]*(?:[-*] )?(?:Allowed files[：:]|允许修改的文件仅为)[ \t]*(.*)$", markdown,
+    )
+    if not declarations:
+        return []  # Inherit the approved target root, as for CLI Light requests.
+    if len(declarations) != 1 or not re.fullmatch(
+        r"`[^`]+`(?:\s*(?:、|，|,|和|and)\s*`[^`]+`)*[。.]?\s*", declarations[0],
+    ):
+        raise MainBotPrdError(422, "invalid_prd_scope", "Provide one list of literal project files")
+    paths = re.findall(r"`([^`]+)`", declarations[0])
+    for name in paths:
+        if (not re.fullmatch(r"[\w. /-]+", name) or name.strip() != name
+                or any(part in {"", ".", "..", ".git"} for part in name.split("/"))):
+            raise MainBotPrdError(422, "invalid_prd_scope", "Expected a relative project file")
+        try:
+            path = project_path(root, name, field="allowed file")
+        except PathGuardError as exc:
+            raise MainBotPrdError(422, "invalid_prd_scope", str(exc)) from exc
+        if path.is_dir():
+            raise MainBotPrdError(422, "invalid_prd_scope", "Expected a file, got a directory")
+    return list(dict.fromkeys(paths))
+
+
 def approve_main_bot_prd(
     state_dir: Path,
     project_root: Path,
@@ -624,7 +649,11 @@ def approve_main_bot_prd(
         if existing is not None:
             bound_task = existing
         else:
-            scope = [source_path] if source_path else ["docs/prd/"]
+            from zf.runtime.light_flow import light_anchor_verification, light_flow_metadata
+
+            light = (light_flow_metadata(config, flow_kind="prd") or {}).get("flow_kind") == "prd"
+            scope = (_light_write_scope(markdown, project_root) if light
+                     else [source_path] if source_path else ["docs/prd/"])
             criteria = _extract_acceptance_criteria(markdown)
             bound_task = Task(
                 id=new_tid,
@@ -633,7 +662,8 @@ def approve_main_bot_prd(
                 priority=2,
                 contract=TaskContract(
                     behavior=objective,
-                    verification="Verify implementation, tests, and browser/runtime checks satisfy the approved PRD.",
+                    verification=(light_anchor_verification(config) if light else
+                                  "Verify implementation, tests, and browser/runtime checks satisfy the approved PRD."),
                     scope=scope,
                     acceptance="; ".join(criteria),
                     acceptance_criteria=criteria,

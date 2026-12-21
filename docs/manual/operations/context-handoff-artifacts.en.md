@@ -128,7 +128,11 @@ and `patch_sha256` before applying `patch_ref` in another checkout.
 In Main Agent, open **Operations → Handoff → Identify this browser**.
 Verify the checkout, describe the task and select the new files to include.
 A changed preview or active writer requires a fresh check. Confirmation creates a
-ready IssueFlow task. Check its status separately. The manifest in
+ready IssueFlow task. Check its status separately. A busy environment returns
+HTTP 409. Wait for the provider, service or test to release the checkout and
+check the preview before retrying. Automatic checkout selection gives persistent
+Light readers their own workspace when managed worktrees are enabled. Explicit
+zero-checkout readers can still hold the primary checkout until they exit. The manifest in
 `handoff_artifacts` binds the approved paths and patch to the task, run and
 base. Verify it against `handoff_context_digest`. Other chats cannot reserve
 writes on this checkout until the task terminates. The source chat stays
@@ -137,12 +141,20 @@ read-only. These controls apply to Dashboard requests, not external editors.
 Open the receiving task and select **准备工作流方案**. The authenticated
 `workflow-request` action with `task_id` and `prepare_issue_flow: true`
 uses the task's approved inputs and the configured orchestration provider.
-Review the linked proposal before starting it. If Plan approval is enabled,
+Configure a light IssueFlow or a blocking IssueFlow task pipeline. A captured
+patch requires a light writer in a managed worktree. Review the linked proposal
+before starting it. If Plan approval is enabled,
 approve the matching task map in Inbox. A ready task or submitted request
 alone does not prove a worker received the assignment. A light IssueFlow
 needs a compatible dispatch owner and a clean delivery baseline. Keep
 uncommitted drafts in a separate registered worktree. The writer checks the
 bound input and applies the captured patch only at the pinned base.
+
+Check task creation and workflow preparation separately. If a PRD source fails
+the origin check, return to the original PRD approval and bind the intended
+task before requesting a plan again. **Work items → Local workflows** shows
+unlinked workflow tasks, including archived tasks. Search by task, request or
+run ID. A request is visible before its run starts.
 
 Continue work in progress on its original task. To follow up on a done task,
 enter the issue number and title in the task reader. The new task links to

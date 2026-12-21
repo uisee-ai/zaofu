@@ -59,8 +59,9 @@ for (const proposedBackend of [undefined, "claude-headless"]) {
   });
 }
 
-for (const createdId of ["UI-107", ""]) {
-  test(`creation receipt opens ${createdId || "the board"} without trusting the proposed task ID`, async ({ page }) => {
+for (const [createdId, scenario] of [["UI-107", "plain"], ["", "plain"], ["UI-107", "failed"],
+  ["UI-107", "prepared"], ["UI-107", "missing"]]) {
+  test(`creation receipt opens ${createdId || "the board"} without trusting the proposed task ID (${scenario})`, async ({ page }) => {
     const { errors } = await installUiFixture(page, { snapshot: { tasks: [] } });
     await page.addInitScript(() => localStorage.setItem("zf.webActionToken", "test-token"));
     await page.route("**/main-bot/overview*", route => route.fulfill({ json: {
@@ -73,12 +74,16 @@ for (const createdId of ["UI-107", ""]) {
       schema_version: "kanban-agent.pending-proposals.v1",
       items: calls ? [] : [{
         proposal_event_id: "evt-order", proposal_id: "order", thread_key: "orders", action: "create-task",
-        valid: true, title: "Share owner filters", payload: { title: "Share owner filters", task_id: "UI-OLD" },
+        valid: true, title: "Share owner filters", payload: { title: "Share owner filters", task_id: "UI-OLD", prepare_workflow: scenario !== "plain" },
       }],
     } }));
     await page.route("**/actions/create-task", route => {
       calls++;
-      return route.fulfill({ json: { ok: true, status: "completed", task_id: createdId } });
+      expect(route.request().postDataJSON().idempotency_key).toContain("evt-order");
+      const preparation = scenario === "failed"
+        ? { ok: false, reason: "Main Agent PRD does not match the approved task and origin" }
+        : scenario === "prepared" ? { ok: true, request_id: "req-3", status: "synthesis_queued" } : {};
+      return route.fulfill({ json: { ok: true, status: "completed", task_id: createdId, workflow_preparation: preparation } });
     });
     await page.route("**/tasks/UI-107", route => route.fulfill({ json: {
       task: { id: "UI-107", title: "Share owner filters", status: "ready" }, events: [], contract: {},
@@ -88,6 +93,14 @@ for (const createdId of ["UI-107", ""]) {
     const receipt = page.getByTestId("mb-action-receipt-banner");
     await expect(receipt).toContainText("Task created");
     await expect(receipt).not.toContainText("UI-OLD");
+    await expect(receipt).toHaveAttribute("role", ["failed", "missing"].includes(scenario) ? "alert" : "status");
+    if (scenario === "failed") await expect(receipt).toContainText("original PRD approval");
+    if (scenario === "missing") await expect(receipt).toContainText("unconfirmed");
+    if (scenario === "prepared") {
+      await expect(receipt).toContainText("Workflow requested");
+      await expect(receipt.getByRole("button", { name: "View Workflows" })).toBeVisible();
+    }
+    await expect(receipt).not.toContainText("Workflow started");
     await receipt.getByTestId("mb-receipt-jump-btn").click();
     await expect(page).toHaveURL(url => url.searchParams.get("project") === "ui-review"
       && url.searchParams.get("page") === (createdId ? "task" : "board")

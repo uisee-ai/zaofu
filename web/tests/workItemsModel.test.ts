@@ -323,3 +323,33 @@ check(
   "Explain why verified tasks stay in Review until the source is closed",
 );
 console.log("Work item model checks passed");
+
+
+const localRun = bound("local", "prd-run", "request-prd");
+const linkedRun = bound("external", "issue-run", "request-issue");
+const archiveRun = bound("archive", "archived-run", "");
+const workflowItems = workModel(
+  [issue("external-issue", { link: { run_id: "issue-run" } })],
+  [{ ...goal, id: "fallback", source: "fallback:workflow" }],
+  [localRun, linkedRun, bound("requested", "", "request-new"), task("free", "ready"),
+   { ...bound("child", "prd-run", ""), contract: { parent_task_id: "local" } }],
+  [archiveRun, { ...localRun, title: "obsolete" }],
+);
+check(workflowItems.issues.length === 1 && !workflowItems.features.length, "external counts remain scoped");
+check(workflowItems.standalone.length === 1 && workflowItems.standalone[0].id === "free", "standalone excludes workflows");
+check(workflowItems.workflows.length === 3, "include archived and pending roots once, exclude linked work and children");
+check(workflowItems.workflows.some(r => r.id === "local" && r.title !== "obsolete"
+  && matchesWork(r, { ...initialFilters, query: "PRD-RUN" })), "active data wins, run is searchable");
+check(workflowItems.workflows.some(r => r.id === "requested"
+  && matchesWork(r, { ...initialFilters, query: "request-new" })), "search request before launch");
+
+const pendingPlan = workModel([], [], [task("approved", "todo"), localRun, task("stale", "ready")], [], [
+  { task_id: "approved", request_id: "prepared", status: "proposed", run_id: "" },
+  { task_id: "local", request_id: "conflict", status: "proposed" },
+  { task_id: "stale", request_id: "revoked", status: "cancelled" },
+  { task_id: "stale", request_id: "previous", status: "proposed" },
+]);
+check(pendingPlan.workflows.length === 2 && pendingPlan.standalone[0].id === "stale", "ignore superseded requests");
+check(pendingPlan.workflows[0].requestId === "prepared" && pendingPlan.workflows[0].delivery.signal === "approve",
+  "an approved source task can have a request without a board execution binding");
+check(pendingPlan.workflows[1].requestId === "request-prd", "a pending proposal never replaces the pinned run");

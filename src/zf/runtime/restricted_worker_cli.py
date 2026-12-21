@@ -70,6 +70,8 @@ def _validated(argv: list[str], state: Path, *, role: str = "") -> list[str]:
         # Scratch is resolved from the signed operation after role and
         # capability checks. Never accept a worker-supplied result path.
         mode = "--scratch" if "--scratch" in argv else "--stdin"
+        if action == ("result", "submit") and "--binding" in argv:
+            required = {"--binding"}
         flags.add(mode)
         required.add(mode)
         if action == ("result", "validate"):
@@ -97,6 +99,8 @@ def _validated(argv: list[str], state: Path, *, role: str = "") -> list[str]:
             continue
         if flag in {"--attempt", "--operation"} and not re.fullmatch(r"[A-Za-z0-9_][\w.:@-]{0,255}", value):
             raise ValueError("invalid operation identity")
+        if flag == "--binding" and not re.fullmatch("[0-9a-f]{16}", value):
+            raise ValueError("invalid dispatch binding")
         if flag == "--digest" and not re.fullmatch("[0-9a-f]{64}", value):
             raise ValueError("invalid handoff digest")
         result.extend([flag, value])

@@ -448,9 +448,16 @@ export function MainBotInteractionCards({
   return (
     <>
       {lastReceipt && (
-        <div className="mb-receipt-banner" role="status" data-testid="mb-action-receipt-banner">
-          <CheckCircle2 size={14} className="mb-receipt-icon" />
+        <div className="mb-receipt-banner" role={lastReceipt.warning ? "alert" : "status"} data-testid="mb-action-receipt-banner">
+          {lastReceipt.warning ? <AlertTriangle size={14} className="mb-receipt-icon" />
+            : <CheckCircle2 size={14} className="mb-receipt-icon" />}
           <span className="mb-receipt-text">{lastReceipt.summary}</span>
+          {lastReceipt.action === "create-task" && lastReceipt.requestId && onOpenPage && (
+            <button type="button" className="mb-btn-ghost mb-btn-sm"
+              onClick={() => openChatWorkflow(onOpenPage, lastReceipt.requestId!)}>
+              {t("View Workflows")} <ArrowUpRight size={12} />
+            </button>
+          )}
           {lastReceipt.targetPage && onOpenPage && (
             <button
               type="button"

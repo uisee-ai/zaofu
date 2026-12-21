@@ -453,15 +453,26 @@ class SemanticResultSubmitService:
         self,
         *,
         operation_id: str,
+        dispatch_binding_id: str | None = None,
         semantic_result: Mapping[str, Any] | None = None,
         result_file: Path | None = None,
         use_operation_scratch: bool = False,
         role_instance: str,
         credential: str,
     ) -> SubmittedSemanticResult:
+        if dispatch_binding_id is not None:
+            from zf.runtime.result_scratch_attempt import resolve_dispatch_binding
+
+            if operation_id or result_file is not None or not (use_operation_scratch or semantic_result is not None):
+                raise ResultSubmitError("input_mode_invalid", "A dispatch binding requires its own scratch or stdin")
+            try:
+                operation_id = resolve_dispatch_binding(self.event_log.read_all(), role_instance, dispatch_binding_id)
+            except ValueError as exc:
+                raise ResultSubmitError("dispatch_binding_stale", str(exc)) from exc
         operation, request, semantic, profile_id, revision = (
             self._authorized_semantic_result(
                 operation_id=operation_id,
+                dispatch_binding_id=dispatch_binding_id,
                 semantic_result=semantic_result,
                 result_file=result_file,
                 use_operation_scratch=use_operation_scratch,
@@ -679,6 +690,7 @@ class SemanticResultSubmitService:
         self,
         *,
         operation_id: str,
+        dispatch_binding_id: str | None = None,
         semantic_result: Mapping[str, Any] | None,
         result_file: Path | None,
         use_operation_scratch: bool,
@@ -697,6 +709,11 @@ class SemanticResultSubmitService:
                 "operation_missing",
                 f"unknown operation {operation_id!r}",
             )
+        if dispatch_binding_id is not None:
+            from zf.runtime.result_scratch_attempt import dispatch_binding
+
+            if dispatch_binding_id != dispatch_binding(operation_id, operation.get("active_attempt_id") or ""):
+                raise ResultSubmitError("dispatch_binding_stale", "The dispatch changed before submission")
         existing_binding = _read_json(_binding_path(self.state_dir, operation_id))
         if bool(existing_binding.get("used")):
             raise ResultSubmitError(

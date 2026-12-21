@@ -559,20 +559,26 @@ test("a handoff prepares one task-bound workflow and never submits it on its own
   const contract = { handoff_snapshot_ref: "refs/zf/l1-handoff/draft", affected_files: ["ui.ts"] };
   await page.route("**/tasks/UI-101", route => route.fulfill({ json: { task: uiTasks[0], contract, events: [] } }));
   const actions: unknown[] = [];
-  await page.route("**/workflow-requests", route => route.fulfill({ json: { items: actions.length > 2
+  await page.route("**/workflow-requests", route => route.fulfill({ json: { items: actions.length > 4
     ? [{ task_id: "UI-101", kind: "issue", request_id: "review-1", status: "proposed" }] : [] } }));
   await page.route("**/actions/workflow-*", route => {
     actions.push(route.request().postDataJSON().payload);
-    return actions.length < 3
+    return actions.length < 5
       ? route.fulfill({ status: 409, json: { ok: false,
-        reason: actions.length === 1 ? "issue_light_route_required" : "issue_patch_worktree_required" } })
+        reason: ["issue_light_route_required", "issue_delivery_route_required",
+          "issue_patch_requires_pinned_light_writer", "issue_patch_worktree_required"][actions.length - 1] } })
       : route.fulfill({ status: 202, json: { ok: true, request_id: "review-1", status: "synthesis_queued" } });
   });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/?project=ui-review&page=task&task=UI-101");
   const prepare = page.getByRole("button", { name: "准备工作流方案" });
+  await expect(page.locator(".reader-issue-review")).toContainText("阻塞式任务管道");
   await prepare.click();
   await expect(page.locator(".reader-issue-review [role=alert]")).toContainText("zf.yaml");
+  await prepare.click();
+  await expect(page.locator(".reader-issue-review [role=alert]")).toContainText("阻塞式任务管道");
+  await prepare.click();
+  await expect(page.locator(".reader-issue-review [role=alert]")).toContainText("唯一写入者");
   await prepare.click();
   await expect(page.locator(".reader-issue-review [role=alert]")).toContainText("runtime.workdirs");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
@@ -580,6 +586,6 @@ test("a handoff prepares one task-bound workflow and never submits it on its own
   await expect(page.locator(".reader-issue-review [role=status]")).toHaveText("方案待审阅");
   await expect(page.getByRole("link", { name: "查看方案" })).toHaveAttribute("href", /request=review-1/);
   await expect(prepare).toHaveCount(0);
-  expect(actions).toEqual(Array(3).fill({ task_id: "UI-101", prepare_issue_flow: true }));
+  expect(actions).toEqual(Array(5).fill({ task_id: "UI-101", prepare_issue_flow: true }));
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });

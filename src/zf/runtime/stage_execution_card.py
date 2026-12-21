@@ -245,6 +245,7 @@ def prepare_result_file_command(
     cli_command: str,
     semantic_template: Mapping[str, Any],
     attempt_id: str = "",
+    bound_attempt: str = "",
 ) -> tuple[str, Path]:
     state_root = Path(state_dir).expanduser().resolve()
     scratch_ref = str(result_scratch_ref or "").strip()
@@ -270,17 +271,22 @@ def prepare_result_file_command(
                 sort_keys=True,
             ) + "\n",
         )
-    return render_result_scratch_command(state_root, operation_id, cli_command), scratch
+    return render_result_scratch_command(state_root, operation_id, cli_command, bound_attempt=bound_attempt), scratch
 
 
-def render_result_scratch_command(state_dir: Path, operation_id: str, cli_command: str) -> str:
+def render_result_scratch_command(
+    state_dir: Path, operation_id: str, cli_command: str, *, bound_attempt: str = "",
+) -> str:
     """Render submission for the signed scratch without creating or editing a draft."""
+    from zf.runtime.result_scratch_attempt import dispatch_binding
+
     cli = " ".join(shlex.quote(part) for part in shlex.split(cli_command) or ["zf"])
+    identity = (["--binding", dispatch_binding(operation_id, bound_attempt)] if bound_attempt
+                else ["--operation", shlex.quote(operation_id)])
     return " ".join([
         cli,
         "result submit",
-        "--operation",
-        shlex.quote(operation_id),
+        *identity,
         "--state-dir",
         shlex.quote(str(state_dir.resolve())),
         "--scratch",
@@ -557,6 +563,7 @@ def prepare_profiled_stage_result(
         attempt_id=str(child_payload.get("attempt_id") or ""),
         cli_command=cli_command,
         semantic_template=semantic_body,
+        bound_attempt=str(child_payload.get("attempt_id") or "") if profile_id == "thin-judge-goal-closure" else "",
     )
     plan_failure_bound = _plan_failure_submission_bound(child_payload)
     failure_guidance = (

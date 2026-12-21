@@ -303,7 +303,10 @@ function WorkflowHandoff({ scope, view, onHandoff }: {
       if (result.ok && result.task_id) {
         scope.onWorkflowHandoff(scope.threadId, result.task_id);
         onHandoff(result.task_id);
-      } else setError(result.reason || t("Refresh the preview and check for active work before retrying."));
+      } else {
+        const detail = "detail" in result && typeof result.detail === "string" ? result.detail : "";
+        setError(t(result.reason || detail || "Refresh the preview and check for active work before retrying."));
+      }
     } catch {
       setError(t("Refresh the preview and check for active work before retrying."));
     } finally {

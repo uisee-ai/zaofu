@@ -44,7 +44,7 @@ def setup(tmp_path, profile="candidate-verify", continuation_key=""):
             payload[f'{name}_snapshot_ref'] = ref['ref']
             payload[f'{name}_snapshot_digest'] = ref['sha256']
         payload.update(target)
-        runtime.event_writer.emit('flow.goal.closed', payload=target)
+        runtime.event_writer.append(ZfEvent(type='flow.goal.closed', origin='kernel', payload=target))
     prepared = prepare_call_operation(runtime, payload=payload, operation_type='fanout_reader_child',
         operation_key='verify-lane-0', stage_id='issue-lanes-verify', task_id='FLOW-ANCHOR',
         dispatch_id='candidate-dispatch', causation_id='candidate-with-package')
@@ -156,3 +156,33 @@ def test_thin_judge_input_requires_current_typed_closure(tmp_path, fault):
         ref = payload['contract_snapshot_ref' if fault == 'contract_bytes' else 'target_snapshot_ref']
         (runtime.state_dir / ref).write_text('{}')
     assert input_lifecycle(manifest, runtime.event_log.read_all(), state_dir=runtime.state_dir)['requires_rebind']
+
+
+@pytest.mark.parametrize("kind", ["prd", "issue"])
+def test_light_judge_uses_current_integrated_candidate_without_freeze(tmp_path, kind):
+    runtime, manifest, _, _ = setup(tmp_path, "thin-judge-goal-closure")
+    events = [e for e in runtime.event_log.read_all() if e.type != "candidate.ready"]
+    scope = {"workflow_run_id": manifest["workflow_run_id"], "flow_kind": kind}
+    task_map = ZfEvent(type="task_map.ready", origin="kernel",
+                       payload={**scope, "source": "light_flow_kernel"})
+    ready = ZfEvent(type="candidate.ready", origin="kernel", payload={
+        **scope, "status": "completed", "commit": manifest["target_commit"]})
+
+    def current(history):
+        return input_lifecycle(manifest, history, state_dir=runtime.state_dir)["status"] == "current"
+
+    assert not current([ready, *events])
+    assert current([task_map, ready, *events])
+    assert not current([task_map, *events, ready])
+    assert not current([task_map, ready, *events, ZfEvent(
+        type="candidate.integration.started", origin="kernel", payload=scope)])
+    assert not current([task_map, ready, *events, ZfEvent(
+        type="flow.goal.closed", origin="worker", payload={
+            **scope, "goal_id": "goal-1", "closure_identity": "closure-1"})])
+    assert not current([task_map, ZfEvent(type="candidate.ready", origin="kernel",
+        payload={**ready.payload, "task_map_generation": "wrong"}), *events])
+    assert not current([task_map, ready, *events, ZfEvent(
+        type="candidate.ready", origin="kernel", payload={**ready.payload, "commit": "f" * 40})])
+    assert not current([task_map, ZfEvent(type="candidate.ready", origin="worker", payload=ready.payload), *events])
+    assert not current([task_map, ready, *events, ZfEvent(type="flow.goal.closed", payload={
+        **scope, "goal_id": "goal-1", "closure_identity": "superseded"})])

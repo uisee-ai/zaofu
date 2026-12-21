@@ -4,6 +4,7 @@ import {
   Boxes,
   CircleDot,
   Columns3,
+  GitBranch,
   Layers,
   List,
   ListFilter,
@@ -49,31 +50,34 @@ export default function WorkItems({ project, view, snapshot, writable, onOpenPag
   const state = useIntegrations(project, writable, local?.seq);
   const items = state.data?.items ?? [];
   const bindings = state.data?.bindings ?? [];
-  const delivery = useDeliveryLinks(project, local?.tasks);
+  const delivery = useDeliveryLinks(project, local?.tasks, local?.seq);
   const model = useMemo(
-    () => workModel(state.data?.items ?? [], local?.features ?? [], delivery.tasks ?? [], local?.archive_tasks),
-    [state.data, local, delivery.tasks],
+    () => workModel(state.data?.items ?? [], local?.features ?? [], delivery.tasks ?? [], local?.archive_tasks, delivery.requests),
+    [state.data, local, delivery.tasks, delivery.requests],
   );
   const [views, setViews] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     const key = params.get("work");
-    const initial = { issues: initialView, features: initialView };
+    const initial = { issues: initialView, features: initialView, workflows: initialView };
     if (key && params.get("project") === project && params.get("page") === view) {
       initial[view] = { ...initialView, selected: [key], extra: false };
     }
     return initial;
   });
-  const current = views[view];
+  const [showWorkflows, setShowWorkflows] = useState(false);
+  const workflows = showWorkflows && view === "issues";
+  const scope = workflows ? "workflows" : view;
+  const current = views[scope];
   function update(patch: Partial<ViewState>) {
-    setViews((prev) => ({ ...prev, [view]: { ...prev[view], ...(patch.selected && { tab: "summary" }), ...patch } }));
+    setViews((prev) => ({ ...prev, [scope]: { ...prev[scope], ...(patch.selected && { tab: "summary" }), ...patch } }));
   }
   function filter(patch: Partial<Filters>) {
     update({ filters: { ...current.filters, ...patch }, selected: [] });
   }
   const { filters, board, selected, expanded } = current;
   const goals = view === "features";
-  const primary = model[view];
-  const secondary = goals ? model.candidates : model.standalone;
+  const primary = model[scope];
+  const secondary = workflows ? [] : goals ? model.candidates : model.standalone;
   const extra = current.extra ?? (!primary.length && secondary.length > 0 && Boolean(state.data || !writable));
   const pool = extra ? secondary : primary;
   const rows = pool.filter((row) => matchesWork(row, filters));
@@ -111,9 +115,10 @@ export default function WorkItems({ project, view, snapshot, writable, onOpenPag
   const activeFilters = Object.entries(filters).filter(([k, v]) => !["query", "quick"].includes(k) && v).length;
   const attentionCount = primary.filter((r) => r.delivery.attention).length;
   const extraLabel = goals ? t("待纳入功能", "Feature candidates") : t("独立任务", "Standalone tasks");
-  const viewLabel = goals ? t("功能", "Features") : t("工单", "Issues");
-  const loading = writable && !state.data && !state.error;
-  const setup = !loading && writable && !state.error && !bindings.length;
+  const workflowLabel = t("本地工作流", "Local workflows");
+  const viewLabel = workflows ? workflowLabel : goals ? t("功能", "Features") : t("工单", "Issues");
+  const loading = !workflows && writable && !state.data && !state.error;
+  const setup = !workflows && !loading && writable && !state.error && !bindings.length;
   const connect = (
     <a className="wi-connect" href={settingsUrl(project)}>
       <Settings2 size={15} />
@@ -155,13 +160,17 @@ export default function WorkItems({ project, view, snapshot, writable, onOpenPag
         </div>
       </header>
       <div className="wi-tabs">
-        <button aria-pressed={!goals} onClick={() => onOpenPage("issues")}>
+        <button aria-pressed={!goals && !workflows} onClick={() => { setShowWorkflows(false); onOpenPage("issues"); }}>
           <CircleDot size={15} />
           {t("工单", "Issues")} <span>{model.issues.length}</span>
         </button>
-        <button aria-pressed={goals} onClick={() => onOpenPage("features")}>
+        <button aria-pressed={goals} onClick={() => { setShowWorkflows(false); onOpenPage("features"); }}>
           <Boxes size={16} />
           {t("功能", "Features")} <span>{model.features.length}</span>
+        </button>
+        <button aria-pressed={workflows} onClick={() => { setShowWorkflows(true); if (goals) onOpenPage("issues"); }}>
+          <GitBranch size={15} />
+          {workflowLabel} <span>{model.workflows.length}</span>
         </button>
       </div>
       {state.error && (
@@ -272,11 +281,15 @@ export default function WorkItems({ project, view, snapshot, writable, onOpenPag
           filter={filter}
           bindings={bindings}
           items={items}
-          local={extra && !goals}
+          local={workflows || (extra && !goals)}
           goals={goals}
           pool={pool}
         />
       )}
+      {workflows && <small className="wi-hint">
+        {t("包含当前项目未关联工单或功能的工作流主任务，含归档记录。",
+          "Active and archived workflow tasks in this project without an issue or feature link.")}
+      </small>}
       {setup && pool.length > 0 && (
         <small className="wi-hint">
           {t("在设置中绑定工单来源后，这里会自动更新。", "Bind a source in Settings for automatic updates.")}
@@ -303,10 +316,15 @@ export default function WorkItems({ project, view, snapshot, writable, onOpenPag
                 <h3>
                   {pool.length
                     ? t("没有匹配的记录", "No matching items")
+                    : workflows ? t("暂无本地工作流任务", "No local workflow tasks yet")
                     : goals
                       ? t("暂无功能", "No features yet")
                       : t("暂无工单", "No issues yet")}
                 </h3>
+                {!pool.length && !goals && !workflows && !extra && <p>
+                  {t("工单仅统计外部来源。可在「本地工作流」查看项目内发起的任务。",
+                    "Issues count external records only. Find project tasks under Local workflows.")}
+                </p>}
                 {pool.length ? (
                   <button onClick={() => filter(initialFilters)}>{t("清除筛选", "Reset filters")}</button>
                 ) : setup ? (

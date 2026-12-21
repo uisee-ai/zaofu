@@ -434,3 +434,36 @@ def test_escalation_respects_browser_ownership_and_requires_a_fresh_preview(orde
     issued = submit(alice, fresh, "owner-browser")
     assert issued.status_code == 200, issued.text
     assert transfer(alice, checkout)["workflow_task"] == issued.json()["task_id"]
+
+
+@pytest.mark.parametrize("template", ["zf-issue-v5.2.yaml", "zf-prd-light-v5.2.yaml"])
+def test_l1_handoff_with_warm_light_readers_and_busy_primary(order_project, template):
+    from zf.core.config import load_config
+    from zf.runtime.environment_usage import environment_in_use
+    from zf.runtime.workdirs import WorkdirManager
+
+    ctx, client = order_project
+    config = load_config(Path(__file__).resolve().parents[1] / template)
+    manager = WorkdirManager(project_root=ctx.project_root, state_dir=ctx.state_dir, config=config)
+    role = next(r for r in config.roles if r.name == "orchestrator")
+    manager.prepare(role, eager_startup=True)
+    warm = manager.effective_project_path(role)
+    assert warm != ctx.project_root and (warm / ".git").exists()
+    judge = next(r for r in config.roles if r.name.startswith("judge-"))
+    assert not manager.plan(judge).checkout_policy
+    (ctx.project_root / "order").write_text("42")
+    url = "/api/projects/default/actions/task-escalate-from-l1"
+    body = {
+        "project_id": "default", "idempotency_key": "warm-upgrade",
+        "payload": {"thread_id": "orders", "title": "Reconcile outstanding orders", "work_type": "feat"},
+    }
+    with environment_in_use(warm):
+        with environment_in_use(ctx.project_root):
+            busy = client.post(url, headers=_AUTH, json=body)
+            assert busy.status_code == 409 and "environment" in busy.json()["detail"]
+            assert not _git(ctx.project_root, "for-each-ref", "refs/zf/l1-handoff")
+        accepted = client.post(url, headers=_AUTH, json=body)
+        assert accepted.status_code == 200, accepted.text
+        assert accepted.json()["task_id"] and accepted.json()["l1_read_only"]
+    config.runtime.workdirs.reader_checkout_mode = "zero_checkout"
+    assert manager.plan(role).checkout_policy == "reuse_baseline_readonly"

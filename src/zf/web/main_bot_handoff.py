@@ -27,6 +27,7 @@ from zf.web.operator_contract import canonical_action
 from zf.web.terminal_registry import TerminalRegistry
 
 COOKIE = "zf_operator_browser"
+_ENVIRONMENT_BUSY = "The checkout environment is in use by a provider, service or test. Wait for it to exit and retry."
 _BUSY = "Finish the active turn, queued work, terminal, service or test before handing off."
 _DENIED = "Another browser holds this worktree. Open Operations → Handoff to review ownership."
 
@@ -197,7 +198,7 @@ def _exclusive_environment(cwd):
         with FileLock(environment_lock_path(cwd), timeout_seconds=0):
             yield
     except TimeoutError as exc:
-        raise ValueError(_BUSY) from exc
+        raise ValueError(_ENVIRONMENT_BUSY) from exc
 
 
 def change_handoff(ctx, project, thread, body, who):
@@ -351,7 +352,7 @@ def install_handoff_guard(app, resolve_ctx, authorize, session_cookie):
                 try:
                     stack.enter_context(_exclusive_environment(target))
                 except ValueError as exc:
-                    raise HTTPException(409, _BUSY) from exc
+                    raise HTTPException(409, _ENVIRONMENT_BUSY) from exc
             yield
 
     app.router.dependencies.append(Depends(guard))

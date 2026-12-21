@@ -444,6 +444,15 @@
   font-size: var(--text-12);
 }
 
+.mb-receipt-banner[role="alert"] {
+  border-color: var(--warn);
+  background: color-mix(in oklab, var(--warn-subtle) 55%, var(--surface-1));
+}
+
+.mb-receipt-banner[role="alert"] .mb-receipt-icon {
+  color: var(--warn-strong);
+}
+
 .mb-receipt-icon {
   color: var(--ok-strong);
   flex-shrink: 0;
@@ -451,6 +460,7 @@
 
 .mb-receipt-text {
   flex: 1;
+  overflow-wrap: anywhere;
   color: var(--text-primary);
   font-weight: var(--font-weight-medium);
 }

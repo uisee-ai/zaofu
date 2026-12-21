@@ -47,8 +47,10 @@ export function IssueFlowReview({ taskId, projectId, enabled }: {
         task_id: taskId, prepare_issue_flow: true, ...(retry && { retry_failed: true }),
       }, projectId);
       if (response.request_id) setRequest({ id: response.request_id, status: response.status });
-      if (!response.ok) setError(response.reason === "issue_light_route_required"
-        ? "项目尚未启用轻量 IssueFlow。请在 zf.yaml 中配置 IssueFlow 并选择 light 拓扑，再准备方案。"
+      if (!response.ok) setError(["issue_delivery_route_required", "issue_light_route_required"].includes(response.reason)
+        ? "项目缺少可用的 IssueFlow。请在 zf.yaml 中配置 light 拓扑或阻塞式任务管道，再准备方案。"
+        : response.reason === "issue_patch_requires_pinned_light_writer"
+        ? "交接含未提交的修改，需要轻量 IssueFlow 绑定唯一写入者。请在 zf.yaml 中选择 light 拓扑。"
         : response.reason === "issue_patch_worktree_required"
         ? "交接包含未提交的修改。请在 zf.yaml 的 runtime.workdirs 中设置 enabled: true 和 mode: worktree，再准备方案。原工作树不会被覆盖。"
         : response.reason === "wrc_requires_blocking_task_pipeline"
@@ -70,6 +72,7 @@ export function IssueFlowReview({ taskId, projectId, enabled }: {
       {(!request.id || retry) && <button type="button" disabled={!enabled || pending} onClick={() => void prepare()}>
         {pending ? "正在提交…" : retry ? "重新准备" : "准备工作流方案"}</button>}
     </div>
+    {!request.id && <small>需配置轻量 IssueFlow 或阻塞式任务管道。含未提交修改的交接需使用轻量模式和独立工作树。</small>}
     {!enabled && !request.id && <small>解锁操作权限后可准备方案。</small>}
     {error && <p role="alert">{error}</p>}
   </div>;

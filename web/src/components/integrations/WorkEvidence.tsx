@@ -206,6 +206,7 @@ export function GoalDetail(props: DetailProps) {
   const { row, project, onTask, openIssue } = props;
   const t = useTr();
   const [evidence, show] = useState(false);
+  const { runId: run, requestId: request } = row;
   return (
     <aside className="ix-box ix-stack ix-detail" aria-label={row.title}>
       <DetailHeader {...props} />
@@ -227,7 +228,15 @@ export function GoalDetail(props: DetailProps) {
           {t("仅统计当前可见的外部工单，覆盖范围可能不完整。", "Visible issues only. Coverage may be partial.")}
         </small>
       )}
-      {row.type === "task" && <button onClick={() => onTask(row.id)}>{t("打开任务", "Open task")}</button>}
+      {row.type === "task" && <div className="ix-row">
+        <button onClick={() => onTask(row.id)}>{t("打开任务", "Open task")}</button>
+        {(run || request) && <a href={"?" + new URLSearchParams({
+          project, ...(request ? { page: "workflows", request } : { page: "behavior-loop", task: row.id }),
+          ...(run ? { expected_run: run } : {}),
+        })} title={run || request}>
+          {run ? t("查看运行", "View run") : t("查看方案", "View plan")} <ArrowUpRight size={13} />
+        </a>}
+      </div>}
       {!!row.children.length && (
         <>
           <strong>
@@ -238,7 +247,7 @@ export function GoalDetail(props: DetailProps) {
       )}
       {!!row.tasks.length && (
         <>
-          <TaskLinks tasks={row.tasks} onTask={onTask} />
+          {row.type !== "task" && <TaskLinks tasks={row.tasks} onTask={onTask} />}
           <details onToggle={(e) => show(e.currentTarget.open)}>
             <summary>{t("设计与验收", "Design & verification")}</summary>
             {evidence && <WorkEvidence tasks={row.tasks} project={project} />}

@@ -1,5 +1,6 @@
 """Keep mutable result drafts local to one delivery attempt."""
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Any, Mapping
@@ -42,3 +43,27 @@ def prepare_attempt_scratch(
         if previous is None:
             atomic_write_text(scratch, json.dumps(dict(template), ensure_ascii=False, indent=2, sort_keys=True) + "\n")
         atomic_write_text(marker, json.dumps(identity, sort_keys=True) + "\n")
+
+
+def dispatch_binding(operation_id: str, attempt_id: str) -> str:
+    """Identify an immutable dispatch without embedding the operation ID in a command.
+
+    The selector grants no authority. Normal capability, lease and admission
+    checks still apply to the selected operation.
+    """
+    return hashlib.sha256(json.dumps([operation_id, attempt_id]).encode()).hexdigest()[:16]
+
+
+def resolve_dispatch_binding(events, role: str, selector: str) -> str:
+    """Resolve only the submitting worker's exact running dispatch, never the latest one."""
+    from zf.runtime.workflow_operation import reduce_workflow_operations
+
+    matches = [
+        row["operation_id"] for row in reduce_workflow_operations(events).values()
+        if row.get("role_instance") == role and row.get("status") == "running"
+        and row.get("active_attempt_id") and row.get("operation_id")
+        and dispatch_binding(row["operation_id"], row["active_attempt_id"]) == selector
+    ]
+    if len(matches) != 1:
+        raise ValueError("No unique active dispatch binding. Use the current dispatch's submission command.")
+    return matches[0]

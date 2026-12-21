@@ -484,11 +484,23 @@ def _light_verification_commands(
     if commands:
         return commands
 
-    for gate in getattr(config, "quality_gates", {}).values():
+    return configured_light_checks(config)
+
+
+def configured_light_checks(config: Any) -> list[str]:
+    """Share enabled project checks across Issue and PRD entry points."""
+    commands: list[str] = []
+    for gate in (getattr(config, "quality_gates", None) or {}).values():
         if not getattr(gate, "enabled", True):
             continue
-        commands.extend(getattr(gate, "required_checks", []) or [])
+        commands.extend(getattr(gate, "required_checks", None) or [])
     return _dedupe_strings(commands)
+
+
+def light_anchor_verification(config: Any) -> str:
+    """Use the CLI fallback only for a Light anchor with no configured check."""
+    checks = configured_light_checks(config)
+    return checks[0] if checks else "python3 -m pytest -q"
 
 
 def _workflow_task_verification_commands(

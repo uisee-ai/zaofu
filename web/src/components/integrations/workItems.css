@@ -43,6 +43,7 @@
   gap: 6px;
 }
 .wi-tabs {
+  flex-wrap: wrap;
   border-bottom: 1px solid var(--line);
 }
 .ix-work .wi-tabs button,

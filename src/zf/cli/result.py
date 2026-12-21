@@ -25,7 +25,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     parser = subparsers.add_parser("result", help="Durable call-result commands")
     nested = parser.add_subparsers(dest="result_command")
     submit = nested.add_parser("submit", help="Submit one operation semantic result")
-    _add_result_input_arguments(submit)
+    _add_result_input_arguments(submit, allow_binding=True)
     submit.set_defaults(func=_run_submit)
     validate = nested.add_parser(
         "validate",
@@ -49,12 +49,11 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     parser.set_defaults(func=_run_help)
 
 
-def _add_result_input_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument(
-        "--operation",
-        required=True,
-        help="Pinned workflow operation id",
-    )
+def _add_result_input_arguments(parser: argparse.ArgumentParser, *, allow_binding: bool = False) -> None:
+    identity = parser.add_mutually_exclusive_group(required=True)
+    identity.add_argument("--operation", help="Pinned workflow operation id")
+    if allow_binding:
+        identity.add_argument("--binding", help="Dispatch selector issued with a signed scratch")
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument(
         "--stdin",
@@ -261,6 +260,9 @@ def _run_submit(args: argparse.Namespace) -> int:
             warn=False,
         )
         role, credential = credential_from_environment()
+        binding = getattr(args, "binding", None)
+        if binding is not None and not (args.scratch or args.stdin):
+            raise ResultSubmitError("input_mode_invalid", "--binding requires --scratch or --stdin")
         semantic_result = (
             parse_semantic_result_bytes(sys.stdin.buffer.read())
             if args.stdin else None
@@ -270,7 +272,8 @@ def _run_submit(args: argparse.Namespace) -> int:
             event_log=log,
             event_writer=EventWriter(log),
         ).submit(
-            operation_id=str(args.operation),
+            operation_id=args.operation or "",
+            dispatch_binding_id=binding,
             semantic_result=semantic_result,
             result_file=args.result_file,
             use_operation_scratch=bool(args.scratch),

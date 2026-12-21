@@ -224,6 +224,13 @@ class WorkdirManager:
             return False
         if mode == "zero_checkout":
             return True
+        if mode == "auto" and role.transport == "tmux":
+            from zf.runtime.light_flow import light_flow_entry_triggers
+
+            # A persistent provider holds its checkout's shared environment lock
+            # even while idle. Leave the primary checkout available for L1 handoff.
+            if light_flow_entry_triggers(self.config):
+                return False
         from zf.runtime.frozen_prd_bundle import (
             role_is_baseline_readonly_planner,
             role_is_pure_report_judge,

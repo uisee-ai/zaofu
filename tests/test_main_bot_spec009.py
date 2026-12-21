@@ -345,7 +345,7 @@ def test_main_bot_prd_approve_caps_plan_options_for_three_plus_routes(
         assert opts[-1]["submit_mode"] == "continue"
 
 
-@pytest.mark.parametrize("inline,light", [(False, False), (True, False), (False, True)])
+@pytest.mark.parametrize("inline,light", [(False, False), (True, False), (False, True), (True, True)])
 def test_approved_prd_fast_path_skips_scan_in_preview_and_workflow_request(
     tmp_path: Path,
     monkeypatch,
@@ -369,6 +369,8 @@ def test_approved_prd_fast_path_skips_scan_in_preview_and_workflow_request(
         "- AC-001: GIVEN transient timeout, WHEN retry executes, THEN backoff completes.\n"
         "- AC-002: GIVEN max retries exceeded, WHEN retry finishes, THEN original error surfaces.\n"
     )
+    if light:
+        markdown += "\n## Implementation\n- 允许修改的文件仅为 `desk/dispatch.py` 和 `tests/test_dispatch.py`。\n"
     if not inline:
         (root / "docs" / "prd" / "fast-path.md").write_text(markdown, encoding="utf-8")
     subprocess.run(["git", "add", "--", "zf.yaml", *(["docs/prd/fast-path.md"] if not inline else [])], cwd=str(root), check=True)
@@ -454,6 +456,54 @@ def test_approved_prd_fast_path_skips_scan_in_preview_and_workflow_request(
             assert [n["id"] for n in graph["static_graph"]["nodes"]] == [
                 "intake", "prd-lanes-impl", "prd-lanes-verify", "prd-lanes-final", "delivery",
             ]
+            from zf.core.events.model import ZfEvent
+            from tests.test_controller_rendered_fanout_runtime import _RecordingTransport
+            from zf.runtime.orchestrator import Orchestrator
+            from zf.runtime.result_submit import provision_role_submit_credential
+            from zf.runtime.run_contract import build_run_contract, write_run_contract
+
+            store = TaskStore(state / "kanban.json")
+            anchor = store.get(body["task_id"])
+            assert anchor.contract.verification == cfg.quality_gates["static"].required_checks[0]
+            assert anchor.contract.scope == ["desk/dispatch.py", "tests/test_dispatch.py"]
+            log = EventLog(state / "events.jsonl")
+            req_res = client.post("/api/actions/workflow-request", headers=headers, json={
+                "project_id": "default", "task_id": anchor.id, "kind": "prd", "prepare_workflow": True,
+                "task_contract_digest": graph["task_contract_digest"], "thread_key": "kanban:default",
+                "conversation_id": "kanban-agent:default", "objective": body["workflow_preview"]["objective"],
+                "pattern_id": graph["route"]["entry_pattern_id"], "allow_missing_env": True, **params,
+            })
+
+            assert req_res.status_code == 202, req_res.text
+            req = req_res.json()
+            manifest = json.loads(Path(req["workflow_input_manifest_ref"]).read_text())
+
+            entry = ZfEvent(type="prd.requested", actor="web", task_id=anchor.id, payload={
+                "pdd_id": req["request_id"], "workflow_run_id": req["request_id"],
+                "objective": anchor.title, "task_id": anchor.id,
+                "workflow_input_manifest_ref": req["workflow_input_manifest_ref"],
+                "prd_ref": manifest["source_ref"],
+                "source_refs": manifest["source_refs"], "artifact_refs": manifest["artifact_refs"],
+            })
+            # The template checks out dev for the first implementation lane.
+            subprocess.run(["git", "branch", "-m", "dev"], cwd=root, check=True)
+            transport = _RecordingTransport()
+            for role in cfg.roles:
+                provision_role_submit_credential(state, role.instance_id)
+            write_run_contract(state, build_run_contract(
+                cfg, config_path=root / "zf.yaml", project_root=root, state_dir=state,
+                workflow_input_manifest_ref=req["workflow_input_manifest_ref"],
+            ))
+            orchestrator = Orchestrator(state, cfg, transport)
+            orchestrator.run_once(events=[entry])
+            ready = next(e for e in log.read_all() if e.type == "task_map.ready")
+            orchestrator.run_once(events=[ready])
+            assert any(e.type == "task_map.admitted" for e in log.read_all())
+            assert [role for role, *_ in transport.sent] == ["dev-lane-0"]
+            task_map = json.loads((state / ready.payload["task_map_ref"]).read_text())
+            item = task_map["tasks"][0]
+            assert item["allowed_paths"] == anchor.contract.scope
+            assert [c["command"] for c in item["validation"]["commands"]] == cfg.quality_gates["static"].required_checks
             return
         assert params["prd_readiness"] == "approved"
         assert params["plan_mode"] == "task_map_only"

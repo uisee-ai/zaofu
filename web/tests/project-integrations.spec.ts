@@ -106,7 +106,7 @@ const linked = [
 const sources = [binding, ...["linear", "jira", "gitlab"].map((id) => ({ ...binding, id, name: id }))];
 async function install(
   page: Page,
-  options: { ambiguous?: boolean; bound?: boolean; rich?: boolean; empty?: boolean } = {},
+  options: { ambiguous?: boolean; bound?: boolean; rich?: boolean; empty?: boolean; workflows?: boolean } = {},
 ) {
   const { errors, writes } = await installUiFixture(page, {
     snapshot: options.rich
@@ -116,6 +116,12 @@ async function install(
             t.id === "UI-101" ? { ...t, workflow_phase: "design", status: "in_progress" } : t,
           ),
         }
+      : options.workflows
+        ? { tasks: [], archive_tasks: [{ ...uiTasks[4], task_card: {
+            lifecycle: { canonical_status: "done", display_status: "done", effective_terminal: true, outcome: "success" },
+            owner: { actor_id: "dev", role: "dev" },
+            execution: { workflow_run_id: "issue-run-4", request_id: "request-4", state: "completed" },
+          } }] }
       : options.empty
         ? { tasks: [] }
         : undefined,
@@ -681,5 +687,43 @@ test("Plan an agent separately, inspect recursive progress and navigate from a t
   await aside.locator(".wi-history li").last().scrollIntoViewIfNeeded();
   await capture(page, "timeline-phone-zh");
   expect(writes).toEqual(["assign"]);
+  expect(errors).toEqual([]);
+});
+
+test("archived local workflow is accessible without a remote source and preserves issue counts", async ({ page }, info) => {
+  const { actions, errors } = await install(page, { workflows: true });
+  await page.goto(path + "issues");
+  const work = page.locator(".ix-work");
+  await expect(work.getByRole("button", { name: "Issues 0" })).toBeVisible();
+  await expect(work.getByText(/Issues count external records only/)).toBeVisible();
+  await work.getByRole("button", { name: "Local workflows 1" }).click();
+  await work.getByRole("searchbox").fill("issue-run-4");
+  await work.locator(".ix-work-row").filter({ hasText: "UI-105" }).click();
+  await expect(work.getByRole("link", { name: "View run" })).toHaveAttribute("href",
+    /project=ui-review&page=workflows&request=request-4&expected_run=issue-run-4/);
+  await expect(work.getByRole("button", { name: "Open task" })).toBeVisible();
+  await page.screenshot({ path: info.outputPath("local-workflow.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await work.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  expect(actions).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("a local approval opens the proposed workflow before its first run", async ({ page }) => {
+  const { errors, actions } = await install(page);
+  await page.route("**/ui-review/workflow-requests", route => route.fulfill({ json: {
+    ok: true, items: [{ task_id: "UI-101", request_id: "prepare-UI-101", status: "proposed", run_id: "" }],
+  } }));
+  await page.goto(path + "issues");
+  const work = page.locator(".ix-work");
+  await work.getByRole("button", { name: "Local workflows 1" }).click();
+  const task = work.locator(".ix-work-row").filter({ hasText: "UI-101" });
+  await expect(task).toContainText("Awaiting approval");
+  await task.click();
+  await expect(work.getByRole("link", { name: "View plan" })).toHaveAttribute("href",
+    "?project=ui-review&page=workflows&request=prepare-UI-101");
+  await expect(work.getByRole("link", { name: "View run" })).toHaveCount(0);
+  await expect(work.locator(".ix-detail")).not.toContainText("Not scheduled");
+  expect(actions).toEqual([]);
   expect(errors).toEqual([]);
 });

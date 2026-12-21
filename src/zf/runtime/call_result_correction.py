@@ -298,6 +298,8 @@ def _result_submit_command(
             operation_id=operation_id,
             cli_command=zf_cli_cmd(),
             semantic_template={},
+            bound_attempt=(str(source_payload.get("attempt_id") or "")
+                           if source_payload.get("output_profile_id") == "thin-judge-goal-closure" else ""),
         )
         if (source_payload.get("output_profile_id") == "workflow-read"
                 and source_payload.get("canonical_success_event") == "flow.discovery.child.completed"):
