@@ -164,6 +164,24 @@ test("sidebar remains usable when preference storage is blocked", async ({ page 
   expect(errors).toEqual([]);
 });
 
+test("monitoring pages keep connection status and refresh in the rail", async ({ page }) => {
+  await installUiFixture(page);
+  const tools = page.locator(".workspace-tools");
+  const connection = page.getByRole("button", { name: "Workspace connection · Workspace connected" });
+  for (const route of ["behavior-loop", "delivery", "traces", "runs", "events"]) {
+    await page.goto("/?project=ui-review&page=" + route);
+    await expect(page.locator(`[data-page="${route}"]`)).toBeVisible();
+    await expect(connection).toBeVisible();
+    await expect(tools.getByRole("button", { name: "Search workspace" })).toBeVisible();
+    await expect(tools.getByRole("button", { name: "Toggle Terminal" })).toBeVisible();
+    await expect(tools.getByRole("button")).toHaveCount(2);
+    await expect(tools).not.toContainText(/synced|Workspace connected|Reconnecting/i);
+  }
+  await connection.click();
+  await expect(page.getByRole("region", { name: "Dashboard data status" })
+    .getByRole("button", { name: "Refresh workspace" })).toBeVisible();
+});
+
 test("chat keeps workspace tools in one header and a single connection control", async ({page}) => {
   await installUiFixture(page);
   await page.route("**/main-bot/overview*", route => route.fulfill({json:{

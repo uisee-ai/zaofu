@@ -1,5 +1,5 @@
 import { WorkspaceConnection, WorkspaceTools, useCompactRail } from "../components/workspace/WorkspaceToolbar";
-import { connectionStatusView, showsMonitorStatus } from "../components/workspace/workspaceToolbarModel";
+import { connectionStatusView } from "../components/workspace/workspaceToolbarModel";
 import { CloudCheckFailed, CloudStart, canStartCloudProject } from "../components/workspace/CloudStart";
 import { configureDashboardSession, localWebActionToken, normalizeWebActionToken, watchDashboardLogin } from "../api/dashboardLaunch.js";
 import { useInboxPendingCount } from "./useInboxPendingCount";
@@ -1970,7 +1970,7 @@ export function App() {
     }
   }
 
-  const topbarStatus = connectionStatusView({
+  const connectionStatus = connectionStatusView({
     activeProjectId,
     error,
     liveState,
@@ -1995,7 +1995,6 @@ export function App() {
     try { await refresh(); } finally { setRefreshing(false); }
   }
   const workspaceTools = <WorkspaceTools
-    monitorStatus={projectToolsAvailable && showsMonitorStatus(page) ? topbarStatus : undefined}
     onSearch={() => setCommandOpen(true)}
     terminalOpen={terminalOpen} onTerminal={() => {
       if (selectProjectForTool()) setTerminalOpen(value => !value);
@@ -2105,7 +2104,7 @@ export function App() {
           channelsLoaded={channelsPage !== null}
           inboxPendingCount={projectHealth?.runtime_state === "archived" ? 0 : inboxPendingCount}
           mobileTools={chatHeader && compactRail ? workspaceTools : null}
-          connection={<WorkspaceConnection key={activeProjectId} status={topbarStatus} health={projectHealth}
+          connection={<WorkspaceConnection key={activeProjectId} status={connectionStatus} health={projectHealth}
             updatedAt={snapshot?.generated_at} refreshing={refreshing}
             onRefresh={projectToolsAvailable ? refreshWorkspace : undefined} />}
           onAddProject={() => openProjectWizard()}

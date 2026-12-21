@@ -41,7 +41,6 @@ export const WORKSPACE_MESSAGES: Record<string, string> = {
   "Unsupported": "不支持",
   "Agents": "智能体",
   "Providers": "提供方",
-  "synced": "已同步",
   "Reconnecting": "重连中",
   "stream pending": "正在连接",
   "snapshot pending": "正在加载快照",

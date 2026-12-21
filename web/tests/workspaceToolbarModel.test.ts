@@ -1,12 +1,5 @@
-import { connectionStatusView, showsMonitorStatus } from "../src/components/workspace/workspaceToolbarModel.js";
+import { connectionStatusView } from "../src/components/workspace/workspaceToolbarModel.js";
 import type { Snapshot } from "../src/api/types.js";
-
-for (const page of ["chat", "channels", "settings", "board", "project", "task", "workflows"] as const) {
-  if (showsMonitorStatus(page)) throw new Error("Unexpected stream status on " + page);
-}
-for (const page of ["traces", "behavior-loop", "observability", "delivery-trace", "runs"] as const) {
-  if (!showsMonitorStatus(page)) throw new Error("Missing stream status on " + page);
-}
 
 const active = {
   activeProjectId: "demo", error: null, liveState: "live" as const, snapshot: null, snapshotRequired: true,
@@ -17,8 +10,8 @@ function expectState(change: Partial<Parameters<typeof connectionStatusView>[0]>
 }
 
 expectState({}, "snapshot pending");
-expectState({snapshotRequired:false}, "synced");
-expectState({snapshot: {runtime:{}} as Snapshot}, "synced");
+expectState({snapshotRequired:false}, "Workspace connected");
+expectState({snapshot: {runtime:{}} as Snapshot}, "Workspace connected");
 expectState({snapshotRequired:false, liveState:"connecting"}, "stream pending");
 expectState({liveState:"reconnecting"}, "Reconnecting");
 expectState({liveState:"degraded"}, "Interrupted");

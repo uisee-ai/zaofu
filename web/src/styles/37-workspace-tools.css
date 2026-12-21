@@ -62,7 +62,6 @@
   background: var(--brand-subtle);
   color: var(--brand-strong);
 }
-.monitor-connection { font-size: var(--text-12); }
 .workspace-connection { display: flex; }
 .rail-heading-actions { gap: 3px; }
 .connection-trigger .status-pill {
@@ -213,7 +212,7 @@
   .rail-heading-actions .topbar-tool-separator { display: none; }
 }
 @media (max-width: 650px) {
-  .workspace-search-launch :is(span,kbd), .monitor-connection { display: none; }
+  .workspace-search-launch :is(span,kbd) { display: none; }
   .workspace-tools .workspace-search-launch {
     padding: 0;
     justify-content: center;

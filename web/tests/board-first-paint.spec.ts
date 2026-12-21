@@ -408,7 +408,7 @@ test("Observability keeps its metrics and refreshes through its scoped snapshot"
   await expect(traceCount).toHaveText("1");
   await expect(page.locator(".projection-summary-grid")).toContainText("25%");
   revision = 2;
-  await expect(page.locator(".workspace-tools .monitor-connection")).toBeVisible();
+  await expect(page.locator(".workspace-tools")).not.toContainText(/synced|Workspace connected|Reconnecting/i);
   await expect(page.locator(".workspace-tools").getByRole("button")).toHaveCount(2);
   await refreshWorkspace(page);
   await expect(traceCount).toHaveText("2");

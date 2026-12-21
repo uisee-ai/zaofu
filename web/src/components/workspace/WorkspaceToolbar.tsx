@@ -33,7 +33,7 @@ export function WorkspaceConnection({ status, health, updatedAt, refreshing, onR
   const trigger = useRef<HTMLButtonElement>(null);
   const id = useId();
   const warning = status.className === "status-degraded" || status.className === "status-reconnecting";
-  const label = t(status.label === "synced" ? "Workspace connected" : status.label);
+  const label = t(status.label);
   const date = updatedAt ? new Date(updatedAt) : null;
   function dismiss() {
     setOpen(false);
@@ -59,7 +59,7 @@ export function WorkspaceConnection({ status, health, updatedAt, refreshing, onR
       aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>
       <span className={`status-pill ${status.className}`} aria-hidden="true">
         <span className="connection-dot" />
-        <span className={warning ? "connection-warning" : "connection-caption"}>{t(status.label)}</span>
+        {warning && <span className="connection-warning">{label}</span>}
       </span>
     </button>
     <span className="connection-caption" role="status">{warning ? label : ""}</span>
@@ -88,8 +88,7 @@ export function WorkspaceConnection({ status, health, updatedAt, refreshing, onR
   </div>;
 }
 
-export function WorkspaceTools({ monitorStatus, onSearch, terminalOpen, onTerminal }: {
-  monitorStatus?: ConnectionStatus;
+export function WorkspaceTools({ onSearch, terminalOpen, onTerminal }: {
   onSearch: () => void;
   terminalOpen: boolean;
   onTerminal: () => void;
@@ -104,9 +103,6 @@ export function WorkspaceTools({ monitorStatus, onSearch, terminalOpen, onTermin
       <span>{searchLabel}</span>
       <kbd aria-hidden>{shortcut}</kbd>
     </button>
-    {monitorStatus && <span className="monitor-connection" title={t(monitorStatus.title)}>
-      {t(monitorStatus.label)}
-    </span>}
     <span className="topbar-tool-separator" aria-hidden />
     <button type="button" className="topbar-tool-button topbar-terminal-button topbar-terminal-launch"
       aria-label={t("Toggle Terminal")} aria-pressed={terminalOpen}

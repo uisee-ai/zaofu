@@ -1,24 +1,5 @@
-import type { LiveState, PageId } from "../../app/sharedTypes";
+import type { LiveState } from "../../app/sharedTypes";
 import type { Snapshot } from "../../api/types";
-
-export function showsMonitorStatus(page: PageId) {
-  switch (page) {
-    case "behavior-loop":
-    case "traces":
-    case "observability":
-    case "delivery-trace":
-    case "delivery-graph":
-    case "runtime":
-    case "control-room":
-    case "diagnostics":
-    case "runs":
-    case "events":
-    case "fanouts":
-      return true;
-    default:
-      return false;
-  }
-}
 
 export function connectionStatusView({
   activeProjectId,
@@ -58,7 +39,7 @@ export function connectionStatusView({
     return { className: "status-loading", label: "snapshot pending", title: "Project shell is rendered; waiting for the snapshot projection." };
   }
   if (liveState === "live") {
-    return { className: "status-live", label: "synced", title: snapshot
+    return { className: "status-live", label: "Workspace connected", title: snapshot
       ? "Snapshot and project event stream are connected." : "Project slice and event stream are connected." };
   }
   return { className: "status-loading", label: "stream pending", title: snapshot
