@@ -23,6 +23,8 @@ Usage: ./install.sh [options]
   --code-file PATH             Owner-only (0600) enrollment code file; never pass the code itself
   --host HOST                  127.0.0.1 (default)/localhost/::1/0.0.0.0
   --port PORT                  Dashboard port (default: 8001)
+  --pypi-mirror HTTPS_URL      Fetch locked Python wheels from a trusted simple index
+  --autostart                  Enable standalone loopback startup at Linux user login
   --no-start                   Install/configure/enroll without starting background processes
   --skip-deps                  Skip installation/build; still verify the existing Herdr protocol
   -h, --help                   Show this help
@@ -35,6 +37,13 @@ EOF
 }
 fail() { printf 'Operation failed: %s\n' "$*" >&2; exit 1; }
 step() { printf '\n[ZaoFu] %s\n' "$*"; }
+fetch() { python3 "$root/tools/install_fetch.py" "$@"; }
+configure_user() {
+  local args=()
+  if [[ "$autostart" == 1 ]]; then args+=(--autostart); fi
+  "$root/.venv/bin/python" tools/install_user.py "${args[@]}" \
+    --workspace-home "$workspace_home" --workspace-config "$config" --host "$host" --port "$port"
+}
 mark_service() {
   local service_id
   service_id="$(tmux list-sessions -F '#{session_id} #{session_name}' | awk -v name="$1" '$2 == name {print $1}')"
@@ -43,7 +52,7 @@ mark_service() {
   tmux set-option -t "$service_id" @zf_workspace_home "$workspace_home"
 }
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-mode='' yes=0 start=1 deps=1
+mode='' yes=0 start=1 deps=1 autostart=0 mirror=''
 workspace_home="${ZF_WORKSPACE_HOME:-$HOME/.zaofu}"
 config='' endpoint='' issuer='' workspace_id='' code_file=''
 model_mode='' host=127.0.0.1 port=8001
@@ -62,6 +71,8 @@ while (($#)); do
     --code-file) code_file="${2:?Missing path}"; shift 2 ;;
     --host) host="${2:?Missing host}"; shift 2 ;;
     --port) port="${2:?Missing port}"; shift 2 ;;
+    --pypi-mirror) mirror="${2:?Missing simple index}"; shift 2 ;;
+    --autostart) autostart=1; shift ;;
     --yes) yes=1; shift ;;
     --no-start) start=0; shift ;;
     --skip-deps) deps=0; shift ;;
@@ -84,6 +95,14 @@ if [[ -z "$mode" ]]; then
   fi
 fi
 case "$mode" in standalone|observed|cloud|remove) ;; *) fail 'Invalid mode' ;; esac
+if [[ "$autostart" == 1 ]]; then
+  [[ "$mode" == standalone && "$host" != 0.0.0.0 ]] || fail '--autostart requires standalone mode and a loopback address'
+  [[ "$(uname -s)" == Linux ]] && command -v systemctl >/dev/null || fail '--autostart requires Linux with systemd'
+fi
+if [[ -n "$mirror" ]]; then
+  [[ "$mirror" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$ ]] || fail 'Use an HTTPS package index without embedded credentials or query parameters'
+  [[ "$mode" != remove && "$mode" != cloud && "$deps" == 1 ]] || fail '--pypi-mirror requires dependency installation'
+fi
 if [[ "$mode" == cloud ]]; then
   printf 'Sign in to the Controller portal and request a cloud workspace. The Controller provisions it after approval.\nNothing is installed or started on this node.\n'
   exit 0
@@ -118,6 +137,7 @@ if [[ "$mode" == standalone ]]; then
 fi
 
 export ZF_WORKSPACE_HOME="$workspace_home"
+export ZF_ORIGINAL_PATH="$PATH"
 export PATH="$root/.venv/bin:$HOME/.local/bin:$HOME/.local/share/zaofu/node/bin:$PATH"
 cd "$root"
 scratch=''
@@ -128,7 +148,7 @@ if [[ "$deps" == 1 ]]; then
   if ! command -v uv >/dev/null; then
     step 'Installing uv into ~/.local/bin'
     curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 https://astral.sh/uv/install.sh -o "$scratch/uv.sh"
-    UV_INSTALL_DIR="$HOME/.local/bin" UV_NO_MODIFY_PATH=1 sh "$scratch/uv.sh"
+    UV_INSTALL_DIR="$HOME/.local/bin" UV_NO_MODIFY_PATH=1 fetch uv sh "$scratch/uv.sh"
   fi
   if ! command -v node >/dev/null || ! command -v npm >/dev/null || ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0 : 1)'; then
     step 'Installing Node.js 22 into ~/.local/share/zaofu/node (official SHA256 verification)'
@@ -138,7 +158,7 @@ if [[ "$deps" == 1 ]]; then
     archive="$(awk -v suffix="-${platform}-${arch}.tar.gz" '$2 ~ (suffix "$") {print $2}' "$scratch/SHASUMS256.txt")"
     [[ "$archive" =~ ^node-v22\.[0-9]+\.[0-9]+-(linux|darwin)-(x64|arm64)\.tar\.gz$ ]] || fail 'Could not select a Node.js 22 release asset'
     version="${archive#node-}"; version="${version%%-$platform-*}"
-    curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 "https://nodejs.org/dist/$version/$archive" -o "$scratch/$archive"
+    fetch Node curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --connect-timeout 15 --max-time 300 "https://nodejs.org/dist/$version/$archive" -o "$scratch/$archive"
     python3 - "$scratch" "$archive" <<'PY'
 import hashlib, pathlib, sys
 directory, name = pathlib.Path(sys.argv[1]), sys.argv[2]
@@ -154,7 +174,17 @@ PY
     export PATH="$node_home/bin:$PATH"
   fi
   step 'Syncing locked Python dependencies'
-  uv sync --locked --extra web --extra stream-json --extra controller
+  extras=(--extra web --extra stream-json --extra controller)
+  if [[ -n "$mirror" ]]; then
+    # Export the repository hashes. Never rewrite the lockfile to change indexes.
+    fetch Python uv export --locked "${extras[@]}" --no-dev --no-emit-project --quiet -o "$scratch/requirements.txt"
+    if [[ ! -x .venv/bin/python ]]; then
+      fetch Python uv venv --python "$(cat .python-version)" .venv
+    fi
+    fetch 'Python mirror' uv pip install --require-hashes --only-binary :all: --no-deps \
+      --python "$root/.venv/bin/python" --index-url "$mirror" -r "$scratch/requirements.txt"
+  fi
+  fetch Python uv sync --locked "${extras[@]}"
 else
   [[ -x "$root/.venv/bin/zf" && -f "$root/web/dist/index.html" ]] || fail '--skip-deps requires an existing .venv and web/dist'
 fi
@@ -165,7 +195,7 @@ herdr_args=()
 "$root/.venv/bin/python" tools/install_herdr.py "${herdr_args[@]}"
 if [[ "$deps" == 1 ]]; then
   step 'Building the Dashboard'
-  npm --prefix "$root/web" ci --no-audit --no-fund
+  fetch npm npm --prefix "$root/web" ci --prefer-offline --no-audit --no-fund
   npm --prefix "$root/web" run build
 fi
 zf_cmd=("$root/.venv/bin/zf")
@@ -206,6 +236,7 @@ if [[ "$pending" == 1 ]]; then
   exit 3
 fi
 if [[ "$start" == 0 ]]; then
+  configure_user
   printf '\nInstallation complete; no background processes were started (--no-start).\n'
   exit 0
 fi
@@ -219,7 +250,7 @@ launch_log="$workspace_home/install-web-${port}.log"
 [[ ! -L "$launch_log" ]] || fail 'The launch log must not be a symlink'
 : >> "$launch_log"; chmod 600 "$launch_log"
 # The compatibility launcher may print a legacy credential; keep its output private.
-if ! bash tools/start-webkanban.sh --workspace-home "$workspace_home" --workspace-only \
+if ! bash tools/start-webkanban.sh --workspace-home "$workspace_home" --workspace-only --use-venv \
   --host "$host" --port "$port" --session "zf-web-$port" --no-build --no-restart >> "$launch_log" 2>&1; then
   fail "Dashboard startup failed (existing processes are preserved); inspect $launch_log"
 fi
@@ -245,11 +276,12 @@ if [[ "$mode" == observed ]]; then
   sleep 1
   tmux has-session -t "=$connector_session" 2>/dev/null || fail "The Connector exited; the Dashboard is running. Inspect $connector_log"
 fi
+configure_user
 printf '\nDashboard ready: http://%s:%s/\nMode: %s\nWorkspace: %s\n' "$probe_host" "$port" "$mode" "$workspace_home"
 if [[ -f "$workspace_home/web-account.json" ]]; then
   printf 'Local username: zaofu. Change your password in Settings > Security > Password.\n'
 else
   printf 'Legacy access is configured. Private launcher log: %s\n' "$launch_log"
 fi
-printf 'Services run in user tmux sessions; rerun after a reboot. Install and sign in to your provider CLI separately.\n'
+printf 'Services run in user tmux sessions. Install and sign in to your provider CLI separately.\n'
 if [[ "$host" == 0.0.0.0 ]]; then printf 'Listening on all interfaces as requested. Use the node address for remote access. Anyone with the local credentials can control the terminal.\n'; fi

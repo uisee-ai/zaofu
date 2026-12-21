@@ -10,6 +10,12 @@ import sys
 import time
 
 
+if __package__:
+    from .install_user import links, owns_link, unlink_owned
+else:
+    from install_user import links, owns_link, unlink_owned
+
+
 class RemovalError(ValueError):
     """An actionable, non-secret removal diagnostic."""
 
@@ -69,17 +75,23 @@ def ensure_no_other_processes(root: Path, owned: list[tuple[str, str, str]]) -> 
     # Only the current installer and the services about to be stopped are exempt.
     panes = []
     if shutil.which("tmux"):
-        result = command(["tmux", "list-panes", "-a", "-F", "#{session_id}\t#{pane_pid}\t#{pane_start_path}"])
-        panes = [line.split("\t", 2) for line in result.stdout.splitlines()]
+        result = command(["tmux", "list-panes", "-a", "-F", "#{session_id}\t#{pane_pid}\t#{pid}\t#{pane_start_path}"])
+        panes = [line.split("\t", 3) for line in result.stdout.splitlines()]
         if result.returncode and owned:
             raise RemovalError("Cannot inspect the installation's running services")
     owned_ids = {item[0] for item in owned}
     service_pids = set()
-    for identity, pid_text, path in panes:
+    for identity, pid_text, _, path in panes:
         if identity in owned_ids:
             service_pids.add(int(pid_text))
         elif path and Path(path).resolve() == root:
             raise RemovalError("An unrecognized tmux session uses this checkout; stop it manually first")
+    # A newly created tmux server can inherit the checkout as its working directory.
+    # Exempt only that server PID when every pane belongs to a service we will stop.
+    if owned_ids and {pane[0] for pane in panes} == owned_ids:
+        server_pids = {int(pane[2]) for pane in panes}
+        if len(server_pids) == 1:
+            excluded.update(server_pids)
     excluded.update(descendants(rows, service_pids))
     for pid, (_, argv) in rows.items():
         if pid in excluded:
@@ -115,7 +127,8 @@ def protected_data(root: Path, homes: set[Path], config_path: Path, targets: lis
         except ImportError as exc:
             raise RemovalError("Cannot check project state with this Python environment; restore dependencies before removal") from exc
         for path in config_paths:
-            raw = yaml.safe_load(path.read_text())
+            documents = list(yaml.safe_load_all(path.read_text(encoding="utf-8")))
+            raw = documents[0] if len(documents) == 1 else None
             if isinstance(raw, dict) and raw.get("kind") == "WorkspaceConfig":
                 from zf.core.config.controller_workspace import load_controller_workspace
                 paths.append(load_controller_workspace(path).state_dir.resolve())
@@ -158,6 +171,9 @@ def remove(root: Path, workspace_home: Path, config_path: Path, *, yes: bool) ->
         print(f"  Stop service: {name}")
     for target in targets:
         print(f"  Remove generated directory: {target}")
+    for link, target in links(root):
+        if owns_link(link, target):
+            print(f"  Remove user link: {link}")
     print("Keep source code, project/workspace data, credentials, uv, Node.js and Herdr.")
     print("Controller enrollment is retained; removal does not revoke the remote identity.")
     if not yes:
@@ -182,6 +198,7 @@ def remove(root: Path, workspace_home: Path, config_path: Path, *, yes: bool) ->
             if attempt == 29:
                 raise
             time.sleep(0.2)
+    unlink_owned(root)
     for target in targets:
         if target.is_symlink():
             raise RemovalError("Removal target changed to a symlink; remaining files were preserved")
