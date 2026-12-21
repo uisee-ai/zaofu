@@ -66,6 +66,12 @@ def test_verify_output_contract_forbids_invented_command_ids(tmp_path, profile) 
     if profile == "candidate-verify":
         assert "every mandatory product journey/assertion" in "\n".join(lines)
         assert "exact ref and sha256" in "\n".join(lines)
+        assert "work_record_publish" in "\n".join(lines)
+        assert "returned `work_record_ref`" in "\n".join(lines)
+        assert "raw bytes, native receipts" in "\n".join(lines)
+        assert "Abstain if required evidence" in "\n".join(lines)
+    else:
+        assert "work_record_publish" not in "\n".join(lines)
 
 
 def test_task_base_recovery_reviews_target_not_previous_candidate() -> None:

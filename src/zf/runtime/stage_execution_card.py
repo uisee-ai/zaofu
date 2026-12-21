@@ -624,9 +624,15 @@ def prepare_profiled_stage_result(
             "verify every mandatory product journey/assertion on this target, even "
             "when task rows carry `verification_owner=task_verify`. Do not defer "
             "mandatory product coverage to siblings or synth.",
-            "- Product report evidence is an object with exact ref and sha256, "
-            "not an event string or a placeholder. Reuse the current tool-output "
-            "sidecar descriptor. Task-row not_applicable does not waive product coverage.",
+            "- Product report evidence requires an object with exact ref and sha256. "
+            "Use the current tool-output sidecar descriptor. Task-row not_applicable does not waive product coverage.",
+            "- A tool chunk ID alone has no digest. When this contract permits observed evidence, "
+            "follow the evaluator's evidence collection guidance. Check the current attempt's "
+            "`artifact recover` output for `work_record_publish`. Use its command to persist actual "
+            "observations on this operation (target, assertion IDs, commands, exit codes, outputs and tool IDs, "
+            "with `evidence_files: []` for read-only work). Cite the returned `work_record_ref` with its "
+            "exact ref and sha256 only for supported assertions. Preserve all required raw bytes, native "
+            "receipts and independent probe obligations. Abstain if required evidence is still unavailable.",
             "",
         ])
         if is_discovery:
