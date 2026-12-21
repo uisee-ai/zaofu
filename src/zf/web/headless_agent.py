@@ -2602,6 +2602,8 @@ class _CodexRpcClient:
             chunk = self._public_text.observe(method, params)
             if chunk:
                 kind, text = chunk
+                if kind == "status":
+                    item = {**item, "public_commentary_id": params.get("itemId") or native.get("id")}
                 return HeadlessMessage(type=kind, content=text, raw=item)
             return None
         if method.endswith("item/started"):
@@ -2895,7 +2897,7 @@ def _codex_item_message(item: dict[str, Any], *, message_type: str) -> HeadlessM
     elif item_type == "fileChange":
         tool = "patch_apply"
     elif item_type == "mcpToolCall":
-        tool = str(payload.get("name") or "mcp_tool")
+        tool = str(payload.get("name") or payload.get("tool") or "mcp_tool")
     else:
         tool = str(
             payload.get("name")
@@ -2905,6 +2907,10 @@ def _codex_item_message(item: dict[str, Any], *, message_type: str) -> HeadlessM
         )
     call_id = str(payload.get("id") or payload.get("callId") or payload.get("call_id") or "")
     input_payload = payload.get("input")
+    if item_type == "fileChange" and not input_payload:
+        changes = payload.get("changes")
+        if isinstance(changes, list) and changes and isinstance(changes[0], dict):
+            input_payload = {"file_path": changes[0].get("path")}
     if input_payload is None and payload.get("command"):
         input_payload = {"command": payload.get("command")}
     output = str(

@@ -1,3 +1,4 @@
+import type { Root, RootContent } from "hast";
 import { Check, Copy } from "lucide-react";
 import { lazy, Suspense, memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Streamdown, defaultRehypePlugins, type StreamdownProps } from "streamdown";
@@ -5,7 +6,7 @@ import { documentAnchors, documentCatalogs } from "./documentReading";
 import type { MarkdownTextProps } from "./MarkdownText";
 
 import { ReferencePreviewContext } from "./referencePreview";
-import { localDocumentLink } from "./previewRegistry";
+import { localDocumentLink, type PreviewItem } from "./previewRegistry";
 import { prettyPrintIfJson } from "./jsonDisplay";
 
 const MarkdownDiagram = lazy(() => import("./MarkdownDiagram"));
@@ -20,6 +21,24 @@ const STREAM_MARKDOWN_THROTTLE_MS = 90;
 const safePlugins = [defaultRehypePlugins.raw, defaultRehypePlugins.sanitize, documentAnchors,
   defaultRehypePlugins.katex, defaultRehypePlugins.harden];
 const readingPlugins = [...safePlugins.slice(0, -1), documentCatalogs, defaultRehypePlugins.harden];
+
+// Preserve local file names as inert references after sanitization. Keep the URL
+// hardener in place for every navigable link, including external URLs.
+function fileReferences() {
+  return (tree: Root) => {
+    const visit = (node: Root | RootContent) => {
+      if (node.type === "element" && node.tagName === "a") {
+        const href = node.properties.href;
+        if (typeof href === "string" && !href.startsWith("/") && localDocumentLink(href)) {
+          node.properties = { href: "/#preview", "data-preview-path": href };
+        }
+      }
+      if ("children" in node) node.children.forEach(visit);
+    };
+    visit(tree);
+  };
+}
+const filePlugins = [...safePlugins.slice(0, -1), fileReferences, defaultRehypePlugins.harden];
 
 /** Trailing-edge throttle: emits `value` at most once per `ms`. */
 function useThrottledValue<T>(value: T, ms: number): T {
@@ -43,6 +62,14 @@ function useThrottledValue<T>(value: T, ms: number): T {
   return throttled;
 }
 
+// Streamdown can retain a parsed block while the checkout or the checkpoint arrives.
+// Subscribe at the button so a cached block always uses the current workspace.
+function FileReference({ item, children }: { item: PreviewItem; children: ReactNode }) {
+  const open = useContext(ReferencePreviewContext);
+  return <button type="button" className="agent-inline-button" title="Preview file"
+    onClick={() => open?.(item)}>{children}</button>;
+}
+
 const RichMarkdownText = memo(function RichMarkdownText({
   className = "",
   content,
@@ -61,11 +88,11 @@ const RichMarkdownText = memo(function RichMarkdownText({
     h4: ({ children, ...props }) => <h4 {...props}>{children}</h4>,
     h5: ({ children, ...props }) => <h5 {...props}>{children}</h5>,
     h6: ({ children, ...props }) => <h6 {...props}>{children}</h6>,
-    a: ({ children, href, ...props }) => {
-      const item = localDocumentLink(href || "");
+    a: ({ children, href, node, ...props }) => {
+      const path = node?.properties["data-preview-path"];
+      const item = localDocumentLink(typeof path === "string" ? path : href || "");
       return openReference && item
-        ? <button type="button" className="agent-inline-button" title="Preview file"
-            onClick={() => openReference(item)}>{children}</button>
+        ? <FileReference item={item}>{children}</FileReference>
         : <a href={href} rel="noreferrer" target={href?.startsWith("#") ? undefined : "_blank"} {...props}
             onClick={event => {
               if (!href?.startsWith("#")) return;
@@ -99,7 +126,7 @@ const RichMarkdownText = memo(function RichMarkdownText({
     <div className={`agent-markdown ${isStreaming ? "streaming" : ""} ${className}`.trim()}>
       <Streamdown
         cdnUrl={null}
-        rehypePlugins={className.split(/\s+/).includes("document-markdown") ? readingPlugins : safePlugins}
+        rehypePlugins={className.split(/\s+/).includes("document-markdown") ? readingPlugins : openReference ? filePlugins : safePlugins}
         components={components}
         controls={false}
         mode={isStreaming ? "streaming" : "static"}

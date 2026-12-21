@@ -612,10 +612,23 @@ def hydrate_recent_turn_parts(
         if not tid:
             continue
         try:
-            replayed = turns.replay_parts(tid, after_seq=0, limit=max_parts_per_turn)
-            parts = replayed.get("items") or replayed.get("parts") or []
+            # Providers may send a status record per token. Read a bounded tail and fold
+            # adjacent public deltas in this projection only. Keep the durable replay intact.
+            cursor = int(row.get("stream_cursor") or 0)
+            limit = min(1000, max(max_parts_per_turn, min(cursor, max_parts_per_turn * 4)))
+            replayed = turns.replay_parts(tid, after_seq=max(0, cursor - limit), limit=limit)
+            parts = []
+            for item in replayed.get("items") or replayed.get("parts") or []:
+                note = (item.get("refs") or {}).get("commentary_id") if item.get("kind") == "status" else None
+                if note and parts and (parts[-1].get("refs") or {}).get("commentary_id") == note:
+                    previous = parts[-1]
+                    previous["content"] = (previous.get("content", previous.get("preview", ""))
+                                           + (item.get("preview") or ""))[:12000]
+                    previous["created_at"] = item.get("created_at")
+                else:
+                    parts.append(dict(item))
             if parts:
-                hydrated[tid] = parts
+                hydrated[tid] = parts[-max_parts_per_turn:]
         except Exception:
             continue
     return hydrated

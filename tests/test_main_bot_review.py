@@ -80,7 +80,9 @@ def lab(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
         def run_turn(self, *, prompt: str, cwd: Path, thread_id: str, **kwargs: Any) -> HeadlessTurnResult:
             prompts.append(prompt)
-            if len(prompts) == 1:
+            if "Create game" in prompt:
+                (cwd / "index.html").write_text("<style>canvas{height:100vh}</style><canvas></canvas>")
+            elif len(prompts) == 1:
                 (cwd / "total.cjs").write_text("module.exports = (p, q) => p * q;\n")
             elif len(prompts) == 2:
                 path = cwd / "cart notes.ts"
@@ -126,6 +128,27 @@ def test_deleted_anchors_with_hunk_metadata_and_no_final_newline():
         ("new", 8), ("new", 9), ("old", 10), ("old", 11), ("new", 10), ("new", 11),
         ("old", 29), ("new", 27),
     ]
+
+
+def test_fixed_preview_preserves_sandbox_and_turn_file_binding(lab):
+    client, send, view, _, _, cwd, _ = lab
+    send("Create game").raise_for_status()
+    turn = view()["turns"][0]
+    assert turn["changes"]["preview_path"] == "index.html"
+    page = view(checkpoint_id=turn["checkpoint_id"])["files"][0]
+    assert page["preview_blob"] == git(cwd, "hash-object", "index.html")
+    html = (cwd / "index.html").read_text()
+    read = client.get("/api/projects/default/main-bot/file", headers=AUTH,
+                      params={"path": "index.html", "checkout_id": view()["checkout_id"]}).json()
+    assert page["preview_blob"] in read["preview_blobs"] and read["content"] == html
+    endpoint = "/api/projects/default/main-bot/html-preview"
+    for context in ({}, {"viewport": "auto"}):
+        assert client.post(endpoint, headers=AUTH, json={"html": html, **context}).status_code == 400
+    fixed = client.post(endpoint, headers=AUTH, json={"html": html, "viewport": "fixed"}).json()
+    assert fixed["html"].endswith(html) and fixed["sandbox"] == "allow-scripts"
+    assert "default-src 'none'" in fixed["csp"]
+    (cwd / "index.html").write_text("replaced")
+    assert view(checkpoint_id=turn["checkpoint_id"])["stale"]
 
 
 def test_real_turn_boundaries_scope_repair_and_stale_refusal(lab):

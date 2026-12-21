@@ -1,3 +1,4 @@
+import { usePermissionChange } from "./PermissionChange";
 import { CheckoutBar, type ChatCheckoutState } from "./CheckoutBar";
 import {
   useCallback,
@@ -67,6 +68,8 @@ interface MainBotComposerProps {
   onPermissionTierChange: (tier: PermissionTier) => void;
   activeRunId: string | null;
   activeTurn?: WebChatTurn | null;
+  turns?: WebChatTurn[];
+  blockedFollowup?: boolean;
   canSteer: boolean;
   sending: boolean;
   contextUsage: ContextUsage;
@@ -86,7 +89,7 @@ interface MainBotComposerProps {
   onRefreshRuntime: () => Promise<void>;
   tasks: Array<{ id: string; title: string; status: string }>;
   promptHistory: string[];
-  onSubmit: (mode: "send" | "steer" | "queue") => Promise<void>;
+  onSubmit: (mode: "send" | "steer" | "queue", followup?: string) => Promise<void>;
   onStopRun: () => Promise<boolean>;
   onForceStopRun: () => Promise<boolean>;
   onQuickCompact: () => Promise<void>;
@@ -178,7 +181,7 @@ export function MainBotComposer({
   onPermissionTierChange,
   onBrowserCheck,
   activeRunId,
-  activeTurn,
+  activeTurn, turns = [], blockedFollowup,
   canSteer,
   sending,
   contextUsage,
@@ -597,6 +600,8 @@ export function MainBotComposer({
   const { used, limit, estimated } = contextUsage;
   const contextPct = used !== null && limit ? Math.min(100, Math.round(100 * used / limit)) : null;
   const percentLabel = contextPct === null ? "" : `${estimated ? "≈" : ""}${contextPct}%`;
+  const permission = usePermissionChange(activeTurn, turns, checkout.selected?.id, permissionTier,
+    onPermissionTierChange, !!(sending || uploading || draft || chips.length || blockedFollowup), onSubmit);
   const ShieldIcon = permissionTier === "full" ? ShieldOff : Shield;
   const activeTierMeta =
     PERMISSION_TIERS.find((t) => t.id === permissionTier) ?? PERMISSION_TIERS[1];
@@ -652,7 +657,7 @@ export function MainBotComposer({
           <span title={startProject}>{startProject}</span>
         </div>
       )}
-      {/* COMPOSER CARD */}
+      {permission.notice}
       <div className="mb-composer-card" data-testid="mb-composer">
         {/* Autocomplete popover (@ / $ #) */}
         {candidates.length > 0 && (
@@ -809,7 +814,7 @@ export function MainBotComposer({
                 {PERMISSION_TIERS.map((tier) => <button key={tier.id} type="button" autoFocus={tier.id === permissionTier} aria-pressed={tier.id === permissionTier}
                   disabled={tier.id === "text" && !picker.supportsText}
                   title={tier.id === "text" && !picker.supportsText ? t("Text only is unavailable for this agent.") : t(tier.description)}
-                  onClick={() => { onPermissionTierChange(tier.id); setMorePanel(null); shieldButton.current?.focus(); }}>
+                  onClick={() => { permission.choose(tier.id); setMorePanel(null); shieldButton.current?.focus(); }}>
                   <span>{t(tier.label)}</span>{tier.id === permissionTier && <Check size={14} />}
                 </button>)}
               </div>

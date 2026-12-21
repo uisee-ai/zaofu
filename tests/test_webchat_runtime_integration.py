@@ -555,7 +555,9 @@ def test_native_and_legacy_question_dedupe_and_large_tool_output_uses_artifact(
     ))
     recorder(HeadlessMessage(type="text", content="OLD-ANSWER", raw={"origin_kind": "replay"}))
     recorder(HeadlessMessage(type="text", content="NEW-ANSWER"))
-    recorder(HeadlessMessage(type="tool_result", content="x" * 20_000))
+    recorder(HeadlessMessage(type="status", content="Reviewing", raw={"public_commentary_id": "phase-1"}))
+    recorder(HeadlessMessage(type="tool_result", content="x" * 20_000,
+                             raw={"call_id": "test", "tool_outcome": "failed"}))
     settlement = settle_durable_reply(
         state_dir=state, run=run, reply="Waiting for scope.",
         provider_session_id="native-session", ok=True,
@@ -570,6 +572,8 @@ def test_native_and_legacy_question_dedupe_and_large_tool_output_uses_artifact(
     assert "NEW-ANSWER" in str(parts)
     tool = next(item for item in parts if item["kind"] == "tool_result")
     assert tool["content_ref"].startswith("artifact://")
+    assert tool["refs"]["tool_outcome"] == "failed" and tool["refs"]["tool_call_id"] == "test"
+    assert any(item["refs"].get("commentary_id") == "phase-1" for item in parts)
     artifact_id = tool["refs"]["artifact_version_id"]
     artifact, body = AgentArtifactStore(state).read(
         artifact_id, principal="kanban-agent",

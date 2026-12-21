@@ -335,6 +335,12 @@ class DurablePartRecorder:
             if fpath:
                 refs["file_path"] = fpath[:240]
         if isinstance(message.raw, dict):
+            if message.type == "tool_result" and message.raw.get("tool_outcome") in (
+                "completed", "failed", "cancelled", "unknown",
+            ):
+                refs["tool_outcome"] = message.raw["tool_outcome"]
+            if message.type == "status" and message.raw.get("public_commentary_id"):
+                refs["commentary_id"] = str(message.raw["public_commentary_id"])[:256]
             if message.raw.get("item_type") == "collabAgentToolCall" and message.raw.get("native_children"):
                 refs["native_children"] = message.raw["native_children"]
             call_id = str(message.raw.get("call_id") or message.raw.get("tool_call_id") or "").strip()

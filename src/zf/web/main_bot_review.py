@@ -167,7 +167,7 @@ def review_rows(diff: dict[str, Any]) -> list[dict[str, Any]]:
     return rows
 
 
-def _turn_change_counts(state_dir: Path, cwd: Path, turns: list[dict[str, str]]) -> dict[str, dict[str, int]]:
+def _turn_change_counts(state_dir: Path, cwd: Path, turns: list[dict[str, str]]) -> dict[str, dict[str, Any]]:
     """Count frozen tree pairs in one Git invocation, independent of later workspace edits."""
     pairs = dict.fromkeys(
         f"{row['base_tree']} {row['target_tree']}" for row in turns
@@ -185,7 +185,7 @@ def _turn_change_counts(state_dir: Path, cwd: Path, turns: list[dict[str, str]])
     except RuntimeError:
         # Missing history must not prevent a review of the current working tree.
         return {}
-    result: dict[str, dict[str, int]] = {}
+    result: dict[str, dict[str, Any]] = {}
     counts = None
     # Each pair has an LF header, followed by NUL-delimited numstat rows. File names may contain LF.
     for record in raw.split("\0"):
@@ -197,11 +197,14 @@ def _turn_change_counts(state_dir: Path, cwd: Path, turns: list[dict[str, str]])
         values = record.split("\t", 2)
         if counts is None or len(values) != 3:
             return {}
-        added, deleted, _ = values
+        added, deleted, path = values
         counts["files"] += 1
         if added.isdigit() and deleted.isdigit():
             counts["additions"] += int(added)
             counts["deletions"] += int(deleted)
+            if int(added) and path.lower().endswith((".html", ".htm")):
+                # A hint only. Opening still requires the checkpoint's regular file blob.
+                counts["preview_path"] = path if "preview_path" not in counts else ""
     return result
 
 

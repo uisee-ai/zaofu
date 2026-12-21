@@ -2,23 +2,25 @@ import { useEffect, useId, useState, type ReactNode } from "react";
 import { Brain, ChevronRight, FileSearch, Terminal } from "lucide-react";
 import { useUiPreferences } from "../../app/UiPreferences";
 import type { MainBotRenderedTurn, MainBotTurnPart } from "./types";
-import { commandProgram, responseStatus, showResponseActivity } from "./responseStatus";
+import { activityLabel, commandProgram, responseStatus, showResponseActivity } from "./responseStatus";
 import "./ResponseActivity.css";
 
-function LiveAction({ part }: { part?: MainBotTurnPart }) {
+function LiveAction({ part, quiet }: { part?: MainBotTurnPart; quiet?: boolean }) {
   const { t } = useUiPreferences();
   if (!part || /think|reason/.test(part.kind)) {
     return <><Brain size={16} aria-hidden />{t("Thinking")}</>;
   }
+  if (part.kind === "status") return <span>{t("Progress update")}</span>;
   if (part.command) {
     const program = commandProgram(part.command);
     const verb = part.status === "failed" ? t("Failed {program}")
-      : part.status === "completed" ? t("Ran {program}") : t("Running {program}");
+      : part.status === "completed" ? t("Ran {program}") : quiet || ["cancelled", "unknown"].includes(part.status || "")
+          ? t("Last command · {program}") : t("Running {program}");
     return <><Terminal size={16} aria-hidden />
       <span>{verb.replace("{program}", program || t("command"))}</span></>;
   }
   return <><FileSearch size={16} aria-hidden />
-    <span>{part.file_path || part.summary || part.title || part.tool_name || t("Inspect")}</span></>;
+    <span>{part.file_path || t(activityLabel(part))}{part.status === "failed" && " · " + t("Failed")}</span></>;
 }
 
 export function ResponseActivity({ turn, children }: { turn: MainBotRenderedTurn; children: ReactNode }) {
@@ -39,6 +41,12 @@ export function ResponseActivity({ turn, children }: { turn: MainBotRenderedTurn
   if (!showResponseActivity(turn)) return null;
   const hasDetails = turn.parts.length > 0;
   const latest = turn.parts.at(-1);
+  const commands = turn.parts.filter(part => part.command);
+  const failed = turn.parts.filter(part => part.status === "failed").length;
+  const note = active && [...turn.parts].reverse().find(part => part.kind === "status");
+  const last = Math.max(Date.parse(turn.startedAt || "") || 0,
+    ...turn.parts.map(part => Date.parse(part.created_at || "") || 0));
+  const quiet = !!last && now - last >= 20000;
   const ended = Date.parse(turn.endedAt || "");
   const timestamp = !active && Number.isFinite(ended)
     ? new Date(ended).toLocaleTimeString(language, { hour: "2-digit", minute: "2-digit", hour12: false }) : "";
@@ -56,11 +64,17 @@ export function ResponseActivity({ turn, children }: { turn: MainBotRenderedTurn
       <div className="mb-response-header">
         {hasDetails && !active ? toggle(status)
           : <div className="mb-response-line" role="status" aria-live={active ? "off" : "polite"}>{status}</div>}
+        {(commands.length > 1 || failed > 0) && <span className="mb-command-count">
+          {commands.length > 1 && t("{count} commands").replace("{count}", String(commands.length))}
+          {failed > 0 && <strong>{(commands.length > 1 ? " · " : "") + (failed === 1 ? t("1 action failed") : t("{count} actions failed").replace("{count}", String(failed)))}</strong>}
+        </span>}
         {timestamp && <time dateTime={turn.endedAt}>{timestamp}</time>}
       </div>
-      {active && (latest || !turn.content) && (
+      {note && !expanded && <p className="mb-progress-note">{note.content}</p>}
+      {active && (latest || !turn.content || quiet) && (
         <div className="mb-response-latest" data-testid="mb-response-latest">
-          {latest ? toggle(<LiveAction part={latest} />) : <LiveAction />}
+          {latest ? toggle(<LiveAction part={latest} quiet={quiet} />) : !quiet && <LiveAction />}
+          {quiet && <small>{t("Last update {seconds}s ago").replace("{seconds}", String(Math.floor((now - last) / 1000)))}</small>}
         </div>
       )}
       {hasDetails && <div id={details} hidden={!expanded}>

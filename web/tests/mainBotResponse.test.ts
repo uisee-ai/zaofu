@@ -1,5 +1,6 @@
 import type { WebChatRuntime } from "../src/api/types";
-import { commandProgram, displayCommand, responseStatus, showResponseActivity } from "../src/components/main-bot/responseStatus.js";
+import { replyFilePath } from "../src/components/main-bot/replyFilePath.js";
+import { activityGroups, commandProgram, displayCommand, responseStatus, showResponseActivity } from "../src/components/main-bot/responseStatus.js";
 import { applyLiveStreamEvent, buildRenderedTurns } from "../src/components/main-bot/turnProjection.js";
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -62,6 +63,32 @@ const paused = { ...history, turns: [{...row, state: "waiting_input"}],
   interactions: [{turn_id: "t1", status: "pending", kind: "tool_approval"}] };
 const event = { type: "kanban.agent.turn.delta", payload: { thread_id: "cart", turn_id: "t1", kind: "tool", tool_call_id: "c", command: "npm test" } };
 const live = applyLiveStreamEvent(null, event, "cart");
+assert(replyFilePath("/work/site/index.html", "/work/site") === "index.html", "absolute checkout link");
+assert(replyFilePath("./game%20one.htm", "/work/site") === "game one.htm", "relative checkout link");
+for (const path of ["%2e%2e/secret", "/work/site2/index.html", "//example.com/i.htm", "file:/i.htm",
+  "dir/../secret", "/work/site/.git/config", "a%00b", "bad%", "https://host/game.html"]) {
+  assert(!replyFilePath(path, "/work/site"), "reject outside or malformed: " + path);
+}
+const native = applyLiveStreamEvent(null, { ...event, payload: {
+  ...event.payload, command: "", tool: "exec_command", message_type: "tool_use", input: { cmd: "npm test" },
+} }, "cart");
+assert(native?.parts[0].command === "npm test", "nested live command");
+const replay = {...history, turn_parts: { t1: [
+  {kind: "status", preview: "Working...", refs: {}},
+  {kind: "reasoning", preview: "not public"},
+  {kind: "status", preview: "Checking", refs: { commentary_id: "note" }},
+  {kind: "status", preview: " files", refs: { commentary_id: "note" }},
+  {kind: "tool_use", refs: {tool_name: "exec_command", tool_call_id: "c", command: "npm test"}},
+  {kind: "tool_result", preview: "Assertion failed", state: "committed", refs: {tool_call_id: "c", tool_outcome: "failed"}},
+  {kind: "tool_use", refs: {tool_name: "exec_command", tool_call_id: "next", command: "npm test"}},
+] }};
+const projected = buildRenderedTurns(replay as unknown as WebChatRuntime, [], [], [], native).at(-1)!;
+assert(projected.parts.length === 3 && projected.parts[0].content === "Checking files", "only public progress survives");
+assert(projected.parts[1].status === "failed" && projected.parts[1].content === "Assertion failed", "failure survives replay");
+assert(activityGroups(projected.parts)[1].length === 2, "distinct invocations grouped, duplicate folded");
+assert(JSON.stringify(projected.parts) === JSON.stringify(project(replay).at(-1)?.parts), "stable after refresh");
+const ask = project({...history, interactions:[{turn_id:"t1", status:"pending", kind:"ask_user"}]}).at(-1)!;
+assert(responseStatus(ask).label === "Waiting for your input", "pending input takes priority over a running snapshot");
 const waiting = buildRenderedTurns(paused as unknown as WebChatRuntime, [], [], [], live).at(-1)!;
 assert(responseStatus(waiting).label === "Waiting for your approval", "late output cannot reopen a waiting turn");
 const result = applyLiveStreamEvent(live, { ...event, payload: { ...event.payload, kind: "tool_result", command: "", status: "failed" } }, "cart");

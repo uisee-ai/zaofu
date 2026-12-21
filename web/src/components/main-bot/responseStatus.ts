@@ -1,4 +1,4 @@
-import type { MainBotRenderedTurn } from "./types";
+import type { MainBotRenderedTurn, MainBotTurnPart } from "./types";
 
 type Status = Pick<MainBotRenderedTurn, "state" | "waitingApproval" | "startedAt" | "endedAt" | "stoppedByUser">;
 
@@ -26,6 +26,25 @@ export function displayCommand(command: string): string {
 export function commandProgram(command: string): string {
   const word = displayCommand(command).split(/[\s;&|]/, 1)[0].split("/").at(-1) ?? "";
   return /^[\w.+-]+$/.test(word) ? word : "";
+}
+
+export function activityGroups(parts: MainBotTurnPart[]) {
+  const groups: MainBotTurnPart[][] = [];
+  for (const part of parts) {
+    const last = groups.at(-1);
+    if (part.command && last?.[0].command) last.push(part);
+    else groups.push([part]);
+  }
+  return groups;
+}
+
+export function activityLabel(part: MainBotTurnPart) {
+  const name = part.title || part.tool_name || "";
+  if (/^(exec_command|shell_command|bash)$/i.test(name)) return "Shell";
+  if (/^(patch_apply|apply_patch|fileChange)$/i.test(name)) return "Edit";
+  if (name === "js") return "JavaScript";
+  if (!name || /^(mcp_tool|tool|tool_call)$/i.test(name)) return "Tool call";
+  return name;
 }
 
 export function responseStatus(turn: Status, now = Date.now()) {

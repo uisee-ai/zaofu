@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { mbFetch } from "../../api/mainBotClient";
 import type { ReviewView } from "./reviewModel";
 
-export function useReviewDiff(projectId: string, threadId: string, checkoutId?: string) {
+export function useReviewDiff(projectId: string, threadId: string, checkoutId?: string, running = false) {
   const scope = JSON.stringify([projectId, threadId, checkoutId]);
   const [selection, setSelection] = useState({ scope, value: "" });
   const selected = selection.scope === scope ? selection.value : "";
@@ -12,15 +12,16 @@ export function useReviewDiff(projectId: string, threadId: string, checkoutId?: 
   const [loading, setLoading] = useState(false);
   const currentRequest = useRef<AbortController>();
   const activeKey = useRef(key);
-  const loadDiff = useCallback(async () => {
+  const loadDiff = useCallback(async (background = false) => {
     if (!projectId || !threadId || !checkoutId || key !== activeKey.current) return;
+    if (background && currentRequest.current) return;
     currentRequest.current?.abort();
     const controller = new AbortController();
     currentRequest.current = controller;
     const query = new URLSearchParams({ checkout_id: checkoutId });
     if (selected.startsWith("check:")) query.set("check_id", selected.slice(6));
     else if (selected) query.set("checkpoint_id", selected);
-    setLoading(true);
+    if (!background) setLoading(true);
     try {
       const view = await mbFetch<ReviewView>(projectId, `${path}?${query}`, { signal: controller.signal });
       if (!Array.isArray(view.rows) || view.checkout_id !== checkoutId || !view.workspace_tree
@@ -29,9 +30,10 @@ export function useReviewDiff(projectId: string, threadId: string, checkoutId?: 
       }
       if (!controller.signal.aborted) setResult({ key, view });
     } catch (error) {
-      if (!controller.signal.aborted) setResult({ key, error: String(error instanceof Error ? error.message : error) });
+      if (!controller.signal.aborted && !background) setResult({ key, error: String(error instanceof Error ? error.message : error) });
     } finally {
-      if (!controller.signal.aborted) setLoading(false);
+      if (currentRequest.current === controller) currentRequest.current = undefined;
+      if (!controller.signal.aborted && !background) setLoading(false);
     }
   }, [projectId, threadId, checkoutId, key, path, selected]);
 
@@ -45,6 +47,14 @@ export function useReviewDiff(projectId: string, threadId: string, checkoutId?: 
       window.removeEventListener("focus", onFocus);
     };
   }, [key, loadDiff]);
+
+  useEffect(() => {
+    if (!running || selected) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void loadDiff(true);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [running, selected, loadDiff]);
 
   const latest = result?.key === key ? result : undefined;
   return {
@@ -67,5 +77,5 @@ export function reviewNavigation(review: ReturnType<typeof useReviewDiff>, showD
     showDiff();
   }
 
-  return { openWorkspaceDiff, turnDiff: { turns: review.diff?.turns, open: openTurn } };
+  return { openWorkspaceDiff, turnDiff: { turns: review.diff?.turns, checks: review.diff?.checks, open: openTurn } };
 }

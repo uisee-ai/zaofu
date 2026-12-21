@@ -267,6 +267,22 @@
   overflow-x: auto;
 }
 
+.mb-turn-rollup .mb-rollup-pill bdi { max-width: 18em; overflow: hidden; text-overflow: ellipsis; }
+.mb-permission-change {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  color: var(--text-secondary);
+  font-size: var(--text-13);
+  padding: 6px 12px;
+}
+.mb-permission-change button { background: transparent; border: 0; cursor: pointer; color: inherit; }
+.mb-permission-change button:first-child { color: var(--brand); }
+.mb-permission-change button:disabled { opacity: .6; cursor: default; }
+.mb-verification {
+  width: 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px;
+  color: var(--text-tertiary); font-size: var(--text-12);
+}
 .mb-turn-rollup {
   display: flex;
   flex-wrap: wrap;

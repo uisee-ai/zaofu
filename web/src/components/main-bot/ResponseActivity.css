@@ -58,6 +58,12 @@ button.mb-response-line:hover { color: var(--text-primary); }
   text-overflow: ellipsis;
 }
 
+.mb-command-count, .mb-response-latest small { color: var(--text-tertiary); font-size: var(--text-12); }
+.mb-command-count { margin-inline: 6px auto; }
+.mb-command-count strong { color: var(--err-strong); }
+.mb-command-group > summary { cursor: pointer; padding: 4px; }
+.mb-progress-note { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 4px; }
+.mb-response-latest small { flex: none; }
 .mb-response-interrupted {
   display: flex;
   justify-content: center;

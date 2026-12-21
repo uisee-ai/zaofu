@@ -41,7 +41,9 @@ export interface ReviewView extends MainBotDiffResponse {
     checkpoint_id: string;
     turn_id: string;
     title: string;
-    changes?: { files: number; additions: number; deletions: number } | null;
+    target_tree?: string;
+    target_head?: string;
+    changes?: { files: number; additions: number; deletions: number; preview_path?: string } | null;
   }>;
   rows: ReviewLine[];
   tests: TestChoice[];

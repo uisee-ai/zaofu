@@ -1,6 +1,6 @@
-import { displayCommand } from "./responseStatus";
+import { activityGroups, activityLabel, displayCommand } from "./responseStatus";
 import { ResponseActivity } from "./ResponseActivity";
-import { TurnDiffSummary } from "./TurnDiffSummary";
+import { ReplyFiles, TurnDiffSummary } from "./TurnDiffSummary";
 import { useUiPreferences } from "../../app/UiPreferences";
 import type { PrdReply } from "./useChatPanels";
 import { DeliveryCard } from "./DeliveryCard";
@@ -104,26 +104,14 @@ function SemanticPartCard({ part }: { part: MainBotTurnPart }) {
   const [expanded, setExpanded] = useState(false);
   const { t } = useUiPreferences();
   const category = classifyPart(part);
-  const label =
-    part.title
-    || part.tool_name
-    || (category === "thinking"
-      ? "Reasoning"
-      : category === "shell"
-        ? "Shell"
-        : category === "edit"
-          ? "Edit"
-          : category === "subagent"
-            ? "Subagent"
-            : category === "workflow"
-              ? "Workflow"
-              : "Inspect");
-  const command = part.command && displayCommand(part.command);
+  if (part.kind === "status") return <p className="mb-progress-note">{part.content}</p>;
+  const label = activityLabel(part);
+  const command = part.command && displayCommand(part.command).split("\n")[0].slice(0, 120);
   const body = [part.command, part.content || part.text].filter(Boolean).join("\n");
   const detail =
     command
     || part.file_path
-    || part.summary
+    || (part.summary === part.tool_name ? "" : part.summary)
     || "";
   const status = String(part.status || part.state || "").toLowerCase();
 
@@ -158,7 +146,7 @@ function SemanticPartCard({ part }: { part: MainBotTurnPart }) {
         {!command && <span className="mb-part-label">{category === "thinking" ? t("Thought") : t(label)}</span>}
         {detail && <span className="mb-part-detail" title={detail}>{detail}</span>}
         {status && !["committed", "completed"].includes(status) && (
-          <span className={`mb-part-status status-${status}`}>{t(status)}</span>
+          <span className={`mb-part-status status-${status}`}>{status === "unknown" ? t("Result unconfirmed") : t(status)}</span>
         )}
         {body ? (
           expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />
@@ -503,9 +491,16 @@ export function MainBotTimeline({
 
             const parts = turn.parts.length > 0 && (
               <div className="mb-parts-stack" data-testid={`mb-turn-parts-${turn.turnId || turn.id}`}>
-                {turn.parts.map((part, pIdx) => (
-                  <SemanticPartCard key={part.part_id || `${turn.id}-p-${pIdx}`} part={part} />
-                ))}
+                {activityGroups(turn.parts).map((group, index) => {
+                  const rows = group.map((part, i) => <SemanticPartCard key={part.part_id || i} part={part} />);
+                  const failures = group.filter(p => p.status === "failed").length;
+                  return group.length === 1 ? rows : <details key={group[0].part_id || index}
+                    className="mb-command-group" open={failures > 0 || undefined}>
+                    <summary>{t("{count} commands").replace("{count}", String(group.length))}
+                      {failures > 0 && " · " + t("{count} failed").replace("{count}", String(failures))}</summary>
+                    {rows}
+                  </details>;
+                })}
               </div>
             );
 
@@ -577,11 +572,9 @@ export function MainBotTimeline({
                     )}
 
                     {turn.content && (
-                      <RichMessageBody
-                        text={turn.content}
-                        isStreaming={isStreaming}
-                        onPreviewHtml={onPreviewHtml}
-                      />
+                      <ReplyFiles turnId={turn.turnId}>
+                        <RichMessageBody text={turn.content} isStreaming={isStreaming} onPreviewHtml={onPreviewHtml} />
+                      </ReplyFiles>
                     )}
 
                     {inlineStop && (

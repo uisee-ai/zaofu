@@ -879,7 +879,9 @@ def build_main_bot_router(
             return denied
         payload = await _request_json(request)
         try:
-            return JSONResponse(sanitize_inline_html_prologue(str(payload.get("html") or "")))
+            return JSONResponse(sanitize_inline_html_prologue(
+                str(payload.get("html") or ""), fixed_viewport=payload.get("viewport") == "fixed",
+            ))
         except (PermissionError, ValueError) as exc:
             raise HTTPException(400, str(exc)) from exc
 

@@ -309,6 +309,12 @@ def test_m3_memory_zombie_guard_secrets_hooks_and_html_csp(
     with pytest.raises(ValueError, match="viewport-height"):
         sanitize_inline_html_prologue("<div style='height:100vh'>bad</div>")
 
+    fixed = sanitize_inline_html_prologue("<style>body{height:100vh}</style>", fixed_viewport=True)
+    assert fixed["sandbox"] == "allow-scripts" and fixed["csp"] == safe["csp"]
+    assert "100vh" in fixed["html"] and "padding:12px" not in fixed["html"]
+    with pytest.raises(ValueError, match="2 MiB"):
+        sanitize_inline_html_prologue("界" * 750000, fixed_viewport=True)
+
     src_html = tmp_path / "report.html"
     src_html.write_text("<div>ok</div>", encoding="utf-8")
     hl = tmp_path / "hardlink.html"

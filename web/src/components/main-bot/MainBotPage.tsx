@@ -181,7 +181,8 @@ export function MainBotPage({
     }
   }, [consumeTerminalQuote, flashStatus]);
 
-  const review = useReviewDiff(projectId, effectiveThreadId, checkoutId);
+  const review = useReviewDiff(projectId, effectiveThreadId, checkoutId,
+    runtime?.turns.some(turn => ["running", "streaming"].includes(turn.state)));
   const { diff, loadDiff } = review;
   const { openWorkspaceDiff, turnDiff } = reviewNavigation(review, () => openRightTabByUser("diff"));
 
@@ -463,9 +464,10 @@ export function MainBotPage({
   };
 
   // Main Composer submit (handles slash commands + normal send/steer/queue + image/chip serialization)
-  const handleSubmit = async (mode: "send" | "steer" | "queue") => {
+  const handleSubmit = async (mode: "send" | "steer" | "queue", followup?: string) => {
     if (handoffTask || sending || !runtime) return;
-    const rawText = draft.trim();
+    if (followup && (activeTurn || draft || chips.length || runtime.thread_id !== effectiveThreadId)) return;
+    const rawText = followup || draft.trim();
     if (!rawText && chips.length === 0) return;
     const blocked = runInput.textRestriction(textOnly, picker.supportsText, mode, activeTurn, rawText, chips.length);
     if (blocked) return flashStatus(blocked);
@@ -690,7 +692,7 @@ export function MainBotPage({
   return (
     <DeliveryContext.Provider value={{...delivery, team, browserEnabled: overview?.browser_enabled,
       openBrowser: () => { team.visit("browser"); openRightTabByUser("team"); }}}>
-    <TurnDiffContext.Provider value={turnDiff}>
+    <TurnDiffContext.Provider value={{ ...turnDiff, projectId, checkoutId, root: checkout.selected?.path, thread: effectiveThreadId }}>
     <div
       ref={shell}
       className={`mb-shell ${sidebarOpen ? "has-sidebar" : ""} ${rightOpen ? "has-right" : ""}`}
@@ -806,7 +808,8 @@ export function MainBotPage({
           onOpenDiff={openWorkspaceDiff}
           permissionTier={permissionTier}
           onPermissionTierChange={setPermissionTier}
-          activeTurn={activeTurn}
+          activeTurn={activeTurn} turns={runtime?.turns}
+          blockedFollowup={!!pendingInteractions.length || runtime?.queue?.some(item => item.state === "queued")}
           activeRunId={activeTurn?.current_attempt_id || activeTurn?.turn_id || null}
           canSteer={canSteer}
           sending={sending || !runtime}

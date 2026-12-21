@@ -72,6 +72,25 @@ def test_runtime_clock_starts_on_first_claim_and_freezes_only_on_settlement(clie
     assert (finished["started_at"], finished["ended_at"]) == (start, stamp)
 
 
+def test_public_status_fragments_do_not_hide_recent_tool_results():
+    from zf.web.main_bot_runtime import hydrate_recent_turn_parts
+
+    items = [{"kind": "status", "refs": {"commentary_id": "a"}, "preview": "x"} for _ in range(100)]
+    items += [{"kind": "tool_use"}, {"kind": "tool_result", "refs": {"tool_outcome": "failed"}}]
+
+    class History:
+        def replay_parts(self, tid, after_seq, limit):
+            return {"items": items[after_seq:after_seq + limit]}
+
+    history = History()
+    row = {"turn_id": "one", "stream_cursor": len(items)}
+    result = hydrate_recent_turn_parts(history, [row])["one"]
+    assert len(result) == 3 and result[0]["content"] == "x" * 100
+    assert result[-1]["refs"]["tool_outcome"] == "failed"
+    assert "content" not in items[0]
+    assert hydrate_recent_turn_parts(history, [row], max_parts_per_turn=2)["one"] == items[-2:]
+
+
 def test_runtime_only_hydrates_latest_turn_window():
     from zf.web.main_bot_runtime import hydrate_recent_turn_parts
 

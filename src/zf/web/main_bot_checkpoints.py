@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import sqlite3
@@ -460,7 +461,13 @@ def read_workspace_file(project_root: Path, relative_path: str) -> dict[str, Any
     raw = candidate.read_bytes()
     truncated = len(raw) > _MAX_FILE_PREVIEW_BYTES
     text = raw[:_MAX_FILE_PREVIEW_BYTES].decode("utf-8", errors="replace")
+    # Bind the exact bytes even on HTTP workbenches that lack Web Crypto.
+    versions = []
+    if not truncated and candidate.suffix.lower() in (".htm", ".html") and text.encode() == raw:
+        obj = f"blob {len(raw)}\0".encode() + raw
+        versions = [hashlib.sha1(obj, usedforsecurity=False).hexdigest(), hashlib.sha256(obj).hexdigest()]
     return {
+        "preview_blobs": versions,
         "path": str(candidate.relative_to(root)),
         "size_bytes": len(raw),
         "truncated": truncated,

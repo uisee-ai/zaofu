@@ -516,7 +516,7 @@ export function readMainBotFile(
   projectId: string,
   path: string,
   checkoutId = "",
-): Promise<{ path: string; content: string; lines: number; truncated: boolean; size: number }> {
+): Promise<{ path: string; content: string; lines: number; truncated: boolean; size: number; preview_blobs?: string[] }> {
   const qs = new URLSearchParams({ path, checkout_id: checkoutId });
   return mbFetch(projectId, `/file?${qs.toString()}`);
 }
@@ -565,8 +565,9 @@ export function getMainBotSkillsCommands(
 export function previewMainBotHtml(
   projectId: string,
   html: string,
+  viewport?: "fixed",
 ): Promise<{ ok: boolean; html: string; csp: string; warnings: string[] }> {
-  return mbFetch(projectId, "/html-preview", { method: "POST", body: { html } });
+  return mbFetch(projectId, "/html-preview", { method: "POST", body: { html, viewport } });
 }
 
 export async function uploadMainBotImageFile(

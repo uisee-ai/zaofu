@@ -150,7 +150,8 @@ export function sanitizeAssistantControlReply(raw: string): string {
 
 function isProcessPart(part: MainBotTurnPart): boolean {
   const kind = String(part.kind || "").trim().toLowerCase();
-  if (!kind || NON_PROCESS_PART_KINDS.has(kind)) return false;
+  if (kind === "status" && part.payload?.commentary_id) return !!part.content;
+  if (!kind || /think|reason/.test(kind) || NON_PROCESS_PART_KINDS.has(kind)) return false;
   const hasDetail = Boolean(
     (part.title || "").trim()
     || (part.tool_name || "").trim()
@@ -164,42 +165,43 @@ function isProcessPart(part: MainBotTurnPart): boolean {
 
 function coalesceProcessParts(rawParts: MainBotTurnPart[]): MainBotTurnPart[] {
   const out: MainBotTurnPart[] = [];
+  const calls = new Map<string, MainBotTurnPart>();
   for (const part of rawParts) {
     if (!isProcessPart(part)) continue;
     const kind = String(part.kind || "").toLowerCase();
-    // Coalesce multiple thinking/reasoning fragments into one clean expandable Reasoning card
-    if (kind === "thinking" || kind === "reasoning") {
-      const prev = out.find((p) => {
-        const pk = String(p.kind || "").toLowerCase();
-        return pk === "thinking" || pk === "reasoning";
-      });
-      const piece = (part.content || part.text || "").trim();
-      if (prev) {
-        if (piece) {
-          prev.content = prev.content ? `${prev.content}\n${piece}` : piece;
-          prev.text = prev.content;
-        }
-        continue;
-      }
-      out.push({ ...part, title: part.title || "Reasoning" });
+    if (kind === "status") {
+      const prev = out.at(-1);
+      if (prev && prev.payload?.commentary_id === part.payload?.commentary_id) {
+        prev.content = (prev.content || "") + part.content;
+        prev.created_at = part.created_at;
+      } else out.push({ ...part });
       continue;
     }
-    // Fold tool_result output into its matching tool card when present
-    if (kind === "tool_result") {
-      const callId = String(part.payload?.tool_call_id || "");
-      const target = [...out].reverse().find(p => callId
-        ? p.payload?.tool_call_id === callId
-        : p.kind === "tool" || p.kind === "tool_call");
-      const snippet = (part.content || part.text || "").trim();
-      if (target) {
-        if (snippet) {
-          target.content = target.content ? `${target.content}\n${snippet}` : snippet;
-          target.text = target.content;
+    const id = String(part.payload?.tool_call_id || "");
+    const target = id ? calls.get(id) : kind === "tool_result"
+      ? [...out].reverse().find(p => /^tool(_use|_call)?$/.test(p.kind)
+          && !p.payload?.tool_call_id && !["failed", "completed", "cancelled"].includes(p.status || ""))
+      : undefined;
+    if (target) {
+      if (part.command) target.command ||= part.command;
+      if (part.file_path) target.file_path ||= part.file_path;
+      // Never reopen a durable result with an earlier live "started" event.
+      if (kind === "tool_result" || part.payload?.result) {
+        const snippet = (part.content || part.text || "").trim();
+        if (snippet && !target.content?.includes(snippet)) {
+          target.content = [target.content, snippet].filter(Boolean).join("\n");
         }
-        target.status = part.status === "failed" ? "failed" : "completed";
+        if (target.status !== "failed") target.status = part.status === "committed" ? "completed" : part.status;
         target.state = target.status;
-        continue;
+        target.created_at = part.created_at || target.created_at;
       }
+      continue;
+    }
+    if (id) {
+      const call = { ...part };
+      calls.set(id, call);
+      out.push(call);
+      continue;
     }
     out.push({ ...part });
   }
@@ -268,8 +270,9 @@ export function applyLiveStreamEvent(
 
   const chunk = String(payload.delta || payload.text || payload.content || payload.chunk || "");
   const toolName = String(payload.tool_name || payload.tool || "");
-  const command = String(payload.command || payload.cmd || "");
-  const filePath = String(payload.file_path || payload.path || "");
+  const input = payload.input as Record<string, unknown> | undefined;
+  const command = String(payload.command || payload.cmd || input?.command || input?.cmd || "").slice(0, 240);
+  const filePath = String(payload.file_path || payload.path || input?.file_path || input?.path || "").slice(0, 240);
 
   if (kind === "thinking" || kind === "reasoning") {
     const existingIdx = base.parts.findIndex((p) => p.part_id === `live-thinking-${turnId}`);
@@ -291,19 +294,24 @@ export function applyLiveStreamEvent(
   }
 
   if (kind.includes("tool") || kind === "command" || Boolean(toolName)) {
-    const partId = String(payload.tool_call_id || payload.part_id || `live-tool-${toolName || base.parts.length}`);
+    const lastOpen = kind === "tool_result" && [...base.parts].reverse().find(part => part.kind === "tool"
+      && !part.payload?.tool_call_id && !part.payload?.result && (!toolName || toolName === part.tool_name));
+    const partId = String(payload.tool_call_id || payload.part_id || (lastOpen && lastOpen.part_id)
+      || `live-tool-${base.parts.length}`);
     const existingIdx = base.parts.findIndex((p) => p.part_id === partId);
     const previous = base.parts[existingIdx];
     const state = String(payload.status || payload.state || (kind === "tool_result" ? "completed" : "streaming"));
     const nextPart: MainBotTurnPart = {
       part_id: partId,
       kind: "tool",
+      created_at: ts,
+      payload: { tool_call_id: payload.tool_call_id, result: kind === "tool_result" },
       title: String(payload.title || toolName || previous?.title || "Tool"),
       tool_name: toolName || previous?.tool_name,
       command: command || previous?.command,
       file_path: filePath || previous?.file_path,
       summary: String(payload.summary || command || filePath || previous?.summary || ""),
-      content: (previous?.content || "") + chunk,
+      content: (previous?.content || "") + (chunk || String(payload.output || "").slice(0, 2000)),
       status: state,
       state,
     };
@@ -350,7 +358,7 @@ export function parseTurnPartsMap(
           ),
           text: String(item.text || payload.text || preview),
           tool_name: String(item.tool_name || payload.tool_name || payload.tool || ""),
-          status: String(item.status || item.state || payload.status || "completed"),
+          status: String(payload.tool_outcome || item.status || payload.status || item.state || "completed"),
           state: String(item.state || item.status || "completed"),
           command: String(item.command || payload.command || payload.cmd || ""),
           file_path: String(item.file_path || payload.file_path || payload.path || ""),
@@ -577,6 +585,13 @@ export function buildRenderedTurns(
         backend: liveStream.backend,
         parts: coalesceProcessParts(liveStream.parts),
       });
+    }
+  }
+  const waiting = new Set(runtime?.interactions?.filter(item => item.status === "pending"
+    && ["ask_user", "tool_approval", "action_approval"].includes(item.kind)).map(item => item.turn_id));
+  for (const row of merged) {
+    if (row.role === "assistant" && row.turnId && waiting.has(row.turnId) && !TERMINAL_TURN_STATES.has(row.state)) {
+      row.state = "waiting_input";
     }
   }
   merged.sort((a, b) => String(a.ts || "").localeCompare(String(b.ts || "")));

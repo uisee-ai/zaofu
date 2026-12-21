@@ -1,9 +1,10 @@
+import { createHash } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 import { installUiFixture } from "./ui-alignment.fixture";
 
 test.use({ locale: "en-US" });
 
-async function conversation(page: Page, state: string, handedOff = false, plain = false) {
+async function conversation(page: Page, state: string, handedOff = false, plain = false, answer = "Discounts are correct.", beforeOpen?: () => Promise<void>) {
   const fixture = await installUiFixture(page);
   const thread = { project_id: "ui-review", conversation_id: "kanban-agent:ui-review", thread_id: "orders" };
   const started = Date.now() - 12_000;
@@ -23,13 +24,13 @@ async function conversation(page: Page, state: string, handedOff = false, plain 
     const finished = ["completed", "cancelled", "failed"].includes(state);
     return route.fulfill({ json: {
       ...thread, capabilities: {}, interactions: [], queue: [], threads: [], artifacts: [],
-      turns: [{ ...thread, turn_id: "current", state, backend: "codex-headless", request: { payload: { model: "example-model" } },
+      turns: [{ ...thread, turn_id: "current", state, permission_profile: "project_writer", backend: "codex-headless", request: { payload: { model: "example-model" } },
         created_at: iso(-4000), updated_at: iso(8000), started_at: iso(0), ended_at: finished ? iso(8000) : undefined,
         terminal_reason: state === "failed" ? "Check failed" : "" }],
       messages: [
         { role: "user", message_id: "question", created_at: iso(-4000), content: "Check order discounts" },
         ...(state === "completed" ? [{ role: "assistant", message_id: "answer", attachment_refs: [{turn_id: "current"}],
-          content: "Discounts are correct.", created_at: iso(8000) }] : []),
+          content: answer, created_at: iso(8000) }] : []),
       ],
       context_dividers: plain ? [
         { id: "handoff", kind: "handoff", message_id: "question", sources: ["claude-headless"], target: "codex-headless" },
@@ -41,10 +42,126 @@ async function conversation(page: Page, state: string, handedOff = false, plain 
       ] },
     } });
   });
+  await beforeOpen?.();
   await page.goto("/?project=ui-review&page=chat");
   await expect(page.getByTestId("mb-turn-user")).toHaveCount(1);
   return { ...fixture, update(next: string) { state = next; } };
 }
+
+test("in-flight access changes require one explicit follow-up and survive no reload", async ({page}, info) => {
+  const {writes, update} = await conversation(page, "running");
+  const shield = page.getByTestId("mb-permission-trigger");
+  await shield.click();
+  await page.getByRole("dialog", {name:"Permissions"}).getByRole("button", {name:"Full Access"}).click();
+  await expect(page.getByText("This turn still uses Ask. Next message uses Full Access.")).toBeVisible();
+  await page.screenshot({path:info.outputPath("access.png")});
+  const sent = () => writes.filter(w => w.path.endsWith("/chat-orchestrator"));
+  update("completed");
+  const more = page.getByRole("button", {name:"Continue previous task with Full Access"});
+  await expect(more).toBeEnabled();
+  expect(sent()).toHaveLength(0);
+  await more.click();
+  await expect.poll(() => sent().length).toBe(1);
+  expect(sent()[0].body.payload).toMatchObject({permission_profile:"workspace_writer",
+    message:expect.stringContaining("previous request")});
+  await expect(more).toHaveCount(0);
+  await page.reload();
+  await expect(shield).toHaveAccessibleName("Permissions · Ask");
+  expect(sent()).toHaveLength(1);
+});
+
+test("cancelled run clears a pending permission increase", async ({page}) => {
+  const {update} = await conversation(page, "running");
+  const shield = page.getByTestId("mb-permission-trigger");
+  await shield.click();
+  await page.getByRole("dialog", {name:"Permissions"}).getByRole("button", {name:"Full Access"}).click();
+  await expect(shield).toHaveAccessibleName("Permissions · Full Access");
+  update("cancelled");
+  await expect(shield).toHaveAccessibleName("Permissions · Ask");
+  await expect(page.getByText(/Continue previous task/)).toHaveCount(0);
+});
+
+test("reply and change pill open the same version, scoped evidence and isolated page", async ({page},info) => {
+  const content = '<style>body{height:100vh}</style><button onclick="this.innerText=42">Start</button>';
+  const blob = createHash("sha1").update("blob "+Buffer.byteLength(content)+"\0"+content).digest("hex");
+  let stale = false, reads = 0, dirty = false;
+  const answer = "[Relative](index.html) · [Absolute](/workspace/studio/index.html) · [Outside](/workspace/no/index.html) · [External](https://example.com)";
+  const {update} = await conversation(page, "running", false, false, answer, async () => {
+    await page.route("**/main-bot/file?*", r => {
+      reads++;
+      return r.fulfill({json:{path:"index.html",content,truncated:false,preview_blobs:[blob]}});
+    });
+    await page.route("**/main-bot/html-preview", r => {
+      expect(r.request().postDataJSON()).toMatchObject({html:content,viewport:"fixed"});
+      return r.fulfill({json:{ok:true,csp:"default-src 'none'",html:content}});
+    });
+    await page.route("**/main-bot/threads/*/review?*", r => r.fulfill({json:{
+      checkout_id:"primary",checkpoint_id:new URL(r.request().url()).searchParams.get("checkpoint_id") || "",
+      head:"1234567",workspace_tree:"tree",target_tree:"tree",stale,rows:[],tests:[],checks:[
+        {status:"passed",tree:"tree",head:"1234567",stale:false},{status:"failed",tree:"other",head:"1234567",stale:true}],
+      turns:dirty ? [{turn_id:"current",checkpoint_id:"before",target_tree:"tree",target_head:"1234567",
+        changes:{files:1,additions:8,deletions:0,preview_path:"index.html"}}] : [],
+      files:dirty ? [{path:"index.html",preview_blob:blob,additions:8,deletions:0}] : [],
+      additions:dirty ? 8 : 0,deletions:0,file_count:dirty ? 1 : 0,
+    }}));
+  });
+  const diff = page.getByTestId("mb-header-diff-pill");
+  await expect(diff).not.toHaveClass(/has-changes/);
+  dirty = true;
+  await expect(diff).toHaveClass(/has-changes/, {timeout:9000});
+  update("completed");
+  const reply = page.getByTestId("mb-turn-assistant");
+  await expect(reply).toContainText("Script checks · 1/1 passed");
+  await expect(reply).toContainText("Browser · manual check required");
+  await expect(reply.getByRole("link", {name:"External"})).toHaveAttribute("href","https://example.com/");
+  await reply.getByRole("button", {name:"Outside"}).click();
+  expect(reads).toBe(0);
+  await expect(reply.getByRole("alert")).toBeVisible();
+  for (const name of ["Relative","Absolute","Preview index.html"]) {
+    await reply.getByRole("button", {name, exact:true}).click();
+    const dialog = page.getByRole("dialog",{name:"Sandboxed preview"});
+    await expect(dialog.locator("iframe")).toHaveAttribute("sandbox","allow-scripts");
+    const play = dialog.frameLocator("iframe").getByRole("button");
+    await play.click();
+    await expect(play).toHaveText("42");
+    await dialog.getByRole("button",{name:"Source"}).click();
+    await expect(dialog.locator("pre")).toHaveText(content);
+    await dialog.getByRole("button",{name:"Preview",exact:true}).click();
+    await expect(play).toHaveText("42");
+    await page.screenshot({path:info.outputPath(name+".png")});
+    await dialog.getByRole("button",{name:"Close"}).click();
+  }
+  stale = true;
+  await reply.getByRole("button",{name:"Relative"}).click();
+  await expect(page.getByRole("dialog").getByRole("alert")).toContainText("File changed");
+  expect(reads).toBe(3);
+});
+
+test("a rendered link picks up its checkpoint when the review arrives later", async ({page}) => {
+  let release!: () => void;
+  const ready = new Promise<void>(resolve => { release = resolve; });
+  await conversation(page,"completed",false,false,"完成。\n\n[试玩](index.html)\n\n- 已测",async () => {
+    await page.route("**/main-bot/threads/*/review?*", async r => {
+      await ready;
+      await r.fulfill({json:{
+        checkout_id:"primary",checkpoint_id:new URL(r.request().url()).searchParams.get("checkpoint_id")||"",
+        workspace_tree:"tree",stale:false,rows:[],checks:[],tests:[],
+        turns:[{turn_id:"current",checkpoint_id:"before",changes:{files:1,additions:2,deletions:0,preview_path:"index.html"}}],
+        files:[{path:"index.html",preview_blob:"current"}],additions:2,deletions:0,file_count:1,
+      }});
+    });
+    await page.route("**/main-bot/file?*", r => r.fulfill({json:{
+      path:"index.html",content:"<p>Game</p>",truncated:false,preview_blobs:["current"]}}));
+    await page.route("**/main-bot/html-preview", r => r.fulfill({json:{
+      ok:true,csp:"default-src 'none'",html:"<p>Game</p>"}}));
+  });
+  const play = page.getByRole("button",{name:"试玩",exact:true});
+  await expect(play).toBeVisible();
+  release();
+  await expect(page.getByTestId("mb-turn-changes")).toBeVisible();
+  await play.click();
+  await expect(page.frameLocator("dialog iframe").getByText("Game")).toBeVisible();
+});
 
 test("live activity folds into a stable duration with tool details and preserves the final answer", async ({ page }, info) => {
   const { errors, update } = await conversation(page, "running");

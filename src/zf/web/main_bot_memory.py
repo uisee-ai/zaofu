@@ -331,18 +331,23 @@ def git_push_hook_digest(project_root: Path) -> dict[str, Any]:
 
 # ── 4. Safe Inline HTML Preview Prologue CSP (MB8) ───────────────────────────
 
-def sanitize_inline_html_prologue(html: str, *, source_path: Path | None = None) -> dict[str, Any]:
-    """Enforce Paseo Prologue CSP + T3 nlink==1 & anti-vh guardrails for inline HTML renders."""
+def sanitize_inline_html_prologue(
+    html: str, *, source_path: Path | None = None, fixed_viewport: bool = False,
+) -> dict[str, Any]:
+    """Only a fixed-size frame can use viewport units without a content-height feedback loop."""
     if source_path is not None:
         st = os.lstat(source_path)
         if st.st_nlink != 1:
             raise PermissionError("refused hardlinked HTML file (nlink != 1)")
     stripped = str(html or "").lstrip("\ufeff")
-    if _VIEWPORT_HEIGHT_RE.search(stripped):
+    if not fixed_viewport and _VIEWPORT_HEIGHT_RE.search(stripped):
         raise ValueError("inline HTML preview forbids viewport-height units (vh/vb/vmax) to prevent height oscillation")
     if len(stripped.encode("utf-8", errors="ignore")) > 2 * 1024 * 1024:
         raise ValueError("inline HTML preview exceeds 2 MiB budget")
-    base_css = "<style>html,body{margin:0;padding:12px;background:transparent;color-scheme:light dark;box-sizing:border-box;}</style>"
+    base_css = "" if fixed_viewport else (
+        "<style>html,body{margin:0;padding:12px;background:transparent;color-scheme:light dark;"
+        "box-sizing:border-box;}</style>"
+    )
     return {
         "ok": True,
         "sandbox": "allow-scripts",
