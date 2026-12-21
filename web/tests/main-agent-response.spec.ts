@@ -123,6 +123,9 @@ test("reply and change pill open the same version, scoped evidence and isolated 
     const dialog = page.getByRole("dialog",{name:"Sandboxed preview"});
     await expect(dialog.locator("iframe")).toHaveAttribute("sandbox","allow-scripts");
     const play = dialog.frameLocator("iframe").getByRole("button");
+    // Wait for the new sandbox to paint its button before sending one real click.
+    await expect(play).toBeInViewport();
+    await play.hover();
     await play.click();
     await expect(play).toHaveText("42");
     await dialog.getByRole("button",{name:"Source"}).click();
@@ -240,7 +243,8 @@ test("live paragraphs separate command groups, return to thinking and fold after
   await expect(steps).toContainText("Source loaded");
   const next = [...first, result("b","Expected 12, received 10","failed"),
     note("after","The discount was applied before rounding. I’ll run the corrected case against the full suite."),
-    command("c","npm test -- --all"), result("c","24 passed")];
+    note("control",'::browser-complete{title="Checked test availability"}'),
+    command("c",'/bin/zsh -lc "npm test -- --all'), result("c","24 passed")];
   update("running",next);
   await expect(steps.locator(".mb-progress-note")).toHaveCount(2);
   await expect(thinking).toBeVisible();
@@ -254,7 +258,7 @@ test("live paragraphs separate command groups, return to thinking and fold after
   await expect(steps).not.toContainText("Source loaded");
   await expect(steps).toContainText("24 passed");
   await two.click();
-  await expect(steps).not.toContainText(/private note|heartbeat|exec_command/);
+  await expect(steps).not.toContainText(/private note|heartbeat|exec_command|browser-complete/);
   await expect(steps.locator(":scope > *")).toHaveText([
     /cart.ts handles discounts/, /Ran 2 commands.*1 failed/, /rounding/, /Ran npm/,
   ]);
@@ -281,6 +285,23 @@ test("live paragraphs separate command groups, return to thinking and fold after
   await expect(steps.locator(".mb-progress-note")).toHaveCount(2);
   await expect(steps.getByTestId("mb-part-card-shell")).toHaveCount(2);
   expect(errors).toEqual([]);
+});
+
+test("a long quiet interval preserves the current phase without simulating a tool", async ({page}, info) => {
+  await page.clock.install();
+  const {update} = await conversation(page, "running",false,true);
+  const latest = page.getByTestId("mb-response-latest");
+  await expect(latest).toHaveText("Thinking");
+  await page.clock.fastForward(25000);
+  await expect(latest).toContainText(/ThinkingLast update \d+s ago/);
+  await page.screenshot({path:info.outputPath("timeline-quiet.png"),animations:"disabled"});
+  update("running",[{kind:"tool_use", state:"committed", refs:{command:"npm test", tool_call_id:"long"}}]);
+  await expect(page.getByRole("button",{name:"Running npm"})).toBeVisible();
+  await expect(latest).not.toContainText("Thinking");
+  await expect(latest).toContainText("Last update");
+  update("waiting_input");
+  await expect(page.getByText("Waiting for your input")).toBeVisible();
+  await expect(latest).toHaveCount(0);
 });
 
 test("narrow Chinese activity respects reduced motion, reading position and jump to latest", async ({page},info) => {

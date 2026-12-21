@@ -208,7 +208,13 @@ function coalesceProcessParts(rawParts: MainBotTurnPart[]): MainBotTurnPart[] {
     }
     out.push({ ...part });
   }
-  return out;
+  // The provider may send its browser UI directive as a public delta.
+  // Only suppress standalone directives, never a user's quoted example.
+  return out.filter(part => {
+    if (part.kind !== "status") return true;
+    const text = part.content?.trim() || "";
+    return !("::browser-complete{".startsWith(text) || /^::browser-complete\{[^}\n]*\}?$/.test(text));
+  });
 }
 
 // A refresh and the live bus can contain different prefixes of the same public

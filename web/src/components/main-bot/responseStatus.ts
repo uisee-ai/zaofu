@@ -24,7 +24,10 @@ export function displayCommand(command: string): string {
 }
 
 export function commandProgram(command: string): string {
-  const word = displayCommand(command).split(/[\s;&|]/, 1)[0].split("/").at(-1) ?? "";
+  // The transport caps command previews, so a long shell wrapper may
+  // have lost its closing quote. Only use the inner word for the label.
+  const inner = displayCommand(command).replace(/^(?:\/(?:usr\/)?bin\/)?(?:ba|z)?sh\s+-l?c\s+['"]/, "");
+  const word = inner.split(/[\s;&|]/, 1)[0].split("/").at(-1) ?? "";
   return /^[\w.+-]+$/.test(word) ? word : "";
 }
 

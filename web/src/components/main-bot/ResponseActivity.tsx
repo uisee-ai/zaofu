@@ -57,8 +57,8 @@ export function ResponseActivity({ turn }: { turn: MainBotRenderedTurn }) {
         {(active || expanded) && <ResponseSteps turn={turn} running={running} />}
         {active && !turn.content && (!running.length || quiet) && (
           <div className="mb-response-latest" data-testid="mb-response-latest" aria-live={quiet ? "off" : "polite"}>
-            {quiet ? <small>{t("Last update {seconds}s ago").replace("{seconds}", String(Math.floor((now - last) / 1000)))}</small>
-              : <><Brain size={16} aria-hidden /><span>{t("Thinking")}</span></>}
+            {!running.length && <><Brain size={16} aria-hidden /><span>{t("Thinking")}</span></>}
+            {quiet && <small>{t("Last update {seconds}s ago").replace("{seconds}", String(Math.floor((now - last) / 1000)))}</small>}
           </div>
         )}
       </div>

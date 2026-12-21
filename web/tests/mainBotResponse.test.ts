@@ -47,6 +47,8 @@ assert(displayCommand(command) === "rg -n 'run' src\ncat file" && commandProgram
   "live summary shows the program, nested details preserve the command");
 assert(displayCommand("npm test") === "npm test" && commandProgram("/usr/bin/git status") === "git",
   "leave unwrapped command text alone");
+assert(commandProgram("/bin/zsh -lc 'pwd'") === "pwd", "single word wrapper");
+assert(commandProgram('/bin/zsh -lc "node <<EOF\\nlong command') === "node", "a truncated wrapper names its program");
 assert(!commandProgram("KEY=value npm test"), "do not present an assignment as the program");
 
 const row = { turn_id: "t1", state: "running", started_at: start, created_at: start };
@@ -117,6 +119,13 @@ const grouped = activityGroups([
   { kind: "tool", tool_name: "js" }, { kind: "tool", command:"ls" },
 ]);
 assert(grouped.map(g => g.length).join() === "2,1,1,1", "notes separate even identical tools");
+const withDirective = project({...history, turn_parts:{t1:[
+  {kind:"status", preview:"::browser-", refs:{commentary_id:"control"}},
+  {kind:"status", preview:'complete{title="Finished preview"}', refs:{commentary_id:"control"}},
+  {kind:"status", preview:"Example: ::browser-complete is a marker", refs:{commentary_id:"quote"}},
+]}}).at(-1)!;
+assert(withDirective.parts.length === 1 && withDirective.parts[0].content?.startsWith("Example"),
+  "filter the browser control marker after assembling chunks, while keeping ordinary prose");
 const ask = project({...history, interactions:[{turn_id:"t1", status:"pending", kind:"ask_user"}]}).at(-1)!;
 assert(responseStatus(ask).label === "Waiting for your input", "pending input takes priority over a running snapshot");
 const waiting = buildRenderedTurns(paused as unknown as WebChatRuntime, [], [], [], live).at(-1)!;
