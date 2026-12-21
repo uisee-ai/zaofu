@@ -297,7 +297,8 @@ test("Board displays before workspace and health, and late health cannot restore
     await page.getByRole("button", { name: "Refresh", exact: true }).click();
     await expect(page.locator(".board-grid")).toContainText("Revision 2");
     releaseHealth();
-    await expect(page.locator(".topbar-activity")).toContainText("1 active");
+    await page.getByRole("button", { name: /Workspace connection/ }).click();
+    await expect(page.getByRole("region", { name: "Dashboard data status" })).toContainText("1 active");
     await expect(page.locator(".board-grid")).toContainText("Revision 2");
     expect(snapshotPaths.every(path => path.endsWith("/snapshot/board"))).toBe(true);
   } finally { releaseWorkspace(); releaseHealth(); }

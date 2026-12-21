@@ -77,8 +77,9 @@ test("loads the ZaoFu workbench from FastAPI projections", async ({ page }) => {
     await expect(rail.getByRole("button", { name: label, exact: true })).toHaveCount(0);
   }
   await expect(rail).not.toContainText(/state_dir|preset|ZaoFu Project/);
-  await expect(page.getByRole("heading", { name: "Chat", exact: true })).toBeVisible();
   const chat = page.getByRole("region", { name: "Chat", exact: true });
+  await expect(chat.getByTestId("mb-thread-header").getByRole("heading")).toBeVisible();
+  await expect(page.locator(".topbar")).toHaveCount(0);
   await expect(chat.getByRole("textbox", { name: "Message ZaoFu" })).toBeVisible();
   await expect(chat).not.toContainText(/headless|seq \d+|Workdir|PTY/);
   await expect(page.locator(".terminal-fallback")).toHaveCount(0);

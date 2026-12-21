@@ -51,8 +51,6 @@
 .mb-shell .mb-diff-pill:not(.has-changes) { border-color: transparent; background: transparent; }
 .mb-shell .mb-diff-pill:not(.has-changes):hover { background: var(--sunken); }
 .mb-shell .mb-checkout-bar { color: var(--text-secondary); font-size: var(--text-12); }
-.app-shell-main-bot:has(.mb-thread-header[data-compact-tools=true]) > .topbar,
-.app-shell-main-bot:has(.mb-shell[data-focused=true]) > .topbar { display: none; }
 .app-shell-main-bot .mb-shell[data-focused=true] { grid-template-columns: minmax(0,1fr); }
 .mb-shell[data-focused=true] > :is(.mb-sidebar,.mb-right-surface),
 .mb-shell[data-focused=true] .mb-header-right > :is(.mb-diff-pill,[data-testid="mb-toggle-right-btn"]),

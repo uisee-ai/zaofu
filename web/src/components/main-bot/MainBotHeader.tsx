@@ -7,7 +7,7 @@ import { useState } from "react";
 import {
   Check,
   Edit3,
-  GitBranch,
+  FileDiff,
   PanelLeft,
   Minimize2,
   PanelRight,
@@ -17,6 +17,7 @@ import {
 import type { MainBotDiffResponse, MainBotThreadSummary } from "../../api/mainBotClient";
 
 interface MainBotHeaderProps {
+  workspaceTools?: React.ReactNode;
   sidebarOpen: boolean;
   hasUnread: boolean;
   needsCount: number;
@@ -42,6 +43,7 @@ interface MainBotHeaderProps {
 }
 
 export function MainBotHeader({
+  workspaceTools,
   sidebarOpen,
   hasUnread,
   needsCount, teamCount,
@@ -63,7 +65,6 @@ export function MainBotHeader({
 }: MainBotHeaderProps) {
   const { t, text } = useUiPreferences();
   const title = chatTitle(activeThread?.title, effectiveThreadId, activeThread?.project_id || "", t);
-  const [toolsOpen, setToolsOpen] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
 
@@ -77,7 +78,7 @@ export function MainBotHeader({
 
   return (
     <>
-    <header className="mb-thread-header" data-testid="mb-thread-header" data-compact-tools={compact && !toolsOpen}>
+    <header className="mb-thread-header" data-testid="mb-thread-header">
       <div className="mb-thread-actions">
         <button
           type="button"
@@ -127,18 +128,20 @@ export function MainBotHeader({
             </button>
           </div>
         ) : (
-          <button
-            type="button"
-            className="mb-header-title-btn"
-            title={t("Click to rename thread")}
-            onClick={() => {
-              setTitleDraft(title);
-              setEditingTitle(true);
-            }}
-          >
-            <h2 className="mb-header-title">{title}</h2>
-            <Edit3 size={12} className="mb-title-edit-cue" />
-          </button>
+          <h1 className="mb-thread-heading">
+            <button
+              type="button"
+              className="mb-header-title-btn"
+              title={t("Click to rename thread")}
+              onClick={() => {
+                setTitleDraft(title);
+                setEditingTitle(true);
+              }}
+            >
+              <span className="mb-header-title">{title}</span>
+              <Edit3 size={12} className="mb-title-edit-cue" />
+            </button>
+          </h1>
         )}
 
         <span
@@ -165,6 +168,7 @@ export function MainBotHeader({
       </div>
 
       <div className="mb-header-right">
+        {!focused && workspaceTools}
         {focused && <button type="button" className="mb-icon-btn is-active" data-testid="mb-exit-focus"
           title={text("chat.exitFocus")} aria-label={text("chat.exitFocus")} onClick={onToggleFocus}>
           <Minimize2 size={16} />
@@ -183,11 +187,11 @@ export function MainBotHeader({
           type="button"
           className={`mb-diff-pill ${hasDiff ? "has-changes" : ""}`}
           data-testid="mb-header-diff-pill"
+          aria-label={t("Open Workspace Diff") + " · " + (hasDiff ? `+${diffAdded} −${diffRemoved}` : t("clean"))}
           title={`${t("Open Workspace Diff")} (${diff?.branch || t("Workspace")})`}
           onClick={onOpenDiff}
         >
-          <GitBranch size={13} />
-          <span className="mono mb-diff-branch-label">{diff?.branch || t("Workspace")}</span>
+          <FileDiff size={15} aria-hidden />
           {hasDiff ? (
             <>
               <span className="mb-stat-add">+{diffAdded}</span>
@@ -209,7 +213,6 @@ export function MainBotHeader({
           <PanelRight size={16} />
         </button>
         <ChatToolsMenu key={effectiveThreadId} onSelect={onSelectTool} focus={{ active: focused, toggle: onToggleFocus }}
-          workspace={compact ? { active: toolsOpen, toggle: () => setToolsOpen(value => !value) } : undefined}
           terminal={{ resume: canResume, open: onOpenTerminal }} />
       </div>
     </header>

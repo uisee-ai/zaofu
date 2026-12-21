@@ -61,6 +61,7 @@ import {
 } from "./types";
 
 export interface MainBotPageProps {
+  workspaceTools?: React.ReactNode;
   projectId: string;
   projectName: string;
   defaultBackend?: string;
@@ -80,6 +81,7 @@ export interface MainBotPageProps {
 }
 
 export function MainBotPage({
+  workspaceTools,
   projectId,
   projectName,
   defaultBackend,
@@ -720,6 +722,7 @@ export function MainBotPage({
       <section className="mb-center-column" aria-label={t("Chat")}>
         <DecisionFocus project={projectId} thread={effectiveThreadId}/>
         <MainBotHeader
+          workspaceTools={workspaceTools}
           hasUnread={unread.size > 0}
           teamCount={team.approvals.length}
           needsCount={overview?.counts?.needs_you ?? 0}

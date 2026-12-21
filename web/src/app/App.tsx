@@ -1,3 +1,5 @@
+import { WorkspaceConnection, WorkspaceTools, useCompactRail } from "../components/workspace/WorkspaceToolbar";
+import { connectionStatusView, toolbarMode } from "../components/workspace/workspaceToolbarModel";
 import { CloudCheckFailed, CloudStart, canStartCloudProject } from "../components/workspace/CloudStart";
 import { configureDashboardSession, localWebActionToken, normalizeWebActionToken, watchDashboardLogin } from "../api/dashboardLaunch.js";
 import { useInboxPendingCount } from "./useInboxPendingCount";
@@ -46,7 +48,6 @@ import {
   Plus,
   Quote,
   Radio,
-  RefreshCw,
   Search,
   Send,
   Smile,
@@ -55,7 +56,6 @@ import {
   SkipForward,
   SquareCode,
   Strikethrough,
-  Terminal,
   Trash2,
   Route,
   Type,
@@ -310,55 +310,6 @@ function prependEvent(events: RecentEvent[], event: RecentEvent): RecentEvent[] 
   return [event, ...events].slice(0, 120);
 }
 
-function connectionStatusView({
-  activeProjectId,
-  error,
-  liveState,
-  snapshot,
-  snapshotRequired,
-}: {
-  activeProjectId: string;
-  error: string | null;
-  liveState: LiveState;
-  snapshot: Snapshot | null;
-  snapshotRequired: boolean;
-}): { className: string; label: string; title: string } {
-  if (!activeProjectId) {
-    return { className: "status-idle", label: "no project", title: "No active workspace project." };
-  }
-  if (error) {
-    return { className: "status-degraded", label: "degraded", title: error };
-  }
-  if (!snapshot) {
-    if (!snapshotRequired) {
-      if (liveState === "live") {
-        return { className: "status-live", label: "synced", title: "Project slice and event stream are connected." };
-      }
-      if (liveState === "reconnecting") {
-        return { className: "status-reconnecting", label: "stream reconnecting", title: "Project slice is loaded; event stream is reconnecting." };
-      }
-      if (liveState === "degraded") {
-        return { className: "status-degraded", label: "stream degraded", title: "Project slice is loaded; event stream needs recovery." };
-      }
-      return { className: "status-loading", label: "stream pending", title: "Project slice is rendered; waiting for event stream connection." };
-    }
-    return { className: "status-loading", label: "snapshot pending", title: "Project shell is rendered; waiting for the snapshot projection." };
-  }
-  if ((snapshot.runtime as { runtime_state?: string }).runtime_state === "archived") {
-    return { className: "status-idle", label: "archived", title: "Archived project: data is a historical record, no live runtime." };
-  }
-  if (liveState === "live") {
-    return { className: "status-live", label: "synced", title: "Snapshot and project event stream are connected." };
-  }
-  if (liveState === "reconnecting") {
-    return { className: "status-reconnecting", label: "stream reconnecting", title: "Snapshot is loaded; event stream is reconnecting." };
-  }
-  if (liveState === "degraded") {
-    return { className: "status-degraded", label: "stream degraded", title: "Snapshot is loaded; event stream needs recovery." };
-  }
-  return { className: "status-loading", label: "stream pending", title: "Snapshot is loaded; waiting for event stream connection." };
-}
-
 function emptyNewChannelDraft(): NewChannelDraft {
   return {
     name: "# ",
@@ -552,7 +503,9 @@ export function App() {
   const [quickFilter, setQuickFilter] = useState("all");
   const [textFilter, setTextFilter] = useState("");
   const [eventFilter, setEventFilter] = useState("");
-  const [searchQuery, setSearchQuery] = useState("");
+  const compactRail = useCompactRail();
+  const [reconnect, setReconnect] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
   const [searchResult, setSearchResult] = useState<SearchResult | null>(null);
   const [projectionDetail, setProjectionDetail] = useState<Record<string, unknown> | null>(null);
   const projectionNavigationRef = useRef("");
@@ -1213,7 +1166,7 @@ export function App() {
       }
       sliceRefreshTimersRef.current.clear();
     };
-  }, [activeProjectId, page]);
+  }, [activeProjectId, page, reconnect]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1344,7 +1297,8 @@ export function App() {
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k" && !event.isComposing
+        && !event.defaultPrevented && !document.querySelector('dialog[open], [aria-modal="true"]')) {
         event.preventDefault();
         setCommandOpen(true);
       }
@@ -1412,15 +1366,6 @@ export function App() {
       title: selectedTask?.title ?? "",
     };
   }, [page, projectionDetail, selectedTask, selectedTaskId, taskDetail]);
-
-  async function runSearch() {
-    const requestedProjectId = activeProjectId || "";
-    const ticket = projectRequestScope.capture(requestedProjectId);
-    const result = await search(searchQuery, 80, requestedProjectId || undefined);
-    if (!projectRequestScope.isCurrent(ticket)) return;
-    setSearchResult(result);
-    setPage("events");
-  }
 
   async function submitAction(action: string, payload: Record<string, unknown>) {
     const requestedProjectId = activeProjectId || "";
@@ -2031,12 +1976,31 @@ export function App() {
     liveState,
     snapshot,
     snapshotRequired: pageLoadsSnapshot(page),
+    archived: projectHealth?.runtime_state === "archived",
+    setupRequired: Boolean(activeProject && !activeProjectReady),
   });
-  if (projectHealth?.runtime_state === "archived") {
-    topbarStatus.className = "status-idle";
-    topbarStatus.label = "archived";
-    topbarStatus.title = "Archived project: historical record, no live runtime.";
+  const mode = toolbarMode(page);
+  const chatHeader = page === "chat" && projectToolsAvailable;
+  const retryConnection = liveState === "degraded" || liveState === "reconnecting" || Boolean(error);
+  async function refreshWorkspace() {
+    if (refreshing || !projectToolsAvailable) return;
+    if (retryConnection) {
+      // Rebuild the subscription as well as the page data after a failed bootstrap.
+      invalidateProjectReadCache(activeProjectId);
+      setError(null);
+      setLiveState("connecting");
+      setReconnect(value => value + 1);
+      return;
+    }
+    setRefreshing(true);
+    try { await refresh(); } finally { setRefreshing(false); }
   }
+  const workspaceTools = <WorkspaceTools mode={mode} status={topbarStatus}
+    onSearch={() => setCommandOpen(true)}
+    refreshing={refreshing} onRefresh={projectToolsAvailable ? refreshWorkspace : undefined}
+    terminalOpen={terminalOpen} onTerminal={() => {
+      if (selectProjectForTool()) setTerminalOpen(value => !value);
+    }} />;
   const topbarProjectName = snapshot?.project.name || activeProject?.name || projectLabelFromId(activeProjectId) || "ZaoFu Project";
 
   const taskDetailView = (
@@ -2112,66 +2076,13 @@ export function App() {
 
   return (
     <div className={`app-shell ${page === "channels" ? "app-shell-channel" : ""} ${page === "chat" ? "app-shell-main-bot" : ""}`.trim()}>
-      <header className="topbar">
+      {!chatHeader && <header className="topbar">
         <div className="brand-block">
           <h1>{page === "board" ? t("Projects") : t(pageTitle(page))}</h1>
           {page === "board" && <><span className="breadcrumb-separator">/</span><span className="breadcrumb-current">{topbarProjectName}</span></>}
         </div>
-        <div className="status-row">
-          <div className="topbar-search-control">
-            <input
-              className="search-input"
-              aria-label={t("Search workspace")}
-              placeholder={t("Search workspace…")}
-              value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") void runSearch();
-              }}
-            />
-            <button
-              className="topbar-search-button"
-              type="button"
-              aria-label={t("Search")}
-              title={t("Search workspace")}
-              onClick={() => void runSearch()}
-            >
-              <Search size={15} strokeWidth={1.9} aria-hidden="true" />
-            </button>
-          </div>
-          <div className="topbar-runtime-cluster">
-            <div className="topbar-runtime-summary" aria-label={t("Dashboard data status")}>
-              <span className={`status-pill ${topbarStatus.className}`} title={t(topbarStatus.title)}>{t(topbarStatus.label)}</span>
-              {projectHealth ? (
-                <span className="topbar-activity mono" title={t("Snapshot #{seq} · projection {state}").replace("{seq}", String(projectHealth.seq)).replace("{state}", projectHealth.projection?.state ?? "-")}>
-                  {t("{count} active · {queued} queued · {blocked} blocked").replace("{count}", String(projectHealth.active))
-                    .replace("{queued}", String(projectHealth.queued)).replace("{blocked}", String(projectHealth.blocked))}
-                </span>
-              ) : null}
-            </div>
-            <button
-              className="topbar-tool-button topbar-refresh-button"
-              type="button"
-              aria-label={t("Refresh")}
-              title={t("Refresh dashboard")}
-              onClick={() => void refresh()}
-            >
-              <RefreshCw size={16} strokeWidth={1.9} aria-hidden="true" />
-            </button>
-          </div>
-          <span className="topbar-tool-separator" aria-hidden="true" />
-          <button
-            className="topbar-tool-button topbar-terminal-button topbar-terminal-launch"
-            type="button"
-            aria-label={t("Toggle Terminal")}
-            aria-pressed={terminalOpen}
-            title={t(terminalOpen ? "Close terminal" : "Open terminal")}
-            onClick={() => { if (selectProjectForTool()) setTerminalOpen(value => !value); }}
-          >
-            <Terminal size={16} strokeWidth={1.9} aria-hidden="true" />
-          </button>
-        </div>
-      </header>
+        {workspaceTools}
+      </header>}
 
       {error ? <div className="error-strip">{error}</div> : null}
       {projectSetupNotice?.projectId === activeProjectId ? <div className="project-setup-notice" role="status">
@@ -2194,7 +2105,10 @@ export function App() {
           channels={channelsPage?.channels ?? []}
           channelsLoaded={channelsPage !== null}
           inboxPendingCount={projectHealth?.runtime_state === "archived" ? 0 : inboxPendingCount}
-          liveState={liveState}
+          mobileTools={chatHeader && compactRail ? workspaceTools : null}
+          connection={<WorkspaceConnection key={activeProjectId} status={topbarStatus} health={projectHealth}
+            updatedAt={snapshot?.generated_at} refreshing={refreshing}
+            onRefresh={projectToolsAvailable ? refreshWorkspace : undefined} />}
           onAddProject={() => openProjectWizard()}
           onOpenChannel={openChannel}
           onOpenPage={(nextPage) => {
@@ -2237,6 +2151,7 @@ export function App() {
             />
           ) : page === "chat" ? (
             <MainBotRoute
+              workspaceTools={!compactRail && workspaceTools}
               projectId={activeProjectId}
               projectName={topbarProjectName}
               defaultBackend={onboardingStatus?.primary_backend || onboardingStatus?.backend}
@@ -2558,6 +2473,7 @@ export function App() {
       ) : null}
       {commandOpen ? (
         <CommandPalette
+          key={activeProjectId}
           onTaskChat={readingTask ? () => { setCommandOpen(false); openTaskAgent(); } : undefined}
           actionReady={actionGate.actionReady}
           events={events}
@@ -2588,7 +2504,8 @@ export function App() {
             setCommandOpen(false);
             setPage(nextPage);
           }}
-          onOpenProjection={(kind, id) => {
+          onOpenProjection={(kind, id, matches) => {
+            if (kind === "trace" && matches) setSearchResult(matches);
             setCommandOpen(false);
             void openProjection(kind, id);
           }}
@@ -3319,22 +3236,29 @@ function CommandPalette({
   onSelectMainBotThread: (threadId: string) => void;
   onNewMainBotChat: () => void;
   onOpenPage: (page: PageId) => void;
-  onOpenProjection: (kind: ProjectionKind, id: string) => void;
+  onOpenProjection: (kind: ProjectionKind, id: string, matches?: SearchResult) => void;
   onOpenTask: (taskId: string) => void;
   snapshot: Snapshot | null;
 }) {
   const { t } = useUiPreferences();
   const [query, setQuery] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
-  const search = useRef<HTMLInputElement>(null);
+  const searchField = useRef<HTMLInputElement>(null);
+  const [matches, setMatches] = useState<SearchResult>();
+  const [pending, setPending] = useState(false);
+  const [problem, setProblem] = useState("");
   useLayoutEffect(() => {
     const panel = dialog.current!;
+    const previous = document.activeElement;
     panel.showModal();
-    search.current?.focus();
-    return () => panel.close();
+    searchField.current?.focus();
+    return () => {
+      panel.close();
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
+    };
   }, []);
   const needle = query.trim().toLowerCase();
-  const tasks = (snapshot ? allBoardTasks(snapshot, { includeArchived: true }) : [])
+  const tasks = matches?.tasks ?? (snapshot ? allBoardTasks(snapshot, { includeArchived: true }) : [])
     .filter((task) => {
       if (!needle) return true;
       return `${task.id} ${task.title} ${task.status} ${task.assigned_to}`.toLowerCase().includes(needle);
@@ -3347,7 +3271,7 @@ function CommandPalette({
   const fanoutRows = (snapshot?.fanouts ?? [])
     .filter((row) => !needle || stringify(row).toLowerCase().includes(needle))
     .slice(0, 5);
-  const eventRows = events
+  const eventRows = matches?.events ?? events
     .filter((event) => !needle || stringify(event).toLowerCase().includes(needle))
     .slice(0, 5);
 
@@ -3356,28 +3280,54 @@ function CommandPalette({
       <section className="modal-panel command-palette">
         <div className="section-heading">
           <div>
-            <h2>Command Palette</h2>
-            <span className="muted">workspace actions and search</span>
+            <h2>{t("Search workspace")}</h2>
           </div>
-          <button className="icon-button" type="button" onClick={onClose}>Close</button>
+          <button className="icon-button" type="button" onClick={onClose}>{t("Close")}</button>
         </div>
         <div className="modal-body">
-          <input
-            ref={search}
-            aria-label={t("Search workspace")}
-            className="filter-input command-input"
-            data-testid="cmd-palette-input"
-            placeholder="chat message, thread, task, event, run"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
+          <form className="workspace-query" aria-busy={pending} onSubmit={async event => {
+            event.preventDefault();
+            if (!query.trim() || pending) return;
+            setPending(true);
+            setProblem("");
+            // Results belong to this dialog, keyed by project. Closing it never navigates on a late response.
+            try { setMatches(await search(query.trim(), 80, projectId || undefined)); }
+            catch (err) { setProblem(err instanceof Error ? err.message : String(err)); }
+            finally { setPending(false); }
+          }}>
+            <input
+              ref={searchField}
+              aria-label={t("Search workspace")}
+              className="filter-input command-input"
+              data-testid="cmd-palette-input"
+              placeholder={t("Search workspace…")}
+              readOnly={pending}
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setMatches(undefined);
+                setProblem("");
+              }}
+            />
+            <button type="submit" disabled={!query.trim() || pending}>
+              <Search size={15} aria-hidden />{t("Search all")}
+            </button>
+          </form>
+          {problem && <div role="alert">{problem}</div>}
+          {matches && <div className="workspace-match-summary" role="status">
+            {matches.tasks.length || matches.events.length || matches.traces.length
+              ? t("Tasks · {tasks} / Events · {events} / Traces · {traces}")
+                .replace("{tasks}", String(matches.tasks.length)).replace("{events}", String(matches.events.length))
+                .replace("{traces}", String(matches.traces.length))
+              : t("No matching tasks, events or traces.")}
+          </div>}
           <div className="command-actions">
             {onTaskChat && <button className="icon-button" type="button" onClick={onTaskChat}>{t("Task conversation")}</button>}
             <button className="icon-button" type="button" onClick={onOpenAgent}>{t("Chat")}</button>
             {projectId && <button className="icon-button" type="button" onClick={onOpenStash}>{t("Prompt stash")}</button>}
-            <button className="icon-button" type="button" onClick={onNewMainBotChat}>+ {t("New chat")}</button>
-            <button className="icon-button" type="button" onClick={() => onOpenPage("triage")}>Triage</button>
-            <button className="icon-button" type="button" onClick={() => onOpenPage("board")}>Board</button>
+            {!projectId && <button className="icon-button" type="button" onClick={onNewMainBotChat}>+ {t("New chat")}</button>}
+            <button className="icon-button" type="button" onClick={() => onOpenPage("triage")}>{t("Triage")}</button>
+            <button className="icon-button" type="button" onClick={() => onOpenPage("board")}>{t("Board")}</button>
           </div>
           <div className="command-grid">
             {projectId ? (
@@ -3389,7 +3339,7 @@ function CommandPalette({
               />
             ) : null}
             <div className="subsection command-section">
-              <h3>Tasks</h3>
+              <h3>{t("Tasks")}</h3>
               {tasks.length ? tasks.map((task) => (
                 <div className="command-item" key={task.id}>
                   <button className="link-button" type="button" onClick={() => onOpenTask(task.id)}>
@@ -3397,14 +3347,14 @@ function CommandPalette({
                   </button>
                   <div className="button-row">
                     <span className="badge">P{taskPriority(task)}</span>
-                    <button className="icon-button" type="button" onClick={() => onOpenTask(task.id)}>Open</button>
+                    <button className="icon-button" type="button" onClick={() => onOpenTask(task.id)}>{t("Open")}</button>
                     <button
                       className="icon-button"
                       disabled={!actionReady}
                       type="button"
                       onClick={() => onAction("update-task", { task_id: task.id, status: "blocked", blocked_reason: "blocked from command palette" })}
                     >
-                      Block
+                      {t("Block")}
                     </button>
                     <button
                       className="icon-button"
@@ -3412,14 +3362,20 @@ function CommandPalette({
                       type="button"
                       onClick={() => onAction("request-review", { task_id: task.id })}
                     >
-                      Review
+                      {t("Review")}
                     </button>
                   </div>
                 </div>
-              )) : <p className="empty-text compact-error">No tasks.</p>}
+              )) : <p className="empty-text compact-error">{t("No tasks.")}</p>}
             </div>
             <div className="subsection command-section">
-              <h3>Execution</h3>
+              <h3>{t("Execution")}</h3>
+              {matches?.traces.map(trace => (
+                <button key={trace.trace_id} className="inline-row" type="button"
+                  onClick={() => onOpenProjection("trace", trace.trace_id, matches)}>
+                  <span>{t("Trace")}</span><span className="mono">{trace.trace_id}</span>
+                </button>
+              ))}
               {runRows.map((row) => (
                 <button className="inline-row" key={`run:${textValue(row.run_id)}`} type="button" onClick={() => onOpenProjection("run", textValue(row.run_id))}>
                   <span>run</span>
@@ -3434,17 +3390,17 @@ function CommandPalette({
                   <span>{textValue(row.status)}</span>
                 </button>
               ))}
-              {!runRows.length && !fanoutRows.length ? <p className="empty-text compact-error">No execution rows.</p> : null}
+              {!runRows.length && !fanoutRows.length && !matches?.traces.length ? <p className="empty-text compact-error">{t("No execution rows.")}</p> : null}
             </div>
             <div className="subsection command-section">
-              <h3>Events</h3>
+              <h3>{t("Events")}</h3>
               {eventRows.length ? eventRows.map((event) => (
                 <button className="inline-row" key={String(event.id ?? event.seq)} type="button" onClick={() => onOpenPage("events")}>
                   <span className="mono">{event.seq ?? "-"}</span>
                   <span>{event.type}</span>
                   <span>{formatTime(event.ts)}</span>
                 </button>
-              )) : <p className="empty-text compact-error">No events.</p>}
+              )) : <p className="empty-text compact-error">{t("No events.")}</p>}
             </div>
           </div>
         </div>

@@ -4,7 +4,7 @@ import type { ActionResponse, ChannelSummary, Snapshot, WorkspaceProject } from 
 import { Bot, Layers, Zap, Gauge, GitFork, Inbox, LayoutDashboard, ListTodo, Menu, MessageSquare, PanelLeft, Plus, Radio, Route, Settings, BotMessageSquare, Trash2, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { LiveState, PageId } from "../../app/sharedTypes";
+import type { PageId } from "../../app/sharedTypes";
 import { allBoardTasks, channelIdOf, channelNameOf, isObservabilityPage, projectLabelFromId } from "../../app/shared";
 
 interface RailNavItem {
@@ -30,7 +30,8 @@ export function WorkspaceRail({
   channels,
   channelsLoaded,
   inboxPendingCount = 0,
-  liveState,
+  connection,
+  mobileTools,
   onAddProject,
   onNewChannel,
   onOpenChannel,
@@ -49,7 +50,8 @@ export function WorkspaceRail({
   channels: ChannelSummary[];
   channelsLoaded: boolean;
   inboxPendingCount?: number | null;
-  liveState: LiveState;
+  connection: ReactNode;
+  mobileTools?: ReactNode;
   onAddProject: () => void;
   onNewChannel: () => void;
   onOpenChannel: (channelId: string) => void;
@@ -187,7 +189,8 @@ export function WorkspaceRail({
           {/* count removed: the unified header is the single count source (doc116 §11.2) */}
         </div>
         <div className="rail-heading-actions">
-          <span className={`status-dot ${liveState === "live" ? "ok" : "warn"}`} />
+          {!mobileOpen && mobileTools}
+          {!mobileOpen && connection}
           <button
             aria-controls="workspace-navigation"
             aria-expanded={!collapsed}
