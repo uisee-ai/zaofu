@@ -184,6 +184,10 @@ class Collector:
                 "input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "cached_input_tokens",
                 "reasoning_output_tokens"} and type(value) is int and 0 <= value <= 10**15},
             "provider_session_id": identifier(data.get("provider_session_id") or data.get("session_id"))}
+        if (event.type == 'controller.usage.receipt' and event.actor == 'controller-connector'
+                and isinstance(data.get('initiator_id'), str)
+                and re.fullmatch(r'[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}', data['initiator_id'])):
+            payload['identity_refs'] = {'initiator_id': data['initiator_id']}
         if data.get('budget_reservation_id'):
             payload['budget_reservation_id'] = identifier(data['budget_reservation_id'])
         if data.get('price_version'):

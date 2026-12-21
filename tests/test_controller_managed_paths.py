@@ -318,3 +318,46 @@ def test_approved_unenroll_removes_platform_key_but_retains_project_and_personal
     assert managed_config() is None
     assert personal.read_text() == 'personal fixture' and context.config_path.exists()
     assert not (installation.path / 'private.pem').exists()
+
+
+@pytest.mark.asyncio
+async def test_gateway_actor_is_scoped_to_execution_and_replayed_on_wire(managed):
+    from uuid import uuid4
+
+    from zf.integrations.controller.access import ManagedAccessMiddleware, usage_initiator
+    from zf.integrations.controller.workspace import synchronize_workspace
+
+    config, peer, context, credentials = managed
+    actor = str(uuid4())
+    token = gateway_token(config, peer, method='POST', path='/run', overrides={'sub': actor})
+    pending = []
+    completed = asyncio.Event()
+
+    async def delayed():
+        await completed.wait()
+        return usage_initiator(config.workspace_id, credentials)
+
+    async def app(scope, receive, send):
+        assert usage_initiator(config.workspace_id, credentials) == actor
+        assert usage_initiator('other', credentials) is None
+        assert usage_initiator(config.workspace_id, dict(credentials, generation=99)) is None
+        pending.append(asyncio.create_task(delayed()))
+        execution = Execution((config, credentials, context), operation_id='web', provider='codex', model='m')
+        execution.begin(lambda: None)
+        execution.finish({'input_tokens': 3, 'output_tokens': 1}, status='completed')
+
+    async def deny(message):
+        pytest.fail('valid scoped request unexpectedly rejected')
+
+    await ManagedAccessMiddleware(app, config)({'type': 'http', 'method': 'POST', 'path': '/run',
+        'headers': [(b'x-zf-access-context', token.encode()), (b'origin', config.gateway_origin.encode())]}, None, deny)
+    completed.set()
+    assert await pending[0] is None
+    assert usage_initiator(config.workspace_id, credentials) is None
+    other = Execution((config, credentials, context), operation_id='background', provider='codex', model='m')
+    assert 'initiator_id' not in other.body
+    synchronize_workspace(config)
+    synchronize_workspace(config)
+    rows = [r['payload'] for r in peer.records.values() if r['payload']['kind'] == 'usage']
+    assert len(rows) == 1 and rows[0]['identity_refs'] == {'initiator_id': actor}
+    assert 'sid' not in rows[0] and token not in json.dumps(rows)

@@ -3,6 +3,7 @@
 import asyncio
 from contextvars import ContextVar
 import time
+from uuid import UUID
 
 from zf.integrations.controller.binding import ManagedDenied
 from zf.integrations.controller.installation import Installation
@@ -11,6 +12,23 @@ from zf.integrations.controller.workspace_transport import WorkspaceTransport
 
 # None selects standalone credentials. Only a verified, write-enabled Gateway request sets True.
 request_authority = ContextVar('zf_controller_request_authority', default=None)
+
+
+# A child task inherits a reference. Clearing it at request exit invalidates
+# late work, while a started execution keeps its immutable accounting snapshot.
+_usage_context: ContextVar[dict | None] = ContextVar("zf_usage_context", default=None)
+
+
+def usage_initiator(workspace: str, credentials: dict) -> str | None:
+    ctx = (_usage_context.get() or {}).copy()
+    if (not ctx or ctx["workspace_id"] != workspace
+            or ctx["deployment_id"] != credentials["deployment_id"]
+            or ctx["generation"] != credentials["generation"]):
+        return None
+    try:
+        return str(UUID(str(ctx["sub"])))
+    except ValueError:
+        return None
 
 
 class AccessVerifier:
@@ -76,6 +94,8 @@ class ManagedAccessMiddleware:
         if scope['type'] not in {'http', 'websocket'}:
             return await self.app(scope, receive, send)
         context = request_authority.set(False)
+        snapshot = {}
+        scope_token = _usage_context.set(snapshot)
         task = None
         started = False
 
@@ -109,6 +129,8 @@ class ManagedAccessMiddleware:
             if ((method not in {'GET', 'HEAD', 'OPTIONS'} or scope['type'] == 'websocket')
                     and origins != [self.config.gateway_origin]):
                 raise ManagedDenied('managed request origin mismatch')
+            if not self.read_only:
+                snapshot.update({k: claims.get(k) for k in ("workspace_id", "deployment_id", "generation", "sub")})
             request_authority.set(not self.read_only)
             task = asyncio.create_task(self.app(scope, receive, tracked_send))
             while True:
@@ -130,6 +152,8 @@ class ManagedAccessMiddleware:
             if task and not task.done():
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
+            snapshot.clear()
+            _usage_context.reset(scope_token)
             request_authority.reset(context)
 
 
