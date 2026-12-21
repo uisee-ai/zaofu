@@ -1,4 +1,4 @@
-import { activityGroups, activityLabel, displayCommand } from "./responseStatus";
+import { ResponseSteps } from "./ResponseSteps";
 import { ResponseActivity } from "./ResponseActivity";
 import { ReplyFiles, TurnDiffSummary } from "./TurnDiffSummary";
 import { useUiPreferences } from "../../app/UiPreferences";
@@ -10,7 +10,6 @@ import {
   AlertCircle,
   ArrowDown,
   ArrowRightLeft,
-  Brain,
   Check,
   ChevronDown,
   ChevronRight,
@@ -18,15 +17,12 @@ import {
   Copy,
   CornerUpLeft,
   Eye,
-  FileDiff,
   FilePlus2,
-  FileSearch,
   GitFork, GitCompareArrows,
   History,
   Layers,
   Pencil,
   Scissors,
-  Terminal,
   Users,
 } from "lucide-react";
 import {
@@ -38,7 +34,6 @@ import {
   relativeTimeShort,
   MAIN_BOT_PROVIDERS,
   type MainBotRenderedTurn,
-  type MainBotTurnPart,
 } from "./types";
 
 interface MainBotTimelineProps {
@@ -59,106 +54,6 @@ interface MainBotTimelineProps {
   onPreviewHtml: (html: string) => void;
   onAddPromptToDraft: (prompt: string) => void;
   onReviewPermissions?: () => void;
-}
-
-type SemanticPartCategory =
-  | "shell"
-  | "read"
-  | "edit"
-  | "thinking"
-  | "subagent"
-  | "workflow";
-
-function classifyPart(part: MainBotTurnPart): SemanticPartCategory {
-  const kind = String(part.kind || "").toLowerCase();
-  const tool = String(part.tool_name || part.title || "").toLowerCase();
-  if (kind.includes("reason") || kind.includes("think")) return "thinking";
-  if (kind.includes("subagent") || tool.includes("advisor") || tool.includes("committee") || tool.includes("agent")) {
-    return "subagent";
-  }
-  if (kind.includes("workflow") || tool.includes("workflow") || tool.includes("kanban") || tool.includes("task")) {
-    return "workflow";
-  }
-  if (
-    tool.includes("bash")
-    || tool.includes("shell")
-    || tool.includes("exec")
-    || tool.includes("terminal")
-    || Boolean(part.command)
-  ) {
-    return "shell";
-  }
-  if (
-    tool.includes("edit")
-    || tool.includes("write")
-    || tool.includes("patch")
-    || tool.includes("diff")
-    || kind.includes("diff")
-  ) {
-    return "edit";
-  }
-  return "read";
-}
-
-function SemanticPartCard({ part }: { part: MainBotTurnPart }) {
-  const [expanded, setExpanded] = useState(false);
-  const { t } = useUiPreferences();
-  const category = classifyPart(part);
-  if (part.kind === "status") return <p className="mb-progress-note">{part.content}</p>;
-  const label = activityLabel(part);
-  const command = part.command && displayCommand(part.command).split("\n")[0].slice(0, 120);
-  const body = [part.command, part.content || part.text].filter(Boolean).join("\n");
-  const detail =
-    command
-    || part.file_path
-    || (part.summary === part.tool_name ? "" : part.summary)
-    || "";
-  const status = String(part.status || part.state || "").toLowerCase();
-
-  const Icon =
-    category === "shell"
-      ? Terminal
-      : category === "edit"
-        ? FileDiff
-        : category === "thinking"
-          ? Brain
-          : category === "subagent"
-            ? Users
-            : category === "workflow"
-              ? GitFork
-              : FileSearch;
-
-  return (
-    <div
-      className={`mb-part-card cat-${category} status-${status}`}
-      data-testid={`mb-part-card-${category}`}
-    >
-      <button
-        type="button"
-        className="mb-part-summary"
-        aria-expanded={body ? expanded : undefined}
-        disabled={!body}
-        onClick={() => setExpanded((v) => !v)}
-      >
-        <span className="mb-part-icon">
-          <Icon size={13} strokeWidth={1.9} />
-        </span>
-        {!command && <span className="mb-part-label">{category === "thinking" ? t("Thought") : t(label)}</span>}
-        {detail && <span className="mb-part-detail" title={detail}>{detail}</span>}
-        {status && !["committed", "completed"].includes(status) && (
-          <span className={`mb-part-status status-${status}`}>{status === "unknown" ? t("Result unconfirmed") : t(status)}</span>
-        )}
-        {body ? (
-          expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />
-        ) : null}
-      </button>
-      {expanded && body && (
-        <pre className={`mb-part-body ${category === "thinking" ? "is-thinking" : "mono"}`}>
-          {body}
-        </pre>
-      )}
-    </div>
-  );
 }
 
 const HTML_FENCE_RE = /```(html|htm|svg)\s*\n([\s\S]*?)```/gi;
@@ -350,8 +245,8 @@ export function MainBotTimeline({
     const el = scrollRef.current;
     if (!el) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const nearBottom = distanceFromBottom <= 72;
-    const scrolledUp = el.scrollTop < lastScrollTopRef.current - 4;
+    const nearBottom = distanceFromBottom <= 8;
+    const scrolledUp = el.scrollTop < lastScrollTopRef.current;
     lastScrollTopRef.current = el.scrollTop;
     if (nearBottom) {
       isPinnedBottomRef.current = true;
@@ -362,12 +257,21 @@ export function MainBotTimeline({
     }
   }, []);
 
-  const scrollToBottom = useCallback((smooth = true) => {
+  // An explicit disclosure is a request to read in place. Pause before the
+  // resize observer runs, even if the timeline was pinned when clicked.
+  const onDisclosure = useCallback((event: React.MouseEvent) => {
+    if (!(event.target instanceof Element) ||
+        !event.target.closest(".mb-part-summary[aria-expanded], .mb-response-line[aria-expanded]")) return;
+    isPinnedBottomRef.current = false;
+  }, []);
+
+  const scrollToBottom = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
     isPinnedBottomRef.current = true;
     setShowJumpToLatest(false);
-    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollTo({ top: el.scrollHeight, behavior: reduce ? "instant" : "smooth" });
   }, []);
 
   const delivery = useDeliveries();
@@ -410,7 +314,13 @@ export function MainBotTimeline({
     if (!inner || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => {
       const el = scrollRef.current;
-      if (!el || !isPinnedBottomRef.current) return;
+      if (!el) return;
+      if (!isPinnedBottomRef.current) {
+        const atEnd = el.scrollHeight - el.scrollTop - el.clientHeight <= 8;
+        isPinnedBottomRef.current = atEnd;
+        setShowJumpToLatest(!atEnd);
+        return;
+      }
       el.scrollTop = el.scrollHeight;
       lastScrollTopRef.current = el.scrollTop;
     });
@@ -435,6 +345,7 @@ export function MainBotTimeline({
         className="mb-timeline-scroll"
         ref={scrollRef}
         onScroll={handleScroll}
+        onClickCapture={onDisclosure}
         data-testid="mb-timeline"
       >
         <div className="mb-timeline-inner" ref={innerRef}>
@@ -488,21 +399,6 @@ export function MainBotTimeline({
             const prevUserTurn = !readOnly && isFailed && !isUser
               ? [...turns.slice(0, idx)].reverse().find((t) => t.role === "user")
               : null;
-
-            const parts = turn.parts.length > 0 && (
-              <div className="mb-parts-stack" data-testid={`mb-turn-parts-${turn.turnId || turn.id}`}>
-                {activityGroups(turn.parts).map((group, index) => {
-                  const rows = group.map((part, i) => <SemanticPartCard key={part.part_id || i} part={part} />);
-                  const failures = group.filter(p => p.status === "failed").length;
-                  return group.length === 1 ? rows : <details key={group[0].part_id || index}
-                    className="mb-command-group" open={failures > 0 || undefined}>
-                    <summary>{t("{count} commands").replace("{count}", String(group.length))}
-                      {failures > 0 && " · " + t("{count} failed").replace("{count}", String(failures))}</summary>
-                    {rows}
-                  </details>;
-                })}
-              </div>
-            );
 
             return (
               <article
@@ -565,11 +461,8 @@ export function MainBotTimeline({
                   </div>
                 ) : (
                   <div className="mb-assistant-block">
-                    {inlineStop ? parts : (
-                      <ResponseActivity key={isStreaming ? "live" : turn.state} turn={turn}>
-                        {parts}
-                      </ResponseActivity>
-                    )}
+                    {inlineStop ? <ResponseSteps turn={turn} /> :
+                      <ResponseActivity key={isStreaming ? "live" : turn.state} turn={turn} />}
 
                     {turn.content && (
                       <ReplyFiles turnId={turn.turnId}>
@@ -670,7 +563,7 @@ export function MainBotTimeline({
           type="button"
           className="mb-jump-latest-btn"
           data-testid="mb-jump-latest-btn"
-          onClick={() => scrollToBottom(true)}
+          onClick={scrollToBottom}
         >
           <ArrowDown size={13} />
           <span>{t("Jump to latest")}</span>

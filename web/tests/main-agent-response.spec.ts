@@ -7,6 +7,7 @@ test.use({ locale: "en-US" });
 async function conversation(page: Page, state: string, handedOff = false, plain = false, answer = "Discounts are correct.", beforeOpen?: () => Promise<void>) {
   const fixture = await installUiFixture(page);
   const thread = { project_id: "ui-review", conversation_id: "kanban-agent:ui-review", thread_id: "orders" };
+  let parts: object[] | undefined;
   const started = Date.now() - 12_000;
   const iso = (offset: number) => new Date(started + offset).toISOString();
   await page.route("**/main-bot/overview*", route => route.fulfill({ json: {
@@ -35,17 +36,17 @@ async function conversation(page: Page, state: string, handedOff = false, plain 
       context_dividers: plain ? [
         { id: "handoff", kind: "handoff", message_id: "question", sources: ["claude-headless"], target: "codex-headless" },
       ] : [],
-      turn_parts: { current: plain ? [] : [
+      turn_parts: { current: parts ?? (plain ? [] : [
         {kind: "tool", state: "committed", refs: { tool_name: "Read", file_path: "cart.ts" }},
         {kind: "tool", state: "committed", refs: { tool_name: "Shell", command: "/bin/zsh -lc 'npm test'", tool_call_id: "test" }},
         ...(finished ? [{ kind: "tool_result", preview: "Checked cart totals", refs: { tool_call_id: "test" } }] : []),
-      ] },
+      ]) },
     } });
   });
   await beforeOpen?.();
   await page.goto("/?project=ui-review&page=chat");
   await expect(page.getByTestId("mb-turn-user")).toHaveCount(1);
-  return { ...fixture, update(next: string) { state = next; } };
+  return { ...fixture, iso, update(next: string, steps?: object[]) { state = next; parts = steps; } };
 }
 
 test("in-flight access changes require one explicit follow-up and survive no reload", async ({page}, info) => {
@@ -171,12 +172,15 @@ test("live activity folds into a stable duration with tool details and preserves
   await expect(clock).toHaveText(/Working for \d+s/);
   const initial = await clock.innerText();
   await expect.poll(() => clock.innerText()).not.toBe(initial);
-  await expect(toggle).toHaveAccessibleName("Running npm");
+  const action = reply.getByRole("button", {name:"Running npm"});
+  await expect(action).toBeVisible();
+  await expect(toggle).toHaveCount(0);
   await expect(reply).not.toContainText(/zsh|npm test/);
-  await expect(reply).not.toContainText("cart.ts");
+  await expect(reply).toContainText("cart.ts");
   await expect(reply).not.toContainText("example-model");
   await page.screenshot({ path: info.outputPath("working.png") });
-  await toggle.click();
+  await action.click();
+  await expect(reply).toContainText("/bin/zsh -lc 'npm test'");
   await expect(reply).toContainText("cart.ts");
   update("completed");
   await expect(toggle).toHaveText(/Worked for\s*8s/);
@@ -193,7 +197,7 @@ test("live activity folds into a stable duration with tool details and preserves
   await expect(reply.getByTestId("mb-context-usage")).toHaveCount(0);
   await expect(reply.getByTestId("mb-part-card-shell")).toHaveCount(1);
   const shell = reply.getByTestId("mb-part-card-shell");
-  await expect(shell).toHaveText("npm test");
+  await expect(shell.getByRole("button")).toHaveAccessibleName("Ran npm");
   await shell.getByRole("button").click();
   await expect(shell).toContainText("/bin/zsh -lc 'npm test'");
   await expect(reply).toContainText("Checked cart totals");
@@ -203,6 +207,127 @@ test("live activity folds into a stable duration with tool details and preserves
   const edit = page.getByTitle("Edit from here");
   await edit.focus();
   await expect(edit.locator("..")).toHaveCSS("opacity", "1");
+  expect(errors).toEqual([]);
+});
+
+test("live paragraphs separate command groups, return to thinking and fold after recovery", async ({page}, info) => {
+  await page.setViewportSize({width:1280,height:890});
+  const { update, iso, errors } = await conversation(page, "running", false, true);
+  const activity = page.getByTestId("mb-response");
+  const steps = page.getByTestId("mb-turn-parts-current");
+  const thinking = activity.getByText("Thinking", {exact:true});
+  await expect(thinking).toBeVisible();
+  const note = (id: string, preview: string) => ({
+    kind:"status", preview, refs:{commentary_id:id}, created_at:iso(2000),
+  });
+  const command = (id: string, command: string) => ({
+    kind:"tool_use", refs:{tool_call_id:id, command, tool_name:"exec_command"}, state:"committed", created_at:iso(3000),
+  });
+  const result = (id: string, preview: string, tool_outcome = "completed") => ({
+    kind:"tool_result", preview, refs:{tool_call_id:id, tool_outcome}, state:"committed", created_at:iso(5000),
+  });
+  const first = [
+    {kind:"thinking", preview:"private note"}, {kind:"status", preview:"heartbeat"},
+    note("intro","I’ll check how `cart.ts` handles "), note("intro","discounts before changing the calculation."),
+    command("a","cat cart.ts"), result("a","Source loaded"), command("b","npm test"),
+  ];
+  update("running",first);
+  const one = steps.getByTestId("mb-part-card-shell").first().getByRole("button");
+  await expect(one).toHaveAccessibleName("Running npm · 2 commands");
+  await expect(thinking).toHaveCount(0);
+  await expect(steps.locator("code")).toHaveText("cart.ts");
+  await one.click();
+  await expect(steps).toContainText("Source loaded");
+  const next = [...first, result("b","Expected 12, received 10","failed"),
+    note("after","The discount was applied before rounding. I’ll run the corrected case against the full suite."),
+    command("c","npm test -- --all"), result("c","24 passed")];
+  update("running",next);
+  await expect(steps.locator(".mb-progress-note")).toHaveCount(2);
+  await expect(thinking).toBeVisible();
+  await expect(one).toHaveAttribute("aria-expanded","true");
+  await expect(steps).toContainText("Expected 12, received 10");
+  const two = steps.getByRole("button",{name:"Ran npm"});
+  await expect(two.locator("time")).toHaveAttribute("datetime",iso(5000));
+  await two.click();
+  await expect(steps).toContainText("24 passed");
+  await one.click();
+  await expect(steps).not.toContainText("Source loaded");
+  await expect(steps).toContainText("24 passed");
+  await two.click();
+  await expect(steps).not.toContainText(/private note|heartbeat|exec_command/);
+  await expect(steps.locator(":scope > *")).toHaveText([
+    /cart.ts handles discounts/, /Ran 2 commands.*1 failed/, /rounding/, /Ran npm/,
+  ]);
+  await page.mouse.move(0,0);
+  await page.screenshot({path:info.outputPath("timeline-live.png"),animations:"disabled"});
+  update("running",[...next,{kind:"text", preview:"Discounts are"}]);
+  await expect(page.getByTestId("mb-turn-assistant")).toContainText("Discounts are");
+  await expect(thinking).toHaveCount(0);
+  update("completed",next);
+  const header = activity.getByRole("button",{name:"Worked for 8s"});
+  await expect(header).toHaveAttribute("aria-expanded","false");
+  await expect(activity).not.toContainText(/failed|commands|rounding/);
+  await page.screenshot({path:info.outputPath("timeline-folded.png"),animations:"disabled"});
+  await header.click();
+  await expect(activity).toContainText("3 commands · 1 action failed");
+  await one.click();
+  await expect(steps).toContainText("Expected 12, received 10");
+  await expect(steps).not.toContainText("24 passed");
+  await page.mouse.move(0,0);
+  await page.screenshot({path:info.outputPath("timeline-details.png"),animations:"disabled"});
+  await page.reload();
+  await expect(header).toHaveAttribute("aria-expanded","false");
+  await header.click();
+  await expect(steps.locator(".mb-progress-note")).toHaveCount(2);
+  await expect(steps.getByTestId("mb-part-card-shell")).toHaveCount(2);
+  expect(errors).toEqual([]);
+});
+
+test("narrow Chinese activity respects reduced motion, reading position and jump to latest", async ({page},info) => {
+  await page.setViewportSize({width:390,height:844});
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await page.addInitScript(() => localStorage.setItem("zf.uiPreferences.v1", JSON.stringify({language:"zh-CN"})));
+  const {update, iso, errors} = await conversation(page, "running",false,true);
+  const timeline = page.getByTestId("mb-timeline");
+  const latest = page.getByTestId("mb-response-latest");
+  const steps = page.getByTestId("mb-turn-parts-current");
+  const gap = () => timeline.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop);
+  await expect(latest).toHaveText("思考中");
+  await expect(latest.locator("svg")).toHaveCSS("animation-name","none");
+  const parts = [
+    {kind:"status",preview:"先检查 `cart.ts` 里的优惠计算，再核对订单总价。", refs:{commentary_id:"intro"}},
+    ...["a","b"].flatMap(id=>[
+      {kind:"tool_use",state:"committed",refs:{tool_call_id:id,tool_name:"exec_command",command:"npm test"}},
+      {kind:"tool_result",preview:"优惠计算通过\n".repeat(18),refs:{tool_call_id:id,tool_outcome:"completed"},created_at:iso(6000)},
+    ]),
+    {kind:"status",preview:"折扣计算已通过，再核对边界条件。",refs:{commentary_id:"check"}},
+  ];
+  update("running",parts);
+  const group = steps.getByRole("button",{name:"已运行 2 条命令"});
+  await expect(group).toBeVisible();
+  await expect.poll(gap).toBeLessThan(3);
+  await expect(steps.locator(".mb-progress-note")).toHaveCount(2);
+  await page.screenshot({path:info.outputPath("timeline-zh.png")});
+  const notes = Array.from({length:24},(_,i)=>({kind:"status",preview:"检查第 "+(i+1)+" 个边界条件。",refs:{commentary_id:"extra"+i}}));
+  update("running",[...notes,...parts]);
+  await expect(steps.locator(".mb-progress-note")).toHaveCount(26);
+  await expect.poll(gap).toBeLessThan(3);
+  const top = () => timeline.evaluate(el=>el.scrollTop);
+  const before = await top();
+  await group.click();
+  await expect(steps.locator(".mb-part-body")).toHaveCount(2);
+  await expect.poll(top).toBeCloseTo(before,0);
+  const jump = page.getByTestId("mb-jump-latest-btn");
+  await expect(jump).toBeVisible();
+  await timeline.evaluate(el=>{el.scrollTop = 80;});
+  await expect.poll(top).toBe(80);
+  update("running",[...notes,...parts,{kind:"text",preview:"正在生成回复。\n".repeat(20)}]);
+  await expect(latest).toHaveCount(0);
+  await expect.poll(top).toBe(80);
+  await jump.click();
+  await expect.poll(gap).toBeLessThan(3);
+  await expect(jump).toHaveCount(0);
+  expect(await timeline.evaluate(el=>el.scrollWidth <= el.clientWidth+1)).toBeTruthy();
   expect(errors).toEqual([]);
 });
 

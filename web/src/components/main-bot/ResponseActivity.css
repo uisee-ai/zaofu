@@ -44,26 +44,51 @@ button.mb-response-line:hover { color: var(--text-primary); }
 .mb-response.is-waiting .mb-response-line { color: var(--warn-strong); }
 .mb-response.is-failed .mb-response-line { color: var(--err-strong); }
 
-.mb-response-latest, .mb-response-latest .mb-response-line {
+.mb-response-latest {
   display: flex;
-  align-items: center;
   gap: 8px;
-}
-
-.mb-response-latest { margin-top: 8px; min-height: 24px; }
-.mb-response-latest > svg { margin-left: 4px; }
-.mb-response-latest span {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  align-items: center;
+  margin: 10px 4px 0;
+  min-height: 24px;
 }
 
 .mb-command-count, .mb-response-latest small { color: var(--text-tertiary); font-size: var(--text-12); }
-.mb-command-count { margin-inline: 6px auto; }
-.mb-command-count strong { color: var(--err-strong); }
-.mb-command-group > summary { cursor: pointer; padding: 4px; }
-.mb-progress-note { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 4px; }
-.mb-response-latest small { flex: none; }
+.mb-command-count { padding: 8px 4px 0; }
+.mb-progress-note {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+  margin: 4px;
+  line-height: 1.68;
+}
+.mb-progress-note code {
+  background: var(--surface-2);
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-size: 0.94em;
+}
+.mb-response.is-settled .mb-response-header { padding-bottom: 6px; }
+.mb-response + .mb-markdown-host { min-width: 0; overflow-wrap: anywhere; }
+
+@keyframes mb-activity-arrive {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes mb-activity-pulse {
+  50% { opacity: .48; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mb-response-line > svg, .mb-part-summary > svg { transition: transform 160ms ease-out; }
+  .mb-response-latest > svg, .mb-part-card.is-running .mb-part-icon {
+    animation: mb-activity-pulse 1.6s ease-in-out infinite;
+  }
+  .mb-response-latest, .mb-action-details, .mb-response-process,
+  .mb-response.is-settled, .mb-response.is-active .mb-parts-stack > *,
+  .mb-assistant-block .mb-markdown-host {
+    animation: mb-activity-arrive 160ms ease-out;
+  }
+}
+
 .mb-response-interrupted {
   display: flex;
   justify-content: center;

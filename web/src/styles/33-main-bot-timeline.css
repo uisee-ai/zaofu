@@ -58,11 +58,11 @@
 .mb-parts-stack {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
 }
 
-.mb-response .mb-parts-stack { padding-top: 8px; }
+.mb-response .mb-parts-stack { padding-top: 10px; }
 .mb-part-card { min-width: 0; }
 
 .mb-part-summary {
@@ -70,8 +70,9 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  min-height: 26px;
+  min-height: 30px;
   padding: 3px 4px;
+  border-radius: 6px;
   border: 0;
   background: transparent;
   color: var(--text-secondary);
@@ -81,8 +82,15 @@
 }
 
 .mb-part-summary:disabled { cursor: default; opacity: 1; }
-.mb-part-summary:enabled:hover { color: var(--text-primary); }
-.mb-part-summary > svg { flex: none; margin-left: auto; color: var(--text-tertiary); }
+.mb-part-summary:enabled:hover { color: var(--text-primary); background: var(--surface-2); }
+.mb-part-summary > svg { flex: none; color: var(--text-tertiary); }
+.mb-part-summary[aria-expanded="true"] > svg { transform: rotate(90deg); }
+.mb-part-card time {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: var(--text-12);
+  font-variant-numeric: tabular-nums;
+}
 
 .mb-part-icon {
   display: inline-flex;
@@ -91,7 +99,7 @@
 
 .mb-part-label {
   min-width: 0;
-  max-width: 50%;
+  max-width: 80%;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -105,17 +113,25 @@
   white-space: nowrap;
 }
 
-.mb-part-status {
-  flex: none;
-  margin-left: auto;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--surface-2);
-  color: var(--text-secondary);
-  font-size: var(--text-12);
+.mb-action-state, .mb-action-failed { font-size: var(--text-12); white-space: nowrap; }
+.mb-action-failed { color: var(--err-strong); }
+.mb-action-details {
+  margin: 4px 0 6px 11px;
+  padding-left: 15px;
+  border-left: 1px solid var(--line-soft);
+  max-height: min(50vh, 440px);
+  overflow: auto;
+  overscroll-behavior: contain;
 }
-
-.mb-part-status.status-failed { color: var(--err-strong); background: var(--err-subtle); }
+.mb-action-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: var(--text-12);
+  color: var(--text-secondary);
+}
+.mb-action-detail + .mb-action-detail { margin-top: 8px; }
 
 .mb-part-body {
   margin: 0;
@@ -125,14 +141,10 @@
   font-size: var(--text-12);
   line-height: 1.55;
   white-space: pre-wrap;
-  overflow-x: auto;
-  max-height: 260px;
+  overflow-wrap: anywhere;
+  border-radius: 6px;
 }
 
-.mb-part-body.is-thinking {
-  font-style: italic;
-  color: var(--text-secondary);
-}
 
 /* Markdown body (backed by RichMarkdownText + Shiki + GFM) */
 .mb-markdown-host {

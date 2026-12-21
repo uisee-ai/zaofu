@@ -32,10 +32,25 @@ export function activityGroups(parts: MainBotTurnPart[]) {
   const groups: MainBotTurnPart[][] = [];
   for (const part of parts) {
     const last = groups.at(-1);
-    if (part.command && last?.[0].command) last.push(part);
+    const previous = last?.[0];
+    const repeatedTool = !part.command && !previous?.command && part.kind !== "status"
+      && !!part.tool_name && previous?.tool_name === part.tool_name && previous.kind !== "status";
+    if (last && ((part.command && previous?.command) || repeatedTool)) last.push(part);
     else groups.push([part]);
   }
   return groups;
+}
+
+// A saved tool_use is committed to storage before its result arrives.
+// A terminal turn or a later note must never leave an old spinner behind.
+export function runningActions(turn: Pick<MainBotRenderedTurn, "state" | "parts" | "content">) {
+  if (!["running", "streaming"].includes(turn.state) || turn.content) return [];
+  return turn.parts.filter((part, index) => {
+    if (part.kind === "status" || part.kind === "tool_result") return false;
+    if (["running", "streaming", "in_progress"].includes(part.status || "")) return true;
+    return part.status === "committed" && /^tool(_use|_call)?$/.test(part.kind)
+      && (part.kind === "tool_use" || index === turn.parts.length - 1);
+  });
 }
 
 export function activityLabel(part: MainBotTurnPart) {
@@ -43,6 +58,8 @@ export function activityLabel(part: MainBotTurnPart) {
   if (/^(exec_command|shell_command|bash)$/i.test(name)) return "Shell";
   if (/^(patch_apply|apply_patch|fileChange)$/i.test(name)) return "Edit";
   if (name === "js") return "JavaScript";
+  if (/^(read_file|read)$/i.test(name)) return "Read";
+  if (/^(write_file|write)$/i.test(name)) return "Write";
   if (!name || /^(mcp_tool|tool|tool_call)$/i.test(name)) return "Tool call";
   return name;
 }

@@ -222,6 +222,8 @@ def _message_event_payload(message: HeadlessMessage) -> dict[str, Any]:
     call_id = message.raw.get("call_id")
     if message.type in {"tool_use", "tool_result"} and isinstance(call_id, str) and 0 < len(call_id) <= 256:
         payload["tool_call_id"] = call_id
+    if message.type == "status" and message.raw.get("public_commentary_id"):
+        payload["commentary_id"] = str(message.raw["public_commentary_id"])[:256]
     control_state = str(message.raw.get("control_state") or "")
     if control_state:
         payload["control_state"] = control_state

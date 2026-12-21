@@ -63,6 +63,18 @@ def test_codex_tool_result_preserves_confirmed_outcome(provider_item: dict, outc
     assert _message_event_payload(message)["tool_call_id"] == "call-1"
 
 
+def test_live_delta_marks_only_explicit_public_progress() -> None:
+    raw = {"public_commentary_id": "note-1"}
+    note = HeadlessMessage(type="status", content="Checking", raw=raw)
+    assert _message_event_payload(note)["commentary_id"] == "note-1"
+    for message in (
+        HeadlessMessage(type="status", content="running"),
+        HeadlessMessage(type="thinking", content="internal", raw=raw),
+        HeadlessMessage(type="text", content="reply", raw=raw),
+    ):
+        assert "commentary_id" not in _message_event_payload(message)
+
+
 def test_codex_turn_completion_detects_output_and_context_exhaustion() -> None:
     incomplete, reason = headless_agent._codex_turn_completion({
         "params": {

@@ -1,6 +1,6 @@
 import type { WebChatRuntime } from "../src/api/types";
 import { replyFilePath } from "../src/components/main-bot/replyFilePath.js";
-import { activityGroups, commandProgram, displayCommand, responseStatus, showResponseActivity } from "../src/components/main-bot/responseStatus.js";
+import { activityGroups, commandProgram, displayCommand, responseStatus, runningActions, showResponseActivity } from "../src/components/main-bot/responseStatus.js";
 import { applyLiveStreamEvent, buildRenderedTurns } from "../src/components/main-bot/turnProjection.js";
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -87,6 +87,36 @@ assert(projected.parts.length === 3 && projected.parts[0].content === "Checking 
 assert(projected.parts[1].status === "failed" && projected.parts[1].content === "Assertion failed", "failure survives replay");
 assert(activityGroups(projected.parts)[1].length === 2, "distinct invocations grouped, duplicate folded");
 assert(JSON.stringify(projected.parts) === JSON.stringify(project(replay).at(-1)?.parts), "stable after refresh");
+assert(runningActions(projected).length === 1 && runningActions(projected)[0].payload?.tool_call_id === "next",
+  "only the outstanding tool is running");
+for (const state of ["cancelled", "completed", "waiting_input", "failed"]) {
+  assert(!runningActions({...projected, state}).length, "no live action after " + state);
+}
+assert(!runningActions({...projected, content:"Answer"}).length, "no spinner over the answer");
+assert(!runningActions({...projected, parts: projected.parts.slice(0, 2)}).length, "show thinking again after result");
+const closed = project({...history, turn_parts:{t1:[
+  {kind:"tool_use", state:"committed", refs:{tool_call_id:"empty", command:"pwd"}},
+  {kind:"tool_result", state:"committed", refs:{tool_call_id:"empty", tool_outcome:"completed"}},
+]}}).at(-1)!;
+assert(closed.parts.length === 1 && closed.parts[0].status === "completed" && !runningActions(closed).length,
+  "an empty result closes a command without adding another step");
+const statusEvent = { ...event, payload: { thread_id:"cart", turn_id:"t1", message_type:"status",
+  commentary_id:"note", content:"Checking" } };
+const silent = applyLiveStreamEvent(null, {...statusEvent, payload:{ ...statusEvent.payload, commentary_id:"" }}, "cart");
+assert(!silent, "never display unmarked status");
+const initial = applyLiveStreamEvent(null, statusEvent, "cart");
+const continued = applyLiveStreamEvent(initial, {...statusEvent, payload:{ ...statusEvent.payload, content:" files" }}, "cart");
+assert(initial?.parts[0].content === "Checking", "do not mutate the previous state");
+const partial = {...history, turn_parts:{ t1:replay.turn_parts.t1.slice(0, 3) }};
+const racing = buildRenderedTurns(partial as unknown as WebChatRuntime, [], [], [], continued).at(-1)!;
+assert(racing.parts.length === 1 && racing.parts[0].content === "Checking files", "merge overlapping note prefixes");
+const restored = buildRenderedTurns(replay as unknown as WebChatRuntime, [], [], [], initial).at(-1)!;
+assert(restored.parts.length === 3 && restored.parts[0].content === "Checking files", "older delta cannot rewind the note");
+const grouped = activityGroups([
+  { kind: "tool", tool_name: "js" }, { kind: "tool", tool_name: "js" }, { kind: "status", content: "Next" },
+  { kind: "tool", tool_name: "js" }, { kind: "tool", command:"ls" },
+]);
+assert(grouped.map(g => g.length).join() === "2,1,1,1", "notes separate even identical tools");
 const ask = project({...history, interactions:[{turn_id:"t1", status:"pending", kind:"ask_user"}]}).at(-1)!;
 assert(responseStatus(ask).label === "Waiting for your input", "pending input takes priority over a running snapshot");
 const waiting = buildRenderedTurns(paused as unknown as WebChatRuntime, [], [], [], live).at(-1)!;

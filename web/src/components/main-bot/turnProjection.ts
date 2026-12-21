@@ -167,8 +167,10 @@ function coalesceProcessParts(rawParts: MainBotTurnPart[]): MainBotTurnPart[] {
   const out: MainBotTurnPart[] = [];
   const calls = new Map<string, MainBotTurnPart>();
   for (const part of rawParts) {
-    if (!isProcessPart(part)) continue;
     const kind = String(part.kind || "").toLowerCase();
+    const visible = isProcessPart(part);
+    // An empty result still closes its call, but is not a new visible action.
+    if (!visible && kind !== "tool_result") continue;
     if (kind === "status") {
       const prev = out.at(-1);
       if (prev && prev.payload?.commentary_id === part.payload?.commentary_id) {
@@ -197,6 +199,7 @@ function coalesceProcessParts(rawParts: MainBotTurnPart[]): MainBotTurnPart[] {
       }
       continue;
     }
+    if (!visible) continue;
     if (id) {
       const call = { ...part };
       calls.set(id, call);
@@ -206,6 +209,25 @@ function coalesceProcessParts(rawParts: MainBotTurnPart[]): MainBotTurnPart[] {
     out.push({ ...part });
   }
   return out;
+}
+
+// A refresh and the live bus can contain different prefixes of the same public
+// paragraph. Never concatenate overlapping snapshots or replace a full note with a tail.
+function mergeActivity(saved: MainBotTurnPart[], live: MainBotTurnPart[]) {
+  const merged = [...saved];
+  for (const part of live) {
+    const index = part.kind === "status" ? saved.findIndex(p => p.kind === "status"
+      && p.payload?.commentary_id === part.payload?.commentary_id) : -1;
+    if (index >= 0) {
+      const note = saved[index];
+      if (part.content?.startsWith(note.content || "")) {
+        merged[index] = { ...note, content: part.content, created_at: part.created_at };
+      }
+    } else if (part.payload?.tool_call_id || !saved.some(p => p.part_id === part.part_id)) {
+      merged.push(part);
+    }
+  }
+  return coalesceProcessParts(merged);
 }
 
 export function applyLiveStreamEvent(
@@ -251,7 +273,8 @@ export function applyLiveStreamEvent(
     payload.message_type || payload.delta_kind || payload.part_kind || payload.kind || "text",
   ).toLowerCase();
   // Never append status heartbeats ("running", "Preparing...") to assistant prose
-  if (kind === "status" || kind === "heartbeat") {
+  const noteId = kind === "status" && typeof payload.commentary_id === "string" && payload.commentary_id;
+  if ((kind === "status" && !noteId) || kind === "heartbeat") {
     return current;
   }
 
@@ -269,6 +292,16 @@ export function applyLiveStreamEvent(
         };
 
   const chunk = String(payload.delta || payload.text || payload.content || payload.chunk || "");
+  if (noteId) {
+    const last = base.parts.at(-1);
+    if (last?.kind === "status" && last.payload?.commentary_id === noteId) {
+      base.parts[base.parts.length - 1] = { ...last, content: (last.content || "") + chunk, created_at: ts };
+    } else if (chunk) {
+      base.parts.push({ kind: "status", part_id: `note-${noteId}`, created_at: ts,
+        payload: { commentary_id: noteId }, content: chunk });
+    }
+    return base;
+  }
   const toolName = String(payload.tool_name || payload.tool || "");
   const input = payload.input as Record<string, unknown> | undefined;
   const command = String(payload.command || payload.cmd || input?.command || input?.cmd || "").slice(0, 240);
@@ -358,7 +391,8 @@ export function parseTurnPartsMap(
           ),
           text: String(item.text || payload.text || preview),
           tool_name: String(item.tool_name || payload.tool_name || payload.tool || ""),
-          status: String(payload.tool_outcome || item.status || payload.status || item.state || "completed"),
+          status: String(payload.tool_outcome || item.status || payload.status || item.state
+            || (item.kind === "tool_use" ? "committed" : "completed")),
           state: String(item.state || item.status || "completed"),
           command: String(item.command || payload.command || payload.cmd || ""),
           file_path: String(item.file_path || payload.file_path || payload.path || ""),
@@ -563,15 +597,8 @@ export function buildRenderedTurns(
         merged[existingIdx] = {
           ...existing,
           state: "streaming",
-          content: liveStream.text || existing.content,
-          parts: liveStream.parts.length
-            ? coalesceProcessParts([
-                ...existing.parts,
-                ...liveStream.parts.filter(
-                  (lp) => !existing.parts.some((ep) => ep.part_id === lp.part_id),
-                ),
-              ])
-            : existing.parts,
+          content: existing.content.startsWith(liveStream.text) ? existing.content : liveStream.text,
+          parts: liveStream.parts.length ? mergeActivity(existing.parts, liveStream.parts) : existing.parts,
         };
       }
     } else {
@@ -581,6 +608,7 @@ export function buildRenderedTurns(
         role: "assistant",
         content: liveStream.text,
         ts: liveStream.updatedAt || liveStream.startedAt,
+        startedAt: liveStream.startedAt,
         state: "streaming",
         backend: liveStream.backend,
         parts: coalesceProcessParts(liveStream.parts),
