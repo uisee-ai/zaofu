@@ -1,3 +1,4 @@
+import { lightLimitMessage } from "../FullPrdReview";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -453,6 +454,11 @@ export function MainBotPrdPanel({
               ? preview.routing_recommendation
               : preview.routing_if_approved;
             if (!rec) return null;
+            if (rec.light_conflict) {
+              return <div className="mb-prd-meta-strip" data-testid="mb-prd-routing-pill">
+                {zh ? "建议使用完整 PRD 工作流" : "Full PRD workflow recommended"} · {lightLimitMessage(rec.light_conflict, zh)}
+              </div>;
+            }
             const light = rec.flow_topology === "light";
             const fast = !light && rec.recommended_prd_readiness === "approved";
             const acCount = rec.extracted_ac_count || 0;

@@ -69,11 +69,7 @@ def build_flow_submit_preview(
             "artifact_refs": [str(intake_path)],
         }
     request_id = str(manifest.get("request_id") or _request_id_from_path(intake_path))
-    # Intake/matrix artifacts are durable request inputs and may intentionally
-    # live in the project tree.  Submit preflight and preview are runtime
-    # projections: rewriting them on every submit must not dirty a project and
-    # block its subsequent ship.  Keep explicit --output as the caller's
-    # deliberate escape hatch, otherwise place them under the configured state.
+    # Keep runtime projections in the configured state directory to avoid dirtying the ship target.
     config = load_config(config_path)
     state_dir = _state_dir_for_config(config_path, config)
     projection_dir = state_dir / "artifacts" / "workflow" / request_id
@@ -172,11 +168,8 @@ def build_flow_submit_preview(
                 allow_missing_env=allow_missing_env,
             )
     elif request_projection and flow_parameters and _normalize_request_kind(flow_kind or str(manifest.get("kind") or "")) == "prd":
-        from zf.runtime.workflow_controller_candidate import materialize_controller_candidate
-        effective_config_path = materialize_controller_candidate(
-            base_path=config_path.resolve(), request_id=request_id,
-            short_spec={"flow_family": "PrdFlow", "parameters": dict(flow_parameters)},
-        )
+        from zf.runtime.full_prd_review import prd_candidate
+        effective_config_path = prd_candidate(config_path, state_dir, request_projection, flow_parameters)
         if effective_config_path != config_path.resolve():
             report = build_flow_preflight_report(
                 effective_config_path, flow_kind="prd", intake_path=intake_path,
@@ -185,6 +178,10 @@ def build_flow_submit_preview(
     resolved_kind = _normalize_request_kind(
         flow_kind or str(manifest.get("kind") or report.get("flow_kind") or "")
     )
+    if resolved_kind == "prd" and task_id:
+        from zf.runtime.light_prd_admission import check_preview_task
+        if conflict := check_preview_task(load_config(effective_config_path), state_dir, task_id):
+            request_blockers.append(conflict)
     if resolved_kind == "auto":
         from zf.runtime.workflow_request_routing import unresolved_route_blocker
         request_blockers.append(unresolved_route_blocker())
@@ -333,7 +330,7 @@ def build_flow_submit_preview(
                 synthesis_result_ref=synthesis_result_ref,
                 preflight={
                     **_public_preflight_report(report),
-                    "blockers": blockers,
+                    "status": status, "blockers": blockers,
                     "resolved_pattern_id": resolved_pattern_id,
                 },
                 flow_kind=resolved_kind,

@@ -70,6 +70,7 @@ def prd_revisions(events: Iterable[ZfEvent], project_id: str, thread_id: str) ->
                 workflow_plan_event_id=body.get("workflow_plan_event_id", ""),
                 matched_routes=body.get("matched_routes") or [],
                 workflow_plan_warning=body.get("workflow_plan_warning") or "",
+                full_prd_recommended=bool(body.get("full_prd_recommended")),
             )
     latest = max((n for n, row in rows.items() if not row["withdrawn"]), default=0)
     for n, row in rows.items():

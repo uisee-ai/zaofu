@@ -633,6 +633,7 @@ export interface MainBotPrdRevisionSummary {
     actor?: string;
     matched_routes?: string[];
     workflow_plan_warning?: string;
+    full_prd_recommended?: boolean;
     workflow_paused?: boolean;
     workflow_deferred?: boolean;
   } | null;
@@ -660,6 +661,10 @@ export interface MainBotThreadPrdList {
 }
 
 export interface MainBotPrdRoutingRecommendation {
+  light_conflict?: {
+    message: string; criteria_count: number; max_acceptance_criteria?: number;
+    scope_count: number; max_scope_files?: number;
+  };
   flow_topology?: string;
   schema_version?: string;
   recommended_prd_readiness?: "approved" | "raw" | string;

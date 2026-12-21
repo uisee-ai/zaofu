@@ -25,6 +25,12 @@ from zf.runtime.workflow_requests import load_workflow_request, workflow_request
 
 def prepare_control_inputs(service: Any, payload: dict) -> dict:
     """Resolve task-backed intake under the workflow mutation lock."""
+    if "prepare_full_prd" in payload:
+        if payload["prepare_full_prd"] is not True or payload.get("prepare_workflow") is not True:
+            raise ValueError("Full PRD requires explicit workflow preparation")
+        from zf.runtime.full_prd_review import prepare_full_prd
+
+        return prepare_full_prd(service, payload)
     if payload.get("prepare_issue_flow") is True:
         from zf.runtime.issue_handoff import issue_preparation
 

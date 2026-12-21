@@ -1,6 +1,7 @@
 import { QuickDelivery } from "./QuickDelivery";
 import { useRef, useState, type ReactNode } from "react";
 import { GitBranch } from "lucide-react";
+import { FullPrdReview } from "../FullPrdReview";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { deferMainBotPrd, rematchMainBotPrd } from "../../api/mainBotClient";
 import { MainBotInteractionCards } from "./MainBotInteractionCards";
@@ -119,7 +120,9 @@ export function useChatReviews({
       <PrdReceipt projectId={scope.projectId} doc={doc} onOpen={onOpen}/>
       {approval?.workflow_paused && !runs.some(run => run.task_id === task)
         && !history.items.some(row => row.task_id === task && (row.run_id || row.status === "submitted")) && <small role="status">{t("A newer requirement is under review. Launch paused.")}</small>}
-      {canRematch && <div className="mb-review-receipt">
+      {canRematch && approval.full_prd_recommended
+        && <FullPrdReview key={scope.projectId + "/" + task} projectId={scope.projectId} taskId={task} enabled={!stale}/>}
+      {canRematch && !approval.full_prd_recommended && <div className="mb-review-receipt">
         <small>{approval.workflow_plan_warning || t(approval.workflow_deferred ? "Route selection deferred" : "No matching workflow")}</small>
         <button type="button" className="mb-btn-ghost mb-btn-sm" data-testid="mb-rematch"
           onClick={() => void changeRoute(doc, false)} disabled={action.busy}>

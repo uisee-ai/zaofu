@@ -223,6 +223,11 @@ def workflow_route_catalog(config: Any | None) -> dict[str, Any]:
                 if field != "objective"
             ]
         route["flow_topology"] = route_flow_topology(config, route)
+        if route["flow_topology"] == "light" and route.get("kind") == "prd":
+            from zf.runtime.light_prd_admission import light_prd_limits
+
+            if limits := light_prd_limits(config):
+                route["single_task_limits"] = limits
         route["execution_policy"] = route_execution_policy(
             config, route, digest=policy_digest,
         )

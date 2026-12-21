@@ -94,6 +94,10 @@ def workflow_route_task_eligibility_error(
     task: Task,
 ) -> str:
     """Reject route/task combinations that cannot pass apply preflight."""
+    from zf.runtime.light_prd_admission import task_light_conflict
+
+    if conflict := task_light_conflict(route.get("single_task_limits") or {}, task):
+        return conflict["message"]
 
     if (
         str(route.get("family") or "") == "research"

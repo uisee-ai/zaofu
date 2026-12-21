@@ -1286,6 +1286,25 @@ export function getWorkflowGraph(projectId?: string): Promise<WorkflowGraph> {
   return requestJson<WorkflowGraph>(`${projectPrefix(projectId)}/workflow/graph`);
 }
 
+export interface PrdAdmission {
+  task_id: string;
+  task_contract_digest: string;
+  prior_terminal_event_id: string;
+  request_id: string;
+  prepared?: boolean;
+  criteria_count: number;
+  scope_count: number;
+  max_acceptance_criteria?: number;
+  max_scope_files?: number;
+}
+
+export function getPrdAdmission(projectId: string, taskId: string, signal: AbortSignal) {
+  return requestJson<{ review: PrdAdmission | null }>(
+    `${projectPrefix(projectId)}/tasks/${encodeURIComponent(taskId)}/prd-admission`,
+    { bypassCache: true, signal },
+  );
+}
+
 export function getWorkflowRequests(projectId?: string, signal?: AbortSignal): Promise<WorkflowRequestsPage> {
   return requestJson<WorkflowRequestsPage>(
     `${projectPrefix(projectId)}/workflow-requests`,

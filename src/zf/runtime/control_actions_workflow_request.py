@@ -581,7 +581,7 @@ class WorkflowRequestActionsMixin:
             requested_by=self.actor,
             reason=_required_text(payload, "reason") or "workflow request proposal",
             allow_missing_env=bool(payload.get("allow_missing_env")),
-            flow_parameters={k: payload[k] for k in ("prd_readiness", "plan_mode", "skip_scan", "change_surface", "plan_review") if k in payload},
+            flow_parameters={k: payload[k] for k in ("prd_readiness", "plan_mode", "skip_scan", "change_surface", "plan_review", "prepare_full_prd") if k in payload},
             project_root=self.project_root,
         )
         ready = preview.get("status") != "STOP"

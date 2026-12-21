@@ -257,6 +257,15 @@ def build_main_bot_workflow_preview(
                 else {}
             ) or {}
             params_in = payload.get("parameters") if isinstance(payload.get("parameters"), dict) else {}
+            errors = [str(item.get("message") or item.get("kind")) for item in proposal.get("blockers") or []
+                      if isinstance(item, dict) and item.get("severity") == "STOP"]
+            if (not submitted and bound_task and wf_req.get("kind") == "prd"
+                    and proposal.get("change_mode") != "config_change"):
+                from zf.runtime.light_prd_admission import check_preview_task
+
+                if conflict := check_preview_task(config, state_dir, bound_task):
+                    if conflict["message"] not in errors:
+                        errors.append(conflict["message"])
             return redact_obj({
                 "schema_version": WORKFLOW_PREVIEW_SCHEMA_VERSION,
                 "ok": True,
@@ -283,8 +292,8 @@ def build_main_bot_workflow_preview(
                 "short_flow_spec": short_flow,
                 "can_prepare_request": False,
                 "supports_preview_review": True,
-                "preflight": "ready",
-                "preflight_errors": [],
+                "preflight": "preflight_blocked" if errors else "ready",
+                "preflight_errors": errors,
             })
         return {"ok": False, "reason": "Workflow request no longer available"}
 

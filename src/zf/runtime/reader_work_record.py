@@ -16,6 +16,33 @@ from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 from zf.runtime.workflow_operation import operation_request_hash, reduce_workflow_operations
 
 
+def _reader_transport_dispatch(child_events: list, operation: dict, actor: str) -> str:
+    """Follow only kernel deliveries of this exact call back to the admitted dispatch."""
+    from zf.runtime.reader_respawn_continuation import reader_dispatch_call_identity
+
+    newer = None
+    for event in reversed(child_events):
+        data = event.payload
+        identity = reader_dispatch_call_identity(data)
+        nested = data.get("payload") or {}
+        if (event.type != "fanout.child.dispatched" or event.origin != "kernel"
+                or not data.get("run_id") or data.get("role_instance") != actor
+                or data.get("operation_id") != operation["operation_id"]
+                or identity.get("workflow_run_id") != operation["workflow_run_id"]
+                or nested.get("attempt_id") != operation["active_attempt_id"]
+                or nested.get("request_hash") != operation["request_hash"]
+                or identity.get("request_hash") != operation["request_hash"]):
+            break
+        if newer and (newer.causation_id != event.id or newer.payload["retry_of_run_id"] != data["run_id"]):
+            break
+        if data["run_id"] == operation["dispatch_id"]:
+            return child_events[-1].payload["run_id"]
+        if not data.get("retry_of_run_id") or data.get("dispatch_id") != data["run_id"]:
+            break
+        newer = event
+    raise ValueError("Reader checkpoint child delivery is stale")
+
+
 def reader_work_record_binding(
     state_dir: Path, events: list, operation: dict[str, Any], actor: str,
 ) -> tuple[dict[str, Any], dict[str, Any], Path]:
@@ -62,21 +89,13 @@ def reader_work_record_binding(
     child_events = [e for e in events if e.type in {
         "fanout.child.dispatched", "fanout.child.completed", "fanout.child.failed",
     } and e.payload.get("fanout_id") == fanout_id and e.payload.get("child_id") == child_id]
-    latest = child_events[-1] if child_events else None
-    expected = {"operation_id": operation["operation_id"], "role_instance": actor,
-                "run_id": operation["dispatch_id"]}
-    nested = (latest.payload.get("payload") or {}) if latest is not None else {}
-    if (latest is None or latest.type != "fanout.child.dispatched" or latest.origin != "kernel"
-            or any(not value or latest.payload.get(key) != value for key, value in expected.items())
-            or nested.get("attempt_id") != operation["active_attempt_id"]
-            or nested.get("request_hash") != operation["request_hash"]
-            or ("request_hash" in latest.payload and latest.payload["request_hash"] != operation["request_hash"])):
-        raise ValueError("Reader checkpoint child delivery is stale")
+    dispatch_id = _reader_transport_dispatch(child_events, operation, actor)
+    latest = child_events[-1]
     rows = [r for r in TaskAttemptStore(state_dir / "task_attempts.json").current_rows()
             if r.get("operation_id") == operation["operation_id"] and r.get("instance_id") == actor]
     row = rows[0] if len(rows) == 1 else {}
     expected_attempt = {"run_id": operation["workflow_run_id"], "task_id": operation["task_id"],
-                        "dispatch_id": operation["dispatch_id"], "instance_id": actor}
+                        "dispatch_id": dispatch_id, "instance_id": actor}
     try:
         expiry = datetime.fromisoformat(row["lease_expires_at"])
         valid_lease = expiry.tzinfo is not None and expiry > datetime.now(timezone.utc)
@@ -84,7 +103,8 @@ def reader_work_record_binding(
         valid_lease = False
     if (row.get("status") != "sent" or not row.get("attempt_id") or not row.get("lease_id") or not valid_lease
             or any(row.get(k) != v for k, v in expected_attempt.items())
-            or latest.payload.get("lease_id") != row["lease_id"]):
+            or latest.payload.get("lease_id") != row["lease_id"]
+            or (dispatch_id != operation["dispatch_id"] and latest.payload.get("attempt_id") != row["attempt_id"])):
         raise ValueError("Reader checkpoint requires the current sent and unexpired transport lease")
     scratch = Path(str(request.get("result_scratch_ref") or ""))
     if scratch.is_absolute() or ".." in scratch.parts or not scratch.name:
@@ -97,7 +117,7 @@ def reader_work_record_binding(
     binding = {
         "workflow_run_id": operation["workflow_run_id"], "task_id": operation["task_id"],
         "operation_id": operation["operation_id"], "attempt_id": manifest["attempt_id"],
-        "dispatch_id": operation["dispatch_id"], "canonical_attempt_id": row["attempt_id"],
+        "dispatch_id": dispatch_id, "canonical_attempt_id": row["attempt_id"],
         "lease_id": row["lease_id"], "actor": actor, "workdir": str(workdir),
         "manifest_digest": canonical_json_sha256(manifest), "request_hash": operation["request_hash"],
         "record_scope": "reader_result_scratch", "result_scratch_ref": str(scratch),

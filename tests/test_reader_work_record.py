@@ -258,3 +258,26 @@ def test_reader_checkpoint_cannot_hide_run_lifecycle(tmp_path, status):
     with pytest.raises(ValueError, match="Run is not running"):
         publish(values, request_id="after-stop")
     assert current_work_record(state, log.read_all(), manifest, "verify-1")["status"] == "unavailable"
+
+
+def test_retry_uses_current_transport_lease_with_original_reader_input(tmp_path):
+    values = reader(tmp_path)
+    state, log, runtime, op, manifest, _, _, _ = values
+    original = next(e for e in log.read_all() if e.type == "fanout.child.dispatched")
+    runtime.event_writer.emit("run.started", payload={"workflow_run_id": "run-durable"})
+    closed = runtime.event_writer.emit("provider.turn.closed", actor="verify-1", payload={
+        "backend": "codex", "turn_id": "retry", "provider_status": "completed",
+    })
+    runtime.run_once(events=[closed])
+    retry = next(e for e in reversed(log.read_all()) if e.type == "fanout.child.dispatched")
+    assert retry.payload["retry_of_run_id"] == original.payload["run_id"]
+    assert retry.payload["lease_id"] != original.payload["lease_id"]
+    result = publish(values)
+    binding = hydrate_sidecar_ref(state, result["work_record_ref"]).payload["binding"]
+    assert binding["dispatch_id"] == retry.payload["run_id"]
+    assert binding["lease_id"] == retry.payload["lease_id"]
+    assert binding["attempt_id"] == op["active_attempt_id"] == manifest["attempt_id"]
+    assert current_work_record(state, log.read_all(), manifest, "verify-1")["status"] == "bound"
+    runtime.event_writer.emit("fanout.child.dispatched", payload=original.payload)
+    with pytest.raises(ValueError):
+        publish(values, request_id="superseded")

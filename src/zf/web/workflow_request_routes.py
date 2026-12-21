@@ -376,6 +376,13 @@ def build_workflow_request_router(
             status_code=200,
         )
 
+    @router.get("/api/projects/{project_id}/tasks/{task_id}/prd-admission")
+    def project_prd_admission(project_id: str, task_id: str) -> JSONResponse:
+        from zf.runtime.full_prd_review import full_prd_review
+
+        context = resolve(project_id)
+        return JSONResponse({"review": full_prd_review(context.state_dir, context.config, task_id)})
+
     @router.get("/api/projects/{project_id}/workflow-requests/{request_id}")
     def project_workflow_request_detail(project_id: str, request_id: str) -> JSONResponse:
         return read_workflow_request_detail(project_id, request_id)

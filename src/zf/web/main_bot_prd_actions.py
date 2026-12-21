@@ -34,7 +34,20 @@ def prd_turn_guidance(context: dict[str, Any], profile: str) -> list[str]:
     if (profile not in _PRD_PROFILES or context.get("operation_kind") != "kanban_turn"
             or context.get("plan_response") or context.get("plan_discussion")):
         return []
+    routes = (context.get("workflow_route_catalog") or {}).get("routes") or []
+    hints = []
+    for route in routes:
+        limits = route.get("single_task_limits") or {}
+        if route.get("kind") == "prd" and route.get("flow_topology") == "light" and limits:
+            hints.append(
+                f"Light PRD admits a single task with these blocking limits: {limits}. "
+                "Group related examples under one verifiable criterion when appropriate. "
+                "Keep every requested behavior and existing acceptance ID. If the scope exceeds "
+                "a limit, retain the full PRD for multi-task planning. Never drop or merge independent "
+                "requirements to fit Light."
+            )
     return [
+        *hints,
         "In Main Agent chat, only when the operator explicitly asks to generate or revise a reviewable PRD "
         "and requirements are clear, respond with just one JSON object "
         '{"prd_draft":{"source_quote":"verbatim request from this turn","title":"...","markdown":"full PRD",'

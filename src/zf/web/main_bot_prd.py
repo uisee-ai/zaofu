@@ -140,7 +140,8 @@ def _extract_summary(markdown: str, title: str, supplied: str = "") -> str:
         paragraphs: list[str] = []
         for line in prose.splitlines():
             s = line.strip()
-            if not s or s.startswith(("#", ">", "```")) or s == "---" or _PRD_ROUTING_FIELD.match(s):
+            if (not s or s.startswith(("#", ">", "```")) or s == "---" or _PRD_ROUTING_FIELD.match(s)
+                    or re.match(r"^\*\*(?:类型|状态|type|status)[:：]?\*\*(?:\s|[:：])", s, re.I)):
                 if paragraphs:
                     break
                 continue
@@ -408,10 +409,27 @@ def _hydrate_prd_doc(
     return doc, markdown, int(hydrated.byte_count)
 
 
-def _prd_routing(markdown: str, config: ZfConfig | None, *, approved: bool) -> dict[str, Any]:
+def _prd_routing(markdown: str, config: ZfConfig | None, *, approved: bool, task: Task | None = None) -> dict[str, Any]:
     policy = recommend_prd_routing(markdown, prd_approved=approved)
     metadata = flow_metadata_for(config, "prd")
     if metadata.get("flow_kind") == "prd" and metadata.get("topology") == "light":
+        from zf.runtime.light_prd_admission import light_prd_conflict, light_prd_limits
+
+        limits = light_prd_limits(config)
+        # A draft can be previewed before its file declaration is validated at approval.
+        declarations = _scope_declarations(markdown)
+        scope = list(dict.fromkeys(re.findall(r"`([^`]+)`", declarations[0]))) if len(declarations) == 1 else []
+        if task:
+            conflict = light_prd_conflict(limits, task.contract.acceptance_criteria, task.contract.scope)
+        else:
+            conflict = light_prd_conflict(limits, _extract_acceptance_criteria(markdown), scope)
+        if conflict:
+            # Scan and review policy belong to the registered candidate at configuration review.
+            for key in ("recommended_plan_role", "recommended_plan_review", "recommended_skip_scan"):
+                policy.pop(key, None)
+            policy.update(flow_topology="fanout", recommended_plan_mode="full",
+                          light_conflict=conflict, reason=conflict["message"])
+            return policy
         policy.update(flow_topology="light", recommended_skip_scan=True, recommended_skip_flow_discovery=True,
                       reason="Light PRD dispatches one task directly to implementation, Verify and Judge.")
         for key in ("recommended_plan_mode", "recommended_plan_role", "recommended_plan_review"):
@@ -526,11 +544,15 @@ def _select_owner_role(config: ZfConfig | None) -> str:
     return "planner"
 
 
-def _light_write_scope(markdown: str, root: Path) -> list[str]:
-    """Honor an explicit literal file list. The source document is a read input."""
-    declarations = re.findall(
+def _scope_declarations(markdown: str) -> list[str]:
+    return re.findall(
         r"(?mi)^[ \t]*(?:[-*] )?(?:Allowed files[：:]|允许修改的文件仅为)[ \t]*(.*)$", markdown,
     )
+
+
+def _light_write_scope(markdown: str, root: Path) -> list[str]:
+    """Honor an explicit literal file list. The source document is a read input."""
+    declarations = _scope_declarations(markdown)
     if not declarations:
         return []  # Inherit the approved target root, as for CLI Light requests.
     if len(declarations) != 1 or not re.fullmatch(
@@ -699,8 +721,10 @@ def approve_main_bot_prd(
     workflow_preview: dict[str, Any] = {}
     matched_routes: list[str] = []
     route_blockers: list[str] = []
-    routing_rec = _prd_routing(markdown, config, approved=True)
-    if auto_match_workflow and config is not None:
+    routing_rec = _prd_routing(markdown, config, approved=True, task=bound_task)
+    if auto_match_workflow and routing_rec.get("light_conflict"):
+        workflow_plan_warning = routing_rec["reason"]
+    elif auto_match_workflow and config is not None:
         catalog = workflow_route_catalog(config)
         routes = list(catalog.get("routes") or [])
         plan_options: list[dict[str, Any]] = []
@@ -863,6 +887,7 @@ def approve_main_bot_prd(
             "workflow_plan_event_id": workflow_plan_event_id,
             "matched_routes": matched_routes,
             "workflow_plan_warning": workflow_plan_warning,
+            "full_prd_recommended": bool(routing_rec.get("light_conflict") and auto_match_workflow),
         }),
     )
     return {

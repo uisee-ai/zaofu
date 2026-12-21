@@ -3,6 +3,7 @@ import { ArrowRight, GitPullRequestArrow } from "lucide-react";
 import { postAction } from "../../api/client";
 import type { Task } from "../../api/types";
 import { textValue } from "../../app/shared";
+import { FullPrdReview } from "../FullPrdReview";
 import { IssueFlowReview } from "./IssueFlowReview";
 
 interface Props {
@@ -24,7 +25,11 @@ export function TaskFollowup({ task, projectId, contract, actionReady, onOpenTas
   const snapshot = textValue(contract.handoff_snapshot_ref);
   const digest = textValue(contract.handoff_context_digest);
   const done = task.status === "done";
-  if (!parent && !done && !snapshot) return null;
+  if (!parent && !done && !snapshot) {
+    return projectId && contract.product_contract_ref && ["todo", "ready", "blocked", "backlog"].includes(task.status)
+      ? <FullPrdReview key={projectId + "/" + task.id} projectId={projectId} taskId={task.id} enabled={actionReady}/>
+      : null;
+  }
   async function submit() {
     if (!projectId || !actionReady || pending || !ticket.trim() || !title.trim()) return;
     setPending(true);

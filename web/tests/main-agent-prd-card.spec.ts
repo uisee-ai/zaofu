@@ -328,3 +328,44 @@ test("Ask keeps the chat draft and requires a separate decision to register a PR
   expect(writes).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+test("an oversized approved PRD prepares one bound review without starting or rematching", async ({ page }) => {
+  const { errors, writes } = await installUiFixture(page);
+  const project_id = "ui-review";
+  const thread_id = "orders";
+  const doc = {
+    revision: 1, title: "Cart totals", artifact_ref: "cart-1", artifact_digest: "sha256:cart-1",
+    approval_state: "approved", source_path: "docs/prd/cart.md",
+    approval: { task_id: "T-2", approval_event_id: "approved", full_prd_recommended: true, matched_routes: [] },
+  };
+  await page.route("**/main-bot/overview*", route => route.fulfill({ json: {
+    project_id, conversation_id: "kanban-agent:ui-review", default_thread_id: thread_id, counts: {},
+    child_activities: [], git_hooks: {}, threads: [{ thread_id, title: "Orders", bucket: "active" }],
+  } }));
+  await page.route("**/main-bot/threads/*/prd", route => route.fulfill({ json: {
+    project_id, thread_id, latest_revision: 1, latest: doc, approval_state: "approved", revisions: [doc],
+  } }));
+  await page.route("**/tasks/T-2/prd-admission", route => route.fulfill({ json: { review: {
+    task_id: "T-2", task_contract_digest: "digest", prior_terminal_event_id: "", request_id: "full-cart",
+    criteria_count: 13, max_acceptance_criteria: 8, scope_count: 5, max_scope_files: 4,
+  } } }));
+  const prepared: unknown[] = [];
+  await page.route("**/actions/workflow-request", route => {
+    prepared.push(route.request().postDataJSON().payload);
+    return route.fulfill({ json: { ok: true, request_id: "full-cart", status: "proposed" } });
+  });
+  await page.goto("/?project=ui-review&page=chat");
+  const card = page.getByTestId("full-prd-review");
+  await expect(card).toContainText("13 acceptance criteria (limit 8)");
+  await expect(card).toContainText("5 files (limit 4)");
+  await expect(page.getByTestId("mb-rematch")).toHaveCount(0);
+  expect(prepared).toHaveLength(0);
+  await card.getByRole("button", { name: "Prepare full plan" }).click();
+  await expect(card.getByRole("link")).toHaveAttribute("href", /page=workflows&project=ui-review&request=full-cart/);
+  expect(prepared).toEqual([{
+    task_id: "T-2", task_contract_digest: "digest", prior_terminal_event_id: "",
+    prepare_workflow: true, prepare_full_prd: true,
+  }]);
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});

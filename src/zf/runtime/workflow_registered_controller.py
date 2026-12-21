@@ -346,6 +346,16 @@ def assemble_controller(
     bind_verification_checkpoint(documents, flow["spec"].get("stageTeams") or {}, template)
     from zf.runtime.workflow_approval_requirements import validate_approval_requirements
     approval = validate_approval_requirements(parameters, requirement)
+    if (flow["kind"] == "PrdFlow" and entry["topology"] == "fanout"
+            and flow_metadata_for(base_config, "prd").get("topology") == "light"):
+        # Adding planning must not widen provider access or discard project admission limits.
+        spec.setdefault("runtime", {})["provider_home"] = copy.deepcopy(base["runtime"]["provider_home"])
+        workflow = spec.setdefault("workflow", {})
+        workflow.setdefault("work_units", {})["split_quality"] = copy.deepcopy(
+            base["workflow"]["work_units"]["split_quality"]
+        )
+        if base_config.workflow.plan_approval_enabled:
+            workflow["plan_approval"] = True
     if approval.get("plan") == "required":
         spec.setdefault("workflow", {})["plan_approval"] = True
     # Freeze the profile closure in the candidate so private validation and
