@@ -27,7 +27,8 @@ def checkout(tmp_path):
     root = tmp_path / "source with spaces"
     for child in ("tools", ".venv/bin", "web/dist"):
         (root / child).mkdir(parents=True)
-    for name in ("install.sh", "tools/install_config.py", "tools/install_herdr.py", "tools/remove_install.py"):
+    for name in ("install.sh", "tools/install_config.py", "tools/install_herdr.py",
+                 "tools/install_fetch.py", "tools/install_user.py", "tools/remove_install.py"):
         shutil.copy(ROOT / name, root / name)
     (root / "web/dist/index.html").write_text("test")
     (root / "pyproject.toml").write_text('[project]\nname = "zaofu"\n')
@@ -109,7 +110,8 @@ def test_noninteractive_requires_intent_and_cloud_has_no_host_effects(checkout):
 
 
 def test_installer_interface_and_helpers_are_english():
-    for name in ("install.sh", "tools/install_config.py", "tools/install_herdr.py", "tools/remove_install.py"):
+    for name in ("install.sh", "tools/install_config.py", "tools/install_herdr.py",
+                 "tools/install_fetch.py", "tools/install_user.py", "tools/remove_install.py"):
         assert (ROOT / name).read_text().isascii(), name
 
 
@@ -290,3 +292,119 @@ def test_managed_yaml_not_rewritten_or_enrolled(checkout):
 def test_invalid_cli_arguments_fail_without_changes(checkout, argument, value):
     assert run(checkout, "--yes", argument, value).returncode != 0
     assert not calls(checkout)
+
+
+def test_user_cli_is_idempotent_and_removed_only_if_owned(checkout):
+    root, env = checkout
+    link = Path(env["HOME"]) / ".local/bin/zf"
+    for _ in range(2):
+        result = run(checkout, "--yes", "--no-start", "--skip-deps")
+        assert result.returncode == 0, result.stderr
+        assert link.is_symlink() and link.resolve() == root / ".venv/bin/zf"
+    assert "PATH" in result.stdout
+    assert run(checkout, "remove", "--yes").returncode == 0
+    assert not link.is_symlink()
+
+
+def test_existing_user_command_is_never_overwritten(checkout):
+    _, env = checkout
+    link = Path(env["HOME"]) / ".local/bin/zf"
+    link.parent.mkdir(parents=True)
+    link.write_text("other checkout")
+    assert run(checkout, "--yes", "--no-start").returncode == 0
+    assert run(checkout, "remove", "--yes").returncode == 0
+    assert link.read_text() == "other checkout"
+
+
+@pytest.mark.parametrize("tool", ["uv", "npm"])
+def test_transient_download_recovers_before_build_and_launch(checkout, tool):
+    root, env = checkout
+    executable(Path(env["PATH"].split(":")[0]) / tool, f"""
+echo "{tool} $*" >> "$CALLS"
+if [[ ! -f "$CALLS.failed" ]]; then
+  touch "$CALLS.failed"
+  echo 'read ECONNRESET' >&2
+  exit 152
+fi
+""")
+    result = run(checkout, "--yes")
+    assert result.returncode == 0, result.stderr
+    assert "2/3" in result.stderr
+    history = calls(checkout)
+    assert history.count("uv sync") == (2 if tool == "uv" else 1)
+    assert history.count(" ci ") == (2 if tool == "npm" else 1)
+    assert history.count(" run build") == history.count("launcher") == 1
+
+
+@pytest.mark.parametrize("reason,attempts", [("ETIMEDOUT", 3), ("Exit handler never called!", 3), ("EINTEGRITY", 1)])
+def test_failed_download_is_bounded_and_does_not_start_services(checkout, reason, attempts):
+    _, env = checkout
+    executable(Path(env["PATH"].split(":")[0]) / "npm",
+               f'echo "npm $*" >> "$CALLS"\necho "{reason}" >&2\nexit 42')
+    result = run(checkout, "--yes")
+    assert result.returncode == 42
+    assert calls(checkout).count(" ci ") == attempts
+    assert "launcher" not in calls(checkout) and " run build" not in calls(checkout)
+    assert not (Path(env["HOME"]) / ".local/bin/zf").exists()
+
+
+def test_explicit_mirror_keeps_lock_and_checks_hashes(checkout):
+    result = run(checkout, "--yes", "--pypi-mirror", "https://packages.example/simple")
+    assert result.returncode == 0, result.stderr
+    history = calls(checkout)
+    assert "uv export --locked" in history
+    assert "uv pip install --require-hashes" in history and "--only-binary :all:" in history
+    assert "https://packages.example/simple" in history
+    assert history.index("uv pip install") < history.index("uv sync --locked")
+
+
+@pytest.mark.parametrize("options", [
+    ("--pypi-mirror", "http://mirror.example/simple"),
+    ("--pypi-mirror", "https://name:private@mirror.example/simple"),
+    ("--autostart", "--mode", "observed"),
+    ("--autostart", "--host", "0.0.0.0"),
+])
+def test_invalid_install_options_are_rejected_before_mutation(checkout, options):
+    result = run(checkout, "--yes", *options)
+    assert result.returncode != 0 and "private" not in result.stdout + result.stderr
+    assert not calls(checkout)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="systemd user units require Linux")
+def test_login_activation_is_opt_in_and_owned_by_checkout(checkout):
+    root, env = checkout
+    units = Path(env["HOME"]) / ".config/systemd/user"
+    workspace = Path(env["HOME"]) / 'test "%h$USER"'
+    args = ("--yes", "--skip-deps", "--no-start", "--port", "18008", "--workspace-home", str(workspace))
+    assert run(checkout, *args).returncode == 0
+    assert not units.exists()
+    for _ in range(2):
+        result = run(checkout, *args, "--autostart")
+        assert result.returncode == 0, result.stderr
+    unit, = units.glob("zaofu-*.service")
+    enabled = units / "default.target.wants" / unit.name
+    assert enabled.resolve() == unit.resolve()
+    body = unit.read_text()
+    assert "--skip-deps" in body and "18008" in body and "%%h$$USER" in body
+    assert "--autostart" not in body and "--no-start" not in body
+    assert run(checkout, "remove", "--workspace-home", str(workspace), "--yes").returncode == 0
+    assert not unit.is_symlink() and not enabled.is_symlink()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="systemd user units require Linux")
+def test_replaced_user_links_are_preserved_on_uninstall(checkout):
+    _, env = checkout
+    home = Path(env["HOME"])
+    units = home / ".config/systemd/user"
+    args = ("--yes", "--skip-deps", "--no-start", "--autostart")
+    assert run(checkout, *args).returncode == 0
+    unit, = units.glob("zaofu-*.service")
+    command = home / ".local/bin/zf"
+    for link in (unit, command):
+        link.unlink()
+        link.symlink_to(home / "another-checkout")
+    refused = run(checkout, *args)
+    assert refused.returncode != 0 and "preserved" in refused.stderr
+    assert run(checkout, "remove", "--yes").returncode == 0
+    assert all(os.readlink(link) == str(home / "another-checkout") for link in (unit, command))
+    assert not (units / "default.target.wants" / unit.name).is_symlink()

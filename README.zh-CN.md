@@ -86,7 +86,7 @@ Codex 或 Claude Code。
 远程节点可通过 `ssh -L 8001:127.0.0.1:8001 user@your-node` 转发默认端口。
 
 ```bash
-./install.sh --mode standalone                 # 非交互安装本地版本
+./install.sh --yes                             # 无人值守安装本地版本
 ./install.sh --yes --no-start                   # 只安装，不启动服务
 ./install.sh --mode standalone --skip-deps --port 8002  # 复用已有依赖和构建
 ./install.sh --help                            # 查看全部选项
@@ -94,7 +94,9 @@ Codex 或 Claude Code。
 
 用 `--workspace-home /path/to/workspace` 自定义数据目录；可信网络内需要直连时传
 `--host 0.0.0.0`。重复安装保留配置和数据，不会替换已有服务。服务运行在用户 tmux
-会话中，机器重启后需重新运行安装器。
+会话中，默认手动重启。Linux 本地模式可加 `--autostart`，在下次 systemd 用户会话启动时自动运行。
+
+安装器会保留已有同名命令，空闲时创建 `~/.local/bin/zf`。依赖下载遇到网络中断时自动重试。需要使用镜像时，通过 `--pypi-mirror` 指定可信 HTTPS simple 索引，下载的包仍须通过锁文件校验。详见[安装指南](docs/manual/getting-started/install.md)。
 
 ### 将本地节点注册到 Controller
 

@@ -17,6 +17,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.fixture
 def removal(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / "tools"))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     spec = importlib.util.spec_from_file_location("remove_install", ROOT / "tools/remove_install.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -34,17 +37,22 @@ def removal(tmp_path, monkeypatch):
             out = f"{os.getpid()} 0 pytest\n"
             if state["owned"]:
                 out += f"900001 1 bash\n900002 900001 {root}/.venv/bin/python -m zf web\n"
+            if state.get("root_server") and state["owned"]:
+                out += f"900005 1 tmux: server ({root}/.venv/bin/zf web)\n"
             if state["busy"]:
                 out += f"900003 1 {root}/.venv/bin/zf start\n"
         elif argv[1] == "list-sessions":
-            out = f"$2\tother-service\t/other/checkout\t/other/workspace\n"
+            if not state.get("root_server") or state.get("shared_server"):
+                out = "$2\tother-service\t/other/checkout\t/other/workspace\n"
             if state["owned"]:
                 out += f"$1\tzf-web-8003\t{root}\t{home}\n"
         elif argv[1] == "list-panes":
+            if state.get("shared_server"):
+                out += "$2\t900006\t900005\t/other/checkout\n"
             if state["owned"]:
-                out += f"$1\t900001\t{root}\n"
+                out += f"$1\t900001\t900005\t{root}\n"
             if state["foreign"]:
-                out += f"$3\t900004\t{root}\n"
+                out += f"$3\t900004\t900005\t{root}\n"
         elif argv[1] == "kill-session":
             state["killed"].append(argv[-1])
             state["owned"] = False
@@ -163,3 +171,38 @@ def test_active_terminal_in_custom_state_directory_blocks_removal(removal, tmp_p
     with pytest.raises(ValueError, match="Stop CLI"):
         apply(removal)
     assert_intact(removal)
+
+
+@pytest.mark.parametrize("protected", [False, True])
+def test_removal_checks_state_in_multi_document_source_config(removal, protected):
+    _, root, _, state = removal
+    docs = list(yaml.safe_load_all((ROOT / "zf.yaml").read_text(encoding="utf-8")))
+    config = next(doc for doc in docs if doc.get("kind") == "ZfConfig")
+    for source in config["spec"]["profile_sources"]:
+        (root / source).parent.mkdir(parents=True, exist_ok=True)
+        (root / source).write_bytes((ROOT / source).read_bytes())
+    if protected:
+        config["spec"]["project"]["state_dir"] = "web/dist/data"
+    (root / "zf.yaml").write_text(yaml.safe_dump_all(docs), encoding="utf-8")
+    if protected:
+        with pytest.raises(ValueError, match="project data"):
+            apply(removal)
+        assert_intact(removal)
+    else:
+        apply(removal)
+        assert state["killed"] == ["$1"]
+        assert not (root / ".venv").exists()
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_tmux_server_using_checkout_requires_exclusive_ownership(removal, shared):
+    _, root, _, state = removal
+    state.update(root_server=True, shared_server=shared)
+    if shared:
+        with pytest.raises(ValueError, match="Process 900005"):
+            apply(removal)
+        assert_intact(removal)
+    else:
+        apply(removal)
+        assert state["killed"] == ["$1"]
+        assert not (root / ".venv").exists()

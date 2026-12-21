@@ -24,11 +24,46 @@ cd zaofu
 | cloud | 提示前往门户注册、申请云端实例，本机不安装 | 由 Controller 审核和创建实例 |
 | remove | 停止当前源码安装拥有的服务，移除依赖环境和构建产物 | 不自动注销 Controller 身份 |
 
-脚本会安装缺少的 uv、Herdr 到 `~/.local/bin`，缺少或低于 22 的 Node.js 到
-`~/.local/share/zaofu/node`，使用 `uv sync --locked`、`npm ci` 和生产 Web 构建。
-Node 下载使用官方 SHA256 清单验证；uv 遵循[官方安装机制](https://docs.astral.sh/uv/getting-started/installation/)，
-不修改 shell profile。缺少 Python 3.11+ 时由 uv 管理项目解释器。不会调用 sudo、修改系统包、
-安装开机服务或复制其他机器的模型登录。后续直接调用 uv 时可将 `~/.local/bin` 加入 PATH。
+The installer downloads missing uv and Herdr into `~/.local/bin` and installs
+Node.js 22 under `~/.local/share/zaofu/node` when required. It checks the Node
+SHA256 manifest, uses the official uv bootstrap, runs `uv sync --locked` and
+`npm ci`, and builds the Dashboard. It never modifies a shell profile or
+requires sudo. Install and authenticate provider CLIs separately.
+
+### Unattended downloads and recovery
+
+Run `./install.sh --yes` from the checkout. A network interruption can trigger
+up to three attempts per dependency command, in addition to the tool's own
+transport retries. Slow downloads report elapsed time and package cache size.
+The build, service launch and Controller enrollment are never retried by this
+mechanism. On failure, fix the cause, keep the uv and npm caches and repeat the
+same command. Keep `UV_CACHE_DIR` and `npm_config_cache` consistent across runs
+if you override them. Use `--skip-deps` only with a complete, trusted build.
+
+For slow PyPI routes choose a trusted HTTPS simple index explicitly, for example
+`./install.sh --yes --pypi-mirror https://mirrors.aliyun.com/pypi/simple`.
+The installer exports pinned dependencies from the existing lockfile and
+accepts only compatible binary wheels matching its hashes. The mirror applies
+to these wheels. Python itself, project build tools, Node.js, Herdr and npm
+still require their normal download sources. Remove the option if your mirror
+lacks a compatible wheel. Never pass credentials in the URL.
+
+### User command and optional login startup
+
+The installer publishes a symlink at `~/.local/bin/zf` when that name is free.
+Use `export PATH="$HOME/.local/bin:$PATH"` if needed. An existing unrelated
+command is preserved. You can always run `.venv/bin/zf` in the checkout.
+
+On Linux with systemd, use `./install.sh --yes --autostart` for a standalone
+loopback Dashboard. The optional user unit starts when the next systemd user
+manager enters its default target, typically at login. This does not enable
+lingering, change system services or require rebooting. Use `--no-start` as
+well to defer the first launch. The unit reuses the workspace, host, port,
+virtual environment and build without fetching packages. Keep the checkout
+and its virtual environment in place. Use the same XDG configuration directory
+for removal. A checkout with an existing unit refuses conflicting settings.
+Removal deletes only links pointing to this checkout, including the user CLI
+and login unit. Stop active project runtimes and terminals first.
 
 Web Terminal 的 Herdr 随安装一起准备：首次下载固定
 [Herdr 0.9.5](https://github.com/herdrdev/herdr/releases/tag/v0.9.5)，核对固定的官方 SHA256，
@@ -101,7 +136,7 @@ observed 只增加观测，不获得执行限额等全面托管权限。全面�
 - 重复安装保留 Workspace、配置、安装身份和 Provider 登录。不会拉取新源码、清理数据或覆盖配置。
 - 默认不替换已有 tmux 会话或占用端口的服务；启动冲突会返回非零。`--no-start` 适合只更新依赖和构建。
 - Web 使用 `zf-web-<port>`，observed Connector 使用 `zf-controller-<port>`；均是用户 tmux 会话，
-  不提供开机自启动。停止采集不等于注销 Controller 身份。
+  Automatic login startup is opt-in for standalone mode. Stopping collection does not revoke Controller enrollment.
 - 要更换模式或撤销纳管，沿用 `zf controller drain/unenroll`，不要删除绑定文件来绕过权限。
 - 本机断网后的 observed/managed 行为由现有 Connector 决定，安装器不实现新恢复策略。
 

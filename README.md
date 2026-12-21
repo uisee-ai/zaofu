@@ -101,7 +101,16 @@ default port with `ssh -L 8001:127.0.0.1:8001 user@your-node`.
 Use `--workspace-home /path/to/workspace` for a custom data directory and
 `--host 0.0.0.0` for direct access on a trusted network. Repeated installation
 preserves configuration and data; it does not replace an existing service.
-Services run in user tmux sessions; rerun the installer after a reboot.
+Services run in user tmux sessions. Use `./install.sh --yes` for unattended
+standalone setup. The installer links `~/.local/bin/zf` to the checkout's CLI
+if available, leaving existing commands intact. Add that directory to PATH if
+needed. To start the local Dashboard at the next Linux user login, add
+`--autostart` (systemd, standalone, loopback only).
+
+Interrupted dependency downloads retry up to three attempts and reuse the
+uv and npm caches. For slow PyPI connections, pass `--pypi-mirror` with a
+trusted HTTPS simple index. Wheels must match the hashes in `uv.lock`.
+See the [installation guide](docs/manual/getting-started/install.md) for details.
 
 ### Enroll a local node with a Controller
 
@@ -137,7 +146,8 @@ Choose **4) Remove ZaoFu**, or run from the installation's source directory:
 ```
 
 Removal stops the Dashboard/Connector services owned by this installation and
-deletes `.venv`, `web/node_modules`, and `web/dist`. Source code, projects,
+deletes `.venv`, `web/node_modules`, `web/dist`, and the checkout’s user links.
+Source code, projects,
 Workspace data, credentials, and shared uv/Node.js/Herdr installations remain.
 Stop active project runtimes and Web Terminals first; managed bindings require
 Controller release. Removal does not revoke Controller enrollment. Pass the same

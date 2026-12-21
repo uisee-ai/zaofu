@@ -163,3 +163,72 @@ test("sidebar remains usable when preference storage is blocked", async ({ page 
   await expect(page.getByRole("button", { name: "Collapse sidebar", exact: true })).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test("monitoring pages keep connection status and refresh in the rail", async ({ page }) => {
+  await installUiFixture(page);
+  const tools = page.locator(".workspace-tools");
+  const connection = page.getByRole("button", { name: "Workspace connection · Workspace connected" });
+  for (const route of ["behavior-loop", "delivery", "traces", "runs", "events"]) {
+    await page.goto("/?project=ui-review&page=" + route);
+    await expect(page.locator(`[data-page="${route}"]`)).toBeVisible();
+    await expect(connection).toBeVisible();
+    await expect(tools.getByRole("button", { name: "Search workspace" })).toBeVisible();
+    await expect(tools.getByRole("button", { name: "Toggle Terminal" })).toBeVisible();
+    await expect(tools.getByRole("button")).toHaveCount(2);
+    await expect(tools).not.toContainText(/synced|Workspace connected|Reconnecting/i);
+  }
+  await connection.click();
+  await expect(page.getByRole("region", { name: "Dashboard data status" })
+    .getByRole("button", { name: "Refresh workspace" })).toBeVisible();
+});
+
+test("chat keeps workspace tools in one header and a single connection control", async ({page}) => {
+  await installUiFixture(page);
+  await page.route("**/main-bot/overview*", route => route.fulfill({json:{
+    project_id:"ui-review", default_thread_id:"orders", conversation_id:"kanban-agent:ui-review",
+    threads:[], counts:{}, child_activities:[], git_hooks:{},
+  }}));
+  await page.goto("/?project=ui-review&page=chat");
+  const header = page.getByTestId("mb-thread-header");
+  const status = page.getByRole("button", {name:/Workspace connection/});
+  const launch = page.getByRole("button", {name:"Search workspace", exact:true});
+  const composer = page.getByRole("textbox", {name:"Message ZaoFu"});
+  const search = page.getByTestId("cmd-palette-input");
+  await expect(header).toBeVisible();
+  await expect(page.locator(".topbar")).toHaveCount(0);
+  await expect(header.getByRole("button", {name:"Toggle Terminal"})).toBeVisible();
+  await expect(header.locator(".workspace-tools .lucide-refresh-cw")).toHaveCount(0);
+  await expect(header.locator(".mb-diff-branch-label")).toHaveCount(0);
+  await expect(status).toHaveCount(1);
+  await status.click();
+  const refresh = page.getByRole("button", {name:"Refresh workspace", exact:true});
+  await expect(refresh).toBeVisible();
+  await Promise.all([
+    page.waitForRequest(request => request.url().includes("/health/summary")), refresh.click(),
+  ]);
+  await refresh.press("Escape");
+  await expect(status).toBeFocused();
+  await page.route("**/projects/ui-review/search?*", route => route.fulfill({json:{
+    query:"Aerial", tasks:[{id:"A-805", title:"Aerial view", status:"pending"}], events:[], traces:[],
+  }}));
+  await launch.click();
+  await expect(search).toBeFocused();
+  await search.fill("Aerial");
+  await search.press("Enter");
+  await expect(page.getByRole("dialog").getByText(/Aerial view/)).toBeVisible();
+  await expect(page).toHaveURL(/page=chat/);
+  await search.press("Escape");
+  await expect(launch).toBeFocused();
+  await composer.fill("Retain this draft");
+  await composer.press("Control+k");
+  await expect(search).toBeFocused();
+  await search.press("Escape");
+  await expect(composer).toBeFocused();
+  await expect(composer).toHaveValue("Retain this draft");
+  await page.setViewportSize({width:390, height:844});
+  await expect(launch).toHaveCount(1);
+  await expect(launch).toBeInViewport();
+  await expect(page.getByRole("button", {name:"Toggle Terminal"})).toBeInViewport();
+  await expect(page.getByTestId("mb-header-more-btn")).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});

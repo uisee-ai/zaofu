@@ -742,7 +742,7 @@
 }
 
 @container (max-width: 650px) {
-  .mb-diff-branch-label, .mb-header-left .mb-scope-pill { display: none; }
+  .mb-header-left .mb-scope-pill { display: none; }
   .mb-thread-header { gap: 4px; padding: 0 7px; }
   .mb-header-right, .mb-header-left { gap: 3px; }
   .mb-header-right .mb-diff-pill { padding: 0 6px; }
@@ -796,12 +796,18 @@
 .mb-tools-menu button:focus-visible { outline: 1px solid var(--brand); }
 
 
+.mb-thread-heading {
+  display: flex;
+  min-width: 0;
+  margin: 0;
+}
+
 .mb-header-title-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
-  max-width: 340px;
+  max-width: min(100%, 340px);
   padding: 3px 6px;
   border: 0;
   border-radius: 6px;
