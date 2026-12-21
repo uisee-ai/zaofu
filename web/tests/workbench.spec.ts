@@ -112,7 +112,8 @@ test("loads the ZaoFu workbench from FastAPI projections", async ({ page }) => {
     Math.round(el.getBoundingClientRect().width),
   );
   expect(firstColumnWidth).toBeGreaterThanOrEqual(240);
-  await expect(page.getByRole("button", { name: "Refresh" })).toBeVisible();
+  await expect(page.locator(".workspace-tools").getByRole("button", { name: /Refresh/ })).toHaveCount(0);
+  await expect(rail.getByRole("button", { name: /Workspace connection/ })).toBeVisible();
   await expect(page.locator(".side-panel")).toHaveCount(0);
   await page.keyboard.press("Control+k");
   const commands = page.getByRole("dialog", { name: "Command Palette" });

@@ -179,7 +179,7 @@ test("chat keeps workspace tools in one header and a single connection control",
   await expect(header).toBeVisible();
   await expect(page.locator(".topbar")).toHaveCount(0);
   await expect(header.getByRole("button", {name:"Toggle Terminal"})).toBeVisible();
-  await expect(page.locator(".topbar-refresh-button")).toHaveCount(0);
+  await expect(header.locator(".workspace-tools .lucide-refresh-cw")).toHaveCount(0);
   await expect(header.locator(".mb-diff-branch-label")).toHaveCount(0);
   await expect(status).toHaveCount(1);
   await status.click();

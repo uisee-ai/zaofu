@@ -2,7 +2,7 @@ import { Activity, RefreshCw, Search, Terminal, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useUiPreferences } from "../../app/UiPreferences";
 import type { ProjectHealthSummary } from "../../api/client";
-import type { connectionStatusView, toolbarMode } from "./workspaceToolbarModel";
+import type { connectionStatusView } from "./workspaceToolbarModel";
 
 const railQuery = "(max-width: 980px)";
 
@@ -18,13 +18,12 @@ export function useCompactRail() {
   return compact;
 }
 
-interface Connection {
-  status: ReturnType<typeof connectionStatusView>;
+type ConnectionStatus = ReturnType<typeof connectionStatusView>;
+
+export function WorkspaceConnection({ status, health, updatedAt, refreshing, onRefresh }: {
+  status: ConnectionStatus;
   refreshing: boolean;
   onRefresh?: () => Promise<void>;
-}
-
-export function WorkspaceConnection({ status, health, updatedAt, refreshing, onRefresh }: Connection & {
   health: ProjectHealthSummary | null;
   updatedAt?: string;
 }) {
@@ -89,8 +88,8 @@ export function WorkspaceConnection({ status, health, updatedAt, refreshing, onR
   </div>;
 }
 
-export function WorkspaceTools({ mode, status, refreshing, onRefresh, onSearch, terminalOpen, onTerminal }: Connection & {
-  mode: ReturnType<typeof toolbarMode>;
+export function WorkspaceTools({ monitorStatus, onSearch, terminalOpen, onTerminal }: {
+  monitorStatus?: ConnectionStatus;
   onSearch: () => void;
   terminalOpen: boolean;
   onTerminal: () => void;
@@ -105,13 +104,9 @@ export function WorkspaceTools({ mode, status, refreshing, onRefresh, onSearch, 
       <span>{searchLabel}</span>
       <kbd aria-hidden>{shortcut}</kbd>
     </button>
-    {mode !== "quiet" && onRefresh && <div className="topbar-runtime-cluster">
-      {mode === "monitor" && <span className="monitor-connection" title={t(status.title)}>{t(status.label)}</span>}
-      <button className="topbar-tool-button topbar-refresh-button" type="button" disabled={refreshing}
-        aria-label={t("Refresh")} title={t("Refresh workspace")} onClick={() => void onRefresh()}>
-        <RefreshCw size={16} strokeWidth={1.9} aria-hidden />
-      </button>
-    </div>}
+    {monitorStatus && <span className="monitor-connection" title={t(monitorStatus.title)}>
+      {t(monitorStatus.label)}
+    </span>}
     <span className="topbar-tool-separator" aria-hidden />
     <button type="button" className="topbar-tool-button topbar-terminal-button topbar-terminal-launch"
       aria-label={t("Toggle Terminal")} aria-pressed={terminalOpen}

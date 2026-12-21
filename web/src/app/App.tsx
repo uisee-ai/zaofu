@@ -1,5 +1,5 @@
 import { WorkspaceConnection, WorkspaceTools, useCompactRail } from "../components/workspace/WorkspaceToolbar";
-import { connectionStatusView, toolbarMode } from "../components/workspace/workspaceToolbarModel";
+import { connectionStatusView, showsMonitorStatus } from "../components/workspace/workspaceToolbarModel";
 import { CloudCheckFailed, CloudStart, canStartCloudProject } from "../components/workspace/CloudStart";
 import { configureDashboardSession, localWebActionToken, normalizeWebActionToken, watchDashboardLogin } from "../api/dashboardLaunch.js";
 import { useInboxPendingCount } from "./useInboxPendingCount";
@@ -1979,7 +1979,6 @@ export function App() {
     archived: projectHealth?.runtime_state === "archived",
     setupRequired: Boolean(activeProject && !activeProjectReady),
   });
-  const mode = toolbarMode(page);
   const chatHeader = page === "chat" && projectToolsAvailable;
   const retryConnection = liveState === "degraded" || liveState === "reconnecting" || Boolean(error);
   async function refreshWorkspace() {
@@ -1995,9 +1994,9 @@ export function App() {
     setRefreshing(true);
     try { await refresh(); } finally { setRefreshing(false); }
   }
-  const workspaceTools = <WorkspaceTools mode={mode} status={topbarStatus}
+  const workspaceTools = <WorkspaceTools
+    monitorStatus={projectToolsAvailable && showsMonitorStatus(page) ? topbarStatus : undefined}
     onSearch={() => setCommandOpen(true)}
-    refreshing={refreshing} onRefresh={projectToolsAvailable ? refreshWorkspace : undefined}
     terminalOpen={terminalOpen} onTerminal={() => {
       if (selectProjectForTool()) setTerminalOpen(value => !value);
     }} />;

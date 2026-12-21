@@ -62,7 +62,6 @@
   background: var(--brand-subtle);
   color: var(--brand-strong);
 }
-.workspace-tools .topbar-tool-button:disabled { cursor: wait; opacity: .65; }
 .monitor-connection { font-size: var(--text-12); }
 .workspace-connection { display: flex; }
 .rail-heading-actions { gap: 3px; }
@@ -234,7 +233,7 @@
   .connection-trigger :is(.status-loading,.status-reconnecting) .connection-dot {
     animation: workspace-pulse 1.6s ease-in-out infinite;
   }
-  :is(.workspace-tools,.workspace-connection) button:disabled svg { animation: workspace-spin 1s linear infinite; }
+  .connection-refresh:disabled svg { animation: workspace-spin 1s linear infinite; }
 }
 @keyframes workspace-pulse { 50% { opacity: .4; } }
 @keyframes workspace-spin { to { transform: rotate(360deg); } }

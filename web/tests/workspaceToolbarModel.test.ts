@@ -1,14 +1,11 @@
-import { connectionStatusView, toolbarMode } from "../src/components/workspace/workspaceToolbarModel.js";
+import { connectionStatusView, showsMonitorStatus } from "../src/components/workspace/workspaceToolbarModel.js";
 import type { Snapshot } from "../src/api/types.js";
 
-for (const page of ["chat", "channels", "settings"] as const) {
-  if (toolbarMode(page) !== "quiet") throw new Error("Unexpected refresh control on " + page);
-}
-for (const page of ["board", "project", "task", "workflows"] as const) {
-  if (toolbarMode(page) !== "refresh") throw new Error("Missing refresh control on " + page);
+for (const page of ["chat", "channels", "settings", "board", "project", "task", "workflows"] as const) {
+  if (showsMonitorStatus(page)) throw new Error("Unexpected stream status on " + page);
 }
 for (const page of ["traces", "behavior-loop", "observability", "delivery-trace", "runs"] as const) {
-  if (toolbarMode(page) !== "monitor") throw new Error("Missing stream status on " + page);
+  if (!showsMonitorStatus(page)) throw new Error("Missing stream status on " + page);
 }
 
 const active = {

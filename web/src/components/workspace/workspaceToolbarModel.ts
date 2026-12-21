@@ -1,12 +1,8 @@
 import type { LiveState, PageId } from "../../app/sharedTypes";
 import type { Snapshot } from "../../api/types";
 
-export function toolbarMode(page: PageId) {
+export function showsMonitorStatus(page: PageId) {
   switch (page) {
-    case "chat":
-    case "channels":
-    case "settings":
-      return "quiet";
     case "behavior-loop":
     case "traces":
     case "observability":
@@ -18,9 +14,9 @@ export function toolbarMode(page: PageId) {
     case "runs":
     case "events":
     case "fanouts":
-      return "monitor";
+      return true;
     default:
-      return "refresh";
+      return false;
   }
 }
 

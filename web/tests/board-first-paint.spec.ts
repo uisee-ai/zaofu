@@ -1,5 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
 
+async function refreshWorkspace(page: Page) {
+  const connection = page.getByRole("button", { name: /Workspace connection/ });
+  await connection.click();
+  const panel = page.getByRole("region", { name: "Dashboard data status" });
+  await panel.getByRole("button", { name: /^(Refresh workspace|Retry connection)$/ }).click();
+  await connection.click();
+  await expect(panel).toHaveCount(0);
+}
+
 function snapshot(project: string, title = `Task ${project}`) {
   return { seq: 10, generated_at: "2026-10-26T00:00:00Z", project: { project_id: project, name: project, root: "/fixture", state_dir: "/fixture/state" },
     tasks: [{ id: `TASK-${project}`, title, status: "in_progress", assigned_to: "dev-1", retry_count: 0, priority: 2, kanban_column: "in_progress" }],
@@ -190,7 +199,7 @@ test("Board preserves stored tasks on projection errors and rejects late bootstr
     await page.getByRole("button", { name: "Tasks", exact: true }).click();
     await expect(page.locator(".board-grid")).toContainText("Stored b");
     release();
-    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await refreshWorkspace(page);
     await expect(page.locator(".board-grid")).toContainText("Stored b");
     await expect(page.locator(".board-grid")).not.toContainText("Stored a");
     await expect(page.getByTestId("board-tasks-loading-details")).toBeVisible();
@@ -294,7 +303,7 @@ test("Board displays before workspace and health, and late health cannot restore
     await expect(page.getByText("Loading board…", { exact: true })).toHaveCount(0);
     releaseWorkspace();
     revision = 2;
-    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await refreshWorkspace(page);
     await expect(page.locator(".board-grid")).toContainText("Revision 2");
     releaseHealth();
     await page.getByRole("button", { name: /Workspace connection/ }).click();
@@ -319,7 +328,7 @@ test("project switch and delayed Board refresh keep the current project's task",
     await expect(page.locator(".board-grid")).toContainText("Task a");
     await expect(page.getByLabel("Project", { exact: true })).toHaveValue("a");
     hold = true;
-    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await refreshWorkspace(page);
     await expect.poll(() => seen).toBe(true);
     await page.getByLabel("Project", { exact: true }).selectOption("b");
     await page.getByRole("button", { name: "Tasks", exact: true }).click();
@@ -348,6 +357,8 @@ test("Overview keeps its summary cards while using the body-free task snapshot",
   page.on("request", req => { if (req.url().includes("/snapshot/")) paths.push(new URL(req.url()).pathname); });
   await page.goto("/?project=a&page=project");
   await expect(page.locator(".overview-metrics .workspace-stat")).toHaveCount(5);
+  await expect(page.locator(".workspace-tools").getByRole("button")).toHaveCount(2);
+  await expect(page.locator(".workspace-tools .lucide-refresh-cw")).toHaveCount(0);
   await expect(page.locator(".overview-metrics .workspace-stat").filter({ hasText: "Work Queue" }).locator("strong")).toHaveText("1");
   expect(paths.length).toBeGreaterThan(0);
   expect(paths.every(path => path.endsWith("/snapshot/board"))).toBe(true);
@@ -397,7 +408,9 @@ test("Observability keeps its metrics and refreshes through its scoped snapshot"
   await expect(traceCount).toHaveText("1");
   await expect(page.locator(".projection-summary-grid")).toContainText("25%");
   revision = 2;
-  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(page.locator(".workspace-tools .monitor-connection")).toBeVisible();
+  await expect(page.locator(".workspace-tools").getByRole("button")).toHaveCount(2);
+  await refreshWorkspace(page);
   await expect(traceCount).toHaveText("2");
   await expect(page.locator(".projection-summary-card")).toHaveCount(6);
   expect(paths.length).toBeGreaterThanOrEqual(2);
