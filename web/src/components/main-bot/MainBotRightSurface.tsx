@@ -1,4 +1,4 @@
-import { ProjectHtmlPreview } from "./ProjectHtmlPreview";
+import { FileWorkspacePane } from "./FileWorkspacePane";
 import { HtmlPreviewFrame } from "./HtmlPreviewFrame";
 import { ChatToolsMenu } from "./ChatToolsMenu";
 import type { PrdQuote } from "../prd/prdReadingModel";
@@ -16,7 +16,6 @@ import {
   ListChecks,
   Code2,
   Eye,
-  FileCode2,
   FileText,
   FolderSearch,
   GitBranch,
@@ -36,7 +35,6 @@ import {
   listMainBotFiles,
   previewMainBotHtml,
   putMainBotMemory,
-  readMainBotFile,
   undoMainBotMemory,
   type MainBotCheckpoint,
   type MainBotMemoryResponse,
@@ -163,7 +161,6 @@ export function MainBotRightSurface({
   // Files tab state
   const [fileQuery, setFileQuery] = useState("");
   const [fileList, setFileList] = useState<Array<{ path: string; size: number; kind: string }>>([]);
-  const [filePreview, setFilePreview] = useState<{ path: string; content: string; lines: number; truncated: boolean } | null>(null);
   const [filesLoading, setFilesLoading] = useState(false);
 
   // Checkpoints state
@@ -194,16 +191,17 @@ export function MainBotRightSurface({
   }, [memory, memoryDirty]);
 
   useEffect(() => {
-    if (!projectId) return;
+    if (!projectId || activeTab !== "files") return;
+    let cancelled = false;
     const timer = window.setTimeout(() => {
       setFilesLoading(true);
       void listMainBotFiles(projectId, fileQuery.trim(), 80, checkoutId)
-        .then((res) => setFileList(res.items || []))
-        .catch(() => setFileList([]))
-        .finally(() => setFilesLoading(false));
+        .then((res) => { if (!cancelled) setFileList(res.items || []); })
+        .catch(() => { if (!cancelled) setFileList([]); })
+        .finally(() => { if (!cancelled) setFilesLoading(false); });
     }, 150);
-    return () => window.clearTimeout(timer);
-  }, [projectId, fileQuery, checkoutId]);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [projectId, fileQuery, checkoutId, activeTab]);
 
   // Auto-run HTML preview sanitization when previewSourceHtml updates
   useEffect(() => {
@@ -235,15 +233,6 @@ export function MainBotRightSurface({
       cancelled = true;
     };
   }, [projectId, previewSourceHtml]);
-
-  const openFile = async (path: string) => {
-    try {
-      const res = await readMainBotFile(projectId, path, checkoutId);
-      setFilePreview(res);
-    } catch {
-      setFilePreview({ path, content: "(Unable to read file)", lines: 0, truncated: false });
-    }
-  };
 
   const handleSaveMemory = async () => {
     setMemorySaving(true);
@@ -385,80 +374,10 @@ export function MainBotRightSurface({
           />
         </section>
 
-        {/* 2. FILES TAB */}
-        <section
-          className="mb-surface-pane"
-          hidden={activeTab !== "files"}
-          data-testid="mb-pane-files"
-        >
-          <div className="mb-pane-toolbar">
-            <input
-              type="search"
-              className="mb-inline-input"
-              placeholder={t("Filter workspace files…")}
-              value={fileQuery}
-              onChange={(e) => setFileQuery(e.target.value)}
-            />
-          </div>
-          {filePreview ? (
-            <div className="mb-file-preview-box">
-              <div className="mb-file-preview-head">
-                <span className="mono">{filePreview.path}</span>
-                {!filePreview.truncated && <ProjectHtmlPreview key={JSON.stringify([projectId, checkoutId, filePreview.path])}
-                  projectId={projectId} checkoutId={checkoutId} path={filePreview.path} expected={filePreview.content} />}
-                <div className="mb-row-actions">
-                  <button
-                    type="button"
-                    className="mb-btn-primary mb-btn-sm"
-                    onClick={() => onAttachFileToComposer(filePreview.path)}
-                  >
-                    <Plus size={12} /> {t("Attach @")}{filePreview.path.split("/").pop()}
-                  </button>
-                  <button
-                    type="button"
-                    className="mb-btn-ghost mb-btn-sm"
-                    onClick={() => setFilePreview(null)}
-                  >
-                    {t("Back")}
-                  </button>
-                </div>
-              </div>
-              <pre className="mb-code-block mono">{filePreview.content}</pre>
-            </div>
-          ) : (
-            <div className="mb-file-list">
-              {filesLoading && !fileList.length ? (
-                <p className="mb-empty-note">{t("Scanning project files…")}</p>
-              ) : fileList.length ? (
-                fileList.map((f) => (
-                  <div key={f.path} className="mb-file-row">
-                    <button
-                      type="button"
-                      className="mb-file-open-btn"
-                      onClick={() => void openFile(f.path)}
-                    >
-                      <FileCode2 size={13} />
-                      <span className="mono">{f.path}</span>
-                    </button>
-                    <ProjectHtmlPreview key={JSON.stringify([projectId, checkoutId, f.path])}
-                      projectId={projectId} checkoutId={checkoutId} path={f.path} />
-                    <button
-                      type="button"
-                      className="mb-icon-btn"
-                      title={t("Attach @file to Composer")}
-                      aria-label={`Attach ${f.path}`}
-                      onClick={() => onAttachFileToComposer(f.path)}
-                    >
-                      <Plus size={13} />
-                    </button>
-                  </div>
-                ))
-              ) : (
-                <p className="mb-empty-note">{t("No files match filter.")}</p>
-              )}
-            </div>
-          )}
-        </section>
+        {activeTab === "files" && (
+          <FileWorkspacePane key={review.scope} files={fileList} loading={filesLoading} query={fileQuery}
+            onQuery={setFileQuery} onAttach={onAttachFileToComposer} onClose={onClose} />
+        )}
 
         {/* 3. CHECKPOINTS TAB */}
         <section
@@ -495,7 +414,7 @@ export function MainBotRightSurface({
                     <span className="mb-muted">{t(relativeTimeShort(chk.created_at))}</span>
                   </div>
                   <div className="mb-checkpoint-meta mono">
-                    <span>{t("tree")} {chk.tree_sha.slice(0, 8)}</span>
+                    {chk.tree_sha && <span>{t("tree")} {chk.tree_sha.slice(0, 8)}</span>}
                     <span>·</span>
                     <span>{chk.branch || "HEAD"}</span>
                   </div>

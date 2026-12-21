@@ -1,7 +1,7 @@
-import { ProjectHtmlPreview } from "./ProjectHtmlPreview";
+import { TurnDiffContext } from "./TurnDiffSummary";
 import { formatDateTime } from "../../lib/uiPreferences.js";
-import { useRef, useState } from "react";
-import { Check, FileCode2, GitBranch, RefreshCw, Send, X } from "lucide-react";
+import { useContext, useRef, useState } from "react";
+import { Plus, Eye, Check, FileCode2, GitBranch, RefreshCw, Send, X } from "lucide-react";
 import { mbFetch } from "../../api/mainBotClient";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { isCurrentNote, type ReviewView } from "./reviewModel";
@@ -18,7 +18,7 @@ interface Props {
   onAttachFile: (path: string) => void;
 }
 
-const short = (value: string) => value.slice(0, 8);
+const short = (value = "") => value.slice(0, 8);
 
 export function IndependentTests({ review, view }: { review: Review; view: ReviewView }) {
   const { t } = useUiPreferences();
@@ -147,6 +147,7 @@ function Lines({ review, view, onAdd }: Pick<Props, "review" | "onAdd"> & { view
 }
 
 export function MainBotReviewPane({ review, notes, onAdd, onRemove, onAttach, onAttachFile }: Props) {
+  const workspace = useContext(TurnDiffContext)?.files;
   const { t } = useUiPreferences();
   const { diff: view, loading, selected, select, error } = review;
   const stale = notes.some((note) => !isCurrentNote(note, review.projectId, review.threadId, view));
@@ -204,16 +205,20 @@ export function MainBotReviewPane({ review, notes, onAdd, onRemove, onAttach, on
         <IndependentTests review={review} view={view} />
         {view.files.length > 0 && <div className="mb-diff-files-strip">
           {view.files.map((file) => <span key={file.path} className="mb-reviewed-file">
-            <button type="button" className="mb-diff-file-pill"
-            title={t("Attach file")} onClick={() => onAttachFile(file.path)}>
-            <FileCode2 size={12} /><span className="mono">{file.path}</span>
-            <span className="mb-stat-add">+{file.additions}</span>
-            <span className="mb-stat-del">-{file.deletions}</span>
+            <button type="button" className="mb-diff-file-pill" title={t("View changes")}
+              onClick={e => workspace?.open({ path: file.path, comparison: selected, tree: view.target_tree,
+                blob: file.preview_blob, mode: "diff" }, e.detail >= 2)}>
+              <FileCode2 size={12} /><span className="mono">{file.path}</span>
+              <span className="mb-stat-add">+{file.additions}</span>
+              <span className="mb-stat-del">-{file.deletions}</span>
             </button>
-            {file.preview_blob && !view.stale && (
-              <ProjectHtmlPreview key={JSON.stringify([review.projectId, view.checkout_id, file.preview_blob])} projectId={review.projectId} checkoutId={view.checkout_id}
-                path={file.path} blob={file.preview_blob} />
-            )}
+            {file.preview_blob && !view.stale && <button type="button" data-testid="mb-project-preview"
+              className="mb-btn-ghost mb-btn-sm" onClick={e => workspace?.open({ path: file.path,
+                comparison: selected, tree: view.target_tree, blob: file.preview_blob, mode: "preview" }, e.detail >= 2)}>
+              <Eye size={14} />{t("Preview")}
+            </button>}
+            <button type="button" className="mb-icon-btn" aria-label={t("Attach file") + " " + file.path}
+              title={t("Attach file")} onClick={() => onAttachFile(file.path)}><Plus size={14} /></button>
           </span>)}
         </div>}
         {view.truncated && <div role="status">{t("Only part of this diff is shown.")}</div>}

@@ -26,14 +26,23 @@ const readingPlugins = [...safePlugins.slice(0, -1), documentCatalogs, defaultRe
 // hardener in place for every navigable link, including external URLs.
 function fileReferences() {
   return (tree: Root) => {
-    const visit = (node: Root | RootContent) => {
+    const visit = (node: Root | RootContent, parent?: string) => {
+      if (node.type === "element" && node.tagName === "code" && parent !== "a" && parent !== "pre"
+          && node.children.length === 1 && node.children[0].type === "text") {
+        const value = node.children[0].value;
+        if (localDocumentLink(value)?.ref.anchor) {
+          node.tagName = "a";
+          node.properties = { href: "/#preview", "data-preview-path": value };
+          return;
+        }
+      }
       if (node.type === "element" && node.tagName === "a") {
         const href = node.properties.href;
         if (typeof href === "string" && !href.startsWith("/") && localDocumentLink(href)) {
           node.properties = { href: "/#preview", "data-preview-path": href };
         }
       }
-      if ("children" in node) node.children.forEach(visit);
+      if ("children" in node) node.children.forEach(child => visit(child, node.type === "element" ? node.tagName : undefined));
     };
     visit(tree);
   };
@@ -67,7 +76,7 @@ function useThrottledValue<T>(value: T, ms: number): T {
 function FileReference({ item, children }: { item: PreviewItem; children: ReactNode }) {
   const open = useContext(ReferencePreviewContext);
   return <button type="button" className="agent-inline-button" title="Preview file"
-    onClick={() => open?.(item)}>{children}</button>;
+    onClick={e => open?.(item, e.detail >= 2)}>{children}</button>;
 }
 
 const RichMarkdownText = memo(function RichMarkdownText({

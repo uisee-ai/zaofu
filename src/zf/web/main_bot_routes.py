@@ -764,13 +764,17 @@ def build_main_bot_router(
     @router.get("/api/projects/{project_id}/main-bot/files")
     def get_files(project_id: str, q: str = "", limit: int = 80, checkout_id: str = "") -> JSONResponse:
         ctx = resolve_ctx(project_id)
-        return JSONResponse({"items": list_workspace_files(checkout_path(ctx.project_root, checkout_id), query=q, limit=limit)})
+        return JSONResponse({"items": list_workspace_files(
+            checkout_path(ctx.project_root, checkout_id), query=q, limit=limit, state_dir=ctx.state_dir,
+        )})
 
     @router.get("/api/projects/{project_id}/main-bot/file")
     def get_file(project_id: str, path: str = "", checkout_id: str = "") -> JSONResponse:
         ctx = resolve_ctx(project_id)
         try:
-            return JSONResponse(read_workspace_file(checkout_path(ctx.project_root, checkout_id), path))
+            return JSONResponse(read_workspace_file(
+                checkout_path(ctx.project_root, checkout_id), path, state_dir=ctx.state_dir,
+            ))
         except FileNotFoundError:
             raise HTTPException(404, "file not found") from None
 

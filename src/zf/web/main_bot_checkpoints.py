@@ -423,15 +423,26 @@ def workspace_git_diff(project_root: Path, *, base_ref: str = "", exclude_prefix
     }
 
 
-def list_workspace_files(project_root: Path, *, query: str = "", limit: int = 80) -> list[dict[str, Any]]:
+def list_workspace_files(
+    project_root: Path, *, query: str = "", limit: int = 80, state_dir: Path | None = None,
+) -> list[dict[str, Any]]:
     """Fast file listing for `@file` autocomplete and Right File Explorer (respects .gitignore)."""
     cwd = Path(project_root).resolve()
-    res = _git(cwd, "ls-files", "--cached", "--others", "--exclude-standard", timeout=5.0)
+    state = state_dir.resolve() if state_dir else None
+    excluded = state if state and state.is_relative_to(cwd) else None
+    if excluded == cwd:
+        return []
+    paths = ["--", "."]
+    if excluded:
+        paths.append(":(exclude,literal)" + excluded.relative_to(cwd).as_posix())
+    res = _git(cwd, "ls-files", "-z", "--cached", "--others", "--exclude-standard", *paths, timeout=5.0)
     if res.returncode == 0:
-        candidates = [line.strip() for line in res.stdout.splitlines() if line.strip()]
+        candidates = [name for name in res.stdout.split("\0") if name]
     else:
         candidates = []
         for p in cwd.rglob("*"):
+            if excluded and p.is_relative_to(excluded):
+                continue
             if any(part.startswith(".") or part in {"node_modules", "__pycache__", "dist"} for part in p.relative_to(cwd).parts):
                 continue
             if p.is_file():
@@ -452,13 +463,18 @@ def list_workspace_files(project_root: Path, *, query: str = "", limit: int = 80
     return [{"path": m, "name": Path(m).name} for m in matched]
 
 
-def read_workspace_file(project_root: Path, relative_path: str) -> dict[str, Any]:
+def read_workspace_file(project_root: Path, relative_path: str, *, state_dir: Path | None = None) -> dict[str, Any]:
     """Safely read a workspace file inside project_root for Right File Surface preview."""
     root = Path(project_root).resolve()
     candidate = (root / str(relative_path or "").lstrip("/")).resolve()
-    if not candidate.is_relative_to(root) or not candidate.is_file():
+    state = state_dir.resolve() if state_dir else None
+    if (not candidate.is_relative_to(root) or not candidate.is_file()
+            or (state and state.is_relative_to(root) and candidate.is_relative_to(state))
+            or ".git" in candidate.relative_to(root).parts):
         raise FileNotFoundError(f"workspace file not found: {relative_path}")
-    raw = candidate.read_bytes()
+    with candidate.open("rb") as stream:
+        size = os.fstat(stream.fileno()).st_size
+        raw = stream.read(_MAX_FILE_PREVIEW_BYTES + 1)
     truncated = len(raw) > _MAX_FILE_PREVIEW_BYTES
     text = raw[:_MAX_FILE_PREVIEW_BYTES].decode("utf-8", errors="replace")
     # Bind the exact bytes even on HTTP workbenches that lack Web Crypto.
@@ -469,7 +485,7 @@ def read_workspace_file(project_root: Path, relative_path: str) -> dict[str, Any
     return {
         "preview_blobs": versions,
         "path": str(candidate.relative_to(root)),
-        "size_bytes": len(raw),
+        "size_bytes": size,
         "truncated": truncated,
         "content": text,
         "line_count": text.count("\n") + (1 if text else 0),

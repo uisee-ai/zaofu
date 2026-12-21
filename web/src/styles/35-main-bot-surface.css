@@ -280,26 +280,6 @@
   cursor: pointer;
 }
 
-.mb-file-open-btn span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.mb-file-preview-box {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.mb-file-preview-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: var(--text-12);
-}
-
 .mb-code-block {
   margin: 0;
   padding: 10px 12px;

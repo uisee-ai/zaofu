@@ -120,7 +120,7 @@ test("reply and change pill open the same version, scoped evidence and isolated 
   await expect(reply.getByRole("alert")).toBeVisible();
   for (const name of ["Relative","Absolute","Preview index.html"]) {
     await reply.getByRole("button", {name, exact:true}).click();
-    const dialog = page.getByRole("dialog",{name:"Sandboxed preview"});
+    const dialog = page.getByTestId("mb-file-reader");
     await expect(dialog.locator("iframe")).toHaveAttribute("sandbox","allow-scripts");
     const play = dialog.frameLocator("iframe").getByRole("button");
     // Wait for the new sandbox to paint its button before sending one real click.
@@ -129,15 +129,15 @@ test("reply and change pill open the same version, scoped evidence and isolated 
     await play.click();
     await expect(play).toHaveText("42");
     await dialog.getByRole("button",{name:"Source"}).click();
-    await expect(dialog.locator("pre")).toHaveText(content);
+    await expect(dialog.locator("code")).toHaveText(content);
     await dialog.getByRole("button",{name:"Preview",exact:true}).click();
     await expect(play).toHaveText("42");
     await page.screenshot({path:info.outputPath(name+".png")});
-    await dialog.getByRole("button",{name:"Close"}).click();
+    await page.getByRole("button",{name:"Close index.html"}).click();
   }
   stale = true;
   await reply.getByRole("button",{name:"Relative"}).click();
-  await expect(page.getByRole("dialog").getByRole("alert")).toContainText("File changed");
+  await expect(page.getByTestId("mb-file-reader").getByRole("alert")).toContainText("File changed");
   expect(reads).toBe(3);
 });
 
@@ -164,7 +164,7 @@ test("a rendered link picks up its checkpoint when the review arrives later", as
   release();
   await expect(page.getByTestId("mb-turn-changes")).toBeVisible();
   await play.click();
-  await expect(page.frameLocator("dialog iframe").getByText("Game")).toBeVisible();
+  await expect(page.getByTestId("mb-file-reader").frameLocator("iframe").getByText("Game")).toBeVisible();
 });
 
 test("live activity folds into a stable duration with tool details and preserves the final answer", async ({ page }, info) => {
@@ -407,4 +407,152 @@ test("plain replies omit work details and confirmed handoffs belong to the promp
   await expect(page.getByTestId("mb-divider-handoff")).toContainText("Context handoff · Claude → Codex");
   await expect(answer).not.toContainText(/New session|Context handoff|Worked for/);
   expect(errors).toEqual([]);
+});
+
+test("file tabs follow anchors, restore reading position and quote text without sending", async ({page}, info) => {
+  const code = Array.from({length:180}, (_, i) => "const score" + (i+1) + " = " + (i+1)).join("\n");
+  const md = "# Night Watch\n\nKeep the beacon lit.\n\n[See score](game.ts#L42)";
+  const answer = "[Open logic](game.ts#L42) · [Read notes](README.md) · [Elsewhere](misc.ts) · `game.ts#L72`";
+  const {writes,errors} = await conversation(page,"completed",false,false,answer, async () => {
+    await page.route("**/main-bot/files?*", r => r.fulfill({json:{items:[{path:"game.ts"},{path:"README.md"}]}}));
+    await page.route("**/main-bot/file?*", r => {
+      const path = new URL(r.request().url()).searchParams.get("path");
+      return r.fulfill({json:{path,content:path==="README.md" ? md : code,truncated:false}});
+    });
+    await page.route("**/main-bot/threads/*/review?*", r => r.fulfill({json:{
+      checkout_id:"primary",checkpoint_id:"",head:"1234567",workspace_tree:"tree",
+      base_tree:"base",target_tree:"tree",tests:[],checks:[],turns:[],rows:[],files:[],file_count:0,
+    }}));
+  });
+  const answerBox = page.getByTestId("mb-turn-assistant");
+  const draft = page.getByTestId("mb-composer-textarea");
+  const scope = page.getByTestId("mb-file-reader");
+  const tabs = page.locator(".mb-file-tabs");
+  await draft.fill("Please check");
+  await answerBox.getByRole("button",{name:"Open logic"}).click();
+  const current = scope.getByRole("button",{name:"Line 42",exact:true});
+  await expect(current).toBeInViewport();
+  await expect(current).toHaveAttribute("aria-pressed","true");
+  await expect(scope.locator(".hljs-keyword").first()).toHaveText("const");
+  await scope.getByRole("button",{name:"Line 43",exact:true}).click({modifiers:["Shift"]});
+  await scope.getByRole("button",{name:"Quote selection"}).click();
+  await expect(page.locator(".mb-chip-label")).toHaveText("game.ts#L42-L43");
+  await expect(page.locator(".mb-chip-label")).toHaveAttribute("title", /score42.*\n> const score43/);
+  await expect(draft).toHaveValue("Please check");
+  await tabs.getByRole("button",{name:"game.ts",exact:true}).dblclick();
+  await expect(scope.getByRole("button",{name:"Unpin tab"})).toBeVisible();
+  const scroller = scope.locator(".mb-reader-content");
+  await scroller.evaluate(node => node.scrollTop = 1900);
+  await expect.poll(() => scroller.evaluate(node=>node.scrollTop)).toBeGreaterThan(1800);
+  await answerBox.getByRole("button",{name:"Read notes"}).click();
+  await expect(scope.getByRole("heading",{name:"Night Watch"})).toBeVisible();
+  await scope.getByText("Keep the beacon lit.").selectText();
+  await scope.getByRole("button",{name:"Quote selection"}).click();
+  await expect(page.locator(".mb-chip-label").last()).toHaveAttribute("title", /Keep the beacon lit/);
+  await page.screenshot({path:info.outputPath("markdown.png")});
+  await tabs.getByRole("button",{name:"game.ts",exact:true}).click();
+  await expect.poll(() => scroller.evaluate(node=>node.scrollTop)).toBeGreaterThan(1800);
+  await tabs.getByRole("button",{name:"README.md",exact:true}).click();
+  await scope.getByRole("button",{name:"See score"}).click();
+  await expect(current).toBeInViewport();
+  await expect(current).toHaveAttribute("aria-pressed","true");
+  await page.screenshot({path:info.outputPath("source.png")});
+  await answerBox.getByRole("button",{name:"game.ts#L72",exact:true}).click();
+  const inline = scope.getByRole("button",{name:"Line 72",exact:true});
+  await expect(inline).toHaveAttribute("aria-pressed","true");
+  await expect(inline).toBeInViewport();
+  await answerBox.getByRole("button",{name:"Elsewhere"}).click();
+  await expect(tabs.getByText("README.md")).toHaveCount(0);
+  await expect(tabs.getByText("game.ts")).toBeVisible();
+  await page.getByRole("button",{name:"Expand preview"}).click();
+  await expect(draft).not.toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(draft).toBeVisible();
+  await page.getByRole("button",{name:"Browse files"}).click();
+  await page.locator(".mb-file-open-btn").filter({hasText:"README.md"}).dblclick();
+  await expect(scope.getByRole("button",{name:"Unpin tab"})).toBeVisible();
+  await page.setViewportSize({width:390,height:790});
+  await scope.getByRole("button",{name:"Source",exact:true}).click();
+  await scope.getByRole("button",{name:"Line 3",exact:true}).click();
+  await page.screenshot({path:info.outputPath("mobile.png")});
+  await scope.getByRole("button",{name:"Quote selection"}).click();
+  await expect(draft).toBeVisible();
+  await expect(page.locator(".mb-chip-label").last()).toHaveText("README.md#L3");
+  await expect(draft).toHaveValue("Please check");
+  expect(writes.filter(w=>w.path.endsWith("/chat-orchestrator"))).toHaveLength(0);
+  expect(errors).toEqual([]);
+});
+
+test("review file opens its actual before and after sources even after another edit", async ({page}, info) => {
+  const file = "cart.ts";
+  const before = "const price = 7", after = "const price = 8";
+  let liveReads = 0;
+  await conversation(page,"completed",false,false,"[Cart](cart.ts#L1)",async () => {
+    await page.route("**/main-bot/file?*", r => { liveReads++; return r.abort(); });
+    await page.route("**/main-bot/threads/*/review?*", r => {
+      const params = new URL(r.request().url()).searchParams;
+      const selected = params.get("checkpoint_id") || "";
+      return r.fulfill({json:{
+        checkout_id:"primary",checkpoint_id:selected,head:"main",workspace_tree:"newer",target_tree:"recorded",base_tree:"base",
+        stale:!!selected,tests:[],checks:[],turns:[{turn_id:"current",checkpoint_id:"before",
+          changes:{files:1,additions:1,deletions:1}}],files:[{path:file,additions:1,deletions:1}],
+        rows:[{file,kind:"del",text:"-"+before,side:"old",lineNumber:1},
+          {file,kind:"add",text:"+"+after,side:"new",lineNumber:1}],
+        file_versions: params.get("file_path")===file && selected==="before" ?
+          {path:file,before:{blob:"old",content:before},after:{blob:"new",content:after}} : undefined,
+      }});
+    });
+  });
+  const scope = page.getByTestId("mb-file-reader");
+  await page.getByTestId("mb-turn-changes").click();
+  await page.locator(".mb-diff-file-pill").filter({hasText:file}).click();
+  await expect(scope.locator(".del code")).toHaveText("-"+before);
+  await expect(scope.locator(".add code")).toHaveText("+"+after);
+  await expect(scope).toContainText("Workspace changed");
+  await page.screenshot({path:info.outputPath("diff.png")});
+  await scope.getByRole("button",{name:"Before",exact:true}).click();
+  await expect(scope.locator("code")).toHaveText(before);
+  await scope.getByRole("button",{name:"After",exact:true}).click();
+  await expect(scope.locator("code")).toHaveText(after);
+  await page.getByTestId("mb-turn-assistant").getByRole("button",{name:"Cart",exact:true}).click();
+  await expect(scope.locator("code")).toHaveText(after);
+  expect(liveReads).toBe(0);
+});
+
+test("switching files ignores late results and offers no live download for a truncated page", async ({page}) => {
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve=>{ release=resolve; });
+  const answer = "[Slow](slow.ts) · [Notes](fast.md) · [Page](large.html)";
+  let executions=0;
+  await conversation(page,"completed",false,false,answer, async () => {
+    await page.route("**/main-bot/threads/*/review?*", r=>r.fulfill({json:{
+      checkout_id:"primary",checkpoint_id:"",workspace_tree:"main",base_tree:"base",target_tree:"main",
+      turns:[],rows:[],tests:[],checks:[],files:[],
+    }}));
+    await page.route("**/main-bot/files?*", r=>r.fulfill({json:{items:[{path:"large.html"}]}}));
+    await page.route("**/main-bot/html-preview", r=>{executions++;return r.abort()});
+    await page.route("**/main-bot/file?*", async r=>{
+      const path=new URL(r.request().url()).searchParams.get("path");
+      if(path==="slow.ts") await blocked;
+      return r.fulfill({json:{path,content:path==="fast.md"?"# New note":"not current",truncated:path==="large.html"}});
+    });
+  });
+  const reply=page.getByTestId("mb-turn-assistant");
+  const pending=page.waitForResponse(r=>r.url().includes("file?path=slow.ts"));
+  const start=page.waitForRequest(r=>r.url().includes("file?path=slow.ts"));
+  await reply.getByRole("button",{name:"Slow"}).click();
+  await start;
+  await reply.getByRole("button",{name:"Notes"}).click();
+  const heading=page.getByRole("heading",{name:"New note"});
+  await expect(heading).toBeVisible();
+  release();
+  await pending;
+  await expect(heading).toBeVisible();
+  await page.getByRole("button",{name:"Browse files"}).click();
+  await page.getByTestId("mb-pane-files").getByTestId("mb-project-preview").click();
+  const scope=page.getByTestId("mb-file-reader");
+  await expect(scope.getByRole("alert")).toContainText("File changed");
+  await expect(scope.locator("iframe")).toHaveCount(0);
+  await expect(scope.getByRole("button",{name:"Download file"})).toHaveCount(0);
+  expect(executions).toBe(0);
 });

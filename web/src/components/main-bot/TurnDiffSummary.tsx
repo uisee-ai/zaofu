@@ -1,13 +1,14 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { ReferencePreviewContext, previewFileRef } from "../agent-session/referencePreview";
-import { PreviewDialog, type PreviewTarget } from "./ProjectHtmlPreview";
+import type { FileWorkspace } from "./useFileWorkspace";
 import { useDeliveries } from "./useThreadDelivery";
-import { replyFilePath } from "./replyFilePath";
+import { fileLink } from "./fileWorkspace";
 import { ChevronRight, FileDiff } from "lucide-react";
 import { useUiPreferences } from "../../app/UiPreferences";
 import type { ReviewView } from "./reviewModel";
 
 export const TurnDiffContext = createContext<{
+  files: FileWorkspace;
   turns?: ReviewView["turns"];
   checks?: ReviewView["checks"];
   root?: string;
@@ -21,29 +22,25 @@ function useReplyFile(turnId?: string) {
   const context = useContext(TurnDiffContext);
   const { t } = useUiPreferences();
   const turn = turnId && context?.turns?.find(row => row.turn_id === turnId);
-  const [file, setFile] = useState<PreviewTarget>();
   const [unavailable, setUnavailable] = useState(false);
   const id = turn ? turn.checkpoint_id : "";
-  function open(ref: string) {
-    const path = replyFilePath(ref, context?.root);
-    if (!path || !context?.checkoutId || (!id && /\.html?$/i.test(path))) {
+  function open(ref: string, keep?: boolean) {
+    const target = fileLink(ref, context?.root);
+    if (!target || !context?.checkoutId || (!id && /\.html?$/i.test(target.path))) {
       setUnavailable(true);
       return;
     }
     setUnavailable(false);
-    setFile({ projectId: context.projectId, path, checkoutId: context.checkoutId,
-      checkpoint: id ? { id, thread: context.thread, open: () => context.open(id) } : undefined });
+    context.files.open({ ...target, comparison: id }, keep);
   }
-  const dialog = unavailable ? <span role="alert">{t("File unavailable in this workspace.")}</span>
-    : file && file.projectId === context?.projectId && file.checkoutId === context.checkoutId
-      && file.checkpoint?.id === (id || undefined) && <PreviewDialog target={file} onClose={() => setFile(undefined)} />;
-  return { open, dialog };
+  const error = unavailable && <span role="alert">{t("File unavailable in this workspace.")}</span>;
+  return { open, error };
 }
 
 export function ReplyFiles({ turnId, children }: { turnId?: string; children: ReactNode }) {
-  const { open, dialog } = useReplyFile(turnId);
-  return <ReferencePreviewContext.Provider value={item => open(previewFileRef(item))}>
-    {children}{dialog}
+  const { open, error } = useReplyFile(turnId);
+  return <ReferencePreviewContext.Provider value={(item, keep) => open(previewFileRef(item) + (item.ref.anchor || ""), keep)}>
+    {children}{error}
   </ReferencePreviewContext.Provider>;
 }
 
@@ -70,7 +67,7 @@ export function TurnDiffSummary({ turnId }: { turnId?: string }) {
         </>}
         <span>{t("View changes")}</span><ChevronRight size={13} aria-hidden />
       </button>
-      {page && <button type="button" className="mb-rollup-pill" onClick={() => preview.open(page)}>
+      {page && <button type="button" className="mb-rollup-pill" onClick={e => preview.open(page, e.detail >= 2)}>
         {t("Preview")} <bdi>{page}</bdi>
       </button>}
       <div className="mb-verification">
@@ -81,7 +78,7 @@ export function TurnDiffSummary({ turnId }: { turnId?: string }) {
           ? <button type="button" className="mb-btn-ghost" onClick={delivery.openBrowser}>{t("Browser checks and evidence")}</button>
           : <span>{t("Browser · manual check required")}</span>)}
       </div>
-      {preview.dialog}
+      {preview.error}
     </div>
   );
 }

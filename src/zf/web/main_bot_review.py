@@ -208,9 +208,32 @@ def _turn_change_counts(state_dir: Path, cwd: Path, turns: list[dict[str, str]])
     return result
 
 
+def _review_source(cwd: Path, tree: str, path: str, env: dict[str, str]) -> dict[str, str] | None:
+    """Read only a regular file selected by the scoped diff. Never follow a Git symlink."""
+    entry = git_output(cwd, "ls-tree", "-lz", tree, "--", ":(literal)" + path, env=env)
+    if not entry:
+        return None
+    info, _, name = entry.removesuffix("\0").partition("\t")
+    mode, kind, blob, size = info.split()
+    if name != path or mode not in ("100644", "100755") or kind != "blob" or int(size) > 200_000:
+        return None
+    # --batch adds a record terminator, preserving even a missing final newline
+    # when git_output removes that terminator.
+    try:
+        record = git_output(cwd, "cat-file", "--batch", env=env, stdin=(blob + "\n").encode())
+    except RuntimeError:
+        return None
+    header, _, text = record.partition("\n")
+    if header != f"{blob} blob {size}" or len(text.encode()) != int(size) or "\0" in text:
+        return None
+    if "PRIVATE KEY-----" in text or service_output(text) != text:
+        return None
+    return {"blob": blob, "content": text}
+
+
 def review_view(
     state_dir: Path, cwd: Path, *, project_id: str, thread_id: str, checkout_id: str,
-    checkpoint_id: str = "", check_id: str = "", include_drift: bool = False,
+    checkpoint_id: str = "", check_id: str = "", include_drift: bool = False, file_path: str = "",
 ) -> dict[str, Any]:
     turns = _turns(state_dir, cwd, project_id=project_id, thread_id=thread_id, checkout_id=checkout_id)
     counts = _turn_change_counts(state_dir, cwd, turns)
@@ -245,6 +268,14 @@ def review_view(
                              "total": len(names), "head_changed": head != target_head}
         diff["rows"] = review_rows(diff)
         del diff["diff"]
+        if file_path and not any(part.startswith(".") for part in file_path.split("/")):
+            match = next((f for f in diff["files"] if f["path"] == file_path and not f["binary"]), None)
+            if match:
+                diff["file_versions"] = {
+                    "path": match["path"],
+                    "before": _review_source(cwd, base, match["path"], env),
+                    "after": _review_source(cwd, target, match["path"], env),
+                }
         return {
             **diff, "turns": summaries, "workspace_tree": tree, "checkout_id": checkout_id,
             "checkpoint_id": checkpoint_id, "check_id": check_id, "stale": tree != target or head != target_head,

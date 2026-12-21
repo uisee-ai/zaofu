@@ -121,16 +121,17 @@ test("files and reviewed diff preview exact HTML inside an isolated frame", asyn
     if (tab === "diff") await page.screenshot({path:info.outputPath("14-diff.png")});
     await button.click();
     await expect(page.getByTestId("mb-html-preview-iframe")).toHaveAttribute("sandbox","allow-scripts");
-    const start = page.frameLocator("dialog iframe").getByRole("button");
+    const start = page.getByTestId("mb-file-reader").frameLocator("iframe").getByRole("button");
     await start.click();
     await expect(start).toHaveText("已开始");
     if (tab === "diff") await page.screenshot({path:info.outputPath("15-preview.png")});
-    await page.getByRole("dialog").getByRole("button", { name:"关闭" }).click();
-    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.getByRole("button", { name:"关闭 index.html" }).click();
+    await expect(page.getByTestId("mb-file-reader")).toHaveCount(0);
+    if (tab === "diff") await page.getByTestId("mb-surface-tab-diff").click();
   }
   content += " changed";
   await button.click();
-  await expect(page.getByRole("dialog").getByRole("alert")).toBeVisible();
+  await expect(page.getByTestId("mb-file-reader").getByRole("alert")).toBeVisible();
   await expect(page.getByTestId("mb-html-preview-iframe")).toHaveCount(0);
   expect(previews).toBe(2);
   expect(errors).toEqual([]);

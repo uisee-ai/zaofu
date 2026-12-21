@@ -117,6 +117,60 @@ def lab(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         yield client, send, view, prompts, root, cwd, state
 
 
+def test_file_explorer_preserves_unicode_and_excludes_project_state(lab):
+    client, _, _, _, root, _, state = lab
+    url = URL.split("/threads/")[0]
+    params = {"checkout_id": checkout_catalog(root)["default_id"]}
+    (root / "文档 [1].md").write_text("测试")
+    (root / "alias.txt").symlink_to(state / "events.jsonl")
+    (root / "large.ts").write_bytes(b"x" * 300_000)
+    listing = client.get(url + "/files", headers=AUTH, params=params).json()["items"]
+    assert any(f["path"] == "文档 [1].md" for f in listing)
+    assert not any(f["path"].startswith("custom-state/") for f in listing)
+    for path in ("custom-state/events.jsonl", "alias.txt", ".git/config", "../other"):
+        assert client.get(url + "/file", headers=AUTH, params={**params, "path": path}).status_code == 404
+    file = client.get(url + "/file", headers=AUTH, params={**params, "path": "large.ts"}).json()
+    assert file["truncated"] and file["size_bytes"] == 300_000 and len(file["content"]) == 200_000
+
+
+def test_file_versions_follow_review_scope_and_keep_exact_text(lab):
+    client, send, view, _, _, cwd, _ = lab
+    assert send("Fix price").status_code == 200
+    current = view()
+    assert "file_versions" not in current
+    params = {"checkpoint_id": current["turns"][0]["checkpoint_id"], "file_path": "total.cjs"}
+    (cwd / "total.cjs").write_text("newer")
+    frozen = view(**params)
+    assert frozen["stale"]
+    versions = frozen["file_versions"]
+    assert versions["before"]["content"] == "module.exports = (p, q) => p + q;\n"
+    assert versions["after"]["content"] == "module.exports = (p, q) => p * q;\n"
+    assert versions["after"]["blob"] == git(cwd, "rev-parse", frozen["target_tree"] + ":total.cjs")
+    assert view(file_path="total.cjs")["file_versions"]["after"]["content"] == "newer"
+    denied = client.get(URL.replace("/orders/", "/elsewhere/"), headers=AUTH,
+                        params={"checkout_id": current["checkout_id"], **params})
+    assert denied.status_code == 409
+    for path in ("cart notes.ts", "../total.cjs", "*", ":(glob)*", "/etc/passwd"):
+        assert "file_versions" not in view(file_path=path)
+
+
+def test_file_versions_bound_partial_missing_and_unsafe_inputs(lab):
+    _, _, view, _, _, cwd, _ = lab
+    (cwd / "total.cjs").unlink()
+    deleted = view(file_path="total.cjs")["file_versions"]
+    assert deleted["after"] is None and deleted["before"]["content"].endswith(";\n")
+    (cwd / "new[1].md").write_text("## 价格\n\n")
+    added = view(file_path="new[1].md")["file_versions"]
+    assert added["before"] is None and added["after"]["content"] == "## 价格\n\n"
+    (cwd / "link.ts").symlink_to("cart notes.ts")
+    (cwd / "data.ts").write_bytes(b"a\x00b")
+    (cwd / "big.md").write_text("z" * 200_001)
+    (cwd / "sensitive.ts").write_text('password = "fake"')
+    (cwd / ".hidden").write_text("hidden")
+    for path in ("link.ts", "data.ts", "big.md", "sensitive.ts", ".hidden"):
+        assert not view(file_path=path).get("file_versions", {}).get("after")
+
+
 def test_deleted_anchors_with_hunk_metadata_and_no_final_newline():
     rows = review_rows({
         "files": [{"path": "cart.ts"}],

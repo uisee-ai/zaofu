@@ -9,6 +9,7 @@ import { useChatReviews } from "./useChatReviews";
 import { useThreadPrd } from "./PrdReviewCard";
 import { useThreadWorkflows } from "./ThreadWorkflows";
 import { useChatPanels, useContextTabs } from "./useChatPanels";
+import { useFileWorkspace } from "./useFileWorkspace";
 import { reviewNavigation, useReviewDiff } from "./useReviewDiff";
 import { isCurrentNote, reviewChip } from "./reviewModel";
 import { useRunInput } from "./useRunInput";
@@ -108,7 +109,6 @@ export function MainBotPage({
   const [pendingChips, setChips] = useState<ComposerChip[]>([]);
   const [sending, setSending] = useState(false);
 
-  // Local transient state (dividers, optimistic turns, rewind modal, review notes, side chat, preview html)
   const [localDividers, setLocalDividers] = useState<MainBotRenderedTurn[]>([]);
   const [optimisticTurns, setOptimisticTurns] = useState<MainBotRenderedTurn[]>([]);
   const [reviewNotes, setReviewNotes] = useState<ReviewNote[]>([]);
@@ -134,6 +134,7 @@ export function MainBotPage({
   const [matched, setMatched] = useState<MainBotWorkflowPreviewTarget | null>(null);
   const checkout = useChatCheckout(projectId, effectiveThreadId);
   const checkoutId = checkout.selected?.id;
+  const fileScope = JSON.stringify([workflowScope, checkoutId]);
   const delivery = useThreadDelivery(projectId, effectiveThreadId, events, checkout.selected);
   const unread = useThreadUnread(projectId, activeThreadId, overview, delivery.feed, delivery.error);
   const { checkpoints, loadCheckpoints, editFromHere, rewindTarget, setRewindTarget } =
@@ -150,6 +151,7 @@ export function MainBotPage({
   const finished = runtime?.turns?.find(turn => turn.state === "completed")?.turn_id;
   const prd = useThreadPrd(projectId, effectiveThreadId, events, finished, loadOverview);
   const chips = pendingChips.filter((chip) => (!chip.attachmentScope || chip.attachmentScope === workflowScope)
+    && (!chip.fileScope || chip.fileScope === fileScope)
     && (!chip.reviewNotes || chip.reviewNotes.every((note) =>
       note.projectId === projectId && note.threadId === effectiveThreadId && note.checkoutId === checkoutId)));
   const screenshot = chips.find((chip) => chip.kind === "image" && chip.dataUrl);
@@ -185,6 +187,11 @@ export function MainBotPage({
     runtime?.turns.some(turn => ["running", "streaming"].includes(turn.state)));
   const { diff, loadDiff } = review;
   const { openWorkspaceDiff, turnDiff } = reviewNavigation(review, () => openRightTabByUser("diff"));
+  const files = useFileWorkspace(fileScope, workflowScope, () => openRightTabByUser("files"), setChips, () => {
+    if (compact) setRightOpen(false);
+    flashStatus(t("Added to your draft. Review before sending."));
+    requestAnimationFrame(() => shell.current?.querySelector<HTMLTextAreaElement>(".mb-composer-input")?.focus());
+  });
 
   const loadMemory = useCallback(async () => {
     if (!projectId) return;
@@ -692,7 +699,7 @@ export function MainBotPage({
   return (
     <DeliveryContext.Provider value={{...delivery, team, browserEnabled: overview?.browser_enabled,
       openBrowser: () => { team.visit("browser"); openRightTabByUser("team"); }}}>
-    <TurnDiffContext.Provider value={{ ...turnDiff, projectId, checkoutId, root: checkout.selected?.path, thread: effectiveThreadId }}>
+    <TurnDiffContext.Provider value={{ ...turnDiff, files, projectId, checkoutId, root: checkout.selected?.path, thread: effectiveThreadId }}>
     <div
       ref={shell}
       className={`mb-shell ${sidebarOpen ? "has-sidebar" : ""} ${rightOpen ? "has-right" : ""}`}
@@ -910,10 +917,7 @@ export function MainBotPage({
           onAddReviewNote={(note) => setReviewNotes((prev) => [...prev, { ...note, id: `rn-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`, createdAt: new Date().toISOString() }])}
           onRemoveReviewNote={(id) => setReviewNotes((prev) => prev.filter((n) => n.id !== id))}
           onSendReviewNotesToComposer={handleSendReviewNotesToComposer}
-          onAttachFileToComposer={(path) => {
-            setChips((prev) => (prev.some((c) => c.id === `file:${path}` && c.attachmentScope === workflowScope) ? prev : [...prev, { id: `file:${path}`, kind: "file", attachmentScope: workflowScope, label: path.split("/").pop() || path, detail: path, value: path }]));
-            flashStatus(`Attached @${path}`);
-          }}
+          onAttachFileToComposer={files.attachFile}
           sideMessages={sideMessages}
           sideBusy={sideBusy || Boolean(picker.blocked)}
           onSendSideChat={handleSendSideChat}

@@ -109,6 +109,7 @@ export interface ComposerChip {
   mimeType?: string;
   artifactRef?: string;
   attachmentScope?: string;
+  fileScope?: string;
   reviewBinding?: ReviewBinding;
   lineCount?: number;
   reviewNotes?: ReviewNote[];

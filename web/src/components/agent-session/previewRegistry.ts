@@ -227,8 +227,10 @@ function refSizeLabel(value: number): string {
 
 /** A Channel-local document target, never a URL or an application route. */
 export function localDocumentLink(href: string): PreviewItem | null {
+  const anchor = href.match(/#L[1-9]\d{0,7}$/)?.[0];
+  if (anchor) href = href.slice(0, -anchor.length);
   if (!href || /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(href) || /[?#]/.test(href)) return null;
-  if (!/\.(?:md|markdown|txt|json|yaml|yml|csv|log|py|ts|tsx|js|css|html?)$/i.test(href)) return null;
+  if (!/\.(?:md|markdown|txt|json|yaml|yml|csv|log|py|ts|tsx|[cm]?js|jsx|css|html?|go|rs|java|c|cpp|h|sh|toml|sql|rb|vue)$/i.test(href)) return null;
   return { kind: "artifact", id: href, name: href.split("/").at(-1) || href,
-    meta: "", profile: /\.(md|markdown)$/i.test(href) ? "markdown" : "text", ref: { path: href } };
+    meta: "", profile: /\.(md|markdown)$/i.test(href) ? "markdown" : "text", ref: { path: href, anchor } };
 }

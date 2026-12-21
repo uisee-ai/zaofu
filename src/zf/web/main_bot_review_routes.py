@@ -36,7 +36,7 @@ def build_main_bot_review_router(
 
     @router.get(path)
     def diff(project_id: str, thread_id: str, request: Request, checkout_id: str = "",
-             checkpoint_id: str = "", check_id: str = ""):
+             checkpoint_id: str = "", check_id: str = "", file_path: str = ""):
         denied = authorization_error(request)
         if denied is not None:
             return denied
@@ -47,6 +47,7 @@ def build_main_bot_review_router(
             view = review_view(
                 ctx.state_dir, resolve_checkout(ctx.project_root, checkout_id), project_id=project_id,
                 thread_id=thread_id, checkout_id=checkout_id, checkpoint_id=checkpoint_id, check_id=check_id,
+                file_path=file_path,
             )
             return JSONResponse(view, headers={"Cache-Control": "no-store"})
         except (RuntimeError, ValueError) as exc:
