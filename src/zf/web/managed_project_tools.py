@@ -228,4 +228,4 @@ class ProjectTools:
 
         server = sdk.create_sdk_mcp_server(name="project", tools=[tool(s) for s in self.specs()])
         return {"tools": [], "strict_mcp_config": True, "mcp_servers": {"project": server},
-                "setting_sources": [], "allowed_tools": ["mcp__project__" + key for key in _TOOLS]}
+                "setting_sources": [], "allowed_tools": ["mcp__project__" + spec["name"] for spec in self.specs()]}

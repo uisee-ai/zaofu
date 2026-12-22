@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { Asterisk, Check, ChevronDown, CircleDashed, Orbit, Search, Shield, ShieldOff, SquareTerminal, Star, Waves } from "lucide-react";
 import type { MainBotModelOption } from "../../api/mainBotClient";
 import { useUiPreferences } from "../../app/UiPreferences";
-import { MAIN_BOT_PROVIDERS, PERMISSION_TIERS, type PermissionTier, providerLabel, type MainBotProviderId } from "./types";
+import { MAIN_BOT_PROVIDERS, PERMISSION_TIERS, permissionDescription, type PermissionTier, providerLabel, type MainBotProviderId } from "./types";
 import { modelEffort, type AgentModelPickerState } from "./useAgentModelPicker";
 import "./agent-model-picker.css";
 
@@ -197,7 +197,7 @@ export function AgentModelPicker({ picker, onModelEntry, permissionTier, onPermi
       </>}
       <div className="agent-picker-permissions">
         <div><small>{permissionTier === "text" && !picker.supportsText
-          ? t("Text only is unavailable for this agent.") : t(activeTier.description)}</small>
+          ? t("Text only is unavailable for this agent.") : t(permissionDescription(activeTier, provider))}</small>
           <a className="provider-link" target="_blank" rel="noopener noreferrer"
             href={`?project=${encodeURIComponent(picker.project)}&page=settings&settings=providers`}>
             {text("chat.manage")}{picker.unavailableCount ? ` · ${picker.unavailableCount} ${text("chat.unavailable")}` : ""} ↗

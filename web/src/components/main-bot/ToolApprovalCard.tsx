@@ -39,6 +39,8 @@ export function ToolApprovalCard({ interaction, busy, error, answer }: {
   const req = asRecord(interaction.request);
   const provider = req.origin === "provider_tool";
   const tool = text(req.tool) || interaction.kind;
+  const directory = provider && tool === "read_directory" && text(req.directory_command)
+    ? text(asRecord(req.input).directory) : "";
   const files = provider ? patchFiles(req.input) : [];
   const parents = provider && asRecord(req.input).create_directories;
   const directories = Array.isArray(parents) ? parents.map(text).filter(Boolean) : [];
@@ -73,11 +75,15 @@ export function ToolApprovalCard({ interaction, busy, error, answer }: {
       <span className="mb-approval-badge"><ShieldAlert size={14}/>{t("Approval required")}</span>
       <span>{[actor, "v" + interaction.revision].filter(Boolean).join(" · ")}</span>
     </header>
-    <strong className="tool-title">{title}</strong>
+    <strong className="tool-title">{directory ? l("允许只读访问其他目录？", "Allow read-only access outside this project?") : title}</strong>
     {target && <div className="tool-target"><GitBranch size={14}/><bdi>{target}</bdi></div>}
     {text(req.team_brief) && <details><summary>{l("查看派工原文", "Original assignment")}</summary>
       <p>{text(req.team_brief)}</p></details>}
-    {files.length > 0 ? <>
+    {directory ? <div data-testid="mb-directory-approval">
+      <bdi className="mono">{directory}</bdi>
+      <p>{l("仅一次会运行下方命令。本会话授权可重复读取该目录，不能写入。", "Allow once runs the command below. A session grant permits further reads of this directory, never writes.")}</p>
+      <pre className="mb-approval-cmd mono">{text(req.directory_command)}</pre>
+    </div> : files.length > 0 ? <>
       <div className="tool-file-bar">
         <span>{l("文件变更", "Changes")} · {files.length}</span>
         <button type="button" data-testid="tool-expand" onClick={() => {
@@ -106,7 +112,8 @@ export function ToolApprovalCard({ interaction, busy, error, answer }: {
       <textarea autoFocus rows={2} className="mb-inline-input" data-testid="mb-decline-words-input" disabled={busy}
         placeholder={t("Decline with instructions (optional)…")} value={reason} onChange={e => setReason(e.target.value)}/>
     </label>}
-    {mode === "session" && sessionAllowed && <p role="status">{provider
+    {mode === "session" && sessionAllowed && <p role="status">{directory
+      ? l("可在权限菜单中随时撤销后续访问。", "Revoke future reads in Permissions at any time.") : provider
       ? l("本次会话中，完全相同的参数可再次执行，无需重复审批。", "Identical inputs may run again without approval during this session.")
       : l("此授权在本次会话持续生效。", "This permission lasts for the session.")}</p>}
     <footer className="mb-approval-actions">
@@ -122,7 +129,7 @@ export function ToolApprovalCard({ interaction, busy, error, answer }: {
         {mode === "decline" ? <button type="button" className="mb-btn-danger-ghost mb-btn-sm" data-testid="mb-decline-btn"
           disabled={busy} onClick={() => void answer(interaction, "decline", reason)}>{l("确认拒绝", "Confirm decline")}</button>
           : sessionAllowed && <button type="button" className="mb-btn-primary mb-btn-sm" data-testid="mb-approve-session-btn"
-            disabled={busy} onClick={() => void answer(interaction, "allow_session")}>{provider ? t("Same inputs this session") : t("Allow session")}</button>}
+            disabled={busy} onClick={() => void answer(interaction, "allow_session")}>{directory ? l("本会话允许读取", "Allow reads this session") : provider ? t("Same inputs this session") : t("Allow session")}</button>}
       </>}
     </footer>
   </section>;

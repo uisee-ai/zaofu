@@ -9,7 +9,7 @@ function proposal(path: string, content: string, before?: string) {
   return { path, content, sha256: digest(content), before_sha256: before === undefined ? "new" : digest(before) };
 }
 
-async function setup(page: Page, input: Record<string, unknown>) {
+async function setup(page: Page, input: Record<string, unknown>, directoryCommand?: string) {
   const { errors } = await installUiFixture(page);
   const scope = { project_id: "ui-review", conversation_id: "kanban-agent:ui-review" };
   const answers: Record<string, unknown>[] = [];
@@ -26,8 +26,8 @@ async function setup(page: Page, input: Record<string, unknown>) {
     const interactions = !model.pending ? [] : [{
       interaction_id: "write", thread_id, turn_id: "turn", revision: model.revision, request_digest: "bound-input",
       currentness: { thread_id, turn_id: "turn" }, kind: "tool_approval", status: "pending",
-      request: { origin: "provider_tool", tool: "project_write", backend: "codex-headless",
-        workspace: "duck-hop", session_allowed: false, input },
+      request: { origin: "provider_tool", tool: directoryCommand ? "read_directory" : "project_write", directory_command: directoryCommand, backend: "codex-headless",
+        workspace: "duck-hop", session_allowed: Boolean(directoryCommand), input },
     }];
     return route.fulfill({ json: { ...scope, thread_id, interactions, turns: [], queue: [], threads: [], messages: [], artifacts: [] } });
   });
@@ -188,4 +188,18 @@ test("English approval keeps a typed decline private until an explicit decision"
   await words.dispatchEvent("keydown", { key: "Enter", isComposing: true });
   await expect(allow).toBeEnabled();
   expect(answers).toHaveLength(0);
+});
+
+test("directory permission identifies the read-only path and requires session confirmation", async ({ page }) => {
+  const { card, answers, release } = await setup(page, { directory: "/tmp/demo-B", access: "read-only" }, "cat name.txt");
+  await expect(card.getByTestId("mb-directory-approval")).toContainText("/tmp/demo-B");
+  await expect(card).toContainText("cat name.txt");
+  await expect(card).toContainText("不能写入");
+  await card.getByTestId("mb-session-options").click();
+  await expect(card).toContainText("撤销");
+  expect(answers).toHaveLength(0);
+  await card.getByTestId("mb-approve-session-btn").click();
+  await expect.poll(() => answers.length).toBe(1);
+  release();
+  expect(JSON.stringify(answers[0])).toContain("allow_session");
 });

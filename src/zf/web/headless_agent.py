@@ -531,6 +531,7 @@ class ClaudeHeadlessBackend:
         conversation_id: str = "",
         permission_profile: str = "read_only",
         strict_read_only: bool = False,
+        isolated_tools: Any = None,
     ) -> HeadlessTurnResult:
         args = self.build_args(
             thread_id=thread_id,
@@ -543,15 +544,10 @@ class ClaudeHeadlessBackend:
         )
         started_with_resume = bool(provider_session_id)
         try:
-            process = subprocess.Popen(
-                args,
-                cwd=str(self.process_cwd or cwd),
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                env=_headless_subprocess_env(self._telemetry_env),
-            )
+            from zf.web.project_sandbox import launch_cli
+
+            process = launch_cli(args, self.process_cwd or cwd, _headless_subprocess_env(self._telemetry_env),
+                                 isolated_tools)
             session_key = run_key(
                 run_id=run_id,
                 thread_id=run_thread_id or thread_id,
@@ -834,10 +830,9 @@ class CodexHeadlessBackend:
         security_config = codex_security_config_for_profile(
             permission_profile, env=_INVESTIGATION_ENV if strict_read_only else _REVIEW_ENV if review else None,
         )
-        tools = getattr(on_permission_request, "project_tools", None) if review else None
+        tools = getattr(on_permission_request, "project_tools", None)
         if tools is not None:
-            # This transport has no command execution. The native sandbox is still read-only
-            # and escalation is denied. All writes go through the host approval broker.
+            # Native shell and escalation are disabled. Only host tools may perform operations.
             security_config = {"sandbox": "read-only", "approvalPolicy": "never"}
             for setting in ("features.shell_tool=false", "features.unified_exec=false",
                             "features.plugins=false", "features.multi_agent=false",
@@ -870,7 +865,7 @@ class CodexHeadlessBackend:
             skill_root=cwd,
             permission_boundary=permission_profile,
         )
-        use_pool = not strict_read_only and not review and codex_pool_enabled(args)
+        use_pool = tools is None and not strict_read_only and not review and codex_pool_enabled(args)
         client = _CodexRpcClient(
             args,
             cwd=cwd,
@@ -938,6 +933,7 @@ class CodexHeadlessBackend:
                     try:
                         result = client.request("thread/resume", {
                             "threadId": provider_session_id,
+                            **({"environments": []} if tools is not None else {}),
                             "cwd": str(cwd),
                             "developerInstructions": system_prompt or None,
                             "persistExtendedHistory": True,
@@ -991,7 +987,7 @@ class CodexHeadlessBackend:
                 client.turn_submitted = True
                 started = client.request("turn/start", turn_params)
                 if tools is not None:
-                    client.project_turn = started["turn"]["id"]
+                    client.project_turn = str((started.get("turn") or {}).get("id") or started.get("turnId") or "")
                 (
                     reply,
                     usage,
@@ -1197,6 +1193,9 @@ class KanbanHeadlessAgent:
                     and permission_profile == "project_writer"
                     and backend in {"codex-headless", "claude-headless"}
                     and eligible(context, effective_cwd, self.project_root))
+        from zf.web.project_command_tools import MODE as LOCAL_MODE, ProjectCommandTools, local_scope
+
+        isolated = not reviewed and local_scope(context, backend)
         active_workdir_hint = str(effective_cwd) if resolved_cwd.is_worktree else ""
         if (
             permission_profile == "isolated_writer"
@@ -1253,12 +1252,15 @@ class KanbanHeadlessAgent:
                 source="kanban-agent.headless",
                 env=({"ZF_KANBAN_AGENT_CLAUDE_HEADLESS_PERMISSION_MODE": "default",
                       "ZF_KANBAN_AGENT_CODEX_HEADLESS_SANDBOX": "read-only",
-                      "ZF_KANBAN_AGENT_CODEX_HEADLESS_APPROVAL_POLICY": "never"} if reviewed else
+                      "ZF_KANBAN_AGENT_CODEX_HEADLESS_APPROVAL_POLICY": "never"} if reviewed or isolated else
                      _INVESTIGATION_ENV if strict_read_only else _REVIEW_ENV if codex_review else None),
             )
             if reviewed:
                 base_snapshot["main_agent_tools"] = MODE
                 base_snapshot["write_policy"] = {"mode": MODE, "approval": "once", "root": str(effective_cwd)}
+            elif isolated:
+                base_snapshot["main_agent_tools"] = LOCAL_MODE
+                base_snapshot["directory_policy"] = "checkout-only; external reads require approval"
             if checkout_id:
                 base_snapshot["chat_checkout_id"] = checkout_id
             drift = provider_permission_drift(
@@ -1408,7 +1410,8 @@ class KanbanHeadlessAgent:
                 extra_turn_kwargs["image_inputs"] = image_inputs
             if team and backend == "antigravity-headless":
                 extra_turn_kwargs["team_member"] = True
-            if codex_review or (
+            system_prompt = self._system_prompt(permission_profile, reviewed)
+            if isolated or codex_review or (
                 durable_turn_id and not report_id and not strict_read_only
                 and permission_profile not in {"workspace_writer", "dangerous_full"}
                 and backend in {"claude-headless", "dsh-headless", "qoder-headless", "antigravity-headless"}
@@ -1425,6 +1428,10 @@ class KanbanHeadlessAgent:
                 approvals.session_id = provider_session_id
                 if reviewed:
                     approvals.project_tools = ProjectTools(effective_cwd, self.state_dir, approvals)
+                elif isolated:
+                    tools = ProjectCommandTools(effective_cwd, self.state_dir, approvals, thread_key or "main")
+                    approvals.project_tools = tools
+                    system_prompt += "\n\n" + tools.guidance()
                 extra_turn_kwargs["on_permission_request"] = approvals
 
             try:
@@ -1439,7 +1446,7 @@ class KanbanHeadlessAgent:
                     result = adapter.run_turn(
                         prompt=prompt,
                         cwd=effective_cwd,
-                        system_prompt=self._system_prompt(permission_profile, reviewed),
+                        system_prompt=system_prompt,
                         thread_id=str(uuid.uuid4()) if rotation_reason and backend == "claude-headless" else thread_id,
                         provider_session_id=provider_session_id,
                         on_session_id=pin,
@@ -1495,7 +1502,7 @@ class KanbanHeadlessAgent:
                 retry = adapter.run_turn(
                     prompt=retry_prompt,
                     cwd=effective_cwd,
-                    system_prompt=self._system_prompt(permission_profile, reviewed),
+                    system_prompt=system_prompt,
                     thread_id=retry_thread_id,
                     provider_session_id="",
                     on_session_id=pin,

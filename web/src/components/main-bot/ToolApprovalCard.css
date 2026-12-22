@@ -72,3 +72,32 @@
 .tool-read-body pre { font-size: var(--text-14); }
 
 .tool-path b { white-space: nowrap; }
+
+.mb-more-actions:has(.mb-directory-scope) {
+  width: min(318px, calc(100% - 20px));
+  max-height: 54dvh;
+  overflow: auto;
+  gap: 3px;
+}
+.mb-directory-scope {
+  display: grid;
+  gap: 6px;
+  margin-top: 5px;
+  border-top: 1px solid var(--border);
+  padding: 10px 8px 2px;
+  font-size: var(--text-12);
+  line-height: 1.5;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.mb-directory-scope strong { display: flex; align-items: center; gap: 6px; color: var(--text-primary); }
+.mb-directory-scope button {
+  background: none;
+  color: var(--text-primary);
+  border: none;
+  padding: 3px 0;
+  font-size: inherit;
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

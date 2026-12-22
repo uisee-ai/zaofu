@@ -252,6 +252,12 @@ For browser validation and real E2E, see [Web Maintenance and E2E Validation](op
 - Select the thread list button to show project navigation, conversations and chat side by side. The list stays open while you search, switch conversations or type. Select the same button to close it. Reloading starts with the list closed.
 - A dot indicates unread updates. The number counts conversations that need your input. When space is limited, the list and the context panel take turns. On phones, selecting a conversation returns to the chat.
 
+### Project permissions in Chat
+
+On Linux, local Codex and Claude Code commands use bubblewrap with a private temporary home and no host network. **Full Access** lets the assistant run commands and edit the selected checkout without asking. **Plan** keeps commands read-only. **Ask** uses read-only commands and requests approval for permitted edits. Install bubblewrap and the Claude Agent SDK on the Dashboard host. When isolation is unavailable the shell cannot run. Tools that require network access or other checkouts may need a separate operator-run step.
+
+To read another directory, name its absolute path in chat. Check the path and command on the approval card. **Allow once** covers one read-only command. A session grant permits further reads of that directory in this provider session. Decline or revoke future reads in **Permissions**. Revoking access does not erase previously returned text or stop a running command. The terminal and Workflow workers have separate policies.
+
 ### Review requirements and track workflows in chat
 
 1. Ask Main Agent to turn the discussion into a PRD. A registered revision appears below the reply that produced it. Chat text and Markdown files alone do not submit a draft. Use **More chat actions** (⋯) for manual publication or history.

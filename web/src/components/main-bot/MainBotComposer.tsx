@@ -37,6 +37,7 @@ import {
   type MainBotSkill,
   type MainBotSkillsCommands,
 } from "../../api/mainBotClient";
+import { DirectoryAccess } from "./DirectoryAccess";
 import { AgentModelPicker } from "./AgentModelPicker";
 import type { AgentModelPickerState } from "./useAgentModelPicker";
 import { useComposerAction } from "./useComposerAction";
@@ -46,6 +47,8 @@ import type { ContextUsage } from "./contextUsage";
 import type { MainBotInteractionController } from "./useMainBotInteractions";
 import {
   PERMISSION_TIERS,
+  hasDirectoryGrants,
+  permissionDescription,
   type ComposerChip,
   type PermissionTier,
   type PromptStashEntry,
@@ -801,8 +804,8 @@ export function MainBotComposer({
               <ShieldIcon size={16} />
             </button>
             {permissionTier === "full" && <small className="mb-full-access" data-testid="mb-full-access"
-              title={t(activeTierMeta.description)}>{t(activeTierMeta.label)}</small>}
-            {permissionTier === "text" && <small title={t(activeTierMeta.description)}>{t(activeTierMeta.label)}</small>}
+              title={t(permissionDescription(activeTierMeta, provider))}>{t(activeTierMeta.label)}</small>}
+            {permissionTier === "text" && <small title={t(permissionDescription(activeTierMeta, provider))}>{t(activeTierMeta.label)}</small>}
             {startProject && canSuggest && (
               <div className="mb-start-hints">
                 <button type="button" onClick={() => insertStarter("@")}>@ {t("Files")}</button>
@@ -813,10 +816,12 @@ export function MainBotComposer({
               <div className="mb-mini-popover mb-more-actions" role="dialog" aria-label={t("Permissions")}>
                 {PERMISSION_TIERS.map((tier) => <button key={tier.id} type="button" autoFocus={tier.id === permissionTier} aria-pressed={tier.id === permissionTier}
                   disabled={tier.id === "text" && !picker.supportsText}
-                  title={tier.id === "text" && !picker.supportsText ? t("Text only is unavailable for this agent.") : t(tier.description)}
+                  title={tier.id === "text" && !picker.supportsText ? t("Text only is unavailable for this agent.") : t(permissionDescription(tier, provider))}
                   onClick={() => { permission.choose(tier.id); setMorePanel(null); shieldButton.current?.focus(); }}>
                   <span>{t(tier.label)}</span>{tier.id === permissionTier && <Check size={14} />}
                 </button>)}
+                {hasDirectoryGrants(provider) && permissionTier !== "text" &&
+                  <DirectoryAccess projectId={projectId} threadId={threadId} root={checkout.selected?.path}/>}
               </div>
             )}
             {morePanel === "actions" && (

@@ -359,6 +359,16 @@ class ToolApprovalBroker:
         with self._lock:
             self._session_allows.pop(session_scope, None)
 
+    def revoke_directories(self, state: Path, thread: str) -> int:
+        from zf.web.project_command_tools import directory_prefix
+
+        prefix = directory_prefix(state, thread)
+        with self._lock:
+            scopes = [key for key in self._session_allows if key.startswith(prefix)]
+            for key in scopes:
+                self._session_allows.pop(key)
+            return len(scopes)
+
     def request_and_wait(
         self,
         *,
@@ -368,6 +378,7 @@ class ToolApprovalBroker:
         session_scope: str = "",
         tool_name: str,
         tool_input: Any,
+        directory_command: str = "",
         options: list[dict[str, Any]] | None = None,
         timeout_s: float = 300.0,
         on_created: Any = None,
@@ -401,6 +412,7 @@ class ToolApprovalBroker:
                     "tool": str(tool_name or "tool"), "args_digest": digest_json(sanitized_input),
                     "title": f"Approve {tool_name or 'tool'}", "input": sanitized_input,
                     "session_allowed": bool(session_scope),
+                    **({"directory_command": redact_obj(directory_command)} if directory_command else {}),
                     "options": list(options or [
                         {"id": "allow_once", "label": "Allow once", "behavior": "allow"},
                         *([{"id": "allow_session", "label": "Allow for session", "behavior": "allow"}]

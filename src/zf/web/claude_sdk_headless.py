@@ -109,11 +109,15 @@ class ClaudeSdkHeadlessBackend:
         **extra: Any,
     ) -> HeadlessTurnResult:
         if not self._should_use_sdk():
-            if getattr(on_permission_request, "project_tools", None) is not None:
+            from zf.web.project_command_tools import ProjectCommandTools
+
+            tools = getattr(on_permission_request, "project_tools", None)
+            custom = os.environ.get("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD", "").strip()
+            if tools is not None and not (custom and isinstance(tools, ProjectCommandTools)):
                 return HeadlessTurnResult(
                     ok=False, status="failed", backend=self.backend_id, thread_id=thread_id,
                     provider_session_id="", reply="", messages=[], usage={}, resumed=False,
-                    error="Managed project tools require the Claude Agent SDK.",
+                    error="Isolated project tools require the Claude Agent SDK. Unsafe CLI fallback refused.",
                 )
             self._cli_fallback._telemetry_env = dict(self._telemetry_env)
             res = self._cli_fallback.run_turn(
@@ -135,6 +139,7 @@ class ClaudeSdkHeadlessBackend:
                 conversation_id=conversation_id,
                 permission_profile=permission_profile,
                 strict_read_only=strict_read_only,
+                **({"isolated_tools": tools} if tools is not None else {}),
             )
             tel = dict(res.telemetry or {})
             tel.setdefault("effective_driver", "cli_stream_json")
@@ -255,7 +260,7 @@ class ClaudeSdkHeadlessBackend:
             "can_use_tool": can_use_tool,
         }
         if tools is not None:
-            option_kwargs.update(tools.claude_options(sdk))
+            option_kwargs.update(tools.claude_options(sdk), permission_mode="default")
         if workspace_cli:
             from zf.integrations.controller.cpa_client import ACTIVE_GRANT, GRANT_ENV, WRAPPER_BIN
 
@@ -263,7 +268,7 @@ class ClaudeSdkHeadlessBackend:
             option_kwargs["cli_path"] = str(WRAPPER_BIN / "claude")
             if grant := ACTIVE_GRANT.get():
                 option_kwargs["env"] = {GRANT_ENV: grant}
-        if strict_read_only:
+        if strict_read_only and tools is None:
             option_kwargs.update(permission_mode="plan", tools=["Read", "Glob", "Grep"])
         if system_prompt.strip():
             option_kwargs["system_prompt"] = {"type": "preset", "preset": "claude_code", "append": system_prompt.strip()}

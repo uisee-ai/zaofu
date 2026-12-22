@@ -580,6 +580,7 @@ export const CHINESE_MESSAGES: Record<string, string> = {
   "Check the selected provider's native login or configured credentials.": "请检查当前服务商的原生登录状态或已配置的凭据。",
   "Write to designated project paths, subject to project gates.": "可写入指定项目目录，受项目审批规则约束。",
   "Use only in a trusted workspace. The agent can run commands and change files without asking.": "仅在可信工作区使用。代理可以直接运行命令、修改文件，无需逐次确认。",
+  "Run commands and edit this project without asking. Other directories require separate approval.": "当前项目内运行命令和修改文件无需逐次确认。访问其他目录需单独授权。",
   "Codex could not start the Ask sandbox. No model request was sent.": "Codex 无法启动询问模式的沙箱，尚未向模型发送请求。",
   "Check the sandbox on the host before sending again.": "请在宿主机检查沙箱，修复后再发送。",
   "Review permissions": "查看权限",

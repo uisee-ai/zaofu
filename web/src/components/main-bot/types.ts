@@ -64,6 +64,16 @@ export interface PermissionTierDescriptor {
   tone: "ok" | "warn" | "err";
 }
 
+export function hasDirectoryGrants(provider: MainBotProviderId): boolean {
+  return provider === "codex-headless" || provider === "claude-headless";
+}
+
+export function permissionDescription(tier: PermissionTierDescriptor, provider: MainBotProviderId): string {
+  return tier.id === "full" && hasDirectoryGrants(provider)
+    ? "Run commands and edit this project without asking. Other directories require separate approval."
+    : tier.description;
+}
+
 export const PERMISSION_TIERS: readonly PermissionTierDescriptor[] = [
   {
     id: "plan",

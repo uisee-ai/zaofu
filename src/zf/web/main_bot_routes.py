@@ -38,6 +38,7 @@ from zf.web.main_bot_memory import (
     sanitize_inline_html_prologue,
 )
 from zf.web.main_bot_runtime import (
+    TOOL_APPROVAL_BROKER,
     build_turn_diagnostics,
     lease_queued_item,
     provider_model_catalog,
@@ -133,6 +134,14 @@ def build_main_bot_router(
             return None
         body = dict(error)
         return JSONResponse(body, status_code=int(body.pop("_status_code", 403)))
+
+    @router.post("/api/projects/{project_id}/main-bot/threads/{thread_id}/revoke-directories")
+    def revoke_directories(project_id: str, thread_id: str, request: Request,
+                           authorization: str | None = Header(None), x_zf_web_token: str | None = Header(None)):
+        denied = auth("main-bot-revoke-directories", request, authorization, x_zf_web_token)
+        if denied is not None:
+            return denied
+        return {"revoked": TOOL_APPROVAL_BROKER.revoke_directories(resolve_ctx(project_id).state_dir, thread_id)}
 
     def emit(ctx: Any, event_type: str, payload: dict[str, Any]) -> None:
         EventWriter(event_log_from_project(ctx.state_dir, config=ctx.config)).emit(

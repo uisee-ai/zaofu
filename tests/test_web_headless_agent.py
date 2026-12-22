@@ -104,14 +104,14 @@ def state_dir(tmp_path: Path) -> Path:
     return sd
 
 
-def _fake_claude_script(tmp_path: Path) -> Path:
+def _fake_claude_script(tmp_path: Path, capture: Path | None = None) -> Path:
     script = tmp_path / "fake_claude.py"
     script.write_text(
         "\n".join(
             [
                 "import json, os, sys",
                 "payload = sys.stdin.readline()",
-                "capture = os.environ.get('FAKE_CLAUDE_CAPTURE')",
+                f"capture = {str(capture) if capture else ''!r}",
                 "if capture:",
                 "    open(capture, 'w', encoding='utf-8').write(payload)",
                 "print(json.dumps({'type':'system','session_id':'claude-session-1'}), flush=True)",
@@ -292,8 +292,7 @@ def test_chat_orchestrator_injects_canonical_channel_prd_context(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     capture = tmp_path / "stdin.jsonl"
-    script = _fake_claude_script(tmp_path)
-    monkeypatch.setenv("FAKE_CLAUDE_CAPTURE", str(capture))
+    script = _fake_claude_script(tmp_path, capture)
     monkeypatch.setenv(
         "ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD",
         f"{sys.executable} {script}",
@@ -540,8 +539,7 @@ def test_claude_headless_turn_parses_reply_and_persists_thread(
     monkeypatch: pytest.MonkeyPatch,
 ):
     capture = tmp_path / "stdin.jsonl"
-    script = _fake_claude_script(tmp_path)
-    monkeypatch.setenv("FAKE_CLAUDE_CAPTURE", str(capture))
+    script = _fake_claude_script(tmp_path, capture)
     monkeypatch.setenv("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD", f"{sys.executable} {script}")
 
     agent = KanbanHeadlessAgent(state_dir=state_dir, project_root=state_dir.parent)
@@ -2002,7 +2000,7 @@ def test_workspace_writer_runs_real_headless_executor_and_records_profile(
         if event.type == "provider.permission.snapshot.recorded"
     ]
     assert snapshots[-1].payload["permission_profile"] == "workspace_writer"
-    assert snapshots[-1].payload["snapshot"]["permission_mode"] == "bypassPermissions"
+    assert snapshots[-1].payload["snapshot"]["main_agent_tools"] == "project-shell-v1"
     completed = [
         event for event in events if event.type == "kanban.agent.turn.completed"
     ]
@@ -2333,8 +2331,7 @@ def test_chat_orchestrator_discusses_exact_pending_plan_without_answering(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     capture = tmp_path / "plan-discussion-stdin.jsonl"
-    script = _fake_claude_script(tmp_path)
-    monkeypatch.setenv("FAKE_CLAUDE_CAPTURE", str(capture))
+    script = _fake_claude_script(tmp_path, capture)
     monkeypatch.setenv(
         "ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD",
         f"{sys.executable} {script}",

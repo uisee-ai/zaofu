@@ -577,3 +577,23 @@ for (const other of [
     expect(writes.filter(w => w.path.endsWith("/chat-orchestrator"))).toHaveLength(0);
   });
 }
+
+test("Full Access shows the project boundary and can revoke extra directories", async ({ page }) => {
+  await openAgent(page);
+  let revoked = false;
+  await page.route("**/threads/*/revoke-directories", route => {
+    revoked = route.request().method() === "POST";
+    return route.fulfill({ json: { revoked: 1 } });
+  });
+  const shield = page.getByTestId("mb-permission-trigger");
+  await shield.click();
+  await page.getByRole("dialog", { name: "Permissions" }).getByRole("button", { name: "Full Access" }).click();
+  await shield.click();
+  await expect(page.getByRole("dialog", { name: "Permissions" }).getByRole("button", { name: "Full Access" }))
+    .toHaveAttribute("title", /Other directories require separate approval/);
+  const scope = page.getByTestId("mb-directory-scope");
+  await expect(scope).toContainText("Current project only");
+  await scope.getByRole("button").click();
+  await expect(scope).toContainText("Future reads require approval");
+  expect(revoked).toBe(true);
+});

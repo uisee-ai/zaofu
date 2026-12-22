@@ -453,14 +453,23 @@ def test_startup_recovery_creates_one_new_fenced_attempt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     state = _state(tmp_path)
-    marker = tmp_path / "provider-calls.txt"
+    # Count launches on the host. A recovered read-only provider cannot create a marker.
+    from zf.web import project_sandbox
+
+    launches = []
+    launch = project_sandbox.launch_cli
+
+    def observe(*args, **kwargs):
+        process = launch(*args, **kwargs)
+        launches.append(process.pid)
+        return process
+
+    monkeypatch.setattr(project_sandbox, "launch_cli", observe)
     script = tmp_path / "fake_recovery_provider.py"
     script.write_text(
         "\n".join([
             "import json, pathlib, sys",
             "sys.stdin.readline()",
-            f"path = pathlib.Path({str(marker)!r})",
-            "path.write_text(path.read_text() + 'call\\n' if path.exists() else 'call\\n')",
             "print(json.dumps({'type':'system','session_id':'recovered-session'}), flush=True)",
             "print(json.dumps({'type':'result','session_id':'recovered-session','result':'recovered'}), flush=True)",
         ]),
@@ -498,7 +507,7 @@ def test_startup_recovery_creates_one_new_fenced_attempt(
         store.settle(old_claim, state="completed")
     second = create_app(state, project_root=tmp_path)
     assert second.state.webchat_recovery_scheduled == 0
-    assert marker.read_text(encoding="utf-8").splitlines() == ["call"]
+    assert len(launches) == 1
 
 
 def test_invalid_combined_plan_and_action_is_preserved_but_not_actionable(tmp_path: Path) -> None:
