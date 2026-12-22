@@ -4,6 +4,33 @@ test.use({ locale: "zh-CN" });
 
 test.skip(process.env.ZF_E2E_FRESH_ACCOUNT !== "1", "Requires an isolated fresh standalone workspace");
 
+test("desktop sign-in aligns the brand with the form and bounds the illustration", async ({ page }, info) => {
+  await page.goto("/");
+  await page.evaluate(() => document.fonts.ready);
+  for (const [width, height] of [[880, 620], [1100, 760], [1659, 922], [2560, 1440]]) {
+    await page.setViewportSize({ width, height });
+    const [brand, language, title, submit, art] = await Promise.all(
+      [".brand", "#language", "h1", "form .primary", ".art"].map(selector => page.locator(selector).boundingBox()),
+    );
+    expect(brand!.x).toBeCloseTo(title!.x, 0);
+    expect(brand!.x).toBeCloseTo(submit!.x, 0);
+    expect(language!.x + language!.width).toBeCloseTo(submit!.x + submit!.width, 0);
+    expect(submit!.width).toBeCloseTo(372, 0);
+    expect(art!.width).toBeCloseTo(Math.min(width * 0.33, 540, height * 0.65), 0);
+    expect(art!.height).toBeLessThanOrEqual(670);
+    expect(art!.x).toBeGreaterThan(submit!.x + submit!.width);
+    expect(art!.y).toBeLessThan(brand!.y);
+    expect(art!.y + art!.height).toBeGreaterThan(submit!.y + submit!.height);
+    expect(art!.x + art!.width + brand!.x).toBeCloseTo(width, 0);
+    await expect(page.locator(".art")).toBeInViewport({ ratio: 1 });
+    if (width === 1659) await page.screenshot({ path: info.outputPath("desktop.png") });
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await expect(page.locator("#password")).not.toBeFocused();
+  await page.screenshot({ path: info.outputPath("mobile.png") });
+});
+
 test("local login, first use, and password change across two browsers", async ({ browser, page }, info) => {
   const origin = process.env.ZF_WEB_BASE_URL!;
   const other = await browser.newContext({ baseURL: origin, locale: "zh-CN" });
@@ -20,15 +47,10 @@ test("local login, first use, and password change across two browsers", async ({
     await expect(page.locator("body")).not.toContainText(new URL(origin).host);
     await expect(page.getByText("造", { exact: true })).toHaveCount(0);
     await page.evaluate(() => document.fonts.ready);
-    const brand = await page.locator(".brand").boundingBox();
-    const title = await page.locator("h1").boundingBox();
-    expect(brand!.y).toBeLessThan(48);
-    expect(brand!.x).toBeLessThan(title!.x);
-    expect((await page.locator("#language").boundingBox())!.x).toBeGreaterThan(title!.x);
     expect(await page.evaluate(() => document.fonts.check('600 14.5px Geist', "ZaoFu"))).toBe(true);
     const signInButton = page.getByRole("button", { name: "登录", exact: true });
     await expect(signInButton).toHaveCSS("height", "46px");
-    await expect(signInButton).toHaveCSS("border-radius", "10px");
+    await expect(signInButton).toHaveCSS("border-radius", "9px");
     const labelColor = await signInButton.evaluate(el => getComputedStyle(el).color);
     await signInButton.hover();
     await expect(signInButton).toHaveCSS("color", labelColor);
@@ -123,7 +145,7 @@ test("local login, first use, and password change across two browsers", async ({
   }
 });
 
-test("compact sign-in keeps the action visible and respects appearance preferences", async ({ page }) => {
+test("compact sign-in keeps the action visible and respects appearance preferences", async ({ page }, info) => {
   await page.setViewportSize({ width: 390, height: 736 });
   await page.addInitScript(() => localStorage.setItem("zf.uiPreferences.v1", JSON.stringify({
     language: "en", theme: "dark", motion: "reduce",
@@ -138,11 +160,15 @@ test("compact sign-in keeps the action visible and respects appearance preferenc
   const original = await submit.boundingBox();
   await page.setViewportSize({ width: 390, height: 735 });
   expect(Math.abs((await submit.boundingBox())!.y - original!.y)).toBeLessThan(2);
-  for (const [width, height] of [[320, 568], [390, 420], [844, 390], [390, 844]]) {
+  for (const [width, height] of [[320, 568], [390, 420], [844, 390], [390, 662], [390, 663], [390, 844]]) {
     await page.setViewportSize({ width, height });
     await expect(submit).toBeInViewport({ ratio: 1 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    const banner = await page.locator(".art").boundingBox();
+    if (height <= 662) expect(banner).toBeNull();
+    else expect(banner!.width / banner!.height).toBeCloseTo(2);
   }
+  await page.screenshot({ path: info.outputPath("mobile-dark.png") });
   await page.getByRole("button", { name: "Can’t sign in?" }).click();
   await expect(page.getByRole("dialog")).toContainText("zf web --reset-password");
   await page.keyboard.press("Escape");

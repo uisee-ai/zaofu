@@ -12,32 +12,37 @@
 }
 :root {
   color-scheme:light dark;
-  --bg:light-dark(#fdfdff,#11121b); --text:light-dark(#191b31,#f4f4fc);
-  --field:light-dark(#fff,#1a1b29); --border:light-dark(#d5d7e1,#43455b);
-  --accent:light-dark(#4b40cf,#ada6ff); --on-accent:light-dark(#fff,#131324);
-  --muted:light-dark(#64677c,#b0b1c5); --danger:light-dark(#b93036,#ff999f);
+  --bg:light-dark(#fcfcfb,#121219); --text:light-dark(#1d1c28,#f1f1f7);
+  --field:light-dark(#fff,#1a1b29); --border:light-dark(#dedee4,#41414e);
+  --accent:light-dark(#4940c8,#ada6ff); --on-accent:light-dark(#fff,#131324);
+  --muted:light-dark(#686877,#b1b1c1); --danger:light-dark(#b93036,#ff999f);
 }
 * { box-sizing:border-box }
 body {
-  --gutter:clamp(24px,3.5vw,72px);
-  position:relative; width:50%; min-height:100svh; margin:0; display:flex;
-  padding:clamp(64px,12svh,104px) var(--gutter) clamp(12px,8svh,72px);
+  min-height:100svh; margin:0; display:flex; padding:5svh 6vw 7svh;
   background:var(--bg); color:var(--text);
   font:14px/1.5 Geist,ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
   -webkit-font-smoothing:antialiased; font-feature-settings:"ss01","cv11";
 }
-main { width:min(392px,100%); margin:auto; min-width:0 }
+main {
+  --form-width:372px;
+  --art-width:min(33vw,540px,65svh);
+  --art-space:calc(var(--art-width) + clamp(60px,10vw,176px));
+  position:relative; margin:auto; display:flex; flex-direction:column; justify-content:center;
+  width:min(100%,var(--form-width) + var(--art-space)); min-width:0;
+  min-height:clamp(448px,min(66svh,46vw),670px); padding-right:var(--art-space);
+}
 .brand,.host,.row,button { display:flex; align-items:center }
 .row { justify-content:space-between; gap:12px }
-header { position:absolute; inset:clamp(12px,6svh - 16px,32px) var(--gutter) auto }
-.brand { gap:10px; font-size:21px; font-weight:650; letter-spacing:-.045em }
+header { margin-bottom:clamp(26px,4.6svh,50px) }
+.brand { gap:9px; font-size:19px; font-weight:650; letter-spacing:-.04em }
 .brand::before {
-  content:""; width:34px; height:34px; border-radius:9px;
+  content:""; width:29px; height:29px; border-radius:8px;
   background:url("/favicon.ico") center / cover no-repeat;
 }
 .art {
-  position:fixed; inset:18px 18px 18px 50%; overflow:hidden; border-radius:24px;
-  background:#4942ac url("/auth/steed-dusk.webp") 54% 50% / cover no-repeat;
+  position:absolute; inset:0 0 0 auto; width:var(--art-width); overflow:hidden; border-radius:18px;
+  background:#4942ac url("/auth/steed-dusk.webp") 52% 51% / cover no-repeat;
 }
 @keyframes glint {
   0%,100% { opacity:0; transform:scale(.4) }
@@ -56,15 +61,15 @@ header { position:absolute; inset:clamp(12px,6svh - 16px,32px) var(--gutter) aut
   }
 }
 @keyframes spin { to { transform:rotate(1turn) } }
-h1 { margin:0 0 6px; font-size:31px; line-height:1.3; font-weight:650; letter-spacing:-.035em }
+h1 { margin:0; font-size:28px; line-height:1.3; font-weight:600; letter-spacing:-.015em }
 p { margin:0 }
-.host { gap:7px; color:var(--muted); font-size:13px; flex-wrap:wrap; row-gap:2px }
+.host { margin-top:6px; gap:7px; color:var(--muted); font-size:13px; flex-wrap:wrap; row-gap:2px }
 .host span { overflow-wrap:anywhere }
 #host { border-inline-start:1px solid var(--border); padding-inline-start:9px; line-height:1.15 }
-form { margin-top:30px }
+form { margin-top:26px }
 label { display:block; font-weight:500 }
 .password-label { margin-top:20px }
-input,button { border-radius:10px; font:inherit; color:inherit }
+input,button { border-radius:9px; font:inherit; color:inherit }
 button {
   justify-content:center; gap:7px; padding:0; background:none; border:0; cursor:pointer;
   font-size:13px; font-weight:500; color:var(--muted);
@@ -77,7 +82,7 @@ button:disabled { cursor:wait }
 #help:hover { text-decoration:underline; text-underline-offset:3px }
 input {
   display:block; width:100%; height:46px; margin-top:8px; padding:0 14px;
-  border:1px solid var(--border); background:var(--field); font-size:16px;
+  border:1px solid var(--border); background:var(--field); font-size:15px;
 }
 input:hover { border-color:var(--muted) }
 input:focus { border-color:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 11%,transparent); outline:none }
@@ -88,11 +93,11 @@ input:focus { border-color:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb
 #toggle[aria-pressed=false] path:last-child { display:none }
 .primary {
   width:100%; height:46px; background:var(--accent); color:var(--on-accent);
-  box-shadow:inset 0 1px #ffffff26,0 2px 4px #3227960d; font-size:15px; font-weight:600;
+  box-shadow:inset 0 1px #ffffff26,0 2px 4px #3227960d; font-size:14px; font-weight:550;
 }
 .primary:hover:not(:disabled) { background:color-mix(in srgb,var(--accent) 92%,var(--text)) }
 .primary:active:not(:disabled) { background:color-mix(in srgb,var(--accent) 84%,var(--text)) }
-.feedback { display:flex; align-items:center; min-height:36px; font-size:13px; line-height:18px; color:var(--muted) }
+.feedback { display:flex; align-items:center; min-height:28px; font-size:13px; line-height:18px; color:var(--muted) }
 [role=alert] { color:var(--danger) }
 dialog {
   width:min(388px,90vw); border:1px solid var(--border); border-radius:18px;
@@ -104,23 +109,26 @@ dialog p { color:var(--muted); line-height:1.65 }
 dialog code { display:block; padding:12px; margin:14px 0; background:var(--field); border:1px solid var(--border); border-radius:8px; user-select:all; overflow-wrap:anywhere }
 dialog button { margin-top:22px }
 @media (max-width:879px) {
-  body { width:100%; padding:clamp(16px,4svh,48px) clamp(20px,6vw,36px) }
-  main { margin:0 auto }
-  header { position:static }
+  body { padding:clamp(16px,4svh,48px) clamp(20px,6vw,36px) }
+  main { width:min(var(--form-width),100%); padding:0; min-height:0 }
+  header { margin-bottom:0 }
   .art {
-    position:relative; inset:auto; width:100%; border-radius:15px; background-position:50% 52%;
-    height:clamp(0px,85svh - 380px,180px); margin-top:clamp(0px,18svh - 80px,22px);
+    position:relative; inset:auto; width:100%; aspect-ratio:2/1;
+    margin-top:clamp(10px,28svh - 168px,23px); border-radius:12px; background-position:50% 49%;
   }
   h1 { margin-top:clamp(16px,3svh,26px); font-size:26px }
   form { margin-top:22px }
+  input { font-size:16px }
   .password-label { margin-top:16px }
 }
-@media (max-width:879px) and (max-height:530px) {
-  .art { visibility:hidden }
+@media (max-width:879px) and (max-height:662px) {
+  .art { display:none }
 }
 @media (max-height:540px) {
-  body { padding-bottom:12px }
-  h1 { font-size:23px; margin-top:10px; margin-bottom:3px }
+  body { padding-block:12px }
+  main { min-height:0 }
+  header { margin-bottom:0 }
+  h1 { font-size:23px; margin-top:10px }
   form,.password-label { margin-top:10px }
   input { margin-top:4px }
 }
