@@ -243,6 +243,36 @@ def test_implicit_init_generates_v5_config_without_workflow_request(
     assert not any(event_type.startswith("workflow.intake.") for event_type in event_types)
 
 
+def test_main_agent_inherits_each_project_primary_after_init(tmp_path, monkeypatch):
+    from zf.web import main_bot_providers
+
+    monkeypatch.setattr(main_bot_providers, "_inventory", lambda backend: {"available": False})
+    apply_action("complete", backend="codex", mixed_enabled=False)
+    client = _client(tmp_path, monkeypatch)
+    existing = tmp_path / "existing"
+    existing.mkdir()
+    (existing / "README.md").write_text("Existing project\n", encoding="utf-8")
+    projects = {}
+    for root, primary, verifier, expected in [
+        (tmp_path / "new", "claude-code", "codex", "claude-headless"),
+        (existing, "codex", "claude-code", "codex-headless"),
+    ]:
+        response = client.post(
+            "/api/workspace/projects/init", headers={"x-zf-web-token": "test-token"},
+            json={"root": str(root), "backend": primary, "mixed_enabled": True,
+                  "verify_backend": verifier, "skip_instruction_docs": True},
+        )
+        assert response.status_code == 201, response.text
+        assert load_config(root / "zf.yaml").orchestrator.backend == primary
+        projects[response.json()["project"]["project_id"]] = expected
+
+    assert len(projects) == 2
+    for project_id, expected in projects.items():
+        result = client.get(f"/api/projects/{project_id}/main-bot/providers")
+        assert result.status_code == 200, result.text
+        assert result.json()["default_backend"] == expected
+
+
 def test_implicit_init_does_not_take_git_ownership_of_existing_code(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

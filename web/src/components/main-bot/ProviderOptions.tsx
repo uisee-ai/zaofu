@@ -29,16 +29,16 @@ export function useProviders(project: string, scope: string, enabled = true) {
 }
 
 export function useProviderCheck(project: string, scope: string, enabled: boolean, revision = 0) {
-  const [snapshot, set] = useState<{scope: string; revision: number; providers?: Backend[]}>();
+  const [snapshot, set] = useState<{scope: string; revision: number; providers?: Backend[]; projectBackend?: string}>();
   useEffect(() => {
     if (!enabled || !project) return;
     const controller = new AbortController();
-    void mbFetch<{providers: Backend[]}>(project, "/providers", {signal: controller.signal})
-      .then(({providers}) => {
+    void mbFetch<{providers: Backend[]; default_backend?: string}>(project, "/providers", {signal: controller.signal})
+      .then(({providers, default_backend}) => {
         if (controller.signal.aborted) return;
         const valid = Array.isArray(providers) && providers.every(p =>
           p && typeof p.id === "string" && typeof p.available === "boolean");
-        set({scope, revision, providers: valid ? providers : undefined});
+        set({scope, revision, providers: valid ? providers : undefined, projectBackend: default_backend});
       }).catch(() => { if (!controller.signal.aborted) set({scope, revision}); });
     return () => controller.abort();
   }, [project, scope, enabled, revision]);

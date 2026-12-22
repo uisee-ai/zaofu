@@ -28,16 +28,16 @@ async function openAgent(page: Page, running = false) {
   return fixture;
 }
 
-test("Harness retains the configured Codex while signed out, then rechecks without losing the draft", async ({ page }, info) => {
+test("Harness retains the project's Codex while signed out, then rechecks without losing the draft", async ({ page }, info) => {
   const { writes, errors } = await installUiFixture(page);
   await page.route("**/workspace/onboarding", route => route.fulfill({ json: {
-    completed: true, show_welcome: false, primary_backend: "codex",
+    completed: true, show_welcome: false, primary_backend: "claude-code",
   } }));
   await page.route("**/main-bot/overview*", route => route.fulfill({ json: {
     project_id: "ui-review", default_thread_id: "test-thread", threads: [], counts: {}, child_activities: [],
   } }));
   let signedIn = false;
-  await page.route("**/main-bot/providers", route => route.fulfill({ json: { providers: [
+  await page.route("**/main-bot/providers", route => route.fulfill({ json: { default_backend: "codex-headless", providers: [
     { id: "claude-headless", available: true },
     { id: "codex-headless", available: signedIn, reasons: { chat: signedIn ? "" : "login_required" } },
   ] } }));
@@ -72,6 +72,39 @@ test("Harness retains the configured Codex while signed out, then rechecks witho
   expect({ writes, errors }).toEqual({ writes: [], errors: [] });
 });
 
+for (const [primary, workspace, label] of [
+  ["claude-headless", "codex", "Claude"],
+  ["codex-headless", "claude-code", "Codex"],
+]) {
+  test(`new chats use the project ${label} primary for the catalog and first message`, async ({ page }) => {
+    const { writes, errors } = await installUiFixture(page);
+    await page.route("**/workspace/onboarding", route => route.fulfill({ json: {
+      completed: true, show_welcome: false, primary_backend: workspace,
+    } }));
+    await page.route("**/main-bot/overview*", route => route.fulfill({ json: {
+      project_id: "ui-review", default_thread_id: "kanban:ui-review", counts: {}, threads: [], child_activities: [],
+    } }));
+    await page.route("**/main-bot/providers", route => route.fulfill({ json: {
+      default_backend: primary,
+      providers: ["codex-headless", "claude-headless"].map(id => ({ id, available: true })),
+    } }));
+    const catalogs = new Set<string>();
+    await page.route("**/main-bot/model-catalog?**", route => {
+      const backend = new URL(route.request().url()).searchParams.get("backend") || "";
+      catalogs.add(backend);
+      return route.fulfill({ json: { backend, models: [{ model: backend + "-test", label: "Test", efforts: [] }] } });
+    });
+    await page.goto("/?project=ui-review&page=chat");
+    await expect(page.getByTestId("agent-model-picker")).toHaveAccessibleName(new RegExp(label + " · Test"));
+    expect([...catalogs]).toEqual([primary]);
+    await page.getByTestId("mb-composer-textarea").fill("Hello");
+    await page.getByTestId("mb-send-btn").click();
+    await expect.poll(() => writes.find(w => w.path.endsWith("/chat-orchestrator"))?.body.payload)
+      .toMatchObject({ backend: primary, model: primary + "-test" });
+    expect(errors).toEqual([]);
+  });
+}
+
 test("new chats inherit the saved primary, existing threads keep their last assistant and manual choice", async ({ page }) => {
   const { writes, errors } = await installUiFixture(page);
   let primary = "codex";
@@ -90,7 +123,8 @@ test("new chats inherit the saved primary, existing threads keep their last assi
     threads: [{ thread_id: "orders", bucket: "active", title: "Orders", latest_backend: latest }],
   } }));
   await page.route("**/main-bot/providers", route => failed ? route.fulfill({ status: 503, json: {} }) :
-    route.fulfill({ json: { providers: ["codex", "qoder", "claude"].map(id => ({ id: id + "-headless", available: true })) } }));
+    route.fulfill({ json: { default_backend: latest ? "qoder-headless" : "",
+      providers: ["codex", "qoder", "claude"].map(id => ({ id: id + "-headless", available: true })) } }));
   await page.route("**/main-bot/model-catalog?**", route => {
     const backend = new URL(route.request().url()).searchParams.get("backend");
     return route.fulfill({ json: { backend, models: [{ model: "test", label: "Test", efforts: [] }] } });

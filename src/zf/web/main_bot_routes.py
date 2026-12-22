@@ -492,10 +492,16 @@ def build_main_bot_router(
 
     @router.get("/api/projects/{project_id}/main-bot/providers")
     def chat_providers(project_id: str) -> JSONResponse:
+        from zf.core.config.provider_registry import canonical_headless_backend_id, target_headless_backends
         from zf.web.main_bot_providers import providers
 
-        resolve_ctx(project_id)
-        return JSONResponse({"providers": providers()}, headers={"Cache-Control": "no-store"})
+        config = resolve_ctx(project_id).config
+        # Project init binds the primary to the orchestrator, even in mixed teams.
+        primary = canonical_headless_backend_id(config.orchestrator.backend) if config else ""
+        return JSONResponse({
+            "default_backend": primary if primary in target_headless_backends() else "",
+            "providers": providers(),
+        }, headers={"Cache-Control": "no-store"})
 
     @router.get("/api/projects/{project_id}/main-bot/model-catalog")
     def cached_model_catalog(

@@ -162,7 +162,7 @@ export function MainBotPage({
   const uncertain = receipts.items.find((item) => item.kind === runInput.pending?.mode);
 
   const textOnly = permissionTier === "text";
-  const picker = useAgentModelPicker(projectId, effectiveThreadId, activeThread?.latest_backend || defaultBackend);
+  const picker = useAgentModelPicker(projectId, effectiveThreadId, { thread: activeThread?.latest_backend, workspace: defaultBackend });
   const { provider, effort: selectedEffort } = picker;
   const selectedModel = picker.model?.model;
 

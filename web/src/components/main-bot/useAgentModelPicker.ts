@@ -46,7 +46,7 @@ export function modelEffort(model: MainBotModelOption, preferred?: string | null
   return [preferred, model.default_effort].find((value) => value && model.efforts.includes(value)) || model.efforts[0] || "";
 }
 
-export function useAgentModelPicker(project: string, thread: string, defaultBackend?: string) {
+export function useAgentModelPicker(project: string, thread: string, defaults: { thread?: string; workspace?: string }) {
   const { text, language } = useUiPreferences();
   const scope = JSON.stringify([project, thread]);
   const [entry, show] = useState<"model" | "permissions" | null>(null);
@@ -65,7 +65,7 @@ export function useAgentModelPicker(project: string, thread: string, defaultBack
   const key = "zf.chat.model.v1:" + scope;
   const manual = choice?.scope === scope ? choice : readChoice(key);
   // Availability controls dispatch, never the user's destination.
-  const provider = manual?.provider ?? normalizeProviderId(defaultBackend);
+  const provider = manual?.provider ?? normalizeProviderId(defaults.thread || check?.projectBackend || defaults.workspace);
   const label = providerLabel(provider);
   const reasonFor = (id: MainBotProviderId) => {
     if (!check) return text("settings.checking");
@@ -79,7 +79,7 @@ export function useAgentModelPicker(project: string, thread: string, defaultBack
   const catalog = blocked ? undefined : catalogs[provider];
   const model = catalog?.models.find((item) => item.model === (manual?.model || catalog.session_defaults?.model))
     ?? catalog?.models.find((item) => item.default) ?? catalog?.models[0];
-  const defaults = catalog?.session_defaults;
+  const sessionDefaults = catalog?.session_defaults;
   const effortKey = (agent: string, name: string) =>
     "zf.chat.effort.v1:" + JSON.stringify([project, thread, agent, name]);
   function storedEffort(agent: MainBotProviderId, name: string) {
@@ -87,7 +87,7 @@ export function useAgentModelPicker(project: string, thread: string, defaultBack
     try { return localStorage.getItem(effortKey(agent, name)); } catch { return null; }
   }
   const preferredEffort = model && (storedEffort(provider, model.model)
-    ?? (defaults?.model === model.model ? defaults.effort : null));
+    ?? (sessionDefaults?.model === model.model ? sessionDefaults.effort : null));
   const effort = model ? modelEffort(model, preferredEffort) : "";
   const wanted = (open ? agents.map((a) => a.id) : agents.filter((a) => a.id === provider).map((a) => a.id)).join(",");
 
