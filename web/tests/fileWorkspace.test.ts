@@ -41,3 +41,8 @@ assert.ok(rows[1].some(s=>s.style.includes("comment")));
 assert.ok(rows[2].some(s=>s.style.includes("keyword")));
 assert.equal(highlight("demo.ts","x".repeat(5100)),undefined);
 console.log("File preview navigation, quoting and tokenization passed");
+for (const file of ["frog.png","splash.JPEG","cover.webp","art.svg","screen.gif","rules.pdf"]) {
+  assert.equal(localDocumentLink(file)?.ref.path, file);
+  assert.equal(fileKind(file), file.endsWith("pdf") ? "pdf" : "image");
+  assert.equal(openTab({tabs:[],scope:"media"},{path:file,line:1}).tabs[0].mode,"preview");
+}

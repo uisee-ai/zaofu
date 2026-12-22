@@ -91,3 +91,12 @@
   .mb-line-no { min-height: 30px; }
   .mb-file-modes button { padding-inline: 7px; min-height: 30px; }
 }
+.mb-version-strip bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mb-kind-image { color: var(--info); }
+.mb-kind-pdf { color: var(--warning); }
+.mb-file-media { display: flex; flex-direction: column; height: 100%; background: var(--canvas); }
+.mb-media-tools { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px;
+  font-size: var(--text-12); padding: 5px; border-bottom: 1px solid var(--line-soft); background: var(--surface-1); }
+.mb-media-scroll { overflow: auto; flex: 1; min-height: 0; padding: 12px; }
+.mb-media-scroll > div { margin: 0 auto; }
+.mb-media-scroll :is(img, canvas) { display: block; height: auto; width: 100%; }

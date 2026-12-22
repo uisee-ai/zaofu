@@ -19,10 +19,11 @@ from zf.web.main_bot_checkpoint_git import (
     preview_workspace_tree,
 )
 from zf.web.main_bot_review_checks import available_tests, review_checks
+from zf.web.main_bot_file_preview import (
+    HTML, MARKDOWN, MAX_MEDIA, MEDIA, PreviewFiles, media_url, output_files, output_path,
+)
 
 _MAX_DIFF_BYTES = 120_000
-_HTML = (".html", ".htm")
-_MARKDOWN = (".md", ".markdown")
 _AFTER_REFS = "refs/zf-turn-results"
 _STALE = "Review version changed. Refresh the diff and reselect the lines."
 
@@ -105,8 +106,8 @@ def review_diff(
         files.append({"path": path, "additions": int(added) if added.isdigit() else 0,
                       "deletions": int(deleted) if deleted.isdigit() else 0, "binary": added == "-"})
     # Bind preview buttons to regular files in this exact review, including temporary trees.
-    pages = {f["path"]: f for f in files[:200]
-             if not f["binary"] and f["path"].lower().endswith(_HTML + _MARKDOWN)}
+    pages = {f["path"]: f for f in files[:200] if f["path"].lower().endswith(MEDIA)
+             or (not f["binary"] and f["path"].lower().endswith(HTML + MARKDOWN))}
     if pages:
         listing = git_output(cwd, "ls-tree", "-z", target_tree, "--",
                              *[":(literal)" + name for name in pages], env=env)
@@ -205,14 +206,19 @@ def _turn_change_counts(state_dir: Path, cwd: Path, turns: list[dict[str, str]])
         if added.isdigit() and deleted.isdigit():
             counts["additions"] += int(added)
             counts["deletions"] += int(deleted)
-            if int(added) and path.lower().endswith(_HTML + _MARKDOWN):
-                # Prefer a unique page, then a unique document. Opening still validates the snapshot.
-                key = "preview_path" if path.lower().endswith(_HTML) else "document_path"
-                counts[key] = path if key not in counts else ""
+            if not int(added):
+                continue
+        if path.lower().endswith(HTML + MARKDOWN + MEDIA):
+            # Hints select an entry only. The reader verifies the exact tree and blob on open.
+            if path.lower().endswith(HTML):
+                key = "build" if output_path(path) else "page"
+            else:
+                key = "document" if path.lower().endswith(MARKDOWN) else "media"
+            counts[key] = path if key not in counts else ""
     for summary in result.values():
-        document = summary.pop("document_path", "")
-        if document and not summary.get("preview_path"):
-            summary["preview_path"] = document
+        hints = [summary.pop(key, "") for key in ("build", "page", "document", "media")]
+        if choice := next(filter(None, hints), None):
+            summary["preview_path"] = choice
     return result
 
 
@@ -277,13 +283,27 @@ def review_view(
         diff["rows"] = review_rows(diff)
         del diff["diff"]
         if file_path and not any(part.startswith(".") for part in file_path.split("/")):
-            match = next((f for f in diff["files"] if f["path"] == file_path and not f["binary"]), None)
-            if match:
+            match = next((f for f in diff["files"] if f["path"] == file_path), None)
+            files = PreviewFiles(cwd, state_dir, target, env)
+            if not match and output_path(file_path) and file_path in output_files(cwd, state_dir.resolve()):
+                diff["current_output"] = file_path
+            elif match and file_path.lower().endswith(MEDIA) and match.get("preview_blob"):
+                try:
+                    data, blob = files.read(file_path, MAX_MEDIA)
+                    diff["file_preview"] = {"path": file_path, "blob": blob, "media": media_url(file_path, data)}
+                except (ValueError, OSError, RuntimeError):
+                    diff["file_preview"] = {"path": file_path, "blob": match["preview_blob"], "error": "media"}
+            elif match and not match["binary"]:
+                after = _review_source(cwd, target, match["path"], env)
                 diff["file_versions"] = {
                     "path": match["path"],
                     "before": _review_source(cwd, base, match["path"], env),
-                    "after": _review_source(cwd, target, match["path"], env),
+                    "after": after,
                 }
+                if after and file_path.lower().endswith(HTML):
+                    prepared = files.page(file_path, after["content"])
+                    if prepared:
+                        diff["file_preview"] = {"path": file_path, "blob": after["blob"], **prepared}
         return {
             **diff, "turns": summaries, "workspace_tree": tree, "checkout_id": checkout_id,
             "checkpoint_id": checkpoint_id, "check_id": check_id, "stale": tree != target or head != target_head,

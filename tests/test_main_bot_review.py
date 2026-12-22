@@ -80,7 +80,18 @@ def lab(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
         def run_turn(self, *, prompt: str, cwd: Path, thread_id: str, **kwargs: Any) -> HeadlessTurnResult:
             prompts.append(prompt)
-            if "Create game" in prompt:
+            if "Create bundled game" in prompt:
+                (cwd / ".gitignore").write_text("/dist/\n")
+                (cwd / "dist").mkdir()
+                (cwd / "dist/game.html").write_text("<script>\nfirst()</script>")
+                (cwd / "index.html").write_text('<script src="play.js"></script>')
+                (cwd / "play.js").write_text("first()")
+                (cwd / "guide.pdf").write_bytes(b"%PDF-1.7\n\0old")
+            elif "Create tracked output" in prompt:
+                (cwd / "build").mkdir()
+                (cwd / "build/play.html").write_text("<canvas></canvas>")
+                (cwd / "index.html").write_text('<script src="play.js"></script>')
+            elif "Create game" in prompt:
                 (cwd / "index.html").write_text("<style>canvas{height:100vh}</style><canvas></canvas>")
             elif "Write guide" in prompt:
                 (cwd / "guide.markdown").write_text("# 荷塘跃跃\n")
@@ -203,6 +214,41 @@ def test_document_preview_hint_and_immutable_snapshot(lab, suffix, hint):
     assert saved["stale"]
     assert next(f for f in saved["files"] if f["path"] == path)["preview_blob"] == blob
     assert saved["file_versions"]["after"] == {"blob": blob, "content": "# 荷塘跃跃\n"}
+
+
+def test_ignored_outputs_and_dependency_versions_never_mix(lab):
+    client, send, view, _, _, cwd, _ = lab
+    send("Create bundled game").raise_for_status()
+    turn = view()["turns"][0]
+    assert turn["changes"]["preview_path"] == "index.html"
+    params = {"checkpoint_id": turn["checkpoint_id"]}
+    url = URL.split("/threads/")[0] + "/file"
+    selected = view(**params, file_path="dist/game.html")
+    assert selected["current_output"] == "dist/game.html" and "file_versions" not in selected
+    live = {"path": "index.html", "checkout_id": selected["checkout_id"]}
+    initial = client.get(url, headers=AUTH, params=live).json()
+    assert initial["preview"]["entry"] == "dist/game.html"
+    (cwd / "play.js").write_text("second()")
+    (cwd / "guide.pdf").write_bytes(b"%PDF-1.7\n\0new")
+    current = client.get(url, headers=AUTH, params=live).json()
+    assert current["preview"] == {"html": "<script>\nsecond()</script>"}
+    saved = view(**params, file_path="index.html")
+    assert saved["stale"] and saved["file_preview"]["html"] == "<script>\nfirst()</script>"
+    assert saved["file_preview"]["blob"] == saved["file_versions"]["after"]["blob"]
+    pdf = view(**params, file_path="guide.pdf")["file_preview"]
+    assert pdf["media"] == "data:application/pdf;base64,JVBERi0xLjcKAG9sZA=="
+    assert pdf["blob"] != git(cwd, "hash-object", "guide.pdf")
+
+
+def test_tracked_build_wins_and_missing_history_does_not_read_a_new_dependency(lab):
+    _, send, view, _, _, cwd, _ = lab
+    send("Create tracked output").raise_for_status()
+    turn = view()["turns"][0]
+    assert turn["changes"]["preview_path"] == "build/play.html"
+    (cwd / "play.js").write_text("newDependency()")
+    saved = view(checkpoint_id=turn["checkpoint_id"], file_path="index.html")
+    assert saved["file_preview"]["error"] == "assets"
+    assert "html" not in saved["file_preview"]
 
 
 def test_fixed_preview_preserves_sandbox_and_turn_file_binding(lab):

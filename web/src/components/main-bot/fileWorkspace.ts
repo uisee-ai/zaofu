@@ -8,6 +8,7 @@ export type FileTarget = {
   blob?: string;
   tree?: string;
   versionChoice?: "latest" | "history";
+  currentOnly?: boolean;
   mode?: FileMode;
 };
 export type FileTab = FileTarget & { id: string; pinned: boolean; mode: FileMode; revision: number };
@@ -15,6 +16,8 @@ export type FileTabs = { scope: string; tabs: FileTab[]; active?: string; revisi
 export type FilePosition = { page: number; top: number; left: number; line?: number; revision: number };
 
 export function fileKind(path: string) {
+  if (/\.pdf$/i.test(path)) return "pdf";
+  if (/\.(png|jpe?g|gif|webp|svg)$/i.test(path)) return "image";
   return /\.html?$/i.test(path) ? "html" : /\.(md|markdown)$/i.test(path) ? "markdown" : "code";
 }
 
@@ -30,7 +33,8 @@ export function fileLink(ref: string, root?: string, from?: string): FileTarget 
 export function openTab(state: FileTabs, target: FileTarget, pinned = false): FileTabs {
   const id = JSON.stringify([target.path, target.comparison || ""]);
   const current = state.tabs.find(t => t.id === id);
-  const mode = target.line ? "source" : target.mode ?? current?.mode ??
+  const media = ["image", "pdf"].includes(fileKind(target.path));
+  const mode = media && target.mode !== "diff" ? "preview" : target.line ? "source" : target.mode ?? current?.mode ??
     (fileKind(target.path) === "code" ? "source" : "preview");
   const tab: FileTab = {
     ...target, id, mode, pinned: pinned || !!current?.pinned,

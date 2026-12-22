@@ -26,6 +26,9 @@ from zf.web.main_bot_checkpoint_git import (
     restore_paths,
 )
 from zf.web.main_bot_threads import _reset_native_sessions_for_thread
+from zf.web.main_bot_file_preview import (
+    HTML, MAX_MEDIA, MEDIA, PreviewFiles, current_bytes, media_url, output_files,
+)
 from zf.web.terminal_registry import TerminalRegistry
 
 _CHECKPOINT_REF_PREFIX = "refs/zf-checkpoints"
@@ -426,7 +429,7 @@ def workspace_git_diff(project_root: Path, *, base_ref: str = "", exclude_prefix
 def list_workspace_files(
     project_root: Path, *, query: str = "", limit: int = 80, state_dir: Path | None = None,
 ) -> list[dict[str, Any]]:
-    """Fast file listing for `@file` autocomplete and Right File Explorer (respects .gitignore)."""
+    """Include bounded renderable build outputs alongside the Git file set."""
     cwd = Path(project_root).resolve()
     state = state_dir.resolve() if state_dir else None
     excluded = state if state and state.is_relative_to(cwd) else None
@@ -449,6 +452,7 @@ def list_workspace_files(
                 candidates.append(str(p.relative_to(cwd)))
             if len(candidates) >= 2000:
                 break
+    candidates = list(dict.fromkeys([*sorted(output_files(cwd, state)), *candidates]))
     needle = str(query or "").strip().lower()
     if needle:
         scored = [
@@ -472,9 +476,24 @@ def read_workspace_file(project_root: Path, relative_path: str, *, state_dir: Pa
             or (state and state.is_relative_to(root) and candidate.is_relative_to(state))
             or ".git" in candidate.relative_to(root).parts):
         raise FileNotFoundError(f"workspace file not found: {relative_path}")
-    with candidate.open("rb") as stream:
-        size = os.fstat(stream.fileno()).st_size
-        raw = stream.read(_MAX_FILE_PREVIEW_BYTES + 1)
+    path = candidate.relative_to(root).as_posix()
+    if path.lower().endswith(HTML + MEDIA) or relative_path.lower().endswith(HTML + MEDIA):
+        media = path.lower().endswith(MEDIA)
+        try:
+            raw, size = current_bytes(root, state, relative_path, MAX_MEDIA if media else _MAX_FILE_PREVIEW_BYTES)
+        except (ValueError, OSError) as exc:
+            raise FileNotFoundError("Preview file unavailable") from exc
+        if media:
+            try:
+                preview = {"media": media_url(path, raw)}
+            except ValueError:
+                preview = {"error": "media"}
+            return {"path": path, "size_bytes": size, "content": "", "truncated": size > MAX_MEDIA,
+                    "line_count": 0, "preview": preview}
+    else:
+        with candidate.open("rb") as stream:
+            size = os.fstat(stream.fileno()).st_size
+            raw = stream.read(_MAX_FILE_PREVIEW_BYTES + 1)
     truncated = len(raw) > _MAX_FILE_PREVIEW_BYTES
     text = raw[:_MAX_FILE_PREVIEW_BYTES].decode("utf-8", errors="replace")
     # Bind the exact bytes even on HTTP workbenches that lack Web Crypto.
@@ -482,7 +501,9 @@ def read_workspace_file(project_root: Path, relative_path: str, *, state_dir: Pa
     if not truncated and candidate.suffix.lower() in (".htm", ".html") and text.encode() == raw:
         obj = f"blob {len(raw)}\0".encode() + raw
         versions = [hashlib.sha1(obj, usedforsecurity=False).hexdigest(), hashlib.sha256(obj).hexdigest()]
+    page = PreviewFiles(root, state).page(path, text) if versions else {}
     return {
+        **({"preview": page} if page else {}),
         "preview_blobs": versions,
         "path": str(candidate.relative_to(root)),
         "size_bytes": size,

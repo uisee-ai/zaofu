@@ -1,10 +1,11 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, Download, Eye, FileCode2, FileText, FolderSearch, Globe, History, Maximize2, Minimize2,
+import { ArrowLeft, Download, Eye, FileCode2, FileText, FolderSearch, Globe, History, Image, Maximize2, Minimize2,
   Pin, PinOff, Plus, Quote, RefreshCw, X } from "lucide-react";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { MarkdownText } from "../agent-session/MarkdownText";
 import { previewFileRef, ReferencePreviewContext } from "../agent-session/referencePreview";
 import { FileSource, PAGE_LINES, type Range } from "./FileSource";
+import { FileMedia, mediaBytes } from "./FileMedia";
 import { fileKind, fileLink, fileQuote, type FileMode, type FileTab } from "./fileWorkspace";
 import { HtmlPreviewFrame } from "./HtmlPreviewFrame";
 import { TurnDiffContext } from "./TurnDiffSummary";
@@ -19,7 +20,7 @@ type Props = {
 
 function FileIcon({path}: {path: string}) {
   const kind = fileKind(path);
-  const Icon = kind === "html" ? Globe : kind === "markdown" ? FileText : FileCode2;
+  const Icon = kind === "html" ? Globe : kind === "image" ? Image : kind === "code" ? FileCode2 : FileText;
   return <Icon size={14} className={"mb-kind-" + kind} aria-hidden />;
 }
 
@@ -106,6 +107,11 @@ function Reader({ tab, context, onQuote, onAttach, onClose }: {
   const { data, html, error } = useFilePreview(projectId, thread, checkoutId || "", tab);
   const { path, mode, id } = tab;
   const kind = fileKind(path);
+  const media = kind === "image" || kind === "pdf";
+  const mediaValue = media ? data?.presentation?.media : undefined;
+  const entry = data?.presentation?.entry;
+  const currentOnly = tab.currentOnly || data?.currentOnly;
+  const hasHistory = data?.after || data?.hasMediaHistory;
   const [badLink, setBadLink] = useState(false);
   const body = useRef<HTMLDivElement>(null);
   const [range, setRange] = useState<Range>();
@@ -176,12 +182,14 @@ function Reader({ tab, context, onQuote, onAttach, onClose }: {
     ws.update(id, { mode: next });
   }
   function choose(versionChoice: "latest" | "history") {
-    ws.open({ ...tab, line: undefined, versionChoice, tree: tab.tree || data?.version,
+    ws.open({ ...tab, line: undefined, versionChoice, currentOnly: currentOnly || (!tab.versionChoice && !hasHistory),
+      tree: tab.tree || data?.version,
       mode: kind === "code" ? "source" : "preview" }, tab.pinned);
   }
   function download() {
-    if (source === undefined || showingDiff) return;
-    const url = URL.createObjectURL(new Blob([source], { type: "application/octet-stream" }));
+    if ((source === undefined && !mediaValue) || showingDiff) return;
+    const payload = mediaValue ? mediaBytes(mediaValue) : source || "";
+    const url = URL.createObjectURL(new Blob([payload], { type: "application/octet-stream" }));
     const a = document.createElement("a");
     a.href = url;
     a.download = path.split("/").pop() || "download";
@@ -210,7 +218,7 @@ function Reader({ tab, context, onQuote, onAttach, onClose }: {
   const versions = <div className="mb-version-actions">
     {!latest && <button type="button" className={prompt ? "mb-btn-primary" : "mb-btn-ghost mb-btn-sm"}
       onClick={() => choose("latest")}><Eye size={14}/>{t("Preview latest version")}</button>}
-    {!tab.versionChoice && !data?.after ? <span>{t("Historical version unavailable.")}</span>
+    {currentOnly || (!tab.versionChoice && !hasHistory) ? <span>{t("Historical version unavailable.")}</span>
       : (latest || prompt || mode === "diff" || mode === "before" || mode === "after") &&
         <button type="button" className="mb-btn-ghost mb-btn-sm" onClick={() => choose("history")}>
           <History size={14}/>{t("View historical version")}</button>}
@@ -220,7 +228,7 @@ function Reader({ tab, context, onQuote, onAttach, onClose }: {
       <div className="mb-file-modes">
         {kind !== "code" && <button type="button" aria-pressed={reading} onClick={() => change("preview")}>
           {kind === "markdown" ? t("Reading view") : t("Preview")}</button>}
-        <button type="button" aria-pressed={mode === "source"} onClick={() => change("source")}>{t("Source")}</button>
+        {!media && <button type="button" aria-pressed={mode === "source"} onClick={() => change("source")}>{t("Source")}</button>}
         {data?.rows && <button type="button" aria-pressed={showingDiff} onClick={() => change("diff")}>{t("Diff")}</button>}
         {data?.before && <button type="button" aria-pressed={mode === "before"} onClick={() => change("before")}>{t("Before")}</button>}
         {data?.after && <button type="button" aria-pressed={mode === "after"} onClick={() => change("after")}>{t("After")}</button>}
@@ -231,14 +239,15 @@ function Reader({ tab, context, onQuote, onAttach, onClose }: {
           {tab.pinned ? <PinOff size={14}/> : <Pin size={14}/>}</button>
         <button type="button" className="mb-icon-btn" aria-label={t("Refresh")} title={t("Refresh")}
           onClick={() => ws.open({ ...tab, line: undefined }, tab.pinned)}><RefreshCw size={14}/></button>
-        {!prompt && !showingDiff && source !== undefined && !data?.truncated &&
+        {!prompt && !showingDiff && (source !== undefined || mediaValue) && !data?.truncated &&
           <button type="button" className="mb-icon-btn" aria-label={t("Download file")} title={t("Download file")}
             onClick={download}><Download size={14}/></button>}
       </div>
     </div>
-    {data && !prompt && (data.choose || tab.versionChoice || data.stale) &&
+    {data && !prompt && (data.choose || tab.versionChoice || data.stale || (reading && entry)) &&
       <div className="mb-version-strip">
-        <span>{versionLabel}</span>
+        {reading && entry ? <bdi title={entry}>{t("Standalone build")} · {entry}</bdi>
+          : <span>{versionLabel}</span>}
         {(data.choose || tab.versionChoice) && versions}
       </div>}
     {data?.truncated && <div className="mb-notice-strip">{t("Only part of this file is shown.")}</div>}
@@ -249,10 +258,13 @@ function Reader({ tab, context, onQuote, onAttach, onClose }: {
       {!data ? <p role="status">{t("Preparing preview…")}</p>
         : prompt ? <div className="mb-version-choice">
           <History size={24} aria-hidden/>
-          <strong role={data.after ? "status" : "alert"}>{data.after ? t("Choose a version") : t("File changed since this reply.")}</strong>
-          {data.after && <p>{t("The workspace changed. Open the current file or revisit the saved copy.")}</p>}
+          <strong role={hasHistory || currentOnly ? "status" : "alert"}>{currentOnly ? t("Current build only")
+            : hasHistory ? t("Choose a version") : t("File changed since this reply.")}</strong>
+          {currentOnly ? <p>{t("This output was not saved with the reply. You can preview the current file.")}</p>
+            : hasHistory && <p>{t("The workspace changed. Open the current file or revisit the saved copy.")}</p>}
           {versions}
         </div>
+        : reading && mediaValue && !blocked ? <FileMedia path={path} value={mediaValue}/>
         : (blocked || (showingDiff && !rows) || (!showingDiff && source === undefined))
           ? <p role="alert">{t(error || "File unavailable in this workspace.")}</p>
           : reading && kind === "html" ? !html && <p role="status">{t("Preparing preview…")}</p>

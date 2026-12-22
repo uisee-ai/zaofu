@@ -512,11 +512,14 @@ export function listMainBotFiles(
   return mbFetch(projectId, `/files?${qs.toString()}`);
 }
 
+export type FilePresentation = { html?: string; media?: string; entry?: string; error?: string };
+
 export function readMainBotFile(
   projectId: string,
   path: string,
   checkoutId = "",
-): Promise<{ path: string; content: string; lines: number; truncated: boolean; size: number; preview_blobs?: string[] }> {
+): Promise<{ path: string; content: string; lines: number; truncated: boolean; size: number; preview_blobs?: string[];
+  preview?: FilePresentation }> {
   const qs = new URLSearchParams({ path, checkout_id: checkoutId });
   return mbFetch(projectId, `/file?${qs.toString()}`);
 }

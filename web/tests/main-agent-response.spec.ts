@@ -663,3 +663,115 @@ test("a version choice never renders corrupt history, a truncated or wrong path,
   await expect(reader.locator("iframe")).toHaveCount(0);
   expect(state.renders).toEqual([]);
 });
+
+test("an ignored output offers only the current build and waits for positive iframe dimensions", async ({page},info) => {
+  const path = "dist/frog.html";
+  const html = '<main>Loading</main><script>document.querySelector("main").textContent = innerWidth && innerHeight ? "Ready" : "Empty"</script>';
+  let reads = 0;
+  await conversation(page, "completed", false, false, "[Offline game]("+path+")", async () => {
+    await page.route("**/main-bot/threads/*/review?*", route => {
+      const q = new URL(route.request().url()).searchParams;
+      return route.fulfill({json:{
+        checkout_id:"primary",checkpoint_id:q.get("checkpoint_id")||"",workspace_tree:"live",target_tree:"recorded",
+        current_output:q.get("file_path"),stale:true,files:[],rows:[],checks:[],tests:[],
+        turns:[{turn_id:"current",checkpoint_id:"before",changes:{files:1,additions:1,deletions:0,preview_path:"index.html"}}],
+      }});
+    });
+    await page.route("**/main-bot/file?*", route => {
+      reads++;
+      expect(new URL(route.request().url()).searchParams.get("path")).toBe(path);
+      return route.fulfill({json:{path,content:html,truncated:false}});
+    });
+    await page.route("**/main-bot/html-preview", route => {
+      expect(route.request().postDataJSON()).toMatchObject({html,viewport:"fixed"});
+      return route.fulfill({json:{ok:true,csp:"default-src 'none'",html}});
+    });
+  });
+  await expect(page.getByTestId("mb-turn-changes")).toBeVisible();
+  const reader = page.getByTestId("mb-file-reader");
+  await page.getByRole("button",{name:"Offline game",exact:true}).click();
+  await expect(reader).toContainText("Current build only");
+  expect(reads).toBe(0);
+  await reader.getByRole("button",{name:"Preview latest version"}).click();
+  await expect(reader.frameLocator("iframe").getByRole("main")).toHaveText("Ready");
+  await expect(reader.getByRole("button",{name:"View historical version"})).toHaveCount(0);
+  await expect(reader.locator("iframe")).toHaveAttribute("sandbox","allow-scripts");
+  await expect(reader).toContainText("Historical version unavailable.");
+  await page.screenshot({path:info.outputPath("standalone.png")});
+});
+
+test("inline dependencies are previewed while Source preserves the entry", async ({page}) => {
+  const path = "index.html", source = '<script src="game.js"></script>';
+  const html = '<script>document.body.innerHTML="ok"</script>';
+  let renders = 0, broken = false;
+  await conversation(page, "completed", false, false, "Game", async () => {
+    await page.route("**/main-bot/threads/*/review?*", r=>r.fulfill({json:{
+      checkout_id:"primary",checkpoint_id:"",workspace_tree:"main",base_tree:"base",target_tree:"main",
+      turns:[],rows:[],tests:[],checks:[],files:[],
+    }}));
+    await page.route("**/main-bot/files?*",r=>r.fulfill({json:{items:[{path}]}}));
+    await page.route("**/main-bot/file?*",r=>r.fulfill({json:{path,content:source,truncated:false,
+      preview:broken ? {error:"assets"} : {html,entry:"dist/game.html"}}}));
+    await page.route("**/main-bot/html-preview",r=>{
+      renders++;
+      expect(r.request().postDataJSON().html).toBe(html);
+      return r.fulfill({json:{ok:true,csp:"default-src 'none'",html:"<main>ok</main>"}});
+    });
+  });
+  await page.getByRole("button",{name:"Open context panel"}).click();
+  await page.getByRole("tab",{name:"Files"}).click();
+  await page.getByTestId("mb-pane-files").getByTestId("mb-project-preview").click();
+  const reader=page.getByTestId("mb-file-reader");
+  await expect(reader.frameLocator("iframe").getByRole("main")).toHaveText("ok");
+  await expect(reader).toContainText("Standalone build · dist/game.html");
+  await reader.getByRole("button",{name:"Source"}).click();
+  await expect(reader.locator("code")).toHaveText(source);
+  broken=true;
+  await reader.getByRole("button",{name:"Refresh",exact:true}).click();
+  await reader.getByRole("button",{name:"Preview",exact:true}).click();
+  await expect(reader.getByRole("alert")).toContainText("local asset");
+  expect(renders).toBe(1);
+});
+
+function twoPages() {
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] /Resources << >> >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Resources << >> >>",
+  ];
+  let pdf = "%PDF-1.4\n";
+  const offsets = objects.map((obj,i)=>{
+    const offset = pdf.length;
+    pdf += (i+1)+" 0 obj\n"+obj+"\nendobj\n";
+    return String(offset).padStart(10,"0")+" 00000 n \n";
+  });
+  const start = pdf.length;
+  pdf += "xref\n0 5\n0000000000 65535 f \n"+offsets.join("")+
+    "trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n"+start+"\n%%EOF\n";
+  return "data:application/pdf;base64,"+Buffer.from(pdf).toString("base64");
+}
+
+test("image and PDF links use passive media views with zoom and pagination",async ({page})=>{
+  const pixel = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  await conversation(page,"completed",false,false,"[Art](frog.png) · [Guide](guide.pdf)",async ()=>{
+    await page.route("**/main-bot/file?*",r=>{
+      const path=new URL(r.request().url()).searchParams.get("path");
+      return r.fulfill({json:{path,content:"",truncated:false,preview:{media:path==="frog.png"?pixel:twoPages()}}});
+    });
+    await page.route("**/main-bot/threads/*/review?*",r=>r.fulfill({json:{
+      checkout_id:"primary",checkpoint_id:"",files:[],rows:[],checks:[],tests:[],turns:[],
+    }}));
+  });
+  const reader=page.getByTestId("mb-file-reader");
+  await page.getByRole("button",{name:"Art",exact:true}).click();
+  await expect(reader.getByRole("img",{name:"frog.png"})).toBeVisible();
+  await reader.getByRole("button",{name:"Zoom in"}).click();
+  await expect(reader).toContainText("125%");
+  await page.getByRole("button",{name:"Guide",exact:true}).click();
+  await expect(reader.locator("canvas")).toHaveAttribute("height","600",{timeout:10000});
+  await reader.getByRole("button",{name:"Next page"}).click();
+  await expect(reader.locator("canvas")).toHaveAttribute("height","400");
+  await expect(reader).toContainText("2 / 2");
+  await expect(reader.locator("iframe, object, embed")).toHaveCount(0);
+});

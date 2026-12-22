@@ -312,6 +312,12 @@ Open a file link or choose **Preview**. When the worktree changes, **Preview lat
 
 HTML runs in a sandbox. Markdown (`.md`, `.markdown`) has reading and source views. Code and plain text open as source. Missing or unverifiable snapshots never fall back to live content. For multiple files, choose **View changes** and open individual files.
 
+HTML can reference scripts, stylesheets and images by relative path. Each dependency comes from the same version. If a snapshot lacks an asset, explicitly select the latest version. Previews do not fetch network resources. For applications requiring a build tool, generate a standalone HTML file and open it in **Files**.
+
+**Files** also lists supported outputs under `dist/`, `build/` and `out/`. Preview prefers an identical standalone build when available. Choose **Preview latest version** for outputs omitted from the snapshot. Their history action stays hidden.
+
+Zoom in on PNG, JPEG, GIF, WebP, static SVG and PDF files up to 8 MiB. Use the page controls to navigate PDFs. HTML entries support up to 200,000 bytes and 48 local resources, with a combined limit of 2 MiB.
+
 ### Fix a page in a Git worktree
 
 1. Choose the worktree and branch below the composer. Select **Preview** or the running port. If the project has no launch script, use the branch menu → **Manage worktrees → Worktree service**. Review the directory, source and command. Only approve trusted scripts. They run as your local user. A remembered approval expires when you switch worktrees or the version changes.

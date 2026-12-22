@@ -1,13 +1,18 @@
 import { useEffect, useState } from "react";
-import { mbFetch, previewMainBotHtml, readMainBotFile } from "../../api/mainBotClient";
+import { mbFetch, previewMainBotHtml, readMainBotFile, type FilePresentation } from "../../api/mainBotClient";
 import type { ReviewLine, ReviewView } from "./reviewModel";
 import { fileKind, type FileTab } from "./fileWorkspace";
 
 type Snapshot = { content: string; blob: string };
 type Review = ReviewView & {
   file_versions?: { path: string; before: Snapshot | null; after: Snapshot | null };
+  file_preview?: FilePresentation & { path: string; blob: string };
+  current_output?: string;
 };
 type Preview = {
+  presentation?: FilePresentation;
+  currentOnly?: boolean;
+  hasMediaHistory?: boolean;
   source?: string;
   before?: Snapshot;
   after?: Snapshot;
@@ -22,6 +27,12 @@ type Preview = {
 };
 const changed = "File changed or incomplete. Refresh and review it before previewing.";
 const unavailable = "File unavailable in this workspace.";
+const mediaError = "Unsupported or invalid media. Images and PDFs must be 8 MiB or smaller.";
+
+function validMedia(kind: string, value?: string) {
+  return !!value && (kind === "pdf" ? value.startsWith("data:application/pdf;base64,")
+    : /^data:image\/(png|jpeg|webp|gif|svg\+xml);base64,/.test(value));
+}
 
 async function sameBlob(source: string, blob: string, versions?: string[]) {
   if (versions) return versions.includes(blob);
@@ -45,7 +56,9 @@ function errorText(error: unknown) {
 
 async function load(project: string, thread: string, checkout: string, target: FileTab, signal: AbortSignal) {
   const { comparison = "", path, tree, blob, versionChoice } = target;
-  const page = fileKind(path) === "html";
+  const kind = fileKind(path);
+  const page = kind === "html";
+  const media = kind === "image" || kind === "pdf";
   const result: Preview = {};
   const bound = !!(comparison || tree || blob);
   if ((bound || versionChoice) && (!thread || !checkout)) return { error: unavailable };
@@ -68,7 +81,13 @@ async function load(project: string, thread: string, checkout: string, target: F
       }
       const file = view.files?.find(f => f.path === path);
       const versions = view.file_versions;
+      const presentation = view.file_preview;
       if ((versions && versions.path !== path) || (blob && file?.preview_blob !== blob)) return { error: changed };
+      if (presentation && (presentation.path !== path || !presentation.blob ||
+          presentation.blob !== file?.preview_blob)) return { error: changed };
+      if (!file && !tree && !blob && comparison && !versionChoice && view.current_output === path) {
+        return { choose: true, currentOnly: true };
+      }
       if (file) {
         result.before = versions?.before ?? undefined;
         result.after = versions?.after ?? undefined;
@@ -81,6 +100,11 @@ async function load(project: string, thread: string, checkout: string, target: F
       if (bound && file) {
         const saved = result.after;
         expected = file.preview_blob;
+        if (media) {
+          if (!expected || !validMedia(kind, presentation?.media)) return { ...result, error: mediaError };
+          if (view.stale && !versionChoice) return { ...result, hasMediaHistory: true, choose: true };
+          return { ...result, presentation };
+        }
         if (saved && (!saved.blob || typeof saved.content !== "string" || saved.content.includes("\0")
           || (expected && saved.blob !== expected))) return { error: changed };
         if (page && !expected) return { ...result, error: changed };
@@ -88,14 +112,15 @@ async function load(project: string, thread: string, checkout: string, target: F
           // The server reads the exact regular Git blob. Recheck its bytes where Web Crypto is available.
           if (!saved || (page && !saved.content.trim()) ||
             (expected && crypto.subtle && !await sameBlob(saved.content, expected))) return { error: unavailable };
-          return { ...result, source: saved.content };
+          return { ...result, source: saved.content, presentation };
         }
         if (view.stale) {
           result.choose = true;
           if (page) return result;
         }
         if (!page) return saved ? { ...result, source: saved.content } : { ...result, error: unavailable };
-      } else if (tree || versionChoice === "history" || (comparison && (page || view.stale))) {
+        result.presentation = presentation;
+      } else if (tree || versionChoice === "history" || (comparison && (page || media || view.stale))) {
         return { error: changed };
       }
     }
@@ -103,6 +128,12 @@ async function load(project: string, thread: string, checkout: string, target: F
   if (signal.aborted) return {};
   try {
     const file = await readMainBotFile(project, path, checkout);
+    if (media) {
+      if (file.path !== path || file.truncated !== false || !validMedia(kind, file.preview?.media)) {
+        return { error: mediaError };
+      }
+      return { ...result, presentation: file.preview };
+    }
     if (file.path !== path || typeof file.content !== "string" || file.content.includes("\0")
       || (page && (file.truncated !== false || !file.content.trim() || file.preview_blobs?.length === 0))) {
       return { ...result, error: changed };
@@ -110,11 +141,15 @@ async function load(project: string, thread: string, checkout: string, target: F
     if (expected && !await sameBlob(file.content, expected, file.preview_blobs)) {
       return { ...result, choose: true };
     }
+    if (expected && result.presentation?.html !== file.preview?.html) {
+      // A dependency may have changed since the review, even if the entry blob still matches.
+      return { ...result, choose: true };
+    }
     if (!expected && file.content !== result.after?.content) {
       result.version = undefined;
       if (result.after) result.stale = true;
     }
-    return { ...result, source: file.content, truncated: file.truncated };
+    return { ...result, source: file.content, presentation: file.preview, truncated: file.truncated };
   } catch (e) {
     return { ...result, error: errorText(e) };
   }
@@ -136,9 +171,9 @@ export function useFilePreview(project: string, thread: string, checkout: string
 
   const show = tab.mode === "preview" && fileKind(tab.path) === "html";
   useEffect(() => {
-    if (!show || html || !data?.source || data.error) return;
+    if (!show || html || !data?.source || data.error || data.presentation?.error || data.choose) return;
     let active = true;
-    void previewMainBotHtml(project, data.source, "fixed").then(result => {
+    void previewMainBotHtml(project, data.presentation?.html || data.source, "fixed").then(result => {
       if (!result.ok || !result.csp || !result.html) throw new Error();
       if (active) setHtml(result.html);
     }).catch(e => {
@@ -146,5 +181,7 @@ export function useFilePreview(project: string, thread: string, checkout: string
     });
     return () => { active = false; };
   }, [project, show, data, html]);
-  return { data, html, error: data?.error || (show && !html ? error : "") };
+  const policyError = show && data?.presentation?.error
+    ? "A local asset is missing or blocked. Check the file paths or open a standalone HTML build." : "";
+  return { data, html, error: data?.error || policyError || (show && !html ? error : "") };
 }

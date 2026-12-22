@@ -16,6 +16,15 @@ def git_output(
     cwd: Path, *args: str, env: dict[str, str] | None = None, stdin: bytes | None = None,
 ) -> str:
     try:
+        return git_bytes(cwd, *args, env=env, stdin=stdin).decode("utf-8").removesuffix("\n")
+    except UnicodeError as exc:
+        raise RuntimeError("The Git worktree could not be read safely.") from exc
+
+
+def git_bytes(
+    cwd: Path, *args: str, env: dict[str, str] | None = None, stdin: bytes | None = None,
+) -> bytes:
+    try:
         result = subprocess.run(
             ["git", "--no-optional-locks", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", *args],
             cwd=cwd, input=stdin, capture_output=True, timeout=10, check=False,
@@ -23,7 +32,7 @@ def git_output(
         )
         if result.returncode:
             raise RuntimeError("Git could not verify or restore the checkpoint. Check the selected worktree.")
-        return result.stdout.decode("utf-8").removesuffix("\n")
+        return result.stdout
     except (OSError, UnicodeError, subprocess.TimeoutExpired) as exc:
         raise RuntimeError("The Git worktree could not be read safely.") from exc
 
