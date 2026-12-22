@@ -1,5 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, Download, Eye, FileCode2, FileText, FolderSearch, Globe, Maximize2, Minimize2,
+import { ArrowLeft, Download, Eye, FileCode2, FileText, FolderSearch, Globe, History, Maximize2, Minimize2,
   Pin, PinOff, Plus, Quote, RefreshCw, X } from "lucide-react";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { MarkdownText } from "../agent-session/MarkdownText";
@@ -84,7 +84,7 @@ export function FileWorkspacePane({ files, query, loading, onQuery, onAttach, on
             onClick={e => openFromList(path, e.detail)}>
             <FileIcon path={path}/><bdi className="mono">{path}</bdi>
           </button>
-          {fileKind(path) === "html" && <button type="button" className="mb-btn-ghost mb-btn-sm"
+          {fileKind(path) !== "code" && <button type="button" className="mb-btn-ghost mb-btn-sm"
             data-testid="mb-project-preview" onClick={() => { setExplore(false); ws.open({ path, mode: "preview" }); }}>
             <Eye size={14}/>{t("Preview")}
           </button>}
@@ -119,7 +119,7 @@ function Reader({ tab, context, onQuote, onAttach, onClose }: {
   const pageCount = Math.ceil(lines / PAGE_LINES);
   const version = mode === "before" ? data?.before?.blob : mode === "after" ? data?.after?.blob :
     showingDiff && range?.side === "old" ? data?.base : data?.version;
-  const positionKey = JSON.stringify([id, mode]);
+  const positionKey = JSON.stringify([id, tab.versionChoice, mode]);
   const positions = ws.positions;
   const [missingLine, setMissingLine] = useState(false);
 
@@ -175,6 +175,10 @@ function Reader({ tab, context, onQuote, onAttach, onClose }: {
     setBadLink(false);
     ws.update(id, { mode: next });
   }
+  function choose(versionChoice: "latest" | "history") {
+    ws.open({ ...tab, line: undefined, versionChoice, tree: tab.tree || data?.version,
+      mode: kind === "code" ? "source" : "preview" }, tab.pinned);
+  }
   function download() {
     if (source === undefined || showingDiff) return;
     const url = URL.createObjectURL(new Blob([source], { type: "application/octet-stream" }));
@@ -198,6 +202,19 @@ function Reader({ tab, context, onQuote, onAttach, onClose }: {
     window.getSelection()?.removeAllRanges();
   }
   const blocked = !!error && !showingDiff && mode !== "before" && mode !== "after";
+  const prompt = data?.choose && (reading || (mode === "source" && source === undefined));
+  const latest = tab.versionChoice === "latest";
+  const savedSource = mode === "source" && data?.choose && source !== undefined;
+  const versionLabel = latest ? t("Current worktree") : tab.versionChoice || savedSource
+    ? t("Historical version") : t("Workspace changed. Compare the saved versions.");
+  const versions = <div className="mb-version-actions">
+    {!latest && <button type="button" className={prompt ? "mb-btn-primary" : "mb-btn-ghost mb-btn-sm"}
+      onClick={() => choose("latest")}><Eye size={14}/>{t("Preview latest version")}</button>}
+    {!tab.versionChoice && !data?.after ? <span>{t("Historical version unavailable.")}</span>
+      : (latest || prompt || mode === "diff" || mode === "before" || mode === "after") &&
+        <button type="button" className="mb-btn-ghost mb-btn-sm" onClick={() => choose("history")}>
+          <History size={14}/>{t("View historical version")}</button>}
+  </div>;
   return <div className="mb-file-reader" data-testid="mb-file-reader" aria-label={t("File preview")}>
     <div className="mb-reader-tools">
       <div className="mb-file-modes">
@@ -214,25 +231,35 @@ function Reader({ tab, context, onQuote, onAttach, onClose }: {
           {tab.pinned ? <PinOff size={14}/> : <Pin size={14}/>}</button>
         <button type="button" className="mb-icon-btn" aria-label={t("Refresh")} title={t("Refresh")}
           onClick={() => ws.open({ ...tab, line: undefined }, tab.pinned)}><RefreshCw size={14}/></button>
-        {!showingDiff && source !== undefined && !data?.truncated &&
+        {!prompt && !showingDiff && source !== undefined && !data?.truncated &&
           <button type="button" className="mb-icon-btn" aria-label={t("Download file")} title={t("Download file")}
             onClick={download}><Download size={14}/></button>}
       </div>
     </div>
-    {data?.stale && <div className="mb-notice-strip">{t("Workspace changed. Compare the saved versions.")}</div>}
+    {data && !prompt && (data.choose || tab.versionChoice || data.stale) &&
+      <div className="mb-version-strip">
+        <span>{versionLabel}</span>
+        {(data.choose || tab.versionChoice) && versions}
+      </div>}
     {data?.truncated && <div className="mb-notice-strip">{t("Only part of this file is shown.")}</div>}
     {badLink && <div role="alert">{t("File unavailable in this workspace.")}</div>}
     {missingLine && <div role="status">{t("Line outside the available file.")}</div>}
     <div className="mb-reader-content" data-page={page} data-current={range?.from} ref={body}>
       {html && <div hidden={!reading} className="mb-file-html"><HtmlPreviewFrame title={path} html={html}/></div>}
       {!data ? <p role="status">{t("Preparing preview…")}</p>
+        : prompt ? <div className="mb-version-choice">
+          <History size={24} aria-hidden/>
+          <strong role={data.after ? "status" : "alert"}>{data.after ? t("Choose a version") : t("File changed since this reply.")}</strong>
+          {data.after && <p>{t("The workspace changed. Open the current file or revisit the saved copy.")}</p>}
+          {versions}
+        </div>
         : (blocked || (showingDiff && !rows) || (!showingDiff && source === undefined))
           ? <p role="alert">{t(error || "File unavailable in this workspace.")}</p>
           : reading && kind === "html" ? !html && <p role="status">{t("Preparing preview…")}</p>
           : reading ? <ReferencePreviewContext.Provider value={(item, keep) => {
             const link = fileLink(previewFileRef(item) + (item.ref.anchor || ""), root, path);
             setBadLink(!link);
-            if (link) ws.open({ ...link, comparison: tab.comparison }, keep);
+            if (link) ws.open({ ...link, comparison: latest ? undefined : tab.comparison }, keep);
           }}>
             <MarkdownText content={source || ""} className="mb-file-markdown mb-markdown"/>
           </ReferencePreviewContext.Provider>
@@ -254,7 +281,7 @@ function Reader({ tab, context, onQuote, onAttach, onClose }: {
       <button type="button" className="mb-icon-btn" aria-label={t("Back to chat")} title={t("Back to chat")}
         onClick={onClose}><ArrowLeft size={14}/></button>
       <bdi className="mono" title={path}>{path}</bdi>
-      <small title={version}>{version?.slice(0, 8) || t("Current worktree")}{range ? " · L" + range.from +
+      <small title={version}>{version?.slice(0, 8) || (data && !blocked ? t("Current worktree") : "")}{range ? " · L" + range.from +
         (range.from === range.to ? "" : "–" + range.to) : ""}</small>
       {tooLong ? <span role="status">{t("Select up to 8,000 characters.")}</span> : excerpt ?
         <button type="button" className="mb-btn-ghost mb-btn-sm" onClick={quote}><Quote size={13}/>{t("Quote selection")}</button>

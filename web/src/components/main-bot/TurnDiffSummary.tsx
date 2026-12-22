@@ -2,7 +2,7 @@ import { createContext, useContext, useState, type ReactNode } from "react";
 import { ReferencePreviewContext, previewFileRef } from "../agent-session/referencePreview";
 import type { FileWorkspace } from "./useFileWorkspace";
 import { useDeliveries } from "./useThreadDelivery";
-import { fileLink } from "./fileWorkspace";
+import { fileKind, fileLink } from "./fileWorkspace";
 import { ChevronRight, FileDiff } from "lucide-react";
 import { useUiPreferences } from "../../app/UiPreferences";
 import type { ReviewView } from "./reviewModel";
@@ -74,7 +74,7 @@ export function TurnDiffSummary({ turnId }: { turnId?: string }) {
         <span>{checks.length ? t("Script checks · {passed}/{total} passed")
           .replace("{passed}", String(passed)).replace("{total}", String(checks.length))
           : t("Script checks · no verified result")}</span>
-        {page && (delivery?.browserEnabled
+        {page && fileKind(page) === "html" && (delivery?.browserEnabled
           ? <button type="button" className="mb-btn-ghost" onClick={delivery.openBrowser}>{t("Browser checks and evidence")}</button>
           : <span>{t("Browser · manual check required")}</span>)}
       </div>

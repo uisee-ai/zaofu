@@ -306,6 +306,12 @@ The folder below the composer shows the current working directory. When several 
 
 Open the branch menu to search local branches, create a branch with its own worktree, or view changes. Switching to a checked-out branch reuses its worktree. **Manage worktrees** shows the host and paths. Choose **Pull** or **Push** to inspect the configured source or destination. Review the remote branch, commits and direction before confirming. Manage repository bindings in **Settings → Integrations**.
 
+### Preview a file from a reply
+
+Open a file link or choose **Preview**. When the worktree changes, **Preview latest version** reads the same path in the selected worktree. **View historical version** opens the snapshot saved at the end of that turn. Switch versions in the same tab. Refresh keeps your selection. Viewing a snapshot leaves the worktree untouched.
+
+HTML runs in a sandbox. Markdown (`.md`, `.markdown`) has reading and source views. Code and plain text open as source. Missing or unverifiable snapshots never fall back to live content. For multiple files, choose **View changes** and open individual files.
+
 ### Fix a page in a Git worktree
 
 1. Choose the worktree and branch below the composer. Select **Preview** or the running port. If the project has no launch script, use the branch menu → **Manage worktrees → Worktree service**. Review the directory, source and command. Only approve trusted scripts. They run as your local user. A remembered approval expires when you switch worktrees or the version changes.

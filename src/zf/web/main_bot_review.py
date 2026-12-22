@@ -21,6 +21,8 @@ from zf.web.main_bot_checkpoint_git import (
 from zf.web.main_bot_review_checks import available_tests, review_checks
 
 _MAX_DIFF_BYTES = 120_000
+_HTML = (".html", ".htm")
+_MARKDOWN = (".md", ".markdown")
 _AFTER_REFS = "refs/zf-turn-results"
 _STALE = "Review version changed. Refresh the diff and reselect the lines."
 
@@ -102,8 +104,9 @@ def review_diff(
         added, deleted, path = record.split("\t", 2)
         files.append({"path": path, "additions": int(added) if added.isdigit() else 0,
                       "deletions": int(deleted) if deleted.isdigit() else 0, "binary": added == "-"})
-    # Bind preview buttons to regular HTML blobs in this exact review, including temporary trees.
-    pages = {f["path"]: f for f in files[:200] if not f["binary"] and f["path"].lower().endswith((".html", ".htm"))}
+    # Bind preview buttons to regular files in this exact review, including temporary trees.
+    pages = {f["path"]: f for f in files[:200]
+             if not f["binary"] and f["path"].lower().endswith(_HTML + _MARKDOWN)}
     if pages:
         listing = git_output(cwd, "ls-tree", "-z", target_tree, "--",
                              *[":(literal)" + name for name in pages], env=env)
@@ -202,9 +205,14 @@ def _turn_change_counts(state_dir: Path, cwd: Path, turns: list[dict[str, str]])
         if added.isdigit() and deleted.isdigit():
             counts["additions"] += int(added)
             counts["deletions"] += int(deleted)
-            if int(added) and path.lower().endswith((".html", ".htm")):
-                # A hint only. Opening still requires the checkpoint's regular file blob.
-                counts["preview_path"] = path if "preview_path" not in counts else ""
+            if int(added) and path.lower().endswith(_HTML + _MARKDOWN):
+                # Prefer a unique page, then a unique document. Opening still validates the snapshot.
+                key = "preview_path" if path.lower().endswith(_HTML) else "document_path"
+                counts[key] = path if key not in counts else ""
+    for summary in result.values():
+        document = summary.pop("document_path", "")
+        if document and not summary.get("preview_path"):
+            summary["preview_path"] = document
     return result
 
 

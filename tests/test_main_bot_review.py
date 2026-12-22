@@ -82,6 +82,12 @@ def lab(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             prompts.append(prompt)
             if "Create game" in prompt:
                 (cwd / "index.html").write_text("<style>canvas{height:100vh}</style><canvas></canvas>")
+            elif "Write guide" in prompt:
+                (cwd / "guide.markdown").write_text("# 荷塘跃跃\n")
+                if "two guides" in prompt:
+                    (cwd / "other.MD").write_text("# Other\n")
+                if "with game" in prompt:
+                    (cwd / "index.htm").write_text("<canvas></canvas>")
             elif len(prompts) == 1:
                 (cwd / "total.cjs").write_text("module.exports = (p, q) => p * q;\n")
             elif len(prompts) == 2:
@@ -182,6 +188,21 @@ def test_deleted_anchors_with_hunk_metadata_and_no_final_newline():
         ("new", 8), ("new", 9), ("old", 10), ("old", 11), ("new", 10), ("new", 11),
         ("old", 29), ("new", 27),
     ]
+
+
+@pytest.mark.parametrize(("suffix", "hint"), [("", "guide.markdown"), ("two guides", None), ("with game", "index.htm")])
+def test_document_preview_hint_and_immutable_snapshot(lab, suffix, hint):
+    _, send, view, _, _, cwd, _ = lab
+    send("Write guide " + suffix).raise_for_status()
+    turn = view()["turns"][0]
+    assert turn["changes"].get("preview_path") == hint
+    path = "guide.markdown"
+    blob = git(cwd, "hash-object", path)
+    (cwd / path).write_text("# Updated\n")
+    saved = view(checkpoint_id=turn["checkpoint_id"], file_path=path)
+    assert saved["stale"]
+    assert next(f for f in saved["files"] if f["path"] == path)["preview_blob"] == blob
+    assert saved["file_versions"]["after"] == {"blob": blob, "content": "# 荷塘跃跃\n"}
 
 
 def test_fixed_preview_preserves_sandbox_and_turn_file_binding(lab):

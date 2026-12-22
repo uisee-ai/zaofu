@@ -40,6 +40,19 @@
 .mb-file-reader { flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .mb-reader-tools { justify-content: space-between; flex-wrap: wrap; border-bottom: 1px solid var(--line-soft); }
 .mb-reader-actions { margin-left: auto; gap: 2px; }
+.mb-version-strip, .mb-version-actions, .mb-version-choice {
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px;
+  color: var(--text-secondary); font-size: var(--text-12);
+}
+.mb-version-strip {
+  padding: 5px 12px; justify-content: space-between; background: var(--canvas); border-bottom: 1px solid var(--line-soft);
+}
+.mb-version-choice { flex-direction: column; flex-wrap: nowrap; text-align: center; padding: 15% 20px 24px; }
+.mb-version-choice > svg { color: var(--brand-strong); margin-bottom: 6px; }
+.mb-version-choice strong { font-size: var(--text-16); color: var(--text-primary); }
+.mb-version-choice p { margin: 0 0 10px; max-width: 40ch; line-height: 1.6; font-size: var(--text-13); }
+.mb-version-actions button { display: inline-flex; align-items: center; gap: 5px; }
+.mb-version-choice button { min-height: 34px; padding-inline: 12px; font-size: var(--text-13); }
 .mb-file-modes { background: var(--surface-2); padding: 3px; border-radius: 8px; gap: 2px; flex-wrap: wrap; }
 .mb-file-modes button { padding: 4px 8px; border-radius: 6px; min-height: 26px; }
 .mb-file-modes button[aria-pressed=true] { background: var(--surface-1); color: var(--text-primary);

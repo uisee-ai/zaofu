@@ -16,6 +16,7 @@ type Preview = {
   version?: string;
   base?: string;
   stale?: boolean;
+  choose?: boolean;
   truncated?: boolean;
   error?: string;
 };
@@ -43,18 +44,21 @@ function errorText(error: unknown) {
 }
 
 async function load(project: string, thread: string, checkout: string, target: FileTab, signal: AbortSignal) {
-  const { comparison = "", path, tree, blob } = target;
+  const { comparison = "", path, tree, blob, versionChoice } = target;
   const page = fileKind(path) === "html";
   const result: Preview = {};
-  let expected = blob;
-  if (thread && checkout) {
+  const bound = !!(comparison || tree || blob);
+  if ((bound || versionChoice) && (!thread || !checkout)) return { error: unavailable };
+  // Only an explicit choice may replace a saved version with a fresh checkout read.
+  let expected: string | undefined;
+  if (thread && checkout && versionChoice !== "latest") {
     const query = new URLSearchParams({ checkout_id: checkout, file_path: path });
     if (comparison.startsWith("check:")) query.set("check_id", comparison.slice(6));
     else if (comparison) query.set("checkpoint_id", comparison);
     const view = await mbFetch<Review>(project, "/threads/" + encodeURIComponent(thread) + "/review?" + query,
       { signal }).catch(err => {
         // A plain file browser is also available without Git review.
-        if (comparison || tree || blob || signal.aborted) throw err;
+        if (bound || signal.aborted) throw err;
         return null;
       });
     if (view) {
@@ -64,8 +68,8 @@ async function load(project: string, thread: string, checkout: string, target: F
       }
       const file = view.files?.find(f => f.path === path);
       const versions = view.file_versions;
+      if ((versions && versions.path !== path) || (blob && file?.preview_blob !== blob)) return { error: changed };
       if (file) {
-        if (versions && versions.path !== path) return { error: changed };
         result.before = versions?.before ?? undefined;
         result.after = versions?.after ?? undefined;
         result.rows = view.rows?.filter(row => row.file === path && row.kind !== "header") ?? [];
@@ -74,21 +78,38 @@ async function load(project: string, thread: string, checkout: string, target: F
         result.version = view.target_tree;
         result.base = view.base_tree;
       }
-      if (page && (comparison || tree || blob)) {
-        expected = file?.preview_blob;
-        if (!expected || view.stale || (blob && expected !== blob)) return { ...result, error: changed };
-      } else if (!page && (comparison || tree) && file) {
-        if (result.after) return { ...result, source: result.after.content };
-        return { ...result, error: unavailable };
-      } else if (tree && !file) return { error: changed };
+      if (bound && file) {
+        const saved = result.after;
+        expected = file.preview_blob;
+        if (saved && (!saved.blob || typeof saved.content !== "string" || saved.content.includes("\0")
+          || (expected && saved.blob !== expected))) return { error: changed };
+        if (page && !expected) return { ...result, error: changed };
+        if (versionChoice === "history") {
+          // The server reads the exact regular Git blob. Recheck its bytes where Web Crypto is available.
+          if (!saved || (page && !saved.content.trim()) ||
+            (expected && crypto.subtle && !await sameBlob(saved.content, expected))) return { error: unavailable };
+          return { ...result, source: saved.content };
+        }
+        if (view.stale) {
+          result.choose = true;
+          if (page) return result;
+        }
+        if (!page) return saved ? { ...result, source: saved.content } : { ...result, error: unavailable };
+      } else if (tree || versionChoice === "history" || (comparison && (page || view.stale))) {
+        return { error: changed };
+      }
     }
   }
   if (signal.aborted) return {};
   try {
     const file = await readMainBotFile(project, path, checkout);
     if (file.path !== path || typeof file.content !== "string" || file.content.includes("\0")
-      || (page && (file.truncated !== false || !file.content.trim()))
-      || (expected && !await sameBlob(file.content, expected, file.preview_blobs))) return { ...result, error: changed };
+      || (page && (file.truncated !== false || !file.content.trim() || file.preview_blobs?.length === 0))) {
+      return { ...result, error: changed };
+    }
+    if (expected && !await sameBlob(file.content, expected, file.preview_blobs)) {
+      return { ...result, choose: true };
+    }
     if (!expected && file.content !== result.after?.content) {
       result.version = undefined;
       if (result.after) result.stale = true;

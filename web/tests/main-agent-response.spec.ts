@@ -488,7 +488,10 @@ test("review file opens its actual before and after sources even after another e
   const before = "const price = 7", after = "const price = 8";
   let liveReads = 0;
   await conversation(page,"completed",false,false,"[Cart](cart.ts#L1)",async () => {
-    await page.route("**/main-bot/file?*", r => { liveReads++; return r.abort(); });
+    await page.route("**/main-bot/file?*", r => {
+      liveReads++;
+      return r.fulfill({json:{path:file,content:"const price = 9",truncated:false}});
+    });
     await page.route("**/main-bot/threads/*/review?*", r => {
       const params = new URL(r.request().url()).searchParams;
       const selected = params.get("checkpoint_id") || "";
@@ -517,6 +520,11 @@ test("review file opens its actual before and after sources even after another e
   await page.getByTestId("mb-turn-assistant").getByRole("button",{name:"Cart",exact:true}).click();
   await expect(scope.locator("code")).toHaveText(after);
   expect(liveReads).toBe(0);
+  await scope.getByRole("button",{name:"Preview latest version"}).click();
+  await expect(scope.locator("code")).toHaveText("const price = 9");
+  await scope.getByRole("button",{name:"View historical version"}).click();
+  await expect(scope.locator("code")).toHaveText(after);
+  expect(liveReads).toBe(1);
 });
 
 test("switching files ignores late results and offers no live download for a truncated page", async ({page}) => {
@@ -555,4 +563,103 @@ test("switching files ignores late results and offers no live download for a tru
   await expect(scope.locator("iframe")).toHaveCount(0);
   await expect(scope.getByRole("button",{name:"Download file"})).toHaveCount(0);
   expect(executions).toBe(0);
+});
+
+async function changedFile(page: Page, path: string, saved: string, live: string) {
+  const blob = createHash("sha1").update("blob " + Buffer.byteLength(saved) + "\0" + saved).digest("hex");
+  const state = { saved, live, path, checkout: "primary", truncated: false, reads: 0, renders: [] as string[] };
+  await conversation(page, "completed", false, false, "[File](" + path + ")", async () => {
+    await page.route("**/main-bot/file?*", route => {
+      const params = new URL(route.request().url()).searchParams;
+      expect(params.get("checkout_id")).toBe("primary");
+      expect(params.get("path")).toBe(path);
+      state.reads++;
+      return route.fulfill({json:{path:state.path, content:state.live, truncated:state.truncated}});
+    });
+    await page.route("**/main-bot/html-preview", route => {
+      const { html, viewport } = route.request().postDataJSON();
+      expect(viewport).toBe("fixed");
+      state.renders.push(html);
+      return route.fulfill({json:{ok:true,csp:"default-src 'none'",html}});
+    });
+    await page.route("**/main-bot/threads/*/review?*", route => {
+      const params = new URL(route.request().url()).searchParams;
+      const selected = params.get("checkpoint_id") || "";
+      return route.fulfill({json:{
+        checkout_id:selected ? state.checkout : "primary",checkpoint_id:selected,workspace_tree:"now",
+        target_tree:"saved",stale:!!selected,tests:[],checks:[],rows:[],
+        turns:[{turn_id:"current",checkpoint_id:"before",changes:{files:1,additions:1,deletions:0,preview_path:path}}],
+        files:[{path,preview_blob:blob,additions:1,deletions:0}],
+        file_versions:params.has("file_path") ? {path,before:null,after:{blob,content:state.saved}} : undefined,
+      }});
+    });
+  });
+  const open = page.getByTestId("mb-turn-assistant").getByRole("button",{name:"Preview " + path,exact:true});
+  const reader = page.getByTestId("mb-file-reader");
+  const click = (name:string) => reader.getByRole("button",{name,exact:true}).click();
+  return {state, open, reader, click};
+}
+
+test("changed HTML waits for a choice, reloads latest and isolates the verified history", async ({page}) => {
+  const old = "<button>荷塘 1</button>", current = "<button>荷塘 2</button>";
+  const {state,open,reader,click} = await changedFile(page,"pond.html",old,current);
+  await open.click();
+  await expect(reader.getByText("Choose a version")).toBeVisible();
+  await expect(reader.locator("iframe")).toHaveCount(0);
+  expect(state.reads).toBe(0);
+  expect(state.renders).toEqual([]);
+  const game = reader.frameLocator("iframe").getByRole("button");
+  await click("Preview latest version");
+  await expect(game).toHaveText("荷塘 2");
+  state.live = "<button>荷塘 3</button>";
+  await click("Refresh");
+  await expect(game).toHaveText("荷塘 3");
+  await click("View historical version");
+  await expect(game).toHaveText("荷塘 1");
+  await expect(reader.locator("iframe")).toHaveAttribute("sandbox","allow-scripts");
+  expect(state.reads).toBe(2);
+  expect(state.renders).toEqual([current,state.live,old]);
+  await click("Source");
+  await expect(reader.locator("code")).toHaveText(old);
+  await click("Preview latest version");
+  await expect(game).toHaveText("荷塘 3");
+});
+
+test("changed Markdown reads the selected document without running HTML", async ({page}) => {
+  const {state,open,reader,click} = await changedFile(page,"guide.markdown","# Saved guide","# Live guide");
+  await open.click();
+  await expect(reader.getByText("Choose a version")).toBeVisible();
+  await expect(reader.getByRole("button",{name:"Download file"})).toHaveCount(0);
+  await click("View historical version");
+  await expect(reader.getByRole("heading")).toHaveText("Saved guide");
+  expect(state.reads).toBe(0);
+  await click("Preview latest version");
+  await expect(reader.getByRole("heading")).toHaveText("Live guide");
+  await click("Source");
+  await expect(reader.locator("code")).toHaveText("# Live guide");
+  await click("View historical version");
+  await expect(reader.getByRole("heading")).toHaveText("Saved guide");
+  expect(state.reads).toBe(1);
+  expect(state.renders).toEqual([]);
+});
+
+test("a version choice never renders corrupt history, a truncated or wrong path, or the wrong checkout", async ({page}) => {
+  const {state,open,reader,click} = await changedFile(page,"pond.htm","<p>old</p>","<p>live</p>");
+  await open.click();
+  state.saved = "<p>other</p>";
+  await click("View historical version");
+  await expect(reader.getByRole("alert")).toContainText("unavailable");
+  state.truncated = true;
+  await click("Preview latest version");
+  await expect(reader.getByRole("alert")).toContainText("incomplete");
+  state.truncated = false;
+  state.path = "other.htm";
+  await click("Refresh");
+  await expect(reader.getByRole("alert")).toBeVisible();
+  state.checkout = "other";
+  await open.click();
+  await expect(reader.getByRole("alert")).toContainText("incomplete");
+  await expect(reader.getByRole("button",{name:"Preview latest version"})).toHaveCount(0);
+  await expect(reader.locator("iframe")).toHaveCount(0);
+  expect(state.renders).toEqual([]);
 });

@@ -7,6 +7,7 @@ export type FileTarget = {
   comparison?: string;
   blob?: string;
   tree?: string;
+  versionChoice?: "latest" | "history";
   mode?: FileMode;
 };
 export type FileTab = FileTarget & { id: string; pinned: boolean; mode: FileMode; revision: number };

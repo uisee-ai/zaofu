@@ -212,7 +212,7 @@ export function MainBotReviewPane({ review, notes, onAdd, onRemove, onAttach, on
               <span className="mb-stat-add">+{file.additions}</span>
               <span className="mb-stat-del">-{file.deletions}</span>
             </button>
-            {file.preview_blob && !view.stale && <button type="button" data-testid="mb-project-preview"
+            {file.preview_blob && <button type="button" data-testid="mb-project-preview"
               className="mb-btn-ghost mb-btn-sm" onClick={e => workspace?.open({ path: file.path,
                 comparison: selected, tree: view.target_tree, blob: file.preview_blob, mode: "preview" }, e.detail >= 2)}>
               <Eye size={14} />{t("Preview")}
