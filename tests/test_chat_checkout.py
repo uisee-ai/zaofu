@@ -32,6 +32,45 @@ def repo(tmp_path):
     return root, state
 
 
+def test_legacy_porcelain_preserves_checkout_identity_and_checks_branch(repo, monkeypatch):
+    from zf.web import chat_checkout
+
+    root, _ = repo
+    linked = root.parent / "linked project 交付"
+    git(root, "worktree", "add", str(linked), "feature/topic")
+    original = chat_checkout._git
+
+    def old_git(cwd, *args):
+        if args == ("worktree", "list", "--porcelain", "-z"):
+            return subprocess.CompletedProcess(args, 129, "", "error: unknown switch `z'\nusage: git worktree list")
+        return original(cwd, *args)
+
+    monkeypatch.setattr(chat_checkout, "_git", old_git)
+    catalog = checkout_catalog(root)
+    assert len(catalog["worktrees"]) == 2
+    assert resolve_checkout(root, catalog["default_id"]) == root
+    key = next(row["id"] for row in catalog["worktrees"] if row["linked"])
+    assert resolve_checkout(root, key) == linked
+    git(linked, "switch", "--detach")
+    with pytest.raises(CheckoutError):
+        resolve_checkout(root, key)
+
+
+def test_worktree_failure_is_not_treated_as_an_older_git(repo, monkeypatch):
+    from zf.web import chat_checkout
+
+    original = chat_checkout._git
+
+    def failed(cwd, *args):
+        if args[-1:] == ("-z",):
+            return subprocess.CompletedProcess(args, 128, "", "cannot read registered worktrees")
+        return original(cwd, *args)
+
+    monkeypatch.setattr(chat_checkout, "_git", failed)
+    with pytest.raises(CheckoutError, match="cannot read"):
+        checkout_catalog(repo[0])
+
+
 def test_concurrent_branch_selection_reuses_worktree_and_preserves_edits(repo):
     root, state = repo
     source = checkout_catalog(root)["default_id"]

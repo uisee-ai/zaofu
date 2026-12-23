@@ -175,7 +175,7 @@ discussion_seed containing only the business requirement the Channel should disc
 instructions, option labels, and Plan JSON. Use each option description for its tradeoff; the runtime
 materializes and displays exact mode, initial routing/fanout, member roles, selected Profiles, member count,
 and adaptive/capped pass policy from submit_payload. The selected option is the exact confirmation: the
-runtime creates the Channel and members, posts the original user requirement, and starts discussion without
+runtime creates the Channel and members, posts discussion_seed as the first message, and starts discussion without
 another proposal or a manual first message. Built-in template ids are prd-clarification, research-review,
 architecture-review, quick-change, and incident-triage. For a direct non-chat API request with an already
 fixed configuration, use channel-create-and-start. For a discussion in an existing Channel, propose

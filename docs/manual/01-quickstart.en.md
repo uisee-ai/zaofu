@@ -247,9 +247,10 @@ Create a focused review Channel for the API authentication change.
 Use natural conversation; do not fan out, create a Task, or start a Workflow automatically.
 ```
 
-The Kanban Agent returns a Channel setup Plan showing template, member roles,
-member count, and discussion mode. Use `Chat about` to adjust the scope, then
-select an option and click `Create & start`.
+In Chat, ask the Main Agent for a Channel by name and describe the topic in
+your own words. The built-in setup rules are included with the request. You
+do not need to grant access to a directory outside the project. Review the
+proposed options and click `Create & start` to create the Channel.
 
 ![Channel setup Plan inside the Kanban Agent](assets/quickstart-kanban-channel-plan.png)
 
@@ -273,9 +274,9 @@ One action then:
 ```text
 creates the Channel
 -> materializes template members, role context, skills, and write policy
--> posts the original request
+-> posts the discussion topic and keeps references to the original request
 -> initializes the declared product mode
--> conversation waits for directed human/Leader interaction
+-> conversation routes the opening message to the default responder
 -> only explicit Discuss / multi_lens runs bounded multi-perspective work
 ```
 

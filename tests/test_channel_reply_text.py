@@ -36,6 +36,29 @@ def test_json_handoff_round_trip(tmp_path, field):
     assert hydrate_channel_message_text(state, event.payload, strict=True) == raw
 
 
+@pytest.mark.parametrize("fenced", [True, False])
+def test_trailing_receipt_is_not_speech_but_remains_auditable(tmp_path, fenced):
+    state, log, writer, service = _runtime(tmp_path)
+    channel = _create_group(service, writer, mode="conversation", members=(("pm", "product_pm"),))
+    prose = 'Keep the phone field.\n\n```json\n{"field":"phone"}\n```'
+    metadata = json.dumps({"consumed_message_digests": ["abc"], "consumed_contribution_refs": []}, indent=2)
+    raw = prose + "\n\n" + (f"```json\n{metadata}\n```" if fenced else metadata)
+    assert channel_reply_prose(raw) == prose
+    stream = ChannelReplyStreamFilter()
+    assert ("".join(stream.feed(c) for c in raw) + stream.finish()).rstrip() == prose
+    _post(service, writer, channel, client_message_id="receipt", member_id="pm", role="assistant", text=raw)
+    event = next(e for e in log.read_all() if e.type == "channel.message.posted")
+    assert event.payload["text"] == prose
+    assert hydrate_channel_message_text(state, event.payload, strict=True) == raw
+    assert project_channel_conversation(state, channel)["messages"][0]["text"] == prose
+
+
+def test_regular_json_and_mixed_business_fields_are_preserved():
+    for example in ('{"result":"ok"}', '{"consumed_message_digests":[],"example":true}'):
+        text = f"Example\n```json\n{example}\n```"
+        assert channel_reply_prose(text) == text
+
+
 def test_code_quotes_metadata_and_non_addresses_are_inert():
     raw = json.dumps({"content": "`@a`\n> @b\n```ts\n@c\n```\n“@d” https://x/@e a@b.co @qa",
                       "summary": "@pm", "consumed_message_digests": []})

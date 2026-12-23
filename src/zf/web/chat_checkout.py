@@ -43,6 +43,18 @@ class Checkout:
     head: str
 
 
+def worktree_records(root: Path) -> list[str]:
+    """Read porcelain records with NUL field separators on both supported Git formats."""
+    result = _git(root, "worktree", "list", "--porcelain", "-z")
+    if not result.returncode:
+        return result.stdout.split("\0\0")
+    # Git 2.34 has line-delimited porcelain only. Do not retry repository errors.
+    if result.returncode != 129 or "unknown switch `z'" not in result.stderr:
+        raise CheckoutError(result.stderr.strip() or "Git operation failed.")
+    raw = _required(root, "worktree", "list", "--porcelain")
+    return [record.replace("\n", "\0") for record in raw.split("\n\n")]
+
+
 def _worktrees(root: Path) -> list[Checkout]:
     top = _git(root, "rev-parse", "--show-toplevel")
     if top.returncode:
@@ -50,7 +62,7 @@ def _worktrees(root: Path) -> list[Checkout]:
             return []
         raise CheckoutError(top.stderr.strip())
     prefix = root.resolve().relative_to(Path(top.stdout.rstrip("\n")).resolve())
-    records = _required(root, "worktree", "list", "--porcelain", "-z").split("\0\0")
+    records = worktree_records(root)
     rows = []
     for record in records:
         fields = {}

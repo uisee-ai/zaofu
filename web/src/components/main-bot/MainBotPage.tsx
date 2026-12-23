@@ -309,10 +309,10 @@ export function MainBotPage({
     onRefreshArtifacts: refreshArtifacts,
   });
 
-  // Derived rendered turns, context estimate, prompt history
+  const confirmationCue = teamText("请在下方确认选项。", "Structured confirmation options are ready below.");
   const renderedTurns = useMemo(
-    () => buildRenderedTurns(runtime, checkpoints, localDividers, optimisticTurns, liveStream),
-    [runtime, checkpoints, localDividers, optimisticTurns, liveStream],
+    () => buildRenderedTurns(runtime, checkpoints, localDividers, optimisticTurns, liveStream, confirmationCue),
+    [runtime, checkpoints, localDividers, optimisticTurns, liveStream, confirmationCue],
   );
 
   const promptHistory = useMemo(

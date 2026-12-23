@@ -10,6 +10,10 @@ METADATA_FIELDS = ("consumed_message_digests", "consumed_contribution_refs", "co
 INVALID_REPLY = "无法识别回复正文，请检查原始记录。"
 
 _FENCED = re.compile(r"```(?:json)?[ \t]*\r?\n([\s\S]*?)\n[ \t]*```", re.I)
+_RECEIPT = re.compile(
+    r"\n[ \t]*(?P<fence>```(?:json)?[ \t]*\r?\n[ \t]*)?"
+    r"(?P<obj>\{[^{}]*\})(?(fence)\s*```)\s*\Z", re.I,
+)
 _NON_ADDRESS = re.compile(
     r'(?m)^[ \t]*(?:`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]*(?:`{3,}|~{3,})[ \t]*$|\Z)'
     r'|^[ \t]*>.*$|`+[^`\n]*`+|“[^”]*”|"(?:[^"\\\n]|\\.)*"'
@@ -19,7 +23,19 @@ _NON_ADDRESS = re.compile(
 
 
 def reply_body(raw: str) -> str:
-    """Decode only a complete envelope with one unambiguous string body."""
+    """Separate complete envelopes and standalone source receipts from human prose."""
+    # Some providers append a JSON receipt without the explicit contract marker.
+    # Only remove a terminal object made entirely of recognized string lists.
+    if any(f'"{key}"' in raw for key in METADATA_FIELDS) and (match := _RECEIPT.search(raw)):
+        try:
+            receipt = json.loads(match["obj"])
+        except (ValueError, RecursionError):
+            return raw
+        if receipt and receipt.keys() <= set(METADATA_FIELDS) and all(
+            isinstance(items, list) and all(isinstance(item, str) for item in items)
+            for items in receipt.values()
+        ):
+            return raw[:match.start()].rstrip() or INVALID_REPLY
     value = raw.strip()
     fenced = value.startswith("```")
     if fenced:

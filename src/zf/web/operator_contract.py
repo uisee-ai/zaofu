@@ -452,7 +452,7 @@ KANBAN_AGENT_CHANNEL_PROPOSAL_CONTRACT = (
     "To disable an optional template role, use only "
     "overrides.role_overrides.<template_role>.enabled=false; never emit disabled_roles. "
     "The selected option atomically creates the Channel and members, posts the "
-    "original requirement, and starts the discussion without a second proposal. "
+    "discussion_seed, and starts the discussion without a second proposal. "
     "When turn context contains plan_discussion, answer the visible user message "
     "against that exact pending Plan and keep it pending unless a revised Plan is "
     "needed. The signed answer otherwise continues in this channel "

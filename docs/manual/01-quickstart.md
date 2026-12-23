@@ -230,8 +230,8 @@ Default / Auto，不把模型目录的推荐值当成当前生效值。
 使用自然 conversation，不要自动 fanout、创建 Task 或启动 Workflow。
 ```
 
-Kanban Agent 返回 Channel setup Plan。选项显示模板、成员角色、成员数和 discussion mode；
-`Chat about` 允许先调整范围，选择完成后点击 `Create & start`。
+在 Chat 中告诉 Main Agent 想创建的频道名称和讨论主题。内置模板的创建规则会随请求提供，
+无需授权访问项目外目录。核对提议的选项，点击「创建并开始讨论」后才会创建频道。
 
 ![Kanban Agent 内的 Channel setup Plan](assets/quickstart-kanban-channel-plan.png)
 
@@ -254,9 +254,9 @@ Quick Change
 ```text
 创建 Channel
 -> 物化模板成员、角色上下文、技能与写权限
--> 把原始需求发到 Channel
+-> 将讨论议题作为首条消息，保留原始需求的来源引用
 -> 初始化模板声明的产品模式
--> conversation 等待人/Leader 定向交互
+-> conversation 由默认成员回应首条消息
 -> 只有显式 Discuss / multi_lens 才执行有界多视角讨论
 ```
 

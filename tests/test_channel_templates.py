@@ -1230,7 +1230,7 @@ def test_action_bound_plan_selection_creates_channel_members_and_starts(
         state_dir,
         requirement.payload,
         strict=True,
-    ) == requirement_seed.payload["message"] + "\n\n" + origin.payload["message"]
+    ) == request["discussion_seed"]
     assert requirement.payload["refs"]["discussion_seed"] == request["discussion_seed"]
     assert requirement.payload["refs"]["plan_requirement_event_ids"] == [
         requirement_seed.id,

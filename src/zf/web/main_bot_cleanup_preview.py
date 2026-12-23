@@ -22,7 +22,7 @@ from zf.runtime.workspace_retention import workspace_retention_reason
 from zf.runtime.worktree_cleanup import prove_branch_merged
 from zf.web.agent_runtime_db import database_path, loads
 from zf.web.agent_turn_contract import TURN_ACTIVE_STATES, TURN_CLAIMABLE_STATES
-from zf.web.chat_checkout import checkout_catalog, resolve_checkout
+from zf.web.chat_checkout import checkout_catalog, resolve_checkout, worktree_records
 from zf.web.main_bot_checkpoint_git import git_output
 from zf.web.terminal_registry import TerminalRegistry
 
@@ -173,7 +173,7 @@ def cleanup_preview(ctx: Any, project_id: str) -> dict:
     root = ctx.project_root.resolve()
     try:
         trees = checkout_catalog(root)["worktrees"]
-        records = git_output(root, "worktree", "list", "--porcelain", "-z").split("\0\0")
+        records = worktree_records(root)
         locked = {r.split("\0")[0].removeprefix("worktree ") for r in records if "\0locked" in r}
     except _UNCERTAIN:
         return {"worktrees": [], "unavailable": True}

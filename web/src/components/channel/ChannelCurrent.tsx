@@ -4,7 +4,7 @@ import type { ChannelFlow, ChannelFlowNode } from "./channelFlow";
 
 const zh: Record<string,string> = {
   Brief:"需求", Discussion:"讨论", Tasks:"任务", Workflow:"工作流", "Not started":"未启动", Empty:"未记录",
-  Captured:"已记录", Discussing:"讨论中", Converged:"已收敛", "Not generated":"未生成", Ready:"已确认",
+  Captured:"已记录", Discussing:"讨论中", Answered:"已回复", Converged:"已收敛", "Not generated":"未生成", Ready:"已确认",
   Generating:"生成中", "In review":"待评审", Draft:"草稿", Blocked:"有阻塞", "Not created":"未创建",
   "Ready to plan":"可规划", Created:"已创建", Planning:"规划中", "Awaiting approval":"待审批",
   "Needs revision":"需修改", "Needs attention":"需处理", "Awaiting input":"待回复", "Unknown":"待核实",

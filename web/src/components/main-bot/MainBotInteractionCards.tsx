@@ -186,6 +186,8 @@ function AskUserPlanCard({
   const currentAns = questionAnswer(draft, currentQuestion.id);
   const pickedId = currentAns.optionIds[0] || "";
   const pickedMeta = optionRouteMeta(req, pickedId);
+  const createsChannel = subjectType === "channel_setup" && !!pickedId && pickedId !== "other"
+    && pickedMeta.submitAction === "channel-create-and-start";
   const question = prdTitle ? t("Choose a workflow for {title}").replace("{title}", prdTitle)
     : currentQuestion.question || heading;
   const fullReason = prdTitle ? t("Previewing a route does not start it. You can switch routes or decide later.") : text(req.reason);
@@ -400,7 +402,8 @@ function AskUserPlanCard({
             onClick={() => void onSubmit(buildQuestionResponse(draft, questions))}
           >
             <Check size={13} />
-            {busy ? t("Confirming…") : pickedId === "defer-route" ? t("Hold for now") : t("Submit Answer")}
+            {busy ? t("Confirming…") : pickedId === "defer-route" ? t("Hold for now")
+              : createsChannel ? l("创建并开始讨论", "Create & start") : t("Submit Answer")}
           </button>
         )}
         {!isWorkflowPlan && (

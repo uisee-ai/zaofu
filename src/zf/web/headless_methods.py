@@ -8,20 +8,23 @@ from pathlib import Path
 from typing import Any
 
 from zf.core.skills.provenance import resolve_builtin_skill_source
+from zf.runtime.channel_templates import CHANNEL_TEMPLATES
 
 _METHOD = "zf-document-reading"
 _MAX_BYTES = 64 * 1024
 
 _DISCUSSION_GUIDE = {
     "Channel": (
-        "For setup or revision return one plan_request with a nonempty question, "
+        "For setup or revision return one plan_request with subject_type=channel_setup, a nonempty question, "
         "submit_action=channel-create-and-start, submit_label='Create & start', allow_other=false and "
         "top-level discussion_seed containing only the business requirement and supplied project paths. "
+        "This becomes the first message. Exclude setup instructions and preserve the user's language. "
         "Give two or three options with label, description and direct submit_payload. Its only keys are "
         "template_id, mode, optional name and optional overrides. Never put the topic in submit_payload or "
         "wrap options in effect. Set mode=multi_lens for independent reviews, clarification for facilitated "
         "relay or conversation for one default responder. Omit overrides.budget.max_rounds unless the owner "
-        "explicitly requests a hard cap. Use only available templates and profiles. For profile changes or "
+        f"explicitly requests a hard cap. Built-in template IDs: {', '.join(CHANNEL_TEMPLATES)}. "
+        "Use template defaults unless the user specifies overrides. For profile changes or "
         "invitations consult the full Channel rules and require approval."
     ),
     "Handoff": (
@@ -156,8 +159,22 @@ def turn_action_guidance(task_id: str, context: dict[str, Any]) -> str:
         "Task, Workflow, PRD, Handoff (Channel/Research lineage), Channel (setup and membership). "
         "These instructions grant no permissions."
     )
+    # A project sandbox cannot open the installation's action guide. Bind the
+    # setup contract to the Main Agent surface, without guessing intent from keywords.
+    main = context.get("main_agent") and not context.get("team_member")
+    if main and "Channel" not in sections:
+        hint = (
+            "Action guide for Channel setup (complete for built-in templates). These instructions grant "
+            "no permissions. Only when the operator asks to create a Channel, present a confirmation "
+            "card even when all parameters are specified. Do not read files, request directory access, "
+            "run commands or invoke tools for this setup. Never claim creation before confirmation. "
+            "Return one fenced JSON object containing plan_request. Preserve the requested name and "
+            "put the requested configuration first with recommended=true. Use prd-clarification for "
+            "requirements and conversation for ordinary discussion. "
+            + _DISCUSSION_GUIDE["Channel"]
+        ) + ("\n" + hint if sections else "")
     if not sections:
-        if context.get("main_agent") and not context.get("team_member"):
+        if main:
             return hint + (
                 " Only when the operator explicitly asks to convene or launch a Swarm, reply with "
                 "'@swarm ' followed by one shareable goal in their language (at most 600 characters). "

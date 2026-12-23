@@ -6,6 +6,14 @@ import type { AgentConversation, AgentSessionRun, AgentSessionTurn } from "../sr
 function assert(value: unknown, message: string): asserts value { if (!value) throw new Error(message); }
 const empty = { channel_id: "ch-test", name: "test", members: [], workflow_requests: [] } as ChannelDetail;
 assert(channelFlow(empty, "main").current === "requirement", "empty channel is not a completed discussion");
+const replied = { ...empty, discussion_attention: {
+  main: { state: "done", reason: "discussion_idle", kernel_phase: "active" },
+  other: { state: "done", reason: "discussion_idle", kernel_phase: "idle" },
+} } as unknown as ChannelDetail;
+const answered = channelFlow(replied, "main");
+assert(answered.statuses.discussion === "Answered" && !answered.complete.discussion, "a reply does not establish consensus");
+assert(channelFlow(replied, "other").statuses.discussion !== "Answered", "idle threads cannot inherit another thread's reply");
+assert(channelFlow({ ...replied, open_questions: [{ thread_id: "main", status: "open" }] }, "main").statuses.discussion === "Awaiting input", "open questions take priority over replies");
 const prd = { thread_id: "main", artifact_ref: "prd.md", artifact_digest: "sha256:current", prd_revision: 2,
   readiness_verdict: "ready", event_id: "synthesis", summary: "Accepted PRD", open_questions: [] };
 const detail = { ...empty, syntheses: [prd], consensus: { main: { ...prd, reached_event_id: "consensus" } },

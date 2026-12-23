@@ -99,6 +99,7 @@ export function channelFlow(detail: ChannelDetail | null, threadId: string, deli
   const discussionStatus = questionCount || discussionState === "needs_input" ? "Awaiting input"
     : ["blocked", "failed", "cancelled"].includes(discussionState) ? "Needs attention"
     : ready ? "Converged" : activeDiscussion ? "Discussing" : ["ready", "completed", "awaiting_consensus"].includes(discussionState) ? "Converged"
+    : discussionState === "done" && attention?.kernel_phase === "active" && attention.reason === "discussion_idle" ? "Answered"
     : hasDiscussion ? "Unknown" : "Not started";
   const generationError = ["blocked", "failed"].includes(flowText(synthesisRequest?.status))
     ? flowText(synthesisRequest?.reason) || flowText(synthesisRequest?.contract_error) || "PRD generation failed"

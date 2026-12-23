@@ -3021,6 +3021,23 @@ def test_create_task_proposal_requires_title():
     assert proposal["valid"] is False
     assert "title is required" in proposal["validation_error"]
 
+@pytest.mark.parametrize("message", ["创建一个需求澄清频道，讨论登录页", "Create a Channel to review login"])
+def test_main_agent_has_channel_setup_without_access_to_the_installation(state_dir, tmp_path, message):
+    from zf.runtime.channel_templates import CHANNEL_TEMPLATES
+
+    agent = KanbanHeadlessAgent(state_dir=state_dir, project_root=tmp_path)
+    context = {"main_agent": True, "operation_kind": "kanban_turn", "requested_action": "chat-orchestrator"}
+    prompt = agent._build_prompt(message=message, task_id="", context=context)
+    for token in ("channel_setup", "channel-create-and-start", "discussion_seed", "submit_payload",
+                  "conversation", "allow_other=false", *CHANNEL_TEMPLATES):
+        assert token in prompt
+    assert "headless_actions.md" not in prompt
+    assert "channel-create-and-start" not in agent._build_prompt(
+        message=message, task_id="", context={**context, "team_member": True},
+    )
+    assert "without action_proposal or plan_request JSON" in agent._system_prompt("read_only")
+
+
 def test_action_methods_follow_bindings_not_catalog_or_keywords(state_dir, tmp_path):
     agent = KanbanHeadlessAgent(state_dir=state_dir, project_root=tmp_path)
     system = agent._system_prompt("read_only")

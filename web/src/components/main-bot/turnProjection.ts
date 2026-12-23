@@ -116,7 +116,7 @@ function isControlJsonEnvelope(candidate: string): boolean {
   }
 }
 
-export function sanitizeAssistantControlReply(raw: string): string {
+export function sanitizeAssistantControlReply(raw: string, confirmationCue = "Structured confirmation options are ready below."): string {
   if (!raw || (!raw.includes("plan_request") && !raw.includes("action_proposal") && !raw.includes("input_request"))) {
     return raw;
   }
@@ -143,7 +143,7 @@ export function sanitizeAssistantControlReply(raw: string): string {
   }
   cleaned = cleaned.replace(/\n{3,}/g, "\n\n").trim();
   if (strippedAny && !cleaned) {
-    return "Structured confirmation options are ready below.";
+    return confirmationCue;
   }
   return cleaned;
 }
@@ -416,6 +416,7 @@ export function buildRenderedTurns(
   localDividers: MainBotRenderedTurn[],
   optimisticTurns: MainBotRenderedTurn[],
   liveStream: LiveStreamOverlay | null = null,
+  confirmationCue?: string,
 ): MainBotRenderedTurn[] {
   const out: MainBotRenderedTurn[] = [];
   const partsByTurn = parseTurnPartsMap(runtime);
@@ -497,7 +498,7 @@ export function buildRenderedTurns(
       turnId: linkedTurn?.turn_id || (msg.role === "user" ? linkedTurnId || undefined : undefined),
       ...(linkedTurn && timing(linkedTurn)),
       role: msg.role === "user" ? "user" : msg.role === "system" ? "system" : "assistant",
-      content: msg.role === "assistant" ? sanitizeAssistantControlReply(msg.content || "") : (msg.content || ""),
+      content: msg.role === "assistant" ? sanitizeAssistantControlReply(msg.content || "", confirmationCue) : (msg.content || ""),
       ts: msg.created_at || "",
       state: String(linkedTurn?.state || "completed"),
       backend: linkedTurn?.backend || String(refs.backend || ""),
@@ -561,7 +562,7 @@ export function buildRenderedTurns(
       turnId: turn.turn_id,
       ...timing(turn),
       role: "assistant",
-      content: sanitizeAssistantControlReply(summaryText),
+      content: sanitizeAssistantControlReply(summaryText, confirmationCue),
       ts: turn.updated_at || turn.created_at || "",
       state: String(turn.state || "completed"),
       backend: turn.backend,

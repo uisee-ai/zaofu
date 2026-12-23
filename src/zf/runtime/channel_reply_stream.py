@@ -34,6 +34,7 @@ class ChannelReplyStreamFilter:
     """
 
     _at_line_start: bool = True
+    _visible_fence: bool = False
     _hidden: bool = False
     _probe: str = ""
 
@@ -50,11 +51,21 @@ class ChannelReplyStreamFilter:
                 break
             if self._probe:
                 self._probe += char
+                # A closing fence belongs to the visible example, not to a
+                # subsequent receipt. Flush it before probing the next line.
+                if self._visible_fence and char == "\n" and self._probe.strip() == "```":
+                    visible.append(self._probe)
+                    self._probe = ""
+                    self._visible_fence = False
+                    self._at_line_start = True
+                    continue
                 decision = _classify_probe(self._probe)
                 if decision == _HIDE:
                     self._probe = ""
                     self._hidden = True
                 elif decision == _VISIBLE:
+                    if self._probe.lstrip().startswith("```"):
+                        self._visible_fence = True
                     visible.append(self._probe)
                     self._at_line_start = self._probe.endswith("\n")
                     self._probe = ""
