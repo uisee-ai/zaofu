@@ -98,7 +98,9 @@ def test_new_reader_checkpoint_supersedes_inherited_history_without_fallback(tmp
         assert body['report_draft'] == 'New report'
 
 
-def test_fresh_reader_retry_reads_pinned_checkpoint_without_accepting_it(tmp_path):
+@pytest.mark.parametrize("launcher", ["zf", "/opt/releases/zaofu/workflow/.venv/bin/zf"])
+def test_fresh_reader_retry_reads_pinned_checkpoint_without_accepting_it(tmp_path, monkeypatch, launcher):
+    monkeypatch.setenv("ZF_CLI_CMD", launcher)
     values = checkpoint_and_fail(tmp_path)
     state, log, runtime, old, token, record, _ = values
     current, binding, manifest = retry(values)
@@ -112,7 +114,8 @@ def test_fresh_reader_retry_reads_pinned_checkpoint_without_accepting_it(tmp_pat
     pack = build_input_recovery(state_dir=state, manifest=manifest, events=log.read_all(),
         identity={'actor': 'verify'}, required=[], reads=[])
     assert '--predecessor' in pack['commands']['predecessor_work_record_read']
-    assert len(json.dumps(pack).encode()) <= 8192
+    # Match the CLI's UTF-8 JSON and the trailing newline emitted by print().
+    assert len((json.dumps(pack, ensure_ascii=False) + "\n").encode("utf-8")) <= 8192
     assert not any(e.type == 'task.done' for e in log.read_all())
 
 

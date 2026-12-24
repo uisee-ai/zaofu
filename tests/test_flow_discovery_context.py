@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from zf.core.events.model import ZfEvent
@@ -93,3 +95,40 @@ def test_discovery_preserves_requirement_snapshot_for_gap_replanning(source: str
         flow_kind="prd", discovery_profile="product_completeness",
     )
     assert {key: context.request_payload.get(key) for key in identity} == identity
+
+
+@pytest.mark.parametrize("matching_pin", [True, False])
+def test_replanned_discovery_never_splices_earlier_claims(tmp_path: Path, matching_pin: bool) -> None:
+    from tests.test_module_gap_plan_runtime import _flow_discovery_state
+
+    _, log, _, orch = _flow_discovery_state(
+        tmp_path, flow_kind="prd", discovery_profile="product_completeness",
+    )
+    scope = {"workflow_run_id": "run-1", "goal_id": "PRD-1", "task_map_generation": "a" * 64}
+    claims = {"goal_claim_set_ref": "new.json", "goal_claim_set_digest": "n" * 64}
+    old = {"goal_claim_set_ref": "old.json", "goal_claim_set_digest": "o" * 64}
+    log.append(ZfEvent(type="task_map.ready", origin="kernel", payload={
+        **scope, **old, "task_map_generation": "previous", "pdd_id": "PRD-1",
+    }))
+    if matching_pin:
+        log.append(ZfEvent(type="goal.claim_set.pinned", origin="kernel", payload={
+            **scope, **claims, "task_map_generation": "task-map-" + "a" * 12,
+        }))
+    for field in scope:
+        log.append(ZfEvent(type="goal.claim_set.pinned", origin="kernel", payload={
+            **scope, **old, field: "unrelated",
+        }))
+    log.append(ZfEvent(type="goal.claim_set.pinned", origin="worker", payload={**scope, **old}))
+    log.append(ZfEvent(type="goal.claim_set.pinned", origin="kernel", payload={
+        **scope, **old, "task_map_generation": "",
+    }))
+    orch.run_once(events=[ZfEvent(type="test.passed", actor="zf-cli", payload={
+        **scope, "pdd_id": "PRD-1", "feature_id": "PRD-1",
+        "candidate_ref": "cand/PRD-1", "candidate_head_commit": "verified",
+        "plan_artifact_package_ref": "plans/current.json",
+    })])
+
+    (request,) = [e.payload for e in log.read_all() if e.type == "flow.discovery.requested"]
+    assert {k: request[k] for k in claims if k in request} == (claims if matching_pin else {})
+    assert request["task_map_generation"] == scope["task_map_generation"]
+    assert request["plan_artifact_package_ref"] == "plans/current.json"

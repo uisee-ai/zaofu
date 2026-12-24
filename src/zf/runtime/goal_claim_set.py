@@ -5,10 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any, Mapping
 
+from zf.core.events.model import ZfEvent
 from zf.runtime.candidate_result_binding import same_task_map_generation
 from zf.runtime.call_result_envelope import write_immutable_json_sidecar
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
@@ -259,6 +260,30 @@ def pin_goal_claim_set_from_requirement(
         source_event_id=source_event_id,
     )
     return claim_set, descriptor
+
+
+def pinned_goal_claim_refs(
+    events: Sequence[ZfEvent], *, workflow_run_id: str, goal_id: str, task_map_generation: str,
+) -> dict[str, str]:
+    """Use one generation-bound pin for both discovery and final review."""
+    if not (workflow_run_id and goal_id and task_map_generation):
+        return {}
+    for event in reversed(events):
+        if event.type != "goal.claim_set.pinned" or event.origin != "kernel":
+            continue
+        body = event.payload
+        if not isinstance(body, dict):
+            continue
+        if body.get("workflow_run_id") != workflow_run_id or body.get("goal_id") != goal_id:
+            continue
+        if not same_task_map_generation(str(body.get("task_map_generation") or ""), task_map_generation):
+            continue
+        ref = str(body.get("goal_claim_set_ref") or "").strip()
+        digest = str(body.get("goal_claim_set_digest") or "").strip()
+        if not ref or not digest:
+            return {}
+        return {"goal_claim_set_ref": ref, "goal_claim_set_digest": digest}
+    return {}
 
 
 def hydrate_pinned_goal_claim_set(
@@ -539,5 +564,6 @@ __all__ = [
     "mandatory_claim_continuity",
     "pin_goal_claim_set_from_requirement",
     "pin_goal_claim_set_from_task_map",
+    "pinned_goal_claim_refs",
     "validate_goal_claim_set",
 ]

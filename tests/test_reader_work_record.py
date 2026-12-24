@@ -76,7 +76,8 @@ def test_reader_checkpoint_cli_recover_rotation_without_task_owner(tmp_path, mon
     assert "work-record show" in pack["commands"]["work_record_read"]
     assert pack["historical_missing"] == 1
     assert pack["current_memory"] == "unknown"
-    assert len(json.dumps(pack).encode()) <= 8192
+    # Match the CLI's UTF-8 JSON and the trailing newline emitted by print().
+    assert len((json.dumps(pack, ensure_ascii=False) + "\n").encode("utf-8")) <= 8192
 
 
 @pytest.mark.parametrize("fault", [
