@@ -8,7 +8,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from zf.core.events import EventLog, EventWriter
+from zf.core.events import EventWriter
+from zf.core.events.factory import event_log_for_state_dir
 from zf.core.events.model import ZfEvent
 from zf.core.state.atomic_io import atomic_write_text
 from zf.core.state.locks import locked_path
@@ -139,7 +140,7 @@ class FeishuKanbanProjector:
     ) -> dict[str, Any]:
         now_value = time.time() if now is None else float(now)
         cursor, cursor_invalid = self.cursor_store.read()
-        events = EventLog(self.state_dir / "events.jsonl").read_all()
+        events = event_log_for_state_dir(self.state_dir).read_all()
         log_truncated = cursor.event_offset > len(events)
         if log_truncated:
             cursor.event_offset = 0

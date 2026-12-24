@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from zf.core.events.log import EventLog
+from zf.core.events.factory import event_log_for_state_dir
 from zf.runtime.kanban_proposals import (
     PROPOSAL_EVENT_TYPES,
     PROPOSAL_RESOLVED_EVENT_TYPES,
@@ -129,7 +129,7 @@ def sync_kanban_proposal_cards(
     ledger: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     ledger = ledger if ledger is not None else {}
-    events = EventLog(Path(state_dir) / "events.jsonl").read_all()
+    events = event_log_for_state_dir(Path(state_dir)).read_all()
     pending = pending_kanban_proposals(events)
     pending_by_id = {
         str(item.get("proposal_id") or item.get("proposal_event_id") or ""): item

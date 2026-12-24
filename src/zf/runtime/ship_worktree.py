@@ -171,11 +171,48 @@ def _apply_ref_in_worktree(wt: Path, ref: str, *, strategy: str = "merge") -> tu
     return False, conflict_files, (proc.stderr or proc.stdout).strip()
 
 
-def _run_final_gate_in_worktree(wt: Path, final_command: str) -> str:
+SHIP_FINAL_GATE_TIMEOUT_S = 600
+
+
+def snapshot_untracked_paths(project_root: Path) -> set[str]:
+    proc = _run_git(project_root, "ls-files", "--others", "--exclude-standard", "-z")
+    if proc.returncode != 0:
+        return set()
+    return {p for p in proc.stdout.split("\0") if p}
+
+
+def cleanup_new_untracked_paths(
+    project_root: Path,
+    state_dir: Path,
+    pre_untracked: set[str] | None,
+) -> None:
+    """Remove only untracked files created during a failed in-place ship, preserving user files."""
+    if pre_untracked is None:
+        return
+    try:
+        state_rel = state_dir.resolve().relative_to(project_root.resolve()).as_posix()
+    except (OSError, ValueError):
+        state_rel = ""
+    current = snapshot_untracked_paths(project_root)
+    for rel in sorted(current - pre_untracked, reverse=True):
+        if state_rel and (rel == state_rel or rel.startswith(state_rel + "/")):
+            continue
+        target = project_root / rel
+        try:
+            if target.is_file() or target.is_symlink():
+                target.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _run_final_gate_in_worktree(wt: Path, final_command: str, *, timeout_s: int = SHIP_FINAL_GATE_TIMEOUT_S) -> str:
     cmd = str(final_command or "").strip()
     if not cmd:
         return ""
-    proc = subprocess.run(cmd, cwd=wt, shell=True, capture_output=True, text=True, check=False)
+    try:
+        proc = subprocess.run(cmd, cwd=wt, shell=True, capture_output=True, text=True, check=False, timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        return f"ship_final_command timed out after {timeout_s}s"
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout).strip()[:400]
         return f"ship_final_command failed (rc={proc.returncode}): {detail}"

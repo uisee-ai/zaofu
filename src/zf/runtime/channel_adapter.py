@@ -73,7 +73,7 @@ from zf.runtime.provider_permissions import (
 
 
 FAKE_BACKENDS = {"fake", "mock", "deterministic"}
-REMOTE_BACKENDS = {"codex", "claude-code", "hermes", "openclaw"}
+REMOTE_BACKENDS = {"codex", "claude-code", "antigravity", "hermes", "openclaw"}
 HEADLESS_BACKENDS = {
     "codex": "codex-headless",
     "codex-headless": "codex-headless",
@@ -84,6 +84,13 @@ HEADLESS_BACKENDS = {
     "claude-headless": "claude-headless",
     "claude-code-headless": "claude-headless",
     "claude_headless": "claude-headless",
+    "antigravity": "antigravity-headless",
+    "antigravity-headless": "antigravity-headless",
+    "antigravity-acp": "antigravity-headless",
+    "antigravity_headless": "antigravity-headless",
+    "agy": "antigravity-headless",
+    "agy-headless": "antigravity-headless",
+    "agy-acp": "antigravity-headless",
 }
 DISPATCHABLE_STATUSES = {"pending", "queued"}
 DEFAULT_CHANNEL_PROVIDER_HEADLESS_TIMEOUT_S = 30 * 60.0
@@ -698,15 +705,17 @@ def _run_headless_reply(
         HeadlessThreadStore,
     )
 
+    from zf.web.acp_headless import AcpHeadlessBackend
     from zf.runtime.channel_provider_config import channel_codex_backend
     from zf.integrations.controller.model_catalog import configured_client
-    client = "codex" if backend == "codex-headless" else "claude-code"
-    if configured_client(project_root, client):
+    client = {"codex-headless": "codex", "claude-headless": "claude-code"}.get(backend)
+    if client and configured_client(project_root, client):
         request = {**request, "codex_model": member.get("model") or ""}
     adapters = backends or {
         "claude-headless": ClaudeHeadlessBackend(),
         "codex-headless": channel_codex_backend(int(request.get("codex_context_window_tokens") or 0),
             model=str(request.get("codex_model") or ""), reasoning_effort=str(request.get("codex_reasoning_effort") or "")),
+        "antigravity-headless": AcpHeadlessBackend("antigravity"),
     }
     adapter = adapters.get(backend)
     if adapter is None:

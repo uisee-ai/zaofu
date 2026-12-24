@@ -1,0 +1,58 @@
+# Gemini 4 发布前 Batch 1 + Batch 2 缺陷修复与实景复测
+
+> 状态: active
+> 分支: `wip/agy-20261224-gemini4-release-fixes`（基于 `dev_nightly_1220` @ `a63e978c`）
+> 授权范围: 用户明确授权执行发布评估报告中建议的 Batch 1 与 Batch 2 全部修复，并在修复完成后重跑真实 Gemini 4 任务场景验证。
+
+## 验收步骤
+
+### Batch 1：P0 + 核心 P1 阻断项
+1. **Task Pipeline v4 `waiting_for_worker_exit` 死锁（#1 P0）**
+   - `step`: 在 [src/zf/runtime/task_workspace_handoff.py](file:///home/min/workspace/public/zaofu/src/zf/runtime/task_workspace_handoff.py) 中，对 `supports_hooks=False`（如 `antigravity`）且已完成 `call_result_admitted` 结算、无活跃 attempt/operation 且 worker 状态已为 `idle` 的前序阶段，允许可控挂起释放工作区；同时保留有 hook/session-tailer 的 provider（如 Codex/Claude）等待 `provider.turn.closed` 的既有约束。
+   - `verify: check`: 单元测试验证 `antigravity` 前序结算后自动挂起并解除 `waiting_for_worker_exit` 阻塞，Codex/Claude 在未收到 `provider.turn.closed` 时仍保持等待；真实 Gemini 4 2-lane PRD Fanout v5.2 (`case6-prd-fanout`) 成功跨过 `impl → verify`。
+2. **PRD UI 测试脚本 `tests/e2e/prd_ui/run.py` 误杀宿主机 tmux（#2 P0）**
+   - `step`: 在 [tests/e2e/prd_ui/run.py](file:///home/min/workspace/public/zaofu/tests/e2e/prd_ui/run.py) `prepare()` 中移除 `TMUX` / `TMUX_PANE`，且清理阶段只对本次 `root / "tmux"` 下的私有 socket 执行 `tmux -S <sock> kill-server`，禁止裸调 `tmux kill-server`。
+   - `verify: check`: 单元测试验证即使宿主环境含 `TMUX`/`TMUX_PANE`，`prepare()` 剥离该变量且清理只操作隔离目录内 socket。
+3. **隔离 `TMUX_TMPDIR` 崩溃重启自砖（#3 P1）**
+   - `step`: 在 [src/zf/runtime/tmux_socket.py](file:///home/min/workspace/public/zaofu/src/zf/runtime/tmux_socket.py) `reap_orphaned_tmux_server()` 中，当 `socket_dir` 等于当前 `TMUX_TMPDIR` 时不调用 `socket_dir.rmdir()`。
+   - `verify: check`: `test_batch6_private_tmux_socket.py` 新增断言验证 `TMUX_TMPDIR` 目录保留，随后 `tmux_env()` 可正常启动；真实 Gemini 4 `l3-crash-recovery`（无 `.keep` 规避）重启成功并收敛到 `run.goal.completed`。
+4. **无 worktree / `cwd=None` 时 `antigravity` 文件夹信任弹窗阻塞（#4 P1）**
+   - `step`: 在 [src/zf/runtime/transport.py](file:///home/min/workspace/public/zaofu/src/zf/runtime/transport.py) 启动 provider 时，当 `cwd is None` 回退传 `self.project_root`（或当前工作目录）给 `prepare_provider_launch_argv()`，使 `agy` 始终注入 `--settings {"trustedWorkspaces":[...]}`。
+   - `verify: check`: 单元测试覆盖 `cwd=None` 场景自动注入 `trustedWorkspaces`；真实 Gemini 4 `case3-general`（`workdirs.enabled: false`）与 `case5-research`（`workdirs.enabled: false`）不再触发 `provider_trust_interactive`。
+5. **Research Fanout 无限激活重试风暴（#5 P1）与 `needs_rework` 误判失败（#6 P1）**
+   - `step`:
+     - 在 fanout synth 聚合入口（[src/zf/runtime/orchestrator_fanout.py](file:///home/min/workspace/public/zaofu/src/zf/runtime/orchestrator_fanout.py)）中，若全部 reader 子项失败且无有效报告，直接以失败终结不再无意义派发 synth；
+     - 在 [src/zf/runtime/plan_synth_runtime.py](file:///home/min/workspace/public/zaofu/src/zf/runtime/plan_synth_runtime.py)（借助紧凑 helper 保持行数合规）中，对 `interactive_prompt_marker` 延迟派发施加有界重试上限与熔断终结；
+     - 对 Research fanout（`research.fanout.completed` / `research.adaptive.completed`），当 synth 报告通过契约校验时，无论 `recommendation` 为 `approve` / `needs_rework` / `reject` / `abstain`，均视为 Research 执行完成（发布 `research.fanout.completed` 与研究报告产物），并在载荷中保留原始 `recommendation`。
+   - `verify: check`: 单元测试覆盖上述 3 种场景；真实 Gemini 4 `case5-research`（无 worktree）与 `case5b-research-wt` 均干净完成并发布 `research_report`。
+6. **`cost.usage.blackout` 按 `supports_usage_reader_workflow` 豁免（#10 P2）**
+   - `step`: 在 [src/zf/runtime/tick_services.py](file:///home/min/workspace/public/zaofu/src/zf/runtime/tick_services.py) `_emit_cost_blackout_if_needed()` 中识别当前活跃派发角色/run 的 provider 能力；若相关 provider 均不支持 `supports_usage_reader_workflow`，跳过误报 `cost.usage.blackout`。
+   - `verify: check`: `test_cost_blackout_watchdog.py` 新增 `antigravity` 豁免与 `codex`/`claude-code` 仍报警的双向单测；真实 Gemini 4 复测中 `cost.usage.blackout == 0`。
+
+### Batch 2：Channel 接入、Ship 安全、`EventIndex` 跨进程刷新与安全加固
+7. **Channel 接入 `antigravity` / Gemini 4（#7 P1）**
+   - `step`: 在 [src/zf/runtime/channel_adapter.py](file:///home/min/workspace/public/zaofu/src/zf/runtime/channel_adapter.py) 与 [src/zf/web/channel_setup_plan.py](file:///home/min/workspace/public/zaofu/src/zf/web/channel_setup_plan.py) 中打通 `antigravity` / `antigravity-headless`（`AcpHeadlessBackend("antigravity")`）模型继承与自动回复派发。
+   - `verify: check`: 单元测试验证 `normalize_channel_setup_submit_payload` 继承 `antigravity-headless` 模型且 `dispatch_pending_replies` 正确调用 `antigravity-headless` 适配器；真实 Gemini 4 Channel 回复端到端成功。
+8. **`ShipService` 回滚安全与子进程超时（#8 P1）**
+   - `step`: 在 [src/zf/runtime/ship.py](file:///home/min/workspace/public/zaofu/src/zf/runtime/ship.py) 中移除对主工作区无差别的 `git clean -fd`（仅清理本次 ship 期间新增的未跟踪文件，绝不删除预存 `.env.local` 等用户文件），并在 [src/zf/runtime/ship.py](file:///home/min/workspace/public/zaofu/src/zf/runtime/ship.py) 与 [src/zf/runtime/ship_worktree.py](file:///home/min/workspace/public/zaofu/src/zf/runtime/ship_worktree.py) 为 `ship_final_command` 子进程添加超时保护；新配置模板/默认值保持与现有测试契约兼容。
+   - `verify: check`: `test_ship.py` 全部通过并新增回归测试确认失败回滚保留 `.env.local` 与本地笔记、超时命令被阻断。
+9. **`EventIndex` 跨进程陈旧读修复（#9 P1）**
+   - `step`: 在 [src/zf/core/events/log.py](file:///home/min/workspace/public/zaofu/src/zf/core/events/log.py) 与 [src/zf/core/events/writer.py](file:///home/min/workspace/public/zaofu/src/zf/core/events/writer.py) 中记录 `EventIndex` 同步时的 `events.jsonl` 文件签名（`st_dev, st_ino, st_size, st_mtime_ns`），当检测到跨进程追加或启用签名验签时绕过陈旧内存索引直接回退至最新事件流。
+   - `verify: check`: 单元测试复现跨进程追加后长驻 `EventLog.events_for_task()`、`query(task_id=...)` 与 `EventWriter._latest_task_event()` 均立即可见最新事件。
+10. **安全与一致性加固（#11 P2）**
+    - `step`:
+      - [src/zf/web/server.py](file:///home/min/workspace/public/zaofu/src/zf/web/server.py) & [src/zf/integrations/controller/access.py](file:///home/min/workspace/public/zaofu/src/zf/integrations/controller/access.py)：`create_app(..., read_only=True, local_account=None)` 时对所有受控写接口返回 403；令牌比较改用 `secrets.compare_digest`（保持 `server.py` ≤ 9320 行）。
+      - [src/zf/core/events/writer.py](file:///home/min/workspace/public/zaofu/src/zf/core/events/writer.py)：`append(..., expected_offset=...)` 在 `blocking` schema 模式下同样透传 `expected_offset` 校验，不丢失 CAS。
+      - [src/zf/core/config/lkg.py](file:///home/min/workspace/public/zaofu/src/zf/core/config/lkg.py)：`infer_state_dir()` 支持 v1 / 多文档 `zf.yaml` 的 `spec.project.state_dir`。
+      - [src/zf/web/main_bot_file_preview.py](file:///home/min/workspace/public/zaofu/src/zf/web/main_bot_file_preview.py)：`_check()` 统一 resolve `root` 与 `state` 防止符号链接根路径绕过 `state_dir` 拦截。
+      - [src/zf/core/verification/event_schema.py](file:///home/min/workspace/public/zaofu/src/zf/core/verification/event_schema.py)：`non_empty` 同时拦截纯空白字符串与空 `dict`。
+      - Feishu 侧 `EventLog` 读取入口统一走签名感知辅助函数（按项目 `zf.yaml` 加载 `EventSigner`），不接受伪造未签名事件。
+    - `verify: check`: 针对每项补齐单测，执行 `scripts/dev-verify.py`、`tests/test_structure_discipline.py`、`bash scripts/workflow-release-gate.sh` 与 `bash scripts/dev-premerge-gate.sh`。
+11. **真实 Gemini 4 实景复测与收尾（按用户聚焦范围）**
+    - `step`: 按用户明确指示跳过即将废弃的 `refactor` / `general` / `research` 真实运行，聚焦在隔离 `/tmp/zf-qual-g4-retest-*`（`env -u TMUX -u TMUX_PANE` + 私有 socket）验证核心上线面：
+      1. **Main Agent + Channel**（真实 `antigravity-headless` ACP + `gemini-4-neon-high` 多轮续聊 + Channel 模型继承与真实回复）；
+      2. **PRD Full (`zf-prd-v5.2.yaml` / 2-lane Task Pipeline v4)**（重点复测原 100% 死锁点 `impl → verify` 交接并跑完端到端黑盒验收）；
+      3. **PRD Lite (`zf-prd-light-v5.2.yaml`)**（`ship_candidate` 自动合入 + 保留未跟踪 `.env.local` + 黑盒验收）；
+      4. **Issue (`zf-issue-v5.2.yaml`)**（正常全链路 + 无 `.keep` 规避的 SIGKILL 崩溃自动重启恢复演练）；
+      验收后彻底清理 `/tmp` 并核验宿主机 tmux 与 git 状态。
+    - `verify: check`: 所有聚焦复测场景通过独立黑盒与事件契约校验，0 死锁、0 信任弹窗、0 `cost.usage.blackout`、崩溃重启不删 `TMUX_TMPDIR`；完成实现提交与任务归档提交。

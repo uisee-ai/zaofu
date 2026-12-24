@@ -36,7 +36,8 @@ def prepare(root: Path, mode: str, journey: str, *, review_policy=None,
                ZF_STATE_DIR=str(project / ".ui-state"), ZF_WEB_ACTION_TOKEN="ui-test-" + root.name,
                ZF_KANBAN_AGENT_BACKEND="codex-headless", ZF_KANBAN_AGENT_HEADLESS_TIMEOUT_S="600",
                ZF_CODEX_HEADLESS_TOOL_TIMEOUT_S="600", PYTHONUNBUFFERED="1")
-    for key in ("ZF_PROJECT_ROOT", "ZF_CLI_CMD", "ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD",
+    for key in ("TMUX", "TMUX_PANE", "ZF_PROJECT_ROOT", "ZF_CLI_CMD",
+                "ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD",
                 "ZF_KANBAN_AGENT_CODEX_HEADLESS_CMD", "ZF_KANBAN_AGENT_CODEX_CMD"):
         env.pop(key, None)
     if mode == "fake":
@@ -372,7 +373,18 @@ def main() -> int:
                 except subprocess.TimeoutExpired:
                     os.killpg(process.pid, signal.SIGKILL)
                     process.wait()
-        subprocess.run(["tmux", "kill-server"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        tmux_dir = root / "tmux"
+        if tmux_dir.is_dir():
+            for sock in tmux_dir.rglob("*"):
+                if sock.is_socket():
+                    subprocess.run(
+                        ["tmux", "-S", str(sock), "kill-server"],
+                        env=env,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=15,
+                        check=False,
+                    )
         print(f"[evidence] {evidence}", flush=True)
     return result
 

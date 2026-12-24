@@ -409,10 +409,10 @@ def _fold_stream_states(events: list, member: str = "") -> dict[str, dict[str, A
 
 
 def _read_stream_events(state_dir: Path) -> list[Any]:
-    from zf.core.events.log import EventLog
+    from zf.core.events.factory import event_log_for_state_dir
 
     try:
-        events = EventLog(Path(state_dir) / "events.jsonl").read_all()
+        events = event_log_for_state_dir(Path(state_dir)).read_all()
     except Exception:
         events = []
     try:

@@ -9098,7 +9098,7 @@ def _web_mutation_auth_error(
             "reason": "mutation disabled; set ZF_WEB_ACTION_TOKEN, ZF_WEB_PASSCODE, or ZF_WEB_TRUSTED_SESSION=1 to enable controlled actions",
         }
     supplied = x_zf_web_token or _bearer_token(authorization)
-    token_ok = bool(configured_token and supplied == configured_token)
+    token_ok = bool(configured_token and supplied and secrets.compare_digest(supplied, configured_token))
     if not trusted_session and not passcode_session and not token_ok:
         return {
             "_status_code": 403,

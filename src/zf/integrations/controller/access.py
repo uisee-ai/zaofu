@@ -133,6 +133,26 @@ class ManagedAccessMiddleware:
             request_authority.reset(context)
 
 
+class _StandaloneReadOnlyMiddleware:
+    """Enforce read_only=True on standalone apps even when local_account is None."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] not in {"http", "websocket"}:
+            return await self.app(scope, receive, send)
+        from zf.web.local_login import LocalGrant, current_grant
+
+        if current_grant.get() is not None:
+            return await self.app(scope, receive, send)
+        token = current_grant.set(LocalGrant(writable=False, binding="read_only"))
+        try:
+            return await self.app(scope, receive, send)
+        finally:
+            current_grant.reset(token)
+
+
 def install_access(app, *, read_only=False):
     from zf.integrations.controller.binding import managed_config
 
@@ -145,3 +165,5 @@ def install_access(app, *, read_only=False):
         install_export_route(app, config)
         from zf.integrations.controller.team_agents import install_report_route
         install_report_route(app, config)
+    elif read_only:
+        app.add_middleware(_StandaloneReadOnlyMiddleware)
