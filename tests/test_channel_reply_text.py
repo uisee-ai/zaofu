@@ -53,11 +53,14 @@ def test_trailing_receipt_is_not_speech_but_remains_auditable(tmp_path, fenced):
     assert project_channel_conversation(state, channel)["messages"][0]["text"] == prose
 
 
-def test_trailing_markdown_digest_stays_in_audit_only(tmp_path):
+@pytest.mark.parametrize("receipt", [
+    "consumed_message_digests: `" + "af" * 32 + "`",
+    '`consumed_message_digests`：  \n`["' + "af" * 32 + '"]`',
+])
+def test_trailing_markdown_digest_stays_in_audit_only(tmp_path, receipt):
     state, log, writer, service = _runtime(tmp_path)
     channel = _create_group(service, writer, mode="conversation", members=(("pm", "product_pm"),))
     prose = "1. 支持验证码自动填充。\n2. 支持整串粘贴。"
-    receipt = "consumed_message_digests: `" + "af" * 32 + "`"
     raw = prose + "\n\n" + receipt + "\n"
     assert channel_reply_prose(raw) == prose
     stream = ChannelReplyStreamFilter()
@@ -71,6 +74,19 @@ def test_trailing_markdown_digest_stays_in_audit_only(tmp_path):
         assert channel_reply_prose(example) == example
         stream = ChannelReplyStreamFilter()
         assert stream.feed(example) + stream.finish() == example
+
+
+def test_legacy_mapping_is_unwrapped_only_for_plan_openers(tmp_path):
+    state, log, writer, service = _runtime(tmp_path)
+    channel = _create_group(service, writer, mode="conversation", members=(("pm", "product_pm"),))
+    raw = str({"business_requirement": "显示空状态", "project_paths": ["/tmp/test-project"]})
+    for index, refs in enumerate(({}, {"discussion_seed": raw, "discussion_seed_digest": "sha256:test"})):
+        _post(service, writer, channel, client_message_id=f"seed-{index}", member_id="operator",
+              role="user", text=raw, refs=refs)
+    page = project_channel_conversation(state, channel)
+    assert [message["text"] for message in page["messages"]] == [raw, "显示空状态"]
+    assert all(hydrate_channel_message_text(state, e.payload, strict=True) == raw
+               for e in log.read_all() if e.type == "channel.message.posted")
 
 
 def test_regular_json_and_mixed_business_fields_are_preserved():

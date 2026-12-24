@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Callable
 
 from zf.runtime.channel_reply_text import (
-    BODY_FIELDS, DIGEST_PREFIX, MARKDOWN_DIGEST, METADATA_FIELDS, reply_body,
+    BODY_FIELDS, DIGEST_PREFIXES, MARKDOWN_DIGEST, METADATA_FIELDS, reply_body,
 )
 
 
@@ -52,7 +52,7 @@ class ChannelReplyStreamFilter:
             if self._hidden:
                 break
             if (
-                not char.isspace() and "\n" in self._probe
+                not char.isspace() and self._probe.endswith("\n")
                 and MARKDOWN_DIGEST.fullmatch(self._probe.strip())
             ):
                 # More prose arrived. Preserve the example, then probe the new line normally.
@@ -173,9 +173,9 @@ def _classify_probe(probe: str) -> str:
     stripped = probe.lstrip(" \t\r")
     if not stripped:
         return _WAIT
-    if DIGEST_PREFIX.startswith(stripped) or (
-        stripped.startswith(DIGEST_PREFIX) and len(stripped) <= 128
-        and ("\n" not in stripped or MARKDOWN_DIGEST.fullmatch(stripped.rstrip()))
+    if any(prefix.startswith(stripped) for prefix in DIGEST_PREFIXES) or (
+        stripped.startswith(DIGEST_PREFIXES) and len(stripped) <= 512
+        and ("\n" not in stripped.rstrip() or stripped.split("\n", 1)[0].rstrip() in DIGEST_PREFIXES)
     ):
         return _WAIT
 

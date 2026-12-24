@@ -866,11 +866,13 @@ def test_main_turn_model_survives_channel_plan_confirmation(tmp_path):
     config = ZfConfig(project=ProjectConfig(name="zaofu"), channel=ChannelConfig(codex_model="retired"))
     state_dir, log, writer, service = _runtime(tmp_path, config=config)
     scope = dict(project_id="zaofu", conversation_id="kanban:zaofu", thread_key="main")
-    message = "Create a Channel to review the login page."
+    message = "Create a Channel to review the login page in src/login.ts."
     origin = writer.emit("user.message", actor="web", payload={**scope, "message": message})
     answer = {"plan_request": {
         "header": "Channel setup", "id": "channel-setup", "question": "Which team?",
-        "discussion_seed": "Review the login page.", "submit_action": "channel-create-and-start",
+        "discussion_seed": {"business_requirement": "Review the login page.",
+                            "project_paths": ["src/login.ts", "/invented/path"]},
+        "submit_action": "channel-create-and-start",
         "submit_label": "Create & start", "allow_other": False,
         "options": [
             {"id": option, "label": option, "description": "Review with " + option,
@@ -893,6 +895,7 @@ def test_main_turn_model_survives_channel_plan_confirmation(tmp_path):
         workflow_context={}, channel_prd_context={}, validate_payload=lambda *_: "",
     )
     assert draft and draft.request["valid"], draft and draft.request.get("validation_error")
+    assert draft.request["discussion_seed"] == "Review the login page.\nsrc/login.ts"
     writer.append(draft.event)
     req = draft.request
     applied = _execute(service, writer, "kanban-plan-apply", {"plan_response": {

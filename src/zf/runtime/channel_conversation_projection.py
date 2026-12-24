@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
+import re
 from typing import Any
 
 from zf.core.events.model import ZfEvent
@@ -351,6 +352,15 @@ def _conversation_message(
 
     if role == "assistant" or request_id:
         text = channel_reply_prose(text)
+    elif role == "user" and refs.get("discussion_seed_digest") and refs.get("discussion_seed") == text:
+        # Older confirmed plans recorded a stringified mapping as their opener.
+        # Only unwrap this exact legacy shape, never arbitrary user messages.
+        legacy = re.fullmatch(
+            r"\{'business_requirement': '([^'\\]+)', 'project_paths': \[(?:'[^'\\]*'(?:, '[^'\\]*')*)?\]\}",
+            text,
+        )
+        if legacy:
+            text = legacy[1]
     out = {
         key: message.get(key)
         for key in (

@@ -231,7 +231,20 @@ def normalize_plan_request(
         request_header = _default_plan_header(subject_type)
     if not question_header:
         question_header = request_header
-    discussion_seed = str(raw.get("discussion_seed") or "").strip()
+    seed = raw.get("discussion_seed")
+    if subject_type == "channel_setup" and isinstance(seed, dict):
+        # A provider may split the prompt into fields. Bind only the stated
+        # requirement and paths actually present in the selected user messages.
+        requirement = seed.get("business_requirement")
+        paths = seed.get("project_paths", [])
+        source = str(context.get("user_semantic_context") or "")
+        seed = ""
+        if isinstance(requirement, str) and requirement.strip() and isinstance(paths, list):
+            seed = "\n".join([requirement.strip(), *(
+                path for path in paths
+                if isinstance(path, str) and path and path in source and path not in requirement
+            )])
+    discussion_seed = seed.strip() if isinstance(seed, str) else ""
     if subject_type == "channel_setup" and not discussion_seed:
         validation_errors.append(
             "channel_setup requires a clean discussion_seed"

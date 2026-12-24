@@ -8,8 +8,14 @@ import re
 BODY_FIELDS = ("reply", "content", "body", "message", "text", "answer", "markdown")
 METADATA_FIELDS = ("consumed_message_digests", "consumed_contribution_refs", "consumed_contribution_digests")
 INVALID_REPLY = "无法识别回复正文，请检查原始记录。"
-DIGEST_PREFIX = "consumed_message_digests:"
-MARKDOWN_DIGEST = re.compile(re.escape(DIGEST_PREFIX) + r"[ \t]*`[0-9a-f]{64}`")
+DIGEST_LABEL = "consumed_message_digests"
+DIGEST_PREFIXES = tuple(
+    key + separator for key in (DIGEST_LABEL, f"`{DIGEST_LABEL}`") for separator in (":", "：")
+)
+MARKDOWN_DIGEST = re.compile(
+    r"(?:`consumed_message_digests`|consumed_message_digests)[:：][ \t]*(?:\r?\n[ \t]*)?"
+    r'`(?:[0-9a-f]{64}|\["[0-9a-f]{64}"(?:,[ \t]*"[0-9a-f]{64}")*\])`'
+)
 
 _FENCED = re.compile(r"```(?:json)?[ \t]*\r?\n([\s\S]*?)\n[ \t]*```", re.I)
 _RECEIPT = re.compile(
@@ -27,11 +33,11 @@ _NON_ADDRESS = re.compile(
 def reply_body(raw: str) -> str:
     """Separate complete envelopes and standalone source receipts from human prose."""
     # Some Codex replies end in a Markdown receipt instead of a JSON object.
-    # Only an isolated final line with a complete digest qualifies.
-    if DIGEST_PREFIX in raw:
-        prose, sep, last = raw.rstrip().rpartition("\n")
-        if sep and MARKDOWN_DIGEST.fullmatch(last.strip()):
-            return prose.rstrip() or INVALID_REPLY
+    # Only an isolated terminal receipt with complete digests qualifies.
+    if DIGEST_LABEL in raw:
+        start = raw.rfind("\n", 0, raw.rfind(DIGEST_LABEL))
+        if start >= 0 and MARKDOWN_DIGEST.fullmatch(raw[start:].strip()):
+            return raw[:start].rstrip() or INVALID_REPLY
     # Some providers append a JSON receipt without the explicit contract marker.
     # Only remove a terminal object made entirely of recognized string lists.
     if any(f'"{key}"' in raw for key in METADATA_FIELDS) and (match := _RECEIPT.search(raw)):
