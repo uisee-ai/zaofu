@@ -440,3 +440,34 @@ def test_guarded_partial_native_receipt_retries_from_durable_execution(managed, 
         return {"status": "settled"}
     assert reconcile_executions(config, credentials, SimpleNamespace(request=reply), [context]) == 0
     assert settled == [row["body"]["record_id"]]
+
+
+def test_processed_prefix_after_closed_gap_does_not_replay_settled_records(managed):
+    from tests.test_controller_observation import ack
+    from zf.integrations.controller.collector import Collector, now
+
+    _, _, context, _ = managed
+    outbox = Collector(context.state_dir, context.config).outbox
+    for i in range(3):
+        outbox.enqueue(f'gap-{i}', now(), {'kind': 'operation', 'operation_id': f'op-{i}'})
+    sent = outbox.pending(32)
+    first, gap, last = sent[-3:]
+    outbox.acknowledge(sent[:-2], ack(sent[:-2]))
+    outbox.acknowledge([gap], ack([gap], 'rejected'))
+    outbox.acknowledge([last], ack([last]))
+    origin = outbox.config.deployment_id
+    stream = dict(origin_id=origin, workspace_id=outbox.config.workspace_id,
+                  stream_id=outbox.status()['stream_id'], contiguous_seq=first['seq'], processed_seq=last['seq'])
+    response = dict(protocol='zfc.control.v1', recovery_epoch=0, streams=[stream],
+                    dispositions=[dict(workspace_id=stream['workspace_id'], message_id=gap['message_id'], action='close')])
+    outbox.reconcile(origin, response)
+    assert outbox.status()['pending_records'] == 0
+    with outbox.connect() as db:
+        assert db.execute('SELECT status FROM messages WHERE message_id=?', (gap['message_id'],)).fetchone()[0] == 'disposed'
+    stream['processed_seq'] = last['seq'] + 1
+    with pytest.raises(ValueError, match='watermark'):
+        outbox.reconcile(origin, response)
+    stream['processed_seq'] = gap['seq']
+    response.update(recovery_epoch=1, dispositions=[])
+    outbox.reconcile(origin, response)
+    assert outbox.pending(32) == [last]

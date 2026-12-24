@@ -251,14 +251,18 @@ class Outbox:
                 raise ValueError('duplicate Controller stream watermark')
             watermark = matching[0] if matching else {'contiguous_seq': 0, 'processed_seq': 0}
             received, processed = watermark.get('contiguous_seq'), watermark.get('processed_seq')
+            highest = db.execute("SELECT COALESCE(MAX(wire_seq),0) FROM messages WHERE origin_id=?",
+                                 (origin_id,)).fetchone()[0]
             if (type(received) is not int or type(processed) is not int
-                    or not 0 <= processed <= received):
+                    or not 0 <= received <= highest or not 0 <= processed <= highest):
                 raise ValueError('invalid Controller stream watermark')
-            # A restored database can forget any retained receipt. Replay with its original ID.
+            # A closed rejection advances processed but leaves a permanent gap in accepted ACKs.
+            # Use both prefixes for restore detection. Only an explicit disposition can close a rejection.
+            retained = max(received, processed)
             db.execute("UPDATE messages SET status='pending' WHERE origin_id=? AND wire_seq>? "
-                       "AND status='acked' AND body!=''", (origin_id, received))
+                       "AND status='acked' AND body!=''", (origin_id, retained))
             missing = db.execute("SELECT COUNT(*) FROM messages WHERE origin_id=? AND wire_seq>? "
-                                 "AND status='acked' AND body=''", (origin_id, received)).fetchone()[0]
+                                 "AND status='acked' AND body=''", (origin_id, retained)).fetchone()[0]
             if missing:
                 raise ValueError('Controller recovery exceeds local retained receipt coverage')
             for decision in response.get('dispositions', []):
