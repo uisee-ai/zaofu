@@ -79,6 +79,7 @@ def prepare_verify_target(
             task,
             generation_context,
             project_root=Path(runtime.project_root),
+            runtime=runtime,
         )
         workspace_head = _git(expected_workdir, "rev-parse", "HEAD")
         if workspace_head != target_commit:

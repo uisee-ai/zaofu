@@ -1,4 +1,4 @@
-"""Re-arm an unknown Channel delivery only after an exact native abort receipt."""
+"""Reconcile an exact native turn before retrying or retiring a Channel delivery."""
 from __future__ import annotations
 
 from datetime import datetime
@@ -12,13 +12,22 @@ from uuid import UUID
 from zf.core.state.locks import locked_path
 from zf.runtime.call_result_envelope import write_immutable_json_sidecar
 from zf.runtime.channel_dispatch_capacity import channel_dispatch_lock
+from zf.runtime.channel_dispatch_claim import reply_claim_path
 from zf.runtime.channel_projection import project_channel
 from zf.runtime.channel_run_owner import provider_run_fields_for_request
 
 
 def native_abort_receipt(*, session_id: str, project_root: Path, started_at: str,
                          failed_at: str, native_turn_id: str = "") -> dict[str, Any]:
-    """Read metadata only; caller cannot supply a transcript path or receipt.
+    """Only a verified abort can authorize a retry of a current request."""
+    return _native_terminal_receipt(session_id=session_id, project_root=project_root,
+                                    started_at=started_at, failed_at=failed_at,
+                                    native_turn_id=native_turn_id, retire=False)
+
+
+def _native_terminal_receipt(*, session_id: str, project_root: Path, started_at: str,
+                             failed_at: str, retire: bool, native_turn_id: str = "") -> dict[str, Any]:
+    """Read metadata only. The caller cannot supply a transcript path or receipt.
 
     Older failures lack a turn id. They require exactly one native start inside
     the ledger's dispatch window and no subsequent native turn. A completed
@@ -38,7 +47,7 @@ def native_abort_receipt(*, session_id: str, project_root: Path, started_at: str
     meta: dict = {}
     starts: list[dict] = []
     terminals: dict[str, dict] = {}
-    completed: set[str] = set()
+    ambiguous: set[str] = set()
     try:
         with path.open("rb") as stream:
             for line in stream:
@@ -52,9 +61,10 @@ def native_abort_receipt(*, session_id: str, project_root: Path, started_at: str
                 if body.get("type") == "task_started":
                     starts.append({"turn_id": body.get("turn_id"), "timestamp": row.get("timestamp")})
                 elif body.get("type") in {"turn_aborted", "task_complete", "task_completed"}:
-                    if body["type"] in {"task_complete", "task_completed"}:
-                        completed.add(str(body.get("turn_id") or ""))
-                    terminals[str(body.get("turn_id") or "")] = {
+                    terminal_id = str(body.get("turn_id") or "")
+                    if terminal_id in terminals:
+                        ambiguous.add(terminal_id)
+                    terminals[terminal_id] = {
                         "type": body["type"], "timestamp": row.get("timestamp"), "turn_id": body.get("turn_id")}
         if meta.get("id") != session_id or Path(str(meta.get("cwd") or "")).resolve() != project_root.resolve():
             raise ValueError("原生回执的项目或 session 不匹配。")
@@ -65,10 +75,12 @@ def native_abort_receipt(*, session_id: str, project_root: Path, started_at: str
         if not turn_id or (native_turn_id and native_turn_id != turn_id):
             raise ValueError("原生 turn 与原回复不匹配。")
         terminal = terminals.get(turn_id, {})
-        if turn_id in completed or terminal.get("type") != "turn_aborted":
-            raise ValueError("原生 turn 没有确定的中止回执；仍在运行或可能已完成，禁止重复投递。")
+        if turn_id in ambiguous or not terminal:
+            raise ValueError("尚未取得唯一的终止回执，请稍后再核验。禁止重复投递。")
+        if not retire and terminal["type"] != "turn_aborted":
+            raise ValueError("原回复可能已完成，禁止重复投递。")
         if datetime.fromisoformat(terminal["timestamp"]) < datetime.fromisoformat(candidates[0]["timestamp"]):
-            raise ValueError("原生中止回执时间顺序错误。")
+            raise ValueError("原生终止回执时间顺序错误。")
     except (OSError, KeyError, TypeError, AttributeError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError("原生回执不可读或不完整；保持禁止重试。") from exc
     return {"provider_session_id": session_id, "native_turn_id": turn_id,
@@ -82,19 +94,24 @@ def reconcile_channel_reply(service: Any, *, requested: Any, payload: dict) -> d
     generation = payload.get("run_generation")
     if not request_id or not failure_id or type(generation) is not int or generation < 1:
         raise ValueError("恢复必须绑定原 request、failure event 和 generation。")
-    claim = hashlib.sha256(f"{channel_id}:{request_id}".encode()).hexdigest()
-    with locked_path(service.state_dir / "locks" / "channel-reply-claims" / claim, timeout_seconds=0.1):
+    with locked_path(reply_claim_path(service.state_dir, channel_id, request_id), timeout_seconds=0.1):
         with channel_dispatch_lock(service.state_dir, channel_id):
             events = service.writer.event_log.read_all()
             channel = project_channel(service.state_dir, channel_id) or {}
             from zf.runtime.channel_owner_authority import channel_owner_authority_error
             if error := channel_owner_authority_error(channel, actor=service.actor, capability="retry_reply"):
                 raise ValueError(error)
-            replay = next((e for e in reversed(events) if e.type == "channel.agent.reply.requested"
+            replay = next((e for e in reversed(events) if e.type in {"channel.agent.reply.requested", "channel.agent.reply.failed"}
                            and e.payload.get("reconciles_failure_event_id") == failure_id
                            and e.payload.get("channel_id") == channel_id and e.payload.get("request_id") == request_id), None)
             if replay is not None:
-                if replay.payload.get("run_generation") != generation + 1:
+                if (replay.type == "channel.agent.reply.failed"
+                        and replay.payload.get("run_generation") == generation
+                        and replay.payload.get("native_terminal_receipt_ref")):
+                    return {"event_id": replay.id, "run_generation": generation, "replayed": True,
+                            "status": "superseded",
+                            "native_terminal_receipt_ref": replay.payload["native_terminal_receipt_ref"]}
+                if replay.type != "channel.agent.reply.requested" or replay.payload.get("run_generation") != generation + 1:
                     raise ValueError("恢复回执与原 generation 不匹配。")
                 return {"event_id": replay.id, "run_generation": replay.payload["run_generation"], "replayed": True}
             row = next((r for r in channel.get("reply_requests", []) if r.get("request_id") == request_id), {})
@@ -109,27 +126,55 @@ def reconcile_channel_reply(service: Any, *, requested: Any, payload: dict) -> d
             if original is None:
                 raise ValueError("找不到原始投递请求。")
             from zf.runtime.channel_synthesis_lock import retired_synthesis_reply_ids
-            if request_id in retired_synthesis_reply_ids(channel, str(row.get("thread_id") or "main")):
-                raise ValueError("原综合已被新一轮替代，不能恢复历史请求。")
+            thread_id = str(row.get("thread_id") or "main")
+            retired = request_id in retired_synthesis_reply_ids(channel, thread_id)
             message = next((m for m in channel.get("messages", []) if m.get("message_id") == row.get("message_id")), {})
             synthesis_id = (message.get("refs") or {}).get("synthesis_request_id")
             if synthesis_id:
                 from zf.runtime.channel_synthesis_currentness import synthesis_request_currentness
-                thread_id = str(row.get("thread_id") or "main")
                 stale = synthesis_request_currentness(events, channel_id=channel_id, thread_id=thread_id,
                     request_id=synthesis_id, session=(channel.get("discussions") or {}).get(thread_id, {}))
-                if stale or any(e.type == "channel.synthesis.proposed" and e.payload.get("channel_id") == channel_id
-                                and e.payload.get("request_id") == synthesis_id for e in events):
-                    raise ValueError("原综合已过期或已有结果，不能重复生成 PRD。")
-            receipt = native_abort_receipt(session_id=str(row.get("provider_session_id") or ""),
-                project_root=service.project_root, started_at=str(row.get("started_at") or ""),
-                failed_at=str(row.get("ended_at") or row.get("updated_at") or ""))
+                retired = retired or bool(stale)
+                if not retired and any(e.type == "channel.synthesis.proposed"
+                                       and e.payload.get("channel_id") == channel_id
+                                       and e.payload.get("request_id") == synthesis_id for e in events):
+                    raise ValueError("原综合已有结果，不能重复生成 PRD。")
+            identity = {
+                "session_id": str(row.get("provider_session_id") or ""),
+                "project_root": service.project_root,
+                "started_at": str(row.get("started_at") or ""),
+                "failed_at": str(row.get("ended_at") or row.get("updated_at") or ""),
+                "native_turn_id": str(row.get("native_turn_id") or ""),
+            }
+            receipt = (_native_terminal_receipt(retire=True, **identity) if retired
+                       else native_abort_receipt(**identity))
+            kind = "terminal" if retired else "abort"
+            schema = f"channel-native-{kind}-receipt.v1"
             descriptor = write_immutable_json_sidecar(service.state_dir, {
-                "schema_version": "channel-native-abort-receipt.v1", "channel_id": channel_id,
+                "schema_version": schema, "channel_id": channel_id,
                 "request_id": request_id, "failure_event_id": failure_id, "run_generation": generation,
                 "run_id": row.get("run_id"), **receipt,
-            }, root="channels/recovery", kind="channel_native_abort_receipt",
-               schema_version="channel-native-abort-receipt.v1", created_by="channel-reconcile", source_event_id=requested.id)
+            }, root="channels/recovery", kind=f"channel_native_{kind}_receipt",
+               schema_version=schema, created_by="channel-reconcile", source_event_id=requested.id)
+            if retired:
+                from zf.runtime.channel_reply_remediation import classify_channel_reply_failure
+
+                # Keep the original failure and generation. A completed obsolete turn
+                # is terminal evidence only and cannot authorize a new delivery.
+                reason = "Synthesis superseded by a later discussion or revision"
+                event = service.writer.emit("channel.agent.reply.failed", actor=service.actor,
+                    task_id=original.task_id, causation_id=requested.id, correlation_id=channel_id,
+                    payload={"channel_id": channel_id, "request_id": request_id, "thread_id": thread_id,
+                             "target_member_id": row.get("target_member_id"), "message_id": row.get("message_id"),
+                             **provider_run_fields_for_request(channel_id, row),
+                             **classify_channel_reply_failure(status="cancelled", reason=reason),
+                             "reason": reason, "reconciles_failure_event_id": failure_id,
+                             "native_terminal_receipt_ref": descriptor, "source": service.surface})
+                return {"event_id": event.id, "run_generation": generation, "replayed": False,
+                        "status": "superseded", "native_terminal_receipt_ref": descriptor,
+                        "resume_queue": any(r.get("status") in {"pending", "queued"}
+                                            and r.get("target_member_id") == row.get("target_member_id")
+                                            for r in channel.get("reply_requests", []))}
             body = {**original.payload, "status": "pending", "run_generation": generation + 1,
                     "reconciles_failure_event_id": failure_id, "native_abort_receipt_ref": descriptor,
                     "reason": "Owner requested retry after verified native abort", "source": service.surface}

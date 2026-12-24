@@ -1892,3 +1892,29 @@ def test_phase_v2_frozen_member_delivers_independent_lens_then_review(tmp_path):
     assert len(synthesis) == 6 and "zf-browser-e2e-contract" in synthesis
     consensus, _ = render("arch", "consensus_review_id")
     assert "zf-project-suggest" in consensus and "zf-channel-discussion-synthesizer" not in consensus
+
+
+def test_discussion_restart_keeps_owner_correction_and_distinguishes_replay(tmp_path: Path) -> None:
+    state, _, writer, service = _runtime(tmp_path)
+    channel_id = "ch-handover"
+    assert _execute(service, writer, "channel-create-from-template", {
+        "template_id": "quick-change", "channel_id": channel_id, "overrides": {"backend": "fake"},
+    })["ok"]
+    start = {"channel_id": channel_id, "thread_id": "main", "message": "Use 30 minutes.", "mode": "multi_lens"}
+    first = _execute(service, writer, "channel-discussion-start", start)
+    correction = _execute(service, writer, "channel-post-message", {
+        "channel_id": channel_id, "thread_id": "main", "text": "Change the window to 15 minutes.",
+    })
+    assert correction["ok"], correction
+    for _ in range(2):
+        replay = _execute(service, writer, "channel-discussion-start", {
+            **start, "restart": True, "requirement_message_id": first["message_id"],
+        })
+        assert replay["status"] == "restarted"
+        detail = project_channel(state, channel_id)
+        trigger = next(m for m in detail["messages"] if m["message_id"] == replay["message_id"])
+        assert "30 minutes" not in trigger["text"]
+        assert "15 minutes" in trigger["text"]
+        assert trigger["refs"]["source_requirement_message_id"] == first["message_id"]
+        assert trigger["refs"]["restart_owner_message_id"] == correction["message_id"]
+        assert trigger["refs"]["discussion_restart_replay"] is True

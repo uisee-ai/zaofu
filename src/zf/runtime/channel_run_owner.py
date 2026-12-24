@@ -23,7 +23,7 @@ def stale_reply_transition(
     return generation < current_generation or (
         generation == current_generation
         and current.get("status") in RUN_TERMINAL_STATUSES
-        and status != "failed"
+        and (status != "failed" or current.get("terminal_disposition") == "superseded")
     )
 
 

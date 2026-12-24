@@ -1472,3 +1472,26 @@ for (const width of [1440, 390]) test(`PRD ${width}px audit details preserve dec
   await expect(preview.getByTestId('channel-create-task-from-prd')).toBeVisible();
   expect(state.writes).toEqual([]);
 });
+
+test("historical unknown synthesis remains reachable for owner reconciliation", async ({ page, request }) => {
+  const detail = fixture();
+  Object.assign(detail, {
+    synthesis_requests: [
+      { request_id: "old", status: "failed", recovery_reply_id: "old-reply", thread_id: "main" },
+      { request_id: "new", status: "completed", thread_id: "main" },
+    ],
+    reply_requests: [{ request_id: "old-reply", event_id: "old-failure", run_generation: 1,
+      thread_id: "main", target_member_id: "product_pm", status: "failed",
+      failure_status: "delivery_unknown", retryable: false, failure_category: "provider", updated_at: ts }],
+  });
+  const state = await setup(page, request, detail);
+  state.allowRecovery = true;
+  await page.getByTestId("channel-more").click();
+  await page.getByTestId("channel-more-attention").click();
+  await page.locator(".channel-events").getByText("View history").click();
+  await page.getByRole("button", { name: "Check synthesis status" }).click();
+  expect(state.payloads).toEqual([{ channel_id: channelId, reconcile_request_id: "old-reply",
+    failure_event_id: "old-failure", run_generation: 1 }]);
+  await expect(page.getByTestId("channel-control-error")).toContainText("禁止重复投递");
+  expect(state.unexpected).toEqual([]);
+});

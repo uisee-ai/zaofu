@@ -80,6 +80,7 @@ def task_pipeline_entry_target(
     context: Mapping[str, Any],
     *,
     project_root: Path,
+    runtime: Any = None,
 ) -> str:
     """Resolve the exact no-patch target and bind it to generation admission."""
 
@@ -103,6 +104,13 @@ def task_pipeline_entry_target(
         raise ValueError(
             "Task Pipeline read-only target differs from generation dispatch base"
         )
+    if (not declared and getattr(task, "blocked_by", None)
+            and task_pipeline_entry_mode(task) == TASK_PIPELINE_ENTRY_VERIFY_ONLY):
+        from zf.runtime.task_pipeline_dependency_audit import dependency_audit_target
+
+        if runtime is None:
+            raise ValueError("A dependent audit requires the admitted integration history")
+        return dependency_audit_target(runtime, task=task, context=context, baseline=target)
     return target
 
 
@@ -137,6 +145,10 @@ def reconcile_task_pipeline_entries(
             continue
         if mode == TASK_PIPELINE_ENTRY_EXTERNAL_GATE:
             external_tasks[task_id] = task
+        elif mode == TASK_PIPELINE_ENTRY_VERIFY_ONLY:
+            from zf.runtime.task_pipeline_dependency_audit import supersede_baseline_audit
+
+            supersede_baseline_audit(runtime, task=task, context=context, operations=operations)
         decisions.extend(_supersede_incompatible_operations(
             runtime,
             task_id=task_id,

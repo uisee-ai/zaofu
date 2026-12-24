@@ -930,9 +930,13 @@ def _derive_verify_only_stage(
     verify = current.get("verify")
     if verify is None:
         return VERIFY_ONLY_INITIAL_STAGE, 1, 0
+    from zf.runtime.task_pipeline_dependency_audit import REBIND_REASON
+
     generation = int(verify.get("operation_generation") or 1)
     status = str(verify.get("status") or "")
-    if _verify_execution_retry(verify):
+    if _verify_execution_retry(verify) or (
+        status == "superseded" and str(verify.get("reason") or "").startswith(REBIND_REASON)
+    ):
         return "verify_ready", generation + 1, 0
     if status == "requested":
         return "verify_ready", generation, max(0, generation - 1)

@@ -81,7 +81,7 @@ def dispatch_task_pipeline_stage(
             f"Task Pipeline role {role.instance_id} must be on_demand"
         )
 
-    workspace_generation = 1
+    workspace_generation = operation_generation if entry_mode == "verify_only" else 1
     from zf.runtime.task_workspaces import TaskWorkspaceBusyError, TaskWorkspaceManager
 
     workspace_manager = TaskWorkspaceManager(
@@ -113,6 +113,7 @@ def dispatch_task_pipeline_stage(
             task,
             generation_context,
             project_root=Path(runtime.project_root),
+            runtime=runtime,
         )
     )
     try:

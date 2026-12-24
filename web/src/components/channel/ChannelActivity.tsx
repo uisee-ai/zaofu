@@ -122,6 +122,7 @@ export function ChannelActivity({ detail, topic, flow, health, rejections, revie
     const failure = health.failed.includes(row) ? replyFailurePresentation(row) : null;
     const running = health.running.includes(row);
     const pending = health.active.includes(row);
+    const unknownSynthesis = row.failure_status === "delivery_unknown" && isSynthesis(row);
     const cancelled = [row.status, row.failure_category, row.failure_status, row.terminal_disposition].includes("cancelled");
     const done = !cancelled && row.status === "completed";
     const reason = flowText(row.reason) || flowText(row.error) || flowText(row.summary);
@@ -134,6 +135,7 @@ export function ChannelActivity({ detail, topic, flow, health, rejections, revie
       : waitingOnSynthesis ? l("等待此成员完成综合", "Queued behind this member’s synthesis")
       : running ? l("正在回复", "Replying")
       : pending ? l("等待运行时调度", "Queued") : done ? l("已回复", "Replied")
+      : row.terminal_disposition === "superseded" ? l("已由新讨论取代", "Superseded")
       : cancelled ? l("已取消", "Cancelled") : l("已结束", "Ended") + " · " + flowText(row.terminal_disposition || row.status);
     list.push({ key, member, at: timestamp(row), icon: failure ? TriangleAlert : MessageCircle,
       tone: failure ? "warning" : pending ? "active" : undefined,
@@ -141,9 +143,14 @@ export function ChannelActivity({ detail, topic, flow, health, rejections, revie
         <strong>{name(member)}</strong> {status}
         {running && <ChannelLiveElapsed startedAt={flowText(row.started_at) || timestamp(row)} />}
         {pending && Number(row.run_generation)>1 && <small>{l("重试次数", "Retries")} · {Number(row.run_generation)-1}</small>}
-        {failure && <small>{failure.advice}</small>}
-        {row.failure_status === "delivery_unknown" && Boolean(row.event_id) && (!isSynthesis(row) || live) && <button type="button"
-          className="delivery-action-button" disabled={!enabled} onClick={() => onRetry(row)}>核验终止并重试原回复</button>}
+        {unknownSynthesis ? <small>{l(
+          "原回复结束后可关闭过期请求。仅当当前回复已中止时才会重试。",
+          "Finished requests can be closed if obsolete. Only aborted, current requests will retry.",
+        )}</small> : failure && <small>{failure.advice}</small>}
+        {row.failure_status === "delivery_unknown" && Boolean(row.event_id) && <button type="button"
+          className="delivery-action-button" disabled={!enabled} onClick={() => onRetry(row)}>
+          {unknownSynthesis ? l("核验综合状态", "Check synthesis status") : "核验终止并重试原回复"}
+        </button>}
         {reason && !pending && !done && <details className="channel-reply-error">
           <summary>{l("原始原因", "Details")}</summary><p>{reason}</p></details>}
       </> });

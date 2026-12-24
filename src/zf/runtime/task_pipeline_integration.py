@@ -148,6 +148,18 @@ def _verify_result_is_current(
         "task_id", "workflow_run_id", "task_map_generation",
     )):
         return False
+    from zf.runtime.task_pipeline_entry import task_pipeline_entry_mode, task_pipeline_entry_target
+    from zf.runtime.task_pipeline_runtime import TaskPipelineWaiting
+
+    if getattr(task, "blocked_by", None) and task_pipeline_entry_mode(task) == "verify_only":
+        try:
+            target = task_pipeline_entry_target(
+                task, context, project_root=Path(runtime.project_root), runtime=runtime,
+            )
+        except (ValueError, TaskPipelineWaiting):
+            return False
+        if body.get("target_commit") != target:
+            return False
     entry = runtime._task_ref_entry(str(task.id))
     return bool(entry and entry.get("source_commit") == body.get("target_commit"))
 
