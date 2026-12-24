@@ -1,6 +1,6 @@
 # ZaoFu 真实用户旅程首轮验收
 
-> 状态: active
+> 状态: done
 > 2026-12-24 · 目标版本 `dev_nightly_1220` 的 `9f4ed741`
 
 本轮批准执行 J01 至 J05 和报告归档。每项判定保留首次结果、干预和未覆盖范围。任务完成的依据为复现并记录各场景的真实结果，产品缺陷修复和后续横评另立。仅在隔离项目写入业务数据。
@@ -132,3 +132,7 @@
 - [图文报告](http://10.9.100.141:8008/zaofu-journeys-1224/) 在本机内网地址返回 HTTP 200。桌面与手机宽度分别加载全部 44 张内嵌截图，验证了放大、方向键切换和关闭。
 - 本机目录为 `reports/zaofu-journeys-20261224/`，未纳入 Git。公开目录只保留 `index.html`。私有归档包含 `private/lab*/{scope.json,timeline.jsonl,detail.jsonl}`、截图、构建记录、原套件及对照日志和 `private/results/`。各 `ac.json`、`receipt.json`、`mutants/summary.json` 可复核验收映射和提交。
 - 清单共 739 份文件，进入本机归档运行 `sha256sum --check --quiet SHA256SUMS` 可核对。报告 SHA-256 为 `fa37734e804b5f0d03015c088918bc716b22509c559c8decd9e481cf9c029b94`。已验证离线重建和内网下载均与该报告相同。
+
+> 实现 commit: 5363bfa8 test: record five ZaoFu user journeys and independent delivery checks
+
+首轮验收与复现记录已完成。已从私有归档独立复跑 04a 集成版、04b 候选与交付版及 J02 候选的检查，结果一致。五个临时浏览器、五个测试 Web 服务和三个隔离运行时已关闭，无进程占用后已移除本轮临时目录。保留报告服务和本机证据，产品阻塞项仍待修复。
