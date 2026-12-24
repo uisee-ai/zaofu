@@ -5,7 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Any, Callable
 
-from zf.runtime.channel_reply_text import BODY_FIELDS, METADATA_FIELDS, reply_body
+from zf.runtime.channel_reply_text import (
+    BODY_FIELDS, DIGEST_PREFIX, MARKDOWN_DIGEST, METADATA_FIELDS, reply_body,
+)
 
 
 CHANNEL_CONTRACT_MARKER = "<!-- zf:channel-contract -->"
@@ -49,6 +51,14 @@ class ChannelReplyStreamFilter:
         for char in str(content):
             if self._hidden:
                 break
+            if (
+                not char.isspace() and "\n" in self._probe
+                and MARKDOWN_DIGEST.fullmatch(self._probe.strip())
+            ):
+                # More prose arrived. Preserve the example, then probe the new line normally.
+                visible.append(self._probe)
+                self._probe = ""
+                self._at_line_start = True
             if self._probe:
                 self._probe += char
                 # A closing fence belongs to the visible example, not to a
@@ -71,7 +81,7 @@ class ChannelReplyStreamFilter:
                     self._probe = ""
                 continue
 
-            if self._at_line_start and char in " \t\r{`<":
+            if self._at_line_start and char in " \t\r{`<c":
                 self._probe = char
                 continue
             # The canonical marker is required on its own line, but probing a
@@ -92,7 +102,10 @@ class ChannelReplyStreamFilter:
             return ""
         probe = self._probe
         self._probe = ""
-        if _classify_probe(probe) == _HIDE or _likely_contract_prefix(probe):
+        if (
+            _classify_probe(probe) == _HIDE or _likely_contract_prefix(probe)
+            or MARKDOWN_DIGEST.fullmatch(probe.strip())
+        ):
             self._hidden = True
             return ""
         return probe
@@ -159,6 +172,11 @@ class ChannelVisibleMessageEmitter:
 def _classify_probe(probe: str) -> str:
     stripped = probe.lstrip(" \t\r")
     if not stripped:
+        return _WAIT
+    if DIGEST_PREFIX.startswith(stripped) or (
+        stripped.startswith(DIGEST_PREFIX) and len(stripped) <= 128
+        and ("\n" not in stripped or MARKDOWN_DIGEST.fullmatch(stripped.rstrip()))
+    ):
         return _WAIT
 
     marker = CHANNEL_CONTRACT_MARKER.lower()

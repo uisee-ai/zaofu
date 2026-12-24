@@ -53,6 +53,26 @@ def test_trailing_receipt_is_not_speech_but_remains_auditable(tmp_path, fenced):
     assert project_channel_conversation(state, channel)["messages"][0]["text"] == prose
 
 
+def test_trailing_markdown_digest_stays_in_audit_only(tmp_path):
+    state, log, writer, service = _runtime(tmp_path)
+    channel = _create_group(service, writer, mode="conversation", members=(("pm", "product_pm"),))
+    prose = "1. 支持验证码自动填充。\n2. 支持整串粘贴。"
+    receipt = "consumed_message_digests: `" + "af" * 32 + "`"
+    raw = prose + "\n\n" + receipt + "\n"
+    assert channel_reply_prose(raw) == prose
+    stream = ChannelReplyStreamFilter()
+    assert ("".join(stream.feed(c) for c in raw) + stream.finish()).rstrip() == prose
+    _post(service, writer, channel, client_message_id="receipt", member_id="pm", role="assistant", text=raw)
+    event = next(e for e in log.read_all() if e.type == "channel.message.posted")
+    assert event.payload["text"] == prose
+    assert hydrate_channel_message_text(state, event.payload, strict=True).rstrip() == raw.rstrip()
+    assert project_channel_conversation(state, channel)["messages"][0]["text"] == prose
+    for example in (raw + "Normal text", f"Example\n```md\n{receipt}\n```", "Example\nconsumed_message_digests: abc"):
+        assert channel_reply_prose(example) == example
+        stream = ChannelReplyStreamFilter()
+        assert stream.feed(example) + stream.finish() == example
+
+
 def test_regular_json_and_mixed_business_fields_are_preserved():
     for example in ('{"result":"ok"}', '{"consumed_message_digests":[],"example":true}'):
         text = f"Example\n```json\n{example}\n```"
