@@ -1,6 +1,7 @@
 # Gemini 4 发布前 Batch 1 + Batch 2 缺陷修复与实景复测
 
-> 状态: active
+> 状态: done
+> 实现 commit: 1548c69d fix: resolve Gemini 4 release blockers across Task Pipeline, Channel, tmux reaper, Ship, and EventLog
 > 分支: `wip/agy-20261224-gemini4-release-fixes`（基于 `dev_nightly_1220` @ `a63e978c`）
 > 授权范围: 用户明确授权执行发布评估报告中建议的 Batch 1 与 Batch 2 全部修复，并在修复完成后重跑真实 Gemini 4 任务场景验证。
 
@@ -56,3 +57,30 @@
       4. **Issue (`zf-issue-v5.2.yaml`)**（正常全链路 + 无 `.keep` 规避的 SIGKILL 崩溃自动重启恢复演练）；
       验收后彻底清理 `/tmp` 并核验宿主机 tmux 与 git 状态。
     - `verify: check`: 所有聚焦复测场景通过独立黑盒与事件契约校验，0 死锁、0 信任弹窗、0 `cost.usage.blackout`、崩溃重启不删 `TMUX_TMPDIR`；完成实现提交与任务归档提交。
+
+## 验证证据
+
+### 确定性门禁与回归测试（基线 `dev_nightly_1220` @ `a63e978c`）
+- `ruff check src/ tests/e2e/prd_ui/run.py tests/test_gemini4_release_batch_fixes.py`：All checks passed
+- `.venv/bin/pytest -q --no-cov tests/test_gemini4_release_batch_fixes.py tests/test_structure_discipline.py`：`37 passed, 1 skipped`（19 条新增回归测试 + 全部结构/行数上限门禁通过）
+- 受影响 18 组模块全跑（含 `tmux_socket`、`cost_blackout`、`synth_interactive_deferral`、`research_fanout`、`ship`、`landing_pipeline`、`event_signing`、`event_schema`、`channel_*`、`task_pipeline*`、`feishu*`）：`1,113 passed`（零回归）
+- `bash scripts/workflow-release-gate.sh`：`205 passed` + `manual-docs.py check` ok + `ruff check` ok + `55 sentinel passed, 1 skipped`
+- `bash scripts/dev-premerge-gate.sh`：`manual-docs.py check` ok + `ruff check` ok + `55 sentinel passed, 1 skipped`
+
+### 真实 Gemini 4 聚焦复测（`antigravity` / `antigravity-headless` + `gemini-4-neon-high`，`agy` v1.6.4，隔离 `/tmp/zf-qual-g4-retest-20261224`，已彻底清理）
+1. **Main Agent + Channel**：
+   - Main Agent ACP Turn 1（12.7s）+ Turn 2 原生续聊（15.5s，同 session ID `02240b10-…`）均精准定位并给出 1 行修复；
+   - Channel 模型继承自动覆盖全部 6 角色为 `backend: antigravity, model: gemini-4-neon-high`；真实 `AcpHeadlessBackend("antigravity")` 22.3s 完成代码核查并回写频道回复（`completed=['reply-c86abc464b459e00']`, `failed=[]`）。
+2. **PRD Full (`zf-prd-v5.2.yaml` / 2-lane Task Pipeline v4)**：
+   - 3 个任务（`TASK-STORE`、`TASK-RENDER`、Wave 2 `TASK-INTEGRATE`）全部完成 `dev.build.done` 与 `impl.self_check.completed`；`impl → verify` 移交 **3/3 全部畅通（0 次 `waiting_for_worker_exit` 死锁）**，`role.lifecycle.suspended: 7`，`integration.queue.integrated: 2`；
+   - 自动产出候选分支 `candidate/PRD-WORKFLOW-60295A4CA567DB92`，独立黑盒验证 **`BLACKBOX_PASSED: OK`**；`cost.usage.blackout == 0`、0 schema 违规、0 silent stall（在 Wave 2 `TASK-INTEGRATE` `verify` 阶段达 1200s 压测限时）。
+3. **PRD Lite (`zf-prd-light-v5.2.yaml` + `ship_candidate`)**（`8m 45s`）：
+   - 全链路通关：`run.goal.completed` + `ship.completed` + `run.delivery.settled` + `judge.passed` + `test.passed` + tag `pdd/workflow-e6f1c4d11668da4b-final` 落入 `dev`；
+   - 独立黑盒（`checked_ref: dev`）**`BLACKBOX_PASSED: OK`**；预存未跟踪 `.env.local` 完好保留（`ENV_LOCAL_EXISTS=YES`）；`cost.usage.blackout == 0`、0 schema 违规、0 silent stall。
+4. **Issue + 无 `.keep` 规避的 SIGKILL 崩溃重启演练 (`zf-issue-v5.2.yaml`)**（`7m 32s`）：
+   - 派发 `fix-lane-0` 后硬杀 `zf start`（SIGKILL）并摧毁私有 tmux，不放 `.keep` 直接二次重启：`tmux_tmpdir_preserved_without_keep: true`、`loop_started_count: 2`、`invoke_count: 1`；
+   - 自动执行 `zf_start_boot_reconcile` 重跑 `fix-lane-0 → verify-lane-0 → judge-issue` 至 **`run.goal.completed` + `judge.passed` + `test.passed`**，候选分支 `candidate/workflow-c26337988b13bcc0` 独立黑盒 **`BLACKBOX_PASSED: OK`**，`cost.usage.blackout == 0`。
+
+### 明确未覆盖项（与用户范围及宿主环境一致）
+- 按用户明确要求，跳过已废弃/待废弃的 `refactor` / `general` / `research` 真实运行（对应修复仍由确定性单测覆盖）；
+- 宿主机无 `/usr/bin/bwrap` 与 `herdr`，沙箱隔离与 `herdr` 传输未做真实宿主运行。
