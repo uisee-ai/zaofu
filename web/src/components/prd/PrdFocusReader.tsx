@@ -9,7 +9,7 @@ import { prdMarkdownPages } from "../channel/prdMarkdownPages";
 import { prdMarkdownView, prdReadingSections, type PrdAudienceView, type PrdViewIndex } from "../channel/prdMarkdownViews";
 import { prdAudienceSections, prdChanges, prdSections, type PrdQuote, type PrdSection } from "./prdReadingModel";
 import { buildPrdBrief, cleanHeading } from "./prdBrief";
-import { PrdBrief } from "./PrdBrief";
+import { PrdBrief } from "./PrdBriefView";
 import "./PrdFocusReader.css";
 
 type View = "brief" | PrdAudienceView | "source" | "full" | "diff";

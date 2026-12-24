@@ -1,3 +1,4 @@
+import { workDeliveryHref } from "../../app/pageCompatibility";
 import { useMemo, useState, type ReactNode } from "react";
 import {
   ArrowLeft,
@@ -10,6 +11,7 @@ import {
   ListFilter,
   MessageSquarePlus,
   RefreshCw,
+  Route,
   Search,
   Settings2,
   X,
@@ -20,7 +22,7 @@ import { useDeliveryLinks } from "./useDeliveryLinks";
 import { WorkDetail } from "./ExternalWork";
 import { GoalDetail } from "./WorkEvidence";
 import { Counts, kindName, NextStep, StageLabel, stageName } from "./WorkProgress";
-import { initialFilters, matchesWork, stages, workModel, type Filters, type WorkRow } from "./workItemsModel";
+import { deliveryFeatureId, initialFilters, matchesWork, stages, workModel, type Filters, type WorkRow } from "./workItemsModel";
 import "./workItems.css";
 
 type View = "issues" | "features";
@@ -38,7 +40,7 @@ type Props = {
   view: View;
   snapshot: Snapshot | null;
   writable: boolean;
-  onOpenPage: (page: View | "chat") => void;
+  onOpenPage: (page: View | "chat" | "delivery") => void;
   onSelectTask: (id: string) => void;
   onDiscuss: (context: string) => void;
 };
@@ -95,6 +97,7 @@ export default function WorkItems({ project, view, snapshot, writable, onOpenPag
     const key = "issue:" + item.key;
     if (!selected.includes(key)) update({ selected: [...selected, key] });
   }
+  const featureId = deliveryFeatureId(detail);
   const linkedGoal = detail?.item?.link.feature_id
     ? model.features.find((r) => r.id === detail?.item?.link.feature_id)
     : undefined;
@@ -171,6 +174,9 @@ export default function WorkItems({ project, view, snapshot, writable, onOpenPag
         <button aria-pressed={workflows} onClick={() => { setShowWorkflows(true); if (goals) onOpenPage("issues"); }}>
           <GitBranch size={15} />
           {workflowLabel} <span>{model.workflows.length}</span>
+        </button>
+        <button onClick={() => onOpenPage("delivery")}>
+          <Route size={15} />{t("全部交付", "All deliveries")}
         </button>
       </div>
       {state.error && (
@@ -358,6 +364,12 @@ export default function WorkItems({ project, view, snapshot, writable, onOpenPag
                 <ArrowLeft size={15} />
                 {t("返回上一级", "Back to parent")}
               </button>
+            )}
+            {featureId && (
+              <a className="wi-delivery-link" href={workDeliveryHref(project, featureId)}>
+                <Route size={15} />{t("交付详情", "Delivery details")}
+                <span>{featureId}</span>
+              </a>
             )}
             {detail.item ? (
               <WorkDetail

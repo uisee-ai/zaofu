@@ -333,6 +333,14 @@ test("traces load a bounded index and disclose detail, history, and raw data on 
   expect(forbiddenBootstrapRequests).toEqual([]);
   releaseWorkspace();
 
+  const index = page.getByRole("table", { name: "Trace index" });
+  await expect(index).toContainText("codex-headless");
+  await index.getByRole("button", { name: "Duration" }).click();
+  await expect(index.locator("tbody tr").first()).toContainText("trace-demo");
+  await page.getByRole("searchbox", { name: "Search traces" }).fill("no-such-trace");
+  await expect(page.getByText("No traces match the current filters.")).toBeVisible();
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(index.locator("tbody tr")).toHaveCount(2);
   await page.getByRole("searchbox", { name: "Search traces" }).fill("TASK-DEMO");
   await page.getByRole("button", { name: "trace-demo" }).click();
   await expect(page.getByRole("region", { name: "Trace trace-demo" })).toBeVisible();

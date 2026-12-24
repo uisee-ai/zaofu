@@ -1,6 +1,8 @@
 import {
   canBootstrapScopedPageBeforeWorkspace,
   projectionPageQuery,
+  workDeliveryHref,
+  workItemParent,
   projectionSelectionForPage,
   resolvePageCompatibility,
 } from "../src/app/pageCompatibility.js";
@@ -176,3 +178,13 @@ assert(
     "A legacy request without its thread cannot identify the source");
   assert(resolve("page=project&agent_thread=abc").page === "project", "No redirect without an open action");
 }
+
+for (const page of ["features", "delivery", "delivery-trace", "delivery-graph"] as const) {
+  assert(workItemParent(page) === "issues", page + " belongs to Work items");
+}
+for (const page of ["behavior-loop", "traces", "board"] as const) {
+  assert(workItemParent(page) === page, page + " retains its own rail entry");
+}
+const link = new URLSearchParams(workDeliveryHref("demo / 1", "F&2#1"));
+assert(link.get("page") === "delivery" && link.get("feature") === "F&2#1" && link.get("project") === "demo / 1",
+  "delivery links must preserve the exact project and feature identity");

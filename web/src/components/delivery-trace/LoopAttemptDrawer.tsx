@@ -1,3 +1,4 @@
+import { useUiPreferences } from "../../app/UiPreferences";
 import { useState } from "react";
 
 import type { LoopViewTask } from "../../api/types";
@@ -18,6 +19,7 @@ const hhmm = (iso: string) => (iso ? iso.slice(11, 16) : "");
 export function LoopAttemptDrawer({ task, indices, observed, onShowAll }: {
   task: LoopViewTask; indices?: number[]; observed: number; onShowAll: () => void;
 }) {
+  const zh = useUiPreferences().language === "zh-CN";
   const [visibleCount, setVisibleCount] = useState(ATTEMPT_BATCH_SIZE);
   const entries = (indices ?? task.attempts.map((_, index) => index)).map((index) => ({ attempt: task.attempts[index], index }));
   const attempts = entries.slice(0, visibleCount);
@@ -31,11 +33,15 @@ export function LoopAttemptDrawer({ task, indices, observed, onShowAll }: {
       onClick={(event) => event.stopPropagation()}
     >
       <div className="loop-v2-attempt-heading">
-        <strong>{indices ? indices.length === 0 ? "Selected records are no longer available" : indices.length === 1 ? task.attempts[indices[0]]?.record_kind === "signal" ? "Unpaired event" : `Attempt #${indices[0] + 1}` : `${indices.length} grouped records` : "Execution and event history"}</strong>
-        {indices ? <button type="button" className="loop-timeline-show-all" onClick={onShowAll}>View all {task.attempts.length} records</button> : null}
+        <strong>{!indices ? (zh ? "执行和事件记录" : "Execution and event history")
+          : !indices.length ? (zh ? "选中的记录已不可用" : "Selected records are no longer available")
+          : indices.length > 1 ? (zh ? `${indices.length} 条合并记录` : `${indices.length} grouped records`)
+          : task.attempts[indices[0]]?.record_kind === "signal" ? (zh ? "未配对事件" : "Unpaired event")
+          : `${zh ? "尝试" : "Attempt"} #${indices[0] + 1}`}</strong>
+        {indices ? <button type="button" className="loop-timeline-show-all" onClick={onShowAll}>{zh ? `查看全部 ${task.attempts.length} 条记录` : `View all ${task.attempts.length} records`}</button> : null}
       </div>
       <div className="loop-v2-attempt-count" data-testid="loop-attempt-count">
-        Showing {attempts.length} of {entries.length} records
+        {zh ? `显示 ${attempts.length} / ${entries.length} 条记录` : `Showing ${attempts.length} of ${entries.length} records`}
       </div>
       {attempts.map(({ attempt, index }) => {
         const range = attemptRange(attempt, observed);
@@ -52,13 +58,13 @@ export function LoopAttemptDrawer({ task, indices, observed, onShowAll }: {
             }}
           >
             <span style={{ fontFamily: "var(--font-mono, monospace)", color: TONE.faint }}>
-              {attempt.record_kind === "signal" ? "Event" : `#${index + 1}${attempt.counted ? "" : " · superseded"}${attempt.orphan ? " · unknown start" : ""}`}
+              {attempt.record_kind === "signal" ? (zh ? "事件" : "Event") : `#${index + 1}${attempt.counted ? "" : (zh ? " · 已替代" : " · superseded")}${attempt.orphan ? (zh ? " · 开始时间未知" : " · unknown start") : ""}`}
             </span>
             <span style={{ color: TONE.muted }}>{attempt.role || "—"}</span>
             <span style={{ color: fail ? TONE.err : attempt.open ? TONE.accent : "var(--text)" }}>
               {attempt.record_kind === "signal" ? `${hhmm(attempt.terminal?.ts || attempt.started_ts)} UTC · ${attempt.terminal?.type || "Event"}` : <>
-                {attempt.orphan ? "Start unknown" : hhmm(attempt.started_ts) || "Start unknown"}{attempt.terminal ? `–${hhmm(attempt.terminal.ts)} UTC · ${attempt.terminal.type}` : " UTC · OPEN at last observation"}
-                <span className="loop-attempt-duration">{range.known ? durationLabel(range.end - range.start) : "Duration unknown"}</span>
+                {attempt.orphan ? (zh ? "开始时间未知" : "Start unknown") : hhmm(attempt.started_ts) || (zh ? "开始时间未知" : "Start unknown")}{attempt.terminal ? `–${hhmm(attempt.terminal.ts)} UTC · ${attempt.terminal.type}` : (zh ? " UTC · 未观测到终态" : " UTC · OPEN at last observation")}
+                <span className="loop-attempt-duration">{range.known ? durationLabel(range.end - range.start) : zh ? "时长未知" : "Duration unknown"}</span>
               </>}
               {attempt.terminal?.reason ? <span style={{ color: TONE.muted }}> · {attempt.terminal.reason}</span> : null}
             </span>
@@ -72,7 +78,7 @@ export function LoopAttemptDrawer({ task, indices, observed, onShowAll }: {
           onClick={() => setVisibleCount((current) => Math.min(current + ATTEMPT_BATCH_SIZE, entries.length))}
           type="button"
         >
-          Load more ({nextBatch})
+          {zh ? "加载更多" : "Load more"} ({nextBatch})
         </button>
       ) : null}
     </div>

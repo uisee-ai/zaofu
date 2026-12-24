@@ -251,6 +251,14 @@ test("Loop owns its request, bounds attempt DOM, and fits a 368px container", as
   await page.waitForTimeout(1_600);
   expect(loopViewRequests).toBe(1);
 
+  await page.getByRole("button", { name: /Business loops/ }).click();
+  await expect(page.getByTestId("loop-backflow")).toContainText("rework");
+  await page.getByTestId("loop-backflow").click();
+  await expect(page.getByTestId("loop-stage").nth(1)).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Expand topology" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByTestId("loop-chip-delivery").click();
   await page.getByTestId("loop-member").click();
   const drawer = page.getByTestId("loop-attempt-drawer");
@@ -265,6 +273,7 @@ test("Loop owns its request, bounds attempt DOM, and fits a 368px container", as
 
   await page.getByTestId("loop-task-row").getByRole("button", { name: /TASK-HIGH-CHURN/ }).click();
   await expect(drawer).toHaveCount(0);
+  await page.getByRole("button", { name: /Business loops/ }).click();
   await page.getByTestId("loop-member").click();
   await expect(page.getByTestId("loop-attempt-row")).toHaveCount(100);
 
@@ -424,8 +433,8 @@ test("identity-bound attempts, unpaired events and admitted plan remain distinct
   const comparison = page.getByTestId("loop-plan-comparison");
   await comparison.locator("summary").click();
   await expect(comparison).toContainText("TASK-NOT-OBSERVED");
-  await expect(comparison).toContainText("尚未观察到尝试");
-  await expect(comparison).toContainText("ETA 和成本预测未显示");
+  await expect(comparison).toContainText("No attempts observed");
+  await expect(comparison).toContainText("ETA and cost forecasts are omitted");
   await expect(page.getByTestId("loop-attempt-drawer")).toContainText("web.action.completed");
   await expect(page.getByRole("link", { name: "返回 Workflow" })).toHaveAttribute("href", /request=req-1/);
   await timeline.scrollIntoViewIfNeeded();

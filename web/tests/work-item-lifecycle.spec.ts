@@ -153,6 +153,10 @@ test("one feature with three linked issues keeps six tasks through partial and f
   ]);
   const errors = await install(page, { tasks, items, features });
   await page.goto(path + "issues");
+  await expect(page.getByRole("button", { name: "All deliveries" })).toBeVisible();
+  await page.locator(".ix-work-row").filter({ hasText: items[2].title }).click();
+  await expect(page.locator(".wi-delivery-link")).toHaveAttribute("href", new RegExp("page=delivery&feature=" + goal.id));
+  await page.keyboard.press("Escape");
   await checkStep(page, items[2].title, "building", [3, 1, 0, 1, 2, 0]);
   await page.goto(path + "features");
   await checkStep(page, goal.title, "building", [1, 1, 0, 1, 0, 0]);

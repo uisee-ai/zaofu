@@ -1,5 +1,5 @@
 import { useUiPreferences } from "../../app/UiPreferences";
-import { Search } from "lucide-react";
+import { Activity, ArrowDown, ArrowUpDown, Search, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 import { getProjectTraces, getTraceDetail, getTraceEventRaw, getTraceSpans } from "../../api/client";
@@ -21,7 +21,9 @@ import {
   readInitialSpanId,
   readInitialTraceId,
   traceDurationSeconds,
-  traceMatchesFilters,
+  traceIndex,
+  defaultTraceFilters,
+  type TraceSort,
   traceStatus,
   uniqueValues,
   writeTraceSelection,
@@ -51,7 +53,9 @@ export function TracesPage({
   liveState: LiveState;
   projectId: string;
 }) {
-  const { t: uiText } = useUiPreferences();
+  const { t: uiText, language } = useUiPreferences();
+  const zh = language === "zh-CN";
+  const [sort, setSort] = useState<TraceSort>("time");
   const [filters, setFilters] = useState<TraceFilters>(readInitialTraceFilters);
   const [rows, setRows] = useState<TraceSummary[]>([]);
   const [listLoading, setListLoading] = useState(true);
@@ -261,10 +265,11 @@ export function TracesPage({
 
   const roles = useMemo(() => uniqueValues(rows.flatMap((row) => row.actors ?? [])), [rows]);
   const backends = useMemo(() => uniqueValues(rows.flatMap((row) => row.backends ?? [])), [rows]);
-  const visibleRows = useMemo(
-    () => rows.filter((row) => traceMatchesFilters(row, filters)),
-    [filters, rows],
+  const { visible: visibleRows, counts, maxDuration } = useMemo(
+    () => traceIndex(rows, filters, sort), [rows, filters, sort],
   );
+  const defaults = defaultTraceFilters();
+  const filtered = (Object.keys(defaults) as (keyof TraceFilters)[]).some(k => filters[k] !== defaults[k]);
 
   const openTrace = (traceId: string) => {
     setSelectedTraceId(traceId);
@@ -421,10 +426,11 @@ export function TracesPage({
       >
         <header className="traces-heading">
           <div>
-            <h2>{uiText("Traces")}</h2>
-            <p className="muted">{uiText("Scoped execution history, loaded from a bounded trace index.")}</p>
+            <h2>{zh ? "执行追踪" : "Execution traces"}</h2>
+            <p className="muted">{zh ? "已加载" : "Loaded"} {rows.length} · {zh ? "当前匹配" : "Matching"} {visibleRows.length}
+              {hasMore && (zh ? " · 统计仅包括已加载记录" : " · Counts cover loaded pages only")}</p>
           </div>
-          <a className="icon-button" href={`?page=observability&obs_tab=operations&project=${encodeURIComponent(projectId)}`}>{uiText("Operations")}</a>
+          <a className="icon-button" href={`?page=observability&obs_tab=operations&project=${encodeURIComponent(projectId)}`}><Activity size={14} /> {uiText("Operations")}</a>
         </header>
 
         {liveState !== "live" ? (
@@ -432,6 +438,18 @@ export function TracesPage({
             {uiText("Live updates are")} {liveState}{uiText(". The bounded trace index remains available.")}
           </div>
         ) : null}
+
+        <div className="trace-facets" role="group" aria-label={zh ? "按状态筛选" : "Filter by status"}>
+          {(Object.keys(counts) as TraceStatusFilter[]).map(status =>
+            (counts[status] > 0 || filters.status === status || status === "all") &&
+            <button key={status} type="button" aria-pressed={filters.status === status}
+              onClick={() => setFilters({ ...filters, status })}>
+              {uiText(status[0].toUpperCase() + status.slice(1))}<small>{counts[status]}</small>
+            </button>
+          )}
+          {filtered && <button type="button" className="trace-reset" onClick={() => setFilters(defaults)}>
+            <X size={13}/>{zh ? "清空筛选" : "Clear filters"}</button>}
+        </div>
 
         <TraceToolbar
           backends={backends}
@@ -445,7 +463,7 @@ export function TracesPage({
           {listLoading && !rows.length ? (
             <p className="trace-table-state muted">{uiText("Loading traces...")}</p>
           ) : visibleRows.length ? (
-            <TraceTable rows={visibleRows} selectedTraceId={selectedTraceId} onOpen={openTrace} />
+            <TraceTable sort={sort} setSort={setSort} maxDuration={maxDuration} rows={visibleRows} selectedTraceId={selectedTraceId} onOpen={openTrace} />
           ) : (
             <p className="trace-table-state muted">
               {rows.length ? uiText("No traces match the current filters.") : uiText("No traces recorded yet.")}
@@ -464,6 +482,7 @@ export function TracesPage({
       {selectedTraceId ? (
         <Suspense fallback={<section aria-label={`Trace ${selectedTraceId}`} className="trace-viewer-route-loading"><p className="muted">{uiText("Loading trace viewer…")}</p></section>}>
           <LazyTraceViewer
+            projectId={projectId}
             actions={viewerActions}
             earlierError={earlierError}
             earlierLoading={earlierLoading}
@@ -578,6 +597,7 @@ function TraceToolbar({
 }
 
 function TraceTable({
+  sort, setSort, maxDuration,
   onOpen,
   rows,
   selectedTraceId,
@@ -585,8 +605,21 @@ function TraceTable({
   onOpen: (traceId: string) => void;
   rows: TraceSummary[];
   selectedTraceId: string;
+  sort: TraceSort;
+  setSort: (sort: TraceSort) => void;
+  maxDuration: number;
 }) {
-  const { t: uiText } = useUiPreferences();
+  const { t: uiText, language } = useUiPreferences();
+  const zh = language === "zh-CN";
+  const sortHeader = (value: TraceSort, label: string) => (
+    <th aria-sort={sort === value ? "descending" : "none"}>
+      <button type="button" onClick={() => setSort(value)}>
+        {label}{sort === value ? <ArrowDown size={13}/> : <ArrowUpDown size={13}/>}
+      </button>
+    </th>
+  );
+  const list = (values?: string[], truncated?: boolean) => values?.length
+    ? values.join(" · ") + (truncated ? " …" : "") : "—";
   return (
     <div className="trace-table-scroll">
       <table className="trace-table" aria-label={uiText("Trace index")}>
@@ -594,26 +627,40 @@ function TraceTable({
           <tr>
             <th>{uiText("Status")}</th>
             <th>{uiText("Trace / Task")}</th>
-            <th>{uiText("Started")}</th>
-            <th>{uiText("Duration")}</th>
+            <th>{zh ? "角色 / 后端" : "Role / Backend"}</th>
+            {sortHeader("time", uiText("Started"))}
+            {sortHeader("duration", uiText("Duration"))}
             <th>{uiText("Events")}</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((row) => {
             const status = traceStatus(row);
+            const seconds = traceDurationSeconds(row);
             return (
-              <tr className={selectedTraceId === row.trace_id ? "selected" : ""} key={row.trace_id}>
+              <tr className={selectedTraceId === row.trace_id ? "selected" : ""} key={row.trace_id}
+                onClick={event => {
+                  if (!(event.target as Element).closest("button") && !window.getSelection()?.toString()) onOpen(row.trace_id);
+                }}>
                 <td><span className={`trace-status trace-status-${status}`}>{uiText(status)}</span></td>
                 <td>
-                  <button className="trace-id-link mono" type="button" onClick={() => onOpen(row.trace_id)}>
+                  <button className="trace-id-link mono" title={row.trace_id} type="button" onClick={() => onOpen(row.trace_id)}>
                     {row.trace_id}
                   </button>
-                  <span className="trace-task-label mono">{row.task_ids?.[0] || uiText("No task")}</span>
+                  <span className="trace-task-label mono">{row.task_ids?.length ? list(row.task_ids, row.task_ids_truncated) : uiText("No task")}</span>
+                </td>
+                <td>
+                  <span>{list(row.actors, row.actors_truncated)}</span>
+                  <span className="trace-task-label">{list(row.backends, row.backends_truncated)}</span>
                 </td>
                 <td><time dateTime={row.first_ts}>{formatTimestamp(row.first_ts)}</time></td>
-                <td>{formatDuration(traceDurationSeconds(row))}</td>
-                <td>{row.event_count}</td>
+                <td>
+                  {seconds === null ? uiText("Unknown") : formatDuration(seconds)}
+                  {seconds !== null && maxDuration > 0 && <div className="trace-duration-bar" aria-hidden="true">
+                    <i className={status} style={{ width: `${seconds / maxDuration * 100}%` }} />
+                  </div>}
+                </td>
+                <td>{row.event_count}<span className="trace-count-caption"> {uiText("Events")}</span></td>
               </tr>
             );
           })}

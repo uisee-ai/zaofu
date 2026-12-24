@@ -567,3 +567,18 @@
 .wi-assign select {
   flex: 1;
 }
+
+.wi-reader .wi-delivery-link {
+  color: var(--brand);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  font-size: var(--text-13);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  text-decoration: none;
+  max-width: 100%;
+}
+.wi-delivery-link:hover { background: var(--surface); }
+.wi-delivery-link span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-secondary); }

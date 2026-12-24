@@ -55,7 +55,7 @@ test("sidebar preserves menu order, navigates as icons, and remembers collapse",
   await page.goto("/?project=ui-review&page=board");
   await expect(page.locator(".task-card")).toHaveCount(6);
   const rail = page.getByRole("region", { name: "Navigation rail" });
-  const menu = ["Chat", "Overview", "Inbox", "Tasks", "Workflows", "Automations", "Delivery", "Loop", "Traces", "Open Channels", "New Channel", "Settings"];
+  const menu = ["Chat", "Overview", "Inbox", "Tasks", "Work items", "Workflows", "Automations", "Loop", "Traces", "Open Channels", "New Channel", "Settings"];
   expect(await rail.locator(".rail-nav-button").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-label")))).toEqual(menu);
   expect((await rail.boundingBox())?.width).toBe(252);
   await expect(rail.getByLabel("Project", { exact: true })).toBeVisible();

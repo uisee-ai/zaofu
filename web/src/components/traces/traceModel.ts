@@ -147,7 +147,7 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function defaultTraceFilters(): TraceFilters {
+export function defaultTraceFilters(): TraceFilters {
   return { backend: "", duration: "all", query: "", role: "", status: "all" };
 }
 
@@ -162,4 +162,36 @@ function isTraceStatusFilter(value: string | null): value is TraceStatusFilter {
 
 function isTraceDurationFilter(value: string | null): value is TraceDurationFilter {
   return Boolean(value && ["all", "short", "medium", "long", "unknown"].includes(value));
+}
+
+export type TraceSort = "time" | "duration";
+
+/** Counts apply to loaded pages and every filter except status itself. */
+export function traceIndex(rows: TraceSummary[], filters: TraceFilters, sort: TraceSort) {
+  const counts: Record<TraceStatusFilter, number> = {
+    all: 0, failed: 0, running: 0, blocked: 0, completed: 0, observed: 0,
+  };
+  const scope: TraceFilters = { ...filters, status: "all" };
+  let maxDuration = 0;
+  const visible = rows.filter(row => {
+    if (!traceMatchesFilters(row, scope)) return false;
+    const status = traceStatus(row);
+    counts[status]++;
+    counts.all++;
+    if (filters.status !== "all" && filters.status !== status) return false;
+    maxDuration = Math.max(maxDuration, traceDurationSeconds(row) ?? 0);
+    return true;
+  });
+  const started = (row: TraceSummary) => {
+    const time = Date.parse(row.first_ts);
+    return Number.isFinite(time) ? time : -Infinity;
+  };
+  visible.sort((a, b) => {
+    if (sort === "duration") {
+      const delta = (traceDurationSeconds(b) ?? -1) - (traceDurationSeconds(a) ?? -1);
+      if (delta) return delta;
+    }
+    return started(b) - started(a) || b.first_seq - a.first_seq;
+  });
+  return { visible, counts, maxDuration };
 }

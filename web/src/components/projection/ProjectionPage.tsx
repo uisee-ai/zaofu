@@ -107,7 +107,7 @@ export function ProjectionPage({
 
   if (page === "delivery" || page === "delivery-trace" || page === "delivery-graph") {
     return (
-      <DeliveryTracePage
+      <DeliveryTracePage key={activeProjectId}
           onOpenPage={onOpenPage}
           onSelectTask={onSelectTask}
           projectId={activeProjectId}

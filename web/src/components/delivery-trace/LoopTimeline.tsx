@@ -1,3 +1,4 @@
+import { useUiPreferences } from "../../app/UiPreferences";
 import "../../styles/20-loop-timeline.css";
 import { useMemo, useState } from "react";
 import { Activity, ChevronDown, ChevronRight, Clock3, Layers3 } from "lucide-react";
@@ -10,6 +11,7 @@ import { attemptRange, durationLabel, selectedAttemptIndices, timelineAttemptKey
 export function LoopTimeline({ view, openTask, onOpenTask }: {
   view: LoopViewProjection; openTask: string | null; onOpenTask: (key: string | null) => void;
 }) {
+  const zh = useUiPreferences().language === "zh-CN";
   const [compressed, setCompressed] = useState(false);
   const [selection, setSelection] = useState<{ task: string; keys: string[] } | null>(null);
   const tasks = useMemo(() => (view.timeline?.tasks ?? view.tasks).map((task) => ({
@@ -31,13 +33,13 @@ export function LoopTimeline({ view, openTask, onOpenTask }: {
   return <section className="loop-timeline" aria-label="Loop timeline" data-testid="loop-timeline">
     <header className="loop-timeline-header">
       <div className="loop-timeline-title"><Activity size={17} aria-hidden="true" /><div>
-        <h3>Loop timeline</h3><p>Actual execution{view.run.run_id ? <span title={view.run.run_id}> · {view.run.run_id}</span> : null}</p>
+        <h3>{zh ? "任务时间线" : "Loop timeline"}</h3><p>{zh ? "实际执行" : "Actual execution"}{view.run.run_id ? <span title={view.run.run_id}> · {view.run.run_id}</span> : null}</p>
       </div></div>
       <div className="loop-timeline-stats">
-        {model ? <span title="Time between the earliest displayed record and the last observed activity"><Clock3 size={14} />Observed span <strong>{durationLabel(model.observed - model.start)}</strong></span> : null}
-        <span title={view.timeline ? "Only identity-bound starts observed in this run; history may be incomplete" : "Legacy records may include auxiliary events"}><Layers3 size={14} />{view.timeline ? "Observed attempts" : "Legacy records"} <strong>{attempts}</strong></span>
-        {failures > 0 ? <span className="loop-timeline-failures">{view.timeline ? "Failed attempts" : "Failed records"} <strong>{failures}</strong></span> : null}
-        {view.timeline ? <span>Other events <strong>{view.timeline.signal_count}</strong></span> : null}
+        {model ? <span title="Time between the earliest displayed record and the last observed activity"><Clock3 size={14} />{zh ? "观测时长" : "Observed span"} <strong>{durationLabel(model.observed - model.start)}</strong></span> : null}
+        <span title={view.timeline ? "Only identity-bound starts observed in this run; history may be incomplete" : "Legacy records may include auxiliary events"}><Layers3 size={14} />{view.timeline ? (zh ? "已观测尝试" : "Observed attempts") : (zh ? "历史记录" : "Legacy records")} <strong>{attempts}</strong></span>
+        {failures > 0 ? <span className="loop-timeline-failures">{view.timeline ? (zh ? "失败尝试" : "Failed attempts") : (zh ? "失败记录" : "Failed records")} <strong>{failures}</strong></span> : null}
+        {view.timeline ? <span>{zh ? "其他事件" : "Other events"} <strong>{view.timeline.signal_count}</strong></span> : null}
       </div>
     </header>
     <LoopPlanComparison view={view} />
@@ -45,14 +47,14 @@ export function LoopTimeline({ view, openTask, onOpenTask }: {
       <div className="loop-timeline-toolbar">
         <span>{timestamp(model.start).slice(0, 10)}{timestamp(model.observed).slice(0, 10) !== timestamp(model.start).slice(0, 10) ? ` – ${timestamp(model.observed).slice(0, 10)}` : ""} · UTC</span>
         <div className="loop-timeline-mode" role="group" aria-label="Time scale">
-          <button type="button" aria-pressed={!compressed} onClick={() => setCompressed(false)}>Real time</button>
-          <button type="button" aria-pressed={compressed} onClick={() => setCompressed(true)}>Compress gaps</button>
+          <button type="button" aria-pressed={!compressed} onClick={() => setCompressed(false)}>{zh ? "实际时间" : "Real time"}</button>
+          <button type="button" aria-pressed={compressed} onClick={() => setCompressed(true)}>{zh ? "压缩间隔" : "Compress gaps"}</button>
         </div>
       </div>
       <div className="loop-timeline-scroll" tabIndex={0} aria-label="Task execution timeline">
         <div className="loop-timeline-grid">
           <div className="loop-timeline-axis-row">
-            <div className="loop-timeline-column-heading">Task / attempts</div>
+            <div className="loop-timeline-column-heading">{zh ? "任务 / 尝试" : "Task / attempts"}</div>
             <div className="loop-v2-timeline-axis" data-testid="loop-time-axis">
               {model.ticks.map((tick) => <span key={tick.x} style={{ left: `${tick.x}%` }}
                 data-edge={tick.x < 1 ? "start" : tick.x > 95 ? "end" : undefined} title={timestamp(tick.time)}>
@@ -72,7 +74,7 @@ export function LoopTimeline({ view, openTask, onOpenTask }: {
                   onClick={() => { setSelection(null); onOpenTask(opened ? null : taskKey); }}>
                   {opened ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                   <span><span className="loop-v2-timeline-label" title={task.id}>{task.id}</span>
-                    <span className="loop-v2-timeline-meta">{task.stage_id ? `${task.stage_id} · ` : ""}{task.counted} {view.timeline ? "observed attempts" : "legacy records"}{task.fails ? ` · ${task.fails} failed` : ""}{task.signals?.length ? ` · ${task.signals.length} other events` : ""}</span>
+                    <span className="loop-v2-timeline-meta">{task.stage_id ? `${task.stage_id} · ` : ""}{task.counted} {view.timeline ? (zh ? "次有效尝试" : "observed attempts") : (zh ? "条历史记录" : "legacy records")}{task.fails ? ` · ${task.fails} ${zh ? "次失败" : "failed"}` : ""}{task.signals?.length ? ` · ${task.signals.length} ${zh ? "个其他事件" : "other events"}` : ""}</span>
                   </span>
                 </button>
               </div>
@@ -94,7 +96,7 @@ export function LoopTimeline({ view, openTask, onOpenTask }: {
                     aria-label={label} title={label} aria-pressed={Boolean(selectedIndices && selectedIndices.length === segment.indices.length && selectedIndices.every((value, offset) => value === segment.indices[offset]))}
                     onClick={() => { setSelection({ task: taskKey, keys: segment.indices.map((item) => timelineAttemptKey(task.attempts[item])) }); onOpenTask(taskKey); }}>
                     <span className="loop-timeline-segment-fill" />
-                    <span className="loop-timeline-segment-text">{group ? `×${segment.indices.length}` : !point && segment.right - segment.left > 9 ? (first.terminal ? durationLabel(range.end - range.start) : "Open") : ""}</span>
+                    <span className="loop-timeline-segment-text">{group ? `×${segment.indices.length}` : !point && segment.right - segment.left > 9 ? (first.terminal ? durationLabel(range.end - range.start) : (zh ? "无终态" : "Open")) : ""}</span>
                   </button>;
                 })}
               </div>
@@ -102,16 +104,16 @@ export function LoopTimeline({ view, openTask, onOpenTask }: {
                 indices={selectedIndices} observed={model.observed} onShowAll={() => setSelection(null)} /> : null}
             </div>;
           })}
-          <div className="loop-timeline-end-row"><span>{compressed ? "Compressed scale" : "Linear time scale"}</span>
-            <span>{view.run.latched ? "End" : "Last observed"} · {clock(model.observed)} UTC</span>
+          <div className="loop-timeline-end-row"><span>{compressed ? (zh ? "压缩时间" : "Compressed scale") : (zh ? "实际时间" : "Linear time scale")}</span>
+            <span>{view.run.latched ? (zh ? "结束" : "End") : (zh ? "最后观测" : "Last observed")} · {clock(model.observed)} UTC</span>
           </div>
         </div>
       </div>
       <footer className="loop-timeline-footer">
-        <div className="loop-timeline-legend"><span><i className="is-done" />Completed</span><span><i className="is-open" />Open</span>
-          <span><i className="is-fail" />Failed</span><span><i className="is-uncounted" />Other event / superseded</span><span>×N Grouped records</span></div>
-        <details><summary>About this timeline</summary><p>{view.timeline ? "Attempts require an observed start with an explicit attempt ID. Other events are retained separately; the observation may be incomplete." : "Legacy records cannot all be confirmed as attempts."} Open means no terminal result was observed; it does not confirm the worker is running. Points represent short events or unknown durations. Striped groups preserve individual records in their details.{compressed ? " Gaps over 30 minutes with no recorded execution are compressed." : " Waiting time remains visible on the linear scale."}</p></details>
+        <div className="loop-timeline-legend"><span><i className="is-done" />{zh ? "已完成" : "Completed"}</span><span><i className="is-open" />{zh ? "无终态" : "Open"}</span>
+          <span><i className="is-fail" />{zh ? "失败" : "Failed"}</span><span><i className="is-uncounted" />{zh ? "其他事件或已替代" : "Other event / superseded"}</span><span>{zh ? "×N 合并记录" : "×N Grouped records"}</span></div>
+        <details><summary>{zh ? "时间线说明" : "About this timeline"}</summary><p>{zh ? <>{view.timeline ? "仅统计有明确尝试编号及开始记录的执行，其他事件单独保留。记录可能不完整。" : "部分旧记录无法确认为尝试。"}无终态只代表没有观测到结束记录。短事件或时长未知的事件以点表示，可展开合并记录查看详情。{compressed ? "超过 30 分钟的无执行区间已压缩。" : "当前保留完整等待时间。"}</> : <>{view.timeline ? "Attempts require an observed start with an explicit attempt ID. Other events are retained separately; the observation may be incomplete." : "Legacy records cannot all be confirmed as attempts."} Open means no terminal result was observed; it does not confirm the worker is running. Points represent short events or unknown durations. Striped groups preserve individual records in their details.{compressed ? " Gaps over 30 minutes with no recorded execution are compressed." : " Waiting time remains visible on the linear scale."}</>}</p></details>
       </footer>
-    </> : <p className="loop-timeline-empty">No observed attempts or related events in this run.</p>}
+    </> : <p className="loop-timeline-empty">{zh ? "本次运行没有可显示的尝试或关联事件。" : "No observed attempts or related events in this run."}</p>}
   </section>;
 }

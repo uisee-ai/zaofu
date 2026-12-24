@@ -162,3 +162,12 @@ export function projectionSelectionForPage(
   const id = params.get(PROJECTION_QUERY_KEY[kind]) ?? "";
   return id ? { id, kind } : null;
 }
+
+/** Keep delivery URLs stable while giving every mode one parent in the rail. */
+export function workItemParent(page: PageId): PageId {
+  return ["features", "delivery", "delivery-trace", "delivery-graph"].includes(page) ? "issues" : page;
+}
+
+export function workDeliveryHref(project: string, feature: string): string {
+  return "?" + new URLSearchParams({ project, page: "delivery", feature });
+}

@@ -1,7 +1,8 @@
+import { workItemParent } from "../../app/pageCompatibility";
 import { useUiPreferences } from "../../app/UiPreferences";
 // WorkspaceRail + exclusive closure, extracted verbatim from App.tsx (P1 split).
 import type { ActionResponse, ChannelSummary, Snapshot, WorkspaceProject } from "../../api/types";
-import { Bot, Layers, Zap, Gauge, GitFork, Inbox, LayoutDashboard, ListTodo, Menu, MessageSquare, PanelLeft, Plus, Radio, Route, Settings, BotMessageSquare, Trash2, X } from "lucide-react";
+import { Bot, Layers, Zap, Gauge, GitFork, Inbox, LayoutDashboard, ListTodo, Menu, MessageSquare, PanelLeft, Plus, Radio, Settings, BotMessageSquare, Trash2, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { PageId } from "../../app/sharedTypes";
@@ -145,12 +146,6 @@ export function WorkspaceRail({
   });
   const selectedProjectValue = activeProjectId || projectOptions[0]?.project_id || "";
   const selectedProject = projectOptions.find((project) => project.project_id === selectedProjectValue) ?? projectOptions[0] ?? null;
-  // 2026-07-11 operator re-decision(推翻 doc116 §6 的四项保留):Playwright
-  // 实测三页顶部 40%(feature 选择器+cockpit hero)逐像素相同,Stage Heatmap
-  // 在 Trace/Graph 双渲染 —— Delivery/Trace/Graph 收敛为单导航项 + 页内
-  // mode tab(delivery-trace/delivery-graph 深链仍有效,见 railActivePage)。
-  // Act vs watch: Workspace = what I do (decide/assign/intervene);
-  // Monitoring = what the system is doing (delivery + deep-dive).
   const workspaceNav: RailNavItem[] = [
     { id: "chat", icon: BotMessageSquare, label: "Chat" },
     { id: "project", icon: LayoutDashboard, label: "Overview" },
@@ -161,7 +156,6 @@ export function WorkspaceRail({
     { id: "automations", icon: Zap, label: "Automations" },
   ];
   const monitoringNav: RailNavItem[] = [
-    { id: "delivery", icon: Route, label: "Delivery" },
     { id: "behavior-loop", icon: GitFork, label: "Loop" },
     { id: "traces", icon: Radio, label: "Traces" },
   ];
@@ -172,9 +166,7 @@ export function WorkspaceRail({
     ? "traces"
     : activePage === "runtime" || activePage === "traces" || activePage === "diagnostics"
       ? "traces"
-      : activePage === "delivery-trace" || activePage === "delivery-graph"
-        ? "delivery"
-        : activePage === "features" ? "issues" : activePage;
+      : workItemParent(activePage);
 
   return (
     <>

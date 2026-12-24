@@ -3,7 +3,7 @@ import { useUiPreferences } from "../../app/UiPreferences";
 // Overview, Runs, and Graph request bounded projections for one feature;
 // selection changes never mutate runtime state.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ListTodo, PlayCircle, Radio, Route } from "lucide-react";
+import { ArrowLeft, ListTodo, PlayCircle, Radio, Route } from "lucide-react";
 
 import { getDeliveryTrace } from "../../api/client";
 import type {
@@ -194,17 +194,17 @@ export function DeliveryTracePage({
   mode = "overview",
   totalUsd = 0,
 }: DeliveryTracePageProps) {
-  const { t: uiText } = useUiPreferences();
+  const { t: uiText, language } = useUiPreferences();
   const primaryFeatures = features.filter((f) => !AUX_SOURCES.has(f.source || ""));
   const auxAll = features.filter((f) => AUX_SOURCES.has(f.source || ""));
   const auxTraces = auxAll.filter((f) => !isRepairTrace(f.id));
   const repairCount = auxAll.length - auxTraces.length;
-  const [selected, setSelected] = useState<string>(() => {
-    const deepLink = deliveryFeatureDeepLink();
-    return features.some((feature) => feature.id === deepLink)
-      ? deepLink
-      : primaryFeatures[0]?.id ?? features[0]?.id ?? "";
-  });
+  const [requested, setSelected] = useState(deliveryFeatureDeepLink);
+  // A board snapshot can arrive before the full delivery index. Do not substitute
+  // an unrelated feature while a scoped link is resolving.
+  const selected = requested
+    ? features.find(feature => feature.id === requested)?.id ?? ""
+    : primaryFeatures[0]?.id ?? features[0]?.id ?? "";
   const selectFeature = useCallback((featureId: string) => {
     setSelected(featureId);
     if (typeof window === "undefined") return;
@@ -308,16 +308,6 @@ export function DeliveryTracePage({
   }, [applyTrace, mode, projectId, selected]);
   refreshTraceRef.current = refreshTrace;
 
-  useEffect(() => {
-    if (features.length && !features.some((f) => f.id === selected)) {
-      const deepLink = deliveryFeatureDeepLink();
-      selectFeature(
-        features.some((feature) => feature.id === deepLink)
-          ? deepLink
-          : primaryFeatures[0]?.id ?? features[0].id,
-      );
-    }
-  }, [features, primaryFeatures, selectFeature, selected]);
 
   useEffect(() => {
     if (!selected || !projectId) {
@@ -435,18 +425,28 @@ export function DeliveryTracePage({
     <div className={`delivery-trace-page mode-${mode}`} data-testid="delivery-trace-page">
       <div className="section-heading">
         <div>
-          <h2>{pageTitle}</h2>
-          <span className="muted">{pageSubtitle}</span>
+          <button type="button" className="icon-button" onClick={() => onOpenPage?.("issues")}>
+            <ArrowLeft size={14} /> {uiText("Work items")}
+          </button>
+          <h2>{uiText(pageTitle)}</h2>
+          <span className="muted">{language === "zh-CN"
+            ? mode === "trace" ? "运行状态、任务生命周期和证据" : mode === "graph" ? "目标、验收条件与任务覆盖" : "交付状态、进度和最近运行"
+            : pageSubtitle}</span>
         </div>
       </div>
 
+      {requested && features.length > 0 && !selected && (
+        <p role="status" className="muted">
+          {language === "zh-CN" ? "当前项目的交付列表没有此记录" : "Unavailable in this project's delivery index"} · {requested}
+        </p>
+      )}
       {features.length === 0 ? (
         <DeliveryEmptyCockpit onOpenPage={onOpenPage} />
-      ) : (primaryFeatures.length >= 2 || selectedIsAux || auxTraces.length > 0) && (
+      ) : (primaryFeatures.length >= 2 || !selectedFeature || selectedIsAux || auxTraces.length > 0) && (
         <div className="tab-row compact-tabs dt-feature-selector" aria-label={uiText("Feature selector")}>
           {/* 单 feature 且未落在辅助 trace 上时不渲染 chip(标题在 hero);
               多 feature 或当前选中辅助 trace 时渲染,保证有路回真 feature。 */}
-          {(primaryFeatures.length >= 2 || selectedIsAux) && primaryFeatures.map((feature) => (
+          {(primaryFeatures.length >= 2 || !selectedFeature || selectedIsAux) && primaryFeatures.map((feature) => (
             <button
               key={feature.id}
               type="button"
@@ -487,7 +487,7 @@ export function DeliveryTracePage({
       {loading && <p className="muted">{uiText("Loading…")}</p>}
       {error && <p className="error" data-testid="dt-error">{error}</p>}
 
-      {trace && (() => {
+      {trace && trace.feature_id === selected && (() => {
         const phase = currentPhase(trace);
         const cycle = currentCycle(trace);
         const cycles = traceCycles(trace);
@@ -640,7 +640,7 @@ export function DeliveryTracePage({
                 type="button"
                 className={`tab-button ${mode === m ? "active" : ""}`}
                 data-testid={`dt-mode-tab-${m}`}
-                onClick={() => onOpenPage?.(pid)}
+                onClick={() => { selectFeature(selected); onOpenPage?.(pid); }}
               >
                 {label}
               </button>

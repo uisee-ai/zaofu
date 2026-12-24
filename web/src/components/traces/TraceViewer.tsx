@@ -42,6 +42,7 @@ export interface TraceViewerActions {
 }
 
 export function TraceViewer({
+  projectId,
   actions,
   earlierError,
   earlierLoading,
@@ -67,6 +68,7 @@ export function TraceViewer({
   selection: TraceViewerSelection;
   spanView: TraceSpanView;
   traceId: string;
+  projectId: string;
 }) {
   const { t: uiText } = useUiPreferences();
   const detail = resources.detail.data;
@@ -83,7 +85,12 @@ export function TraceViewer({
           <span>{uiText("Traces")}</span>
         </button>
         <div className="trace-viewer-title">
-          <span className="muted">{uiText("Trace")}</span>
+          <span className="trace-context">
+            <a href={"?" + new URLSearchParams({ page: "issues", project: projectId })}>{uiText("Work items")}</a>
+            <span aria-hidden="true">/</span>
+            <a href={"?" + new URLSearchParams({ page: "behavior-loop", project: projectId })}>{uiText("Loop")}</a>
+            <span aria-hidden="true">/</span>{uiText("Trace")}
+          </span>
           <h3 className="mono">{traceId}</h3>
         </div>
         <div className="trace-viewer-summary" aria-label={uiText("Trace summary")}>

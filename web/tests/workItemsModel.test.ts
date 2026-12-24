@@ -1,6 +1,7 @@
 import type { Feature, Task } from "../src/api/types";
 import type { RemoteItem } from "../src/components/integrations/workItemTypes";
 import {
+  deliveryFeatureId,
   initialFilters,
   matchesWork,
   successful,
@@ -100,6 +101,12 @@ const model = workModel(
   [task("done", "done", { contract: { feature_id: "F" } })],
 );
 const row = model.features[0];
+check(deliveryFeatureId(row) === "F", "A feature opens its own delivery");
+check(deliveryFeatureId(model.issues.find(r => r.item?.link.feature_id)) === "F", "An adopted issue keeps its feature");
+const archived = task("archived", "done", { contract: { feature_id: "F-exact" } });
+const localTask = { ...row, type: "task" as const, id: archived.id, goal: undefined, tasks: [archived] };
+check(deliveryFeatureId(localTask) === "F-exact", "An archived workflow retains its delivery");
+check(!deliveryFeatureId({ ...localTask, id: "unrelated" }), "Never infer an association from the first member");
 check(model.issues.length === 3 && model.features.length === 1, "Same number in different trackers, one adopted goal");
 check(
   row.children.length === 2 && row.tasks.length === 2,

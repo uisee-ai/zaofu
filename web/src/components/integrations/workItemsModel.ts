@@ -40,6 +40,16 @@ export type WorkRow = {
   delivery: Delivery;
 };
 
+/** A local workflow may retain its contract after its feature leaves the board. */
+export function deliveryFeatureId(row?: WorkRow) {
+  if (!row) return undefined;
+  if (row.goal) return row.goal.id;
+  if (row.item?.link.feature_id) return row.item.link.feature_id;
+  if (row.type !== "task") return undefined;
+  const feature = row.tasks.find(task => task.id === row.id)?.contract?.feature_id;
+  return typeof feature === "string" ? feature.trim() || undefined : undefined;
+}
+
 export function successful(task: Task) {
   return taskIsEffectivelyTerminal(task) && taskTerminalOutcome(task) === "success";
 }
