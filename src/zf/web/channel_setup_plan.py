@@ -202,6 +202,13 @@ def _normalize_channel_setup_overrides(
     if not isinstance(raw_overrides, dict):
         return {}, "submit_payload.overrides must be a mapping"
     overrides = dict(raw_overrides)
+    if "provider" in overrides:
+        provider = overrides.pop("provider")
+        if not isinstance(provider, str) or not provider.strip():
+            return {}, "overrides.provider must be a non-empty backend name"
+        if "backend" in overrides and overrides["backend"] != provider.strip():
+            return {}, "overrides.provider conflicts with overrides.backend"
+        overrides["backend"] = provider.strip()
     disabled_roles = overrides.pop("disabled_roles", None)
     if disabled_roles is None:
         return overrides, ""

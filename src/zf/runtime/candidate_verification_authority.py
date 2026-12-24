@@ -517,6 +517,10 @@ def _candidate_snapshot_commands(snapshot: Mapping[str, Any]) -> list[dict[str, 
         if not isinstance(item, Mapping):
             continue
         owner = str(item.get("owner") or "").strip()
+        # The frozen child retains the human check. Never schedule it on a
+        # pre-delivery reader, even when it shares a digest with a probe.
+        if owner == "human":
+            continue
         command_id = str(item.get("command_id") or "")
         bound = any(str(aid) in criteria_ids for aid in item.get("acceptance_ids") or [])
         # Impl-only local self-checks with no AC binding never enter Candidate Verify scope.
@@ -622,7 +626,7 @@ def _aggregate_contract_snapshot(
                 "statement": f"[{child_task_id}] {statement}",
                 "text": f"[{child_task_id}] {statement}",
                 "mandatory": bool(item.get("mandatory", True)),
-                "verification_owner": "candidate_verify",
+                "verification_owner": "human" if item.get("verification_owner") == "human" else "candidate_verify",
                 "verification_tier": str(item.get("verification_tier") or "integration"),
                 "producer_paths": list(item.get("producer_paths") or []),
                 "verification_command_ids": mapped_commands,

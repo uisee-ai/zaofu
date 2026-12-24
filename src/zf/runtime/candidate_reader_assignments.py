@@ -438,7 +438,9 @@ def scope_reader_contract(aggregate: dict, spec: dict, *, role: str, target: str
                          "verification_owner": "candidate_verify", "verification_tier": "integration",
                          "integration_check_id": check["check_id"], "task_ids": check["task_ids"]})
         ids.add(check_ac)
+    human_ids = sorted(a["acceptance_id"] for a in selected if a.get("verification_owner") == "human")
     scope = {
+        **({"human_acceptance_ids": human_ids} if human_ids else {}),
         **({"integration_check_ids": list(row["integration_check_ids"])} if assigned_checks else {}),
         "role_instance": role, "task_ids": sorted({a["task_id"] for a in row["acceptance"]} |
                                                 {t for c in assigned_checks for t in c["task_ids"]}),
@@ -456,6 +458,8 @@ def scope_reader_contract(aggregate: dict, spec: dict, *, role: str, target: str
                          aggregate["contract_revision"], scope])[:20],
                      candidate_reader_scope=scope,
                      behavior="Verify the assigned acceptance criteria and journeys on the frozen candidate.")
+    if human_ids:
+        aggregate["behavior"] += " Keep human-owned rows as not_applicable. Do not certify their outcomes."
     return scope
 
 

@@ -67,6 +67,8 @@ def reply_body(raw: str) -> str:
         return INVALID_REPLY if recognized else raw
     metadata = any(name in obj for name in METADATA_FIELDS)
     fields = [name for name in BODY_FIELDS if name in obj]
+    if not fields and metadata and "summary" in obj and set(obj) <= {"summary", *METADATA_FIELDS}:
+        fields = ["summary"]
     if len(fields) == 1 and isinstance(obj[fields[0]], str) and (
         metadata or (not fenced and set(obj) == {fields[0]})
     ):

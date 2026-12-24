@@ -6359,31 +6359,12 @@ def _web_action(
         )
         return response
 
-    if canonical_action in PROJECT_OPERATOR_CONTROLLED_ACTIONS:
-        response = ControlledActionService(
-            state_dir,
-            writer,
-            config=config,
-            project_root=project_root,
-            actor="web",
-            source="kanban-agent",
-            surface="web",
-        ).execute(
-            action=canonical_action,
-            requested_action=action_name,
-            payload=request_payload,
-            requested=requested,
-        )
-        _complete_idempotency_key(
-            state_dir,
-            key=idempotency_key,
-            action=canonical_action,
-            payload_hash=payload_hash,
-            response=response,
-        )
-        return response
-
-    if canonical_action in ("create-task", "kanban-proposal-dismiss"):
+    if canonical_action in PROJECT_OPERATOR_CONTROLLED_ACTIONS or canonical_action in (
+        "create-task", "kanban-proposal-dismiss",
+    ):
+        if project_root and canonical_action in {"workflow-submit", "workflow-start", "task-workflow-start"}:
+            from zf.web.codex_app_server_pool import CODEX_APP_SERVER_POOL
+            CODEX_APP_SERVER_POOL.reap_idle(project_root=project_root)
         response = ControlledActionService(
             state_dir,
             writer,

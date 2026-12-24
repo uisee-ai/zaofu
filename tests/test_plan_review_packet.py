@@ -48,6 +48,23 @@ def test_review_retains_missing_source_mappings(tmp_path):
     assert "REQ-refund" in " ".join(section["notes"])
 
 
+def test_grouped_source_count_is_separate_from_acceptance_count(tmp_path):
+    _, kwargs = _packet(tmp_path, [], [])
+    data = {"sources": [
+        {"source_key": key, "task_ids": [key], "acceptance_ids": ["stock-delta"]}
+        for key in ("stock", "audit")
+    ]}
+    path = tmp_path / "source_index.json"
+    path.write_text(json.dumps(data))
+    source = next(x for x in kwargs["artifacts"] if x["name"] == "source_index")
+    source["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    packet = build_review_packet(tmp_path, **kwargs, markdown="# Plan", preview_bundle={})
+    assert packet["source_ids"]["requirements"] == ["audit", "stock"]
+    assert "source_coverage" in packet["missing_sections"]
+    dossier = render_human_review_dossier(tmp_path, **kwargs, status="pending", review_packet=packet)
+    assert "验收追踪：`1`" in dossier and "PASS=0" in dossier
+
+
 def test_dossier_leaves_absent_product_objective_explicit(tmp_path):
     packet, kwargs = _packet(tmp_path, [], [])
     assert "source_coverage" in packet["missing_sections"]
@@ -166,3 +183,28 @@ def test_plan_guidance_scopes_browser_host_evidence_to_delivery_flows(kind):
 
     guidance = " ".join(plan_port_contract_lines(flow_kind=kind))
     assert ("For mandatory browser journeys" in guidance) == (kind in {"prd", "issue"})
+
+
+@pytest.mark.parametrize("override,expected", [({}, 1), ({"traceability": []}, 0), ({"rows": []}, 0)])
+def test_requirement_index_preserves_evidence_without_inventing_ledger(tmp_path, override, expected):
+    _, kwargs = _packet(tmp_path, [], [])
+    bodies = {
+        "source_index": {"schema_version": "source-index.v1", **override, "requirements": [
+            {"id": "R", "source_ref": "prd.md", "task_ids": ["T"], "evidence_status": "NOT_RUN"},
+        ]},
+        "test_matrix": {"commands": [{"id": "inspect", "stage": "post_delivery",
+            "owner": "human", "command": "git rev-parse dev", "expected": "Compare the two commits."}]},
+    }
+    kwargs["artifacts"] = [a for a in kwargs["artifacts"] if a["name"] != "coverage_ledger"]
+    for name, body in bodies.items():
+        path = tmp_path / f"{name}.json"
+        path.write_text(json.dumps(body))
+        item = next(x for x in kwargs["artifacts"] if x["name"] == name)
+        item["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    packet = build_review_packet(tmp_path, **kwargs, markdown="# Plan", preview_bundle={})
+    assert len(packet["source_ids"]["requirements"]) == expected
+    assert packet["plan_ids"]["requirements"] == []
+    assert "source_coverage" in packet["missing_sections"]
+    dossier = render_human_review_dossier(tmp_path, **kwargs, status="pending", review_packet=packet)
+    assert f"NOT_RUN={expected}" in dossier and "PASS=0" in dossier
+    assert "Compare the two commits." in dossier and "post_delivery" in dossier

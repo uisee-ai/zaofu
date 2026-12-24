@@ -897,6 +897,17 @@ def plan_reader_stage_replan(
             f"{failure_event.type}"
         ),
     })
+    if (not authorized_generation and not origin_payload.get("stage_replan_generation")
+            and failure_payload.get("failure_scope") == "plan_admission" and rejected_plan is not None
+            and rejected_plan.payload.get("resume_scope") == "candidate_diagnosis_only"):
+        # Causation links this retry to the admission failure. The read-only
+        # diagnosis must still reference the original frozen Candidate failure.
+        from zf.runtime.plan_admission_rework_lineage import diagnosis_admission_retry
+
+        try:
+            origin_payload.update(diagnosis_admission_retry(index, failure_event, rejected_plan, failure_run_id))
+        except (KeyError, ValueError, TypeError) as exc:
+            return None, f"unverified_diagnosis_admission: {exc}"
     if authorized_generation:
         origin_payload.update({
             "stage_replan_generation": authorized_generation,

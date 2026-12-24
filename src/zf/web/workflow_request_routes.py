@@ -709,7 +709,9 @@ def build_workflow_request_router(
             )
         if apply:
             from zf.runtime.control_actions import ControlledActionService
+            from zf.web.codex_app_server_pool import CODEX_APP_SERVER_POOL
 
+            CODEX_APP_SERVER_POOL.reap_idle(project_root=context.project_root)
             writer = EventWriter(
                 event_log_from_project(context.state_dir, config=context.config)
             )

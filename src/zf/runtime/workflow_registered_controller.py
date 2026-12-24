@@ -354,9 +354,10 @@ def assemble_controller(
         workflow.setdefault("work_units", {})["split_quality"] = copy.deepcopy(
             base["workflow"]["work_units"]["split_quality"]
         )
-        if base_config.workflow.plan_approval_enabled:
-            workflow["plan_approval"] = True
-    if approval.get("plan") == "required":
+    # A template default or an absent request is not consent to drop a project gate.
+    preserve_gate = (flow["kind"] == "PrdFlow" and entry["topology"] == "fanout"
+                     and base_config.workflow.plan_approval_enabled)
+    if preserve_gate or approval.get("plan") == "required":
         spec.setdefault("workflow", {})["plan_approval"] = True
     # Freeze the profile closure in the candidate so private validation and
     # later apply cannot depend on a checkout or mutable profile file.

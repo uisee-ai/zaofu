@@ -1360,7 +1360,10 @@ def _worker_health(state_dir: Path, events: list[ZfEvent]) -> dict[str, Any]:
 
 
 def _channel_attention(events: list[ZfEvent]) -> dict[str, Any]:
-    replies: dict[str, dict[str, Any]] = {}
+    from zf.runtime.channel_synthesis_lock import reconciles_obsolete_reply
+
+    replies: dict[tuple[str, str], dict[str, Any]] = {}
+    unresolved: dict[tuple[str, str], dict[str, Any]] = {}
     workflows: dict[str, dict[str, Any]] = {}
     delivery_failures: list[dict[str, Any]] = []
     for event in events:
@@ -1368,7 +1371,14 @@ def _channel_attention(events: list[ZfEvent]) -> dict[str, Any]:
         if event.type.startswith("channel.agent.reply."):
             request_id = str(payload.get("request_id") or "")
             if request_id:
-                row = replies.setdefault(request_id, {
+                key = (str(payload.get("channel_id") or ""), request_id)
+                previous = unresolved.pop(key, None)
+                if previous and reconciles_obsolete_reply(previous, event):
+                    replies.pop(key, None)
+                    continue
+                if event.type == "channel.agent.reply.failed" and payload.get("failure_status") == "delivery_unknown":
+                    unresolved[key] = {**payload, "event_id": event.id, "status": "failed"}
+                row = replies.setdefault(key, {
                     "request_id": request_id,
                     "status": "unknown",
                     "channel_id": str(payload.get("channel_id") or ""),
