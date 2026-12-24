@@ -1,7 +1,7 @@
 # Work item delivery and monitoring
 
 **Source** · webchat:01a21ba3-943a-7942-8fcd-2a1208fe2b6e, approved scope of the local zaofu-loop-studio.html review.
-[Implementation task](../../../tasks/active/2026-12-24-1528-approved-work-item-monitoring.md)
+[Implementation task](../../../tasks/done/2026-12-24-1528-approved-work-item-monitoring.md)
 
 ## Problem and decision
 
@@ -24,3 +24,7 @@ Delivery duplicates the starting point for work. Operators need to see why a run
 ## Open questions and owner
 
 None blocking. The owner selected two monitoring entries and retention of existing dimensions. The current API determines which records can be replayed.
+
+## Verification
+
+Implemented and verified on the approved branch. The linked task records the build checks and in-app browser results for a delivery run and a recovery project. Both used read-only instances with the same assets as the local deployment. Paired return paths were covered by model tests. The live samples had no paired returns.
