@@ -115,7 +115,7 @@ def _fake_claude_script(tmp_path: Path, capture: Path | None = None) -> Path:
                 "if capture:",
                 "    open(capture, 'w', encoding='utf-8').write(payload)",
                 "print(json.dumps({'type':'system','session_id':'claude-session-1'}), flush=True)",
-                "print(json.dumps({'type':'assistant','message':{'content':[{'type':'text','text':'headless answer'}]}}), flush=True)",
+                "print(json.dumps({'type':'assistant','message':{'model':'claude-main','content':[{'type':'text','text':'headless answer'}]}}), flush=True)",
                 "print(json.dumps({'type':'result','session_id':'claude-session-1','result':'final headless answer','usage':{'input_tokens':3,'output_tokens':4}}), flush=True)",
             ]
         ),
@@ -552,6 +552,7 @@ def test_claude_headless_turn_parses_reply_and_persists_thread(
     assert result.ok is True
     assert result.backend == "claude-headless"
     assert result.provider_session_id == "claude-session-1"
+    assert result.effective_model == "claude-main"
     assert result.reply == "final headless answer"
     assert result.usage == {"input_tokens": 3, "output_tokens": 4}
     assert result.permission_snapshot["backend"] == "claude-headless"
@@ -1041,6 +1042,7 @@ def test_one_turn_model_restores_provider_baseline_across_agent_instances(
     first = make_agent().run_turn(backend="codex-headless", message="first", thread_key="main",
                                   model="example-model", thinking_level="high", permission_profile="read_only")
     assert first.ok, first.error
+    assert first.effective_model == "example-model"
     stored = HeadlessThreadStore(state_dir=state_dir, project_root=tmp_path).load(thread_key="main")
     assert stored["providers"]["codex-headless"]["one_turn_model_restore"] == {
         "model": "baseline-model", "thinking_level": "low",
@@ -1051,6 +1053,7 @@ def test_one_turn_model_restores_provider_baseline_across_agent_instances(
     monkeypatch.setenv("FAKE_CODEX_EXPECT_RESUME_SECURITY", "1")
     second = make_agent().run_turn(backend="codex-headless", message="second", thread_key="main", permission_profile="read_only")
     assert second.ok, second.error
+    assert second.effective_model == "baseline-model"
     methods = [json.loads(line)["method"] for line in capture.read_text().splitlines()]
     assert methods.count("model/list") == int(missing_effort)
     assert methods.count("turn/start") == 2

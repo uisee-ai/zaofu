@@ -859,6 +859,109 @@ def test_create_and_start_trigger_only_does_not_dispatch_provider(
     assert completion.payload["dispatch_policy"] == "trigger_only"
 
 
+def test_main_turn_model_survives_channel_plan_confirmation(tmp_path):
+    from zf.web.headless_agent import HeadlessTurnResult
+    from zf.web.plan_runtime import prepare_headless_artifacts
+
+    config = ZfConfig(project=ProjectConfig(name="zaofu"), channel=ChannelConfig(codex_model="retired"))
+    state_dir, log, writer, service = _runtime(tmp_path, config=config)
+    scope = dict(project_id="zaofu", conversation_id="kanban:zaofu", thread_key="main")
+    message = "Create a Channel to review the login page."
+    origin = writer.emit("user.message", actor="web", payload={**scope, "message": message})
+    answer = {"plan_request": {
+        "header": "Channel setup", "id": "channel-setup", "question": "Which team?",
+        "discussion_seed": "Review the login page.", "submit_action": "channel-create-and-start",
+        "submit_label": "Create & start", "allow_other": False,
+        "options": [
+            {"id": option, "label": option, "description": "Review with " + option,
+             "recommended": option == "quick-change", "submit_payload": {
+                 "template_id": option, "mode": "conversation", "dispatch_policy": "trigger_only",
+                 "channel_id": "ch-turn-model",
+             }}
+            for option in ("quick-change", "architecture-review")
+        ],
+    }}
+    result = HeadlessTurnResult(
+        ok=True, status="completed", backend="codex-headless", thread_id="main",
+        provider_session_id="session", reply=json.dumps(answer), messages=[], usage={},
+        effective_model="live-model",
+    )
+    _, draft, _ = prepare_headless_artifacts(
+        result, state_dir=state_dir, project_root=tmp_path, writer=writer,
+        turn_started=origin, user_message=origin, message=message, payload={"model": "ignored"},
+        config=config, **scope, turn_id="first", backend=result.backend, task_id=None,
+        workflow_context={}, channel_prd_context={}, validate_payload=lambda *_: "",
+    )
+    assert draft and draft.request["valid"], draft and draft.request.get("validation_error")
+    writer.append(draft.event)
+    req = draft.request
+    applied = _execute(service, writer, "kanban-plan-apply", {"plan_response": {
+        "request_event_id": draft.event.id, "request_id": req["request_id"], "revision": req["revision"],
+        "question_id": req["question_id"], "option_id": "quick-change", "answer": "quick-change",
+    }})
+    assert applied["ok"], applied
+    invited = [e.payload["model"] for e in log.read_all() if e.type == "channel.member.invited"]
+    assert invited == ["live-model"] * 3
+    assert config.channel.codex_model == "retired"
+
+
+def test_channel_setup_binds_only_unpinned_matching_roles():
+    raw = {
+        "template_id": "quick-change", "mode": "conversation",
+        "overrides": {"role_overrides": {
+            "qa_analyst": {"backend": "claude-code"},
+            "dev_reviewer": {"model": "pinned"},
+        }},
+    }
+    payload, details, error = normalize_channel_setup_submit_payload(
+        raw, main_backend="codex-headless", main_model="current",
+    )
+    assert not error
+    assert "tech_leader" not in raw["overrides"]["role_overrides"]
+    assert {p["channel_role"]: p["model"] for p in details["profiles"]} == {
+        "tech_leader": "current", "qa_analyst": "", "dev_reviewer": "pinned",
+    }
+    assert payload["overrides"]["role_overrides"]["tech_leader"] == {"model": "current"}
+    _, other, error = normalize_channel_setup_submit_payload(
+        raw, main_backend="codex-headless", main_model="different",
+    )
+    assert not error
+    for key in ("materialization_digest", "profile_selection_digest"):
+        assert other[key] != details[key]
+
+
+def test_channel_setup_rechecks_model_before_any_creation(tmp_path, monkeypatch):
+    from zf.runtime.channel_provider_preflight import channel_provider_preflight
+
+    state_dir, log, writer, service = _runtime(tmp_path)
+    calls = []
+    monkeypatch.setattr(
+        "zf.runtime.control_actions_channel_templates.channel_provider_preflight",
+        lambda members, **kw: channel_provider_preflight(
+            members, command_lookup=lambda _: "codex", auth_probe=lambda _: (True, "ok"), **kw,
+        ),
+    )
+    monkeypatch.setattr(
+        "zf.web.kanban_model_catalog.codex_model_catalog",
+        lambda root: calls.append(root) or {"models": [{"model": "other"}]},
+    )
+    payload, details, error = normalize_channel_setup_submit_payload(
+        {"template_id": "quick-change", "mode": "conversation", "channel_id": "ch-revoked"},
+        main_backend="codex-headless", main_model="revoked",
+    )
+    assert not error
+    assert {row["model"] for row in details["profiles"]} == {"revoked"}
+    result = _execute(service, writer, "channel-create-and-start", {
+        **payload, "message": "Review the layout",
+    })
+    assert calls == [tmp_path]
+    assert result["status"] == "provider_preflight_blocked"
+    assert project_channel(state_dir, "ch-revoked") is None
+    assert not any(e.type == "channel.created" for e in log.read_all())
+    failure = next(e for e in log.read_all() if e.type == "channel.provider.preflight.failed")
+    assert "revoked" in failure.payload["reason"]
+
+
 def test_create_and_start_blocks_before_channel_creation_when_provider_preflight_fails(
     tmp_path: Path,
     monkeypatch,

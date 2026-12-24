@@ -550,6 +550,8 @@ class ChannelTemplateActionsMixin:
             )
         provider_preflight = channel_provider_preflight(
             list(materialized.get("members") or []),
+            config=self.config, template_id=_required_text(payload, "template_id"),
+            project_root=self.project_root or self.state_dir.parent,
             dispatch_policy=dispatch_policy,
         )
         if provider_preflight["status"] == "blocked":

@@ -232,6 +232,9 @@ Default / Auto，不把模型目录的推荐值当成当前生效值。
 
 在 Chat 中告诉 Main Agent 想创建的频道名称和讨论主题。内置模板的创建规则会随请求提供，
 无需授权访问项目外目录。核对提议的选项，点击「创建并开始讨论」后才会创建频道。
+未指定模型且供应商相同的成员会继承本轮 Main Agent 的模型。明确指定的成员模型和
+项目 Profile 保持不变。自动讨论开始前，系统会核对 Codex 或 Claude Code 的模型列表。若模型不可用，
+频道不会创建，请切换 Main Agent 模型或检查成员指定的模型，再重新发起创建。
 
 ![Kanban Agent 内的 Channel setup Plan](assets/quickstart-kanban-channel-plan.png)
 

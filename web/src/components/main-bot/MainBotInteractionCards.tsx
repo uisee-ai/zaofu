@@ -61,6 +61,7 @@ function optionRouteMeta(
   objective: string;
   parameters: Record<string, unknown>;
   configDigest: string;
+  models?: string;
 } {
   const pools: unknown[] = [];
   if (Array.isArray(req.options)) pools.push(...req.options);
@@ -76,7 +77,11 @@ function optionRouteMeta(
     if (id !== optionId) continue;
     const effect = asRecord(rec.effect);
     const payload = asRecord(effect.payload ?? rec.submit_payload ?? rec.payload);
+    const profiles = asRecord(rec.submit_details).profiles;
     return {
+      models: Array.isArray(profiles)
+        ? [...new Set(profiles.map((row) => text(asRecord(row).model)).filter(Boolean))].join(", ")
+        : undefined,
       routeId: text(payload.route_id) || text(rec.route_id),
       submitAction: text(effect.action) || text(rec.submit_action) || text(req.submit_action),
       taskId: text(payload.task_id) || text(req.task_id),
@@ -240,6 +245,7 @@ function AskUserPlanCard({
           {isWorkflowPlan ? t("Workflow Route Match") : heading}
         </span>
         <div className="mb-interaction-meta">
+          {createsChannel && pickedMeta.models && <span className="mono mb-approval-tool">{pickedMeta.models}</span>}
           {taskId && <span className="mono mb-approval-tool">{taskId}</span>}
           {questions.length > 1 && (
             <span className="mb-muted">

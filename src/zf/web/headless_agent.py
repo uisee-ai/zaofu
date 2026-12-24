@@ -141,6 +141,7 @@ class HeadlessTurnResult:
     telemetry: dict[str, Any] = field(default_factory=dict)
     # Local admission evidence only. Never infer this from provider error text.
     sandbox_preflight_failed: bool = False
+    effective_model: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -625,6 +626,7 @@ class ClaudeHeadlessBackend:
             backend=self.backend_id,
             thread_id=thread_id,
             provider_session_id=parsed.provider_session_id,
+            effective_model=model or parsed.effective_model,
             reply=parsed.reply,
             messages=parsed.messages,
             usage=parsed.usage,
@@ -1013,6 +1015,7 @@ class CodexHeadlessBackend:
                     backend=self.backend_id,
                     thread_id=thread_id,
                     provider_session_id=codex_thread_id,
+                    effective_model=turn_model or str(result.get("model") or "").strip(),
                     reply=reply,
                     messages=[HeadlessMessage(
                         type="status" if item.phase == "commentary" else "text", content=item.text,
@@ -1904,6 +1907,7 @@ class _ParsedClaudeStream:
     error: str = ""
     incomplete: bool = False
     completion_reason: str = ""
+    effective_model: str = ""
 
 
 def _parse_claude_stream(
@@ -1934,6 +1938,7 @@ class _ClaudeStreamAccumulator:
         self.text_parts: list[str] = []
         self.usage: dict[str, Any] = {}
         self.request_ids: set[str] = set()
+        self.effective_model = ""
         self.provider_session_id = ""
         self.result_text = ""
         self.is_error = False
@@ -1983,6 +1988,8 @@ class _ClaudeStreamAccumulator:
                 if isinstance(msg.get("message"), dict)
                 else {}
             )
+            if not msg.get("parent_tool_use_id"):
+                self.effective_model = str(assistant_message.get("model") or self.effective_model)
             assistant_stop_reason = str(
                 assistant_message.get("stop_reason")
                 or assistant_message.get("stopReason")
@@ -2125,6 +2132,7 @@ class _ClaudeStreamAccumulator:
         reply = self.result_text or "\n".join(self.text_parts).strip()
         return _ParsedClaudeStream(
             provider_session_id=self.provider_session_id,
+            effective_model=self.effective_model,
             reply=reply,
             messages=self.messages,
             usage={**self.usage, **({"_observed_request_ids": sorted(self.request_ids)} if self.request_ids else {})},

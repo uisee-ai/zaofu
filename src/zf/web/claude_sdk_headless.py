@@ -14,6 +14,7 @@ import asyncio
 from dataclasses import replace
 import importlib
 import os
+import shutil
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -48,6 +49,32 @@ def _load_claude_agent_sdk() -> Any | None:
 
 def sdk_available() -> bool:
     return _load_claude_agent_sdk() is not None
+
+
+def claude_channel_model_catalog(project_root: Path) -> dict[str, Any]:
+    """Read Claude Code's advertised aliases and exact IDs without starting a query."""
+    sdk = _load_claude_agent_sdk()
+    if sdk is None:
+        raise RuntimeError("Claude SDK unavailable")
+
+    async def read_models() -> dict[str, Any]:
+        options = sdk.ClaudeAgentOptions(
+            cwd=str(project_root), cli_path=shutil.which("claude"), tools=[], setting_sources=[],
+            extra_args={"strict-mcp-config": None, "no-session-persistence": None},
+        )
+        async with asyncio.timeout(10), sdk.ClaudeSDKClient(options=options) as client:
+            info = await client.get_server_info()
+        rows = []
+        for option in (info or {}).get("models", []):
+            alias = option.get("value")
+            if alias:
+                rows.append({"model": alias, "default": alias == "default"})
+            name = option.get("displayName")
+            if isinstance(name, str) and name.startswith("claude-") and " " not in name:
+                rows.append({"model": name})
+        return {"models": rows}
+
+    return asyncio.run(read_models())
 
 
 class ClaudeSdkHeadlessBackend:
@@ -284,6 +311,7 @@ class ClaudeSdkHeadlessBackend:
             options = options_cls(**option_kwargs) if options_cls is not None else option_kwargs
             submitted = True
             stream = sdk.query(prompt=prompt, options=options)
+            effective_model = model
             async for item in stream:
                 if is_agent_session_run_cancelled(key):
                     if hasattr(stream, "aclose"):
@@ -304,10 +332,12 @@ class ClaudeSdkHeadlessBackend:
                 if sid and sid != active_session_id:
                     active_session_id = str(sid)
                     on_session_id(active_session_id)
+                effective_model = effective_model or str(_attr_or_key(item, "model") or "").strip()
                 _consume_sdk_item(item, active_session_id, reply_chunks, usage, emit_msg)
             return HeadlessTurnResult(
                 ok=True,
                 status="completed",
+                effective_model=effective_model,
                 backend=self.backend_id,
                 thread_id=thread_id,
                 provider_session_id=active_session_id,

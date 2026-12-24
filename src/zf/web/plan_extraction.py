@@ -419,6 +419,8 @@ def normalize_plan_request(
                         option_submit_action,
                         raw_submit_payload,
                         config=config,
+                        main_backend=str(context.get("backend") or ""),
+                        main_model=str(context.get("main_model") or ""),
                         task_binding_digests=task_binding_digests,
                         workflow_route_eligibility=workflow_route_eligibility,
                     )
@@ -717,6 +719,8 @@ def _normalize_plan_submit_payload(
     raw_payload: object,
     *,
     config: Any | None = None,
+    main_backend: str = "",
+    main_model: str = "",
     task_binding_digests: dict[str, str] | None = None,
     workflow_route_eligibility: dict[str, dict[str, str]] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], str]:
@@ -732,7 +736,9 @@ def _normalize_plan_submit_payload(
     if action == "create-task":
         return normalize_channel_task_submit_payload(raw_payload)
     if action == "channel-create-and-start":
-        return normalize_channel_setup_submit_payload(raw_payload, config=config)
+        return normalize_channel_setup_submit_payload(
+            raw_payload, config=config, main_backend=main_backend, main_model=main_model,
+        )
     return {}, {}, f"unsupported Plan submit action: {action}"
 
 

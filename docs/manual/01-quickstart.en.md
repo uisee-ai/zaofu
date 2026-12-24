@@ -251,6 +251,10 @@ In Chat, ask the Main Agent for a Channel by name and describe the topic in
 your own words. The built-in setup rules are included with the request. You
 do not need to grant access to a directory outside the project. Review the
 proposed options and click `Create & start` to create the Channel.
+Unpinned members using the same provider inherit the Main Agent model for this turn.
+Explicit member models and selected project profiles keep their settings. Before creating
+an auto-dispatched Channel, ZaoFu checks the Codex or Claude Code model list. If a model is
+unavailable, select another Main Agent model or check the member pin and request a new plan.
 
 ![Channel setup Plan inside the Kanban Agent](assets/quickstart-kanban-channel-plan.png)
 

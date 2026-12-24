@@ -64,6 +64,7 @@ def prepare_headless_artifacts(
         project_id=project_id, conversation_id=conversation_id,
         thread_key=thread_key, fallback_thread_id=result.thread_id,
         turn_id=turn_id, backend=backend, provider_session_id=result.provider_session_id,
+        main_model=str(getattr(result, "effective_model", "") or "").strip(),
         originating_message_event_id=origin_message_event_id or user_message.id,
         requirement_source_cutoff_event_id=user_message.id,
         task_id=task_id,
@@ -535,6 +536,7 @@ def prepare_headless_plan_draft(
     correlation_id: str | None,
     requirement_source_cutoff_event_id: str = "",
     config: Any | None = None,
+    main_model: str = "",
 ) -> tuple[HeadlessPlanDraft | None, dict[str, Any] | None]:
     event_list = list(events)
     effective_task_contract_digest = task_contract_digest or str(
@@ -561,6 +563,7 @@ def prepare_headless_plan_draft(
             "thread_key": thread_key or fallback_thread_id,
             "turn_id": turn_id,
             "backend": backend,
+            "main_model": main_model,
             "provider_session_id": provider_session_id,
             "originating_message_event_id": originating_message_event_id,
             "requirement_source_cutoff_event_id": source_cutoff,
