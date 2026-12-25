@@ -216,6 +216,32 @@ def test_non_static_project_has_delivery_without_preview(tmp_path):
     assert item["summary"] and item["evidence_refs"]
 
 
+def test_completed_card_keeps_full_checks_without_exporting_the_dossier(tmp_path, monkeypatch):
+    from zf.runtime import goal_dossier
+    from zf.runtime.goal_dossier_delivery import owner_summary_from_goal_dossier
+
+    web, root, log, _ = project(tmp_path)
+    state = root / "runtime"
+    events = log.read_all()
+    dossier = goal_dossier.build_goal_dossier(state, RUN_ID, events=events, project_id="default")
+    assert dossier["source_manifest"]["event_ids"] and dossier["source_fingerprint"]
+    summary = owner_summary_from_goal_dossier(dossier)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("The delivery card should not construct the full export")
+
+    for name in ("_event_source", "_source_refs", "_operations", "_evidence_index", "project_task_progress"):
+        monkeypatch.setattr(goal_dossier, name, unexpected)
+    item, = feed(web)["items"]
+    for key in ("task_counts", "claim_counts", "summary", "next_action"):
+        assert item[key] == summary[key]
+    assert item["readiness"] == dossier["delivery_readiness"]["status"] == "ready"
+    assert item["verified"] and item["evidence_refs"]
+    (state / "artifacts/verify/result.json").write_text("{}")
+    stale, = feed(web)["items"]
+    assert stale["status"] == "unconfirmed" and not stale["verified"]
+
+
 def test_exact_replay_is_idempotent_and_later_invalidation_revokes_preview(tmp_path):
     web, _, log, _ = project(tmp_path)
     item, = feed(web)["items"]

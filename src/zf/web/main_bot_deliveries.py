@@ -10,8 +10,7 @@ from zf.core.security.redaction import redact_text
 from zf.runtime.call_result_envelope import CALL_RESULT_ENVELOPE_SCHEMA, validate_call_result_envelope
 from zf.runtime.candidate_continuation import authorized_manifest
 from zf.runtime.goal_completion_receipt import build_goal_completion_receipt
-from zf.runtime.goal_dossier import build_goal_dossier
-from zf.runtime.goal_dossier_delivery import owner_summary_from_goal_dossier
+from zf.runtime.goal_dossier import build_goal_delivery_card
 from zf.runtime.run_admission import build_run_admission_projection
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 from zf.runtime.task_pipeline_contexts import latest_task_pipeline_generation_context
@@ -109,14 +108,13 @@ def _complete(ctx, events: list[ZfEvent], project: str, row: dict, terminal: ZfE
     if (receipt["workflow_run_id"] != run or receipt["terminal"]["event_id"] != terminal.id
             or any(ref and ref.get("origin") != "kernel" for ref in receipt["event_refs"].values())):
         raise ValueError("untrusted completion scope")
-    dossier = build_goal_dossier(ctx.state_dir, run, events=events, project_id=project)
-    readiness = dossier["delivery_readiness"]
+    summary = build_goal_delivery_card(ctx.state_dir, run, events=events, project_id=project)
+    readiness = summary["delivery_readiness"]
     row["readiness"] = readiness["status"]
     if readiness["status"] != "ready":
         issues = ", ".join(_text(issue.get("code")) for issue in readiness.get("issues", [])[:4])
         row["reason"] = "交付凭据尚不完整。" + issues
         return None
-    summary = owner_summary_from_goal_dossier(dossier, receipt=receipt)
     software = terminal.payload.get("completion_profile") != "artifact_delivery"
     gate, candidate = receipt["completion_gate"], receipt["candidate"]
     target = gate["verified_target_commit"]
