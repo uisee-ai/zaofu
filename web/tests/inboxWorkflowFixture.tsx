@@ -46,7 +46,7 @@ function Fixture() {
       selectedTaskId={selected} setAssigneeFilter={noop} setPriorityFilter={noop} setQuickFilter={noop} setSkillFilter={noop}
       showTokenRow={false} skillFilter="all" skills={[]} setStatusFilter={noop} setTextFilter={noop} setViewMode={setMode}
       statusFilter="all" textFilter="" totalTaskCount={tasks.length} viewMode={mode}
-    /> : <UiPreferencesProvider><WorkflowProposalPage actionReady actionState="ready" projectId={project} onOpenProjection={noop}
+    /> : <UiPreferencesProvider><WorkflowProposalPage snapshot={null} onOpenPage={noop} onSelectTask={noop} actionReady actionState="ready" projectId={project} onOpenProjection={noop}
       recentEvents={graphEvents} liveState={liveState}
       onAction={async (action, payload) => { setActions((items) => [...items, { project, action, payload }]); return { ok: true }; }} /></UiPreferencesProvider>}
   </>;

@@ -32,7 +32,7 @@ test("review, cancel, submit and reopen the exact workflow from the originating 
       ...(pending && { status: "synthesis_queued", proposal_digest: "" }),
     } });
   });
-  await page.route("**/workflow-requests", handle => handle.fulfill({ json: { items: [
+  await page.route("**/workflow-requests*", handle => handle.fulfill({ json: { items: [
     { ...request, request_id: "unrelated", origin_binding: { ...origin, thread_key: "foreign" } },
     ...(submitted ? [{ ...request, status: "running", run_id: "run-21" }]
       : actions.length ? [{ ...request, status: "proposed" }] : []),

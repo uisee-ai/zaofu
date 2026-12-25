@@ -18,10 +18,14 @@ import { executionContext, unassignedExecutionGroup } from "./executionContextMo
 import { X, Code, Maximize2, Minimize2, SlidersHorizontal } from "lucide-react";
 import { activeStatus, expandedNodeIds, GraphLayoutCache, graphViews, isWaitingAuxiliaryStage, relatedNodes, statusLabels, workflowNodeLabel, workflowSummaryEdges, workflowSummaryIds, workflowSummaryPositions, type GraphView } from "./sdlcGraphModel";
 
+import type { Observations } from "./workflowIndexModel";
+
 const graphFitOptions = { padding: 0.22, maxZoom: 0.9, minZoom: 0 };
 
-export default function WorkflowGraphWorkbench({ projectId, requestId, revision, goalObjective = "", onOpenRaw, inspectingProposal, recentEvents, liveState }: {
+export default function WorkflowGraphWorkbench({ projectId, requestId, revision, goalObjective = "", observations, observedRun, onOpenRaw, inspectingProposal, recentEvents, liveState }: {
   projectId: string; requestId: string; revision: string; goalObjective?: string;
+  observations?: Observations;
+  observedRun?: string;
   onOpenRaw?: () => void;
   inspectingProposal?: boolean;
   recentEvents: RecentEvent[];
@@ -193,6 +197,13 @@ export default function WorkflowGraphWorkbench({ projectId, requestId, revision,
   }, [view]);
   const selectedNode = graph?.nodes.find(n => n.id === selected) || filtered.nodes.find(n => n.id === selected);
   const inspectedNode = selectedStructure ? structureNode.node : selectedNode;
+  const liveMetrics = !asOf && observedRun && observedRun === graph?.scope.run_id && !graph?.scope.historical
+    ? observations : undefined;
+  const nodeTokens = inspectedNode?.kind === "operation"
+    ? liveMetrics?.operationTokens[String(inspectedNode.data.operation_id || inspectedNode.id.replace(/^operation:/, ""))]
+    : inspectedNode?.id.startsWith("workflow:stage:")
+      ? liveMetrics?.stageTokens[String(inspectedNode.data.stage_id || inspectedNode.id.slice("workflow:stage:".length))]
+      : undefined;
   const taskOperations = inspectedNode?.kind === "task" && inspectedNode.data.task_id ? (graph?.nodes.filter(n => n.kind === "operation" && n.data.task_id === inspectedNode.data.task_id && n.data.role_instance) || []).sort((a, b) => {
     const time = (node: typeof a) => { const value = Date.parse(String(node.data.last_event_at || "")); return Number.isNaN(value) ? -Infinity : value; };
     return (time(b) - time(a)) || a.id.localeCompare(b.id);
@@ -273,6 +284,7 @@ export default function WorkflowGraphWorkbench({ projectId, requestId, revision,
             </div>}
             {graph.scope.run_id && !asOf && <p><a href={`/?${new URLSearchParams({ project: projectId, page: "behavior-loop", request: requestId, expected_run: graph.scope.run_id, workflow_node: selected, ...(inspectedNode.data.task_id ? { task: String(inspectedNode.data.task_id) } : {}) })}`}>在 Loop Timeline 中查看</a></p>}
             {(inspectedNode.id.startsWith("workflow:stage:") || inspectedNode.id.startsWith("workflow:role:")) && <WorkflowStageDetails node={inspectedNode} graph={graph} partial={structureOnly} onReplay={replay} onSelect={pick} onLoadFull={loadFull} />}
+            {typeof nodeTokens === "number" && <p className="wfr-metrics">{nodeTokens.toLocaleString()} Tokens</p>}
             {inspectedNode.kind === "operation" && <WorkflowOperationDetails node={inspectedNode} projectId={projectId} nodes={graph.nodes} edges={graph.edges} taskNode={inspectedNode.data.task_id ? graph.nodes.find(n => n.kind === "task" && n.data.task_id === inspectedNode.data.task_id) : undefined} onTask={id => navigateNode(id, "modules")} onOperation={pick} />}
             {inspectedNode.kind === "task" && <WorkflowTaskDetails task={inspectedNode} onReplay={replay} nodes={graph.nodes} edges={graph.edges} operations={taskOperations} onTask={id => navigateNode(id, "modules")} onOperation={id => navigateNode(id, "workflow")} onFocus={() => { setTaskMode("dependencies"); setTaskFocus(true); if (view !== "modules") navigateNode(inspectedNode.id, "modules"); }} />}
             <button type="button" onClick={() => setCollapsed(current => { const next = new Set(current); if (next.has(selected)) next.delete(selected); else next.add(selected); return next; })}>{collapsed.has(selected) ? "展开节点" : "收起节点"}</button>

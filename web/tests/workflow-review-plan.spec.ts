@@ -34,7 +34,7 @@ async function setupReview(page: Page) {
     prd_review_event_id: "approved", prd_blocker: "", links: {}, operation: {}, lifecycle: {} as Record<string, unknown>,
     artifacts: { effective_config: { yaml: "kind: ZfConfig\nspec:\n  lanes: 2" } },
   };
-  await page.route("**/workflow-requests", route => route.fulfill({ json: { items: [request] } }));
+  await page.route("**/workflow-requests*", route => route.fulfill({ json: { items: [request] } }));
   await page.route("**/workflow-requests/REQ-UI", route => route.fulfill({ json: detail }));
   await page.setViewportSize({ width: 1440, height: 1060 });
   await page.goto("/?project=ui-review&page=workflows&request=REQ-UI");

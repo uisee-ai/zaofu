@@ -52,7 +52,7 @@ test("project change hides old Workflow details while new identity loads", async
   await routes(page);
   let release!: () => void;
   const delayed = new Promise<void>((resolve) => { release = resolve; });
-  await page.route("**/projects/b/workflow-requests", async (route) => {
+  await page.route("**/projects/b/workflow-requests*", async (route) => {
     await delayed;
     await route.fulfill({ json: { items: [request("NEW")] } });
   });
@@ -71,7 +71,7 @@ test("an old project's delayed list cannot select an action in the new project",
   await routes(page);
   let release!: () => void;
   const delayed = new Promise<void>((resolve) => { release = resolve; });
-  await page.route("**/projects/a/workflow-requests", async (route) => {
+  await page.route("**/projects/a/workflow-requests*", async (route) => {
     await delayed;
     await route.fulfill({ json: { items: [request("OLD")] } }).catch(() => {});
   });

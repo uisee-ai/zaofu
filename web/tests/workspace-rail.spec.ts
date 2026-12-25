@@ -1,4 +1,5 @@
 import { expect, test, type Locator } from "@playwright/test";
+import { installWorkspacePages } from "./workspace-pages.fixture";
 import { installUiFixture } from "./ui-alignment.fixture";
 
 test.use({ viewport: { width: 1440, height: 1000 }, locale: "en-US" });
@@ -55,7 +56,7 @@ test("sidebar preserves menu order, navigates as icons, and remembers collapse",
   await page.goto("/?project=ui-review&page=board");
   await expect(page.locator(".task-card")).toHaveCount(6);
   const rail = page.getByRole("region", { name: "Navigation rail" });
-  const menu = ["Chat", "Overview", "Inbox", "Tasks", "Work items", "Workflows", "Automations", "Loop", "Traces", "Open Channels", "New Channel", "Settings"];
+  const menu = ["Chat", "Overview", "Inbox", "Tasks", "Work items", "Automations", "Loop", "Traces", "Open Channels", "New Channel", "Settings"];
   expect(await rail.locator(".rail-nav-button").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-label")))).toEqual(menu);
   expect((await rail.boundingBox())?.width).toBe(252);
   await expect(rail.getByLabel("Project", { exact: true })).toBeVisible();
@@ -165,10 +166,10 @@ test("sidebar remains usable when preference storage is blocked", async ({ page 
 });
 
 test("monitoring pages keep connection status and refresh in the rail", async ({ page }) => {
-  await installUiFixture(page);
+  await installWorkspacePages(page);
   const tools = page.locator(".workspace-tools");
   const connection = page.getByRole("button", { name: "Workspace connection · Workspace connected" });
-  for (const route of ["behavior-loop", "delivery", "traces", "runs", "events"]) {
+  for (const route of ["behavior-loop", "workflows", "delivery", "traces", "runs", "events"]) {
     await page.goto("/?project=ui-review&page=" + route);
     await expect(page.locator(`[data-page="${route}"]`)).toBeVisible();
     await expect(connection).toBeVisible();

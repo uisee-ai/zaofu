@@ -169,3 +169,74 @@ def test_original_chat_can_identify_a_prepared_light_issue(tmp_path, monkeypatch
         ref = Path(request["requirement_spec_ref"])
         ref.write_text(ref.read_text().replace("SUNSET", "OTHER"))
         assert not client.get("/api/projects/default/workflow-requests/" + key).json()["light_delivery"]
+
+
+def test_work_items_use_pinned_run_receipts_and_bounded_activity(tmp_path, monkeypatch):
+    from zf.core.cost.tracker import CostTracker
+    from zf.runtime.housekeeping import apply_agent_usage_event
+
+    client, state = _client(tmp_path, monkeypatch)
+    requests = state / "workflow-requests"
+    requests.mkdir()
+    for run in ("A", "B", "empty"):
+        (requests / f"REQ-{run}.json").write_text(json.dumps({
+            "request_id": "REQ-" + run, "run_id": run, "status": "running",
+        }))
+    writer = EventWriter(EventLog(state / "events.jsonl"))
+    tracker = CostTracker(state / "cost.jsonl")
+    writer.append(ZfEvent(type="run.admission.admitted", actor="kernel",
+                         payload={"run_id": "A", "request_id": "REQ-A"}))
+    for i in range(101):
+        writer.append(ZfEvent(type="workflow.operation.started", actor="kernel", payload={
+            "workflow_run_id": "A", "parent_stage_id": "implement", "operation_id": f"op-{i}",
+            "role_instance": "worker-1", "message": "private input",
+        }))
+    for i, run in enumerate(("A", "A", "B", "")):
+        event = writer.append(ZfEvent(type="agent.usage", actor="worker-1", payload={
+            "backend": "codex", "model": "unknown-model", "workflow_run_id": run,
+            "stage_id": "implement", "operation_id": "op-1", "instance_id": "worker-1",
+            "usage_semantics": "cumulative", "usage_series_id": "series-" + run,
+            "usage_sample_id": f"sample-{i}",
+            "usage": {"input_tokens": 100 * (i + 1), "output_tokens": 15},
+        }))
+        apply_agent_usage_event(tracker, event)
+        apply_agent_usage_event(tracker, event)
+    writer.append(ZfEvent(type="run.completed", actor="kernel", payload={
+        "run_id": "A", "completion_receipt_ref": "receipts/current",
+    }))
+    writer.append(ZfEvent(type="run.failed", actor="kernel", payload={
+        "run_id": "older", "request_id": "REQ-A", "completion_receipt_ref": "receipts/older",
+    }))
+    writer.append(ZfEvent(type="workflow.operation.started", actor="kernel",
+                         payload={"workflow_run_id": "older", "request_id": "REQ-A", "operation_id": "foreign"}))
+    url = "/api/projects/default/workflow-requests"
+    assert all("observations" not in row for row in client.get(url).json()["items"])
+    result = client.get(url, params={"observations": "true"})
+    assert result.status_code == 200
+    observations = {row["run_id"]: row["observations"] for row in result.json()["items"]}
+    a = observations["A"]
+    assert a["agents"] == 1 and a["stages"] == ["implement"]
+    assert a["started_at"] <= a["ended_at"]
+    assert a["tokens"] == 215 and a["stage_tokens"] == {"implement": 215}
+    assert a["operation_tokens"] == {"op-1": 215}
+    assert observations["B"]["tokens"] == 315
+    assert "tokens" not in observations["empty"]
+    lifecycle = client.get(url + "/REQ-A").json()["lifecycle"]
+    assert lifecycle["refs"]["completion_receipt_ref"] == "receipts/current"
+    assert lifecycle["terminal"] == "run.completed"
+    activity = lifecycle["activity"]
+    assert len(activity) == 100 and activity[0]["type"] == "run.completed"
+    assert activity[1]["operation"] == "op-100"
+    assert "private input" not in str(activity) and "foreign" not in str(activity)
+
+
+def test_workflow_activity_rejects_unbound_siblings():
+    from zf.web.projections.workflow_index import workflow_activity
+
+    shared = {"proposal_digest": "shared"}
+    events = [
+        ZfEvent(type="workflow.submit.accepted", actor="kernel", payload=dict(shared, request_id="A")),
+        ZfEvent(type="workflow.submit.accepted", actor="kernel", payload=dict(shared, request_id="B")),
+        ZfEvent(type="workflow.operation.started", actor="kernel", payload=dict(shared, run_id="other")),
+    ]
+    assert [row["id"] for row in workflow_activity(events, "A", "")] == [events[0].id]

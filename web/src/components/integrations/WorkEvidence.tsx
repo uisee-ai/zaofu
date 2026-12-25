@@ -212,11 +212,6 @@ export function GoalDetail(props: DetailProps) {
       <DetailHeader {...props} />
       <div className="ix-row">
         <Counts row={row} />
-        {row.goal && (
-          <a className="ix-end" href={"?" + new URLSearchParams({ project, page: "delivery", feature: row.id })}>
-            {t("查看交付", "View delivery")} <ArrowUpRight size={13} />
-          </a>
-        )}
       </div>
       {row.goal && (
         <small>

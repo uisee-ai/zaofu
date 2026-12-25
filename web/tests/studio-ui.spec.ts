@@ -158,6 +158,7 @@ test("workflow, delivery and trace views localize controls while preserving proj
     language: "zh-CN", timeZone: "Asia/Tokyo", dateStyle: "iso", hourCycle: "h23",
   })));
   await page.goto("/?project=ui-review&page=workflows");
+  await page.locator(".wfi-link").filter({ hasText: "REQ-UI" }).click();
   await expect(page.getByTestId("workflow-plan-graph")).toHaveText("执行图");
   await expect(page.locator(".workflow-goal-context")).toContainText("Align the workspace");
   await page.screenshot({ path: info.outputPath("workflows-zh.png") });

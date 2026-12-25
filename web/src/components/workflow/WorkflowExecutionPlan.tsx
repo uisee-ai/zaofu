@@ -58,7 +58,7 @@ export function WorkflowExecutionPlan({ detail, onQuote, onRaw, onGraph }: {
   const labels: Record<string,string> = {
     stage: t("阶段","Stage"), roles: t("角色","Roles"), dependencies: t("依赖","Dependencies"), topology: t("拓扑","Topology"),
     trigger: t("触发条件","Trigger"), permissions: t("权限","Permissions"), change_mode: t("配置影响","Configuration"),
-    risk_class: t("风险类型","Risk class"), delivery_policy: t("交付策略","Delivery"), input_ports: t("输入","Inputs"),
+    risk_class: t("风险类型","Risk class"), delivery_policy: t("产出方式","Output policy"), input_ports: t("输入","Inputs"),
     output_ports: t("输出","Outputs"), gate_profile: t("验收规则","Checks"), dependency_events: t("依赖事件","Dependency events"),
     dependency_failure_events: t("失败分支","Failure branch"), config_diff: t("配置差异","Configuration diff"),
   };

@@ -153,11 +153,11 @@ test('observed worker records, task relations and cross-view navigation', async 
   let fullReads = 0;
   await page.route('**/api/projects/**', route => {
     const path = new URL(route.request().url()).pathname;
-    if (path.endsWith('/workflow-requests')) return route.fulfill({ json: { items: [{ request_id: 'A', objective: 'A', status: 'proposed', revision: 1, proposal_digest: 'A' }] } });
+    if (path.endsWith('/workflow-requests')) return route.fulfill({ json: { items: [{ request_id: 'A', run_id: 'run-A', observations: { operation_tokens: { new: 4235 } }, objective: 'A', status: 'running', revision: 1, proposal_digest: 'A' }] } });
     if (path.endsWith('/graph/structure')) return route.fulfill({ json: { schema_version: 'sdlc-workbench-structure.v1', partial: true, generation: 'one', scope, nodes: graph.nodes.slice(0, 2), edges: [graph.edges[1]], diagnostics: [] } });
     if (path.endsWith('/graph/execution')) { expect(route.request().headers()['x-zf-structure-generation']).toBe('one'); return route.fulfill({ json: executionSummary }); }
     if (path.endsWith('/graph')) { fullReads++; return route.fulfill({ json: graph }); }
-    if (path.includes('/workflow-requests/')) return route.fulfill({ json: { result: { request_id: 'A', objective: 'A', status: 'proposed', revision: 1, proposal_digest: 'A' }, requirement: {}, proposal: {}, artifacts: {}, lifecycle: {}, links: {} } });
+    if (path.includes('/workflow-requests/')) return route.fulfill({ json: { result: { request_id: 'A', objective: 'A', status: 'proposed', revision: 1, proposal_digest: 'A' }, requirement: {}, proposal: {}, artifacts: {}, lifecycle: { submitted: true }, links: { run_id: 'run-A' } } });
     return route.fulfill({ json: { ok: true, fields: {} } });
   });
   await page.goto('/tests/inbox-workflow.html?surface=graph-refresh&graph=workflow');
@@ -184,6 +184,7 @@ test('observed worker records, task relations and cross-view navigation', async 
   await impl.getByRole('button', { name: /dev-1/ }).click();
   const inspector = page.getByRole('complementary', { name: '图节点详情' });
   await expect(inspector).toContainText('operation:new');
+  await expect(inspector).toContainText('4,235 Tokens');
   await expect(inspector.getByLabel('执行预算用量')).toContainText('1,510,948 / 1,500,000 tokens');
   await expect(inspector.getByLabel('执行预算用量')).toContainText('非缓存输入：51,770 · 缓存读取：1,456,256 · 输出：2,922');
   await expect(inspector.getByLabel('执行预算用量')).toContainText('金额：未知（21 条未定价）');

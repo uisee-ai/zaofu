@@ -154,9 +154,10 @@ test("reviews, approves, and follows a proposal without layout collisions", asyn
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`/?page=workflows&project=default`);
 
+  await page.locator(".wfi-link").filter({ hasText: requestId }).click();
   const proposalPage = page.getByTestId("workflow-proposal-page");
   await expect(proposalPage).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Workflow", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Workflows", exact: true })).toBeVisible();
   await expect(page.getByRole("tab", { name: /Needs decision/ })).toHaveCount(0);
   if (await page.getByLabel("Select workflow").count()) await expect(page.getByLabel("Select workflow")).toHaveValue(requestId);
   await expect(page.getByTestId("workflow-execution-plan")).toBeVisible();

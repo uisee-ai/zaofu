@@ -8,7 +8,7 @@ const PAGE_TITLES: Record<PageId, string> = {
   board: "Tasks",
   issues: "Work items",
   features: "Work items",
-  workflows: "Workflows",
+  workflows: "Work items",
   triage: "Triage",
   observability: "Observability",
   events: "Events",

@@ -70,7 +70,7 @@
 .overview-focus-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted-foreground); }
 .overview-focus-dot.tone-warn { background: var(--warn); }
 .overview-focus-dot.tone-err { background: var(--err); }
-.overview-delivery-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 12px 0; background: none; border: 0; border-top: 1px solid var(--line-soft); border-radius: 0; text-align: left; color: var(--text); }
+.overview-delivery-row { text-decoration: none; display: flex; align-items: center; gap: 10px; width: 100%; padding: 12px 0; background: none; border: 0; border-top: 1px solid var(--line-soft); border-radius: 0; text-align: left; color: var(--text); }
 .overview-delivery-row > span:first-child { flex: 1; min-width: 0; display: grid; gap: 3px; }
 .overview-delivery-row strong { font-weight: 500; font-size: var(--text-13); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .overview-delivery-row small { color: var(--text-tertiary); font-size: var(--text-11); }

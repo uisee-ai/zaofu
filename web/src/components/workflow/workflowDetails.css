@@ -1,0 +1,70 @@
+.workflow-graph-page .workflow-proposal-toolbar {
+  padding:12px 18px; display:flex; align-items:center; gap:10px;
+}
+.workflow-proposal-toolbar code {
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text-secondary);
+  font-size:var(--text-12); max-width:52%;
+}
+.wfr-back, .wfr button {
+  display:inline-flex; align-items:center; justify-content:center; gap:7px; padding:7px 10px;
+  border:1px solid var(--line); border-radius:7px; color:var(--text-secondary);
+  background:var(--panel); cursor:pointer; font-size:var(--text-13);
+}
+.wfr-back { border-color:transparent; padding-inline:0; background:none; font-weight:550; }
+.wfr-back:hover, .wfr button:hover { color:var(--brand-strong); }
+.wfr-slash { color:var(--text-tertiary); }
+.workflow-graph-page .workflow-goal-context {
+  background:none; border:none; margin:0; padding:6px 20px 12px; flex:none;
+}
+.workflow-goal-context .wfr-summary { gap:9px; }
+.wfr-heading, .wfr-meta, .wfr-meta > * { display:flex; align-items:center; flex-wrap:wrap; }
+.wfr-heading { gap:8px 12px; }
+.wfr-heading h2 { margin:0; font-size:var(--text-20); letter-spacing:var(--tracking-tight); line-height:1.4; overflow-wrap:anywhere; }
+.wfr-heading span {
+  font-size:var(--text-12); font-weight:550; border-radius:6px; padding:3px 8px;
+  color:var(--brand-strong); background:var(--brand-subtle);
+}
+.wfr-heading [data-phase=completed] { background:color-mix(in srgb,var(--ok) 9%,transparent); color:var(--ok); }
+.wfr-heading :is([data-phase=failed],[data-phase=blocked]) { background:color-mix(in srgb,var(--err) 9%,transparent); color:var(--err); }
+.wfr-meta { gap:7px 18px; font-size:var(--text-12); color:var(--text-secondary); }
+.wfr-meta > * { gap:6px; }
+.wfr-meta svg { color:var(--text-tertiary); }
+.wfr-meta button { padding:0; color:inherit; font-size:inherit; border:0; background:none; cursor:pointer; }
+.wfr-meta button:hover { color:var(--brand-strong); }
+.wfr-nav button[aria-pressed=false]:hover { border-bottom-color:transparent; }
+.workflow-graph-page .workflow-goal-meta { max-width:40%; justify-content:flex-end; overflow-wrap:anywhere; }
+.wfr-metrics { color:var(--brand-strong); font-weight:550; font-variant-numeric:tabular-nums; }
+.wf-plan-nav.wfr-nav {
+  width:100%; margin:0; gap:18px; flex-flow:row nowrap; overflow:auto; padding:2px 20px 0;
+  flex:none; white-space:nowrap; scrollbar-width:thin;
+}
+.wfr-nav button { flex:none; }
+.wfr-nav button:nth-child(5) { margin-left:auto; }
+.wfr { max-width:1000px; margin:20px auto; padding-inline:20px; color:var(--text); font-size:var(--text-13); }
+.wfr header, .wfr article {
+  display:flex; align-items:center; gap:14px; padding:15px 20px;
+  border:1px solid var(--line); background:var(--panel); overflow-wrap:anywhere;
+}
+.wfr h3 { font-size:var(--text-14); margin:0; }
+.wfr header { border-radius:10px 10px 0 0; background:var(--surface); flex-wrap:wrap; }
+.wfr article { border-top:none; }
+.wfr article:last-child, .wfr > p { border-radius:0 0 10px 10px; }
+.wfr > p { margin:0; border:1px solid var(--line); border-top:none; padding:58px 16px; text-align:center; }
+.wfr button { margin-left:auto; flex:none; }
+.wfr svg { flex:none; color:var(--brand-strong); }
+.wfr small, .wfr time, .wfr code { display:block; color:var(--text-secondary); font-size:var(--text-12); }
+.wfr article :is(small,code) { margin-top:4px; }
+.wfr time { width:175px; flex:none; font-variant-numeric:tabular-nums; }
+.wfr-event div { border-left:2px solid var(--brand-subtle); padding-left:18px; }
+@media(max-width:800px) {
+  .workflow-graph-page .workflow-proposal-toolbar { padding:7px 12px; gap:7px; }
+  .workflow-graph-page .workflow-goal-context { margin-inline:10px; padding:10px; gap:8px; max-height:29dvh; overflow:auto; flex:none; }
+  .workflow-graph-page .workflow-goal-meta { max-width:100%; flex-flow:row wrap; justify-content:flex-start; text-align:left; gap:6px 10px; }
+  .wfr-heading h2 { font-size:var(--text-16); }
+  .workflow-graph-page .workflow-selector select { max-width:100%; min-width:0; }
+  .wf-plan-nav.wfr-nav { gap:14px; padding-inline:12px; }
+  .wfr-nav button svg { display:none; }
+  .wfr { margin-block:10px; padding-inline:10px; }
+  .wfr header, .wfr article { padding:12px; gap:8px; }
+  .wfr-event { flex-wrap:wrap; }
+}

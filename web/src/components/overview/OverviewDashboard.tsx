@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { workFeatureHref } from "../../app/pageCompatibility";
 import { ArrowUpRight, ChevronDown } from "lucide-react";
 import type { AgentSummary, Feature, RecentEvent, Snapshot, Task } from "../../api/types";
 import type { OverviewTab, PageId } from "../../app/sharedTypes";
@@ -135,13 +136,13 @@ export function OverviewDashboard({ overview, projectId, snapshot, metrics, focu
           <div className="overview-main">
             {snapshot ? focus : <section className="overview-card"><h3>{t("Needs attention")}</h3><p className="muted">{t("Loading project summary…")}</p></section>}
             <section className="overview-card overview-deliveries">
-              <div className="overview-card-heading"><h3>{t("Delivery progress")}</h3><button type="button" onClick={() => onOpenPage("delivery")}>{t("View all")} <ArrowUpRight size={13} aria-hidden="true" /></button></div>
+              <div className="overview-card-heading"><h3>{t("Features")}</h3><button type="button" onClick={() => onOpenPage("features")}>{t("View all")} <ArrowUpRight size={13} aria-hidden="true" /></button></div>
               {features.length ? features.slice(0, 6).map((feature: Feature) => (
-                <button className="overview-delivery-row" type="button" key={feature.id} onClick={() => onOpenPage("delivery")}>
+                <a className="overview-delivery-row" key={feature.id} href={workFeatureHref(projectId, feature.id)}>
                   <span><strong>{feature.title || feature.id}</strong><small>{feature.id}</small></span>
                   <span className={`overview-state state-${feature.status}`}>{t(feature.status)}</span>
                   <ArrowUpRight size={14} aria-hidden="true" />
-                </button>
+                </a>
               )) : <p className="overview-card-empty">{t(snapshot ? "No features yet. Track execution in Tasks." : "Loading project summary…")}</p>}
             </section>
             {insight}
