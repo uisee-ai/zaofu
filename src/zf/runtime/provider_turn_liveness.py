@@ -5,10 +5,52 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from zf.core.events.log import EventLog
 from zf.core.events.model import ZfEvent
 from zf.runtime.event_window import read_runtime_events
+
+
+def uses_dispatch_turn(backend: str) -> bool:
+    from zf.core.config.provider_registry import target_workflow_backends
+
+    return backend in (set(target_workflow_backends()) - {"codex"}) | {"claude"}
+
+
+def heartbeat_provider_turn(runtime: Any, instance_id: str) -> dict[str, object] | None:
+    """Anchor a typed reader's bounded sweep grace to its own live dispatch."""
+    from zf.runtime.reader_stuck_recovery import live_reader_dispatch
+
+    role = next((r for r in runtime.all_roles() if r.instance_id == instance_id), None)
+    if role is None or role.role_kind != "reader" or not uses_dispatch_turn(role.backend):
+        return runtime._active_provider_turn(instance_id)
+    child = runtime._active_fanout_child_for_instance(instance_id)
+    if not child or not child.get("operation_id"):
+        return runtime._active_provider_turn(instance_id)
+
+    # A PRD anchor can still be todo. Its latest dispatch may belong to a sibling.
+    dispatch = live_reader_dispatch(runtime, role, child)
+    if dispatch is None or not dispatch.payload.get("run_id"):
+        return None
+    turn = dispatch_turn(role.backend, dispatch)
+    age = turn["age_s"]
+    if not isinstance(age, (float, int)) or age < 0:
+        return None
+    return turn
+
+
+def dispatch_turn(backend: str, dispatch: ZfEvent) -> dict[str, object]:
+    """Describe the provider turn without advancing the worker's heartbeat."""
+    payload = dispatch.payload if isinstance(dispatch.payload, dict) else {}
+    started = _parse_event_ts(dispatch.ts)
+    return {
+        "provider": backend,
+        "session_id": "",
+        "turn_id": str(payload.get("run_id") or payload.get("dispatch_id") or dispatch.id),
+        "started_at": dispatch.ts,
+        "age_s": (datetime.now(timezone.utc) - started).total_seconds() if started else None,
+    }
 
 
 def active_codex_turn(
@@ -185,4 +227,7 @@ def _parse_event_ts(value: object) -> datetime | None:
     return parsed
 
 
-__all__ = ["active_codex_turn", "active_codex_turn_from_events"]
+__all__ = [
+    "active_codex_turn", "active_codex_turn_from_events", "dispatch_turn",
+    "heartbeat_provider_turn", "uses_dispatch_turn",
+]
