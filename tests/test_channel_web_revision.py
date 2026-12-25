@@ -18,7 +18,7 @@ def _draft(tmp_path, monkeypatch):
     def emit(event_type, cause=None, **payload):
         return writer.emit("channel." + event_type, actor="test", causation_id=cause, payload={**common, **payload})
 
-    emit("created", name="Bound PRD")
+    emit("created", name="Bound PRD", owner_actor_ref="web")
     for member in ["synth", "qa"]:
         emit("member.added", member_id=member, member_type="provider_agent", provider="fake",
              backend="fake", permissions=["read", "message", "summarize"])
@@ -115,3 +115,37 @@ def test_correct_only_unambiguous_prd_representations():
     malformed = {"spec_format": "prd-spec.v1", "document_control": {"revision": False},
                  "key_entities": [{"constraints": " "}, {"constraints": None}, 1]}
     assert normalize_synthesis_contract(malformed) == malformed
+
+
+@pytest.mark.parametrize("last", ["owner", "reviewer", "retry"])
+def test_web_settles_only_the_complete_current_review(tmp_path, monkeypatch, last):
+    from zf.runtime.channel_discussion import advance_discussion
+
+    state, log, writer, service, common, emit, draft = _draft(tmp_path, monkeypatch)
+    binding = dict(artifact_ref="prd/r1.json", artifact_digest="d1", prd_revision=1)
+    emit("consensus.proposed", draft.id, proposed_by="synth", required_signers=["synth", "qa"],
+         product_mode="multi_lens", readiness_verdict="ready", owner_actor_ref="web", **binding)
+    emit("consensus.signed", member_id="synth", **binding)
+    if last == "owner":
+        emit("consensus.signed", member_id="qa", **binding)
+    args = {**common, **binding}
+    result = _execute(service, writer, "channel-consensus-confirm", args)
+    assert result["ok"], result
+    if last != "owner":
+        assert not any(e.type == "channel.consensus.reached" for e in log.read_all())
+        emit("consensus.signed", member_id="qa", **binding)
+        if last == "retry":
+            assert _execute(service, writer, "channel-consensus-confirm", args)["duplicate"]
+        else:
+            from zf.runtime.channel_web_reviews import continue_question_reviews
+            emit("agent.reply.completed", request_id="review-qa", target_member_id="qa", message_id="review")
+            for _ in range(2):
+                continue_question_reviews(state_dir=state, writer=writer, channel_id=common["channel_id"],
+                                          completed=["review-qa"], source="web", project_root=tmp_path,
+                                          config=service.config, openclaw_client=None)
+    assert [e.type for e in log.read_all() if e.type in {
+        "channel.consensus.reached", "channel.discussion.closed", "workflow.invoke.requested", "task.created",
+    }] == ["channel.consensus.reached", "channel.discussion.closed"]
+    assert not advance_discussion(state, writer, **common)
+    assert _execute(service, writer, "channel-consensus-confirm", args)["duplicate"]
+    assert sum(e.type == "channel.consensus.signed" for e in log.read_all()) == 3

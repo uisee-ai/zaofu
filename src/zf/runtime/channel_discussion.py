@@ -417,15 +417,10 @@ def advance_discussion(
     if answer_event_id and not answered_draft(channel, thread_id, answer_id=answer_event_id):
         return emitted
     if state == "idle":
-        consensus = _approved_unsettled_revision(channel, session, thread_id)
-        if consensus:
-            writer.emit(
-                "channel.consensus.reached", actor=actor, correlation_id=channel_id,
-                payload=consensus_reached_payload(
-                    consensus, channel_id=channel_id, thread_id=thread_id, source=source,
-                ),
-            )
-            emitted.append("channel.consensus.reached")
+        if consensus := _approved_unsettled_revision(channel, session, thread_id):
+            return settle_signed_discussion(
+                state_dir, writer, channel_id, thread_id, consensus, actor=actor, source=source,
+            )[0]
         return emitted
 
     overdue = _phase_overdue(channel, session, now=now)
@@ -603,33 +598,10 @@ def advance_discussion(
             emitted.append("channel.discussion.phase.changed")
             return emitted
         if _consensus_reached(channel, session, thread_id, consensus):
-            artifact_ref = str(consensus.get("artifact_ref") or "")
-            if not consensus.get("reached_event_id"):
-                reached = writer.emit(
-                    "channel.consensus.reached",
-                    actor=actor,
-                    correlation_id=channel_id,
-                    payload=consensus_reached_payload(
-                        consensus,
-                        channel_id=channel_id,
-                        thread_id=thread_id,
-                        source=source,
-                    ),
-                )
-                emitted.append("channel.consensus.reached")
-            writer.emit(
-                "channel.discussion.closed",
-                actor=actor,
-                correlation_id=channel_id,
-                payload={
-                    "channel_id": channel_id,
-                    "thread_id": thread_id,
-                    "outcome": "consensus",
-                    "artifact_ref": artifact_ref,
-                    "source": source,
-                },
+            changes, _ = settle_signed_discussion(
+                state_dir, writer, channel_id, thread_id, consensus, actor=actor, source=source,
             )
-            emitted.append("channel.discussion.closed")
+            emitted.extend(changes)
         return emitted
 
     return emitted
@@ -638,6 +610,46 @@ def advance_discussion(
 # ---------------------------------------------------------------------------
 # advance helpers (pure folds over the projection)
 # ---------------------------------------------------------------------------
+
+def settle_signed_discussion(
+    state_dir: Path, writer: EventWriter, channel_id: str, thread_id: str, expected: dict,
+    *, source: str, actor: str = "channel-discussion",
+) -> tuple[list[str], str]:
+    """Serialize the final Web signature, late reviewer and watcher on one proposal."""
+    with locked_path(channel_synthesis_lock_path(state_dir, channel_id, thread_id)):
+        channel = project_channel(state_dir, channel_id) or {}
+        session = discussion_state(channel, thread_id)
+        consensus = _thread_consensus(channel, thread_id)
+        if (not consensus.get("proposed_event_id")
+                or consensus["proposed_event_id"] != expected.get("proposed_event_id")
+                or channel.get("status") == "archived" or consensus.get("revision_pending")
+                or consensus.get("blocked") or _thread_has_open_questions(channel, thread_id)
+                or not _consensus_reached(channel, session, thread_id, consensus)):
+            return [], ""
+        reached_id = str(consensus.get("reached_event_id") or "")
+        active = session.get("state") == "phase3_synthesis"
+        if not active and not (session.get("state") == "idle" and session.get("last_outcome") == "consensus"):
+            return [], ""
+        emitted = []
+        if not reached_id:
+            event = writer.emit(
+                "channel.consensus.reached", actor=actor, correlation_id=channel_id,
+                payload=consensus_reached_payload(
+                    consensus, channel_id=channel_id, thread_id=thread_id, source=source,
+                ),
+            )
+            reached_id = event.id
+            emitted.append(event.type)
+        if active:
+            closed = writer.emit(
+                "channel.discussion.closed", actor=actor, correlation_id=channel_id,
+                causation_id=reached_id,
+                payload={"channel_id": channel_id, "thread_id": thread_id, "outcome": "consensus",
+                         "artifact_ref": consensus["artifact_ref"], "source": source},
+            )
+            emitted.append(closed.type)
+        return emitted, reached_id
+
 
 def _finish_blind_round(state_dir: Path, writer: EventWriter, channel: dict, session: dict,
                         channel_id: str, thread_id: str, actor: str, source: str) -> list[str]:
@@ -729,20 +741,10 @@ def _consensus_reached(
     thread_id: str,
     consensus: dict[str, Any],
 ) -> bool:
-    if not consensus.get("artifact_ref"):
-        return False
-    required_signers = {
-        str(member_id)
-        for member_id in consensus.get("required_signers") or []
-        if str(member_id)
-    }
-    roster = required_signers or {
-        str(m) for m in session.get("roster") or []
-    }
-    signed = set((consensus.get("signed") or {}).keys())
-    if not roster or not roster <= signed:
-        return False
-    return bool(consensus.get("human_confirmed"))
+    required = {str(member) for member in consensus.get("required_signers") or [] if member}
+    roster = required or {str(member) for member in session.get("roster") or [] if member}
+    return bool(consensus.get("artifact_ref") and roster and consensus.get("human_confirmed")
+                and roster <= set(consensus.get("signed") or {}))
 
 
 def _question_dedup_already_requested(

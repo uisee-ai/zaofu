@@ -237,3 +237,20 @@ def test_combined_rejection_requires_an_exact_writer_and_matching_version():
     _answer(run, review, json.dumps(dict(result, version="combined")))
     assert run["phase"] == "blocked" and review["verdict"] == "revise"
     assert run["posts"] == [review] and not run.get("summary")
+
+
+def test_exhausted_quality_coordination_asks_operator_without_another_turn():
+    from zf.runtime.swarm_board import MAX_INTERVENTIONS
+
+    run = _run()
+    run.update(quality=True, verified={"b": "unchanged"})
+    for _ in range(MAX_INTERVENTIONS):
+        post = enqueue(run, "coordinate", "a", "c", "question")
+        post.update(owner="a", state="answered")
+    row = enqueue(run, "revise", "v", "a", "Check empty IDs")
+    row.update(state="running", delivery="frozen-response")
+    answer_post(run, row, "@coordinator Are empty IDs allowed?")
+    advance(run)
+    assert run["posts"][-1] is row and row["state"] == "answered"
+    assert run["clarification"]["version"] == row["delivery"]
+    assert run["verified"] == {"b": "unchanged"}

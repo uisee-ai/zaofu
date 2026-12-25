@@ -196,10 +196,29 @@ def prompt(run: dict, post: dict) -> str:
     return message
 
 
-def _ask_coordinator(run: dict, root: dict, sender: str, question: str, ref: int) -> dict:
+def rework_author(run: dict) -> str:
+    """Allow narrow handoff only for one blocked writer and verified, unaffected peers."""
+    question = run.get("clarification")
+    if not question or not run["verified"]:
+        return ""
+    post = run["posts"][question["number"] - 1]
+    owner = post.get("owner") if post["stage"] == "coordinate" else (
+        post["target"] if post["stage"] in DELIVERIES else ""
+    )
+    if (not owner or post.get("superseded") or post.get("decision") != "clarify"
+            or post.get("state") != "answered" or post.get("delivery") != question["version"]
+            or set(run["authors"]) - set(run["verified"]) != {owner}):
+        return ""
+    return owner
+
+
+def _ask_coordinator(run: dict, root: dict, sender: str, question: str, ref: int) -> dict | None:
     author = root["target"]
     status = progress(run)
     if status["questions_left"] <= 0 or status["authors"][run["names"][author]]["interventions_left"] <= 0:
+        if run.get("quality") and root.get("delivery"):
+            swarm_quality.ask(run, root, question)
+            return None
         raise ValueError("Coordinator intervention budget exhausted. Review the outstanding blocker.")
     status["seconds_left"] = max(0, run["expires"] - int(time.time()))
     body = (f"Owner: {run['names'][author]}\nAssignment: {run['briefs'][author]}\n"
@@ -225,7 +244,8 @@ def _questions(run: dict, row: dict, answer: str) -> None:
             continue
         seen.add(target)
         if target == run["coordinator"]:
-            _ask_coordinator(run, row, row["target"], _text(line, 700), row["number"])
+            if not _ask_coordinator(run, row, row["target"], _text(line, 700), row["number"]):
+                return
             continue
         if progress(run)["questions_left"] <= 0:
             raise ValueError("Peer handoff budget exhausted.")
@@ -303,7 +323,8 @@ def _reject(run: dict, review: dict, findings: str) -> None:
             and status["questions_left"] > 0 and status["turns_left"] >= reserve):
         root = run["posts"][review["ref"]-1]
         post = _ask_coordinator(run, root, run["verifier"], findings[:700], review["number"])
-        post["repair"] = "last" if last else "conflict"
+        if post:
+            post["repair"] = "last" if last else "conflict"
     else:
         _revise(run, review, findings)
 
@@ -345,7 +366,7 @@ def answer_post(run: dict, row: dict, raw: str) -> None:
     elif stage in DELIVERIES:
         before = len(run["posts"])
         _questions(run, row, body)
-        if run.get("design") == "risk" and len(run["posts"]) == before:
+        if run.get("design") == "risk" and len(run["posts"]) == before and not run.get("clarification"):
             body = swarm_design.notes(_object(body))
     elif stage == "coordinate":
         body = _coordinate(run, row, body)
@@ -467,6 +488,8 @@ def advance(run: dict) -> None:
                         and not p.get("wake") and p["target"] not in run["verified"]), None)
         if waiting:
             wake = _ask_coordinator(run, waiting, waiting["target"], waiting["waiting"], waiting["number"])
+            if not wake:
+                return
             wake["monitor"] = True
             waiting["wake"] = wake["number"]
         return

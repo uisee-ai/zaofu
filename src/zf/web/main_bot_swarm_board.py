@@ -15,7 +15,7 @@ from fastapi import HTTPException
 from zf.core.security.redaction import redact_text
 from zf.core.state.locks import FileLock
 from zf.runtime.swarm_board import (
-    DELIVERIES, MAX_AUTHORS, advance, answer_post, enqueue, progress, prompt, transition,
+    DELIVERIES, MAX_AUTHORS, advance, answer_post, enqueue, progress, prompt, rework_author, transition,
 )
 from zf.web.agent_runtime_db import connect, digest_json, dumps, loads, transaction, utc_now
 from zf.web.chat_checkout import resolve_checkout
@@ -66,6 +66,8 @@ def public_board(run: dict) -> dict:
     view = {k: v for k, v in run.items() if k not in {"binding", "digest", "briefs", "candidate_results", "commands"}}
     from zf.runtime.swarm_quality import final_review, review_history
 
+    if owner := rework_author(run):
+        view["rework_author"] = owner
     if decision := final_review(run):
         view["final_review"] = decision
 

@@ -23,7 +23,7 @@ EXTRA = "node --test app/tests/package.test.mjs app/tests/server.test.mjs"
 SCOPE = ["app/server.mjs", "app/tests/server.test.mjs"]
 
 
-def _preview(tmp_path, monkeypatch, initial_check=CHECK):
+def _preview(tmp_path, monkeypatch, initial_check=CHECK, *, extra_check=True):
     service, log = _service(tmp_path)
     base = tmp_path / "zf.yaml"
     base.write_text(base.read_text() + f"  quality_gates:\n    static:\n      enabled: true\n      required_checks: ['{initial_check}']\n")
@@ -40,7 +40,7 @@ def _preview(tmp_path, monkeypatch, initial_check=CHECK):
         result["requested_profiles"] = ["bounded-direct-v1"]
         result["short_flow_spec"]["parameters"] = {
             "controller_id": controller, "controller_digest": entry["digest"],
-            "verification_commands": [CHECK, EXTRA],
+            "verification_commands": [CHECK, EXTRA] if extra_check else [CHECK],
             "approval_requirements": {"plan": "not_requested", "source_quotes": []},
         }
         result["completion_profile"] = entry["completion_profile"]
@@ -169,3 +169,43 @@ def test_scope_matches_the_effective_light_input(tmp_path, monkeypatch, source):
     )
     expected = {"configured": ["light_verification_scope"], "missing_contract": ["light_task_contract_invalid"]}
     assert [b["kind"] for b in blockers] == expected.get(source, [])
+
+def test_registered_light_delivery_change_needs_a_new_approved_preview(tmp_path, monkeypatch):
+    service, request, proposal = _preview(tmp_path, monkeypatch, extra_check=False)
+    review = WorkflowPreviewReview(service.state_dir, tmp_path, service.writer)
+    binding = dict(request_id=request["request_id"], revision=request["revision"], proposal_digest=proposal["proposal_digest"])
+    assert proposal["completion_profile"]["delivery_policy"] == "report_only"
+    before = review.config_path.read_bytes()
+    field, = [key for key in review.public_context(binding)["fields"] if key.endswith(".deliveryPolicy")]
+    message = {**binding, "mode": "chat", "message": "只改为交付候选版本"}
+
+    def revise(value):
+        return review.discuss(message, agent=Agent({
+            "answer": "Candidate", "changes": [{"field": field, "replacement": value}],
+        }))
+
+    with pytest.raises(PreviewReviewError, match="editable field"):
+        revise("push_remote")
+    edit = revise("ship_candidate")
+    assert edit["changes"] == [{"field": field, "before": "report_only", "after": "ship_candidate"}]
+    result = review.apply(edit["draft_ref"])
+    assert not result["started"] and not result["blockers"], result
+    assert review.apply(edit["draft_ref"])["replayed"]
+    current = load_workflow_request(service.state_dir, request["request_id"])
+    updated = review.context({k: current[k] for k in binding})
+    assert updated["proposal"]["completion_profile"]["delivery_policy"] == "ship_candidate"
+    assert updated["proposal"]["run_parameters"] == proposal["run_parameters"]
+    assert updated["requirement"]["scope"] == SCOPE
+    assert updated["fields"][field]["value"] == "ship_candidate"
+    assert review.config_path.read_bytes() == before
+    with pytest.raises(PreviewReviewError):
+        review.context(binding)
+    assert not any(e.type == "workflow.invoke.requested" for e in service.writer.event_log.read_all())
+    approved = _execute(service, "workflow-config-apply", {
+        "proposal_id": updated["proposal"]["proposal_id"],
+        "proposal_ref": result["proposal_ref"], "proposal_digest": result["proposal_digest"],
+        "validation_result_ref": updated["proposal"]["validation_result_ref"],
+        "approval_ref": "owner-approved", "idempotency_key": "approve-delivery",
+    })
+    assert approved["ok"], approved
+    assert load_config(review.config_path).workflow.flow_metadata["delivery_policy"] == "ship_candidate"

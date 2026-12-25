@@ -10,6 +10,7 @@ export function SwarmControls({board,swarm,project,refresh,updateGoal,done}:{
   const l=useTeamText();
   const pause=board.pause;
   const question=board.clarification;
+  const owner=board.rework_author;
   const members=Object.keys(board.names).filter(id=>!board.retired?.includes(id));
   const authors=members.filter(id=>![board.coordinator,board.verifier].includes(id));
   const [selected,select]=useState(authors);
@@ -18,6 +19,7 @@ export function SwarmControls({board,swarm,project,refresh,updateGoal,done}:{
   const [member,pick]=useState(pause?.member||authors[0]);
   const [replacement,replace]=useState("");
   const [busy,setBusy]=useState(false);
+  const needsAnswer=busy||!goal.trim()||goal.length>600||goal.trim()===board.goal;
   const [error,fail]=useState("");
   const request=useRef<{digest:string;id:string}>();
   async function send(action:string,fields:Record<string,unknown>) {
@@ -48,10 +50,17 @@ export function SwarmControls({board,swarm,project,refresh,updateGoal,done}:{
       <b>#{question.number} · {l("请确认业务规则","Decision needed")}</b><p>{question.question}</p>
       <label>{l("将答复写入完整目标","Include your decision in the full goal")}
         <textarea data-testid="swarm-goal-change" rows={5} value={goal} maxLength={600} onChange={e=>edit(e.target.value)}/></label>
+      {owner && <div className="zs-check" data-testid="swarm-targeted">
+        <small>{l("仅当答复只影响这位作者时选择。保留其他已验收版本，重新验证该作者与团队组合，需重新批准测试。",
+          "Use only if this decision affects one author. Keep other verified versions and repeat individual and team checks with fresh approval.")}</small>
+        <button type="button" disabled={needsAnswer} className="zs-send" data-testid="swarm-resolve-author"
+          onClick={()=>void send("change",{goal:goal.trim(),resolution:question.version,affected:[owner]})}>
+          {l("仅重新派工","Reassign only")} @{board.names[owner]}</button>
+      </div>}
       <small>{l("全部作者将按新目标重做并重新复核，原审批不转移。",
         "All authors will be replanned and reviewed. Previous approvals do not carry over.")}</small>
-      <button data-testid="swarm-resolve" className="zs-send" disabled={busy||!goal.trim()||goal.length>600||goal.trim()===board.goal}
-        onClick={()=>void send("change",{goal:goal.trim(),resolution:question.version})}>{l("确认规则并重新派工","Confirm and replan")}</button>
+      <button data-testid="swarm-resolve" className={owner ? undefined : "zs-send"} disabled={needsAnswer}
+        onClick={()=>void send("change",{goal:goal.trim(),resolution:question.version})}>{owner ? l("重新派工全队","Replan entire team") : l("确认规则并重新派工","Confirm and replan")}</button>
     </section> : pause ? <section data-testid="swarm-paused" className="zs-check">
       <b>@{board.names[pause.member]} · {pause.kind==="quota" ? l("额度或调用频率受限","Quota or rate limit")
         :pause.kind==="cancelled" ? l("成员已中止","Member cancelled") : l("回合中断","Turn interrupted")}</b>

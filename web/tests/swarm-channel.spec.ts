@@ -358,7 +358,8 @@ test("Main Agent commands keep Swarm sharing opt-in and preserve thread dividers
   expect(errors).toEqual([]);
 });
 
-test("a missing business rule requires a versioned decision before replanning", async ({page})=>{
+for (const targeted of [false, true]) test(targeted ? "a coordinator handoff can reassign just the blocked author"
+  : "a missing business rule requires a versioned decision before replanning", async ({page})=>{
   const {errors}=await installUiFixture(page);
   const id=(name:string)=>page.getByTestId(name);
   const channel={channel_id:"ch-decision",name:"Review",status:"open",members:[],messages:[],seq:1};
@@ -366,6 +367,7 @@ test("a missing business rule requires a versioned decision before replanning", 
     history:[{turn_id:"seed-"+name,state:"completed",active:false}]}));
   const board={id:"board",phase:"pending",mode:"ask",quality:true,revision:2,armed:true,
     names:{PM:"PM",Dev:"Dev",QA:"QA"},coordinator:"PM",verifier:"QA",goal:"48 hours",summary:"",
+    ...(targeted ? {rework_author:"Dev",verified:{Scope:"v2"},names:{PM:"PM",Dev:"Dev",QA:"QA",Scope:"Scope"}} : {}),
     clarification:{number:1,version:"v3",question:"Which starting event?"},
     posts:[{number:1,sender:"Dev",target:"QA",stage:"verify",state:"answered",verdict:"clarify",
       probes:[{input:"t=0",expected:"unspecified",observed:"unconfirmed",status:"unspecified"}]}]};
@@ -386,12 +388,17 @@ test("a missing business rule requires a versioned decision before replanning", 
   await expect(id("board-summary")).toHaveCount(0);
   await expect(id("swarm-recover")).toHaveCount(0);
   await expect(id("swarm-resolve")).toBeDisabled();
+  if (targeted) {
+    await expect(id("swarm-resolve-author")).toBeDisabled();
+    await expect(id("swarm-resolve-author")).toContainText("@Dev");
+  } else await expect(id("swarm-resolve-author")).toHaveCount(0);
   await id("swarm-goal-change").fill("48 hours from assignment");
-  await id("swarm-resolve").click();
+  await id(targeted ? "swarm-resolve-author" : "swarm-resolve").click();
   await expect.poll(()=>requests.length).toBe(1);
   expect(requests[0]).toMatchObject({action:"swarm_board_change",revision:2,resolution:"v3",
     confirmed:true,goal:"48 hours from assignment"});
-  expect(requests[0]).not.toHaveProperty("affected");
+  if (targeted) expect(requests[0].affected).toEqual(["Dev"]);
+  else expect(requests[0]).not.toHaveProperty("affected");
   expect(errors).toEqual([]);
 });
 
