@@ -243,3 +243,11 @@ assert(rejectedRound.action === "restart", "roster recovery uses an explicit res
 const pendingReview = presentChannelDiscussionAttention(attention("blocked", {reason: "synthesis_review_pending"}));
 assert(pendingReview.label.includes("评审尚未启动"), "do not describe a present PRD as missing");
 assert(pendingReview.action === "result", "keep the PRD reviewable");
+
+const reviewing = presentChannelDiscussionAttention(attention("running", {reason: "synthesis_review_active"}));
+assert(reviewing.label.includes("评审中"), "show the ongoing review before Owner approval");
+const revision = presentChannelDiscussionAttention(attention("ready", {
+  reason: "synthesis_revision_requested", can_synthesize: true,
+}));
+assert(revision.action === "synthesize" && revision.label.includes("需修改"),
+  "a returned draft should offer revision instead of restarting the discussion");

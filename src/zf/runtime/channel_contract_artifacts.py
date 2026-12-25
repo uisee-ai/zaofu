@@ -489,6 +489,19 @@ def normalize_synthesis_contract(body: dict[str, Any]) -> dict[str, Any]:
     both remain intact.
     """
     normalized = dict(body)
+    if body.get("spec_format") == "prd-spec.v1":
+        # Only lossless wire representations. Leave malformed data for the strict validator.
+        control = body.get("document_control")
+        if isinstance(control, dict) and type(control.get("revision")) is int and control["revision"] > 0:
+            normalized["document_control"] = {**control, "revision": str(control["revision"])}
+        entities = body.get("key_entities")
+        if isinstance(entities, list):
+            normalized["key_entities"] = [
+                {**item, "constraints": [item["constraints"]]}
+                if isinstance(item, dict) and isinstance(item.get("constraints"), str)
+                and item["constraints"].strip() else item
+                for item in entities
+            ]
     dissent = normalized.get("dissent")
     if isinstance(dissent, dict):
         items = dissent.get("items")

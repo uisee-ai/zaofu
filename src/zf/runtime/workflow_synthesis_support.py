@@ -215,6 +215,8 @@ def synthesis_prompt(
         "alone is a separate gate. Do not infer no Plan approval from a template default. "
         "For topology=light (5.2 Issue Light and PRD Light), dispatch one task directly to implementation, "
         "then independent Verify and Judge. They have no Plan, Plan Critic or stage teams. "
+        "Respect any Task-only verification constraint. Do not append Git or document checks for "
+        "read-only requirement sources. The kernel binds pinned Task commands before preview. "
         "Omit plan_mode, plan_review, plan_critic_enabled and stage_teams for light controllers. "
         "If Plan approval is required, select a compatible controller or report the conflict. "
         "For direct OA planning, preserve the controller's scan and review settings. Omit stage_teams.plan. "

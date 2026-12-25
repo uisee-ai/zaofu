@@ -24,6 +24,11 @@ def react_channel_synthesis_requested(
     if event.type == "channel.discussion.next_round.proposed":
         react_channel_synthesis_next_round_proposed(host, event)
         return
+    with locked_path(_intent_lock(host, event)):
+        _route_synthesis_request(host, event)
+
+
+def _route_synthesis_request(host, event: ZfEvent) -> None:
     payload = event.payload if isinstance(event.payload, dict) else {}
     channel_id = str(
         payload.get("channel_id") or event.correlation_id or ""

@@ -49,6 +49,7 @@ from zf.runtime.channel_question_dedup_retry import (
     repair_rejected_question_dedup,
 )
 from zf.runtime.channel_review_rework import (
+    answered_draft,
     automatic_revision_request_count,
     open_unseen_consensus_blockers,
 )
@@ -401,6 +402,7 @@ def advance_discussion(
     now: datetime | None = None,
     config: Any | None = None,
     project_root: Path | None = None,
+    answer_event_id: str = "",
 ) -> list[str]:
     """Emit due transitions for one discussion thread. Returns emitted types.
 
@@ -412,6 +414,8 @@ def advance_discussion(
     session = discussion_state(channel, thread_id)
     state = str(session.get("state") or "idle")
     emitted: list[str] = []
+    if answer_event_id and not answered_draft(channel, thread_id, answer_id=answer_event_id):
+        return emitted
     if state == "idle":
         consensus = _approved_unsettled_revision(channel, session, thread_id)
         if consensus:
@@ -439,7 +443,7 @@ def advance_discussion(
             return _finish_blind_round(state_dir, writer, channel, session, channel_id, thread_id, actor, source)
         return emitted
 
-    if state == "phase2_relay":
+    if state == "phase2_relay" or (state == "phase3_synthesis" and answered_draft(channel, thread_id)):
         emitted.extend(_reject_invalid_resolutions(
             writer, channel, actor=actor, source=source,
             channel_id=channel_id, thread_id=thread_id,
@@ -496,8 +500,8 @@ def advance_discussion(
                 current = project_channel(Path(state_dir), channel_id) or channel
                 current_session = discussion_state(current, thread_id)
                 if (
-                    str(current_session.get("state") or "idle")
-                    != "phase2_relay"
+                    ((answer_event_id or current_session.get("state") != "phase2_relay")
+                     and not answered_draft(current, thread_id, answer_id=answer_event_id))
                     or not _ledger_converged(current, current_session, thread_id)
                 ):
                     return emitted
@@ -512,6 +516,7 @@ def advance_discussion(
                     writer.emit(
                         "channel.synthesis.requested",
                         actor=actor,
+                        causation_id=answer_event_id or None,
                         correlation_id=channel_id,
                         payload={
                             "channel_id": channel_id,

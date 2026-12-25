@@ -2003,6 +2003,7 @@ def _apply_question(channel: dict[str, Any], event: ZfEvent, payload: dict[str, 
             **normalized,
             "status": "open",
             "opened_event_id": event.id,
+            **({"opening_cause": event.causation_id} if event.causation_id else {}),
             **question_source_fields(payload),
             "ts": event.ts,
         })

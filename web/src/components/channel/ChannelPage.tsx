@@ -2105,7 +2105,7 @@ export function ChannelPage({
             ))}
           >
             <FileText size={15} />
-            Synthesize
+            {presentation.action === "synthesize" ? presentation.actionLabel : "Synthesize"}
           </button>
           <button
             className="icon-button"

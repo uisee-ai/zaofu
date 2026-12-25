@@ -766,6 +766,12 @@ def _admit_result(
         validate_approval_requirements(parameters, requirement, required=bool(parameters.get("controller_id")))
         from zf.runtime.workflow_registered_controller import check_workflow_version
         selected = catalog["registered_controllers"].get(parameters.get("controller_id"))
+        if selected and selected["topology"] == "light":
+            from zf.runtime.light_flow_contract import bind_light_checks
+            bound = bind_light_checks(parameters, requirement, state_dir)
+            if bound is not parameters:
+                admit_capabilities(bound, flow_family, catalog, requested_roles, requested_skills, requested_profiles)
+                parameters = bound
         kind = flow_family.removesuffix("Flow").lower()
         check_workflow_version(
             requirement, flow_family, selected["version"] if selected else catalog.get("project_version", ""),

@@ -131,8 +131,10 @@ test("Main Agent replays a reviewed board without dispatch and previews a scoped
     turns:[{turn_id:"seed-"+name,active:false,current_attempt_id:"attempt-"+name,created:"2026-12-15T01:00:00Z",
       state:"completed",answer:"Private answer",message:"Private question",interactions:[]}],
   }));
+  const proof = "artifact://artifact-version-" + "a".repeat(32);
+  const summary = "Reject duplicate refunds. [Combined test](" + proof + ") [Unknown](artifact://unknown)";
   const board={id:"board-run",phase:"reviewed",mode:"ask",goal:"Order safety",coordinator:"PM",verifier:"QA",
-    names:{PM:"PM",Dev:"Dev",QA:"QA"},summary:"Reject duplicate refunds.",reason:"",
+    names:{PM:"PM",Dev:"Dev",QA:"QA"},summary,reason:"",
     posts:[{number:1,sender:"Dev",target:"PM",stage:"coordinate",state:"answered",body:"Retry?",answer:"Check the ledger",
       decision:"guide",turn_id:"answer"},
       {number:2,sender:"PM",target:"QA",stage:"team_verify",state:"answered",body:"Check",verdict:"revise",answer:"Duplicate"},
@@ -146,7 +148,8 @@ test("Main Agent replays a reviewed board without dispatch and previews a scoped
     review_history:[
       {number:2,check_status:"failed",tree:"old-tree",verdict:"revise",owner:"Dev"},
       {number:3,review:2,found_at:"team_verify"},
-      {number:4,check_status:"passed",tree:"new-tree",verdict:"pass",retest_of:2}],
+      {number:4,stage:"team_verify",check_status:"passed",tree:"new-tree",verdict:"pass",retest_of:2,
+        artifact_ref:proof,digest:"sha256:"+"b".repeat(64)}],
     timeline:[{number:1,state:"running",at:10},...[1,2,3,4,5,6].map(number=>({number,state:"answered",at:10+2*number}))],
     progress:{turns_left:46,questions_left:7,authors:{Dev:{verified:true,pending:[],interventions_left:2,revisions_left:2}}}};
   await page.route("**/main-bot/overview*",route=>route.fulfill({json:{
@@ -182,8 +185,19 @@ test("Main Agent replays a reviewed board without dispatch and previews a scoped
     "Combined review revision #2",
     "Combined test · Passed · new-tree · Retest of #2",
   ]);
-  await id("board-summary").locator("summary").click();
+  await id("board-summary").locator(":scope > summary").click();
   await expect(id("swarm-final-review")).toHaveText("Final review passed #6 · @QA · Draft #5 · Awaiting human acceptance");
+  const evidence = id("swarm-evidence");
+  await expect(evidence).toHaveCount(1);
+  await expect(evidence).toContainText("Combined test");
+  await expect(id("board-summary").locator("a[href^='artifact:']")).toHaveCount(0);
+  await expect(id("board-summary").locator('[title^="Blocked URL"]')).toHaveCount(1);
+  await evidence.locator("summary").click();
+  await expect(evidence.getByRole("textbox", {name: "Evidence reference #4"})).toHaveValue(proof);
+  await expect(evidence.getByText("Passed", {exact:true})).toBeVisible();
+  await expect(evidence.getByText("new-tree", {exact:true})).toBeVisible();
+  await expect(evidence.getByText("sha256:"+"b".repeat(64), {exact:true})).toBeVisible();
+  await expect(evidence).toContainText("new-tree");
   await id("swarm-workflow").locator("summary").click();
   await expect(id("swarm-preview")).toBeDisabled();
   await id("swarm-workflow").locator("select").selectOption("general:scope");
@@ -193,7 +207,7 @@ test("Main Agent replays a reviewed board without dispatch and previews a scoped
   await id("swarm-preview").click();
   await expect.poll(()=>previews.length).toBe(1);
   expect(previews[0]).toMatchObject({route_id:"general:scope",config_digest:"pinned",
-    objective:"Order safety\n\nReject duplicate refunds.\n\nFinal review passed #6 · @QA · Draft #5 · Awaiting human acceptance\n\nSwarm board-run · final-turn"});
+    objective:"Order safety\n\n"+summary+"\n\nFinal review passed #6 · @QA · Draft #5 · Awaiting human acceptance\n\nSwarm board-run · final-turn"});
   expect(writes).toEqual([]);
   expect(errors).toEqual([]);
 });

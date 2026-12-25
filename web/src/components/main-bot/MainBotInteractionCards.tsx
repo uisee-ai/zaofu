@@ -119,9 +119,9 @@ function proposalDetailRows(item: MainBotActionProposalCardItem): Array<[string,
   if (templateId) rows.push(["Template", templateId]);
   if (typeof p.priority === "number") rows.push(["Priority", `P${p.priority}`]);
   const params = asRecord(p.parameters);
-  const scope = p.scope ?? params.scope;
+  const scope = item.action === "create-task" ? asRecord(p.contract).scope : p.scope ?? params.scope;
   const acceptance = p.acceptance ?? params.acceptance;
-  if (Array.isArray(scope) && scope.length) rows.push(["Scope", scope.join(", ")]);
+  if (Array.isArray(scope) && scope.length) rows.unshift(["Scope", scope.join(", ")]);
   if (Array.isArray(acceptance) && acceptance.length) rows.push(["Acceptance", acceptance.join(" · ")]);
   const paramKeys = Object.keys(params).filter(key => key !== "scope" && key !== "acceptance");
   if (paramKeys.length) {
@@ -453,6 +453,7 @@ export function MainBotInteractionCards({
   controller: MainBotInteractionController;
 }) {
   const { t } = useUiPreferences();
+  const l = useTeamText();
   const {
     askUserItems,
     proposalItems,
@@ -533,6 +534,9 @@ export function MainBotInteractionCards({
         const canPreview = isWf && onPreviewWorkflow && (text(prop.payload.route_id) || text(prop.payload.request_id));
         const impact = prop.action === "create-task" ? taskCreationImpact(prop.payload) : null;
         const rows = proposalDetailRows(prop);
+        if (impact && prop.payload.prepare_workflow && !rows.some(([label]) => label === "Scope")) {
+          rows.unshift(["Scope", l("未限定文件，轻量流程可能写入整个项目", "No file limit. A Light workflow may write across the project.")]);
+        }
         if (impact?.version) rows.unshift(["Workflow version", impact.version]);
         if (impact?.description) rows.unshift(["Execution mode", t(impact.description)]);
         const busy = busyKey === prop.key;

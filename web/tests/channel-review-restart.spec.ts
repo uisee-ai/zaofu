@@ -190,3 +190,23 @@ test("a newer synthesis or failed document verification never exposes approval",
   await expect(page.getByTestId("channel-consensus-control")).toHaveCount(0);
   expect(state.writes).toEqual([]);
 });
+
+test("a completed review offers a revision on the same thread without a restart", async ({page, request}) => {
+  const detail = fixture(true);
+  detail.discussions.main.state = "phase3_synthesis";
+  Object.assign(detail.discussion_attention.main, {
+    state: "ready", execution_state: "ready", reason: "synthesis_revision_requested", can_synthesize: true,
+  });
+  const state = await setup(page, request, detail);
+  await page.getByTestId("channel-flow-discussion").click();
+  const activity = page.getByTestId("channel-discussion-activity");
+  await expect(activity).toContainText("PRD 需修改");
+  await expect(activity).not.toContainText("评审尚未启动");
+  await activity.getByRole("button", { name: "按评审意见修订" }).click();
+  await expect.poll(() => state.writes.length).toBe(1);
+  expect(state.writes[0].payload).toMatchObject({
+    channel_id: channelId, thread_id: "main", source: "web-channel-synthesis",
+  });
+  expect(state.writes[0].payload).not.toHaveProperty("restart");
+  expect(state.errors).toEqual([]);
+});

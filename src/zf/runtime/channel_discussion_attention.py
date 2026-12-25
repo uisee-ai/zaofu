@@ -5,6 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 from zf.runtime.channel_contracts import discussion_engine_mode
+from zf.runtime.channel_review_rework import answered_draft, review_attention
+from zf.runtime.channel_synthesis_currentness import current_synthesis_consensus
 from zf.runtime.channel_question_gate import question_dedup_gate_state
 from zf.runtime.channel_member_proposals import pending_member_proposals
 from zf.runtime.channel_synthesis_lock import owner_revision_ready, retired_synthesis_reply_ids
@@ -145,9 +147,7 @@ def project_discussion_attention(
                 else channel.get("contributions") or []
             )
         )
-        consensus = channel["consensus"].get(thread_id)
-        if not isinstance(consensus, dict):
-            consensus = {}
+        consensus = current_synthesis_consensus(channel, thread_id)
 
         statuses = [str(item.get("status") or "") for item in replies]
         work_replies = [
@@ -216,7 +216,7 @@ def project_discussion_attention(
             and not owner_confirmed
         )
 
-        state, reason = _attention_state(
+        facts = dict(
             phase=phase,
             outcome=outcome,
             owner_questions=bool(visible_owner_questions),
@@ -232,22 +232,18 @@ def project_discussion_attention(
             owner_confirmed=owner_confirmed,
             open_questions=bool(open_questions),
         )
-        execution_state = _execution_state(
-            phase=phase,
-            outcome=outcome,
-            owner_questions=bool(visible_owner_questions),
-            question_consolidation_status=question_consolidation_status,
-            owner_confirmation_required=owner_confirmation_required,
-            has_replies=bool(replies),
-            running_replies=bool(active_replies),
-            queued_replies=bool(queued_replies),
-            failed_replies=failed_count,
-            synthesis_status=latest_synthesis_status,
-            has_synthesis=bool(syntheses),
-            consensus_reached=consensus_reached,
-            owner_confirmed=owner_confirmed,
-            open_questions=bool(open_questions),
-        )
+        state, reason = _attention_state(**facts)
+        execution_state = _execution_state(**facts)
+        if (phase in {"phase2_relay", "phase3_synthesis"} and not open_questions
+                and not question_consolidation_pending and not failed_count
+                and not consensus_reached and not owner_confirmed):
+            review = review_attention(consensus, active=bool(work_replies)) if consensus_is_current else None
+            if review:
+                state, reason = review
+                owner_confirmation_required = False
+                execution_state = state
+            elif not work_replies and not consensus_is_current and answered_draft(channel, thread_id):
+                state, reason, execution_state = "ready", "synthesis_answers_ready", "ready"
         attention_kind = (
             "consolidating"
             if question_consolidation_pending

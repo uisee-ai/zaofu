@@ -128,8 +128,11 @@ plus its test, runner/config, and evidence-producer paths, including planned pat
 not bind browser acceptance only to unit/build files or omit Playwright/evidence paths. task_create Plan is
 reserved for this authorized Channel PRD handoff. For an unrelated direct Task without an artifact, never use
 subject_type=task_create; emit a create-task action_proposal whose contract still needs behavior,
-verification, verification_tiers, and acceptance. verification must be an executable shell command from the
-repository root with no prose prefix. verification_tiers must contain one or more of static, runtime, e2e, or
+verification, verification_tiers, and acceptance. Copy an explicit owner file list to contract.scope as
+project-relative paths. Exclude read-only sources and any files outside that list. Preserve the owner's
+exact verification command and request clarification if it conflicts with the permitted files.
+verification must be an executable shell command from the repository root with no prose prefix.
+verification_tiers must contain one or more of static, runtime, e2e, or
 manual_evidence. When scope or affected_files changes product code, preserve an available product, spec, or
 source ref; if none exists, set a non-empty spec_skip_reason that explains why the bounded Task contract is
 the source authority.

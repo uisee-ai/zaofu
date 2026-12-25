@@ -95,3 +95,31 @@ def continue_question_reviews(
             if (event and review.get("thread_id") == thread and review.get("status") == "pending"
                     and review.get("dedup_request_id") == dedup):
                 react_channel_cross_review_requested(host, event)
+
+
+def continue_answered_draft(service: Any, event: Any) -> None:
+    """Deliver a revision only after the last answer to this specific PRD."""
+    from zf.runtime.channel_review_rework import answered_draft
+    from zf.runtime.channel_synthesis_reactor import react_channel_synthesis_requested
+
+    channel_id, thread = event.payload["channel_id"], event.payload["thread_id"]
+    channel = project_channel(service.state_dir, channel_id) or {}
+    if channel.get("status") != "open" or not answered_draft(channel, thread, answer_id=event.id):
+        return
+    attention = channel["discussion_attention"][thread]
+    if attention["reason"] != "synthesis_answers_ready" or not attention["can_synthesize"]:
+        return
+    changes = advance_discussion(
+        service.state_dir, service.writer, channel_id=channel_id, thread_id=thread,
+        config=service.config, project_root=service.project_root, source=service.surface, answer_event_id=event.id,
+    )
+    if "channel.synthesis.requested" not in changes:
+        return
+    host = SimpleNamespace(state_dir=service.state_dir, event_log=service.writer.event_log,
+                           event_writer=service.writer, project_root=service.project_root,
+                           config=service.config, openclaw_client=service.openclaw_client)
+    request = next(e for e in reversed(host.event_log.read_all())
+                   if e.type == "channel.synthesis.requested" and e.causation_id == event.id
+                   and e.payload.get("channel_id") == channel_id
+                   and e.payload.get("thread_id") == thread)
+    react_channel_synthesis_requested(host, request)

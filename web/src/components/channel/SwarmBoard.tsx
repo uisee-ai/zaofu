@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { MarkdownText } from "../agent-session/MarkdownText";
+import { SwarmEvidenceSummary } from "./SwarmEvidenceSummary";
 import { mbFetch } from "../../api/mainBotClient";
 import { teamRequestId, useTeamText } from "../main-bot/useAgentTeam";
 import type { OpenWorkflow } from "../main-bot/SwarmLinks";
@@ -27,7 +27,7 @@ export type Post = {
 export type Board = {
   final_review?: {draft:number; review:number; verdict:"pass"; reviewer:string; version:string; versions:Record<string,string>};
   review_history?: {found_at?:string; stage:string; number:number; state:string; owner?:string; review?:number;
-    reviewer?:string; verdict?:string; check_status?:string; tree?:string; retest_of?:number; superseded?:boolean}[];
+    artifact_ref?:string; digest?:string; reviewer?:string; verdict?:string; check_status?:string; tree?:string; retest_of?:number; superseded?:boolean}[];
   revision?:number; verified?:Record<string,string>; models?:Record<string,string>; retired?:string[];
   quality?:boolean; clarification?:{question:string;version:string;number:number};
   pause?:{kind:string;member:string;number:number;turn:string;at?:number;retry_after?:number};
@@ -275,7 +275,7 @@ export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, updat
         {board.phase==="reviewed" && board.summary && <details className="zs-summary" data-testid="board-summary">
           <summary><FileText size={16}/>{l("查看完整交付","Read full delivery")}<ChevronDown size={15}/></summary>
           {board.final_review && <p data-testid="swarm-final-review">{reviewReceipt(board,l)}</p>}
-          <MarkdownText content={board.summary}/>
+          <SwarmEvidenceSummary board={board}/>
         </details>}
         <div className="zs-actions">
         {board.phase==="reviewed" && enabled && !swarm.archived && onWorkflow &&

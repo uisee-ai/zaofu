@@ -488,6 +488,9 @@ def normalize_action_proposal(
         contract = payload.get("contract")
         if payload.get("execution_mode") == "workflow" and isinstance(contract, dict):
             from zf.runtime.workflow_registered_controller import workflow_version_quotes
+            from zf.web.task_proposal_bounds import bind_owner_limits
+
+            conflict = bind_owner_limits(contract, user_message)
             versions = workflow_version_quotes(user_message)
             if len(versions) > 1:
                 conflict = "Multiple workflow versions were mentioned. Confirm one version before creating the task."
