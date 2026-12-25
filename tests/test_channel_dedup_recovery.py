@@ -192,3 +192,75 @@ def test_last_frozen_web_turn_starts_consolidation_without_a_nudge(tmp_path, mon
     assert channel["discussions"]["main"]["state"] == "phase2_relay"
     assert len(channel["question_dedup_requests"]) == 1
     assert len(channel["reply_requests"]) == 2
+
+
+@pytest.mark.parametrize("stale", [True, False])
+def test_web_synthesis_repair_and_review_are_scoped_and_idempotent(tmp_path, monkeypatch, stale):
+    from zf.runtime.channel_synthesis_reactor import react_channel_synthesis_repair_requested
+    from zf.runtime.channel_web_reviews import continue_question_reviews
+
+    monkeypatch.setattr("zf.runtime.channel_message_ingress.dispatch_channel_replies_background", lambda **kw: None)
+    config = ZfConfig(project=ProjectConfig(name="review", state_dir=str(tmp_path)))
+    runtime = Orchestrator(tmp_path, config, TmuxTransport(TmuxSession(session_name="test", dry_run=True)))
+    writer = runtime.event_writer
+    common = {"channel_id": "ch-recovery", "thread_id": "main", "source": "web"}
+
+    def emit(kind, **body):
+        return writer.emit(kind, actor="test", payload={**common, **body})
+
+    emit("channel.created", name="Review")
+    emit("channel.member.added", member_id="synth", member_type="provider_agent",
+         provider="fake", backend="fake", permissions=["read", "message", "summarize"])
+    emit("channel.discussion.started", roster=["synth", "arch"], synthesizer="synth",
+         requirement_message_id="brief")
+    emit("channel.discussion.phase.changed", phase="phase3_synthesis")
+    emit("channel.member.added", member_id="arch", member_type="provider_agent",
+         provider="fake", backend="fake", permissions=["read", "message"])
+    emit("channel.synthesis.requested", request_id="s-1", target_member_id="synth")
+    turn = dict(request_id="reply-1", message_id="start", target_member_id="synth")
+    emit("channel.agent.reply.requested", **turn)
+    result = emit("channel.agent.reply.completed", **turn)
+    repair = writer.emit("channel.synthesis.repair.requested", actor="test", causation_id=result.id,
+        payload={**common, "request_id": "s-1", "repair_id": "repair-1", "repair_revision": 1,
+                 "target_member_id": "synth", "contract_error": "invalid revision",
+                 "source_reply_event_id": result.id})
+
+    def resume(request_id, source="web"):
+        continue_question_reviews(
+            state_dir=runtime.state_dir, writer=writer, channel_id="ch-recovery",
+            completed=[request_id], source=source, project_root=tmp_path,
+            config=runtime.config, openclaw_client=None,
+        )
+
+    def outgoing():
+        return [e.payload for e in runtime.event_log.read_all()
+                if e.type == "channel.agent.reply.requested" and e.payload["request_id"] != "reply-1"]
+
+    if stale:
+        emit("channel.synthesis.requested", request_id="s-2", target_member_id="synth")
+        resume("reply-1")
+        assert not outgoing()
+        return
+    resume("foreign")
+    assert not outgoing()
+    resume("reply-1")
+    assert len(outgoing()) == 1
+    react_channel_synthesis_repair_requested(runtime, repair)
+    resume("reply-1")
+    [request] = outgoing()
+    fixed = emit("channel.agent.reply.completed", request_id=request["request_id"],
+                 message_id=request["message_id"], target_member_id="synth")
+    from zf.runtime.channel_contract_artifacts import persist_channel_contract
+
+    doc = persist_channel_contract(tmp_path, channel_id="ch-recovery", thread_id="main",
+        identity="s-1", kind="synthesis", body={"markdown": "# Latest revision"},
+        created_by="synth", source_event_id=fixed.id)
+    artifact = {"artifact_ref": doc["ref"], "artifact_digest": doc["sha256"]}
+    proposal = writer.emit("channel.synthesis.proposed", actor="test", causation_id=fixed.id,
+        payload={**common, "request_id": "s-1", **artifact})
+    writer.emit("channel.consensus.proposed", actor="synth", causation_id=proposal.id,
+        payload={**common, "proposed_by": "synth", "required_signers": ["synth", "arch"],
+                 **artifact})
+    for _ in range(2):
+        resume(request["request_id"], "runtime")
+    assert [r["target_member_id"] for r in outgoing()] == ["synth", "arch"]

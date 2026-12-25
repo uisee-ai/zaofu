@@ -174,7 +174,7 @@ export function presentChannelDiscussionAttention(
       };
     }
     return {
-      label: "Waiting for review",
+      label: attention.state === "needs_input" ? "Needs input" : "Waiting for review",
       summary: `Owner decision blocks ${transition}`,
       tone: "warning",
       action: "result",

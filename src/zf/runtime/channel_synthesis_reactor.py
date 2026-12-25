@@ -13,6 +13,7 @@ from zf.runtime.channel_adaptive_round_reactor import (
 from zf.runtime.channel_router import route_channel_message
 from zf.runtime.channel_sidecar import channel_message_event_payload
 from zf.runtime.channel_projection import project_channel
+from zf.runtime.channel_synthesis_currentness import retired_synthesis_input
 from zf.runtime.channel_synthesis_lock import synthesis_request_in_flight
 
 
@@ -102,6 +103,11 @@ def react_channel_synthesis_repair_requested(
     host,
     event: ZfEvent,
 ) -> None:
+    with locked_path(_intent_lock(host, event)):
+        _route_synthesis_repair(host, event)
+
+
+def _route_synthesis_repair(host, event: ZfEvent) -> None:
     payload = event.payload if isinstance(event.payload, dict) else {}
     channel_id = str(
         payload.get("channel_id") or event.correlation_id or ""
@@ -110,6 +116,14 @@ def react_channel_synthesis_repair_requested(
     repair_id = str(payload.get("repair_id") or "")
     target_member_id = str(payload.get("target_member_id") or "")
     if not channel_id or not synthesis_request_id or not repair_id or not target_member_id:
+        return
+    channel = project_channel(host.state_dir, channel_id) or {}
+    if channel.get("status") != "open" or retired_synthesis_input(
+        host.event_log.read_all(), channel, channel_id,
+        {"thread_id": payload.get("thread_id"), "refs": {
+            "synthesis_request_id": synthesis_request_id, "synthesis_repair_id": repair_id,
+        }},
+    ):
         return
     message = _message_for_ref(
         host,
@@ -170,16 +184,6 @@ def react_channel_synthesis_repair_requested(
             correlation_id=channel_id,
             payload=message_payload,
         )
-    message_id = str((message.payload or {}).get("message_id") or "")
-    for prior in host.event_log.read_all():
-        prior_payload = (
-            prior.payload if isinstance(prior.payload, dict) else {}
-        )
-        if (
-            prior.type == "channel.agent.reply.requested"
-            and str(prior_payload.get("message_id") or "") == message_id
-        ):
-            return
     _route_runtime_message(host, event, message)
 
 
@@ -352,6 +356,11 @@ def react_channel_consensus_proposed(
     host,
     event: ZfEvent,
 ) -> None:
+    with locked_path(_intent_lock(host, event)):
+        _route_consensus_reviews(host, event)
+
+
+def _route_consensus_reviews(host, event: ZfEvent) -> None:
     payload = event.payload if isinstance(event.payload, dict) else {}
     channel_id = str(
         payload.get("channel_id") or event.correlation_id or ""

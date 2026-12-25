@@ -1,4 +1,4 @@
-"""Continue existing Channel question reviews after a background Web reply."""
+"""Continue existing Channel review and repair intents after a background Web reply."""
 
 from pathlib import Path
 from types import SimpleNamespace
@@ -8,7 +8,35 @@ from zf.core.events import EventWriter
 from zf.runtime.channel_dedup_recovery import resume_unstarted_question_dedup
 from zf.runtime.channel_discussion import advance_discussion
 from zf.runtime.channel_projection import project_channel
-from zf.runtime.channel_synthesis_reactor import react_channel_cross_review_requested
+from zf.runtime.channel_synthesis_currentness import current_synthesis_consensus
+from zf.runtime.channel_synthesis_reactor import (
+    react_channel_consensus_proposed,
+    react_channel_cross_review_requested,
+    react_channel_synthesis_repair_requested,
+)
+
+
+def _continue_synthesis(host, channel, thread, replies):
+    latest = next((row for row in reversed(channel["synthesis_requests"])
+                   if row["thread_id"] == thread), {})
+    if latest.get("status") not in {"repair_requested", "proposed"}:
+        return
+    events = {e.id: e for e in host.event_log.read_all()}
+    if latest["status"] == "repair_requested":
+        repair = events.get(latest["event_id"])
+        if (repair and repair.type == "channel.synthesis.repair.requested"
+                and repair.causation_id in replies
+                and repair.payload.get("source_reply_event_id") == repair.causation_id
+                and replies[repair.causation_id] == latest["target_member_id"]):
+            react_channel_synthesis_repair_requested(host, repair)
+        return
+    synthesis = events.get(latest.get("synthesis_event_id"))
+    consensus = current_synthesis_consensus(channel, thread)
+    proposal = events.get(consensus.get("proposed_event_id"))
+    if (synthesis and synthesis.causation_id in replies and proposal
+            and proposal.causation_id == synthesis.id and consensus.get("status") == "proposed"
+            and latest.get("artifact_digest") and latest["artifact_digest"] == consensus.get("artifact_digest")):
+        react_channel_consensus_proposed(host, proposal)
 
 
 def continue_question_reviews(
@@ -24,8 +52,13 @@ def continue_question_reviews(
                            project_root=project_root, config=config, openclaw_client=openclaw_client)
     turns = [r for r in channel["reply_requests"]
              if r.get("status") == "completed" and r.get("request_id") in completed]
+    threads = {r.get("thread_id") or "main" for r in turns}
+    for thread in threads:
+        _continue_synthesis(host, channel, thread, {
+            r["event_id"]: r["target_member_id"] for r in turns if r["thread_id"] == thread
+        })
     if source == "web":
-        for thread in {r.get("thread_id") or "main" for r in turns}:
+        for thread in threads:
             session = channel["discussions"].get(thread) or {}
             if not any(q.get("thread_id") == thread and q.get("status") == "open"
                        for q in channel.get("open_questions") or []):

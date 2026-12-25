@@ -39,7 +39,13 @@ export function channelFlow(detail: ChannelDetail | null, threadId: string, deli
   const synthesisRequests = (detail?.synthesis_requests ?? []).filter((row) => inThread(row, threadId));
   const synthesisRequest = synthesisRequests.at(-1);
   const superseded = Boolean(synthesisRequest && latest && synthesisRequest.synthesis_event_id !== latest.event_id);
-  const ready = !superseded && canonical.ready && artifactRef === canonical.artifactRef
+  const repair = synthesisRequest?.status === "repair_requested" ? synthesisRequest : undefined;
+  const repairProgress = repair ? {
+    attempt: Number(repair.repair_revision || 0), limit: Number(repair.max_repair_attempts || 0),
+    error: flowText(repair.contract_error), since: flowText(repair.ts),
+    running: detail?.discussion_attention?.[threadId]?.execution_state === "running",
+  } : undefined;
+  const ready = !repairProgress && !superseded && canonical.ready && artifactRef === canonical.artifactRef
     && digest(artifactDigest) === digest(canonical.artifactDigest)
     && revision === canonical.revision && questionCount === 0;
   const receipts = (detail?.result_receipts ?? []).filter((row) => inThread(row, threadId));
@@ -104,7 +110,7 @@ export function channelFlow(detail: ChannelDetail | null, threadId: string, deli
   const generationError = ["blocked", "failed"].includes(flowText(synthesisRequest?.status))
     ? flowText(synthesisRequest?.reason) || flowText(synthesisRequest?.contract_error) || "PRD generation failed"
     : "";
-  const generating = (attention?.kernel_phase || discussion?.state) === "phase3_synthesis"
+  const generating = Boolean(repairProgress) || (attention?.kernel_phase || discussion?.state) === "phase3_synthesis"
     && attention?.execution_state === "running"
     && !["proposed", "blocked", "failed", "cancelled"].includes(flowText(synthesisRequest?.status));
   const prdStatus = generating ? "Generating" : !artifactRef ? "Not generated" : ready ? "Ready"
@@ -121,7 +127,8 @@ export function channelFlow(detail: ChannelDetail | null, threadId: string, deli
     : planning?.status === "failed" ? "Failed" : "Unknown";
   const reviewingPrd = Boolean(artifactRef && currentConsensus && !generating
     && (attention?.kernel_phase || discussion?.state) === "phase3_synthesis");
-  const current: ChannelFlowNode = questionCount || (activeDiscussion && !reviewingPrd) ? "discussion"
+  const current: ChannelFlowNode = questionCount ? "discussion" : repairProgress ? "prd"
+    : activeDiscussion && !reviewingPrd ? "discussion"
     : workflows.length || workflowPlans.length || (planning?.status && planningTask === "workflow") ? "workflow"
     : tasks.length || taskPlans.length || planning?.status ? "task"
     : artifactRef ? "prd" : hasDiscussion ? "discussion" : "requirement";
@@ -140,7 +147,7 @@ export function channelFlow(detail: ChannelDetail | null, threadId: string, deli
   };
   return { canonical, currentConsensus: currentConsensus ? consensus : undefined, superseded, artifactRef, artifactDigest, revision, ready, latest, requirements, inputs,
     openQuestions, questionCount, tasks, workflows, current, statuses, complete, plans: [...taskPlans, ...workflowPlans],
-    hasArtifact: Boolean(artifactRef), generationError, inputsById, isSynthesis, currentFailure, loading: !detail };
+    hasArtifact: Boolean(artifactRef), generationError, repairProgress, inputsById, isSynthesis, currentFailure, loading: !detail };
 }
 export type ChannelFlow = ReturnType<typeof channelFlow>;
 

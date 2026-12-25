@@ -120,6 +120,11 @@ const waitingView = presentChannelDiscussionAttention(waiting);
 assert(waitingView.label === "Waiting for you", "idle owner gate becomes explicit waiting state");
 assert(waitingView.actionLabel === "Answer 2", "waiting state presents a bounded decision action");
 
+const ownerReview = presentChannelDiscussionAttention(attention("needs_input", {
+  attention_kind: "review", execution_state: "ready", blocks_transition: "consensus",
+}));
+assert(ownerReview.label === "Needs input" && ownerReview.action === "result", "owner review requires action");
+
 const ready = attention("ready", { can_synthesize: true });
 const readyView = presentChannelDiscussionAttention(ready);
 assert(readyView.label === "Ready", "ready state does not expose the kernel phase");

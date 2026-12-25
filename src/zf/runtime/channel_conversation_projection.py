@@ -235,6 +235,7 @@ def project_channel_conversation(
             {key: row[key] for key in (
                 "thread_id", "request_id", "repair_id", "recovery_reply_id",
                 "synthesis_event_id", "status", "reason", "contract_error",
+                "repair_revision", "max_repair_attempts", "ts",
             )
              if key in row}
             for row in _compact_rows(detail.get("synthesis_requests"), limit=8)

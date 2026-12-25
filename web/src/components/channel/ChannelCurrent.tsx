@@ -22,9 +22,11 @@ export function ChannelCurrent({flow, expanded, toggle, open, decide, plan, erro
   const node=flow.current;
   const stage=flow.statuses[node];
   const planning=flow.ready && flow.statuses.task==="Ready to plan";
-  const review=flow.plans.length>0;
+  const repair=flow.repairProgress;
+  const review=!repair && flow.plans.length>0;
   const label=error ? l("交付状态不可用","Delivery unavailable")
     : flow.questionCount ? l(flow.questionCount+" 项待确认",flow.questionCount+" to review")
+    : repair ? l("PRD 修复","PRD repair")+(repair.limit ? " "+repair.attempt+"/"+repair.limit : "")
     : review ? l("查看计划","Review plan")
     : planning ? l("已确认 · 规划任务","Ready · Plan tasks")
     : node==="requirement" ? ""

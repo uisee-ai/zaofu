@@ -1078,6 +1078,22 @@ test("completed transport does not hide rejected or pending formal review", asyn
   await expect(page.getByText("All requested agent replies have settled.", { exact: true })).toHaveCount(0);
 });
 
+test("a pending repair shows its budget, reason and next step without another action", async ({ page, request }) => {
+  const detail = fixture();
+  detail.synthesis_requests = [{ thread_id: "main", request_id: "s", repair_id: "r1",
+    status: "repair_requested", repair_revision: 1, max_repair_attempts: 2,
+    contract_error: "missing heading", ts: new Date().toISOString() }];
+  Object.assign(detail.discussion_attention.main, {state: "blocked", kernel_phase: "phase3_synthesis",
+    execution_state: "waiting", owner_question_count: 0});
+  const state = await setup(page, request, detail);
+  await page.getByTestId("channel-flow-prd").click();
+  const repair = page.getByTestId("channel-prd-repair");
+  for (const text of ["1/2", "Waiting", "missing heading", "start the project runtime"]) {
+    await expect(repair).toContainText(text);
+  }
+  expect(state.writes).toEqual([]);
+});
+
 test("PRD preview reports current synthesis without suggesting another trigger", async ({ page, request }) => {
   const detail = fixture();
   Object.assign(detail.discussion_attention.main, { state: "running", execution_state: "running", kernel_phase: "phase3_synthesis", owner_question_count: 0 });
