@@ -7,7 +7,7 @@ from typing import Any
 
 from zf.core.state.task_attempts import TaskAttemptStore
 from zf.runtime.artifact_input_index import load_attempt_source_manifest
-from zf.runtime.artifact_input_lifecycle import input_lifecycle
+from zf.runtime.artifact_input_lifecycle import candidate_contract_reader, input_lifecycle
 from zf.runtime.call_result_envelope import canonical_json_sha256
 from zf.runtime.fanout_identity import fanout_current_status
 from zf.runtime.reader_input_dispatch import reader_input_dispatch_matches
@@ -70,9 +70,13 @@ def reader_work_record_binding(
             or any(manifest.get(k) != operation.get(k) for k in ("workflow_run_id", "task_id"))
             or manifest.get("task_map_generation", "") != operation.get("task_map_generation", "")
             or not reader_input_dispatch_matches(operation, manifest, events)
-            or input_lifecycle(manifest, events, state_dir=state_dir)["requires_rebind"]):
+            or (lifecycle := input_lifecycle(manifest, events, state_dir=state_dir))["requires_rebind"]):
         raise ValueError("Reader checkpoint inputs require controlled rebind")
-    if request.get("output_profile_id") == "candidate-verify":
+    # A current package-bound Verify has already proved either its frozen
+    # contract or its Light member binding. Unpackaged readers still need a freeze.
+    if request.get("output_profile_id") == "candidate-verify" and not (
+            lifecycle["status"] == "current"
+            and candidate_contract_reader(manifest.get("handoff_authority_contract") or {})):
         from zf.runtime.candidate_currentness import candidate_currentness_issues
         identity = request.get("result_identity") or {}
         if candidate_currentness_issues(state_dir, events, identity=identity,

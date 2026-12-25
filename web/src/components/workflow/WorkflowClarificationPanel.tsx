@@ -50,6 +50,8 @@ export function WorkflowClarificationPanel({
     setAcceptance(asStringArray(requirement.acceptance).join("\n"));
     setConstraints(asStringArray(requirement.constraints).join("\n"));
     setEditing(false);
+    setCustomAnswer(false);
+    setCustomTarget(null);
   }, [requestId, requirement.revision]);
   const openQuestions = asStringArray(request.open_questions ?? requirement.open_questions);
   const offer = focused && openQuestions.length === 1 ? detail.input_confirmation : null;
@@ -185,10 +187,10 @@ export function WorkflowClarificationPanel({
           <div className="wf-confirm-row">
             <Folder size={18} aria-hidden="true" />
             <div>
-              <strong>{customTarget !== null ? t("项目内的目标目录", "Target directory in this project")
+              <strong>{customTarget !== null || offer.target !== "." ? t("项目内的目标目录", "Target directory in this project")
                 : t("当前项目根目录", "Current project root")}</strong>
               {customTarget !== null ? <input aria-label={t("目标目录", "Target root")} autoFocus value={customTarget}
-                disabled={!!busyAction} onChange={e => setCustomTarget(e.target.value)} /> : <code>{offer.project}/</code>}
+                disabled={!!busyAction} onChange={e => setCustomTarget(e.target.value)} /> : <code>{offer.project}/{offer.target === "." ? "" : offer.target}</code>}
             </div>
             <button type="button" disabled={!!busyAction} onClick={() => {
               setCustomTarget(customTarget === null ? offer.target : null);

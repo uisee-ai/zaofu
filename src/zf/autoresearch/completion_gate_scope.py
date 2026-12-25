@@ -46,3 +46,140 @@ def gate_matches_completion(gate: ZfEvent, done: ZfEvent, *, aliases: dict[str, 
         done.payload.get(k) and body.get(k) == done.payload[k]
         for k in ("workflow_run_id", "task_map_generation")
     )
+
+
+class ParentSettlement:
+    """Track the kernel's run-level proof for one admitted workflow container."""
+
+    def __init__(self, accepted: ZfEvent):
+        self.parent = accepted.task_id
+        self.run_id = accepted.payload.get("workflow_run_id") or accepted.payload.get("run_id")
+        self.goal_id = accepted.payload.get("goal_id")
+        self.light_contract = (accepted.payload.get("run_contract_digest")
+                               if accepted.payload.get("topology") == "light" else None)
+        self.pending: ZfEvent | None = None
+        self.verify: ZfEvent | None = None
+        self.judge: ZfEvent | None = None
+        self.goal: ZfEvent | None = None
+        self.doc: ZfEvent | None = None
+
+    def _light_goal(self, event: ZfEvent) -> bool:
+        """Light can admit a report before publishing its compatibility Judge event."""
+        data = event.payload
+        if not self.verify or not self.light_contract:
+            return False
+        verified = self.verify.payload
+        return bool(
+            data.get("verification_batch_event_id") == self.verify.id
+            and self.light_contract == verified.get("run_contract_digest") == data.get("run_contract_digest")
+            and data.get("task_map_generation")
+            and data["task_map_generation"] == verified.get("task_map_generation")
+            and data.get("source_event_id")
+            and data.get("product_acceptance_required") is False
+            and data.get("product_acceptance_verdict") == ""
+        )
+
+    def _light_judge(self, event: ZfEvent) -> bool:
+        if not self.goal or not self._light_goal(self.goal):
+            return False
+        data, goal = event.payload, self.goal.payload
+        return (
+            data.get("authority") == "compat_projection"
+            and event.causation_id == data.get("source_event_id") == goal["source_event_id"]
+            and data.get("task_map_generation") == goal["task_map_generation"]
+            and data.get("product_acceptance_required") is False
+            and data.get("product_acceptance_verdict") == ""
+            and data.get("goal_id") == self.goal_id
+            and data.get("target_commit") == goal["target_commit"]
+            and data.get("verdict") == "passed" and data.get("status") == "completed"
+        )
+
+    def _terminal_link(self, event: ZfEvent) -> bool:
+        data = event.payload
+        return bool(
+            self.goal and event.task_id == self.parent and event.origin == "kernel"
+            and data.get("task_id", self.parent) == self.parent
+            and data.get("run_id", self.run_id) == self.run_id
+            and data.get("source") == "workflow_run_terminal"
+            and data.get("workflow_run_id") == self.run_id
+            and data.get("trigger_event") == self.goal.type
+            and data.get("trigger_event_id") == self.goal.id
+        )
+
+    def confirmed_move(self, receipt: ZfEvent) -> str | None:
+        """The kernel writes this task-specific receipt after the status change."""
+        refs = receipt.payload.get("evidence_refs")
+        if (self.pending and self.goal and self._terminal_link(receipt)
+                and receipt.causation_id == self.pending.id
+                and isinstance(refs, list) and self.goal.id in refs):
+            move_id = self.pending.id
+            self.pending = self.goal = self.judge = self.verify = None
+            return move_id
+        return None
+
+    def observe(self, event: ZfEvent, task_id: str) -> bool:
+        """Match a parent move and defer Light settlement until its receipt."""
+        if event.origin != "kernel":
+            return False
+        payload = event.payload
+        if not self.run_id or any(
+            payload.get(k) and payload[k] != self.run_id for k in ("workflow_run_id", "run_id")
+        ):
+            return False
+        if not task_id:
+            if event.type in {"test.passed", "judge.passed", "run.goal.completed"}:
+                self.pending = None
+            if event.type in {"candidate.ready", "test.failed", "verify.failed", "judge.failed",
+                              "run.goal.failed", "run.goal.blocked"}:
+                self.pending = self.verify = self.judge = self.goal = self.doc = None
+                return False
+            target = payload.get("target_commit")
+            if event.type == "test.passed":
+                self.verify = event if target and payload.get("status") == "completed" else None
+                self.judge = self.goal = self.doc = None
+            elif event.type == "judge.passed":
+                if self._light_judge(event):
+                    self.judge = event
+                    return False
+                self.goal = self.doc = None
+                self.judge = event if (
+                    self.verify and target == self.verify.payload.get("target_commit")
+                    and payload.get("goal_id") == self.goal_id
+                    and payload.get("verdict") == "passed"
+                    and payload.get("status", "completed") == "completed"
+                    and payload.get("product_acceptance_verdict", "passed") == "passed"
+                ) else None
+            elif event.type == "run.goal.completed":
+                self.doc = None
+                self.goal = event if (
+                    self.verify and target == self.verify.payload.get("target_commit")
+                    and target == payload.get("verified_target_commit") == payload.get("candidate_head_commit", target)
+                    and payload.get("verification_batch_event_id", self.verify.id) == self.verify.id
+                    and payload.get("goal_id") == self.goal_id
+                    and ((self.judge and payload.get("product_acceptance_verdict") == "passed")
+                         or (self.judge is None and self._light_goal(event)))
+                ) else None
+            return False
+
+        if not self.goal or task_id != self.parent or payload.get("task_id", task_id) != task_id:
+            return False
+        if event.type == "task.doc.updated":
+            self.doc = event if payload.get("source_event") == self.goal.type else None
+        if event.type != "task.status_changed" or payload.get("to") != "done":
+            return False
+        if any(payload.get(k) and payload[k] != self.goal.payload.get(k)
+               for k in ("goal_id", "target_commit", "task_map_generation", "candidate_generation")):
+            self.pending = self.goal = self.doc = None
+            return False
+        if self._light_goal(self.goal):
+            if self.judge and self._terminal_link(event) and event.causation_id == self.goal.id:
+                self.pending = event
+            return False
+        # EventWriter links the move to the preceding task-local projection,
+        # not to the run-scoped terminal, which has no task ID.
+        valid = (
+            payload.get("source") == "reactor_move" and payload.get("trigger_event") == self.goal.type
+            and (event.causation_id == self.goal.id or (self.doc is not None and event.causation_id == self.doc.id))
+        )
+        self.goal = self.doc = None
+        return valid

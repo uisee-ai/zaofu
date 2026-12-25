@@ -153,6 +153,60 @@ def synthesize_light_task_map(
     }
 
 
+def _bound_light_task_map(
+    *, config: Any, metadata: dict[str, Any], state_dir: Path, flow_kind: str, pdd_id: str,
+    payload: dict[str, Any], workflow_refs: dict[str, Any], task_store: Any, task_id: str,
+) -> dict[str, Any]:
+    """Use identical matrix, command and Task inheritance rules at preview and entry."""
+    ready_plan_ports = _ready_matrix_plan_ports(
+        workflow_refs,
+        state_dir=state_dir,
+    )
+    objective_ref = str(
+        payload.get("requirement_spec_ref")
+        or payload.get("objective_ref")
+        or payload.get("prd_ref")
+        or payload.get("issue_ref")
+        or metadata.get("objective_ref")
+        or metadata.get("prd_ref")
+        or metadata.get("issue_ref")
+        or ""
+    )
+    task_map = synthesize_light_task_map(
+        pdd_id=pdd_id,
+        objective=str(payload.get("objective") or payload.get("reason") or ""),
+        prd_ref=str(
+            payload.get("prd_ref") or metadata.get("prd_ref") or ""
+        ),
+        objective_ref=objective_ref,
+        target_root=str(
+            payload.get("target_root") or metadata.get("target_root") or ""
+        ),
+        workflow_refs=workflow_refs,
+        verification_commands=[
+            *_workflow_task_verification_commands(task_store, task_id.strip()),
+            *_light_verification_commands(config=config, workflow_refs=workflow_refs, state_dir=state_dir),
+        ],
+        flow_kind=flow_kind,
+        ready_plan_ports=ready_plan_ports,
+    )
+    from zf.runtime.light_flow_contract import inherit_integration_requirement, inherit_light_task_contract
+
+    source_refs = workflow_refs.get("source_refs") or {}
+    if source_refs.get("integration_review") and not source_refs.get("task_contract_digest"):
+        inherit_integration_requirement(task_map, state_dir=state_dir, payload=payload)
+        if task_map.get("feature_id"):
+            workflow_refs["feature_id"] = task_map["feature_id"]
+    else:
+        inherit_light_task_contract(
+            task_map, task_store=task_store,
+            task_id=task_id,
+            source_refs=source_refs,
+            request_id=str(payload.get("request_id") or workflow_refs.get("workflow_run_id") or ""),
+        )
+    return task_map
+
+
 def maybe_synthesize_light_task_map(
     *,
     event: ZfEvent,
@@ -226,61 +280,12 @@ def maybe_synthesize_light_task_map(
     objective = str(payload.get("objective") or payload.get("reason") or "")
     workflow_refs = _workflow_refs_from_payload(payload, state_dir=state_dir)
     workflow_refs.setdefault("workflow_run_id", workflow_run_id)
-    ready_plan_ports = _ready_matrix_plan_ports(
-        workflow_refs,
-        state_dir=state_dir,
-    )
-    objective_ref = str(
-        payload.get("requirement_spec_ref")
-        or payload.get("objective_ref")
-        or payload.get("prd_ref")
-        or payload.get("issue_ref")
-        or metadata.get("objective_ref")
-        or metadata.get("prd_ref")
-        or metadata.get("issue_ref")
-        or ""
-    )
-    task_map = synthesize_light_task_map(
-        pdd_id=pdd_id,
-        objective=objective,
-        prd_ref=str(
-            payload.get("prd_ref") or metadata.get("prd_ref") or ""
-        ),
-        objective_ref=objective_ref,
-        target_root=str(
-            payload.get("target_root") or metadata.get("target_root") or ""
-        ),
-        workflow_refs=workflow_refs,
-        verification_commands=_dedupe_strings([
-            *_workflow_task_verification_commands(
-                event=event,
-                payload=payload,
-                task_store=task_store,
-            ),
-            *_light_verification_commands(
-                config=config,
-                workflow_refs=workflow_refs,
-                state_dir=state_dir,
-            ),
-        ]),
-        flow_kind=flow_kind,
-        ready_plan_ports=ready_plan_ports,
-    )
-    from zf.runtime.light_flow_contract import inherit_integration_requirement, inherit_light_task_contract
-
     try:
-        source_refs = workflow_refs.get("source_refs") or {}
-        if source_refs.get("integration_review") and not source_refs.get("task_contract_digest"):
-            inherit_integration_requirement(task_map, state_dir=state_dir, payload=payload)
-            if task_map.get("feature_id"):
-                workflow_refs["feature_id"] = task_map["feature_id"]
-        else:
-            inherit_light_task_contract(
-                task_map, task_store=task_store,
-                task_id=str(event.task_id or payload.get("task_id") or ""),
-                source_refs=source_refs,
-                request_id=str(payload.get("request_id") or workflow_run_id),
-            )
+        task_map = _bound_light_task_map(
+            config=config, metadata=metadata, state_dir=state_dir, flow_kind=flow_kind, pdd_id=pdd_id,
+            payload=payload, workflow_refs=workflow_refs, task_store=task_store,
+            task_id=str(event.task_id or payload.get("task_id") or ""),
+        )
     except ValueError as exc:
         prior = next((item for item in events if item.type == "run.goal.blocked"
                       and item.causation_id == event.id
@@ -503,16 +508,8 @@ def light_anchor_verification(config: Any) -> str:
     return checks[0] if checks else "python3 -m pytest -q"
 
 
-def _workflow_task_verification_commands(
-    *,
-    event: ZfEvent,
-    payload: dict[str, Any],
-    task_store: Any | None,
-) -> list[str]:
-    if task_store is None:
-        return []
-    task_id = str(event.task_id or payload.get("task_id") or "").strip()
-    if not task_id:
+def _workflow_task_verification_commands(task_store: Any, task_id: str) -> list[str]:
+    if task_store is None or not task_id:
         return []
     try:
         task = task_store.get(task_id)
@@ -530,6 +527,49 @@ def _workflow_task_verification_commands(
         ]
     except Exception:
         return []
+
+
+def light_verification_blockers(
+    *, config: Any, flow_kind: str, state_dir: Path, manifest_ref: str,
+) -> list[dict[str, Any]]:
+    """Check the bound Task before approving commands for a single Light slice."""
+    from zf.core.task.store import TaskStore
+    from zf.runtime.task_map import verification_scope_errors
+    from zf.runtime.verification_commands import command_digest, task_map_verification_commands
+
+    if not manifest_ref:
+        return []
+    metadata = light_flow_metadata(config, flow_kind=flow_kind)
+    if not metadata:
+        return []
+    manifest = _load_manifest_ref(manifest_ref, state_dir=state_dir)
+    binding = manifest.get("task_input_binding") or {}
+    task_id = binding.get("task_id") if isinstance(binding, dict) else None
+    if not isinstance(task_id, str) or not task_id:
+        return []
+    try:
+        task_map = _bound_light_task_map(
+            config=config, metadata=metadata, state_dir=state_dir, flow_kind=flow_kind,
+            pdd_id=manifest.get("request_id") or task_id, payload=manifest,
+            workflow_refs=_workflow_refs_from_payload(manifest, state_dir=state_dir),
+            task_store=TaskStore(state_dir / "kanban.json"), task_id=task_id,
+        )
+        task = task_map["tasks"][0]
+        commands = task_map_verification_commands(task)
+    except ValueError as exc:
+        return [{"severity": "STOP", "kind": "light_task_contract_invalid",
+                 "message": str(exc), "safe_auto_fix": False}]
+    # Light has one slice, so all plan paths already belong to this task.
+    return [
+        {
+            "severity": "STOP", "kind": "light_verification_scope", "safe_auto_fix": False,
+            "message": f"Light verification command {item['id']} {error}",
+            "fix_it": "Ask Agent to remove the added check in Preview, or review the bound Task scope and prepare again.",
+            "command_digest": command_digest(item["command"]),
+        }
+        for item in commands
+        for error in verification_scope_errors(task, item["command"], payload=task_map)
+    ]
 
 
 def _matrix_body_ready(body: dict[str, Any]) -> bool:

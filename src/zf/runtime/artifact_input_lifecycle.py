@@ -67,7 +67,15 @@ def input_lifecycle(manifest: Mapping[str, Any], events: Sequence[Any], *,
     return {**result, "status": "unadmitted", "requires_rebind": True}
 
 
+def candidate_contract_reader(authority: Mapping[str, Any]) -> bool:
+    return (isinstance(authority, Mapping) and authority.get("attempt_domain") == "task"
+            and authority.get("operation_type") == "fanout_reader_child"
+            and authority.get("output_profile_id") == "candidate-verify")
+
+
 def _candidate_task_reader(authority: Mapping[str, Any]) -> bool:
+    if candidate_contract_reader(authority):
+        return True
     return (isinstance(authority, Mapping) and authority.get("operation_type") == "fanout_reader_child"
             and candidate_bound_task_verify({"output_profile_id": authority.get("output_profile_id"),
                                              "handoff_authority_contract": authority}))

@@ -17,3 +17,12 @@ if (!previewUnavailableReason(running, true).includes("提问讨论")) throw new
 if (!previewUnavailableReason(running, false).includes("权限")) throw new Error("Missing token must take priority over the snapshot notice");
 if (discussablePreview({ ...running, artifacts: {} } as WorkflowRequestDetail)) throw new Error("Missing snapshot cannot be discussed");
 if (!previewUnavailableReason({ ...blocked, proposal: {} }, true).includes("预览")) throw new Error("Missing preview must explain the next step");
+
+const scopeStop = { ...blocked, result: { ...blocked.result, status: "preparation_failed" },
+  proposal: { ...blocked.proposal, request_id: "R", request_revision: 3,
+    blockers: [{kind: "light_verification_scope", severity: "STOP"}] } };
+if (!reviewablePreview(scopeStop)) throw new Error("The exact scope-blocked candidate must remain repairable");
+for (const mismatch of [{request_revision: 2}, {request_id: "other"}, {proposal_digest: ""}, {blockers: [{kind: "other"}]}]) {
+  if (reviewablePreview({...scopeStop, proposal: {...scopeStop.proposal, ...mismatch}})) throw new Error("Invalid repair binding");
+}
+if (reviewablePreview({...scopeStop, lifecycle: {submitted: true}})) throw new Error("Submitted workflow cannot be changed");

@@ -22,6 +22,7 @@ from zf.runtime.call_result_envelope import write_immutable_json_sidecar
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 from zf.runtime.workflow_proposal import build_workflow_proposal, load_workflow_proposal
 from zf.runtime.workflow_review_candidate import review_candidate
+from zf.runtime.workflow_review_controller import STATIC_CHECKS, light_check_review_field
 from zf.runtime.workflow_requests import (
     hydrate_workflow_requirement,
     load_workflow_request,
@@ -202,6 +203,7 @@ class WorkflowPreviewReview:
             if isinstance(doc, dict) and doc.get("kind") == "ZfConfig":
                 fields.update(role_review_fields(index, role_inputs_by_name))
                 if light:
+                    fields.update(light_check_review_field(index, doc, proposal, self.config_path))
                     continue
                 plan_approval = (doc.get("spec", {}).get("workflow") or {}).get("plan_approval")
                 suffix = ".enabled" if isinstance(plan_approval, dict) else ""
@@ -430,6 +432,7 @@ class WorkflowPreviewReview:
             if (
                 not spec.get("editable")
                 or spec.get("value") != change.get("before")
+                or ("replacement" in spec and spec["replacement"] != change.get("after"))
                 or type(change.get("after")) is not type(spec.get("value"))
             ):
                 raise PreviewReviewError("invalid_patch", "Patch does not match the current editable field", 422)
@@ -674,6 +677,8 @@ class WorkflowPreviewReview:
         for change in changes:
             if change["field"].startswith("config."):
                 key = change["field"].split(".")[-1]
+                if change["field"].endswith(STATIC_CHECKS):
+                    parameters["verification_commands"] = change["after"]
                 if key in {"lanes", "strictness"} and not parameters.get("controller_id"):
                     short_spec.setdefault("parameters", {})[key] = change["after"]
                 if key == "lanes":

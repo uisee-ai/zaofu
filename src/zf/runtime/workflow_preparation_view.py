@@ -104,3 +104,47 @@ def preparation_view(
         return {**result, "status": "synthesis_queued" if op_status in {"requested", "reserved", "queued"}
                 else "synthesis_running"}
     return result
+
+
+def repaired_light_scope_stop(failure: ZfEvent, before: list[ZfEvent], after: list[ZfEvent]) -> bool:
+    """Resolve a scope STOP only once a newer proposal for that request was accepted."""
+    if failure.type != "workflow.operation.failed" or failure.origin != "kernel":
+        return False
+    data = failure.payload
+    operation, digest = data.get("operation_id"), data.get("request_hash")
+    namespace = str(data.get("workflow_run_id") or "")
+    if not operation or not digest or not namespace.startswith("workflow-request:"):
+        return False
+    request, separator, revision = namespace.removeprefix("workflow-request:").rpartition(":r")
+    if not request or not separator or not revision.isdecimal():
+        return False
+    try:
+        failed_revision = int(revision)
+    except ValueError:
+        return False
+    stop = next((e for e in reversed(before)
+                 if e.type == "workflow.synthesis.proposal.failed" and e.origin == "kernel"
+                 and e.actor == "workflow-synthesis-consumer"
+                 and e.payload.get("request_id") == request and e.payload.get("operation_id") == operation
+                 and e.payload.get("request_hash") == digest), None)
+    if not stop or stop.payload.get("phase") != "proposal_materialization":
+        return False
+    blockers = stop.payload.get("blockers")
+    if not isinstance(blockers, list) or not blockers or not all(
+        isinstance(b, dict) and b.get("kind") == "light_verification_scope" for b in blockers
+    ):
+        return False
+    current = None
+    for event in after:
+        if event.origin != "kernel" or event.payload.get("request_id") != request:
+            continue
+        if event.type == "workflow.request.proposed":
+            current = event.payload
+        if event.type == "workflow.invoke.accepted" and current:
+            version = current.get("revision")
+            if (type(version) is int and version > failed_revision
+                    and event.payload.get("request_revision") == version
+                    and current.get("proposal_digest")
+                    and current["proposal_digest"] == event.payload.get("workflow_proposal_digest")):
+                return True
+    return False

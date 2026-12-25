@@ -284,6 +284,10 @@ def _attention_superseded_by_later_progress(
     source_idx = min(source_indexes)
     source_events = [event for event in events if event.id in source_ids]
     later_events = events[source_idx + 1:]
+    if len(source_events) == 1 and source_events[0].type == "workflow.operation.failed":
+        from zf.runtime.workflow_preparation_view import repaired_light_scope_stop
+        if repaired_light_scope_stop(source_events[0], events[:source_idx], later_events):
+            return True
     for event in later_events:
         if any(
             _causal_retry_started(source, event, later_events)

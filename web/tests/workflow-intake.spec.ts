@@ -98,3 +98,17 @@ test("confirm a verified intake and an editable target in a single revision", as
   expect(writes[0].body).not.toHaveProperty("source_ref");
   expect(errors).toEqual([]);
 });
+
+test("source confirmation displays the existing project subdirectory before binding it", async ({ page }) => {
+  const { detail, writes } = await setup(page, false, true);
+  detail.input_confirmation!.target = "app";
+  detail.result.open_questions = ["Confirm the requirements source for prd."];
+  await page.reload();
+  const card = page.getByTestId("workflow-input-confirmation");
+  await expect(card).toContainText("games/app");
+  await expect(card).not.toContainText("当前项目根目录");
+  expect(writes).toEqual([]);
+  await card.getByTestId("workflow-confirm-inputs").click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0].body).toMatchObject({ target_root: "app", confirm_intake_digest: "intake-v2" });
+});
