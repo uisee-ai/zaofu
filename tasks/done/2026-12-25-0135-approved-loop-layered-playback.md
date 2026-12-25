@@ -23,3 +23,8 @@
 真实运行无配对回流。组件静态渲染另验 12 个阶段、返工与重排、缺失目标、缺失时间、空数据、恢复范围和仅有条件的运行。Docker 服务超时，未运行容器内的 npm run e2e -- tests/loop-page.spec.ts。未变更后端及 Provider。
 
 本地 reports/loop-layers-20261225/comparison.html 内嵌 15 张截图，两组切换已在内置浏览器验证。截图、报告、日志和 docs/impl/work-item-monitoring.md 受忽略规则限制，仅保留在本地。
+
+## 合并后回归（2026-12-25）
+
+- 合并提交 `86ed7dfc`。修复提交 `dbfc6091` 保留展开前的亚像素高度，消除窄屏中时间线的 1 px 偏移。展开业务循环后隐藏悬浮说明，成员按钮可直接点击。
+- Docker 恢复后，在 `mcp/playwright:latest` 中使用生产构建、测试接口数据和 Chromium 补跑 `web/tests/loop-page.spec.ts`，3 项全部通过。覆盖 368 px 容器的布局和成员操作、时间线与尝试记录的对应关系、未配对事件及计划。此轮未重新部署，真实项目验收结果见上文。
