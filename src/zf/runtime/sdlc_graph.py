@@ -131,7 +131,7 @@ def build_sdlc_graph(source: dict[str, Any], *, execution_only: bool = False, te
         edge("workflow:" + item["from_node"], "workflow:" + item["to_node"], item.get("kind", "workflow"),
              views=["workflow"], event=item.get("event", ""), condition=item.get("condition", ""))
 
-    version = source["versions"][-1] if source["versions"] else {}
+    version = source.get("execution_version") or (source["versions"][-1] if source["versions"] else {})
     task_map = version.get("body", {})
     module_projection = plan_modules(task_map)
     diagnostics.extend(module_projection["diagnostics"])

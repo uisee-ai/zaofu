@@ -66,10 +66,15 @@ def completed_generation_source(
 
 def completed_owner_goal_updates(events: list[ZfEvent], run: str) -> set[str]:
     """Identify Web goal activations backed by an Owner's completed stage replan."""
+    return {receipt.payload["run_goal_update_event_id"] for receipt in completed_owner_replans(events, run)}
+
+
+def completed_owner_replans(events: list[ZfEvent], run: str) -> list[ZfEvent]:
+    """Return the exact receipts whose goal, trigger and approval all match."""
     aliases = run_aliases(events)
     prior: dict[str, ZfEvent] = {}
     positions: dict[str, int] = {}
-    goals: set[str] = set()
+    receipts = []
     for index, event in enumerate(events):
         payload = event.payload
         if (
@@ -78,10 +83,10 @@ def completed_owner_goal_updates(events: list[ZfEvent], run: str) -> set[str]:
         ):
             source = completed_generation_source(event, prior, aliases)
             if source and _bound_owner_activation(event, source, prior, positions, run):
-                goals.add(payload["run_goal_update_event_id"])
+                receipts.append(event)
         prior[event.id] = event
         positions[event.id] = index
-    return goals
+    return receipts
 
 
 def _bound_owner_activation(

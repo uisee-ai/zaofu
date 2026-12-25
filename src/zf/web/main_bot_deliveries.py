@@ -150,11 +150,13 @@ def _complete(ctx, events: list[ZfEvent], project: str, row: dict, terminal: ZfE
     return bundle
 
 
-def _replaced_readers(events: list[ZfEvent], operations: dict[str, dict]) -> set[str]:
+def _replaced_readers(events: list[ZfEvent], operations: dict[str, dict], run: str) -> set[str]:
     """Match a dispatched repair to the failed reader in this Run's history."""
+    from zf.web.projections.discovery_recovery import owner_discovery_retries
+
     failures = {}
     dispatched = {}
-    discovery_retries = {}
+    discovery_retries = owner_discovery_retries(events, run)
     replaced = set()
     for event in events:
         if event.origin != "kernel":
@@ -208,7 +210,9 @@ def _same_discovery_retry(prior: ZfEvent, failure: ZfEvent, request: ZfEvent, cu
     commit, generation = data.get("target_commit"), data.get("task_map_generation")
     return bool(
         commit and generation and data.get("fanout_id") != prior.payload.get("fanout_id")
-        and data.get("rework_of") == failure.id
+        and data.get("rework_of") == request.payload.get("rework_of")
+        and data.get("stage_replan_generation") == request.payload.get("stage_replan_generation")
+        and data.get("stage_replan_generation_source_event_id") == request.payload.get("stage_replan_generation_source_event_id")
         and data.get("rework_attempt") == request.payload["rework_attempt"]
         and prior.payload.get("target_commit") == commit
         and failure.payload.get("candidate_head_commit") == request.payload.get("candidate_head_commit") == commit
@@ -258,7 +262,7 @@ def _current_operations(events: list[ZfEvent], run: str, indexes: dict[str, int]
     context = latest_task_pipeline_generation_context(events, workflow_run_id=run) or {}
     current = context.get("task_map_generation")
     reduced = reduce_workflow_operations(events, workflow_run_id=run)
-    replaced = _replaced_readers(events, reduced)
+    replaced = _replaced_readers(events, reduced, run)
     replaced.update(_reworked_reviews(events, reduced, indexes))
     pipeline = {}
     writers = {}

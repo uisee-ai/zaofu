@@ -15,6 +15,7 @@ from zf.runtime.goal_claim_set import hydrate_pinned_goal_claim_set
 from zf.runtime.plan_preview_artifacts import read_preview_artifact
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 from zf.runtime.task_pipeline_contexts import TASK_PIPELINE_GENERATION_SCHEMA, task_pipeline_generation_contexts
+from zf.web.projections.discovery_recovery import execution_version
 
 
 def scope_events(events, *, request_id: str, run_id: str, tasks, generations=None) -> list[tuple[int, ZfEvent]]:
@@ -189,8 +190,8 @@ def read_workbench_sources(context, detail: dict, *, as_of: int = 0, all_events=
     if as_of:
         diagnostics.append("历史回放使用事件游标；Task 当前态不作为历史状态。需求与配置取本 Proposal 快照，不重建旧准备修订。")
     goal_claim_set = None
-    if versions:
-        version = versions[-1]
+    version = execution_version(versions, scoped, run_id, diagnostics) if versions else {}
+    if version:
         pins = [e for _, e in scoped if e.type == "goal.claim_set.pinned" and e.origin == "kernel"]
         current_pin = next((e.payload for e in reversed(pins)
                             if run_id and e.payload.get("workflow_run_id") == run_id
@@ -213,4 +214,4 @@ def read_workbench_sources(context, detail: dict, *, as_of: int = 0, all_events=
             "request": request, "requirement": detail.get("requirement", {}),
             "compiled": compiled, "events": scoped, "tasks": tasks, "goal_claim_set": goal_claim_set,
             "integration_revisions": _integration_revisions(context.state_dir, scoped, run_id),
-            "plans": plans, "versions": versions, "diagnostics": diagnostics}
+            "plans": plans, "versions": versions, "execution_version": version, "diagnostics": diagnostics}
