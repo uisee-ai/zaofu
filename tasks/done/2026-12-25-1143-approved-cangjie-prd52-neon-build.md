@@ -1,6 +1,7 @@
 # Cangjie 首次 PRD 5.2 构建问题记录
 
-> 状态: active
+> 状态: done
+> 实现 commit: 689e5244 fix: honor active reader leases and retire superseded delivery failures
 > 2026-12-25，全部时间为 UTC。初始记录后，项目负责人授权修复当前执行阻塞。起点 5afb3675。
 
 ## 本次修复范围
@@ -23,3 +24,10 @@
 - 交付卡依据已派发的新规划与原失败的明确关联，移除上一代对当前状态的影响。保留失败历史和独立阻塞。
 - 基线 `tests/test_plan_reader_preregistration.py` 有两项失败。全部规划子项都在注册前失败时，原空报告分支绕过故障分类。恢复有完整证据的基础设施故障弃权路径，不发起模型调用。
 - 复现入口为 `tests/test_reader_retry_liveness.py` 和 `tests/test_plan_reader_preregistration.py`。主机上的交付卡截图、运行记录和 `docs/impl/08-cangjie-planning-liveness.md` 按仓库忽略规则保留在本地。
+
+## 验收结果
+
+- 原逻辑的三个定向复现用例失败。修复后用原始派发至首次失败的记录做只读回放，故障时刻的空闲时长由 905.0 秒修正为 615.7 秒。阈值维持 900 秒。用隔离时钟向 shadow 和 enforce 各回放 39 条真实读取两遍，每种模式各续租 39 次，到期时间均为 11:34:15。
+- 专项回归 128 项通过。基于 `5afb3675` 的 `scripts/dev-verify.py plan` 选择 485 个 Python 测试文件，`run --workers 10` 通过 6493 项、跳过 10 项。Web 类型与单元检查通过，预合入 55 项通过、1 项因公开检出不含设计目录跳过，流程冒烟 10 项通过。各组测试有重叠。
+- 12:08:49 仅重载控制面，12:08:53 验证启动凭据中的实现版本与原配置摘要。原有编排、监工和验证进程均保留，第一项的开发和独立验证各派发一次。Docker Chromium 登录实际页面，先后验证 `Running / impl` 与 `Running / verify`，候选提交和历史均可见。
+- 真实 Gemini 4 Neon XHigh 已执行规划、首项开发并进入独立验证。线上未主动制造第二次超时。以上验收范围是 ZaoFu 恢复修复，不包含外部项目全部任务的交付验收。
