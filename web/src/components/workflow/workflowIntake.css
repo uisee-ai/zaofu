@@ -175,3 +175,37 @@
   .wf-intake-toolbar .workflow-selector { order: 2; flex-basis: 100%; }
   .wf-intake-tools button { padding-inline: 5px; }
 }
+
+.wf-confirm { padding: var(--gutter); min-width: 0; }
+.wf-confirm h3 { font-size: var(--text-18); font-weight: 600; margin: 0 0 10px; }
+.wf-confirm-row, .wf-confirm-actions, .wf-confirm button, .wf-confirm small {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.wf-confirm-row { gap: 14px; padding: 18px 0; }
+.wf-confirm-row + .wf-confirm-row { border-top: 1px solid var(--line-soft); }
+.wf-confirm-row > svg { flex: none; color: var(--brand-strong); }
+.wf-confirm-row div { flex: 1; min-width: 0; display: grid; gap: 5px; }
+.wf-confirm-row strong { font-size: var(--text-14); font-weight: 550; }
+.wf-confirm-row code { color: var(--text-secondary); font: var(--text-13)/1.45 var(--font-mono); }
+.wf-confirm-row input { padding: 6px 10px; }
+.wf-confirm button, .wf-confirm-return {
+  background: transparent; color: var(--text-secondary);
+  border: 0; border-radius: 8px; font-size: var(--text-13); padding: 8px 10px; cursor: pointer;
+}
+.wf-confirm button:hover, .wf-confirm-return:hover { color: var(--brand-strong); background: var(--surface); }
+.wf-confirm-actions { margin-top: 12px; justify-content: space-between; flex-wrap: wrap; }
+.wf-confirm button.primary {
+  min-height: 40px; padding: 9px 16px; font-weight: 550; font-size: var(--text-14);
+  background: var(--brand); color: var(--brand-foreground);
+}
+.wf-confirm button.primary:enabled:hover { background: var(--brand-strong); }
+.wf-confirm button:disabled { opacity: .55; cursor: not-allowed; }
+.wf-confirm small { justify-content: flex-end; margin-top: 14px; color: var(--text-tertiary); font-size: var(--text-12); }
+.wf-confirm-return { margin: 0 var(--gutter) 16px; justify-self: start; }
+@container (max-width: 480px) {
+  .wf-confirm-actions { flex-direction: column-reverse; align-items: stretch; }
+  .wf-confirm-actions button, .wf-confirm small { justify-content: center; }
+  .wf-confirm-row { gap: 8px; }
+}

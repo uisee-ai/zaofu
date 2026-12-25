@@ -269,6 +269,7 @@ export interface WorkflowRequestsPage {
 }
 
 export interface WorkflowRequestDetail {
+  input_confirmation?: { source: string; digest: string; target: string; project: string } | null;
   light_delivery?: boolean;
   prd_blocker?: string;
   prd_review_event_id?: string;

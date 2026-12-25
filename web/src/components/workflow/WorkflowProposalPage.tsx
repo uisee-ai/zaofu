@@ -399,7 +399,8 @@ function WorkflowProposalWorkbench({
           <div className="wf-intake-content">
             <header aria-label={uiText("Goal context")}>
               <div className="wf-intake-status" role="status">
-                <span>{needsAnswers ? t("等待你回答", "Awaiting your input") : phases.preparing}</span>
+                <span>{!needsAnswers ? phases.preparing : detail.input_confirmation
+                  ? t("等待你确认", "Awaiting confirmation") : t("等待你回答", "Awaiting your input")}</span>
                 {current?.revision != null && <small>{uiText("Revision")} {textValue(current.revision)}</small>}
                 {boundTask && <button onClick={() => onSelectTask(boundTask)}>{boundTask}</button>}
                 {sourceTask && sourceTask !== boundTask && <small>{sourceTask} · {uiText("Link unconfirmed")}</small>}

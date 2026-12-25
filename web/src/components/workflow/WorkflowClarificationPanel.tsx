@@ -1,4 +1,4 @@
-import { Check, ChevronDown, FileDiff, FileText, MessageCircleQuestion, ShieldCheck } from "lucide-react";
+import { ArrowRight, Check, ChevronDown, FileDiff, FileText, Folder, MessageCircleQuestion, Pencil, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import type { WorkflowRequestDetail } from "../../api/types";
@@ -41,6 +41,8 @@ export function WorkflowClarificationPanel({
   const [acceptance, setAcceptance] = useState(asStringArray(requirement.acceptance).join("\n"));
   const [constraints, setConstraints] = useState(asStringArray(requirement.constraints).join("\n"));
   const [editing, setEditing] = useState(false);
+  const [customAnswer, setCustomAnswer] = useState(false);
+  const [customTarget, setCustomTarget] = useState<string | null>(null);
   useEffect(() => {
     setObjective(textValue(requirement.objective));
     setSourceRoot(textValue(requirement.source_root));
@@ -50,6 +52,8 @@ export function WorkflowClarificationPanel({
     setEditing(false);
   }, [requestId, requirement.revision]);
   const openQuestions = asStringArray(request.open_questions ?? requirement.open_questions);
+  const offer = focused && openQuestions.length === 1 ? detail.input_confirmation : null;
+  const showOffer = offer && !customAnswer;
   const questionBatch = openQuestions.slice(0, 3);
   const remainingOpenQuestions = openQuestions.slice(3);
   const clarificationAnswerCount = asRecordArray(
@@ -92,11 +96,12 @@ export function WorkflowClarificationPanel({
   }
   if (!["clarifying", "draft", "ready", "preparation_failed", "preparation_blocked"].includes(requestStatus)) return null;
 
+  // An absent root can be supplied by an explicit answer to a canonical field prompt.
   const clarificationPayload = {
     ...preparePayload,
     objective,
-    source_root: sourceRoot,
-    target_root: targetRoot,
+    source_root: sourceRoot || (requirement.source_root ? "" : undefined),
+    target_root: targetRoot || (requirement.target_root ? "" : undefined),
     acceptance: multilineValues(acceptance),
     constraints: multilineValues(constraints),
     requested_by: "web",
@@ -123,7 +128,7 @@ export function WorkflowClarificationPanel({
             />
           </label>
         ) : null}
-        {["prd", "refactor"].includes(requestKind) ? (
+        {!showOffer && ["prd", "refactor"].includes(requestKind) ? (
           <label>
             <span>{t("目标目录", "Target root")}</span>
             <input
@@ -167,7 +172,47 @@ export function WorkflowClarificationPanel({
         <StatusBadge status={requestStatus} />
       </div>}
       {!foldFields && fields}
-      {questionBatch.length ? (
+      {showOffer ? (
+        <div className="wf-confirm" data-testid="workflow-input-confirmation">
+          <h3>{t("确认需求与开发目录", "Confirm the requirements and target")}</h3>
+          <div className="wf-confirm-row">
+            <FileText size={18} aria-hidden="true" />
+            <div>
+              <strong>{t("使用当前需求清单", "Use the current requirements file")}</strong>
+              <code>{offer.source}</code>
+            </div>
+          </div>
+          <div className="wf-confirm-row">
+            <Folder size={18} aria-hidden="true" />
+            <div>
+              <strong>{customTarget !== null ? t("项目内的目标目录", "Target directory in this project")
+                : t("当前项目根目录", "Current project root")}</strong>
+              {customTarget !== null ? <input aria-label={t("目标目录", "Target root")} autoFocus value={customTarget}
+                disabled={!!busyAction} onChange={e => setCustomTarget(e.target.value)} /> : <code>{offer.project}/</code>}
+            </div>
+            <button type="button" disabled={!!busyAction} onClick={() => {
+              setCustomTarget(customTarget === null ? offer.target : null);
+            }}><Pencil size={13} aria-hidden="true" />
+              {customTarget !== null ? t("恢复默认", "Reset") : t("修改", "Change")}
+            </button>
+          </div>
+          <div className="wf-confirm-actions">
+            <button type="button" disabled={!!busyAction} onClick={() => setCustomAnswer(true)}>
+              {t("改用文字回答", "Answer manually")}
+            </button>
+            <button type="button" className="primary" data-testid="workflow-confirm-inputs"
+              disabled={!actionReady || !!busyAction || !objective.trim() || !intakeRef || (customTarget !== null && !customTarget.trim())}
+              onClick={() => onClarify({
+                ...clarificationPayload, target_root: customTarget?.trim() ?? offer.target,
+                confirm_intake_digest: offer.digest, open_questions: [], confirm: true,
+              })}>
+              {busyAction ? t("正在准备…", "Preparing…") : t("确认并生成方案", "Confirm & prepare plan")}
+              <ArrowRight size={15} aria-hidden="true" />
+            </button>
+          </div>
+          <small><ShieldCheck size={14} aria-hidden="true" />{t("启动前仍需你审阅并批准方案", "You’ll review and approve the plan before it runs.")}</small>
+        </div>
+      ) : questionBatch.length ? (
         <AskUserQuestion
           renderHeader={focused ? (item, step, total) => (
             <header className="wf-question-heading" aria-live="polite">
@@ -241,6 +286,8 @@ export function WorkflowClarificationPanel({
           </button>
         </div>
       )}
+      {offer && customAnswer && <button type="button" className="wf-confirm-return" disabled={!!busyAction}
+        onClick={() => setCustomAnswer(false)}>{t("返回确认设置", "Back to suggested inputs")}</button>}
       {focused && (!actionReady || !objective.trim()) && (
         <p role="status">{!actionReady
           ? t("当前无法提交，请检查连接和操作权限。", "Check your connection and access before answering.")

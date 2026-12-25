@@ -8,12 +8,14 @@ const questions = [
 ];
 const path = "/?project=ui-review&page=workflows&request=intake-1&graph=workflow";
 
-async function setup(page: Page, locked = false) {
+async function setup(page: Page, locked = false, confirm = false) {
   const fixture = await installUiFixture(page, { locked });
   await page.addInitScript(() => localStorage.setItem("zf.uiPreferences.v1", JSON.stringify({ language: "zh-CN" })));
   const result = { request_id: "intake-1", revision: 2, selected_flow_family: "PrdFlow", kind: "auto",
-    status: "clarifying", open_questions: questions, requirement_spec_digest: "version-2" };
-  const detail = { result, requirement: { revision: 2, objective, open_questions: ["Outdated"] },
+    status: "clarifying", open_questions: confirm ? ["Please provide target_root for prd."] : questions, requirement_spec_digest: "version-2" };
+  const detail = { result, input_confirmation: confirm ? {
+    source: "artifacts/intake/intake-1.json", target: ".", project: "games", digest: "intake-v2",
+  } : null, requirement: { revision: 2, objective, open_questions: ["Outdated"] },
     proposal: {}, lifecycle: {}, operation: {}, links: { intake_ref: "request.json" }, artifacts: {} };
   await page.route("**/workflow-requests*", route => route.fulfill({ json: { items: [result] } }));
   await page.route("**/workflow-requests/intake-1", route => route.fulfill({ json: detail }));
@@ -69,4 +71,30 @@ test("small screens keep long paths inside the reading column and locked session
   expect(await panel.evaluate(el => Math.max(el.scrollWidth - el.clientWidth,
     document.documentElement.scrollWidth - innerWidth))).toBeLessThanOrEqual(1);
   expect(writes).toEqual([]);
+});
+
+test("confirm a verified intake and an editable target in a single revision", async ({ page }) => {
+  const { writes, errors } = await setup(page, false, true);
+  const card = page.getByTestId("workflow-input-confirmation");
+  await expect(card).toContainText("artifacts/intake/intake-1.json");
+  await expect(card).toContainText("games/");
+  await expect(page.getByTestId("ask-user-submit")).toHaveCount(0);
+  await card.getByText("改用文字回答").click();
+  await expect(page.getByTestId("ask-user-submit")).toBeDisabled();
+  await page.getByText("返回确认设置").click();
+  await card.getByRole("button", { name: "修改" }).click();
+  const field = card.getByLabel("目标目录");
+  await field.fill(" ");
+  await expect(card.getByTestId("workflow-confirm-inputs")).toBeDisabled();
+  await field.fill("games");
+  expect(writes).toEqual([]);
+  await card.getByTestId("workflow-confirm-inputs").click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0]).toMatchObject({
+    path: "/api/projects/ui-review/workflow-clarify",
+    body: { confirm_intake_digest: "intake-v2", expected_requirement_digest: "version-2",
+      expected_revision: 2, confirm: true, open_questions: [], target_root: "games" },
+  });
+  expect(writes[0].body).not.toHaveProperty("source_ref");
+  expect(errors).toEqual([]);
 });

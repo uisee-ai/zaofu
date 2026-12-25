@@ -17,6 +17,7 @@ from zf.core.events.writer import EventWriter
 from zf.core.safety.path_guard import PathGuard, PathGuardError
 from zf.core.state.atomic_io import atomic_write_text
 from zf.core.workflow.request_policy import missing_fields_for_kind, normalize_workflow_kind
+from zf.runtime.workflow_clarification import InputConfirmation, review_questions
 from zf.runtime.workflow_inputs import bind_adopted_research_inputs, hydrate_request_workflow_input_manifest
 from zf.runtime.workflow_origin import (
     WorkflowOriginError,
@@ -373,6 +374,7 @@ def revise_workflow_request(
     constraints: list[str] | None = None,
     open_questions: list[str] | None = None,
     clarification_answers: list[dict[str, str]] | None = None,
+    input_confirmation: InputConfirmation | None = None,
     confirm: bool = False,
     expected_revision: int | None = None,
     expected_requirement_digest: str = "",
@@ -424,6 +426,14 @@ def revise_workflow_request(
     for key, value in updates.items():
         if value is not None:
             spec[key] = value
+    if input_confirmation is not None:
+        if (not confirm or not expected_revision or not expected_requirement_digest
+                or open_questions != [] or clarification_answers):
+            raise WorkflowRequestError("Confirm the current workflow inputs explicitly.")
+        source, target = input_confirmation.resolve(state_dir, prior, target_root or "")
+        spec.update(source_ref=source, target_root=target)
+        clarification_answers = [{"question": review_questions(prior)[0],
+                                  "answer": f"source_ref={source}, target_root={target}"}]
     if clarification_answers is not None:
         spec["clarification_answers"] = merge_clarification_answers(
             spec.get("clarification_answers"),
@@ -847,6 +857,7 @@ def _bind_effective_manifest(
     manifest = dict(source_manifest)
     manifest.update({
         "objective": str(spec.get("objective") or ""),
+        "source_ref": str(spec.get("source_ref") or ""),
         "source_root": str(spec.get("source_root") or ""),
         "target_root": str(spec.get("target_root") or ""),
         "scope": _strings(spec.get("scope")),

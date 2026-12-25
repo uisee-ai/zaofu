@@ -22,6 +22,7 @@ from zf.core.events.writer import EventWriter
 from zf.core.safety import PathGuardError
 from zf.core.security.redaction import redact_obj
 from zf.runtime.workflow_task_binding import project_request_task_id
+from zf.runtime.workflow_clarification import InputConfirmation, input_offer, review_questions
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 from zf.runtime.workflow_delivery import (
     apply_flow_submit,
@@ -314,9 +315,17 @@ def build_workflow_request_router(
                 )
         writer = EventWriter(event_log_from_project(context.state_dir, config=context.config))
         try:
+            confirmation = None
+            if "confirm_intake_digest" in payload:
+                if (not current or not current_manifest_ref or payload.get("confirm") is not True
+                        or not isinstance(payload.get("target_root"), str)):
+                    raise ValueError("Explicit confirmation requires the current request and target.")
+                confirmation = InputConfirmation(context.project_root, request_id, intake_path,
+                                                 str(payload["confirm_intake_digest"]))
             result = revise_workflow_request(
                 context.state_dir,
                 manifest_path,
+                input_confirmation=confirmation,
                 actor=str(payload.get("actor") or payload.get("requested_by") or "web"),
                 objective=str(payload["objective"]) if "objective" in payload else None,
                 source_root=str(payload["source_root"]) if "source_root" in payload else None,
@@ -370,6 +379,8 @@ def build_workflow_request_router(
                 },
                 status_code=409,
             )
+        except (ValueError, OSError) as exc:
+            return JSONResponse({"ok": False, "status": "invalid_payload", "reason": str(exc)}, status_code=422)
         status = str(result.get("status") or "")
         return JSONResponse(
             {"ok": True, "status": status, "result": result},
@@ -479,6 +490,11 @@ def build_workflow_request_router(
             git_blockers=preparation_git_diagnostics(context.project_root),
         )
         effective_result["status"] = preparation["status"]
+        offer = None
+        if effective_result["status"] == "clarifying" and not lifecycle.get("submitted"):
+            if result.get("open_questions"):
+                effective_result["open_questions"] = review_questions(result)
+            offer = input_offer(context.state_dir, context.project_root, result)
         from zf.runtime.prd_review import prd_review_state
         from zf.web.workflow_review_history import proposal_history
 
@@ -495,6 +511,7 @@ def build_workflow_request_router(
         body = redact_obj({
             "previous_proposal": previous,
             "light_delivery": brief,
+            "input_confirmation": offer,
             **prd_review_state(events, "" if lifecycle.get("submitted") else effective_result["task_id"]),
             "ok": True,
             "status": effective_result.get("status"),
@@ -568,6 +585,8 @@ def build_workflow_request_router(
                 preparation = preparation_view(
                     projected, operation, failure=proposal_failure(events, projected, operation), git_blockers=git_blockers,
                 )
+                if preparation["status"] == "clarifying" and value.get("open_questions"):
+                    value = {**value, "open_questions": review_questions(value)}
                 items.append({
                     **value,
                     "task_id": project_request_task_id(context.state_dir, value),

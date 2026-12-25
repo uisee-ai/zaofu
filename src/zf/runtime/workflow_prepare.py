@@ -346,8 +346,6 @@ def synthesis_open_questions(
             for key in ("objective", "source_ref", "source_root", "target_root")
         },
     )
-    return list(
-        dict.fromkeys(
-            [*questions, *(f"Please provide {field} for {kind}." for field in missing)]
-        )
-    )
+    from zf.runtime.workflow_clarification import merge_questions
+
+    return merge_questions(questions, kind, missing)
