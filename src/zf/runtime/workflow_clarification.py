@@ -12,8 +12,23 @@ from typing import Any
 from zf.runtime.workflow_inputs import hydrate_request_workflow_input_manifest
 from zf.runtime.workflow_paths import project_path
 from zf.runtime.workflow_request_concurrency import WorkflowRequestConflict
+from zf.runtime.workflow_requirement_specs import normalize_clarification_answers
 
 _FAMILIES = {"PrdFlow": "prd", "IssueFlow": "issue", "RefactorFlow": "refactor", "Workflow": "workflow"}
+_INPUT_PROMPT = "Confirm the requirements source for prd."
+
+
+def prd_questions(questions: list[str], requirement: dict[str, Any], *, registered: bool) -> list[str]:
+    """Do not reopen an answered decision when the model repeats its exact wording."""
+    answered = {" ".join(row["question"].split()) for row in
+                normalize_clarification_answers(requirement.get("clarification_answers"))}
+    pending = [q for q in questions if " ".join(q.split()) not in answered]
+    # A prefilled directory alone cannot satisfy a registered controller's source contract.
+    if (registered and not pending and requirement.get("target_root")
+            and not requirement.get("source_ref") and not requirement.get("task_input_binding")
+            and not requirement.get("task_input_contract_ref")):
+        return [_INPUT_PROMPT]
+    return pending
 
 
 def merge_questions(questions: list[str], kind: str, missing: list[str] | None = None) -> list[str]:
@@ -32,7 +47,7 @@ def merge_questions(questions: list[str], kind: str, missing: list[str] | None =
         needed = field in missing if missing is not None else prompt in unique
         if not needed:
             continue
-        aliases = {"target_root": r"target[ _]root|目标根?目录", "source_root": r"source[ _]root|源根?目录"}
+        aliases = {"target_root": r"target[ _]root|(?:目标|落地)根?目录", "source_root": r"source[ _]root|源根?目录"}
         token = aliases.get(field, field)
         if not any(re.search(rf"(?<![a-zA-Z0-9_])(?:{token})(?![a-zA-Z0-9_])", q, re.I) for q in result):
             result.append(prompt)
@@ -42,6 +57,28 @@ def merge_questions(questions: list[str], kind: str, missing: list[str] | None =
 def review_questions(request: dict[str, Any]) -> list[str]:
     kind = _FAMILIES.get(str(request.get("selected_flow_family")), request.get("kind", ""))
     return merge_questions(request.get("open_questions") or [], kind)
+
+
+def continue_input_review(
+    state_dir: Path, root: Path, prior: dict[str, Any], projection: dict[str, Any],
+    answers: list[dict[str, str]],
+) -> None:
+    """Keep business answers separate from the operator's source authorization."""
+    if prior.get("selected_flow_family") != "PrdFlow" or prior.get("status") != "clarifying":
+        return
+    # A partial reply cannot discharge questions omitted from the client-side remainder.
+    previous = review_questions(prior)
+    answered = {row["question"] for row in normalize_clarification_answers(answers)}
+    remaining = [q for q in previous if q not in answered]
+    pending = merge_questions([*remaining, *projection["open_questions"]], "prd")
+    if pending:
+        projection.update(status="clarifying", selected_flow_family="PrdFlow", open_questions=pending)
+        return
+    if previous == [_INPUT_PROMPT]:
+        return
+    review = {"status": "clarifying", "selected_flow_family": "PrdFlow", "open_questions": [_INPUT_PROMPT]}
+    if input_offer(state_dir, root, {**projection, **review}):
+        projection.update(review)
 
 
 def input_offer(state_dir: Path, root: Path, request: dict[str, Any]) -> dict[str, str] | None:
@@ -57,7 +94,7 @@ def input_offer(state_dir: Path, root: Path, request: dict[str, Any]) -> dict[st
     question = questions[0]
     try:
         spec = hydrate_workflow_requirement(state_dir, request)
-        if (spec.get("source_ref") or spec.get("target_root") or spec.get("task_input_binding")
+        if (spec.get("source_ref") or spec.get("task_input_binding")
                 or spec.get("task_input_contract_ref") or not spec.get("objective")):
             return None
         manifest = hydrate_request_workflow_input_manifest(state_dir, request)
@@ -68,6 +105,9 @@ def input_offer(state_dir: Path, root: Path, request: dict[str, Any]) -> dict[st
                 or manifest.get("request_revision") != request.get("revision")):
             return None
         root = root.resolve()
+        target = project_path(root, spec.get("target_root") or ".", field="target_root")
+        if not target.is_dir():
+            return None
         path = project_path(root, ref, field="intake_json_ref")
         if ((root / ref).is_symlink() or not path.is_file() or path.stat().st_size > 2_000_000):
             return None
@@ -81,9 +121,10 @@ def input_offer(state_dir: Path, root: Path, request: dict[str, Any]) -> dict[st
         return None
     # Only a mechanical binding decision can be replaced with a structured answer.
     # Questions containing extra decisions stay visible in the free-text form.
-    if question != "Please provide target_root for prd." and not _is_binding_question(question, source):
+    if question not in ("Please provide target_root for prd.", _INPUT_PROMPT) and not _is_binding_question(question, source):
         return None
-    return {"source": source, "digest": hashlib.sha256(raw).hexdigest(), "target": ".", "project": root.name}
+    return {"source": source, "digest": hashlib.sha256(raw).hexdigest(),
+            "target": str(target.resolve().relative_to(root)), "project": root.name}
 
 
 def _is_binding_question(question: str, source: str) -> bool:

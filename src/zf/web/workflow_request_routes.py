@@ -326,6 +326,7 @@ def build_workflow_request_router(
                 context.state_dir,
                 manifest_path,
                 input_confirmation=confirmation,
+                clarification_root=context.project_root,
                 actor=str(payload.get("actor") or payload.get("requested_by") or "web"),
                 objective=str(payload["objective"]) if "objective" in payload else None,
                 source_root=str(payload["source_root"]) if "source_root" in payload else None,

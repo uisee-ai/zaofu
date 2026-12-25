@@ -32,6 +32,22 @@ function valueList(value: unknown) {
   return typeof value === "object" && value ? JSON.stringify(value) : textValue(value);
 }
 
+function planBlockers({ proposal, preparation }: WorkflowRequestDetail) {
+  const blockers = asRecordArray(proposal.blockers);
+  // Automatic preparation also wraps the proposal's blockers in a single failure message.
+  const summary = blockers.map(item => textValue(item.message || item.kind)).filter(Boolean).join("; ");
+  const failures = asRecordArray(asRecord(preparation).blockers).filter(item =>
+    !(summary && item.kind === "workflow_preparation_failed" && item.message === `proposal_materialization: ${summary}`));
+  const stops = asRecordArray(asRecord(proposal.preflight).diagnostics).filter(item => item.severity === "STOP");
+  const seen = new Set<string>();
+  return [...blockers, ...failures, ...stops].filter(item => {
+    const key = JSON.stringify([item.kind, item.message, item.reason, item.path, item.command_digest, item.fix_it]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export function WorkflowExecutionPlan({ detail, onQuote, onRaw, onGraph }: {
   detail: WorkflowRequestDetail;
   onQuote?: (quote: StageQuote) => void;
@@ -48,8 +64,7 @@ export function WorkflowExecutionPlan({ detail, onQuote, onRaw, onGraph }: {
   const outputs = asRecordArray(profile.required_delivery_artifacts).map(expectedOutputLabel);
   const acceptance = asStringArray(requirement.acceptance);
   const constraints = asStringArray(requirement.constraints);
-  const blockers = [...asRecordArray(proposal.blockers), ...asRecordArray(asRecord(detail.preparation).blockers),
-    ...asRecordArray(asRecord(proposal.preflight).diagnostics).filter(entry => entry.severity === "STOP")];
+  const blockers = planBlockers(detail);
   const stages = planStages(detail);
   const planning = planningPath(stages);
   const names = new Map(stages.map(s => [s.id, stageName(s.id, s.label, t)]));

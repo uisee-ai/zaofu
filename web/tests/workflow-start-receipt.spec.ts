@@ -110,3 +110,29 @@ for (const [createdId, scenario] of [["UI-107", "plain"], ["", "plain"], ["UI-10
     expect(errors).toEqual([]);
   });
 }
+
+test("preparation reports each plan blocker once and keeps independent failures", async ({ page }) => {
+  const { errors, writes } = await installUiFixture(page);
+  const result = { request_id: "req-preview", revision: 1, status: "preparation_failed", kind: "light" };
+  const blockers = ["app/tests/package.test.mjs", "app/tests/client.test.mjs"].map(path => ({
+    kind: "light_verification_scope", severity: "STOP", message: "Outside scope: " + path, fix_it: "Remove the added check.",
+  }));
+  const detail = {
+    result, requirement: { objective: "Verify the server" }, lifecycle: {}, operation: {}, links: {}, artifacts: {},
+    proposal: { approval_status: "blocked", blockers, preflight: { diagnostics: blockers } },
+    preparation: { blockers: [
+      { kind: "workflow_preparation_failed", message: "proposal_materialization: " + blockers.map(b => b.message).join("; ") },
+      { kind: "workflow_preparation_failed", message: "proposal_materialization: Missing contract" },
+    ] },
+  };
+  await page.route("**/workflow-requests*", route => route.fulfill({ json: { items: [result] } }));
+  await page.route("**/workflow-requests/req-preview", route => route.fulfill({ json: detail }));
+  await page.goto("/?project=ui-review&page=workflows&request=req-preview");
+  await page.getByTestId("workflow-plan-plan").click();
+  const alerts = page.getByRole("alert");
+  for (const blocker of blockers) {
+    await expect(alerts.filter({ hasText: blocker.message })).toHaveText([blocker.message + " " + blocker.fix_it]);
+  }
+  await expect(alerts.filter({ hasText: "Missing contract" })).toHaveCount(1);
+  expect([...errors, ...writes]).toEqual([]);
+});

@@ -845,6 +845,10 @@ def _admit_result(
         )
     except GenericWorkflowSynthesisError as exc:
         raise WorkflowSynthesisError(str(exc)) from exc
+    questions = _strings(result.get("open_questions"))
+    if flow_family == "PrdFlow":
+        from zf.runtime.workflow_clarification import prd_questions
+        questions = prd_questions(questions, requirement, registered=bool(selected))
     short_spec_body = {
         "schema_version": "workflow-short-flow-spec.v1",
         "request_id": request_id,
@@ -880,7 +884,7 @@ def _admit_result(
         "short_flow_spec_digest": str(short_spec_ref.get("sha256") or ""),
         "decision_rationale": rationale,
         "assumptions": _strings(result.get("assumptions")),
-        "open_questions": _strings(result.get("open_questions")),
+        "open_questions": questions,
         "requested_roles": requested_roles,
         "requested_skills": requested_skills,
         "requested_profiles": requested_profiles,

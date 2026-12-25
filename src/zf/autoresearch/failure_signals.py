@@ -1679,26 +1679,42 @@ def detect_completion_without_gate(
     *,
     state_dir: Path,
 ) -> list[FailureSignal]:
-    from zf.autoresearch.completion_gate_scope import completion_scope, gate_matches_completion
+    from zf.autoresearch.completion_gate_scope import ParentSettlement, completion_scope, gate_matches_completion
     from zf.runtime.run_scope import run_aliases
 
     aliases = run_aliases(events)
-    terminal = []
+    terminal: dict[str, ZfEvent] = {}
     gates: dict[tuple[str, str], list[ZfEvent]] = {}
+    parents: dict[str, ParentSettlement] = {}
     for event in events:
         scope = completion_scope(event, aliases)
         if event.type in {"task.requeued", "task.rework.requested", "task.contract.update"}:
             gates.pop(scope, None)
+            if scope[1] in parents and parents[scope[1]].parent == scope[0]:
+                parents.pop(scope[1])
+        task_id, run = scope
+        if event.type == "workflow.invoke.accepted" and event.origin == "kernel" and run:
+            parents.pop(run, None)
+            if (task_id and event.task_id == task_id and event.payload.get("goal_id")
+                    and event.payload.get("task_id", task_id) == task_id):
+                parents[run] = ParentSettlement(event)
+        if event.type == "task.done.evidence" and event.payload.get("source") == "workflow_run_terminal":
+            # A post-transition receipt can settle only its exact earlier move.
+            if run in parents and (move := parents[run].confirmed_move(event)):
+                terminal.pop(move, None)
+            continue
+        if run in parents and parents[run].observe(event, task_id):
+            continue
         if event.type in _GATE_EVIDENCE | {"integration.queue.integrated"}:
             gates.setdefault(scope, []).append(event)
         if _is_terminal_done(event) and not any(
             gate_matches_completion(gate, event, aliases=aliases, state_dir=state_dir)
             for gate in gates.get(scope, [])
         ):
-            terminal.append(event)
+            terminal[event.id] = event
     if not terminal:
         return []
-    ids = [event.id for event in terminal]
+    ids = list(terminal)
     return [_signal(
         state_dir=state_dir,
         source_kind="event_log",

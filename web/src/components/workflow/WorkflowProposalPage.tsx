@@ -7,6 +7,7 @@ import type { ActionResponse, RecentEvent, Snapshot } from "../../api/types";
 import type { ProjectionKind } from "../../app/sharedTypes";
 import { asRecord, asRecordArray, asStringArray, textValue } from "../../app/shared";
 import { WorkflowEmpty } from "./WorkflowProposalParts";
+import { reviewablePreview } from "./workflowReviewModel";
 import { WorkflowPreviewReview } from "./WorkflowPreviewReview";
 import { WorkflowClarificationPanel } from "./WorkflowClarificationPanel";
 import { WorkflowProposalDetail } from "./WorkflowProposalDetail";
@@ -241,7 +242,8 @@ function WorkflowProposalWorkbench({
   const holders = asStringArray(detail?.lifecycle.runtime_start_holder_pids);
   const submitted = Boolean(detail?.lifecycle.submitted || detail?.links.run_id || current?.run_id
     || ["submitted", "running", "paused", "completed", "failed", "cancelled"].includes(phase));
-  const ready = current?.status === "proposed" || (current?.status === "ready" && !!detail?.proposal.approval_status);
+  const repairScope = preparationFailed && !!detail && reviewablePreview(detail);
+  const ready = repairScope || current?.status === "proposed" || (current?.status === "ready" && !!detail?.proposal.approval_status);
   const section = view ?? (receipt === receiptKey ? "plan" : phase === "completed" ? "artifacts" : ready ? "plan"
     : phase === "failed" && detail?.links.run_id ? "activity"
     : ["failed", "cancelled"].includes(phase) ? "plan" : "graph");
@@ -388,7 +390,9 @@ function WorkflowProposalWorkbench({
       </div>}
     {preparationFailed && <div className="workflow-proposal-notice tone-error" role="alert" data-testid="workflow-preparation-failure">
       <strong>{current?.status === "preparation_blocked" ? uiText("Workflow preparation blocked") : uiText("Workflow preparation failed")}</strong>
-      <span>{uiText("Review the failure and retry preparation before starting this workflow.")}</span>
+      <span>{repairScope
+        ? t("验证命令超出任务范围。请在执行计划中让 Agent 移除新增的越界检查，再审批新版本。", "A check exceeds the task scope. In Execution plan, ask the agent to remove the added check, then review the new revision.")
+        : uiText("Review the failure and retry preparation before starting this workflow.")}</span>
       <button type="button" disabled={Boolean(busyAction)} onClick={() => setPanel("review")}>{uiText("Review preparation")}</button>
     </div>}
     {feedback && !superseded && <div className={`workflow-proposal-notice ${feedback.ok ? "tone-ok" : "tone-error"}`} data-testid="workflow-proposal-feedback"><strong>{feedback.status}</strong><span>{feedback.reason || decisionFeedback(feedback)}</span></div>}

@@ -147,6 +147,12 @@ def build_flow_preflight_report(
         configured_metadata,
         intake_report=intake_report,
     )
+    from zf.runtime.light_flow import light_verification_blockers
+
+    diagnostics.extend(light_verification_blockers(
+        config=config, flow_kind=effective_kind, state_dir=state_dir,
+        manifest_ref=intake_report.get("workflow_input_manifest_ref", ""),
+    ))
     diagnostics.extend(_project_setup_readiness_diagnostics(
         config=config,
         project_root=project_root,

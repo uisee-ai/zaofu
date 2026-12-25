@@ -125,6 +125,7 @@ def test_light_profile_mock_e2e_exact_verify(
     monkeypatch,
     discovery_closeout: bool,
     reader_recovery_hook=None,
+    verify_checkpoint_hook=None,
 ) -> None:
     monkeypatch.setenv("ZF_CLI_CMD", "zf")
     workflow_run_id = "evt-light-entry-148"
@@ -656,6 +657,8 @@ def test_light_profile_mock_e2e_exact_verify(
     for verify_child in verify_children:
         verify_payload = _dispatch_payload(verify_child)
         _record_required_reads(state_dir, verify_payload)
+        if verify_checkpoint_hook:
+            verify_checkpoint_hook(orchestrator, verify_payload, submit_tokens[verify_child["role_instance"]])
         verify_dispatch = next(
             event for event in reversed(log.read_all())
             if event.type == "fanout.child.dispatched"

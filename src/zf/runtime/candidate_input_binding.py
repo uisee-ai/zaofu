@@ -1,4 +1,4 @@
-"""Prove a live frozen-target Reader's input binding without granting execution."""
+"""Prove a live candidate Reader's input binding without granting execution."""
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -58,6 +58,28 @@ def current_candidate_input_binding(
         return False
     if scoped_task_reader:
         return _scoped_task_reader_current(state_dir, manifest, events, identity)
+    frozen = _latest_frozen_candidate(list(events), str(manifest["workflow_run_id"]))
+    if contract_reader and frozen is None:
+        # Light verifies the integrated head using each member's Task contract.
+        # Never reinterpret a failed native freeze check as Light authority.
+        from zf.runtime.goal_task_verify_evidence import light_review_candidate
+
+        candidate = light_review_candidate(
+            list(events), {"candidate_event_id": manifest.get("candidate_event_id")},
+            manifest["workflow_run_id"], manifest["task_map_generation"], manifest["target_commit"],
+        )
+        if (candidate is None or not authority.get("requires_candidate_lineage")
+                or not isinstance(candidate.payload.get("completed_task_ids"), list)
+                or manifest["task_id"] not in candidate.payload["completed_task_ids"]
+                or identity.get("candidate_ref") != candidate.payload["candidate_ref"]
+                or any(candidate.payload.get(key) != manifest[key] for key in (
+                    "plan_artifact_package_ref", "plan_artifact_package_digest"))):
+            return False
+        hydrate_sidecar_ref(state_dir, {
+            "ref": manifest["plan_artifact_package_ref"],
+            "sha256": manifest["plan_artifact_package_digest"],
+        })
+        return _scoped_task_reader_current(state_dir, manifest, events, identity, profile=profile)
     if contract_reader and (not manifest.get("contract_revision")
             or identity.get("contract_revision") != manifest["contract_revision"]
             or candidate_currentness_issues(state_dir, events, identity=identity,
@@ -78,10 +100,7 @@ def current_candidate_input_binding(
         })
         if not closure_is_current(list(events), target):
             return False
-    frozen = _latest_frozen_candidate(list(events), str(manifest["workflow_run_id"]))
     if frozen is None:
-        # Light integrates directly. Only a Judge with an already verified, current
-        # closure may use that receipt for read continuity.
         return goal_reader and _light_closure_candidate(events, manifest, target)
     if any(frozen.payload.get(freeze_key) != manifest.get(key) for key, freeze_key in (
         ("target_commit", "candidate_head_commit"),
@@ -130,6 +149,7 @@ def _light_closure_candidate(
 
 def _scoped_task_reader_current(
     state_dir: Path, manifest: Mapping[str, Any], events: Sequence[ZfEvent], identity: Mapping[str, Any],
+    *, profile: str = "task-verify",
 ) -> bool:
     """Partitioned Verify owns a reader lease, while its Task still names the writer."""
     from zf.core.task.store import TaskStore
@@ -147,7 +167,7 @@ def _scoped_task_reader_current(
     # supplying no historical event override. Reading never transfers the Task lease.
     resolver = CanonicalHandoffResolver(state_dir=state_dir, project_root=state_dir.parent, config=None)
     resolver._validate_task_snapshots(payload=identity, workflow_run_id=manifest["workflow_run_id"],
-        task_id=task.id, profile="task-verify", currentness=identity)
+        task_id=task.id, profile=profile, currentness=identity)
     from zf.runtime.run_scope import events_for_run
     candidates = [event for event in events_for_run(list(events), run_id=manifest["workflow_run_id"])
                   if event.type == "candidate.ready"]
@@ -178,7 +198,7 @@ def _scoped_task_reader_current(
     if manifest.get("candidate_event_id") != latest.id:
         return False
     snapshot = resolver._validate_candidate_authority(
-        payload={"output_profile_id": "task-verify", "task_id": task.id, "candidate_event_id": latest.id,
+        payload={"output_profile_id": profile, "task_id": task.id, "candidate_event_id": latest.id,
                  "handoff_authority_contract": manifest["handoff_authority_contract"]},
         workflow_run_id=manifest["workflow_run_id"], currentness=dict(identity), events=events,
     )

@@ -45,6 +45,8 @@ def inherit_light_task_contract(
 ) -> None:
     expected = str(source_refs.get('task_contract_digest') or '')
     task = task_store.get(task_id) if task_store is not None and task_id else None
+    if task is not None and task.contract is None:
+        raise ValueError("approved root Task contract is missing or changed")
     if expected and (task is None or task_workflow_binding_digest(task) != expected):
         raise ValueError('approved root Task contract is missing or changed')
     if task is None:

@@ -705,3 +705,37 @@ def test_automation_alerts_without_problem_fingerprint_keep_event_id() -> None:
     ]
     assert len(automation_items) == 1
     assert automation_items[0]["fingerprint"] == "automation:alerts:evt-legacy"
+
+
+def test_only_accepted_replacement_resolves_the_light_scope_stop():
+    from dataclasses import replace
+
+    def fact(kind, **data):
+        return ZfEvent(type=kind, actor="zf-cli", origin="kernel", payload=data)
+
+    binding = dict(operation_id="wop-select", request_hash="first-request-hash")
+    stop = fact("workflow.synthesis.proposal.failed", **binding, request_id="prepare-TASK-930AE4",
+                phase="proposal_materialization", blockers=[{"kind": "light_verification_scope", "severity": "STOP"}])
+    stop.actor = "workflow-synthesis-consumer"
+    failed = fact("workflow.operation.failed", **binding, workflow_run_id="workflow-request:prepare-TASK-930AE4:r2")
+    proposal = fact("workflow.request.proposed", request_id="prepare-TASK-930AE4", revision=3, proposal_digest="v3")
+    accepted = fact("workflow.invoke.accepted", request_id="prepare-TASK-930AE4", request_revision=3,
+                    workflow_proposal_digest="v3")
+
+    def status(*events):
+        items = build_attention_items(events=list(events), automation={}, failure_signals=[], plan_integrity={})
+        item, = [item for item in items if failed.id in item["source_event_ids"]]
+        return apply_attention_lifecycle([item], list(events))[0]["status"]
+
+    def change(row, **data):
+        return replace(row, payload={**row.payload, **data})
+
+    assert status(stop, failed, proposal, accepted) == "resolved"
+    assert status(stop, failed, proposal) == "open"
+    assert status(stop, failed, accepted, proposal) == "open"
+    assert status(stop, failed, proposal, replace(accepted, origin="worker")) == "open"
+    assert status(stop, failed, proposal, change(accepted, request_id="other")) == "open"
+    assert status(stop, failed, proposal, change(accepted, workflow_proposal_digest="v2")) == "open"
+    assert status(stop, failed, change(proposal, revision=2), change(accepted, request_revision=2)) == "open"
+    assert status(change(stop, blockers=[{"kind": "unrelated"}]), failed, proposal, accepted) == "open"
+    assert status(change(stop, request_hash="different"), failed, proposal, accepted) == "open"
