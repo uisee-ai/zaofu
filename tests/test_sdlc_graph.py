@@ -504,3 +504,79 @@ def test_partial_generation_preserves_completion_only_for_the_unchanged_task_con
     tasks["A"].contract.behavior = "new acceptance obligation"
     assert status(settled_only)["task:A"] == ("evidence_missing",[])
     assert status(current)["task:A"] == ("evidence_missing",[])
+
+
+def _pipeline_completion(tmp_path, fault):
+    from zf.core.task.store import TaskStore
+    from zf.runtime.call_result_envelope import write_immutable_json_sidecar
+    from zf.runtime.task_contract_snapshot import effective_contract_revision
+
+    task = Task(id="T1", title="Build", status="done")
+    TaskStore(tmp_path / "kanban.json").add(task)
+    run = {"workflow_run_id": "run-a", "task_map_generation": "gen-1"}
+    generation = ZfEvent(type="task.pipeline.generation.admitted", origin="kernel", payload={
+        **run, "schema_version": "task-pipeline-generation.v1", "task_ids": ["T1"]})
+    common = {**run, "candidate_generation": "cg-1"}
+    receipt = {**common, "schema_version": "task-integration-receipt.v1", "task_id": "T1",
+               "new_candidate_head": "c" * 40, "task_commit": "d" * 40, "status": "integrated",
+               "contract_revision": "other" if fault == "changed_contract" else effective_contract_revision(task)}
+    ref = write_immutable_json_sidecar(tmp_path, receipt, root="task-integration-receipts",
+        kind="task_integration_receipt", schema_version=receipt["schema_version"], created_by="candidate-integrator")
+    integration = ZfEvent(type="integration.queue.integrated", task_id="T2" if fault == "foreign_task" else "T1",
+        origin="worker" if fault == "worker" else "kernel", payload={
+            **common, "task_id": "T1", "schema_version": receipt["schema_version"], "task_commit": "d" * 40,
+            "workflow_run_id": "run-b" if fault == "foreign_run" else "run-a", "candidate_head": "c" * 40,
+            "receipt_ref": ref, "receipt_digest": ref["sha256"], "status": "integrated"})
+    done = ZfEvent(type="task.done", task_id="T1", origin="kernel", causation_id=integration.id, payload={
+        **common, "authority": "task_integration_receipt", "integration_receipt_ref": ref,
+        "integration_receipt_digest": "0" * 64 if fault == "wrong_digest" else ref["sha256"],
+        "candidate_head": "b" * 40 if fault == "foreign_head" else "c" * 40,
+        "integration_event_id": "unrelated" if fault == "unbound" else integration.id})
+    if fault == "changed_receipt":
+        (tmp_path / ref["ref"]).write_text("{}")
+    if fault == "missing_receipt":
+        (tmp_path / ref["ref"]).unlink()
+    events = [integration, done] if fault == "unadmitted" else [generation, integration, done]
+    if fault == "out_of_order":
+        events = [generation, done, integration]
+    if fault in {"partial", "stale"}:
+        events.append(ZfEvent(type=generation.type, origin="kernel", payload={
+            **generation.payload, "task_map_generation": "gen-2", "task_ids": ["T1" if fault == "stale" else "T2"]}))
+    return events, done, tmp_path / ref["ref"]
+
+
+@pytest.mark.parametrize("fault", [
+    "", "partial", "worker", "foreign_run", "foreign_task", "unbound", "wrong_digest", "changed_receipt",
+    "missing_receipt", "foreign_head", "stale", "unadmitted", "changed_contract", "out_of_order",
+])
+def test_workbench_task_pipeline_completion_requires_bound_integration(tmp_path, fault):
+    from types import SimpleNamespace
+    from zf.web.projections.workflow_workbench_sources import read_workbench_sources
+
+    events, done, _ = _pipeline_completion(tmp_path, fault)
+    source = read_workbench_sources(SimpleNamespace(state_dir=tmp_path, project_root=tmp_path),
+        {"result": {"request_id": "req", "run_id": "run-a"}}, all_events=events)
+    node = next(n for n in build_sdlc_graph(source)["nodes"] if n["id"] == "task:T1")
+    valid = fault in {"", "partial"}
+    assert node["status"] == ("done" if valid else "evidence_missing")
+    assert node["data"]["accepted_event_ids"] == ([done.id] if valid else [])
+
+
+def test_graph_etag_tracks_integration_receipt_damage_and_repair(setup):
+    from tests.test_workflow_workbench_cache import submit, url
+
+    client, service, binding = setup
+    submit(service, binding)
+    events, done, path = _pipeline_completion(service.state_dir, "")
+    for event in events:
+        service.writer.append(event)
+    raw = path.read_bytes()
+    headers = {}
+    for content, status in [(raw, "done"), (b"{}", "evidence_missing"), (raw, "done")]:
+        path.write_bytes(content)
+        result = client.get(url(binding), headers=headers)
+        assert result.status_code == 200
+        node = next(n for n in result.json()["nodes"] if n["id"] == "task:T1")
+        assert node["status"] == status
+        assert node["data"]["accepted_event_ids"] == ([done.id] if status == "done" else [])
+        headers = {"If-None-Match": result.headers["etag"]}

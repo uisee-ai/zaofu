@@ -13,6 +13,7 @@ from zf.runtime.candidate_result_binding import same_task_map_generation
 from zf.runtime.operator_plan_preview import build_plan_preview
 from zf.runtime.goal_claim_set import hydrate_pinned_goal_claim_set
 from zf.runtime.plan_preview_artifacts import read_preview_artifact
+from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 from zf.runtime.task_pipeline_contexts import TASK_PIPELINE_GENERATION_SCHEMA, task_pipeline_generation_contexts
 
 
@@ -71,6 +72,45 @@ def scope_events(events, *, request_id: str, run_id: str, tasks, generations=Non
         if len(matched) == before:
             break
     return sorted(matched.values(), key=lambda pair: pair[0])
+
+
+def _integration_revisions(state: Path, scoped, run_id: str) -> dict[str, str]:
+    """Resolve only kernel completions bound to a preceding, intact integration receipt."""
+    integrations, revisions = {}, {}
+    for _, event in scoped:
+        p = event.payload
+        if not run_id or event.origin != "kernel" or p.get("workflow_run_id") != run_id:
+            continue
+        if event.type == "integration.queue.integrated":
+            integrations[event.id] = event
+            continue
+        if event.type != "task.done" or p.get("authority") != "task_integration_receipt":
+            continue
+        source = integrations.get(event.causation_id)
+        ref = p.get("integration_receipt_ref")
+        if (not source or source.id != p.get("integration_event_id") or not event.task_id
+                or source.task_id != event.task_id or not isinstance(ref, dict)
+                or ref.get("kind") != "task_integration_receipt" or not ref.get("sha256")):
+            continue
+        row = source.payload
+        if (row.get("task_id") != event.task_id or row.get("status") != "integrated"
+                or row.get("receipt_ref") != ref
+                or not row.get("receipt_digest") == ref["sha256"] == p.get("integration_receipt_digest")
+                or any(not p.get(k) or p[k] != row.get(k) for k in (
+                    "task_map_generation", "candidate_generation", "candidate_head"))):
+            continue
+        try:
+            receipt = hydrate_sidecar_ref(state, ref)
+        except (ValueError, OSError, TypeError, KeyError):
+            continue
+        body = receipt.payload
+        if (receipt.ok and isinstance(body, dict) and body.get("schema_version") == "task-integration-receipt.v1"
+                and body.get("new_candidate_head") == p["candidate_head"] and body.get("contract_revision")
+                and all(row.get(k) and row[k] == body.get(k) for k in (
+                    "workflow_run_id", "task_id", "task_map_generation", "candidate_generation",
+                    "task_commit", "status"))):
+            revisions[event.id] = body["contract_revision"]
+    return revisions
 
 
 def read_workbench_sources(context, detail: dict, *, as_of: int = 0, all_events=None) -> dict[str, Any]:
@@ -172,4 +212,5 @@ def read_workbench_sources(context, detail: dict, *, as_of: int = 0, all_events=
                        if as_of else bool(detail.get("lifecycle", {}).get("submitted"))},
             "request": request, "requirement": detail.get("requirement", {}),
             "compiled": compiled, "events": scoped, "tasks": tasks, "goal_claim_set": goal_claim_set,
+            "integration_revisions": _integration_revisions(context.state_dir, scoped, run_id),
             "plans": plans, "versions": versions, "diagnostics": diagnostics}

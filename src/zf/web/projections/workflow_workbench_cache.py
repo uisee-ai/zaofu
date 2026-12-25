@@ -23,7 +23,7 @@ from zf.web.projections.workflow_workbench_snapshot import capture_snapshot, sna
 
 # Change when cached graph or Plan projection semantics change.  The version
 # participates in the storage key and ETag, isolating older running servers.
-CACHE_VERSION = "workflow-workbench.v10-admitted-generation"
+CACHE_VERSION = "workflow-workbench.v11-integration-receipts"
 
 
 class WorkbenchSourceChanged(RuntimeError):
@@ -254,6 +254,12 @@ def read_workbench_projection(context, project_id: str, request_id: str, as_of: 
                 body, inputs["plans"], inputs["versions"], inputs["goal_claim_set"], artifact_events,
             ], context)
             discovered.update(_references(team_refs, context))
+            if not structure_only and not execution_only:
+                discovered.update(_references([
+                    e.payload.get("integration_receipt_ref") for _, e in inputs["events"]
+                    if e.type == "task.done" and e.origin == "kernel"
+                    and e.payload.get("authority") == "task_integration_receipt"
+                ], context))
             added = discovered - dependencies
             changed = before != version(snapshot)
             dependencies.update(discovered)
