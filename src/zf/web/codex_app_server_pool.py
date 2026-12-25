@@ -344,6 +344,10 @@ class CodexAppServerPool:
         if server is not None:
             server.close()
 
+    def _in_use(self, server: PooledCodexAppServer) -> bool:
+        """Check handle and thread ownership while holding the pool lock."""
+        return bool(server.active_handles) or (server in self._thread_to_server.values() and server.is_alive())
+
     def release_idle_holders(self, project_root: Path, holder_pids: list[int]) -> int:
         """Detach only our idle children observed blocking this project."""
         root = project_root.resolve()
@@ -352,7 +356,7 @@ class CodexAppServerPool:
             for key, server in list(self._servers.items()):
                 proc = server.process
                 if (proc is not None and proc.pid in holder_pids and server.is_alive()
-                        and not server.active_handles and server not in self._thread_to_server.values()
+                        and not self._in_use(server)
                         and server.cwd.resolve() == root):
                     detached.append(self._servers.pop(key))
         for server in detached:
@@ -368,7 +372,7 @@ class CodexAppServerPool:
             for key, server in list(self._servers.items()):
                 if target is not None and server.cwd.resolve() != target:
                     continue
-                if server.active_handles == 0 and (
+                if not self._in_use(server) and (
                     target is not None or not server.is_alive() or (now - server.last_used_at) >= self.idle_ttl_s
                 ):
                     self._servers.pop(key, None)

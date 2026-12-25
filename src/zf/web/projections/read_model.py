@@ -12,6 +12,7 @@ import os
 import sqlite3
 import threading
 import time
+from contextlib import closing
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -133,11 +134,15 @@ def db_path(state_dir: Path) -> Path:
 def _connect(path: Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path, timeout=30)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA synchronous=NORMAL")
-    conn.execute("PRAGMA busy_timeout=30000")
-    return conn
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA busy_timeout=30000")
+        return conn
+    except BaseException:
+        conn.close()
+        raise
 
 
 def _ensure_schema(conn: sqlite3.Connection) -> None:
@@ -418,7 +423,7 @@ def rebuild(state_dir: Path, *, config: ZfConfig | None = None) -> dict[str, Any
     manifest = build_event_manifest(state_dir, strict_io=True)
     write_event_manifest(state_dir, manifest=manifest)
     with locked_path(path):
-        with _connect(path) as conn:
+        with closing(_connect(path)) as conn, conn:
             _ensure_schema(conn)
             meta = _meta(conn)
             vacuum_required = meta.get("vacuum_required") == "1"
@@ -1099,7 +1104,7 @@ def set_cached_projection(
     source_seq: int,
     payload: dict[str, Any],
 ) -> None:
-    with _connect(db_path(state_dir)) as conn:
+    with closing(_connect(db_path(state_dir))) as conn, conn:
         _ensure_schema(conn)
         conn.execute(
             """

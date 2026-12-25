@@ -333,3 +333,15 @@ def test_registration_retry_adopts_a_watcher_that_started_while_waiting(cold_poo
     assert result["environment_retries"] == 1
     spawn.assert_not_called()
     assert not writer.event_log.read_all()
+
+
+def test_handoff_keeps_live_bound_thread_but_evicts_a_dead_process(cold_pool):
+    root, _, _, pool, acquire, _ = cold_pool
+    bound = acquire(root)
+    pool.bind_thread("busy", bound)
+    bound.release_handle()
+    assert pool.reap_idle(project_root=root) == 0
+    assert bound.is_alive()
+    bound.close()
+    assert pool.reap_idle(project_root=root) == 1
+    assert pool.stats()["active_threads"] == 0

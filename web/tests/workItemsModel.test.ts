@@ -163,6 +163,28 @@ check(
 );
 check(signals.issues[1].delivery.signal === "approve", "Prepared requests need approval");
 check(signals.issues[2].delivery.signal === "submitted", "A receipt cannot prove an agent is working");
+const failedStart = { status: "failed", reason: "Busy", failure_event_id: "busy" } as const;
+const pending = { run_id: "current", request_id: "r2", feature_id: "F", accepted: "v2", task_ids: [] };
+const failedLink = { ...pending, runtime_start: failedStart };
+const startup = workModel(
+  [
+    issue("failed", { link: failedLink }),
+    issue("changed", { link: { ...failedLink, accepted: "older" } }),
+    issue("conflict", { link: { ...failedLink, scope_conflict: true } }),
+    issue("running", { link: { ...failedLink, task_ids: ["worker"] } }),
+  ],
+  [goal],
+  [bound("worker", "current", "r2")],
+);
+const failure = startup.issues[0].delivery;
+check(failure.signal === "startFailed" && failure.attention && failure.reason === "Busy", "Show startup failure");
+check(startup.features[0].delivery.signal === "startFailed", "Surface startup failure on the parent");
+check(startup.issues[1].delivery.signal === "changed", "A source change takes precedence over startup recovery");
+check(startup.issues[2].delivery.signal === "blocked", "Do not retry an ambiguous task binding");
+check(startup.issues[3].delivery.signal === "active", "An active execution supersedes a stale failure");
+const starting = workModel([issue("starting", { link: { ...pending, runtime_start: { status: "starting" } } })], [goal], []);
+check(starting.features[0].delivery.signal === "starting" && !starting.issues[0].delivery.attention, "Await startup");
+
 check(signals.issues[3].delivery.stage === "building", "Remote close does not complete local work");
 check(
   signals.issues[4].tasks.length === 1 && signals.issues[4].delivery.actor === "dev-2",

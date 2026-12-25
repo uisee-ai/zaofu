@@ -537,6 +537,7 @@ class ProjectIntegrations:
         self.purge(accounts, state)
         visible = list(self.rows(accounts, state).values())
         if any(row["link"].get("request_id") or row["link"].get("task_id") for row in visible):
+            from zf.runtime.integration_startup import pending_starts
             from zf.runtime.integration_tasks import DeliveryTasks, delivery_review_key
 
             index = DeliveryTasks(self.state)
@@ -553,6 +554,12 @@ class ProjectIntegrations:
                     == delivery_review_key(state["bindings"][row["binding"]], row, link, link["scope_version"])
                 ):
                     link["delivery_reviewed"] = True
+            pending = {row["key"]: state["links"][row["key"]] for row in visible
+                       if row["link"].get("run_id") and not row["link"].get("task_ids")}
+            starts = pending_starts(self, pending)
+            for row in visible:
+                if row["key"] in starts:
+                    row["link"]["runtime_start"] = starts[row["key"]]
         identifiers = {(row["binding"], row["remote_id"]) for row in visible}
         items = []
         for row in visible:

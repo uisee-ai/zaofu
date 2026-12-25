@@ -55,6 +55,8 @@ export function NextStep({ delivery }: { delivery: Delivery }) {
     classify: t("待确认分类", "Classify issue"),
     unplanned: t("待安排", "Not scheduled"),
     submitted: t("已提交，等待执行状态", "Submitted · awaiting status"),
+    starting: t("运行环境启动中", "Runtime starting"),
+    startFailed: t("运行环境启动失败", "Runtime failed to start"),
     approve: t("待批准执行", "Awaiting approval"),
     changed: t("需求变更，待复核", "Review changes"),
     blocked: t("需要介入", "Needs attention"),
@@ -82,6 +84,19 @@ export function NextStep({ delivery }: { delivery: Delivery }) {
   );
 }
 
+export function deliveryReason({ signal, reason }: Delivery, t: Tr) {
+  if (signal === "startFailed") {
+    if (reason === "environment_resource_busy")
+      return t("运行环境资源被占用，请等占用结束后重试。", "Environment resource in use. Retry after it is released.");
+    if (reason === "runtime_start_failed")
+      return t(
+        "请先检查项目的启动日志，修复环境后再重试。",
+        "Check the project startup log and resolve the failure before retrying.",
+      );
+  }
+  return reason;
+}
+
 export function WorkProgress({ row }: { row: WorkRow }) {
   const t = useTr();
   const { delivery } = row;
@@ -99,7 +114,7 @@ export function WorkProgress({ row }: { row: WorkRow }) {
         <NextStep delivery={delivery} />
         {row.item?.link.route && <small className="ix-end">{row.item.link.route}</small>}
       </div>
-      {delivery.reason && <small>{delivery.reason}</small>}
+      {delivery.reason && <small>{deliveryReason(delivery, t)}</small>}
     </div>
   );
 }

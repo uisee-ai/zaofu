@@ -75,12 +75,22 @@ export function WorkDetail({
     notice("");
     const result = await state.act<Record<string, unknown>>({ operation, ...itemRef(item), ...extra });
     if (result) {
-      notice(String(result.request_id || result.status || t("已保存", "Saved")));
+      // The current Work Items projection supersedes transient startup receipts.
+      if (operation !== "review") notice(String(result.request_id || result.status || t("已保存", "Saved")));
       refresh((x) => x + 1);
     }
   }
   const linked = tasks.find((task) => task.id === item.link.task_id);
   const { task_ids: ids, verified_count: verified = 0, scope_conflict: conflict, agent_id: agent = "" } = item.link;
+  const retryStart =
+    item.link.request_id &&
+    item.link.accepted === item.digest &&
+    !ids?.length &&
+    item.freshness === "current" &&
+    detail?.reviewed &&
+    !detail.dirty &&
+    (detail.reviewed.agent_id || "") === agent &&
+    item.link.runtime_start?.failure_event_id;
   const binding = state.data?.bindings.find((b) => b.id === item.binding);
   const canComment = state.data?.connections.some(
     (a) => a.id === binding?.connection && a.capabilities.includes("comment"),
@@ -93,6 +103,26 @@ export function WorkDetail({
   return (
     <aside className="ix-box ix-stack ix-detail" aria-label={row.title}>
       <DetailHeader {...props} />
+      {row.delivery.signal === "startFailed" && (
+        <div className="ix-row" role="alert">
+          <span>
+            {t("审批已保留", "Approval saved")} · {item.link.request_id}
+          </span>
+          {retryStart && (
+            <button
+              type="button"
+              className="ix-primary"
+              disabled={state.busy}
+              onClick={() => {
+                if (confirm(t("使用已批准的原请求重试启动？", "Retry startup with the original approval?")))
+                  void send("review", { request_id: item.link.request_id, confirmed: true, retry_start: retryStart });
+              }}
+            >
+              {t("重试原请求", "Retry original request")}
+            </button>
+          )}
+        </div>
+      )}
       <div className="wi-tabs wi-detail-tabs">
         {[
           ["summary", t("概述", "Overview")],

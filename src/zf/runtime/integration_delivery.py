@@ -163,6 +163,7 @@ def prepare(s, item, link, body):
             link["history"] = history[-20:]
             link.pop("task_id", None)
         link.pop("run_id", None)
+        link.pop("startup_attempt", None)
     link.update(
         request_id=request_id,
         request_revision=existing["revision"],
@@ -180,6 +181,7 @@ def prepare(s, item, link, body):
 
 
 def review(s, item, link, body, *, trigger=None):
+    from zf.runtime.integration_startup import retry_start, submission_receipt
     from zf.runtime.workflow_delivery import (
         apply_flow_submit,
         build_flow_submit_preview,
@@ -192,8 +194,15 @@ def review(s, item, link, body, *, trigger=None):
         "Review the changed requirement first",
         409,
     )
-    if link.get("run_id"):
-        return {"run_id": link["run_id"], "status": "submitted"}
+    retry = "retry_start" in body
+    if retry:
+        require(
+            not trigger and link.get("run_id") and link.get("startup_attempt", {}).get("status") != "running"
+            and body.get("confirmed") is True,
+            "No pending startup retry. Refresh and review again.", 409,
+        )
+    elif link.get("run_id"):
+        return submission_receipt(s, item["key"], link)
     projection = load_workflow_request(s.state, link["request_id"])
     require(projection and projection["revision"] == link["request_revision"], "Workflow request changed", 409)
     route = next((r for r in available(s.config) if r["route_id"] == link["route"]), None)
@@ -220,6 +229,10 @@ def review(s, item, link, body, *, trigger=None):
         "The reviewed input or links changed",
         409,
     )
+    if retry:
+        result = retry_start(config_path=params["config_path"], service=s, key=item["key"],
+                             link=link, failure_id=body["retry_start"])
+        return submission_receipt(s, item["key"], link, result, retry_of=body["retry_start"])
     preflight = build_flow_submit_preview(**params)
     require(preflight["status"] != "STOP", "Workflow preflight blocked. Review the request in Workflows.", 409)
     if body.get("confirmed") is not True:
@@ -254,7 +267,7 @@ def review(s, item, link, body, *, trigger=None):
         request_revision=admitted["revision"],
         manifest_digest=sha256(Path(admitted["workflow_input_manifest_ref"]).read_bytes()).hexdigest(),
     )
-    return {"run_id": link["run_id"], "status": "submitted"}
+    return submission_receipt(s, item["key"], link, result)
 
 
 def changes(s, accounts, link):
