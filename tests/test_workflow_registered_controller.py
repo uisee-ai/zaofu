@@ -565,3 +565,28 @@ def test_registered_commands_preserve_runtime_shell_expansion(assembly, monkeypa
     monkeypatch.setenv("BASE_COMMIT", "host-only-value")
     assert load_config(path).quality_gates["static"].required_checks == [command]
     assert "host-only-value" not in path.read_text()
+
+
+def test_registered_checks_do_not_compare_approved_config_with_preview_head(assembly):
+    base, _, _, result, _ = assembly
+    for args in [("add", "--", base.name), ("-c", "user.name=Test", "-c", "user.email=test@example.test",
+                                             "commit", "-m", "test: include workflow config", "--", base.name)]:
+        subprocess.run(["git", "-C", str(base.parent), *args], check=True, capture_output=True)
+    head = subprocess.check_output(["git", "-C", str(base.parent), "rev-parse", "HEAD"], text=True).strip()
+    result["short_flow_spec"]["parameters"]["verification_commands"] = [
+        f"git diff --exit-code {head} -- . ':(exclude)desk/sla.py' ':(exclude)tests/test_sla.py'"
+    ]
+    with pytest.raises((ValueError, WorkflowProposalError, WorkflowSynthesisError), match="pre-Apply HEAD"):
+        _candidate(assembly)
+    assert not list(assembly[1].glob("**/task_map.json"))
+
+
+def test_pre_apply_guard_does_not_rewrite_scoped_or_historical_comparisons():
+    from zf.runtime.workflow_registered_controller import _checks_pre_apply_tree
+
+    head = "ab12cd34" * 5
+    assert _checks_pre_apply_tree(f"git diff --quiet {head[:8]}", head)
+    for args in [f"--exit-code {head} -- desk tests", f"{head} -- .", "--quiet 12345abcd",
+                 f"--quiet {head} -- . ':(exclude)zf.yaml'", f"--quiet {head} HEAD -- .",
+                 f"--quiet {head} || echo changed", "--exit-code HEAD"]:
+        assert not _checks_pre_apply_tree(f"git diff {args}", head)

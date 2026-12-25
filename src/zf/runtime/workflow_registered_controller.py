@@ -9,6 +9,7 @@ import copy
 import hashlib
 import json
 import re
+import shlex
 import subprocess
 from pathlib import Path
 from typing import Any, Mapping
@@ -328,6 +329,26 @@ def _preserve_delivery_providers(base_path: Path, flow: dict, config: dict) -> N
             bind(match, role)
 
 
+def _checks_pre_apply_tree(command: str, head: str) -> bool:
+    """Identify simple whole-tree cleanliness checks against the pre-Apply commit."""
+    try:
+        args = shlex.split(command)
+    except ValueError:
+        return False
+    if args[:2] != ["git", "diff"] or not {"--exit-code", "--quiet"}.intersection(args):
+        return False
+    if any(token in {"&&", "||", ";", "|"} for token in args):
+        return False
+    end = args.index("--") if "--" in args else len(args)
+    revisions = [arg for arg in args[2:end] if not arg.startswith("-")]
+    paths = args[end + 1:]
+    if len(revisions) != 1 or len(revisions[0]) < 7 or not head.startswith(revisions[0]):
+        return False
+    return all(path in {".", "./"} or (
+        path.startswith(":(exclude)") and "/" in path and "*" not in path
+    ) for path in paths)
+
+
 def assemble_controller(
     *, base_path: Path, short_spec: Mapping[str, Any], requirement: Mapping[str, Any],
 ) -> list[dict[str, Any]]:
@@ -444,7 +465,13 @@ def assemble_controller(
     if entry["flow_family"] == "RefactorFlow":
         flow["spec"]["sourceRoot"] = _project_path(root, requirement.get("source_root"), field="source_root")
     branch = _git(root, "symbolic-ref", "--short", "HEAD")
-    _git(root, "rev-parse", "--verify", "HEAD^{commit}")
+    head = _git(root, "rev-parse", "--verify", "HEAD^{commit}")
+    if (any(_checks_pre_apply_tree(c, head) for c in parameters["verification_commands"])
+            and _git(root, "ls-files", "--", base_path.name)):
+        raise ValueError(
+            f"Whole-tree verification against pre-Apply HEAD includes the approved {base_path.name} "
+            "change. Scope git diff to product files or use project tests."
+        )
     git = spec.setdefault("runtime", {}).setdefault("git", {})
     git.update(candidate_base_ref=branch, ship_target_branch=branch)
     base_workdirs = base.get("runtime", {}).get("workdirs", {}) or {}
