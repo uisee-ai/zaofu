@@ -42,7 +42,11 @@ def normalize_channel_setup_submit_payload(
     )
     if override_error:
         return {}, {}, override_error
-    provider = {"codex-headless": "codex", "claude-headless": "claude-code"}.get(main_backend)
+    provider = {
+        "codex-headless": "codex",
+        "claude-headless": "claude-code",
+        "antigravity-headless": "antigravity",
+    }.get(main_backend)
     if provider and not overrides.get("backend") and not overrides.get("model"):
         overrides.setdefault("backend", provider)
     materialized, error = materialize_channel_template(

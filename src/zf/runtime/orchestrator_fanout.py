@@ -5729,7 +5729,18 @@ class FanoutCoordinationMixin(
             from zf.runtime.candidate_reader_observation import observe_partial_candidate_failure
 
             observe_partial_candidate_failure(self, fanout_id, manifest)
-        if synth_role:
+        def _child_has_findings(child: dict) -> bool:
+            rep = child.get("report")
+            return isinstance(rep, dict) and bool(
+                rep.get("findings") or rep.get("evidence_refs") or rep.get("artifact_refs")
+            )
+
+        all_failed_without_reports = (
+            all_terminal
+            and all(status == "failed" for status in statuses)
+            and not any(_child_has_findings(child) for child in children)
+        )
+        if synth_role and not all_failed_without_reports:
             if not all_terminal:
                 return
             if self._fanout_synth_dispatched(manifest):
@@ -7149,10 +7160,15 @@ class FanoutCoordinationMixin(
         )
         if not report_result.valid:
             recommendation = "reject"
-        final_status = "completed" if recommendation_is_success(recommendation) else "failed"
         config = manifest.get("aggregate_config") or {}
         success_event = str(config.get("success_event") or "")
         failure_event = str(config.get("failure_event") or "")
+        is_research_stage = success_event in {"research.fanout.completed", "research.adaptive.completed"}
+        synth_exec_failed = str(payload.get("status") or "").lower() in {"failed", "failure", "blocked"}
+        if is_research_stage:
+            final_status = "completed" if (report_result.valid and not synth_exec_failed) else "failed"
+        else:
+            final_status = "completed" if recommendation_is_success(recommendation) else "failed"
         trace_id = str(manifest.get("trace_id") or payload.get("trace_id") or "")
         stage_id = str(manifest.get("stage_id") or payload.get("stage_id") or "")
         artifact_payload: dict = {}

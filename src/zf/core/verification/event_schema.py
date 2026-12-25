@@ -1835,7 +1835,8 @@ def _validate_against_rule(
             continue  # missing 由 required 档负责
         value = data[key]
         empty = (
-            (isinstance(value, (list, tuple, str)) and len(value) == 0)
+            (isinstance(value, str) and not value.strip())
+            or (isinstance(value, (list, tuple, dict)) and len(value) == 0)
             or value is None
         )
         if empty:

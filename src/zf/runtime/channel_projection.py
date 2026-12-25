@@ -167,6 +167,7 @@ DEFAULT_CHANNEL_IDS = {"ch-zaofu", "zaofu"}
 DEFAULT_PROVIDER_CAPABILITIES = {
     "codex": {"supports_resume": True, "supports_interrupt": True, "supports_stream": False, "cost_class": "medium"},
     "claude-code": {"supports_resume": True, "supports_interrupt": True, "supports_stream": False, "cost_class": "medium"},
+    "antigravity": {"supports_resume": True, "supports_interrupt": True, "supports_stream": True, "cost_class": "medium"},
     "hermes": {"supports_resume": True, "supports_interrupt": True, "supports_stream": True, "cost_class": "medium"},
     "openclaw": {"supports_resume": False, "supports_interrupt": False, "supports_stream": False, "cost_class": "unknown"},
     "runtime-role": {"supports_resume": True, "supports_interrupt": True, "supports_stream": False, "cost_class": "existing"},

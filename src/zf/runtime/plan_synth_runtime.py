@@ -867,8 +867,9 @@ class PlanSynthRuntimeMixin:
                 ))
                 self._finalize_fanout_synth(failure)
                 return
+            from zf.runtime.provider_dispatch_wait import should_defer_synth_interactive_prompt
             blocker = getattr(exc, "interactive_prompt_marker", "")
-            if blocker:
+            if blocker and should_defer_synth_interactive_prompt(self, fanout_id=fanout_id, run_id=run_id, blocker=blocker):
                 # No critic turn ran: preserve planner results and retry dispatch.
                 self._emit_fanout_dispatch_deferred_once(
                     fanout_id=fanout_id, trace_id=trace_id, stage_id=stage_id,

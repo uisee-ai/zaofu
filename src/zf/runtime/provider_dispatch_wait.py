@@ -122,3 +122,26 @@ def reader_gate_still_visible(runtime, events: list[ZfEvent], dispatch: ZfEvent,
         return True
     probes.pop(role, None)
     return False
+
+
+MAX_SYNTH_INTERACTIVE_DEFERRALS = 3
+
+
+def should_defer_synth_interactive_prompt(
+    runtime: Any,
+    *,
+    fanout_id: str,
+    run_id: str,
+    blocker: str,
+    max_attempts: int = MAX_SYNTH_INTERACTIVE_DEFERRALS,
+) -> bool:
+    """Bound repeated synth interactive-prompt deferrals to prevent retry storms."""
+    if not blocker:
+        return False
+    counts = getattr(runtime, "_synth_interactive_defer_counts", None)
+    if counts is None:
+        counts = runtime._synth_interactive_defer_counts = {}
+    key = (str(fanout_id), str(run_id), str(blocker))
+    attempt = int(counts.get(key, 0)) + 1
+    counts[key] = attempt
+    return attempt <= max(1, int(max_attempts))
