@@ -544,17 +544,17 @@ class ClaudeHeadlessBackend:
             strict_read_only=strict_read_only,
         )
         started_with_resume = bool(provider_session_id)
+        session_key = run_key(
+            run_id=run_id,
+            thread_id=run_thread_id or thread_id,
+            project_id=project_id,
+            conversation_id=conversation_id,
+        )
         try:
             from zf.web.project_sandbox import launch_cli
 
             process = launch_cli(args, self.process_cwd or cwd, _headless_subprocess_env(self._telemetry_env),
                                  isolated_tools)
-            session_key = run_key(
-                run_id=run_id,
-                thread_id=run_thread_id or thread_id,
-                project_id=project_id,
-                conversation_id=conversation_id,
-            )
             with agent_session_process(session_key, provider=self.backend_id, process=process) as cancel_requested:
                 if cancel_requested:
                     parsed = _ParsedClaudeStream("", "", [], {})
@@ -569,9 +569,10 @@ class ClaudeHeadlessBackend:
                         execution_deadline=execution_deadline,
                         on_session_id=on_session_id,
                         on_message=on_message,
+                        cancelled=lambda: agent_session_run_cancelled(session_key),
                     )
         except OSError as exc:
-            if agent_session_run_cancelled(run_key(run_id=run_id, thread_id=run_thread_id or thread_id)):
+            if agent_session_run_cancelled(session_key):
                 return _cancelled_result(self.backend_id, thread_id, resumed=started_with_resume)
             return HeadlessTurnResult(
                 ok=False,
@@ -585,7 +586,7 @@ class ClaudeHeadlessBackend:
                 resumed=started_with_resume,
                 error=str(exc),
             )
-        if agent_session_run_cancelled(run_key(run_id=run_id, thread_id=run_thread_id or thread_id)):
+        if agent_session_run_cancelled(session_key):
             return _cancelled_result(
                 self.backend_id,
                 thread_id,
@@ -1739,7 +1740,9 @@ class KanbanHeadlessAgent:
             "Use only active workflow_route_catalog routes. Allowed workflow parameters are "
             f"{TASK_WORKFLOW_PARAMETER_KEYS_TEXT}. "
             "For delivery, prepare_workflow=true and execution_mode=workflow prepare a Preview. "
-            "For tracking only, omit prepare_workflow. Preserve executable root-relative verification, "
+            "For tracking only, omit prepare_workflow. When the user explicitly links an Issue to a local "
+            "Feat task, put its verified TASK ID in contract.parent_task_id. Never infer a parent from "
+            "a mere mention, an external issue or a different project. Preserve executable root-relative verification, "
             "verification_tiers, behavior and acceptance. Bind exact source refs, revisions and digests. "
             "Never infer PRD intent from catalog availability. Only an authorized Channel PRD handoff uses "
             "task_create. For Channel setup use channel_setup with exact option-level submit_payload. "
@@ -2153,6 +2156,7 @@ def _stream_claude_process(
     execution_deadline: float | None = None,
     on_session_id: SessionCallback,
     on_message: MessageCallback | None,
+    cancelled: Callable[[], bool],
 ) -> tuple[_ParsedClaudeStream, str, bool]:
     accumulator = _ClaudeStreamAccumulator(
         on_session_id=on_session_id,
@@ -2207,7 +2211,9 @@ def _stream_claude_process(
         try:
             line = stdout_queue.get(timeout=min(remaining, 0.1))
         except queue.Empty:
-            if stdout_done and process.poll() is not None:
+            # A sandbox descendant can hold stdout open after its launcher
+            # exits. Only an explicitly cancelled attempt may skip the drain.
+            if process.poll() is not None and (stdout_done or cancelled()):
                 break
             continue
         if line is None:

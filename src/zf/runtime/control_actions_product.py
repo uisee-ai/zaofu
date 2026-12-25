@@ -208,6 +208,13 @@ class ProductActionsMixin:
             blocked_by=_string_list(payload.get("blocked_by")),
             contract=_task_contract_from_payload(payload.get("contract")),
         )
+        parent_id = task.contract.parent_task_id
+        if parent_id and (parent_id == task.id or store.get(parent_id) is None):
+            return self._failed(
+                requested=requested, action=action, requested_action=requested_action,
+                task_id=task.id, status_code=422, status="invalid_parent",
+                reason="parent_task_id must identify an existing task in this project",
+            )
         raw_workflow_plan = payload.get("workflow_plan")
         workflow_plan_warning = ""
         if (

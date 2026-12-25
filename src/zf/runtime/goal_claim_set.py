@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 import hashlib
 import json
 import re
@@ -116,15 +117,14 @@ def build_goal_claim_set(
     objective_ref: str = "",
     objective: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    objective_claims = _objective_acceptance_claims(
-        objective or {},
-        objective_ref=objective_ref,
-    )
     planning_claims = _explicit_goal_claims(task_map)
     planning_source = "task_map.goal_claims"
     if not planning_claims:
         planning_claims = _task_acceptance_claims(task_map)
         planning_source = "task_map.acceptance_criteria_fallback"
+    objective_claims = _objective_acceptance_claims(
+        objective or {}, objective_ref=objective_ref, planning_claims=planning_claims,
+    )
     claims = _merge_claim_groups(objective_claims, planning_claims)
     source = planning_source
     if objective_claims:
@@ -459,9 +459,17 @@ def _objective_acceptance_claims(
     objective: Mapping[str, Any],
     *,
     objective_ref: str,
+    planning_claims: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     raw = objective.get("acceptance") or objective.get("acceptance_criteria")
+    # Task-bound requirements carry plain text while the Plan assigns IDs.
+    # Only one exact, unambiguous pair can share an ID. Never infer equivalence
+    # between two explicitly numbered requirements or change a pinned ID.
+    plan_ids: dict[str, list[str]] = {}
+    for claim in planning_claims or []:
+        plan_ids.setdefault(claim["text"], []).append(claim["goal_claim_id"])
     out: list[dict[str, Any]] = []
+    anonymous: list[dict[str, Any]] = []
     for index, item in enumerate(raw if isinstance(raw, list) else []):
         if isinstance(item, Mapping):
             text = str(
@@ -485,9 +493,11 @@ def _objective_acceptance_claims(
                 index=index,
             )
             mandatory = True
+        unnumbered = not claim_id if isinstance(item, Mapping) else not _EXPLICIT_ID.match(str(item).strip())
         stable_ids = objective.get("acceptance_claim_ids")
         if isinstance(stable_ids, list) and index < len(stable_ids) and stable_ids[index]:
             claim_id = str(stable_ids[index])
+            unnumbered = False
         if not text:
             continue
         if not claim_id:
@@ -501,6 +511,14 @@ def _objective_acceptance_claims(
             "mandatory": mandatory,
             "source_ref": objective_ref,
         })
+        if unnumbered and text in plan_ids:
+            anonymous.append(out[-1])
+    if anonymous:
+        occurrences = Counter(c["text"] for c in out)
+        for claim in anonymous:
+            ids = plan_ids[claim["text"]]
+            if len(ids) == 1 and occurrences[claim["text"]] == 1:
+                claim["goal_claim_id"] = ids[0]
     return _dedupe_claims(out)
 
 

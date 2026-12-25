@@ -50,7 +50,18 @@ _VERSION = re.compile(r"(?<![a-z0-9])(?:PRD|Issue)(?:[ \-]+(?:Light|Standard))?[
 
 def workflow_version_quotes(text: str) -> list[str]:
     """Capture explicit workflow literals only. Other version numbers are project data."""
-    return list(dict.fromkeys(_VERSION.findall(text)))
+    # Keep the most specific original quote for a given family/version.
+    # An unspecified topology is compatible with either, never both at once.
+    pins: dict[tuple[str, str], dict[str, str]] = {}
+    for quote in _VERSION.findall(text):
+        words = re.split(r"[ \-]+", quote.lower())
+        key = (words[0], words[-1].removeprefix("v"))
+        topology = words[1] if len(words) == 3 else ""
+        group = pins.setdefault(key, {})
+        if topology or not group:
+            group.pop("", None)
+            group.setdefault(topology, quote)
+    return [quote for group in pins.values() for quote in group.values()]
 
 
 def check_workflow_version(requirement: Mapping[str, Any], family: str, version: str, topology: str) -> None:

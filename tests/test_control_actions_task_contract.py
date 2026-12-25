@@ -207,3 +207,17 @@ def test_create_task_rejects_foreign_explicit_requirement_before_mutation(tmp_pa
     })
     assert not result['ok']
     assert TaskStore(state / 'kanban.json').get('T-FOREIGN') is None
+
+
+def test_local_issue_cannot_link_a_missing_or_self_parent(tmp_path):
+    state_dir, writer, service = _runtime(tmp_path)
+    store = TaskStore(state_dir / "kanban.json")
+    feat = {"task_id": "TASK-FEAT", "title": "[Feat] Export", "execution_mode": "workflow"}
+    issue = {"task_id": "TASK-ISSUE", "title": "[Issue] Deadline", "execution_mode": "workflow"}
+    for parent in ("TASK-ISSUE", "TASK-FEAT"):
+        issue["contract"] = {"parent_task_id": parent}
+        assert not _execute(service, writer, "create-task", issue)["ok"]
+        assert store.get("TASK-ISSUE") is None
+    assert _execute(service, writer, "create-task", feat)["ok"]
+    assert _execute(service, writer, "create-task", issue)["ok"]
+    assert store.get("TASK-ISSUE").contract.parent_task_id == "TASK-FEAT"

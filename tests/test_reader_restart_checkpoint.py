@@ -149,3 +149,21 @@ def test_reader_resume_flags_require_exact_role_and_approval(capsys):
     from zf.cli.main import main
     assert main(["restart", "--resume-failed-reader", "evt-failure"]) == 1
     assert "requires a role" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("fault", ["wrong_child", "wrong_stage", "wrong_class", "unrelated"])
+def test_reportless_transport_resume_rejects_mixed_aggregate(tmp_path, monkeypatch, fault):
+    _, log, _, runtime, role, _, _, _, failure, approval = failed_reader(tmp_path, legacy=True)
+    events = log.read_all()
+    aggregate = next(e for e in events if e.type == "fanout.aggregate.completed")
+    if fault == "wrong_child":
+        aggregate.payload["failed_children"] = ["other"]
+    elif fault == "wrong_stage":
+        aggregate.payload["stage_id"] = "new-plan"
+    elif fault == "wrong_class":
+        aggregate.payload["failure_class"] = "plan_quality_rejected"
+    else:
+        aggregate.payload["workflow_run_id"] = "other"
+    monkeypatch.setattr(runtime.event_log, "read_all", lambda: events)
+    with pytest.raises(ValueError, match="terminal aggregate"):
+        reopen_reader_restart_checkpoint(runtime, role, failure.id, approval)

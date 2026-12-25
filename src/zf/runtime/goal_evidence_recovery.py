@@ -91,15 +91,19 @@ class GoalEvidenceRecovery(GoalClosureBridgeMixin):
             package = next((e for e in reversed(scoped) if e.type == "plan.artifact_package.admitted"
                             and e.origin == "kernel" and e.payload.get("package_slot") == "execution_plan"), None)
             plan_package = plan.payload.get("plan_artifact_package_digest") if plan else None
-            if plan and not plan_package and package and package.payload.get("source_event_id") == plan.id:
-                plan_package = package.payload.get("package_digest")
             generation = plan.payload.get("task_map_generation") if plan else None
-            if not candidate and not human and plan and package and package.payload.get("source_event_id") == plan.id:
+            bound_package = plan and package and package.payload.get("source_event_id") == plan.id
+            if bound_package:
+                admitted = package.payload
+                plan_package = plan_package or admitted.get("package_digest")
+                if (admitted.get("package_digest") != plan_package
+                        or (generation and admitted.get("task_map_generation") not in (None, generation))):
+                    raise ValueError("the approved plan or frozen candidate has changed")
+                generation = generation or admitted.get("task_map_generation")
+            if not candidate and not human and bound_package:
                 # Direct Light verification has no native freeze. Never grant execution rights here.
                 candidate = light_review_candidate(events, p.get("judge_batch_admissions") or {}, run,
                                                    p.get("task_map_generation"), body["target_commit"])
-                if candidate and not generation:
-                    generation = package.payload.get("task_map_generation")
             if (
                 not candidate
                 or not plan

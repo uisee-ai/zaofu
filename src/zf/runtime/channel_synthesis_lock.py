@@ -20,6 +20,20 @@ def channel_synthesis_lock_path(
     return Path(state_dir) / "locks" / f"channel-synthesis-{digest}"
 
 
+def owner_revision_ready(consensus: dict, replies: list[dict], latest_status: str) -> bool:
+    """A returned draft needs a completed feedback cycle before resynthesis."""
+    if latest_status != "proposed" or consensus.get("human_confirmed") or consensus.get("reached_event_id"):
+        return False
+    returned_at = max((
+        str(block.get("ts") or "") for block in consensus.get("blocked") or []
+        if isinstance(block, dict) and block.get("blocker_kind") == "owner_decision"
+    ), default="")
+    return bool(returned_at) and any(
+        reply.get("status") == "completed" and str(reply.get("created_at") or "") > returned_at
+        for reply in replies
+    )
+
+
 def synthesis_request_in_flight(
     channel: dict[str, Any],
     thread_id: str,

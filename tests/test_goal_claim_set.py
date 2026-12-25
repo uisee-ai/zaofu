@@ -284,3 +284,23 @@ def test_hydrate_pinned_goal_claim_set_accepts_equivalent_generation_encodings(
     )
 
     assert hydrated == claim_set
+
+
+def test_exact_unnumbered_objectives_use_unique_plan_criterion_ids():
+    criteria = [{"id": f"AC-0{i}", "statement": text} for i, text in
+                enumerate(("deadline", "tests", "owner review"), 1)]
+    def claims(acceptance, **extra):
+        return build_goal_claim_set(
+            {"tasks": [{"task_id": "T1", "acceptance_criteria": criteria}]},
+            workflow_run_id="R", goal_id="G", task_map_generation="g",
+            objective_ref="requirements.json", objective={"acceptance": acceptance, **extra},
+        )["claims"]
+    rows = claims(["deadline", {"text": "tests"}, "owner review"])
+    assert [row["goal_claim_id"] for row in rows] == ["AC-01", "AC-02", "AC-03"]
+    assert all(row["mandatory"] and row["source_ref"] == "requirements.json" for row in rows)
+    assert len(claims(["OTHER: deadline"])) == 4
+    assert len(claims(["deadline"], acceptance_claim_ids=["PIN-1"])) == 4
+    assert len(claims(["owner review!"])) == 4
+    assert len(claims(["owner review", "owner review"])) == 5
+    criteria.append({"id": "AC-04", "statement": "owner review"})
+    assert len(claims(["owner review"])) == 5

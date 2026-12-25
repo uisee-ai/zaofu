@@ -555,3 +555,13 @@ def test_version_preserves_explicit_topology_and_rejects_cross_family_selection(
                                       ("IssueFlow", "5.20.0", "light")]:
         with pytest.raises(ValueError, match="requires"):
             check_workflow_version(requirement, family, version, topology)
+
+
+def test_registered_commands_preserve_runtime_shell_expansion(assembly, monkeypatch):
+    command = 'test -n "${BASE_COMMIT:-}" && git rev-parse --verify "${BASE_COMMIT}^{commit}"'
+    assembly[3]["short_flow_spec"]["parameters"]["verification_commands"] = [command]
+    monkeypatch.delenv("BASE_COMMIT", raising=False)
+    path = _candidate(assembly)[2]
+    monkeypatch.setenv("BASE_COMMIT", "host-only-value")
+    assert load_config(path).quality_gates["static"].required_checks == [command]
+    assert "host-only-value" not in path.read_text()

@@ -224,6 +224,47 @@ def _has_worker_activity_since_dispatch(
     return has_ack, has_spawn_warning, dispatch_id
 
 
+def unacknowledged_pipeline_timeout(runtime: Any, role: Any, task: Any) -> bool:
+    """Corroborate a dead startup with the current dispatch and an idle workspace."""
+    if not task or not task.active_dispatch_id or role.backend != "codex":
+        return False
+    instance = role.instance_id
+    try:
+        events = runtime.event_log.read_all()
+        warning = None
+        for event in reversed(events):
+            payload = event.payload
+            if event.actor == instance and event.type in _WORKER_ACK_EVENTS:
+                return False
+            if instance not in (payload.get("instance_id"), payload.get("role_instance"), payload.get("assignee")):
+                continue
+            if event.type in {"worker.respawned", "worker.restarted", "worker.recycled"}:
+                return False
+            if event.type == "worker.spawn_warning" and event.actor == "zf-cli" and (
+                payload.get("code") == "codex_observe_timeout" and payload.get("backend") == "codex"
+            ):
+                warning = event
+            if event.type in STARTUP_DISPATCH_SEED_SOURCES:
+                if (not warning or event.type != "task.dispatched" or event.origin != "kernel"
+                        or event.task_id != task.id or not payload.get("task_pipeline_stage")
+                        or payload.get("dispatch_id") != task.active_dispatch_id):
+                    return False
+                start = _parse_iso(event.ts)
+                end = _parse_iso(warning.ts)
+                if not start or not end or (end - start).total_seconds() < 30:
+                    return False
+                workspace = runtime._active_task_pipeline_spawn_cwd(role)
+                if not workspace or not Path(workspace).is_dir():
+                    return False
+                from zf.runtime.environment_usage import assert_workspace_idle
+
+                assert_workspace_idle(Path(workspace))
+                return True
+    except (RuntimeError, OSError, ValueError, TypeError):
+        return False
+    return False
+
+
 def _refresh_guard_heartbeat(registry: Any, instance_id: str, *, source: str) -> None:
     try:
         _, payload = registry.get_last_heartbeat(instance_id)

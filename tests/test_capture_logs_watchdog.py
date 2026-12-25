@@ -526,6 +526,44 @@ class TestI41LivenessGate:
 
         assert transport.spawn_calls.count("dev") == 1 + expected_respawns
 
+    @pytest.mark.parametrize("fault", ["", "live", "stale", "ack", "busy", "early", "restarted"])
+    def test_dead_pipeline_startup_requires_timeout_and_idle_workspace(
+        self, state_dir, config, monkeypatch, fault,
+    ):
+        from datetime import datetime, timedelta, timezone
+
+        role = config.roles[0]
+        role.backend = "codex"
+        task_id = "TASK-LIVENESS-DEV"
+        store = TaskStore(state_dir / "kanban.json")
+        store.update(task_id, active_dispatch_id="dispatch")
+        transport = _AliveControllableTransport()
+        orch = Orchestrator(state_dir, config, transport)
+        orch._dead_threshold = 1
+        transport.alive_flags["dev"] = fault == "live"
+        now = datetime.now(timezone.utc)
+        log = orch.event_log
+        log.append(ZfEvent(type="task.dispatched", actor="zf-cli", origin="kernel", task_id=task_id,
+            ts=(now - timedelta(seconds=1 if fault == "early" else 32)).isoformat(),
+            payload={"task_pipeline_stage": "verify", "assignee": "dev",
+                     "dispatch_id": "old" if fault == "stale" else "dispatch"}))
+        log.append(ZfEvent(type="worker.spawn_warning", actor="zf-cli", ts=now.isoformat(),
+            payload={"instance_id": "dev", "code": "codex_observe_timeout", "backend": "codex"}))
+        if fault == "ack":
+            log.append(ZfEvent(type="worker.heartbeat", actor="dev"))
+        if fault == "restarted":
+            log.append(ZfEvent(type="worker.respawned", actor="zf-cli", payload={"instance_id": "dev"}))
+        monkeypatch.setattr(orch, "_worker_liveness_stale", lambda _: (False, "dispatch_seed_age=32s"))
+        monkeypatch.setattr(orch, "_active_task_pipeline_spawn_cwd", lambda _: state_dir)
+        def idle(_):
+            if fault == "busy":
+                raise RuntimeError("workspace busy")
+        monkeypatch.setattr("zf.runtime.environment_usage.assert_workspace_idle", idle)
+        calls = []
+        monkeypatch.setattr(orch, "_respawn_instance", lambda r: calls.append(r.instance_id))
+        orch._capture_logs()
+        assert calls == ([] if fault else ["dev"])
+
     def test_worker_heartbeat_keeps_long_running_turn_grace(
         self, state_dir, config, monkeypatch,
     ):

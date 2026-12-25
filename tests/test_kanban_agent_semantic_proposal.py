@@ -518,3 +518,21 @@ def test_direct_card_cannot_promise_tracking_only(intent):
     proposal = extract_action_proposal(json.dumps(data), user_message=f"{intent}，execution_mode=direct",
                                        proposal_context={"causation_id": "evt-user"})
     assert not proposal["valid"] and "direct" in proposal["validation_error"]
+
+
+@pytest.mark.parametrize("quote,expected", [
+    ("Issue Light 5.2, Issue 5.2", "Issue Light 5.2"),
+    ("Issue 5.2, issue-light-v5.2", "issue-light-v5.2"),
+    ("PRD 5.2, PRD Standard 5.2", "PRD Standard 5.2"),
+    ("Issue 5.2, PRD 5.2", ""),
+    ("Issue Light 5.2, Issue Standard 5.2", ""),
+    ("Issue 5.1, Issue 5.2", ""),
+])
+def test_version_aliases_keep_specific_topology_and_reject_conflicts(quote, expected):
+    proposal = extract_action_proposal(_create_task_answer(source_quote="create task"),
+        user_message=f"create task with {quote}", proposal_context={"causation_id": "evt-user"})
+    if expected:
+        assert proposal["valid"]
+        assert "Workflow version: " + expected in proposal["payload"]["contract"]["constraints"]
+    else:
+        assert not proposal["valid"] and "Multiple workflow versions" in proposal["validation_error"]
