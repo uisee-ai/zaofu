@@ -116,12 +116,20 @@ def build_goal_claim_set(
     task_map_generation: str,
     objective_ref: str = "",
     objective: Mapping[str, Any] | None = None,
+    project_root: Path | None = None,
 ) -> dict[str, Any]:
     planning_claims = _explicit_goal_claims(task_map)
     planning_source = "task_map.goal_claims"
     if not planning_claims:
         planning_claims = _task_acceptance_claims(task_map)
         planning_source = "task_map.acceptance_criteria_fallback"
+        if project_root and objective and planning_claims:
+            ids = _inherited_criterion_ids(objective, project_root)
+            if ids:
+                # A task-local verification statement may restate the criterion.
+                # Keep the confirmed obligation and all additional Plan criteria.
+                objective = {**objective, "acceptance_claim_ids": ids}
+                planning_claims = [c for c in planning_claims if c["goal_claim_id"] not in ids]
     objective_claims = _objective_acceptance_claims(
         objective or {}, objective_ref=objective_ref, planning_claims=planning_claims,
     )
@@ -149,6 +157,51 @@ def build_goal_claim_set(
     }
     body["claim_set_digest"] = _digest({k: v for k, v in body.items() if k != "claim_set_digest"})
     return body
+
+
+def _inherited_criterion_ids(objective: Mapping[str, Any], project_root: Path) -> list[str]:
+    """Recover explicit IDs only from the frozen Task behind an unchanged Requirement."""
+    from zf.runtime.task_contract_snapshot import criterion_text
+    from zf.runtime.workflow_request_acceptance import (
+        TASK_INPUT_BINDING_SCHEMA_VERSION,
+        TASK_INPUT_CONTRACT_SCHEMA_VERSION,
+        task_workflow_input_contract_digest,
+    )
+
+    binding = objective.get("task_input_binding")
+    ref = objective.get("task_input_contract_ref")
+    if (objective.get("schema_version") != "requirement-spec.v1"
+            or objective.get("confirmed") is not True or objective.get("acceptance_claim_ids")
+            or not isinstance(binding, Mapping) or not isinstance(ref, str) or not ref
+            or binding.get("schema_version") != TASK_INPUT_BINDING_SCHEMA_VERSION
+            or "acceptance" not in (binding.get("inherited_fields") or [])
+            or "acceptance" in (binding.get("override_fields") or [])):
+        return []
+    try:
+        path = (project_root / ref).resolve()
+        if not path.is_relative_to(project_root.resolve()) or path.name != "task-input-contract.json":
+            return []
+        contract = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RuntimeError):
+        return []
+    if (not isinstance(contract, dict) or contract.get("schema_version") != TASK_INPUT_CONTRACT_SCHEMA_VERSION
+            or not all(binding.get(k) and binding[k] == contract.get(k) for k in ("task_id", "task_contract_digest"))
+            or task_workflow_input_contract_digest(contract) != binding.get("task_input_contract_digest")
+            or binding["task_input_contract_digest"] != objective.get("task_input_contract_digest")):
+        return []
+    raw = contract.get("acceptance_criteria")
+    if not isinstance(raw, list) or [criterion_text(v) for v in raw] != objective.get("acceptance"):
+        return []
+    ids = []
+    for item in raw:
+        if not criterion_text(item):
+            return []
+        match = re.match(r"^(AC-\d+)(?:\s+|:\s*)\S", criterion_text(item))
+        identifier = str(item.get("id") or "").strip() if isinstance(item, Mapping) else ""
+        if match and identifier and match[1] != identifier:
+            return []
+        ids.append(identifier or (match[1] if match else ""))
+    return ids if all(ids) and len(ids) == len(set(ids)) else []
 
 
 def read_goal_objective(state_dir: Path, project_root: Path, objective_ref: str) -> Mapping[str, Any]:
@@ -197,6 +250,7 @@ def pin_goal_claim_set_from_task_map(
         task_map_generation=task_map_generation,
         objective_ref=objective_ref,
         objective=read_goal_objective(state_dir, project_root, objective_ref),
+        project_root=project_root,
     )
     descriptor = write_immutable_json_sidecar(
         state_dir,
