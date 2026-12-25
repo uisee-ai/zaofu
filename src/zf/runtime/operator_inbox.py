@@ -57,7 +57,10 @@ def _project_operator_requests(
     events_by_id = {
         _event_id(event): event for event in events if _event_id(event)
     }
+    from zf.runtime.operator_workflow_approvals import pending_delivery_reviews
+
     prd_reviews = pending_prd_reviews(state_dir, typed_events)
+    delivery_reviews = pending_delivery_reviews(typed_events)
     items: dict[str, dict[str, Any]] = {}
     attention_aliases: dict[str, str] = {}
     read_versions: dict[str, set[str]] = {}
@@ -67,7 +70,7 @@ def _project_operator_requests(
         event_id = _event_id(event)
         ts = _event_ts(event)
 
-        if review := prd_reviews.get(event_id):
+        if review := prd_reviews.get(event_id) or delivery_reviews.get(event_id):
             put_inbox_item(items, review["id"], review)
             continue
 

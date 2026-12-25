@@ -375,7 +375,7 @@ export interface GoalCoverageNode {
   gap_ref?: string;
   plan_coverage?: "covered" | "uncovered";
   execution?: "pending" | "running" | "done" | "failed" | "blocked";
-  task_verification?: "unverified" | "passed" | "rejected" | "blocked" | "stale";
+  task_verification?: "unverified" | "not_applicable" | "passed" | "rejected" | "blocked" | "stale";
   closure?: "unknown" | "open" | "closed" | "waived" | "blocked";
   task_ids?: string[];
   task_ids_total?: number;

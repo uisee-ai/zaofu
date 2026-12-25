@@ -1215,6 +1215,8 @@ def operator_inbox(
     project_root: Path | None = None,
 ) -> dict[str, Any] | None:
     from zf.runtime.channel_prd_inbox import PRD_EVENT_PREFIXES, PRD_EVENT_TYPES
+    from zf.runtime.delivery_review import DELIVERY_CHECKPOINTS
+    from zf.runtime.run_admission import RUN_TERMINAL_EVENT_TYPES
     from zf.runtime.operator_inbox import (
         GENERIC_APPROVAL_EXPIRED,
         GENERIC_APPROVAL_POLICY_REJECTED,
@@ -1263,6 +1265,7 @@ def operator_inbox(
         "schedule.definition.changed",
         "workflow.operation.settled",
         *PRD_EVENT_TYPES,
+        *DELIVERY_CHECKPOINTS, *RUN_TERMINAL_EVENT_TYPES, "workflow.invoke.accepted",
         "channel.question.opened",
         "channel.question.updated",
         "channel.question.resolved",

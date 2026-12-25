@@ -11,12 +11,36 @@ from zf.runtime.run_admission import fold_terminal_run_scope
 from zf.runtime.run_contract import evaluate_run_contract_resume_policy, load_run_contract
 from zf.runtime.ship_worktree import exact_delivery_current
 
-_CHECKPOINTS = {
+DELIVERY_CHECKPOINTS = {
     "goal.closure.blocked", "goal.closure.rejected", "flow.goal.closed",
     "run.goal.completion.claimed", "run.goal.completion.rejected",
     "run.goal.completion.blocked", "run.delivery.failed", "run.delivery.blocked",
     "run.delivery.requested", "run.delivery.settled", "run.delivery.reviewed",
 }
+
+
+def delivery_checkpoint(scoped: list[ZfEvent], hold: ZfEvent) -> tuple[dict, dict]:
+    """Validate the event chain without authorizing a delivery or reading Git."""
+    p = hold.payload
+    claim = next((e for e in reversed(scoped) if e.type == "run.goal.completion.claimed"), None)
+    settled = next((e for e in reversed(scoped) if e.type == "run.delivery.settled"), None)
+    closure = next((e for e in reversed(scoped) if e.type == "flow.goal.closed"), None)
+    if (not claim or not settled or not closure or not p.get("claim_id")
+            or not p.get("task_map_generation") or hold.causation_id != claim.id
+            or settled.id != p.get("delivery_event_id") or receipt_issue(settled, claim.payload)
+            or closure.payload.get("closure_fact_digest") != claim.payload.get("closure_fact_digest")
+            or any(claim.payload.get(k) != p.get(k) for k in ("claim_id", "target_commit", "task_map_generation"))):
+        return {"reason": "stale_delivery"}, {}
+    checks = closure.payload.get("post_delivery_claims") or {}
+    pending = pending_checks(claim.payload)
+    if (not pending or not isinstance(checks, dict) or sorted(checks) != pending
+            or any(not isinstance(check, dict) or check.get("owner") != "human" for check in checks.values())):
+        return {"reason": "delivery_phase_mismatch"}, {}
+    ship = settled.payload["ship_result"]
+    return dict(branch=ship["target_branch"], delivered_commit=ship["final_commit"],
+                  delivery_event_id=settled.id, delivery_operation_id=settled.payload["delivery_operation_id"],
+                  task_map_generation=p["task_map_generation"], claim_id=p["claim_id"],
+                  checks=checks, owner="human"), ship
 
 
 class DeliveryReview:
@@ -28,7 +52,7 @@ class DeliveryReview:
         events = self.log.read_all()
         scoped = [e for e in events if e.origin == "kernel"
                   and (e.payload.get("workflow_run_id") or e.payload.get("run_id") or e.correlation_id) == run]
-        current = next((e for e in reversed(scoped) if e.type in _CHECKPOINTS), None)
+        current = next((e for e in reversed(scoped) if e.type in DELIVERY_CHECKPOINTS), None)
         if not current:
             return {}
         aliases, terminal = fold_terminal_run_scope(events)
@@ -67,25 +91,11 @@ class DeliveryReview:
         return result
 
     def _delivery(self, scoped: list[ZfEvent], hold: ZfEvent, result: dict) -> dict:
-        p = hold.payload
-        claim = next((e for e in reversed(scoped) if e.type == "run.goal.completion.claimed"), None)
-        settled = next((e for e in reversed(scoped) if e.type == "run.delivery.settled"), None)
-        closure = next((e for e in reversed(scoped) if e.type == "flow.goal.closed"), None)
-        if (not claim or not settled or not closure or hold.causation_id != claim.id
-                or settled.id != p.get("delivery_event_id") or receipt_issue(settled, claim.payload)
-                or closure.payload.get("closure_fact_digest") != claim.payload.get("closure_fact_digest")
-                or any(claim.payload.get(k) != p.get(k) for k in ("claim_id", "target_commit", "task_map_generation"))):
-            return {**result, "reason": "stale_delivery"}
-        checks = closure.payload.get("post_delivery_claims") or {}
-        pending = pending_checks(claim.payload)
-        if not pending or sorted(checks) != pending:
-            return {**result, "reason": "delivery_phase_mismatch"}
-        ship = settled.payload["ship_result"]
-        result.update(branch=ship["target_branch"], delivered_commit=ship["final_commit"],
-                      delivery_event_id=settled.id, delivery_operation_id=settled.payload["delivery_operation_id"],
-                      task_map_generation=p["task_map_generation"], claim_id=p["claim_id"],
-                      checks=checks, owner="human")
-        if not exact_delivery_current(self.context.project_root, ship, p["target_commit"],
+        receipt, ship = delivery_checkpoint(scoped, hold)
+        if not ship:
+            return {**result, **receipt}
+        result.update(receipt)
+        if not exact_delivery_current(self.context.project_root, ship, hold.payload["target_commit"],
                                       self.context.config.runtime.git.ship_target_branch):
             return {**result, "reason": "delivery_commit_mismatch"}
         return {**result, "action": "confirm_delivery"}

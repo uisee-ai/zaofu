@@ -763,6 +763,7 @@ def _claim_matrix(
             ),
         )
         graph = build_goal_coverage_graph(
+            state_dir=state_dir,
             task_map=coverage_task_map,
             tasks=task_lookup,
             events=list(enumerate(events, start=1)),
@@ -813,6 +814,7 @@ def _claim_matrix(
             )),
             "verdict": str(node.get("closure") or "unknown"),
             "plan_coverage": str(node.get("plan_coverage") or "unknown"),
+            "verification_owner": str(node.get("verification_owner") or ""),
             "task_verification": str(node.get("task_verification") or "unverified"),
             "gap_refs": _strings(node.get("gap_refs")),
         })
