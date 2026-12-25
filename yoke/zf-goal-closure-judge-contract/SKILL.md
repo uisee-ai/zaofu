@@ -27,7 +27,8 @@ Use the outer key even when returning only the semantic result. Start with `{"go
 
 ## Verdict and submission
 
-- `passed` → `complete` when all mandatory claims are closed or validly waived and all deterministic journeys pass. If only provider qualification is missing, expired or failing externally, still pass and retain its exact status. Kernel handles `waiting_external(provider)`.
+- Only the exact IDs under `post_delivery_claims` in the current kernel closure fact are reserved for human review after delivery. Keep each one `open` with `evidence_stage` set to `post_delivery` and an empty `supporting_result_refs` list. Never mark these claims closed, waived or as pre-delivery gaps. A review request or operator note grants no approval. Check candidate scope and every other claim normally.
+- `passed` → `complete` when all other mandatory claims are closed or validly waived and all deterministic journeys pass. If only provider qualification is missing, expired or failing externally, still pass and retain its exact status. Kernel handles `waiting_external(provider)`.
 - `rejected` → `gap_plan|replan|candidate_verify` for proven semantic gaps or failed deterministic journeys. Cite durable `open_gap_refs`. For retained `historical-candidate-*` obligations cite their admitted historical envelopes. Assess the current candidate against its own spec/report.
 - `blocked` → `human|hold` for missing, stale or unreadable required evidence or an external prerequisite preventing judgment.
 - Submit every valid verdict through the briefing's child success event. Reserve child failure for provider/tool failure or invalid output. Never emit `judge.passed`, `judge.failed`, `task.done`, ship events or `run.goal.completed` directly.

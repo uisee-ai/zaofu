@@ -51,7 +51,8 @@ def test_wake_list_changes_are_explicit():
     # b1a4b417 closes a failed provider turn without waking an advisory agent.
     assert wake_event_category("claude.hook.stop_failure") == WAKE_CATEGORY_LAYER1_WAKE_LAYER2_NOISE
     assert wake_event_category("worker.restarted") == WAKE_CATEGORY_LAYER1_WAKE_LAYER2_NOISE
-    assert len(WAKE_PATTERNS) == 203, (
+    assert "run.delivery.reviewed" in WAKE_PATTERNS
+    assert len(WAKE_PATTERNS) == 204, (
         f"WAKE_PATTERNS={len(WAKE_PATTERNS)}; 唤醒面变更需同步本快照"
         f"(K2 基线 103-7=96;B14 plan 审核门显式 +3:plan.approval.requested /"
         f" plan.approved / plan.rejected —— 均 workflow 控制事件需唤醒"
@@ -119,7 +120,8 @@ def test_wake_list_changes_are_explicit():
             f"expired Reader transport confirmation +1:fanout.child.delivery_unconfirmed → 200; "
             f"authorized milestone retry +1:workflow.program.milestone.retry_requested → 201; "
             f"Claude StopFailure hook +1:claude.hook.stop_failure → 202; "
-            f"restricted IPC handoff +1:worker.restarted → 203"
+            f"restricted IPC handoff +1:worker.restarted → 203; "
+            f"human delivery sign-off +1:run.delivery.reviewed → 204"
         )
 
 

@@ -1,3 +1,4 @@
+import { WorkflowDeliveryReview } from "./WorkflowDeliveryReview";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { CircleAlert, RefreshCw, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
@@ -49,6 +50,7 @@ function WorkflowProposalWorkbench({
     const query = new URLSearchParams(location.search);
     return query.has("graph") || query.has("node") ? "graph" : null;
   });
+  const [reviewStatus, setReviewStatus] = useState("");
   const [busyAction, setBusyAction] = useState("");
   const [feedback, setFeedback] = useState<ActionResponse | null>(null);
   const [receipt, setReceipt] = useState("");
@@ -268,11 +270,12 @@ function WorkflowProposalWorkbench({
       <button aria-label={uiText("Refresh workflows")} className="icon-button" type="button" disabled={Boolean(busyAction)} onClick={() => { void loadRequests(); void loadDetail(); }}><RefreshCw size={16} /></button>
     </header>
     {detail && <section className="workflow-goal-context" aria-label={uiText("Goal context")}>
-      <div><small>{t("目标与需求","Goal / Requirement")}{phases[phase] && " · " + phases[phase]}</small><strong>{displayedObjective || t("目标尚未确认", "Goal not confirmed")}</strong>{longObjective && <button className="workflow-goal-toggle" type="button" aria-expanded={goalExpanded} onClick={() => setGoalExpanded(value => !value)}>{goalExpanded ? uiText("Collapse goal") : uiText("Expand goal")}</button>}</div>
+      <div><small>{t("目标与需求","Goal / Requirement")}{(reviewStatus || phases[phase]) && " · " + (reviewStatus || phases[phase])}</small><strong>{displayedObjective || t("目标尚未确认", "Goal not confirmed")}</strong>{longObjective && <button className="workflow-goal-toggle" type="button" aria-expanded={goalExpanded} onClick={() => setGoalExpanded(value => !value)}>{goalExpanded ? uiText("Collapse goal") : uiText("Expand goal")}</button>}</div>
       <div className="workflow-goal-meta"><span>{t("任务", "Task")} · {boundTask || t("未绑定", "Unassigned")}</span>{sourceTask && sourceTask !== boundTask && <span>{t("来源任务", "Source task")} · {sourceTask} {uiText("Link unconfirmed")}</span>}<span>{uiText("Run ·")} {runId || (submitted ? t("等待运行记录","Waiting for run record") : t("尚未启动","Not started"))}</span>
         {acceptance.length > 0 && <details><summary>{uiText("Acceptance criteria ·")} {acceptance.length}</summary><ul>{acceptance.map((item, index) => <li key={index}>{item}</li>)}</ul></details>}
         {runId && <a href={`/?${loopUrl}`}>{t("查看循环时间线", "View loop timeline")}</a>}</div>
     </section>}
+    {runId && <WorkflowDeliveryReview key={projectId + runId} projectId={projectId} runId={runId} actionReady={actionReady} onStatus={setReviewStatus} />}
     {error && <div className="workflow-proposal-notice tone-error" role="alert">{error}</div>}
     {phase === "blocked" && detail?.lifecycle.runtime_start_failed === true &&
       <div className="workflow-proposal-notice tone-error wf-start-failure" role="alert" data-testid="workflow-runtime-start-failure">

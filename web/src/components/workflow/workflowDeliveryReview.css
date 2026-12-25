@@ -1,0 +1,31 @@
+.wf-delivery {
+  margin: 0 16px 10px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-inline-start: 3px solid var(--brand);
+  border-radius: 10px;
+  background: var(--panel);
+  font-size: var(--text-12);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  flex: 0 0 auto;
+  max-height: 36dvh;
+}
+.wf-delivery-head, .wf-delivery-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wf-delivery-head strong { font-size: var(--text-13); }
+.wf-delivery-head code { margin-inline-start: auto; }
+.wf-delivery p, .wf-delivery ul { margin-block: 5px; }
+.wf-delivery p, .wf-delivery-head span { color: var(--text-secondary); }
+.wf-delivery label, .wf-delivery summary { display: block; cursor: pointer; margin-block: 5px; }
+.wf-delivery summary { color: var(--brand); display: list-item; }
+.wf-delivery-actions { margin-top: 8px; }
+.wf-delivery-actions input, .wf-delivery-actions button {
+  padding: 7px 12px;
+  font: inherit;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+}
+.wf-delivery-actions input { flex: 1 1 12rem; min-width: 0; color: inherit; background: var(--canvas); }
+.wf-delivery-actions button { background: var(--brand); color: white; cursor: pointer; }
+.wf-delivery-actions button:disabled { opacity: .55; cursor: default; }

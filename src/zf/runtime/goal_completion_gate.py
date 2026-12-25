@@ -46,6 +46,7 @@ _GATE_TRUTH_DELTAS = frozenset({
     "ship.failed",
     "ship.blocked",
     "ship.conflict",
+    "run.delivery.reviewed",
     "run.delivery.settled",
     "run.delivery.failed",
     "run.delivery.blocked",
@@ -264,6 +265,7 @@ def _execute_delivery_request(runtime: Any, request: ZfEvent) -> None:
                 },
             ))
             return
+        from zf.runtime.delivery_phase import pending_checks
         from zf.runtime.ship import ShipService
 
         result = ShipService(
@@ -273,6 +275,8 @@ def _execute_delivery_request(runtime: Any, request: ZfEvent) -> None:
             event_log=runtime.event_log,
         ).ship(
             target_ref=candidate_ref,
+            expected_source_commit=target_commit,
+            require_exact_head=bool(pending_checks(payload)),
             pdd_id=str(
                 payload.get("pdd_id")
                 or payload.get("feature_id")

@@ -41,11 +41,13 @@ def recover_delivery_receipt(runtime: Any, request: ZfEvent) -> bool:
     started = any(e.type == "ship.started" for e in related)
     if terminal is None and not started:
         return False
+    from zf.runtime.delivery_phase import pending_checks
     matched = bool(
         terminal and terminal.type == "ship.completed"
         and body.get("target_commit")
         and (terminal.payload or {}).get("source_commit") == body["target_commit"]
         and (terminal.payload or {}).get("final_commit")
+        and (not pending_checks(body) or terminal.payload["final_commit"] == body["target_commit"])
     )
     failed = bool(terminal and terminal.type != "ship.completed")
     runtime.event_writer.append(ZfEvent(
