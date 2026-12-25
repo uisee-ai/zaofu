@@ -12,6 +12,7 @@ from zf.runtime.run_contract import stable_json_sha256
 def test_empty_conditions_preserve_legacy_authority_capsule_and_execution_payloads():
     task = Task(id='T-LEGACY', key='legacy', title='Existing request', contract=TaskContract(behavior='preserve'))
     legacy = asdict(task.contract)
+    legacy.pop('work_item_kind')
     legacy.pop('constraints')
     legacy.pop('handoff_snapshot_ref')
     legacy.pop('handoff_context_digest')
@@ -41,3 +42,13 @@ def test_supplied_handoff_changes_the_contract_identity():
     assert bound != before
     task.contract.handoff_context_digest = "b" * 64
     assert task_workflow_binding_digest(task) != bound
+
+
+
+def test_explicit_local_kind_binds_the_approved_task():
+    task = Task(id="T", title="Same text")
+    old = task_workflow_binding_digest(task)
+    task.contract.work_item_kind = "feat"
+    feature = task_workflow_binding_digest(task)
+    task.contract.work_item_kind = "issue"
+    assert len({old, feature, task_workflow_binding_digest(task)}) == 3

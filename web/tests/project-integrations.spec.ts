@@ -696,7 +696,7 @@ test("archived local workflow is accessible without a remote source and preserve
   await page.goto(path + "issues");
   const work = page.locator(".ix-work");
   await expect(work.getByRole("button", { name: "Issues 0" })).toBeVisible();
-  await expect(work.getByText(/Issues count external records only/)).toBeVisible();
+  await expect(work.getByText(/Issues include local and synced records/)).toBeVisible();
   await work.getByRole("button", { name: /Workflows/ }).click();
   await work.getByRole("searchbox").fill("issue-run-4");
   await expect(work.getByRole("link", { name: /UI-105/ })).toHaveAttribute("href",

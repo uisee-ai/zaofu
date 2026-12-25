@@ -12,7 +12,7 @@ export const uiTasks = [
   { id: "UI-105", title: "Document General settings", status: "done", assigned_to: "writer", priority: 3 },
   { id: "UI-106", title: "Design the inbox reading pane", status: "ready", assigned_to: "designer", priority: 2 },
 ].map((task, i) => ({ retry_count: 0, blocked_reason: "", phase: "implementation", created_at: `2026-10-26T0${i + 1}:15:00Z`, skills_required: ["ui-design"], ...task }));
-export async function installUiFixture(page: Page, options: { manyInbox?: boolean; locked?: boolean; snapshot?: Record<string, unknown> } = {}) {
+export async function installUiFixture(page: Page, options: { manyInbox?: boolean; locked?: boolean; dividers?: Record<string, unknown>[]; snapshot?: Record<string, unknown> } = {}) {
   const writes: Array<{ path: string; body: Record<string, unknown> }> = [];
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -57,7 +57,9 @@ export async function installUiFixture(page: Page, options: { manyInbox?: boolea
     else if (/\/tasks\/[^/]+$/.test(path)) json = { task: uiTasks.find((task) => task.id === path.split("/").at(-1)), events: [], contract: {}, briefing: { text: "" }, artifacts: [] };
     else if (path.endsWith("/webchat/runtime")) {
       const url = new URL(request.url());
-      json = { schema_version: "webchat-runtime.v1", project_id: path.split("/")[3] || "ui-review",
+      json = { schema_version: "webchat-runtime.v1",
+        context_dividers: url.searchParams.get("include_context_dividers") === "true" ? options.dividers : undefined,
+        project_id: path.split("/")[3] || "ui-review",
         conversation_id: url.searchParams.get("conversation_id") || "kanban:ui-review",
         thread_id: url.searchParams.get("thread_id") || "kanban:ui-review",
         capabilities: { actions: [], controls: [], native_steer: false, steer_fallback: "queue", completion_authority: false },

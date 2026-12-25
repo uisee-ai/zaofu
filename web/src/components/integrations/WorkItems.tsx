@@ -301,8 +301,8 @@ export default function WorkItems({ project, view, snapshot, writable, onOpenPag
                       : t("暂无工单", "No issues yet")}
                 </h3>
                 {!pool.length && !goals && !extra && <p>
-                  {t("工单仅统计外部来源。可在「工作流」查看项目内发起的任务。",
-                    "Issues count external records only. Find project tasks under Workflows.")}
+                  {t("这里显示本地工单和已同步的外部工单。项目运行记录可在「工作流」查看。",
+                    "Issues include local and synced records. Find project runs under Workflows.")}
                 </p>}
                 {pool.length ? (
                   <button onClick={() => filter(initialFilters)}>{t("清除筛选", "Reset filters")}</button>

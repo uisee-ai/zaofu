@@ -216,7 +216,7 @@ test("only the latest failed synthesis exposes its recovery action in current ac
   const events=page.locator(".channel-events");
   await expect(events.locator("button.delivery-action-button")).toHaveCount(1);
   await expect(events.locator("button.delivery-action-button")).toBeVisible();
-  await expect(events.locator(".channel-reply-history")).toContainText("原回复投递结果未知");
+  await expect(events.locator(".channel-reply-history")).toContainText(/Original delivery outcome unknown|原回复投递结果未知/);
   channel.synthesis_requests.push({thread_id:"main",request_id:"latest",recovery_reply_id:"",status:"requested"});
   await page.reload();
   await expect(page.getByTestId("channel-header-members")).toBeVisible();
@@ -271,7 +271,8 @@ test("a design candidate stays unpublished through targeted rework", async ({pag
 });
 
 test("Main Agent commands keep Swarm sharing opt-in and preserve thread dividers", async ({page})=>{
-  const {errors,writes}=await installUiFixture(page);
+  const dividers:Record<string,unknown>[]=[];
+  const {errors,writes}=await installUiFixture(page,{dividers});
   const id=(name:string)=>page.getByTestId(name);
   const requests:Record<string,unknown>[]=[];
   await page.route("**/main-bot/overview*",route=>route.fulfill({json:{
@@ -286,10 +287,14 @@ test("Main Agent commands keep Swarm sharing opt-in and preserve thread dividers
     requests.push(r.request().postDataJSON());
     return r.fulfill({json:{ok:true,link:{swarm:"new"}}});
   });
-  await page.route("**/main-bot/threads/parent/compact",r=>r.fulfill({json:{
-    ok:true,summary_id:"test",summary:"Current goal retained",covered_count:2,reset_backends:[],
-  }}));
-  await page.route("**/main-bot/threads/parent/clear",r=>r.fulfill({json:{ok:true,reset_backends:[]}}));
+  await page.route("**/main-bot/threads/parent/compact",r=>{
+    dividers.push({id:"test",kind:"compact",summary:"Current goal retained",created_at:"2026-12-16T09:00:00Z"});
+    return r.fulfill({json:{ok:true,summary_id:"test",summary:"Current goal retained",covered_count:2,reset_backends:[]}});
+  });
+  await page.route("**/main-bot/threads/parent/clear",r=>{
+    dividers.push({id:"clear",kind:"clear",summary:"",created_at:"2026-12-16T09:01:00Z"});
+    return r.fulfill({json:{ok:true,reset_backends:[]}});
+  });
   await page.goto("/?project=ui-review&page=chat");
   const send=async(text:string)=>{
     await id("mb-composer-textarea").fill(text);

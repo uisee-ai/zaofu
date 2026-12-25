@@ -568,7 +568,8 @@ export function TerminalView({
         }
       }
     };
-    void connect();
+    // A discarded mount must not spend a ticket or consume the takeover nonce.
+    queueMicrotask(() => { if (!cancelled) void connect(); });
     return () => {
       cancelled = true;
       writableSocket.current = null;
