@@ -63,7 +63,9 @@ function Posts({board,posts,replay,dates,firstNew}:{
       </div>
       <div className="zs-content">
         {receipt && (receipt.check_status || receipt.review) && <small data-testid="swarm-review-receipt">
-          {receipt.review ? l("返工依据","Revision for")+" #"+receipt.review : <>
+          {receipt.review ? (receipt.found_at==="verify" ? l("独立复核返工","Independent review revision")
+            : receipt.found_at==="team_verify" ? l("组合复核返工","Combined review revision") : l("返工依据","Revision for"))
+            +" #"+receipt.review : <>
             {p.stage==="team_verify" ? l("组合测试","Combined test") : l("独立测试","Independent test")}
             {" · "}{receipt.check_status==="passed" ? l("通过","Passed") : l("失败","Failed")}
             {receipt.tree && " · "+receipt.tree.slice(0,10)}
