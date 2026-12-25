@@ -690,7 +690,7 @@ def test_light_preview_checks_bound_task_command_ids(tmp_path: Path) -> None:
     _config(config)
     state = tmp_path / "state"
     task = Task(id="ROOT", title="Repair SLA", contract=TaskContract(
-        scope=["desk/sla.py"],
+        work_item_kind="feat", scope=["desk/sla.py"],
         validation={"commands": [{"id": "SLA", "command": "git diff HEAD -- docs/issues/"}]},
     ))
     TaskStore(state / "kanban.json").add(task)
@@ -700,4 +700,5 @@ def test_light_preview_checks_bound_task_command_ids(tmp_path: Path) -> None:
     })
     result, _ = build_workflow_proposal(state, request=req, base_config_path=config, flow_kind="issue")
     assert any("SLA" in problem["message"] and "docs/issues/" in problem["message"]
+               and "Issue Light" in problem["fix_it"] and "PRD" in problem["fix_it"]
                for problem in result["blockers"])

@@ -487,9 +487,9 @@ def light_preview_scope_blockers(
 
     sources = requirement.get("source_refs") or {}
     scope = requirement.get("scope")
-    if not (isinstance(scope, list) and scope and isinstance(sources, dict)
-            and (sources.get("task_contract_digest") or sources.get("integration_review"))
-            and light_flow_metadata(config, flow_kind=flow_kind)):
+    metadata = light_flow_metadata(config, flow_kind=flow_kind)
+    if not (metadata and isinstance(scope, list) and scope and isinstance(sources, dict)
+            and (sources.get("task_contract_digest") or sources.get("integration_review"))):
         return []
     refs = _workflow_refs_from_payload(requirement, state_dir=state_dir)
     task_id = str((requirement.get("task_input_binding") or {}).get("task_id") or "")
@@ -518,6 +518,13 @@ def light_preview_scope_blockers(
                 "severity": "STOP",
                 "message": f"{check['id']} {error}. Revise the check or confirm its read scope before approval.",
             })
+    if blockers and store and metadata.get("flow_kind") == "issue":
+        root = store.get(task_id)
+        if root and root.contract.work_item_kind == "feat":
+            blockers[0]["fix_it"] = (
+                "该 Feat 当前使用 Issue Light。可调整检查后重新预览，"
+                "或在项目提供标准 PRD 路线时选择该路线并重新审批。"
+            )
     return blockers
 
 

@@ -16,6 +16,7 @@ from typing import Any, Mapping
 
 import yaml
 
+from zf.runtime.workflow_request_identity import is_chat_source
 from zf.core.config.loader import (
     _config_env_map,
     _expand_env_vars,
@@ -261,9 +262,27 @@ def _git(root: Path, *args: str) -> str:
     return result.stdout.strip()
 
 
-def _requirement_source(root: Path, requirement: Mapping[str, Any]) -> str:
-    if requirement.get("source_ref"):
-        return _project_path(root, requirement["source_ref"], field="source_ref", file=True)
+def submit_reader_source(
+    root: Path, config: Any, request: dict, manifest: dict, kind: str,
+) -> str:
+    """Keep the canonical Task provenance separate from the file consumed by readers."""
+    from zf.runtime.workflow_requests import hydrate_workflow_requirement
+
+    source = str(manifest.get("source_ref") or "")
+    if (kind not in {"prd", "issue"} or not request or not manifest.get("task_input_binding")
+            or not is_chat_source(root, source)):
+        return source
+    requirement = hydrate_workflow_requirement(root / config.project.state_dir, request)
+    if requirement.get("source_ref") != source:
+        raise ValueError("source_ref does not match the confirmed Requirement")
+    return requirement_source(root, requirement, config=config)
+
+
+def requirement_source(root: Path, requirement: Mapping[str, Any], *, config) -> str:
+    """Resolve the same immutable reader input for assembly and submission."""
+    source = str(requirement.get("source_ref") or "")
+    if source and not is_chat_source(root, source):
+        return _project_path(root, source, field="source_ref", file=True)
     if (requirement.get("schema_version") != "requirement-spec.v1"
             or requirement.get("confirmed") is not True
             or not requirement.get("task_input_binding")):
@@ -278,8 +297,17 @@ def _requirement_source(root: Path, requirement: Mapping[str, Any]) -> str:
     if (not isinstance(contract, dict) or task_workflow_input_contract_digest(contract)
             != requirement.get("task_input_contract_digest")):
         raise ValueError("Task input contract digest mismatch")
+    if source:
+        # A chat event is provenance. Resolve only a user message from this project's log.
+        from zf.core.events.factory import event_log_from_project
+
+        log = event_log_from_project(root / config.project.state_dir, config=config)
+        if contract.get("source_ref") != source or not any(
+            event.id == source and event.type == "user.message" for event in log.read_all()
+        ):
+            raise ValueError("controller source_ref must match the Task's project user message")
     assert_task_workflow_input_coverage(
-        binding=requirement["task_input_binding"], input_contract=contract, source_ref="",
+        binding=requirement["task_input_binding"], input_contract=contract, source_ref=source,
         source_refs=requirement.get("source_refs") or {},
         artifact_refs=requirement.get("artifact_refs") or [],
         acceptance=requirement.get("acceptance") or [], constraints=requirement.get("constraints") or [],
@@ -469,7 +497,7 @@ def assemble_controller(
         if "skill_sources" in body:
             body["skill_sources"] = copy.deepcopy(sources)
     spec["skill_sources"] = sources
-    flow["spec"][_FAMILIES[entry["flow_family"]]] = _requirement_source(root, requirement)
+    flow["spec"][_FAMILIES[entry["flow_family"]]] = requirement_source(root, requirement, config=base_config)
     target_root = requirement.get("target_root")
     if entry["flow_family"] == "IssueFlow" and not target_root:
         target_root = "."

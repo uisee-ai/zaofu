@@ -154,12 +154,9 @@ _IMMUTABLE_RESULT_FIELDS = frozenset({
 
 
 PRE_DELIVERY_REVIEW = (
-    "This is a pre-delivery review. For mixed acceptance criteria, test every candidate behavior, "
-    "scope and safety constraint now, including evidence of any prohibited push. The kernel ships "
-    "only after approval. A future ship.completed receipt, target update or final push count cannot "
-    "exist yet. Record these as delivery-stage checks, never as candidate failures, missing inputs "
-    "or reasons to replan. Never infer shipment, waive missing candidate evidence, execute delivery "
-    "or sign a human check. An actual policy violation still blocks approval."
+    "At pre-delivery review, verify all candidate behavior and policy now. Defer future "
+    "ship.completed, target and push receipts to delivery. Never fail or replan solely "
+    "for those, infer shipment, ship or sign for a human."
 )
 
 
@@ -195,11 +192,8 @@ def render_review_subject_lines(
             f"- candidate_ref: `{candidate_ref}`",
             f"- candidate_head_commit: `{candidate_head}`",
             "",
-            "EVALUATE THE CANDIDATE: judge/inspect `candidate_ref` at "
-            "`candidate_head_commit` — this is the deliverable under review. "
-            "`target_ref` is only the merge DESTINATION after ship; it may be "
-            "unresolved or stale at review time and its state MUST NOT be a "
-            "rejection reason.",
+            "EVALUATE THE CANDIDATE at `candidate_head_commit`. "
+            "A stale or missing merge destination `target_ref` is no rejection reason.",
             PRE_DELIVERY_REVIEW,
             "",
         ]

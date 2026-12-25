@@ -167,6 +167,13 @@ def synthesis_prompt(
         **admission_contract(catalog),
         "requirement": dict(requirement),
     }
+    if requirement.get("task_input_binding") and str(requirement.get("source_ref") or "").startswith("evt-"):
+        contract["source_resolution"] = (
+            "A Task-bound source_ref of the form evt-<12 lowercase hex digits> can identify "
+            "a project user.message. The controller verifies that event against the project log and "
+            "the Task contract before snapshotting the complete confirmed requirement. "
+            "Do not require a file or Git ref for this chat provenance."
+        )
     if (requirement.get("kind") == "issue" and requirement.get("task_input_binding")
             and catalog.get("issue_topology") == "light"
             and "issue" in catalog.get("configured_completion_by_family", {}) and not catalog.get("run_program")):
@@ -220,7 +227,7 @@ def synthesis_prompt(
         "The 5.1 light PRD tier uses fanout with OA task-map compilation. Preserve its skip_scan setting. "
         "Choose the light PRD tier only for one well-defined approved change with explicit acceptance. "
         "Use the standard PRD tier for broader scope, unknown dependencies or cross-boundary changes. "
-        "For a confirmed Task-bound Requirement without source_ref, the compiler validates "
+        "For a confirmed Task-bound Requirement with chat provenance or without source_ref, the compiler validates "
         "task_input_contract_ref/digest/binding and snapshots the entire Requirement as the "
         "project-local input, including its objective and clarification answers. Do not ask "
         "the owner to invent a separate PRD file when these canonical inputs are present. "

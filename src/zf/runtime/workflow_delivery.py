@@ -198,9 +198,11 @@ def build_flow_submit_preview(
                 "severity": "STOP", "kind": "workflow_selected_route_inputs_missing",
                 "message": ", ".join(missing), "safe_auto_fix": False,
             })
+    from zf.runtime.workflow_registered_controller import submit_reader_source
+    reader_source = submit_reader_source(config_path.parent, config, request_projection, manifest, resolved_kind)
     source_ref_blockers = _submit_source_ref_blockers(
         config_path=config_path,
-        source_ref=str(manifest.get("source_ref") or ""),
+        source_ref=reader_source,
         flow_kind=resolved_kind,
     )
     resolved_task_id = _resolve_submit_task_id(task_id, request_id=request_id, kind=resolved_kind)
@@ -293,7 +295,7 @@ def build_flow_submit_preview(
                 if isinstance(manifest.get("source_refs"), dict)
                 else {}
             ),
-            "source_ref": str(manifest.get("source_ref") or ""),
+            "source_ref": reader_source,
             "source_root": str(manifest.get("source_root") or ""),
             "target_root": str(manifest.get("target_root") or ""),
             "intake_ref": canonical_intake_ref,
