@@ -224,6 +224,69 @@ def _has_worker_activity_since_dispatch(
     return has_ack, has_spawn_warning, dispatch_id
 
 
+def dead_startup_basis(runtime: Any, role: Any, task: Any, child: dict[str, Any] | None, basis: str) -> str:
+    from zf.runtime.provider_exit_evidence import active_provider_exit_confirmed
+
+    if active_provider_exit_confirmed(runtime, role):
+        return "registered_provider_exited_workspace_idle"
+    if basis.startswith("dispatch_seed_age="):
+        if task is None and child and unacknowledged_fanout_timeout(runtime, role, child):
+            return "fanout_startup_timeout_workspace_idle"
+        if unacknowledged_pipeline_timeout(runtime, role, task):
+            return "pipeline_startup_timeout_workspace_idle"
+    return ""
+
+
+def unacknowledged_fanout_timeout(runtime: Any, role: Any, child: dict[str, Any]) -> bool:
+    """Require an unanswered dispatch, corroborating timeout and idle reader workspace."""
+    if role.backend != "codex" or not runtime.config.runtime.workdirs.enabled:
+        return False
+    instance = role.instance_id
+    signal = None
+    try:
+        for event in reversed(runtime.event_log.read_all()):
+            data = event.payload
+            if event.actor == instance and event.type in _WORKER_ACK_EVENTS:
+                # Cumulative disk telemetry may belong to a previous reader.
+                if not (event.type == "agent.usage" and event.origin == "kernel"
+                        and data.get("capture_phase") == "lifecycle_poll"
+                        and data.get("source") == "disk_reader" and not data.get("task_id")):
+                    return False
+            if instance not in (data.get("instance_id"), data.get("role_instance"), data.get("assignee")):
+                continue
+            if event.type in {"worker.respawned", "worker.restarted", "worker.recycled", "worker.recovery.injected"}:
+                return False
+            if event.type == "worker.spawn_warning" and event.actor == "zf-cli" and (
+                data.get("code") == "codex_observe_timeout" and data.get("backend") == "codex"
+            ):
+                signal = (event, 30)
+            if (event.type == "worker.probe.silent" and event.origin == "kernel"
+                    and data.get("source") == "heartbeat_sweep"
+                    and float(data.get("heartbeat_age_s") or 0) >= STARTUP_ACK_DEFAULT_TIMEOUT_S):
+                signal = (event, STARTUP_ACK_DEFAULT_TIMEOUT_S)
+            if event.type not in STARTUP_DISPATCH_SEED_SOURCES:
+                continue
+            if (not signal or event.type != "fanout.child.dispatched" or event.origin != "kernel"
+                    or event.id != child.get("event_id") or not child.get("run_id")
+                    or data.get("dispatch_id") != child["run_id"]):
+                return False
+            start, end = _parse_iso(event.ts), _parse_iso(signal[0].ts)
+            if not start or not end or (end - start).total_seconds() < signal[1]:
+                return False
+            from zf.runtime.environment_usage import assert_workspace_idle
+            from zf.runtime.workdirs import WorkdirManager
+
+            plan = WorkdirManager(state_dir=runtime.state_dir, project_root=runtime.project_root,
+                                  config=runtime.config).plan(role)
+            if not plan.enabled or not plan.project_path or not Path(plan.project_path).is_dir():
+                return False
+            assert_workspace_idle(Path(plan.project_path))
+            return True
+    except (RuntimeError, OSError, ValueError, TypeError):
+        return False
+    return False
+
+
 def unacknowledged_pipeline_timeout(runtime: Any, role: Any, task: Any) -> bool:
     """Corroborate a dead startup with the current dispatch and an idle workspace."""
     if not task or not task.active_dispatch_id or role.backend != "codex":

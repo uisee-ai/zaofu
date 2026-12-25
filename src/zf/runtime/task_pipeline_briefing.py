@@ -307,6 +307,15 @@ def write_task_pipeline_briefing(
         "```",
         "",
     ]
+    if stage in {"impl", "verify"}:
+        lines.extend([
+            "For a Boolean authorization gate, check the caller and the declared trust boundary. "
+            "Require explicit true before accessing protected data. Cover false, missing values, "
+            "truthy numbers and strings with tests that detect any premature read. "
+            "Preserve explicit alternate contract semantics. Record unspecified input risks separately "
+            "from mandatory acceptance results.",
+            "",
+        ])
     assignment = payload.get("orchestration_assignment") or {}
     if stage == "verify" and assignment.get("verification_scope"):
         scope = assignment["verification_scope"]
