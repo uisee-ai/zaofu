@@ -5,6 +5,41 @@ from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 from zf.runtime.stage_replan_generation import completed_generation_source
 
 
+def diagnosis_admission_retry(index, failure, ready, run):
+    """Restore only the diagnosis binding omitted by the rejected task map."""
+    from zf.runtime.plan_candidate_owner_review import bound_candidate_diagnosis
+
+    fanout = ready.payload.get("fanout_id")
+    aggregate = index.by_id.get(ready.causation_id)
+    starts = [e for _, e in index.rows("fanout.started") if e.payload.get("fanout_id") == fanout]
+    if not run or not fanout or not aggregate or len(starts) != 1:
+        raise ValueError("missing diagnosis fanout")
+    start = starts[0]
+    trigger = index.by_id.get(start.payload.get("trigger_event_id"))
+    if (not trigger or trigger.id != start.causation_id or failure.causation_id != ready.id
+            or aggregate.type != "fanout.aggregate.completed" or aggregate.payload.get("fanout_id") != fanout
+            or aggregate.payload.get("status") != "completed"
+            or not start.payload.get("stage_id") or start.payload["stage_id"] != aggregate.payload.get("stage_id")
+            or start.payload["stage_id"] != failure.payload.get("stage_id")):
+        raise ValueError("invalid diagnosis fanout lineage")
+    chain = [trigger, start, aggregate, ready, failure]
+    if (any(e.origin != "kernel" or e.actor != "zf-cli" or e.correlation_id != run
+            or e.payload.get("workflow_run_id", run) != run for e in chain)
+            or any(index.positions[a.id] >= index.positions[b.id] for a, b in zip(chain, chain[1:]))):
+        raise ValueError("untrusted diagnosis admission chain")
+    parent = trigger.payload
+    keys = ("candidate_event_id", "orchestrator_decision_ref", "orchestration_delta_ref",
+            "orchestration_delta_digest")
+    identity = ("rework_of", "resume_scope", "replan_classification", "pdd_id", "target_ref",
+                "source_commit", "task_map_generation", "plan_artifact_package_digest", "rework_summary")
+    if (not bound_candidate_diagnosis({**parent, "workflow_run_id": run})
+            or any(not parent.get(k) or ready.payload.get(k) != parent[k] for k in identity)
+            or any(not parent.get(k) or ready.payload.get(k, parent[k]) != parent[k] for k in keys)
+            or any(ready.payload.get(k) for k in ("task_ids", "downstream_task_ids", "failed_task_ids"))):
+        raise ValueError("diagnosis admission does not match the frozen request")
+    return {k: parent[k] for k in (*keys, "rework_of")}
+
+
 def writer_failure_generation(state, index, events, failure, ready):
     """Legacy writer failures omit generation. Never infer it from the latest Run event."""
     p, r = failure.payload, ready.payload

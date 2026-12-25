@@ -75,6 +75,30 @@ def test_reader_scoped_admission_rejects_wrong_scope_or_unverified_results(tmp_p
     assert detail in admission.issues[-1]["message"]
 
 
+@pytest.mark.parametrize("status,owner,pinned,allowed", [
+    ("not_applicable", "human", True, True),
+    ("not_applicable", "human", False, False),
+    ("not_applicable", "candidate_verify", True, False),
+    ("passed", "human", True, False),
+    ("waived", "human", True, False),
+    ("blocked", "human", True, False),
+])
+def test_only_frozen_human_rows_can_be_deferred(tmp_path, plan, status, owner, pinned, allowed):
+    result, op = _reader(plan, "boundary", "freeze")
+    scope = op["candidate_reader_scope"]
+    claim = {"human_acceptance_ids": scope["acceptance_ids"]}
+    if pinned:
+        scope.update(claim)
+    result.payload["candidate_reader_scope"] = {**scope, **claim}
+    result.payload["requirement_results"][0].update(status=status, verification_owner=owner, evidence_refs=[])
+    admission = bind_product_acceptance_report(result, state_dir=tmp_path, operation=op, source_event_id="test")
+    if allowed:
+        assert not admission.issues
+        assert admission.payload["requirement_results"][0]["status"] == "not_applicable"
+    else:
+        assert "passing evidence" in admission.issues[-1]["message"]
+
+
 @pytest.mark.parametrize("fault", ["", "missing_owner", "stale_freeze", "pending_input", "unadmitted",
                                     "wrong_role_verdict", "global_assertion_missing", "duplicate", "valid_redrive",
                                     "stall_after_verification", "new_freeze_after_stall", "seat_used_stall"])

@@ -387,6 +387,7 @@ class SurgeryActionsMixin:
 
         from zf.runtime.ship import ShipService
 
+        from zf.runtime.delivery_phase import pending_checks
         result = ShipService(
             state_dir=self.state_dir,
             project_root=self.project_root,
@@ -394,6 +395,7 @@ class SurgeryActionsMixin:
             event_log=self.writer.event_log,
         ).ship(
             expected_source_commit=target_commit,
+            require_exact_head=bool(pending_checks(claim_payload)),
             target_ref=target_ref,
             pdd_id=str(
                 claim_payload.get("pdd_id")
@@ -412,7 +414,7 @@ class SurgeryActionsMixin:
         )
         terminal = self.writer.append(ZfEvent(
             type=terminal_type,
-            actor=self.actor,
+            origin="kernel", actor=self.actor,
             causation_id=requested.id,
             correlation_id=run_id,
             payload={

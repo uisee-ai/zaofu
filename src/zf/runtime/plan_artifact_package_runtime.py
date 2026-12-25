@@ -75,6 +75,21 @@ def plan_output_payload(
     if output_ref and output_ref != input_ref:
         for key in _TASK_MAP_GENERATION_IDENTITY_KEYS:
             payload.pop(key, None)
+        # An owner-requested rewrite can publish to the same working file as
+        # the first Plan. The file name alone would reuse the rejected generation.
+        # Pin the new attempt, so replay still enforces immutable package content.
+        if (manifest and manifest.get("topology") == "fanout_reader"
+                and fanout_id and manifest.get("fanout_id") == fanout_id
+                and manifest.get("trace_id") and manifest.get("trigger_event_id")
+                and trigger_payload.get("rework_source") == "plan.rejected"
+                and trigger_payload.get("rework_of") and trigger_payload.get("task_map_generation")):
+            from zf.runtime.call_result_envelope import canonical_json_sha256
+
+            payload["task_map_generation"] = canonical_json_sha256({
+                "workflow_run_id": manifest["trace_id"], "fanout_id": fanout_id,
+                "trigger_event_id": manifest["trigger_event_id"], "rework_of": trigger_payload["rework_of"],
+                "previous_generation": trigger_payload["task_map_generation"],
+            })
     return payload
 
 

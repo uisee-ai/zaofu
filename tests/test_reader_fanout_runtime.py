@@ -667,6 +667,39 @@ def test_reader_recovery_rejects_stale_snapshot_after_concurrent_append(
     ]
 
 
+def test_checkpoint_decision_cannot_complete_a_reader_on_the_same_role(tmp_path: Path) -> None:
+    _, log, _, orch = _state(tmp_path)
+    _start_fanout(orch)
+    for kind, extra in [
+        ("orchestrator.semantic.decision.submitted", {}),
+        ("workflow.child.completed", {"output_profile_id": "orchestrator-semantic-decision"}),
+    ]:
+        event = EventWriter(log).append(ZfEvent(
+            type=kind, actor="review-a", correlation_id="trace-1",
+            payload={"role_instance": "review-a", "status": "completed", "report": {"status": "passed"}, **extra},
+        ))
+        snapshot = build_reader_fanout_recovery_snapshot(orch, log.read_all())
+        assert orch._resolve_orphan_reader_fanout_child(event, event.payload, recovery_snapshot=snapshot) is None
+        orch._maybe_update_reader_fanout(event)
+        assert not any(e.causation_id == event.id and e.type == "fanout.child.completed" for e in log.read_all())
+
+
+def test_orphan_result_needs_a_real_dispatch_before_role_matching(tmp_path: Path) -> None:
+    _, log, _, orch = _state(tmp_path)
+    _start_fanout(orch)
+    result = EventWriter(log).append(ZfEvent(
+        type="workflow.child.completed", actor="review-a", correlation_id="trace-1",
+        payload={"status": "completed"},
+    ))
+    snapshot = build_reader_fanout_recovery_snapshot(orch, log.read_all())
+    match = orch._resolve_orphan_reader_fanout_child(result, result.payload, recovery_snapshot=snapshot)
+    assert match
+    child = orch._fanout_child(snapshot.manifests_by_id[match[0]], match[1])
+    for status in ("pending", "queued"):
+        child["status"] = status
+        assert orch._resolve_orphan_reader_fanout_child(result, result.payload, recovery_snapshot=snapshot) is None
+
+
 def test_reader_recovery_binds_orphan_once_and_replays_bound_event(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

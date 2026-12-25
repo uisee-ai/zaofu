@@ -112,7 +112,9 @@ class GoalClosureBridgeMixin:
             # process crash. Reuse it so the caller can idempotently retry the
             # fanout start instead of treating the durable fact as completion.
             return prior
-        claim_set = self._latest_goal_claim_set(
+        from zf.runtime.goal_claim_set import pinned_goal_claim_refs
+
+        claim_set = pinned_goal_claim_refs(
             events,
             workflow_run_id=workflow_run_id,
             goal_id=goal_id,
@@ -332,6 +334,7 @@ class GoalClosureBridgeMixin:
         product_report: dict = {}
         product_report_descriptor: dict = {}
         reader_controls = []
+        candidate_reports = []
         spec = product_acceptance.get("spec") or {}
         target = str(identity.get("candidate_head_commit") or "")
         candidate_ref = _resolve_candidate_ref(
@@ -400,7 +403,15 @@ class GoalClosureBridgeMixin:
                 history.append((ref_text, digest))
                 continue
             if batch and event.id in batch["readers"]:
+                from zf.runtime.goal_task_verify_evidence import candidate_report_locator
+
                 reader_controls.append(envelope.get("control_result") or {})
+                report_ref = candidate_report_locator(
+                    self.state_dir, event, envelope, run=workflow_run_id,
+                    generation=report_identity["task_map_generation"], target=target,
+                )
+                if report_ref:
+                    candidate_reports.append((event.id, report_ref))
             remaining.discard(event.id)
             admitted_index += 1
             admitted_refs.append(ref_text)
@@ -731,6 +742,10 @@ class GoalClosureBridgeMixin:
             }
             for item in descriptors
         ]
+        # Let Judge inspect detailed QA receipts without counting a second vote.
+        for admission_id, ref in candidate_reports:
+            add_descriptor(ref=ref["ref"], digest=ref["sha256"], source_id=f"candidate-verify-{admission_id}",
+                           kind="candidate_verification_result")
         # An on-time, admitted advisory is available to cite without adding a required read or sign-off.
         for index, (ref, digest) in enumerate(available_advisory, 1):
             admitted_refs.append(ref)
@@ -811,34 +826,6 @@ class GoalClosureBridgeMixin:
             "input_refs": descriptors,
             "required_reads": required_reads,
         }
-
-    @staticmethod
-    def _latest_goal_claim_set(
-        events: list[ZfEvent],
-        *,
-        workflow_run_id: str,
-        goal_id: str,
-        task_map_generation: str,
-    ) -> dict:
-        for event in reversed(events):
-            if event.type != "goal.claim_set.pinned" or not isinstance(event.payload, dict):
-                continue
-            body = event.payload
-            if str(body.get("workflow_run_id") or "") != workflow_run_id:
-                continue
-            if str(body.get("goal_id") or "") != goal_id:
-                continue
-            generation = str(body.get("task_map_generation") or "")
-            if generation and not same_task_map_generation(
-                generation,
-                task_map_generation,
-            ):
-                continue
-            return {
-                "goal_claim_set_ref": str(body.get("goal_claim_set_ref") or ""),
-                "goal_claim_set_digest": str(body.get("goal_claim_set_digest") or ""),
-            }
-        return {}
 
     def _pin_goal_claim_set(self, event: ZfEvent) -> bool:
         """Project accepted task-map semantics into one immutable claim set."""

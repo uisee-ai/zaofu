@@ -48,6 +48,11 @@ def resolve_orphan_reader_fanout_child(
 ) -> tuple[str, str] | None:
     """Resolve one bare result without crossing dispatch authority domains."""
 
+    # A checkpoint decision can use the same role as a waiting Planner.
+    # Its successful turn is never a missing Reader report.
+    if (event.type.startswith("orchestrator.semantic.decision.")
+            or payload.get("output_profile_id") == "orchestrator-semantic-decision"):
+        return None
     status = str(payload.get("status") or "")
     if status not in _RESULT_STATUSES and not isinstance(payload.get("report"), dict):
         return None
@@ -135,6 +140,9 @@ def resolve_orphan_reader_fanout_child(
                 continue
             if not _explicit_identity_matches(event, payload, manifest, child):
                 continue
+            # A waiting match also makes a parallel dispatched role ambiguous.
+            if child.get("status") != "dispatched":
+                return None
             child_id = str(child.get("child_id") or "")
             if child_id:
                 matches.append((fanout_id, child_id))
@@ -194,6 +202,8 @@ def _matching_snapshot_candidates(
             continue
         if not _explicit_identity_matches(event, payload, manifest, child):
             continue
+        if child.get("status") != "dispatched":
+            return []
         matches.append((fanout_id, child_id))
     return matches
 

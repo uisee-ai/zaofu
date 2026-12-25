@@ -503,3 +503,21 @@ def test_registered_v5_preserves_frozen_prd_route_and_project_providers(assembly
     for actor in (cfg.orchestrator, next(r for r in cfg.roles if r.instance_id == "orchestrator")):
         assert (actor.backend, actor.model) == ("antigravity", "gemini-4-neon-high")
     assert next(r for r in cfg.roles if r.instance_id == "dev-lane-0").provider_session.sandbox == "workspace-write"
+
+
+@pytest.mark.parametrize("assembly", [("prd", "zaofu-prd-v5-2-production-codex")], indirect=True)
+@pytest.mark.parametrize("enabled", [True, False])
+def test_v52_reselection_keeps_existing_plan_gate(assembly, enabled):
+    base, _, _, result, _ = assembly
+    docs = list(yaml.safe_load_all(Path("zf-prd-v5.2.yaml").read_text()))
+    profiles = Path("controllers/common/profiles.yaml")
+    (base.parent / profiles.parent).mkdir(parents=True)
+    shutil.copyfile(profiles, base.parent / profiles)
+    spec = next(d["spec"] for d in docs if d["kind"] == "ZfConfig")
+    spec["project"].update(name="demo", state_dir=".state-demo")
+    spec["workflow"]["plan_approval"] = enabled
+    base.write_text(yaml.safe_dump_all(docs, sort_keys=False))
+    assert result["short_flow_spec"]["parameters"]["approval_requirements"]["plan"] == "not_requested"
+    assert load_config(base).workflow.plan_approval_enabled is enabled
+    _, _, path = _candidate(assembly)
+    assert load_config(path).workflow.plan_approval_enabled is enabled

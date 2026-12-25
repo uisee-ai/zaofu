@@ -24,7 +24,7 @@ class GoalEvidenceRecovery(GoalClosureBridgeMixin):
         self.event_log = log
         self.event_writer = writer
 
-    def review(self, blocked_id: str, *, apply: bool) -> dict:
+    def review(self, blocked_id: str, *, apply: bool, operator_evidence: str = "") -> dict:
         with locked_path(self.state_dir / "goal-evidence-recovery"):
             events = self.event_log.read_all()
             by_id = {e.id: e for e in events}
@@ -39,9 +39,10 @@ class GoalEvidenceRecovery(GoalClosureBridgeMixin):
             run = body["workflow_run_id"]
             scoped = [e for e in events if e.payload.get("workflow_run_id") == run]
             aliases, terminal = fold_terminal_run_scope(events)
+            human = body.get("recommended_action") == "human" and bool(operator_evidence.strip())
             if (
                 aliases.get(run, run) in terminal
-                or body.get("recommended_action") != "hold"
+                or (body.get("recommended_action") != "hold" and not human)
             ):
                 raise ValueError("terminal Runs and human decisions cannot be reopened")
             prior = next(
@@ -87,16 +88,19 @@ class GoalEvidenceRecovery(GoalClosureBridgeMixin):
                 None,
             )
             p = prior.payload
+            package = next((e for e in reversed(scoped) if e.type == "plan.artifact_package.admitted"
+                            and e.origin == "kernel" and e.payload.get("package_slot") == "execution_plan"), None)
+            plan_package = plan.payload.get("plan_artifact_package_digest") if plan else None
+            if plan and not plan_package and package and package.payload.get("source_event_id") == plan.id:
+                plan_package = package.payload.get("package_digest")
             if (
                 not candidate
                 or not plan
                 or candidate.origin != "kernel"
                 or candidate.payload["candidate_head_commit"] != body["target_commit"]
-                or any(
-                    candidate.payload.get(k) != p.get(k)
-                    or plan.payload.get(k) != p.get(k)
-                    for k in ("task_map_generation", "plan_artifact_package_digest")
-                )
+                or plan.payload.get("task_map_generation") != p.get("task_map_generation")
+                or plan_package != p.get("plan_artifact_package_digest")
+                or any(candidate.payload.get(k) != p.get(k) for k in ("task_map_generation", "plan_artifact_package_digest"))
             ):
                 raise ValueError("the approved plan or frozen candidate has changed")
             fact = hydrate_sidecar_ref(
@@ -115,7 +119,12 @@ class GoalEvidenceRecovery(GoalClosureBridgeMixin):
             )
             new_historical = added and fact.get("historical_candidate_reports") != added
             task_results = []
-            if not new_historical:
+            supplement = {}
+            if human:
+                from zf.runtime.delivery_phase import review_supplement
+                sources = self._checked_grant(events, blocked, prior, candidate)
+                supplement = review_supplement(self.state_dir, events, blocked, prior, sources, operator_evidence)
+            elif not new_historical:
                 task_results = self._missing_verify_results(
                     events, blocked, prior, fact, candidate
                 )
@@ -123,6 +132,17 @@ class GoalEvidenceRecovery(GoalClosureBridgeMixin):
                     raise ValueError(
                         "no newly bound historical or Task Verify evidence"
                     )
+            if operator_evidence.strip() and not human:
+                # The web action always verifies a live grant, including legacy historical holds.
+                if new_historical:
+                    self._checked_grant(events, blocked, prior, candidate)
+                supplement = {
+                    "blocked_event_id": blocked.id, "previous_closure": p["closure_identity"],
+                    "operator_note": operator_evidence, "authorizes_completion": False,
+                    "new_inputs": {"admitted_event_ids": [
+                        r["admitted_event_id"] for r in (added if new_historical else task_results)
+                    ]},
+                }
             source = by_id.get(prior.causation_id)
             if (
                 not source
@@ -139,6 +159,8 @@ class GoalEvidenceRecovery(GoalClosureBridgeMixin):
                 "candidate_head": body["target_commit"],
                 "historical_results": [r["admitted_event_id"] for r in added],
             }
+            if supplement:
+                result["new_inputs"] = supplement["new_inputs"]
             if task_results:
                 result["task_verify_results"] = [
                     row["admitted_event_id"] for row in task_results
@@ -148,7 +170,9 @@ class GoalEvidenceRecovery(GoalClosureBridgeMixin):
                     event_type=prior.type,
                     source_event=source,
                     flow_kind=p["flow_kind"],
-                    payload={**fact["source_payload"], "workflow_run_id": run},
+                    payload={**fact["source_payload"], "workflow_run_id": run,
+                             **supplement.get("new_inputs", {}).get("claim_set_correction", {}).get("current_pin", {}),
+                             **({"review_supplement": supplement} if supplement else {})},
                 )
                 if not refreshed or refreshed.id == prior.id:
                     raise ValueError("closure input did not advance")
@@ -164,14 +188,6 @@ class GoalEvidenceRecovery(GoalClosureBridgeMixin):
         candidate: ZfEvent,
     ) -> list[dict]:
         """Only a verified control body missing from this Judge's actual grant can advance a hold."""
-        from zf.runtime.candidate_continuation import _git_commit
-        from zf.runtime.run_continuation import (
-            bind_action_dependencies,
-            blocking_decisions_for_action,
-        )
-        from zf.runtime.run_manager import _pending_human_decisions
-        from zf.runtime.workflow_config_consumer import approved_config_consumer_error
-
         p, hold = prior.payload, blocked.payload
         batch = p.get("judge_batch_admissions") or {}
         gaps = hold.get("open_gap_refs")
@@ -203,6 +219,23 @@ class GoalEvidenceRecovery(GoalClosureBridgeMixin):
         }
         if set(gaps).intersection(already_pinned):
             return []
+        sources = self._checked_grant(events, blocked, prior, candidate)
+        if set(gaps).intersection(row["ref"] for row in sources):
+            return []
+        return [by_ref[ref] for ref in dict.fromkeys(gaps)]
+
+    def _checked_grant(self, events: list[ZfEvent], blocked: ZfEvent, prior: ZfEvent,
+                       candidate: ZfEvent) -> list[dict]:
+        from zf.runtime.candidate_continuation import _git_commit
+        from zf.runtime.run_continuation import (
+            bind_action_dependencies,
+            blocking_decisions_for_action,
+        )
+        from zf.runtime.run_manager import _pending_human_decisions
+        from zf.runtime.workflow_config_consumer import approved_config_consumer_error
+
+        p = prior.payload
+        run, target = blocked.payload["workflow_run_id"], blocked.payload["target_commit"]
         later = events[events.index(blocked) + 1 :]
         for event in later:
             if (event.payload.get("workflow_run_id") or event.correlation_id) != run:
@@ -255,9 +288,6 @@ class GoalEvidenceRecovery(GoalClosureBridgeMixin):
             )
         ):
             raise ValueError("original Judge input grant is incomplete")
-        if set(gaps).intersection(row["ref"] for row in sources):
-            return []
-
         invokes = [
             e.payload
             for e in events
@@ -284,7 +314,7 @@ class GoalEvidenceRecovery(GoalClosureBridgeMixin):
             raise ValueError(
                 "held Judge review requires resolution of the outstanding owner decision"
             )
-        return [by_ref[ref] for ref in dict.fromkeys(gaps)]
+        return sources
 
 
 def _held_judge_dispatch(
@@ -314,7 +344,7 @@ def _held_judge_dispatch(
         state, admission.payload["control_result_ref"]
     ).payload
     if (
-        verdict.get("recommended_action") != "hold"
+        verdict.get("recommended_action") != hold.get("recommended_action")
         or verdict.get("verdict") != "blocked"
         or any(
             verdict.get(k) != hold.get(k)

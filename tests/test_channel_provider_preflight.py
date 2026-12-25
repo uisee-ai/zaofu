@@ -10,6 +10,23 @@ from zf.runtime.channel_provider_preflight import (
 )
 
 
+def test_setup_normalizes_model_provider_alias_before_signing() -> None:
+    from zf.web.channel_setup_plan import normalize_channel_setup_submit_payload
+
+    request = {"template_id": "prd-clarification", "mode": "clarification"}
+    payload, details, error = normalize_channel_setup_submit_payload(
+        {**request, "overrides": {"provider": "codex"}}
+    )
+    assert not error
+    assert payload["overrides"] == {"backend": "codex"}
+    assert {profile["provider"] for profile in details["profiles"]} == {"codex"}
+    for overrides in ({"provider": None}, {"provider": " "}, {"provider": ["codex"]},
+                      {"provider": "codex", "backend": "claude-code"},
+                      {"provider": "codex", "unknown": True}, {"provider": "unsupported"}):
+        _, _, error = normalize_channel_setup_submit_payload({**request, "overrides": overrides})
+        assert error, overrides
+
+
 def test_trigger_only_defers_provider_probe() -> None:
     calls: list[str] = []
 

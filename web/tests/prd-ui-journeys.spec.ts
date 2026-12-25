@@ -212,6 +212,9 @@ test(`UI ${journey}: discussion → PRD → v5 workflow → generated Plan previ
     await expect(setup.getByRole("radio", { checked: true })).toHaveAttribute(
       "data-submit-action", "channel-create-and-start",
     );
+    const roster = setup.getByRole("radio", { checked: true }).getByTestId("mb-channel-roster");
+    await expect(roster).toContainText("product_pm");
+    await expect(roster).toContainText("synthesizer");
     await expect(setup.getByTestId("mb-plan-submit-btn")).toHaveAccessibleName("Create & start");
     await capture(page, "00-channel-confirm");
     await setup.getByTestId("mb-plan-submit-btn").click();

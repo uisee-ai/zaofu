@@ -12,7 +12,7 @@ from zf.runtime.channel_router import detect_channel_mention_tokens
 from zf.runtime.channel_sidecar import hydrate_channel_message_text
 
 
-@pytest.mark.parametrize("field", ["body", "reply", "content", "message"])
+@pytest.mark.parametrize("field", ["body", "reply", "content", "message", "summary"])
 def test_json_handoff_round_trip(tmp_path, field):
     state, log, writer, service = _runtime(tmp_path)
     channel = _create_group(service, writer, mode="clarification", members=(
@@ -128,3 +128,9 @@ def test_reordered_envelope_does_not_leak_its_first_key_to_the_live_stream():
     assert channel_reply_prose('{"reply": "broken\n@pm') == INVALID_REPLY
     code = '```json\n{"message":"@qa"}\n```'
     assert detect_channel_mention_tokens(channel_reply_prose(code)) == []
+
+
+def test_summary_is_only_a_fallback_for_a_receipted_reply():
+    assert channel_reply_prose('{"summary":"ordinary data"}') == '{"summary":"ordinary data"}'
+    raw = json.dumps({"summary": "15 minutes", "consumed_message_digests": ["a" * 64]})
+    assert channel_reply_prose(raw) == "15 minutes"

@@ -33,3 +33,29 @@ equal(taskTraceRows(trace, 'T-other'), []);
 equal(taskTraceRows(trace, ''), trace);
 // Changed evidence locations are reviewable even when requirements stay unchanged.
 equal(comparePlanTrace(trace, [{...trace[0], evidence:['new/evidence.json']}, ...trace.slice(1)]).map(r => r.id), ['S1']);
+
+const requirement = { id: "R", source_ref: "prd.md", task_ids: ["T1"], statement: "内容保持", evidence_status: "NOT_RUN" };
+const fromRequirements = {
+  source_index: { requirements: [requirement] },
+  task_map: artifacts.task_map,
+  acceptance_matrix: { acceptance: [{ id: "group", source_acceptance_ids: ["R"], task_id: "T1", verification_command_ids: ["C1"] }] },
+  test_matrix: artifacts.test_matrix,
+};
+const planned = buildPlanTrace(fromRequirements);
+equal(planned.map(t => [t.id, t.taskIds, t.acceptanceIds, t.commandIds, t.disposition, t.evidenceStatus]),
+  [["R", ["T1"], ["group"], ["C1"], "assigned", "NOT_RUN"]]);
+equal(buildPlanTrace({ ...fromRequirements, source_index: { traceability: [], requirements: [requirement] } }), []);
+equal(buildPlanTrace({ ...fromRequirements, coverage_ledger: { entries: [] } })[0].disposition, "unmapped");
+equal(buildPlanTrace({ ...fromRequirements, source_index: { requirements: [requirement, requirement] } })[0].disposition, "conflict");
+equal(buildPlanTrace({ ...fromRequirements, source_index: { requirements: [{ ...requirement, task_ids: ["other"] }] } })[0].disposition, "unmapped");
+const sourceGroup = { source_key: "notice", task_ids: ["T1"], acceptance_ids: ["group"], source_ref: "prd.md", source_excerpt: "原始条款" };
+const grouped = { ...fromRequirements, source_index: { sources: [sourceGroup] } };
+equal(buildPlanTrace(grouped).map(t => [t.id, t.statement, t.acceptanceIds, t.disposition]),
+  [["notice", "原始条款", ["group"], "assigned"]]);
+for (const mismatch of [{ task_ids: ["other"] }, { acceptance_ids: ["group", "bad"] }]) {
+  const row = buildPlanTrace({ ...grouped, source_index: { sources: [{ ...sourceGroup, ...mismatch }] } })[0];
+  equal(row.disposition, "conflict");
+  equal(row.issues.length > 0, true);
+}
+equal(buildPlanTrace({ ...grouped, source_index: { ...grouped.source_index, requirements: [] } }), []);
+equal(buildPlanTrace({ ...grouped, coverage_ledger: { entries: [] } })[0].disposition, "unmapped");

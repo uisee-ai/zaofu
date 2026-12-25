@@ -138,6 +138,7 @@ WAKE_PATTERNS: tuple[str, ...] = (
     "goal.closure.synthesis.failed",
     "run.goal.completion.claimed",
     "run.delivery.requested",
+    "run.delivery.reviewed",
     "run.delivery.settled",
     "run.delivery.failed",
     "run.delivery.blocked",

@@ -190,6 +190,16 @@ def _run_final_gate_in_worktree(wt: Path, final_command: str) -> str:
     return ""
 
 
+def exact_delivery_current(project: Path, receipt: dict, target: str, branch: str = "") -> bool:
+    """Check the live destination as well as both commit IDs in a prior receipt."""
+    name = receipt.get("target_branch")
+    if (not name or (branch and branch != name) or not target or receipt.get("final_commit") != target
+            or receipt.get("source_commit") != target):
+        return False
+    proc = _run_git(project, "rev-parse", "--verify", f"refs/heads/{name}")
+    return proc.returncode == 0 and proc.stdout.strip() == target
+
+
 def ship_in_isolated_worktree(
     project_root: Path,
     state_dir: Path,
@@ -239,6 +249,9 @@ def ship_in_isolated_worktree(
             )
 
         new_head = _run_git(wt, "rev-parse", "HEAD").stdout.strip()
+        if strategy == "ff-only" and new_head != _run_git(project_root, "rev-parse", "--verify", target_ref).stdout.strip():
+            return IsolatedShipOutcome(ok=False, status="blocked", original_head=expected_old_head,
+                                       target_branch=target_branch, blockers=["fast-forward did not reach the verified head"])
         # Atomic CAS ref advance: fails if another writer advanced target_branch concurrently!
         cas = _run_git(
             project_root,

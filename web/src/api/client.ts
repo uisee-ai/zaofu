@@ -1352,9 +1352,38 @@ export async function reviewPlanArtifact(
   return mutateWorkflowRequest(projectId, "plan-artifact-review", payload);
 }
 
+export interface DeliveryCheckpoint {
+  phase?: string;
+  owner?: string;
+  run_id?: string;
+  target_commit?: string;
+  delivered_commit?: string;
+  branch?: string;
+  event_id?: string;
+  delivery_event_id?: string;
+  action?: "request_review" | "confirm_delivery";
+  reason?: string;
+  unavailable?: string;
+  checks?: Record<string, { acceptance_id: string; statement: string }>;
+  new_inputs?: {
+    candidate_reports?: Array<{ ref: string }>;
+    claim_set_correction?: { historical_digest: string; current_pin: { goal_claim_set_digest: string } };
+  };
+}
+
+export function getDeliveryReview(projectId: string, runId: string, signal: AbortSignal) {
+  return requestJson<DeliveryCheckpoint>(
+    `${projectPrefix(projectId)}/workflow-delivery-review?run_id=${encodeURIComponent(runId)}`, { signal },
+  );
+}
+
+export function applyDeliveryReview(projectId: string, payload: Record<string, unknown>) {
+  return mutateWorkflowRequest(projectId, "workflow-delivery-review", payload);
+}
+
 async function mutateWorkflowRequest(
   projectId: string,
-  action: "workflow-clarify" | "workflow-submit" | "workflow-preview-review" | "plan-artifact-review",
+  action: "workflow-clarify" | "workflow-submit" | "workflow-preview-review" | "plan-artifact-review" | "workflow-delivery-review",
   payload: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
   const response = await fetch(`${projectPrefix(projectId)}/${action}`, {

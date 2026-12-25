@@ -24,6 +24,26 @@ def _strings(value: Any) -> list[str]:
     return [s for s in value if isinstance(s, str) and s] if isinstance(value, list) else []
 
 
+def source_index_rows(index: dict | None) -> list[dict]:
+    """Read authored requirements only when no explicit trace table is bound."""
+    if not isinstance(index, dict):
+        return []
+    for field in ("traceability", "rows", "requirements"):
+        if field in index:
+            return _rows(index[field])
+    if grouped_source_index(index):
+        return [{**row, "source_id": row.get("source_key")} for row in _rows(index["sources"])]
+    return []
+
+
+def grouped_source_index(index: dict) -> bool:
+    """A grouped source can reference several distinct acceptance IDs."""
+    return not any(field in index for field in ("traceability", "rows", "requirements")) and any(
+        row.get("source_key") and isinstance(row.get("acceptance_ids"), list)
+        for row in _rows(index.get("sources"))
+    )
+
+
 def inspect_plan_inputs(artifacts: Mapping[str, Any], *, task_id: str = '', offset: int = 0, limit: int = 5,
                         bindings: list[dict] | None = None, plan_id: str = '') -> dict:
     if not 1 <= limit <= 20 or offset < 0 or len(task_id) > 256:
@@ -36,7 +56,7 @@ def inspect_plan_inputs(artifacts: Mapping[str, Any], *, task_id: str = '', offs
     tasks = _rows(task_map['tasks'])
     ids = [str(t.get('task_id') or t.get('id') or '') for t in tasks]
     duplicate_ids = {key for key,count in Counter(ids).items() if count > 1}
-    sources = _rows((artifacts.get('source_index') or {}).get('traceability', (artifacts.get('source_index') or {}).get('rows')))
+    sources = source_index_rows(artifacts.get("source_index"))
     ledger = _rows((artifacts.get('coverage_ledger') or {}).get('entries', (artifacts.get('coverage_ledger') or {}).get('rows')))
     inventory = artifacts.get('source_inventory') or {}
     visual = [*_rows(inventory.get('pages')), *_rows(inventory.get('forms'))]

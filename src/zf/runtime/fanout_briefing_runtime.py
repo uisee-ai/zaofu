@@ -148,6 +148,7 @@ class FanoutBriefingMixin:
             str(child_payload.get("output_profile_id") or "")
             == "artifact-delivery"
         )
+        post_delivery = {}
         if is_artifact_delivery:
             from zf.runtime.artifact_delivery_result import (
                 artifact_delivery_success_payload,
@@ -178,6 +179,10 @@ class FanoutBriefingMixin:
                 if isinstance(claim_set, dict) and isinstance(claim_set.get("claims"), list)
                 else []
             )
+            fact = hydrate_sidecar_ref(self.state_dir, {
+                "ref": child_payload["closure_fact_ref"], "sha256": child_payload["closure_fact_digest"],
+            }).payload
+            post_delivery = fact.get("post_delivery_claims") or {}
             result_refs = [
                 str(ref) for ref in child_payload.get("input_result_refs") or []
                 if str(ref or "").strip()
@@ -224,8 +229,9 @@ class FanoutBriefingMixin:
                 "goal_coverage": [
                     {
                         "goal_claim_id": str(claim.get("goal_claim_id") or ""),
-                        "status": "closed",
-                        "supporting_result_refs": result_refs,
+                        **({"status": "open", "evidence_stage": "post_delivery", "supporting_result_refs": []}
+                           if claim["goal_claim_id"] in post_delivery else
+                           {"status": "closed", "supporting_result_refs": result_refs}),
                     }
                     for claim in claims
                     if isinstance(claim, dict)
@@ -234,7 +240,8 @@ class FanoutBriefingMixin:
                 "input_result_refs": result_refs,
                 "open_gap_refs": [],
                 "recommended_action": "complete",
-                "summary": "All mandatory Goal claims are closed by admitted results.",
+                "summary": ("Candidate checks passed. Human delivery checks are pending." if post_delivery
+                            else "All mandatory Goal claims are closed by admitted results."),
             }
             goal_closure_result.update(product_identity)
             success_payload["goal_closure_result"] = goal_closure_result
@@ -412,6 +419,13 @@ class FanoutBriefingMixin:
             if stage is not None else []
         )
         stage_instruction_lines: list[str] = []
+        if is_goal_closure and post_delivery:
+            stage_instruction_lines.append(
+                "Pre-delivery review only. The kernel reserves these exact claim IDs for human verification "
+                "after delivery: " + ", ".join(sorted(post_delivery)) + ". Keep these open with evidence_stage post_delivery and "
+                "empty supporting_result_refs for them. They neither pass nor block this stage. "
+                "Judge all other claims normally, including candidate scope. Inspect the current "
+                "candidate_verification_result source for QA commands and receipts.")
         if is_goal_closure and trigger_payload.get("has_judge_mandate"):
             stage_instruction_lines.append("Read judge_mandate in the required closure-fact. Resolve its objectives, named questions and transferred coverage against the current evidence in your signed judgment.")
         if child_payload.get("judge_specialist_obligation"):

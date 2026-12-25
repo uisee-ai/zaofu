@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from zf.runtime.plan_preview_artifacts import read_preview_artifact
+from zf.runtime.plan_input_review import grouped_source_index, source_index_rows
 from zf.runtime.plan_review_decisions import decision_counts
 
 
@@ -71,7 +72,7 @@ def build_review_packet(
     coverage_ledger = json_values.get("coverage_ledger")
     # Accept the explicit row representation, never infer the source universe
     # from coverage or turn task-level excerpts into requirement completeness.
-    trace_rows = _review_rows(source_index, "traceability")
+    trace_rows = source_index_rows(source_index)
     coverage_rows = _review_rows(coverage_ledger, "entries")
     task_source_rows = _json_list(source_index, "tasks")
     # Identifiers are authored by the Planner and bound through existing ports.
@@ -319,9 +320,15 @@ def render_human_review_dossier(
         if isinstance(item, dict)
     ]
     commands = [item for item in tests.get("commands", []) if isinstance(item, dict)]
-    trace_rows = acceptance.get("traceability", [])
+    index = load_json("source_index")
+    if "traceability" in acceptance:
+        trace_rows = _json_list(acceptance, "traceability")
+    elif grouped_source_index(index):
+        trace_rows = _json_list(acceptance, "acceptance")
+    else:
+        trace_rows = source_index_rows(index)
     trace_status = Counter(
-        str(item.get("status") or "UNKNOWN") for item in trace_rows
+        str(item.get("evidence_status") or item.get("status") or "UNKNOWN") for item in trace_rows
         if isinstance(item, dict)
     )
     prerequisites = [
@@ -439,7 +446,14 @@ def render_human_review_dossier(
             str(item.get("statement") or "")
             for item in command_assertions
             if item.get("statement")
-        ) or "未声明；由测试断言定义"
+        )
+        declared = str(command.get("expected") or "").strip()
+        expected = "。".join(dict.fromkeys(filter(None, (expected, declared)))) or "未声明；由测试断言定义"
+        if command.get("stage"):
+            expected = f"`{command['stage']}` {expected}"
+        if command.get("owner") == "human":
+            expected += " 需人工核验，命令退出成功不能单独证明验收通过。"
+        expected = expected.replace("|", r"\|").replace("\n", " ")
         evidence = ", ".join(dict.fromkeys(
             str(ref)
             for item in command_assertions
