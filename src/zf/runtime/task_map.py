@@ -200,12 +200,7 @@ def validate_task_map_payload(
             command = str(item["command"])
             for error in _verification_command_errors(command):
                 errors.append(f"{task_id}.{field_name} {error}")
-            for error in _verification_scope_errors(
-                raw,
-                command,
-                plan_scope_paths,
-                relative_roots=_relative_path_roots(payload),
-            ):
+            for error in verification_scope_errors(raw, command, payload, plan_scope_paths):
                 errors.append(f"{task_id}.{field_name} {error}")
         if _string_list(raw.get("allowed_paths")) and not str(
             raw.get("allowed_paths_reason") or raw.get("scope_reason") or ""
@@ -793,13 +788,14 @@ def _shared_convention_errors(
     return out
 
 
-def _verification_scope_errors(
+def verification_scope_errors(
     raw: dict[str, Any],
     command: str,
+    payload: dict[str, Any],
     plan_scope_paths: list[str] | None = None,
-    *,
-    relative_roots: list[str] | None = None,
 ) -> list[str]:
+    """Check command paths against the same roots at preview and admission."""
+    relative_roots = _relative_path_roots(payload)
     allowed_paths = _string_list(raw.get("allowed_paths"))
     if not allowed_paths:
         return []

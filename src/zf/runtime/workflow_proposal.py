@@ -313,8 +313,14 @@ def build_workflow_proposal(
     graph = _stage_graph(rendered)
     closure = _role_skill_profile_closure(rendered)
     completion_profile = _completion_profile(rendered, preflight_body)
+    from zf.runtime.light_flow import light_preview_scope_blockers
+
     blockers = [
         *_blocking_diagnostics(request, preflight_body),
+        *light_preview_scope_blockers(
+            config, requirement=requirement, state_dir=Path(state_dir),
+            flow_kind=str(short_spec.get("flow_family") or flow_kind or request.get("kind") or ""),
+        ),
         *_synthesis_compatibility_blockers(
             synthesis=synthesis,
             short_spec=short_spec,

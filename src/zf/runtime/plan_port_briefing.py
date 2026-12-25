@@ -132,6 +132,13 @@ def plan_port_contract_lines(*, flow_kind: str = "", software_program: bool = Fa
     ]
     if str(flow_kind or "").strip().lower() in {"prd", "issue"}:
         lines.append(
+            "Preserve each original AC and its source. For a mixed AC split the evidence by stage. "
+            "Task and candidate checks cover implementation, tests and constraints including no unauthorized push. "
+            "Record future delivery to the target and final push count as kernel delivery policy, checked "
+            "against ship.completed after approval. Never require that receipt in a candidate journey. "
+            "Reserve evidence_stage=post_delivery for explicitly required human acceptance."
+        )
+        lines.append(
             "For mandatory browser journeys, identify how the independent Reader can run the application and "
             "exercise the UI. If host verification is needed, link the acceptance IDs to a runnable "
             "candidate_verify e2e command and declare individual evidence files in producer_paths under "

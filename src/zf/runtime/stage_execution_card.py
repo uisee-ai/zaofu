@@ -153,6 +153,16 @@ _IMMUTABLE_RESULT_FIELDS = frozenset({
 })
 
 
+PRE_DELIVERY_REVIEW = (
+    "This is a pre-delivery review. For mixed acceptance criteria, test every candidate behavior, "
+    "scope and safety constraint now, including evidence of any prohibited push. The kernel ships "
+    "only after approval. A future ship.completed receipt, target update or final push count cannot "
+    "exist yet. Record these as delivery-stage checks, never as candidate failures, missing inputs "
+    "or reasons to replan. Never infer shipment, waive missing candidate evidence, execute delivery "
+    "or sign a human check. An actual policy violation still blocks approval."
+)
+
+
 def render_review_subject_lines(
     *,
     candidate_ref: str,
@@ -190,6 +200,7 @@ def render_review_subject_lines(
             "`target_ref` is only the merge DESTINATION after ship; it may be "
             "unresolved or stale at review time and its state MUST NOT be a "
             "rejection reason.",
+            PRE_DELIVERY_REVIEW,
             "",
         ]
     if artifact_delivery:
@@ -206,6 +217,7 @@ def render_review_subject_lines(
         f"{example}), evaluate THAT branch at its head. `target_ref` is only "
         "the merge DESTINATION after ship; it may be unresolved or empty at "
         "review time and its state MUST NOT be a rejection reason.",
+        PRE_DELIVERY_REVIEW,
         "",
     ]
 

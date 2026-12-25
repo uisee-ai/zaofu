@@ -605,6 +605,7 @@ def dispatch_pending_reassessments(runtime):
 def _dispatch(runtime, event, scope, role, events):
     from zf.runtime.call_result_runtime import prepare_call_operation
     from zf.runtime.fanout import FanoutContext
+    from zf.runtime.stage_execution_card import PRE_DELIVERY_REVIEW
 
     context = FanoutContext.create(
         stage_id=STAGE,
@@ -698,6 +699,7 @@ def _dispatch(runtime, event, scope, role, events):
         canonical_failure_event="workflow.child.failed",
         skills=list(role.skills),
         instruction=(
+            f"{PRE_DELIVERY_REVIEW} "
             "Reassess only the frozen findings in reassessment.json using the bound host receipts. "
             "Do not execute host probes or change the product. Submit a workflow-read report with "
             "finding_results entries for each finding_id, outcome supported/refuted/unknown, "
